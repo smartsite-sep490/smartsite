@@ -208,6 +208,8 @@ export class CameraSourceService {
             ),
           );
           if (parsed.hostId !== host.id) unavailable();
+          const browserCameraSupported =
+            this.config.get('BROWSER_CAMERA_UPLINK_ENABLED', { infer: true }) === true;
           return {
             id: host.id,
             label: host.label,
@@ -217,7 +219,9 @@ export class CameraSourceService {
               parsed.sourceKinds.includes('RTSP') && {
                 automaticRtspProbeSupported: true as const,
               }),
-            capabilities: parsed,
+            capabilities: browserCameraSupported
+              ? { ...parsed, browserCameraSupported: true }
+              : parsed,
           };
         } catch (error) {
           return {
