@@ -22,14 +22,14 @@ export class CameraSourceController {
     return this.sources.list(request.headers.authorization!.slice(7), siteId, cameraId);
   }
 
-  @Post(':hostId/probe')
+  @Post([':hostId/probe', 'probe'])
   @Header('Cache-Control', 'no-store')
   async probe(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
     @Param('siteId') siteId: string,
     @Param('cameraId') cameraId: string,
-    @Param('hostId') hostId: string,
+    @Param('hostId') hostId: string | undefined,
     @Body() input: unknown,
   ) {
     const controller = new AbortController(),
@@ -37,14 +37,10 @@ export class CameraSourceController {
     request.on('aborted', abort);
     response.on('close', abort);
     try {
-      return await this.sources.probe(
-        request.headers.authorization!.slice(7),
-        siteId,
-        cameraId,
-        hostId,
-        input,
-        controller.signal,
-      );
+      const token = request.headers.authorization!.slice(7);
+      return await (hostId === undefined
+        ? this.sources.probeAutomaticRtsp(token, siteId, cameraId, input, controller.signal)
+        : this.sources.probe(token, siteId, cameraId, hostId, input, controller.signal));
     } finally {
       request.off('aborted', abort);
       response.off('close', abort);

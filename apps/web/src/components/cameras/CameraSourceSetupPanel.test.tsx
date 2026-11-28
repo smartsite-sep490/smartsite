@@ -49,6 +49,63 @@ function setup(client: CameraSourceClient) {
   return { ...view, setCameraVersion: (version: number) => view.rerender(atVersion(version)) };
 }
 describe('source-specific camera setup', () => {
+  it('tests RTSP without choosing a host and applies the exact returned receipt', async () => {
+    const receipt = {
+      state: 'TESTED',
+      receiptId: 'rtsp-receipt',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      sourceKind: 'LIVE',
+      frame: {
+        width: 640,
+        height: 480,
+        capturedAt: new Date().toISOString(),
+        imageDataUrl: 'data:image/jpeg;base64,/9j/2Q==',
+      },
+    };
+    const probeAutomaticRtsp = vi
+      .fn()
+      .mockResolvedValue({ hostId: 'second', sourceRevision: 9, result: receipt });
+    const apply = vi.fn().mockResolvedValue({ state: 'RUNNING' });
+    const capable = {
+      ...host,
+      automaticRtspProbeSupported: true,
+      capabilities: { ...host.capabilities, applySupported: true },
+    };
+    setup({
+      hosts: async () => [capable, { ...capable, id: 'second' }],
+      probeAutomaticRtsp,
+      probe: vi.fn(),
+      apply,
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('radio', { name: /IP camera \/ RTSP/i }));
+    expect(screen.queryByTestId('camera-source-host-choice-required')).toBeNull();
+    await user.type(screen.getByLabelText('RTSP URL'), 'rtsp://camera.example.invalid/stream');
+    await user.click(screen.getByRole('button', { name: /Test connection/ }));
+    await waitFor(() => expect(probeAutomaticRtsp).toHaveBeenCalledTimes(1));
+    await user.click(await screen.findByRole('button', { name: 'Save and activate source' }));
+    const confirm = screen.getByTestId('camera-source-apply-confirm');
+    await user.click(within(confirm).getByRole('button', { name: 'Confirm source replacement' }));
+    expect(apply.mock.calls[0]?.[4]).toBe('second');
+    expect(apply.mock.calls[0]?.[5]).toMatchObject({
+      receiptId: 'rtsp-receipt',
+      expectedRevision: 9,
+    });
+  });
+
+  it('preserves explicit RTSP testing when the deployed Backend has no automatic route', async () => {
+    const probeAutomaticRtsp = vi.fn();
+    const capable = { ...host, capabilities: { ...host.capabilities, applySupported: true } };
+    setup({
+      hosts: async () => [capable, { ...capable, id: 'second' }],
+      probeAutomaticRtsp,
+      probe: vi.fn(),
+    });
+    await userEvent.setup().click(await screen.findByRole('radio', { name: /IP camera \/ RTSP/i }));
+    expect(await screen.findByTestId('camera-source-host-choice-required')).toBeTruthy();
+    expect(probeAutomaticRtsp).not.toHaveBeenCalled();
+  });
+
   it('manually retries an uncertain result with the exact original command, never a new request', async () => {
     const resume = vi
       .fn()

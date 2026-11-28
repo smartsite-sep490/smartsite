@@ -8,6 +8,7 @@ export interface SourceHost {
   label: string;
   available: boolean;
   reason?: 'AGENT_UNAVAILABLE' | 'CAMERA_UNBOUND';
+  automaticRtspProbeSupported?: boolean;
   capabilities?: {
     sourceKinds: CameraSourceKind[];
     webcams: { id: string; label: string }[];
@@ -55,4 +56,10 @@ export interface SourceTestResult {
   expiresAt: string;
   sourceKind: 'LIVE' | 'REPLAY';
   frame: { width: number; height: number; capturedAt: string; imageDataUrl: string };
+}
+
+export interface AutomaticRtspProbeResult {
+  hostId: string;
+  sourceRevision: number;
+  result: SourceTestResult;
 }

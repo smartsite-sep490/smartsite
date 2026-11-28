@@ -41,6 +41,7 @@ function setup(
   assignmentsForAuthentication: (
     call: number,
   ) => { role: UserRole; siteId: string | null }[] = () => [{ role, siteId: site }],
+  secondHost = false,
 ) {
   let authentications = 0;
   const config = new ConfigService<BackendEnvironment, true>({
@@ -48,6 +49,9 @@ function setup(
     SMARTSITE_AI_SERVICE_TOKEN: 'server-only-token',
     SMARTSITE_AI_SOURCE_HOSTS: JSON.stringify([
       { id: 'edge', label: 'Local host', siteIds: [site], origin },
+      ...(secondHost
+        ? [{ id: 'backup', label: 'Backup', siteIds: [site], origin: 'http://127.0.0.1:62036' }]
+        : []),
       { id: 'other', label: 'Other site host', siteIds: [other], origin: 'https://other.example' },
     ]),
   });
@@ -90,8 +94,52 @@ test('global Admin and foreign-site roles cannot read or probe camera source hos
       service.probe('token', site, camera, 'edge', { kind: 'WEBCAM', deviceId: 'usb-front' }),
       forbidden,
     );
+    await assert.rejects(
+      service.probeAutomaticRtsp('token', site, camera, {
+        kind: 'RTSP',
+        endpoint: 'rtsp://camera.example.invalid/stream',
+      }),
+      forbidden,
+    );
   }
   assert.equal(calls, 0);
+});
+
+test('automatic RTSP testing binds the receipt to a compatible host in the camera site', async () => {
+  const endpoints: string[] = [];
+  const { service } = setup(
+    (async (url) => {
+      const parsed = new URL(String(url));
+      endpoints.push(parsed.host + parsed.pathname);
+      assert.equal(parsed.hostname, '127.0.0.1');
+      if (parsed.pathname.endsWith('/probe')) {
+        return parsed.port === '62035' ? new Response(null, { status: 503 }) : Response.json(probe);
+      }
+      return Response.json({
+        ...caps,
+        hostId: parsed.port === '62035' ? 'edge' : 'backup',
+        sourceKinds: ['RTSP'],
+        applySupported: true,
+        sourceRevision: 4,
+      });
+    }) as typeof fetch,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  const result = await service.probeAutomaticRtsp('token', site, camera, {
+    kind: 'RTSP',
+    endpoint: 'rtsp://camera.example.invalid/stream',
+  });
+
+  assert.deepEqual(result, { hostId: 'backup', sourceRevision: 4, result: probe });
+  assert.deepEqual(endpoints, [
+    `127.0.0.1:62035/v1/source-control/${site}/camera-a/capabilities`,
+    `127.0.0.1:62036/v1/source-control/${site}/camera-a/capabilities`,
+    `127.0.0.1:62035/v1/source-control/${site}/camera-a/probe`,
+    `127.0.0.1:62036/v1/source-control/${site}/camera-a/probe`,
+  ]);
 });
 
 test('revoking the site role during host I/O denies results even when global Admin remains', async () => {
