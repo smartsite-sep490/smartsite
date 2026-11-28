@@ -97,7 +97,7 @@ const en = {
     'Could not upload frames from this browser. Check your network connection and retry.',
   'cameraSource.stage2BrowserUploading': 'Browser feed uploading (frame #{{count}})',
   'cameraSource.webcamScope':
-    'Devices listed below are plugged directly into the site processing computer — not this browser webcam.',
+    'Choose a registered USB camera at this site, not this browser’s webcam.',
   'cameraSource.videoScope':
     'Secondary testing option · Recorded playback of approved demo clips only. Cannot activate live monitoring or upload new files here.',
   'cameraSource.browserUnavailableHeading': 'Camera on this device / browser is not supported yet',
@@ -301,7 +301,7 @@ const vi: Record<keyof typeof en, string> = {
     'Không gửi được khung hình từ trình duyệt. Kiểm tra kết nối mạng rồi thử lại.',
   'cameraSource.stage2BrowserUploading': 'Đang gửi hình từ trình duyệt (khung #{{count}})',
   'cameraSource.webcamScope':
-    'Các thiết bị bên dưới được cắm trực tiếp vào máy xử lý tại công trường — không phải webcam trên trình duyệt bạn đang mở.',
+    'Chọn camera USB đã đăng ký tại công trường. Webcam trên máy này có mục riêng.',
   'cameraSource.videoScope':
     'Tùy chọn kiểm tra phụ · Chỉ phát lại video mẫu có sẵn trên máy xử lý — không bật giám sát trực tiếp và chưa hỗ trợ tải tệp lên tại đây.',
   'cameraSource.browserUnavailableHeading': 'Chưa hỗ trợ camera trên thiết bị / trình duyệt này',

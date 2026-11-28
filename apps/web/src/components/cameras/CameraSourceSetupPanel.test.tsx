@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
@@ -46,9 +46,59 @@ function setup(client: CameraSourceClient) {
     </QueryClientProvider>
   );
   const view = render(atVersion(12));
-  return { ...view, setCameraVersion: (version: number) => view.rerender(atVersion(version)) };
+  return {
+    ...view,
+    cache,
+    setCameraVersion: (version: number) => view.rerender(atVersion(version)),
+  };
 }
 describe('source-specific camera setup', () => {
+  it('routes a USB camera and a demo video to their own hosts even when source IDs match', async () => {
+    const probe = vi.fn<CameraSourceClient['probe']>().mockRejectedValue(new SourceSetupError(409));
+    const second = { ...host, id: 'edge-b', label: 'South building' };
+    setup({ hosts: async () => [host, second], probe });
+    const user = userEvent.setup();
+
+    const devices = await screen.findByLabelText('Device');
+    expect(screen.queryByTestId('camera-source-host-choice-required')).toBeNull();
+    const usb = within(devices).getByRole('option', { name: /USB Camera.*South building/ });
+    await user.selectOptions(devices, usb);
+    await user.click(screen.getByRole('button', { name: 'Test connection' }));
+    expect(probe.mock.calls[0]?.slice(4, 6)).toEqual([
+      'edge-b',
+      { kind: 'WEBCAM', deviceId: 'usb0' },
+    ]);
+
+    await user.click(screen.getByRole('radio', { name: /Recorded video/i }));
+    const videos = await screen.findByLabelText(/^(Video|Video file)$/);
+    const clip = within(videos).getByRole('option', { name: /Demo clip.*AI at Site A/ });
+    await user.selectOptions(videos, clip);
+    await user.click(screen.getByRole('button', { name: 'Test connection' }));
+    expect(probe.mock.calls[1]?.slice(4, 6)).toEqual(['edge', { kind: 'VIDEO', assetId: 'clip' }]);
+  });
+
+  it('clears a lost USB selection instead of reusing its device ID on the remaining host', async () => {
+    const second = { ...host, id: 'edge-b', label: 'South building' };
+    const hosts = vi.fn().mockResolvedValueOnce([host, second]).mockResolvedValue([host]);
+    const probe = vi.fn();
+    const { cache } = setup({ hosts, probe });
+    const user = userEvent.setup();
+    const devices = await screen.findByLabelText<HTMLSelectElement>('Device');
+    await user.selectOptions(
+      devices,
+      within(devices).getByRole('option', { name: /USB Camera.*South building/ }),
+    );
+    expect(devices.value).toBe('edge-b:usb0');
+    await act(async () => {
+      await cache.invalidateQueries();
+    });
+    await waitFor(() => expect(devices.value).toBe(''));
+    expect(
+      (screen.getByRole('button', { name: 'Test connection' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(probe).not.toHaveBeenCalled();
+  });
+
   it('tests RTSP without choosing a host and applies the exact returned receipt', async () => {
     const receipt = {
       state: 'TESTED',
@@ -921,30 +971,21 @@ describe('source-specific camera setup', () => {
 
       setup({ hosts: async () => [hostA, hostB], probe });
 
-      // Connection details starts collapsed, and an accessible prompt guides the user instead of a blank blocker
-      const prompt = await screen.findByTestId('camera-source-host-choice-required');
-      expect(prompt.getAttribute('role')).toBe('status');
-      const details = screen.getByTestId('camera-source-connection-details') as HTMLDetailsElement;
-      expect(details.open).toBe(false);
-      expect(probe).not.toHaveBeenCalled();
-
-      // Clicking Choose connection opens connection details and focuses the host select
-      await user.click(within(prompt).getByRole('button', { name: 'Choose connection' }));
-      expect(details.open).toBe(true);
-      const hostSelect = within(details).getByRole('combobox', {
-        name: 'Camera processing computer',
-      });
-      expect(document.activeElement).toBe(hostSelect);
-
-      // Select host A, start in-flight probe, then switch to host B -> aborts host A probe & ignores stale result
-      await user.selectOptions(hostSelect, 'edge-a');
+      const devices = await screen.findByLabelText('Device');
       expect(screen.queryByTestId('camera-source-host-choice-required')).toBeNull();
-      await user.selectOptions(screen.getByLabelText('Device'), 'usb-a');
+      expect(probe).not.toHaveBeenCalled();
+      await user.selectOptions(
+        devices,
+        within(devices).getByRole('option', { name: 'North USB Cam' }),
+      );
       await user.click(screen.getByRole('button', { name: 'Test connection' }));
       expect(probeASignal?.aborted).toBe(false);
       expect(probe.mock.calls[0]?.[4]).toBe('edge-a');
 
-      await user.selectOptions(hostSelect, 'edge-b');
+      await user.selectOptions(
+        devices,
+        within(devices).getByRole('option', { name: 'South USB Cam' }),
+      );
       expect(probeASignal?.aborted).toBe(true);
       resolveProbeA({
         state: 'TESTED',
@@ -961,7 +1002,6 @@ describe('source-specific camera setup', () => {
       await waitFor(() => expect(screen.queryByRole('img')).toBeNull());
 
       // Testing host B with 409 busy surfaces explicit busy alert without taking over another camera's source
-      await user.selectOptions(screen.getByLabelText('Device'), 'usb-b');
       await user.click(screen.getByRole('button', { name: 'Test connection' }));
       const busyAlert = await screen.findByRole('alert');
       expect(busyAlert.textContent).toMatch(/already testing|busy/i);
@@ -1244,8 +1284,8 @@ describe('source-specific camera setup', () => {
       );
 
       const view = render(renderForCam('cam-1'));
-      const prompt1 = await screen.findByTestId('camera-source-host-choice-required');
-      await user.click(within(prompt1).getByRole('button', { name: 'Choose connection' }));
+      const details1 = await screen.findByTestId('camera-source-connection-details');
+      await user.click(details1.querySelector('summary')!);
       await user.selectOptions(
         screen.getByRole('combobox', { name: 'Camera processing computer' }),
         'edge-2',
@@ -1256,12 +1296,12 @@ describe('source-specific camera setup', () => {
 
       // Scope replacement to cam-2 must clear host-2 selection and pending retryable command
       view.rerender(renderForCam('cam-2'));
-      const prompt2 = await screen.findByTestId('camera-source-host-choice-required');
-      expect(prompt2).toBeTruthy();
+      const details2 = await screen.findByTestId('camera-source-connection-details');
+      expect((details2 as HTMLDetailsElement).open).toBe(false);
       expect(screen.queryByRole('button', { name: 'Retry the same request' })).toBeNull();
 
       // Selecting edge-1 on cam-2 and hitting 401 revokes & clears pending command without reusing cam-1 commandId
-      await user.click(within(prompt2).getByRole('button', { name: 'Choose connection' }));
+      await user.click(details2.querySelector('summary')!);
       await user.selectOptions(
         screen.getByRole('combobox', { name: 'Camera processing computer' }),
         'edge-1',
@@ -1371,7 +1411,7 @@ describe('source-specific camera setup', () => {
 
         // Primary WEBCAM scope note explains site processing PC vs browser webcam; internal host name does NOT leak into primary notes
         const webcamScope = await screen.findByTestId('camera-source-webcam-scope');
-        expect(webcamScope.textContent).toMatch(/processing computer/i);
+        expect(webcamScope.textContent).toMatch(/registered USB camera at this site/i);
         expect(webcamScope.textContent).toMatch(/not this browser/i);
         expect(screen.getByTestId('camera-source-test-only-note').textContent).not.toContain(
           'Edge-Internal-Box-99',

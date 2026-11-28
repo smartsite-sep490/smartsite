@@ -88,9 +88,10 @@ function SourceWorkspace({
     [password, setPassword] = useState('');
   const [pending, setPending] = useState(false),
     [result, setResult] = useState<SourceTestResult | null>(null);
-  const [automaticTarget, setAutomaticTarget] = useState<{
+  const [testedTarget, setTestedTarget] = useState<{
     hostId: string;
     sourceRevision: number;
+    applySupported: boolean;
   } | null>(null);
   const [confirmApply, setConfirmApply] = useState(false);
   const [error, setError] = useState(''),
@@ -137,9 +138,37 @@ function SourceWorkspace({
       client.probeAutomaticRtsp &&
       availableHosts.some((entry) => entry.automaticRtspProbeSupported),
     );
-  const canApplyTestedSource = Boolean(
-    automaticTarget ?? (host?.available && caps?.applySupported),
+  const localSource = kind === 'WEBCAM' || kind === 'VIDEO';
+  const inventoryHosts = hostId ? (host?.available ? [host] : []) : availableHosts;
+  const sourceOptions = localSource
+    ? inventoryHosts.flatMap((entry) => {
+        if (!entry.capabilities?.sourceKinds.includes(kind)) return [];
+        const sources = kind === 'WEBCAM' ? entry.capabilities.webcams : entry.capabilities.videos;
+        return sources.map((source) => ({
+          ...source,
+          host: entry,
+          key: `${entry.id}:${source.id}`,
+          value: inventoryHosts.length > 1 ? `${entry.id}:${source.id}` : source.id,
+        }));
+      })
+    : [];
+  const selectedSource = sourceOptions.find(
+    (item) => item.key === (kind === 'WEBCAM' ? device : asset),
   );
+  const sourceLabelCounts = new Map<string, number>();
+  for (const { label } of sourceOptions) {
+    sourceLabelCounts.set(label, (sourceLabelCounts.get(label) ?? 0) + 1);
+  }
+  const sourceChoices = sourceOptions.map((item) => (
+    <option key={item.key} value={item.value}>
+      {sourceLabelCounts.get(item.label) === 1 ? item.label : `${item.label} · ${item.host.label}`}
+    </option>
+  ));
+  const routeHost = localSource ? selectedSource?.host : host;
+  const testedHostAvailable = availableHosts.some((entry) => entry.id === testedTarget?.hostId);
+  const testedSourceAvailable =
+    testedHostAvailable && (!localSource || selectedSource?.host.id === testedTarget?.hostId);
+  const canApplyTestedSource = testedSourceAvailable && testedTarget?.applySupported === true;
 
   const isCameraInactive = camera.status === 'INACTIVE';
   const browserUplinkSupported = !hosts.isError && caps?.browserCameraSupported === true;
@@ -170,6 +199,7 @@ function SourceWorkspace({
         !result ||
         result.sourceKind !== 'LIVE' ||
         !canApplyTestedSource ||
+        !testedTarget ||
         !client.apply ||
         resuming.isPending ||
         now >= Date.parse(result.expiresAt)
@@ -180,11 +210,11 @@ function SourceWorkspace({
         token,
         siteId,
         camera.id,
-        automaticTarget?.hostId ?? hostId,
+        testedTarget.hostId,
         {
           commandId: crypto.randomUUID(),
           receiptId: result.receiptId,
-          expectedRevision: automaticTarget?.sourceRevision ?? caps?.sourceRevision ?? 0,
+          expectedRevision: testedTarget.sourceRevision,
         },
         new AbortController().signal,
       );
@@ -237,13 +267,16 @@ function SourceWorkspace({
     }
   }, [hostAccessDenied]);
   const supported =
-    automaticRtsp || (kind !== 'BROWSER' && host?.available && caps?.sourceKinds.includes(kind));
+    automaticRtsp ||
+    (localSource
+      ? inventoryHosts.some((entry) => entry.capabilities?.sourceKinds.includes(kind))
+      : kind === 'RTSP' && host?.available && caps?.sourceKinds.includes(kind));
   const reset = () => {
     operation.current.version++;
     operation.current.abort?.abort();
     setPending(false);
     setResult(null);
-    setAutomaticTarget(null);
+    setTestedTarget(null);
     setConfirmApply(false);
     setError('');
   };
@@ -257,10 +290,10 @@ function SourceWorkspace({
   const rtspInvalid =
     kind === 'RTSP' && trimmedEndpoint.length > 0 && !isValidRtspEndpoint(trimmedEndpoint);
   const draft: CameraSourceDraft | null =
-    kind === 'WEBCAM' && device
-      ? { kind, deviceId: device }
-      : kind === 'VIDEO' && asset
-        ? { kind, assetId: asset }
+    kind === 'WEBCAM' && selectedSource
+      ? { kind, deviceId: selectedSource.id }
+      : kind === 'VIDEO' && selectedSource
+        ? { kind, assetId: selectedSource.id }
         : kind === 'RTSP' && trimmedEndpoint && !rtspInvalid
           ? {
               kind,
@@ -279,7 +312,7 @@ function SourceWorkspace({
     !resuming.isPending,
   );
   async function test() {
-    if (!canTest || !draft) return;
+    if (!canTest || !draft || (!automaticRtsp && !routeHost)) return;
     applying.reset();
     reset();
     const version = operation.current.version,
@@ -291,13 +324,23 @@ function SourceWorkspace({
         automaticRtsp && draft.kind === 'RTSP' && client.probeAutomaticRtsp
           ? await client.probeAutomaticRtsp(apiUrl, token, siteId, camera.id, draft, abort.signal)
           : null;
+      const target = automatic
+        ? {
+            hostId: automatic.hostId,
+            sourceRevision: automatic.sourceRevision,
+            applySupported: true,
+          }
+        : routeHost && {
+            hostId: routeHost.id,
+            sourceRevision: routeHost.capabilities?.sourceRevision ?? 0,
+            applySupported: routeHost.capabilities?.applySupported === true,
+          };
+      if (!target) return;
       const value =
         automatic?.result ??
-        (await client.probe(apiUrl, token, siteId, camera.id, hostId, draft, abort.signal));
+        (await client.probe(apiUrl, token, siteId, camera.id, target.hostId, draft, abort.signal));
       if (operation.current.version !== version || abort.signal.aborted) return;
-      if (automatic) {
-        setAutomaticTarget({ hostId: automatic.hostId, sourceRevision: automatic.sourceRevision });
-      }
+      setTestedTarget(target);
       setResult(value);
       setNow(readNowMs());
     } catch (e) {
@@ -324,8 +367,7 @@ function SourceWorkspace({
       </section>
     );
   }
-  const activeResult =
-    result && (automaticTarget || host?.available) && !hosts.isError ? result : null;
+  const activeResult = result && testedSourceAvailable && !hosts.isError ? result : null;
   const isExpired = Boolean(activeResult && now >= Date.parse(activeResult.expiresAt));
   const remainingSeconds =
     activeResult && !isExpired
@@ -454,7 +496,7 @@ function SourceWorkspace({
   const isEmptyHostList = Boolean(!hosts.isPending && !hosts.isError && hosts.data?.length === 0);
   const hasMultipleHosts = (hosts.data?.length ?? 0) > 1;
   const hasMultipleUsableHosts = availableHosts.length > 1;
-  const needsHostSelection = hasMultipleUsableHosts && !hostId && !automaticRtsp;
+  const needsHostSelection = kind === 'RTSP' && hasMultipleUsableHosts && !hostId && !automaticRtsp;
   const unavailableHosts = hosts.data?.filter((entry) => !entry.available) ?? [];
   const allCameraUnbound =
     unavailableHosts.length > 0 &&
@@ -923,7 +965,7 @@ function SourceWorkspace({
                     {t(selectedUnavailableKey)}
                   </p>
                 )}
-                {host?.available && caps && caps.applySupported === false && (
+                {(routeHost ?? host)?.capabilities?.applySupported === false && (
                   <p
                     role="status"
                     data-testid="camera-source-test-only-note"
@@ -932,11 +974,12 @@ function SourceWorkspace({
                     {t('cameraSource.testOnlyNote')}
                   </p>
                 )}
-                {host?.available && !supported && (
-                  <p role="status" className="text-sm text-amber-900">
-                    {t('cameraSource.unsupported')}
-                  </p>
-                )}
+                {(host?.available || (!hostId && localSource && hasAvailableHost)) &&
+                  !supported && (
+                    <p role="status" className="text-sm text-amber-900">
+                      {t('cameraSource.unsupported')}
+                    </p>
+                  )}
                 {supported && (
                   <div className="max-w-3xl space-y-2.5 border-t border-slate-200/80 pt-3">
                     {kind === 'WEBCAM' && (
@@ -953,18 +996,21 @@ function SourceWorkspace({
                         <select
                           id={`${id}-device`}
                           className={CAMERA_FIELD_STYLES.input}
-                          value={device}
-                          disabled={blocked || (caps?.webcams.length ?? 0) === 0}
-                          onChange={(e) => change(() => setDevice(e.target.value))}
+                          value={selectedSource?.value ?? ''}
+                          disabled={blocked || sourceOptions.length === 0}
+                          onChange={(e) =>
+                            change(() =>
+                              setDevice(
+                                sourceOptions.find((item) => item.value === e.target.value)?.key ??
+                                  '',
+                              ),
+                            )
+                          }
                         >
                           <option value="">{t('cameraSource.chooseDevice')}</option>
-                          {caps?.webcams.map((d) => (
-                            <option key={d.id} value={d.id}>
-                              {d.label}
-                            </option>
-                          ))}
+                          {sourceChoices}
                         </select>
-                        {host && caps && caps.webcams.length === 0 && (
+                        {sourceOptions.length === 0 && (
                           <p
                             role="status"
                             data-testid="camera-source-empty-devices"
@@ -989,18 +1035,21 @@ function SourceWorkspace({
                         <select
                           id={`${id}-asset`}
                           className={CAMERA_FIELD_STYLES.input}
-                          value={asset}
-                          disabled={blocked || (caps?.videos.length ?? 0) === 0}
-                          onChange={(e) => change(() => setAsset(e.target.value))}
+                          value={selectedSource?.value ?? ''}
+                          disabled={blocked || sourceOptions.length === 0}
+                          onChange={(e) =>
+                            change(() =>
+                              setAsset(
+                                sourceOptions.find((item) => item.value === e.target.value)?.key ??
+                                  '',
+                              ),
+                            )
+                          }
                         >
                           <option value="">{t('cameraSource.chooseVideo')}</option>
-                          {caps?.videos.map((d) => (
-                            <option key={d.id} value={d.id}>
-                              {d.label}
-                            </option>
-                          ))}
+                          {sourceChoices}
                         </select>
-                        {host && caps && caps.videos.length === 0 && (
+                        {sourceOptions.length === 0 && (
                           <p
                             role="status"
                             data-testid="camera-source-empty-videos"
