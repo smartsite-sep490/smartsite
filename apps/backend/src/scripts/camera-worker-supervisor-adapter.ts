@@ -133,6 +133,8 @@ export async function operatorSupervisorPorts(
         child.once('spawn', resolve);
         child.once('error', () => reject(new Error('Owned worker process could not start')));
       });
+      const closesWithinGrace = () =>
+        Promise.race([exited.then(() => true), delay(2000, false, { ref: false })]);
       return {
         exited,
         stop: async () => {
@@ -140,19 +142,18 @@ export async function operatorSupervisorPorts(
             await exited;
             return;
           }
-          if (process.platform === 'win32') {
-            forced = true;
-            if (!child.kill('SIGTERM')) throw new Error('Owned worker stop was not confirmed');
-          } else {
-            if (!child.kill('SIGINT')) throw new Error('Owned worker stop was not confirmed');
-            const deadline = Symbol();
-            if (
-              (await Promise.race([exited, delay(2000, deadline, { ref: false })])) === deadline
-            ) {
-              forced = true;
-              if (!child.kill('SIGKILL')) throw new Error('Owned worker stop was not confirmed');
-            }
+          const windows = process.platform === 'win32';
+          let signalled = child.kill(windows ? 'SIGTERM' : 'SIGINT');
+          if (windows) {
+            forced ||= signalled;
+          } else if (signalled) {
+            if (await closesWithinGrace()) return;
+            signalled = child.kill('SIGKILL');
+            forced ||= signalled;
           }
+          // The process can exit before kill returns while the close event is still pending.
+          if (!signalled && !(await closesWithinGrace()))
+            throw new Error('Owned worker stop was not confirmed');
           await exited;
         },
       };
