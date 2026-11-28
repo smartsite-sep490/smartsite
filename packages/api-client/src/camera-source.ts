@@ -1,4 +1,5 @@
 import type {
+  AutomaticRtspProbeResult,
   CameraSourceKind,
   CameraSourceDraft,
   SourceHost,
@@ -63,6 +64,7 @@ export function parseSourceHosts(value: unknown): SourceHost[] {
       id,
       label,
       available: true,
+      ...(h.automaticRtspProbeSupported === true && { automaticRtspProbeSupported: true }),
       capabilities: {
         sourceKinds: c.sourceKinds as CameraSourceKind[],
         webcams: items(c.webcams),
@@ -166,6 +168,14 @@ async function request(
   }
 }
 export interface CameraSourceClient {
+  probeAutomaticRtsp?(
+    apiUrl: string,
+    token: string,
+    siteId: string,
+    cameraId: string,
+    draft: Extract<CameraSourceDraft, { kind: 'RTSP' }>,
+    signal: AbortSignal,
+  ): Promise<AutomaticRtspProbeResult>;
   resume?(
     apiUrl: string,
     token: string,
@@ -202,6 +212,29 @@ export interface CameraSourceClient {
   ): Promise<SourceTestResult>;
 }
 export const cameraSourceClient: CameraSourceClient = {
+  probeAutomaticRtsp: async (api, token, site, camera, draft, signal) => {
+    const response = record(
+      await request(
+        api,
+        token,
+        `/sites/${encodeURIComponent(site)}/cameras/${encodeURIComponent(camera)}/source-hosts/probe`,
+        signal,
+        draft,
+      ),
+    );
+    const hostId = text(response.hostId);
+    const sourceRevision = response.sourceRevision;
+    const result = parseSourceTest(response.result);
+    if (
+      !/^[a-zA-Z0-9_-]+$/.test(hostId) ||
+      typeof sourceRevision !== 'number' ||
+      !Number.isSafeInteger(sourceRevision) ||
+      sourceRevision < 0 ||
+      result.sourceKind !== 'LIVE'
+    )
+      throw new SourceSetupError(502);
+    return { hostId, sourceRevision, result };
+  },
   resume: async (api, token, site, camera, host, command, signal) => {
     const r = record(
       await request(

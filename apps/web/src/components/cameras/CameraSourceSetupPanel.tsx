@@ -88,6 +88,10 @@ function SourceWorkspace({
     [password, setPassword] = useState('');
   const [pending, setPending] = useState(false),
     [result, setResult] = useState<SourceTestResult | null>(null);
+  const [automaticTarget, setAutomaticTarget] = useState<{
+    hostId: string;
+    sourceRevision: number;
+  } | null>(null);
   const [confirmApply, setConfirmApply] = useState(false);
   const [error, setError] = useState(''),
     [now, setNow] = useState(() => Date.now());
@@ -126,6 +130,17 @@ function SourceWorkspace({
     triggerResume,
   } = controller;
 
+  const automaticRtsp =
+    kind === 'RTSP' &&
+    !hostId &&
+    Boolean(
+      client.probeAutomaticRtsp &&
+      availableHosts.some((entry) => entry.automaticRtspProbeSupported),
+    );
+  const canApplyTestedSource = Boolean(
+    automaticTarget ?? (host?.available && caps?.applySupported),
+  );
+
   const isCameraInactive = camera.status === 'INACTIVE';
   const browserUplinkSupported = !hosts.isError && caps?.browserCameraSupported === true;
   const handleBrowserUplinkRevoked = useCallback(() => {
@@ -152,10 +167,9 @@ function SourceWorkspace({
       if (
         isCameraInactive ||
         hosts.isError ||
-        !host?.available ||
         !result ||
         result.sourceKind !== 'LIVE' ||
-        !caps?.applySupported ||
+        !canApplyTestedSource ||
         !client.apply ||
         resuming.isPending ||
         now >= Date.parse(result.expiresAt)
@@ -166,11 +180,11 @@ function SourceWorkspace({
         token,
         siteId,
         camera.id,
-        hostId,
+        automaticTarget?.hostId ?? hostId,
         {
           commandId: crypto.randomUUID(),
           receiptId: result.receiptId,
-          expectedRevision: caps.sourceRevision ?? 0,
+          expectedRevision: automaticTarget?.sourceRevision ?? caps?.sourceRevision ?? 0,
         },
         new AbortController().signal,
       );
@@ -222,12 +236,14 @@ function SourceWorkspace({
       operation.current.abort?.abort();
     }
   }, [hostAccessDenied]);
-  const supported = kind !== 'BROWSER' && host?.available && caps?.sourceKinds.includes(kind);
+  const supported =
+    automaticRtsp || (kind !== 'BROWSER' && host?.available && caps?.sourceKinds.includes(kind));
   const reset = () => {
     operation.current.version++;
     operation.current.abort?.abort();
     setPending(false);
     setResult(null);
+    setAutomaticTarget(null);
     setConfirmApply(false);
     setError('');
   };
@@ -271,16 +287,17 @@ function SourceWorkspace({
     operation.current.abort = abort;
     setPending(true);
     try {
-      const value = await client.probe(
-        apiUrl,
-        token,
-        siteId,
-        camera.id,
-        hostId,
-        draft,
-        abort.signal,
-      );
+      const automatic =
+        automaticRtsp && draft.kind === 'RTSP' && client.probeAutomaticRtsp
+          ? await client.probeAutomaticRtsp(apiUrl, token, siteId, camera.id, draft, abort.signal)
+          : null;
+      const value =
+        automatic?.result ??
+        (await client.probe(apiUrl, token, siteId, camera.id, hostId, draft, abort.signal));
       if (operation.current.version !== version || abort.signal.aborted) return;
+      if (automatic) {
+        setAutomaticTarget({ hostId: automatic.hostId, sourceRevision: automatic.sourceRevision });
+      }
       setResult(value);
       setNow(readNowMs());
     } catch (e) {
@@ -307,7 +324,8 @@ function SourceWorkspace({
       </section>
     );
   }
-  const activeResult = result && host?.available && !hosts.isError ? result : null;
+  const activeResult =
+    result && (automaticTarget || host?.available) && !hosts.isError ? result : null;
   const isExpired = Boolean(activeResult && now >= Date.parse(activeResult.expiresAt));
   const remainingSeconds =
     activeResult && !isExpired
@@ -436,7 +454,7 @@ function SourceWorkspace({
   const isEmptyHostList = Boolean(!hosts.isPending && !hosts.isError && hosts.data?.length === 0);
   const hasMultipleHosts = (hosts.data?.length ?? 0) > 1;
   const hasMultipleUsableHosts = availableHosts.length > 1;
-  const needsHostSelection = hasMultipleUsableHosts && !hostId;
+  const needsHostSelection = hasMultipleUsableHosts && !hostId && !automaticRtsp;
   const unavailableHosts = hosts.data?.filter((entry) => !entry.available) ?? [];
   const allCameraUnbound =
     unavailableHosts.length > 0 &&
@@ -510,7 +528,7 @@ function SourceWorkspace({
     activeResult.sourceKind === 'LIVE' &&
     !isCameraInactive &&
     !hosts.isError &&
-    caps?.applySupported &&
+    canApplyTestedSource &&
     canWrite &&
     !applying.isSuccess,
   );
@@ -1345,7 +1363,7 @@ function SourceWorkspace({
             )}
             {!isCameraInactive &&
               !hosts.isError &&
-              caps?.applySupported &&
+              canApplyTestedSource &&
               canWrite &&
               activeResult.sourceKind === 'LIVE' &&
               !applying.isSuccess && (

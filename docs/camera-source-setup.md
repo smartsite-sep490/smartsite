@@ -17,6 +17,16 @@ capabilities. Authentication is checked again after the upstream operation.
 Requests and responses are bounded, redirects refused, and cancellation propagated.
 The Web app uses the shared API client and shared source-setup DTOs.
 
+When multiple eligible hosts are available, the RTSP form can use
+`POST /api/v1/sites/:siteId/cameras/:cameraId/source-hosts/probe` with the same
+RTSP draft. The Backend attempts compatible, apply-capable hosts configured for
+the camera's Site within one request deadline. It returns `hostId`,
+`sourceRevision` and `result`. The apply command uses that host, revision and
+receipt together. Connection testing grants no activation or additional camera
+access. Web enables automatic testing only when the Backend advertises
+`automaticRtspProbeSupported` on an available host. An older Backend retains the
+existing explicit-source test flow.
+
 The workspace separates a host webcam/USB device, an IP camera with RTSP and
 separate credentials, an approved recorded video (REPLAY), and this browser's
 camera. The latter is explicitly unavailable until media ingestion is implemented.
