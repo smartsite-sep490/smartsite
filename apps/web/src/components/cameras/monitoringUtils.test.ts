@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import {
-  buildAiWebSocketUrl,
   getEffectiveDetections,
   getPpeItemDisplayState,
   getPpeResultState,
@@ -18,48 +17,6 @@ import {
 import type { VideoTestDetection } from './videoTestFixture';
 
 describe('monitoringUtils', () => {
-  describe('buildAiWebSocketUrl', () => {
-    it('returns error when token is missing and not in URL', () => {
-      const result = buildAiWebSocketUrl('ws://127.0.0.1:8000/ws/realtime', '');
-      expect(result.url).toBeNull();
-      expect(result.error).toContain('unavailable');
-      expect(result.error).not.toMatch(/token|VITE_|WebSocket/);
-    });
-
-    it('returns error when token is only whitespace and not in URL', () => {
-      const result = buildAiWebSocketUrl('ws://127.0.0.1:8000/ws/realtime', '   ');
-      expect(result.url).toBeNull();
-      expect(result.error).toContain('unavailable');
-      expect(result.error).not.toMatch(/token|VITE_|WebSocket/);
-    });
-
-    it('attaches token query param to bare WebSocket URL', () => {
-      const result = buildAiWebSocketUrl('ws://127.0.0.1:8000/ws/realtime', 'my-secret-token');
-      expect(result.error).toBeNull();
-      expect(result.url).toBe('ws://127.0.0.1:8000/ws/realtime?token=my-secret-token');
-    });
-
-    it('attaches token query param when URL already has query parameters', () => {
-      const result = buildAiWebSocketUrl(
-        'ws://127.0.0.1:8000/ws/realtime?camera=CAM-04',
-        'my-secret-token',
-      );
-      expect(result.error).toBeNull();
-      expect(result.url).toBe(
-        'ws://127.0.0.1:8000/ws/realtime?camera=CAM-04&token=my-secret-token',
-      );
-    });
-
-    it('uses existing token in URL if present', () => {
-      const result = buildAiWebSocketUrl(
-        'ws://127.0.0.1:8000/ws/realtime?token=embedded-token',
-        '',
-      );
-      expect(result.error).toBeNull();
-      expect(result.url).toBe('ws://127.0.0.1:8000/ws/realtime?token=embedded-token');
-    });
-  });
-
   describe('getEffectiveDetections', () => {
     const mockFixtureDetection: VideoTestDetection = {
       active: true,

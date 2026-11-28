@@ -44,7 +44,6 @@ import {
   type VideoTestTimeline,
 } from '../cameras/videoTestFixture';
 import {
-  buildAiWebSocketUrl,
   getEffectiveDetections,
   getPrimaryZoneDetection,
   getZoneEventRowKey,
@@ -302,29 +301,19 @@ function RestrictedZoneViewInner({
   const [containerSize, setContainerSize] = useState<Size2D>({ width: 829, height: 466 });
   const [fixtureNaturalSize, setVideoNaturalSize] = useState<Size2D>({ width: 1920, height: 1080 });
 
-  const rawUrl = import.meta.env.VITE_AI_WS_URL;
-  const aiWsToken =
-    import.meta.env.VITE_AI_BACKEND_SERVICE_TOKEN ??
-    import.meta.env.VITE_AI_WS_TOKEN ??
-    import.meta.env.VITE_AI_SERVICE_TOKEN ??
-    '';
-
-  const wsConfig = useMemo(() => {
-    return buildAiWebSocketUrl(rawUrl, aiWsToken);
-  }, [rawUrl, aiWsToken]);
-
+  // This standalone view uses recorded fixtures. Live cameras require a scoped Backend session.
   const {
     preview,
     connected: socketConnected,
     error: socketRuntimeError,
-  } = useRealtimePreview(linkedMonitoring ? null : wsConfig.url);
+  } = useRealtimePreview(null);
   const liveZoneDetections = preview?.frame.zoneDetections ?? null;
   const videoNaturalSize = useMemo(
     () =>
       preview ? { width: preview.frame.width, height: preview.frame.height } : fixtureNaturalSize,
     [preview, fixtureNaturalSize],
   );
-  const socketError = wsConfig.error ?? socketRuntimeError;
+  const socketError = socketRuntimeError;
 
   // Update clock every second
   useEffect(() => {

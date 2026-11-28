@@ -9,48 +9,6 @@ export interface Size2D {
 export type NormalizedPoint = [number, number];
 
 /**
- * Builds a WebSocket URL with an authentication token query parameter.
- * If the URL already contains a token query parameter, it is preserved.
- * Otherwise, the token from environment or argument is appended.
- * If no token is provided, returns an error.
- */
-export function buildAiWebSocketUrl(
-  rawUrl?: string,
-  token?: string,
-): { url: string | null; error: string | null } {
-  const base = rawUrl?.trim() || 'ws://127.0.0.1:8000/ws/realtime';
-
-  try {
-    const protoCheck = base.replace(/^ws:\/\//i, 'http://').replace(/^wss:\/\//i, 'https://');
-    const parsed = new URL(protoCheck);
-    const existingToken = parsed.searchParams.get('token');
-    if (existingToken && existingToken.trim().length > 0) {
-      return { url: base, error: null };
-    }
-  } catch {
-    if (/[?&]token=[^&]+/.test(base)) {
-      return { url: base, error: null };
-    }
-  }
-
-  const trimmedToken = token?.trim();
-  if (!trimmedToken) {
-    return {
-      url: null,
-      get error() {
-        return tr('errors.cameraUnavailable');
-      },
-    };
-  }
-
-  const separator = base.includes('?') ? '&' : '?';
-  return {
-    url: `${base}${separator}token=${encodeURIComponent(trimmedToken)}`,
-    error: null,
-  };
-}
-
-/**
  * Separates socket offline state (null) from live empty detections ([]).
  * When live detections is empty array, it represents a valid empty live frame
  * and must NOT fall back to historical/test timeline fixtures.
