@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { ChildProcess } from 'node:child_process';
 import { test } from 'node:test';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import {
   workerRuntimeCommand,
   operatorSupervisorPorts,
@@ -21,6 +22,31 @@ const context = {
   credentialFile: path.join(root, 'fresh.json'),
   outboxPath: path.join(root, 'retained.sqlite3'),
 };
+
+test('worker stop confirms an exit already in progress when the signal could not be sent', async (t) => {
+  const dir = await mkdtemp(path.join(root, 'supervisor-stop-race-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const manifest = path.join(dir, 'manifest.json');
+  const credential = path.join(dir, 'credential.json');
+  await writeFile(manifest, '{}');
+  await writeFile(credential, '{}');
+  const prototype = ChildProcess.prototype as ChildProcess & { spawn(): void };
+  t.mock.method(prototype, 'spawn', function (this: ChildProcess) {
+    process.nextTick(() => this.emit('spawn'));
+  });
+  const kill = t.mock.method(ChildProcess.prototype, 'kill', function (this: ChildProcess) {
+    setImmediate(() => this.emit('close', 0, null));
+    return false;
+  });
+  const ports = await operatorSupervisorPorts(
+    { ...input, pythonExecutable: process.execPath, manifestFile: manifest, workingDirectory: dir },
+    {},
+  );
+  const worker = await ports.launch({ ...context, credentialFile: credential });
+  await worker.stop();
+  assert.equal(kill.mock.callCount(), 1);
+  assert.deepEqual(await worker.exited, { code: 0, termination: 'EXITED' });
+});
 
 test('fixed isolated runtime command binds camera/outbox and never passes issuer env', () => {
   const command = workerRuntimeCommand(input, context, {
