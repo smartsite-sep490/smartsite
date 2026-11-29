@@ -5,11 +5,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -
 RUN npm install --global pnpm@12.4.2
 WORKDIR /workspace
 
-FROM base AS build
+FROM base AS compile
 COPY . .
 RUN pnpm --filter @smartsite/contracts --filter @smartsite/backend install --frozen-lockfile
 RUN pnpm --filter @smartsite/contracts build
 RUN pnpm --filter @smartsite/backend build
+
+# Review tooling can build Linux runtime bytes; the final image still requires the reviewed artifact.
+FROM compile AS build
 RUN node scripts/package-mf06-release.mjs infra/releases/mf06-reviewed-manifest.json /tmp/mf06-reviewed-release
 
 FROM base AS dependencies

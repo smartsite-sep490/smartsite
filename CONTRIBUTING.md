@@ -14,6 +14,14 @@ Cả nhóm làm xuyên Web, Backend, Mobile và AI. Chọn người thực hiệ
 
 CI ứng dụng chạy lint, typecheck, tests, build/export và Docker smoke. Trước PR chạy `pnpm check`, `pnpm peers check` và các bước tích hợp liên quan. Không gọi API trả phí trong tests; báo rõ phần chưa kiểm thử trên thiết bị/GPU.
 
+PR chỉ chạy các workspace bị ảnh hưởng và bên phụ thuộc: sửa Web/Backend/Mobile
+thì chạy phần tương ứng; sửa API client chạy thêm Web/Mobile; sửa contracts chạy
+cả ba. Thay đổi lockfile, cấu hình chung hoặc file chưa phân loại chạy đầy đủ.
+PR chỉ sửa tài liệu thông thường bỏ các job ứng dụng. Main và chạy thủ công luôn
+kiểm tra đầy đủ. Check tổng `verify` chỉ đạt khi mọi job đã chọn đều thành công;
+job cần chạy mà bị bỏ qua hoặc hủy không được xem là đạt. `pnpm check` ở local
+vẫn kiểm tra toàn dự án.
+
 Với Organization Free và repo private, quy tắc review ở trên là quy ước nhóm; không khẳng định GitHub đang cưỡng chế protected branch. Xem [tài liệu GitHub về protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
 
 ## Trước khi commit

@@ -25,6 +25,31 @@ to pass the build, set review flags without reviewing writer changes, disable th
 worker, or rewrite history. The deploy script explicitly stops before rollout if
 the service still uses a different manifest pin.
 
+The general migration registration now lives in `apps/backend/src/database/migrations.ts`,
+outside the MF06 pin inventory. `typeorm.options.ts` remains pinned and owns the
+connection policy; `typeorm.migration-profile.ts` and the reviewed MF06 migration
+bodies remain pinned. Registering an unrelated application migration therefore
+does not change the reviewed policy bytes. General migrations still require
+review and PostgreSQL integration tests; this manifest is not a checksum of the
+entire migration closure. Do not add the general registration file to the MF06
+inventory, which would recreate the coupling.
+
+`node scripts/package-mf06-release.mjs --check-source infra/releases/mf06-reviewed-manifest.json`
+checks source pins without a compiled runtime or writing an artifact. Packaging
+checks source and runtime bytes again and reports the path and both hashes on a
+mismatch. It never generates operational review provenance. The Docker `compile`
+target can produce Linux runtime bytes for review; it is not a deployable release.
+
+The registration extraction itself changes a pinned source/runtime file once.
+Until reviewed replacement pins and a real immutable source commit are supplied,
+the previous manifest deliberately remains unchanged and Backend packaging fails
+closed. A hash proposal is not an `OPERATIONAL_REVIEWED` replacement. Rehearse on
+a disposable database with an existing epoch: use the actual previous epoch for
+authenticated rollover, verify its receipt, and verify a wrong previous epoch is
+rejected. Keep the production manifest-change guard and complete the existing
+operator rollout before automatic promotion; never invent a commit or silently
+reuse the old manifest identity for changed policy bytes.
+
 For the initial transition from the former private image overlay, retain the old
 image and database backup, apply reviewed compatible forward migrations, drain
 old worker jobs, execute `dist/scripts/activate-authority-cutover.js` using the
