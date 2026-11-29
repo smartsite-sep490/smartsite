@@ -1,0 +1,17 @@
+name: Install workspace dependencies
+description: Use the repository Node/pnpm versions and cache the pnpm store
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+      with:
+        node-version-file: .node-version
+    - shell: bash
+      run: npm install --global "$(node -p 'require("./package.json").packageManager')"
+    - uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+      with:
+        node-version-file: .node-version
+        cache: pnpm
+        cache-dependency-path: pnpm-lock.yaml
+    - shell: bash
+      run: pnpm install --frozen-lockfile
