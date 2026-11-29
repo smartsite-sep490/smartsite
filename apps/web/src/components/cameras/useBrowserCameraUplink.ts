@@ -58,6 +58,9 @@ export interface UseBrowserCameraUplinkOptions {
 }
 
 export interface BrowserCameraUplinkController {
+  stream?: MediaStream | null;
+  transportOwned?: boolean;
+  blockedByActiveCapture?: boolean;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   phase: BrowserCameraUplinkPhase;
   issue: BrowserCameraUplinkIssue;
@@ -105,6 +108,7 @@ export function useBrowserCameraUplink({
   const scopeResetNeededRef = useRef(false);
 
   const [phase, setPhase] = useState<BrowserCameraUplinkPhase>('idle');
+  const [stream, setStream] = useState<MediaStream | null>(null);
   const [issue, setIssue] = useState<BrowserCameraUplinkIssue>(null);
   const [devices, setDevices] = useState<BrowserCameraDevice[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
@@ -150,6 +154,7 @@ export function useBrowserCameraUplink({
     }
     trackEndedListenerRef.current = null;
     streamRef.current = null;
+    setStream(null);
     const targetVideo = videoRef.current ?? attachedVideoRef.current;
     attachedVideoRef.current = null;
     releaseBrowserCameraStream(currentStream, targetVideo);
@@ -412,6 +417,7 @@ export function useBrowserCameraUplink({
       }
 
       streamRef.current = stream;
+      setStream(stream);
       const video = videoRef.current;
       if (video) {
         video.srcObject = stream;
@@ -603,7 +609,7 @@ export function useBrowserCameraUplink({
   useEffect(() => {
     const onPageHide = () => {
       if (!leaseRef.current && !streamRef.current && !startingRef.current) return;
-      void teardownAndNotifyStop('PAGE_HIDDEN', true);
+      void teardownAndNotifyStop('PAGE_HIDDEN', true, 'stopped', null);
     };
     window.addEventListener('pagehide', onPageHide);
     return () => {
@@ -616,6 +622,7 @@ export function useBrowserCameraUplink({
     if (scopeResetNeededRef.current) {
       scopeResetNeededRef.current = false;
       void Promise.resolve().then(() => {
+        setStream(null);
         setPhase((current) =>
           current === 'starting' || current === 'uploading' || current === 'stopping'
             ? 'stopped'
@@ -692,6 +699,7 @@ export function useBrowserCameraUplink({
     !canWrite || !supported || cameraInactive ? null : issue;
 
   return {
+    stream,
     videoRef,
     phase: effectivePhase,
     issue: effectiveIssue,
