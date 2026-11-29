@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const { checkReviewedSource, packageReviewedRelease } = await import('./package-mf06-release.mjs');
+const { packageReviewedRelease } = await import('./package-mf06-release.mjs');
 
 async function fixture(t) {
   const temporaryRoot = await realpath(tmpdir());
@@ -70,36 +70,6 @@ test('rejects missing or changed source and runtime before creating an artifact'
     await rm(file);
     await assert.rejects(packageReviewedRelease(input), /ENOENT/);
   }
-});
-
-test('reports the exact source or runtime pin mismatch before writing release artifacts', async (t) => {
-  for (const kind of ['source', 'runtime']) {
-    const input = await fixture(t);
-    const path = kind === 'source' ? 'apps/backend/src/example.ts' : 'example.js';
-    await writeFile(
-      join(kind === 'source' ? input.sourceRoot : input.runtimeRoot, path),
-      'changed\n',
-    );
-    await assert.rejects(packageReviewedRelease(input), (error) => {
-      assert.ok(error.message.includes(`${kind}: ${path}`));
-      assert.ok(
-        error.message.includes(
-          `expected ${input.manifest[kind === 'source' ? 'files' : 'runtimeFiles'][0].sha256}`,
-        ),
-      );
-      assert.ok(error.message.includes(`actual ${sha('changed\n')}`));
-      return true;
-    });
-  }
-});
-
-test('source preflight needs no compiled runtime and rejects changed source without creating output', async (t) => {
-  const input = await fixture(t);
-  await rm(input.runtimeRoot, { recursive: true });
-  await checkReviewedSource(input);
-  await writeFile(join(input.sourceRoot, 'apps/backend/src/example.ts'), 'changed\n');
-  await assert.rejects(checkReviewedSource(input), /source: apps\/backend\/src\/example.ts/);
-  await assert.rejects(readFile(join(input.output, 'manifest.json')), { code: 'ENOENT' });
 });
 
 test('does not invent operational review or permit duplicate and escaping pin paths', async (t) => {

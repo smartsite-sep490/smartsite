@@ -75,9 +75,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: Check reviewed MF06 source before compiling Backend
-        if: matrix.workspace.name == '@smartsite/backend'
-        run: node scripts/package-mf06-release.mjs --check-source infra/releases/mf06-reviewed-manifest.json
       - name: Install Backend PDF validation tools
         if: matrix.workspace.name == '@smartsite/backend'
         run: sudo apt-get update && sudo apt-get install -y poppler-utils

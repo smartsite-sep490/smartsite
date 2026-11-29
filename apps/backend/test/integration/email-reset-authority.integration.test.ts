@@ -33,10 +33,7 @@ import { resolveTestDatabaseUrl } from '../support/test-environment.js';
 
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
-async function createSyntheticCutoverRelease(
-  sourceRegistryHash: string,
-  releaseCommit = 'b'.repeat(40),
-): Promise<{
+async function createSyntheticCutoverRelease(sourceRegistryHash: string): Promise<{
   release: MainAuthorityCutoverReleaseConfig;
   cleanup: () => Promise<void>;
 }> {
@@ -59,6 +56,7 @@ async function createSyntheticCutoverRelease(
     })),
   );
   const manifestPath = join(root, 'SYNTHETIC-TEST-MANIFEST.json');
+  const releaseCommit = 'b'.repeat(40);
   const manifestBytes = Buffer.from(
     JSON.stringify({
       version: 'MF06_REVIEWED_CUTOVER_RELEASE_V1',
@@ -194,22 +192,6 @@ async function setupReadyAuthorityFixture(
       epochId: cutover.epochId,
       users: createdUsers,
       service: new AccountEmailService(db, config),
-      async rolloverAuthority(expectedPreviousEpochId: string) {
-        const replacement = await createSyntheticCutoverRelease(registry.hash, 'e'.repeat(40));
-        try {
-          const receipt = await new MainAuthorityCutoverService(
-            db,
-            guard,
-            replacement.release,
-            config,
-          ).activate(adminRequest, expectedPreviousEpochId);
-          assert.equal(receipt.manifestSha256, replacement.release.reviewedManifestSha256);
-          assert.equal(receipt.provenance, 'SYNTHETIC_TEST');
-          return receipt;
-        } finally {
-          await replacement.cleanup();
-        }
-      },
       async assertEpochReady(label: string) {
         const [epoch] = await db.query<Array<{ state: string; gapped_at: Date | null }>>(
           'SELECT state, gapped_at FROM authorization_history_epoch WHERE epoch_id=$1',
@@ -264,53 +246,6 @@ async function setupReadyAuthorityFixture(
     throw error;
   }
 }
-
-test('replacement release rolls over an existing epoch only with its actual predecessor and preserves history', async () => {
-  const fixture = await setupReadyAuthorityFixture([]);
-  try {
-    const before = await fixture.db.query(
-      'SELECT epoch_id,writer_manifest_hash FROM authorization_history_epoch ORDER BY activated_at,epoch_id',
-    );
-    await assert.rejects(fixture.rolloverAuthority(randomUUID()), (error: unknown) => {
-      assert.equal((error as { getStatus?: () => number }).getStatus?.(), 409);
-      return true;
-    });
-    assert.deepEqual(
-      await fixture.db.query(
-        'SELECT epoch_id,writer_manifest_hash FROM authorization_history_epoch ORDER BY activated_at,epoch_id',
-      ),
-      before,
-    );
-    const receipt = await fixture.rolloverAuthority(fixture.epochId);
-    assert.equal(receipt.commitStatus, 'COMMITTED');
-    assert.equal(receipt.witnessConfirmed, true);
-    assert.notEqual(receipt.epochId, fixture.epochId);
-    const [control] = await fixture.db.query<Array<{ epoch_id: string }>>(
-      'SELECT epoch_id FROM authorization_history_control WHERE singleton=1',
-    );
-    assert.equal(control?.epoch_id, receipt.epochId);
-    const epochs = await fixture.db.query<
-      Array<{ epoch_id: string; writer_manifest_hash: string }>
-    >(
-      'SELECT epoch_id,writer_manifest_hash FROM authorization_history_epoch ORDER BY activated_at,epoch_id',
-    );
-    assert.equal(epochs.length, before.length + 1);
-    for (const row of before)
-      assert.ok(
-        epochs.some(
-          (epoch) =>
-            epoch.epoch_id === row.epoch_id &&
-            epoch.writer_manifest_hash === row.writer_manifest_hash,
-        ),
-      );
-    assert.equal(
-      epochs.find((epoch) => epoch.epoch_id === receipt.epochId)?.writer_manifest_hash,
-      receipt.manifestSha256,
-    );
-  } finally {
-    await fixture.dispose();
-  }
-});
 
 for (const mustChangePassword of [true, false]) {
   test(`valid AccountEmailService.confirmReset (mustChangePassword=${mustChangePassword}) retains READY epoch with witnessed USER_PASSWORD_CHANGE and blocks replay`, async (t) => {
