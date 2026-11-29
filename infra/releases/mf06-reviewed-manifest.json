@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "85abb863aad9d54c0021069804265f4f70ff6b87",
+  "releaseCommit": "7a5ce4d067d8ce4cf5dcc9a22bf1c932eb32ae2d",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -47,7 +47,7 @@
     },
     {
       "path": "apps/backend/src/config/environment.ts",
-      "sha256": "f4b36851ac4f923b31a4b3f61bd521193b2314daf7bcfc79d4994844cc1e32bb"
+      "sha256": "40117847ded42b59237d9c2ef2e03fb40143038d739df954daca86a62fa747c2"
     },
     {
       "path": "apps/backend/src/config/mf06-worker-environment.ts",
@@ -99,7 +99,7 @@
     },
     {
       "path": "apps/backend/src/database/typeorm.options.ts",
-      "sha256": "d8ef0fe34e5aa60d73521f885f2584ba17803146f97368f9d10f6e31ffd5dac9"
+      "sha256": "8407beed267dc389ec49bd2c51fff413df3ad825435d2f53ff584019be8042b8"
     },
     {
       "path": "apps/backend/src/integrations/ai/tracked-frame-storage.ts",
@@ -445,7 +445,7 @@
     },
     {
       "path": "database/typeorm.options.js",
-      "sha256": "7f3c2682f1d44ea80ea2cb7adc4697fdd6e6b662928fcd1adfd11abdfd42784f"
+      "sha256": "c559296facf2f5d58b232ee7356c3ca8300743e8f7bf356f4abd548e663f22aa"
     },
     {
       "path": "database/typeorm.migration-profile.js",
@@ -709,7 +709,7 @@
     },
     {
       "path": "config/environment.js",
-      "sha256": "5c543a9059738005692e6342c3bd57eae68caee6d2b80d1de4a94aa009971fc6"
+      "sha256": "20a9ac0c0aae46f55171af1af8e0fe14783aa1e60900ad3696e175b9e7f72cff"
     },
     {
       "path": "config/mf06-worker-environment.js",
