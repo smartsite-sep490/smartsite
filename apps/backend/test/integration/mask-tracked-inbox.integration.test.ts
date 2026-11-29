@@ -10,6 +10,11 @@ import { TrackedEpisodeFrameQuery } from '../../src/modules/safety/alerts/tracke
 import { test } from 'node:test';
 import { computeCanonicalPayloadHash } from '@smartsite/contracts';
 import { JwtService } from '@nestjs/jwt';
+import { Module, type INestApplication } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import { DataSource } from 'typeorm';
+import { TrackedFrameRuntimeModule } from '../../src/integrations/ai/tracked-frame-runtime.module.js';
 import { AuthClientType } from '../../src/database/entities/auth-session.entity.js';
 import { AuthService } from '../../src/modules/auth/auth.service.js';
 import { AuthTokenService } from '../../src/modules/auth/auth-token.service.js';
@@ -30,9 +35,13 @@ import { createIsolatedTestDatabase } from '../support/isolated-test-database.js
 import { resolveTestDatabaseUrl } from '../support/test-environment.js';
 import { seedTrackedFrameFixture } from '../support/tracked-frame-fixture.js';
 
-test('v1.8 Mask and hard hat share one episode and one Safety Officer inbox revision', async () => {
+@Module({})
+class RuntimeDependencies {}
+
+test('v1.8 worker HTTP intake retains one Mask and hard hat episode for the Safety Officer', async () => {
   const owned = createIsolatedTestDatabase();
   const db = owned.dataSource;
+  let app: INestApplication | undefined;
   db.setOptions(
     buildMigrationOptions(
       { DATABASE_URL: resolveTestDatabaseUrl() },
@@ -184,10 +193,64 @@ test('v1.8 Mask and hard hat share one episode and one Safety Officer inbox revi
     );
     await assert.rejects(store.store(db, event, f.context, generation.secret), rejectsWith(503));
     await assert.rejects(store.store(db, event, context, 'x'.repeat(43)), rejectsWith(401));
-    await store.store(db, event, context, generation.secret);
+    const serviceToken = 'synthetic-mask-integration-service-token';
+    const runtime = await Test.createTestingModule({
+      imports: [
+        {
+          module: RuntimeDependencies,
+          global: true,
+          providers: [
+            { provide: DataSource, useValue: db },
+            {
+              provide: ConfigService,
+              useValue: createTestConfig({ SMARTSITE_AI_SERVICE_TOKEN: serviceToken }),
+            },
+          ],
+          exports: [DataSource, ConfigService],
+        },
+        TrackedFrameRuntimeModule.register({
+          profile,
+          pending: {
+            pendingTtlMs: 30_000,
+            maxPendingFrames: 16,
+            maxPendingParts: 32,
+            maxPendingPayloadBytes: 100_000,
+          },
+          heads: {
+            firstFramePolicy: 'FIRST_COMMITTED_CAPTURE',
+            maxCaptureGapMs: 10_000,
+            maxSourceSequenceGap: '1',
+            maxSegmentRows: 32,
+          },
+          recovery: { intervalMs: 30_000, maxFramesPerCamera: 4 },
+          maxRecipients: 4,
+        }),
+      ],
+    }).compile();
+    app = runtime.createNestApplication({ logger: false });
+    await app.listen(0, '127.0.0.1');
+    const origin = await app.getUrl();
+    const headers = {
+      authorization: 'Bearer ' + serviceToken,
+      'x-worker-generation-secret': generation.secret,
+      'content-type': 'application/json',
+    };
+    const upload = (requestHeaders: typeof headers) =>
+      fetch(origin + '/integrations/ai/tracked-parts', {
+        method: 'POST',
+        headers: requestHeaders,
+        body: JSON.stringify({ schemaVersion: '1.0.0', event, context }),
+      });
+    assert.equal((await upload({ ...headers, authorization: 'Bearer wrong' })).status, 401);
+    const received = await upload(headers);
+    assert.equal(received.status, 200);
+    assert.equal(((await received.json()) as { kind: string }).kind, 'RAW_STORED');
     await admission.process(db, locator, generation.secret);
     await admission.process(db, locator, generation.secret);
 
+    const resultPath = `/integrations/ai/cameras/${locator.cameraId}/generations/${locator.generationId}/sessions/${locator.streamSessionId}/tracked-frames/${locator.frameId}/result`;
+    const result = await fetch(origin + resultPath, { headers });
+    assert.equal(result.status, 200);
     const repeat = {
       ...event,
       ...f.event(0, 1, '1'),
@@ -287,6 +350,7 @@ test('v1.8 Mask and hard hat share one episode and one Safety Officer inbox revi
       await rmdir(root);
     }
   } finally {
+    if (app) await app.close();
     await owned.dispose();
   }
 });
