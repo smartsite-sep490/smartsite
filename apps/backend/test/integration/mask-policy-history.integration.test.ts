@@ -10,6 +10,7 @@ import { readHistoricalIssuedCameraBundleInTransaction } from '../../src/modules
 import { readStoredCameraPolicyBundle } from '../../src/modules/cameras/camera-policy-bundle-reader.js';
 import { resolveIssuedPpeLocation } from '../../src/modules/cameras/camera-ppe-location.js';
 import { PublicHttpException } from '../../src/common/http/public-http-exception.js';
+import { AlertCandidateEvaluator } from '../../src/modules/safety/alerts/alert-candidate-evaluator.js';
 import { createIsolatedTestDatabase } from '../support/isolated-test-database.js';
 import { resolveTestDatabaseUrl } from '../support/test-environment.js';
 import { seedTrackedFrameFixture } from '../support/tracked-frame-fixture.js';
@@ -144,6 +145,89 @@ test('v2.1 reads the exact historical camera and region policies in PostgreSQL',
       ],
     });
     assert.equal(resolve({ ...inside, y2: Number.NaN }), undefined);
+
+    const original = fixture.event();
+    const maskRegion = retained.regions[0]!;
+    const event = {
+      ...original,
+      schemaVersion: '1.8.0',
+      observations: [
+        { type: 'PERSON', trackId: 1, boundingBox: inside },
+        { type: 'PERSON', trackId: 2, boundingBox: outside },
+        {
+          type: 'PPE',
+          trackId: 1,
+          ppeItem: 'MASK',
+          status: 'MISSING',
+          regionId: maskRegion.regionId,
+          geometryVersion: maskRegion.geometryVersion,
+        },
+        {
+          type: 'PPE',
+          trackId: 1,
+          ppeItem: 'HARD_HAT',
+          status: 'MISSING',
+          regionId: maskRegion.regionId,
+          geometryVersion: maskRegion.geometryVersion,
+        },
+        { type: 'PPE', trackId: 2, scope: 'CAMERA', ppeItem: 'HARD_HAT', status: 'MISSING' },
+        { type: 'PPE', trackId: 2, scope: 'CAMERA', ppeItem: 'MASK', status: 'MISSING' },
+      ],
+      continuity: {
+        ...original.continuity,
+        subjects: [0, 1].map((personObservationIndex) => ({
+          personObservationIndex,
+          segmentId: randomUUID(),
+          link: { kind: 'START', reason: 'INITIAL' },
+        })),
+      },
+    };
+    const evaluator = new AlertCandidateEvaluator();
+    const evaluate = (
+      payload: unknown,
+    ): Array<{ candidateSubtype: string; trackId: number; zoneId?: string }> =>
+      Reflect.apply(Reflect.get(evaluator, 'evaluateTrackedPpeV18'), evaluator, [
+        payload,
+        retained,
+      ]);
+    assert.deepEqual(
+      evaluate(event).map(({ candidateSubtype, trackId, zoneId }) => ({
+        candidateSubtype,
+        trackId,
+        zoneId,
+      })),
+      [
+        { candidateSubtype: 'PPE_MASK_MISSING', trackId: 1, zoneId: maskRegion.zoneId },
+        { candidateSubtype: 'PPE_HARD_HAT_MISSING', trackId: 2, zoneId: undefined },
+        { candidateSubtype: 'PPE_MASK_MISSING', trackId: 2, zoneId: undefined },
+      ],
+    );
+    for (const changedMask of [
+      { status: 'PRESENT' },
+      { geometryVersion: maskRegion.geometryVersion + 1 },
+    ]) {
+      const candidates = evaluate({
+        ...event,
+        observations: event.observations.map((item, index) =>
+          index === 2 ? { ...item, ...changedMask } : item,
+        ),
+      });
+      assert.equal(
+        candidates.some((candidate) => candidate.trackId === 1),
+        false,
+      );
+      assert.equal(candidates.filter((candidate) => candidate.trackId === 2).length, 2);
+    }
+    assert.throws(() => evaluate({ ...event, schemaVersion: '1.7.0' }));
+    assert.throws(() => evaluate({ ...event, cameraExternalId: 'wrong-camera' }));
+    assert.throws(() =>
+      evaluate({
+        ...event,
+        observations: event.observations.map((item, index) =>
+          index === 2 ? { ...item, trackId: 99 } : item,
+        ),
+      }),
+    );
     assert.equal(await read({ ...requested, siteId: randomUUID() }), undefined);
     assert.equal(await read({ ...requested, viewRevision: 2 }), undefined);
     assert.equal(await read({ ...requested, bundleSha256: 'b'.repeat(64) }), undefined);

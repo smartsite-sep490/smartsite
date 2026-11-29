@@ -1,5 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import type { PpeItem } from '@smartsite/contracts';
+import { validateTrackedMaskPpeEvent, type PpeItem } from '@smartsite/contracts';
+import type {
+  CameraPolicyConfigurationBundleV21,
+  CameraPolicyPpeItemV21,
+} from '@smartsite/contracts/camera-policy-configuration-bundle-v21';
+import { resolveIssuedPpeLocation } from '../../cameras/camera-ppe-location.js';
 import type { ResolvedObservationContext } from '../../zones/observation-context-resolver.service.js';
 import { ZoneAuthorizationService } from '../../zones/zone-authorization.service.js';
 import type { ZoneAuthorizationResult } from '../../zones/zone-authorization.interface.js';
@@ -12,6 +17,7 @@ export interface AlertCandidate {
     | 'PPE_GLOVES_MISSING'
     | 'PPE_BOOTS_MISSING'
     | 'PPE_GOGGLES_MISSING'
+    | 'PPE_MASK_MISSING'
     | 'ZONE_ENTRY_PROHIBITED'
     | 'ZONE_ENTRY_AUTHORIZATION_UNAVAILABLE'
     | 'ZONE_ENTRY_UNAUTHORIZED';
@@ -33,16 +39,16 @@ export interface PersonObservation {
   boundingBox?: Record<string, unknown>;
 }
 
-interface PpeObservationFields {
+interface PpeObservationFields<Item extends string> {
   type: 'PPE';
   trackId: number;
-  ppeItem: PpeItem;
+  ppeItem: Item;
   status: 'PRESENT' | 'MISSING';
   confidence?: number;
   boundingBox?: Record<string, unknown>;
 }
 
-export type PpeObservation = PpeObservationFields &
+export type PpeObservation<Item extends string = PpeItem> = PpeObservationFields<Item> &
   (
     | { scope?: never; regionId: string; geometryVersion: number }
     | { scope: 'CAMERA'; regionId?: never; geometryVersion?: never }
@@ -65,16 +71,17 @@ export interface IdentityCandidateObservation {
   qualityScore?: number;
 }
 
-export type Observation =
-  PersonObservation | PpeObservation | ZoneEntryObservation | IdentityCandidateObservation;
+export type Observation<Item extends string = PpeItem> =
+  PersonObservation | PpeObservation<Item> | ZoneEntryObservation | IdentityCandidateObservation;
 
-const PPE_MISSING_SUBTYPES: Record<PpeItem, AlertCandidate['candidateSubtype']> = {
+const PPE_MISSING_SUBTYPES = {
   HARD_HAT: 'PPE_HARD_HAT_MISSING',
   SAFETY_VEST: 'PPE_SAFETY_VEST_MISSING',
   GLOVES: 'PPE_GLOVES_MISSING',
   BOOTS: 'PPE_BOOTS_MISSING',
   GOGGLES: 'PPE_GOGGLES_MISSING',
-};
+} as const satisfies Record<PpeItem, AlertCandidate['candidateSubtype']>;
+const PPE_V18_MISSING_SUBTYPES = { ...PPE_MISSING_SUBTYPES, MASK: 'PPE_MASK_MISSING' } as const;
 
 export interface EvaluationEvent {
   streamSessionId: string;
@@ -107,7 +114,7 @@ type IdentityEvidence = Pick<
 
 /** Summarize one event only; conflicting claims never select a Worker by input order. */
 export function summarizeIdentityEvidenceByTrack(
-  observations: readonly Observation[],
+  observations: readonly Observation<CameraPolicyPpeItemV21>[],
 ): Map<number, IdentityEvidence> {
   const groups = new Map<number, IdentityCandidateObservation[]>();
   for (const observation of observations) {
@@ -178,11 +185,109 @@ export function buildGroupingKey(
   return `${candidateSubtype}:${cameraId}:${streamSessionId}:${zoneId ?? 'none'}:${trackId}`;
 }
 
+function buildPpeCandidate(
+  observation: PpeObservation<CameraPolicyPpeItemV21>,
+  candidateSubtype: AlertCandidate['candidateSubtype'],
+  cameraId: string,
+  streamSessionId: string,
+  zoneId: string | undefined,
+  identity: IdentityEvidence | undefined,
+): AlertCandidate {
+  return {
+    alertType: 'PPE_VIOLATION',
+    candidateSubtype,
+    cameraId,
+    streamSessionId,
+    zoneId,
+    trackId: observation.trackId,
+    groupingKey: buildGroupingKey(
+      candidateSubtype,
+      cameraId,
+      streamSessionId,
+      zoneId,
+      observation.trackId,
+    ),
+    candidateWorkerId: identity?.candidateWorkerId,
+    identitySimilarityScore: identity?.similarityScore,
+    identityQualityScore: identity?.qualityScore,
+    details: {
+      ppeItem: observation.ppeItem,
+      regionId: observation.regionId,
+      geometryVersion: observation.geometryVersion,
+      confidence: observation.confidence,
+      boundingBox: observation.boundingBox,
+    },
+  };
+}
+
 @Injectable()
 export class AlertCandidateEvaluator {
   constructor(
     private readonly zoneAuthService: ZoneAuthorizationService = new ZoneAuthorizationService(),
   ) {}
+
+  /** Evaluates only tracked v1.8 PPE against its authenticated, retained v2.1 issuance. */
+  evaluateTrackedPpeV18(
+    raw: unknown,
+    bundle: CameraPolicyConfigurationBundleV21,
+  ): AlertCandidate[] {
+    if (!validateTrackedMaskPpeEvent(raw).isValid || bundle.schemaVersion !== '2.1.0')
+      throw new Error('Invalid tracked v1.8 PPE input');
+    const event = raw as {
+      cameraExternalId: string;
+      streamSessionId: string;
+      observations: Observation<CameraPolicyPpeItemV21>[];
+      continuity: { coverage: { status: string } };
+    };
+    if (event.cameraExternalId !== bundle.cameraExternalId)
+      throw new Error('Mismatched tracked v1.8 PPE camera');
+    if (event.continuity.coverage.status !== 'COMPLETE') return [];
+
+    const locations = new Map(
+      event.observations
+        .filter((observation) => observation.type === 'PERSON')
+        .map((person) => [person.trackId, resolveIssuedPpeLocation(bundle, person.boundingBox)]),
+    );
+    const identities = summarizeIdentityEvidenceByTrack(event.observations);
+    const candidates = new Map<string, AlertCandidate>();
+    for (const observation of event.observations) {
+      if (observation.type !== 'PPE' || observation.status !== 'MISSING') continue;
+      const location = locations.get(observation.trackId);
+      if (!location) continue;
+
+      let zoneId: string | undefined;
+      if (observation.scope === 'CAMERA') {
+        if (
+          location.policy.scope !== 'CAMERA' ||
+          !location.policy.requiredPpe.includes(observation.ppeItem)
+        )
+          continue;
+      } else {
+        const regionIndex = location.regions.findIndex(
+          (region) =>
+            region.regionId === observation.regionId.toLowerCase() &&
+            region.geometryVersion === observation.geometryVersion,
+        );
+        const binding = location.policy.contributions.find(
+          (entry) => entry.bindingIndex === regionIndex,
+        );
+        if (regionIndex < 0 || !binding?.requiredPpe.includes(observation.ppeItem)) continue;
+        zoneId = location.regions[regionIndex]!.zoneId;
+      }
+
+      if (!Object.hasOwn(PPE_V18_MISSING_SUBTYPES, observation.ppeItem)) continue;
+      const candidate = buildPpeCandidate(
+        observation,
+        PPE_V18_MISSING_SUBTYPES[observation.ppeItem],
+        bundle.cameraId,
+        event.streamSessionId,
+        zoneId,
+        identities.get(observation.trackId),
+      );
+      if (!candidates.has(candidate.groupingKey)) candidates.set(candidate.groupingKey, candidate);
+    }
+    return [...candidates.values()];
+  }
 
   evaluate(
     event: EvaluationEvent,
@@ -220,34 +325,16 @@ export class AlertCandidateEvaluator {
           : undefined;
         if (!candidateSubtype) continue;
 
-        const identity = identityEvidenceByTrack.get(obs.trackId);
-        const groupingKey = buildGroupingKey(
-          candidateSubtype,
-          cameraId,
-          event.streamSessionId,
-          zoneId,
-          obs.trackId,
+        uncollapsedCandidates.push(
+          buildPpeCandidate(
+            obs,
+            candidateSubtype,
+            cameraId,
+            event.streamSessionId,
+            zoneId,
+            identityEvidenceByTrack.get(obs.trackId),
+          ),
         );
-
-        uncollapsedCandidates.push({
-          alertType: 'PPE_VIOLATION',
-          candidateSubtype,
-          cameraId,
-          streamSessionId: event.streamSessionId,
-          zoneId,
-          trackId: obs.trackId,
-          groupingKey,
-          candidateWorkerId: identity?.candidateWorkerId,
-          identitySimilarityScore: identity?.similarityScore,
-          identityQualityScore: identity?.qualityScore,
-          details: {
-            ppeItem: obs.ppeItem,
-            regionId: obs.regionId,
-            geometryVersion: obs.geometryVersion,
-            confidence: obs.confidence,
-            boundingBox: obs.boundingBox,
-          },
-        });
       } else if (obs.type === 'ZONE_ENTRY') {
         const context = getContext(contextLookup, obs.regionId, obs.geometryVersion);
         if (!context) {
