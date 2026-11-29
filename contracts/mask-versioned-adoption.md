@@ -31,6 +31,11 @@ The Backend can use that validator when checking previously stored frame parts.
 Frame assembly still checks the stored payload hash, common scope and original
 person references. Incoming worker admission remains limited to v1.5–v1.7.
 
+The unregistered Mask storage migration rehearses v1.8 raw events and v2.1
+bundles on the existing tracked schema. It preserves the generation wire fence
+and bundle command metadata. A rollback is allowed only while no v1.8
+generation/event or v2.1 bundle has been recorded.
+
 Released event schemas through1.7 and configuration schemas1.0/2.0 are unchanged.
 Old readers must reject the new versions; changing `PPE_ITEMS` globally at this
 stage would silently widen old policy decoders and is deliberately avoided.
