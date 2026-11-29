@@ -1,6 +1,12 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
+import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { TrackedEpisodeFrameQuery } from '../../src/modules/safety/alerts/tracked-episode-frame-query.js';
 import { test } from 'node:test';
 import { computeCanonicalPayloadHash } from '@smartsite/contracts';
 import { JwtService } from '@nestjs/jwt';
@@ -115,11 +121,24 @@ test('v1.8 Mask and hard hat share one episode and one Safety Officer inbox revi
         },
       },
     );
+    const jpeg = await sharp({
+      create: { width: 120, height: 80, channels: 3, background: '#336699' },
+    })
+      .jpeg()
+      .toBuffer();
+    const sha256 = createHash('sha256').update(jpeg).digest('hex');
     const original = f.event();
     const segmentId = randomUUID();
     const event = {
       ...original,
       schemaVersion: '1.8.0',
+      evidence: [
+        {
+          kind: 'FRAME',
+          uri: `local://evidence/${original.streamSessionId}/0/${original.eventId}.jpg`,
+          sha256,
+        },
+      ],
       observations: [
         {
           type: 'PERSON',
@@ -229,6 +248,44 @@ test('v1.8 Mask and hard hat share one episode and one Safety Officer inbox revi
     assert.equal(page.items[0]?.episode.id, episodes[0].id);
     assert.equal(page.items[0]?.episode.findingCount, 2);
     assert.equal(page.items[0]?.episode.subject.kind, 'TRACKED');
+    const episodeId = episodes[0].id;
+    const request = () => ({ headers: { authorization: 'Bearer ' + login.accessToken } });
+    const root = await mkdtemp(join(tmpdir(), 'smartsite-mask-evidence-'));
+    const file = join(root, `${original.streamSessionId}_0_${original.eventId}.jpg`);
+    try {
+      await writeFile(file, jpeg);
+      const reader = new TrackedEpisodeFrameQuery(db, new UserAuthGuard(accounts), root);
+      const observed = await reader.pageObservations(request(), f.siteId, episodeId, {
+        includeObservedPpe: true,
+      });
+      const mask = observed.items.find(
+        (item) => item.eventId === event.eventId && item.observationIndexes.includes(2),
+      );
+      assert.ok(mask);
+      assert.equal(mask.personObservationIndex, 0);
+      assert.deepEqual(mask.observationIndexes, [2]);
+      const source = {
+        alertId: mask.alertId,
+        eventId: mask.eventId,
+        personObservationIndex: 0,
+        evidenceIndex: 0,
+      };
+      assert.deepEqual((await reader.read(request(), f.siteId, episodeId, source)).bytes, jpeg);
+      await assert.rejects(
+        reader.read(request(), f.siteId, episodeId, { ...source, personObservationIndex: 1 }),
+      );
+      await assert.rejects(
+        reader.read(request(), randomUUID(), episodeId, source),
+        rejectsWith(403),
+      );
+      await writeFile(file, Buffer.from([0xff, 0xd8, 0x00, 0xff, 0xd9]));
+      await assert.rejects(reader.read(request(), f.siteId, episodeId, source), rejectsWith(409));
+    } finally {
+      await unlink(file).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      await rmdir(root);
+    }
   } finally {
     await owned.dispose();
   }

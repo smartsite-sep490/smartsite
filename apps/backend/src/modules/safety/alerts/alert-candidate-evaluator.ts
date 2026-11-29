@@ -230,7 +230,7 @@ export class AlertCandidateEvaluator {
   evaluateTrackedPpeV18(
     raw: unknown,
     bundle: CameraPolicyConfigurationBundleV21,
-  ): AlertCandidate[] {
+  ): Array<AlertCandidate & { observationIndexes: number[] }> {
     if (!validateTrackedMaskPpeEvent(raw).isValid || bundle.schemaVersion !== '2.1.0')
       throw new Error('Invalid tracked v1.8 PPE input');
     const event = raw as {
@@ -249,8 +249,8 @@ export class AlertCandidateEvaluator {
         .map((person) => [person.trackId, resolveIssuedPpeLocation(bundle, person.boundingBox)]),
     );
     const identities = summarizeIdentityEvidenceByTrack(event.observations);
-    const candidates = new Map<string, AlertCandidate>();
-    for (const observation of event.observations) {
+    const candidates = new Map<string, AlertCandidate & { observationIndexes: number[] }>();
+    for (const [index, observation] of event.observations.entries()) {
       if (observation.type !== 'PPE' || observation.status !== 'MISSING') continue;
       const location = locations.get(observation.trackId);
       if (!location) continue;
@@ -284,7 +284,9 @@ export class AlertCandidateEvaluator {
         zoneId,
         identities.get(observation.trackId),
       );
-      if (!candidates.has(candidate.groupingKey)) candidates.set(candidate.groupingKey, candidate);
+      const current = candidates.get(candidate.groupingKey);
+      if (current) current.observationIndexes.push(index);
+      else candidates.set(candidate.groupingKey, { ...candidate, observationIndexes: [index] });
     }
     return [...candidates.values()];
   }

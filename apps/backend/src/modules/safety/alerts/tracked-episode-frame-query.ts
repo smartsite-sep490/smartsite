@@ -28,6 +28,7 @@ import { uuid, invalid, missing, conflict } from '../../../common/configuration/
 import type { AuthenticatedRequest } from '../../auth/auth.service.js';
 import type { UserAuthGuard } from '../../auth/user-auth.guard.js';
 import { readHistoricalIssuedCameraBundleInTransaction } from '../../cameras/camera-configuration-bundle-reader.js';
+import { readStoredCameraPolicyBundle } from '../../cameras/camera-policy-bundle-reader.js';
 import {
   ObservationContextResolverService,
   type ResolvedObservationContext,
@@ -81,6 +82,7 @@ interface Mapping {
   admission: { context: unknown; classification: string; bindingHash: string } | null;
 }
 interface Payload {
+  schemaVersion: string;
   eventId: string;
   cameraExternalId: string;
   streamSessionId: string;
@@ -271,15 +273,17 @@ export class TrackedEpisodeFrameQuery {
       [row.eventId, e.siteId],
     );
     if (cross?.bad) conflict('Tracked evidence Site is inconsistent');
-    const bundle = await readHistoricalIssuedCameraBundleInTransaction(manager, {
-      ...ctx,
-      siteId: e.siteId,
-      cameraExternalId: raw.cameraExternalId,
-    });
+    const bundleKey = { ...ctx, siteId: e.siteId, cameraExternalId: raw.cameraExternalId };
+    const bundle =
+      raw.schemaVersion === '1.8.0'
+        ? await readStoredCameraPolicyBundle(manager, bundleKey, '2.1.0')
+        : await readHistoricalIssuedCameraBundleInTransaction(manager, bundleKey);
     if (!bundle) conflict('Tracked evidence configuration is unavailable');
     let observationIndexes: number[];
     let observedPpe: TrackedEpisodeOriginalObservation['observedPpe'];
     if (row.alertType === 'RESTRICTED_ZONE_INTRUSION') {
+      if (bundle.schemaVersion === '2.1.0')
+        conflict('Tracked Zone evidence configuration is unavailable');
       observationIndexes = await readTrackedZoneFindingIndexes(this.db, manager, {
         siteId: e.siteId,
         cameraId: e.cameraId,
@@ -290,6 +294,17 @@ export class TrackedEpisodeFrameQuery {
         subtype: row.subtype,
         bundle,
       });
+    } else if (bundle.schemaVersion === '2.1.0') {
+      const candidate = new AlertCandidateEvaluator()
+        .evaluateTrackedPpeV18(raw, bundle)
+        .find(
+          (item) =>
+            item.trackId === person.trackId &&
+            item.candidateSubtype === row.subtype &&
+            (item.zoneId ?? null) === row.zoneId,
+        );
+      if (!candidate) conflict('Tracked evidence finding does not match the original observation');
+      observationIndexes = candidate.observationIndexes;
     } else {
       const contexts = new Map<string, ResolvedObservationContext>(),
         resolver = new ObservationContextResolverService();
@@ -329,16 +344,6 @@ export class TrackedEpisodeFrameQuery {
           contexts.set(key, context);
         }
       }
-      if (includeObservedPpe) {
-        const seen = new Set<string>();
-        observedPpe = raw.observations.flatMap((o) => {
-          if (o.type !== 'PPE' || o.trackId !== person.trackId) return [];
-          const key = `${o.ppeItem}:${o.status}`;
-          if (seen.has(key)) return [];
-          seen.add(key);
-          return [{ ppeItem: o.ppeItem, status: o.status }];
-        });
-      }
       const candidate = new AlertCandidateEvaluator()
         .evaluate(
           {
@@ -372,6 +377,16 @@ export class TrackedEpisodeFrameQuery {
           regionContext.zone.requiredPpe.includes(o.ppeItem)
           ? [i]
           : [];
+      });
+    }
+    if (includeObservedPpe && row.alertType !== 'RESTRICTED_ZONE_INTRUSION') {
+      const seen = new Set<string>();
+      observedPpe = raw.observations.flatMap((o) => {
+        if (o.type !== 'PPE' || o.trackId !== person.trackId) return [];
+        const key = `${o.ppeItem}:${o.status}`;
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [{ ppeItem: o.ppeItem, status: o.status }];
       });
     }
     const frames = raw.evidence.flatMap((item, i) =>
