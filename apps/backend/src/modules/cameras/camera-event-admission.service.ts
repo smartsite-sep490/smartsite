@@ -16,6 +16,7 @@ import { CameraViewRevisionEntity } from '../../database/entities/camera-configu
 import { PublicHttpException } from '../../common/http/public-http-exception.js';
 import { readHistoricalIssuedCameraBundleInTransaction } from './camera-configuration-bundle-reader.js';
 import { CURRENT_BROWSER_CAPTURE_SQL } from './camera-source-ownership.js';
+import { readStoredCameraPolicyBundle } from './camera-policy-bundle-reader.js';
 
 interface StoredTrackedReceipt {
   eventId: string;
@@ -43,6 +44,7 @@ export class CameraEventAdmissionService {
     allowedCameraIds: readonly string[],
     claimedCapture: Date | undefined,
     clockToleranceMs: number,
+    bundleVersion?: '2.1.0',
   ) {
     return this.check(
       manager,
@@ -52,6 +54,7 @@ export class CameraEventAdmissionService {
       allowedCameraIds,
       claimedCapture,
       clockToleranceMs,
+      bundleVersion,
     );
   }
 
@@ -64,6 +67,7 @@ export class CameraEventAdmissionService {
     allowedCameraIds: readonly string[],
     claimedCapture: Date,
     clockToleranceMs: number,
+    bundleVersion?: '2.1.0',
   ) {
     return this.check(
       manager,
@@ -73,6 +77,7 @@ export class CameraEventAdmissionService {
       allowedCameraIds,
       claimedCapture,
       clockToleranceMs,
+      bundleVersion,
     );
   }
 
@@ -84,6 +89,7 @@ export class CameraEventAdmissionService {
     allowedCameraIds: readonly string[],
     claimedCapture: Date | undefined,
     clockToleranceMs: number,
+    bundleVersion?: '2.1.0',
   ) {
     if (!manager.queryRunner?.isTransactionActive)
       throw new Error('Event admission requires transaction');
@@ -180,11 +186,11 @@ export class CameraEventAdmissionService {
         outcome: 'LOADED',
       });
     if (!receipt || receipt.receivedAt > now) reject(409);
-    const bundle = await readHistoricalIssuedCameraBundleInTransaction(manager, {
-      ...context,
-      siteId: camera.siteId,
-      cameraExternalId,
-    });
+    const bundleKey = { ...context, siteId: camera.siteId, cameraExternalId };
+    const bundle =
+      bundleVersion === '2.1.0'
+        ? await readStoredCameraPolicyBundle(manager, bundleKey, bundleVersion)
+        : await readHistoricalIssuedCameraBundleInTransaction(manager, bundleKey);
     const view = await manager.getRepository(CameraViewRevisionEntity).findOneBy({
       cameraId: camera.id,
       siteId: camera.siteId,
