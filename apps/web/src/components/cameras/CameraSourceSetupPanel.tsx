@@ -319,7 +319,11 @@ function SourceWorkspace({
       : kind;
 
   const supported =
-    effectiveKind !== 'BROWSER' && (automaticRtsp || (localSource ? inventoryHosts.some((entry) => entry.capabilities?.sourceKinds.includes(kind)) : host?.available && caps?.sourceKinds.includes(kind)));
+    effectiveKind !== 'BROWSER' &&
+    (automaticRtsp ||
+      (localSource
+        ? inventoryHosts.some((entry) => entry.capabilities?.sourceKinds.includes(kind))
+        : host?.available && caps?.sourceKinds.includes(effectiveKind)));
   const reset = () => {
     operation.current.version++;
     operation.current.abort?.abort();
