@@ -214,11 +214,11 @@ export function CameraSetupCatalog({
                   ? t('cameraSetup.inventorySummaryPaged', {
                       enabled: enabledCount,
                       loaded: scopedRows.length,
-                      total: cameras.total,
+                      total: Math.max(cameras.total, scopedRows.length),
                     })
                   : t('cameraSetup.inventorySummary', {
                       enabled: enabledCount,
-                      total: cameras.total,
+                      total: Math.max(cameras.total, scopedRows.length),
                     })}
               </span>
             )}
