@@ -36,6 +36,10 @@ bundles on the existing tracked schema. It preserves the generation wire fence
 and bundle command metadata. A rollback is allowed only while no v1.8
 generation/event or v2.1 bundle has been recorded.
 
+The Backend stored-policy reader accepts v2.1 when the caller explicitly
+requests that version. It resolves the original Site, camera, configuration and
+view revisions and checks the retained hash. Existing calls still read v2.0.
+
 Released event schemas through1.7 and configuration schemas1.0/2.0 are unchanged.
 Old readers must reject the new versions; changing `PPE_ITEMS` globally at this
 stage would silently widen old policy decoders and is deliberately avoided.
