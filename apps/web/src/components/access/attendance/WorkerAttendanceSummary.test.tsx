@@ -107,7 +107,8 @@ it('uses independent full-month aggregates, minutes and scoped attention totals'
   expect(screen.getByText('1h 30m')).toBeTruthy();
   expect(await screen.findByText('0h 42m')).toBeTruthy();
   expect(await screen.findByText('31')).toBeTruthy();
-  expect(screen.getByText('Asia/Ho_Chi_Minh · 10/10/2026')).toBeTruthy();
+  expect(screen.getByText('10/10/2026')).toBeTruthy();
+  expect(screen.queryByText(/Asia\//)).toBeNull();
   expect(api.attendanceTimesheets).toHaveBeenCalledWith('synthetic', 'site', {
     fromDate: '2026-10-01',
     toDate: '2026-10-31',

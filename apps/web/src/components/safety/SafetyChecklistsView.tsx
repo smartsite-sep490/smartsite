@@ -1,8 +1,8 @@
-import { FormField } from './FormField';
+import { FormField } from '../ui/FormField';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { useTranslation } from 'react-i18next';
 import { translate as tr } from '../../i18n';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   ChecklistResultResponse,
@@ -26,6 +26,7 @@ import {
   useWorkflowTarget,
 } from './safety-workflow';
 import {
+  WorkflowDetailTabs,
   Assignee,
   Audit,
   CommandForm,
@@ -74,11 +75,14 @@ export function SafetyChecklistsView(
     [previousDraft, setPreviousDraft] = useState(p.draft),
     [previousId, setPreviousId] = useState(p.initialChecklistId),
     [previousContext, setPreviousContext] = useState(p.context);
+  const panelId = useId();
+  const [detailTab, setDetailTab] = useState<{ id: string; value: string } | null>(null);
   const [refreshed, setRefreshed] = useState(false);
   const [reloading, setReloading] = useState(false);
   if (previousContext !== p.context) {
     setPreviousContext(p.context);
     setEditor(null);
+    setDetailTab(null);
     setSelected('');
     setOffset(0);
     setStatus('');
@@ -89,6 +93,7 @@ export function SafetyChecklistsView(
     setPreviousId(p.initialChecklistId);
     setEditor(null);
     if (p.initialChecklistId) {
+      setDetailTab(null);
       setSelected(p.initialChecklistId);
       setMobileDetail(true);
     }
@@ -143,6 +148,7 @@ export function SafetyChecklistsView(
     if (editor?.op === 'incident') p.onIncident(id);
     else setSelected(id);
     setMobileDetail(true);
+    setDetailTab(null);
     close();
   });
   const reload = async () => {
@@ -167,6 +173,12 @@ export function SafetyChecklistsView(
   };
   const current = detail.data,
     pending = current?.submissions.find((s) => s.status === 'PENDING');
+  const tab =
+    current && detailTab?.id === current.id
+      ? detailTab.value
+      : current?.submissions.length
+        ? 'reports'
+        : 'information';
   const startAndReport = () => {
     if (!current) return;
     const id = current.id;
@@ -192,6 +204,7 @@ export function SafetyChecklistsView(
         )
           return;
         cache.setQueryData([...base, 'checklist', id], resource);
+        setDetailTab(null);
         setSelected(id);
         setMobileDetail(true);
         setRefreshed(false);
@@ -225,7 +238,7 @@ export function SafetyChecklistsView(
     reloading ||
     (editor?.op !== 'create' && (detail.isFetching || detail.isError));
   return (
-    <div className="space-y-5">
+    <div className="safety-record-screen min-w-0 space-y-5">
       {p.context && (
         <div className={cardClass}>
           <p>{tr('safety_workspace.checklists_value1', { value1: p.context.caption })}</p>
@@ -283,6 +296,7 @@ export function SafetyChecklistsView(
             value={status}
             onChange={(e) => {
               setStatus(e.target.value);
+              setDetailTab(null);
               setSelected('');
               setOffset(0);
             }}
@@ -302,6 +316,7 @@ export function SafetyChecklistsView(
             value={assignedTo}
             onChange={(value) => {
               setAssignedTo(value);
+              setDetailTab(null);
               setSelected('');
               setOffset(0);
             }}
@@ -315,7 +330,7 @@ export function SafetyChecklistsView(
           {tr('common.refresh')}
         </button>
       </div>
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(240px,0.65fr)_minmax(0,1.35fr)]">
+      <div className="safety-record-split grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(240px,0.65fr)_minmax(0,1.35fr)]">
         <section
           aria-label={tr('safety_workspace.checklist_list')}
           className={
@@ -340,6 +355,7 @@ export function SafetyChecklistsView(
                 (selectedId === a.id ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : '')
               }
               onClick={() => {
+                setDetailTab(null);
                 setSelected(a.id);
                 setMobileDetail(true);
                 mutation.reset();
@@ -355,7 +371,11 @@ export function SafetyChecklistsView(
                 text={a.status === 'ACCEPTED' ? tr('safety_workspace.recorded') : undefined}
               />
               <p className="text-xs text-[var(--text-secondary)]">
-                {date(a.startsAt)} – {date(a.endsAt)}
+                {tr('checklistTiming.inspectionDate')}: {a.inspectionDate ?? date(a.startsAt)}
+                <span className="block">
+                  {tr('checklistTiming.reportDueAt')}:{' '}
+                  {a.reportDueAt ? date(a.reportDueAt) : tr('checklistTiming.noDeadline')}
+                </span>
               </p>
             </button>
           ))}
@@ -384,45 +404,9 @@ export function SafetyChecklistsView(
                     }
                   />
                 </div>
-                <dl className="grid gap-3 text-sm sm:grid-cols-2">
-                  {[
-                    [tr('common.contractor'), current.contractorName],
-                    [tr('labels.TEAM'), current.teamName],
-                    [tr('common.zone'), current.zoneName],
-                    [tr('common.assigned_to'), current.assignedToName],
-                  ].map(([name, value]) => (
-                    <div key={name}>
-                      <dt className="text-xs font-semibold text-[var(--text-secondary)]">{name}</dt>
-                      <dd>{value ?? tr('labels.UNAVAILABLE')}</dd>
-                    </div>
-                  ))}
-                </dl>
-                <p className="text-sm">
-                  {tr('safety_workspace.work_window_value1_value2', {
-                    value1: date(current.startsAt),
-                    value2: date(current.endsAt),
-                  })}
+                <p className="break-words text-sm text-[var(--text-secondary)]">
+                  {current.contractorName} · {current.teamName}
                 </p>
-                <p className="text-sm">
-                  {tr('safety_workspace.first_report_value1', {
-                    value1: current.firstSubmittedAt
-                      ? (new Date(current.firstSubmittedAt) <= new Date(current.startsAt)
-                          ? tr('safety_workspace.submitted_before_planned_start')
-                          : tr('safety_workspace.submitted_after_planned_start')) +
-                        ' · ' +
-                        date(current.firstSubmittedAt)
-                      : tr('safety_workspace.not_submitted'),
-                  })}
-                </p>
-                {current.status === 'SUBMITTED' && (
-                  <p className="text-sm">{tr('safety_workspace.awaiting_safety_review')}</p>
-                )}
-                {new Date(current.endsAt) < new Date() &&
-                  !['ACCEPTED', 'CANCELLED'].includes(current.status) && (
-                    <p className="text-sm text-[var(--semantic-red-text)]">
-                      {tr('safety_workspace.work_window_ended_report_pending')}
-                    </p>
-                  )}
                 <p className="text-xs text-[var(--text-secondary)]">
                   {tr('safety_workspace.recorded_reports_do_not_grant_work_permission')}
                 </p>
@@ -479,65 +463,155 @@ export function SafetyChecklistsView(
                   })}
                 </p>
               </article>
-              <details key={current.id} open={!current.submissions.length} className={cardClass}>
-                <summary className="cursor-pointer font-semibold">
-                  {tr('safety_workspace.assigned_criteria_value1', {
-                    value1: current.items.length,
-                  })}
-                </summary>
-                <ol className="list-decimal space-y-2 pl-5">
-                  {current.items.map((i) => (
-                    <li key={i.id} className="text-sm">
-                      {i.text}
-                      {i.evidenceRequired && (
-                        <span className="ml-2 text-xs text-[var(--text-secondary)]">
-                          {tr('safety_workspace.evidence_required_for_pass')}
-                        </span>
+              <WorkflowDetailTabs
+                value={tab}
+                onChange={(value) => setDetailTab({ id: current.id, value })}
+                panelId={panelId}
+                options={[
+                  { value: 'information', label: tr('safetyUi.checklistInfo') },
+                  { value: 'reports', label: tr('safetyUi.checklistReports') },
+                  { value: 'history', label: tr('safetyUi.history') },
+                ]}
+              />
+              <div
+                id={panelId}
+                role="tabpanel"
+                aria-labelledby={panelId + '-' + tab}
+                tabIndex={0}
+                className="workflow-detail-content space-y-4"
+              >
+                {tab === 'information' && (
+                  <>
+                    <section className={cardClass}>
+                      {' '}
+                      <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                        {[
+                          [tr('common.contractor'), current.contractorName],
+                          [tr('labels.TEAM'), current.teamName],
+                          [tr('common.zone'), current.zoneName],
+                          [tr('common.assigned_to'), current.assignedToName],
+                        ].map(([name, value]) => (
+                          <div key={name}>
+                            <dt className="text-xs font-semibold text-[var(--text-secondary)]">
+                              {name}
+                            </dt>
+                            <dd>{value ?? tr('labels.UNAVAILABLE')}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <p className="text-sm">
+                        {tr('checklistTiming.inspectionDate')}:{' '}
+                        {current.inspectionDate ?? date(current.startsAt)}
+                      </p>
+                      <p className="text-sm">
+                        {tr('checklistTiming.reportDueAt')}:{' '}
+                        {current.reportDueAt
+                          ? date(current.reportDueAt)
+                          : tr('checklistTiming.noDeadline')}
+                      </p>
+                      {current.startsAt && current.endsAt && (
+                        <p className="text-sm">
+                          {tr('checklistTiming.referenceShift')}: {date(current.startsAt)} –{' '}
+                          {date(current.endsAt)}
+                        </p>
                       )}
-                    </li>
-                  ))}
-                </ol>
-              </details>
-              {!current.submissions.length && (
-                <p className={cardClass}>
-                  {tr('safety_workspace.no_report_has_been_submitted_yet')}
-                </p>
-              )}
-              {[...current.submissions].reverse().map((submission, index) =>
-                index === 0 ? (
-                  <ChecklistReport
-                    key={submission.id}
-                    p={p}
-                    current={current}
-                    submission={submission}
-                    safety={safety}
-                    onOpenIncident={p.onIncident}
-                    onIncident={(result) =>
-                      open({ op: 'incident', version: current.version, result, submission })
-                    }
-                  />
-                ) : (
-                  <details key={submission.id} className={cardClass}>
-                    <summary className="cursor-pointer text-sm font-semibold">
-                      {tr('safety_workspace.earlier_report_value1_value2', {
-                        value1: date(submission.submittedAt),
-                        value2: label(submission.status),
-                      })}
-                    </summary>
-                    <ChecklistReport
-                      p={p}
-                      current={current}
-                      submission={submission}
-                      safety={safety}
-                      onOpenIncident={p.onIncident}
-                      onIncident={(result) =>
-                        open({ op: 'incident', version: current.version, result, submission })
-                      }
-                    />
-                  </details>
-                ),
-              )}
-              <Audit items={current.audit} />
+                      <p className="text-sm">
+                        {tr('safety_workspace.first_report_value1', {
+                          value1: current.firstSubmittedAt
+                            ? date(current.firstSubmittedAt)
+                            : tr('safety_workspace.not_submitted'),
+                        })}
+                      </p>
+                      {current.firstSubmittedAt && current.reportDueAt && (
+                        <p className="text-sm">
+                          {tr(
+                            new Date(current.firstSubmittedAt) <= new Date(current.reportDueAt)
+                              ? 'checklistTiming.onTime'
+                              : 'checklistTiming.late',
+                          )}
+                        </p>
+                      )}
+                      {current.status === 'SUBMITTED' && (
+                        <p className="text-sm">{tr('safety_workspace.awaiting_safety_review')}</p>
+                      )}
+                      {current.reportDueAt &&
+                        new Date(current.reportDueAt) < new Date() &&
+                        !current.firstSubmittedAt &&
+                        !['ACCEPTED', 'CANCELLED'].includes(current.status) && (
+                          <p className="text-sm text-[var(--semantic-red-text)]">
+                            {tr('checklistTiming.overdue')}
+                          </p>
+                        )}
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        {tr('safety_workspace.recorded_reports_do_not_grant_work_permission')}
+                      </p>
+                    </section>{' '}
+                    <section className={cardClass}>
+                      <h3 className="font-semibold">
+                        {tr('safety_workspace.assigned_criteria_value1', {
+                          value1: current.items.length,
+                        })}
+                      </h3>
+                      <ol className="list-decimal space-y-2 pl-5">
+                        {current.items.map((i) => (
+                          <li key={i.id} className="text-sm">
+                            {i.text}
+                            {i.evidenceRequired && (
+                              <span className="ml-2 text-xs text-[var(--text-secondary)]">
+                                {tr('safety_workspace.evidence_required_for_pass')}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    </section>
+                  </>
+                )}
+                {tab === 'reports' && (
+                  <>
+                    {!current.submissions.length && (
+                      <p className={cardClass}>
+                        {tr('safety_workspace.no_report_has_been_submitted_yet')}
+                      </p>
+                    )}
+                    {[...current.submissions].reverse().map((submission, index) =>
+                      index === 0 ? (
+                        <ChecklistReport
+                          key={submission.id}
+                          p={p}
+                          current={current}
+                          submission={submission}
+                          safety={safety}
+                          onOpenIncident={p.onIncident}
+                          onIncident={(result) =>
+                            open({ op: 'incident', version: current.version, result, submission })
+                          }
+                        />
+                      ) : (
+                        <details key={submission.id} className={cardClass}>
+                          <summary className="cursor-pointer text-sm font-semibold">
+                            {tr('safety_workspace.earlier_report_value1_value2', {
+                              value1: date(submission.submittedAt),
+                              value2: label(submission.status),
+                            })}
+                          </summary>
+                          <ChecklistReport
+                            p={p}
+                            current={current}
+                            submission={submission}
+                            safety={safety}
+                            onOpenIncident={p.onIncident}
+                            onIncident={(result) =>
+                              open({ op: 'incident', version: current.version, result, submission })
+                            }
+                          />
+                        </details>
+                      ),
+                    )}
+                  </>
+                )}
+                {tab === 'history' && <Audit items={current.audit} />}
+              </div>
             </>
           )}
           {!selectedId && (
@@ -727,6 +801,7 @@ function ChecklistReport({
     <section
       className={cardClass + (submission.status === 'PENDING' ? ' border-[var(--accent)]' : '')}
     >
+      <p className="text-sm font-semibold">{tr('safetyUi.contractorReported')}</p>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-bold">
           {submission.status === 'PENDING'
@@ -798,7 +873,7 @@ function ChecklistReport({
           </article>
         ) : null;
       })}
-      {submission.reviewNote && (
+      {(submission.reviewedAt || submission.reviewNote) && (
         <p className="rounded-lg bg-[var(--surface-bone)] p-3 text-sm">
           {tr('safety_workspace.by_value1_value2', {
             value1: submission.reviewedByName ?? tr('common.account_unavailable'),

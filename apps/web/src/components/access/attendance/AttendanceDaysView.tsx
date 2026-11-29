@@ -913,8 +913,7 @@ export function AttendanceDaysView({
                     {' → '}
                     {activeDay.endsAt
                       ? new Date(activeDay.endsAt).toLocaleString(uiLocale())
-                      : '—'}{' '}
-                    ({activeDay.timezone})
+                      : '—'}
                   </p>
                   {activeDay.breakStartsAt && activeDay.breakEndsAt && (
                     <p className="text-xs text-slate-500">
@@ -1458,7 +1457,7 @@ export function AttendanceDaysView({
                   ({ schedule, shift, startsAt, endsAt }) => ({
                     value: schedule.id,
                     label: `${schedule.workDate} · ${shift.name}`,
-                    description: `${startsAt.slice(11)}–${endsAt.slice(11)} (${shift.timezone})`,
+                    description: `${startsAt.slice(11)}–${endsAt.slice(11)}`,
                     icon: (
                       <span className="w-6 h-6 rounded-lg bg-orange-50 text-[#F66B17] flex items-center justify-center shrink-0 border border-orange-200/60 shadow-2xs">
                         <IconCalendar className="w-3.5 h-3.5" />
@@ -1611,7 +1610,7 @@ export function AttendanceDaysView({
                           {availableSchedules.map(({ schedule, shift, startsAt, endsAt }) => (
                             <option key={schedule.id} value={schedule.id}>
                               {schedule.workDate} · {shift.name} · {startsAt.slice(11)}–
-                              {endsAt.slice(11)} ({shift.timezone})
+                              {endsAt.slice(11)}
                             </option>
                           ))}
                         </select>

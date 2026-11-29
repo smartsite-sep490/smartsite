@@ -1,6 +1,6 @@
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { useTranslation } from 'react-i18next';
-import { translate as tr } from '../../i18n';
+import { translate as tr, uiLocale } from '../../i18n';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type {
@@ -9,17 +9,11 @@ import type {
   CreateChecklistCommand,
   ChecklistAnswer,
 } from '@smartsite/api-client';
-import { type WorkflowProps, fieldClass, buttonClass, cardClass } from './safety-workflow';
+import { type WorkflowProps, fieldClass, buttonClass, cardClass, date } from './safety-workflow';
 import { Assignee, BlobImage, CommandForm, Field, RequestError } from './SafetyWorkflowUi';
-import { FormField } from './FormField';
+import { FormField } from '../ui/FormField';
 import type { FieldErrors } from './workflow-validation';
-import {
-  browserTimezone,
-  localDay,
-  localInput,
-  safetyContractors,
-  safetyTeams,
-} from './safety-context';
+import { browserTimezone, localDay, safetyContractors, safetyTeams } from './safety-context';
 const presets = () => ({
   HEIGHT: [
     {
@@ -112,12 +106,13 @@ export function CreateChecklistForm(
     retry: false,
   });
   const windows = detail.data?.workWindows ?? [];
-  const planned =
-    windows.length === 1
-      ? windows[0]
-      : windowChoice
-        ? windows[Number(windowChoice) - 1]
-        : undefined;
+  const clock = (value: string) =>
+    new Date(value).toLocaleTimeString(uiLocale(), {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  const planned = windowChoice ? windows[Number(windowChoice) - 1] : undefined;
   const zones = detail.isError ? [] : (detail.data?.zones ?? []);
   const zoneIds = [...new Set(zones.map((z) => z.id))];
   const selectedZone = zoneIds.includes(zoneId) ? zoneId : zoneIds.length === 1 ? zoneIds[0]! : '';
@@ -130,26 +125,22 @@ export function CreateChecklistForm(
     <CommandForm
       pending={p.pending}
       label={tr('safety_workspace.assign_checklist')}
-      validate={(form) => {
+      validate={() => {
         const errors: FieldErrors = {};
         if (!team || detail.isPending || detail.isError)
           errors.teamId = tr('safety_workspace.choose_a_team_and_zone');
         if (!selectedZone) errors.zoneId = tr('safetyForm.required');
-        const startsAt = Date.parse(String(form.get('startsAt') ?? ''));
-        const endsAt = Date.parse(String(form.get('endsAt') ?? ''));
-        if (Number.isFinite(startsAt) && Number.isFinite(endsAt)) {
-          if (endsAt <= startsAt) errors.endsAt = tr('safetyForm.endAfterStart');
-          else if (
-            selectedZone &&
-            !zones.some(
-              (zone) =>
-                zone.id === selectedZone &&
-                Date.parse(zone.validFrom) <= startsAt &&
-                Date.parse(zone.validUntil) >= endsAt,
-            )
+        if (
+          planned &&
+          selectedZone &&
+          !zones.some(
+            (zone) =>
+              zone.id === selectedZone &&
+              Date.parse(zone.validFrom) <= Date.parse(planned.startsAt) &&
+              Date.parse(zone.validUntil) >= Date.parse(planned.endsAt),
           )
-            errors.zoneId = tr('safetyForm.zoneGrant');
-        }
+        )
+          errors.zoneId = tr('safetyForm.zoneGrant');
         return errors;
       }}
       onSubmit={(form) => {
@@ -162,17 +153,20 @@ export function CreateChecklistForm(
           zoneId: selectedZone,
           assignedTo: String(form.get('assignedTo') ?? ''),
           description: String(form.get('description') ?? '').trim(),
-          startsAt: new Date(String(form.get('startsAt'))).toISOString(),
-          endsAt: new Date(String(form.get('endsAt'))).toISOString(),
+          inspectionDate: day,
+          timezone,
+          reportDueAt: new Date(String(form.get('reportDueAt'))).toISOString(),
+          startsAt: planned?.startsAt ?? null,
+          endsAt: planned?.endsAt ?? null,
           items: items.map((i) => ({ ...i, text: i.text.trim() })),
         });
       }}
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <div className="sm:col-span-2 font-semibold">{tr('safetyForm.workWindow')}</div>
-        <FormField name="workDate" label={tr('common.work_date')} required>
+        <div className="sm:col-span-2 font-semibold">{tr('checklistTiming.heading')}</div>
+        <FormField name="inspectionDate" label={tr('checklistTiming.inspectionDate')} required>
           <input
-            name="workDate"
+            name="inspectionDate"
             className={fieldClass}
             required
             type="date"
@@ -230,7 +224,18 @@ export function CreateChecklistForm(
               ))}
           </SmartNativeSelect>
         </FormField>
-        <FormField name="zoneId" label={tr('common.zone')} required>
+        <FormField
+          name="zoneId"
+          label={tr('common.zone')}
+          required
+          hint={
+            teamId && detail.data && !detail.data.zones.length
+              ? tr(
+                  'safety_workspace.no_applicable_zone_grant_coordinate_with_the_site_manager_before_assigning',
+                )
+              : undefined
+          }
+        >
           <SmartNativeSelect
             className={fieldClass}
             required
@@ -253,98 +258,43 @@ export function CreateChecklistForm(
               .map((zone, index) => (
                 <p key={index}>
                   {tr('safetyForm.grantWindow', {
-                    from: localInput(zone.validFrom),
-                    until: localInput(zone.validUntil),
+                    from: date(zone.validFrom),
+                    until: date(zone.validUntil),
                   })}
                 </p>
               ))}
           </div>
         )}
-        {windows.length > 1 && (
-          <label className="text-sm font-semibold">
-            {tr('safety_workspace.planned_work_window')}
-            <SmartNativeSelect
-              className={fieldClass}
-              value={windowChoice}
-              onChange={(e) => setWindowChoice(e.target.value)}
-            >
-              <option value="">
-                {tr('safety_workspace.choose_a_shift_or_enter_custom_times')}
-              </option>
-              {windows.map((w, i) => (
-                <option key={i} value={String(i + 1)}>
-                  {w.shiftName} · {localInput(w.startsAt)} – {localInput(w.endsAt)}
-                </option>
-              ))}
-            </SmartNativeSelect>
-          </label>
-        )}
-        {!windows.length && !detail.isPending && (
-          <p className="text-xs">
-            {tr(
-              'safety_workspace.no_planned_shift_for_this_team_date_enter_the_work_window_explicitly',
-            )}
-          </p>
-        )}
-        {planned && (
-          <p className="sm:col-span-2 text-sm">
-            {planned.shiftName} · {localInput(planned.startsAt)} – {localInput(planned.endsAt)}
-          </p>
-        )}
-        <details
-          className="sm:col-span-2"
-          open={!planned}
-          onInvalidCapture={(e) => {
-            e.currentTarget.open = true;
-          }}
+        <Field
+          name="reportDueAt"
+          label={tr('checklistTiming.reportDueAt')}
+          type="datetime-local"
+          required
+        />
+        <FormField
+          name="referenceShift"
+          label={tr('checklistTiming.referenceShift')}
+          hint={tr(windows.length ? 'checklistTiming.shiftHint' : 'checklistTiming.noShift')}
         >
-          <summary className="cursor-pointer text-sm font-semibold">
-            {tr('safety_ux.adjust_work_times')}
-          </summary>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <fieldset
-              disabled={detail.isPending && !!teamId}
-              key={day + teamId + (planned?.startsAt ?? 'custom')}
-            >
-              <Field
-                name="startsAt"
-                label={tr('safety_workspace.work_starts')}
-                type="datetime-local"
-                required
-                defaultValue={planned ? localInput(planned.startsAt) : ''}
-              />
-            </fieldset>
-            <fieldset
-              disabled={detail.isPending && !!teamId}
-              key={day + teamId + 'end' + (planned?.endsAt ?? 'custom')}
-            >
-              <Field
-                name="endsAt"
-                label={tr('safety_workspace.work_ends')}
-                type="datetime-local"
-                required
-                defaultValue={planned ? localInput(planned.endsAt) : ''}
-              />
-            </fieldset>
-          </div>
-        </details>
+          <SmartNativeSelect
+            className={fieldClass}
+            value={windowChoice}
+            onChange={(e) => setWindowChoice(e.target.value)}
+          >
+            <option value="">{tr('checklistTiming.noReferenceShift')}</option>
+            {windows.map((w, i) => (
+              <option key={i} value={String(i + 1)}>
+                {w.shiftName} · {clock(w.startsAt)} – {clock(w.endsAt)}
+                {localDay(new Date(w.startsAt)) !== localDay(new Date(w.endsAt)) ? ' (+1)' : ''}
+              </option>
+            ))}
+          </SmartNativeSelect>
+        </FormField>
       </div>
-      <p className="text-xs text-[var(--text-secondary)]">
-        {tr(
-          'safety_workspace.times_use_value1_the_team_s_zone_grant_must_cover_the_whole_work_window',
-          { value1: timezone },
-        )}
-      </p>
+      <p className="text-xs text-[var(--text-secondary)]">{tr('checklistTiming.purposeHint')}</p>
       <RequestError error={contractors.error} retry={() => void contractors.refetch()} />
       <RequestError error={teams.error} retry={() => void teams.refetch()} />
       <RequestError error={detail.error} retry={() => void detail.refetch()} />
-      {detail.data && !detail.data.zones.length && (
-        <p className="text-sm">
-          {tr(
-            'safety_workspace.no_applicable_zone_grant_coordinate_with_the_site_manager_before_assigning',
-          )}
-        </p>
-      )}
       <Field
         name="description"
         label={tr('safety_workspace.work_description')}

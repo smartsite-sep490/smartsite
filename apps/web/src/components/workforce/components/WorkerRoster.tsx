@@ -1,18 +1,15 @@
+import { FormField } from '../../ui/FormField';
+import { ValidatedForm } from '../../ui/ValidatedForm';
+import { notifyWorkflowSuccess } from '../../ui/form-feedback';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { SmartSiteManagementClient, WorkerResponse } from '@smartsite/api-client';
 import { translate as tr } from '../../../i18n';
-import { userErrorMessage } from '../../../i18n/messages';
 import { WorkerEnrollmentView } from '../../access/enrollment/WorkerEnrollmentView';
 import { SmartNativeSelect } from '../../ui/SmartNativeSelect';
 import { loadAllPages } from '../load-all-pages';
-import {
-  DocumentRequestError,
-  documentButton,
-  documentField,
-  documentPrimaryButton,
-} from './DocumentAttachmentInput';
+import { DocumentRequestError, documentButton, documentField } from './DocumentAttachmentInput';
 import { WorkerDocumentsPanel } from './WorkerDocumentsPanel';
 import { WorkerDocumentStatusTags } from './WorkerDocumentStatusTags';
 
@@ -260,6 +257,7 @@ function WorkerInformationEditor(p: {
         expectedSnapshot: base,
       }),
     onSuccess: () => {
+      notifyWorkflowSuccess();
       setEdit(false);
       void cache.invalidateQueries({ queryKey: ['worker-roster'] });
       void cache.invalidateQueries({ queryKey: ['worker-intake-drafts'] });
@@ -273,16 +271,19 @@ function WorkerInformationEditor(p: {
         {tr(p.worker.userId ? 'workerIntake.accountReady' : 'workerIntake.accountMissing')}
       </p>
       {edit ? (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (displayName.trim()) save.mutate();
-          }}
-          className="rounded-lg border border-slate-200 bg-slate-50 p-3"
+        <ValidatedForm
+          pending={save.isPending}
+          error={save.error}
+          label={tr('workerIntake.saveInformation')}
+          onSubmit={() => save.mutate()}
+          secondaryAction={
+            <button className={documentButton} type="button" onClick={() => setEdit(false)}>
+              {tr('common.cancel')}
+            </button>
+          }
         >
           <fieldset disabled={save.isPending} className="grid gap-3">
-            <label className="grid gap-1 text-sm font-medium">
-              {tr('common.full_name')}
+            <FormField name="displayName" label={tr('common.full_name')} required>
               <input
                 className={documentField}
                 required
@@ -290,7 +291,7 @@ function WorkerInformationEditor(p: {
                 value={displayName}
                 onChange={(event) => setDisplayName(event.target.value)}
               />
-            </label>
+            </FormField>
             <label className="grid gap-1 text-sm font-medium">
               {tr('common.worker_status')}
               <SmartNativeSelect
@@ -307,21 +308,8 @@ function WorkerInformationEditor(p: {
                 'worker_onboarding_view.suspension_prevents_gate_access_and_keeps_the_worker_s_history_restoring_a_worker',
               )}
             </p>
-            {save.isError && (
-              <p role="alert" className="text-sm text-red-700">
-                {userErrorMessage(save.error)}
-              </p>
-            )}
-            <div className="flex gap-2">
-              <button className={documentPrimaryButton} type="submit">
-                {tr('workerIntake.saveInformation')}
-              </button>
-              <button className={documentButton} type="button" onClick={() => setEdit(false)}>
-                {tr('common.cancel')}
-              </button>
-            </div>
           </fieldset>
-        </form>
+        </ValidatedForm>
       ) : (
         p.worker.contractorId && (
           <button

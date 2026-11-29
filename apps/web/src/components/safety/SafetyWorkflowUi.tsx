@@ -1,9 +1,9 @@
+import { RequestError } from '../ui/RequestError';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { userErrorMessage } from '../../i18n/messages';
-import { FormField } from './FormField';
+import { FormField } from '../ui/FormField';
 import { WorkflowReload, WorkflowServerError } from './workflow-validation';
 import { attachToastHost } from '../ui/toast-manager';
-import { wasWorkflowNotified } from './workflow-feedback';
 export { WorkflowCommandForm as CommandForm } from './WorkflowCommandForm';
 import { translate as tr } from '../../i18n';
 import { useTranslation } from 'react-i18next';
@@ -26,7 +26,7 @@ import {
   type PropsWithChildren,
 } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ApiError, type SafetyAuditResponse } from '@smartsite/api-client';
+import { type SafetyAuditResponse } from '@smartsite/api-client';
 export function Field({
   name,
   label: caption,
@@ -141,37 +141,7 @@ export function ResultFields({ onFileChange }: { onFileChange?: (file?: File) =>
     </>
   );
 }
-export function RequestError({ error, retry }: { error: unknown; retry?: () => void }) {
-  useTranslation();
-
-  if (
-    !error ||
-    (wasWorkflowNotified(error) && !(error instanceof ApiError && error.status === 409))
-  )
-    return null;
-  const conflict = error instanceof ApiError && error.status === 409;
-  const message =
-    error instanceof ApiError
-      ? error.status === 403
-        ? tr('safety_workflow_ui.this_account_does_not_have_access')
-        : error.status === 503 || error.status === 404
-          ? tr('safety_workflow_ui.evidence_or_service_unavailable')
-          : userErrorMessage(error)
-      : userErrorMessage(error);
-  return (
-    <div className="space-y-3 rounded-lg border border-red-200 bg-[var(--semantic-red-bg)] p-3 text-sm text-[var(--semantic-red-text)]">
-      <p role="alert">
-        {message}
-        {conflict && <span className="block mt-1">{tr('safety_ux.conflict_guidance')}</span>}
-      </p>
-      {retry && (
-        <button className={buttonClass} type="button" onClick={retry}>
-          {conflict ? tr('common.reload_data') : tr('common.retry')}
-        </button>
-      )}
-    </div>
-  );
-}
+export { RequestError } from '../ui/RequestError';
 export function StatusBadge({ value, text: caption }: { value: string; text?: string }) {
   useTranslation();
 
@@ -330,6 +300,7 @@ export function Assignee({
         name={onChange ? 'assigneeFilter' : 'assignedTo'}
         label={onChange ? tr('common.assigned_to') : tr('common.assignee')}
         required={!onChange}
+        hint={!onChange && query.data?.total === 0 ? tr('safetyUi.noEligibleAssignees') : undefined}
       >
         <SmartNativeSelect
           className={fieldClass}

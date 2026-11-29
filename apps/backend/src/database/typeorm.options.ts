@@ -95,6 +95,8 @@ export interface DatabaseConnectionConfig {
   DATABASE_TIMEOUT_MS?: number;
 }
 
+import { ChecklistInspectionTiming1795900000000 } from './migrations/1795900000000-ChecklistInspectionTiming.js';
+
 export function buildTypeOrmOptions(config: DatabaseConnectionConfig): DataSourceOptions {
   const timeoutMs = config.DATABASE_TIMEOUT_MS ?? 2000;
   return {
@@ -105,6 +107,7 @@ export function buildTypeOrmOptions(config: DatabaseConnectionConfig): DataSourc
     connectTimeoutMS: timeoutMs,
     entities: [...ENTITIES],
     migrations: [
+      ChecklistInspectionTiming1795900000000,
       MissingRollCallAbsence1795651200004,
       DirectWorkerQrSession1795651200003,
       AttendanceMultipleShifts1795651200002,

@@ -280,6 +280,21 @@ docker compose -f infra/compose.yaml --profile test down
 
 Nếu không có Docker/database thì báo rõ phần integration/smoke chưa chạy; build thành công không thay cho các bước này. CI cấu hình ở [application-checks.yml](../../.github/workflows/application-checks.yml). Các lệnh trong tài liệu là hướng dẫn kiểm tra, không phải báo cáo đã pass.
 
+## Checklist inspection timing
+
+New Web requests send `inspectionDate` (`YYYY-MM-DD`), `timezone` and
+`reportDueAt` (RFC 3339). Optional `startsAt`/`endsAt` reference an existing work
+window and must be supplied together; they never create worker schedules.
+A date-only assignment requires an overlapping active team/contractor Zone grant
+on that day; a referenced window requires full grant coverage. Late reports remain
+submittable. Recording a report does not authorize work.
+
+Legacy requests containing only a work window remain accepted. Migration
+`ChecklistInspectionTiming1795900000000` derives the legacy inspection date in
+Vietnam time, preserves the original window and leaves the reporting deadline
+unset. Rollback refuses to discard new timing data. Checklist states, evidence
+and audit history remain unchanged.
+
 ## Dependency và giới hạn hiện tại
 
 | Dependency                             | Lý do                                                                         |

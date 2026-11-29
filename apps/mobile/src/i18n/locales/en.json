@@ -700,7 +700,8 @@
     "sourceDetails": "Work source & alerts",
     "checklistTab": "Inspections",
     "correctiveTab": "Corrective work",
-    "count": "Tasks: {{count}}"
+    "count": "Tasks: {{count}}",
+    "inspectionDate": "Inspection date"
   },
   "qr": {
     "title": "Emergency QR",

@@ -155,10 +155,7 @@ export function ContractorParticipationDirectory({ apiUrl }: { apiUrl: string })
             {tr('common.sites_for_value', { value1: participation.data.contractor.name })}
           </h3>
           <p className="text-xs text-slate-500">
-            {tr(
-              'contractor_participation_directory.timezone_value_status_is_evaluated_by_the_backend_at_query_time_a_site_may_have_mu',
-              { value1: Intl.DateTimeFormat().resolvedOptions().timeZone },
-            )}
+            {tr('contractor_participation_directory.participationHint')}
           </p>
           {!participation.data.items.length ? (
             <p>{tr('common.no_site_participations')}</p>

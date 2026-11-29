@@ -1,3 +1,4 @@
+import { notifyWorkflowFailure } from '../../ui/form-feedback';
 import { useManagementClient } from '../../../features/auth/auth-session';
 import { userErrorMessage } from '../../../i18n/messages';
 import { uiLocale } from '../../../i18n';
@@ -9,7 +10,6 @@ import { SmartDatePicker, SmartSelect, toast } from '../../ui';
 import {
   IconAlertTriangle,
   IconCalendar,
-  IconCheck,
   IconLoader,
   IconRefresh,
   IconShield,
@@ -66,6 +66,7 @@ export function ContractorZoneSetup({
         timezone,
       });
     },
+    onError: (error) => notifyWorkflowFailure(error, true),
     onSuccess: () => {
       request.current = null;
       toast.add({
@@ -78,6 +79,7 @@ export function ContractorZoneSetup({
   });
   const revoke = useMutation({
     mutationFn: (id: string) => client.revokeZonePermission(token, siteId, id, 'contractor'),
+    onError: (error) => notifyWorkflowFailure(error, true),
     onSuccess: () => {
       toast.add({
         title: tr('contractor_zone_setup.revoked_successfully'),
@@ -217,25 +219,6 @@ export function ContractorZoneSetup({
             </button>
           </div>
         </form>
-
-        {grant.isError && (
-          <div
-            role="alert"
-            className="rounded-xl border border-rose-200 bg-rose-50/80 px-4 py-3 text-xs text-rose-700 flex items-center gap-2"
-          >
-            <IconAlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
-            <span>{userErrorMessage(grant.error)}</span>
-          </div>
-        )}
-        {grant.isSuccess && (
-          <div
-            role="status"
-            className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-700 flex items-center gap-2"
-          >
-            <IconCheck className="w-4 h-4 shrink-0 text-emerald-600" />
-            <span>{tr('common.contractor_zone_assigned')}</span>
-          </div>
-        )}
       </section>
 
       {/* Assigned Contractor Zones List Card */}
@@ -319,16 +302,6 @@ export function ContractorZoneSetup({
                 </div>
               );
             })}
-          </div>
-        )}
-
-        {revoke.isError && (
-          <div
-            role="alert"
-            className="p-4 border-t border-rose-100 bg-rose-50/80 text-xs text-rose-700 flex items-center gap-2"
-          >
-            <IconAlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
-            <span>{userErrorMessage(revoke.error)}</span>
           </div>
         )}
       </section>

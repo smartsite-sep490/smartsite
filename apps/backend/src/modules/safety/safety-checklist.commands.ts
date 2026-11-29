@@ -48,14 +48,31 @@ export class CreateChecklistDto extends WorkflowCommand {
   @IsString()
   @Length(1, 2000)
   description!: string;
-  @ApiProperty({ format: 'date-time' })
+  @ApiProperty({ format: 'date-time', required: false, nullable: true })
+  @IsOptional()
   @IsISO8601({ strict: true, strictSeparator: true })
   @Matches(/T.*(?:Z|[+-]\d{2}:\d{2})$/)
-  startsAt!: string;
-  @ApiProperty({ format: 'date-time' })
+  startsAt?: string | null;
+  @ApiProperty({ format: 'date-time', required: false, nullable: true })
+  @IsOptional()
   @IsISO8601({ strict: true, strictSeparator: true })
   @Matches(/T.*(?:Z|[+-]\d{2}:\d{2})$/)
-  endsAt!: string;
+  endsAt?: string | null;
+  @ApiProperty({ format: 'date', required: false })
+  @IsOptional()
+  @IsDateString({ strict: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  inspectionDate?: string;
+  @ApiProperty({ required: false, default: 'Asia/Ho_Chi_Minh' })
+  @IsOptional()
+  @IsString()
+  @Length(1, 64)
+  timezone?: string;
+  @ApiProperty({ format: 'date-time', required: false, nullable: true })
+  @IsOptional()
+  @IsISO8601({ strict: true, strictSeparator: true })
+  @Matches(/T.*(?:Z|[+-]\d{2}:\d{2})$/)
+  reportDueAt?: string | null;
   @ApiProperty({ type: [ChecklistItemDto], minItems: 1, maxItems: 30 })
   @IsArray()
   @ArrayMinSize(1)

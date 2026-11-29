@@ -700,7 +700,8 @@
     "sourceDetails": "Nguồn công việc & cảnh báo",
     "checklistTab": "Kiểm tra",
     "correctiveTab": "Khắc phục",
-    "count": "Số việc: {{count}}"
+    "count": "Số việc: {{count}}",
+    "inspectionDate": "Ngày kiểm tra"
   },
   "qr": {
     "title": "QR dự phòng",

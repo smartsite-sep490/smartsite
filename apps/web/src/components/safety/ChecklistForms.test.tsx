@@ -4,14 +4,18 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SmartSiteManagementClient } from '@smartsite/api-client';
 import { CreateChecklistForm, ReportChecklistForm } from './ChecklistForms';
-import { localInput } from './safety-context';
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
-function mountCreate(zones = ['zone'], assignees = ['rep'], windows = 1) {
+function mountCreate(
+  zones = ['zone'],
+  assignees = ['rep'],
+  windows = 1,
+  grantUntil = '2027-01-01T00:00:00Z',
+) {
   const client = new SmartSiteManagementClient('http://local');
   const team = {
     id: 'team',
@@ -47,7 +51,7 @@ function mountCreate(zones = ['zone'], assignees = ['rep'], windows = 1) {
       name: id,
       code: id,
       validFrom: '2026-01-01T00:00:00Z',
-      validUntil: '2027-01-01T00:00:00Z',
+      validUntil: grantUntil,
     })),
     cameras: [],
     workWindows,
@@ -80,16 +84,16 @@ function mountCreate(zones = ['zone'], assignees = ['rep'], windows = 1) {
   return { submit, client, workWindows };
 }
 
-it('prefills only the single eligible zone and assignee and sends the planned local window', async () => {
+it('prefills only the single eligible zone and assignee, leaving the reference shift optional', async () => {
   const { submit, workWindows } = mountCreate();
   await screen.findByRole('option', { name: 'rep' });
   await waitFor(() =>
     expect((screen.getByLabelText('Zone') as HTMLSelectElement).value).toBe('zone'),
   );
   expect((screen.getByLabelText('Assignee') as HTMLSelectElement).value).toBe('rep');
-  expect((screen.getByLabelText('Work starts') as HTMLInputElement).value).toBe(
-    localInput(workWindows[0]!.startsAt),
-  );
+  expect(screen.getByLabelText('Related shift')).toHaveProperty('value', '');
+  fireEvent.change(screen.getByLabelText('Related shift'), { target: { value: '1' } });
+  fireEvent.change(screen.getByLabelText('Report due'), { target: { value: '2026-10-20T17:00' } });
   fireEvent.change(screen.getByLabelText('Work description'), { target: { value: 'Paint wall' } });
   fireEvent.submit(screen.getByRole('button', { name: 'Assign checklist' }).closest('form')!);
   expect(submit).toHaveBeenCalledWith(
@@ -97,7 +101,9 @@ it('prefills only the single eligible zone and assignee and sends the planned lo
       teamId: 'team',
       zoneId: 'zone',
       assignedTo: 'rep',
-      startsAt: workWindows[0]!.startsAt.replace('Z', '.000Z'),
+      inspectionDate: '2026-10-20',
+      reportDueAt: new Date('2026-10-20T17:00').toISOString(),
+      startsAt: workWindows[0]!.startsAt,
     }),
   );
 });
@@ -113,7 +119,7 @@ it.each([0, 2])('does not guess from %i zones or assignees', async (count) => {
   );
   expect((screen.getByLabelText('Zone') as HTMLSelectElement).value).toBe('');
   expect((screen.getByLabelText('Assignee') as HTMLSelectElement).value).toBe('');
-  expect((screen.getByLabelText('Work starts') as HTMLInputElement).value).toBe('');
+  expect((screen.getByLabelText('Related shift') as HTMLSelectElement).value).toBe('');
 });
 
 it('switching a template does not overwrite edited criteria until replacement is confirmed', async () => {
@@ -137,41 +143,39 @@ it('switching a template does not overwrite edited criteria until replacement is
   );
 });
 
-it('shows an invalid work window at the end time without submitting', async () => {
+it('shows a missing reporting deadline at its field and focuses it without losing other values', async () => {
   const { submit } = mountCreate();
   await screen.findByRole('option', { name: 'rep' });
   fireEvent.change(screen.getByLabelText('Work description'), { target: { value: 'Prepare PPE' } });
-  fireEvent.change(screen.getByLabelText('Work starts'), { target: { value: '2026-10-20T10:00' } });
-  fireEvent.change(screen.getByLabelText('Work ends'), { target: { value: '2026-10-20T09:00' } });
-  fireEvent.submit(screen.getByLabelText('Work ends').closest('form')!);
+  fireEvent.submit(screen.getByLabelText('Report due').closest('form')!);
   expect(submit).not.toHaveBeenCalled();
-  expect(screen.getByLabelText('Work ends').getAttribute('aria-invalid')).toBe('true');
-  expect(screen.getByText('End time must be after start time.')).not.toBeNull();
-  fireEvent.change(screen.getByLabelText('Work ends'), { target: { value: '2026-10-20T09:30' } });
-  expect(screen.getByLabelText('Work ends').getAttribute('aria-invalid')).toBe('true');
-  fireEvent.change(screen.getByLabelText('Work ends'), { target: { value: '2026-10-20T11:00' } });
-  expect(screen.getByLabelText('Work ends').getAttribute('aria-invalid')).toBeNull();
+  expect(screen.getByLabelText('Report due').getAttribute('aria-invalid')).toBe('true');
+  expect(document.activeElement).toBe(screen.getByLabelText('Report due'));
+  fireEvent.change(screen.getByLabelText('Report due'), { target: { value: '2026-10-20T17:00' } });
+  expect(screen.getByLabelText('Report due').getAttribute('aria-invalid')).toBeNull();
+  expect(screen.getByLabelText('Work description')).toHaveProperty('value', 'Prepare PPE');
 });
 
-it('marks the Zone when its grant does not cover the entire work window', async () => {
-  const { submit } = mountCreate();
+it('marks the Zone when its grant does not cover the selected reference shift', async () => {
+  const { submit } = mountCreate(['zone'], ['rep'], 1, '2026-10-20T01:30:00Z');
   await screen.findByRole('option', { name: 'rep' });
   fireEvent.change(screen.getByLabelText('Work description'), { target: { value: 'Prepare PPE' } });
-  fireEvent.change(screen.getByLabelText('Work starts'), { target: { value: '2026-12-31T08:00' } });
-  fireEvent.change(screen.getByLabelText('Work ends'), { target: { value: '2027-01-02T17:00' } });
-  fireEvent.submit(screen.getByLabelText('Work ends').closest('form')!);
+  fireEvent.change(screen.getByLabelText('Related shift'), { target: { value: '1' } });
+  fireEvent.change(screen.getByLabelText('Report due'), { target: { value: '2026-10-20T17:00' } });
+  fireEvent.submit(screen.getByLabelText('Report due').closest('form')!);
   expect(submit).not.toHaveBeenCalled();
   expect(screen.getByLabelText('Zone').getAttribute('aria-invalid')).toBe('true');
 });
 
-it('permits a manually entered window when the team has no scheduled workers', async () => {
+it('assigns an inspection date and deadline even when the team has no scheduled workers', async () => {
   const { submit } = mountCreate(['zone'], ['rep'], 0);
   await screen.findByRole('option', { name: 'rep' });
   fireEvent.change(screen.getByLabelText('Work description'), { target: { value: 'Prepare PPE' } });
-  fireEvent.change(screen.getByLabelText('Work starts'), { target: { value: '2026-10-20T08:00' } });
-  fireEvent.change(screen.getByLabelText('Work ends'), { target: { value: '2026-10-20T17:00' } });
-  fireEvent.submit(screen.getByLabelText('Work ends').closest('form')!);
-  expect(submit).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByLabelText('Report due'), { target: { value: '2026-10-20T17:00' } });
+  fireEvent.submit(screen.getByLabelText('Report due').closest('form')!);
+  expect(submit).toHaveBeenCalledWith(
+    expect.objectContaining({ inspectionDate: '2026-10-20', startsAt: null, endsAt: null }),
+  );
 });
 
 it('shows missing Pass evidence at its criterion and clears it after a valid attachment', () => {
