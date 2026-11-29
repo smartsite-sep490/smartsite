@@ -1,4 +1,4 @@
-# Experimental camera source connection workspace
+# Camera source connection workspace
 
 The existing camera registration fields describe a camera; they do not establish
 video transport. Enable `VITE_SMARTSITE_ENABLE_SOURCE_SETUP=true` to show the new
@@ -29,14 +29,32 @@ existing explicit-source test flow.
 
 The workspace separates a host webcam/USB device, an IP camera with RTSP and
 separate credentials, an approved recorded video (REPLAY), and this browser's
-camera. The latter is explicitly unavailable until media ingestion is implemented.
+camera. Browser capture requires Backend `BROWSER_CAMERA_UPLINK_ENABLED=true` and
+its migration. The scoped browser-uplink status controls availability independently
+of physical source hosts. Local devices are listed before capture and refreshed
+when the browser reports a device change. Camera permission is requested on Start.
 Changing draft, site, camera or session invalidates the prior test result.
 
-A successful test shows a real image but does not save source changes or start
-AI. Host capabilities advertise `applySupported=false`. Encrypted durable source
-settings, generation-bound apply/rollback, reference-image invalidation and the
-browser transport are unfinished. Do not use this feature flag as evidence of a
-complete deployed camera onboarding flow. See companion AI `docs/source-control.md`.
+A successful probe returns a reference image. Applying that exact receipt requires
+an apply-capable host and the current source/camera revision. A host that cannot
+activate a source remains test-only.
+
+Browser capture uses the selected device on the computer opening the website.
+The capturing tab and its authorized login session must remain active. Scoped
+viewers receive that camera's uploaded frames. Logging out, stopping capture or
+losing ownership ends the source. Another viewer never becomes its producer
+automatically. Access requires HTTPS or a supported local secure context.
+
+RTSP sources require a reachable camera network and credentials. Host USB devices
+and approved video files belong to the selected source host. Browser-local USB
+cameras can use browser capture instead. Docker Desktop USB access requires
+platform configuration. A container does not inherit every host camera.
+
+Operators currently configure Site eligibility in `SMARTSITE_AI_SOURCE_HOSTS` and
+the corresponding AI source-control scope. Automatic RTSP selection operates
+within those eligible hosts. A new Site without a host assignment has no physical
+source host available. This configuration and a healthy deployed Backend remain
+requirements for public onboarding acceptance.
 
 # Resume an accepted monitoring configuration
 
