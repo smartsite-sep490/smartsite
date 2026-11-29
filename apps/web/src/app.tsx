@@ -25,6 +25,7 @@ const PpeMonitorWorkspace = lazy(() =>
 );
 import { SafetyRouteBoundary } from './components/layout/SafetyRouteBoundary';
 import { CameraSetupBoundary } from './components/cameras/CameraSetupBoundary';
+import { BrowserCameraCaptureProvider } from './components/cameras/BrowserCameraCaptureProvider';
 import { buildCameraTabTarget } from './components/cameras/camera-navigation';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { LandingPage } from './components/landing/LandingPage';
@@ -81,7 +82,7 @@ interface ProtectedRoutesProps {
 
 function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: ProtectedRoutesProps) {
   const { t } = useTranslation();
-  const { accessToken } = useAuth();
+  const { accessToken, epoch, triggerSessionExpired } = useAuth();
   const currentUser = useCurrentUser(apiUrl);
   const profile = currentUser;
   const logout = useLogout(apiUrl);
@@ -191,124 +192,138 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
 
   return (
     <AppLayout onSelectTab={onNavigate}>
-      <Routes>
-        <Route
-          path="/account/password"
-          element={
-            <ChangePasswordScreen
-              apiUrl={apiUrl}
-              onCancel={() => navigate(`/${fallback}`)}
-              onComplete={() =>
-                navigate('/login', { state: { passwordChanged: true }, replace: true })
-              }
-            />
-          }
-        />
-        <Route path="/" element={<Navigate to={`/${defaultAuthTab}`} replace />} />
-        <Route
-          path="/dashboard"
-          element={
-            safetyDashboard ? (
-              safetyWorkspace
-            ) : defaultAuthTab === 'workforce' ? (
-              <Navigate to="/workforce" replace />
-            ) : (
-              <DashboardView
-                onNavigate={(tab, context) =>
-                  context?.siteId && tab === 'site-setup'
-                    ? navigate(`/site-setup?siteId=${encodeURIComponent(context.siteId)}`)
-                    : onNavigate(tab)
+      <BrowserCameraCaptureProvider
+        key={`${currentUser.data!.id}:${epoch ?? 0}`}
+        apiUrl={apiUrl}
+        token={accessToken}
+        authorizedSiteIds={
+          currentUser.data!.isActive !== false
+            ? currentUser
+                .data!.roleAssignments.filter((role) => role.role === 'SITE_MANAGER' && role.siteId)
+                .map((role) => role.siteId!)
+            : []
+        }
+        onRevoked={triggerSessionExpired}
+      >
+        <Routes>
+          <Route
+            path="/account/password"
+            element={
+              <ChangePasswordScreen
+                apiUrl={apiUrl}
+                onCancel={() => navigate(`/${fallback}`)}
+                onComplete={() =>
+                  navigate('/login', { state: { passwordChanged: true }, replace: true })
                 }
               />
-            )
-          }
-        />
-        <Route path="/workforce" element={<WorkforceView apiUrl={apiUrl} />} />
-        <Route
-          path="/site-setup"
-          element={<SiteSetupView key={location.search} apiUrl={apiUrl} />}
-        />
-        <Route path="/accounts" element={<AccountsView apiUrl={apiUrl} />} />
-        <Route
-          path="/assigned-work"
-          element={
-            <AssignedWorkView apiUrl={apiUrl} token={accessToken} user={currentUser.data!} />
-          }
-        />
-        <Route
-          path="/contractor-teams"
-          element={<ContractorDashboardView apiUrl={apiUrl} onNavigate={onNavigate} />}
-        />
-        <Route path="/worker-onboarding" element={<WorkerOnboardingView apiUrl={apiUrl} />} />
-        <Route path="/worker-documents" element={<WorkerDocumentsView apiUrl={apiUrl} />} />
-        <Route path="/schedule-setup" element={<ScheduleSetupView apiUrl={apiUrl} />} />
-        <Route
-          path="/access"
-          element={<AccessControlView key={location.search} apiUrl={apiUrl} />}
-        />
-        <Route
-          path="/live-monitoring"
-          element={
-            <SafetyRouteBoundary>
-              <LiveMonitoringView onNavigate={(tab) => onNavigate(tab)} />
-            </SafetyRouteBoundary>
-          }
-        />
-        <Route
-          path="/ppe"
-          element={
-            <SafetyRouteBoundary>
-              <PpeMonitorWorkspace
-                apiUrl={apiUrl}
-                session={{ accessToken, user: currentUser.data! }}
-                enableFrameInboxLink
-              />
-            </SafetyRouteBoundary>
-          }
-        />
-        <Route
-          path="/camera-setup"
-          element={
-            <CameraSetupBoundary>
-              <Suspense fallback={<p role="status">{t('auth.loadingAccount')}</p>}>
-                <CameraSetupRoute apiUrl={apiUrl} />
-              </Suspense>
-            </CameraSetupBoundary>
-          }
-        />
+            }
+          />
+          <Route path="/" element={<Navigate to={`/${defaultAuthTab}`} replace />} />
+          <Route
+            path="/dashboard"
+            element={
+              safetyDashboard ? (
+                safetyWorkspace
+              ) : defaultAuthTab === 'workforce' ? (
+                <Navigate to="/workforce" replace />
+              ) : (
+                <DashboardView
+                  onNavigate={(tab, context) =>
+                    context?.siteId && tab === 'site-setup'
+                      ? navigate(`/site-setup?siteId=${encodeURIComponent(context.siteId)}`)
+                      : onNavigate(tab)
+                  }
+                />
+              )
+            }
+          />
+          <Route path="/workforce" element={<WorkforceView apiUrl={apiUrl} />} />
+          <Route
+            path="/site-setup"
+            element={<SiteSetupView key={location.search} apiUrl={apiUrl} />}
+          />
+          <Route path="/accounts" element={<AccountsView apiUrl={apiUrl} />} />
+          <Route
+            path="/assigned-work"
+            element={
+              <AssignedWorkView apiUrl={apiUrl} token={accessToken} user={currentUser.data!} />
+            }
+          />
+          <Route
+            path="/contractor-teams"
+            element={<ContractorDashboardView apiUrl={apiUrl} onNavigate={onNavigate} />}
+          />
+          <Route path="/worker-onboarding" element={<WorkerOnboardingView apiUrl={apiUrl} />} />
+          <Route path="/worker-documents" element={<WorkerDocumentsView apiUrl={apiUrl} />} />
+          <Route path="/schedule-setup" element={<ScheduleSetupView apiUrl={apiUrl} />} />
+          <Route
+            path="/access"
+            element={<AccessControlView key={location.search} apiUrl={apiUrl} />}
+          />
+          <Route
+            path="/live-monitoring"
+            element={
+              <SafetyRouteBoundary>
+                <LiveMonitoringView onNavigate={(tab) => onNavigate(tab)} />
+              </SafetyRouteBoundary>
+            }
+          />
+          <Route
+            path="/ppe"
+            element={
+              <SafetyRouteBoundary>
+                <PpeMonitorWorkspace
+                  apiUrl={apiUrl}
+                  session={{ accessToken, user: currentUser.data! }}
+                  enableFrameInboxLink
+                />
+              </SafetyRouteBoundary>
+            }
+          />
+          <Route
+            path="/camera-setup"
+            element={
+              <CameraSetupBoundary>
+                <Suspense fallback={<p role="status">{t('auth.loadingAccount')}</p>}>
+                  <CameraSetupRoute apiUrl={apiUrl} />
+                </Suspense>
+              </CameraSetupBoundary>
+            }
+          />
 
-        <Route
-          path="/zones"
-          element={
-            <SafetyRouteBoundary>
-              <RestrictedZoneView
-                linkedSiteId={incidentLink.get('siteId') ?? undefined}
-                linkedCameraId={incidentLink.get('cameraId') ?? undefined}
-                authenticatedSession={{ accessToken, user: currentUser.data! }}
-                onSignOut={() => logout.mutate()}
-                apiUrl={apiUrl}
-                onNavigate={(tab, context) => onNavigate(tab, context)}
-              />
-            </SafetyRouteBoundary>
-          }
-        />
-        <Route
-          path="/incidents"
-          element={
-            profile.data ? (
-              safetyWorkspace
-            ) : profile.isError ? (
-              <div role="alert">
-                {t('auth.loadAccountError')}{' '}
-                <button onClick={() => void profile.refetch()}>{t('accounts.retry')}</button>
-              </div>
-            ) : (
-              <p role="status">{t('auth.loadingAccount')}</p>
-            )
-          }
-        />
-        <Route path="*" element={<Navigate to={`/${defaultAuthTab}`} replace />} />
-      </Routes>
+          <Route
+            path="/zones"
+            element={
+              <SafetyRouteBoundary>
+                <RestrictedZoneView
+                  linkedSiteId={incidentLink.get('siteId') ?? undefined}
+                  linkedCameraId={incidentLink.get('cameraId') ?? undefined}
+                  authenticatedSession={{ accessToken, user: currentUser.data! }}
+                  onSignOut={() => logout.mutate()}
+                  apiUrl={apiUrl}
+                  onNavigate={(tab, context) => onNavigate(tab, context)}
+                />
+              </SafetyRouteBoundary>
+            }
+          />
+          <Route
+            path="/incidents"
+            element={
+              profile.data ? (
+                safetyWorkspace
+              ) : profile.isError ? (
+                <div role="alert">
+                  {t('auth.loadAccountError')}{' '}
+                  <button onClick={() => void profile.refetch()}>{t('accounts.retry')}</button>
+                </div>
+              ) : (
+                <p role="status">{t('auth.loadingAccount')}</p>
+              )
+            }
+          />
+          <Route path="*" element={<Navigate to={`/${defaultAuthTab}`} replace />} />
+        </Routes>
+      </BrowserCameraCaptureProvider>
     </AppLayout>
   );
 }

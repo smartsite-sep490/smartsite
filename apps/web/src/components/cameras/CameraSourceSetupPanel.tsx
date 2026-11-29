@@ -16,7 +16,8 @@ import {
 } from '@smartsite/api-client';
 import './camera-source-copy';
 import { BrowserCameraUplinkPanel } from './BrowserCameraUplinkPanel';
-import { useBrowserCameraUplink, type BrowserCameraFrameEncoder } from './useBrowserCameraUplink';
+import type { BrowserCameraFrameEncoder } from './useBrowserCameraUplink';
+import { useSessionBrowserCameraUplink } from './useSessionBrowserCameraUplink';
 import {
   useCameraSourceResumeController,
   type CameraSourceResumeController,
@@ -206,18 +207,22 @@ function SourceWorkspace({
     onUnauthorized();
   }, [markRevoked, onUnauthorized]);
 
-  const browserUplink = useBrowserCameraUplink({
-    apiUrl,
-    token,
-    siteId,
-    cameraId: camera.id,
-    supported: browserUplinkSupported,
-    canWrite: canWrite && !revoked && !hostAccessDenied && !browserUplinkAccessDenied,
-    cameraInactive: isCameraInactive,
-    onRevoked: handleBrowserUplinkRevoked,
-    client: resolvedBrowserUplinkClient,
-    frameEncoder: browserUplinkFrameEncoder,
-  });
+  const browserUplink = useSessionBrowserCameraUplink(
+    {
+      apiUrl,
+      token,
+      siteId,
+      cameraId: camera.id,
+      cameraName: camera.name,
+      supported: browserUplinkSupported,
+      canWrite: canWrite && !revoked && !hostAccessDenied && !browserUplinkAccessDenied,
+      cameraInactive: isCameraInactive,
+      onRevoked: handleBrowserUplinkRevoked,
+      client: resolvedBrowserUplinkClient,
+      frameEncoder: browserUplinkFrameEncoder,
+    },
+    !browserUplinkStatus.isPending || revoked || hostAccessDenied,
+  );
 
   const applying = useMutation({
     mutationFn: async () => {
