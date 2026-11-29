@@ -1,5 +1,9 @@
 import type { CameraPolicyConfigurationBundle, NormalizedCoordinate } from '@smartsite/contracts';
 import { resolvePpePolicyAtLocation } from '@smartsite/contracts/camera-ppe-policy';
+import {
+  resolvePpePolicyV21AtLocation,
+  type CameraPolicyConfigurationBundleV21,
+} from '@smartsite/contracts/camera-policy-configuration-bundle-v21';
 
 function contains([x, y]: NormalizedCoordinate, polygon: readonly NormalizedCoordinate[]) {
   const tolerance = 1e-12;
@@ -25,6 +29,24 @@ function contains([x, y]: NormalizedCoordinate, polygon: readonly NormalizedCoor
 export function resolveIssuedPpeLocation(
   bundle: CameraPolicyConfigurationBundle,
   box: Record<string, unknown> | undefined,
+):
+  | {
+      regions: CameraPolicyConfigurationBundle['regions'][number][];
+      policy: ReturnType<typeof resolvePpePolicyAtLocation>;
+    }
+  | undefined;
+export function resolveIssuedPpeLocation(
+  bundle: CameraPolicyConfigurationBundleV21,
+  box: Record<string, unknown> | undefined,
+):
+  | {
+      regions: CameraPolicyConfigurationBundleV21['regions'][number][];
+      policy: ReturnType<typeof resolvePpePolicyV21AtLocation>;
+    }
+  | undefined;
+export function resolveIssuedPpeLocation(
+  bundle: CameraPolicyConfigurationBundle | CameraPolicyConfigurationBundleV21,
+  box: Record<string, unknown> | undefined,
 ) {
   const { x1, x2, y1, y2 } = box ?? {};
   if (
@@ -40,6 +62,16 @@ export function resolveIssuedPpeLocation(
   )
     return undefined;
   const point: NormalizedCoordinate = [(x1 + x2) / 2, y2];
+  if (bundle.schemaVersion === '2.1.0') {
+    const regions = bundle.regions.filter((region) => contains(point, region.polygon.coordinates));
+    return {
+      regions,
+      policy: resolvePpePolicyV21AtLocation(
+        bundle.cameraPpePolicy,
+        regions.map((region) => region.ppePolicy),
+      ),
+    };
+  }
   const regions = bundle.regions.filter((region) => contains(point, region.polygon.coordinates));
   return {
     regions,

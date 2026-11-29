@@ -4,6 +4,10 @@ import {
   parseCameraPolicyConfigurationBundlePayload,
   type CameraPolicyConfigurationBundle,
 } from '@smartsite/contracts';
+import {
+  parseCameraPolicyConfigurationBundleV21Payload,
+  type CameraPolicyConfigurationBundleV21,
+} from '@smartsite/contracts/camera-policy-configuration-bundle-v21';
 import { conflict, missing, uuid } from '../../common/configuration/commands.js';
 import { PublicHttpException } from '../../common/http/public-http-exception.js';
 import { CameraEntity } from '../../database/entities/camera.entity.js';
@@ -24,10 +28,21 @@ function requireTransaction(manager: EntityManager) {
 }
 
 /** Exact retained issuance only. Caller owns access/admission; this never establishes identity or authority. */
+export function readStoredCameraPolicyBundle(
+  manager: EntityManager,
+  key: HistoricalIssuedCameraBundleKey,
+  wireVersion?: '2.0.0',
+): Promise<CameraPolicyConfigurationBundle | undefined>;
+export function readStoredCameraPolicyBundle(
+  manager: EntityManager,
+  key: HistoricalIssuedCameraBundleKey,
+  wireVersion: '2.1.0',
+): Promise<CameraPolicyConfigurationBundleV21 | undefined>;
 export async function readStoredCameraPolicyBundle(
   manager: EntityManager,
   key: HistoricalIssuedCameraBundleKey,
-): Promise<CameraPolicyConfigurationBundle | undefined> {
+  wireVersion: '2.0.0' | '2.1.0' = '2.0.0',
+): Promise<CameraPolicyConfigurationBundle | CameraPolicyConfigurationBundleV21 | undefined> {
   requireTransaction(manager);
   try {
     for (const id of [key.cameraId, key.siteId])
@@ -60,7 +75,7 @@ export async function readStoredCameraPolicyBundle(
     );
     if (!header) return undefined;
     if (
-      header.wire_schema !== '2.0.0' ||
+      header.wire_schema !== wireVersion ||
       !(header.issued_at instanceof Date) ||
       !Number.isFinite(header.issued_at.getTime())
     )
@@ -90,27 +105,29 @@ export async function readStoredCameraPolicyBundle(
       )
     )
       unavailable();
-    const parsed = parseCameraPolicyConfigurationBundlePayload(
-      JSON.stringify({
-        schemaVersion: '2.0.0',
-        cameraId: key.cameraId,
-        cameraExternalId: key.cameraExternalId,
-        configurationVersion: key.configurationVersion,
-        viewRevision: key.viewRevision,
-        issuedAt: header.issued_at.toISOString(),
-        bundleSha256: key.bundleSha256,
-        cameraPpePolicy: header.camera_policy,
-        regions: rows.map((row) => ({
-          regionId: row.regionId,
-          geometryVersion: row.geometryVersion,
-          coordinateSpace: row.coordinateSpace,
-          polygon: row.polygon,
-          zoneId: row.zoneId,
-          policyRevision: Number(row.policyRevision),
-          ppePolicy: row.ppePolicy,
-        })),
-      }),
-    );
+    const payload = JSON.stringify({
+      schemaVersion: wireVersion,
+      cameraId: key.cameraId,
+      cameraExternalId: key.cameraExternalId,
+      configurationVersion: key.configurationVersion,
+      viewRevision: key.viewRevision,
+      issuedAt: header.issued_at.toISOString(),
+      bundleSha256: key.bundleSha256,
+      cameraPpePolicy: header.camera_policy,
+      regions: rows.map((row) => ({
+        regionId: row.regionId,
+        geometryVersion: row.geometryVersion,
+        coordinateSpace: row.coordinateSpace,
+        polygon: row.polygon,
+        zoneId: row.zoneId,
+        policyRevision: Number(row.policyRevision),
+        ppePolicy: row.ppePolicy,
+      })),
+    });
+    const parsed =
+      wireVersion === '2.1.0'
+        ? parseCameraPolicyConfigurationBundleV21Payload(payload)
+        : parseCameraPolicyConfigurationBundlePayload(payload);
     if (!parsed.isValid || !parsed.value) unavailable();
     return parsed.value;
   } catch (error) {
