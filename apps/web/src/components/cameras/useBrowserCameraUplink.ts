@@ -113,6 +113,23 @@ export function useBrowserCameraUplink({
   const [lastAcceptedAt, setLastAcceptedAt] = useState<string | null>(null);
   const [intervalMs, setIntervalMs] = useState(BROWSER_CAMERA_UPLINK_DEFAULT_INTERVAL_MS);
 
+  useEffect(() => {
+    if (!supported || !canWrite || cameraInactive) return;
+    const mediaDevices = navigator.mediaDevices;
+    let cancelled = false;
+    let revision = 0;
+    const refreshDevices = async () => {
+      const requestedRevision = ++revision;
+      const available = await enumerateBrowserVideoDevices(mediaDevices);
+      if (!cancelled && requestedRevision === revision) setDevices(available);
+    };
+    void refreshDevices();
+    mediaDevices?.addEventListener?.('devicechange', refreshDevices);
+    return () => {
+      cancelled = true;
+      mediaDevices?.removeEventListener?.('devicechange', refreshDevices);
+    };
+  }, [supported, canWrite, cameraInactive]);
   const clearTimerAndAbort = useCallback(() => {
     if (timerRef.current !== null) {
       clearInterval(timerRef.current);
