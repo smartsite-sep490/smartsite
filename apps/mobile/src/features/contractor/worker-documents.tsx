@@ -17,6 +17,7 @@ import { EvidenceButton } from '../shared/uploads';
 import { RequestSheet } from '../shared/request-sheet';
 import { WorkerDocumentBundleForm } from './worker-document-bundle-form';
 import { useCommand } from '../shared/data';
+import { ManagementLink } from '../shared/management-ui';
 
 export const documentKinds: readonly WorkerDocumentKind[] = [
   'SAFETY_CARD',
@@ -54,6 +55,7 @@ function documentDate(value: string | null | undefined) {
     timeZone: 'UTC',
   }).format(new Date(`${value}T00:00:00Z`));
 }
+
 /** A pending renewal stays visible alongside the approved original. */
 export function currentDocuments(documents: WorkerDocumentResponse[], kind: WorkerDocumentKind) {
   return documents
@@ -85,6 +87,8 @@ export function WorkerDocuments({
         },
   );
   const data = profile.data;
+  const drafts = data?.documents.filter((doc) => doc.status === 'DRAFT') ?? [];
+  const canSend = data?.canSubmit === true;
   const selectedDocuments =
     selected?.type === 'certificate' ? currentDocuments(data?.documents ?? [], selected.kind) : [];
   const image =
@@ -108,8 +112,6 @@ export function WorkerDocuments({
             (kind) => kind !== 'SAFETY_CARD' || data.safetyCardRequired !== false,
           );
           const approved = requiredKinds.filter((kind) => !data.missingKinds.includes(kind)).length;
-          const drafts = data.documents.filter((doc) => doc.status === 'DRAFT');
-          const canSend = data.canSubmit === true;
           return (
             <>
               <Pressable
@@ -138,60 +140,6 @@ export function WorkerDocuments({
                 </View>
                 <DocumentStatus status={data.status} />
               </View>
-              {canUpload && (
-                <>
-                  <Button
-                    secondary
-                    label={t('onboarding.editDocuments')}
-                    onPress={() => setSelected({ type: 'bundle' })}
-                  />
-                  {!!drafts.length && (
-                    <>
-                      <Button
-                        secondary
-                        label={t(analyze.isPending ? 'onboarding.working' : 'onboarding.analyze')}
-                        disabled={analyze.isPending || send.isPending}
-                        onPress={() =>
-                          analyze.mutate(async () => {
-                            const results = await Promise.allSettled(
-                              drafts.map((doc) =>
-                                client.analyzeWorkerDocument(token, scope.siteId, workerId, doc.id),
-                              ),
-                            );
-                            const failed = results.find((result) => result.status === 'rejected');
-                            if (failed) throw failed.reason;
-                          })
-                        }
-                      />
-                      <ErrorNotice error={analyze.error} />
-                      <Button
-                        label={t(send.isPending ? 'onboarding.working' : 'onboarding.send')}
-                        disabled={!canSend || send.isPending || analyze.isPending}
-                        onPress={() =>
-                          send.mutate(async () => {
-                            setSent(false);
-                            const { items } = await client.sendWorkerDocumentsBatch(
-                              token,
-                              scope.siteId,
-                              scope.contractorId,
-                              [{ id: workerId, version: data.version ?? 0 }],
-                            );
-                            const result = items.find((item) => item.id === workerId);
-                            if (result?.status !== 'SUCCEEDED')
-                              throw new Error(
-                                result?.error?.message ?? t('common.unexpectedError'),
-                              );
-                            setSent(true);
-                          })
-                        }
-                      />
-                      {!canSend && <Hint>{t('onboarding.missingDocuments')}</Hint>}
-                      <ErrorNotice error={send.error} />
-                    </>
-                  )}
-                  {sent && <Hint>{t('onboarding.sentToSafety')}</Hint>}
-                </>
-              )}
               <Text style={styles.sectionTitle}>{t('documents.identityHeading')}</Text>
               <View style={styles.list}>
                 {(['FRONT', 'BACK'] as const).map((side) => (
@@ -208,7 +156,18 @@ export function WorkerDocuments({
                   </Pressable>
                 ))}
               </View>
-              <Text style={styles.sectionTitle}>{t('documents.certificatesHeading')}</Text>
+              <View style={styles.sectionHeading}>
+                <Text style={[styles.sectionTitle, styles.grow]}>
+                  {t('documents.certificatesHeading')}
+                </Text>
+                {canUpload && (
+                  <ManagementLink
+                    label={t('onboarding.editAction')}
+                    disabled={analyze.isPending || send.isPending}
+                    onPress={() => setSelected({ type: 'bundle' })}
+                  />
+                )}
+              </View>
               <View style={styles.list}>
                 {documentKinds.map((kind) => {
                   const exempt = kind === 'SAFETY_CARD' && data.safetyCardRequired === false;
@@ -249,13 +208,6 @@ export function WorkerDocuments({
                       </Pressable>
                       {doc?.reviewNote && <Text style={styles.noticeText}>{doc.reviewNote}</Text>}
                       {canUpload && doc?.aiAnalysis && <AiResult doc={doc} />}
-                      {canUpload && !exempt && (
-                        <Button
-                          secondary
-                          label={t(doc ? 'onboarding.replaceFile' : 'onboarding.attachFile')}
-                          onPress={() => setSelected({ type: 'bundle', kind })}
-                        />
-                      )}
                     </View>
                   );
                 })}
@@ -268,7 +220,7 @@ export function WorkerDocuments({
         <RequestSheet
           visible
           footer={null}
-          busy={editingDocuments}
+          busy={editingDocuments || analyze.isPending || send.isPending}
           variant={selected.type === 'bundle' ? 'form' : 'compact'}
           title={title}
           subtitle={data.displayName}
@@ -280,6 +232,56 @@ export function WorkerDocuments({
               key={data.workerId}
               profile={data}
               kind={selected.kind}
+              externalBusy={analyze.isPending || send.isPending}
+              actions={(blocked) => (
+                <View style={styles.actionsPanel}>
+                  {!!drafts.length && (
+                    <>
+                      <Button
+                        secondary
+                        label={t(analyze.isPending ? 'onboarding.working' : 'onboarding.analyze')}
+                        disabled={blocked || analyze.isPending || send.isPending}
+                        onPress={() =>
+                          analyze.mutate(async () => {
+                            const results = await Promise.allSettled(
+                              drafts.map((doc) =>
+                                client.analyzeWorkerDocument(token, scope.siteId, workerId, doc.id),
+                              ),
+                            );
+                            const failed = results.find((result) => result.status === 'rejected');
+                            if (failed) throw failed.reason;
+                          })
+                        }
+                      />
+                      <Button
+                        label={t('onboarding.send')}
+                        disabled={blocked || !canSend || send.isPending || analyze.isPending}
+                        onPress={() =>
+                          send.mutate(async () => {
+                            setSent(false);
+                            const { items } = await client.sendWorkerDocumentsBatch(
+                              token,
+                              scope.siteId,
+                              scope.contractorId,
+                              [{ id: workerId, version: data.version ?? 0 }],
+                            );
+                            const result = items.find((item) => item.id === workerId);
+                            if (result?.status !== 'SUCCEEDED')
+                              throw new Error(
+                                result?.error?.message ?? t('common.unexpectedError'),
+                              );
+                            setSent(true);
+                          })
+                        }
+                      />
+                    </>
+                  )}
+                  {!!drafts.length && !canSend && <Hint>{t('onboarding.missingDocuments')}</Hint>}
+                  <ErrorNotice error={analyze.error} />
+                  <ErrorNotice error={send.error} />
+                  {sent && <Hint>{t('onboarding.sentToSafety')}</Hint>}
+                </View>
+              )}
               onBusyChange={setEditingDocuments}
               onSaved={() => {
                 setEditingDocuments(false);
@@ -458,6 +460,13 @@ function AiResult({ doc }: { doc: WorkerDocumentResponse }) {
 
 const styles = StyleSheet.create({
   screen: { gap: 16, paddingBottom: 24 },
+  actionsPanel: { gap: 8 },
+  sectionHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
   heading: { gap: 6, paddingVertical: 4 },
   eyebrow: {
     fontSize: 10,

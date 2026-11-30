@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { WorkerOnboardingBatchResult, WorkerOnboardingDraft } from '@smartsite/api-client';
@@ -8,17 +8,20 @@ import { useTranslation } from '../../i18n';
 import { localizeMessage } from '../../i18n/messages';
 import { colors } from '../../theme/colors';
 import { useWorkspace } from '../workspace/workspace-context';
-import { Button, ErrorNotice, Hint, Pager, QueryState } from '../shared/ui';
+import { Button, ErrorNotice, Hint, Page, Pager, QueryState } from '../shared/ui';
 
 const PAGE_SIZE = 12;
 const BATCH_LIMIT = 50;
+type BatchAction = 'provision' | 'send';
 
 export function WorkerOnboarding({
   onOpenWorker,
   openAdd = false,
+  header,
 }: {
   onOpenWorker: (workerId: string) => void;
   openAdd?: boolean;
+  header?: ReactNode;
 }) {
   const { t } = useTranslation();
   const { scope, client, token, queryKey } = useWorkspace();
@@ -29,19 +32,15 @@ export function WorkerOnboarding({
   );
   const [checked, setChecked] = useState<string[]>([]);
   const [offset, setOffset] = useState(0);
-  const [results, setResults] = useState<Record<string, WorkerOnboardingBatchResult>>({});
+  const [results, setResults] = useState<
+    Record<string, WorkerOnboardingBatchResult & { action: BatchAction }>
+  >({});
   const drafts = useQuery({
     queryKey: [...queryKey, 'worker-onboarding'],
     queryFn: () => client.listWorkerOnboardingDrafts(token, siteId, contractorId),
   });
   const batch = useMutation({
-    mutationFn: ({
-      action,
-      rows,
-    }: {
-      action: 'provision' | 'send';
-      rows: WorkerOnboardingDraft[];
-    }) =>
+    mutationFn: ({ action, rows }: { action: BatchAction; rows: WorkerOnboardingDraft[] }) =>
       action === 'provision'
         ? client.provisionWorkerOnboardingBatch(
             token,
@@ -58,11 +57,11 @@ export function WorkerOnboarding({
             ),
           ),
     onSuccess: ({ items }, { action, rows }) => {
-      const returned: Record<string, WorkerOnboardingBatchResult> = {};
+      const returned: Record<string, WorkerOnboardingBatchResult & { action: BatchAction }> = {};
       for (const row of rows) {
         const id = action === 'provision' ? row.id : row.workerId;
         const result = items.find((item) => item.id === id);
-        if (result) returned[row.id] = result;
+        if (result) returned[row.id] = { ...result, action };
       }
       setResults((previous) => ({ ...previous, ...returned }));
       setChecked((previous) => previous.filter((id) => returned[id]?.status !== 'SUCCEEDED'));
@@ -72,7 +71,9 @@ export function WorkerOnboarding({
   const rows = drafts.data?.items ?? [];
   const selected = checked.map((id) => rows.find((row) => row.id === id)).filter((row) => !!row);
   const provision = selected.filter((row) => row.canProvision);
-  const send = selected.filter((row) => row.canSubmit);
+  const send = selected.filter(
+    (row) => row.canSubmit && row.workerId && row.workerVersion !== null,
+  );
   const toggle = (id: string) =>
     setChecked((previous) =>
       previous.includes(id)
@@ -87,128 +88,155 @@ export function WorkerOnboarding({
   };
 
   return (
-    <View style={styles.panel}>
-      <Button
-        label={t('onboarding.addWorker')}
-        onPress={() => setEditor('new')}
-        disabled={batch.isPending}
-      />
-      <Hint>{t('onboarding.hint')}</Hint>
-      <QueryState query={drafts}>
-        {({ items }) => (
-          <>
-            {!!items.length && (
-              <View style={styles.actions}>
-                <Text style={styles.count}>
-                  {t('onboarding.selected', { count: selected.length })}
-                </Text>
-                {checked.length === BATCH_LIMIT && <Hint>{t('onboarding.batchLimit')}</Hint>}
-                <Button
-                  label={t('onboarding.provision')}
-                  disabled={!provision.length || batch.isPending}
-                  onPress={() => batch.mutate({ action: 'provision', rows: provision })}
-                />
-                <Button
-                  secondary
-                  label={t('onboarding.send')}
-                  disabled={!send.length || batch.isPending}
-                  onPress={() => batch.mutate({ action: 'send', rows: send })}
-                />
-                {batch.isPending && <Hint>{t('onboarding.working')}</Hint>}
-                <ErrorNotice error={batch.error} />
-              </View>
+    <View style={styles.screen}>
+      <Page title={t('onboarding.title')}>
+        {header}
+        <View style={styles.panel}>
+          <Button
+            label={t('onboarding.addWorker')}
+            onPress={() => setEditor('new')}
+            disabled={batch.isPending}
+          />
+          <Hint>{t('onboarding.hint')}</Hint>
+          <QueryState query={drafts}>
+            {({ items }) => (
+              <>
+                {!items.length && <Hint>{t('onboarding.empty')}</Hint>}
+                <View>
+                  {items.slice(offset, offset + PAGE_SIZE).map((row) => {
+                    const name =
+                      row.displayName || row.email || row.username || t('onboarding.untitled');
+                    const selected = checked.includes(row.id);
+                    const result = results[row.id];
+                    const status = row.workerId
+                      ? row.canSubmit
+                        ? 'readyToSubmit'
+                        : row.submissionStatus === 'PENDING_REVIEW'
+                          ? 'sentToSafety'
+                          : row.missingKinds.length
+                            ? 'missingDocuments'
+                            : 'accountCreated'
+                      : row.canProvision
+                        ? 'readyToProvision'
+                        : !row.displayName ||
+                            !/^[a-z0-9][a-z0-9._-]{2,63}$/i.test(row.username) ||
+                            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email)
+                          ? 'missingLogin'
+                          : row.safetyCardRequired === null
+                            ? 'missingSafetyCardSetting'
+                            : 'incomplete';
+                    return (
+                      <View key={row.id} style={styles.row}>
+                        <Pressable
+                          accessibilityRole="checkbox"
+                          accessibilityLabel={name}
+                          accessibilityState={{
+                            checked: selected,
+                            disabled:
+                              batch.isPending || (!selected && checked.length === BATCH_LIMIT),
+                          }}
+                          disabled={
+                            batch.isPending || (!selected && checked.length === BATCH_LIMIT)
+                          }
+                          onPress={() => toggle(row.id)}
+                          style={styles.checkboxHit}
+                        >
+                          <View style={[styles.checkbox, selected && styles.checked]}>
+                            {selected && <Text style={styles.checkmark}>✓</Text>}
+                          </View>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={t('onboarding.open', { name })}
+                          onPress={() =>
+                            row.workerId ? onOpenWorker(row.workerId) : setEditor(row)
+                          }
+                          disabled={batch.isPending}
+                          style={styles.rowAction}
+                        >
+                          <View style={styles.rowContent}>
+                            <Text style={styles.name}>{name}</Text>
+                            <Text style={styles.meta}>
+                              {[row.workerCode, t('onboarding.' + status)]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </Text>
+                            {!!row.missingKinds.length && (
+                              <Text style={styles.meta}>
+                                {row.missingKinds
+                                  .map((kind) =>
+                                    !row.workerId && row.documents[kind]?.originalName
+                                      ? t('onboarding.missingDate', {
+                                          document: t('documents.' + kind),
+                                        })
+                                      : t('documents.' + kind),
+                                  )
+                                  .join(' · ')}
+                              </Text>
+                            )}
+                            {result && (
+                              <Text
+                                style={result.status === 'FAILED' ? styles.error : styles.success}
+                                accessibilityLiveRegion="polite"
+                              >
+                                {result.status === 'FAILED'
+                                  ? result.error?.message
+                                    ? localizeMessage(result.error.message)
+                                    : t('common.unexpectedError')
+                                  : t(
+                                      result.action === 'provision'
+                                        ? 'onboarding.provisioned'
+                                        : 'onboarding.submitted',
+                                    )}
+                              </Text>
+                            )}
+                          </View>
+                          <IconChevronRight size={16} color={colors.textMuted} />
+                        </Pressable>
+                      </View>
+                    );
+                  })}
+                </View>
+                {items.length > PAGE_SIZE && (
+                  <Pager
+                    offset={offset}
+                    total={items.length}
+                    size={PAGE_SIZE}
+                    onChange={setOffset}
+                  />
+                )}
+              </>
             )}
-            {!items.length && <Hint>{t('onboarding.empty')}</Hint>}
-            <View>
-              {items.slice(offset, offset + PAGE_SIZE).map((row) => {
-                const name =
-                  row.displayName || row.email || row.username || t('onboarding.untitled');
-                const selected = checked.includes(row.id);
-                const result = results[row.id];
-                const status = row.workerId
-                  ? row.canSubmit
-                    ? 'readyToSubmit'
-                    : row.submissionStatus === 'PENDING_REVIEW'
-                      ? 'sentToSafety'
-                      : row.missingKinds.length
-                        ? 'missingDocuments'
-                        : 'accountCreated'
-                  : row.canProvision
-                    ? 'readyToProvision'
-                    : !row.displayName ||
-                        !/^[a-z0-9][a-z0-9._-]{2,63}$/i.test(row.username) ||
-                        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email)
-                      ? 'missingLogin'
-                      : row.safetyCardRequired === null
-                        ? 'missingSafetyCardSetting'
-                        : 'incomplete';
-                return (
-                  <View key={row.id} style={styles.row}>
-                    <Pressable
-                      accessibilityRole="checkbox"
-                      accessibilityLabel={name}
-                      accessibilityState={{
-                        checked: selected,
-                        disabled: batch.isPending || (!selected && checked.length === BATCH_LIMIT),
-                      }}
-                      disabled={batch.isPending || (!selected && checked.length === BATCH_LIMIT)}
-                      onPress={() => toggle(row.id)}
-                      style={styles.checkboxHit}
-                    >
-                      <View style={[styles.checkbox, selected && styles.checked]}>
-                        {selected && <Text style={styles.checkmark}>✓</Text>}
-                      </View>
-                    </Pressable>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={t('onboarding.open', { name })}
-                      onPress={() => (row.workerId ? onOpenWorker(row.workerId) : setEditor(row))}
-                      disabled={batch.isPending}
-                      style={styles.rowAction}
-                    >
-                      <View style={styles.rowContent}>
-                        <Text style={styles.name}>{name}</Text>
-                        <Text style={styles.meta}>
-                          {[row.workerCode, t('onboarding.' + status)].filter(Boolean).join(' · ')}
-                        </Text>
-                        {!!row.missingKinds.length && (
-                          <Text style={styles.meta}>
-                            {row.missingKinds
-                              .map((kind) =>
-                                !row.workerId && row.documents[kind]?.originalName
-                                  ? t('onboarding.missingDate', {
-                                      document: t('documents.' + kind),
-                                    })
-                                  : t('documents.' + kind),
-                              )
-                              .join(' · ')}
-                          </Text>
-                        )}
-                        {result && (
-                          <Text
-                            style={result.status === 'FAILED' ? styles.error : styles.success}
-                            accessibilityLiveRegion="polite"
-                          >
-                            {result.status === 'FAILED'
-                              ? result.error?.message
-                                ? localizeMessage(result.error.message)
-                                : t('common.unexpectedError')
-                              : t('onboarding.rowDone')}
-                          </Text>
-                        )}
-                      </View>
-                      <IconChevronRight size={16} color={colors.textMuted} />
-                    </Pressable>
-                  </View>
-                );
-              })}
+          </QueryState>
+        </View>
+      </Page>
+      {!!selected.length && (
+        <View style={styles.actions}>
+          <Text style={styles.count} accessibilityLiveRegion="polite">
+            {t('onboarding.selected', { count: selected.length })}
+          </Text>
+          {checked.length === BATCH_LIMIT && <Hint>{t('onboarding.batchLimit')}</Hint>}
+          <View style={styles.actionRow}>
+            <View style={styles.action}>
+              <Button
+                label={t('onboarding.provisionCount', { count: provision.length })}
+                disabled={!provision.length || batch.isPending || drafts.isError}
+                onPress={() => batch.mutate({ action: 'provision', rows: provision })}
+              />
             </View>
-            {items.length > PAGE_SIZE && (
-              <Pager offset={offset} total={items.length} size={PAGE_SIZE} onChange={setOffset} />
-            )}
-          </>
-        )}
-      </QueryState>
+            <View style={styles.action}>
+              <Button
+                secondary
+                label={t('onboarding.sendCount', { count: send.length })}
+                disabled={!send.length || batch.isPending || drafts.isError}
+                onPress={() => batch.mutate({ action: 'send', rows: send })}
+              />
+            </View>
+          </View>
+          {batch.isPending && <Hint>{t('onboarding.working')}</Hint>}
+          <ErrorNotice error={batch.error} />
+        </View>
+      )}
       {editor && (
         <CreateWorkerModal
           key={editor === 'new' ? editor : editor.id}
@@ -223,9 +251,19 @@ export function WorkerOnboarding({
 }
 
 const styles = StyleSheet.create({
+  screen: { flex: 1 },
   panel: { gap: 12 },
-  actions: { gap: 8, padding: 12, borderRadius: 12, backgroundColor: colors.surface },
-  count: { fontWeight: '700', color: colors.textPrimary },
+  actions: {
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  actionRow: { flexDirection: 'row', gap: 8 },
+  action: { flex: 1, minWidth: 0 },
+  count: { fontSize: 12, lineHeight: 18, fontWeight: '700', color: colors.textSecondary },
   row: {
     flexDirection: 'row',
     alignItems: 'flex-start',

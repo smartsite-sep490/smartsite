@@ -120,7 +120,6 @@ export function ContractorSchedule({ initialDate }: { initialDate?: string }) {
           <Text accessibilityRole="header" style={styles.title}>
             {t('teamCalendar.title')}
           </Text>
-          <Text style={styles.hint}>{scope.siteName}</Text>
         </View>
         <Pressable
           accessibilityRole="button"

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import {
   healthCertificateExpiry,
@@ -23,11 +23,15 @@ export function WorkerDocumentBundleForm({
   kind: selectedKind,
   onSaved,
   onBusyChange,
+  externalBusy = false,
+  actions,
 }: {
   profile: WorkerComplianceResponse;
   kind?: WorkerDocumentKind;
   onSaved: () => void;
   onBusyChange: (busy: boolean) => void;
+  externalBusy?: boolean;
+  actions?: (disabled: boolean) => ReactNode;
 }) {
   const { t } = useTranslation();
   const { client, token, scope } = useWorkspace();
@@ -57,7 +61,7 @@ export function WorkerDocumentBundleForm({
   });
   const save = useCommand();
   const [picking, setPicking] = useState(0);
-  const busy = save.isPending || picking > 0;
+  const busy = save.isPending || picking > 0 || externalBusy;
   const requestId = useRequestId();
   const kinds = selectedKind ? [selectedKind] : allKinds;
   const changedKinds = kinds.filter(
@@ -199,12 +203,22 @@ export function WorkerDocumentBundleForm({
           );
         }}
       />
+      {actions && changed && <Hint>{t('onboarding.saveBeforeActions')}</Hint>}
+      {actions?.(busy || stale || invalid || changed)}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   form: { gap: 12 },
-  document: { gap: 10, borderTopWidth: 1, borderColor: colors.border, paddingVertical: 9 },
+  document: {
+    gap: 12,
+    width: '100%',
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
   hidden: { display: 'none' },
 });
