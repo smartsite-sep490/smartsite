@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { BrowserWorkerStartRequest } from '@smartsite/contracts/browser-worker-control';
 
 export class BrowserWorkerOwnershipUncertainError extends Error {
   constructor() {
@@ -17,14 +18,9 @@ const replySchema = z
 export interface BrowserWorkerStart {
   siteId: string;
   cameraId: string;
-  cameraExternalId: string;
-  reader: { leaseId: string; readerSecret: string };
-  generation: {
-    workerGenerationId: string;
-    streamSessionId: string;
-    secret: string;
-    expiresAt: string;
-  };
+  cameraExternalId: BrowserWorkerStartRequest['cameraExternalId'];
+  reader: Omit<BrowserWorkerStartRequest['reader'], 'siteId' | 'cameraId'>;
+  generation: BrowserWorkerStartRequest['generation'];
 }
 
 /** Only callers that resolve a configured Site host may construct this adapter. */
@@ -48,7 +44,7 @@ export class BrowserWorkerHost {
       {
         method: action === 'status' ? 'GET' : 'POST',
         redirect: 'error',
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(action === 'status' ? 2000 : 8000),
         headers: {
           Authorization: 'Bearer ' + this.token,
           'Content-Type': 'application/json',
