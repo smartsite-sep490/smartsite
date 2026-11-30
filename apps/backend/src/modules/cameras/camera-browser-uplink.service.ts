@@ -53,6 +53,11 @@ export interface FreshBrowserUplinkFrame {
   jpegBytes: Buffer;
 }
 
+export type FreshBrowserUplinkPollResult =
+  | { status: 'FRAME'; frame: FreshBrowserUplinkFrame }
+  | { status: 'UNCHANGED' }
+  | { status: 'UNAVAILABLE' };
+
 interface UplinkRow {
   camera_id: string;
   site_id: string;
@@ -707,11 +712,53 @@ export class CameraBrowserUplinkService {
     cameraId: string,
     assigned?: { leaseId: string; afterSequence: number },
   ): Promise<FreshBrowserUplinkFrame | null> {
-    if (!this.isEnabled()) return null;
+    const result = await this.queryActiveFreshFrame(siteId, cameraId, { assigned });
+    return result.status === 'FRAME' ? result.frame : null;
+  }
+
+  /**
+   * Poll latest fresh frame for a preview stream while skipping JPEG column egress
+   * from PostgreSQL when the active lease and sequence match `lastSeen`, still returning
+   * UNAVAILABLE when stopped, expired, stale, revoked, replaced by a physical source, or disabled.
+   */
+  async pollFreshFrame(
+    siteId: string,
+    cameraId: string,
+    lastSeen?: { leaseId: string; sequence: number },
+  ): Promise<FreshBrowserUplinkPollResult> {
+    return this.queryActiveFreshFrame(siteId, cameraId, {
+      skipBytesIfMatch: lastSeen,
+    });
+  }
+
+  private async queryActiveFreshFrame(
+    siteId: string,
+    cameraId: string,
+    options: {
+      assigned?: { leaseId: string; afterSequence: number };
+      skipBytesIfMatch?: { leaseId: string; sequence: number };
+    } = {},
+  ): Promise<FreshBrowserUplinkPollResult> {
+    if (!this.isEnabled()) return { status: 'UNAVAILABLE' };
     const nowMs = this.clock();
     const nowDate = new Date(nowMs);
     const rows = (await this.database.query(
-      `SELECT lease_id, sequence, width, height, captured_at, jpeg_bytes
+      `SELECT
+         lease_id,
+         sequence,
+         captured_at,
+         CASE
+           WHEN $6::uuid IS NOT NULL AND lease_id = $6::uuid AND sequence <= $7::bigint THEN NULL
+           ELSE width
+         END AS width,
+         CASE
+           WHEN $6::uuid IS NOT NULL AND lease_id = $6::uuid AND sequence <= $7::bigint THEN NULL
+           ELSE height
+         END AS height,
+         CASE
+           WHEN $6::uuid IS NOT NULL AND lease_id = $6::uuid AND sequence <= $7::bigint THEN NULL
+           ELSE jpeg_bytes
+         END AS jpeg_bytes
        FROM camera_browser_uplink_frame
        WHERE camera_id = $1
          AND site_id = $2
@@ -744,33 +791,58 @@ export class CameraBrowserUplinkService {
              AND g.site_id = $2
              AND (g.is_current = true OR g.superseded_at IS NULL)
          )`,
-      [cameraId, siteId, nowDate, assigned?.leaseId ?? null, assigned?.afterSequence ?? 0],
+      [
+        cameraId,
+        siteId,
+        nowDate,
+        options.assigned?.leaseId ?? null,
+        options.assigned?.afterSequence ?? 0,
+        options.skipBytesIfMatch?.leaseId ?? null,
+        options.skipBytesIfMatch?.sequence ?? 0,
+      ],
     )) as Pick<
       UplinkRow,
       'lease_id' | 'sequence' | 'width' | 'height' | 'captured_at' | 'jpeg_bytes'
     >[];
 
     const row = rows[0];
-    if (!row || !row.jpeg_bytes || !row.captured_at || row.width === null || row.height === null) {
-      return null;
+    if (!row || !row.captured_at) {
+      return { status: 'UNAVAILABLE' };
     }
     const capturedAtIso = toIso(row.captured_at);
     if (!capturedAtIso || !isFreshBrowserUplinkTimestamp(capturedAtIso, nowMs)) {
-      return null;
+      return { status: 'UNAVAILABLE' };
+    }
+    const sequence = Number(row.sequence);
+    if (!Number.isSafeInteger(sequence) || sequence < 0) {
+      return { status: 'UNAVAILABLE' };
+    }
+    if (
+      options.skipBytesIfMatch &&
+      row.lease_id.toLowerCase() === options.skipBytesIfMatch.leaseId.toLowerCase() &&
+      sequence <= options.skipBytesIfMatch.sequence
+    ) {
+      return { status: 'UNCHANGED' };
+    }
+    if (row.width === null || row.height === null || !row.jpeg_bytes) {
+      return { status: 'UNAVAILABLE' };
     }
     const jpegBytes = Buffer.isBuffer(row.jpeg_bytes)
       ? row.jpeg_bytes
       : Buffer.from(row.jpeg_bytes);
     if (!isValidBoundedJpegWithDimensions(jpegBytes, row.width, row.height)) {
-      return null;
+      return { status: 'UNAVAILABLE' };
     }
     return {
-      leaseId: row.lease_id,
-      sequence: Number(row.sequence),
-      capturedAt: capturedAtIso,
-      width: row.width,
-      height: row.height,
-      jpegBytes,
+      status: 'FRAME',
+      frame: {
+        leaseId: row.lease_id,
+        sequence,
+        capturedAt: capturedAtIso,
+        width: row.width,
+        height: row.height,
+        jpegBytes,
+      },
     };
   }
 }

@@ -10,7 +10,10 @@ import { CameraStatus } from '../../database/entities/enums.js';
 import { AuthService } from '../auth/auth.service.js';
 import { assertCameraMonitoringSiteAccess } from './camera-monitoring-access.js';
 import { CameraConfigurationService } from './camera-configuration.service.js';
-import { CameraBrowserUplinkService } from './camera-browser-uplink.service.js';
+import {
+  CameraBrowserUplinkService,
+  type FreshBrowserUplinkFrame,
+} from './camera-browser-uplink.service.js';
 
 export const CAMERA_PREVIEW_FETCH = Symbol('CAMERA_PREVIEW_FETCH');
 const unavailable = (): never => {
@@ -19,6 +22,20 @@ const unavailable = (): never => {
     message: 'Camera preview is unavailable',
   });
 };
+
+function toBrowserMediaFrame(externalId: string, frame: FreshBrowserUplinkFrame): CameraMediaFrame {
+  return parseCameraMediaFrame({
+    type: 'media-frame',
+    mediaVersion: 1,
+    cameraExternalId: externalId,
+    sessionId: frame.leaseId,
+    sequenceNumber: String(frame.sequence),
+    capturedAt: frame.capturedAt,
+    width: frame.width,
+    height: frame.height,
+    imageDataUrl: `data:image/jpeg;base64,${frame.jpegBytes.toString('base64')}`,
+  });
+}
 
 async function boundedJson(response: Response, signal: AbortSignal): Promise<unknown> {
   const rejectBody = (): never => {
@@ -272,18 +289,8 @@ export class CameraPreviewService implements OnModuleDestroy {
         return unavailable();
 
       let lastSession = first.leaseId;
-      let lastSequence = BigInt(first.sequence);
-      yield parseCameraMediaFrame({
-        type: 'media-frame',
-        mediaVersion: 1,
-        cameraExternalId: externalId,
-        sessionId: first.leaseId,
-        sequenceNumber: String(first.sequence),
-        capturedAt: first.capturedAt,
-        width: first.width,
-        height: first.height,
-        imageDataUrl: `data:image/jpeg;base64,${first.jpegBytes.toString('base64')}`,
-      });
+      let lastSequence = first.sequence;
+      yield toBrowserMediaFrame(externalId, first);
 
       while (!controller.signal.aborted) {
         await new Promise<void>((resolve) => {
@@ -313,24 +320,22 @@ export class CameraPreviewService implements OnModuleDestroy {
         )
           return;
 
-        const next = await uplink.readFreshFrame(siteId, cameraId);
-        if (!next) return;
-        const seq = BigInt(next.sequence);
-        if (next.leaseId === lastSession && seq <= lastSequence) continue;
+        const poll = await uplink.pollFreshFrame(siteId, cameraId, {
+          leaseId: lastSession,
+          sequence: lastSequence,
+        });
+        if (controller.signal.aborted || poll.status === 'UNAVAILABLE') return;
+        if (poll.status === 'UNCHANGED') continue;
+        const next = poll.frame;
+        if (
+          next.leaseId.toLowerCase() === lastSession.toLowerCase() &&
+          next.sequence <= lastSequence
+        )
+          continue;
 
         lastSession = next.leaseId;
-        lastSequence = seq;
-        yield parseCameraMediaFrame({
-          type: 'media-frame',
-          mediaVersion: 1,
-          cameraExternalId: externalId,
-          sessionId: next.leaseId,
-          sequenceNumber: String(next.sequence),
-          capturedAt: next.capturedAt,
-          width: next.width,
-          height: next.height,
-          imageDataUrl: `data:image/jpeg;base64,${next.jpegBytes.toString('base64')}`,
-        });
+        lastSequence = next.sequence;
+        yield toBrowserMediaFrame(externalId, next);
       }
     } finally {
       clearTimeout(deadline);
