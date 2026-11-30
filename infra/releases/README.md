@@ -32,3 +32,29 @@ existing authenticated operator flow, and switch the image plus all four
 `MF06_CUTOVER_*` settings together. Then point the Main trigger at this versioned
 build file. Do not leave two different-manifest MF06 workers active across the
 epoch boundary. Startup migrations and `synchronize` remain disabled.
+
+## General application migrations
+
+Add ordinary application migrations to
+`apps/backend/src/database/migrations.ts`. The connection policy in
+`typeorm.options.ts` stays pinned and copies that registry; the authority profile
+and its critical migrations remain pinned separately. Do not move authority
+journal/cutover migrations into the general registry or use this separation to
+skip review of schema changes affecting authority history.
+
+This extraction changes only the source/runtime pins for `typeorm.options`.
+The replacement inventory references immutable source commit
+`5f9bfc09d6a4be7371001803841ddbea8c8cfef1`, whose pinned sources match this
+extraction. The writer review and the other 210 pins are unchanged. The manifest
+diff is a proposed replacement requiring human release review before merge;
+a passing package check is not operational approval or an epoch activation.
+
+For this one-time transition, retain the previous image/manifest and follow the
+canonical epoch rollover above with the actual previous epoch. Do not change
+production settings merely to get deployment past its manifest guard. Subsequent
+general migration registrations reuse this inventory only while all reviewed
+source/runtime bytes stay unchanged. Apply normal forward migrations explicitly.
+
+To reproduce Linux runtime bytes before packaging a reviewed replacement, build
+the Backend Dockerfile's `compile` target. The default final image still goes
+through the `build` stage and the complete production release verifier.

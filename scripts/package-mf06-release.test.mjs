@@ -108,3 +108,30 @@ test('refuses to overwrite a previous artifact', async (t) => {
   await packageReviewedRelease(input);
   await assert.rejects(packageReviewedRelease(input), { code: 'EEXIST' });
 });
+
+test('the release inventory leaves general migrations extensible while pinning authority policy', async () => {
+  const manifest = JSON.parse(
+    await readFile(
+      new URL('../infra/releases/mf06-reviewed-manifest.json', import.meta.url),
+      'utf8',
+    ),
+  );
+  for (const [pins, prefix, extension] of [
+    [manifest.files, 'apps/backend/src/', 'ts'],
+    [manifest.runtimeFiles, '', 'js'],
+  ]) {
+    const paths = pins.map((pin) => pin.path);
+    assert.equal(
+      paths.includes(prefix + 'database/migrations.' + extension),
+      false,
+      'General migration registration must not invalidate an MF06 release',
+    );
+    for (const file of [
+      'typeorm.options',
+      'typeorm.migration-profile',
+      'migrations/1795046400013-InstallAuthorityCutover',
+    ]) {
+      assert.ok(paths.includes(prefix + 'database/' + file + '.' + extension), file);
+    }
+  }
+});

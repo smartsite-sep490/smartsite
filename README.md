@@ -424,6 +424,21 @@ Application CI currently verifies:
 - PostgreSQL readiness;
 - application container smoke tests.
 
+Pull requests run these checks only for affected workspaces. Web, Backend and Mobile
+changes select their own suites; shared package changes also select their indirect
+consumers from workspace dependencies. Contracts select all three applications.
+Lockfile, shared tooling and unclassified changes select the full suite. Ordinary
+documentation-only PRs skip application jobs. Pushes to `main` and manual runs always
+run everything. The `verify` check requires every selected job to succeed, including
+container smoke checks; a selected skipped or cancelled job is not a passing check.
+
+Web-only container checks start the static Web image without Backend or PostgreSQL.
+Backend checks use isolated PostgreSQL, run the already compiled migration CLI and
+reuse the unit-test compilation for sequential integration tests. Only the pnpm
+store is cached; database tests and Backend test preparation always run. Local
+`pnpm check` remains the full repository check. CI selection and its regression
+tests live in `scripts/ci-checks.mjs` and `scripts/ci-checks.test.mjs`.
+
 Backend integration tests use a separate PostgreSQL 18 service with ephemeral storage, never the development volume or Neon. To run them locally:
 
 ```sh

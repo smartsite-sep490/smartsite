@@ -102,6 +102,11 @@ pnpm --filter @smartsite/mobile check:dependencies
 
 When persistence or integration behavior changes, also run the relevant PostgreSQL migrations and integration tests. When containers or runtime configuration change, run the Compose build/readiness smoke test described in the README/CI workflow.
 
+PR CI selects changed workspaces and their transitive consumers; shared tooling,
+lockfile and unclassified changes select the full suite. Main/manual CI and local
+`pnpm check` remain full checks. Do not replace the always-running `verify` gate
+with workflow-level path filters or accept a selected skipped/cancelled job.
+
 - New domain rules require focused unit tests.
 - Database behavior requires real PostgreSQL integration tests where mocks would hide SQL, transaction, or constraint behavior.
 - Authorization changes require allowed, denied, cross-scope, missing-scope, and unavailable-data cases.
