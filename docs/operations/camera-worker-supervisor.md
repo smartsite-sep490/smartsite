@@ -1,5 +1,17 @@
 # Bounded local worker supervisor prototype
 
+This page describes the explicit local CLI prototype. The separate
+`CameraBrowserWorkerRuntime` provider is registered in `CamerasModule` for
+automatic browser-camera dispatch, gated by browser uplink/source activation
+settings and validated trusted hosts. Its operator setup and protocol pairing
+are documented in [camera source setup](../camera-source-setup.md) and the
+[private browser control contract](../../contracts/docs/browser-worker-control.md).
+It discovers fresh authorized capture metadata, keeps at most four owned cameras,
+and confirms remote stop before retiring a generation. The AI host's browser
+process capacity is independently bounded by its approved private port pool.
+Unknown ownership remains fenced; automatic dispatch is not proof of model or
+business alert readiness.
+
 This is trusted Backend/operator source, not an enabled application service or a production reconnect claim. Importing the modules starts nothing. The prototype accepts only explicit camera allowlists, a private credential directory, one retained outbox, and `127.0.0.1:5433/smartsite_test/<private-schema>`. It refuses public/unknown schemas through the existing issuer. No HTTP enrollment, business-user provisioning, migrations, roles or model adoption are introduced.
 
 The operator composes `operatorSupervisorPorts(reviewedRuntime, issuerEnvironment)` with `superviseCameraWorker(options, ports, abortSignal)`. Only the trusted parent receives database configuration. The child receives the existing explicit worker-environment allowlist; its fixed command is `python -I -B -m smartsite_ai.tools.run_camera_runtime` with manifest, fresh credential file, expected Camera and unchanged outbox arguments. Shell execution is disabled and Windows windows are hidden. The Python environment must actually provide the reviewed runtime in isolated mode; PYTHONPATH is deliberately not inherited.
