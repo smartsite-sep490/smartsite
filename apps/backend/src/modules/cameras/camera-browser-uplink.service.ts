@@ -388,24 +388,21 @@ export class CameraBrowserUplinkService {
     const leaseExpiresAt = new Date(nowMs + BROWSER_CAMERA_UPLINK_START_LEASE_TTL_MS);
 
     // Coordinate with physical source apply/resume (exclusive :source-apply lock) using a shared
-    // advisory lock + camera row FOR UPDATE so physical apply/resume and browser start never pass
+    // transaction advisory lock + camera row FOR UPDATE so physical apply/resume and browser start never pass
     // concurrently, while concurrent browser start callers still resolve cleanly to 409 LEASE_HELD.
     const runner = this.database.createQueryRunner();
     await runner.connect();
-    let locked = false;
     let inTransaction = false;
     try {
-      const [lock] = (await runner.query(
-        `SELECT pg_try_advisory_lock_shared(${CAMERA_SOURCE_OWNERSHIP_LOCK_SQL}) AS acquired`,
-        [cameraId],
-      )) as Array<{ acquired?: boolean }>;
-      locked = lock?.acquired === true;
-      if (!locked) {
-        conflict('Camera source operation in progress');
-      }
-
       await runner.startTransaction();
       inTransaction = true;
+      const [lock] = (await runner.query(
+        `SELECT pg_try_advisory_xact_lock_shared(${CAMERA_SOURCE_OWNERSHIP_LOCK_SQL}) AS acquired`,
+        [cameraId],
+      )) as Array<{ acquired?: boolean }>;
+      if (lock?.acquired !== true) {
+        conflict('Camera source operation in progress');
+      }
 
       const lockedCameras = (await runner.query(
         'SELECT id, status, type, external_id FROM camera WHERE id = $1 AND site_id = $2 FOR UPDATE',
@@ -487,16 +484,7 @@ export class CameraBrowserUplinkService {
       }
       throw error;
     } finally {
-      try {
-        if (locked) {
-          await runner.query(
-            `SELECT pg_advisory_unlock_shared(${CAMERA_SOURCE_OWNERSHIP_LOCK_SQL})`,
-            [cameraId],
-          );
-        }
-      } finally {
-        await runner.release();
-      }
+      await runner.release();
     }
 
     return {
