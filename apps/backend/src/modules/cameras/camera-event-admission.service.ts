@@ -165,6 +165,7 @@ export class CameraEventAdmissionService {
           [camera.id, camera.siteId, now, generation.streamSessionId, browserReaderDigest],
         )
       : undefined;
+    if (!staticScope && browserReaderDigest && browserAuthority?.[0]?.active !== true) reject(401);
     const receipt = await manager
       .getRepository(CameraConfigurationApplicationReceiptEntity)
       .findOneBy({

@@ -321,11 +321,13 @@ export async function bootstrapCameraWorkerGeneration(
   });
 }
 
-interface BrowserGenerationGrant {
+/** Audit binding only; when hostId is set, the trusted caller must validate host and Site scope. */
+export interface BrowserGenerationGrant {
   readonly siteId: string;
   readonly leaseId: string;
   readonly readerSecret: string;
   readonly previousGenerationId?: string;
+  readonly hostId?: string;
 }
 
 /** Trusted supervisor bootstrap or source transition to a new browser lease. */
@@ -337,18 +339,42 @@ export async function bootstrapBrowserWorkerGeneration(
   grant: BrowserGenerationGrant,
   deliver?: GenerationDelivery,
 ) {
-  if (typeof grant.readerSecret !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(grant.readerSecret))
+  if (!grant || typeof grant !== 'object' || Array.isArray(grant))
+    invalid('Invalid browser reader grant');
+  const fields = Object.getOwnPropertyDescriptors(grant);
+  for (const key of [
+    'siteId',
+    'leaseId',
+    'readerSecret',
+    'previousGenerationId',
+    'hostId',
+  ] as const) {
+    const descriptor = fields[key];
+    if (descriptor && !Object.hasOwn(descriptor, 'value')) invalid('Invalid browser reader grant');
+  }
+  const siteIdInput = fields.siteId?.value;
+  const leaseIdInput = fields.leaseId?.value;
+  const readerSecret = fields.readerSecret?.value;
+  const previousGenerationInput = fields.previousGenerationId?.value;
+  const hostIdInput = fields.hostId?.value;
+  if (typeof readerSecret !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(readerSecret))
+    invalid('Invalid browser reader grant');
+  if (
+    hostIdInput !== undefined &&
+    (typeof hostIdInput !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(hostIdInput))
+  )
     invalid('Invalid browser reader grant');
   return issueGeneration(source, cameraId, allowedCameraIds, leaseMs, deliver, {
     requireUnowned: true,
     browserGrant: {
-      siteId: uuid(grant.siteId).toLowerCase(),
-      leaseId: uuid(grant.leaseId).toLowerCase(),
-      readerDigest: createHash('sha256').update(grant.readerSecret).digest('hex'),
+      siteId: uuid(siteIdInput as string).toLowerCase(),
+      leaseId: uuid(leaseIdInput as string).toLowerCase(),
+      readerDigest: createHash('sha256').update(readerSecret).digest('hex'),
       previousGenerationId:
-        grant.previousGenerationId === undefined
+        previousGenerationInput === undefined
           ? undefined
-          : uuid(grant.previousGenerationId).toLowerCase(),
+          : uuid(previousGenerationInput as string).toLowerCase(),
+      ...(hostIdInput !== undefined ? { hostId: hostIdInput } : {}),
     },
   });
 }
@@ -370,6 +396,7 @@ async function issueGeneration(
       leaseId: string;
       readerDigest: string;
       previousGenerationId?: string;
+      hostId?: string;
     };
     physicalSource?: PhysicalSourceAssignment;
   },
@@ -413,12 +440,15 @@ async function issueGeneration(
           id: string;
           streamSessionId: string;
           readerDigest: string | null;
+          browserHostId: string | null;
           revoked: boolean;
           route: string | null;
         }>
       >(
         `SELECT g.id, g.stream_session_id AS "streamSessionId",
-           g.browser_reader_sha256 AS "readerDigest", g.revoked_at IS NOT NULL AS revoked,
+           g.browser_reader_sha256 AS "readerDigest",
+           to_jsonb(g)->>'browser_host_id' AS "browserHostId",
+           g.revoked_at IS NOT NULL AS revoked,
            to_jsonb(g)->>'observation_route_mode' AS route
          FROM camera_worker_generation g
          WHERE g.camera_id=$1 AND g.site_id=$2
@@ -432,6 +462,7 @@ async function issueGeneration(
           owners.length !== 1 ||
           owner?.id !== browserGrant.previousGenerationId ||
           !owner.readerDigest ||
+          (owner.browserHostId ?? null) !== (browserGrant.hostId ?? null) ||
           owner.readerDigest === browserGrant.readerDigest ||
           owner.streamSessionId !== browserGrant.leaseId ||
           !owner.revoked
@@ -551,22 +582,42 @@ async function issueGeneration(
       { isCurrent: false, supersededAt: now },
     );
     if (browserGrant) {
-      await manager.query(
-        `INSERT INTO camera_worker_generation
-          (id,camera_id,site_id,stream_session_id,credential_sha256,is_current,issued_at,expires_at,
-           superseded_at,revoked_at,browser_reader_sha256)
-         VALUES ($1,$2,$3,$4,$5,true,$6,$7,NULL,NULL,$8)`,
-        [
-          generation.id,
-          cameraId,
-          generation.siteId,
-          generation.streamSessionId,
-          generation.credentialSha256,
-          generation.issuedAt,
-          generation.expiresAt,
-          browserGrant.readerDigest,
-        ],
-      );
+      if (browserGrant.hostId !== undefined) {
+        await manager.query(
+          `INSERT INTO camera_worker_generation
+            (id,camera_id,site_id,stream_session_id,credential_sha256,is_current,issued_at,expires_at,
+             superseded_at,revoked_at,browser_reader_sha256,browser_host_id)
+           VALUES ($1,$2,$3,$4,$5,true,$6,$7,NULL,NULL,$8,$9)`,
+          [
+            generation.id,
+            cameraId,
+            generation.siteId,
+            generation.streamSessionId,
+            generation.credentialSha256,
+            generation.issuedAt,
+            generation.expiresAt,
+            browserGrant.readerDigest,
+            browserGrant.hostId,
+          ],
+        );
+      } else {
+        await manager.query(
+          `INSERT INTO camera_worker_generation
+            (id,camera_id,site_id,stream_session_id,credential_sha256,is_current,issued_at,expires_at,
+             superseded_at,revoked_at,browser_reader_sha256)
+           VALUES ($1,$2,$3,$4,$5,true,$6,$7,NULL,NULL,$8)`,
+          [
+            generation.id,
+            cameraId,
+            generation.siteId,
+            generation.streamSessionId,
+            generation.credentialSha256,
+            generation.issuedAt,
+            generation.expiresAt,
+            browserGrant.readerDigest,
+          ],
+        );
+      }
     } else if (condition.physicalSource) {
       const assignment = condition.physicalSource;
       await manager.query(
