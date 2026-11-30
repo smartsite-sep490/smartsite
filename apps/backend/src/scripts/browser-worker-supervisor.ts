@@ -25,6 +25,8 @@ interface BrowserWorkerPorts {
   launch(reader: BrowserReader, generation: Generation): Promise<OwnedWorker>;
 }
 
+export type BrowserWorkerOwnershipPhase = 'BEFORE_ISSUE' | 'ACTIVE' | 'UNCERTAIN';
+
 function isOwnershipUncertainError(error: unknown): boolean {
   return error instanceof Error && error.name === 'BrowserWorkerOwnershipUncertainError';
 }
@@ -49,28 +51,61 @@ export class BrowserWorkerSupervisor {
     private readonly ports: BrowserWorkerPorts,
     private readonly maximumStarts = Infinity,
     initialRetiredGenerationId?: string,
+    private readonly monotonicNow: () => number = () => performance.now(),
   ) {
     this.initialRetiredGenerationId = initialRetiredGenerationId;
   }
 
+  get ownershipPhase(): BrowserWorkerOwnershipPhase {
+    if (this.ownershipUncertain) return 'UNCERTAIN';
+    return this.active ? 'ACTIVE' : 'BEFORE_ISSUE';
+  }
+
   async reconcile(): Promise<{ startError: unknown } | undefined> {
     if (this.ownershipUncertain) return;
-    const lease = await this.ports.findLease();
+    let lease: string | null;
     const active = this.active;
     if (active) {
-      const grantDeadline = performance.now() + BROWSER_READER_TTL_MS;
       const generationCurrent = Date.now() < active.generationExpiresAt && !active.exited;
-      if (generationCurrent && lease === active.reader.leaseId) {
-        if (await this.ports.claimReader(lease, active.reader.readerSecret)) {
-          active.grantDeadline = grantDeadline;
+      try {
+        lease = await this.ports.findLease();
+      } catch {
+        if (generationCurrent && this.monotonicNow() < active.grantDeadline) {
           return;
         }
-      } else if (generationCurrent && lease === null && performance.now() < active.grantDeadline) {
+        await this.close();
+        this.stoppedOwner = { leaseId: active.reader.leaseId, generationId: active.generationId };
+        return;
+      }
+      if (generationCurrent && lease === active.reader.leaseId) {
+        const nextGrantDeadline = this.monotonicNow() + BROWSER_READER_TTL_MS;
+        let renewed: boolean;
+        try {
+          renewed = await this.ports.claimReader(lease, active.reader.readerSecret);
+        } catch {
+          if (this.monotonicNow() < active.grantDeadline) {
+            return;
+          }
+          await this.close();
+          this.stoppedOwner = { leaseId: active.reader.leaseId, generationId: active.generationId };
+          return;
+        }
+        if (renewed) {
+          active.grantDeadline = nextGrantDeadline;
+          return;
+        }
+      } else if (
+        generationCurrent &&
+        lease === null &&
+        this.monotonicNow() < active.grantDeadline
+      ) {
         // The frame may simply be late. The original grant cannot live beyond its deadline.
         return;
       }
       await this.close();
       this.stoppedOwner = { leaseId: active.reader.leaseId, generationId: active.generationId };
+    } else {
+      lease = await this.ports.findLease();
     }
     if (!lease || this.starts >= this.maximumStarts) return;
     const previousGenerationId =
@@ -78,22 +113,30 @@ export class BrowserWorkerSupervisor {
       this.initialRetiredGenerationId;
     if (lease === this.attemptedLease && previousGenerationId === undefined) return;
     const readerSecret = randomBytes(32).toString('base64url');
-    const grantDeadline = performance.now() + BROWSER_READER_TTL_MS;
+    const grantDeadline = this.monotonicNow() + BROWSER_READER_TTL_MS;
     if (!(await this.ports.claimReader(lease, readerSecret, previousGenerationId !== undefined)))
       return;
     // Consume the recovery permission before issuing. An ambiguous write is never retried.
     this.stoppedOwner = undefined;
     this.initialRetiredGenerationId = undefined;
     this.attemptedLease = lease;
-    const generation = await this.ports.issue(lease, readerSecret, previousGenerationId);
+    let generation: Generation;
+    try {
+      generation = await this.ports.issue(lease, readerSecret, previousGenerationId);
+    } catch (issueError) {
+      this.ownershipUncertain = true;
+      throw issueError;
+    }
     const generationExpiresAt = Date.parse(generation.expiresAt);
-    if (generation.streamSessionId !== lease)
+    if (generation.streamSessionId !== lease) {
+      this.ownershipUncertain = true;
       throw new Error('Browser generation could not be started safely');
+    }
     const reader = { leaseId: lease, readerSecret };
     this.starts++;
     let worker: OwnedWorker;
     try {
-      if (!(generationExpiresAt > Date.now()) || performance.now() >= grantDeadline)
+      if (!(generationExpiresAt > Date.now()) || this.monotonicNow() >= grantDeadline)
         throw new Error('Browser generation could not be started safely');
       worker = await this.ports.launch(reader, generation);
     } catch (startError) {
@@ -137,7 +180,12 @@ export class BrowserWorkerSupervisor {
       if (isOwnershipUncertainError(stopError)) this.ownershipUncertain = true;
       throw stopError;
     }
-    await this.ports.retire(this.active.generationId, this.active.reader);
+    try {
+      await this.ports.retire(this.active.generationId, this.active.reader);
+    } catch (retireError) {
+      this.ownershipUncertain = true;
+      throw retireError;
+    }
     this.active = undefined;
   }
 

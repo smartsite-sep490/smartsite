@@ -968,11 +968,12 @@ test('stop-before-revoke on session/stop loss and parent host origin change; ret
     assert.equal(runtime.activeCount(), 2);
 
     state.hostStopFails.add(CAM_1);
+    assert.equal(state.heldLocks.has(CAM_1), true);
     await runtime.onModuleDestroy();
 
     assert.equal(runtime.activeCount(), 1);
     assert.equal(runtime.fencedCount(), 1);
-    assert.equal(state.heldLocks.has(CAM_1), true);
+    assert.equal(state.heldLocks.has(CAM_1), false);
     assert.equal(state.heldLocks.has(CAM_2), false);
     assert.equal(state.revokedGenerations.length, 1);
     assert.equal(state.revokedGenerations[0]?.cameraId, CAM_2);
@@ -1015,10 +1016,11 @@ test('UNRESOLVED_ISSUANCE fence: failed retire after launch failure and ambiguou
     await runtime.onModuleDestroy();
     assert.equal(runtime.activeCount(), 1);
     assert.equal(runtime.fencedCount(), 1);
-    assert.equal(state.heldLocks.has(CAM_1), true);
+    assert.equal(state.revokedGenerations.length, 0);
+    assert.equal(state.heldLocks.has(CAM_1), false);
   }
 
-  // 2. Restart inside reconcileOwned: G1 stops & retires cleanly, then issue(G2) throws ambiguously -> retains lock conservatively
+  // 2. Restart inside reconcileOwned: G1 stops & retires cleanly, then issue(G2) throws ambiguously -> retains lock until shutdown
   {
     const { state, runtime } = createRuntimeHarness();
     state.candidates = [
@@ -1046,7 +1048,7 @@ test('UNRESOLVED_ISSUANCE fence: failed retire after launch failure and ambiguou
 
     await runtime.onModuleDestroy();
     assert.equal(runtime.fencedCount(), 1);
-    assert.equal(state.heldLocks.has(CAM_1), true);
+    assert.equal(state.heldLocks.has(CAM_1), false);
   }
 });
 
@@ -1151,4 +1153,362 @@ test('two-host fallback advances to next eligible Site host ONLY after confirmed
     true,
   );
   await runtime.onModuleDestroy();
+});
+
+test('pre-issuance findLease/claimReader DB failures do not permanently fence and recover cleanly after cooldown', async () => {
+  const { state, runtime } = createRuntimeHarness();
+  let findThrows = true;
+  let claimThrows = true;
+  let nextPhase: 'BEFORE_ISSUE' | 'ACTIVE' | 'UNCERTAIN' = 'BEFORE_ISSUE';
+  let launchRef: Parameters<BrowserWorkerSupervisorFactory>[3] | undefined;
+
+  const phaseSupervisorRuntime = new CameraBrowserWorkerRuntime(
+    {
+      get(key: keyof BackendEnvironment) {
+        if (key === 'NODE_ENV') return state.nodeEnv;
+        if (key === 'BROWSER_CAMERA_UPLINK_ENABLED') return state.uplinkEnabled;
+        if (key === 'SMARTSITE_AI_SOURCE_APPLY_ENABLED') return state.sourceApplyEnabled;
+        if (key === 'SMARTSITE_AI_SERVICE_TOKEN') return state.serviceToken;
+        if (key === 'SMARTSITE_AI_PREVIEW_SOURCES') return state.previewSources;
+        if (key === 'SMARTSITE_AI_SOURCE_HOSTS') return state.sourceHostsRaw;
+        return undefined;
+      },
+    } as unknown as ConfigService<BackendEnvironment, true>,
+    {
+      query: async (sql: string, params: unknown[] = []) => {
+        if (sql.includes('ANY($1::uuid[])')) return state.candidates;
+        if (
+          sql.includes('FROM camera_browser_uplink_frame f') &&
+          sql.includes('f.camera_id = $1')
+        ) {
+          return state.authorizedLeases.has(String(params[0]))
+            ? [state.authorizedLeases.get(String(params[0]))]
+            : [];
+        }
+        return [];
+      },
+      createQueryRunner: () =>
+        ({
+          async connect() {},
+          async query(sql: string, params: unknown[] = []) {
+            const cam = String(params[0]);
+            if (sql.includes('pg_try_advisory_lock')) {
+              state.heldLocks.add(cam);
+              return [{ acquired: true }];
+            }
+            if (sql.includes('pg_advisory_unlock')) {
+              state.heldLocks.delete(cam);
+              return [{ pg_advisory_unlock: true }];
+            }
+            return [];
+          },
+          async release() {},
+        }) as unknown as QueryRunner,
+    } as unknown as DataSource,
+    {} as CameraBrowserUplinkService,
+    {
+      clock: () => state.nowMs,
+      createHost: (origin, token) => ({
+        async start(input) {
+          assert.equal(token, state.serviceToken);
+          state.hostCalls.push({
+            origin,
+            action: 'start',
+            siteId: input.siteId,
+            cameraId: input.cameraId,
+            generationId: input.generation.workerGenerationId,
+          });
+        },
+        async stop() {},
+        async state() {
+          return 'RUNNING';
+        },
+      }),
+      createSupervisor: (_cam, _cap, _db, launch) => {
+        launchRef = launch;
+        let currentWorker: OwnedWorker | undefined;
+        return {
+          get ownershipPhase() {
+            return nextPhase;
+          },
+          async reconcile() {
+            if (findThrows) {
+              nextPhase = 'BEFORE_ISSUE';
+              throw new Error('findLease transient DB timeout');
+            }
+            if (claimThrows) {
+              nextPhase = 'BEFORE_ISSUE';
+              throw new Error('claimReader transient DB timeout');
+            }
+            nextPhase = 'ACTIVE';
+            currentWorker = await launchRef!(
+              { leaseId: LEASE_1, readerSecret: 'r'.repeat(43) },
+              {
+                workerGenerationId: GEN_1,
+                streamSessionId: LEASE_1,
+                secret: 'g'.repeat(43),
+                expiresAt: new Date(state.nowMs + 120_000).toISOString(),
+              },
+            );
+            return undefined;
+          },
+          async close() {
+            if (currentWorker) {
+              await currentWorker.stop();
+              currentWorker = undefined;
+            }
+            nextPhase = 'BEFORE_ISSUE';
+          },
+          async run() {
+            return 'CANCELLED' as const;
+          },
+        } as never;
+      },
+      logger: {
+        warn(msg: unknown) {
+          state.warnings.push(msg);
+        },
+        error(msg: unknown) {
+          state.warnings.push(msg);
+        },
+      } as unknown as Logger,
+    },
+  );
+  void runtime;
+
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+
+  await phaseSupervisorRuntime.tick();
+  await phaseSupervisorRuntime.waitForIdle();
+  assert.equal(phaseSupervisorRuntime.activeCount(), 0);
+  assert.equal(phaseSupervisorRuntime.fencedCount(), 0);
+  assert.equal(phaseSupervisorRuntime.cooldownCount(), 1);
+  assert.equal(state.heldLocks.has(CAM_1), false);
+
+  findThrows = false;
+  state.nowMs += 31_000;
+  await phaseSupervisorRuntime.tick();
+  await phaseSupervisorRuntime.waitForIdle();
+  assert.equal(phaseSupervisorRuntime.activeCount(), 0);
+  assert.equal(phaseSupervisorRuntime.fencedCount(), 0);
+  assert.equal(state.heldLocks.has(CAM_1), false);
+
+  claimThrows = false;
+  state.nowMs += 31_000;
+  await phaseSupervisorRuntime.tick();
+  await phaseSupervisorRuntime.waitForIdle();
+  assert.equal(phaseSupervisorRuntime.activeCount(), 1);
+  assert.equal(phaseSupervisorRuntime.fencedCount(), 0);
+  assert.equal(state.heldLocks.has(CAM_1), true);
+
+  await phaseSupervisorRuntime.onModuleDestroy();
+  assert.equal(phaseSupervisorRuntime.activeCount(), 0);
+  assert.equal(state.heldLocks.has(CAM_1), false);
+});
+
+test('lock.release errors never invent UNRESOLVED_ISSUANCE, lock denial enters contention cooldown, and BrowserDispatchLock.isAlive loss closes exact child', async () => {
+  const { state } = createRuntimeHarness();
+  let failUnlock = true;
+  let lockAlive = true;
+  let lockAcquires = 0;
+  const hostCalls: Array<{ action: string; generationId: string }> = [];
+  const revokes: string[] = [];
+
+  const envConfig = {
+    get(key: keyof BackendEnvironment) {
+      if (key === 'NODE_ENV') return state.nodeEnv;
+      if (key === 'BROWSER_CAMERA_UPLINK_ENABLED') return state.uplinkEnabled;
+      if (key === 'SMARTSITE_AI_SOURCE_APPLY_ENABLED') return state.sourceApplyEnabled;
+      if (key === 'SMARTSITE_AI_SERVICE_TOKEN') return state.serviceToken;
+      if (key === 'SMARTSITE_AI_PREVIEW_SOURCES') return state.previewSources;
+      if (key === 'SMARTSITE_AI_SOURCE_HOSTS') return state.sourceHostsRaw;
+      return undefined;
+    },
+  } as unknown as ConfigService<BackendEnvironment, true>;
+
+  const db = {
+    query: async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('ANY($1::uuid[])')) return state.candidates;
+      if (sql.includes('FROM camera_browser_uplink_frame f') && sql.includes('f.camera_id = $1')) {
+        const cam = String(params[0]);
+        const auth = state.authorizedLeases.get(cam);
+        return auth ? [auth] : [];
+      }
+      return [];
+    },
+    createQueryRunner: () =>
+      ({
+        async connect() {},
+        async query(sql: string, params: unknown[] = []) {
+          const cam = String(params[0] ?? '');
+          if (sql.includes('pg_try_advisory_lock')) {
+            lockAcquires += 1;
+            const allow = state.lockAcquirable.get(cam) ?? true;
+            if (!allow || state.heldLocks.has(cam)) return [{ acquired: false }];
+            state.heldLocks.add(cam);
+            return [{ acquired: true }];
+          }
+          if (sql.includes('pg_advisory_unlock')) {
+            if (failUnlock) {
+              throw new Error('Direct lock socket closed before unlock');
+            }
+            state.heldLocks.delete(cam);
+            return [{ pg_advisory_unlock: true }];
+          }
+          return [];
+        },
+        async release() {},
+      }) as unknown as QueryRunner,
+  } as unknown as DataSource;
+
+  // Test 1: lock.release throws on startError -> no false UNRESOLVED_ISSUANCE; no-lock acquire applies contention cooldown.
+  const runtime = new CameraBrowserWorkerRuntime(envConfig, db, {} as CameraBrowserUplinkService, {
+    clock: () => state.nowMs,
+    lockContentionCooldownMs: 10_000,
+    createHost: () => ({
+      async start(cmd) {
+        hostCalls.push({ action: 'start', generationId: cmd.generation.workerGenerationId });
+        if (state.hostStartBehavior.get(cmd.cameraId) === 'STOPPED_ERROR') {
+          throw new Error('clean start failure');
+        }
+      },
+      async stop(_site, _cam, genId) {
+        hostCalls.push({ action: 'stop', generationId: genId });
+      },
+      async state() {
+        return 'RUNNING';
+      },
+    }),
+    createSupervisor: (_cam, _cap, _d, launch) => {
+      let currentWorker: OwnedWorker | undefined;
+      let currentGen: string | undefined;
+      let currentPhase: 'BEFORE_ISSUE' | 'ACTIVE' | 'UNCERTAIN' = 'BEFORE_ISSUE';
+      return {
+        get ownershipPhase() {
+          return currentPhase;
+        },
+        async reconcile() {
+          if (currentWorker) return undefined;
+          const cam = _cam.cameraId;
+          try {
+            currentWorker = await launch(
+              { leaseId: LEASE_1, readerSecret: 'r'.repeat(43) },
+              {
+                workerGenerationId: GEN_1,
+                streamSessionId: LEASE_1,
+                secret: 'g'.repeat(43),
+                expiresAt: new Date(state.nowMs + 120_000).toISOString(),
+              },
+            );
+            currentGen = GEN_1;
+            currentPhase = 'ACTIVE';
+            return undefined;
+          } catch (startError) {
+            if (cam === CAM_1) {
+              revokes.push(`retire:${GEN_1}`);
+              currentPhase = 'BEFORE_ISSUE';
+              return { startError };
+            }
+            return { startError };
+          }
+        },
+        async close() {
+          if (!currentWorker) return;
+          await currentWorker.stop();
+          revokes.push(`retire:${currentGen}`);
+          currentWorker = undefined;
+          currentPhase = 'BEFORE_ISSUE';
+        },
+        async run() {
+          return 'CANCELLED' as const;
+        },
+      } as never;
+    },
+    logger: {
+      warn(msg: unknown) {
+        state.warnings.push(msg);
+      },
+      error(msg: unknown) {
+        state.warnings.push(msg);
+      },
+    } as unknown as Logger,
+  });
+
+  // Override internal tryAcquireBrowserDispatchLock? Notice db returns real lock without isAlive; confirm failUnlock on clean startError!
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+    { siteId: SITE_A, cameraId: CAM_2, cameraExternalId: 'cam-2', leaseId: LEASE_1 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  state.authorizedLeases.set(CAM_2, { cameraExternalId: 'cam-2', leaseId: LEASE_1 });
+  state.hostStartBehavior.set(CAM_1, 'STOPPED_ERROR');
+  state.lockAcquirable.set(CAM_2, false);
+
+  await runtime.tick();
+  await runtime.waitForIdle();
+  assert.equal(runtime.fencedCount(), 0, 'lock.release failure after clean retire must not fence');
+  assert.equal(runtime.activeCount(), 0);
+  assert.equal(lockAcquires, 2);
+
+  // Within lock contention cooldown (+2s): CAM_2 is NOT queried for advisory lock again!
+  state.nowMs += 2_000;
+  await runtime.tick();
+  await runtime.waitForIdle();
+  assert.equal(lockAcquires, 2, 'Denied lock acquire must honor contention cooldown');
+
+  // After cooldown (+9s => +11s total): lock becomes acquirable and CAM_2 launches cleanly.
+  state.nowMs += 9_000;
+  state.lockAcquirable.set(CAM_2, true);
+  failUnlock = false;
+  await runtime.tick();
+  await runtime.waitForIdle();
+  assert.equal(runtime.activeCount(), 1);
+  assert.ok(lockAcquires >= 3);
+
+  // Inject optional isAlive() loss onto the active owner's lock and verify reconcileOwned stops & revokes exact child.
+  const runtimeOwners = (
+    runtime as unknown as {
+      owners: Map<string, { lock: { release(): Promise<void>; isAlive?: () => Promise<boolean> } }>;
+    }
+  ).owners;
+  const cam2Owner = runtimeOwners.get(CAM_2)!;
+  cam2Owner.lock.isAlive = async () => lockAlive;
+  lockAlive = false;
+  hostCalls.length = 0;
+  revokes.length = 0;
+
+  await runtime.tick();
+  await runtime.waitForIdle();
+  assert.equal(runtime.activeCount(), 0);
+  assert.equal(runtime.fencedCount(), 0);
+  assert.deepEqual(hostCalls, [{ action: 'stop', generationId: GEN_1 }]);
+  assert.deepEqual(revokes, [`retire:${GEN_1}`]);
+
+  await runtime.onModuleDestroy();
+
+  // Also verify onModuleDestroy on a CLOSE_FAILED active owner attempts stop and releases lock without false DB revoke.
+  const { state: sClose, runtime: rClose } = createRuntimeHarness();
+  sClose.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+  ];
+  sClose.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  await rClose.tick();
+  await rClose.waitForIdle();
+  assert.equal(rClose.activeCount(), 1);
+  sClose.hostStopFails.add(GEN_1);
+  sClose.authorizedLeases.delete(CAM_1);
+  await rClose.tick();
+  await rClose.waitForIdle();
+  assert.equal(rClose.fencedCount(), 1);
+  assert.equal(sClose.heldLocks.has(CAM_1), true);
+  assert.equal(sClose.revokedGenerations.length, 0);
+
+  const stopsBeforeDestroy = sClose.hostCalls.filter((c) => c.action === 'stop').length;
+  await rClose.onModuleDestroy();
+  assert.ok(sClose.hostCalls.filter((c) => c.action === 'stop').length > stopsBeforeDestroy);
+  assert.equal(sClose.heldLocks.has(CAM_1), false);
+  assert.equal(sClose.revokedGenerations.length, 0);
 });

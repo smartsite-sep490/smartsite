@@ -166,7 +166,14 @@ test('PostgreSQL 5433 CameraBrowserWorkerRuntime dispatches newly registered cam
     const sites = new SiteConfigurationService(db);
     const zones = new ZoneConfigurationService(db, sites);
     const cameraConfig = new CameraConfigurationService(db, zones, sites);
-    const uplink = new CameraBrowserUplinkService(config, auth, cameraConfig, db, () => Date.now());
+    let currentNowMs = Date.now();
+    const uplink = new CameraBrowserUplinkService(
+      config,
+      auth,
+      cameraConfig,
+      db,
+      () => currentNowMs,
+    );
 
     const remoteCalls: Array<{
       runtime: string;
@@ -189,7 +196,7 @@ test('PostgreSQL 5433 CameraBrowserWorkerRuntime dispatches newly registered cam
 
     const makeRuntime = (runtimeTag: string) =>
       new CameraBrowserWorkerRuntime(config, db, uplink, {
-        clock: () => Date.now(),
+        clock: () => currentNowMs,
         createHost: (origin, token) =>
           new BrowserWorkerHost(origin, token, (async (url, init) => {
             const parsed = new URL(String(url));
@@ -487,11 +494,13 @@ test('PostgreSQL 5433 CameraBrowserWorkerRuntime dispatches newly registered cam
     assert.equal(retiredRow?.is_current, false);
     assert.ok(retiredRow?.revoked_at);
 
-    // 5. Shutdown releases :browser-dispatch lock after stopping cam1 cleanly; Runtime B can then pick up cam1
+    // 5. Shutdown releases :browser-dispatch lock after stopping cam1 cleanly; Runtime B honors contention cooldown then picks up cam1
     await runtimeA.onModuleDestroy();
     assert.equal(runtimeA.activeCount(), 0);
+    assert.equal(runtimeB.cooldownCount(), 1);
 
-    // Refresh cam1 frame timestamp so it remains fresh for Runtime B
+    // Within contention cooldown (+2s): Runtime B skips immediate lock probe even with fresh frame
+    currentNowMs += 2_000;
     await uplink.uploadFrame(
       'tok-mgr',
       siteA,
@@ -500,7 +509,42 @@ test('PostgreSQL 5433 CameraBrowserWorkerRuntime dispatches newly registered cam
         contentType: 'image/jpeg',
         leaseId: lease1.leaseId,
         sequence: '2',
-        capturedAt: new Date().toISOString(),
+        capturedAt: new Date(currentNowMs).toISOString(),
+        width: '640',
+        height: '480',
+      },
+      JPEG,
+    );
+    assert.equal(await runtimeB.tick(), true);
+    await runtimeB.waitForIdle();
+    assert.equal(runtimeB.activeCount(), 0);
+
+    // Keep browser lease sliding (+5s -> +7s) then advance past 10s contention cooldown (+4s -> +11s)
+    currentNowMs += 5_000;
+    await uplink.uploadFrame(
+      'tok-mgr',
+      siteA,
+      cam1,
+      {
+        contentType: 'image/jpeg',
+        leaseId: lease1.leaseId,
+        sequence: '3',
+        capturedAt: new Date(currentNowMs).toISOString(),
+        width: '640',
+        height: '480',
+      },
+      JPEG,
+    );
+    currentNowMs += 4_000;
+    await uplink.uploadFrame(
+      'tok-mgr',
+      siteA,
+      cam1,
+      {
+        contentType: 'image/jpeg',
+        leaseId: lease1.leaseId,
+        sequence: '4',
+        capturedAt: new Date(currentNowMs).toISOString(),
         width: '640',
         height: '480',
       },

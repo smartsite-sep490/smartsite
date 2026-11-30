@@ -842,3 +842,199 @@ test('createBrowserWorkerSupervisor validates and propagates optional hostId to 
   assert.equal(insertedParams[0]?.at(-1), 'edge-browser-a');
   assert.equal(insertedParams[1]?.length, 8);
 });
+
+test('supervisor distinguishes BEFORE_ISSUE vs UNCERTAIN ownershipPhase on pre-issuance DB failures and mid-issue/retire failures', async () => {
+  // 1. Pre-issuance findLease / claimReader DB errors keep ownershipPhase=BEFORE_ISSUE, preserve initialRetiredGenerationId, and recover cleanly.
+  let findShouldThrow = true;
+  let claimShouldThrow = true;
+  let lease: string | null = 'lease-pre';
+  const issuedPrevIds: Array<string | undefined> = [];
+  const supervisor = new BrowserWorkerSupervisor(
+    {
+      findLease: async () => {
+        if (findShouldThrow) throw new Error('statement timeout in findLease');
+        return lease;
+      },
+      claimReader: async () => {
+        if (claimShouldThrow) throw new Error('statement timeout in claimReader');
+        return true;
+      },
+      issue: async (id, _secret, prevId) => {
+        issuedPrevIds.push(prevId);
+        return {
+          workerGenerationId: `gen-${issuedPrevIds.length}`,
+          streamSessionId: id,
+          secret: 'synthetic-event-credential',
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        };
+      },
+      retire: async () => {},
+      launch: async () => ({
+        exited: new Promise(() => {}),
+        stop: async () => {},
+      }),
+    },
+    3,
+    'prior-retired-gen',
+  );
+
+  assert.equal(supervisor.ownershipPhase, 'BEFORE_ISSUE');
+  await assert.rejects(() => supervisor.reconcile(), /statement timeout in findLease/);
+  assert.equal(supervisor.ownershipPhase, 'BEFORE_ISSUE');
+  assert.equal(issuedPrevIds.length, 0);
+
+  findShouldThrow = false;
+  await assert.rejects(() => supervisor.reconcile(), /statement timeout in claimReader/);
+  assert.equal(supervisor.ownershipPhase, 'BEFORE_ISSUE');
+  assert.equal(issuedPrevIds.length, 0);
+
+  claimShouldThrow = false;
+  await supervisor.reconcile();
+  assert.equal(supervisor.ownershipPhase, 'ACTIVE');
+  assert.deepEqual(issuedPrevIds, ['prior-retired-gen']);
+  await supervisor.close();
+  assert.equal(supervisor.ownershipPhase, 'BEFORE_ISSUE');
+
+  // 2. Ambiguous issue() failure sets ownershipPhase=UNCERTAIN and blocks further starts.
+  const uncertainIssue = new BrowserWorkerSupervisor({
+    findLease: async () => lease,
+    claimReader: async () => true,
+    issue: async () => {
+      throw new Error('ambiguous issue timeout');
+    },
+    retire: async () => {},
+    launch: async () => ({ exited: new Promise(() => {}), stop: async () => {} }),
+  });
+  await assert.rejects(() => uncertainIssue.reconcile(), /ambiguous issue timeout/);
+  assert.equal(uncertainIssue.ownershipPhase, 'UNCERTAIN');
+
+  // 3. streamSessionId mismatch sets ownershipPhase=UNCERTAIN.
+  const mismatchIssue = new BrowserWorkerSupervisor({
+    findLease: async () => 'lease-a',
+    claimReader: async () => true,
+    issue: async () => ({
+      workerGenerationId: 'gen-mismatch',
+      streamSessionId: 'lease-other',
+      secret: 'synthetic-event-credential',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    }),
+    retire: async () => {},
+    launch: async () => ({ exited: new Promise(() => {}), stop: async () => {} }),
+  });
+  await assert.rejects(() => mismatchIssue.reconcile(), /could not be started safely/);
+  assert.equal(mismatchIssue.ownershipPhase, 'UNCERTAIN');
+
+  // 4. Failed retire during close() sets ownershipPhase=UNCERTAIN and preserves active handle for retry.
+  let failCloseRetire = true;
+  lease = 'lease-close-retire';
+  const closeRetireSupervisor = new BrowserWorkerSupervisor({
+    findLease: async () => lease,
+    claimReader: async () => true,
+    issue: async (id) => ({
+      workerGenerationId: 'gen-close-retire',
+      streamSessionId: id,
+      secret: 'synthetic-event-credential',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    }),
+    retire: async () => {
+      if (failCloseRetire) throw new Error('close retire DB timeout');
+    },
+    launch: async () => ({ exited: new Promise(() => {}), stop: async () => {} }),
+  });
+  await closeRetireSupervisor.reconcile();
+  assert.equal(closeRetireSupervisor.ownershipPhase, 'ACTIVE');
+  await assert.rejects(() => closeRetireSupervisor.close(), /close retire DB timeout/);
+  assert.equal(closeRetireSupervisor.ownershipPhase, 'UNCERTAIN');
+  failCloseRetire = false;
+  await closeRetireSupervisor.close();
+});
+
+test('transient renewal DB errors do not kill healthy active child within existing reader TTL, extend no extra permission past TTL, and deterministic false still stops immediately', async () => {
+  let monoNow = 1000;
+  let findMode: 'OK' | 'THROW' | 'NULL' = 'OK';
+  let claimMode: 'TRUE' | 'FALSE' | 'THROW' = 'TRUE';
+  const calls: string[] = [];
+
+  const supervisor = new BrowserWorkerSupervisor(
+    {
+      findLease: async () => {
+        calls.push(`find:${findMode}`);
+        if (findMode === 'THROW') throw new Error('transient findLease timeout');
+        if (findMode === 'NULL') return null;
+        return 'lease-1';
+      },
+      claimReader: async () => {
+        calls.push(`claim:${claimMode}`);
+        if (claimMode === 'THROW') throw new Error('transient claimReader timeout');
+        return claimMode === 'TRUE';
+      },
+      issue: async (id) => {
+        calls.push(`issue:${id}`);
+        return {
+          workerGenerationId: 'gen-1',
+          streamSessionId: id,
+          secret: 'synthetic-event-credential',
+          expiresAt: new Date(Date.now() + 120_000).toISOString(),
+        };
+      },
+      retire: async (id) => {
+        calls.push(`retire:${id}`);
+      },
+      launch: async () => {
+        calls.push('launch');
+        return {
+          exited: new Promise(() => {}),
+          stop: async () => {
+            calls.push('stop');
+          },
+        };
+      },
+    },
+    5,
+    undefined,
+    () => monoNow,
+  );
+
+  // Start at t=1000 -> grantDeadline = 11_000
+  await supervisor.reconcile();
+  assert.equal(supervisor.ownershipPhase, 'ACTIVE');
+
+  // At t=5000 (< 11_000): findLease throws -> child stays healthy, no stop/retire
+  monoNow = 5000;
+  findMode = 'THROW';
+  await supervisor.reconcile();
+  assert.equal(supervisor.ownershipPhase, 'ACTIVE');
+  assert.equal(calls.includes('stop'), false);
+
+  // At t=7000 (< 11_000): claimReader throws -> child stays healthy and grantDeadline is NOT extended
+  findMode = 'OK';
+  claimMode = 'THROW';
+  await supervisor.reconcile();
+  assert.equal(supervisor.ownershipPhase, 'ACTIVE');
+  assert.equal(calls.includes('stop'), false);
+
+  // Recovery at t=8000 (< 11_000) succeeds and refreshes grantDeadline -> 18_000
+  claimMode = 'TRUE';
+  await supervisor.reconcile();
+  assert.equal(supervisor.ownershipPhase, 'ACTIVE');
+  assert.equal(calls.includes('stop'), false);
+
+  // Deterministic claimReader=false at t=10_000 stops immediately even within TTL!
+  claimMode = 'FALSE';
+  await supervisor.reconcile();
+  assert.equal(calls.filter((c) => c === 'stop').length, 1);
+  assert.equal(calls.filter((c) => c === 'retire:gen-1').length, 1);
+  assert.equal(supervisor.ownershipPhase, 'BEFORE_ISSUE');
+
+  // Re-start at t=10_000 (next grantDeadline = 20_000), then expire past t=20_000 with persistent findLease throw -> must stop & retire (no extra permission past TTL)
+  claimMode = 'TRUE';
+  await supervisor.reconcile();
+  assert.equal(supervisor.ownershipPhase, 'ACTIVE');
+
+  monoNow = 20_000;
+  findMode = 'THROW';
+  await supervisor.reconcile();
+  assert.equal(calls.filter((c) => c === 'stop').length, 2);
+  assert.equal(calls.filter((c) => c === 'retire:gen-1').length, 2);
+  assert.equal(supervisor.ownershipPhase, 'BEFORE_ISSUE');
+});

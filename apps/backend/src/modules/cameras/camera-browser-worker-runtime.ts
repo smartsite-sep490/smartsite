@@ -10,6 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import type { BackendEnvironment } from '../../config/environment.js';
 import {
+  type BrowserWorkerOwnershipPhase,
   type BrowserWorkerSupervisor,
   createBrowserWorkerSupervisor,
 } from '../../scripts/browser-worker-supervisor.js';
@@ -40,6 +41,11 @@ import {
 import { revokeCameraWorkerGeneration } from './camera-worker-generations.js';
 
 const DEFAULT_DEV_SERVICE_TOKEN = 'smartsite_local_dev_service_token_only';
+const DEFAULT_LOCK_CONTENTION_COOLDOWN_MS = 10_000;
+
+type LivenessAwareDispatchLock = BrowserDispatchLock & {
+  isAlive?: () => Promise<boolean>;
+};
 
 export const CAMERA_BROWSER_WORKER_RUNTIME_OPTIONS = Symbol(
   'CAMERA_BROWSER_WORKER_RUNTIME_OPTIONS',
@@ -71,6 +77,7 @@ export interface CameraBrowserWorkerRuntimeOptions {
   readonly metadataLimit?: number;
   readonly maxStatusFailures?: number;
   readonly failureCooldownMs?: number;
+  readonly lockContentionCooldownMs?: number;
   readonly clock?: () => number;
   readonly fetcher?: typeof fetch;
   readonly createHost?: BrowserWorkerHostFactory;
@@ -112,6 +119,7 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
   private readonly metadataLimit: number;
   private readonly maxStatusFailures: number;
   private readonly failureCooldownMs: number;
+  private readonly lockContentionCooldownMs: number;
   private readonly clock: () => number;
   private readonly createHost: BrowserWorkerHostFactory;
   private readonly createSupervisor: BrowserWorkerSupervisorFactory;
@@ -141,6 +149,8 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
     this.metadataLimit = options?.metadataLimit ?? BROWSER_DISPATCH_METADATA_LIMIT;
     this.maxStatusFailures = options?.maxStatusFailures ?? BROWSER_DISPATCH_MAX_STATUS_FAILURES;
     this.failureCooldownMs = options?.failureCooldownMs ?? BROWSER_DISPATCH_FAILURE_COOLDOWN_MS;
+    this.lockContentionCooldownMs =
+      options?.lockContentionCooldownMs ?? DEFAULT_LOCK_CONTENTION_COOLDOWN_MS;
     this.clock = options?.clock ?? Date.now;
     this.createHost =
       options?.createHost ??
@@ -188,7 +198,7 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
     }
   }
 
-  private recordFailureCooldown(cameraId: string): void {
+  private recordCooldown(cameraId: string, durationMs: number): void {
     const nowMs = this.clock();
     this.pruneRetryCooldowns(nowMs);
     this.retryCooldownUntil.delete(cameraId);
@@ -197,7 +207,37 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
       if (oldest === undefined) break;
       this.retryCooldownUntil.delete(oldest);
     }
-    this.retryCooldownUntil.set(cameraId, nowMs + this.failureCooldownMs);
+    this.retryCooldownUntil.set(cameraId, nowMs + durationMs);
+  }
+
+  private recordFailureCooldown(cameraId: string): void {
+    this.recordCooldown(cameraId, this.failureCooldownMs);
+  }
+
+  private async safeReleaseLock(
+    lock: BrowserDispatchLock,
+    siteId: string,
+    cameraId: string,
+  ): Promise<void> {
+    try {
+      await lock.release();
+    } catch {
+      this.logger.warn({
+        event: 'browser_dispatch_lock_release_failed',
+        siteId,
+        cameraId,
+      });
+    }
+  }
+
+  private async isLockAlive(lock: BrowserDispatchLock): Promise<boolean> {
+    const candidate = lock as LivenessAwareDispatchLock;
+    if (typeof candidate.isAlive !== 'function') return true;
+    try {
+      return (await candidate.isAlive()) === true;
+    } catch {
+      return false;
+    }
   }
 
   private selectPreferredSiteHost(
@@ -287,6 +327,11 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
         fencedCount: this.fencedCount(),
         remainingCount: this.owners.size,
       });
+      await Promise.all(
+        [...this.owners.values()].map((owner) =>
+          this.safeReleaseLock(owner.lock, owner.siteId, owner.cameraId),
+        ),
+      );
     }
   }
 
@@ -330,11 +375,6 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
         });
         return false;
       }
-      owner.activeWorker = undefined;
-      owner.fenceReason = null;
-      this.owners.delete(owner.cameraId);
-      await owner.lock.release();
-      return true;
     } catch {
       owner.fenceReason = 'CLOSE_FAILED';
       this.logger.warn({
@@ -345,6 +385,11 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
       });
       return false;
     }
+    owner.activeWorker = undefined;
+    owner.fenceReason = null;
+    this.owners.delete(owner.cameraId);
+    await this.safeReleaseLock(owner.lock, owner.siteId, owner.cameraId);
+    return true;
   }
 
   private buildLaunchPort(
@@ -419,6 +464,17 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
       return;
     }
 
+    if (!(await this.isLockAlive(owner.lock))) {
+      this.logger.warn({
+        event: 'browser_dispatch_lock_lost',
+        siteId: owner.siteId,
+        cameraId: owner.cameraId,
+        hostId: owner.hostId,
+      });
+      await this.closeOwner(owner);
+      return;
+    }
+
     const hostStillValid = runtimeConfig.hosts.some(
       (host) =>
         host.id === owner.hostId &&
@@ -475,6 +531,7 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
     }
 
     const previousWorker = owner.activeWorker;
+    let shouldReleaseCleanOwner = false;
     try {
       const outcome = await owner.supervisor.reconcile();
       if (owner.fenceReason !== null) {
@@ -498,25 +555,50 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
         });
       }
       if (!owner.activeWorker) {
-        this.owners.delete(owner.cameraId);
-        await owner.lock.release();
+        shouldReleaseCleanOwner = true;
       }
     } catch {
-      if (owner.activeWorker && !owner.activeWorker.isConfirmedStopped()) {
+      const supervisorPhase = (owner.supervisor as { ownershipPhase?: BrowserWorkerOwnershipPhase })
+        .ownershipPhase;
+      const cleanBeforeNewIssue =
+        (!owner.activeWorker ||
+          (previousWorker !== undefined &&
+            owner.activeWorker === previousWorker &&
+            previousWorker.isConfirmedStopped())) &&
+        owner.fenceReason === null &&
+        supervisorPhase === 'BEFORE_ISSUE';
+      if (cleanBeforeNewIssue) {
+        owner.activeWorker = undefined;
+        this.recordFailureCooldown(owner.cameraId);
+        this.logger.warn({
+          event: 'browser_dispatch_pre_issue_failed',
+          siteId: owner.siteId,
+          cameraId: owner.cameraId,
+          hostId: owner.hostId,
+        });
+        shouldReleaseCleanOwner = true;
+      } else if (owner.activeWorker && !owner.activeWorker.isConfirmedStopped()) {
         owner.fenceReason = 'CLOSE_FAILED';
+        this.logger.warn({
+          event: 'browser_dispatch_reconcile_failed_retained_fence',
+          siteId: owner.siteId,
+          cameraId: owner.cameraId,
+          hostId: owner.hostId,
+        });
       } else {
         owner.activeWorker = undefined;
         owner.fenceReason = 'UNRESOLVED_ISSUANCE';
+        this.logger.warn({
+          event: 'browser_dispatch_unresolved_issuance_fenced',
+          siteId: owner.siteId,
+          cameraId: owner.cameraId,
+          hostId: owner.hostId,
+        });
       }
-      this.logger.warn({
-        event:
-          owner.fenceReason === 'UNRESOLVED_ISSUANCE'
-            ? 'browser_dispatch_unresolved_issuance_fenced'
-            : 'browser_dispatch_reconcile_failed_retained_fence',
-        siteId: owner.siteId,
-        cameraId: owner.cameraId,
-        hostId: owner.hostId,
-      });
+    }
+    if (shouldReleaseCleanOwner) {
+      this.owners.delete(owner.cameraId);
+      await this.safeReleaseLock(owner.lock, owner.siteId, owner.cameraId);
     }
   }
 
@@ -534,19 +616,24 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
     try {
       lock = await tryAcquireBrowserDispatchLock(this.database, cameraId);
     } catch {
+      this.recordCooldown(cameraId, this.lockContentionCooldownMs);
       this.logger.warn({ event: 'browser_dispatch_lock_failed', siteId, cameraId });
       return;
     }
-    if (!lock) return;
+    if (!lock) {
+      this.recordCooldown(cameraId, this.lockContentionCooldownMs);
+      return;
+    }
 
-    const ownerRef: { current?: ActiveDispatchOwner } = {};
+    if (this.shuttingDown) {
+      await this.safeReleaseLock(lock, siteId, cameraId);
+      return;
+    }
+
+    let reconciled: Awaited<ReturnType<typeof reconcileExistingCameraGenerationOwner>>;
     try {
-      if (this.shuttingDown) {
-        await lock.release();
-        return;
-      }
       const preferredHost = this.selectPreferredSiteHost(siteId, siteHosts);
-      const reconciled = await reconcileExistingCameraGenerationOwner({
+      reconciled = await reconcileExistingCameraGenerationOwner({
         database: this.database,
         siteId,
         cameraId,
@@ -558,16 +645,35 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
         logger: this.logger,
         revokeGeneration: this.revokeGeneration,
       });
-      if (reconciled.status !== 'READY' || this.shuttingDown) {
-        if (reconciled.status === 'FAIL_CLOSED') {
-          this.recordFailureCooldown(cameraId);
-        }
-        await lock.release();
-        return;
-      }
+    } catch {
+      this.recordFailureCooldown(cameraId);
+      await this.safeReleaseLock(lock, siteId, cameraId);
+      this.logger.warn({ event: 'browser_dispatch_start_aborted', siteId, cameraId });
+      return;
+    }
 
-      const chosenHost = reconciled.host;
-      const supervisor = this.createSupervisor(
+    if (reconciled.status !== 'READY' || this.shuttingDown) {
+      if (reconciled.status === 'FAIL_CLOSED') {
+        this.recordFailureCooldown(cameraId);
+      }
+      await this.safeReleaseLock(lock, siteId, cameraId);
+      return;
+    }
+
+    if (!(await this.isLockAlive(lock)) || this.shuttingDown) {
+      if (!this.shuttingDown) {
+        this.recordFailureCooldown(cameraId);
+        this.logger.warn({ event: 'browser_dispatch_lock_lost', siteId, cameraId });
+      }
+      await this.safeReleaseLock(lock, siteId, cameraId);
+      return;
+    }
+
+    const ownerRef: { current?: ActiveDispatchOwner } = {};
+    const chosenHost = reconciled.host;
+    let supervisor: BrowserWorkerSupervisor;
+    try {
+      supervisor = this.createSupervisor(
         {
           siteId,
           cameraId,
@@ -582,19 +688,27 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
         this.database,
         this.buildLaunchPort(ownerRef, siteId, cameraId, chosenHost, runtimeConfig.serviceToken),
       );
+    } catch {
+      this.recordFailureCooldown(cameraId);
+      await this.safeReleaseLock(lock, siteId, cameraId);
+      this.logger.warn({ event: 'browser_dispatch_start_aborted', siteId, cameraId });
+      return;
+    }
 
-      const owner: ActiveDispatchOwner = {
-        siteId,
-        cameraId,
-        hostId: chosenHost.id,
-        hostOrigin: chosenHost.origin,
-        lock,
-        supervisor,
-        consecutiveStatusFailures: 0,
-        fenceReason: null,
-      };
-      ownerRef.current = owner;
+    const owner: ActiveDispatchOwner = {
+      siteId,
+      cameraId,
+      hostId: chosenHost.id,
+      hostOrigin: chosenHost.origin,
+      lock,
+      supervisor,
+      consecutiveStatusFailures: 0,
+      fenceReason: null,
+    };
+    ownerRef.current = owner;
 
+    let shouldReleaseLock = false;
+    try {
       const outcome = await supervisor.reconcile();
       if (owner.activeWorker || owner.fenceReason !== null) {
         this.retryCooldownUntil.delete(cameraId);
@@ -604,33 +718,42 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
           this.recordFailureCooldown(cameraId);
           this.advanceSiteHostCursor(siteId);
         }
-        await lock.release();
+        shouldReleaseLock = true;
       }
     } catch {
-      if (ownerRef.current) {
-        const currentOwner = ownerRef.current;
-        if (currentOwner.activeWorker && !currentOwner.activeWorker.isConfirmedStopped()) {
-          currentOwner.fenceReason = 'CLOSE_FAILED';
+      const supervisorPhase = (supervisor as { ownershipPhase?: BrowserWorkerOwnershipPhase })
+        .ownershipPhase;
+      if (!owner.activeWorker && owner.fenceReason === null && supervisorPhase === 'BEFORE_ISSUE') {
+        this.recordFailureCooldown(cameraId);
+        this.logger.warn({
+          event: 'browser_dispatch_pre_issue_failed',
+          siteId,
+          cameraId,
+          hostId: chosenHost.id,
+        });
+        shouldReleaseLock = true;
+      } else {
+        if (owner.activeWorker && !owner.activeWorker.isConfirmedStopped()) {
+          owner.fenceReason = 'CLOSE_FAILED';
         } else {
-          currentOwner.activeWorker = undefined;
-          currentOwner.fenceReason = 'UNRESOLVED_ISSUANCE';
+          owner.activeWorker = undefined;
+          owner.fenceReason = 'UNRESOLVED_ISSUANCE';
         }
         this.retryCooldownUntil.delete(cameraId);
-        this.owners.set(cameraId, currentOwner);
+        this.owners.set(cameraId, owner);
         this.logger.warn({
           event:
-            currentOwner.fenceReason === 'UNRESOLVED_ISSUANCE'
+            owner.fenceReason === 'UNRESOLVED_ISSUANCE'
               ? 'browser_dispatch_unresolved_issuance_fenced'
               : 'browser_dispatch_start_failed_retained_fence',
           siteId,
           cameraId,
-          hostId: currentOwner.hostId,
+          hostId: owner.hostId,
         });
-      } else {
-        this.recordFailureCooldown(cameraId);
-        await lock.release();
-        this.logger.warn({ event: 'browser_dispatch_start_aborted', siteId, cameraId });
       }
+    }
+    if (shouldReleaseLock) {
+      await this.safeReleaseLock(lock, siteId, cameraId);
     }
   }
 
