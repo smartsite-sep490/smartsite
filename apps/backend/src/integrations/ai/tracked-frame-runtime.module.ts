@@ -11,6 +11,7 @@ import { TrackedFrameRecovery } from './tracked-frame-recovery.js';
 import { TrackedSourceGapResume } from './tracked-source-gap-resume.js';
 import { CamerasModule } from '../../modules/cameras/cameras.module.js';
 import { CameraSourceService } from '../../modules/cameras/camera-source.service.js';
+import { readRecoveryCameraIds } from './tracked-recovery-camera-scope.js';
 import { StorageModule } from '../storage/storage.module.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TrackedFrameEvidenceController } from './tracked-frame-evidence.controller.js';
@@ -31,7 +32,10 @@ export interface TrackedFrameRuntimeOptions {
   };
   readonly pending: TrackedPendingPolicy;
   readonly heads: ConstructorParameters<typeof TrackedFrameAdmission>[1];
-  readonly recovery: Omit<ConstructorParameters<typeof TrackedFrameRecovery>[2], 'cameraIds'> & {
+  readonly recovery: Omit<
+    ConstructorParameters<typeof TrackedFrameRecovery>[2],
+    'cameraIds' | 'resolveCameraIds'
+  > & {
     readonly automaticResume?: {
       readonly hostId: string;
       readonly minPersistentMs: number;
@@ -171,8 +175,9 @@ export class TrackedFrameRuntimeModule {
         ServiceAuthGuard,
         {
           provide: TrackedPartAuthenticator,
-          useFactory: () =>
-            new TrackedPartAuthenticator(new CameraEventAdmissionService(), profile),
+          inject: [ConfigService],
+          useFactory: (config: ConfigService<BackendEnvironment, true>) =>
+            new TrackedPartAuthenticator(new CameraEventAdmissionService(config), profile),
         },
         {
           provide: TrackedFramePrototypeStore,
@@ -242,11 +247,13 @@ export class TrackedFrameRuntimeModule {
           inject: [
             DataSource,
             TrackedFrameAdmission,
+            ConfigService,
             ...(automaticResume ? [TrackedSourceGapResume] : []),
           ],
           useFactory: (
             db: DataSource,
             admission: TrackedFrameAdmission,
+            config: ConfigService<BackendEnvironment, true>,
             resume?: TrackedSourceGapResume,
           ) =>
             new TrackedFrameRecovery(db, admission, {
@@ -256,10 +263,20 @@ export class TrackedFrameRuntimeModule {
                     sourceGap: {
                       minPersistentMs: automaticResume.minPersistentMs,
                       onGap: (key: Readonly<TrackedFrameKey>) => resume!.notify(key),
+                      setEligibleCameraIds: (ids: readonly string[]) =>
+                        resume!.setEligibleCameraIds(ids),
                     },
                   }
                 : {}),
               cameraIds: profile.allowedCameraIds,
+              resolveCameraIds: () =>
+                readRecoveryCameraIds(
+                  db,
+                  profile.allowedCameraIds,
+                  config.get('SMARTSITE_AI_SOURCE_APPLY_ENABLED', { infer: true }) === true
+                    ? config.get('SMARTSITE_AI_SOURCE_HOSTS', { infer: true })
+                    : undefined,
+                ),
             }),
         },
       ],

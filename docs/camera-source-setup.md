@@ -85,3 +85,17 @@ is distinct from configuration ACK, fresh frames and model quality. Only applica
 status queries are refreshed; refreshing configuration-reference would change the
 view. Runtime opt-in, canonical paired contract provenance and camera acceptance
 remain release gates; source-only tests do not activate a host or camera.
+
+### Trusted camera identity for source-control hosts
+
+After authorizing the caller's exact Site/camera scope, Backend source-control
+requests include `X-SmartSite-Camera-Id` with the registered internal Camera UUID.
+The Site and external camera ID remain in the existing scoped URL. The header is
+server supplied; the browser cannot use it to override authorization. JSON request
+and response shapes are unchanged, and exact-profile legacy hosts may ignore it.
+
+A host supporting dynamic camera templates must authenticate the Backend call,
+validate its configured Site policy and bind the external/internal camera IDs
+consistently. Capability reads must not allocate per-camera files, preview ports
+or hardware leases. Dynamic source allocation is an explicit host capability;
+this header alone does not assert AI readiness or create an assignment.

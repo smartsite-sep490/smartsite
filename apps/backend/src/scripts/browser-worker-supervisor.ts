@@ -1,0 +1,180 @@
+import { randomBytes } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { DataSource } from 'typeorm';
+import type { CameraBrowserUplinkService } from '../modules/cameras/camera-browser-uplink.service.js';
+import { BROWSER_READER_TTL_MS } from '../modules/cameras/camera-source-ownership.js';
+import {
+  bootstrapBrowserWorkerGeneration,
+  revokeCameraWorkerGeneration,
+} from '../modules/cameras/camera-worker-generations.js';
+import type { OwnedWorker } from './camera-worker-supervisor.js';
+
+type Generation = Awaited<ReturnType<typeof bootstrapBrowserWorkerGeneration>>;
+
+interface BrowserReader {
+  leaseId: string;
+  readerSecret: string;
+}
+
+interface BrowserWorkerPorts {
+  findLease(): Promise<string | null>;
+  claimReader(leaseId: string, secret: string, skipCurrentFrame?: boolean): Promise<boolean>;
+  issue(leaseId: string, secret: string, previousGenerationId?: string): Promise<Generation>;
+  retire(generationId: string, reader: BrowserReader): Promise<void>;
+  /** Resolve with the owned process once it starts. Rejection means no child started. */
+  launch(reader: BrowserReader, generation: Generation): Promise<OwnedWorker>;
+}
+
+/** One trusted supervisor per configured camera, reconciling one capture lease at a time. */
+export class BrowserWorkerSupervisor {
+  private active?: {
+    reader: BrowserReader;
+    worker: OwnedWorker;
+    grantDeadline: number;
+    generationExpiresAt: number;
+    generationId: string;
+    exited: boolean;
+  };
+  private attemptedLease?: string;
+  private stoppedOwner?: { leaseId: string; generationId: string };
+  private starts = 0;
+
+  constructor(
+    private readonly ports: BrowserWorkerPorts,
+    private readonly maximumStarts = Infinity,
+  ) {}
+
+  async reconcile(): Promise<{ startError: unknown } | undefined> {
+    const lease = await this.ports.findLease();
+    const active = this.active;
+    if (active) {
+      const grantDeadline = performance.now() + BROWSER_READER_TTL_MS;
+      const generationCurrent = Date.now() < active.generationExpiresAt && !active.exited;
+      if (generationCurrent && lease === active.reader.leaseId) {
+        if (await this.ports.claimReader(lease, active.reader.readerSecret)) {
+          active.grantDeadline = grantDeadline;
+          return;
+        }
+      } else if (generationCurrent && lease === null && performance.now() < active.grantDeadline) {
+        // The frame may simply be late. The original grant cannot live beyond its deadline.
+        return;
+      }
+      await this.close();
+      this.stoppedOwner = { leaseId: active.reader.leaseId, generationId: active.generationId };
+    }
+    if (!lease || this.starts >= this.maximumStarts) return;
+    const previousGenerationId =
+      this.stoppedOwner?.leaseId === lease ? this.stoppedOwner.generationId : undefined;
+    if (lease === this.attemptedLease && previousGenerationId === undefined) return;
+    const readerSecret = randomBytes(32).toString('base64url');
+    const grantDeadline = performance.now() + BROWSER_READER_TTL_MS;
+    if (!(await this.ports.claimReader(lease, readerSecret, previousGenerationId !== undefined)))
+      return;
+    // Consume the recovery permission before issuing. An ambiguous write is never retried.
+    this.stoppedOwner = undefined;
+    this.attemptedLease = lease;
+    const generation = await this.ports.issue(lease, readerSecret, previousGenerationId);
+    const generationExpiresAt = Date.parse(generation.expiresAt);
+    if (generation.streamSessionId !== lease)
+      throw new Error('Browser generation could not be started safely');
+    const reader = { leaseId: lease, readerSecret };
+    let worker: OwnedWorker;
+    try {
+      if (!(generationExpiresAt > Date.now()) || performance.now() >= grantDeadline)
+        throw new Error('Browser generation could not be started safely');
+      worker = await this.ports.launch(reader, generation);
+    } catch (startError) {
+      try {
+        await this.ports.retire(generation.workerGenerationId, reader);
+      } catch (retirementError) {
+        throw new AggregateError(
+          [startError, retirementError],
+          'Browser worker start failed and authority could not be retired',
+          { cause: retirementError },
+        );
+      }
+      return { startError };
+    }
+    this.starts++;
+    const started = {
+      reader,
+      worker,
+      grantDeadline,
+      generationExpiresAt,
+      generationId: generation.workerGenerationId,
+      exited: false,
+    };
+    this.active = started;
+    const markExited = () => {
+      started.exited = true;
+    };
+    void worker.exited.then(markExited, markExited);
+  }
+
+  async close(): Promise<void> {
+    if (!this.active) return;
+    await this.active.worker.stop();
+    await this.ports.retire(this.active.generationId, this.active.reader);
+    this.active = undefined;
+  }
+
+  async run(signal: AbortSignal, onStartFailed?: () => void): Promise<'CANCELLED' | 'EXHAUSTED'> {
+    try {
+      while (!signal.aborted) {
+        if (await this.reconcile()) onStartFailed?.();
+        if (!this.active && this.starts >= this.maximumStarts) return 'EXHAUSTED';
+        await delay(1000, undefined, { signal });
+      }
+    } catch (error) {
+      if (!(signal.aborted && error instanceof Error && error.name === 'AbortError')) throw error;
+    } finally {
+      await this.close();
+    }
+    return 'CANCELLED';
+  }
+}
+
+export function createBrowserWorkerSupervisor(
+  camera: {
+    siteId: string;
+    cameraId: string;
+    leaseMs: number;
+    allowedCameraIds: readonly string[];
+    maximumStarts?: number;
+  },
+  capture: Pick<
+    CameraBrowserUplinkService,
+    'findAssignableBrowserLease' | 'claimBrowserFrameReader' | 'releaseBrowserFrameReader'
+  >,
+  database: DataSource,
+  launch: BrowserWorkerPorts['launch'],
+): BrowserWorkerSupervisor {
+  const { siteId, cameraId, leaseMs, allowedCameraIds } = camera;
+  const allowed = [...allowedCameraIds];
+  return new BrowserWorkerSupervisor(
+    {
+      findLease: async () =>
+        (await capture.findAssignableBrowserLease(siteId, cameraId))?.leaseId ?? null,
+      claimReader: (leaseId, secret, skipCurrentFrame) =>
+        capture.claimBrowserFrameReader(siteId, cameraId, leaseId, secret, skipCurrentFrame),
+      issue: (leaseId, readerSecret, previousGenerationId) =>
+        bootstrapBrowserWorkerGeneration(database, cameraId, allowed, leaseMs, {
+          siteId,
+          leaseId,
+          readerSecret,
+          previousGenerationId,
+        }),
+      retire: async (generationId, reader) => {
+        await revokeCameraWorkerGeneration(database, cameraId, allowed, generationId);
+        await capture.releaseBrowserFrameReader(
+          siteId,
+          cameraId,
+          reader.leaseId,
+          reader.readerSecret,
+        );
+      },
+      launch,
+    },
+    camera.maximumStarts,
+  );
+}

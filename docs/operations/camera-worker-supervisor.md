@@ -19,7 +19,20 @@ The operator composes `operatorSupervisorPorts(reviewedRuntime, issuerEnvironmen
 
 At most three starts are permitted per prototype run, with bounded backoff. Lease budget starts before issuance; the child is bounded by both this monotonic deadline and the returned database expiry. Cancellation, lease expiry or an in-process trusted source-gap signal stops and awaits the owned child. Windows termination is reported FORCED; POSIX attempts SIGINT before a bounded SIGKILL fallback. No arbitrary PID is selected or killed.
 
-A failed or ambiguous issue/launch/cleanup latches process-local ownership and requires reconciliation instead of blindly retrying. Keep the private artifact for investigation; file existence does not prove commit. `CANCELLED` and `EXHAUSTED` describe lifecycle only. No return value asserts READY: readiness still requires the actual bound configuration ACK and first frame. A source-gap signal is an optional trusted in-process seam, not a new remote worker-control protocol.
+In physical-source mode, a failed or ambiguous issue/launch/cleanup latches process-local ownership and requires reconciliation instead of blindly retrying. Keep the private artifact for investigation; file existence does not prove commit. `CANCELLED` and `EXHAUSTED` describe lifecycle only. No return value asserts READY: readiness still requires the actual bound configuration ACK and first frame. A source-gap signal is an optional trusted in-process seam, not a new remote worker-control protocol.
+
+The browser-capture mode waits for a different capture session after a confirmed
+pre-spawn failure, including expiry before launch. It first revokes the committed
+generation and reports the wait to the operator. A failure to confirm issuance or
+revocation stops the supervisor. The current browser capture can still provide
+raw video while the previous attempt is fenced.
+
+After an already-started browser worker is confirmed stopped, the same supervisor
+can replace it within the same capture session. The Backend fences the exact retired
+owner and claims a fresh reader bound to frames strictly after the current capture
+sequence. The viewer retains the capture session and image. Backend route transition
+rules still end tracker continuity, and same-person alert continuity across a full
+worker restart is a separate acceptance test.
 
 ## Remaining release gates
 

@@ -136,7 +136,7 @@ function buildUnitHarness() {
       readQueryCount += 1;
       state.onBeforePollQuery?.(readQueryCount);
 
-      // Evaluate SQL predicates including assigned filter ($4/$5) and CASE byte skipping ($6/$7).
+      // Evaluate SQL predicates including assigned filter ($4/$5) and CASE byte skipping ($7/$8).
       const row = state.row;
       if (!row || !row.active) {
         state.frameQueries.push({ sql, params, returnedJpegBytes: 0 });
@@ -159,8 +159,8 @@ function buildUnitHarness() {
       }
 
       const sqlSkipsUnchanged = sql.includes('CASE') && sql.includes('END AS jpeg_bytes');
-      const skipLease = typeof params[5] === 'string' ? params[5] : null;
-      const skipSeq = Number(params[6] ?? 0);
+      const skipLease = typeof params[6] === 'string' ? params[6] : null;
+      const skipSeq = Number(params[7] ?? 0);
       const isUnchangedMatch =
         sqlSkipsUnchanged &&
         skipLease !== null &&

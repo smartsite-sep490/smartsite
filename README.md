@@ -54,7 +54,10 @@ does not by itself establish AI analysis readiness.
 Successful host connection tests show a real image but do not persist source changes or start AI:
 `applySupported=false` on a test-only host. An operator-configured source driver
 and `SMARTSITE_AI_SOURCE_APPLY_ENABLED=true` enable receipt-bound LIVE source
-activation for the Backend's explicit camera allowlist. The old owner stops
+activation for an active monitoring Camera through its scoped Site Manager and
+configured Site host. Verified prepare binds the tested receipt and stores the
+immutable host/source assignment with issuance, including newly registered Cameras
+outside static lists. The old owner stops
 before trusted generation renewal; the new source starts only after prior views
 are retired. Settings are encrypted on the host. Failure leaves an explicit
 reconciliation state; browser disconnect cannot undo a committed transition.
@@ -70,12 +73,21 @@ Tracked runtime recovery can opt into Backend-owned source-gap resume through
 `AI_TRACKED_FRAME_RUNTIME_POLICY.recovery.automaticResume`, for example
 `{"hostId":"local-ai","minPersistentMs":2000,"maxStarts":3}`. Omit it to keep
 manual recovery. The host must already be configured for the Camera's Site and
-both camera allowlists must admit the Camera; tracked runtime and source apply
-must also be enabled. Detection must occur before the pending-frame TTL.
+legacy Cameras must pass both camera allowlists. New physical Cameras may enter
+recovery through a current, unexpired immutable LIVE assignment to a configured
+host for the exact Site, with an `EPISODE_TRACKED` route. Browser generations,
+inactive/Gate Cameras and removed host/Site assignments are excluded. Tracked
+runtime and source apply must also be enabled. Detection must occur before the pending-frame TTL.
 Recovery rechecks the current gap, owner and accepted configuration under the
 existing source-operation lock, then reuses the normal prepare/renew/commit
 lifecycle. Old evidence and cases remain; subjects are not linked across the
 new session. Sequence/time continuity bounds are not relaxed.
+
+Recovery reloads this scope every sweep; invalid/ambiguous host configuration
+stops the sweep. Enumeration is bounded to 256 legacy plus 256 assigned Cameras
+and never replaces per-frame admission or source-owner checks. Automatic recovery
+retains a maximum of 512 distinct Camera budgets per process; exceeding this bound
+stops the sweep and requires operator attention.
 
 Automatic attempts are limited to at most three per Camera per Backend process.
 This conservative circuit breaker resets only on an explicit process restart;

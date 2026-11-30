@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { test } from 'node:test';
 import { ConfigService } from '@nestjs/config';
@@ -16,6 +16,8 @@ import { createLoggerParams } from '../../src/observability/logger.js';
 import { AuthClientType } from '../../src/database/entities/auth-session.entity.js';
 import { PublicHttpException } from '../../src/common/http/public-http-exception.js';
 import { CameraStatus } from '../../src/database/entities/enums.js';
+import { CameraBrowserReaderAssignment1795824000001 } from '../../src/database/migrations/1795824000001-CameraBrowserReaderAssignment.js';
+import { PhysicalSourceAssignment1795824000002 } from '../../src/database/migrations/1795824000002-PhysicalSourceAssignment.js';
 import { UserRole } from '../../src/database/entities/user.entity.js';
 import { AuthService } from '../../src/modules/auth/auth.service.js';
 import { hashPassword } from '../../src/modules/auth/password.js';
@@ -27,9 +29,14 @@ import { CameraPreviewService } from '../../src/modules/cameras/camera-preview.s
 import { CameraConfigurationImageService } from '../../src/modules/cameras/camera-configuration-image.service.js';
 import { CameraConfigurationReferenceService } from '../../src/modules/cameras/camera-configuration-reference.service.js';
 import { CameraSourceService } from '../../src/modules/cameras/camera-source.service.js';
-import { bootstrapCameraWorkerGeneration } from '../../src/modules/cameras/camera-worker-generations.js';
+import {
+  bootstrapBrowserWorkerGeneration,
+  bootstrapCameraWorkerGeneration,
+  revokeCameraWorkerGeneration,
+} from '../../src/modules/cameras/camera-worker-generations.js';
 import { createIsolatedTestDatabase } from '../support/isolated-test-database.js';
 import { createTestConfig } from '../support/config.js';
+import { createBrowserWorkerSupervisor } from '../../src/scripts/browser-worker-supervisor.js';
 
 /** Build a structurally valid minimal JPEG with real SOI, SOF0(width, height), SOS, and EOI markers. */
 function makeJpeg(seed: number, width = 640, height = 480): Buffer {
@@ -78,6 +85,53 @@ async function persistCaptureOwner(
     [sessionId, userId],
   );
 }
+
+test('upgrading browser AI assignment preserves an existing webcam capture lease and frame', async () => {
+  const owned = createIsolatedTestDatabase();
+  const db = owned.dataSource;
+  try {
+    await owned.initialize();
+    const siteId = randomUUID();
+    const cameraId = randomUUID();
+    const leaseId = randomUUID();
+    const image = makeJpeg(7);
+    await db.query("INSERT INTO site(id,code,name) VALUES($1,$1::uuid::text,'Site')", [siteId]);
+    await db.query(
+      `INSERT INTO camera(type,status,id,site_id,external_id,code,name)
+       VALUES('ZONE','ACTIVE',$1,$2,'upgrade-camera','upgrade-camera','Upgrade camera')`,
+      [cameraId, siteId],
+    );
+    await db.transaction(async (manager) => {
+      await new CameraBrowserReaderAssignment1795824000001().down(manager.queryRunner!);
+    });
+    await db.query(
+      `INSERT INTO camera_browser_uplink_frame
+       (camera_id,site_id,lease_id,owner_user_id,owner_auth_session_id,client_session_id,
+        state,sequence,width,height,byte_length,captured_at,lease_expires_at,jpeg_bytes)
+       VALUES($1,$2,$3,$4,$5,'upgrade','ACTIVE',7,640,480,$6,now(),now()+interval '1 minute',$7)`,
+      [cameraId, siteId, leaseId, randomUUID(), randomUUID(), image.length, image],
+    );
+    await db.transaction(async (manager) => {
+      await new CameraBrowserReaderAssignment1795824000001().up(manager.queryRunner!);
+    });
+    const [capture] = await db.query(
+      `SELECT lease_id, sequence::int, jpeg_bytes, reader_after_sequence::int,
+              reader_secret_sha256, reader_expires_at
+       FROM camera_browser_uplink_frame WHERE camera_id=$1`,
+      [cameraId],
+    );
+    assert.deepEqual(capture, {
+      lease_id: leaseId,
+      sequence: 7,
+      jpeg_bytes: image,
+      reader_after_sequence: 0,
+      reader_secret_sha256: null,
+      reader_expires_at: null,
+    });
+  } finally {
+    await owned.dispose();
+  }
+});
 
 test('PostgreSQL 5433 browser camera uplink: UNLOGGED table, single-owner lease race, bounded frames, stop cleanup, expiry takeover, and fresh preview/config-image', async () => {
   const owned = createIsolatedTestDatabase();
@@ -481,6 +535,8 @@ test('PostgreSQL 5433 real HTTP NestExpressApplication: CORS X-Uplink-* headers,
       LOG_FORMAT: 'json',
       CORS_ORIGINS: 'http://localhost:5173',
       BROWSER_CAMERA_UPLINK_ENABLED: 'true',
+      AI_CONFIGURATION_CAMERA_IDS: cameraId,
+      SMARTSITE_AI_SERVICE_TOKEN: 'synthetic-browser-frame-service-token',
       SMARTSITE_AI_SOURCE_HOSTS: '[]',
       SMARTSITE_AI_PREVIEW_SOURCES: JSON.stringify({
         'cam-static-preview': 'http://127.0.0.1:62099',
@@ -601,6 +657,11 @@ test('PostgreSQL 5433 real HTTP NestExpressApplication: CORS X-Uplink-* headers,
     assert.equal(startedRes.status, 200);
     const started = (await startedRes.json()) as { leaseId: string; maxFrameBytes: number };
     assert.equal(started.maxFrameBytes, 130_000);
+    const assignable = (requestedSite = siteId, requestedCamera = cameraId) =>
+      module
+        .get(CameraBrowserUplinkService)
+        .findAssignableBrowserLease(requestedSite, requestedCamera);
+    assert.equal(await assignable(), null, 'a lease without its first frame is not assignable');
 
     // 3. Reject wrong MIME (415) and oversized binary JPEG (413)
     const badMimeRes = await fetch(`${uplinkBase}/frames`, {
@@ -725,6 +786,129 @@ test('PostgreSQL 5433 real HTTP NestExpressApplication: CORS X-Uplink-* headers,
     const receipt = (await frameRes.json()) as { sequence: number; byteLength: number };
     assert.equal(receipt.sequence, 1);
     assert.equal(receipt.byteLength, jpeg.byteLength);
+    assert.deepEqual(await assignable(), {
+      siteId,
+      cameraId,
+      cameraExternalId: 'cam-http-uplink',
+      leaseId: started.leaseId,
+    });
+    assert.equal(await assignable(randomUUID()), null);
+    assert.equal(await assignable(siteId, staticCameraId), null);
+    config.set('AI_CONFIGURATION_CAMERA_IDS', [staticCameraId]);
+    assert.equal(await assignable(), null, 'a fresh frame alone grants no assignment');
+    config.set('AI_CONFIGURATION_CAMERA_IDS', [cameraId]);
+    const capture = module.get(CameraBrowserUplinkService);
+    const claim = capture.claimBrowserFrameReader.bind(capture);
+    const read = capture.readClaimedBrowserFrame.bind(capture);
+    const firstSecret = randomBytes(32).toString('base64url');
+    const otherSecret = randomBytes(32).toString('base64url');
+    assert.equal(await claim(siteId, cameraId, randomUUID(), firstSecret), false);
+    const outcomes = await Promise.all([
+      claim(siteId, cameraId, started.leaseId, firstSecret),
+      claim(siteId, cameraId, started.leaseId, otherSecret),
+    ]);
+    assert.equal(outcomes.filter(Boolean).length, 1);
+    const [winningSecret, losingSecret] = outcomes[0]
+      ? [firstSecret, otherSecret]
+      : [otherSecret, firstSecret];
+    assert.equal(await claim(siteId, cameraId, started.leaseId, winningSecret), true);
+    assert.equal(await read(siteId, cameraId, started.leaseId, 0, losingSecret), null);
+    assert.equal(await read(randomUUID(), cameraId, started.leaseId, 0, winningSecret), null);
+    assert.deepEqual(
+      (await read(siteId, cameraId, started.leaseId, 0, winningSecret))?.jpegBytes,
+      jpeg,
+    );
+    const readUrl = (leaseId: string, readSiteId = siteId) =>
+      `${origin}/api/v1/integrations/ai/sites/${readSiteId}/cameras/${cameraId}/browser-uplink/${leaseId}/frame`;
+    const aiHeaders = {
+      Authorization: 'Bearer synthetic-browser-frame-service-token',
+      'X-Browser-Frame-Reader-Secret': winningSecret,
+    };
+    const missingAiAuth = await fetch(readUrl(started.leaseId), {
+      headers: { ...aiHeaders, Authorization: `Bearer ${managerSession.accessToken}` },
+    });
+    assert.equal(missingAiAuth.status, 401);
+    const missingReaderAuth = await fetch(readUrl(started.leaseId), {
+      headers: { Authorization: aiHeaders.Authorization },
+    });
+    assert.equal(missingReaderAuth.status, 401);
+    const aiFrame = await fetch(readUrl(started.leaseId), { headers: aiHeaders });
+    assert.equal(aiFrame.status, 200);
+    assert.equal(aiFrame.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await aiFrame.json(), {
+      type: 'media-frame',
+      mediaVersion: 1,
+      cameraExternalId: 'cam-http-uplink',
+      sessionId: started.leaseId,
+      sequenceNumber: '1',
+      capturedAt: (await read(siteId, cameraId, started.leaseId, 0, winningSecret))?.capturedAt,
+      width: 640,
+      height: 480,
+      imageDataUrl: `data:image/jpeg;base64,${jpeg.toString('base64')}`,
+    });
+    assert.equal(
+      (await fetch(readUrl(started.leaseId, randomUUID()), { headers: aiHeaders })).status,
+      204,
+    );
+    assert.equal(
+      (
+        await fetch(readUrl(started.leaseId), {
+          headers: { ...aiHeaders, 'X-Browser-Frame-Reader-Secret': losingSecret },
+        })
+      ).status,
+      204,
+    );
+    assert.equal(
+      (await fetch(`${readUrl(started.leaseId)}?afterSequence=1`, { headers: aiHeaders })).status,
+      204,
+    );
+    assert.equal(
+      (
+        await fetch(`${readUrl(started.leaseId)}?afterSequence=1&afterSequence=0`, {
+          headers: aiHeaders,
+        })
+      ).status,
+      400,
+    );
+    assert.equal(await read(siteId, cameraId, started.leaseId, 1, winningSecret), null);
+    await db.query(
+      'UPDATE camera_browser_uplink_frame SET reader_expires_at = $1 WHERE camera_id = $2',
+      [new Date(0), cameraId],
+    );
+    assert.equal(await read(siteId, cameraId, started.leaseId, 0, winningSecret), null);
+    assert.equal(await claim(siteId, cameraId, started.leaseId, losingSecret), true);
+    assert.equal(await read(siteId, cameraId, started.leaseId, 0, winningSecret), null);
+    await db.query(
+      'UPDATE camera_browser_uplink_frame SET reader_expires_at = $1 WHERE camera_id = $2',
+      [new Date(0), cameraId],
+    );
+    const startedGenerations: string[] = [];
+    let supervisorReaderSecret = '';
+    let stoppedBrowserWorker = false;
+    const supervisor = createBrowserWorkerSupervisor(
+      { siteId, cameraId, leaseMs: 60_000, allowedCameraIds: [cameraId] },
+      capture,
+      db,
+      async (assignment, generation) => {
+        assert.equal(assignment.leaseId, started.leaseId);
+        assert.equal(generation.streamSessionId, started.leaseId);
+        assert.equal(
+          (await read(siteId, cameraId, started.leaseId, 0, assignment.readerSecret))?.sequence,
+          1,
+        );
+        startedGenerations.push(generation.workerGenerationId);
+        supervisorReaderSecret = assignment.readerSecret;
+        return {
+          exited: new Promise(() => {}),
+          stop: async () => {
+            stoppedBrowserWorker = true;
+          },
+        };
+      },
+    );
+    await supervisor.reconcile();
+    await supervisor.reconcile();
+    assert.equal(startedGenerations.length, 1);
 
     const streamAbort = new AbortController();
     const videoRes = await fetch(
@@ -784,6 +968,22 @@ test('PostgreSQL 5433 real HTTP NestExpressApplication: CORS X-Uplink-* headers,
     });
     assert.equal(otherStop.status, 409);
 
+    // Closing only AI must invalidate the scoped reader without stopping playback.
+    await supervisor.close();
+    assert.equal(stoppedBrowserWorker, true);
+    assert.equal(
+      (await read(siteId, cameraId, started.leaseId, 0, supervisorReaderSecret))?.sequence,
+      undefined,
+    );
+    assert.deepEqual((await capture.readFreshFrame(siteId, cameraId))?.jpegBytes, jpeg);
+    assert.equal(await claim(siteId, cameraId, started.leaseId, losingSecret), true);
+    await capture.releaseBrowserFrameReader(
+      siteId,
+      cameraId,
+      started.leaseId,
+      supervisorReaderSecret,
+    );
+    assert.equal((await read(siteId, cameraId, started.leaseId, 0, losingSecret))?.sequence, 1);
     // 5. Stop via HTTP -> immediately clears pixels and makes preview return 503
     const stopRes = await fetch(`${uplinkBase}/stop`, {
       method: 'POST',
@@ -794,6 +994,8 @@ test('PostgreSQL 5433 real HTTP NestExpressApplication: CORS X-Uplink-* headers,
       body: JSON.stringify({ leaseId: started.leaseId, reason: 'PAGE_HIDDEN' }),
     });
     assert.equal(stopRes.status, 200);
+    await supervisor.close();
+    assert.equal(stoppedBrowserWorker, true);
 
     const afterStopPreview = await fetch(
       `${origin}/api/v1/sites/${siteId}/cameras/${cameraId}/preview`,
@@ -820,6 +1022,7 @@ test('PostgreSQL 5433 real HTTP NestExpressApplication: CORS X-Uplink-* headers,
     assert.equal(uploadAfterStop.status, 409);
     const stopUploadBody = (await uploadAfterStop.json()) as { code: string };
     assert.equal(stopUploadBody.code, 'LEASE_EXPIRED');
+    assert.equal(await assignable(), null);
 
     const secondStart = await fetch(`${uplinkBase}/start`, {
       method: 'POST',
@@ -830,26 +1033,139 @@ test('PostgreSQL 5433 real HTTP NestExpressApplication: CORS X-Uplink-* headers,
     const secondLease = (await secondStart.json()) as { leaseId: string };
     assert.notEqual(secondLease.leaseId, started.leaseId);
 
-    const newFrame = await fetch(`${uplinkBase}/frames`, {
-      method: 'POST',
-      headers: {
-        ...secondLaptopHeaders,
-        'Content-Type': 'image/jpeg',
-        'X-Uplink-Lease-Id': secondLease.leaseId,
-        'X-Uplink-Sequence': '1',
-        'X-Uplink-Captured-At': new Date().toISOString(),
-        'X-Uplink-Width': '640',
-        'X-Uplink-Height': '480',
-      },
-      body: new Uint8Array(jpeg),
+    const uploadSecondFrame = (sequence: number) =>
+      fetch(`${uplinkBase}/frames`, {
+        method: 'POST',
+        headers: {
+          ...secondLaptopHeaders,
+          'Content-Type': 'image/jpeg',
+          'X-Uplink-Lease-Id': secondLease.leaseId,
+          'X-Uplink-Sequence': String(sequence),
+          'X-Uplink-Captured-At': new Date().toISOString(),
+          'X-Uplink-Width': '640',
+          'X-Uplink-Height': '480',
+        },
+        body: new Uint8Array(jpeg),
+      });
+    assert.equal((await uploadSecondFrame(1)).status, 200);
+    assert.equal(await read(siteId, cameraId, started.leaseId, 0, winningSecret), null);
+    assert.equal(await read(siteId, cameraId, secondLease.leaseId, 0, winningSecret), null);
+    assert.equal(await claim(siteId, cameraId, secondLease.leaseId, otherSecret), true);
+    assert.equal((await read(siteId, cameraId, secondLease.leaseId, 0, otherSecret))?.sequence, 1);
+    const claimContext = { siteId, leaseId: secondLease.leaseId, readerSecret: otherSecret };
+    await assert.rejects(
+      () =>
+        bootstrapBrowserWorkerGeneration(db, cameraId, [cameraId], 5000, {
+          ...claimContext,
+          readerSecret: firstSecret,
+        }),
+      (error: unknown) => error instanceof PublicHttpException && error.getStatus() === 409,
+    );
+    const issuanceOutcomes = await Promise.allSettled([
+      bootstrapBrowserWorkerGeneration(db, cameraId, [cameraId], 5000, claimContext),
+      bootstrapBrowserWorkerGeneration(db, cameraId, [cameraId], 5000, claimContext),
+    ]);
+    const issued = issuanceOutcomes.filter((outcome) => outcome.status === 'fulfilled');
+    assert.equal(issued.length, 1);
+    assert.equal(issued[0]!.value.streamSessionId, secondLease.leaseId);
+    const generationRows = await db.query<
+      Array<{
+        id: string;
+        stream_session_id: string;
+        is_current: boolean;
+        superseded_at: Date | null;
+        revoked_at: Date | null;
+      }>
+    >(
+      'SELECT id, stream_session_id, is_current, superseded_at, revoked_at FROM camera_worker_generation WHERE camera_id = $1 ORDER BY issued_at',
+      [cameraId],
+    );
+    assert.equal(generationRows.length, 2);
+    assert.equal(generationRows[0]?.id, startedGenerations[0]);
+    assert.equal(generationRows[0]?.stream_session_id, started.leaseId);
+    assert.equal(generationRows[0]?.is_current, false);
+    assert.ok(generationRows[0]?.superseded_at);
+    assert.ok(generationRows[0]?.revoked_at);
+    assert.equal(generationRows[1]?.id, issued[0]!.value.workerGenerationId);
+    assert.equal(generationRows[1]?.is_current, true);
+    assert.equal((await read(siteId, cameraId, secondLease.leaseId, 0, otherSecret))?.sequence, 1);
+    const retiredGeneration = issued[0]!.value.workerGenerationId;
+    const recovery = { ...claimContext, previousGenerationId: retiredGeneration };
+    await assert.rejects(
+      bootstrapBrowserWorkerGeneration(db, cameraId, [cameraId], 60_000, recovery),
+    );
+    await revokeCameraWorkerGeneration(db, cameraId, [cameraId], retiredGeneration);
+    await capture.releaseBrowserFrameReader(siteId, cameraId, secondLease.leaseId, otherSecret);
+    const unboundedSecret = randomBytes(32).toString('base64url');
+    assert.equal(await claim(siteId, cameraId, secondLease.leaseId, unboundedSecret), true);
+    await assert.rejects(
+      bootstrapBrowserWorkerGeneration(db, cameraId, [cameraId], 60_000, {
+        ...recovery,
+        readerSecret: unboundedSecret,
+      }),
+    );
+    await capture.releaseBrowserFrameReader(siteId, cameraId, secondLease.leaseId, unboundedSecret);
+    const recoveredSecret = randomBytes(32).toString('base64url');
+    assert.equal(
+      await capture.claimBrowserFrameReader(
+        siteId,
+        cameraId,
+        secondLease.leaseId,
+        recoveredSecret,
+        true,
+      ),
+      true,
+    );
+    assert.equal(
+      (await read(siteId, cameraId, secondLease.leaseId, 0, recoveredSecret))?.sequence,
+      undefined,
+    );
+    assert.equal((await capture.readFreshFrame(siteId, cameraId))?.sequence, 1);
+    await assert.rejects(
+      bootstrapBrowserWorkerGeneration(db, cameraId, [cameraId], 60_000, {
+        ...recovery,
+        readerSecret: recoveredSecret,
+        previousGenerationId: randomUUID(),
+      }),
+    );
+    const recovered = await bootstrapBrowserWorkerGeneration(db, cameraId, [cameraId], 60_000, {
+      ...recovery,
+      readerSecret: recoveredSecret,
     });
-    assert.equal(newFrame.status, 200);
+    assert.equal(recovered.streamSessionId, secondLease.leaseId);
+    assert.notEqual(recovered.workerGenerationId, retiredGeneration);
+    for (const digest of [null, 'f'.repeat(64)]) {
+      await assert.rejects(
+        db.query('UPDATE camera_worker_generation SET browser_reader_sha256=$2 WHERE id=$1', [
+          recovered.workerGenerationId,
+          digest,
+        ]),
+        /Browser reader binding is immutable/,
+      );
+    }
+
+    await assert.rejects(
+      db.transaction(async (manager) => {
+        await new CameraBrowserReaderAssignment1795824000001().down(manager.queryRunner!);
+      }),
+      /Browser capture generation history must be preserved/,
+    );
+    assert.equal(await claim(siteId, cameraId, secondLease.leaseId, recoveredSecret), true);
+    assert.equal(
+      (await read(siteId, cameraId, secondLease.leaseId, 0, recoveredSecret))?.sequence,
+      undefined,
+    );
+    assert.equal((await uploadSecondFrame(2)).status, 200);
+    assert.equal(
+      (await read(siteId, cameraId, secondLease.leaseId, 0, recoveredSecret))?.sequence,
+      2,
+    );
     const readLease = () =>
       module.get(CameraBrowserUplinkService).readFreshFrame(siteId, cameraId, {
         leaseId: secondLease.leaseId,
         afterSequence: 0,
       });
-    assert.equal((await readLease())?.sequence, 1);
+    assert.equal((await readLease())?.sequence, 2);
     const { sessionId: secondSessionId } = await authService.authenticate(secondLaptop.accessToken);
     const activeStream = await fetch(
       `${origin}/api/v1/sites/${siteId}/cameras/${cameraId}/video-stream`,
@@ -861,6 +1177,12 @@ test('PostgreSQL 5433 real HTTP NestExpressApplication: CORS X-Uplink-* headers,
       assert.equal((await activeReader.read()).done, false);
       await db.query('UPDATE auth_session SET revoked_at = now() WHERE id = $1', [secondSessionId]);
       assert.equal(await readLease(), null, 'revoked login must stop frame reads');
+      assert.equal(await read(siteId, cameraId, secondLease.leaseId, 0, otherSecret), null);
+      const revokedReader = await fetch(readUrl(secondLease.leaseId), {
+        headers: { ...aiHeaders, 'X-Browser-Frame-Reader-Secret': otherSecret },
+      });
+      assert.equal(revokedReader.status, 204);
+      assert.equal(await assignable(), null, 'revoked login must stop assignment');
       assert.equal((await activeReader.read()).done, true);
     } finally {
       await activeReader.cancel();
@@ -872,12 +1194,13 @@ test('PostgreSQL 5433 real HTTP NestExpressApplication: CORS X-Uplink-* headers,
     assert.equal(afterRevocation.status, 503);
 
     await db.query('UPDATE auth_session SET revoked_at = NULL WHERE id = $1', [secondSessionId]);
-    assert.equal((await readLease())?.sequence, 1);
+    assert.equal((await readLease())?.sequence, 2);
     await db.query('DELETE FROM user_role_assignment WHERE user_id = $1 AND site_id = $2', [
       managerId,
       siteId,
     ]);
     assert.equal(await readLease(), null, 'removed role must stop frame reads');
+    assert.equal(await assignable(), null, 'removed role must stop assignment');
   } finally {
     if (app) await app.close();
     await owned.dispose();
@@ -889,6 +1212,9 @@ test('PostgreSQL 5433 source-ownership mutual exclusion: physical binding reject
   const db = owned.dataSource;
   try {
     await owned.initialize();
+    await db.transaction((manager) =>
+      new PhysicalSourceAssignment1795824000002().up(manager.queryRunner!),
+    );
     const siteId = randomUUID();
     const camPhysical = randomUUID();
     const camBrowser = randomUUID();

@@ -108,8 +108,9 @@ test('global Admin and foreign-site roles cannot read or probe camera source hos
 test('automatic RTSP testing binds the receipt to a compatible host in the camera site', async () => {
   const endpoints: string[] = [];
   const { service } = setup(
-    (async (url) => {
+    (async (url, init) => {
       const parsed = new URL(String(url));
+      assert.equal(new Headers(init?.headers).get('x-smartsite-camera-id'), camera);
       endpoints.push(parsed.host + parsed.pathname);
       assert.equal(parsed.hostname, '127.0.0.1');
       if (parsed.pathname.endsWith('/probe')) {
@@ -193,6 +194,7 @@ test('host list is site-scoped, validates capabilities, and never sends service 
   const { service } = setup((async (url, init) => {
     calls.push(String(url));
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer server-only-token');
+    assert.equal(new Headers(init?.headers).get('x-smartsite-camera-id'), camera);
     return Response.json(caps);
   }) as typeof fetch);
   const result = await service.list('user-token', site, camera);

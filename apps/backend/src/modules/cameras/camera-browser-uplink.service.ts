@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
@@ -7,6 +7,8 @@ import {
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_FRAME_BYTES,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_HEIGHT,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_WIDTH,
+  BROWSER_CAMERA_UPLINK_MAX_FUTURE_SKEW_MS,
+  BROWSER_CAMERA_UPLINK_MAX_PAST_AGE_MS,
   BROWSER_CAMERA_UPLINK_SCHEMA_VERSION,
   BROWSER_CAMERA_UPLINK_SLIDING_LEASE_TTL_MS,
   BROWSER_CAMERA_UPLINK_START_LEASE_TTL_MS,
@@ -29,11 +31,29 @@ import { UserRole } from '../../database/entities/user.entity.js';
 import { AuthService } from '../auth/auth.service.js';
 import { CameraConfigurationService } from './camera-configuration.service.js';
 import {
+  BROWSER_READER_TTL_MS,
   CAMERA_SOURCE_OWNERSHIP_LOCK_SQL,
+  CURRENT_BROWSER_CAPTURE_SQL,
+  PHYSICAL_GENERATION_SQL,
   hasPhysicalWorkerBinding,
 } from './camera-source-ownership.js';
 
 export const CAMERA_BROWSER_UPLINK_CLOCK = Symbol('CAMERA_BROWSER_UPLINK_CLOCK');
+
+const READER_SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+// Both paths check the same owner and camera snapshot before reading frame data.
+const READABLE_BROWSER_FRAME_SQL = `
+  ${CURRENT_BROWSER_CAPTURE_SQL}
+    AND f.sequence > 0 AND f.jpeg_bytes IS NOT NULL
+    AND f.captured_at > $3::timestamptz - INTERVAL '${BROWSER_CAMERA_UPLINK_MAX_PAST_AGE_MS} milliseconds'
+    AND f.captured_at <= $3::timestamptz + INTERVAL '${BROWSER_CAMERA_UPLINK_MAX_FUTURE_SKEW_MS} milliseconds'
+    AND NOT EXISTS (
+      SELECT 1 FROM camera_worker_generation g
+      WHERE g.camera_id = f.camera_id AND g.site_id = f.site_id
+        AND (g.is_current = true OR g.superseded_at IS NULL)
+        AND ${PHYSICAL_GENERATION_SQL}
+    )`;
 
 export interface BrowserUplinkRawFrameHeaders {
   contentType?: string;
@@ -54,7 +74,7 @@ export interface FreshBrowserUplinkFrame {
 }
 
 export type FreshBrowserUplinkPollResult =
-  | { status: 'FRAME'; frame: FreshBrowserUplinkFrame }
+  | { status: 'FRAME'; frame: FreshBrowserUplinkFrame & { cameraExternalId: string } }
   | { status: 'UNCHANGED' }
   | { status: 'UNAVAILABLE' };
 
@@ -390,6 +410,9 @@ export class CameraBrowserUplinkService {
            lease_id = EXCLUDED.lease_id,
            owner_user_id = EXCLUDED.owner_user_id,
            owner_auth_session_id = EXCLUDED.owner_auth_session_id,
+           reader_secret_sha256 = NULL,
+           reader_expires_at = NULL,
+           reader_after_sequence = 0,
            client_session_id = EXCLUDED.client_session_id,
            device_label = EXCLUDED.device_label,
            state = 'ACTIVE',
@@ -559,6 +582,7 @@ export class CameraBrowserUplinkService {
              WHERE g.camera_id = $1
                AND g.site_id = $2
                AND (g.is_current = true OR g.superseded_at IS NULL)
+               AND ${PHYSICAL_GENERATION_SQL}
            )
          RETURNING sequence`,
         [
@@ -650,6 +674,9 @@ export class CameraBrowserUplinkService {
       await this.database.query(
         `UPDATE camera_browser_uplink_frame
          SET state = 'STOPPED',
+             reader_secret_sha256 = NULL,
+             reader_expires_at = NULL,
+             reader_after_sequence = 0,
              width = NULL,
              height = NULL,
              byte_length = NULL,
@@ -701,6 +728,115 @@ export class CameraBrowserUplinkService {
   }
 
   /**
+   * Resolve the current candidate for a trusted AI supervisor. This lookup does
+   * not grant authority or expose the capture owner's identity or frame bytes.
+   */
+  async findAssignableBrowserLease(siteId: string, cameraId: string) {
+    if (
+      !this.isEnabled() ||
+      !this.config.get('AI_CONFIGURATION_CAMERA_IDS', { infer: true }).includes(cameraId)
+    )
+      return null;
+
+    const [candidate] = await this.database.query<
+      Array<{
+        siteId: string;
+        cameraId: string;
+        cameraExternalId: string;
+        leaseId: string;
+      }>
+    >(
+      `SELECT f.site_id AS "siteId", f.camera_id AS "cameraId",
+              c.external_id AS "cameraExternalId", f.lease_id AS "leaseId"
+       ${READABLE_BROWSER_FRAME_SQL}`,
+      [cameraId, siteId, new Date(this.clock())],
+    );
+    return candidate && !this.hasStaticPreviewSource(candidate.cameraExternalId) ? candidate : null;
+  }
+
+  /** Grant one trusted supervisor a renewable, lease-bound frame read capability. */
+  async claimBrowserFrameReader(
+    siteId: string,
+    cameraId: string,
+    leaseId: string,
+    secret: string,
+    skipCurrentFrame = false,
+  ) {
+    if (!READER_SECRET_PATTERN.test(secret)) return false;
+    const candidate = await this.findAssignableBrowserLease(siteId, cameraId);
+    if (candidate?.leaseId !== leaseId) return false;
+    const nowMs = this.clock();
+    const digest = createHash('sha256').update(secret).digest('hex');
+    const result = returnedRows<{ lease_id: string }>(
+      await this.database.query(
+        `UPDATE camera_browser_uplink_frame AS target
+         SET reader_secret_sha256 = $5, reader_expires_at = $6,
+             reader_after_sequence = CASE
+               WHEN target.reader_secret_sha256 = $5 THEN target.reader_after_sequence
+               WHEN $7::boolean THEN target.sequence
+               ELSE 0
+             END
+         WHERE target.camera_id = $1 AND target.site_id = $2 AND target.lease_id = $4
+           AND (target.reader_expires_at IS NULL OR target.reader_expires_at <= $3
+                OR target.reader_secret_sha256 = $5)
+           AND EXISTS (
+             SELECT 1 ${READABLE_BROWSER_FRAME_SQL}
+             AND f.lease_id = $4
+           )
+         RETURNING target.lease_id`,
+        [
+          cameraId,
+          siteId,
+          new Date(nowMs),
+          leaseId,
+          digest,
+          new Date(nowMs + BROWSER_READER_TTL_MS),
+          skipCurrentFrame,
+        ],
+      ),
+    );
+    return result.length === 1;
+  }
+
+  /** Release only the designated reader, leaving the browser capture and picture untouched. */
+  async releaseBrowserFrameReader(
+    siteId: string,
+    cameraId: string,
+    leaseId: string,
+    secret: string,
+  ) {
+    if (!READER_SECRET_PATTERN.test(secret)) return;
+    const digest = createHash('sha256').update(secret).digest('hex');
+    await this.database.query(
+      `UPDATE camera_browser_uplink_frame SET reader_secret_sha256 = NULL, reader_expires_at = NULL, reader_after_sequence = 0
+       WHERE camera_id = $1 AND site_id = $2 AND lease_id = $3 AND reader_secret_sha256 = $4`,
+      [cameraId, siteId, leaseId, digest],
+    );
+  }
+
+  async readClaimedBrowserFrame(
+    siteId: string,
+    cameraId: string,
+    leaseId: string,
+    afterSequence: number,
+    secret: string,
+  ): Promise<(FreshBrowserUplinkFrame & { cameraExternalId: string }) | null> {
+    if (
+      !READER_SECRET_PATTERN.test(secret) ||
+      !Number.isSafeInteger(afterSequence) ||
+      afterSequence < 0 ||
+      !this.config.get('AI_CONFIGURATION_CAMERA_IDS', { infer: true }).includes(cameraId)
+    )
+      return null;
+    return this.readFrame(
+      siteId,
+      cameraId,
+      { leaseId, afterSequence },
+      createHash('sha256').update(secret).digest('hex'),
+    );
+  }
+
+  /**
    * Read latest frame ONLY when capability is enabled, lease is ACTIVE & unexpired,
    * pixels exist, and capturedAt passes the strict <2000ms past / <=1000ms future gate.
    * Also requires the capture owner's login and scoped role to remain active.
@@ -731,11 +867,22 @@ export class CameraBrowserUplinkService {
     });
   }
 
+  private async readFrame(
+    siteId: string,
+    cameraId: string,
+    assigned?: { leaseId: string; afterSequence: number },
+    readerDigest?: string,
+  ): Promise<(FreshBrowserUplinkFrame & { cameraExternalId: string }) | null> {
+    const result = await this.queryActiveFreshFrame(siteId, cameraId, { assigned, readerDigest });
+    return result.status === 'FRAME' ? result.frame : null;
+  }
+
   private async queryActiveFreshFrame(
     siteId: string,
     cameraId: string,
     options: {
       assigned?: { leaseId: string; afterSequence: number };
+      readerDigest?: string;
       skipBytesIfMatch?: { leaseId: string; sequence: number };
     } = {},
   ): Promise<FreshBrowserUplinkPollResult> {
@@ -743,67 +890,28 @@ export class CameraBrowserUplinkService {
     const nowMs = this.clock();
     const nowDate = new Date(nowMs);
     const rows = (await this.database.query(
-      `SELECT
-         lease_id,
-         sequence,
-         captured_at,
-         CASE
-           WHEN $6::uuid IS NOT NULL AND lease_id = $6::uuid AND sequence <= $7::bigint THEN NULL
-           ELSE width
-         END AS width,
-         CASE
-           WHEN $6::uuid IS NOT NULL AND lease_id = $6::uuid AND sequence <= $7::bigint THEN NULL
-           ELSE height
-         END AS height,
-         CASE
-           WHEN $6::uuid IS NOT NULL AND lease_id = $6::uuid AND sequence <= $7::bigint THEN NULL
-           ELSE jpeg_bytes
-         END AS jpeg_bytes
-       FROM camera_browser_uplink_frame
-       WHERE camera_id = $1
-         AND site_id = $2
-         AND state = 'ACTIVE'
-         AND lease_expires_at > $3
-         AND ($4::uuid IS NULL OR lease_id = $4)
-         AND sequence > $5::bigint
-         AND jpeg_bytes IS NOT NULL
-         AND captured_at IS NOT NULL
-         AND EXISTS (
-           SELECT 1
-           FROM auth_session s
-           JOIN app_user u ON u.id = s.user_id
-           JOIN user_role_assignment r ON r.user_id = u.id AND r.site_id = $2
-           WHERE s.id = camera_browser_uplink_frame.owner_auth_session_id
-             AND s.user_id = camera_browser_uplink_frame.owner_user_id
-             AND s.revoked_at IS NULL AND s.expires_at > $3
-             AND u.is_active AND NOT u.must_change_password
-             AND r.role = 'SITE_MANAGER'
-         )
-         AND EXISTS (
-           SELECT 1
-           FROM camera c
-           WHERE c.id = $1 AND c.site_id = $2 AND c.status = 'ACTIVE' AND c.type <> 'GATE'
-         )
-         AND NOT EXISTS (
-           SELECT 1
-           FROM camera_worker_generation g
-           WHERE g.camera_id = $1
-             AND g.site_id = $2
-             AND (g.is_current = true OR g.superseded_at IS NULL)
-         )`,
+      `SELECT f.lease_id, f.sequence, f.captured_at, c.external_id AS camera_external_id,
+         CASE WHEN f.lease_id = $7::uuid AND f.sequence <= $8::bigint THEN NULL ELSE f.width END AS width,
+         CASE WHEN f.lease_id = $7::uuid AND f.sequence <= $8::bigint THEN NULL ELSE f.height END AS height,
+         CASE WHEN f.lease_id = $7::uuid AND f.sequence <= $8::bigint THEN NULL ELSE f.jpeg_bytes END AS jpeg_bytes
+       ${READABLE_BROWSER_FRAME_SQL}
+       AND ($4::uuid IS NULL OR f.lease_id = $4)
+       AND f.sequence > $5::bigint
+       AND ($6::text IS NULL OR (f.reader_secret_sha256 = $6 AND f.reader_expires_at > $3 AND f.sequence > f.reader_after_sequence))`,
       [
         cameraId,
         siteId,
         nowDate,
         options.assigned?.leaseId ?? null,
         options.assigned?.afterSequence ?? 0,
+        options.readerDigest ?? null,
         options.skipBytesIfMatch?.leaseId ?? null,
         options.skipBytesIfMatch?.sequence ?? 0,
       ],
-    )) as Pick<
+    )) as (Pick<
       UplinkRow,
       'lease_id' | 'sequence' | 'width' | 'height' | 'captured_at' | 'jpeg_bytes'
-    >[];
+    > & { camera_external_id: string })[];
 
     const row = rows[0];
     if (!row || !row.captured_at) {
@@ -836,6 +944,7 @@ export class CameraBrowserUplinkService {
     return {
       status: 'FRAME',
       frame: {
+        cameraExternalId: row.camera_external_id,
         leaseId: row.lease_id,
         sequence,
         capturedAt: capturedAtIso,

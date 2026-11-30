@@ -1,5 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { requireActiveGate } from '../gates/gate-registry.js';
+import {
+  requireAssignedConfigurationAuthority,
+  type AssignedConfigurationCredential,
+} from './camera-assigned-configuration-authority.js';
 import { readCameraObservationZones } from './camera-observation-zones.query.js';
 import {
   executeMainConfigurationCommand,
@@ -373,8 +377,31 @@ export class CameraConfigurationService {
   async readPolicyConfigurationBundleForCamera(cameraId: string) {
     return readIssuedCameraPolicyBundle(this.dataSource, cameraId);
   }
-  async acknowledgeConfigurationForCamera(cameraId: string, secret: string, input: unknown) {
-    return recordCameraConfigurationAcknowledgement(this.dataSource, cameraId, secret, input);
+  async readAssignedPolicyConfigurationBundle(
+    credential: AssignedConfigurationCredential,
+    hosts: readonly { id: string; siteIds: readonly string[] }[],
+  ) {
+    return this.dataSource.transaction('REPEATABLE READ', async (manager) => {
+      await requireAssignedConfigurationAuthority(manager, credential, hosts);
+      return readCurrentCameraPolicyBundle(manager, credential.cameraId);
+    });
+  }
+  async acknowledgeConfigurationForCamera(
+    cameraId: string,
+    secret: string,
+    input: unknown,
+    assigned?: {
+      credential: AssignedConfigurationCredential;
+      hosts: readonly { id: string; siteIds: readonly string[] }[];
+    },
+  ) {
+    return recordCameraConfigurationAcknowledgement(
+      this.dataSource,
+      cameraId,
+      secret,
+      input,
+      assigned,
+    );
   }
 
   async setStatus(

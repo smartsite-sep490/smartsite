@@ -41,6 +41,8 @@ const BUNDLE_SHA256 = computeCanonicalPayloadHash({
 
 interface FixtureState {
   now: Date;
+  browserReaderDigest?: string;
+  browserReaderActive?: boolean;
   storedRowFound: boolean;
   storedClassification: 'LIVE' | 'REVIEW_ONLY' | null;
   camera: Partial<CameraEntity>;
@@ -191,9 +193,19 @@ function createFixture(overrides?: Partial<FixtureState>) {
       }
       throw new Error(`Unexpected repository lookup: ${String(entity)}`);
     },
-    async query(sql: string) {
+    async query(sql: string, params?: unknown[]) {
       if (sql.includes('SELECT clock_timestamp() AS now')) {
-        return [{ now: state.now }];
+        return [{ now: state.now, browserReaderDigest: state.browserReaderDigest }];
+      }
+      if (sql.includes('FROM camera_browser_uplink_frame')) {
+        assert.deepEqual(params, [
+          CAMERA_ID,
+          SITE_ID,
+          state.now,
+          SESSION_ID,
+          state.browserReaderDigest,
+        ]);
+        return [{ active: state.browserReaderActive }];
       }
       if (sql.includes('FROM ai_observation_event')) {
         return state.storedRowFound ? [{ classification: state.storedClassification }] : [];
@@ -217,6 +229,28 @@ function createFixture(overrides?: Partial<FixtureState>) {
     service: new CameraEventAdmissionService(),
   };
 }
+
+test('browser generation requires its original active reader to retain LIVE admission', async () => {
+  for (const [active, classification] of [
+    [true, 'LIVE'],
+    [false, 'REVIEW_ONLY'],
+  ] as const) {
+    const fixture = createFixture({
+      browserReaderDigest: 'c'.repeat(64),
+      browserReaderActive: active,
+    });
+    const result = await fixture.service.recheckStoredTracked(
+      fixture.manager,
+      fixture.context,
+      fixture.witness,
+      CAMERA_EXTERNAL_ID,
+      [CAMERA_ID],
+      fixture.capturedAt,
+      1000,
+    );
+    assert.equal(result.classification, classification);
+  }
+});
 
 test('recheckStoredTracked preserves LIVE when original receipt aged past 60s but newer same-binding LOADED ACK is fresh, while ordinary ingress remains unchanged', async () => {
   const f = createFixture();
@@ -362,4 +396,21 @@ test('recheckStoredTracked denies revoked generation and classifies mismatched c
     );
     assert.equal(result.classification, 'REVIEW_ONLY', `expected REVIEW_ONLY for ${label}`);
   }
+});
+
+test('stored REVIEW_ONLY cannot upgrade through a still-fresh original acknowledgement', async () => {
+  const f = createFixture({
+    now: new Date(BASE_TIME + 30000),
+    storedClassification: 'REVIEW_ONLY',
+  });
+  const result = await f.service.recheckStoredTracked(
+    f.manager,
+    f.context,
+    f.witness,
+    CAMERA_EXTERNAL_ID,
+    [CAMERA_ID],
+    f.capturedAt,
+    1000,
+  );
+  assert.equal(result.classification, 'REVIEW_ONLY');
 });
