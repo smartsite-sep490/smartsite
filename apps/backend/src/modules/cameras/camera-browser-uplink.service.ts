@@ -30,7 +30,7 @@ import { CameraStatus } from '../../database/entities/enums.js';
 import { UserRole } from '../../database/entities/user.entity.js';
 import { AuthService } from '../auth/auth.service.js';
 import { CameraConfigurationService } from './camera-configuration.service.js';
-import { sourceHostsSchema } from './camera-source-contract.js';
+import { hostSupportsSite, sourceHostsSchema } from './camera-source-contract.js';
 import {
   BROWSER_READER_TTL_MS,
   CAMERA_SOURCE_OWNERSHIP_LOCK_SQL,
@@ -206,9 +206,8 @@ export class CameraBrowserUplinkService {
   }
 
   private configuredHostIdsForSite(siteId: string): string[] {
-    const normalized = siteId.toLowerCase();
     return this.configuredHosts()
-      .filter((host) => host.siteIds.some((id) => id.toLowerCase() === normalized))
+      .filter((host) => hostSupportsSite(host, siteId))
       .map((host) => host.id);
   }
 

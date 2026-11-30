@@ -2,7 +2,7 @@ import type { ConfigService } from '@nestjs/config';
 import { isUUID } from 'class-validator';
 import type { DataSource } from 'typeorm';
 import type { BackendEnvironment } from '../../config/environment.js';
-import { sourceHostsSchema } from './camera-source-contract.js';
+import { hostSupportsSite, sourceHostsSchema } from './camera-source-contract.js';
 import { CURRENT_BROWSER_CAPTURE_SQL } from './camera-source-ownership.js';
 
 export interface AssignedPhysicalPreviewSource {
@@ -52,7 +52,7 @@ export function configuredSiteSourceHosts(
       }
     }
     return hosts
-      .filter((host) => host.siteIds.some((id) => id.toLowerCase() === siteId))
+      .filter((host) => hostSupportsSite(host, siteId))
       .map((host) => ({ id: host.id, origin: host.origin }));
   } catch {
     return [];

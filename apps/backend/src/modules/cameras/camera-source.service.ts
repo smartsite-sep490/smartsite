@@ -20,6 +20,7 @@ import { hasActiveBrowserUplinkLease } from './camera-source-ownership.js';
 import { openCameraSessionConnection } from './camera-session-connection.js';
 import type { SourceConfigurationResumeResult } from '@smartsite/contracts';
 import {
+  hostSupportsSite,
   sourceCapabilitiesSchema,
   sourceDraftSchema,
   sourceHostsSchema,
@@ -130,7 +131,7 @@ export class CameraSourceService {
         )
           unavailable();
       }
-      return hosts.filter((h) => h.siteIds.some((id) => id.toLowerCase() === siteId));
+      return hosts.filter((h) => hostSupportsSite(h, siteId));
     } catch {
       return unavailable();
     }

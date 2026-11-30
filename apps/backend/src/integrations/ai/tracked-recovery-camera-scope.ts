@@ -46,7 +46,7 @@ export async function readRecoveryCameraIds(
           AND to_jsonb(g)->>'physical_activation_command_id' IS NULL
           AND to_jsonb(g)->>'browser_reader_sha256' ~ '^[a-f0-9]{64}$'
           AND EXISTS (SELECT 1 FROM jsonb_to_recordset($1::jsonb) AS h(host text,site text)
-            WHERE h.host=to_jsonb(g)->>'browser_host_id' AND h.site=c.site_id::text)
+            WHERE h.host=to_jsonb(g)->>'browser_host_id' AND (h.site='*' OR h.site=c.site_id::text))
           AND EXISTS (
             SELECT 1
             FROM camera_browser_uplink_frame f
@@ -79,7 +79,7 @@ export async function readRecoveryCameraIds(
            AND to_jsonb(g)->>'browser_reader_sha256' IS NULL
            AND to_jsonb(g)->>'browser_host_id' IS NULL
            AND EXISTS (SELECT 1 FROM jsonb_to_recordset($1::jsonb) AS h(host text,site text)
-             WHERE h.host=to_jsonb(g)->>'physical_host_id' AND h.site=c.site_id::text)
+             WHERE h.host=to_jsonb(g)->>'physical_host_id' AND (h.site='*' OR h.site=c.site_id::text))
          )
          ${browserRecoverySql}
        )

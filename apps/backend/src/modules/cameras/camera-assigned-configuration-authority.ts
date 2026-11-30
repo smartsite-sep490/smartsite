@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { EntityManager } from 'typeorm';
 import { isUUID } from 'class-validator';
 import { PublicHttpException } from '../../common/http/public-http-exception.js';
+import { hostSupportsSite } from './camera-source-contract.js';
 import { CURRENT_BROWSER_CAPTURE_SQL } from './camera-source-ownership.js';
 
 export interface AssignedConfigurationCredential {
@@ -26,11 +27,7 @@ function hostAuthorizedForSite(
 ): boolean {
   if (typeof hostId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(hostId)) return false;
   if (new Set(hosts.map((host) => host.id)).size !== hosts.length) return false;
-  return hosts.some(
-    (host) =>
-      host.id === hostId &&
-      host.siteIds.some((id) => typeof id === 'string' && id.toLowerCase() === siteId),
-  );
+  return hosts.some((host) => host.id === hostId && hostSupportsSite(host, siteId));
 }
 
 /** Eligibility only: caller must separately authenticate a secret or a persisted producer receipt. */

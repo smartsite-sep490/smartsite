@@ -9,7 +9,11 @@ import {
 import type { BackendEnvironment } from '../../config/environment.js';
 import type { OwnedWorker } from '../../scripts/camera-worker-supervisor.js';
 import { BrowserWorkerOwnershipUncertainError, BrowserWorkerHost } from './browser-worker-host.js';
-import { sourceHostsSchema } from './camera-source-contract.js';
+import {
+  hostSupportsSite,
+  isWildcardSiteScope,
+  sourceHostsSchema,
+} from './camera-source-contract.js';
 import { CURRENT_BROWSER_CAPTURE_SQL, PHYSICAL_GENERATION_SQL } from './camera-source-ownership.js';
 import { revokeCameraWorkerGeneration } from './camera-worker-generations.js';
 import { openCameraSessionConnection } from './camera-session-connection.js';
@@ -102,8 +106,7 @@ export function hostsForSite(
   hosts: readonly ValidatedBrowserSourceHost[],
   siteId: string,
 ): ValidatedBrowserSourceHost[] {
-  const normalized = siteId.toLowerCase();
-  return hosts.filter((host) => host.siteIds.includes(normalized));
+  return hosts.filter((host) => hostSupportsSite(host, siteId));
 }
 
 /**
@@ -111,15 +114,40 @@ export function hostsForSite(
  */
 export async function listFreshAuthorizedBrowserCaptures(
   database: Pick<DataSource, 'query'>,
-  eligibleSiteIds: readonly string[],
+  configuredHosts: readonly ValidatedBrowserSourceHost[],
   now: Date,
   limit = BROWSER_DISPATCH_METADATA_LIMIT,
 ): Promise<BrowserCaptureMetadataCandidate[]> {
-  const siteIds = [
-    ...new Set(eligibleSiteIds.map((id) => id.toLowerCase()).filter((id) => isUUID(id))),
-  ];
-  if (siteIds.length === 0) return [];
+  const validHostSiteScope = (siteIds: readonly string[]): boolean =>
+    siteIds.length > 0 &&
+    siteIds.length <= 128 &&
+    (isWildcardSiteScope(siteIds) || siteIds.every((id) => isUUID(id)));
+  if (
+    configuredHosts.length === 0 ||
+    !configuredHosts.every((host) => validHostSiteScope(host.siteIds))
+  ) {
+    return [];
+  }
+
+  const allowAllSites = configuredHosts.some((host) => isWildcardSiteScope(host.siteIds));
+  const siteIds = allowAllSites
+    ? []
+    : [
+        ...new Set(
+          configuredHosts
+            .flatMap((host) => host.siteIds)
+            .map((id) => id.toLowerCase())
+            .filter((id) => isUUID(id)),
+        ),
+      ];
+  if (!allowAllSites && siteIds.length === 0) return [];
+
   const boundedLimit = Math.max(1, Math.min(limit, BROWSER_DISPATCH_METADATA_LIMIT));
+  const siteFilterSql = allowAllSites ? '' : 'f.site_id = ANY($1::uuid[]) AND ';
+  const nowParam = allowAllSites ? '$1' : '$2';
+  const limitParam = allowAllSites ? '$2' : '$3';
+  const params = allowAllSites ? [now, boundedLimit] : [siteIds, now, boundedLimit];
+
   return database.query<BrowserCaptureMetadataCandidate[]>(
     `SELECT f.site_id AS "siteId",
             f.camera_id AS "cameraId",
@@ -127,22 +155,21 @@ export async function listFreshAuthorizedBrowserCaptures(
             f.lease_id AS "leaseId"
      FROM camera_browser_uplink_frame f
      JOIN camera c ON c.id = f.camera_id AND c.site_id = f.site_id
-     WHERE f.site_id = ANY($1::uuid[])
-       AND c.status = 'ACTIVE'
+     WHERE ${siteFilterSql}c.status = 'ACTIVE'
        AND c.type <> 'GATE'
        AND f.state = 'ACTIVE'
-       AND f.lease_expires_at > $2
+       AND f.lease_expires_at > ${nowParam}
        AND f.sequence > 0
        AND f.byte_length > 0
-       AND f.captured_at > $2::timestamptz - INTERVAL '${BROWSER_CAMERA_UPLINK_MAX_PAST_AGE_MS} milliseconds'
-       AND f.captured_at <= $2::timestamptz + INTERVAL '${BROWSER_CAMERA_UPLINK_MAX_FUTURE_SKEW_MS} milliseconds'
+       AND f.captured_at > ${nowParam}::timestamptz - INTERVAL '${BROWSER_CAMERA_UPLINK_MAX_PAST_AGE_MS} milliseconds'
+       AND f.captured_at <= ${nowParam}::timestamptz + INTERVAL '${BROWSER_CAMERA_UPLINK_MAX_FUTURE_SKEW_MS} milliseconds'
        AND EXISTS (
          SELECT 1
          FROM auth_session s
          JOIN app_user u ON u.id = s.user_id
          JOIN user_role_assignment r ON r.user_id = u.id AND r.site_id = f.site_id
          WHERE s.id = f.owner_auth_session_id AND s.user_id = f.owner_user_id
-           AND s.revoked_at IS NULL AND s.expires_at > $2
+           AND s.revoked_at IS NULL AND s.expires_at > ${nowParam}
            AND u.is_active AND NOT u.must_change_password AND r.role = 'SITE_MANAGER'
        )
        AND NOT EXISTS (
@@ -154,8 +181,8 @@ export async function listFreshAuthorizedBrowserCaptures(
            AND ${PHYSICAL_GENERATION_SQL}
        )
      ORDER BY f.updated_at ASC, f.camera_id ASC
-     LIMIT $3`,
-    [siteIds, now, boundedLimit],
+     LIMIT ${limitParam}`,
+    params,
   );
 }
 

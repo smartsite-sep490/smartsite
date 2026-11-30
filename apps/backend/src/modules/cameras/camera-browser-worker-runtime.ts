@@ -15,6 +15,7 @@ import {
 } from '../../scripts/browser-worker-supervisor.js';
 import { BrowserWorkerHost, BrowserWorkerOwnershipUncertainError } from './browser-worker-host.js';
 import { CameraBrowserUplinkService } from './camera-browser-uplink.service.js';
+import { hostSupportsSite } from './camera-source-contract.js';
 import {
   BROWSER_DISPATCH_FAILURE_COOLDOWN_MS,
   BROWSER_DISPATCH_GENERATION_TTL_MS,
@@ -422,7 +423,7 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
       (host) =>
         host.id === owner.hostId &&
         host.origin === owner.hostOrigin &&
-        host.siteIds.includes(owner.siteId),
+        hostSupportsSite(host, owner.siteId),
     );
     if (!hostStillValid) {
       await this.closeOwner(owner);
@@ -648,12 +649,11 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
     const nowMs = this.clock();
     this.pruneRetryCooldowns(nowMs);
 
-    const eligibleSiteIds = [...new Set(runtimeConfig.hosts.flatMap((host) => host.siteIds))];
     let candidates: BrowserCaptureMetadataCandidate[];
     try {
       candidates = await listFreshAuthorizedBrowserCaptures(
         this.database,
-        eligibleSiteIds,
+        runtimeConfig.hosts,
         new Date(nowMs),
         this.metadataLimit,
       );
