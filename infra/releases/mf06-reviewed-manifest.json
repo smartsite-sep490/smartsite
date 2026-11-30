@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "bbc4ecd48b2243acb9835a72844df0feccee9969",
+  "releaseCommit": "617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -1918,6 +1918,6 @@
         "deltaStatus": "UNCHANGED_EXACT"
       }
     ],
-    "reviewBasis": "Proposed 3-file camera-assignment writer delta inventory against bbc4ecd48b2243acb9835a72844df0feccee9969 (independent 3-file code review confirmed protected authority writes unchanged, new ACK/assigned-scope/browser-reader gates fail closed, and no identity or permission changes) plus preserved 105-method / 40-file writer closure and unchanged sourceRegistryHash; pending Tuan/human release review and canonical epoch rollover before merge/deployment (operational approval or runtime activation not implied)."
+    "reviewBasis": "Follow-up inventory refresh referencing combined immutable source commit 617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39 (integrating automatic browser dispatch 2774e821, dedicated direct Neon advisory-session connection 3492e49d across camera-session-connection/camera-source.service/camera-browser-worker-dispatch, and explicit operator SMARTSITE_AI_SOURCE_HOSTS wildcard ['*'] or UUID-list siteIds scope dd3dc581). None of the files modified by 3492e49d (including camera-source.service.ts) or dd3dc581 are in the 106 cutover pins; all 106 source/runtime pins and 105 AST writer method digests remain verified unchanged from fcdc9288 (3-file camera delta vs origin/main), with user role, Site/Camera ownership, worker credentials, generation expiry, and CURRENT_BROWSER_CAPTURE_SQL session checks unchanged. Pending Tuan/human release review and canonical epoch rollover before merge/deployment (operational approval or runtime activation not implied)."
   }
 }
