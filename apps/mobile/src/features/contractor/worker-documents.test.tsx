@@ -4,8 +4,7 @@ import { Pressable, Text } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { WorkerComplianceResponse, WorkerDocumentResponse } from '@smartsite/api-client';
 import { WorkerDocuments } from './worker-documents';
-import { translate as t } from '../../i18n';
-import { Button } from '../shared/ui';
+import { setLanguage, translate as t } from '../../i18n';
 import { CalendarDateField } from '../shared/calendar-date-field';
 import { SingleDocumentAttachment } from '../shared/uploads';
 
@@ -67,10 +66,11 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   cache?.clear();
   vi.resetAllMocks();
+  await setLanguage('vi');
 });
 
 function button(label: string) {
-  return root.root.findAllByType(Button).find((node) => node.props.label === label);
+  return root.root.findAllByType(Pressable).find((node) => node.props.accessibilityLabel === label);
 }
 
 async function mount(value: WorkerComplianceResponse, canUpload: boolean) {
@@ -99,6 +99,68 @@ it('shows the Group 3 exemption on the certificate row and its details', async (
   expect(JSON.stringify(root.toJSON())).not.toContain(t('documents.noFile'));
 });
 
+it.each(['vi', 'en'] as const)(
+  'shows just Edit beside the certificate heading and opens the remaining actions in the editor in %s',
+  async (language) => {
+    await setLanguage(language);
+    const value = {
+      ...profile,
+      canSubmit: true,
+      documents: [{ ...insurance, status: 'DRAFT' as const }],
+    };
+    await mount(value, false);
+    for (const key of ['editAction', 'analyze', 'send']) {
+      expect(button(t('onboarding.' + key))).toBeUndefined();
+    }
+    await act(async () => {
+      root.update(
+        <QueryClientProvider client={cache}>
+          <WorkerDocuments workerId="worker" canUpload />
+        </QueryClientProvider>,
+      );
+    });
+    expect(button(t('onboarding.editAction'))).toBeDefined();
+    expect(button(t('onboarding.analyze'))).toBeUndefined();
+    expect(button(t('onboarding.send'))).toBeUndefined();
+    await act(async () => button(t('onboarding.editAction'))!.props.onPress());
+    expect(
+      root.root.findAll(
+        (node) =>
+          String(node.type) === 'View' && node.children.some((child) => typeof child === 'string'),
+      ),
+    ).toHaveLength(0);
+    expect(button(t('onboarding.analyze'))).toBeDefined();
+    expect(button(t('onboarding.send'))!.props.disabled).toBe(false);
+    expect(client.analyzeWorkerDocument).not.toHaveBeenCalled();
+    expect(client.sendWorkerDocumentsBatch).not.toHaveBeenCalled();
+  },
+);
+
+it('blocks document edits and sending while the requested analysis is running', async () => {
+  let complete!: () => void;
+  client.analyzeWorkerDocument.mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        complete = resolve;
+      }),
+  );
+  await mount(
+    { ...profile, canSubmit: true, documents: [{ ...insurance, status: 'DRAFT' }] },
+    true,
+  );
+  await act(async () => button(t('onboarding.editAction'))!.props.onPress());
+  await act(async () => button(t('onboarding.analyze'))!.props.onPress());
+  await vi.waitFor(() => expect(button(t('onboarding.working'))!.props.disabled).toBe(true));
+  for (const label of [t('onboarding.editAction'), t('onboarding.send')])
+    expect(button(label)!.props.disabled).toBe(true);
+  expect(
+    root.root.findAllByType(SingleDocumentAttachment).every((node) => node.props.disabled),
+  ).toBe(true);
+  await act(async () => complete());
+  await vi.waitFor(() => expect(button(t('onboarding.send'))!.props.disabled).toBe(false));
+  expect(client.sendWorkerDocumentsBatch).not.toHaveBeenCalled();
+});
+
 it('offers replacement only to the representative and saves just the rejected document as a draft', async () => {
   client.submitWorkerDocuments.mockResolvedValue({
     requestId: 'command',
@@ -106,7 +168,7 @@ it('offers replacement only to the representative and saves just the rejected do
     documentIds: ['replacement'],
   });
   await mount(profile, false);
-  expect(button(t('onboarding.replaceFile'))).toBeUndefined();
+  expect(button(t('onboarding.editAction'))).toBeUndefined();
   await act(async () => {
     root.update(
       <QueryClientProvider client={cache}>
@@ -115,9 +177,14 @@ it('offers replacement only to the representative and saves just the rejected do
     );
   });
   expect(JSON.stringify(root.toJSON())).toContain('Missing confirmation page');
-  await act(async () => button(t('onboarding.replaceFile'))!.props.onPress());
+  await act(async () => button(t('onboarding.editAction'))!.props.onPress());
   const file = { uri: 'file:///insurance.pdf', name: 'insurance.pdf', type: 'application/pdf' };
-  await act(async () => root.root.findByType(SingleDocumentAttachment).props.onChange(file));
+  await act(async () =>
+    root.root
+      .findAllByType(SingleDocumentAttachment)
+      .find((node) => node.props.label === t('documents.PERSONAL_INSURANCE'))!
+      .props.onChange(file),
+  );
   const date = (label: string) =>
     root.root.findAllByType(CalendarDateField).find((node) => node.props.label === label)!;
   await act(async () => {
@@ -211,6 +278,7 @@ it('keeps submitting available after optional AI analysis fails', async () => {
     },
     true,
   );
+  await act(async () => button(t('onboarding.editAction'))!.props.onPress());
   await act(async () => button(t('onboarding.analyze'))!.props.onPress());
   await vi.waitFor(() => expect(JSON.stringify(root.toJSON())).toContain('AI unavailable'));
   const send = button(t('onboarding.send'))!;
@@ -221,6 +289,24 @@ it('keeps submitting available after optional AI analysis fails', async () => {
       { id: 'worker', version: 3 },
     ]),
   );
+});
+
+it('requires saving local document changes before analysis or sending', async () => {
+  await mount(
+    { ...profile, canSubmit: true, documents: [{ ...insurance, status: 'DRAFT' }] },
+    true,
+  );
+  await act(async () => button(t('onboarding.editAction'))!.props.onPress());
+  expect(button(t('onboarding.send'))!.props.disabled).toBe(false);
+  const expiry = root.root
+    .findAllByType(CalendarDateField)
+    .find((node) => node.props.label === t('documents.declaredExpiresOn'))!;
+  await act(async () => expiry.props.onChange('2099-01-02'));
+  expect(button(t('onboarding.analyze'))!.props.disabled).toBe(true);
+  expect(button(t('onboarding.send'))!.props.disabled).toBe(true);
+  expect(JSON.stringify(root.toJSON())).toContain(t('onboarding.saveBeforeActions'));
+  expect(client.analyzeWorkerDocument).not.toHaveBeenCalled();
+  expect(client.sendWorkerDocumentsBatch).not.toHaveBeenCalled();
 });
 
 it('shows both values when AI detects a different insurance start date', async () => {

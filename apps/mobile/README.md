@@ -13,8 +13,8 @@ bounded scrolling list. The **Personal** bottom tab opens the account page, whic
 The Workforce, Schedule and Requests tabs use the same white bordered cards, neutral summaries
 and compact selectors as the Worker workspace. Worker creation/editing, assignment preview/save,
 shift review, leave/overtime review and delegated leave use the same request sheet, grouped fields
-and fixed footer actions. Required identity fields are visible during worker creation; document
-uploads retain their existing expandable sections and retry behavior.
+and fixed footer actions. Worker intake collects account and certificate drafts; personal identity
+fields and citizen ID images are completed by the Worker in Personal settings.
 Schedule week navigation updates the selected date and API range together. Assignment and attendance
 ranges are independent. Attendance rows are filtered to the scoped workers before pagination and
 open the same daily session details used by Workers. Entry/exit timestamps are shown only in session
@@ -62,9 +62,18 @@ Assigned safety work includes starting checklists, answering every criterion, at
 Mobile has no Worker face enrollment or face-profile management screen for either role. Contractor Representatives use the existing Web enrollment workflow with the Worker's explicit consent. Web enrollment and Backend APIs remain available.
 
 Representatives use Worker intake to save drafts with private attachments and create accounts in
-a batch. A separate batch sends prepared certificates to Safety. In Worker records, Representatives
+a batch. A separate batch sends prepared certificates to Safety. Each action shows the number of
+eligible selected Workers and reports account creation separately from submission. A single selected
+row uses the same workflow. Missing Worker/version metadata disables submission until it is available.
+Batch actions appear in a fixed bar above navigation only while Workers are selected. Record-status
+filters use smaller text and tighter spacing to fit on one row without scrolling. The current Site remains in the Overview
+context card and Profile; page headers do not repeat a location bar.
+In Worker records, Representatives
 can replace returned or expiring certificates, review the recorded reason, and request advisory
 document AI. Safety reviews the originals on Web.
+Worker records show a single Edit link beside the certificate heading. The editor uses full-width
+document cards and contains draft saving, optional AI analysis and sending to Safety. Local changes
+must be saved before analysis or sending; editing is disabled while either request is in progress.
 
 Workers edit their own personal information and add front/back citizen ID images through the photo
 library or camera. JPEG/PNG files are supported. Certificates also support PDF with up to four pages.

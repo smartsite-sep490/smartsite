@@ -59,7 +59,6 @@ export function TeamsScreen({
       <View style={teamStyles.listToolbar}>
         <View style={{ flex: 1 }}>
           <Text style={teamStyles.scopeTitle}>{scope.contractorName}</Text>
-          <Text style={teamStyles.caption}>{scope.siteName}</Text>
         </View>
         <ManagementLink label={t('teams.createTeam')} onPress={() => setCreating(true)} />
       </View>
