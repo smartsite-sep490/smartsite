@@ -70,7 +70,7 @@ async function seedBrowserCameraScenario(
   );
   await db.query(
     `INSERT INTO camera_view_revision(camera_id,revision,site_id,session_id,source_kind,width,height,view_validity,is_current,created_at)
-     VALUES($1,1,$2,$3,'LIVE',640,480,'CONFIRMED',true,clock_timestamp())`,
+     VALUES($1,1,$2,$3,'LIVE',640,480,'UNCONFIRMED',true,clock_timestamp())`,
     [cameraId, siteId, leaseId],
   );
   const content: Omit<CameraPolicyConfigurationBundle, 'bundleSha256'> = {
@@ -229,8 +229,8 @@ test('PostgreSQL 5433 assigned browser worker generation: Site host binding, rea
         await assert.rejects(
           db.query(
             `INSERT INTO camera_worker_generation
-             (id,camera_id,site_id,stream_session_id,credential_sha256,is_current,issued_at,expires_at,browser_host_id)
-           VALUES($1,$2,$3,$4,repeat('a',64),false,clock_timestamp(),clock_timestamp()+interval '1 minute','orphan-host')`,
+             (id,camera_id,site_id,stream_session_id,credential_sha256,is_current,issued_at,expires_at,revoked_at,browser_host_id)
+           VALUES($1,$2,$3,$4,repeat('a',64),false,now(),now()+interval '1 minute',now(),'orphan-host')`,
             [randomUUID(), scenario.cameraId, scenario.siteId, randomUUID()],
           ),
           /chk_generation_browser_host_binding/,
@@ -238,8 +238,8 @@ test('PostgreSQL 5433 assigned browser worker generation: Site host binding, rea
         await assert.rejects(
           db.query(
             `INSERT INTO camera_worker_generation
-             (id,camera_id,site_id,stream_session_id,credential_sha256,is_current,issued_at,expires_at,browser_reader_sha256,browser_host_id)
-           VALUES($1,$2,$3,$4,repeat('a',64),false,clock_timestamp(),clock_timestamp()+interval '1 minute',repeat('b',64),'bad host!')`,
+             (id,camera_id,site_id,stream_session_id,credential_sha256,is_current,issued_at,expires_at,revoked_at,browser_reader_sha256,browser_host_id)
+           VALUES($1,$2,$3,$4,repeat('a',64),false,now(),now()+interval '1 minute',now(),repeat('b',64),'bad host!')`,
             [randomUUID(), scenario.cameraId, scenario.siteId, randomUUID()],
           ),
           /chk_generation_browser_host_binding/,

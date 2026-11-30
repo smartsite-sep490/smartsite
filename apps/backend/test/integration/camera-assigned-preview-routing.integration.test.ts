@@ -144,6 +144,7 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
     const envState = {
       NODE_ENV: 'development',
       BROWSER_CAMERA_UPLINK_ENABLED: false,
+      AI_CONFIGURATION_CAMERA_IDS: [camAssigned, camBrowser],
       SMARTSITE_AI_PREVIEW_SOURCES: {} as Record<string, string>,
       SMARTSITE_AI_SOURCE_HOSTS: JSON.stringify([
         { id: 'edge-a', label: 'Edge A', siteIds: [siteA], origin: 'http://127.0.0.1:62035' },
