@@ -12,6 +12,7 @@ import { BrowserWorkerOwnershipUncertainError, BrowserWorkerHost } from './brows
 import { sourceHostsSchema } from './camera-source-contract.js';
 import { CURRENT_BROWSER_CAPTURE_SQL, PHYSICAL_GENERATION_SQL } from './camera-source-ownership.js';
 import { revokeCameraWorkerGeneration } from './camera-worker-generations.js';
+import { openCameraSessionConnection } from './camera-session-connection.js';
 
 export const BROWSER_DISPATCH_LOCK_SQL =
   "hashtext(current_schema() || ':browser-dispatch'),hashtext($1)";
@@ -192,14 +193,14 @@ export async function findAuthorizedActiveBrowserCapture(
  * ever runs inside a DB transaction.
  */
 export async function tryAcquireBrowserDispatchLock(
-  database: Pick<DataSource, 'createQueryRunner'>,
+  database: DataSource,
   cameraId: string,
 ): Promise<BrowserDispatchLock | null> {
   const normalizedCameraId = cameraId.toLowerCase();
-  const runner: QueryRunner = database.createQueryRunner();
+  const session = await openCameraSessionConnection(database);
+  const runner: QueryRunner = session.runner;
   let acquired = false;
   try {
-    await runner.connect();
     const [row] = (await runner.query(
       `SELECT pg_try_advisory_lock(${BROWSER_DISPATCH_LOCK_SQL}) AS acquired`,
       [normalizedCameraId],
@@ -208,7 +209,7 @@ export async function tryAcquireBrowserDispatchLock(
     if (!acquired) return null;
   } finally {
     if (!acquired) {
-      await runner.release().catch(() => {});
+      await session.close().catch(() => {});
     }
   }
 
@@ -223,7 +224,7 @@ export async function tryAcquireBrowserDispatchLock(
           normalizedCameraId,
         ]);
       } finally {
-        await runner.release().catch(() => {});
+        await session.close().catch(() => {});
       }
     },
   };

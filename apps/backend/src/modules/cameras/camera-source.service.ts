@@ -17,6 +17,7 @@ import { activateTestedCameraSource } from './camera-source-activation.js';
 import { readCurrentCameraPolicyBundle } from './camera-policy-bundle-reader.js';
 import { resumeAcceptedCameraSource } from './camera-source-resume.js';
 import { hasActiveBrowserUplinkLease } from './camera-source-ownership.js';
+import { openCameraSessionConnection } from './camera-session-connection.js';
 import type { SourceConfigurationResumeResult } from '@smartsite/contracts';
 import {
   sourceCapabilitiesSchema,
@@ -551,8 +552,8 @@ export class CameraSourceService {
     )
       unavailable();
     const database = this.database!,
-      runner = database.createQueryRunner();
-    await runner.connect();
+      session = await openCameraSessionConnection(database),
+      runner = session.runner;
     let locked = false;
     try {
       const [lock] = await runner.query(
@@ -802,7 +803,7 @@ export class CameraSourceService {
             [cameraId],
           );
       } finally {
-        await runner.release();
+        await session.close();
       }
     }
   }
@@ -828,8 +829,8 @@ export class CameraSourceService {
       !this.database
     )
       unavailable();
-    const runner = this.database!.createQueryRunner();
-    await runner.connect();
+    const session = await openCameraSessionConnection(this.database!),
+      runner = session.runner;
     let locked = false;
     try {
       const [lock] = await runner.query(
@@ -922,7 +923,7 @@ export class CameraSourceService {
             [cameraId],
           );
       } finally {
-        await runner.release();
+        await session.close();
       }
     }
   }
