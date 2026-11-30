@@ -23,15 +23,16 @@ const en = {
   'cameraSetup.register.nameHelp':
     'Clear display name shown across setup, monitoring, and alerts (for example, Floor 3 Entrance).',
   'cameraSetup.register.codeHelp': 'Short unique label on this site (for example, CAM-03).',
+  'cameraSetup.register.optionalTag': 'Optional',
   'cameraSetup.register.sourceHelp':
-    'Connection identifier required to save this camera record until automatic binding is available (for example, cam-floor-3). Entering an ID here saves the record only and does not establish a running connection—do not enter an RTSP/HTTP URL, password, or token.',
+    'Optional. Leave blank to auto-generate a unique connection ID for browser camera or later source binding, or enter a pre-configured ID (for example, cam-floor-3). Entering an ID here saves the record only and does not establish a running connection—do not enter an RTSP/HTTP URL, password, or token.',
   'cameraSetup.register.submitting': 'Registering…',
   'cameraSetup.register.validation.code':
     'Camera code must contain 1–64 characters without control characters.',
   'cameraSetup.register.validation.name':
     'Camera name must contain 1–255 characters without control characters.',
   'cameraSetup.register.validation.externalId':
-    'Enter a camera connection ID (1–128 characters, such as cam-floor-3) without a camera URL or credentials.',
+    'Leave blank to auto-generate, or enter a camera connection ID (1–128 characters, such as cam-floor-3) without a camera URL or credentials.',
   'cameraSetup.register.validation.dtoCode': 'Check camera code and try again.',
   'cameraSetup.register.validation.dtoName': 'Check camera name and try again.',
   'cameraSetup.register.validation.dtoExternalId': 'Check camera connection ID and try again.',
@@ -71,15 +72,16 @@ const vi: Record<keyof typeof en, string> = {
     'Tên dễ hiểu hiển thị trên màn thiết lập, giám sát và cảnh báo (ví dụ: Lối vào tầng 3).',
   'cameraSetup.register.codeHelp':
     'Mã ngắn gọn để phân biệt camera trong công trường (ví dụ: CAM-03).',
+  'cameraSetup.register.optionalTag': 'Tùy chọn',
   'cameraSetup.register.sourceHelp':
-    'Mã định danh kết nối bắt buộc khi lưu hồ sơ camera cho tới khi có bước gán tự động (ví dụ: cam-tang-3). Nhập mã tại đây chỉ lưu hồ sơ, chưa tạo kết nối video đang chạy — không nhập URL RTSP/HTTP, mật khẩu hoặc token.',
+    'Tùy chọn. Để trống để hệ thống tự tạo mã kết nối duy nhất cho camera trên trình duyệt hoặc gắn nguồn sau, hoặc nhập mã đã cấu hình sẵn (ví dụ: cam-tang-3). Nhập mã tại đây chỉ lưu hồ sơ, chưa tạo kết nối video đang chạy — không nhập URL RTSP/HTTP, mật khẩu hoặc token.',
   'cameraSetup.register.submitting': 'Đang đăng ký…',
   'cameraSetup.register.validation.code':
     'Mã camera phải có từ 1–64 ký tự và không chứa ký tự điều khiển.',
   'cameraSetup.register.validation.name':
     'Tên camera phải có từ 1–255 ký tự và không chứa ký tự điều khiển.',
   'cameraSetup.register.validation.externalId':
-    'Nhập mã kết nối camera (1–128 ký tự, ví dụ cam-tang-3), không nhập địa chỉ URL camera hoặc thông tin đăng nhập.',
+    'Để trống để tự tạo mã, hoặc nhập mã kết nối camera (1–128 ký tự, ví dụ cam-tang-3), không nhập địa chỉ URL camera hoặc thông tin đăng nhập.',
   'cameraSetup.register.validation.dtoCode': 'Vui lòng kiểm tra mã camera và thử lại.',
   'cameraSetup.register.validation.dtoName': 'Vui lòng kiểm tra tên camera và thử lại.',
   'cameraSetup.register.validation.dtoExternalId':

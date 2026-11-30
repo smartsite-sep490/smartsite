@@ -24,9 +24,13 @@ export interface CameraSourceResumeController {
   hosts: ReturnType<typeof useQuery<SourceHost[]>>;
   hostAccessDenied: boolean;
   availableHosts: SourceHost[];
+  resumableHosts: SourceHost[];
   hostId: string;
   host: SourceHost | undefined;
   caps: SourceHost['capabilities'] | undefined;
+  resumeHostId: string;
+  resumeHost: SourceHost | undefined;
+  resumeCaps: SourceHost['capabilities'] | undefined;
   selectHostId: (nextHostId: string) => void;
   resuming: ReturnType<typeof useMutation<unknown, unknown, void>>;
   revoked: boolean;
@@ -100,6 +104,9 @@ export function useCameraSourceResumeController({
   const selectedHostId = !isAccessRevoked && hostState.scope === scopeKey ? hostState.id : null;
 
   const availableHosts = isAccessRevoked ? [] : (hosts.data?.filter((h) => h.available) ?? []);
+  const resumableHosts = availableHosts.filter(
+    (h) => h.capabilities?.configurationResumeSupported === true,
+  );
   const isSelectedHostValid =
     selectedHostId !== null &&
     (selectedHostId === '' || Boolean(hosts.data?.some((h) => h.id === selectedHostId)));
@@ -112,6 +119,15 @@ export function useCameraSourceResumeController({
         : '';
   const host = isAccessRevoked ? undefined : hosts.data?.find((h) => h.id === hostId);
   const caps = host?.capabilities;
+  const resumeHost = isAccessRevoked
+    ? undefined
+    : hostId
+      ? host
+      : resumableHosts.length === 1
+        ? resumableHosts[0]
+        : undefined;
+  const resumeHostId = resumeHost?.id ?? '';
+  const resumeCaps = resumeHost?.capabilities;
 
   const resuming = useMutation({
     mutationFn: async () => {
@@ -119,11 +135,11 @@ export function useCameraSourceResumeController({
         !enabled ||
         !client.resume ||
         !cameraId ||
-        caps?.configurationResumeSupported !== true ||
+        resumeCaps?.configurationResumeSupported !== true ||
         configVersion === undefined ||
         !canWrite ||
         isAccessRevoked ||
-        !hostId ||
+        !resumeHostId ||
         hosts.isError ||
         sourceBusyRef.current ||
         refreshingCapsRef.current
@@ -132,13 +148,21 @@ export function useCameraSourceResumeController({
       }
       const command = resumeCommand.current ?? {
         commandId: crypto.randomUUID(),
-        expectedRevision: caps.sourceRevision ?? 0,
+        expectedRevision: resumeCaps.sourceRevision ?? 0,
         expectedConfigurationVersion: configVersion,
       };
       resumeCommand.current = command;
       const controller = new AbortController();
       resumeAbortRef.current = controller;
-      return client.resume(apiUrl, token, siteId, cameraId, hostId, command, controller.signal);
+      return client.resume(
+        apiUrl,
+        token,
+        siteId,
+        cameraId,
+        resumeHostId,
+        command,
+        controller.signal,
+      );
     },
     retry: false,
     onSuccess: () => {
@@ -186,7 +210,7 @@ export function useCameraSourceResumeController({
     if (resumePending && resumeScope.current.scope === scopeKey) return;
     if (
       resumeScope.current.scope !== scopeKey ||
-      resumeScope.current.hostId !== hostId ||
+      resumeScope.current.hostId !== resumeHostId ||
       resumeScope.current.version !== configVersion
     ) {
       if (resumeScope.current.scope !== scopeKey) {
@@ -194,9 +218,9 @@ export function useCameraSourceResumeController({
       }
       resetResume();
       resumeCommand.current = undefined;
-      resumeScope.current = { scope: scopeKey, hostId, version: configVersion };
+      resumeScope.current = { scope: scopeKey, hostId: resumeHostId, version: configVersion };
     }
-  }, [scopeKey, hostId, configVersion, resumePending, resetResume]);
+  }, [scopeKey, resumeHostId, configVersion, resumePending, resetResume]);
 
   useEffect(() => {
     if (!resuming.isSuccess || !siteId || !cameraId) return;
@@ -265,9 +289,9 @@ export function useCameraSourceResumeController({
     resumeAbortRef.current?.abort();
     resumeCommand.current = undefined;
     resetResume();
-    resumeScope.current = { scope: scopeKey, hostId, version: configVersion };
+    resumeScope.current = { scope: scopeKey, hostId: resumeHostId, version: configVersion };
     void refreshHosts();
-  }, [scopeKey, hostId, configVersion, resetResume, refreshHosts]);
+  }, [scopeKey, resumeHostId, configVersion, resetResume, refreshHosts]);
 
   const canResume = Boolean(
     enabled &&
@@ -280,8 +304,8 @@ export function useCameraSourceResumeController({
     !resuming.isPending &&
     !resuming.isSuccess &&
     client.resume &&
-    host?.available &&
-    caps?.configurationResumeSupported === true &&
+    resumeHost?.available &&
+    resumeCaps?.configurationResumeSupported === true &&
     configVersion !== undefined,
   );
 
@@ -302,9 +326,13 @@ export function useCameraSourceResumeController({
     hosts,
     hostAccessDenied,
     availableHosts,
+    resumableHosts,
     hostId,
     host,
     caps,
+    resumeHostId,
+    resumeHost,
+    resumeCaps,
     selectHostId,
     resuming,
     revoked,

@@ -24,6 +24,7 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
     siteId: string;
     cameraId: string;
   } | null>(null);
+  const [recentCreatedCamera, setRecentCreatedCamera] = useState<CameraResponse | null>(null);
   const [revoked, setRevoked] = useState(false);
   const signedOut = useRef(false);
   const mounted = useRef(true);
@@ -91,7 +92,18 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
     (offset, signal) =>
       client.listCameras(session.accessToken, site!.id, { offset, limit: 20 }, { signal }),
   );
-  const rows = cameras.rows.filter((row) => row.siteId === site?.id);
+  const loadedRows = cameras.rows.filter((row) => row.siteId === site?.id);
+  const pendingCreatedCamera =
+    site &&
+    !revoked &&
+    !sites.baseError &&
+    !cameras.baseError &&
+    recentCreatedCamera &&
+    recentCreatedCamera.siteId === site.id &&
+    !loadedRows.some((row) => row.id === recentCreatedCamera.id)
+      ? recentCreatedCamera
+      : null;
+  const rows = pendingCreatedCamera ? [pendingCreatedCamera, ...loadedRows] : loadedRows;
   const canManageCameras = capabilities.canManageRegions && !cameras.baseError;
   const canAccessTourZones = canManageCameras || capabilities.canManageZones || canReadZones;
   const hasTourCameraContext = Boolean(
@@ -308,16 +320,31 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
   const selectSite = (nextSiteId: string) => {
     close();
     setSelectedRegionCamera(null);
+    setRecentCreatedCamera(null);
     setParams(buildCameraSelectionSearch('', { siteId: nextSiteId }));
+  };
+
+  const rememberCreatedCamera = (camera: CameraResponse) => {
+    if (!site || camera.siteId !== site.id) return;
+    setRecentCreatedCamera(camera);
   };
 
   const handleStatusUnauthorized = (targetSiteId: string) => {
     if (mounted.current && dialogScope.current.siteId === targetSiteId) {
+      setRecentCreatedCamera(null);
       setRevoked(true);
     }
   };
 
   const publishCameraUpdate = (targetSiteId: string, updatedCamera: CameraResponse) => {
+    setRecentCreatedCamera((current) =>
+      current &&
+      current.id === updatedCamera.id &&
+      current.siteId === targetSiteId &&
+      current.configurationVersion <= updatedCamera.configurationVersion
+        ? updatedCamera
+        : current,
+    );
     publishUpdatedSetupCamera(
       cache,
       key,
@@ -389,6 +416,7 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
     open,
     close,
     selectSite,
+    rememberCreatedCamera,
     refreshCameras,
     publishCameraUpdate,
     syncCameraSelection,
