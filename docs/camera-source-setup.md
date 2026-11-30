@@ -50,11 +50,16 @@ and approved video files belong to the selected source host. Browser-local USB
 cameras can use browser capture instead. Docker Desktop USB access requires
 platform configuration. A container does not inherit every host camera.
 
-Operators currently configure Site eligibility in `SMARTSITE_AI_SOURCE_HOSTS` and
-the corresponding AI source-control scope. Automatic RTSP selection operates
-within those eligible hosts. A new Site without a host assignment has no physical
-source host available. This configuration and a healthy deployed Backend remain
-requirements for public onboarding acceptance.
+Operators configure infrastructure eligibility once in `SMARTSITE_AI_SOURCE_HOSTS`
+and the corresponding AI source-control scope. Exact Site UUID lists remain the
+default restricted mode. An explicitly shared operator can use Backend
+`"siteIds":["*"]` paired with AI host `"scopes":[["*","*"]]`; newly created Sites
+then use that same running service without per-Site environment edits. Mixed
+wildcard/UUID lists are rejected. This infrastructure setting grants no user
+permissions: active role, requested Site, registered camera, source/capture lease
+and current generation checks still apply. Without an eligible reachable operator,
+physical source testing/processing remains unavailable. Registration alone does
+not prove connectivity, inference or deployed readiness.
 
 # Resume an accepted monitoring configuration
 
