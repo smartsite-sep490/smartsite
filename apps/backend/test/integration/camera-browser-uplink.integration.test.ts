@@ -17,7 +17,6 @@ import { AuthClientType } from '../../src/database/entities/auth-session.entity.
 import { PublicHttpException } from '../../src/common/http/public-http-exception.js';
 import { CameraStatus } from '../../src/database/entities/enums.js';
 import { CameraBrowserReaderAssignment1795824000001 } from '../../src/database/migrations/1795824000001-CameraBrowserReaderAssignment.js';
-import { PhysicalSourceAssignment1795824000002 } from '../../src/database/migrations/1795824000002-PhysicalSourceAssignment.js';
 import { UserRole } from '../../src/database/entities/user.entity.js';
 import { AuthService } from '../../src/modules/auth/auth.service.js';
 import { hashPassword } from '../../src/modules/auth/password.js';
@@ -1212,9 +1211,6 @@ test('PostgreSQL 5433 source-ownership mutual exclusion: physical binding reject
   const db = owned.dataSource;
   try {
     await owned.initialize();
-    await db.transaction((manager) =>
-      new PhysicalSourceAssignment1795824000002().up(manager.queryRunner!),
-    );
     const siteId = randomUUID();
     const camPhysical = randomUUID();
     const camBrowser = randomUUID();

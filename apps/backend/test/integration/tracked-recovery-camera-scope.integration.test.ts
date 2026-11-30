@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import { createIsolatedTestDatabase } from '../support/isolated-test-database.js';
 import { WorkerEventAdmission1795046400002 } from '../../src/database/migrations/1795046400002-WorkerEventAdmission.js';
 import { TrackedSubjectStorage1795046400003 } from '../../src/database/migrations/1795046400003-TrackedSubjectStorage.js';
-import { PhysicalSourceAssignment1795824000002 } from '../../src/database/migrations/1795824000002-PhysicalSourceAssignment.js';
 import { readRecoveryCameraIds } from '../../src/integrations/ai/tracked-recovery-camera-scope.js';
 
 test('recovery enumerates only current physical assignments in configured host/Site scope', async () => {
@@ -16,7 +15,6 @@ test('recovery enumerates only current physical assignments in configured host/S
     await db.transaction(async (manager) => {
       await new WorkerEventAdmission1795046400002().up(manager.queryRunner!);
       await new TrackedSubjectStorage1795046400003().up(manager.queryRunner!);
-      await new PhysicalSourceAssignment1795824000002().up(manager.queryRunner!);
     });
     const legacy = randomUUID(),
       site = randomUUID(),

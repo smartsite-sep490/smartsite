@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import { ConfigService } from '@nestjs/config';
 import type { WorkerEventDeliveryContext } from '@smartsite/contracts';
 import type { BackendEnvironment } from '../../src/config/environment.js';
-import { PhysicalSourceAssignment1795824000002 } from '../../src/database/migrations/1795824000002-PhysicalSourceAssignment.js';
 import { CameraEventAdmissionService } from '../../src/modules/cameras/camera-event-admission.service.js';
 import { recordCameraConfigurationAcknowledgement } from '../../src/modules/cameras/camera-configuration-acknowledgement.js';
 import {
@@ -20,7 +19,6 @@ test('assigned physical ACK and LIVE admission need active immutable ownership a
   try {
     await owned.initialize();
     const db = owned.dataSource;
-    await db.transaction((tx) => new PhysicalSourceAssignment1795824000002().up(tx.queryRunner!));
     const assignment = {
       hostId: 'edge',
       sourceKind: 'LIVE' as const,

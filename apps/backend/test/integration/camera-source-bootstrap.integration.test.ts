@@ -1,5 +1,4 @@
 import 'reflect-metadata';
-import { PhysicalSourceAssignment1795824000002 } from '../../src/database/migrations/1795824000002-PhysicalSourceAssignment.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
@@ -50,7 +49,6 @@ test('first-source bootstrap in PostgreSQL 5433 issues unowned owner once and en
   const db = owned.dataSource;
   try {
     await owned.initialize();
-    await db.transaction((tx) => new PhysicalSourceAssignment1795824000002().up(tx.queryRunner!));
 
     async function setup(options: HarnessOptions = {}) {
       const siteId = randomUUID();
@@ -647,7 +645,6 @@ test('bootstrapped NULL-route generation claims EPISODE_TRACKED epoch and 1.7.0 
   let cli: DataSource | undefined;
   try {
     await owned.initialize();
-    await db.transaction((tx) => new PhysicalSourceAssignment1795824000002().up(tx.queryRunner!));
     cli = new DataSource(
       buildMigrationOptions(
         { DATABASE_URL: resolveTestDatabaseUrl() },

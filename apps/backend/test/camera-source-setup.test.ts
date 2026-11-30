@@ -302,3 +302,43 @@ test('insecure remote origins, oversized response and cancelled requests fail cl
   );
   assert.equal(calls, before);
 });
+
+for (const code of ['SOURCE_BUSY', 'CAMERA_BINDING_UNAVAILABLE', 'SOURCE_STATE_CHANGED']) {
+  test(`automatic RTSP routing distinguishes capacity ${code} from ownership conflicts`, async () => {
+    const probes: string[] = [];
+    const { service } = setup(
+      (async (url) => {
+        const target = new URL(String(url));
+        const hostId = target.port === '62035' ? 'edge' : 'backup';
+        if (!target.pathname.endsWith('/probe'))
+          return Response.json({
+            ...caps,
+            hostId,
+            sourceKinds: ['RTSP'],
+            applySupported: true,
+            sourceRevision: 4,
+          });
+        probes.push(hostId);
+        return hostId === 'edge' ? Response.json({ code }, { status: 409 }) : Response.json(probe);
+      }) as typeof fetch,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    const request = service.probeAutomaticRtsp('token', site, camera, {
+      kind: 'RTSP',
+      endpoint: 'rtsp://camera.example.invalid/stream',
+    });
+    if (code === 'SOURCE_STATE_CHANGED') {
+      await assert.rejects(
+        request,
+        (error) => (error as { getStatus(): number }).getStatus() === 409,
+      );
+      assert.deepEqual(probes, ['edge']);
+    } else {
+      assert.equal((await request).hostId, 'backup');
+      assert.deepEqual(probes, ['edge', 'backup']);
+    }
+  });
+}

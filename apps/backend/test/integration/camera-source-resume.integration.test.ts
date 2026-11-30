@@ -1,6 +1,5 @@
 import 'reflect-metadata';
 import type { PhysicalSourceAssignment } from '../../src/modules/cameras/camera-worker-generations.js';
-import { PhysicalSourceAssignment1795824000002 } from '../../src/database/migrations/1795824000002-PhysicalSourceAssignment.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
@@ -43,7 +42,6 @@ test('source resume coordinates an accepted configuration without replacing sour
     db = owned.dataSource;
   try {
     await owned.initialize();
-    await db.transaction((tx) => new PhysicalSourceAssignment1795824000002().up(tx.queryRunner!));
     await db.transaction((tx) => new CameraPpePolicyStorage1795046400010().up(tx.queryRunner!));
     async function setup(
       mode:
@@ -408,7 +406,6 @@ test('resumeAfterSourceGap transitions active heads/pending via canonical renewa
     await owned.initialize();
     await db.transaction(async (manager) => {
       for (const migration of [
-        new PhysicalSourceAssignment1795824000002(),
         new WorkerEventAdmission1795046400002(),
         new TrackedSubjectStorage1795046400003(),
         new TrackedPendingRecoveryIndex1795046400004(),
@@ -1263,7 +1260,6 @@ test('resumeWithAuthority enforces v2 PPE policy eligibility before prepare or r
     db = owned.dataSource;
   try {
     await owned.initialize();
-    await db.transaction((tx) => new PhysicalSourceAssignment1795824000002().up(tx.queryRunner!));
 
     function createGuardHarness(
       f: Awaited<ReturnType<typeof seedTrackedFrameFixture>>,

@@ -15,9 +15,6 @@ test('physical assignment issuance, immutable history, renewal and rollback in P
   const owned = createIsolatedTestDatabase();
   try {
     await owned.initialize();
-    await owned.dataSource.transaction(async (manager) =>
-      new PhysicalSourceAssignment1795824000002().up(manager.queryRunner!),
-    );
     const db = owned.dataSource,
       site = randomUUID(),
       camera = randomUUID(),
@@ -227,9 +224,6 @@ test('physical assignment migration rolls back and reapplies before assignment u
   const owned = createIsolatedTestDatabase();
   try {
     await owned.initialize();
-    await owned.dataSource.transaction(async (manager) =>
-      new PhysicalSourceAssignment1795824000002().up(manager.queryRunner!),
-    );
     await owned.dataSource.transaction(async (manager) =>
       new PhysicalSourceAssignment1795824000002().down(manager.queryRunner!),
     );

@@ -31,6 +31,11 @@ import {
 
 export const CAMERA_SOURCE_FETCH = Symbol('CAMERA_SOURCE_FETCH');
 class CameraSourceScopeMissing extends Error {}
+class CameraSourceCapacityUnavailable extends PublicHttpException {
+  constructor() {
+    super(409, { code: 'CONFLICT', message: 'Camera source host is busy' });
+  }
+}
 const unavailable = (): never => {
   throw new PublicHttpException(503, {
     code: 'SERVICE_UNAVAILABLE',
@@ -178,6 +183,18 @@ export class CameraSourceService {
         }
         unavailable();
       }
+      if (response.status === 409 && path.endsWith('/probe')) {
+        const value = await boundedBody(response, signal);
+        if (
+          value &&
+          typeof value === 'object' &&
+          !Array.isArray(value) &&
+          Object.keys(value).length === 1 &&
+          Object.hasOwn(value, 'code') &&
+          ['SOURCE_BUSY', 'CAMERA_BINDING_UNAVAILABLE'].includes((value as { code: string }).code)
+        )
+          throw new CameraSourceCapacityUnavailable();
+      }
       void response.body?.cancel().catch(() => {});
       if ([400, 409, 504].includes(response.status))
         throw new PublicHttpException(response.status, {
@@ -271,6 +288,7 @@ export class CameraSourceService {
         const result = await this.probe(token, siteId, cameraId, host.id, draft.data, budget);
         return { hostId: host.id, sourceRevision: host.capabilities.sourceRevision, result };
       } catch (error) {
+        if (error instanceof CameraSourceCapacityUnavailable) continue;
         if (!(error instanceof HttpException) || error.getStatus() !== 503) throw error;
       }
     }
