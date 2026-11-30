@@ -14,6 +14,10 @@ export const mf06EnvironmentFields = {
     .enum(['false', 'true'], { error: 'must be false or true' })
     .default('false')
     .transform((value) => value === 'true'),
+  MF06_DEMO_ALLOW_DB_OWNER: z
+    .enum(['false', 'true'], { error: 'must be false or true' })
+    .default('false')
+    .transform((value) => value === 'true'),
   MF06_CUTOVER_MANIFEST_PATH: cutoverAbsolutePathSchema.optional(),
   MF06_CUTOVER_MANIFEST_SHA256: z
     .string({ error: 'must be a 64-character lowercase hex SHA-256 digest' })

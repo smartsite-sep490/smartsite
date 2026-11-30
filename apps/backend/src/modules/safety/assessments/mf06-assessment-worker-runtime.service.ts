@@ -257,6 +257,7 @@ export class Mf06AssessmentWorkerRuntime implements OnModuleInit, OnModuleDestro
   }
 
   private async verifyDatabaseRole(): Promise<void> {
+    const allowDemoOwner = this.config.get('MF06_DEMO_ALLOW_DB_OWNER', { infer: true }) === true;
     const schema = this.db.driver.schema;
     if (typeof schema !== 'string' || !schema) {
       throw new Error('MF06_UNSAFE_RUNTIME_DATABASE_ROLE');
@@ -289,7 +290,7 @@ export class Mf06AssessmentWorkerRuntime implements OnModuleInit, OnModuleDestro
             AND pg_catalog.pg_my_temp_schema() = 0
             AND pg_catalog.current_setting('transaction_read_only') = 'on'
             AND pg_catalog.current_setting('session_replication_role') = 'origin'
-            AND NOT EXISTS (
+            AND ($4::boolean OR NOT EXISTS (
               SELECT 1 FROM runtime_roles r WHERE r.rolsuper
                 OR EXISTS (SELECT 1 FROM owners o WHERE pg_catalog.pg_has_role(r.oid, o.oid, 'USAGE'))
                 OR EXISTS (
@@ -308,8 +309,8 @@ export class Mf06AssessmentWorkerRuntime implements OnModuleInit, OnModuleDestro
                 )
                 OR pg_catalog.has_parameter_privilege(r.oid, 'session_replication_role', 'SET')
                 OR pg_catalog.has_parameter_privilege(r.oid, 'session_replication_role', 'ALTER SYSTEM')
-            ) AS safe`,
-          [schema, AUTHORITY_SOURCES, AUTHORITY_JOURNAL],
+            )) AS safe`,
+          [schema, AUTHORITY_SOURCES, AUTHORITY_JOURNAL, allowDemoOwner],
         );
         return result?.safe === true;
       })
@@ -317,6 +318,12 @@ export class Mf06AssessmentWorkerRuntime implements OnModuleInit, OnModuleDestro
         throw new Error('MF06_RUNTIME_DATABASE_ROLE_UNVERIFIED');
       });
     if (!safe) throw new Error('MF06_UNSAFE_RUNTIME_DATABASE_ROLE');
+    if (allowDemoOwner) {
+      this.logger.warn({
+        event: 'mf06_demo_database_owner_allowed',
+        reason: 'DATABASE_PRIVILEGE_ISOLATION_DISABLED_FOR_DEMO',
+      });
+    }
   }
 
   private verifyRelease(

@@ -290,3 +290,22 @@ test('MF06 worker, cutover, and face model fields reject invalid booleans, relat
     );
   }
 });
+
+test('MF06 owner database access requires a valid explicit demo opt-in', () => {
+  assert.equal(validateEnvironment({}).MF06_DEMO_ALLOW_DB_OWNER, false);
+  for (const [raw, expected] of [
+    ['true', true],
+    ['false', false],
+  ] as const) {
+    assert.equal(
+      validateEnvironment({ MF06_DEMO_ALLOW_DB_OWNER: raw }).MF06_DEMO_ALLOW_DB_OWNER,
+      expected,
+    );
+  }
+  for (const value of ['', 'TRUE', 'yes', '1', true]) {
+    assert.throws(
+      () => validateEnvironment({ MF06_DEMO_ALLOW_DB_OWNER: value }),
+      /MF06_DEMO_ALLOW_DB_OWNER/,
+    );
+  }
+});

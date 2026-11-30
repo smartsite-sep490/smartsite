@@ -212,6 +212,38 @@ pnpm --filter @smartsite/backend typeorm migration:run -d dist/database/typeorm.
 
 Docker Compose chạy service `migrate` trước Backend. Staging/production phải chạy migration có kiểm soát trước khi deploy phiên bản cần schema mới. Kiểm tra đường rollback và tương thích dữ liệu; `revert` chỉ hoàn tác migration gần nhất, không thay backup.
 
+### Đổi PostgreSQL/Neon database cho demo
+
+Demo có MF06 dùng lệnh sau từ thư mục gốc repo, trên cả Git Bash và PowerShell:
+
+```sh
+pnpm --filter @smartsite/backend db:migrate:demo
+```
+
+Lệnh build rồi chạy đầy đủ profile `tracked-v17-identification-ppe-authority`,
+schema mặc định `public` (hoặc `DATABASE_SCHEMA` đã đặt trong process). Nó từ chối
+profile khác đang đặt trong process để tránh chạy thiếu migration. Chạy lại không
+áp dụng lại migration đã hoàn tất. Lệnh không tự bật worker hoặc kích hoạt authority epoch.
+
+Với demo dùng một URL, lấy URL PostgreSQL **direct, không pooled**, có TLS khi kết
+nối Neon. Đặt URL mới trong `apps/backend/.env` ở `DATABASE_URL` và trong runtime
+`DATABASE_URL` của Cloud Run. Xóa `DIRECT_URL`/`DATABASE_URL_UNPOOLED` cũ nếu không
+còn dùng; chúng có độ ưu tiên cao hơn trong nhóm URL đã chọn. Không commit URL thật.
+Project/organization Neon không bị cố định trong code; URL phải trỏ đúng database,
+có tài khoản hợp lệ và đủ quyền chạy migration.
+
+Đặt `MF06_DEMO_ALLOW_DB_OWNER=true` trong runtime demo để MF06 chấp nhận tài khoản
+chủ DB (ví dụ `neondb_owner`). Mặc định `false` vẫn từ chối tài khoản có quyền cao.
+Chế độ demo bỏ kiểm tra cách ly đặc quyền DB, vì vậy owner vẫn có thể sửa/xóa lịch
+sử audit; không dùng cho dữ liệu cần bảo đảm audit. Kiểm tra schema/session,
+reviewed release, xác thực và quyền Site/Zone vẫn giữ nguyên. Các chức năng MF06
+dùng lịch sử authority vẫn cần epoch được kích hoạt theo quy trình release.
+
+Sau khi bản sửa đã được review và phát hành, lần đổi DB thông thường là: thay URL
+ở local và Cloud Run, chạy `db:migrate:demo`, rồi deploy revision dùng URL mới và
+kiểm tra `/health/ready`. DB mới không tự có tài khoản/dữ liệu của DB cũ; chuyển dữ
+liệu hoặc bootstrap tài khoản demo theo quy trình riêng khi cần.
+
 Migration `ZoneEntryTrackIdRange1790812800001` mở rộng `zone_entry_decision.track_id` từ
 PostgreSQL `integer` sang `bigint`, với CHECK `0..9007199254740991` đúng contract observation
 v1. Chạy migration này trước khi deploy Backend dùng transformer mới. API vẫn trả `trackId`
