@@ -143,3 +143,15 @@ uses one bounded direct connection, released after confirmed stop or completion;
 ordinary application queries continue using the configured pool. Direct-connection
 failure does not fall back to an unsafe pooled lock. Other providers must supply
 a connection that supports session state for camera operations.
+
+### Background execution on Cloud Run
+
+The Backend dispatcher runs between HTTP requests. A Cloud Run rollout must
+provide CPU for background work and keep an instance available, rather than rely
+on request-only CPU allocation and scale-to-zero. Review instance-based billing
+and minimum instances with the deployment owner before activation; these affect
+cost and are not changed by this source PR. Minimum instances alone do not select
+the billing/CPU allocation mode. Instances may still restart, so the same
+stop/recovery and durable generation fences remain required. See Google's
+[billing settings](https://docs.cloud.google.com/run/docs/configuring/billing-settings)
+and [minimum instances](https://docs.cloud.google.com/run/docs/configuring/min-instances).
