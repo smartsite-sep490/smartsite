@@ -15,7 +15,6 @@
     "test:integration": "pnpm build:contracts && node scripts/run-tests.mjs --prepare --integration",
     "typeorm": "typeorm",
     "db:migrate:run": "pnpm build && typeorm migration:run -d dist/database/typeorm.data-source.js",
-    "db:migrate:demo": "pnpm build && node scripts/migrate-demo.mjs",
     "db:migrate:revert": "pnpm build && typeorm migration:revert -d dist/database/typeorm.data-source.js",
     "db:migrate:show": "pnpm build && typeorm migration:show -d dist/database/typeorm.data-source.js",
     "db:migrate:generate": "pnpm build && typeorm migration:generate -d dist/database/typeorm.data-source.js",

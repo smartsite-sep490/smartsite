@@ -158,20 +158,20 @@ test('runtime refuses release missing the loaded cutover operator even with comp
     await runtime.onModuleDestroy();
   }
 });
-test('production worker refuses an unverified database role before scheduling claims', async () => {
+test('production worker refuses an incomplete database before scheduling claims', async () => {
   const release = await syntheticRelease();
   release.config.set('NODE_ENV', 'production');
   const db = idleDatabase();
   const runtime = new Mf06AssessmentWorkerRuntime(db.db, release.config);
   try {
-    await assert.rejects(runtime.onModuleInit(), /MF06_UNSAFE_RUNTIME_DATABASE_ROLE/);
+    await assert.rejects(runtime.onModuleInit(), /MF06_RUNTIME_DATABASE_NOT_READY/);
     assert.equal(db.count(), 1);
   } finally {
     await runtime.onModuleDestroy();
   }
 });
 
-test('production worker checks the release even when the database role passes', async () => {
+test('production worker checks the release after database readiness passes', async () => {
   const release = await syntheticRelease();
   release.config.set('NODE_ENV', 'production');
   const db = idleDatabase(
@@ -263,40 +263,18 @@ test(
   },
 );
 
-test('production demo owner opt-in still verifies the release after database readiness', async () => {
+test('production database check failures never expose the underlying connection error', async () => {
   const release = await syntheticRelease();
   release.config.set('NODE_ENV', 'production');
-  release.config.set('MF06_DEMO_ALLOW_DB_OWNER', true);
-  let observedOptIn: unknown;
   const db = idleDatabase(
     async () => {},
-    async (sql, parameters) => {
-      if (!sql.startsWith('WITH target_schema')) return [];
-      observedOptIn = parameters?.[3];
-      return [{ safe: observedOptIn === true }];
+    async () => {
+      throw new Error('postgresql://fake:secret-test-password@localhost/unavailable');
     },
   );
   const runtime = new Mf06AssessmentWorkerRuntime(db.db, release.config);
   try {
-    await assert.rejects(runtime.onModuleInit(), /Synthetic cutover release is test-only/);
-    assert.equal(observedOptIn, true);
-    assert.equal(db.count(), 1);
-  } finally {
-    await runtime.onModuleDestroy();
-  }
-});
-
-test('production demo owner opt-in cannot override a failed database readiness check', async () => {
-  const release = await syntheticRelease();
-  release.config.set('NODE_ENV', 'production');
-  release.config.set('MF06_DEMO_ALLOW_DB_OWNER', true);
-  const db = idleDatabase(
-    async () => {},
-    async (sql) => (sql.startsWith('WITH target_schema') ? [{ safe: false }] : []),
-  );
-  const runtime = new Mf06AssessmentWorkerRuntime(db.db, release.config);
-  try {
-    await assert.rejects(runtime.onModuleInit(), /MF06_UNSAFE_RUNTIME_DATABASE_ROLE/);
+    await assert.rejects(runtime.onModuleInit(), { message: 'MF06_RUNTIME_DATABASE_UNVERIFIED' });
     assert.equal(db.count(), 1);
   } finally {
     await runtime.onModuleDestroy();

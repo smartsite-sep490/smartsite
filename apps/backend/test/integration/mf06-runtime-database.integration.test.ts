@@ -12,7 +12,7 @@ import { Mf06AssessmentWorkerRuntime } from '../../src/modules/safety/assessment
 import { createIsolatedTestDatabase } from '../support/isolated-test-database.js';
 import { resolveTestDatabaseUrl } from '../support/test-environment.js';
 
-test('demo permits a real PostgreSQL owner but still rejects incomplete schema and unsafe sessions', async () => {
+test('production permits a real PostgreSQL owner but still rejects incomplete schema and unsafe sessions', async () => {
   const owned = createIsolatedTestDatabase();
   let db: DataSource | undefined;
   let runtime: Mf06AssessmentWorkerRuntime | undefined;
@@ -37,9 +37,6 @@ test('demo permits a real PostgreSQL owner but still rejects incomplete schema a
       MF06_CUTOVER_RELEASE_COMMIT: 'b'.repeat(40),
     });
     runtime = new Mf06AssessmentWorkerRuntime(db, config);
-    await assert.rejects(runtime.onModuleInit(), /MF06_UNSAFE_RUNTIME_DATABASE_ROLE/);
-
-    config.set('MF06_DEMO_ALLOW_DB_OWNER', true);
     const reachesReleaseCheck = () =>
       assert.rejects(
         runtime!.onModuleInit(),
@@ -47,17 +44,17 @@ test('demo permits a real PostgreSQL owner but still rejects incomplete schema a
       );
     await reachesReleaseCheck();
 
-    await db.query('ALTER TABLE authorization_history_control RENAME TO demo_hidden_control');
+    await db.query('ALTER TABLE authorization_history_control RENAME TO test_hidden_control');
     try {
-      await assert.rejects(runtime.onModuleInit(), /MF06_UNSAFE_RUNTIME_DATABASE_ROLE/);
+      await assert.rejects(runtime.onModuleInit(), /MF06_RUNTIME_DATABASE_NOT_READY/);
     } finally {
-      await db.query('ALTER TABLE demo_hidden_control RENAME TO authorization_history_control');
+      await db.query('ALTER TABLE test_hidden_control RENAME TO authorization_history_control');
     }
     await reachesReleaseCheck();
 
     await db.query("SET session_replication_role = 'replica'");
     try {
-      await assert.rejects(runtime.onModuleInit(), /MF06_UNSAFE_RUNTIME_DATABASE_ROLE/);
+      await assert.rejects(runtime.onModuleInit(), /MF06_RUNTIME_DATABASE_NOT_READY/);
     } finally {
       await db.query("SET session_replication_role = 'origin'");
     }

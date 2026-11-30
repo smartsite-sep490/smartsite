@@ -192,7 +192,7 @@ AI đọc `GET /api/v1/integrations/ai/cameras/:cameraId/configuration` bằng s
 
 Login giới hạn 5 lần/phút/IP, refresh 10 lần/phút/IP và đổi mật khẩu 5 lần/phút/user; quota hiện lưu trong bộ nhớ mỗi instance. Các module nghiệp vụ kiểm tra đúng cặp `requiredRole + targetSiteId` khi mở quyền; tuyệt đối không ghép role của Site này với scope Site khác. Tạo tài khoản Worker không tự cấp quyền Site/Zone/cổng; các luồng nhận diện và phân quyền kiểm tra điều kiện hiện hành riêng.
 
-CLI dùng `src/database/typeorm.data-source.ts` với cấu hình **chỉ cho database**, không yêu cầu CORS, service token hay logging. Development đọc `apps/backend/.env`; test/production không đọc file này. Chọn nhóm URL trong process trước nhóm trong file; trong nhóm đã chọn, thứ tự là `DIRECT_URL > DATABASE_URL_UNPOOLED > DATABASE_URL`. Một `DATABASE_URL` được truyền vào process vì vậy thắng `DIRECT_URL` cũ trong file. URL Neon pooled bị từ chối cho migration; runtime vẫn dùng pooled `DATABASE_URL`.
+CLI dùng `src/database/typeorm.data-source.ts` với cấu hình **chỉ cho database**, không yêu cầu CORS, service token hay logging. Development đọc `apps/backend/.env`; test/production không đọc file này. Chọn nhóm URL trong process trước nhóm trong file; trong nhóm đã chọn, thứ tự là `DIRECT_URL > DATABASE_URL_UNPOOLED > DATABASE_URL`. Một `DATABASE_URL` được truyền vào process vì vậy thắng `DIRECT_URL` cũ trong file. URL Neon pooled bị từ chối cho migration; runtime dùng nguyên `DATABASE_URL`.
 
 Các script sau build rồi mới chạy CLI:
 
@@ -212,37 +212,40 @@ pnpm --filter @smartsite/backend typeorm migration:run -d dist/database/typeorm.
 
 Docker Compose chạy service `migrate` trước Backend. Staging/production phải chạy migration có kiểm soát trước khi deploy phiên bản cần schema mới. Kiểm tra đường rollback và tương thích dữ liệu; `revert` chỉ hoàn tác migration gần nhất, không thay backup.
 
-### Đổi PostgreSQL/Neon database cho demo
+### Đổi PostgreSQL/Neon database
 
-Demo có MF06 dùng lệnh sau từ thư mục gốc repo, trên cả Git Bash và PowerShell:
+Dùng lệnh sau từ thư mục gốc repo, trên cả Git Bash và PowerShell:
 
 ```sh
-pnpm --filter @smartsite/backend db:migrate:demo
+pnpm --filter @smartsite/backend db:migrate:run
 ```
 
-Lệnh build rồi chạy đầy đủ profile `tracked-v17-identification-ppe-authority`,
-schema mặc định `public` (hoặc `DATABASE_SCHEMA` đã đặt trong process). Nó từ chối
-profile khác đang đặt trong process để tránh chạy thiếu migration. Chạy lại không
-áp dụng lại migration đã hoàn tất. Lệnh không tự bật worker hoặc kích hoạt authority epoch.
+Các lệnh CLI migration mặc định chọn đầy đủ profile
+`tracked-v17-identification-ppe-authority` và schema `public`; không cần biến bật
+chế độ riêng. `DATABASE_SCHEMA` trong process có thể chọn schema khác. Nếu chủ
+động đặt `SMARTSITE_DB_MIGRATION_PROFILE`, vẫn phải chỉ rõ `DATABASE_SCHEMA` như
+trước. Chạy lại không áp dụng lại migration đã hoàn tất. Lệnh không tự bật worker,
+seed dữ liệu hoặc kích hoạt authority epoch.
 
-Với demo dùng một URL, lấy URL PostgreSQL **direct, không pooled**, có TLS khi kết
+Để dùng một URL, lấy URL PostgreSQL **direct, không pooled**, có TLS khi kết
 nối Neon. Đặt URL mới trong `apps/backend/.env` ở `DATABASE_URL` và trong runtime
 `DATABASE_URL` của Cloud Run. Xóa `DIRECT_URL`/`DATABASE_URL_UNPOOLED` cũ nếu không
 còn dùng; chúng có độ ưu tiên cao hơn trong nhóm URL đã chọn. Không commit URL thật.
 Project/organization Neon không bị cố định trong code; URL phải trỏ đúng database,
 có tài khoản hợp lệ và đủ quyền chạy migration.
 
-Đặt `MF06_DEMO_ALLOW_DB_OWNER=true` trong runtime demo để MF06 chấp nhận tài khoản
-chủ DB (ví dụ `neondb_owner`). Mặc định `false` vẫn từ chối tài khoản có quyền cao.
-Chế độ demo bỏ kiểm tra cách ly đặc quyền DB, vì vậy owner vẫn có thể sửa/xóa lịch
-sử audit; không dùng cho dữ liệu cần bảo đảm audit. Kiểm tra schema/session,
-reviewed release, xác thực và quyền Site/Zone vẫn giữ nguyên. Các chức năng MF06
-dùng lịch sử authority vẫn cần epoch được kích hoạt theo quy trình release.
+Backend chấp nhận tài khoản chủ DB (ví dụ `neondb_owner`) cả local lẫn production;
+không yêu cầu user DB riêng hoặc cờ demo. Owner có quyền sửa/xóa đối tượng DB,
+nên lịch sử audit không được cách ly khỏi người giữ credential này. Kiểm tra
+schema/session, reviewed release, xác thực và quyền Site/Zone vẫn giữ nguyên.
+Các chức năng MF06 dùng lịch sử authority vẫn cần epoch được kích hoạt theo quy
+trình release; phần seed/khởi tạo DB trắng là bước riêng.
 
 Sau khi bản sửa đã được review và phát hành, lần đổi DB thông thường là: thay URL
-ở local và Cloud Run, chạy `db:migrate:demo`, rồi deploy revision dùng URL mới và
+ở local và Cloud Run, chạy `db:migrate:run`, rồi deploy revision dùng URL mới và
 kiểm tra `/health/ready`. DB mới không tự có tài khoản/dữ liệu của DB cũ; chuyển dữ
-liệu hoặc bootstrap tài khoản demo theo quy trình riêng khi cần.
+liệu hoặc seed theo quy trình riêng khi cần. Migration chạy từ máy local cập nhật
+chính DB Neon trong URL; Cloud Run trỏ cùng DB không cần chạy lại migration.
 
 Migration `ZoneEntryTrackIdRange1790812800001` mở rộng `zone_entry_decision.track_id` từ
 PostgreSQL `integer` sang `bigint`, với CHECK `0..9007199254740991` đúng contract observation
