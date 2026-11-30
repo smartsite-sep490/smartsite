@@ -231,7 +231,10 @@ function createAssignedRoutingHarness() {
   const database = {
     async query(sql: string, params: unknown[] = []) {
       state.dbQueries.push({ sql, params });
-      if (sql.includes('FROM camera_browser_uplink_frame')) {
+      if (
+        sql.includes('FROM camera_browser_uplink_frame') &&
+        !sql.includes('JOIN camera_worker_generation')
+      ) {
         if (!state.browserFrameActive) return [];
         const [camId, sId] = [String(params[0] ?? ''), String(params[1] ?? '')];
         if (camId !== state.camera.id || sId !== state.camera.siteId) return [];
@@ -250,7 +253,7 @@ function createAssignedRoutingHarness() {
       if (sql.includes('FROM camera ') && sql.includes('camera_worker_generation')) {
         assert.equal(sql.includes('credential_sha256'), false);
         assert.equal(/\bto_jsonb\(g\)\s*(,|FROM|AS\b)/i.test(sql), false);
-        assert.equal(sql.includes("(to_jsonb(g)->>'physical_host_id') IS NOT NULL"), true);
+        assert.equal(sql.includes("to_jsonb(g)->>'physical_host_id' IS NOT NULL"), true);
         if (state.dbQueryThrows) {
           throw new Error('simulated db failure with secret-row-payload');
         }

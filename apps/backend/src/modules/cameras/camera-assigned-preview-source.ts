@@ -3,6 +3,7 @@ import { isUUID } from 'class-validator';
 import type { DataSource } from 'typeorm';
 import type { BackendEnvironment } from '../../config/environment.js';
 import { sourceHostsSchema } from './camera-source-contract.js';
+import { CURRENT_BROWSER_CAPTURE_SQL } from './camera-source-ownership.js';
 
 export interface AssignedPhysicalPreviewSource {
   readonly hostId: string;
@@ -27,7 +28,7 @@ export type ActiveCameraUpstreamSource = Extract<
   { readonly kind: 'ASSIGNED' | 'STATIC' }
 >;
 
-function configuredSiteSourceHosts(
+export function configuredSiteSourceHosts(
   config: ConfigService<BackendEnvironment, true>,
   siteId: string,
 ): Array<{ id: string; origin: string }> {
@@ -113,7 +114,7 @@ export async function resolveAssignedPhysicalPreviewSourceState(
     rows = await database.query(
       `SELECT g.id AS "generationId",
               g.stream_session_id AS "streamSessionId",
-              to_jsonb(g)->>'physical_host_id' AS "hostId",
+              COALESCE(to_jsonb(g)->>'physical_host_id',to_jsonb(g)->>'browser_host_id') AS "hostId",
               (
                 c.external_id = $3
                 AND c.status = 'ACTIVE'
@@ -123,20 +124,35 @@ export async function resolveAssignedPhysicalPreviewSourceState(
                 AND g.superseded_at IS NULL
                 AND g.issued_at <= clock_timestamp()
                 AND g.expires_at > clock_timestamp()
-                AND to_jsonb(g)->>'physical_source_kind' = 'LIVE'
-                AND to_jsonb(g)->>'physical_source_revision' IS NOT NULL
-                AND to_jsonb(g)->>'physical_probe_receipt_id' IS NOT NULL
-                AND to_jsonb(g)->>'physical_activation_command_id' IS NOT NULL
-                AND (to_jsonb(g)->>'browser_reader_sha256') IS NULL
+                AND (
+                  (to_jsonb(g)->>'physical_source_kind' = 'LIVE'
+                   AND to_jsonb(g)->>'physical_source_revision' IS NOT NULL
+                   AND to_jsonb(g)->>'physical_probe_receipt_id' IS NOT NULL
+                   AND to_jsonb(g)->>'physical_activation_command_id' IS NOT NULL
+                   AND to_jsonb(g)->>'browser_reader_sha256' IS NULL
+                   AND to_jsonb(g)->>'browser_host_id' IS NULL)
+                  OR
+                  (to_jsonb(g)->>'browser_host_id' IS NOT NULL
+                   AND to_jsonb(g)->>'browser_reader_sha256' IS NOT NULL
+                   AND to_jsonb(g)->>'physical_host_id' IS NULL
+                   AND to_jsonb(g)->>'physical_source_kind' IS NULL
+                   AND to_jsonb(g)->>'physical_source_revision' IS NULL
+                   AND to_jsonb(g)->>'physical_probe_receipt_id' IS NULL
+                   AND to_jsonb(g)->>'physical_activation_command_id' IS NULL
+                   AND EXISTS (SELECT 1 ${CURRENT_BROWSER_CAPTURE_SQL.replaceAll('$3', '$4')}
+                     AND f.lease_id=g.stream_session_id
+                     AND f.reader_secret_sha256=to_jsonb(g)->>'browser_reader_sha256'
+                     AND f.reader_expires_at>clock_timestamp()))
+                )
               ) AS "active"
        FROM camera c
        JOIN camera_worker_generation g ON g.camera_id = c.id AND g.site_id = c.site_id
        WHERE c.id = $1
          AND c.site_id = $2
          AND (g.is_current = true OR g.superseded_at IS NULL)
-         AND (to_jsonb(g)->>'physical_host_id') IS NOT NULL
+         AND (to_jsonb(g)->>'physical_host_id' IS NOT NULL OR to_jsonb(g)->>'browser_host_id' IS NOT NULL)
        LIMIT 2`,
-      [normalizedCameraId, normalizedSiteId, cameraExternalId],
+      [normalizedCameraId, normalizedSiteId, cameraExternalId, new Date()],
     );
   } catch {
     return { status: 'UNAVAILABLE' };
