@@ -43,6 +43,7 @@ export interface BrowserCaptureMetadataCandidate {
 
 export interface BrowserDispatchLock {
   readonly cameraId: string;
+  isAlive?(): Promise<boolean>;
   release(): Promise<void>;
 }
 
@@ -243,15 +244,19 @@ export async function tryAcquireBrowserDispatchLock(
   let released = false;
   return {
     cameraId: normalizedCameraId,
+    isAlive: () => session.isAlive(),
     async release() {
       if (released) return;
       released = true;
+      let releaseError: Error | undefined;
       try {
         await runner.query(`SELECT pg_advisory_unlock(${BROWSER_DISPATCH_LOCK_SQL})`, [
           normalizedCameraId,
         ]);
+      } catch {
+        releaseError = new Error('Camera dispatch lock release failed');
       } finally {
-        await session.close().catch(() => {});
+        await session.close(releaseError);
       }
     },
   };

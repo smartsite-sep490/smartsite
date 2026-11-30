@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
 import type { DataSource, DataSourceOptions } from 'typeorm';
 import { openCameraSessionConnection } from '../src/modules/cameras/camera-session-connection.js';
 
@@ -85,4 +86,59 @@ test('failed direct session connection disposes its owned pool without using the
   );
   assert.deepEqual(pooled.calls, []);
   assert.deepEqual(direct.calls, ['initialize', 'connect', 'release', 'destroy']);
+});
+
+test('lock session detects a disconnected or replaced physical connection without reconnecting', async () => {
+  const db = fakeDatabase('postgresql://fake:fake@127.0.0.1:5433/test');
+  const client = Object.assign(new EventEmitter(), { processID: 42 });
+  let connects = 0;
+  let pid = 42;
+  const runner = {
+    databaseConnection: client,
+    isReleased: false,
+    connect: async () => {
+      connects++;
+      return client;
+    },
+    query: async () => [{ pid }],
+    release: async () => {},
+  };
+  db.database.createQueryRunner = () => runner as never;
+  const session = await openCameraSessionConnection(db.database);
+  assert.equal(await session.isAlive(), true);
+  pid = 43;
+  assert.equal(await session.isAlive(), false);
+  pid = 42;
+  assert.equal(await session.isAlive(), false, 'lost ownership must remain latched');
+  assert.equal(connects, 1);
+  await session.close();
+});
+
+test('connection end/error is contained and invalidates the session before another query', async () => {
+  for (const event of ['end', 'error']) {
+    const db = fakeDatabase('postgresql://fake:fake@127.0.0.1:5433/test');
+    const client = Object.assign(new EventEmitter(), { processID: 42 });
+    let queries = 0;
+    let discarded = false;
+    const runner = {
+      databaseConnection: client,
+      isReleased: false,
+      connect: async () => client,
+      query: async () => {
+        queries++;
+        return [{ pid: 42 }];
+      },
+      releasePostgresConnection: async (error?: Error) => {
+        discarded = error instanceof Error;
+      },
+      release: async () => {},
+    };
+    db.database.createQueryRunner = () => runner as never;
+    const session = await openCameraSessionConnection(db.database);
+    client.emit(event, new Error('synthetic disconnect'));
+    assert.equal(await session.isAlive(), false);
+    assert.equal(queries, 0);
+    await session.close();
+    assert.equal(discarded, true);
+  }
 });

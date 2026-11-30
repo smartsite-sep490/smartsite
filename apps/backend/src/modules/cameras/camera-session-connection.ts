@@ -2,7 +2,14 @@ import { DataSource, type DataSourceOptions, type QueryRunner } from 'typeorm';
 
 export interface CameraSessionConnection {
   readonly runner: QueryRunner;
-  close(): Promise<void>;
+  isAlive(): Promise<boolean>;
+  close(error?: Error): Promise<void>;
+}
+
+interface SessionClient {
+  readonly processID?: number;
+  on(event: string, listener: () => void): unknown;
+  removeListener?(event: string, listener: () => void): unknown;
 }
 
 export async function openCameraSessionConnection(
@@ -26,25 +33,74 @@ export async function openCameraSessionConnection(
         entities: [],
         migrations: [],
         subscribers: [],
-        extra: { ...options.extra, max: 1 },
+        extra: { ...options.extra, max: 1, keepAlive: true },
       });
       await owned.initialize();
     }
   }
   const runner = (owned ?? database).createQueryRunner();
   let closed = false;
-  const close = async () => {
+  let lost = false;
+  let client: SessionClient | undefined;
+  const markLost = () => {
+    lost = true;
+  };
+  const close = async (error?: Error) => {
     if (closed) return;
     closed = true;
     try {
-      await runner.release();
+      const postgres = runner as QueryRunner & {
+        releasePostgresConnection?: (error?: Error) => Promise<void>;
+      };
+      const discard = error ?? (lost ? new Error('Camera lock session disconnected') : undefined);
+      if (discard && postgres.releasePostgresConnection) {
+        await postgres.releasePostgresConnection(discard);
+      } else {
+        await runner.release();
+      }
+    } catch {
+      // Closing a disconnected lock must not replace an already committed operation result.
     } finally {
-      await owned?.destroy();
+      if (!lost && !error) {
+        client?.removeListener?.('error', markLost);
+        client?.removeListener?.('end', markLost);
+      }
+      await owned?.destroy().catch(() => {});
     }
+  };
+  const isAlive = async () => {
+    const postgres = runner as QueryRunner & { databaseConnection?: SessionClient };
+    if (closed || lost) return false;
+    if (
+      runner.isReleased ||
+      !client ||
+      postgres.databaseConnection !== client ||
+      !Number.isInteger(client.processID)
+    ) {
+      lost = true;
+      return false;
+    }
+    try {
+      const [row] = await runner.query('SELECT pg_backend_pid() AS pid');
+      if (
+        row?.pid !== client.processID ||
+        postgres.databaseConnection !== client ||
+        runner.isReleased
+      )
+        lost = true;
+    } catch {
+      lost = true;
+    }
+    return !lost;
   };
   try {
     await runner.connect();
-    return { runner, close };
+    client = (runner as QueryRunner & { databaseConnection?: SessionClient }).databaseConnection;
+    if (client?.on) {
+      client.on('error', markLost);
+      client.on('end', markLost);
+    }
+    return { runner, close, isAlive };
   } catch (error) {
     await close();
     throw error;

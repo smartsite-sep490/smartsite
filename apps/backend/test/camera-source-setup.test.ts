@@ -7,6 +7,7 @@ import type { AuthService } from '../src/modules/auth/auth.service.js';
 import { UserRole } from '../src/database/entities/user.entity.js';
 import type { CameraConfigurationService } from '../src/modules/cameras/camera-configuration.service.js';
 import { CameraSourceService } from '../src/modules/cameras/camera-source.service.js';
+import type { DataSource } from 'typeorm';
 
 const site = '11111111-1111-4111-8111-111111111111';
 const other = '22222222-2222-4222-8222-222222222222';
@@ -74,6 +75,60 @@ function setup(
     authentications: () => authentications,
   };
 }
+
+test('source activation preserves its safe public failure when releasing a disconnected lock session', async () => {
+  const config = new ConfigService<BackendEnvironment, true>({
+    NODE_ENV: 'test',
+    SMARTSITE_AI_SOURCE_APPLY_ENABLED: true,
+    SMARTSITE_AI_SERVICE_TOKEN: 'server-only-token',
+    SMARTSITE_AI_SOURCE_HOSTS: JSON.stringify([
+      { id: 'edge', label: 'Edge', siteIds: [site], origin: 'http://127.0.0.1:62035' },
+    ]),
+  });
+  const auth = {
+    authenticate: async () => ({
+      user: {
+        mustChangePassword: false,
+        roleAssignments: [{ role: UserRole.SITE_MANAGER, siteId: site }],
+      },
+    }),
+  } as unknown as AuthService;
+  const cameras = {
+    get: async () => ({ id: camera, siteId: site, externalId: 'camera-a', type: 'ZONE' }),
+  } as unknown as CameraConfigurationService;
+  let closed = false;
+  const database = {
+    createQueryRunner: () => ({
+      connect: async () => {},
+      query: async (sql: string) => {
+        if (sql.includes('pg_try_advisory_lock')) return [{ acquired: true }];
+        if (sql.includes('pg_advisory_unlock')) throw new Error('private database failure');
+        return [];
+      },
+      release: async () => {
+        closed = true;
+      },
+    }),
+  } as unknown as DataSource;
+  const service = new CameraSourceService(
+    config,
+    auth,
+    cameras,
+    (async () => {
+      throw new Error('private transport failure');
+    }) as typeof fetch,
+    database,
+  );
+  await assert.rejects(
+    service.apply('token', site, camera, 'edge', {
+      commandId: camera,
+      receiptId: other,
+      expectedRevision: 0,
+    }),
+    (error) => (error as { getStatus?: () => number }).getStatus?.() === 503,
+  );
+  assert.equal(closed, true);
+});
 
 test('global Admin and foreign-site roles cannot read or probe camera source hosts', async () => {
   let calls = 0;

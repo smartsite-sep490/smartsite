@@ -797,14 +797,17 @@ export class CameraSourceService {
       if (error instanceof HttpException) throw error;
       return unavailable();
     } finally {
+      let releaseError: Error | undefined;
       try {
         if (locked)
           await runner.query(
             "SELECT pg_advisory_unlock(hashtext(current_schema() || ':source-apply'),hashtext($1))",
             [cameraId],
           );
+      } catch {
+        releaseError = new Error('Camera source lock release failed');
       } finally {
-        await session.close();
+        await session.close(releaseError);
       }
     }
   }
@@ -917,14 +920,17 @@ export class CameraSourceService {
       if (error instanceof HttpException) throw error;
       return unavailable();
     } finally {
+      let releaseError: Error | undefined;
       try {
         if (locked)
           await runner.query(
             "SELECT pg_advisory_unlock(hashtext(current_schema() || ':source-apply'),hashtext($1))",
             [cameraId],
           );
+      } catch {
+        releaseError = new Error('Camera source lock release failed');
       } finally {
-        await session.close();
+        await session.close(releaseError);
       }
     }
   }
