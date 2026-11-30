@@ -5,7 +5,6 @@ import { ConfigService } from '@nestjs/config';
 import type { BackendEnvironment } from '../../src/config/environment.js';
 import { PublicHttpException } from '../../src/common/http/public-http-exception.js';
 import { UserRole } from '../../src/database/entities/user.entity.js';
-import { PhysicalSourceAssignment1795824000002 } from '../../src/database/migrations/1795824000002-PhysicalSourceAssignment.js';
 import type { AuthService } from '../../src/modules/auth/auth.service.js';
 import {
   resolveAssignedPhysicalPreviewSourceState,
@@ -286,7 +285,6 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
     );
 
     // 2. Apply PhysicalSourceAssignment1795824000002 inside the isolated schema.
-    await db.transaction((tx) => new PhysicalSourceAssignment1795824000002().up(tx.queryRunner!));
 
     const assignment1 = {
       hostId: 'edge-other',

@@ -13,7 +13,6 @@ import type { BackendEnvironment } from '../../src/config/environment.js';
 import { PublicHttpException } from '../../src/common/http/public-http-exception.js';
 import { CameraPpePolicyStorage1795046400010 } from '../../src/database/migrations/1795046400010-CameraPpePolicyStorage.js';
 import { CameraBrowserReaderAssignment1795824000001 } from '../../src/database/migrations/1795824000001-CameraBrowserReaderAssignment.js';
-import { PhysicalSourceAssignment1795824000002 } from '../../src/database/migrations/1795824000002-PhysicalSourceAssignment.js';
 import { CameraConfigurationService } from '../../src/modules/cameras/camera-configuration.service.js';
 import { requireAssignedConfigurationAuthority } from '../../src/modules/cameras/camera-assigned-configuration-authority.js';
 import { CameraEventAdmissionService } from '../../src/modules/cameras/camera-event-admission.service.js';
@@ -164,7 +163,6 @@ test('PostgreSQL 5433 assigned browser worker generation: Site host binding, rea
   try {
     await owned.initialize();
     await db.transaction((tx) => new CameraPpePolicyStorage1795046400010().up(tx.queryRunner!));
-    await db.transaction((tx) => new PhysicalSourceAssignment1795824000002().up(tx.queryRunner!));
 
     const hostId = 'browser-edge-a';
     const scenario = await seedBrowserCameraScenario(db, { hostId });
