@@ -477,7 +477,7 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
             <div
               data-testid="workspace-header-icon"
               aria-hidden="true"
-              className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-[#071A2B] text-white flex items-center justify-center shadow-xs shrink-0"
+              className="hidden sm:flex w-10 h-10 rounded-xl bg-[#071A2B] text-white items-center justify-center shadow-xs shrink-0"
             >
               <HeaderIcon className="w-4 h-4 sm:w-5 sm:h-5 text-[#F66B17]" />
             </div>
@@ -512,7 +512,7 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
             />
 
             {/* User Profile */}
-            <div className="flex items-center gap-2 pl-1.5 sm:pl-3 border-l border-[#E2E8F0]">
+            <div className="hidden sm:flex items-center gap-2 pl-3 border-l border-[#E2E8F0]">
               <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#041D2E] text-white flex items-center justify-center font-bold text-xs tracking-wider">
                 {userInitials}
               </div>

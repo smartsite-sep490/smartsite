@@ -14,8 +14,13 @@ export interface CreateChecklistCommand {
   zoneId: string;
   assignedTo: string;
   description: string;
-  startsAt: string;
-  endsAt: string;
+  /** Required with reportDueAt for new assignments; legacy clients may supply only a work window. */
+  inspectionDate?: string;
+  timezone?: string;
+  reportDueAt?: string | null;
+  /** Optional reference work window; does not create a worker schedule. */
+  startsAt?: string | null;
+  endsAt?: string | null;
   items: ChecklistItemInput[];
 }
 export interface ChecklistResultInput {
@@ -77,8 +82,11 @@ export interface ChecklistResponse {
   zoneId: string;
   zoneName: string | null;
   description: string;
-  startsAt: string;
-  endsAt: string;
+  inspectionDate?: string;
+  timezone?: string;
+  reportDueAt?: string | null;
+  startsAt: string | null;
+  endsAt: string | null;
   assignedTo: string;
   assignedToName: string | null;
   assignedBy: string;

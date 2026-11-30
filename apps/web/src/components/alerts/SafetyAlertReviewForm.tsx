@@ -2,7 +2,7 @@ import type { SafetyAlertReviewTargetStatus } from '@smartsite/api-client';
 import { useTranslation } from 'react-i18next';
 import { translate as tr } from '../../i18n';
 import { CommandForm } from '../safety/SafetyWorkflowUi';
-import { FormField } from '../safety/FormField';
+import { FormField } from '../ui/FormField';
 import { buttonClass, fieldClass } from '../safety/safety-workflow';
 
 export function SafetyAlertReviewForm({

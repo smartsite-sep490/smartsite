@@ -180,7 +180,7 @@ export function SafetyOverviewView(
   const overviewFieldClass =
     'mt-1 block h-9 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-medium text-slate-900 transition-colors hover:border-slate-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900';
   return (
-    <div className="space-y-3 min-w-0">
+    <div className="safety-overview space-y-4 min-w-0">
       <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-4 sm:px-5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="min-w-[min(100%,18rem)] flex-1">
@@ -206,9 +206,9 @@ export function SafetyOverviewView(
           </button>
         </div>
 
-        <div className="flex flex-wrap items-end gap-2.5 border-t border-slate-100 pt-2.5">
+        <div className="overview-filters grid grid-cols-2 items-end gap-3 border-t border-slate-100 pt-3 sm:flex sm:flex-wrap">
           <div
-            className="flex items-center gap-0.5 rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5"
+            className="col-span-2 flex w-fit items-center gap-0.5 rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5"
             aria-label={tr('safety_workspace.overview_period')}
           >
             <button
@@ -242,7 +242,7 @@ export function SafetyOverviewView(
               {tr('labels.WEEK')}
             </button>
           </div>
-          <label className="text-xs font-medium text-slate-600">
+          <label className="col-span-2 min-w-0 text-xs font-medium text-slate-600 sm:col-span-1">
             {tr('common.work_date')}
             <input
               className={overviewFieldClass}
@@ -260,7 +260,7 @@ export function SafetyOverviewView(
           >
             {tr('calendar.today')}
           </button>
-          <label className="min-w-0 w-full sm:w-52 text-xs font-medium text-slate-600">
+          <label className="col-span-2 min-w-0 w-full sm:w-52 text-xs font-medium text-slate-600">
             {tr('common.contractor')}
             <SmartNativeSelect
               className={overviewFieldClass}
@@ -279,7 +279,7 @@ export function SafetyOverviewView(
               ))}
             </SmartNativeSelect>
           </label>
-          <label className="min-w-0 w-full sm:w-52 text-xs font-medium text-slate-600">
+          <label className="col-span-2 min-w-0 w-full sm:w-52 text-xs font-medium text-slate-600">
             {tr('labels.TEAM')}
             <SmartNativeSelect
               className={overviewFieldClass}
@@ -300,11 +300,7 @@ export function SafetyOverviewView(
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-xs text-slate-600">
-          <span>
-            {tr('safety_workspace.timezone_value1_scheduled_does_not_mean_present', {
-              value1: timezone,
-            })}
-          </span>
+          <span>{tr('checklistTiming.scheduleNotAttendance')}</span>
           <span className="tabular-nums text-slate-500">
             {tr('safety_workspace.value1_refreshes_every_30_seconds_while_visible', {
               value1: query.data?.updatedAt
@@ -332,7 +328,7 @@ export function SafetyOverviewView(
           </div>
           <RequestError error={week.error} retry={() => void week.refetch()} />
           {week.isPending && <p>{tr('safety_workspace.loading_week')}</p>}
-          <div className="lg:hidden flex flex-wrap gap-1">
+          <div className="grid grid-cols-3 gap-2 lg:hidden">
             {week.data?.teams.items[0]?.days.map((d) => (
               <button
                 key={d.date}
@@ -347,7 +343,7 @@ export function SafetyOverviewView(
               </button>
             ))}
           </div>
-          <div className="hidden lg:block overflow-x-auto rounded-xl border border-[var(--border)]">
+          <div className="hidden max-w-full overflow-x-auto rounded-xl border border-[var(--border)] lg:block">
             <table className="w-full text-xs">
               <caption className="sr-only">
                 {tr('safety_workspace.planned_work_by_team_and_day')}
@@ -367,7 +363,9 @@ export function SafetyOverviewView(
                   <tr key={t.id} className="border-t">
                     <th className="p-2 text-left font-normal">
                       {t.contractorName}
-                      <strong className="block">{t.name}</strong>
+                      <strong className="block break-words text-base font-semibold">
+                        {t.name}
+                      </strong>
                     </th>
                     {t.days.map((d) => (
                       <td key={d.date} className="p-1 align-top">
@@ -404,7 +402,7 @@ export function SafetyOverviewView(
           </div>
         </section>
       )}
-      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,0.35fr)_minmax(0,0.65fr)]">
+      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(16rem,0.8fr)_minmax(0,1.5fr)]">
         <section
           aria-label={tr('safety_workspace.safety_teams')}
           className={'min-w-0 space-y-3 ' + (mobileDetail ? 'hidden lg:block' : '')}
@@ -454,8 +452,7 @@ export function SafetyOverviewView(
               )}
               <button
                 className={
-                  cardClass +
-                  ' w-full text-left ' +
+                  'safety-team-card grid min-w-0 w-full gap-2 rounded-xl border border-[var(--border)] bg-white p-4 text-left transition-colors hover:bg-[var(--surface-bone)] ' +
                   (selectedId === t.id ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : '')
                 }
                 aria-current={selectedId === t.id ? 'true' : undefined}
@@ -610,7 +607,7 @@ export function SafetyOverviewView(
                     <strong className="text-sm">{job.description}</strong>
                     <p className="text-xs">
                       {job.zoneName ?? tr('common.zone_unavailable')} ·{' '}
-                      {windowLabel(job.startsAt, job.endsAt)} ·{' '}
+                      {tr('checklistTiming.reportDueAt')}: {date(job.reportDueAt ?? null)} ·{' '}
                       {job.assignedToName ?? tr('common.account_unavailable')}
                     </p>
                     <p className="text-xs">
@@ -754,27 +751,21 @@ function ChecklistSummary({
           })}
         </p>
       )}
-      {!!value.pastStartWithoutReport && (
+      {!!value.overdueWithoutReport && (
         <p className="font-medium text-amber-800">
-          {tr('safety_workspace.past_planned_start_no_report_value1', {
-            value1: value.pastStartWithoutReport,
+          {tr('checklistTiming.overdueCount', {
+            value1: value.overdueWithoutReport,
           })}
         </p>
       )}
-      {!!value.lateFirstReports && (
+      {!!value.lateReports && (
         <p>
-          {tr('safety_workspace.first_report_submitted_after_planned_start_value1', {
-            value1: value.lateFirstReports,
+          {tr('checklistTiming.lateCount', {
+            value1: value.lateReports,
           })}
         </p>
       )}
-      {!!value.reviewPendingPastStart && (
-        <p>
-          {tr('safety_workspace.past_planned_start_awaiting_safety_value1', {
-            value1: value.reviewPendingPastStart,
-          })}
-        </p>
-      )}
+
       {!!value.findingsWithoutIncident && (
         <p>
           {tr('safety_workspace.findings_without_an_incident_value1', {
@@ -793,13 +784,6 @@ function ChecklistSummary({
         <p>
           {tr('safety_workspace.incident_follow_up_closed_value1', {
             value1: value.closedIncidentFindings,
-          })}
-        </p>
-      )}
-      {value.pastStartWithoutReport === undefined && value.pastPlannedStart > 0 && (
-        <p className="font-semibold text-amber-800">
-          {tr('safety_workspace.past_planned_start_needs_attention_value1', {
-            value1: value.pastPlannedStart,
           })}
         </p>
       )}

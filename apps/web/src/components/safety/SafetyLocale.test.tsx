@@ -87,9 +87,6 @@ it('switches a filled checklist assignment both ways without changing scope, val
     </QueryClientProvider>,
   );
   await screen.findByRole('option', { name: 'Pass' });
-  await waitFor(() =>
-    expect((screen.getByLabelText('Work starts') as HTMLInputElement).value).not.toBe(''),
-  );
   fireEvent.change(screen.getByLabelText('Contractor'), { target: { value: 'contractor-a' } });
   await waitFor(() =>
     expect(teams).toHaveBeenLastCalledWith(
@@ -110,6 +107,8 @@ it('switches a filled checklist assignment both ways without changing scope, val
   fireEvent.change(screen.getByLabelText('Criterion 1'), {
     target: { value: 'Checklist report recorded' },
   });
+  fireEvent.change(screen.getByLabelText('Related shift'), { target: { value: '1' } });
+  fireEvent.change(screen.getByLabelText('Report due'), { target: { value: '2026-10-14T17:00' } });
   const values = () =>
     Array.from(
       container.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
@@ -145,8 +144,10 @@ it('switches a filled checklist assignment both ways without changing scope, val
     zoneId: 'zone-a',
     assignedTo: 'representative-a',
     description: 'Safety overview\nCustom <>& work',
-    startsAt: '2026-10-14T02:30:00.000Z',
-    endsAt: '2026-10-14T04:30:00.000Z',
+    inspectionDate: '2026-10-14',
+    reportDueAt: new Date('2026-10-14T17:00').toISOString(),
+    startsAt: '2026-10-14T02:30:00Z',
+    endsAt: '2026-10-14T04:30:00Z',
   });
   expect(submit.mock.calls[0]![0].items[0]).toEqual({
     text: 'Checklist report recorded',

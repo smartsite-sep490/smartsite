@@ -74,6 +74,30 @@ function mount() {
   );
 }
 
+it('ignores hidden safety-card metadata and uploads when a card is not required', async () => {
+  const row: WorkerOnboardingDraft = {
+    ...baseRow,
+    safetyCardRequired: true,
+    documents: {
+      SAFETY_CARD: { submittedIssuedOn: '2027-12-31', submittedExpiresOn: '2026-01-01' },
+    },
+  };
+  vi.mocked(SmartSiteManagementClient.prototype.listWorkerOnboardingDrafts).mockResolvedValue({
+    items: [row],
+  });
+  const save = vi
+    .spyOn(SmartSiteManagementClient.prototype, 'saveWorkerOnboardingDraft')
+    .mockResolvedValue(row);
+  mount();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: tr('workerIntake.edit') }));
+  await user.selectOptions(screen.getByLabelText(tr('documents.safetyCardRequired')), 'false');
+  await user.click(screen.getByRole('button', { name: tr('workerIntake.save') }));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  expect(save.mock.calls[0]![4].documents).not.toHaveProperty('SAFETY_CARD');
+  expect(save.mock.calls[0]![5]).not.toHaveProperty('SAFETY_CARD');
+});
+
 it('saves an incomplete intake without creating an account or requesting CCCD', async () => {
   const save = vi
     .spyOn(SmartSiteManagementClient.prototype, 'saveWorkerOnboardingDraft')
@@ -84,8 +108,10 @@ it('saves an incomplete intake without creating an account or requesting CCCD', 
   const form = within(await screen.findByRole('region', { name: tr('workerIntake.add') }));
   expect(form.getByRole('button', { name: tr('workerIntake.save') })).toHaveProperty(
     'disabled',
-    true,
+    false,
   );
+  await user.click(form.getByRole('button', { name: tr('workerIntake.save') }));
+  expect(form.getByLabelText(tr('common.full_name')).getAttribute('aria-invalid')).toBe('true');
   await user.type(form.getByLabelText(tr('common.full_name')), 'First Worker');
   const attachment = new File(['sample'], 'health.png', { type: 'image/png' });
   await user.upload(screen.getByLabelText(tr('documents.HEALTH_CERTIFICATE')), attachment);

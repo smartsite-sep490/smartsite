@@ -26,9 +26,13 @@ import { SafetyEvidenceEntity } from './safety-workflow.entity.js';
   "status IN ('ASSIGNED','IN_PROGRESS','SUBMITTED','ACCEPTED','CANCELLED')",
 )
 @Check('ck_checklist_version', 'version>0')
-@Check('ck_checklist_interval', 'ends_at>starts_at')
+@Check(
+  'ck_checklist_interval',
+  '(starts_at IS NULL AND ends_at IS NULL) OR (starts_at IS NOT NULL AND ends_at IS NOT NULL AND ends_at>starts_at)',
+)
 @Check('ck_checklist_description', 'char_length(trim(description)) BETWEEN 1 AND 2000')
 @Index('idx_checklist_site_created', ['siteId', 'createdAt', 'id'])
+@Index('idx_checklist_site_inspection', ['siteId', 'inspectionDate', 'teamId'])
 @Index('idx_checklist_assignee', ['assignedTo', 'status'])
 @ForeignKey(
   () => ContractorTeamEntity,
@@ -49,8 +53,11 @@ export class SafetyChecklistAssignmentEntity {
   @ForeignKey(() => ZoneEntity, { name: 'fk_checklist_zone', onDelete: 'RESTRICT' })
   zoneId!: string;
   @Column({ type: 'varchar', length: 2000 }) description!: string;
-  @Column({ name: 'starts_at', type: 'timestamptz' }) startsAt!: Date;
-  @Column({ name: 'ends_at', type: 'timestamptz' }) endsAt!: Date;
+  @Column({ name: 'inspection_date', type: 'date' }) inspectionDate!: string;
+  @Column({ type: 'varchar', length: 64, default: 'Asia/Ho_Chi_Minh' }) timezone!: string;
+  @Column({ name: 'report_due_at', type: 'timestamptz', nullable: true }) reportDueAt!: Date | null;
+  @Column({ name: 'starts_at', type: 'timestamptz', nullable: true }) startsAt!: Date | null;
+  @Column({ name: 'ends_at', type: 'timestamptz', nullable: true }) endsAt!: Date | null;
   @Column({ name: 'assigned_to', type: 'uuid' })
   @ForeignKey(() => UserEntity, { name: 'fk_checklist_assignee', onDelete: 'RESTRICT' })
   assignedTo!: string;

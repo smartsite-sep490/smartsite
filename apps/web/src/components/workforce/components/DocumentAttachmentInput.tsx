@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { WorkflowErrors } from '../../ui/form-validation';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { translate as tr } from '../../../i18n';
 import { userErrorMessage } from '../../../i18n/messages';
@@ -28,6 +29,9 @@ export function DocumentRequestError({ error, reload }: { error: unknown; reload
 
 export function DocumentAttachmentInput(p: {
   label: string;
+  name?: string;
+  required?: boolean;
+  error?: string;
   file?: File;
   savedName?: string;
   imageOnly?: boolean;
@@ -37,14 +41,26 @@ export function DocumentAttachmentInput(p: {
   useTranslation();
   const id = useId();
   const [invalid, setInvalid] = useState(false);
+  const errors = useContext(WorkflowErrors);
+  const fieldError = p.error ?? (p.name ? errors[p.name] : undefined);
   const { file, preview } = p;
   const name = file?.name ?? p.savedName;
 
   return (
-    <div className="min-w-0 space-y-2">
+    <div
+      className="workflow-field min-w-0 space-y-2"
+      data-invalid={invalid || !!fieldError || undefined}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-slate-900">{p.label}</p>
+          <p className="text-sm font-semibold text-slate-900">
+            {p.label}
+            {p.required && (
+              <span aria-hidden="true" className="ml-1 text-[var(--semantic-red-text)]">
+                *
+              </span>
+            )}
+          </p>
           {name && <p className="break-all text-xs text-slate-600">{name}</p>}
         </div>
         <label
@@ -55,10 +71,12 @@ export function DocumentAttachmentInput(p: {
         >
           <input
             type="file"
+            name={p.name}
+            aria-required={p.required || undefined}
             className="sr-only"
             aria-label={p.label}
-            aria-invalid={invalid || undefined}
-            aria-describedby={invalid ? id : undefined}
+            aria-invalid={invalid || !!fieldError || undefined}
+            aria-describedby={invalid || fieldError ? id : undefined}
             accept={p.imageOnly ? 'image/jpeg,image/png' : 'image/jpeg,image/png,application/pdf'}
             onChange={(event) => {
               const candidate = event.target.files?.[0];
@@ -74,9 +92,11 @@ export function DocumentAttachmentInput(p: {
           {tr(name ? 'workerIntake.replaceFile' : 'workerIntake.attachFile')}
         </label>
       </div>
-      {invalid && (
+      {(invalid || fieldError) && (
         <p id={id} role="alert" className="text-xs text-red-700">
-          {tr(p.imageOnly ? 'workerIntake.invalidIdentityFile' : 'documents.invalidFile')}
+          {invalid
+            ? tr(p.imageOnly ? 'workerIntake.invalidIdentityFile' : 'documents.invalidFile')
+            : fieldError}
         </p>
       )}
       {preview && file?.type.startsWith('image/') && (

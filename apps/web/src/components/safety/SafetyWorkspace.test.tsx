@@ -380,7 +380,7 @@ it('Manager sees camera context but never requests Alert evidence', async () => 
   expect(image).not.toHaveBeenCalled();
   expect(screen.queryByText(/live feed/)).not.toBeNull();
 });
-it('a checklist draft uses the single planned shift', async () => {
+it('a checklist draft keeps even a single shift optional and separates the reporting deadline', async () => {
   const client = new SmartSiteManagementClient('http://local'),
     team = {
       id: 'team',
@@ -395,7 +395,10 @@ it('a checklist draft uses the single planned shift', async () => {
     total: 1,
   });
   vi.spyOn(client, 'getSafetyTeamOptions').mockResolvedValue({ items: [team], total: 1 });
-  vi.spyOn(client, 'listSafetyAssignees').mockResolvedValue({ items: [], total: 0 });
+  vi.spyOn(client, 'listSafetyAssignees').mockResolvedValue({
+    items: [{ id: 'rep', displayName: 'Representative' }],
+    total: 1,
+  });
   vi.spyOn(client, 'getSafetyTeam').mockResolvedValue({
     ...team,
     workerCount: 1,
@@ -403,12 +406,21 @@ it('a checklist draft uses the single planned shift', async () => {
     date: '2026-10-14',
     timezone: 'Asia/Ho_Chi_Minh',
     workers: { items: [], total: 0 },
-    zones: [],
+    zones: [
+      {
+        id: 'zone',
+        name: 'Level 1',
+        code: 'L1',
+        validFrom: '2026-10-01T00:00:00Z',
+        validUntil: '2026-11-01T00:00:00Z',
+      },
+    ],
     cameras: [],
     workWindows: [
       { startsAt: '2026-10-14T02:30:00Z', endsAt: '2026-10-14T04:30:00Z', shiftName: 'Morning' },
     ],
   });
+  const submit = vi.fn();
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -422,17 +434,37 @@ it('a checklist draft uses the single planned shift', async () => {
         user={user}
         pending={false}
         draft={{ teamId: 'team', day: '2026-10-14' }}
-        onSubmit={vi.fn()}
+        onSubmit={submit}
       />
     </QueryClientProvider>,
   );
-  await screen.findByText(/The team's Zone grant/);
-  const expected = new Date('2026-10-14T02:30:00Z');
-  await waitFor(() =>
-    expect((screen.getByLabelText('Work starts') as HTMLInputElement).value).toContain(
-      String(expected.getHours()).padStart(2, '0') + ':30',
-    ),
+  await screen.findByText(/Reference an existing team shift only/);
+  expect(screen.getByLabelText('Inspection date')).toHaveProperty('value', '2026-10-14');
+  expect(screen.getByLabelText('Report due')).toHaveProperty('required', true);
+  expect(screen.getByLabelText('Related shift')).toHaveProperty('value', '');
+  expect(screen.queryByLabelText('Work starts')).toBeNull();
+  expect(screen.queryByText(/Asia\//)).toBeNull();
+  fireEvent.change(screen.getByLabelText('Work description'), {
+    target: { value: 'Inspect tools and protective equipment' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Assign checklist' }));
+  expect(submit).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Report due').getAttribute('aria-invalid')).toBe('true');
+  fireEvent.change(screen.getByLabelText('Report due'), { target: { value: '2026-10-14T16:00' } });
+  await waitFor(() => expect(screen.getByLabelText('Assignee')).toHaveProperty('value', 'rep'));
+  fireEvent.click(screen.getByRole('button', { name: 'Assign checklist' }));
+  expect(submit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      inspectionDate: '2026-10-14',
+      reportDueAt: new Date('2026-10-14T16:00').toISOString(),
+      startsAt: null,
+      endsAt: null,
+    }),
   );
+  fireEvent.change(screen.getByLabelText('Related shift'), { target: { value: '1' } });
+  expect(screen.getByLabelText('Related shift')).toHaveProperty('value', '1');
+  fireEvent.change(screen.getByLabelText('Inspection date'), { target: { value: '2026-10-15' } });
+  expect(screen.getByLabelText('Related shift')).toHaveProperty('value', '');
 });
 
 it('adding the implicit site to the URL preserves the Overview team filter', async () => {

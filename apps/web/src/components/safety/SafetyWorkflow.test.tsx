@@ -568,6 +568,7 @@ it('Refresh tasks loads the selected task changed by another officer within the 
   fireEvent.click(await screen.findByRole('button', { name: /External officer update/ }));
   await screen.findByRole('heading', { name: 'External officer update' });
   fireEvent.click(screen.getByRole('button', { name: 'Refresh tasks' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Results' }));
   expect(await screen.findByText('Officer submitted work')).not.toBeNull();
   expect(screen.getByRole('button', { name: 'Review task' })).not.toBeNull();
 });

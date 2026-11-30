@@ -5,12 +5,14 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import {
+  ApiError,
   SmartSiteManagementClient,
   type WorkerComplianceResponse,
   type WorkerDocumentResponse,
 } from '@smartsite/api-client';
 import { WorkerDocumentsPanel } from '../components/WorkerDocumentsPanel';
 import i18n, { translate as tr } from '../../../i18n';
+import { toast } from '../../ui/toast-manager';
 
 const health: WorkerDocumentResponse = {
   id: 'doc-1',
@@ -123,7 +125,12 @@ it('requires a reason to return a certificate', async () => {
   expect(screen.queryByRole('textbox')).toBeNull();
   await user.click(reject);
   const confirm = screen.getByRole('button', { name: tr('documents.confirmReturn') });
-  expect(confirm).toHaveProperty('disabled', true);
+  expect(confirm).toHaveProperty('disabled', false);
+  await user.click(confirm);
+  expect(screen.getByLabelText(tr('documents.returnNote')).getAttribute('aria-invalid')).toBe(
+    'true',
+  );
+  expect(review).not.toHaveBeenCalled();
   await user.type(screen.getByLabelText(tr('documents.returnNote')), 'Page missing');
   await user.click(confirm);
   await waitFor(() =>
@@ -323,7 +330,9 @@ it('lets the worker edit their own identity and preview both files before saving
   const back = new File(['synthetic back'], 'back.jpg', { type: 'image/jpeg' });
   const save = screen.getByRole('button', { name: tr('workerIntake.saveIdentity') });
   await user.upload(screen.getByLabelText(tr('documents.FRONT')), front);
-  expect(save).toHaveProperty('disabled', true);
+  expect(save).toHaveProperty('disabled', false);
+  await user.click(save);
+  expect(screen.getByLabelText(tr('documents.BACK')).getAttribute('aria-invalid')).toBe('true');
   await user.upload(screen.getByLabelText(tr('documents.BACK')), back);
   expect(screen.getByRole('img', { name: tr('documents.FRONT') })).toBeTruthy();
   expect(screen.getByRole('img', { name: tr('documents.BACK') })).toBeTruthy();
@@ -342,4 +351,65 @@ it('lets the worker edit their own identity and preview both files before saving
       { FRONT: front, BACK: back },
     ),
   );
+});
+
+it('focuses a mapped return-note error, keeps the entered note and clears the error on edit', async () => {
+  const error = new ApiError('http', 'diagnostic', 400, {
+    success: false,
+    statusCode: 400,
+    code: 'VALIDATION_FAILED',
+    message: 'Validation failed',
+    requestId: 'review',
+    timestamp: '2026-11-28T00:00:00Z',
+    path: '/review',
+    issues: [{ code: 'INVALID_VALUE', path: '/reviewNote', message: 'diagnostic' }],
+  });
+  vi.spyOn(client, 'reviewWorkerDocument').mockRejectedValue(error);
+  const notify = vi.spyOn(toast, 'add');
+  mount('safety');
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: tr('documents.reject') }));
+  const note = screen.getByLabelText(tr('documents.returnNote'));
+  await user.type(note, 'Original note');
+  await user.click(screen.getByRole('button', { name: tr('documents.confirmReturn') }));
+  await waitFor(() => expect(note.getAttribute('aria-invalid')).toBe('true'));
+  await waitFor(() => expect(document.activeElement).toBe(note));
+  expect(note).toHaveProperty('value', 'Original note');
+  expect(notify).not.toHaveBeenCalled();
+  await user.type(note, ' corrected');
+  expect(note.getAttribute('aria-invalid')).not.toBe('true');
+});
+
+it('opens and focuses a rejected confirmation date and keeps the corrected date for retry', async () => {
+  const error = new ApiError('http', 'diagnostic', 400, {
+    success: false,
+    statusCode: 400,
+    code: 'VALIDATION_FAILED',
+    message: 'Validation failed',
+    requestId: 'review-date',
+    timestamp: '2026-11-28T00:00:00Z',
+    path: '/review',
+    issues: [{ code: 'INVALID_VALUE', path: '/issuedOn', message: 'diagnostic' }],
+  });
+  const review = vi
+    .spyOn(client, 'reviewWorkerDocument')
+    .mockRejectedValueOnce(error)
+    .mockResolvedValue({ ...health, status: 'APPROVED' });
+  const notify = vi.spyOn(toast, 'add');
+  mount('safety');
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: tr('documents.view') }));
+  await user.click(await screen.findByRole('button', { name: tr('common.close_dialog') }));
+  await user.click(screen.getByRole('button', { name: tr('documents.approve') }));
+  const date = await screen.findByRole('button', { name: tr('documents.examinationOn') });
+  await waitFor(() => expect(date.getAttribute('aria-invalid')).toBe('true'));
+  await waitFor(() => expect(document.activeElement).toBe(date));
+  expect(notify).not.toHaveBeenCalled();
+  await user.click(date);
+  await user.click(await screen.findByRole('button', { name: /today/i }));
+  expect(date.getAttribute('aria-invalid')).not.toBe('true');
+  await user.click(screen.getByRole('button', { name: tr('common.done') }));
+  await user.click(screen.getByRole('button', { name: tr('documents.approve') }));
+  await waitFor(() => expect(review).toHaveBeenCalledTimes(2));
+  expect(review.mock.calls[1]?.[4].issuedOn).toBe(format(new Date(), 'yyyy-MM-dd'));
 });

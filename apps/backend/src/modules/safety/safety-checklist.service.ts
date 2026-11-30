@@ -277,10 +277,9 @@ export class SafetyChecklistService {
       }
       if (context.teamId) q.andWhere('a.teamId=:teamId', { teamId: context.teamId });
       if (context.fromDate)
-        q.andWhere(
-          'a.starts_at<((CAST(:toDate AS date)+1)::timestamp AT TIME ZONE :timezone) AND a.ends_at>(CAST(:fromDate AS date)::timestamp AT TIME ZONE :timezone)',
-          { ...context },
-        );
+        q.andWhere('a.inspection_date BETWEEN CAST(:fromDate AS date) AND CAST(:toDate AS date)', {
+          ...context,
+        });
       if (context.teamId && context.fromDate && !filters.status)
         q.andWhere("a.status<>'CANCELLED'");
       if (filters.status) q.andWhere('a.status=:status', { status: filters.status });
@@ -416,7 +415,46 @@ export class SafetyChecklistService {
       invalid('Checklist description must not be blank', [
         { code: 'BLANK_VALUE', path: '/description', message: 'Required value' },
       ]);
-    if (new Date(value.endsAt) <= new Date(value.startsAt))
+    const timezone = value.timezone ?? 'Asia/Ho_Chi_Minh';
+    let formatter: Intl.DateTimeFormat;
+    try {
+      formatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: timezone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+    } catch {
+      invalid('Invalid timezone', [
+        { code: 'INVALID_VALUE', path: '/timezone', message: 'Invalid timezone' },
+      ]);
+    }
+    if (!!value.startsAt !== !!value.endsAt)
+      invalid('Both reference times are required', [
+        {
+          code: 'REQUIRED_VALUE',
+          path: value.startsAt ? '/endsAt' : '/startsAt',
+          message: 'Both reference times are required',
+        },
+      ]);
+    if (!value.inspectionDate && !value.startsAt)
+      invalid('Inspection date is required', [
+        { code: 'REQUIRED_VALUE', path: '/inspectionDate', message: 'Inspection date is required' },
+      ]);
+    if (value.inspectionDate && !value.reportDueAt)
+      invalid('Reporting deadline is required', [
+        { code: 'REQUIRED_VALUE', path: '/reportDueAt', message: 'Reporting deadline is required' },
+      ]);
+    const inspectionDate = value.inspectionDate ?? formatter!.format(new Date(value.startsAt!));
+    if (value.startsAt && formatter!.format(new Date(value.startsAt)) !== inspectionDate)
+      invalid('Reference shift must start on the inspection date', [
+        {
+          code: 'INVALID_VALUE',
+          path: '/startsAt',
+          message: 'Reference shift must start on the inspection date',
+        },
+      ]);
+    if (value.startsAt && value.endsAt && new Date(value.endsAt) <= new Date(value.startsAt))
       invalid('End time must follow start time', [
         { code: 'END_BEFORE_START', path: '/endsAt', message: 'End time must follow start time' },
       ]);
@@ -447,15 +485,27 @@ export class SafetyChecklistService {
       )
         denied();
       const permissions = (await m.query(
-        `SELECT tp.id FROM team_zone_permission tp JOIN contractor_zone_permission cp ON cp.id=tp.contractor_zone_permission_id JOIN contractor_site_participation p ON p.id=cp.site_contractor_id JOIN zone z ON z.id=cp.zone_id WHERE tp.team_id=$1 AND z.id=$2 AND z.site_id=$3 AND p.site_id=$3 AND p.contractor_id=$4 AND p.is_active AND tp.revoked_at IS NULL AND cp.revoked_at IS NULL AND tp.valid_from<=$5 AND tp.valid_until>=$6 AND cp.valid_from<=$5 AND cp.valid_until>=$6 AND p.valid_from<=$5 AND (p.valid_until IS NULL OR p.valid_until>=$6) FOR SHARE OF tp,cp,p,z`,
-        [team.id, value.zoneId, siteId, team.contractorId, value.startsAt, value.endsAt],
+        `SELECT tp.id FROM team_zone_permission tp JOIN contractor_zone_permission cp ON cp.id=tp.contractor_zone_permission_id JOIN contractor_site_participation p ON p.id=cp.site_contractor_id JOIN zone z ON z.id=cp.zone_id WHERE tp.team_id=$1 AND z.id=$2 AND z.site_id=$3 AND p.site_id=$3 AND p.contractor_id=$4 AND p.is_active AND tp.revoked_at IS NULL AND cp.revoked_at IS NULL AND (
+          ($5::timestamptz IS NOT NULL AND tp.valid_from<=$5 AND tp.valid_until>=$6 AND cp.valid_from<=$5 AND cp.valid_until>=$6 AND p.valid_from<=$5 AND (p.valid_until IS NULL OR p.valid_until>=$6))
+          OR ($5::timestamptz IS NULL AND GREATEST(tp.valid_from,cp.valid_from,p.valid_from,($7::date::timestamp AT TIME ZONE $8)) < LEAST(tp.valid_until,cp.valid_until,COALESCE(p.valid_until,'infinity'::timestamptz),(($7::date+1)::timestamp AT TIME ZONE $8)))
+        ) FOR SHARE OF tp,cp,p,z`,
+        [
+          team.id,
+          value.zoneId,
+          siteId,
+          team.contractorId,
+          value.startsAt ?? null,
+          value.endsAt ?? null,
+          inspectionDate,
+          timezone,
+        ],
       )) as unknown[];
       if (!permissions.length)
-        conflict('The team must have a Zone grant covering this work window', [
+        conflict('The team must have an applicable Zone grant on the inspection date', [
           {
             code: 'ZONE_GRANT_REQUIRED',
             path: '/zoneId',
-            message: 'Zone grant must cover the work window',
+            message: 'Zone grant must cover the reference shift or overlap the inspection date',
           },
         ]);
       const a = await m.getRepository(SafetyChecklistAssignmentEntity).save({
@@ -465,8 +515,11 @@ export class SafetyChecklistService {
         teamId: team.id,
         zoneId: value.zoneId,
         description: value.description.trim(),
-        startsAt: new Date(value.startsAt),
-        endsAt: new Date(value.endsAt),
+        inspectionDate,
+        timezone,
+        reportDueAt: value.reportDueAt ? new Date(value.reportDueAt) : null,
+        startsAt: value.startsAt ? new Date(value.startsAt) : null,
+        endsAt: value.endsAt ? new Date(value.endsAt) : null,
         assignedTo: value.assignedTo,
         assignedBy: actor.id,
         status: 'ASSIGNED',

@@ -1,9 +1,11 @@
+import { FormField } from '../../ui/FormField';
+import { ValidatedForm } from '../../ui/ValidatedForm';
+import { notifyWorkflowSuccess, notifyWorkflowFailure } from '../../ui/form-feedback';
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import type { SmartSiteManagementClient, WorkerComplianceResponse } from '@smartsite/api-client';
 import { useTranslation } from 'react-i18next';
 import { translate as tr } from '../../../i18n';
-import { userErrorMessage } from '../../../i18n/messages';
 import { SmartNativeSelect } from '../../ui/SmartNativeSelect';
 import {
   DocumentAttachmentInput,
@@ -27,6 +29,7 @@ export function WorkerIdentityForm(p: {
   useTranslation();
   const [editing, setEditing] = useState(false);
   const preview = useMutation({
+    onError: (error) => notifyWorkflowFailure(error, true),
     mutationFn: async (side: (typeof sides)[number]) => {
       const item = p.profile.identityImages.find((image) => image.side === side);
       if (!item) throw new Error(tr('errors.notFound'));
@@ -99,11 +102,6 @@ export function WorkerIdentityForm(p: {
           {tr('workerIntake.editIdentity')}
         </button>
       )}
-      {preview.isError && (
-        <p role="alert" className="text-sm text-red-700">
-          {userErrorMessage(preview.error)}
-        </p>
-      )}
       {preview.data && <DocumentFilePreview {...preview.data} onClose={preview.reset} />}
     </div>
   );
@@ -123,14 +121,6 @@ function IdentityEditor(p: {
   const [gender, setGender] = useState<WorkerComplianceResponse['gender']>(p.profile.gender);
   const [address, setAddress] = useState(p.profile.address ?? '');
   const [files, setFiles] = useState<Partial<Record<(typeof sides)[number], File>>>({});
-  const ready =
-    !!nationalId &&
-    !!phoneNumber &&
-    !!gender &&
-    !!address.trim() &&
-    sides.every(
-      (side) => files[side] || p.profile.identityImages.some((record) => record.side === side),
-    );
   const save = useMutation({
     mutationFn: () =>
       p.client.updateMyWorkerIdentity(
@@ -145,19 +135,36 @@ function IdentityEditor(p: {
         },
         files,
       ),
-    onSuccess: p.onSaved,
+    onSuccess: () => {
+      notifyWorkflowSuccess();
+      p.onSaved();
+    },
   });
   return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (ready) save.mutate();
-      }}
+    <ValidatedForm
+      pending={save.isPending}
+      error={save.error}
+      label={tr('workerIntake.saveIdentity')}
+      onSubmit={() => save.mutate()}
+      validate={() =>
+        Object.fromEntries(
+          sides
+            .filter(
+              (side) =>
+                !files[side] && !p.profile.identityImages.some((image) => image.side === side),
+            )
+            .map((side) => ['identityImages.' + side, tr('safetyForm.required')]),
+        )
+      }
+      secondaryAction={
+        <button type="button" className={documentButton} onClick={p.onCancel}>
+          {tr('common.cancel')}
+        </button>
+      }
     >
       <fieldset disabled={save.isPending} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="space-y-1 text-sm font-medium">
-            <span>{tr('documents.nationalId')}</span>
+          <FormField name="nationalId" label={tr('documents.nationalId')} required>
             <input
               className={documentField}
               inputMode="numeric"
@@ -167,9 +174,8 @@ function IdentityEditor(p: {
               value={nationalId}
               onChange={(event) => setNationalId(event.target.value)}
             />
-          </label>
-          <label className="space-y-1 text-sm font-medium">
-            <span>{tr('documents.phoneNumber')}</span>
+          </FormField>
+          <FormField name="phoneNumber" label={tr('documents.phoneNumber')} required>
             <input
               className={documentField}
               type="tel"
@@ -179,9 +185,8 @@ function IdentityEditor(p: {
               value={phoneNumber}
               onChange={(event) => setPhoneNumber(event.target.value)}
             />
-          </label>
-          <label className="space-y-1 text-sm font-medium">
-            <span>{tr('documents.gender')}</span>
+          </FormField>
+          <FormField name="gender" label={tr('documents.gender')} required>
             <SmartNativeSelect
               className={documentField}
               required
@@ -197,9 +202,8 @@ function IdentityEditor(p: {
                 </option>
               ))}
             </SmartNativeSelect>
-          </label>
-          <label className="space-y-1 text-sm font-medium">
-            <span>{tr('documents.address')}</span>
+          </FormField>
+          <FormField name="address" label={tr('documents.address')} required>
             <input
               className={documentField}
               required
@@ -207,13 +211,15 @@ function IdentityEditor(p: {
               value={address}
               onChange={(event) => setAddress(event.target.value)}
             />
-          </label>
+          </FormField>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           {sides.map((side) => (
             <div key={side} className="rounded-lg border border-slate-200 p-3">
               <DocumentAttachmentInput
                 label={tr('documents.' + side)}
+                name={'identityImages.' + side}
+                required
                 imageOnly
                 preview
                 file={files[side]}
@@ -225,20 +231,7 @@ function IdentityEditor(p: {
             </div>
           ))}
         </div>
-        {save.isError && (
-          <p role="alert" className="text-sm text-red-700">
-            {userErrorMessage(save.error)}
-          </p>
-        )}
-        <div className="flex gap-2">
-          <button type="submit" className={documentPrimaryButton} disabled={!ready}>
-            {tr('workerIntake.saveIdentity')}
-          </button>
-          <button type="button" className={documentButton} onClick={p.onCancel}>
-            {tr('common.cancel')}
-          </button>
-        </div>
       </fieldset>
-    </form>
+    </ValidatedForm>
   );
 }

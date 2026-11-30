@@ -21,6 +21,8 @@ export interface SafetyOverviewWorker {
   isActive: boolean;
 }
 export interface SafetyChecklistSummary {
+  overdueWithoutReport?: number;
+  lateReports?: number;
   pastStartWithoutReport?: number;
   lateFirstReports?: number;
   reviewPendingPastStart?: number;

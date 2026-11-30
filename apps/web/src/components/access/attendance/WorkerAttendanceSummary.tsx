@@ -263,7 +263,6 @@ export function WorkerAttendanceSummary({
                   : tr('common.today_s_attendance_intervals')}
               </h3>
               <p className="text-xs text-slate-400 font-medium mt-0.5">
-                {detail.data?.day.timezone ?? timezone} ·{' '}
                 {selectedDayId ? tr('common.selected_workday') : formatWorkDate(today)}
               </p>
             </div>

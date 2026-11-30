@@ -1,3 +1,7 @@
+import { FormField } from '../../ui/FormField';
+import { DateField } from '../../ui/DateField';
+import { ValidatedForm } from '../../ui/ValidatedForm';
+import { notifyWorkflowSuccess, notifyWorkflowFailure } from '../../ui/form-feedback';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -11,9 +15,7 @@ import type {
 } from '@smartsite/api-client';
 import { useAuth, useCurrentUser, useManagementClient } from '../../../features/auth/auth-session';
 import { translate as tr, uiLanguage } from '../../../i18n';
-import { userErrorMessage } from '../../../i18n/messages';
 import { WorksitePicker } from '../../shared/WorksitePicker';
-import { SmartDatePicker } from '../../ui';
 import { SmartNativeSelect } from '../../ui/SmartNativeSelect';
 import { loadAllPages } from '../load-all-pages';
 import { BatchDocumentAnalysis } from './BatchDocumentAnalysis';
@@ -23,7 +25,6 @@ import {
   DocumentRequestError,
   documentButton,
   documentField,
-  documentPrimaryButton,
 } from './DocumentAttachmentInput';
 import { documentKinds } from './worker-document-files';
 
@@ -153,7 +154,6 @@ function IntakeTable(
     draft?: WorkerOnboardingDraft;
     focusName?: boolean;
   }>(() => ({ formId: crypto.randomUUID() }));
-  const [saved, setSaved] = useState(false);
   const editorTitle = useId();
   const formSection = useRef<HTMLElement>(null);
   const editTrigger = useRef<HTMLButtonElement>(null);
@@ -209,7 +209,10 @@ function IntakeTable(
       }
       return { items, attempted };
     },
+    onError: (error) => notifyWorkflowFailure(error, true),
     onSuccess: ({ items, attempted }, operation) => {
+      if (items.every((item) => item.status === 'SUCCEEDED')) notifyWorkflowSuccess();
+      else notifyWorkflowFailure(new Error(tr('workerIntake.batchIncomplete')), true);
       const next: Record<string, WorkerOnboardingBatchResult> = {};
       for (const row of attempted) {
         const item = items.find(
@@ -276,20 +279,14 @@ function IntakeTable(
           disabled={batch.isPending}
           focusName={!!editor.draft || !!editor.focusName}
           onCancel={() => {
-            setSaved(false);
             resetForm();
           }}
           onSaved={(next) => {
             void cache.invalidateQueries({ queryKey: key });
-            setSaved(true);
+
             resetForm(next);
           }}
         />
-        {saved && (
-          <p role="status" className="text-sm text-emerald-800">
-            {tr('workerIntake.intakeDraftSaved')}
-          </p>
-        )}
       </section>
       <div className="min-w-0 space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
         <div className="flex flex-wrap items-center gap-2">
@@ -327,11 +324,6 @@ function IntakeTable(
         {batch.isPending && (
           <p role="status" className="text-sm text-slate-600">
             {tr('common.loading')}
-          </p>
-        )}
-        {batch.isError && (
-          <p role="alert" className="text-sm text-red-700">
-            {userErrorMessage(batch.error)}
           </p>
         )}
         {query.isPending && (
@@ -484,7 +476,7 @@ function IntakeTable(
                             disabled={saving || batch.isPending}
                             onClick={(event) => {
                               editTrigger.current = event.currentTarget;
-                              setSaved(false);
+
                               setEditor({ formId: row.id, draft: row });
                               formSection.current?.scrollIntoView?.({ block: 'start' });
                             }}
@@ -544,6 +536,7 @@ function IntakeDraftForm(
     return initial;
   });
   const preview = useMutation({
+    onError: (error) => notifyWorkflowFailure(error, true),
     mutationFn: async (kind: WorkerDocumentKind) => {
       const doc = p.draft?.documents[kind];
       if (!doc?.originalName || !doc.mediaType) throw new Error(tr('errors.notFound'));
@@ -567,8 +560,13 @@ function IntakeDraftForm(
     mutationKey: p.saveKey,
     mutationFn: () => {
       const documents = { ...dates };
+      const activeFiles = { ...files };
+      if (required === false) {
+        delete documents.SAFETY_CARD;
+        delete activeFiles.SAFETY_CARD;
+      }
       for (const kind of documentKinds) {
-        if (files[kind]) documents[kind] ??= {};
+        if (activeFiles[kind]) documents[kind] ??= {};
       }
       return p.client.saveWorkerOnboardingDraft(
         p.token,
@@ -584,10 +582,13 @@ function IntakeDraftForm(
           language: uiLanguage(),
           documents,
         },
-        files,
+        activeFiles,
       );
     },
-    onSuccess: (_, next) => p.onSaved(next),
+    onSuccess: (_, next) => {
+      notifyWorkflowSuccess();
+      p.onSaved(next);
+    },
   });
   const changeDate = (
     kind: WorkerDocumentKind,
@@ -601,12 +602,50 @@ function IntakeDraftForm(
 
   return (
     <>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (canSave && !p.disabled && !save.isPending) save.mutate(false);
+      <ValidatedForm
+        pending={save.isPending}
+        disabled={p.disabled}
+        error={save.error}
+        label={tr('workerIntake.save')}
+        onSubmit={(data) => save.mutate(data.get('saveNext') === 'true')}
+        validate={() => {
+          const errors: Record<string, string> = {};
+          if (!canSave) errors.displayName = tr('workerIntake.draftEmpty');
+          for (const kind of documentKinds) {
+            if (kind === 'SAFETY_CARD' && required === false) continue;
+            const doc = dates[kind];
+            if (
+              kind !== 'HEALTH_CERTIFICATE' &&
+              doc?.submittedIssuedOn &&
+              doc.submittedExpiresOn &&
+              doc.submittedIssuedOn > doc.submittedExpiresOn
+            )
+              errors['documents.' + kind + '.submittedExpiresOn'] = tr(
+                'documents.reviewDatesInvalid',
+              );
+          }
+          return errors;
         }}
+        secondaryAction={
+          <>
+            {!p.draft && (
+              <button type="submit" name="saveNext" value="true" className={documentButton}>
+                {tr('workerIntake.saveNext')}
+              </button>
+            )}
+            <button type="button" className={documentButton} onClick={p.onCancel}>
+              {tr('common.cancel')}
+            </button>
+          </>
+        }
       >
+        <p className="text-sm text-[var(--text-secondary)]">{tr('workerIntake.draftHint')}</p>
+        <details className="text-sm text-[var(--text-secondary)]">
+          <summary className="cursor-pointer font-medium">
+            {tr('workerIntake.completionTitle')}
+          </summary>
+          <p className="mt-2">{tr('workerIntake.completionHint')}</p>
+        </details>
         <fieldset disabled={p.disabled || save.isPending} className="grid min-w-0 gap-3">
           <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {(
@@ -616,8 +655,7 @@ function IntakeDraftForm(
                 ['email', 'worker_onboarding_view.email', 254],
               ] as const
             ).map(([field, label, limit]) => (
-              <label key={field} className="grid min-w-0 gap-1 text-sm font-medium text-slate-700">
-                {tr(label)}
+              <FormField key={field} name={field} label={tr(label)}>
                 <input
                   className={documentField}
                   ref={field === 'displayName' ? nameField : undefined}
@@ -628,10 +666,9 @@ function IntakeDraftForm(
                     setFields((current) => ({ ...current, [field]: event.target.value }))
                   }
                 />
-              </label>
+              </FormField>
             ))}
-            <label className="grid min-w-0 gap-1 text-sm font-medium text-slate-700">
-              {tr('documents.safetyCardRequired')}
+            <FormField name="safetyCardRequired" label={tr('documents.safetyCardRequired')}>
               <SmartNativeSelect
                 value={required === null ? '' : String(required)}
                 className={documentField}
@@ -643,7 +680,7 @@ function IntakeDraftForm(
                 <option value="true">{tr('documents.cardRequired')}</option>
                 <option value="false">{tr('documents.cardNotRequired')}</option>
               </SmartNativeSelect>
-            </label>
+            </FormField>
           </div>
           <div
             className={'grid gap-2 ' + (required === false ? 'md:grid-cols-2' : 'lg:grid-cols-3')}
@@ -660,6 +697,7 @@ function IntakeDraftForm(
                     className="grid min-w-0 content-start gap-2 rounded-xl border border-slate-200 p-3"
                   >
                     <DocumentAttachmentInput
+                      name={'files.' + kind}
                       label={tr('documents.' + kind)}
                       file={files[kind]}
                       savedName={savedName}
@@ -675,7 +713,8 @@ function IntakeDraftForm(
                         {tr('documents.view')}
                       </button>
                     )}
-                    <SmartDatePicker
+                    <DateField
+                      name={'documents.' + kind + '.submittedIssuedOn'}
                       label={tr(
                         health
                           ? 'documents.submittedIssuedOn'
@@ -690,7 +729,8 @@ function IntakeDraftForm(
                       onChange={(date) => changeDate(kind, 'submittedIssuedOn', date)}
                     />
                     {!health && (
-                      <SmartDatePicker
+                      <DateField
+                        name={'documents.' + kind + '.submittedExpiresOn'}
                         label={tr('documents.expiresOn')}
                         className={documentField}
                         disablePast={false}
@@ -703,36 +743,8 @@ function IntakeDraftForm(
                 );
               })}
           </div>
-          {save.isError && (
-            <p role="alert" className="text-sm text-red-700">
-              {userErrorMessage(save.error)}
-            </p>
-          )}
-          {preview.isError && (
-            <p role="alert" className="text-sm text-red-700">
-              {userErrorMessage(preview.error)}
-            </p>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <button type="submit" className={documentButton} disabled={!canSave}>
-              {tr('workerIntake.save')}
-            </button>
-            {!p.draft && (
-              <button
-                type="button"
-                className={documentPrimaryButton}
-                disabled={!canSave}
-                onClick={() => save.mutate(true)}
-              >
-                {tr('workerIntake.saveNext')}
-              </button>
-            )}
-            <button type="button" className={documentButton} onClick={p.onCancel}>
-              {tr('common.cancel')}
-            </button>
-          </div>
         </fieldset>
-      </form>
+      </ValidatedForm>
       {preview.data && <DocumentFilePreview {...preview.data} onClose={preview.reset} />}
     </>
   );

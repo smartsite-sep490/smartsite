@@ -1,4 +1,4 @@
-import { FormField } from './FormField';
+import { FormField } from '../ui/FormField';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { translate as tr } from '../../i18n';
 import { useTranslation } from 'react-i18next';
@@ -17,7 +17,7 @@ import {
   cardClass,
   useWorkflowCommand,
 } from './safety-workflow';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type {
   CreateSafetyTaskCommand,
@@ -27,6 +27,7 @@ import type {
   SubmitSafetyResultCommand,
 } from '@smartsite/api-client';
 import {
+  WorkflowDetailTabs,
   Assignee,
   Field,
   ResultFields,
@@ -58,6 +59,8 @@ export function SafetyTasksView(p: WorkflowProps) {
   useTranslation();
 
   const manager = hasRole(p, 'SITE_MANAGER');
+  const panelId = useId();
+  const [detailTab, setDetailTab] = useState<{ id: string; value: string } | null>(null);
   const [resultFile, setResultFile] = useState<File>();
   const [selected, setSelected] = useState(''),
     [status, setStatus] = useState(''),
@@ -66,6 +69,7 @@ export function SafetyTasksView(p: WorkflowProps) {
     [mobileDetail, setMobileDetail] = useState(false),
     [editor, setEditor] = useState<Editor>();
   const mutation = useWorkflowCommand(p, (id) => {
+    setDetailTab(null);
     setSelected(id);
     setMobileDetail(true);
     setEditor(undefined);
@@ -117,6 +121,7 @@ export function SafetyTasksView(p: WorkflowProps) {
   };
   const current = detail.data,
     mine = current?.assignedTo === p.user.id && hasRole(p, 'SAFETY_OFFICER');
+  const tab = current && detailTab?.id === current.id ? detailTab.value : 'information';
   const editorBlocked =
     !!editor &&
     editor !== 'create' &&
@@ -129,7 +134,7 @@ export function SafetyTasksView(p: WorkflowProps) {
   const editorDisabled =
     editorBlocked || (editor !== 'create' && (detail.isFetching || detail.isError));
   return (
-    <div className="space-y-5">
+    <div className="safety-record-screen min-w-0 space-y-5">
       <div
         className={
           (mobileDetail ? 'hidden lg:flex ' : 'flex ') +
@@ -156,7 +161,7 @@ export function SafetyTasksView(p: WorkflowProps) {
       <div
         className={
           (mobileDetail ? 'hidden lg:flex ' : 'flex ') +
-          'flex-wrap items-end gap-3 rounded-xl border border-[var(--border)] bg-white p-4'
+          'workflow-filter-toolbar min-w-0 flex-wrap items-end gap-3 rounded-xl border border-[var(--border)] bg-white p-4'
         }
       >
         <label className="text-sm font-semibold">
@@ -192,7 +197,7 @@ export function SafetyTasksView(p: WorkflowProps) {
           {tr('common.refresh_tasks')}
         </button>
       </div>
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(240px,0.65fr)_minmax(0,1.35fr)]">
+      <div className="safety-record-split grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(240px,0.65fr)_minmax(0,1.35fr)]">
         <section
           aria-label={tr('common.safety_task_list')}
           className={'min-w-0 space-y-3 ' + (mobileDetail ? 'hidden lg:block' : '')}
@@ -214,6 +219,7 @@ export function SafetyTasksView(p: WorkflowProps) {
               }
               aria-current={selected === item.id ? 'true' : undefined}
               onClick={() => {
+                setDetailTab(null);
                 setSelected(item.id);
                 setMobileDetail(true);
                 mutation.reset();
@@ -258,31 +264,6 @@ export function SafetyTasksView(p: WorkflowProps) {
                   <StatusBadge value={current.status} />
                 </div>
                 <h3 className="break-words text-xl font-bold">{current.description}</h3>
-                <p className="text-sm text-[var(--text-secondary)]">
-                  {tr('incident_view.value_deadline_value', {
-                    value1: current.assignedToName ?? tr('common.account_unavailable'),
-                    value2: date(current.dueAt),
-                  })}
-                </p>
-                <p className="text-sm">
-                  {tr('common.assigned_by_value', {
-                    value1: current.assignedByName ?? tr('common.account_unavailable'),
-                  })}
-                </p>
-                {current.zoneId && (
-                  <p className="text-sm">
-                    {tr('common.zone_value_22c565', {
-                      value1: current.zoneName ?? tr('common.zone_unavailable'),
-                    })}
-                  </p>
-                )}
-                {current.dueAt &&
-                  new Date(current.dueAt).getTime() < detail.dataUpdatedAt &&
-                  !['VERIFIED', 'CANCELLED'].includes(current.status) && (
-                    <p className="text-sm font-semibold text-[var(--semantic-red-text)]">
-                      {tr('common.past_deadline')}
-                    </p>
-                  )}
                 <div className="flex flex-wrap gap-2">
                   {mine && current.status === 'ASSIGNED' && (
                     <button
@@ -329,32 +310,85 @@ export function SafetyTasksView(p: WorkflowProps) {
                   </p>
                 )}
               </article>
-              <section className={cardClass}>
-                <h3 className="font-bold">{tr('common.current_result')}</h3>
-                {current.resultSummary ? (
-                  <>
-                    <p className="whitespace-pre-wrap break-words text-sm leading-6">
-                      {current.resultSummary}
+              <WorkflowDetailTabs
+                value={tab}
+                onChange={(value) => setDetailTab({ id: current.id, value })}
+                panelId={panelId}
+                options={[
+                  { value: 'information', label: tr('safetyUi.information') },
+                  { value: 'results', label: tr('safetyUi.results') },
+                  { value: 'history', label: tr('safetyUi.history') },
+                ]}
+              />
+              <div
+                id={panelId}
+                role="tabpanel"
+                aria-labelledby={panelId + '-' + tab}
+                tabIndex={0}
+                className="workflow-detail-content space-y-4"
+              >
+                {tab === 'information' && (
+                  <section className={cardClass}>
+                    {' '}
+                    <p className="text-sm text-[var(--text-secondary)]">
+                      {tr('incident_view.value_deadline_value', {
+                        value1: current.assignedToName ?? tr('common.account_unavailable'),
+                        value2: date(current.dueAt),
+                      })}
                     </p>
-                    <p className="text-xs text-[var(--text-secondary)]">
-                      {tr('common.submitted_value', { value1: date(current.completedAt) })}
+                    <p className="text-sm">
+                      {tr('common.assigned_by_value', {
+                        value1: current.assignedByName ?? tr('common.account_unavailable'),
+                      })}
                     </p>
-                    {current.resultEvidence && (
-                      <Evidence
-                        p={p}
-                        type="safety-tasks"
-                        id={current.id}
-                        evidenceId={current.resultEvidence.id}
-                      />
+                    {current.zoneId && (
+                      <p className="text-sm">
+                        {tr('common.zone_value_22c565', {
+                          value1: current.zoneName ?? tr('common.zone_unavailable'),
+                        })}
+                      </p>
                     )}
-                  </>
-                ) : (
-                  <p className="text-sm text-[var(--text-secondary)]">
-                    {tr('safety_tasks_view.no_result_submitted_yet')}
-                  </p>
+                    {current.dueAt &&
+                      new Date(current.dueAt).getTime() < detail.dataUpdatedAt &&
+                      !['VERIFIED', 'CANCELLED'].includes(current.status) && (
+                        <p className="text-sm font-semibold text-[var(--semantic-red-text)]">
+                          {tr('common.past_deadline')}
+                        </p>
+                      )}
+                  </section>
                 )}
-              </section>
-              <Audit items={current.audit} />
+                {tab === 'results' && (
+                  <section className={cardClass}>
+                    <h3 className="font-bold">{tr('common.current_result')}</h3>
+                    {current.resultSummary ? (
+                      <>
+                        <p className="whitespace-pre-wrap break-words text-sm leading-6">
+                          {current.resultSummary}
+                        </p>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {tr('common.submitted_value', { value1: date(current.completedAt) })}
+                        </p>
+                        {current.resultEvidence && (
+                          <Evidence
+                            p={p}
+                            type="safety-tasks"
+                            id={current.id}
+                            evidenceId={current.resultEvidence.id}
+                          />
+                        )}
+                      </>
+                    ) : (
+                      <p className="text-sm text-[var(--text-secondary)]">
+                        {tr('safety_tasks_view.no_result_submitted_yet')}
+                        {!['CANCELLED', 'VERIFIED'].includes(current.status) && (
+                          <span className="mt-2 block">{tr('safetyUi.taskResultGuide')}</span>
+                        )}
+                      </p>
+                    )}
+                  </section>
+                )}
+                {tab === 'history' && <Audit items={current.audit} />}
+              </div>
             </>
           )}
         </section>
