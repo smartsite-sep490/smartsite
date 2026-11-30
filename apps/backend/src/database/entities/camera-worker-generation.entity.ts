@@ -31,6 +31,26 @@ import { CameraConfigurationBundleEntity } from './camera-configuration-bundle.e
   AND (superseded_at IS NULL OR (isfinite(superseded_at) AND superseded_at>=issued_at))
   AND (revoked_at IS NULL OR (isfinite(revoked_at) AND revoked_at>=issued_at))`,
 )
+@Check(
+  'camera_worker_generation_browser_reader_sha256_check',
+  "browser_reader_sha256 IS NULL OR browser_reader_sha256 ~ '^[a-f0-9]{64}$'",
+)
+@Check(
+  'chk_generation_browser_host_binding',
+  `browser_host_id IS NULL OR (
+    browser_reader_sha256 IS NOT NULL AND browser_host_id ~ '^[a-zA-Z0-9_-]{1,128}$'
+  )`,
+)
+@Check(
+  'chk_generation_physical_assignment',
+  `num_nonnulls(physical_host_id,physical_source_kind,physical_source_revision,
+    physical_probe_receipt_id,physical_activation_command_id)=0 OR (
+    num_nonnulls(physical_host_id,physical_source_kind,physical_source_revision,
+      physical_probe_receipt_id,physical_activation_command_id)=5
+    AND physical_host_id ~ '^[a-zA-Z0-9_-]{1,128}$'
+    AND physical_source_kind='LIVE'
+    AND physical_source_revision BETWEEN 1 AND 9007199254740991)`,
+)
 export class CameraWorkerGenerationEntity {
   @PrimaryColumn({
     name: 'id',
@@ -49,6 +69,74 @@ export class CameraWorkerGenerationEntity {
   @Column({ name: 'superseded_at', type: 'timestamptz', nullable: true })
   supersededAt!: Date | null;
   @Column({ name: 'revoked_at', type: 'timestamptz', nullable: true }) revokedAt!: Date | null;
+  // Immutable assignment fields are read/written only by the scoped SQL authority paths.
+  @Column({
+    name: 'browser_reader_sha256',
+    type: 'char',
+    length: 64,
+    nullable: true,
+    select: false,
+    insert: false,
+    update: false,
+  })
+  browserReaderSha256!: string | null;
+  @Column({
+    name: 'browser_host_id',
+    type: 'varchar',
+    length: 128,
+    nullable: true,
+    select: false,
+    insert: false,
+    update: false,
+  })
+  browserHostId!: string | null;
+  @Column({
+    name: 'physical_host_id',
+    type: 'varchar',
+    length: 128,
+    nullable: true,
+    select: false,
+    insert: false,
+    update: false,
+  })
+  physicalHostId!: string | null;
+  @Column({
+    name: 'physical_source_kind',
+    type: 'varchar',
+    length: 8,
+    nullable: true,
+    select: false,
+    insert: false,
+    update: false,
+  })
+  physicalSourceKind!: 'LIVE' | null;
+  @Column({
+    name: 'physical_source_revision',
+    type: 'bigint',
+    nullable: true,
+    select: false,
+    insert: false,
+    update: false,
+  })
+  physicalSourceRevision!: string | null;
+  @Column({
+    name: 'physical_probe_receipt_id',
+    type: 'uuid',
+    nullable: true,
+    select: false,
+    insert: false,
+    update: false,
+  })
+  physicalProbeReceiptId!: string | null;
+  @Column({
+    name: 'physical_activation_command_id',
+    type: 'uuid',
+    nullable: true,
+    select: false,
+    insert: false,
+    update: false,
+  })
+  physicalActivationCommandId!: string | null;
 }
 
 @Entity({ name: 'camera_configuration_application_receipt' })
