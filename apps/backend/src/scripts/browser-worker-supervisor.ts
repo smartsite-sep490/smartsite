@@ -25,6 +25,10 @@ interface BrowserWorkerPorts {
   launch(reader: BrowserReader, generation: Generation): Promise<OwnedWorker>;
 }
 
+function isOwnershipUncertainError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'BrowserWorkerOwnershipUncertainError';
+}
+
 /** One trusted supervisor per configured camera, reconciling one capture lease at a time. */
 export class BrowserWorkerSupervisor {
   private active?: {
@@ -37,14 +41,20 @@ export class BrowserWorkerSupervisor {
   };
   private attemptedLease?: string;
   private stoppedOwner?: { leaseId: string; generationId: string };
+  private initialRetiredGenerationId?: string;
+  private ownershipUncertain = false;
   private starts = 0;
 
   constructor(
     private readonly ports: BrowserWorkerPorts,
     private readonly maximumStarts = Infinity,
-  ) {}
+    initialRetiredGenerationId?: string,
+  ) {
+    this.initialRetiredGenerationId = initialRetiredGenerationId;
+  }
 
   async reconcile(): Promise<{ startError: unknown } | undefined> {
+    if (this.ownershipUncertain) return;
     const lease = await this.ports.findLease();
     const active = this.active;
     if (active) {
@@ -64,7 +74,8 @@ export class BrowserWorkerSupervisor {
     }
     if (!lease || this.starts >= this.maximumStarts) return;
     const previousGenerationId =
-      this.stoppedOwner?.leaseId === lease ? this.stoppedOwner.generationId : undefined;
+      (this.stoppedOwner?.leaseId === lease ? this.stoppedOwner.generationId : undefined) ??
+      this.initialRetiredGenerationId;
     if (lease === this.attemptedLease && previousGenerationId === undefined) return;
     const readerSecret = randomBytes(32).toString('base64url');
     const grantDeadline = performance.now() + BROWSER_READER_TTL_MS;
@@ -72,30 +83,37 @@ export class BrowserWorkerSupervisor {
       return;
     // Consume the recovery permission before issuing. An ambiguous write is never retried.
     this.stoppedOwner = undefined;
+    this.initialRetiredGenerationId = undefined;
     this.attemptedLease = lease;
     const generation = await this.ports.issue(lease, readerSecret, previousGenerationId);
     const generationExpiresAt = Date.parse(generation.expiresAt);
     if (generation.streamSessionId !== lease)
       throw new Error('Browser generation could not be started safely');
     const reader = { leaseId: lease, readerSecret };
+    this.starts++;
     let worker: OwnedWorker;
     try {
       if (!(generationExpiresAt > Date.now()) || performance.now() >= grantDeadline)
         throw new Error('Browser generation could not be started safely');
       worker = await this.ports.launch(reader, generation);
     } catch (startError) {
+      if (isOwnershipUncertainError(startError)) {
+        this.ownershipUncertain = true;
+        throw startError;
+      }
       try {
         await this.ports.retire(generation.workerGenerationId, reader);
       } catch (retirementError) {
+        this.ownershipUncertain = true;
         throw new AggregateError(
           [startError, retirementError],
           'Browser worker start failed and authority could not be retired',
           { cause: retirementError },
         );
       }
+      this.stoppedOwner = { leaseId: lease, generationId: generation.workerGenerationId };
       return { startError };
     }
-    this.starts++;
     const started = {
       reader,
       worker,
@@ -113,7 +131,12 @@ export class BrowserWorkerSupervisor {
 
   async close(): Promise<void> {
     if (!this.active) return;
-    await this.active.worker.stop();
+    try {
+      await this.active.worker.stop();
+    } catch (stopError) {
+      if (isOwnershipUncertainError(stopError)) this.ownershipUncertain = true;
+      throw stopError;
+    }
     await this.ports.retire(this.active.generationId, this.active.reader);
     this.active = undefined;
   }
@@ -141,6 +164,7 @@ export function createBrowserWorkerSupervisor(
     leaseMs: number;
     allowedCameraIds: readonly string[];
     maximumStarts?: number;
+    initialRetiredGenerationId?: string;
   },
   capture: Pick<
     CameraBrowserUplinkService,
@@ -176,5 +200,6 @@ export function createBrowserWorkerSupervisor(
       launch,
     },
     camera.maximumStarts,
+    camera.initialRetiredGenerationId,
   );
 }
