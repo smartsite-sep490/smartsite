@@ -165,6 +165,7 @@ export function createBrowserWorkerSupervisor(
     allowedCameraIds: readonly string[];
     maximumStarts?: number;
     initialRetiredGenerationId?: string;
+    hostId?: string;
   },
   capture: Pick<
     CameraBrowserUplinkService,
@@ -173,20 +174,33 @@ export function createBrowserWorkerSupervisor(
   database: DataSource,
   launch: BrowserWorkerPorts['launch'],
 ): BrowserWorkerSupervisor {
-  const { siteId, cameraId, leaseMs, allowedCameraIds } = camera;
+  const { siteId, cameraId, leaseMs, allowedCameraIds, hostId } = camera;
+  if (
+    hostId !== undefined &&
+    (typeof hostId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(hostId))
+  )
+    throw new Error('Invalid browser worker host binding');
   const allowed = [...allowedCameraIds];
   return new BrowserWorkerSupervisor(
     {
       findLease: async () =>
-        (await capture.findAssignableBrowserLease(siteId, cameraId))?.leaseId ?? null,
+        (await capture.findAssignableBrowserLease(siteId, cameraId, hostId))?.leaseId ?? null,
       claimReader: (leaseId, secret, skipCurrentFrame) =>
-        capture.claimBrowserFrameReader(siteId, cameraId, leaseId, secret, skipCurrentFrame),
+        capture.claimBrowserFrameReader(
+          siteId,
+          cameraId,
+          leaseId,
+          secret,
+          skipCurrentFrame,
+          hostId,
+        ),
       issue: (leaseId, readerSecret, previousGenerationId) =>
         bootstrapBrowserWorkerGeneration(database, cameraId, allowed, leaseMs, {
           siteId,
           leaseId,
           readerSecret,
           previousGenerationId,
+          ...(hostId !== undefined ? { hostId } : {}),
         }),
       retire: async (generationId, reader) => {
         await revokeCameraWorkerGeneration(database, cameraId, allowed, generationId);

@@ -701,3 +701,144 @@ test('BrowserWorkerOwnershipUncertainError during launch skips retire, propagate
   assert.equal(await stopSupervisor.reconcile(), undefined);
   assert.deepEqual(stopCalls, ['issue:lease-stop', 'stop']);
 });
+
+test('createBrowserWorkerSupervisor validates and propagates optional hostId to find, claim, and bootstrap without breaking legacy omission', async () => {
+  const siteId = randomUUID();
+  const cameraId = randomUUID();
+  const leaseId = randomUUID();
+  const retiredId = randomUUID();
+  const observedFindHosts: Array<string | undefined> = [];
+  const observedClaimHosts: Array<string | undefined> = [];
+  const insertedParams: unknown[][] = [];
+
+  const mockCapture = {
+    findAssignableBrowserLease: async (_site: string, _camera: string, hostId?: string) => {
+      observedFindHosts.push(hostId);
+      return { siteId, cameraId, cameraExternalId: 'cam-dyn', leaseId };
+    },
+    claimBrowserFrameReader: async (
+      _site: string,
+      _camera: string,
+      _lease: string,
+      _secret: string,
+      _skip?: boolean,
+      hostId?: string,
+    ) => {
+      observedClaimHosts.push(hostId);
+      return true;
+    },
+    releaseBrowserFrameReader: async () => {},
+  } as unknown as Pick<
+    CameraBrowserUplinkService,
+    'findAssignableBrowserLease' | 'claimBrowserFrameReader' | 'releaseBrowserFrameReader'
+  >;
+
+  const createDb = (hasRetired = false) =>
+    ({
+      async transaction<T>(fn: (manager: EntityManager) => Promise<T>): Promise<T> {
+        let returnedOwner = !hasRetired;
+        const manager = {
+          getRepository(entity: unknown) {
+            if (entity === CameraEntity) {
+              return {
+                async findOne() {
+                  return { id: cameraId, siteId, type: 'ZONE', status: CameraStatus.ACTIVE };
+                },
+              };
+            }
+            if (entity === CameraWorkerGenerationEntity) {
+              return {
+                async findOneBy() {
+                  return { id: retiredId, cameraId, siteId, revokedAt: null };
+                },
+                create(input: Record<string, unknown>) {
+                  return input;
+                },
+                async update() {
+                  return { affected: 1 };
+                },
+              };
+            }
+            throw new Error(`Unexpected repo: ${String(entity)}`);
+          },
+          async query(sql: string, params?: unknown[]) {
+            if (sql.includes('FROM camera_worker_generation g')) {
+              if (!returnedOwner) {
+                returnedOwner = true;
+                return [
+                  {
+                    id: retiredId,
+                    streamSessionId: leaseId,
+                    readerDigest: '0'.repeat(64),
+                    browserHostId: 'edge-browser-a',
+                    revoked: true,
+                    route: null,
+                  },
+                ];
+              }
+              return [];
+            }
+            if (sql.includes('to_regclass')) return [{ installed: false }];
+            if (sql.includes('SELECT clock_timestamp() AS now')) return [{ now: new Date() }];
+            if (sql.includes('FROM camera_browser_uplink_frame')) return [{ leaseId }];
+            if (sql.includes('INSERT INTO camera_worker_generation')) {
+              insertedParams.push(params ?? []);
+              return [];
+            }
+            throw new Error(`Unexpected SQL: ${sql}`);
+          },
+        } as unknown as EntityManager;
+        return fn(manager);
+      },
+    }) as unknown as DataSource;
+
+  for (const invalidHost of ['', 'bad host!', 'x'.repeat(129)]) {
+    assert.throws(
+      () =>
+        createBrowserWorkerSupervisor(
+          {
+            siteId,
+            cameraId,
+            leaseMs: 60_000,
+            allowedCameraIds: [cameraId],
+            hostId: invalidHost,
+          },
+          mockCapture,
+          createDb(),
+          async () => ({ exited: new Promise(() => {}), stop: async () => {} }),
+        ),
+      /Invalid browser worker host binding/,
+    );
+  }
+
+  const assigned = createBrowserWorkerSupervisor(
+    {
+      siteId,
+      cameraId,
+      leaseMs: 60_000,
+      allowedCameraIds: [cameraId],
+      hostId: 'edge-browser-a',
+      initialRetiredGenerationId: retiredId,
+    },
+    mockCapture,
+    createDb(true),
+    async () => ({ exited: new Promise(() => {}), stop: async () => {} }),
+  );
+  await assigned.reconcile();
+  await assigned.close();
+
+  const legacy = createBrowserWorkerSupervisor(
+    { siteId, cameraId, leaseMs: 60_000, allowedCameraIds: [cameraId] },
+    mockCapture,
+    createDb(false),
+    async () => ({ exited: new Promise(() => {}), stop: async () => {} }),
+  );
+  await legacy.reconcile();
+  await legacy.close();
+
+  assert.deepEqual(observedFindHosts, ['edge-browser-a', undefined]);
+  assert.deepEqual(observedClaimHosts, ['edge-browser-a', undefined]);
+  assert.equal(insertedParams[0]?.length, 9);
+  assert.equal(insertedParams[0]?.at(-1), 'edge-browser-a');
+  assert.equal(insertedParams[1]?.length, 8);
+});

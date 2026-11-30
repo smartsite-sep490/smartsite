@@ -30,6 +30,7 @@ import { CameraStatus } from '../../database/entities/enums.js';
 import { UserRole } from '../../database/entities/user.entity.js';
 import { AuthService } from '../auth/auth.service.js';
 import { CameraConfigurationService } from './camera-configuration.service.js';
+import { sourceHostsSchema } from './camera-source-contract.js';
 import {
   BROWSER_READER_TTL_MS,
   CAMERA_SOURCE_OWNERSHIP_LOCK_SQL,
@@ -187,6 +188,40 @@ export class CameraBrowserUplinkService {
   private hasStaticPreviewSource(externalId: string): boolean {
     const sources = this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true });
     return Boolean(sources && Object.hasOwn(sources, externalId));
+  }
+
+  private configuredHosts(): readonly { id: string; siteIds: readonly string[] }[] {
+    if (this.config.get('SMARTSITE_AI_SOURCE_APPLY_ENABLED', { infer: true }) !== true) {
+      return [];
+    }
+    const raw = this.config.get('SMARTSITE_AI_SOURCE_HOSTS', { infer: true });
+    if (typeof raw !== 'string') return [];
+    try {
+      const hosts = sourceHostsSchema.parse(JSON.parse(raw));
+      if (new Set(hosts.map((host) => host.id)).size !== hosts.length) return [];
+      return hosts;
+    } catch {
+      return [];
+    }
+  }
+
+  private configuredHostIdsForSite(siteId: string): string[] {
+    const normalized = siteId.toLowerCase();
+    return this.configuredHosts()
+      .filter((host) => host.siteIds.some((id) => id.toLowerCase() === normalized))
+      .map((host) => host.id);
+  }
+
+  private hasConfiguredSiteHost(siteId: string, hostId: string): boolean {
+    if (typeof hostId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(hostId)) return false;
+    return this.configuredHostIdsForSite(siteId).includes(hostId);
+  }
+
+  private isStaticAllowedCamera(cameraId: string): boolean {
+    const normalized = cameraId.toLowerCase();
+    return (this.config.get('AI_CONFIGURATION_CAMERA_IDS', { infer: true }) ?? []).some(
+      (id) => id.toLowerCase() === normalized,
+    );
   }
 
   private async authorize(token: string, siteId: string, write: boolean) {
@@ -731,12 +766,13 @@ export class CameraBrowserUplinkService {
    * Resolve the current candidate for a trusted AI supervisor. This lookup does
    * not grant authority or expose the capture owner's identity or frame bytes.
    */
-  async findAssignableBrowserLease(siteId: string, cameraId: string) {
-    if (
-      !this.isEnabled() ||
-      !this.config.get('AI_CONFIGURATION_CAMERA_IDS', { infer: true }).includes(cameraId)
-    )
+  async findAssignableBrowserLease(siteId: string, cameraId: string, hostId?: string) {
+    if (!this.isEnabled()) return null;
+    if (hostId !== undefined) {
+      if (!this.hasConfiguredSiteHost(siteId, hostId)) return null;
+    } else if (!this.isStaticAllowedCamera(cameraId)) {
       return null;
+    }
 
     const [candidate] = await this.database.query<
       Array<{
@@ -761,9 +797,10 @@ export class CameraBrowserUplinkService {
     leaseId: string,
     secret: string,
     skipCurrentFrame = false,
+    hostId?: string,
   ) {
     if (!READER_SECRET_PATTERN.test(secret)) return false;
-    const candidate = await this.findAssignableBrowserLease(siteId, cameraId);
+    const candidate = await this.findAssignableBrowserLease(siteId, cameraId, hostId);
     if (candidate?.leaseId !== leaseId) return false;
     const nowMs = this.clock();
     const digest = createHash('sha256').update(secret).digest('hex');
@@ -824,16 +861,24 @@ export class CameraBrowserUplinkService {
     if (
       !READER_SECRET_PATTERN.test(secret) ||
       !Number.isSafeInteger(afterSequence) ||
-      afterSequence < 0 ||
-      !this.config.get('AI_CONFIGURATION_CAMERA_IDS', { infer: true }).includes(cameraId)
+      afterSequence < 0
     )
       return null;
-    return this.readFrame(
+    const readerDigest = createHash('sha256').update(secret).digest('hex');
+    if (this.isStaticAllowedCamera(cameraId)) {
+      return this.readFrame(siteId, cameraId, { leaseId, afterSequence }, readerDigest);
+    }
+    const hostIds = this.configuredHostIdsForSite(siteId);
+    if (hostIds.length === 0) return null;
+    const frame = await this.readFrame(
       siteId,
       cameraId,
       { leaseId, afterSequence },
-      createHash('sha256').update(secret).digest('hex'),
+      readerDigest,
+      hostIds,
     );
+    if (!frame || this.hasStaticPreviewSource(frame.cameraExternalId)) return null;
+    return frame;
   }
 
   /**
@@ -872,8 +917,13 @@ export class CameraBrowserUplinkService {
     cameraId: string,
     assigned?: { leaseId: string; afterSequence: number },
     readerDigest?: string,
+    requiredBrowserHostIds?: readonly string[],
   ): Promise<(FreshBrowserUplinkFrame & { cameraExternalId: string }) | null> {
-    const result = await this.queryActiveFreshFrame(siteId, cameraId, { assigned, readerDigest });
+    const result = await this.queryActiveFreshFrame(siteId, cameraId, {
+      assigned,
+      readerDigest,
+      requiredBrowserHostIds,
+    });
     return result.status === 'FRAME' ? result.frame : null;
   }
 
@@ -883,12 +933,48 @@ export class CameraBrowserUplinkService {
     options: {
       assigned?: { leaseId: string; afterSequence: number };
       readerDigest?: string;
+      requiredBrowserHostIds?: readonly string[];
       skipBytesIfMatch?: { leaseId: string; sequence: number };
     } = {},
   ): Promise<FreshBrowserUplinkPollResult> {
     if (!this.isEnabled()) return { status: 'UNAVAILABLE' };
     const nowMs = this.clock();
     const nowDate = new Date(nowMs);
+    const generationScopeSql =
+      options.requiredBrowserHostIds !== undefined
+        ? ` AND EXISTS (
+             SELECT 1
+             FROM camera_worker_generation g
+             WHERE g.camera_id = f.camera_id
+               AND g.site_id = f.site_id
+               AND g.stream_session_id = f.lease_id
+               AND g.is_current = true
+               AND g.revoked_at IS NULL
+               AND g.superseded_at IS NULL
+               AND g.issued_at <= clock_timestamp()
+               AND g.expires_at > clock_timestamp()
+               AND to_jsonb(g)->>'browser_reader_sha256' = $6
+               AND to_jsonb(g)->>'browser_host_id' = ANY($9::text[])
+               AND to_jsonb(g)->>'physical_host_id' IS NULL
+               AND to_jsonb(g)->>'physical_source_kind' IS NULL
+               AND to_jsonb(g)->>'physical_source_revision' IS NULL
+               AND to_jsonb(g)->>'physical_probe_receipt_id' IS NULL
+               AND to_jsonb(g)->>'physical_activation_command_id' IS NULL
+           )`
+        : '';
+    const params: unknown[] = [
+      cameraId,
+      siteId,
+      nowDate,
+      options.assigned?.leaseId ?? null,
+      options.assigned?.afterSequence ?? 0,
+      options.readerDigest ?? null,
+      options.skipBytesIfMatch?.leaseId ?? null,
+      options.skipBytesIfMatch?.sequence ?? 0,
+    ];
+    if (options.requiredBrowserHostIds !== undefined) {
+      params.push([...options.requiredBrowserHostIds]);
+    }
     const rows = (await this.database.query(
       `SELECT f.lease_id, f.sequence, f.captured_at, c.external_id AS camera_external_id,
          CASE WHEN f.lease_id = $7::uuid AND f.sequence <= $8::bigint THEN NULL ELSE f.width END AS width,
@@ -897,17 +983,8 @@ export class CameraBrowserUplinkService {
        ${READABLE_BROWSER_FRAME_SQL}
        AND ($4::uuid IS NULL OR f.lease_id = $4)
        AND f.sequence > $5::bigint
-       AND ($6::text IS NULL OR (f.reader_secret_sha256 = $6 AND f.reader_expires_at > $3 AND f.sequence > f.reader_after_sequence))`,
-      [
-        cameraId,
-        siteId,
-        nowDate,
-        options.assigned?.leaseId ?? null,
-        options.assigned?.afterSequence ?? 0,
-        options.readerDigest ?? null,
-        options.skipBytesIfMatch?.leaseId ?? null,
-        options.skipBytesIfMatch?.sequence ?? 0,
-      ],
+       AND ($6::text IS NULL OR (f.reader_secret_sha256 = $6 AND f.reader_expires_at > $3 AND f.sequence > f.reader_after_sequence))${generationScopeSql}`,
+      params,
     )) as (Pick<
       UplinkRow,
       'lease_id' | 'sequence' | 'width' | 'height' | 'captured_at' | 'jpeg_bytes'
