@@ -65,3 +65,43 @@ confirm the Cloud Run service template `MF06_CUTOVER_MANIFEST_SHA256` matches
 `infra/releases/mf06-reviewed-manifest.json`, without gating on old serving
 revision readiness or leaking runtime environment values. Candidate readiness
 checks stay enforced in `promote` before shifting traffic.
+
+## Camera assignment 3-file release inventory proposal
+
+This inventory replacement proposal references immutable source commit
+`bbc4ecd48b2243acb9835a72844df0feccee9969` and updates only the three canonical
+camera source/runtime pin pairs already tracked in
+`mf06-reviewed-manifest.json`:
+
+- `apps/backend/src/modules/cameras/camera-configuration-acknowledgement.ts` and
+  `modules/cameras/camera-configuration-acknowledgement.js`
+- `apps/backend/src/modules/cameras/camera-configuration.service.ts` and
+  `modules/cameras/camera-configuration.service.js`
+- `apps/backend/src/modules/cameras/camera-event-admission.service.ts` and
+  `modules/cameras/camera-event-admission.service.js`
+
+Inside `writerReview`, the 105-method / 40-file closure,
+`sourceRegistryHash`, `sourceIndexSha256`, and all 97 unrelated writer rows
+(including separate attendance inventory rows) remain unchanged. Within the 8
+rows across the 3 camera files, all 6 protected `CameraConfigurationService`
+writer method bodies keep identical `methodBodySha256` digests (with refreshed
+`fileSha256`), while the 2 modified `OUTSIDE_MASK` bodies
+(`recordCameraConfigurationAcknowledgement` and
+`CameraEventAdmissionService.check`) record updated `methodBodySha256` digests
+computed with the exact existing TypeScript AST printer convention
+(`ts.createPrinter({ newLine: ts.NewLineKind.LineFeed, removeComments: true })`).
+Independent 3-file writer delta review confirmed protected authority writes are
+unchanged, new assigned ACK / generation scope / browser reader checks fail
+closed, and no identity or permission model changes were introduced.
+
+The other 103 source and 103 runtime pins (206 unaffected pins) remain
+unchanged. Other authors' new or unpinned helper/source/browser-uplink/dispatch
+modules are intentionally not added to the cutover pin list, and no new review
+approval flags are added or forced to `true`.
+
+This diff is a proposed replacement inventory only: a passing packager or
+container compile check does not grant operational approval, merge clearance,
+or runtime epoch activation. **Tuan / human release review** before merge and a
+**canonical epoch rollover** (updating all `MF06_CUTOVER_*` settings together
+with the actual previous epoch without weakening Cloud Run guards) remain
+required before deployment.
