@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import type { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -606,9 +607,12 @@ test('CameraBrowserWorkerRuntime supports wildcard all-sites discovery, keeps re
 
   const database = {
     createQueryRunner(): QueryRunner {
+      const client = Object.assign(new EventEmitter(), { processID: 42 });
       return {
+        databaseConnection: client,
         async connect() {},
         async query(sql: string, params: unknown[] = []) {
+          if (sql.includes('pg_backend_pid()')) return [{ pid: 42 }];
           state.queries.push({ sql, params });
           if (sql.includes('pg_try_advisory_lock')) {
             assert.equal(sql.includes(BROWSER_DISPATCH_LOCK_SQL), true);

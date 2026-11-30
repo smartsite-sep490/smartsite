@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import type { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
@@ -178,12 +179,15 @@ function createRuntimeHarness() {
   const database = {
     query: runQuery,
     createQueryRunner(): QueryRunner {
+      const client = Object.assign(new EventEmitter(), { processID: 42 });
       return {
+        databaseConnection: client,
         async connect() {},
         async startTransaction() {
           state.runnerStartsTx += 1;
         },
-        query: runQuery,
+        query: (sql: string, params: unknown[] = []) =>
+          sql.includes('pg_backend_pid()') ? Promise.resolve([{ pid: 42 }]) : runQuery(sql, params),
         async release() {
           state.runnerReleases += 1;
         },
@@ -1189,8 +1193,10 @@ test('pre-issuance findLease/claimReader DB failures do not permanently fence an
       },
       createQueryRunner: () =>
         ({
+          databaseConnection: Object.assign(new EventEmitter(), { processID: 42 }),
           async connect() {},
           async query(sql: string, params: unknown[] = []) {
+            if (sql.includes('pg_backend_pid()')) return [{ pid: 42 }];
             const cam = String(params[0]);
             if (sql.includes('pg_try_advisory_lock')) {
               state.heldLocks.add(cam);
@@ -1341,8 +1347,10 @@ test('lock.release errors never invent UNRESOLVED_ISSUANCE, lock denial enters c
     },
     createQueryRunner: () =>
       ({
+        databaseConnection: Object.assign(new EventEmitter(), { processID: 42 }),
         async connect() {},
         async query(sql: string, params: unknown[] = []) {
+          if (sql.includes('pg_backend_pid()')) return [{ pid: 42 }];
           const cam = String(params[0] ?? '');
           if (sql.includes('pg_try_advisory_lock')) {
             lockAcquires += 1;
