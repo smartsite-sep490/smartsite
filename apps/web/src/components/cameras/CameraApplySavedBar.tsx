@@ -60,10 +60,10 @@ function CameraApplySavedBarView({
   const {
     hosts,
     hostAccessDenied,
-    availableHosts,
-    hostId,
-    host,
-    caps,
+    resumableHosts,
+    resumeHostId,
+    resumeHost,
+    resumeCaps,
     selectHostId,
     resuming,
     revoked,
@@ -77,14 +77,11 @@ function CameraApplySavedBarView({
   }
 
   const supportsResumeOnSelected = Boolean(
-    host?.available && caps?.configurationResumeSupported === true,
+    resumeHost?.available && resumeCaps?.configurationResumeSupported === true,
   );
-  const hasMultipleAvailableHosts = availableHosts.length > 1;
-  const anyAvailableHostSupportsResume = availableHosts.some(
-    (entry) => entry.capabilities?.configurationResumeSupported === true,
-  );
+  const hasMultipleResumableHosts = resumableHosts.length > 1;
 
-  if (!supportsResumeOnSelected && !(hasMultipleAvailableHosts && anyAvailableHostSupportsResume)) {
+  if (!supportsResumeOnSelected && !hasMultipleResumableHosts) {
     return null;
   }
 
@@ -116,14 +113,14 @@ function CameraApplySavedBarView({
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {hasMultipleAvailableHosts && (
+          {hasMultipleResumableHosts && (
             <details
               data-testid="camera-apply-host-details"
               className="group relative min-w-0 text-xs text-slate-700"
             >
               <summary className="inline-flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
                 <span>{t('cameraSource.connectionDetailsToggle')}</span>
-                {!hostId && (
+                {!resumeHostId && (
                   <span className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.25 text-[11px] font-semibold text-amber-900">
                     {t('cameraSource.connectionDetailsNeeded')}
                   </span>
@@ -139,13 +136,13 @@ function CameraApplySavedBarView({
                 <select
                   id={hostSelectId}
                   aria-label={t('cameraSource.host')}
-                  value={hostId}
+                  value={resumeHostId}
                   disabled={blocked}
                   onChange={(event) => selectHostId(event.target.value)}
                   className={`${CAMERA_FIELD_STYLES.input} min-h-8 py-1 text-xs`}
                 >
                   <option value="">{t('cameraSource.chooseHost')}</option>
-                  {availableHosts.map((entry) => (
+                  {resumableHosts.map((entry) => (
                     <option key={entry.id} value={entry.id}>
                       {entry.label}
                     </option>

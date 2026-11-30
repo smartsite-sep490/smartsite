@@ -59,6 +59,13 @@ To reproduce Linux runtime bytes before packaging a reviewed replacement, build
 the Backend Dockerfile's `compile` target. The default final image still goes
 through the `build` stage and the complete production release verifier.
 
+Before Docker build and push, `cloudbuild.backend.yaml` runs
+`infra/cloud-run-release.sh preflight` to skip superseded trigger builds and
+confirm the Cloud Run service template `MF06_CUTOVER_MANIFEST_SHA256` matches
+`infra/releases/mf06-reviewed-manifest.json`, without gating on old serving
+revision readiness or leaking runtime environment values. Candidate readiness
+checks stay enforced in `promote` before shifting traffic.
+
 ## Proposed owner URL and default migration replacement
 
 The current branch proposes source commit

@@ -138,6 +138,9 @@ const en = {
   'cameraSource.agentUnavailableHeading': 'Camera processing service is currently unreachable',
   'cameraSource.agentUnavailableBody':
     'Check the network connection or try checking again in a moment.',
+  'cameraSource.browserAlternativeNote':
+    'Physical RTSP, USB, and recorded sources require a reachable trusted processing host authorized for this camera. To stream immediately from this browser device instead, switch to This browser camera.',
+  'cameraSource.switchToBrowserCamera': 'Use this browser camera',
   'cameraSource.technicalDetailsToggle': 'Technical details',
   'cameraSource.reasonShort.CAMERA_UNBOUND': 'not assigned',
   'cameraSource.reasonShort.AGENT_UNAVAILABLE': 'unreachable',
@@ -341,6 +344,9 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.agentUnavailableHeading': 'Hiện chưa truy cập được dịch vụ xử lý camera',
   'cameraSource.agentUnavailableBody':
     'Hãy kiểm tra kết nối mạng hoặc thử kiểm tra lại sau ít phút.',
+  'cameraSource.browserAlternativeNote':
+    'Nguồn RTSP, USB và video mẫu cần một máy xử lý đáng tin cậy truy cập được và đã được cấp phép cho camera này. Để phát ngay từ thiết bị trình duyệt này mà không cần gán máy xử lý, hãy chuyển sang Camera trên máy này.',
+  'cameraSource.switchToBrowserCamera': 'Dùng camera trên máy này',
   'cameraSource.technicalDetailsToggle': 'Chi tiết kỹ thuật',
   'cameraSource.reasonShort.CAMERA_UNBOUND': 'chưa gán nguồn',
   'cameraSource.reasonShort.AGENT_UNAVAILABLE': 'chưa truy cập được',

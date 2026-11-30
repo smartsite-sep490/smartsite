@@ -1,4 +1,15 @@
 steps:
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    id: preflight
+    entrypoint: bash
+    args: [infra/cloud-run-release.sh, preflight]
+    env:
+      - PROJECT_ID=${PROJECT_ID}
+      - REGION=${_REGION}
+      - SERVICE=${_SERVICE}
+      - GIT_SHA=${COMMIT_SHA}
+      - BUILD_ID=${BUILD_ID}
+
   - name: gcr.io/cloud-builders/docker
     id: build
     args:
