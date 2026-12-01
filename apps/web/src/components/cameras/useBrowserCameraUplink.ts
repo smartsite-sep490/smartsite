@@ -105,7 +105,8 @@ export function useBrowserCameraUplink({
   const streamRef = useRef<MediaStream | null>(null);
   const trackEndedListenerRef = useRef<(() => void) | null>(null);
   const leaseRef = useRef<BrowserCameraUplinkStartResponse | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const httpFallbackEpochRef = useRef(0);
   const continuousStreamRef = useRef<BrowserCameraContinuousStreamSession | null>(null);
   const continuousLoopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const continuousUpgradeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -150,8 +151,9 @@ export function useBrowserCameraUplink({
     };
   }, [supported, canWrite, cameraInactive]);
   const clearTimerAndAbort = useCallback(() => {
+    httpFallbackEpochRef.current += 1;
     if (timerRef.current !== null) {
-      clearInterval(timerRef.current);
+      clearTimeout(timerRef.current);
       timerRef.current = null;
     }
     if (continuousLoopTimerRef.current !== null) {
@@ -376,7 +378,7 @@ export function useBrowserCameraUplink({
           }
           if (err.code === 'RATE_LIMITED' || err.status === 429) {
             setIssue('RATE_LIMITED');
-            return;
+            return true;
           }
         }
         setIssue('UPLOAD_FAILED');
@@ -571,8 +573,9 @@ export function useBrowserCameraUplink({
           continuousStreamRef.current = null;
           oldStream.close();
         }
+        const fallbackEpoch = ++httpFallbackEpochRef.current;
         if (timerRef.current !== null) {
-          clearInterval(timerRef.current);
+          clearTimeout(timerRef.current);
           timerRef.current = null;
         }
         abortRef.current?.abort();
@@ -580,11 +583,37 @@ export function useBrowserCameraUplink({
         inFlightRef.current = false;
         setTransportMode('http-fallback');
         setIntervalMs(effectiveInterval);
-        // Push first frame immediately, then maintain bounded cadence with 1-in-flight backpressure.
-        void pushSingleFrame(generation, started);
-        timerRef.current = setInterval(() => {
-          void pushSingleFrame(generation, started);
-        }, effectiveInterval);
+        const isCurrentHttpFallback = () =>
+          generation === generationRef.current &&
+          leaseRef.current?.leaseId === started.leaseId &&
+          continuousStreamRef.current === null &&
+          fallbackEpoch === httpFallbackEpochRef.current &&
+          eligibleRef.current;
+        const captureNext = async () => {
+          if (!isCurrentHttpFallback()) return;
+          const captureStartedAt = performance.now();
+          // Keep counting missed capture slots while I/O is pending, without queuing frames.
+          const countMissedSlot = () => {
+            if (!isCurrentHttpFallback()) return;
+            setFramesDropped((count) => count + 1);
+            timerRef.current = setTimeout(countMissedSlot, effectiveInterval);
+          };
+          timerRef.current = setTimeout(countMissedSlot, effectiveInterval);
+          const rateLimited = await pushSingleFrame(generation, started);
+          if (!isCurrentHttpFallback()) return;
+          if (timerRef.current !== null) {
+            clearTimeout(timerRef.current);
+            timerRef.current = null;
+          }
+          // Slow uploads resume with a fresh capture; a 429 retains a full cadence cooldown.
+          const delay = rateLimited
+            ? effectiveInterval
+            : Math.ceil(Math.max(0, effectiveInterval - (performance.now() - captureStartedAt)));
+          timerRef.current = setTimeout(() => {
+            void captureNext();
+          }, delay);
+        };
+        void captureNext();
       };
 
       const handleContinuousStreamFailure = async (
@@ -674,8 +703,9 @@ export function useBrowserCameraUplink({
           session.close();
           return;
         }
+        httpFallbackEpochRef.current += 1;
         if (timerRef.current !== null) {
-          clearInterval(timerRef.current);
+          clearTimeout(timerRef.current);
           timerRef.current = null;
         }
         if (continuousUpgradeTimerRef.current !== null) {
@@ -1045,9 +1075,10 @@ export function useBrowserCameraUplink({
       const wasActive =
         leaseRef.current !== null || streamRef.current !== null || startingRef.current;
       generationRef.current += 1;
+      httpFallbackEpochRef.current += 1;
       startingRef.current = false;
       if (timerRef.current !== null) {
-        clearInterval(timerRef.current);
+        clearTimeout(timerRef.current);
         timerRef.current = null;
       }
       if (continuousLoopTimerRef.current !== null) {
