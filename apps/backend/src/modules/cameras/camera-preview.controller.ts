@@ -1,5 +1,9 @@
 import { Controller, Get, Header, Query, Param, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  parseOptInOverlayMetadataVersion,
+  type CameraOverlayMetadataVersion,
+} from '@smartsite/contracts/camera-preview';
 import type { Request, Response } from 'express';
 import { invalid } from '../../common/configuration/commands.js';
 import { pagination } from '../../common/http/pagination.js';
@@ -75,8 +79,23 @@ export class CameraPreviewController {
     @Param('siteId') siteId: string,
     @Param('cameraId') cameraId: string,
   ) {
-    if (Object.keys(request.query).length !== 0)
-      invalid('Camera stream accepts no query configuration');
+    const queryKeys = Object.keys(request.query);
+    if (queryKeys.length > 0 && (queryKeys.length !== 1 || queryKeys[0] !== 'metadataVersion')) {
+      invalid(
+        queryKeys.includes('metadataVersion')
+          ? 'Camera stream accepts only optional metadataVersion query configuration'
+          : 'Camera stream accepts no query configuration',
+      );
+    }
+    let overlayVersion: CameraOverlayMetadataVersion | null = null;
+    if (queryKeys.length === 1) {
+      try {
+        overlayVersion = parseOptInOverlayMetadataVersion(request.query.metadataVersion);
+      } catch {
+        invalid('Unsupported camera stream query configuration');
+      }
+      if (overlayVersion === null) invalid('Unsupported camera stream query configuration');
+    }
     const controller = new AbortController();
     const abort = () => controller.abort();
     request.on('aborted', abort);
@@ -86,6 +105,7 @@ export class CameraPreviewController {
       siteId,
       cameraId,
       controller.signal,
+      overlayVersion === null ? undefined : { overlayVersion },
     );
     try {
       // Keep normal HTTP error handling until the first scoped, fresh frame is available.

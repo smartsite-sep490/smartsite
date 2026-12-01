@@ -1090,3 +1090,336 @@ test('legacy STATIC applies only when no physical assignment ownership exists, f
     await stream.return(undefined);
   }
 });
+
+function assignedOverlayPacket(
+  overrides: Partial<{
+    sourceKind: string;
+    overlayVersion: number;
+    cameraExternalId: string;
+    sessionId: string;
+    sequenceNumber: string;
+    capturedAt: string;
+    detections: unknown[];
+  }> = {},
+) {
+  return {
+    type: 'overlay-metadata',
+    overlayVersion: 1,
+    sourceKind: 'LIVE',
+    cameraExternalId: EXT_ID,
+    sessionId: SESSION_1,
+    sequenceNumber: '1',
+    capturedAt: new Date(Date.now() - 100).toISOString(),
+    width: 120,
+    height: 80,
+    zonePolygons: [],
+    detections: [],
+    zoneDetections: [],
+    ...overrides,
+  };
+}
+
+function assignedMediaPacket(
+  overrides: Partial<{
+    cameraExternalId: string;
+    sessionId: string;
+    sequenceNumber: string;
+    capturedAt: string;
+  }> = {},
+) {
+  return {
+    type: 'media-frame',
+    mediaVersion: 1,
+    cameraExternalId: EXT_ID,
+    sessionId: SESSION_1,
+    sequenceNumber: '1',
+    capturedAt: new Date(Date.now() - 100).toISOString(),
+    width: 120,
+    height: 80,
+    imageDataUrl: JPEG_DATA_URL,
+    ...overrides,
+  };
+}
+
+test('assigned source video-stream with metadataVersion=1 preserves X-SmartSite-Camera-Id, X-SmartSite-Worker-Generation, and session pinning for media + overlay', async () => {
+  const h = createAssignedRoutingHarness();
+  const m1 = assignedMediaPacket({ sequenceNumber: '1' });
+  const o1 = assignedOverlayPacket({ sessionId: SESSION_1.toUpperCase(), sequenceNumber: '1' });
+  const m2 = assignedMediaPacket({ sequenceNumber: '2' });
+  const o2 = assignedOverlayPacket({ sequenceNumber: '2' });
+  const encoder = new TextEncoder();
+
+  h.setFetch(async (input, init) => {
+    const headers = Object.fromEntries(new Headers(init?.headers).entries());
+    h.state.fetchCalls.push({ url: String(input), headers });
+    const lines = [m1, o1, m2, o2].map((p) => encoder.encode(JSON.stringify(p) + '\n'));
+    let i = 0;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        pull(ctrl) {
+          if (i < lines.length) {
+            ctrl.enqueue(lines[i++]!);
+            return;
+          }
+          ctrl.close();
+        },
+      }),
+      {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/x-ndjson',
+          'X-SmartSite-Worker-Generation': GEN_1,
+        },
+      },
+    );
+  });
+
+  const packets = [];
+  for await (const packet of h.previewService.video('token', SITE_A, CAMERA_ID, undefined, {
+    overlayVersion: 1,
+  })) {
+    packets.push(packet);
+  }
+  assert.equal(packets.length, 4);
+  assert.equal(packets[0]?.type, 'media-frame');
+  assert.equal(packets[1]?.type, 'overlay-metadata');
+  assert.equal(packets[2]?.sequenceNumber, '2');
+  assert.equal(packets[3]?.sequenceNumber, '2');
+  assert.equal(h.state.fetchCalls.length, 1);
+  assert.equal(
+    h.state.fetchCalls[0]?.url,
+    `http://127.0.0.1:62035/v1/realtime/video-stream?cameraExternalId=${EXT_ID}&metadataVersion=1`,
+  );
+  assert.equal(h.state.fetchCalls[0]?.headers['x-smartsite-camera-id'], CAMERA_ID);
+});
+
+test('assigned source video-stream fails closed on wrong/stale/ahead/oversized/REPLAY overlay, wrong generation header, and mid-stream generation/source changes', async () => {
+  const encoder = new TextEncoder();
+
+  // Wrong generation header on opted-in assigned stream -> 503 before yielding
+  {
+    const h = createAssignedRoutingHarness();
+    h.setFetch(
+      async () =>
+        new Response(`${JSON.stringify(assignedMediaPacket())}\n`, {
+          headers: {
+            'Content-Type': 'application/x-ndjson',
+            'X-SmartSite-Worker-Generation': GEN_2,
+          },
+        }),
+    );
+    await assert.rejects(
+      h.previewService.video('token', SITE_A, CAMERA_ID, undefined, { overlayVersion: 1 }).next(),
+      isHttpStatus(503),
+    );
+  }
+
+  // Bad overlay packets on assigned opted-in stream fail closed 503
+  const bigLabel = 'X'.repeat(120);
+  const oversizedOverlay = assignedOverlayPacket({
+    sequenceNumber: '1',
+    detections: Array.from({ length: 120 }, (_, i) => ({
+      trackId: i + 1,
+      confidence: 0.9,
+      active: true,
+      label: bigLabel,
+      boundingBox: { x1: 0.1, y1: 0.1, x2: 0.3, y2: 0.4, coordinateSpace: 'NORMALIZED_0_1' },
+      ppeStatus: { HARD_HAT: 'PRESENT', SAFETY_VEST: 'PRESENT' },
+      alertState: 'COMPLIANT',
+    })),
+  });
+
+  for (const scenario of [
+    [assignedMediaPacket({ sequenceNumber: '1' }), assignedOverlayPacket({ sessionId: SESSION_2 })],
+    [assignedOverlayPacket({ sequenceNumber: '1' })],
+    [
+      assignedMediaPacket({ sequenceNumber: '1' }),
+      assignedOverlayPacket({ sequenceNumber: '2' }),
+    ],
+    [
+      assignedMediaPacket({ sequenceNumber: '1' }),
+      assignedOverlayPacket({ sourceKind: 'REPLAY' }),
+    ],
+    [
+      assignedMediaPacket({ sequenceNumber: '1' }),
+      assignedOverlayPacket({ capturedAt: new Date(Date.now() - 2500).toISOString() }),
+    ],
+    [assignedMediaPacket({ sequenceNumber: '1' }), oversizedOverlay],
+  ]) {
+    const h = createAssignedRoutingHarness();
+    let cancelled = false;
+    h.setFetch(async () => {
+      const encoded = scenario.map((pkt) => encoder.encode(JSON.stringify(pkt) + '\n'));
+      let idx = 0;
+      return new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            pull(ctrl) {
+              if (idx < encoded.length) {
+                ctrl.enqueue(encoded[idx++]!);
+                return;
+              }
+              ctrl.close();
+            },
+            cancel() {
+              cancelled = true;
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/x-ndjson',
+            'X-SmartSite-Worker-Generation': GEN_1,
+          },
+        },
+      );
+    });
+    const stream = h.previewService.video('token', SITE_A, CAMERA_ID, undefined, {
+      overlayVersion: 1,
+    });
+    const received = [];
+    await assert.rejects(async () => {
+      for await (const pkt of stream) received.push(pkt);
+    }, isHttpStatus(503));
+    assert.equal(received.length, scenario.length === 1 ? 0 : 1);
+    assert.equal(cancelled, true);
+  }
+
+  // Legacy assigned call (omitting options) rejects unnegotiated overlay-metadata with 503
+  {
+    const h = createAssignedRoutingHarness();
+    h.setFetch(async () => {
+      const encoded = [
+        encoder.encode(`${JSON.stringify(assignedMediaPacket({ sequenceNumber: '1' }))}\n`),
+        encoder.encode(`${JSON.stringify(assignedOverlayPacket({ sequenceNumber: '1' }))}\n`),
+      ];
+      let idx = 0;
+      return new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            pull(ctrl) {
+              if (idx < encoded.length) {
+                ctrl.enqueue(encoded[idx++]!);
+                return;
+              }
+              ctrl.close();
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+        {
+          headers: {
+            'Content-Type': 'application/x-ndjson',
+            'X-SmartSite-Worker-Generation': GEN_1,
+          },
+        },
+      );
+    });
+    const legacyStream = h.previewService.video('token', SITE_A, CAMERA_ID);
+    const first = await legacyStream.next();
+    assert.equal(first.done, false);
+    assert.equal(first.value?.type, 'media-frame');
+    await assert.rejects(legacyStream.next(), isHttpStatus(503));
+  }
+
+  // Mid-stream generation revocation, replacement, host switch, and auth revocation before overlay packet
+  for (const mutation of ['gen_revoked', 'gen_replaced', 'host_switched', 'auth_revoked'] as const) {
+    const h = createAssignedRoutingHarness();
+    h.setFetch(
+      async () =>
+        new Response(
+          `${JSON.stringify(assignedMediaPacket({ sequenceNumber: '1' }))}\n${JSON.stringify(assignedOverlayPacket({ sequenceNumber: '1' }))}\n`,
+          {
+            headers: {
+              'Content-Type': 'application/x-ndjson',
+              'X-SmartSite-Worker-Generation': GEN_1,
+            },
+          },
+        ),
+    );
+    const stream = h.previewService.video('token', SITE_A, CAMERA_ID, undefined, {
+      overlayVersion: 1,
+    });
+    const first = await stream.next();
+    assert.equal(first.done, false);
+    assert.equal(first.value?.type, 'media-frame');
+
+    if (mutation === 'gen_revoked') {
+      h.state.generationRow = null;
+    } else if (mutation === 'gen_replaced') {
+      h.state.generationRow = {
+        generationId: GEN_2,
+        streamSessionId: SESSION_2,
+        hostId: 'edge-a',
+        active: true,
+      };
+    } else if (mutation === 'host_switched') {
+      h.state.generationRow = {
+        generationId: GEN_1,
+        streamSessionId: SESSION_1,
+        hostId: 'edge-b',
+        active: true,
+      };
+    } else if (mutation === 'auth_revoked') {
+      h.state.revoked = true;
+    }
+
+    await assert.rejects(stream.next(), (error: unknown) => {
+      if (mutation === 'auth_revoked') return error instanceof UnauthorizedException;
+      return error instanceof PublicHttpException && error.getStatus() === 503;
+    });
+  }
+
+  // Static stream with metadataVersion=1 fails closed 503 if physical assignment takes over mid-stream before overlay
+  {
+    const h = createAssignedRoutingHarness();
+    h.state.generationRow = null;
+    h.state.previewSources = { [EXT_ID]: 'http://127.0.0.1:8001' };
+    h.setFetch(
+      async () =>
+        new Response(
+          `${JSON.stringify(assignedMediaPacket({ sessionId: SESSION_2, sequenceNumber: '1' }))}\n${JSON.stringify(assignedOverlayPacket({ sessionId: SESSION_2, sequenceNumber: '1' }))}\n`,
+          { headers: { 'Content-Type': 'application/x-ndjson' } },
+        ),
+    );
+    const stream = h.previewService.video('token', SITE_A, CAMERA_ID, undefined, {
+      overlayVersion: 1,
+    });
+    const first = await stream.next();
+    assert.equal(first.done, false);
+    h.state.generationRow = {
+      generationId: GEN_1,
+      streamSessionId: SESSION_1,
+      hostId: 'edge-a',
+      active: true,
+    };
+    await assert.rejects(stream.next(), isHttpStatus(503));
+  }
+
+  // Unassigned browser-uplink fallback with metadataVersion=1 yields raw media-frame only, rejects invalid options with 400
+  {
+    const h = createAssignedRoutingHarness();
+    h.state.browserUplinkEnabled = true;
+    h.state.generationRow = null;
+    h.state.browserFrameActive = true;
+
+    await assert.rejects(
+      h.previewService.video('token', SITE_A, CAMERA_ID, undefined, { overlayVersion: 2 }).next(),
+      isHttpStatus(400),
+    );
+
+    const abort = new AbortController();
+    const stream = h.previewService.video('token', SITE_A, CAMERA_ID, abort.signal, {
+      overlayVersion: 1,
+    });
+    const f1 = await stream.next();
+    assert.equal(f1.done, false);
+    assert.equal(f1.value?.type, 'media-frame');
+    assert.equal(f1.value?.sessionId, BROWSER_LEASE);
+    assert.equal(h.state.fetchCalls.length, 0);
+    abort.abort();
+    await stream.return(undefined);
+  }
+});
