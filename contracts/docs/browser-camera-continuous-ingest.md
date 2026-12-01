@@ -86,4 +86,6 @@ Capturing Browser (MediaStream, 1-in-flight ~15 FPS)
 ## 4. Rollout & Rollback Safety
 
 - Canonical contract merges in `smartsite` first, then AI vendoring/alignment (`smartsite-ai`), then Backend deploy, then Web deploy.
-- Because continuous WSS is strictly opt-in with automatic fallback to `POST /browser-uplink/frames`, each layer rolls back independently with zero DB migrations.
+- Unsupported continuous WSS ingest falls back to `POST /browser-uplink/frames`; this does not imply that an old AI host supports the separate `metadataVersion=1` video negotiation.
+- Deploy a compatible AI host before enabling the new Web monitoring path. If rolling back to an AI host without overlay metadata support, roll back the Web consumer first (or verify an explicitly tested raw-only fallback). Unsupported metadata negotiation fails closed; do not promise an independent AI-only rollback with the new consumer still active.
+- No database migration is needed for this transport. Assignment/reader renewal uses fresh, scoped frame metadata, while database pixel reads still require non-null JPEG bytes. A metadata heartbeat must never make a previous HTTP JPEG appear fresh.
