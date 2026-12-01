@@ -106,6 +106,9 @@ function createAssignedRoutingHarness() {
     browserFrameCapturedAtMs: nowMs,
     authCalls: 0,
     cameraReads: 0,
+    onAuthenticate: undefined as ((authCallNumber: number) => Promise<void> | void) | undefined,
+    onCameraGet: undefined as ((cameraReadNumber: number) => Promise<void> | void) | undefined,
+    onGenerationQuery: undefined as (() => Promise<void> | void) | undefined,
     dbQueries: [] as Array<{ sql: string; params: unknown[] }>,
     fetchCalls: [] as Array<{ url: string; headers: Record<string, string> }>,
   };
@@ -205,6 +208,8 @@ function createAssignedRoutingHarness() {
   const auth = {
     async authenticate() {
       state.authCalls++;
+      const hook = state.onAuthenticate?.(state.authCalls);
+      if (hook) await hook;
       if (state.revoked) throw new UnauthorizedException();
       return {
         sessionId: '77777777-7777-4777-8777-777777777777',
@@ -224,6 +229,8 @@ function createAssignedRoutingHarness() {
   const cameras = {
     async get() {
       state.cameraReads++;
+      const hook = state.onCameraGet?.(state.cameraReads);
+      if (hook) await hook;
       return { ...state.camera };
     },
   } as unknown as CameraConfigurationService;
@@ -254,6 +261,8 @@ function createAssignedRoutingHarness() {
         assert.equal(sql.includes('credential_sha256'), false);
         assert.equal(/\bto_jsonb\(g\)\s*(,|FROM|AS\b)/i.test(sql), false);
         assert.equal(sql.includes("to_jsonb(g)->>'physical_host_id' IS NOT NULL"), true);
+        const hook = state.onGenerationQuery?.();
+        if (hook) await hook;
         if (state.dbQueryThrows) {
           throw new Error('simulated db failure with secret-row-payload');
         }
@@ -1421,5 +1430,202 @@ test('assigned source video-stream fails closed on wrong/stale/ahead/oversized/R
     assert.equal(h.state.fetchCalls.length, 0);
     abort.abort();
     await stream.return(undefined);
+  }
+});
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function pullNdjsonStreamResponse(
+  chunks: readonly unknown[],
+  options: { headers?: Record<string, string>; onCancel?: () => void } = {},
+): Response {
+  const encoder = new TextEncoder();
+  const encoded = chunks.map((chunk) => encoder.encode(`${JSON.stringify(chunk)}\n`));
+  let index = 0;
+  return new Response(
+    new ReadableStream<Uint8Array>(
+      {
+        pull(ctrl) {
+          if (index < encoded.length) {
+            ctrl.enqueue(encoded[index++]!);
+            return;
+          }
+          ctrl.close();
+        },
+        cancel() {
+          options.onCancel?.();
+        },
+      },
+      { highWaterMark: 0 },
+    ),
+    {
+      headers: {
+        'Content-Type': 'application/x-ndjson',
+        ...options.headers,
+      },
+    },
+  );
+}
+
+test('assigned source per-packet recheck overlaps independent DB/auth lookups and cuts packet latency without caching', async () => {
+  const h = createAssignedRoutingHarness();
+  let inFlight = 0;
+  let maxConcurrent = 0;
+  let measureLoop = false;
+  let loopStartedAt = 0;
+  let authCallsAtFetch = 0;
+  let cameraReadsAtFetch = 0;
+
+  const trackIo = async () => {
+    if (!measureLoop) return;
+    inFlight += 1;
+    maxConcurrent = Math.max(maxConcurrent, inFlight);
+    try {
+      await delay(80);
+    } finally {
+      inFlight -= 1;
+    }
+  };
+
+  h.state.onAuthenticate = trackIo;
+  h.state.onCameraGet = trackIo;
+  h.state.onGenerationQuery = trackIo;
+
+  h.setFetch(async () => {
+    measureLoop = true;
+    authCallsAtFetch = h.state.authCalls;
+    cameraReadsAtFetch = h.state.cameraReads;
+    loopStartedAt = Date.now();
+    return pullNdjsonStreamResponse(
+      [
+        assignedMediaPacket({ sequenceNumber: '1' }),
+        assignedOverlayPacket({ sequenceNumber: '1' }),
+      ],
+      { headers: { 'X-SmartSite-Worker-Generation': GEN_1 } },
+    );
+  });
+
+  const stream = h.previewService.video('token', SITE_A, CAMERA_ID, undefined, {
+    overlayVersion: 1,
+  });
+  try {
+    const p1 = await stream.next();
+    const p2 = await stream.next();
+    const elapsedMs = Date.now() - loopStartedAt;
+
+    assert.equal(p1.done, false);
+    assert.equal(p1.value?.type, 'media-frame');
+    assert.equal(p2.done, false);
+    assert.equal(p2.value?.type, 'overlay-metadata');
+    assert.equal(maxConcurrent, 3);
+    assert.ok(
+      elapsedMs < 420,
+      `expected 2 overlapped 2-phase rechecks (<420ms), took ${elapsedMs}ms`,
+    );
+    assert.equal(h.state.authCalls - authCallsAtFetch, 4);
+    assert.equal(h.state.cameraReads - cameraReadsAtFetch, 2);
+  } finally {
+    await stream.return(undefined);
+  }
+});
+
+test('assigned source concurrent packet recheck fails closed on revocation/role-downgrade during I/O and prioritizes auth errors over camera failure', async () => {
+  // Revocation triggered during concurrent cameras.get() or camera_worker_generation lookup must fail closed before yielding
+  for (const triggerSource of ['camera', 'generation', 'role_downgrade'] as const) {
+    const h = createAssignedRoutingHarness();
+    let canceled = false;
+    h.setFetch(async () =>
+      pullNdjsonStreamResponse(
+        [
+          assignedMediaPacket({ sequenceNumber: '1' }),
+          assignedOverlayPacket({ sequenceNumber: '1' }),
+          assignedMediaPacket({ sequenceNumber: '2' }),
+        ],
+        {
+          headers: { 'X-SmartSite-Worker-Generation': GEN_1 },
+          onCancel: () => {
+            canceled = true;
+          },
+        },
+      ),
+    );
+
+    const stream = h.previewService.video('token', SITE_A, CAMERA_ID, undefined, {
+      overlayVersion: 1,
+    });
+    try {
+      const first = await stream.next();
+      assert.equal(first.done, false);
+      assert.equal(first.value?.type, 'media-frame');
+
+      if (triggerSource === 'camera') {
+        h.state.onCameraGet = async () => {
+          await delay(15);
+          h.state.revoked = true;
+        };
+      } else if (triggerSource === 'generation') {
+        h.state.onGenerationQuery = async () => {
+          await delay(15);
+          h.state.revoked = true;
+        };
+      } else {
+        h.state.onCameraGet = async () => {
+          await delay(15);
+          h.state.roleAssignments = [{ role: UserRole.WORKER, siteId: SITE_A }];
+        };
+      }
+
+      await assert.rejects(stream.next(), (error: unknown) => {
+        if (triggerSource === 'role_downgrade') return isHttpStatus(403)(error);
+        return error instanceof UnauthorizedException;
+      });
+      assert.equal(canceled, true);
+    } finally {
+      await stream.return(undefined);
+    }
+  }
+
+  // Error precedence: slower 401/403 in initialAuth still beats a faster 503 camera failure
+  {
+    const h = createAssignedRoutingHarness();
+    let canceled = false;
+    h.setFetch(async () =>
+      pullNdjsonStreamResponse(
+        [
+          assignedMediaPacket({ sequenceNumber: '1' }),
+          assignedOverlayPacket({ sequenceNumber: '1' }),
+          assignedMediaPacket({ sequenceNumber: '2' }),
+        ],
+        {
+          headers: { 'X-SmartSite-Worker-Generation': GEN_1 },
+          onCancel: () => {
+            canceled = true;
+          },
+        },
+      ),
+    );
+
+    const stream = h.previewService.video('token', SITE_A, CAMERA_ID, undefined, {
+      overlayVersion: 1,
+    });
+    try {
+      const first = await stream.next();
+      assert.equal(first.done, false);
+
+      h.state.revoked = true;
+      h.state.onAuthenticate = async () => {
+        await delay(25);
+      };
+      h.state.onCameraGet = () => {
+        h.state.camera.status = CameraStatus.INACTIVE;
+      };
+
+      await assert.rejects(stream.next(), UnauthorizedException);
+      assert.equal(canceled, true);
+    } finally {
+      await stream.return(undefined);
+    }
   }
 });

@@ -328,21 +328,31 @@ export class CameraPreviewService implements OnModuleDestroy {
             metadataSession = sessionKey;
             metadataSequence = sequence;
           }
-          await this.authorize(token, siteId);
-          const current = await this.camera(siteId, cameraId);
-          // Preserve the camera recheck after auth, then refuse revocation during its I/O.
-          await this.authorize(token, siteId);
-          const age = Date.now() - Date.parse(packet.capturedAt);
-          if (
-            current.externalId !== camera.externalId ||
-            !(await isCameraUpstreamSourceCurrent(
+          const [initialAuth, currentCamera, sourceCurrent] = await Promise.allSettled([
+            this.authorize(token, siteId),
+            this.camera(siteId, cameraId),
+            isCameraUpstreamSourceCurrent(
               this.config,
               this.database,
               siteId,
               cameraId,
-              current.externalId,
+              camera.externalId,
               resolved,
-            )) ||
+            ),
+          ]);
+          if (initialAuth.status === 'rejected') {
+            throw initialAuth.reason instanceof Error ? initialAuth.reason : unavailable();
+          }
+          // Preserve revocation-during-I/O safety after concurrent camera and source lookups settle.
+          await this.authorize(token, siteId);
+          if (currentCamera.status === 'rejected') {
+            throw currentCamera.reason instanceof Error ? currentCamera.reason : unavailable();
+          }
+          const age = Date.now() - Date.parse(packet.capturedAt);
+          if (
+            currentCamera.value.externalId !== camera.externalId ||
+            sourceCurrent.status === 'rejected' ||
+            !sourceCurrent.value ||
             !Number.isFinite(age) ||
             age >= 2000 ||
             age < -1000 ||

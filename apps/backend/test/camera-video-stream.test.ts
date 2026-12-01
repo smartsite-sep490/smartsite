@@ -253,8 +253,10 @@ function createHarness() {
     mustChangePassword: false,
     revoked: false,
     authCalls: 0,
+    cameraReads: 0,
     fetchCalls: [] as { url: string; init: RequestInit | undefined }[],
-    onAuthCheck: undefined as ((authCallNumber: number) => void) | undefined,
+    onAuthCheck: undefined as ((authCallNumber: number) => Promise<void> | void) | undefined,
+    onCameraGet: undefined as ((cameraReadNumber: number) => Promise<void> | void) | undefined,
     handler: undefined as
       | ((url: string, init: RequestInit | undefined) => Promise<Response> | Response)
       | undefined,
@@ -272,7 +274,8 @@ function createHarness() {
   const auth = {
     async authenticate() {
       state.authCalls += 1;
-      state.onAuthCheck?.(state.authCalls);
+      const hook = state.onAuthCheck?.(state.authCalls);
+      if (hook) await hook;
       if (state.revoked) throw new UnauthorizedException();
       return {
         sessionId: SESSION_1,
@@ -291,6 +294,9 @@ function createHarness() {
 
   const cameras = {
     async get(_siteId: string, cameraId: string) {
+      state.cameraReads += 1;
+      const hook = state.onCameraGet?.(state.cameraReads);
+      if (hook) await hook;
       const record = cameraMap.get(cameraId.toLowerCase());
       if (!record) {
         throw new PublicHttpException(HttpStatus.NOT_FOUND, {
@@ -1123,4 +1129,98 @@ test('enforces bounded upstream chunk/line buffers and bounded downstream HTTP b
   assert.equal((await s1.next()).value?.type, 'media-frame');
   assert.equal((await s2.next()).value?.type, 'media-frame');
   await Promise.all([s1.return(undefined), s2.return(undefined)]);
+});
+
+test('static source metadataVersion=1 per-packet recheck overlaps auth and camera reads and fails closed on revocation during camera lookup', async () => {
+  const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  // Part 1: Parallelization cuts per-packet latency and overlaps authorize + camera lookup without caching
+  {
+    const h = createHarness();
+    let inFlight = 0;
+    let maxConcurrent = 0;
+    let measureLoop = false;
+    let loopStartedAt = 0;
+    let authCallsAtFetch = 0;
+    let cameraReadsAtFetch = 0;
+
+    const trackIo = async () => {
+      if (!measureLoop) return;
+      inFlight += 1;
+      maxConcurrent = Math.max(maxConcurrent, inFlight);
+      try {
+        await delay(80);
+      } finally {
+        inFlight -= 1;
+      }
+    };
+
+    h.state.onAuthCheck = trackIo;
+    h.state.onCameraGet = trackIo;
+    h.state.handler = () => {
+      measureLoop = true;
+      authCallsAtFetch = h.state.authCalls;
+      cameraReadsAtFetch = h.state.cameraReads;
+      loopStartedAt = Date.now();
+      return ndjsonResponse([
+        `${JSON.stringify(mediaFrame({ sequenceNumber: '1' }))}\n`,
+        `${JSON.stringify(overlayFrame({ sequenceNumber: '1' }))}\n`,
+      ]);
+    };
+
+    const stream = h.service.video('token', SITE_A, CAM_1, undefined, { overlayVersion: 1 });
+    try {
+      const p1 = await stream.next();
+      const p2 = await stream.next();
+      const elapsedMs = Date.now() - loopStartedAt;
+
+      assert.equal(p1.done, false);
+      assert.equal(p1.value?.type, 'media-frame');
+      assert.equal(p2.done, false);
+      assert.equal(p2.value?.type, 'overlay-metadata');
+      assert.equal(maxConcurrent >= 2, true);
+      assert.ok(
+        elapsedMs < 400,
+        `expected overlapped auth+camera recheck (<400ms for 2 packets), got ${elapsedMs}ms`,
+      );
+      assert.equal(h.state.authCalls - authCallsAtFetch, 4);
+      assert.equal(h.state.cameraReads - cameraReadsAtFetch, 2);
+    } finally {
+      await stream.return(undefined);
+    }
+  }
+
+  // Part 2: Revocation triggered during cameras.get() fails closed before yielding overlay-metadata and cancels upstream reader
+  {
+    const h = createHarness();
+    let canceled = false;
+    h.state.handler = () =>
+      ndjsonResponse(
+        [
+          `${JSON.stringify(mediaFrame({ sequenceNumber: '1' }))}\n`,
+          `${JSON.stringify(overlayFrame({ sequenceNumber: '1' }))}\n`,
+          `${JSON.stringify(mediaFrame({ sequenceNumber: '2' }))}\n`,
+        ],
+        () => {
+          canceled = true;
+        },
+      );
+
+    const stream = h.service.video('token', SITE_A, CAM_1, undefined, { overlayVersion: 1 });
+    try {
+      const first = await stream.next();
+      assert.equal(first.done, false);
+      assert.equal(first.value?.type, 'media-frame');
+
+      h.state.onCameraGet = async () => {
+        await delay(15);
+        h.state.revoked = true;
+      };
+
+      await assert.rejects(stream.next(), UnauthorizedException);
+      assert.equal(canceled, true);
+    } finally {
+      await stream.return(undefined);
+    }
+  }
 });
