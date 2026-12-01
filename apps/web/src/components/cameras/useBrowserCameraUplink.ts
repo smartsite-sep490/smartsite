@@ -575,6 +575,9 @@ export function useBrowserCameraUplink({
           clearInterval(timerRef.current);
           timerRef.current = null;
         }
+        abortRef.current?.abort();
+        abortRef.current = null;
+        inFlightRef.current = false;
         setTransportMode('http-fallback');
         setIntervalMs(effectiveInterval);
         // Push first frame immediately, then maintain bounded cadence with 1-in-flight backpressure.
@@ -592,11 +595,7 @@ export function useBrowserCameraUplink({
         } = {},
       ) => {
         if (generation !== generationRef.current) return;
-        if (
-          options.activeSession &&
-          continuousStreamRef.current !== null &&
-          continuousStreamRef.current !== options.activeSession
-        ) {
+        if (options.activeSession && continuousStreamRef.current !== options.activeSession) {
           return;
         }
         if (err instanceof BrowserCameraContinuousStreamError) {

@@ -808,7 +808,9 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
           principal.sessionId,
           this.clock(),
         );
-        if (isClosed() || upstreamFailedEarly || upstreamSocket.readyState !== WebSocket.OPEN) {
+        if (isClosed()) return;
+        if (upstreamFailedEarly || upstreamSocket.readyState !== WebSocket.OPEN) {
+          failAndClose('CONTINUOUS_INGEST_UNAVAILABLE', 'Assigned AI ingest host closed stream');
           return;
         }
         if (!renewed) {
