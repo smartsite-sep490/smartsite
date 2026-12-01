@@ -221,6 +221,7 @@ test('readClaimedBrowserFrame enforces active host-bound browser generation auth
     null,
     0,
     ['edge-browser-a'],
+    false,
   ]);
 
   // Static preview origin on non-static camera fails closed.
@@ -262,7 +263,7 @@ test('readClaimedBrowserFrame enforces active host-bound browser generation auth
     assert.equal(denied.queries.length, 0);
   }
 
-  // Static exact-camera allowlist retains existing 8-param legacy query without generation host join.
+  // Static exact-camera allowlist adds only the cache-skip flag, without a generation host join.
   const legacyStatic = buildHarness({
     allowedCameraIds: [CAMERA_STATIC],
     sourceApplyEnabled: false,
@@ -281,5 +282,6 @@ test('readClaimedBrowserFrame enforces active host-bound browser generation auth
     legacyStatic.queries[0]!.sql.includes("to_jsonb(g)->>'browser_host_id' = ANY($9::text[])"),
     false,
   );
-  assert.equal(legacyStatic.queries[0]!.params?.length, 8);
+  assert.equal(legacyStatic.queries[0]!.params?.length, 9);
+  assert.equal(legacyStatic.queries[0]!.params?.[8], false);
 });
