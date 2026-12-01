@@ -151,22 +151,29 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('activates only the selected transport, opts into multiplexed overlay-metadata in Live mode, and disables redundant GET /preview polling', () => {
+it('defaults to Live AI multiplexed stream without redundant GET /preview polling, and keeps optional AI snapshot and Recorded views separate', () => {
   render(<FocusedCameraMedia {...props} />);
-  expect(screen.getByTestId('ai-overlay')).toBeTruthy();
-  expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(true);
-  expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(false);
-
-  fireEvent.click(screen.getByRole('button', { name: 'Live source video' }));
+  // Default view is Live AI multiplexed (raw video-stream + metadataVersion=1), NOT slow snapshot.
   expect(screen.queryByTestId('ai-overlay')).toBeNull();
   expect(screen.getByTestId('raw-media')).toBeTruthy();
-  // Live mode stops redundant 1280px GET /preview polling and negotiates metadataVersion=1 on video-stream.
-  expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(false);
   expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(true);
   expect(hooks.raw.mock.lastCall?.[0].overlayMetadataVersion).toBe(1);
+  expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(false);
+  expect(hooks.recorded.mock.lastCall?.[0].enabled).toBe(false);
+  expect(
+    screen.getByRole('button', { name: 'Live source video' }).getAttribute('aria-pressed'),
+  ).toBe('true');
+
+  // Optional legacy AI snapshot inspection remains explicitly selectable.
+  fireEvent.click(screen.getByRole('button', { name: 'AI snapshot' }));
+  expect(screen.getByTestId('ai-overlay')).toBeTruthy();
+  expect(screen.queryByTestId('raw-media')).toBeNull();
+  expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(true);
+  expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(false);
   expect(hooks.recorded.mock.lastCall?.[0].enabled).toBe(false);
 
   fireEvent.click(screen.getByRole('button', { name: 'Recorded source video' }));
+  expect(screen.queryByTestId('ai-overlay')).toBeNull();
   expect(screen.queryByTestId('raw-media')).toBeNull();
   expect(document.querySelector('video')?.getAttribute('src')).toBe('blob:recorded');
   expect(document.querySelector('video')?.hasAttribute('controls')).toBe(true);
@@ -219,9 +226,10 @@ it('keeps full Camera and Site context available in the expandable details', () 
   expect(details.textContent).toContain('Long camera context');
 });
 
-it('paints exact aligned pixel-free overlays in Live mode, withholds stale moving boxes past lag threshold, and fails closed on session mismatch', () => {
+it('paints exact aligned pixel-free overlays by default in Live mode, syncs live detections to Evidence callback, withholds stale moving boxes past lag threshold, and fails closed on session mismatch', () => {
   rawCanvasMock.useReal = true;
   const context = mockCanvasContext();
+  const onAiSnapshotUpdate = vi.fn();
   const rawImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
   const rawFrame = {
     cameraExternalId: 'camera-source',
@@ -243,13 +251,23 @@ it('paints exact aligned pixel-free overlays in Live mode, withholds stale movin
     retry: vi.fn(),
   });
 
-  const view = render(<FocusedCameraMedia {...props} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Live source video' }));
+  const view = render(<FocusedCameraMedia {...props} onAiSnapshotUpdate={onAiSnapshotUpdate} />);
 
   const canvas = screen.getByTestId('raw-camera-media-canvas');
   expect(canvas.getAttribute('data-overlay-state')).toBe('aligned_exact');
   expect(canvas.getAttribute('data-overlay-precision')).toBe('exact');
   expect(screen.getByTestId('focused-source-state').textContent).toContain('Live · AI synced');
+  expect(screen.getByTestId('focused-people-state').textContent).toContain('1 Person detection(s)');
+  expect(onAiSnapshotUpdate).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      status: 'LIVE',
+      preview: expect.objectContaining({
+        image: rawImage,
+        frame: expect.objectContaining({ sequenceNumber: '12' }),
+      }),
+    }),
+    false,
+  );
   expect(context.drawImage).toHaveBeenCalledWith(rawImage, 0, 0, 640, 480);
   expect(context.stroke).toHaveBeenCalledTimes(1);
   expect(context.strokeRect).toHaveBeenCalled();
@@ -272,7 +290,9 @@ it('paints exact aligned pixel-free overlays in Live mode, withholds stale movin
     errorStatus: null,
     retry: vi.fn(),
   });
-  view.rerender(<FocusedCameraMedia {...props} siteCode="SITE-LAG" />);
+  view.rerender(
+    <FocusedCameraMedia {...props} siteCode="SITE-LAG" onAiSnapshotUpdate={onAiSnapshotUpdate} />,
+  );
   expect(screen.getByTestId('raw-camera-media-canvas').getAttribute('data-overlay-state')).toBe(
     'stale_time_alignment',
   );
@@ -295,7 +315,13 @@ it('paints exact aligned pixel-free overlays in Live mode, withholds stale movin
     errorStatus: null,
     retry: vi.fn(),
   });
-  view.rerender(<FocusedCameraMedia {...props} siteCode="SITE-MISMATCH" />);
+  view.rerender(
+    <FocusedCameraMedia
+      {...props}
+      siteCode="SITE-MISMATCH"
+      onAiSnapshotUpdate={onAiSnapshotUpdate}
+    />,
+  );
   expect(screen.getByTestId('raw-camera-media-canvas').getAttribute('data-overlay-state')).toBe(
     'mismatch_session',
   );
@@ -303,9 +329,22 @@ it('paints exact aligned pixel-free overlays in Live mode, withholds stale movin
   expect(context.strokeRect).not.toHaveBeenCalled();
 });
 
-it('uses native local srcObject video ONLY for the actively uploading capturing camera and clears srcObject immediately on stop or camera mismatch', () => {
+it('uses native local srcObject ONLY as a labeled fallback while waiting/no AI, switches to RawCameraMediaCanvas once live AI metadata arrives, and fails closed on 403/stop/mismatch', () => {
+  rawCanvasMock.useReal = true;
+  const context = mockCanvasContext();
   const fakeStream = { id: 'local-stream-1' } as unknown as MediaStream;
   const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  const rawImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+  const rawFrame = {
+    cameraExternalId: 'camera-source',
+    sessionId: SESSION_A,
+    sequenceNumber: '12',
+    capturedAt: '2026-11-22T16:10:00.000Z',
+    width: 640,
+    height: 480,
+  };
+  const exactOverlay = sampleOverlayMetadata();
+
   const makeCaptureValue = (overrides?: {
     cameraId?: string;
     phase?: BrowserCameraUplinkController['phase'];
@@ -332,7 +371,7 @@ it('uses native local srcObject video ONLY for the actively uploading capturing 
       framesUploaded: 5,
       framesDropped: 0,
       lastAcceptedAt: '2026-11-22T16:10:00.000Z',
-      intervalMs: 667,
+      intervalMs: 67,
       videoRef: { current: null },
       start: vi.fn(),
       stop: vi.fn(),
@@ -341,33 +380,119 @@ it('uses native local srcObject video ONLY for the actively uploading capturing 
     busy: true,
   });
 
+  // Phase 1: Capturer starts uploading while server live AI stream is still connecting (no metadata yet).
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'CONNECTING',
+    errorStatus: null,
+    retry: vi.fn(),
+  });
   const view = render(
     <BrowserCaptureContext.Provider value={makeCaptureValue()}>
       <FocusedCameraMedia {...props} />
     </BrowserCaptureContext.Provider>,
   );
 
-  fireEvent.click(screen.getByRole('button', { name: 'Live source video' }));
+  // Capturing browser STILL subscribes to Live AI multiplexed stream (metadataVersion=1).
+  expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(true);
+  expect(hooks.raw.mock.lastCall?.[0].overlayMetadataVersion).toBe(1);
+  expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(false);
+  // While awaiting live AI, native srcObject renders as an explicitly labeled fallback with zero AI boxes on video.
   const localVideo = screen.getByTestId('local-browser-camera-video') as HTMLVideoElement;
   expect(localVideo.srcObject).toBe(fakeStream);
   expect(playSpy).toHaveBeenCalled();
-  // Capturing laptop skips redundant remote network stream & GET /preview polling while showing local stream.
-  expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(false);
-  expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(false);
-  expect(screen.getByTestId('focused-source-state').textContent).toContain('Live local camera');
-  expect(screen.getByTestId('focused-people-state').textContent).toContain('Local device preview');
+  expect(screen.queryByTestId('raw-camera-media-canvas')).toBeNull();
+  expect(screen.getByTestId('focused-source-state').textContent).toContain(
+    'Live local fallback · awaiting AI',
+  );
+  expect(screen.getByTestId('focused-people-state').textContent).toContain(
+    'no AI boxes on native video',
+  );
 
-  // Stopping capture immediately clears local srcObject and falls back to normal stream path.
+  // Phase 2: Server raw frame + aligned AI overlay-metadata arrive -> automatically switches to RawCameraMediaCanvas AI!
+  hooks.raw.mockReturnValue({
+    image: rawImage,
+    frame: rawFrame,
+    overlayMetadata: exactOverlay,
+    overlayCandidates: [exactOverlay],
+    status: 'LIVE',
+    errorStatus: null,
+    retry: vi.fn(),
+  });
   view.rerender(
-    <BrowserCaptureContext.Provider value={makeCaptureValue({ phase: 'stopped', stream: null })}>
-      <FocusedCameraMedia {...props} />
+    <BrowserCaptureContext.Provider value={makeCaptureValue()}>
+      <FocusedCameraMedia {...props} siteCode="SITE-AI-READY" />
     </BrowserCaptureContext.Provider>,
   );
   expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
   expect(localVideo.srcObject).toBeNull();
+  const canvas = screen.getByTestId('raw-camera-media-canvas');
+  expect(canvas.getAttribute('data-overlay-state')).toBe('aligned_exact');
+  expect(screen.getByTestId('focused-source-state').textContent).toContain('Live · AI synced');
+  expect(screen.getByTestId('focused-people-state').textContent).toContain('1 Person detection(s)');
+  expect(context.stroke).toHaveBeenCalledTimes(1);
+  expect(context.strokeRect).toHaveBeenCalled();
+
+  // Phase 3: Server stream halts with 503 (no AI available) -> falls back to labeled native srcObject (no AI).
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'HALTED',
+    errorStatus: 503,
+    retry: vi.fn(),
+  });
+  view.rerender(
+    <BrowserCaptureContext.Provider value={makeCaptureValue()}>
+      <FocusedCameraMedia {...props} siteCode="SITE-NO-AI" />
+    </BrowserCaptureContext.Provider>,
+  );
+  expect(screen.getByTestId('local-browser-camera-video')).toBeTruthy();
+  expect(screen.getByTestId('focused-source-state').textContent).toContain(
+    'Live local fallback (no AI)',
+  );
+
+  // Phase 4: Auth revocation / 403 MUST fail closed — never show native srcObject fallback.
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'HALTED',
+    errorStatus: 403,
+    retry: vi.fn(),
+  });
+  view.rerender(
+    <BrowserCaptureContext.Provider value={makeCaptureValue()}>
+      <FocusedCameraMedia {...props} siteCode="SITE-DENIED" />
+    </BrowserCaptureContext.Provider>,
+  );
+  expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
+  expect(screen.getByRole('status').textContent).toContain('restricted or unavailable');
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+
+  // Phase 5: Stopping capture or switching to a different camera never attaches local srcObject.
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'CONNECTING',
+    errorStatus: null,
+    retry: vi.fn(),
+  });
+  view.rerender(
+    <BrowserCaptureContext.Provider value={makeCaptureValue({ phase: 'stopped', stream: null })}>
+      <FocusedCameraMedia {...props} siteCode="SITE-STOPPED" />
+    </BrowserCaptureContext.Provider>,
+  );
+  expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
   expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(true);
 
-  // Active upload for a DIFFERENT camera must NEVER attach local srcObject to this camera.
   view.rerender(
     <BrowserCaptureContext.Provider
       value={makeCaptureValue({
@@ -376,7 +501,7 @@ it('uses native local srcObject video ONLY for the actively uploading capturing 
         stream: fakeStream,
       })}
     >
-      <FocusedCameraMedia {...props} />
+      <FocusedCameraMedia {...props} siteCode="SITE-OTHER-CAM" />
     </BrowserCaptureContext.Provider>,
   );
   expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
