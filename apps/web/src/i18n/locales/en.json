@@ -69,6 +69,7 @@
   "ppeNotifications.PPE_GLOVES_MISSING": "Possible missing gloves",
   "ppeNotifications.PPE_BOOTS_MISSING": "Possible missing safety boots",
   "ppeNotifications.PPE_GOGGLES_MISSING": "Possible missing safety goggles",
+  "ppeNotifications.PPE_MASK_MISSING": "Possible missing mask",
   "ppeNotifications.targetUnavailable": "This alert's site is unavailable or you no longer have access. Select an authorized site to continue.",
   "workerAccounts.title": "Worker accounts",
   "workerAccounts.create": "Create Worker account",
