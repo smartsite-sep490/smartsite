@@ -1,53 +1,175 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { CameraMediaFrame, CameraPreviewFrame } from '@smartsite/contracts/camera-preview';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
+import {
+  paintDetectionOverlays,
+  paintZoneAnchors,
+  paintZonePolygons,
+} from './canvasOverlayPainter';
+import {
+  areLiveOverlayDimensionsAligned,
+  type AlignedLiveOverlayPayload,
+  type LiveOverlayAlignmentReason,
+  type ValidatedStaticZoneGeometry,
+} from './liveOverlayAlignment';
+import { formatPpeCompactLabel, type OverlayLabelLocale } from './overlayLayoutUtils';
 import { registerRawCameraMediaCanvasCatalog } from './raw-camera-media-canvas-catalog';
+import { registerScopedPreviewCanvasCatalog } from './scoped-preview-canvas-catalog';
 
 registerRawCameraMediaCanvasCatalog();
+registerScopedPreviewCanvasCatalog();
+
+const EMPTY_POLYGONS: CameraPreviewFrame['zonePolygons'] = [];
 
 export type RawCameraMediaLineage = Pick<
   CameraMediaFrame,
   'cameraExternalId' | 'sessionId' | 'sequenceNumber' | 'capturedAt'
->;
+> &
+  Partial<Pick<CameraMediaFrame, 'width' | 'height'>>;
 
 export interface RawCameraMediaCanvasProps {
   image: HTMLImageElement | null;
   frame?: RawCameraMediaLineage | null;
   geometry?: Pick<CameraPreviewFrame, 'cameraExternalId' | 'sessionId' | 'zonePolygons'> | null;
+  staticGeometry?: ValidatedStaticZoneGeometry | null;
+  alignedOverlay?: AlignedLiveOverlayPayload | null;
+  overlayStatus?: LiveOverlayAlignmentReason;
+  observationMode?: 'ppe' | 'zone';
   width?: number;
   height?: number;
   className?: string;
 }
 
 /**
- * RawCameraMediaCanvas renders an unanalyzed, raw camera video frame for a selected LIVE camera.
+ * RawCameraMediaCanvas renders smooth live camera video frames on a persistent 2D canvas.
  *
  * Strict constraints:
- * - NEVER draw AI bounding boxes, PPE detections, confidence labels, or person identity overlays.
- * - Configured polygons may be drawn only for the same camera and capture session.
+ * - When called without `alignedOverlay`, NEVER draws AI bounding boxes, PPE detections, or text.
+ * - Validated `staticGeometry` paints static configured zone polygons only when camera, session,
+ *   and image dimensions are verified; stays active across short motion-sync gaps.
+ * - Optional `alignedOverlay` paints moving person / PPE / zone-event overlays only when camera,
+ *   session, and image dimensions are verified right at render time.
  * - Clears canvas immediately when image is null (e.g. stream stall, scope change, or unmount).
  * - Exposes browser lineage attributes (cameraExternalId, sessionId, sequenceNumber, capturedAt)
- *   so Root can match displayed raw frames with the original encoding observer without exposing dataUrls or AI fields.
+ *   without exposing dataUrls, tokens, or raw AI box JSON.
  */
 export function RawCameraMediaCanvas({
   image,
   frame,
   geometry,
+  staticGeometry = null,
+  alignedOverlay = null,
+  overlayStatus,
+  observationMode,
   width = 640,
   height = 480,
   className = 'w-full h-full object-contain',
 }: RawCameraMediaCanvasProps) {
   registerRawCameraMediaCanvasCatalog();
-  const { t } = useTranslation(SAFETY_NAMESPACE);
+  registerScopedPreviewCanvasCatalog();
+  const { t, i18n } = useTranslation(SAFETY_NAMESPACE);
+  const language: OverlayLabelLocale = (i18n.resolvedLanguage ?? i18n.language)?.startsWith('vi')
+    ? 'vi'
+    : 'en';
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const hasMatchingGeometry = Boolean(
+
+  const resolvedTargetWidth = image ? image.naturalWidth || width : width;
+  const resolvedTargetHeight = image ? image.naturalHeight || height : height;
+  const frameMatchesBitmap =
+    (frame?.width === undefined || resolvedTargetWidth === frame.width) &&
+    (frame?.height === undefined || resolvedTargetHeight === frame.height);
+
+  const isOverlayRenderable = Boolean(
+    image &&
+    alignedOverlay &&
+    frame?.cameraExternalId &&
+    frame.sessionId &&
+    frameMatchesBitmap &&
+    alignedOverlay.cameraExternalId === frame.cameraExternalId &&
+    alignedOverlay.sessionId === frame.sessionId &&
+    areLiveOverlayDimensionsAligned(
+      resolvedTargetWidth,
+      resolvedTargetHeight,
+      alignedOverlay.width,
+      alignedOverlay.height,
+    ),
+  );
+
+  const isStaticGeometryRenderable = Boolean(
+    image &&
+    staticGeometry &&
+    frame?.cameraExternalId &&
+    frame.sessionId &&
+    frameMatchesBitmap &&
+    staticGeometry.cameraExternalId === frame.cameraExternalId &&
+    staticGeometry.sessionId === frame.sessionId &&
+    areLiveOverlayDimensionsAligned(
+      resolvedTargetWidth,
+      resolvedTargetHeight,
+      staticGeometry.width,
+      staticGeometry.height,
+    ),
+  );
+
+  const effectiveOverlayStatus: LiveOverlayAlignmentReason | undefined = isOverlayRenderable
+    ? alignedOverlay?.syncPrecision === 'EXACT'
+      ? 'ALIGNED_EXACT'
+      : 'ALIGNED_APPROXIMATE'
+    : alignedOverlay
+      ? 'MISMATCH_DIMENSIONS'
+      : overlayStatus;
+
+  const hasMatchingLegacyGeometry = Boolean(
+    !isOverlayRenderable &&
+    !isStaticGeometryRenderable &&
     image &&
     frame?.cameraExternalId &&
     frame.sessionId &&
     geometry?.cameraExternalId === frame.cameraExternalId &&
     geometry?.sessionId === frame.sessionId,
   );
+
+  const validatedPolygons = useMemo(
+    () =>
+      isStaticGeometryRenderable
+        ? (staticGeometry?.zonePolygons ?? EMPTY_POLYGONS)
+        : isOverlayRenderable
+          ? (alignedOverlay?.zonePolygons ?? EMPTY_POLYGONS)
+          : hasMatchingLegacyGeometry
+            ? (geometry?.zonePolygons ?? EMPTY_POLYGONS)
+            : EMPTY_POLYGONS,
+    [
+      isStaticGeometryRenderable,
+      staticGeometry,
+      isOverlayRenderable,
+      alignedOverlay,
+      hasMatchingLegacyGeometry,
+      geometry,
+    ],
+  );
+  const hasStaticPolygonsRendered =
+    (isStaticGeometryRenderable || isOverlayRenderable) && validatedPolygons.length > 0;
+
+  const activeDetections = useMemo(() => {
+    if (!isOverlayRenderable || !alignedOverlay) return [];
+    return alignedOverlay.mode === 'ppe'
+      ? alignedOverlay.detections
+      : alignedOverlay.zoneDetections;
+  }, [isOverlayRenderable, alignedOverlay]);
+
+  const accessibleItems = useMemo(() => {
+    if (!isOverlayRenderable || !alignedOverlay) return [];
+    return activeDetections.map((det) => {
+      if (alignedOverlay.mode === 'zone') {
+        const regionSuffix = det.regionId
+          ? ` · ${t('ppe.previewCanvas.regionPrefix')}: ${det.regionId}`
+          : '';
+        return `${t('ppe.trackLabel', { id: det.trackId ?? '?' })}${regionSuffix}: ${det.label}.`;
+      }
+      return formatPpeCompactLabel(det, language).accessibleSummary;
+    });
+  }, [isOverlayRenderable, alignedOverlay, activeDetections, t, language]);
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
@@ -61,44 +183,100 @@ export function RawCameraMediaCanvas({
       if (canvas.width !== targetWidth) canvas.width = targetWidth;
       if (canvas.height !== targetHeight) canvas.height = targetHeight;
       context.drawImage(image, 0, 0, targetWidth, targetHeight);
-      if (hasMatchingGeometry && geometry) {
-        // Paint in image coordinates so object-contain and fullscreen scale pixels and geometry together.
-        for (const polygon of geometry.zonePolygons) {
-          context.beginPath();
-          polygon.coordinates.forEach(([x, y], index) => {
-            const px = Math.round(x * targetWidth),
-              py = Math.round(y * targetHeight);
-            if (index === 0) context.moveTo(px, py);
-            else context.lineTo(px, py);
-          });
-          context.closePath();
-          context.strokeStyle = '#38bdf8';
-          context.lineWidth = 3;
-          context.stroke();
+
+      if (validatedPolygons.length > 0 || (isOverlayRenderable && alignedOverlay)) {
+        context.save?.();
+        try {
+          if (validatedPolygons.length > 0) {
+            // Paint in image coordinates so object-contain and fullscreen scale pixels and geometry together.
+            paintZonePolygons(context, validatedPolygons, targetWidth, targetHeight, '#38bdf8');
+          }
+          if (isOverlayRenderable && alignedOverlay) {
+            if (alignedOverlay.mode === 'zone') {
+              paintZoneAnchors(
+                context,
+                alignedOverlay.detections,
+                alignedOverlay.zoneAnchor,
+                targetWidth,
+                targetHeight,
+              );
+              paintDetectionOverlays(context, alignedOverlay.zoneDetections, 'zone', {
+                canvasWidth: targetWidth,
+                canvasHeight: targetHeight,
+                locale: language,
+              });
+            } else {
+              paintDetectionOverlays(context, alignedOverlay.detections, 'ppe', {
+                canvasWidth: targetWidth,
+                canvasHeight: targetHeight,
+                locale: language,
+              });
+            }
+          }
+        } finally {
+          context.restore?.();
         }
       }
     } else {
       context.clearRect(0, 0, canvas.width, canvas.height);
     }
-  }, [image, width, height, geometry, hasMatchingGeometry]);
+  }, [image, width, height, validatedPolygons, alignedOverlay, isOverlayRenderable, language]);
+
+  const effectiveMode = alignedOverlay?.mode ?? observationMode;
+  const showZoneLegend = effectiveMode === 'zone' && validatedPolygons.length > 0;
+  const showZoneAnchorHelp = isOverlayRenderable && alignedOverlay?.mode === 'zone';
+
+  const baseAriaLabel = isOverlayRenderable
+    ? t('ppe.rawCanvas.alignedAriaLabel')
+    : t('ppe.rawCanvas.ariaLabel');
 
   return (
     <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
+      {showZoneLegend && (
+        <span className="pointer-events-none absolute bottom-2 left-2 z-10 max-w-[calc(100%-1rem)] rounded bg-slate-950/80 px-2 py-1 text-xs text-slate-200">
+          <span className="block">{t('ppe.previewCanvas.observationBoundaries')}</span>
+          {showZoneAnchorHelp && alignedOverlay && (
+            <span className="block max-w-sm">
+              {t(
+                alignedOverlay.zoneAnchor === 'BOX_CENTER'
+                  ? 'ppe.previewCanvas.zoneAnchorHelpBoxCenter'
+                  : 'ppe.previewCanvas.zoneAnchorHelp',
+              )}
+            </span>
+          )}
+        </span>
+      )}
       <canvas
         ref={canvasRef}
         data-testid="raw-camera-media-canvas"
         className={className}
         role="img"
         aria-label={
-          hasMatchingGeometry && geometry?.zonePolygons.length
-            ? `${t('ppe.rawCanvas.ariaLabel')}. ${t('ppe.rawCanvas.configuredRegions', { count: geometry.zonePolygons.length })}`
-            : t('ppe.rawCanvas.ariaLabel')
+          validatedPolygons.length > 0
+            ? `${baseAriaLabel}. ${t('ppe.rawCanvas.configuredRegions', { count: validatedPolygons.length })}`
+            : baseAriaLabel
         }
         data-media-camera={frame?.cameraExternalId ?? undefined}
         data-media-session={frame?.sessionId ?? undefined}
         data-media-sequence={frame?.sequenceNumber ?? undefined}
         data-media-captured-at={frame?.capturedAt ?? undefined}
+        data-overlay-state={
+          effectiveOverlayStatus ? effectiveOverlayStatus.toLowerCase() : undefined
+        }
+        data-overlay-precision={
+          isOverlayRenderable && alignedOverlay
+            ? alignedOverlay.syncPrecision.toLowerCase()
+            : undefined
+        }
+        data-static-geometry-state={hasStaticPolygonsRendered ? 'rendered' : undefined}
       />
+      {isOverlayRenderable && (
+        <ul className="sr-only" aria-label={t('ppe.previewCanvas.currentFrameObservationsAria')}>
+          {accessibleItems.map((summary, idx) => (
+            <li key={`${idx}-${summary}`}>{summary}</li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

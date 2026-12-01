@@ -1,7 +1,10 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import type { SmartSiteManagementClient } from '@smartsite/api-client';
+import {
+  CAMERA_OVERLAY_METADATA_VERSION,
+  type SmartSiteManagementClient,
+} from '@smartsite/api-client';
 import type { CameraResponse } from '@smartsite/contracts/management';
 import { formatClockTime } from '../cameras/monitoringUtils';
 import { useScopedCameraPreview } from '../cameras/useScopedCameraPreview';
@@ -9,6 +12,13 @@ import { useScopedCameraMedia } from '../cameras/useScopedCameraMedia';
 import { useScopedRecordedVideo } from '../cameras/useScopedRecordedVideo';
 import { ScopedRealtimePreviewCanvas } from '../cameras/ScopedRealtimePreviewCanvas';
 import { RawCameraMediaCanvas } from '../cameras/RawCameraMediaCanvas';
+import { LocalBrowserMediaPreview } from '../cameras/LocalBrowserMediaPreview';
+import { resolveLiveOverlayAlignment } from '../cameras/liveOverlayAlignment';
+import { toScopedOverlayMetadataPreview } from '../cameras/scopedRealtimePreview';
+import {
+  BrowserCaptureContext,
+  sameBrowserCaptureCamera,
+} from '../cameras/useSessionBrowserCameraUplink';
 import { IconShield } from '../icons';
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
@@ -140,22 +150,47 @@ export function FocusedCameraMedia({
   const tWall = useFourSourceWallTranslate();
   const trMonitor = useMonitorReadabilityTranslate();
   const queryClient = useContext(QueryClientContext);
+  const browserCapture = useContext(BrowserCaptureContext);
   const canLoadZones = Boolean(
     queryClient && typeof scope.client?.getCameraObservationZones === 'function',
   );
   const [zonesErrorStatus, setZonesErrorStatus] = useState<number | null>(null);
   const [mode, setMode] = useState<'ai' | 'live' | 'recorded'>('ai');
   const options = { ...scope, cameraId: camera.id, cameraExternalId: camera.externalId };
-  // Live video uses only the scoped geometry metadata; person/PPE overlays stay on exact AI frames.
+
+  // Capturing-browser local fast path: native 30 FPS MediaStream without DB loopback
+  // or stale AI boxes pasted over newer pixels. Remote viewers never enter this branch.
+  const localBrowserStream =
+    !aiPaused &&
+    mode === 'live' &&
+    browserCapture &&
+    sameBrowserCaptureCamera(browserCapture.target, {
+      apiUrl: scope.apiUrl,
+      token: scope.token,
+      siteId: scope.siteId,
+      cameraId: camera.id,
+      supported: true,
+      canWrite: true,
+      cameraInactive: false,
+      onRevoked: () => {},
+    }) &&
+    browserCapture.controller.phase === 'uploading' &&
+    browserCapture.controller.stream
+      ? browserCapture.controller.stream
+      : null;
+
+  // Live mode consumes pixel-free overlay-metadata directly on the single video-stream
+  // connection, eliminating redundant 1280px GET /preview JPEG polling while streaming live.
   const snapshot = useScopedCameraPreview({
     ...options,
-    enabled: !aiPaused && mode !== 'recorded',
+    enabled: !aiPaused && mode === 'ai',
   });
   // These are requested transports, not asserted camera capabilities. Backend validates support.
   const raw = useScopedCameraMedia({
     ...options,
-    enabled: !aiPaused && mode === 'live',
-    isLive: mode === 'live',
+    enabled: !aiPaused && mode === 'live' && !localBrowserStream,
+    isLive: mode === 'live' && !localBrowserStream,
+    overlayMetadataVersion: CAMERA_OVERLAY_METADATA_VERSION,
   });
   const recorded = useScopedRecordedVideo({
     ...options,
@@ -167,14 +202,71 @@ export function FocusedCameraMedia({
     mode === 'ai'
       ? snapshot.isLoading
       : mode === 'live'
-        ? raw.status === 'CONNECTING'
+        ? !localBrowserStream && raw.status === 'CONNECTING'
         : recorded.isLoading;
   const present =
     !aiPaused &&
-    (mode === 'ai' ? !!snapshot.preview : mode === 'live' ? !!raw.image : !!recorded.videoUrl);
+    (mode === 'ai'
+      ? !!snapshot.preview
+      : mode === 'live'
+        ? Boolean(localBrowserStream || raw.image)
+        : !!recorded.videoUrl);
   const effectiveErrorStatus =
     current.errorStatus === 401 || zonesErrorStatus === 401 ? 401 : (current.errorStatus ?? null);
   const denied = [401, 403, 404].includes(effectiveErrorStatus ?? 0);
+
+  const liveOverlayFrame = useMemo(
+    () => (raw.overlayMetadata ? toScopedOverlayMetadataPreview(raw.overlayMetadata) : null),
+    [raw.overlayMetadata],
+  );
+  const liveOverlayCandidates = useMemo(
+    () => (raw.overlayCandidates ?? []).map(toScopedOverlayMetadataPreview),
+    [raw.overlayCandidates],
+  );
+  const overlayAlignment = useMemo(
+    () =>
+      resolveLiveOverlayAlignment({
+        aiPaused,
+        observationMode,
+        expectedCameraExternalId: camera.externalId,
+        rawStatus: raw.status,
+        rawImage: raw.image,
+        rawFrame: raw.frame,
+        preview: null,
+        overlayMetadata: liveOverlayFrame,
+        candidatePreviews: liveOverlayCandidates,
+        previewSourceKind: liveOverlayFrame ? 'LIVE' : null,
+        previewStatus: liveOverlayFrame
+          ? 'LIVE'
+          : raw.status === 'CONNECTING'
+            ? 'CONNECTING'
+            : 'UNAVAILABLE',
+        previewErrorStatus: effectiveErrorStatus,
+        previewIsLoading: raw.status === 'CONNECTING',
+        geometryRevisionStale: zonesErrorStatus === 409,
+      }),
+    [
+      aiPaused,
+      observationMode,
+      camera.externalId,
+      raw.status,
+      raw.image,
+      raw.frame,
+      liveOverlayFrame,
+      liveOverlayCandidates,
+      effectiveErrorStatus,
+      zonesErrorStatus,
+    ],
+  );
+  const hasAlignedLiveOverlay =
+    !aiPaused && mode === 'live' && !localBrowserStream && overlayAlignment.overlay !== null;
+  const liveOverlayWithheldForLag =
+    !aiPaused &&
+    mode === 'live' &&
+    !localBrowserStream &&
+    present &&
+    (overlayAlignment.status === 'STALE_TIME_ALIGNMENT' ||
+      overlayAlignment.status === 'PREVIEW_AHEAD_OF_RAW');
 
   const aiStatus =
     mode !== 'ai'
@@ -191,25 +283,20 @@ export function FocusedCameraMedia({
     !aiPaused && mode === 'ai'
       ? (snapshot.capturedAt ?? snapshot.preview?.frame?.capturedAt ?? null)
       : null;
-  const liveGeometry = useMemo(() => {
-    const frame = snapshot.preview?.frame;
-    return snapshot.sourceKind === 'LIVE' && frame
-      ? {
-          cameraExternalId: frame.cameraExternalId,
-          sessionId: frame.sessionId,
-          zonePolygons: frame.zonePolygons,
-        }
-      : null;
-  }, [snapshot.sourceKind, snapshot.preview?.frame]);
-  const detectionsCount = mode === 'ai' ? (snapshot.preview?.frame?.detections?.length ?? 0) : 0;
+  const detectionsCount =
+    mode === 'ai'
+      ? (snapshot.preview?.frame?.detections?.length ?? 0)
+      : hasAlignedLiveOverlay
+        ? (overlayAlignment.overlay?.detections.length ?? 0)
+        : 0;
   const isRawMode = !aiPaused && mode !== 'ai';
   const telemetry = resolveMonitorTelemetryState({
     isAiPaused: aiPaused,
-    hasActiveAiPreview: mode === 'ai' && Boolean(snapshot.preview),
+    hasActiveAiPreview: (mode === 'ai' && Boolean(snapshot.preview)) || hasAlignedLiveOverlay,
     detectionsCount,
     status: pending ? 'CONNECTING' : aiStatus,
     errorStatus: effectiveErrorStatus,
-    isRawTransport: isRawMode,
+    isRawTransport: isRawMode && !hasAlignedLiveOverlay,
     hasActiveRawMedia: present,
   });
 
@@ -258,7 +345,9 @@ export function FocusedCameraMedia({
     mode === 'ai'
       ? (snapshot.capturedAt ?? snapshot.preview?.frame?.capturedAt ?? null)
       : mode === 'live'
-        ? (raw.frame?.capturedAt ?? null)
+        ? localBrowserStream
+          ? (browserCapture?.controller.lastAcceptedAt ?? null)
+          : (raw.frame?.capturedAt ?? null)
         : null;
   const parsedCaptured = capturedIso ? new Date(capturedIso) : null;
   const formattedTime =
@@ -278,8 +367,37 @@ export function FocusedCameraMedia({
       : camera.name
     : camera.code;
 
-  const isLiveBadge = !aiPaused && !isRawMode && present && snapshot.sourceKind !== 'REPLAY';
+  const isLiveBadge =
+    !aiPaused &&
+    present &&
+    ((mode === 'ai' && snapshot.sourceKind !== 'REPLAY') ||
+      Boolean(localBrowserStream) ||
+      hasAlignedLiveOverlay);
   const isReplayBadge = !aiPaused && !isRawMode && present && snapshot.sourceKind === 'REPLAY';
+
+  const liveSourceStateLabel = localBrowserStream
+    ? trMonitor('monitor.state.liveLocalCamera')
+    : overlayAlignment.status === 'ALIGNED_EXACT'
+      ? trMonitor('monitor.state.liveSynced')
+      : overlayAlignment.status === 'ALIGNED_APPROXIMATE'
+        ? trMonitor('monitor.state.liveApprox', {
+            lagMs: Math.max(1, Math.round(overlayAlignment.timeDeltaMs)),
+          })
+        : liveOverlayWithheldForLag
+          ? trMonitor('monitor.state.liveOverlayPausedLag')
+          : mode === 'live'
+            ? trMonitor('monitor.state.livePendingAi')
+            : trMonitor('monitor.state.rawNoAi');
+
+  const liveHintText = localBrowserStream
+    ? trMonitor('monitor.liveHint.local')
+    : hasAlignedLiveOverlay
+      ? trMonitor('monitor.liveHint.synced')
+      : liveOverlayWithheldForLag
+        ? trMonitor('monitor.liveHint.lag')
+        : mode === 'live'
+          ? trMonitor('monitor.liveHint.pending')
+          : t('focus.rawHint');
 
   return (
     <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#0B0F17] text-white shadow-2xs">
@@ -297,15 +415,13 @@ export function FocusedCameraMedia({
           <span
             data-testid="focused-source-state"
             className={`inline-flex max-w-full items-center gap-1.5 text-sm font-semibold whitespace-normal break-words [overflow-wrap:anywhere] ${
-              aiPaused || isRawMode
-                ? 'text-amber-200'
-                : isLiveBadge
-                  ? 'text-emerald-300'
-                  : isReplayBadge
-                    ? 'text-amber-200'
-                    : pending
-                      ? 'text-slate-200'
-                      : 'text-rose-200'
+              isLiveBadge
+                ? 'text-emerald-300'
+                : aiPaused || isRawMode || isReplayBadge
+                  ? 'text-amber-200'
+                  : pending
+                    ? 'text-slate-200'
+                    : 'text-rose-200'
             }`}
           >
             <span
@@ -323,7 +439,7 @@ export function FocusedCameraMedia({
               {aiPaused
                 ? trMonitor('monitor.state.aiPaused')
                 : isRawMode && present
-                  ? trMonitor('monitor.state.rawNoAi')
+                  ? liveSourceStateLabel
                   : present
                     ? snapshot.sourceKind === 'REPLAY'
                       ? tWall('ppe.wall.sourceReplay')
@@ -406,8 +522,21 @@ export function FocusedCameraMedia({
             hideFrameDetailsOverlay
           />
         )}
-        {!aiPaused && mode === 'live' && (
-          <RawCameraMediaCanvas image={raw.image} frame={raw.frame} geometry={liveGeometry} />
+        {!aiPaused && mode === 'live' && localBrowserStream && (
+          <LocalBrowserMediaPreview
+            stream={localBrowserStream}
+            ariaLabel={trMonitor('monitor.localCanvas.ariaLabel')}
+          />
+        )}
+        {!aiPaused && mode === 'live' && !localBrowserStream && (
+          <RawCameraMediaCanvas
+            image={raw.image}
+            frame={raw.frame}
+            staticGeometry={overlayAlignment.staticGeometry}
+            alignedOverlay={overlayAlignment.overlay}
+            overlayStatus={overlayAlignment.status}
+            observationMode={observationMode}
+          />
         )}
         {!aiPaused && mode === 'recorded' && recorded.videoUrl && (
           <video
@@ -466,7 +595,15 @@ export function FocusedCameraMedia({
                   : telemetry.peopleState.kind === 'PAUSED'
                     ? trMonitor('monitor.people.paused')
                     : telemetry.peopleState.kind === 'RAW_SOURCE_NO_AI'
-                      ? trMonitor('monitor.people.rawMode')
+                      ? localBrowserStream
+                        ? trMonitor('monitor.people.liveLocalSeparateAi')
+                        : liveOverlayWithheldForLag
+                          ? trMonitor('monitor.people.liveOverlayLag', {
+                              lagMs: Math.max(1, Math.round(overlayAlignment.timeDeltaMs ?? 0)),
+                            })
+                          : mode === 'live'
+                            ? trMonitor('monitor.people.liveAwaitingAi')
+                            : trMonitor('monitor.people.rawMode')
                       : telemetry.peopleState.kind === 'CONNECTING'
                         ? trMonitor('monitor.people.connecting')
                         : trMonitor('monitor.people.unavailable')}
@@ -476,7 +613,7 @@ export function FocusedCameraMedia({
                 data-testid="focused-raw-source-notice"
                 className="min-w-0 max-w-full text-xs leading-relaxed text-slate-300 whitespace-normal break-words [overflow-wrap:anywhere]"
               >
-                {t('focus.rawHint')}
+                {liveHintText}
               </span>
             )}
           </div>
