@@ -53,6 +53,7 @@ export interface OpenBrowserCameraContinuousStreamOptions {
   cameraId: string;
   leaseId: string;
   signal?: AbortSignal;
+  onClose?: (error: BrowserCameraContinuousStreamError) => void;
   handshakeTimeoutMs?: number;
   ackTimeoutMs?: number;
   webSocketFactory?: BrowserCameraContinuousWebSocketFactory;
@@ -61,6 +62,7 @@ export interface OpenBrowserCameraContinuousStreamOptions {
 export interface BrowserCameraContinuousStreamSession {
   readonly ready: BrowserCameraContinuousReadyMessage;
   readonly closed: boolean;
+  readonly closeError: BrowserCameraContinuousStreamError | null;
   sendFrame(
     frame: Omit<BrowserCameraUplinkFrameUpload, 'leaseId'>,
     signal?: AbortSignal,
@@ -126,15 +128,11 @@ function defaultWebSocketFactory(url: string): BrowserCameraContinuousWebSocketL
   return new WebSocket(url) as unknown as BrowserCameraContinuousWebSocketLike;
 }
 
-function extractMessageData(event: unknown): string | Uint8Array | null {
+/** Server control frames MUST be UTF-8 text frames per canonical contract. */
+function extractTextMessageData(event: unknown): string | null {
   if (!event || typeof event !== 'object' || !('data' in event)) return null;
   const data = (event as { data: unknown }).data;
-  if (typeof data === 'string') return data;
-  if (data instanceof ArrayBuffer) return new Uint8Array(data);
-  if (ArrayBuffer.isView(data)) {
-    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-  }
-  return null;
+  return typeof data === 'string' ? data : null;
 }
 
 export async function openBrowserCameraContinuousStream({
@@ -144,6 +142,7 @@ export async function openBrowserCameraContinuousStream({
   cameraId,
   leaseId,
   signal,
+  onClose,
   handshakeTimeoutMs = DEFAULT_HANDSHAKE_TIMEOUT_MS,
   ackTimeoutMs = DEFAULT_ACK_TIMEOUT_MS,
   webSocketFactory = defaultWebSocketFactory,
@@ -166,6 +165,7 @@ export async function openBrowserCameraContinuousStream({
   socket.binaryType = 'arraybuffer';
 
   let isClosed = false;
+  let lastCloseError: BrowserCameraContinuousStreamError | null = null;
   let pendingAck: {
     sequence: number;
     resolve: (ack: BrowserCameraContinuousAckMessage) => void;
@@ -186,9 +186,11 @@ export async function openBrowserCameraContinuousStream({
       'CLOSED',
       'Continuous ingest stream closed',
     ),
+    notifyRemoteClose = false,
   ) => {
     if (isClosed) return;
     isClosed = true;
+    lastCloseError = errForPending;
     socket.removeEventListener('message', onSessionMessage);
     socket.removeEventListener('close', onSessionClose);
     socket.removeEventListener('error', onSessionError);
@@ -198,17 +200,25 @@ export async function openBrowserCameraContinuousStream({
     } catch {
       // ignore close errors
     }
+    if (notifyRemoteClose) {
+      try {
+        onClose?.(errForPending);
+      } catch {
+        // ignore listener exceptions
+      }
+    }
   };
 
   const onSessionMessage = (event: unknown) => {
     if (isClosed) return;
-    const raw = extractMessageData(event);
+    const raw = extractTextMessageData(event);
     if (raw === null) {
       closeSocket(
         new BrowserCameraContinuousStreamError(
           'INVALID_RESPONSE',
           'Unexpected non-text message from continuous ingest server',
         ),
+        true,
       );
       return;
     }
@@ -221,11 +231,22 @@ export async function openBrowserCameraContinuousStream({
           'INVALID_RESPONSE',
           'Malformed control response from continuous ingest server',
         ),
+        true,
       );
       return;
     }
     if (parsed.type === 'error') {
-      closeSocket(new BrowserCameraContinuousStreamError(parsed.code, parsed.message));
+      closeSocket(new BrowserCameraContinuousStreamError(parsed.code, parsed.message), true);
+      return;
+    }
+    if (parsed.type === 'ready') {
+      closeSocket(
+        new BrowserCameraContinuousStreamError(
+          'INVALID_RESPONSE',
+          'Unexpected mid-session ready frame from continuous ingest server',
+        ),
+        true,
+      );
       return;
     }
     if (parsed.type === 'ack') {
@@ -235,6 +256,7 @@ export async function openBrowserCameraContinuousStream({
             'INVALID_RESPONSE',
             'Mismatched continuous ingest ack sequence',
           ),
+          true,
         );
         return;
       }
@@ -251,12 +273,14 @@ export async function openBrowserCameraContinuousStream({
         'CONTINUOUS_INGEST_UNAVAILABLE',
         'Continuous ingest stream closed by server',
       ),
+      true,
     );
   };
 
   const onSessionError = () => {
     closeSocket(
       new BrowserCameraContinuousStreamError('NETWORK_ERROR', 'Continuous ingest WebSocket error'),
+      true,
     );
   };
 
@@ -277,6 +301,7 @@ export async function openBrowserCameraContinuousStream({
     const failHandshake = (err: BrowserCameraContinuousStreamError) => {
       finish(() => {
         isClosed = true;
+        lastCloseError = err;
         try {
           socket.close(1000);
         } catch {
@@ -321,7 +346,7 @@ export async function openBrowserCameraContinuousStream({
     };
 
     const onHandshakeMessage = (event: unknown) => {
-      const raw = extractMessageData(event);
+      const raw = extractTextMessageData(event);
       if (raw === null) {
         failHandshake(
           new BrowserCameraContinuousStreamError(
@@ -393,10 +418,14 @@ export async function openBrowserCameraContinuousStream({
     get closed() {
       return isClosed;
     },
+    get closeError() {
+      return lastCloseError;
+    },
     sendFrame(frame, frameSignal) {
       if (isClosed || socket.readyState !== WS_OPEN) {
         return Promise.reject(
-          new BrowserCameraContinuousStreamError('CLOSED', 'Continuous ingest stream is closed'),
+          lastCloseError ??
+            new BrowserCameraContinuousStreamError('CLOSED', 'Continuous ingest stream is closed'),
         );
       }
       if (pendingAck) {
@@ -410,6 +439,14 @@ export async function openBrowserCameraContinuousStream({
       if (frameSignal?.aborted) {
         return Promise.reject(
           new BrowserCameraContinuousStreamError('CLOSED', 'Continuous ingest frame aborted'),
+        );
+      }
+      if (frame.jpegBytes.byteLength > ready.maxFrameBytes) {
+        return Promise.reject(
+          new BrowserCameraContinuousStreamError(
+            'FRAME_TOO_LARGE',
+            'Browser camera frame exceeds server maxFrameBytes limit',
+          ),
         );
       }
 
@@ -443,12 +480,14 @@ export async function openBrowserCameraContinuousStream({
               'CONTINUOUS_INGEST_UNAVAILABLE',
               'Timed out waiting for continuous ingest frame ack',
             ),
+            true,
           );
         }, ackTimeoutMs);
 
         const onFrameAbort = () => {
           closeSocket(
             new BrowserCameraContinuousStreamError('CLOSED', 'Continuous ingest frame aborted'),
+            false,
           );
         };
         frameSignal?.addEventListener('abort', onFrameAbort, { once: true });
@@ -471,12 +510,16 @@ export async function openBrowserCameraContinuousStream({
               'NETWORK_ERROR',
               'Failed to send continuous ingest frame',
             ),
+            true,
           );
         }
       });
     },
     close() {
-      closeSocket();
+      closeSocket(
+        new BrowserCameraContinuousStreamError('CLOSED', 'Continuous ingest stream closed'),
+        false,
+      );
     },
   };
 }

@@ -84,6 +84,7 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       get closed() {
         return closed;
       },
+      closeError: null,
       sendFrame: vi.fn(async (frame) => {
         sentSeqs.push(frame.sequence);
         return {
@@ -162,6 +163,7 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       get closed() {
         return closed;
       },
+      closeError: null,
       sendFrame: vi.fn(async (frame) => {
         calls += 1;
         if (calls === 1) {
@@ -275,6 +277,88 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
     });
 
     expect(result.current.phase).toBe('revoked');
+    expect(onRevoked).toHaveBeenCalledTimes(1);
+    expect(client.uploadFrame).not.toHaveBeenCalled();
+  });
+
+  it('reacts immediately to inter-frame WSS REVOKED without becoming a zombie stream or falling back to HTTP', async () => {
+    let closed = false;
+    let closeError: BrowserCameraContinuousStreamError | null = null;
+    let remoteOnClose: ((err: BrowserCameraContinuousStreamError) => void) | undefined;
+    const session: BrowserCameraContinuousStreamSession = {
+      ready: {
+        type: 'ready',
+        v: 1,
+        leaseId: LEASE_ID,
+        maxFrameBytes: 130_000,
+        targetIntervalMs: 500, // Long inter-frame sleep so revocation arrives while idle
+      },
+      get closed() {
+        return closed;
+      },
+      get closeError() {
+        return closeError;
+      },
+      sendFrame: vi.fn(async (frame) => ({
+        type: 'ack' as const,
+        v: 1 as const,
+        sequence: frame.sequence,
+        receivedAt: '2026-12-01T10:00:00.067Z',
+        recommendedIntervalMs: 500,
+      })),
+      close: vi.fn(() => {
+        closed = true;
+      }),
+    };
+
+    const client: BrowserCameraUplinkClient = {
+      status: vi.fn(),
+      start: vi.fn().mockResolvedValue(makeLeaseStart()),
+      uploadFrame: vi.fn(),
+      stop: vi.fn().mockResolvedValue(undefined),
+      openContinuousStream: vi.fn(async (_api, _tok, _site, _cam, _lease, _signal, onClose) => {
+        remoteOnClose = onClose;
+        return session;
+      }),
+    };
+    const onRevoked = vi.fn();
+
+    const { result } = renderHook(() =>
+      useBrowserCameraUplink({
+        apiUrl: 'https://api.smartsite.test',
+        token: 'tok',
+        siteId: SITE_ID,
+        cameraId: CAMERA_ID,
+        supported: true,
+        canWrite: true,
+        cameraInactive: false,
+        onRevoked,
+        client,
+        frameEncoder: vi.fn().mockResolvedValue({
+          width: 320,
+          height: 240,
+          jpegBytes: SAMPLE_JPEG,
+        }),
+      }),
+    );
+
+    result.current.videoRef.current = document.createElement('video');
+    await act(async () => {
+      await result.current.start();
+    });
+
+    await waitFor(() => expect(session.sendFrame).toHaveBeenCalledTimes(1));
+    expect(result.current.transportMode).toBe('wss');
+
+    // Simulate inter-frame server REVOKED while sleeping between frames (pendingAck === null)
+    act(() => {
+      closed = true;
+      closeError = new BrowserCameraContinuousStreamError('REVOKED', 'revoked mid-sleep');
+      remoteOnClose?.(closeError);
+    });
+
+    await waitFor(() => expect(result.current.phase).toBe('revoked'));
+    expect(result.current.transportMode).toBe('idle');
     expect(onRevoked).toHaveBeenCalledTimes(1);
     expect(client.uploadFrame).not.toHaveBeenCalled();
   });

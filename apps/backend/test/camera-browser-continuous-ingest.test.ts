@@ -87,6 +87,10 @@ async function createTestRig() {
     }
     aiReceivedHeaders.push(req.headers);
     aiWss.handleUpgrade(req, socket, head, (ws) => {
+      if (state.closeAiOnConnectOnce) {
+        state.closeAiOnConnectOnce = false;
+        setImmediate(() => ws.terminate());
+      }
       ws.on('close', () => {
         aiClosedSockets += 1;
       });
@@ -126,6 +130,11 @@ async function createTestRig() {
     sqlQueries: [] as string[],
     jpegWriteQueries: 0,
     leaseRenewUpdates: 0,
+    failLeaseQuery: false,
+    failAuthTransient: false,
+    advanceClockOnAuthMs: 0,
+    closeAiOnConnectOnce: false,
+    authDelayMs: 0,
   };
 
   const config = {
@@ -146,6 +155,15 @@ async function createTestRig() {
 
   const auth = {
     async authenticate(tok: string) {
+      if (state.authDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, state.authDelayMs));
+      }
+      if (state.advanceClockOnAuthMs > 0) {
+        state.nowMs += state.advanceClockOnAuthMs;
+      }
+      if (state.failAuthTransient) {
+        throw new Error('ECONNRESET database pool unavailable');
+      }
       if (state.revoked || tok !== 'valid-user-token') {
         throw new Error('Unauthorized');
       }
@@ -181,12 +199,17 @@ async function createTestRig() {
   } as unknown as CameraConfigurationService;
 
   const database = {
-    async query(sql: string) {
+    async query(sql: string, params?: unknown[]) {
       state.sqlQueries.push(sql);
-      if (sql.includes('jpeg_bytes')) {
+      const hasBinaryParam =
+        Array.isArray(params) &&
+        params.some((param) => Buffer.isBuffer(param) || param instanceof Uint8Array);
+      const bindsJpegParam = /jpeg_bytes\s*=\s*\$/.test(sql);
+      if (hasBinaryParam || bindsJpegParam) {
         state.jpegWriteQueries += 1;
       }
       if (sql.includes('UPDATE camera_browser_uplink_frame')) {
+        if (state.failLeaseQuery) throw new Error('PG transient write error');
         state.leaseRenewUpdates += 1;
         return state.leaseActive ? [[{ lease_id: LEASE_ID }], 1] : [[], 0];
       }
@@ -203,6 +226,7 @@ async function createTestRig() {
           : [];
       }
       if (sql.includes('FROM camera_browser_uplink_frame')) {
+        if (state.failLeaseQuery) throw new Error('PG transient read error');
         return state.leaseActive ? [{ ok: 1 }] : [];
       }
       return [];
@@ -226,6 +250,7 @@ async function createTestRig() {
   return {
     state,
     service,
+    backendPort,
     backendWsUrl,
     aiReceivedHeaders,
     aiReceivedSeqs,
@@ -550,21 +575,21 @@ test('enforces AI generation response pinning, lease expiry, generation rotation
       await new Promise<void>((resolve) => ws.once('close', () => resolve()));
     }
 
-    // 5. Concurrent second stream for same camera is rejected with 409, and onModuleDestroy closes active sockets
+    // 5. Second authenticated stream on same camera returns LEASE_HELD (leaving ws1 active),
+    // and non-monotonic sequence fails closed with INVALID_FRAME
     {
       const ws1 = new WebSocket(rig.backendWsUrl);
       await new Promise<void>((resolve) => ws1.once('open', resolve));
       ws1.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
       assert.equal(parseBrowserContinuousServerMessage(await nextMessage(ws1)).type, 'ready');
 
-      await assert.rejects(
-        () =>
-          new Promise<void>((resolve, reject) => {
-            const ws2 = new WebSocket(rig.backendWsUrl);
-            ws2.once('open', () => resolve());
-            ws2.once('error', reject);
-          }),
-      );
+      const ws2 = new WebSocket(rig.backendWsUrl);
+      await new Promise<void>((resolve) => ws2.once('open', resolve));
+      ws2.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+      const heldErr = parseBrowserContinuousServerMessage(await nextMessage(ws2));
+      assert.equal(heldErr.type, 'error');
+      assert.equal(heldErr.code, 'LEASE_HELD');
+      await new Promise<void>((resolve) => ws2.once('close', () => resolve()));
 
       // Non-monotonic sequence after seq 5 fails closed with INVALID_FRAME
       ws1.send(
@@ -616,6 +641,214 @@ test('enforces AI generation response pinning, lease expiry, generation rotation
       await wsActiveClosePromise;
       await new Promise((r) => setTimeout(r, 30));
       assert.ok(rig.getAiClosedSockets() > closedBeforeDestroy);
+    }
+  } finally {
+    await rig.close();
+  }
+});
+
+test('independent review P0/P1/P2 regressions: zero pre-auth lease mutation, handshake DB/upstream crash safety, pre-auth DoS isolation, duplicate auth, 404 unknown upgrade, oversize JPEG, post-IO stale & transient DB error', async () => {
+  const rig = await createTestRig();
+  try {
+    const jpeg = await makeRealJpeg(320, 240);
+
+    // P0-1: Role downgrade on renewal boundary (>= 1,200ms) returns FORBIDDEN with ZERO Postgres lease UPDATE
+    {
+      const ws = new WebSocket(rig.backendWsUrl);
+      await new Promise<void>((resolve) => ws.once('open', resolve));
+      ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+      assert.equal(parseBrowserContinuousServerMessage(await nextMessage(ws)).type, 'ready');
+
+      const renewsBefore = rig.state.leaseRenewUpdates;
+      rig.state.nowMs += 1_500;
+      rig.state.role = UserRole.WORKER;
+      ws.send(
+        encodeContinuousBrowserFrame(
+          {
+            v: 1,
+            leaseId: LEASE_ID,
+            sequence: 1,
+            capturedAt: new Date(rig.state.nowMs).toISOString(),
+            width: 320,
+            height: 240,
+            contentType: 'image/jpeg',
+          },
+          jpeg,
+        ),
+      );
+      const err = parseBrowserContinuousServerMessage(await nextMessage(ws));
+      assert.equal(err.type, 'error');
+      assert.equal(err.code, 'FORBIDDEN');
+      assert.equal(rig.state.leaseRenewUpdates, renewsBefore);
+      assert.equal(rig.aiReceivedSeqs.length, 0);
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+    }
+    rig.state.role = UserRole.SITE_MANAGER;
+
+    // P0-2a: Transient DB throw in handleAuthMessage fails closed with UNAVAILABLE (no unhandled rejection)
+    {
+      rig.state.failLeaseQuery = true;
+      const ws = new WebSocket(rig.backendWsUrl);
+      await new Promise<void>((resolve) => ws.once('open', resolve));
+      ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+      const err = parseBrowserContinuousServerMessage(await nextMessage(ws));
+      assert.equal(err.type, 'error');
+      assert.equal(err.code, 'UNAVAILABLE');
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+      rig.state.failLeaseQuery = false;
+    }
+
+    // P0-2b: Upstream AI closes right after connect during post-connect auth recheck -> fail closed cleanly without crashing
+    {
+      rig.state.closeAiOnConnectOnce = true;
+      rig.state.authDelayMs = 20;
+      const ws = new WebSocket(rig.backendWsUrl);
+      await new Promise<void>((resolve) => ws.once('open', resolve));
+      ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+      const err = parseBrowserContinuousServerMessage(await nextMessage(ws));
+      assert.equal(err.type, 'error');
+      assert.equal(err.code, 'CONTINUOUS_INGEST_UNAVAILABLE');
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+      rig.state.authDelayMs = 0;
+    }
+
+    // P1-1: Unauthenticated idle connection on camera does NOT block a legitimate SITE_MANAGER
+    {
+      const unauthIdle = new WebSocket(rig.backendWsUrl);
+      await new Promise<void>((resolve) => unauthIdle.once('open', resolve));
+
+      const legit = new WebSocket(rig.backendWsUrl);
+      await new Promise<void>((resolve) => legit.once('open', resolve));
+      legit.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+      const ready = parseBrowserContinuousServerMessage(await nextMessage(legit));
+      assert.equal(ready.type, 'ready');
+      legit.close();
+      await new Promise<void>((resolve) => legit.once('close', () => resolve()));
+      unauthIdle.close();
+      await new Promise<void>((resolve) => unauthIdle.once('close', () => resolve()));
+    }
+
+    // P1-2: Duplicate auth frames while AUTHENTICATING fail closed immediately without opening 2 AI sockets
+    {
+      const headersBefore = rig.aiReceivedHeaders.length;
+      rig.state.authDelayMs = 25;
+      const ws = new WebSocket(rig.backendWsUrl);
+      await new Promise<void>((resolve) => ws.once('open', resolve));
+      ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+      ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+      const err = parseBrowserContinuousServerMessage(await nextMessage(ws));
+      assert.equal(err.type, 'error');
+      assert.equal(err.code, 'UNAUTHORIZED');
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+      await new Promise((r) => setTimeout(r, 40));
+      assert.equal(rig.aiReceivedHeaders.length, headersBefore);
+      rig.state.authDelayMs = 0;
+    }
+
+    // P1-3: Unknown upgrade path rejects with 404 instead of leaking a hanging socket
+    await assert.rejects(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const ws = new WebSocket(`ws://127.0.0.1:${rig.backendPort}/api/v1/unknown-ws`);
+          ws.once('open', () => resolve());
+          ws.once('error', reject);
+        }),
+      /404/,
+    );
+
+    // P2-1: Transient DB error in auth.authenticate maps to UNAVAILABLE (NOT REVOKED)
+    {
+      const ws = new WebSocket(rig.backendWsUrl);
+      await new Promise<void>((resolve) => ws.once('open', resolve));
+      ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+      assert.equal(parseBrowserContinuousServerMessage(await nextMessage(ws)).type, 'ready');
+
+      rig.state.failAuthTransient = true;
+      ws.send(
+        encodeContinuousBrowserFrame(
+          {
+            v: 1,
+            leaseId: LEASE_ID,
+            sequence: 1,
+            capturedAt: new Date(rig.state.nowMs).toISOString(),
+            width: 320,
+            height: 240,
+            contentType: 'image/jpeg',
+          },
+          jpeg,
+        ),
+      );
+      const err = parseBrowserContinuousServerMessage(await nextMessage(ws));
+      assert.equal(err.type, 'error');
+      assert.equal(err.code, 'UNAVAILABLE');
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+      rig.state.failAuthTransient = false;
+    }
+
+    // P2-2a: Oversize JPEG (130,001 B inside <= 131,584 B envelope) reports FRAME_TOO_LARGE
+    {
+      const ws = new WebSocket(rig.backendWsUrl);
+      await new Promise<void>((resolve) => ws.once('open', resolve));
+      ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+      assert.equal(parseBrowserContinuousServerMessage(await nextMessage(ws)).type, 'ready');
+
+      const headerBytes = Buffer.from(
+        JSON.stringify({
+          v: 1,
+          leaseId: LEASE_ID,
+          sequence: 1,
+          capturedAt: new Date(rig.state.nowMs).toISOString(),
+          width: 320,
+          height: 240,
+          contentType: 'image/jpeg',
+        }),
+        'utf8',
+      );
+      const oversizeJpeg = Buffer.alloc(130_001);
+      oversizeJpeg[0] = 0xff;
+      oversizeJpeg[1] = 0xd8;
+      oversizeJpeg[2] = 0xff;
+      const rawEnvelope = Buffer.alloc(4 + headerBytes.byteLength + oversizeJpeg.byteLength);
+      rawEnvelope.writeUInt32BE(headerBytes.byteLength, 0);
+      headerBytes.copy(rawEnvelope, 4);
+      oversizeJpeg.copy(rawEnvelope, 4 + headerBytes.byteLength);
+
+      ws.send(rawEnvelope);
+      const err = parseBrowserContinuousServerMessage(await nextMessage(ws));
+      assert.equal(err.type, 'error');
+      assert.equal(err.code, 'FRAME_TOO_LARGE');
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+    }
+
+    // P2-2b: Frame becoming stale during DB/auth verification fails closed post-I/O with FRAME_STALE
+    {
+      const ws = new WebSocket(rig.backendWsUrl);
+      await new Promise<void>((resolve) => ws.once('open', resolve));
+      ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+      assert.equal(parseBrowserContinuousServerMessage(await nextMessage(ws)).type, 'ready');
+
+      const capturedAt = new Date(rig.state.nowMs).toISOString();
+      rig.state.advanceClockOnAuthMs = 1_200; // Phase 1 + Phase 2 auth advances clock by 2,400ms (> 2s)
+      ws.send(
+        encodeContinuousBrowserFrame(
+          {
+            v: 1,
+            leaseId: LEASE_ID,
+            sequence: 1,
+            capturedAt,
+            width: 320,
+            height: 240,
+            contentType: 'image/jpeg',
+          },
+          jpeg,
+        ),
+      );
+      const err = parseBrowserContinuousServerMessage(await nextMessage(ws));
+      assert.equal(err.type, 'error');
+      assert.equal(err.code, 'FRAME_STALE');
+      assert.equal(rig.aiReceivedSeqs.length, 0);
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+      rig.state.advanceClockOnAuthMs = 0;
     }
   } finally {
     await rig.close();

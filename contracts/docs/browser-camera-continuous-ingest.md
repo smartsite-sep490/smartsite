@@ -12,8 +12,9 @@ Legacy HTTP `POST /api/v1/sites/:siteId/cameras/:cameraId/browser-uplink/frames`
 Capturing Browser (MediaStream, 1-in-flight ~15 FPS)
   -> WSS /api/v1/sites/:siteId/cameras/:cameraId/browser-uplink/:leaseId/stream
   -> Backend Relay (validates user token, SITE_MANAGER scope, active lease,
-                    assigned AI generation, JPEG/SOF bounds; renews lease TTL
-                    in Postgres every ~3s with ZERO jpeg_bytes writes)
+                    assigned AI generation, JPEG/SOF bounds; updates lease TTL
+                    & metadata heartbeat in Postgres every ~1.2s with
+                    jpeg_bytes = NULL — ZERO JPEG bytes written to Postgres)
   -> WS(S) <assigned-ai-host>/v1/realtime/browser-ingest (server-only Bearer token)
   -> Assigned AI Child BrowserPushFrameSource (latest-frame overwrite)
   -> CameraPreviewObserver (up to 20 FPS) + AnalysisPreviewObserver (overlay-metadata v1)

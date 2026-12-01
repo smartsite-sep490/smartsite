@@ -19,6 +19,7 @@ import {
 } from '@smartsite/contracts/browser-camera-uplink';
 import {
   openBrowserCameraContinuousStream,
+  type BrowserCameraContinuousStreamError,
   type BrowserCameraContinuousStreamSession,
 } from './browser-camera-continuous-stream';
 
@@ -89,6 +90,7 @@ export interface BrowserCameraUplinkClient {
     cameraId: string,
     leaseId: string,
     signal?: AbortSignal,
+    onClose?: (error: BrowserCameraContinuousStreamError) => void,
   ): Promise<BrowserCameraContinuousStreamSession>;
 }
 
@@ -275,7 +277,7 @@ export const browserCameraUplinkClient: BrowserCameraUplinkClient = {
     return parseJsonOrThrow(response, parseBrowserCameraUplinkStopResponse);
   },
 
-  openContinuousStream(apiUrl, token, siteId, cameraId, leaseId, signal) {
+  openContinuousStream(apiUrl, token, siteId, cameraId, leaseId, signal, onClose) {
     return openBrowserCameraContinuousStream({
       apiUrl,
       token,
@@ -283,6 +285,7 @@ export const browserCameraUplinkClient: BrowserCameraUplinkClient = {
       cameraId,
       leaseId,
       signal,
+      onClose,
     });
   },
 };

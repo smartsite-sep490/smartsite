@@ -219,4 +219,95 @@ describe('browserCameraContinuousStream', () => {
     );
     expect(session.closed).toBe(true);
   });
+
+  it('notifies onClose and preserves closeError when server sends REVOKED between frames, and rejects binary/ready/oversize frames', async () => {
+    let socket: FakeWebSocket | null = null;
+    const closedErrors: BrowserCameraContinuousStreamError[] = [];
+    const openPromise = openBrowserCameraContinuousStream({
+      apiUrl: 'https://api.smartsite.test',
+      token: 'tok',
+      siteId: SITE_ID,
+      cameraId: CAMERA_ID,
+      leaseId: LEASE_ID,
+      onClose: (err) => closedErrors.push(err),
+      webSocketFactory: (url) => {
+        socket = new FakeWebSocket(url);
+        return socket;
+      },
+    });
+    socket!.emit('open');
+    socket!.emit('message', {
+      data: JSON.stringify({
+        type: 'ready',
+        v: 1,
+        leaseId: LEASE_ID,
+        maxFrameBytes: 4096,
+        targetIntervalMs: 67,
+      }),
+    });
+    const session = await openPromise;
+
+    // Exceeds server-advertised maxFrameBytes (4096 < 130000) -> FRAME_TOO_LARGE before WS send
+    const bigJpeg = new Uint8Array(5000);
+    bigJpeg.set([0xff, 0xd8, 0xff], 0);
+    await expect(
+      session.sendFrame({
+        sequence: 1,
+        capturedAt: '2026-12-01T10:00:00.000Z',
+        width: 320,
+        height: 240,
+        jpegBytes: bigJpeg,
+      }),
+    ).rejects.toMatchObject({ code: 'FRAME_TOO_LARGE' });
+    expect(socket!.sent).toHaveLength(1); // Only auth was sent
+
+    // Server sends REVOKED between frames (pendingAck === null) -> onClose fires immediately & sendFrame rejects with REVOKED
+    socket!.emit('message', {
+      data: JSON.stringify({ type: 'error', v: 1, code: 'REVOKED', message: 'token revoked' }),
+    });
+    expect(session.closed).toBe(true);
+    expect(session.closeError?.code).toBe('REVOKED');
+    expect(closedErrors).toHaveLength(1);
+    expect(closedErrors[0]?.code).toBe('REVOKED');
+
+    await expect(
+      session.sendFrame({
+        sequence: 1,
+        capturedAt: '2026-12-01T10:00:00.067Z',
+        width: 320,
+        height: 240,
+        jpegBytes: SAMPLE_JPEG,
+      }),
+    ).rejects.toMatchObject({ code: 'REVOKED' });
+
+    // Unexpected binary server message fails closed with INVALID_RESPONSE
+    let socketBin: FakeWebSocket | null = null;
+    const binClosed: BrowserCameraContinuousStreamError[] = [];
+    const pBin = openBrowserCameraContinuousStream({
+      apiUrl: 'https://api.smartsite.test',
+      token: 'tok',
+      siteId: SITE_ID,
+      cameraId: CAMERA_ID,
+      leaseId: LEASE_ID,
+      onClose: (err) => binClosed.push(err),
+      webSocketFactory: (url) => {
+        socketBin = new FakeWebSocket(url);
+        return socketBin;
+      },
+    });
+    socketBin!.emit('open');
+    socketBin!.emit('message', {
+      data: JSON.stringify({
+        type: 'ready',
+        v: 1,
+        leaseId: LEASE_ID,
+        maxFrameBytes: 130_000,
+        targetIntervalMs: 67,
+      }),
+    });
+    const binSession = await pBin;
+    socketBin!.emit('message', { data: new Uint8Array([1, 2, 3]) });
+    expect(binSession.closed).toBe(true);
+    expect(binClosed[0]?.code).toBe('INVALID_RESPONSE');
+  });
 });
