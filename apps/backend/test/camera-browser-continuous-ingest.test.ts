@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import {
   BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+  BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
   decodeContinuousBrowserFrame,
   encodeContinuousBrowserFrame,
   parseBrowserContinuousServerMessage,
@@ -17,7 +18,10 @@ import { CameraStatus } from '../src/database/entities/enums.js';
 import { UserRole } from '../src/database/entities/user.entity.js';
 import type { AuthService } from '../src/modules/auth/auth.service.js';
 import type { CameraConfigurationService } from '../src/modules/cameras/camera-configuration.service.js';
-import { CameraBrowserContinuousIngestService } from '../src/modules/cameras/camera-browser-continuous-ingest.service.js';
+import {
+  CameraBrowserContinuousIngestService,
+  type ContinuousIngestSleep,
+} from '../src/modules/cameras/camera-browser-continuous-ingest.service.js';
 
 const SITE_ID = '11111111-1111-4111-8111-111111111111';
 const CAMERA_ID = '22222222-2222-4222-8222-222222222222';
@@ -66,9 +70,10 @@ function nextMessage(ws: WebSocket, timeoutMs = 3000): Promise<string> {
   });
 }
 
-async function createTestRig() {
+async function createTestRig(options?: { sleep?: ContinuousIngestSleep }) {
   const aiReceivedHeaders: Record<string, string | string[] | undefined>[] = [];
   const aiReceivedSeqs: number[] = [];
+  const activeAiSockets = new Set<WebSocket>();
   let aiDelayAckMs = 0;
   let aiResponseGenerationHeader: string | null = GENERATION_ID;
   let aiClosedSockets = 0;
@@ -87,11 +92,13 @@ async function createTestRig() {
     }
     aiReceivedHeaders.push(req.headers);
     aiWss.handleUpgrade(req, socket, head, (ws) => {
+      activeAiSockets.add(ws);
       if (state.closeAiOnConnectOnce) {
         state.closeAiOnConnectOnce = false;
         setImmediate(() => ws.terminate());
       }
       ws.on('close', () => {
+        activeAiSockets.delete(ws);
         aiClosedSockets += 1;
       });
       ws.on('message', (data: Buffer) => {
@@ -127,6 +134,7 @@ async function createTestRig() {
     assignedActive: true,
     assignedStreamSessionId: LEASE_ID,
     nowMs: Date.now(),
+    authCalls: 0,
     sqlQueries: [] as string[],
     jpegWriteQueries: 0,
     leaseRenewUpdates: 0,
@@ -155,6 +163,7 @@ async function createTestRig() {
 
   const auth = {
     async authenticate(tok: string) {
+      state.authCalls += 1;
       if (state.authDelayMs > 0) {
         await new Promise((r) => setTimeout(r, state.authDelayMs));
       }
@@ -239,6 +248,8 @@ async function createTestRig() {
     cameras,
     database,
     () => state.nowMs,
+    undefined,
+    options?.sleep,
   );
   const backendServer = createServer();
   service.attachToServer(backendServer);
@@ -255,6 +266,11 @@ async function createTestRig() {
     aiReceivedHeaders,
     aiReceivedSeqs,
     getAiClosedSockets: () => aiClosedSockets,
+    closeActiveAiSockets: () => {
+      for (const sock of [...activeAiSockets]) {
+        sock.terminate();
+      }
+    },
     setAiDelayAckMs: (ms: number) => {
       aiDelayAckMs = ms;
     },
@@ -852,5 +868,364 @@ test('independent review P0/P1/P2 regressions: zero pre-auth lease mutation, han
     }
   } finally {
     await rig.close();
+  }
+});
+
+interface PendingSleep {
+  ms: number;
+  signal: AbortSignal;
+  resolve: () => void;
+}
+
+function createFakeSleepHarness() {
+  const calls: Array<{ ms: number; aborted: boolean }> = [];
+  let pending: PendingSleep | null = null;
+  let onSleepEntered: ((entry: PendingSleep) => void) | null = null;
+
+  const sleep: ContinuousIngestSleep = (ms, signal) => {
+    const record = { ms, aborted: signal.aborted };
+    calls.push(record);
+    return new Promise<void>((resolve) => {
+      const finish = () => {
+        if (signal.aborted) record.aborted = true;
+        if (pending === entry) pending = null;
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      const onAbort = () => {
+        record.aborted = true;
+        finish();
+      };
+      const entry: PendingSleep = { ms, signal, resolve: finish };
+      pending = entry;
+      signal.addEventListener('abort', onAbort, { once: true });
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      if (onSleepEntered) {
+        const cb = onSleepEntered;
+        onSleepEntered = null;
+        cb(entry);
+      }
+    });
+  };
+
+  return {
+    calls,
+    sleep,
+    waitForNextSleep: () =>
+      pending
+        ? Promise.resolve(pending)
+        : new Promise<PendingSleep>((resolve) => {
+            onSleepEntered = resolve;
+          }),
+  };
+}
+
+async function openReadyClient(wsUrl: string): Promise<WebSocket> {
+  const ws = new WebSocket(wsUrl, {
+    headers: { Origin: 'https://app.smartsite.local' },
+  });
+  await new Promise<void>((resolve, reject) => {
+    ws.once('open', resolve);
+    ws.once('error', reject);
+  });
+  ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+  const ready = parseBrowserContinuousServerMessage(await nextMessage(ws));
+  assert.equal(ready.type, 'ready');
+  return ws;
+}
+
+function encodeJpegFrame(seq: number, capturedAtMs: number, jpeg: Uint8Array): Uint8Array {
+  return encodeContinuousBrowserFrame(
+    {
+      v: BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+      leaseId: LEASE_ID,
+      sequence: seq,
+      capturedAt: new Date(capturedAtMs).toISOString(),
+      width: 320,
+      height: 240,
+      contentType: 'image/jpeg',
+    },
+    jpeg,
+  );
+}
+
+test('bounded server-side sustained pacing enforces MIN_INTERVAL_MS before DB/auth without penalizing honest cadence, aborts mid-sleep disconnects/destroys cleanly, and fails closed on revocation, staleness, concurrency, and clock regression', async () => {
+  const jpeg = await makeRealJpeg(320, 240);
+
+  // (a) Wait-for-ACK spammer at t+2ms triggers bounded sleep (48ms) BEFORE DB/auth runs, then acks
+  {
+    const harness = createFakeSleepHarness();
+    const rig = await createTestRig({ sleep: harness.sleep });
+    try {
+      const ws = await openReadyClient(rig.backendWsUrl);
+      ws.send(encodeJpegFrame(1, rig.state.nowMs, jpeg));
+      const ack1 = parseBrowserContinuousServerMessage(await nextMessage(ws));
+      assert.equal(ack1.type, 'ack');
+      assert.equal(ack1.sequence, 1);
+      assert.equal(harness.calls.length, 0);
+
+      const authAfterF1 = rig.state.authCalls;
+      const sqlAfterF1 = rig.state.sqlQueries.length;
+      rig.state.nowMs += 2;
+      const sleepPromise = harness.waitForNextSleep();
+      ws.send(encodeJpegFrame(2, rig.state.nowMs, jpeg));
+
+      const paused = await sleepPromise;
+      assert.equal(paused.ms, BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS - 2);
+      assert.equal(rig.state.authCalls, authAfterF1);
+      assert.equal(rig.state.sqlQueries.length, sqlAfterF1);
+      assert.deepEqual(rig.aiReceivedSeqs, [1]);
+
+      rig.state.nowMs += paused.ms;
+      paused.resolve();
+      const ack2 = parseBrowserContinuousServerMessage(await nextMessage(ws));
+      assert.equal(ack2.type, 'ack');
+      assert.equal(ack2.sequence, 2);
+      assert.ok(rig.state.authCalls > authAfterF1);
+      assert.deepEqual(rig.aiReceivedSeqs, [1, 2]);
+      ws.close();
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+    } finally {
+      await rig.close();
+    }
+  }
+
+  // (b) Concurrent frame 3 arriving during frame 2 pacing sleep returns RATE_LIMITED, aborts sleep, 0 DB/upstream calls for frames 2 & 3
+  {
+    const harness = createFakeSleepHarness();
+    const rig = await createTestRig({ sleep: harness.sleep });
+    try {
+      const ws = await openReadyClient(rig.backendWsUrl);
+      ws.send(encodeJpegFrame(1, rig.state.nowMs, jpeg));
+      const ack1 = parseBrowserContinuousServerMessage(await nextMessage(ws));
+      assert.equal(ack1.type, 'ack');
+      assert.equal(ack1.sequence, 1);
+
+      const authAfterF1 = rig.state.authCalls;
+      const sqlAfterF1 = rig.state.sqlQueries.length;
+      rig.state.nowMs += 5;
+      const sleepPromise = harness.waitForNextSleep();
+      ws.send(encodeJpegFrame(2, rig.state.nowMs, jpeg));
+      const paused = await sleepPromise;
+      assert.equal(paused.signal.aborted, false);
+
+      ws.send(encodeJpegFrame(3, rig.state.nowMs + 1, jpeg));
+      const err = parseBrowserContinuousServerMessage(await nextMessage(ws));
+      assert.equal(err.type, 'error');
+      assert.equal(err.code, 'RATE_LIMITED');
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+
+      assert.equal(paused.signal.aborted, true);
+      assert.equal(harness.calls[0]?.aborted, true);
+      assert.equal(rig.state.authCalls, authAfterF1);
+      assert.equal(rig.state.sqlQueries.length, sqlAfterF1);
+      assert.deepEqual(rig.aiReceivedSeqs, [1]);
+    } finally {
+      await rig.close();
+    }
+  }
+
+  // (c) Honest cadence >= MIN_INTERVAL_MS (+67ms and exact +50ms) triggers 0 sleep calls
+  {
+    const harness = createFakeSleepHarness();
+    const rig = await createTestRig({ sleep: harness.sleep });
+    try {
+      const ws = await openReadyClient(rig.backendWsUrl);
+      ws.send(encodeJpegFrame(1, rig.state.nowMs, jpeg));
+      assert.equal(parseBrowserContinuousServerMessage(await nextMessage(ws)).type, 'ack');
+
+      rig.state.nowMs += 67;
+      ws.send(encodeJpegFrame(2, rig.state.nowMs, jpeg));
+      assert.equal(parseBrowserContinuousServerMessage(await nextMessage(ws)).type, 'ack');
+
+      rig.state.nowMs += BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS;
+      ws.send(encodeJpegFrame(3, rig.state.nowMs, jpeg));
+      assert.equal(parseBrowserContinuousServerMessage(await nextMessage(ws)).type, 'ack');
+
+      assert.equal(harness.calls.length, 0);
+      assert.deepEqual(rig.aiReceivedSeqs, [1, 2, 3]);
+      ws.close();
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+    } finally {
+      await rig.close();
+    }
+  }
+
+  // (d) Client disconnect, upstream close, and onModuleDestroy() mid-sleep abort immediately with 0 DB calls after cancel
+  {
+    const harness = createFakeSleepHarness();
+    const rig = await createTestRig({ sleep: harness.sleep });
+    try {
+      // d1: Client disconnect mid-sleep
+      {
+        const ws = await openReadyClient(rig.backendWsUrl);
+        ws.send(encodeJpegFrame(1, rig.state.nowMs, jpeg));
+        await nextMessage(ws);
+        const authAfterF1 = rig.state.authCalls;
+        const sqlAfterF1 = rig.state.sqlQueries.length;
+        rig.state.nowMs += 3;
+        const sleepPromise = harness.waitForNextSleep();
+        ws.send(encodeJpegFrame(2, rig.state.nowMs, jpeg));
+        const paused = await sleepPromise;
+        const abortPromise = new Promise<void>((resolve) =>
+          paused.signal.addEventListener('abort', () => resolve(), { once: true }),
+        );
+        ws.close();
+        await abortPromise;
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(paused.signal.aborted, true);
+        assert.equal(rig.state.authCalls, authAfterF1);
+        assert.equal(rig.state.sqlQueries.length, sqlAfterF1);
+      }
+
+      // d2: Upstream AI socket close mid-sleep
+      {
+        const ws = await openReadyClient(rig.backendWsUrl);
+        ws.send(encodeJpegFrame(1, rig.state.nowMs, jpeg));
+        await nextMessage(ws);
+        const authAfterF1 = rig.state.authCalls;
+        const sqlAfterF1 = rig.state.sqlQueries.length;
+        rig.state.nowMs += 4;
+        const sleepPromise = harness.waitForNextSleep();
+        ws.send(encodeJpegFrame(2, rig.state.nowMs, jpeg));
+        const paused = await sleepPromise;
+        rig.closeActiveAiSockets();
+        const err = parseBrowserContinuousServerMessage(await nextMessage(ws));
+        assert.equal(err.type, 'error');
+        assert.equal(err.code, 'CONTINUOUS_INGEST_UNAVAILABLE');
+        await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+        assert.equal(paused.signal.aborted, true);
+        assert.equal(rig.state.authCalls, authAfterF1);
+        assert.equal(rig.state.sqlQueries.length, sqlAfterF1);
+      }
+
+      // d3: onModuleDestroy() mid-sleep aborts immediately
+      {
+        const ws = await openReadyClient(rig.backendWsUrl);
+        ws.send(encodeJpegFrame(1, rig.state.nowMs, jpeg));
+        await nextMessage(ws);
+        const authAfterF1 = rig.state.authCalls;
+        const sqlAfterF1 = rig.state.sqlQueries.length;
+        rig.state.nowMs += 4;
+        const sleepPromise = harness.waitForNextSleep();
+        ws.send(encodeJpegFrame(2, rig.state.nowMs, jpeg));
+        const paused = await sleepPromise;
+        const wsClosed = new Promise<void>((resolve) => ws.once('close', () => resolve()));
+        rig.service.onModuleDestroy();
+        assert.equal(paused.signal.aborted, true);
+        await wsClosed;
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(rig.state.authCalls, authAfterF1);
+        assert.equal(rig.state.sqlQueries.length, sqlAfterF1);
+      }
+    } finally {
+      await rig.close();
+    }
+
+    // d4: Default abortable sleep clears its timer cleanly on immediate onModuleDestroy()
+    const defaultSleepRig = await createTestRig();
+    try {
+      const ws = await openReadyClient(defaultSleepRig.backendWsUrl);
+      ws.send(encodeJpegFrame(1, defaultSleepRig.state.nowMs, jpeg));
+      await nextMessage(ws);
+      const authAfterF1 = defaultSleepRig.state.authCalls;
+      const sqlAfterF1 = defaultSleepRig.state.sqlQueries.length;
+      defaultSleepRig.state.nowMs += 1;
+      const wsClosed = new Promise<void>((resolve) => ws.once('close', () => resolve()));
+      ws.send(encodeJpegFrame(2, defaultSleepRig.state.nowMs, jpeg));
+      await new Promise((r) => setTimeout(r, 10));
+      defaultSleepRig.service.onModuleDestroy();
+      await wsClosed;
+      await new Promise((r) => setTimeout(r, BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS + 15));
+      assert.equal(defaultSleepRig.state.authCalls, authAfterF1);
+      assert.equal(defaultSleepRig.state.sqlQueries.length, sqlAfterF1);
+    } finally {
+      await defaultSleepRig.close();
+    }
+  }
+
+  // (e) Token revocation and frame staleness occurring during pacing sleep still fail closed BEFORE upstream forward
+  {
+    const harness = createFakeSleepHarness();
+    const rig = await createTestRig({ sleep: harness.sleep });
+    try {
+      // e1: Token revoked during pacing sleep -> REVOKED, 0 upstream sends
+      {
+        const ws = await openReadyClient(rig.backendWsUrl);
+        ws.send(encodeJpegFrame(1, rig.state.nowMs, jpeg));
+        await nextMessage(ws);
+        const aiCountAfterF1 = rig.aiReceivedSeqs.length;
+        rig.state.nowMs += 5;
+        const sleepPromise = harness.waitForNextSleep();
+        ws.send(encodeJpegFrame(2, rig.state.nowMs, jpeg));
+        const paused = await sleepPromise;
+        rig.state.revoked = true;
+        rig.state.nowMs += paused.ms;
+        paused.resolve();
+        const err = parseBrowserContinuousServerMessage(await nextMessage(ws));
+        assert.equal(err.type, 'error');
+        assert.equal(err.code, 'REVOKED');
+        assert.equal(rig.aiReceivedSeqs.length, aiCountAfterF1);
+        await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+        rig.state.revoked = false;
+      }
+
+      // e2: Frame becomes stale during pacing sleep -> FRAME_STALE with 0 post-sleep DB/auth/upstream calls
+      {
+        const ws = await openReadyClient(rig.backendWsUrl);
+        ws.send(encodeJpegFrame(1, rig.state.nowMs, jpeg));
+        await nextMessage(ws);
+        const aiCountAfterF1 = rig.aiReceivedSeqs.length;
+        rig.state.nowMs += 5;
+        const sleepPromise = harness.waitForNextSleep();
+        ws.send(encodeJpegFrame(2, rig.state.nowMs, jpeg));
+        const paused = await sleepPromise;
+        const authBeforeWake = rig.state.authCalls;
+        const sqlBeforeWake = rig.state.sqlQueries.length;
+        rig.state.nowMs += 2_500;
+        paused.resolve();
+        const err = parseBrowserContinuousServerMessage(await nextMessage(ws));
+        assert.equal(err.type, 'error');
+        assert.equal(err.code, 'FRAME_STALE');
+        assert.equal(rig.state.authCalls, authBeforeWake);
+        assert.equal(rig.state.sqlQueries.length, sqlBeforeWake);
+        assert.equal(rig.aiReceivedSeqs.length, aiCountAfterF1);
+        await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+      }
+    } finally {
+      await rig.close();
+    }
+  }
+
+  // (f) Backward clock jump clamps pacing wait strictly to <= MIN_INTERVAL_MS (50ms) and recovers cleanly
+  {
+    const harness = createFakeSleepHarness();
+    const rig = await createTestRig({ sleep: harness.sleep });
+    try {
+      const ws = await openReadyClient(rig.backendWsUrl);
+      const t0 = rig.state.nowMs;
+      ws.send(encodeJpegFrame(1, t0, jpeg));
+      await nextMessage(ws);
+
+      rig.state.nowMs = t0 - 500;
+      const sleepPromise = harness.waitForNextSleep();
+      ws.send(encodeJpegFrame(2, rig.state.nowMs, jpeg));
+      const paused = await sleepPromise;
+      assert.equal(paused.ms, BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS);
+
+      rig.state.nowMs += paused.ms;
+      paused.resolve();
+      const ack2 = parseBrowserContinuousServerMessage(await nextMessage(ws));
+      assert.equal(ack2.type, 'ack');
+      assert.equal(ack2.sequence, 2);
+      assert.deepEqual(rig.aiReceivedSeqs, [1, 2]);
+      ws.close();
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+    } finally {
+      await rig.close();
+    }
   }
 });

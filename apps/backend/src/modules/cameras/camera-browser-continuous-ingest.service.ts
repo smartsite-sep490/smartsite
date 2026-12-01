@@ -15,6 +15,7 @@ import {
   BROWSER_CAMERA_CONTINUOUS_MAX_CONTROL_BYTES,
   BROWSER_CAMERA_CONTINUOUS_MAX_FRAME_BYTES,
   BROWSER_CAMERA_CONTINUOUS_MAX_HEADER_BYTES,
+  BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
   BROWSER_CAMERA_CONTINUOUS_TARGET_INTERVAL_MS,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_HEIGHT,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_WIDTH,
@@ -45,8 +46,33 @@ import { CURRENT_BROWSER_CAPTURE_SQL } from './camera-source-ownership.js';
 
 export const CAMERA_CONTINUOUS_INGEST_CLOCK = Symbol('CAMERA_CONTINUOUS_INGEST_CLOCK');
 export const CAMERA_CONTINUOUS_INGEST_WS_FACTORY = Symbol('CAMERA_CONTINUOUS_INGEST_WS_FACTORY');
+export const CAMERA_CONTINUOUS_INGEST_SLEEP = Symbol('CAMERA_CONTINUOUS_INGEST_SLEEP');
 
 export type UpstreamWsFactory = (url: string, headers: Record<string, string>) => WebSocket;
+export type ContinuousIngestSleep = (ms: number, signal: AbortSignal) => Promise<void>;
+
+function defaultAbortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 const UPGRADE_PATH_RE =
   /^\/api\/v1\/sites\/([0-9a-fA-F-]{36})\/cameras\/([0-9a-fA-F-]{36})\/browser-uplink\/([0-9a-fA-F-]{36})\/stream$/;
@@ -251,6 +277,9 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
         maxPayload: BROWSER_CAMERA_CONTINUOUS_MAX_CONTROL_BYTES,
         perMessageDeflate: false,
       }),
+    @Optional()
+    @Inject(CAMERA_CONTINUOUS_INGEST_SLEEP)
+    private readonly sleep: ContinuousIngestSleep = defaultAbortableSleep,
   ) {}
 
   attachToServer(server: HttpServer): void {
@@ -580,6 +609,8 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
     let upstream: WebSocket | null = null;
     let lastSequence = 0;
     let lastLeaseRenewMs = 0;
+    let lastFramePacedAtMs: number | null = null;
+    let pacingAbortController: AbortController | null = null;
     let pendingAckResolve:
       ((msg: ReturnType<typeof parseBrowserContinuousServerMessage>) => void) | null = null;
     let pendingAckReject: ((err: Error) => void) | null = null;
@@ -609,6 +640,11 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
       if (idleTimer) {
         clearTimeout(idleTimer);
         idleTimer = null;
+      }
+      if (pacingAbortController) {
+        const controller = pacingAbortController;
+        pacingAbortController = null;
+        controller.abort();
       }
       if (pendingAckReject) {
         const reject = pendingAckReject;
@@ -908,7 +944,7 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
           failAndClose('INVALID_FRAME', 'Frame sequence number must increase monotonically');
           return;
         }
-        const nowMs = this.clock();
+        let nowMs = this.clock();
         if (!isFreshBrowserUplinkTimestamp(header.capturedAt, nowMs)) {
           failAndClose('FRAME_STALE', 'Frame timestamp is stale or too far in the future');
           return;
@@ -916,6 +952,40 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
         if (!isValidJpegDimensions(jpegBytes, header.width, header.height)) {
           failAndClose('INVALID_FRAME', 'JPEG markers or dimensions do not match declared bounds');
           return;
+        }
+
+        // Bounded server-side sustained pacing floor BEFORE DB/auth verification so
+        // wait-for-ACK bursts cannot drive more than 1 / MIN_INTERVAL_MS auth cycles/sec.
+        if (lastFramePacedAtMs !== null) {
+          const elapsedMs = Math.max(0, nowMs - lastFramePacedAtMs);
+          const waitMs = Math.min(
+            BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
+            Math.max(0, BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS - elapsedMs),
+          );
+          if (waitMs > 0) {
+            const controller = new AbortController();
+            pacingAbortController = controller;
+            try {
+              await this.sleep(waitMs, controller.signal);
+            } catch (sleepErr) {
+              if (isClosed() || controller.signal.aborted) {
+                return;
+              }
+              throw sleepErr;
+            } finally {
+              if (pacingAbortController === controller) {
+                pacingAbortController = null;
+              }
+            }
+            if (isClosed() || controller.signal.aborted) {
+              return;
+            }
+            nowMs = this.clock();
+            if (!isFreshBrowserUplinkTimestamp(header.capturedAt, nowMs)) {
+              failAndClose('FRAME_STALE', 'Frame timestamp became stale during pacing wait');
+              return;
+            }
+          }
         }
 
         // Phase 1: strictly READ-ONLY fail-closed verification in parallel (ZERO permission timer
@@ -1056,6 +1126,7 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
           return;
         }
         lastSequence = header.sequence;
+        lastFramePacedAtMs = nowMs;
         refreshIdleTimer();
         sendJson(client, ack);
       } catch (err) {
