@@ -89,7 +89,30 @@ test('continuous metadata heartbeats retain the assigned supervisor without expo
         `UPDATE camera_browser_uplink_frame SET sequence=$2,width=640,height=480,byte_length=512,captured_at=clock_timestamp(),updated_at=clock_timestamp(),lease_expires_at=clock_timestamp()+interval '30 seconds',jpeg_bytes=NULL WHERE camera_id=$1`,
         [camera, sequence],
       );
+    // Warm the HTTP fallback cache, then take over with metadata-only WSS heartbeats.
+    const fallbackPixels = Buffer.concat([
+      Buffer.from([
+        0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 1, 0xe0, 2, 0x80, 1, 1, 0x11, 0, 0xff, 0xda, 0, 8, 1, 1,
+        0, 0, 0x3f, 0,
+      ]),
+      Buffer.alloc(512, 0x11),
+      Buffer.from([0xff, 0xd9]),
+    ]);
     await heartbeat(1);
+    await db.query(
+      'UPDATE camera_browser_uplink_frame SET jpeg_bytes=$2,byte_length=$3 WHERE camera_id=$1',
+      [camera, fallbackPixels, fallbackPixels.length],
+    );
+    assert.equal(
+      (await capture.readFreshFrame(site, camera))?.jpegBytes.equals(fallbackPixels),
+      true,
+    );
+    await heartbeat(2);
+    assert.equal(
+      (await capture.pollFreshFrame(site, camera)).status,
+      'UNAVAILABLE',
+      'continuous takeover must not reuse cached HTTP pixels',
+    );
     await supervisor.reconcile();
     assert.equal(starts, 1, 'a valid continuous capture must be assignable without a stored JPEG');
     const firstGeneration = generationId;
@@ -97,7 +120,7 @@ test('continuous metadata heartbeats retain the assigned supervisor without expo
       'SELECT reader_expires_at AS expiry FROM camera_browser_uplink_frame WHERE camera_id=$1',
       [camera],
     );
-    for (let sequence = 2; sequence <= 4; sequence++) {
+    for (let sequence = 3; sequence <= 5; sequence++) {
       await new Promise((resolve) => setTimeout(resolve, 1100));
       await heartbeat(sequence);
       assert.equal(
@@ -133,7 +156,7 @@ test('continuous metadata heartbeats retain the assigned supervisor without expo
       await capture.claimBrowserFrameReader(site, camera, lease, readerSecret, false, hostId),
       false,
     );
-    await heartbeat(5);
+    await heartbeat(6);
     await db.query('UPDATE auth_session SET revoked_at=clock_timestamp() WHERE id=$1', [session]);
     assert.equal(await capture.findAssignableBrowserLease(site, camera, hostId), null);
     assert.equal(
