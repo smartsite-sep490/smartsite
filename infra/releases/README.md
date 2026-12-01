@@ -90,3 +90,21 @@ merge or deployment. Keeping the existing provenance/writer-review fields does n
 assert that this new replacement has received that approval. Packaging only checks
 byte integrity. No production epoch activation or rollout is part of this change;
 use the canonical authenticated cutover above when releasing it. Seed is deferred.
+
+## Proposed current-session read optimization
+
+The task 4 replacement proposes immutable source commit
+`b609f536f3f35bf04a20fa21376f98fa6168340d`. Only the source/runtime pair for
+`AuthService` changes: ordinary reads load the active account, current session and
+roles in one database snapshot. No authorization cache is introduced. The
+transactional mutation path and `changePassword` AST method body are unchanged;
+its writer row refreshes only the enclosing file digest and delta explanation.
+All other source/runtime pins and the source registry remain unchanged.
+
+The complete PostgreSQL integration suite passed 750 tests on the Auth source,
+and packaging plus its five regression tests passed locally. Linux CI must
+independently reproduce the runtime digest before this proposed inventory can be
+accepted. This is a source proposal requiring human release review before
+operational use. It does not activate an epoch, change Cloud Run settings or
+assert deployment approval. Retain the previous image/inventory and use the
+canonical authenticated rollover when releasing the reviewed replacement.

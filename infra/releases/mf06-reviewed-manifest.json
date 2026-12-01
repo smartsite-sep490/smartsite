@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "2af85a3a282b240978f5d0f1d7a8ee8c704188c7",
+  "releaseCommit": "b609f536f3f35bf04a20fa21376f98fa6168340d",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -119,7 +119,7 @@
     },
     {
       "path": "apps/backend/src/modules/auth/auth.service.ts",
-      "sha256": "d95a7c5de75967094a86245abc31fcb6b0447db236adb132569f27b2e5203f9a"
+      "sha256": "119993e6557d0dfb3bf1968a2fdd114f50bcefa628474a91165f76d75d0f6a80"
     },
     {
       "path": "apps/backend/src/modules/auth/configuration-command-context.ts",
@@ -661,7 +661,7 @@
     },
     {
       "path": "modules/auth/auth.service.js",
-      "sha256": "dc65f132835af966aca502124aceda7e18aaf6b23883c7913d0b85377ea32535"
+      "sha256": "0a5d269d16ba59e15159e5835d426f91ea5587e453a4868bad28b973c14d8772"
     },
     {
       "path": "modules/zones/main-authority-cutover.service.js",
@@ -908,12 +908,12 @@
       {
         "file": "modules/auth/auth.service.ts",
         "method": "AuthService.changePassword",
-        "fileSha256": "d95a7c5de75967094a86245abc31fcb6b0447db236adb132569f27b2e5203f9a",
+        "fileSha256": "119993e6557d0dfb3bf1968a2fdd114f50bcefa628474a91165f76d75d0f6a80",
         "methodBodySha256": "b8985dd548932d69327956b7e30420f33e071db5e40e9798fd9587df44910869",
         "classification": "MASKED_COMMAND",
         "rationale": "USER_PASSWORD_CHANGE password_hash/must_change_password; session revocation outside mask. Original bearer rechecked inside tx; self-ID callback, temporary-password helper.",
-        "callerAndOwner": "Canonical module owner; unchanged file and AST method body reconciled against 8e60f046 in ROOT-WRITER-DELTA-REVIEW.md.",
-        "deltaStatus": "UNCHANGED_EXACT"
+        "callerAndOwner": "Canonical module owner; changePassword AST method body unchanged from the previous reviewed source. Read-only session authentication uses one current database snapshot; proposed replacement requires human release review.",
+        "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
         "file": "modules/cameras/camera-configuration-acknowledgement.ts",
