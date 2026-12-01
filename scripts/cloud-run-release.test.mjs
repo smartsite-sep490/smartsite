@@ -200,7 +200,7 @@ case "$*" in
     printf '%s\\n' '${latestBuildId}'
     ;;
   *"artifacts docker images describe"*)
-    ${options.allowCandidate ? `printf '%s\\n' 'sha256:${'d'.repeat(64)}'` : 'exit 99'}
+    ${options.allowCandidate ? `printf '%s\\n' 'sha256:${'d'.repeat(64)}'` : 'echo "unexpected gcloud args: $*" >&2; exit 99'}
     ;;
   *"run services update "*)
     echo 'stop before candidate inspection' >&2
@@ -397,6 +397,7 @@ test('preflight and prepare support planned epoch rollover when template pin is 
   });
   const prepare = await runReleaseScript(prepareFx.shimDir, 'prepare');
   assert.equal(prepare.code, 99, prepare.stderr);
+  assert.match(prepare.stderr, /unexpected gcloud args: artifacts docker images describe/);
 });
 
 test('cloudbuild.backend.yaml runs preflight before build and push', async () => {
