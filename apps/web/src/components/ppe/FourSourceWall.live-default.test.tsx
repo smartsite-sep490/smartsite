@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SmartSiteManagementClient } from '@smartsite/api-client';
+import { ApiError, SmartSiteManagementClient } from '@smartsite/api-client';
 import type { CameraOverlayMetadataFrame } from '@smartsite/contracts/camera-preview';
 import type { CameraResponse } from '@smartsite/contracts/management';
 import i18n, { LANGUAGE_STORAGE_KEY } from '../../i18n';
@@ -372,30 +372,117 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
       'Camera access restricted',
     );
 
-    // 4. 429 rate-limited -> fails closed (NO snapshot fallback).
+    // 4. 429 rate-limited -> fails closed (NO native srcObject, NO snapshot fallback, Retry disabled).
     hooks.raw.mockReturnValue({
       image: null,
       frame: null,
       overlayMetadata: null,
       overlayCandidates: [],
-      status: 'HALTED',
+      status: 'UNAVAILABLE',
       errorStatus: 429,
       retry: vi.fn(),
     });
     view.rerender(renderWall('RateLimited'));
+    expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
     expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(false);
+    expect(screen.getByText('Live stream unavailable')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
   });
 
-  it('falls back to snapshot polling on the selected tile ONLY when /video-stream is unavailable (e.g. REPLAY source)', () => {
+  it('fails closed on zones 401 by suppressing native local srcObject, snapshot fallback, and Retry', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(client, 'getCameraObservationZones').mockRejectedValue(
+      new ApiError('http', 'Unauthorized', 401),
+    );
+    const fakeStream = { id: 'grid-local-401' } as unknown as MediaStream;
+    const captureCtx = {
+      target: {
+        apiUrl: 'http://127.0.0.1:3000',
+        token: 'tok',
+        siteId: SITE_ID,
+        cameraId: CAM_1.id,
+        cameraName: CAM_1.name,
+        supported: true,
+        canWrite: true,
+        cameraInactive: false,
+        onRevoked: () => {},
+      },
+      controller: {
+        stream: fakeStream,
+        phase: 'uploading',
+        issue: null,
+        devices: [],
+        selectedDeviceId: '',
+        selectDeviceId: vi.fn(),
+        framesUploaded: 2,
+        framesDropped: 0,
+        lastAcceptedAt: '2026-11-22T16:10:00.000Z',
+        intervalMs: 67,
+        videoRef: { current: null },
+        start: vi.fn(),
+        stop: vi.fn(),
+      } as BrowserCameraUplinkController,
+      register: vi.fn(),
+      busy: true,
+    };
+
     hooks.raw.mockReturnValue({
       image: null,
       frame: null,
       overlayMetadata: null,
       overlayCandidates: [],
-      status: 'HALTED',
+      status: 'UNAVAILABLE',
       errorStatus: 503,
       retry: vi.fn(),
     });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BrowserCaptureContext.Provider value={captureCtx}>
+          <FourSourceWall
+            apiUrl="http://127.0.0.1:3000"
+            client={client}
+            token="tok"
+            sessionScope="scope-1"
+            credentialId={1}
+            siteId={SITE_ID}
+            selectedCameraId={CAM_1.id}
+            onSelectCamera={vi.fn()}
+            cameras={[CAM_1]}
+            enabled
+            showModelObjects={false}
+          />
+        </BrowserCaptureContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
+      expect(screen.getByTestId(`wall-failure-kind-${CAM_1.id}`).textContent).toBe(
+        'Camera access restricted',
+      );
+    });
+    expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(false);
+    expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it('keeps REPLAY snapshot fallback sticky across useScopedCameraMedia 2s UNAVAILABLE -> CONNECTING retry cycles without flicker, and upgrades back to Live once a frame arrives', () => {
+    mockCanvasContext();
+    const rawImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+    const rawFrame = {
+      cameraExternalId: CAM_1.externalId,
+      sessionId: SESSION_A,
+      sequenceNumber: '12',
+      capturedAt: '2026-11-22T16:10:00.000Z',
+      width: 640,
+      height: 480,
+    };
+    const overlay = sampleOverlay();
+
     hooks.snapshot.mockReturnValue({
       preview: {
         image: new Image(),
@@ -420,7 +507,7 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
       retry: vi.fn(),
     });
 
-    render(
+    const renderTile = (siteName: string) => (
       <QueryClientProvider client={queryClient}>
         <FourSourceWall
           apiUrl="http://127.0.0.1:3000"
@@ -429,17 +516,65 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
           sessionScope="scope-1"
           credentialId={1}
           siteId={SITE_ID}
+          siteName={siteName}
           selectedCameraId={CAM_1.id}
           onSelectCamera={vi.fn()}
           cameras={[CAM_1]}
           enabled
           showModelObjects={false}
         />
-      </QueryClientProvider>,
+      </QueryClientProvider>
     );
 
+    // 1. Initial live CONNECTING shows live-stream wording (not 500ms snapshot copy).
+    const view = render(renderTile('Initial'));
+    expect(screen.getByText('Connecting to live AI stream…')).toBeTruthy();
+    expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(false);
+
+    // 2. Real useScopedCameraMedia emits UNAVAILABLE on 503 -> activates REPLAY snapshot fallback.
+    hooks.raw.mockReturnValue({
+      image: null,
+      frame: null,
+      overlayMetadata: null,
+      overlayCandidates: [],
+      status: 'UNAVAILABLE',
+      errorStatus: 503,
+      retry: vi.fn(),
+    });
+    view.rerender(renderTile('Unavailable503'));
     expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(true);
     expect(screen.getByTestId('snapshot-canvas')).toBeTruthy();
     expect(screen.getByTestId(`wall-source-badge-${CAM_1.id}`).textContent).toBe('REPLAY');
+
+    // 3. 2s later useScopedCameraMedia flips back to CONNECTING -> REPLAY stays sticky (ZERO flicker!).
+    hooks.raw.mockReturnValue({
+      image: null,
+      frame: null,
+      overlayMetadata: null,
+      overlayCandidates: [],
+      status: 'CONNECTING',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(renderTile('RetryTick'));
+    expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(true);
+    expect(screen.getByTestId('snapshot-canvas')).toBeTruthy();
+    expect(screen.queryByText('Connecting to live AI stream…')).toBeNull();
+
+    // 4. Live frame arrives -> upgrades back to Live AI multiplexed RawCameraMediaCanvas & stops snapshot polling.
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: rawFrame,
+      overlayMetadata: overlay,
+      overlayCandidates: [overlay],
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(renderTile('LiveRecovered'));
+    expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(false);
+    expect(screen.getByTestId('raw-camera-media-canvas').getAttribute('data-overlay-state')).toBe(
+      'aligned_exact',
+    );
   });
 });

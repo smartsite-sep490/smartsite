@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo } from 'react';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
 import type { CameraResponse } from '@smartsite/contracts/management';
 import {
   CAMERA_OVERLAY_METADATA_VERSION,
@@ -148,6 +148,8 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
       ? browserCapture.controller.stream
       : null;
 
+  const [snapshotFallbackScope, setSnapshotFallbackScope] = useState<string | null>(null);
+  const liveScopeKey = `${sessionScope}:${siteId}:${camera.id}:${camera.externalId}`;
   const liveMedia = useScopedCameraMedia({
     apiUrl,
     client,
@@ -160,7 +162,6 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     isLive: liveStreamRequested,
     overlayMetadataVersion: CAMERA_OVERLAY_METADATA_VERSION,
   });
-  const liveDenied = [401, 403, 404].includes(liveMedia.errorStatus ?? 0);
   const liveOverlayFrame = useMemo(
     () =>
       liveMedia.overlayMetadata ? toScopedOverlayMetadataPreview(liveMedia.overlayMetadata) : null,
@@ -180,6 +181,14 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     cameraId: camera.id,
     configurationVersion: camera.configurationVersion,
   });
+  // Fold zones 401 BEFORE gating local fallback / snapshot fallback / Retry (fail closed).
+  const liveAccessDenied =
+    [401, 403, 404].includes(liveMedia.errorStatus ?? 0) || zonesState.errorStatus === 401;
+  const liveRateLimited = liveMedia.errorStatus === 429;
+  const liveSourceUnavailable =
+    liveMedia.status === 'HALTED' ||
+    liveMedia.status === 'UNAVAILABLE' ||
+    liveMedia.status === 'STALLED';
   const overlayAlignment = useMemo(
     () =>
       resolveLiveOverlayAlignment({
@@ -198,7 +207,11 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
           : liveMedia.status === 'CONNECTING'
             ? 'CONNECTING'
             : 'UNAVAILABLE',
-        previewErrorStatus: liveMedia.errorStatus,
+        previewErrorStatus: liveAccessDenied
+          ? zonesState.errorStatus === 401
+            ? 401
+            : liveMedia.errorStatus
+          : liveMedia.errorStatus,
         previewIsLoading: liveMedia.status === 'CONNECTING',
         geometryRevisionStale: zonesState.errorStatus === 409,
       }),
@@ -210,6 +223,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
       liveMedia.frame,
       liveOverlayFrame,
       liveOverlayCandidates,
+      liveAccessDenied,
       liveMedia.errorStatus,
       zonesState.errorStatus,
     ],
@@ -223,7 +237,11 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
       overlayAlignment.status === 'PREVIEW_AHEAD_OF_RAW'),
   );
   const showLocalFallback = Boolean(
-    liveStreamRequested && localBrowserStream && !liveDenied && !liveHasAiMultiplexed,
+    liveStreamRequested &&
+    localBrowserStream &&
+    !liveAccessDenied &&
+    !liveRateLimited &&
+    !liveHasAiMultiplexed,
   );
   const hasAlignedLiveOverlay = Boolean(
     liveStreamRequested && !showLocalFallback && overlayAlignment.overlay !== null,
@@ -237,14 +255,40 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
   );
   // Fall back to snapshot polling on the selected tile ONLY when /video-stream is genuinely
   // unavailable/halted (e.g. REPLAY-only camera) and NOT auth-denied or rate-limited.
+  // Keep fallback sticky across useScopedCameraMedia's 2s UNAVAILABLE -> CONNECTING retry cycle
+  // until a real live frame arrives or auth/scope changes, preventing REPLAY <-> CONNECTING flicker.
+  const liveUnavailableForFallback = Boolean(
+    liveStreamRequested &&
+    !showLocalFallback &&
+    !liveRawReady &&
+    !liveAccessDenied &&
+    !liveRateLimited &&
+    (liveMedia.status === 'HALTED' || liveMedia.status === 'UNAVAILABLE'),
+  );
+  const stickyFallbackActive = Boolean(
+    liveStreamRequested &&
+    snapshotFallbackScope === liveScopeKey &&
+    !showLocalFallback &&
+    !liveRawReady &&
+    !liveAccessDenied &&
+    !liveRateLimited,
+  );
+  // Adjust sticky fallback scope synchronously during render (same pattern as PpeMonitorWorkspace)
+  // so UNAVAILABLE -> CONNECTING never flashes before REPLAY fallback stabilizes.
+  if (liveUnavailableForFallback && snapshotFallbackScope !== liveScopeKey) {
+    setSnapshotFallbackScope(liveScopeKey);
+  } else if (
+    snapshotFallbackScope !== null &&
+    (!liveStreamRequested ||
+      liveRawReady ||
+      liveAccessDenied ||
+      liveRateLimited ||
+      snapshotFallbackScope !== liveScopeKey)
+  ) {
+    setSnapshotFallbackScope(null);
+  }
   const useSnapshotFallback =
-    !isSelected ||
-    !canStreamLiveVideo ||
-    (!showLocalFallback &&
-      !liveRawReady &&
-      !liveDenied &&
-      liveMedia.errorStatus !== 429 &&
-      (liveMedia.status === 'HALTED' || liveMedia.status === 'UNAVAILABLE'));
+    !isSelected || !canStreamLiveVideo || liveUnavailableForFallback || stickyFallbackActive;
   const scopedPreview = useScopedCameraPreview({
     apiUrl,
     client,
@@ -257,15 +301,37 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
   });
 
   const liveAlignedPreview = useMemo<DecodedPreview | null>(() => {
-    if (!hasAlignedLiveOverlay || !liveMedia.image || !liveOverlayFrame) return null;
+    const matchedOverlay = overlayAlignment.overlay;
+    if (!hasAlignedLiveOverlay || !liveMedia.image || !matchedOverlay) return null;
     return {
       image: liveMedia.image,
       frame: {
-        ...liveOverlayFrame,
+        cameraExternalId: matchedOverlay.cameraExternalId,
+        sessionId: matchedOverlay.sessionId,
+        sequenceNumber: matchedOverlay.sequenceNumber,
+        capturedAt: matchedOverlay.capturedAt,
+        width: matchedOverlay.width,
+        height: matchedOverlay.height,
         imageDataUrl: liveMedia.frame?.imageDataUrl ?? '',
+        zoneAnchor: matchedOverlay.zoneAnchor,
+        zonePolygons: matchedOverlay.zonePolygons,
+        detections: [...matchedOverlay.detections],
+        zoneDetections: [...matchedOverlay.zoneDetections],
+        ...(liveOverlayFrame &&
+        liveOverlayFrame.sessionId === matchedOverlay.sessionId &&
+        liveOverlayFrame.sequenceNumber === matchedOverlay.sequenceNumber &&
+        liveOverlayFrame.modelObjects
+          ? { modelObjects: liveOverlayFrame.modelObjects }
+          : {}),
       },
     };
-  }, [hasAlignedLiveOverlay, liveMedia.image, liveMedia.frame?.imageDataUrl, liveOverlayFrame]);
+  }, [
+    hasAlignedLiveOverlay,
+    liveMedia.image,
+    liveMedia.frame?.imageDataUrl,
+    overlayAlignment.overlay,
+    liveOverlayFrame,
+  ]);
 
   const usingLiveTransport = Boolean(liveStreamRequested && !useSnapshotFallback);
   const {
@@ -299,7 +365,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     : usingLiveTransport
       ? showLocalFallback
         ? (browserCapture?.controller.lastAcceptedAt ?? null)
-        : (liveMedia.overlayMetadata?.capturedAt ?? liveMedia.frame?.capturedAt ?? null)
+        : (overlayAlignment.overlay?.capturedAt ?? liveMedia.frame?.capturedAt ?? null)
       : rawCapturedAt;
   const errorStatus = usingLiveTransport ? liveMedia.errorStatus : snapshotErrorStatus;
   const retry = usingLiveTransport ? liveMedia.retry : snapshotRetry;
@@ -307,9 +373,9 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     errorStatus === 401 || zonesState.errorStatus === 401 ? 401 : errorStatus;
   const retryDisabled =
     (!usingLiveTransport && isPolling) ||
-    errorStatus === 429 ||
-    errorStatus === 401 ||
-    errorStatus === 403;
+    effectiveErrorStatus === 429 ||
+    effectiveErrorStatus === 401 ||
+    effectiveErrorStatus === 403;
 
   useEffect(() => {
     onPreviewUpdate?.({
@@ -367,7 +433,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     hasActiveRawMedia: showLocalFallback || liveRawReady,
   });
   const liveBadgeText = showLocalFallback
-    ? liveMedia.status === 'HALTED'
+    ? liveSourceUnavailable
       ? trMonitor('monitor.state.liveLocalNoAi')
       : trMonitor('monitor.state.liveLocalCamera')
     : overlayAlignment.status === 'ALIGNED_EXACT'
@@ -531,14 +597,18 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
           <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-200 p-4 text-center gap-2">
             <div className="w-5 h-5 rounded-full border-2 border-slate-400 border-t-transparent animate-spin" />
             <p className="text-sm font-medium">
-              {t('ppe.wall.connectingSnapshot', { cadence: isSelected ? '500ms' : '1s' })}
+              {usingLiveTransport
+                ? trMonitor('monitor.wall.connectingLive')
+                : t('ppe.wall.connectingSnapshot', { cadence: isSelected ? '500ms' : '1s' })}
             </p>
           </div>
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-200 p-4 text-center space-y-2">
             <IconAlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
             <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
-              {t('ppe.wall.snapshotUnavailable')}
+              {usingLiveTransport
+                ? trMonitor('monitor.wall.liveUnavailable')
+                : t('ppe.wall.snapshotUnavailable')}
             </p>
             <span
               data-testid={`wall-failure-kind-${camera.id}`}
@@ -602,7 +672,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
                   ? trMonitor('monitor.people.paused')
                   : telemetry.peopleState.kind === 'RAW_SOURCE_NO_AI'
                     ? showLocalFallback
-                      ? liveMedia.status === 'HALTED'
+                      ? liveSourceUnavailable
                         ? trMonitor('monitor.people.liveLocalNoAi')
                         : trMonitor('monitor.people.liveLocalSeparateAi')
                       : liveOverlayWithheldForLag

@@ -240,12 +240,17 @@ it('paints exact aligned pixel-free overlays by default in Live mode, syncs live
     height: 480,
   };
   const exactOverlay = sampleOverlayMetadata();
+  const aheadOverlay = sampleOverlayMetadata({
+    sequenceNumber: '14',
+    capturedAt: '2026-11-22T16:10:00.200Z',
+    detections: [],
+  });
 
   hooks.raw.mockReturnValue({
     image: rawImage,
     frame: rawFrame,
-    overlayMetadata: exactOverlay,
-    overlayCandidates: [exactOverlay],
+    overlayMetadata: aheadOverlay,
+    overlayCandidates: [exactOverlay, aheadOverlay],
     status: 'LIVE',
     errorStatus: null,
     retry: vi.fn(),
@@ -258,12 +263,17 @@ it('paints exact aligned pixel-free overlays by default in Live mode, syncs live
   expect(canvas.getAttribute('data-overlay-precision')).toBe('exact');
   expect(screen.getByTestId('focused-source-state').textContent).toContain('Live · AI synced');
   expect(screen.getByTestId('focused-people-state').textContent).toContain('1 Person detection(s)');
+  // Evidence callback & capturedAt stay synchronized to matched candidate seq=12, not ahead seq=14.
   expect(onAiSnapshotUpdate).toHaveBeenLastCalledWith(
     expect.objectContaining({
       status: 'LIVE',
+      capturedAt: '2026-11-22T16:10:00.000Z',
       preview: expect.objectContaining({
         image: rawImage,
-        frame: expect.objectContaining({ sequenceNumber: '12' }),
+        frame: expect.objectContaining({
+          sequenceNumber: '12',
+          capturedAt: '2026-11-22T16:10:00.000Z',
+        }),
       }),
     }),
     false,
@@ -436,13 +446,13 @@ it('uses native local srcObject ONLY as a labeled fallback while waiting/no AI, 
   expect(context.stroke).toHaveBeenCalledTimes(1);
   expect(context.strokeRect).toHaveBeenCalled();
 
-  // Phase 3: Server stream halts with 503 (no AI available) -> falls back to labeled native srcObject (no AI).
+  // Phase 3: Real useScopedCameraMedia emits UNAVAILABLE on 503 -> falls back to labeled native srcObject (no AI).
   hooks.raw.mockReturnValue({
     image: null,
     frame: null,
     overlayMetadata: null,
     overlayCandidates: [],
-    status: 'HALTED',
+    status: 'UNAVAILABLE',
     errorStatus: 503,
     retry: vi.fn(),
   });
@@ -455,6 +465,26 @@ it('uses native local srcObject ONLY as a labeled fallback while waiting/no AI, 
   expect(screen.getByTestId('focused-source-state').textContent).toContain(
     'Live local fallback (no AI)',
   );
+  expect(screen.getByTestId('focused-people-state').textContent).toContain(
+    'no AI overlays on native video',
+  );
+
+  // Phase 3b: 429 rate-limited fails closed without mounting local srcObject.
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'UNAVAILABLE',
+    errorStatus: 429,
+    retry: vi.fn(),
+  });
+  view.rerender(
+    <BrowserCaptureContext.Provider value={makeCaptureValue()}>
+      <FocusedCameraMedia {...props} siteCode="SITE-429" />
+    </BrowserCaptureContext.Provider>,
+  );
+  expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
 
   // Phase 4: Auth revocation / 403 MUST fail closed — never show native srcObject fallback.
   hooks.raw.mockReturnValue({

@@ -257,8 +257,15 @@ export function FocusedCameraMedia({
       overlayAlignment.status === 'STALE_TIME_ALIGNMENT' ||
       overlayAlignment.status === 'PREVIEW_AHEAD_OF_RAW'),
   );
+  const rawUnavailable =
+    raw.status === 'HALTED' || raw.status === 'UNAVAILABLE' || raw.status === 'STALLED';
   const showLocalFallback = Boolean(
-    !aiPaused && mode === 'live' && localBrowserStream && !denied && !rawHasAiMultiplexed,
+    !aiPaused &&
+    mode === 'live' &&
+    localBrowserStream &&
+    !denied &&
+    effectiveErrorStatus !== 429 &&
+    !rawHasAiMultiplexed,
   );
   const pending =
     mode === 'ai'
@@ -283,15 +290,37 @@ export function FocusedCameraMedia({
     (overlayAlignment.status === 'STALE_TIME_ALIGNMENT' ||
       overlayAlignment.status === 'PREVIEW_AHEAD_OF_RAW');
   const liveAlignedPreview = useMemo<ScopedDecodedPreview | null>(() => {
-    if (!hasAlignedLiveOverlay || !raw.image || !liveOverlayFrame) return null;
+    const matchedOverlay = overlayAlignment.overlay;
+    if (!hasAlignedLiveOverlay || !raw.image || !matchedOverlay) return null;
     return {
       image: raw.image,
       frame: {
-        ...liveOverlayFrame,
+        cameraExternalId: matchedOverlay.cameraExternalId,
+        sessionId: matchedOverlay.sessionId,
+        sequenceNumber: matchedOverlay.sequenceNumber,
+        capturedAt: matchedOverlay.capturedAt,
+        width: matchedOverlay.width,
+        height: matchedOverlay.height,
         imageDataUrl: raw.frame?.imageDataUrl ?? '',
+        zoneAnchor: matchedOverlay.zoneAnchor,
+        zonePolygons: matchedOverlay.zonePolygons,
+        detections: [...matchedOverlay.detections],
+        zoneDetections: [...matchedOverlay.zoneDetections],
+        ...(liveOverlayFrame &&
+        liveOverlayFrame.sessionId === matchedOverlay.sessionId &&
+        liveOverlayFrame.sequenceNumber === matchedOverlay.sequenceNumber &&
+        liveOverlayFrame.modelObjects
+          ? { modelObjects: liveOverlayFrame.modelObjects }
+          : {}),
       },
     };
-  }, [hasAlignedLiveOverlay, raw.image, raw.frame?.imageDataUrl, liveOverlayFrame]);
+  }, [
+    hasAlignedLiveOverlay,
+    raw.image,
+    raw.frame?.imageDataUrl,
+    overlayAlignment.overlay,
+    liveOverlayFrame,
+  ]);
 
   const aiStatus =
     mode !== 'ai'
@@ -318,7 +347,7 @@ export function FocusedCameraMedia({
     ? mode === 'ai'
       ? (snapshot.capturedAt ?? snapshot.preview?.frame?.capturedAt ?? null)
       : hasAlignedLiveOverlay
-        ? (raw.overlayMetadata?.capturedAt ?? raw.frame?.capturedAt ?? null)
+        ? (overlayAlignment.overlay?.capturedAt ?? raw.frame?.capturedAt ?? null)
         : null
     : null;
   const detectionsCount =
@@ -415,7 +444,7 @@ export function FocusedCameraMedia({
     !aiPaused && !isNonSnapshotMode && present && snapshot.sourceKind === 'REPLAY';
 
   const liveSourceStateLabel = showLocalFallback
-    ? raw.status === 'HALTED'
+    ? rawUnavailable
       ? trMonitor('monitor.state.liveLocalNoAi')
       : trMonitor('monitor.state.liveLocalCamera')
     : overlayAlignment.status === 'ALIGNED_EXACT'
@@ -640,7 +669,7 @@ export function FocusedCameraMedia({
                     ? trMonitor('monitor.people.paused')
                     : telemetry.peopleState.kind === 'RAW_SOURCE_NO_AI'
                       ? showLocalFallback
-                        ? raw.status === 'HALTED'
+                        ? rawUnavailable
                           ? trMonitor('monitor.people.liveLocalNoAi')
                           : trMonitor('monitor.people.liveLocalSeparateAi')
                         : mode === 'live'

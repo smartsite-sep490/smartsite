@@ -61,6 +61,8 @@ export const MONITOR_READABILITY_EN = {
     'Live video stays smooth; moving boxes resume when AI catches up. Open AI snapshot for the latest analyzed frame.',
   'monitor.liveHint.pending':
     'Live video active; no AI overlays yet until a matched live frame arrives.',
+  'monitor.wall.connectingLive': 'Connecting to live AI stream…',
+  'monitor.wall.liveUnavailable': 'Live stream unavailable',
   'monitor.localCanvas.ariaLabel': 'Live local camera video from this browser',
   'monitor.zones.linkedCount': '{count} zone(s)',
   'monitor.tech.summary': 'Technical & source details',
@@ -153,6 +155,8 @@ export const MONITOR_READABILITY_VI: Record<MonitorReadabilityKey, string> = {
     'Video vẫn phát mượt; khung di chuyển sẽ hiện lại khi AI bắt kịp. Mở Ảnh phân tích AI để xem khung mới nhất.',
   'monitor.liveHint.pending':
     'Video trực tiếp đang chạy; chưa có lớp phủ AI cho đến khi nhận được khung khớp.',
+  'monitor.wall.connectingLive': 'Đang kết nối luồng trực tiếp kèm AI…',
+  'monitor.wall.liveUnavailable': 'Luồng trực tiếp không khả dụng',
   'monitor.localCanvas.ariaLabel': 'Video trực tiếp từ camera trên trình duyệt này',
   'monitor.zones.linkedCount': '{count} khu vực',
   'monitor.tech.summary': 'Chi tiết kỹ thuật & mã nguồn',
