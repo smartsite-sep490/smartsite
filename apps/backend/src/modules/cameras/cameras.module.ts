@@ -4,6 +4,7 @@ import { CameraSourceService } from './camera-source.service.js';
 import { CameraBrowserUplinkController } from './camera-browser-uplink.controller.js';
 import { CameraBrowserFrameReaderController } from './camera-browser-frame-reader.controller.js';
 import { CameraBrowserUplinkService } from './camera-browser-uplink.service.js';
+import { CameraBrowserContinuousIngestService } from './camera-browser-continuous-ingest.service.js';
 import { CameraBrowserWorkerRuntime } from './camera-browser-worker-runtime.js';
 import { CameraPreviewController } from './camera-preview.controller.js';
 import { CameraPreviewService } from './camera-preview.service.js';
@@ -42,6 +43,7 @@ import { CameraApplicationStatusService } from './camera-application-status.serv
   providers: [
     CameraSourceService,
     CameraBrowserUplinkService,
+    CameraBrowserContinuousIngestService,
     CameraBrowserWorkerRuntime,
     CameraPpePolicyRuntime,
     CameraPreviewService,

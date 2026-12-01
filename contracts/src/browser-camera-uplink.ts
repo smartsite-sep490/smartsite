@@ -481,3 +481,417 @@ export function parseBrowserCameraUplinkStatusResponse(
   }
   return response;
 }
+
+export const BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION = 1 as const;
+export const BROWSER_CAMERA_CONTINUOUS_MAX_HEADER_BYTES = 1_024;
+export const BROWSER_CAMERA_CONTINUOUS_MAX_FRAME_BYTES =
+  BROWSER_CAMERA_UPLINK_DEFAULT_MAX_FRAME_BYTES;
+export const BROWSER_CAMERA_CONTINUOUS_MAX_BINARY_MESSAGE_BYTES = 131_584;
+export const BROWSER_CAMERA_CONTINUOUS_MAX_CONTROL_BYTES = 4_096;
+export const BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS = 50;
+export const BROWSER_CAMERA_CONTINUOUS_TARGET_INTERVAL_MS = 67;
+export const BROWSER_CAMERA_CONTINUOUS_LEASE_RENEW_INTERVAL_MS = 3_000;
+
+export const BROWSER_CAMERA_CONTINUOUS_ERROR_CODES = [
+  'UNAUTHORIZED',
+  'FORBIDDEN',
+  'REVOKED',
+  'LEASE_EXPIRED',
+  'LEASE_NOT_FOUND',
+  'LEASE_HELD',
+  'CONTINUOUS_INGEST_UNAVAILABLE',
+  'FRAME_TOO_LARGE',
+  'INVALID_FRAME',
+  'FRAME_STALE',
+  'RATE_LIMITED',
+  'UNAVAILABLE',
+] as const;
+export type BrowserCameraContinuousErrorCode =
+  (typeof BROWSER_CAMERA_CONTINUOUS_ERROR_CODES)[number];
+
+export interface BrowserCameraContinuousFrameHeader {
+  v: typeof BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION;
+  leaseId: string;
+  sequence: number;
+  capturedAt: string;
+  width: number;
+  height: number;
+  contentType: 'image/jpeg';
+}
+
+export interface DecodedContinuousBrowserFrame {
+  header: BrowserCameraContinuousFrameHeader;
+  jpegBytes: Uint8Array;
+}
+
+export interface BrowserCameraContinuousAuthMessage {
+  type: 'auth';
+  v: typeof BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION;
+  token: string;
+}
+
+export type BrowserCameraContinuousServerMessage =
+  | {
+      type: 'ready';
+      v: typeof BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION;
+      leaseId: string;
+      maxFrameBytes: number;
+      targetIntervalMs: number;
+    }
+  | {
+      type: 'ack';
+      v: typeof BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION;
+      sequence: number;
+      receivedAt: string;
+      recommendedIntervalMs: number;
+    }
+  | {
+      type: 'error';
+      v: typeof BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION;
+      code: BrowserCameraContinuousErrorCode;
+      message?: string;
+    };
+
+const continuousTextEncoder = new TextEncoder();
+const continuousTextDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+function hasDuplicateTopLevelKeys(jsonText: string): boolean {
+  let index = 0;
+  const len = jsonText.length;
+  const skipWs = () => {
+    while (index < len && /\s/.test(jsonText[index]!)) index += 1;
+  };
+  const readString = (): string => {
+    check(jsonText[index] === '"', 'Invalid JSON string');
+    const start = index;
+    index += 1;
+    while (index < len) {
+      const ch = jsonText[index]!;
+      if (ch === '\\') {
+        index += 2;
+        continue;
+      }
+      if (ch === '"') {
+        index += 1;
+        return JSON.parse(jsonText.slice(start, index)) as string;
+      }
+      index += 1;
+    }
+    throw new Error('Unterminated JSON string');
+  };
+  const skipValue = (): void => {
+    skipWs();
+    const ch = jsonText[index];
+    if (ch === '"') {
+      readString();
+      return;
+    }
+    if (ch === '{') {
+      index += 1;
+      skipWs();
+      if (jsonText[index] === '}') {
+        index += 1;
+        return;
+      }
+      while (index < len) {
+        skipWs();
+        readString();
+        skipWs();
+        check(jsonText[index] === ':', 'Expected colon');
+        index += 1;
+        skipValue();
+        skipWs();
+        if (jsonText[index] === ',') {
+          index += 1;
+          continue;
+        }
+        check(jsonText[index] === '}', 'Expected closing brace');
+        index += 1;
+        return;
+      }
+      throw new Error('Unterminated JSON object');
+    }
+    if (ch === '[') {
+      index += 1;
+      skipWs();
+      if (jsonText[index] === ']') {
+        index += 1;
+        return;
+      }
+      while (index < len) {
+        skipValue();
+        skipWs();
+        if (jsonText[index] === ',') {
+          index += 1;
+          continue;
+        }
+        check(jsonText[index] === ']', 'Expected closing bracket');
+        index += 1;
+        return;
+      }
+      throw new Error('Unterminated JSON array');
+    }
+    while (index < len && !/[\s,}\]]/.test(jsonText[index]!)) index += 1;
+  };
+
+  skipWs();
+  if (jsonText[index] !== '{') return false;
+  index += 1;
+  skipWs();
+  if (jsonText[index] === '}') return false;
+  const seen = new Set<string>();
+  while (index < len) {
+    skipWs();
+    const key = readString();
+    if (seen.has(key)) return true;
+    seen.add(key);
+    skipWs();
+    check(jsonText[index] === ':', 'Expected colon');
+    index += 1;
+    skipValue();
+    skipWs();
+    if (jsonText[index] === ',') {
+      index += 1;
+      continue;
+    }
+    if (jsonText[index] === '}') return false;
+    throw new Error('Malformed JSON object');
+  }
+  return false;
+}
+
+function decodeStrictJsonObject(
+  raw: string | Uint8Array,
+  maxBytes: number,
+  label: string,
+): Record<string, unknown> {
+  let bytes: Uint8Array;
+  let text: string;
+  if (typeof raw === 'string') {
+    bytes = continuousTextEncoder.encode(raw);
+    check(bytes.byteLength <= maxBytes, `${label} exceeds ${maxBytes} byte limit`);
+    text = raw;
+  } else {
+    check(raw.byteLength <= maxBytes, `${label} exceeds ${maxBytes} byte limit`);
+    bytes = raw;
+    try {
+      text = continuousTextDecoder.decode(bytes);
+    } catch {
+      throw new Error(`${label} contains malformed UTF-8`);
+    }
+  }
+  check(!text.startsWith('\uFEFF'), `${label} must not start with a UTF-8 BOM`);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(`${label} is not valid JSON`);
+  }
+  check(!hasDuplicateTopLevelKeys(text), `${label} contains duplicate JSON keys`);
+  check(isRecord(parsed), `${label} must be a JSON object`);
+  return parsed;
+}
+
+export function parseBrowserCameraContinuousFrameHeader(
+  value: unknown,
+): BrowserCameraContinuousFrameHeader {
+  check(isRecord(value), 'Continuous browser frame header must be an object');
+  assertOnlyKeys(
+    value,
+    ['v', 'leaseId', 'sequence', 'capturedAt', 'width', 'height', 'contentType'],
+    'Continuous browser frame header',
+  );
+  check(
+    value.v === BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+    'Unsupported continuous browser frame version',
+  );
+  check(
+    value.contentType === 'image/jpeg',
+    'Continuous browser frame contentType must be image/jpeg',
+  );
+  return {
+    v: BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+    leaseId: parseUuid(value.leaseId, 'leaseId'),
+    sequence: parseIntRange(value.sequence, 1, Number.MAX_SAFE_INTEGER, 'sequence'),
+    capturedAt: parseTimestamp(value.capturedAt, 'capturedAt'),
+    width: parseIntRange(
+      value.width,
+      BROWSER_CAMERA_UPLINK_MIN_DIMENSION,
+      BROWSER_CAMERA_UPLINK_DEFAULT_MAX_WIDTH,
+      'width',
+    ),
+    height: parseIntRange(
+      value.height,
+      BROWSER_CAMERA_UPLINK_MIN_DIMENSION,
+      BROWSER_CAMERA_UPLINK_DEFAULT_MAX_HEIGHT,
+      'height',
+    ),
+    contentType: 'image/jpeg',
+  };
+}
+
+export function encodeContinuousBrowserFrame(
+  header: BrowserCameraContinuousFrameHeader,
+  jpegBytes: Uint8Array,
+): Uint8Array {
+  const validHeader = parseBrowserCameraContinuousFrameHeader(header);
+  check(
+    jpegBytes instanceof Uint8Array &&
+      jpegBytes.byteLength >= 3 &&
+      jpegBytes.byteLength <= BROWSER_CAMERA_CONTINUOUS_MAX_FRAME_BYTES &&
+      isJpegPayload(jpegBytes),
+    'Continuous browser frame requires a valid bounded JPEG payload',
+  );
+  const headerBytes = continuousTextEncoder.encode(JSON.stringify(validHeader));
+  check(
+    headerBytes.byteLength >= 2 &&
+      headerBytes.byteLength <= BROWSER_CAMERA_CONTINUOUS_MAX_HEADER_BYTES,
+    'Continuous browser frame header exceeds byte limit',
+  );
+  const totalBytes = 4 + headerBytes.byteLength + jpegBytes.byteLength;
+  check(
+    totalBytes <= BROWSER_CAMERA_CONTINUOUS_MAX_BINARY_MESSAGE_BYTES,
+    'Continuous browser frame exceeds binary message limit',
+  );
+  const output = new Uint8Array(totalBytes);
+  const view = new DataView(output.buffer, output.byteOffset, 4);
+  view.setUint32(0, headerBytes.byteLength, false);
+  output.set(headerBytes, 4);
+  output.set(jpegBytes, 4 + headerBytes.byteLength);
+  return output;
+}
+
+export function decodeContinuousBrowserFrame(payload: Uint8Array): DecodedContinuousBrowserFrame {
+  check(
+    payload instanceof Uint8Array &&
+      payload.byteLength >= 9 &&
+      payload.byteLength <= BROWSER_CAMERA_CONTINUOUS_MAX_BINARY_MESSAGE_BYTES,
+    'Continuous browser frame binary message size is out of bounds',
+  );
+  const view = new DataView(payload.buffer, payload.byteOffset, 4);
+  const headerLen = view.getUint32(0, false);
+  check(
+    headerLen >= 2 &&
+      headerLen <= BROWSER_CAMERA_CONTINUOUS_MAX_HEADER_BYTES &&
+      4 + headerLen < payload.byteLength,
+    'Continuous browser frame header length is invalid',
+  );
+  const headerBytes = payload.subarray(4, 4 + headerLen);
+  const parsedHeader = decodeStrictJsonObject(
+    headerBytes,
+    BROWSER_CAMERA_CONTINUOUS_MAX_HEADER_BYTES,
+    'Continuous browser frame header',
+  );
+  const header = parseBrowserCameraContinuousFrameHeader(parsedHeader);
+  const jpegBytes = payload.subarray(4 + headerLen);
+  check(
+    jpegBytes.byteLength >= 3 &&
+      jpegBytes.byteLength <= BROWSER_CAMERA_CONTINUOUS_MAX_FRAME_BYTES &&
+      isJpegPayload(jpegBytes),
+    'Continuous browser frame JPEG payload is invalid or exceeds byte limit',
+  );
+  return { header, jpegBytes };
+}
+
+export function parseBrowserContinuousAuthMessage(
+  raw: string | Uint8Array,
+): BrowserCameraContinuousAuthMessage {
+  const obj = decodeStrictJsonObject(
+    raw,
+    BROWSER_CAMERA_CONTINUOUS_MAX_CONTROL_BYTES,
+    'Continuous browser auth message',
+  );
+  assertOnlyKeys(obj, ['type', 'v', 'token'], 'Continuous browser auth message');
+  check(obj.type === 'auth', 'Continuous browser auth message type must be auth');
+  check(
+    obj.v === BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+    'Unsupported continuous browser auth message version',
+  );
+  check(
+    typeof obj.token === 'string' &&
+      obj.token.length >= 1 &&
+      obj.token.length <= 4_096 &&
+      !/\s/.test(obj.token),
+    'Continuous browser auth token is invalid',
+  );
+  return {
+    type: 'auth',
+    v: BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+    token: obj.token,
+  };
+}
+
+export function parseBrowserContinuousServerMessage(
+  raw: string | Uint8Array,
+): BrowserCameraContinuousServerMessage {
+  const obj = decodeStrictJsonObject(
+    raw,
+    BROWSER_CAMERA_CONTINUOUS_MAX_CONTROL_BYTES,
+    'Continuous browser server message',
+  );
+  check(
+    obj.v === BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+    'Unsupported continuous browser server message version',
+  );
+  if (obj.type === 'ready') {
+    assertOnlyKeys(
+      obj,
+      ['type', 'v', 'leaseId', 'maxFrameBytes', 'targetIntervalMs'],
+      'Continuous browser ready message',
+    );
+    return {
+      type: 'ready',
+      v: BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+      leaseId: parseUuid(obj.leaseId, 'leaseId'),
+      maxFrameBytes: parseIntRange(
+        obj.maxFrameBytes,
+        1024,
+        BROWSER_CAMERA_CONTINUOUS_MAX_FRAME_BYTES,
+        'maxFrameBytes',
+      ),
+      targetIntervalMs: parseIntRange(
+        obj.targetIntervalMs,
+        BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
+        BROWSER_CAMERA_UPLINK_MAX_INTERVAL_MS,
+        'targetIntervalMs',
+      ),
+    };
+  }
+  if (obj.type === 'ack') {
+    assertOnlyKeys(
+      obj,
+      ['type', 'v', 'sequence', 'receivedAt', 'recommendedIntervalMs'],
+      'Continuous browser ack message',
+    );
+    return {
+      type: 'ack',
+      v: BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+      sequence: parseIntRange(obj.sequence, 1, Number.MAX_SAFE_INTEGER, 'sequence'),
+      receivedAt: parseTimestamp(obj.receivedAt, 'receivedAt'),
+      recommendedIntervalMs: parseIntRange(
+        obj.recommendedIntervalMs,
+        BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
+        BROWSER_CAMERA_UPLINK_MAX_INTERVAL_MS,
+        'recommendedIntervalMs',
+      ),
+    };
+  }
+  if (obj.type === 'error') {
+    assertOnlyKeys(obj, ['type', 'v', 'code', 'message'], 'Continuous browser error message');
+    check(
+      typeof obj.code === 'string' &&
+        (BROWSER_CAMERA_CONTINUOUS_ERROR_CODES as readonly string[]).includes(obj.code),
+      'Unsupported continuous browser error code',
+    );
+    const result: Extract<BrowserCameraContinuousServerMessage, { type: 'error' }> = {
+      type: 'error',
+      v: BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+      code: obj.code as BrowserCameraContinuousErrorCode,
+    };
+    if (obj.message !== undefined) {
+      result.message = parseNonEmptyText(obj.message, 256, 'message');
+    }
+    return result;
+  }
+  throw new Error('Unsupported continuous browser server message type');
+}

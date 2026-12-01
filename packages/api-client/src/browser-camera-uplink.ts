@@ -17,6 +17,10 @@ import {
   type BrowserCameraUplinkStopCommand,
   type BrowserCameraUplinkStopResponse,
 } from '@smartsite/contracts/browser-camera-uplink';
+import {
+  openBrowserCameraContinuousStream,
+  type BrowserCameraContinuousStreamSession,
+} from './browser-camera-continuous-stream';
 
 export type BrowserCameraUplinkClientErrorCode =
   BrowserCameraUplinkErrorCode | 'HTTP_ERROR' | 'INVALID_RESPONSE' | 'NETWORK_ERROR';
@@ -78,6 +82,14 @@ export interface BrowserCameraUplinkClient {
     command: BrowserCameraUplinkStopCommand,
     options?: BrowserCameraUplinkStopOptions,
   ): Promise<BrowserCameraUplinkStopResponse | void>;
+  openContinuousStream?(
+    apiUrl: string,
+    token: string,
+    siteId: string,
+    cameraId: string,
+    leaseId: string,
+    signal?: AbortSignal,
+  ): Promise<BrowserCameraContinuousStreamSession>;
 }
 
 const MAX_JSON_RESPONSE_BYTES = 32_768;
@@ -261,5 +273,16 @@ export const browserCameraUplinkClient: BrowserCameraUplinkClient = {
     });
     if (response.status === 204) return undefined;
     return parseJsonOrThrow(response, parseBrowserCameraUplinkStopResponse);
+  },
+
+  openContinuousStream(apiUrl, token, siteId, cameraId, leaseId, signal) {
+    return openBrowserCameraContinuousStream({
+      apiUrl,
+      token,
+      siteId,
+      cameraId,
+      leaseId,
+      signal,
+    });
   },
 };

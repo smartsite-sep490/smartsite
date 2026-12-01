@@ -245,6 +245,18 @@ export type {
   BrowserCameraUplinkFrameUpload,
   BrowserCameraUplinkStopOptions,
 } from './browser-camera-uplink';
+export {
+  buildBrowserCameraContinuousStreamUrl,
+  openBrowserCameraContinuousStream,
+  BrowserCameraContinuousStreamError,
+} from './browser-camera-continuous-stream';
+export type {
+  BrowserCameraContinuousStreamErrorCode,
+  BrowserCameraContinuousStreamSession,
+  BrowserCameraContinuousWebSocketFactory,
+  BrowserCameraContinuousWebSocketLike,
+  OpenBrowserCameraContinuousStreamOptions,
+} from './browser-camera-continuous-stream';
 export type { SourceActivationResult } from '@smartsite/contracts';
 export type {
   CameraSourceClient,
