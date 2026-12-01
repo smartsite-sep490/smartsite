@@ -155,3 +155,19 @@ human release review before operational use; it does not grant operational
 approval, activate an epoch, change Cloud Run settings, or assert deployment
 approval. Retain the previous image/inventory and use canonical authenticated
 rollover when releasing the reviewed replacement.
+
+## Proposed explicit Mask admission reader inventory
+
+The Task 5 source proposal references commit
+`694e1cd7` (full immutable SHA in the manifest). Only the source/runtime pair for
+`CameraEventAdmissionService` and its SELECT-only `check` review row change.
+The reader selects retained v2.1 policy bytes for an explicitly validated v1.8
+producer; generation, Site/camera, lease, original-receipt and source checks stay
+in place. Independent source review found no P0/P1. This is a proposed inventory,
+not operational approval, an epoch activation or a deployment instruction.
+
+Keep the current shared PPE/Zone runtime on its compatible v1.7 profile: MF06 has
+not adopted v1.8/v2.1 yet. Do not switch an operating camera merely because this
+opt-in source or inventory packages successfully. Future combined adoption needs
+paired MF06 compatibility, model qualification, release review and the canonical
+rollover. All other pins and the authority source registry remain unchanged.

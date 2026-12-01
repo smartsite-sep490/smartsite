@@ -321,6 +321,25 @@ for (const requiredPpe of [
       assert.equal(page.items[0]?.episode.id, episodes[0].id);
       assert.equal(page.items[0]?.episode.findingCount, requiredPpe.length);
       assert.equal(page.items[0]?.episode.subject.kind, 'TRACKED');
+      const frames = new SafetyEpisodeInboxService(db, new UserAuthGuard(accounts), () => true);
+      const framePage = await frames.listFrames(
+        { headers: { authorization: 'Bearer ' + login.accessToken } },
+        { siteId: f.siteId, cameraId: f.cameraId },
+      );
+      assert.equal(framePage.total, 1);
+      assert.equal(framePage.unreadCount, 1);
+      assert.equal(framePage.items[0]?.findingCount, requiredPpe.length);
+      assert.equal(framePage.items[0]?.cases.length, 1);
+      assert.equal(framePage.items[0]?.cases[0]?.episodeId, episodes[0].id);
+      assert.equal(
+        (
+          await frames.listFrames(
+            { headers: { authorization: 'Bearer ' + login.accessToken } },
+            { siteId: f.siteId, cameraId: randomUUID() },
+          )
+        ).total,
+        0,
+      );
       const episodeId = episodes[0].id;
       const request = () => ({ headers: { authorization: 'Bearer ' + login.accessToken } });
       const root = await mkdtemp(join(tmpdir(), 'smartsite-mask-evidence-'));

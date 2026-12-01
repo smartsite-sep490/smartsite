@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "2218b421cc8c94365c7cab4623d177ef7510bace",
+  "releaseCommit": "694e1cd7b6d8f6616d49e71ef00b51760e963ff3",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -147,7 +147,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-event-admission.service.ts",
-      "sha256": "933cdaeb4092c3ecd7bd606d07687f12b98abd5690b76aca1ffe143c658d215e"
+      "sha256": "7f535a2639bdfc687dc159eb72b6eb3a4f86f3d9aec5730fe01f1a44cfc9be5f"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-ppe-policy.service.ts",
@@ -789,7 +789,7 @@
     },
     {
       "path": "modules/cameras/camera-event-admission.service.js",
-      "sha256": "a5830c64465aba77ff6bf42e51295af3b3c545106c87870cc11d64175d33e4ff"
+      "sha256": "3bd2d083b38eb5a22da65bf3c600a84ce13eb10253c7754fceb95580914cfbd5"
     },
     {
       "path": "modules/cameras/camera-ppe-policy.service.js",
@@ -999,13 +999,13 @@
       {
         "file": "modules/cameras/camera-event-admission.service.ts",
         "method": "CameraEventAdmissionService.check",
-        "fileSha256": "933cdaeb4092c3ecd7bd606d07687f12b98abd5690b76aca1ffe143c658d215e",
-        "methodBodySha256": "833d4692e937eff02d52f5e1f7f375ef38e3911cedd97866ce5f410bf912e0a6",
+        "fileSha256": "7f535a2639bdfc687dc159eb72b6eb3a4f86f3d9aec5730fe01f1a44cfc9be5f",
+        "methodBodySha256": "1f93bafa43c94650a3741a1254b1a88a8b2218d2cb51ca8e37d0586fdf6aaf72",
         "classification": "OUTSIDE_MASK",
-        "rationale": "OUTSIDE_MASK: SELECT-only transactional admission/classification gate adding fail-closed non-static LIVE assigned generation scope check (SMARTSITE_AI_SOURCE_HOSTS + requireAssignedGenerationScope), fail-closed browser reader lease/owner-session check (CURRENT_BROWSER_CAPTURE_SQL), and non-LIVE stored-receipt non-promotion guard; writes no authority source or permission.",
-        "callerAndOwner": "Canonical module owner; independent 3-file writer delta review on bbc4ecd48b2243acb9835a72844df0feccee9969 (proposal pending Tuan/human release review).",
-        "deltaStatus": "CHANGED_BODY_PROPOSAL_BBC4ECD4",
-        "astBodyReference": "apps/backend/src/modules/cameras/camera-event-admission.service.ts#CameraEventAdmissionService.check (L79-L240; ts.createPrinter({ newLine: LineFeed, removeComments: true }).printNode(body))"
+        "rationale": "OUTSIDE_MASK: SELECT-only transactional admission gate selects the exact retained v2.1 policy bundle only for an explicitly validated v1.8 producer. Existing assigned-generation, source, lease, original receipt and camera/site checks remain enforced. Writes no authority source or permission.",
+        "callerAndOwner": "Canonical module owner; independent source review against c03f2b81 reports no P0/P1. Proposed inventory only, pending human operational review and canonical release rollover. v1.8 is not yet a combined PPE/MF06 deployment profile.",
+        "deltaStatus": "CHANGED_BODY_MASK_READER_PROPOSAL",
+        "astBodyReference": "apps/backend/src/modules/cameras/camera-event-admission.service.ts#CameraEventAdmissionService.check (ts.createPrinter({ newLine: LineFeed, removeComments: true }).printNode(body))"
       },
       {
         "file": "modules/cameras/camera-ppe-policy.service.ts",
