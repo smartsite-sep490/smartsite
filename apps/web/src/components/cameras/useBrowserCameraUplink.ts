@@ -95,7 +95,7 @@ export function useBrowserCameraUplink({
   const streamRef = useRef<MediaStream | null>(null);
   const trackEndedListenerRef = useRef<(() => void) | null>(null);
   const leaseRef = useRef<BrowserCameraUplinkStartResponse | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const generationRef = useRef(0);
   const startingRef = useRef(false);
@@ -136,7 +136,7 @@ export function useBrowserCameraUplink({
   }, [supported, canWrite, cameraInactive]);
   const clearTimerAndAbort = useCallback(() => {
     if (timerRef.current !== null) {
-      clearInterval(timerRef.current);
+      clearTimeout(timerRef.current);
       timerRef.current = null;
     }
     abortRef.current?.abort();
@@ -344,7 +344,7 @@ export function useBrowserCameraUplink({
           }
           if (err.code === 'RATE_LIMITED' || err.status === 429) {
             setIssue('RATE_LIMITED');
-            return;
+            return true;
           }
         }
         setIssue('UPLOAD_FAILED');
@@ -521,11 +521,30 @@ export function useBrowserCameraUplink({
       setPhase('uploading');
       setIssue(null);
 
-      // Push first frame immediately, then maintain bounded cadence with 1-in-flight backpressure.
-      void pushSingleFrame(generation, started);
-      timerRef.current = setInterval(() => {
-        void pushSingleFrame(generation, started);
-      }, effectiveInterval);
+      const isCurrent = () =>
+        generation === generationRef.current &&
+        leaseRef.current?.leaseId === started.leaseId &&
+        eligibleRef.current;
+      const captureNext = async () => {
+        if (!isCurrent()) return;
+        const captureStartedAt = performance.now();
+        // Keep counting missed capture slots while I/O is pending, without queuing frames.
+        const countMissedSlot = () => {
+          if (!isCurrent()) return;
+          setFramesDropped((count) => count + 1);
+          timerRef.current = setTimeout(countMissedSlot, effectiveInterval);
+        };
+        timerRef.current = setTimeout(countMissedSlot, effectiveInterval);
+        const rateLimited = await pushSingleFrame(generation, started);
+        if (!isCurrent()) return;
+        if (timerRef.current !== null) clearTimeout(timerRef.current);
+        // Slow uploads resume with a fresh capture; a 429 retains a full cadence cooldown.
+        const delay = rateLimited
+          ? effectiveInterval
+          : Math.ceil(Math.max(0, effectiveInterval - (performance.now() - captureStartedAt)));
+        timerRef.current = setTimeout(() => void captureNext(), delay);
+      };
+      void captureNext();
     } catch (err) {
       if (abortRef.current && generation === generationRef.current) {
         abortRef.current = null;
