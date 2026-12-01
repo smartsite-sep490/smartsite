@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39",
+  "releaseCommit": "2218b421cc8c94365c7cab4623d177ef7510bace",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -119,7 +119,7 @@
     },
     {
       "path": "apps/backend/src/modules/auth/auth.service.ts",
-      "sha256": "d95a7c5de75967094a86245abc31fcb6b0447db236adb132569f27b2e5203f9a"
+      "sha256": "119993e6557d0dfb3bf1968a2fdd114f50bcefa628474a91165f76d75d0f6a80"
     },
     {
       "path": "apps/backend/src/modules/auth/configuration-command-context.ts",
@@ -661,7 +661,7 @@
     },
     {
       "path": "modules/auth/auth.service.js",
-      "sha256": "dc65f132835af966aca502124aceda7e18aaf6b23883c7913d0b85377ea32535"
+      "sha256": "0a5d269d16ba59e15159e5835d426f91ea5587e453a4868bad28b973c14d8772"
     },
     {
       "path": "modules/zones/main-authority-cutover.service.js",
@@ -908,12 +908,12 @@
       {
         "file": "modules/auth/auth.service.ts",
         "method": "AuthService.changePassword",
-        "fileSha256": "d95a7c5de75967094a86245abc31fcb6b0447db236adb132569f27b2e5203f9a",
+        "fileSha256": "119993e6557d0dfb3bf1968a2fdd114f50bcefa628474a91165f76d75d0f6a80",
         "methodBodySha256": "b8985dd548932d69327956b7e30420f33e071db5e40e9798fd9587df44910869",
         "classification": "MASKED_COMMAND",
         "rationale": "USER_PASSWORD_CHANGE password_hash/must_change_password; session revocation outside mask. Original bearer rechecked inside tx; self-ID callback, temporary-password helper.",
-        "callerAndOwner": "Canonical module owner; unchanged file and AST method body reconciled against 8e60f046 in ROOT-WRITER-DELTA-REVIEW.md.",
-        "deltaStatus": "UNCHANGED_EXACT"
+        "callerAndOwner": "Canonical module owner; changePassword AST method body unchanged from the previous reviewed source. Read-only session authentication uses one current database snapshot; proposed replacement requires human release review.",
+        "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
         "file": "modules/cameras/camera-configuration-acknowledgement.ts",
@@ -1918,6 +1918,6 @@
         "deltaStatus": "UNCHANGED_EXACT"
       }
     ],
-    "reviewBasis": "Follow-up inventory refresh referencing combined immutable source commit 617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39 (integrating automatic browser dispatch 2774e821, dedicated direct Neon advisory-session connection 3492e49d across camera-session-connection/camera-source.service/camera-browser-worker-dispatch, and explicit operator SMARTSITE_AI_SOURCE_HOSTS wildcard ['*'] or UUID-list siteIds scope dd3dc581). None of the files modified by 3492e49d (including camera-source.service.ts) or dd3dc581 are in the 106 cutover pins; all 106 source/runtime pins and 105 AST writer method digests remain verified unchanged from fcdc9288 (3-file camera delta vs origin/main), with user role, Site/Camera ownership, worker credentials, generation expiry, and CURRENT_BROWSER_CAPTURE_SQL session checks unchanged. Pending Tuan/human release review and canonical epoch rollover before merge/deployment (operational approval or runtime activation not implied)."
+    "reviewBasis": "Composed Task 4 candidate inventory proposal referencing immutable source commit 2218b421cc8c94365c7cab4623d177ef7510bace (combining PR #407/#412 Task 4 integration with Root Auth commit 005cd9907617aee317e3ad844a260b2a7f69d6a4). Only the AuthService source/runtime pin pair and the enclosing AuthService.changePassword fileSha256/delta description change beyond 617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39; all other 105 source/runtime pins, sourceRegistryHash, sourceIndexSha256, and all 105 AST writer method digests remain unchanged. This is a proposed replacement inventory requiring human release review and independent Linux CI runtime verification before merge or canonical epoch rollover (operational approval or runtime activation not implied)."
   }
 }
