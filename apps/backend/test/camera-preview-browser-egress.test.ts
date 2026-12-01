@@ -15,6 +15,7 @@ import { CameraPreviewService } from '../src/modules/cameras/camera-preview.serv
 const SITE_A = '11111111-1111-4111-8111-111111111111';
 const SITE_B = '22222222-2222-4222-8222-222222222222';
 const CAMERA_ID = '33333333-3333-4333-8333-333333333333';
+const OTHER_CAMERA_ID = '33333333-3333-4333-8333-333333333334';
 const LEASE_1 = '44444444-4444-4444-8444-444444444441';
 const LEASE_2 = '44444444-4444-4444-8444-444444444442';
 const VIEWER_USER = '55555555-5555-4555-8555-555555555555';
@@ -61,6 +62,7 @@ type StoredRowState = {
   height: number;
   capturedAtMs: number;
   jpegBytes: Buffer;
+  byteLength?: number;
 };
 
 function buildUnitHarness() {
@@ -73,6 +75,9 @@ function buildUnitHarness() {
     viewerRevoked: false,
     cameraStatus: CameraStatus.ACTIVE,
     cameraExternalId: 'cam-browser-1',
+    rowSiteId: SITE_A,
+    rowCameraId: CAMERA_ID,
+    databaseUnavailable: false,
     row: {
       active: true,
       leaseId: LEASE_1,
@@ -84,6 +89,7 @@ function buildUnitHarness() {
     } as StoredRowState | null,
     frameQueries: [] as { sql: string; params: unknown[]; returnedJpegBytes: number }[],
     onBeforePollQuery: undefined as ((pollIndex: number) => void) | undefined,
+    onBeforeFrameResult: undefined as ((queryIndex: number) => Promise<void>) | undefined,
   };
 
   const config = {
@@ -135,6 +141,7 @@ function buildUnitHarness() {
       }
       readQueryCount += 1;
       state.onBeforePollQuery?.(readQueryCount);
+      if (state.databaseUnavailable) throw new Error('Synthetic database unavailable');
 
       // Evaluate SQL predicates including assigned filter ($4/$5) and CASE byte skipping ($6/$7).
       const row = state.row;
@@ -143,7 +150,10 @@ function buildUnitHarness() {
         return [];
       }
       const querySiteId = String(params[1] ?? '').toLowerCase();
-      if (querySiteId !== SITE_A) {
+      if (
+        querySiteId !== state.rowSiteId ||
+        String(params[0]).toLowerCase() !== state.rowCameraId
+      ) {
         state.frameQueries.push({ sql, params, returnedJpegBytes: 0 });
         return [];
       }
@@ -165,21 +175,23 @@ function buildUnitHarness() {
         sqlSkipsUnchanged &&
         skipLease !== null &&
         row.leaseId.toLowerCase() === skipLease.toLowerCase() &&
-        row.sequence <= skipSeq;
+        (params[7] === true ? row.sequence === skipSeq : row.sequence <= skipSeq);
 
       const projected = {
         lease_id: row.leaseId,
         sequence: row.sequence,
-        width: isUnchangedMatch ? null : row.width,
-        height: isUnchangedMatch ? null : row.height,
+        width: row.width,
+        height: row.height,
+        byte_length: row.byteLength ?? row.jpegBytes.byteLength,
         captured_at: new Date(row.capturedAtMs),
-        jpeg_bytes: isUnchangedMatch ? null : row.jpegBytes,
+        jpeg_bytes: isUnchangedMatch ? null : Buffer.from(row.jpegBytes),
       };
       state.frameQueries.push({
         sql,
         params,
         returnedJpegBytes: projected.jpeg_bytes ? projected.jpeg_bytes.byteLength : 0,
       });
+      await state.onBeforeFrameResult?.(readQueryCount);
       return [projected];
     },
   } as unknown as DataSource;
@@ -342,4 +354,229 @@ test('AI/one-shot readFreshFrame callers retain existing null semantics for assi
     await h.uplink.readFreshFrame(SITE_B, CAMERA_ID, { leaseId: LEASE_1, afterSequence: 0 }),
     null,
   );
+});
+
+test('independent fresh-frame consumers each revalidate metadata but transfer unchanged pixels only once', async () => {
+  const h = buildUnitHarness();
+  const expected = Buffer.from(h.state.row!.jpegBytes);
+  for (let i = 0; i < 4; i++) {
+    const frame = await h.uplink.readFreshFrame(SITE_A, CAMERA_ID);
+    assert.ok(frame);
+    assert.deepEqual(frame.jpegBytes, expected);
+  }
+  assert.equal(h.state.frameQueries.length, 4, 'every independent reader needs a fresh DB gate');
+  assert.equal(
+    h.state.frameQueries.reduce((bytes, query) => bytes + query.returnedJpegBytes, 0),
+    expected.byteLength,
+    'independent consumers should share validated pixels instead of repeating DB JPEG egress',
+  );
+  assert.equal(
+    (await h.uplink.pollFreshFrame(SITE_A, CAMERA_ID, { leaseId: LEASE_1, sequence: 1 })).status,
+    'UNCHANGED',
+    'a viewer cursor must retain its no-new-frame semantics even with cached pixels',
+  );
+  assert.equal(h.state.frameQueries.length, 5);
+  assert.equal(h.state.frameQueries[4]!.returnedJpegBytes, 0);
+});
+
+test('callers cannot mutate the cached JPEG through either the first DB result or a later cache hit', async () => {
+  const h = buildUnitHarness();
+  const expected = Buffer.from(h.state.row!.jpegBytes);
+  const first = await h.uplink.readFreshFrame(SITE_A, CAMERA_ID);
+  assert.ok(first);
+  first.jpegBytes.fill(0);
+  const second = await h.uplink.readFreshFrame(SITE_A, CAMERA_ID);
+  assert.ok(second);
+  assert.deepEqual(second.jpegBytes, expected);
+  second.jpegBytes.fill(0);
+  const third = await h.uplink.readFreshFrame(SITE_A, CAMERA_ID);
+  assert.ok(third);
+  assert.deepEqual(third.jpegBytes, expected);
+  assert.deepEqual(
+    h.state.row!.jpegBytes,
+    expected,
+    'database wire copies must not alias the fixture',
+  );
+  assert.equal(h.state.frameQueries.length, 3);
+  assert.equal(
+    h.state.frameQueries[1]!.returnedJpegBytes,
+    0,
+    'second result must exercise a cache hit',
+  );
+  assert.equal(
+    h.state.frameQueries[2]!.returnedJpegBytes,
+    0,
+    'third result must exercise a cache hit',
+  );
+});
+
+test('cached pixels never bypass DB failure, freshness, metadata equality, or Site/camera/lease isolation', async () => {
+  for (const scenario of [
+    'database',
+    'stopped',
+    'stale',
+    'capturedAt',
+    'dimensions',
+    'byteLength',
+  ] as const) {
+    const h = buildUnitHarness();
+    assert.ok(await h.uplink.readFreshFrame(SITE_A, CAMERA_ID));
+    if (scenario === 'database') {
+      h.state.databaseUnavailable = true;
+      await assert.rejects(
+        h.uplink.readFreshFrame(SITE_A, CAMERA_ID),
+        /Synthetic database unavailable/,
+      );
+      continue;
+    }
+    if (scenario === 'stopped') h.state.row = null;
+    if (scenario === 'stale') h.advanceClock(2000);
+    if (scenario === 'capturedAt') h.state.row!.capturedAtMs += 1;
+    if (scenario === 'dimensions') h.state.row!.width = 639;
+    if (scenario === 'byteLength') h.state.row!.byteLength = h.state.row!.jpegBytes.byteLength + 1;
+    assert.equal(await h.uplink.readFreshFrame(SITE_A, CAMERA_ID), null, scenario);
+  }
+
+  for (const scope of ['site', 'camera', 'lease'] as const) {
+    const h = buildUnitHarness();
+    assert.ok(await h.uplink.readFreshFrame(SITE_A, CAMERA_ID));
+    const replacement = makeValidJpeg(92_000, 0x22);
+    h.state.row!.jpegBytes = replacement;
+    if (scope === 'site') h.state.rowSiteId = SITE_B;
+    if (scope === 'camera') h.state.rowCameraId = OTHER_CAMERA_ID;
+    if (scope === 'lease') h.state.row!.leaseId = LEASE_2;
+    const frame = await h.uplink.readFreshFrame(h.state.rowSiteId, h.state.rowCameraId);
+    assert.ok(frame, scope);
+    assert.deepEqual(
+      frame.jpegBytes,
+      replacement,
+      `${scope} must never reuse another tuple's pixels`,
+    );
+    assert.equal(h.state.frameQueries[1]!.returnedJpegBytes, replacement.byteLength, scope);
+    if (scope === 'lease') {
+      assert.equal(
+        await h.uplink.readFreshFrame(SITE_A, CAMERA_ID, { leaseId: LEASE_1, afterSequence: 0 }),
+        null,
+      );
+    }
+  }
+});
+
+test('a held metadata read keeps its matching pixel entry when a concurrent read replaces the camera cache', async () => {
+  const h = buildUnitHarness();
+  const expectedFirst = Buffer.from(h.state.row!.jpegBytes);
+  assert.ok(await h.uplink.readFreshFrame(SITE_A, CAMERA_ID));
+  let releaseHeld!: () => void;
+  const held = new Promise<void>((resolve) => {
+    releaseHeld = resolve;
+  });
+  let notifyHeld!: () => void;
+  const reachedHeld = new Promise<void>((resolve) => {
+    notifyHeld = resolve;
+  });
+  h.state.onBeforeFrameResult = async (queryIndex) => {
+    if (queryIndex === 2) {
+      notifyHeld();
+      await held;
+    }
+  };
+  const pending = h.uplink.readFreshFrame(SITE_A, CAMERA_ID);
+  await reachedHeld;
+  const expectedNew = makeValidJpeg(92_000, 0x22);
+  h.state.row!.sequence = 2;
+  h.state.row!.jpegBytes = expectedNew;
+  try {
+    const newer = await h.uplink.readFreshFrame(SITE_A, CAMERA_ID);
+    assert.ok(newer);
+    assert.equal(newer.sequence, 2);
+    assert.deepEqual(newer.jpegBytes, expectedNew);
+  } finally {
+    releaseHeld();
+  }
+  const previous = await pending;
+  assert.ok(previous, 'the held query still has its matching validated snapshot');
+  assert.equal(previous.sequence, 1);
+  assert.deepEqual(previous.jpegBytes, expectedFirst);
+  assert.equal(h.state.frameQueries[1]!.returnedJpegBytes, 0, 'held query must use omitted pixels');
+  assert.equal(h.state.frameQueries.length, 3);
+});
+
+test('an older cold read cannot replace pixels cached by a later read', async () => {
+  const h = buildUnitHarness();
+  let release!: () => void;
+  let reached!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  h.state.onBeforeFrameResult = async (index) => {
+    if (index === 1) {
+      reached();
+      await hold;
+    }
+  };
+  const pending = h.uplink.readFreshFrame(SITE_A, CAMERA_ID);
+  await waiting;
+  h.state.row!.sequence = 2;
+  try {
+    assert.ok(await h.uplink.readFreshFrame(SITE_A, CAMERA_ID));
+  } finally {
+    release();
+  }
+  await pending;
+  assert.ok(await h.uplink.readFreshFrame(SITE_A, CAMERA_ID));
+  assert.equal(h.state.frameQueries[2]!.returnedJpegBytes, 0);
+});
+
+test('shutdown rejects in-flight frames and prevents subsequent reads', async () => {
+  const h = buildUnitHarness();
+  h.state.onBeforeFrameResult = async () => {
+    h.uplink.onModuleDestroy();
+  };
+  assert.equal((await h.uplink.readFreshFrame(SITE_A, CAMERA_ID)) === null, true);
+  assert.equal((await h.uplink.readFreshFrame(SITE_A, CAMERA_ID)) === null, true);
+  assert.equal(h.state.frameQueries.length, 1);
+});
+
+test('a lagging database snapshot fetches its own pixels instead of treating the cache cursor as a viewer cursor', async () => {
+  const h = buildUnitHarness();
+  h.state.row!.sequence = 3;
+  assert.ok(await h.uplink.readFreshFrame(SITE_A, CAMERA_ID));
+  h.state.row!.sequence = 2;
+  const result = await h.uplink.pollFreshFrame(SITE_A, CAMERA_ID, {
+    leaseId: LEASE_1,
+    sequence: 1,
+  });
+  assert.equal(result.status, 'FRAME');
+  h.state.row!.sequence = 3;
+  assert.ok(await h.uplink.readFreshFrame(SITE_A, CAMERA_ID));
+  assert.equal(
+    h.state.frameQueries[2]!.returnedJpegBytes,
+    0,
+    'lagging snapshot must not evict newer pixels',
+  );
+});
+
+test('a viewer from a previous lease can share current lease pixels', async () => {
+  const h = buildUnitHarness();
+  h.state.row!.leaseId = LEASE_2;
+  assert.ok(await h.uplink.readFreshFrame(SITE_A, CAMERA_ID));
+  const result = await h.uplink.pollFreshFrame(SITE_A, CAMERA_ID, {
+    leaseId: LEASE_1,
+    sequence: 5,
+  });
+  assert.equal(result.status, 'FRAME');
+  assert.equal(h.state.frameQueries[1]!.returnedJpegBytes, 0);
+});
+
+test('a viewer already on the replacement lease discards an obsolete cache lease', async () => {
+  const h = buildUnitHarness();
+  assert.ok(await h.uplink.readFreshFrame(SITE_A, CAMERA_ID));
+  h.state.row!.leaseId = LEASE_2;
+  const cursor = { leaseId: LEASE_2, sequence: 1 };
+  assert.equal((await h.uplink.pollFreshFrame(SITE_A, CAMERA_ID, cursor)).status, 'UNCHANGED');
+  assert.equal((await h.uplink.pollFreshFrame(SITE_A, CAMERA_ID, cursor)).status, 'UNCHANGED');
+  assert.equal(h.state.frameQueries[2]!.returnedJpegBytes, 0);
 });

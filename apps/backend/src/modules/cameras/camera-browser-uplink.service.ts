@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import {
@@ -149,7 +149,21 @@ function isValidBoundedJpegWithDimensions(
 }
 
 @Injectable()
-export class CameraBrowserUplinkService {
+export class CameraBrowserUplinkService implements OnModuleDestroy {
+  // Pixels only: every read still validates current ownership and source state in SQL.
+  private readonly pixels = new Map<
+    string,
+    FreshBrowserUplinkFrame & { storedAt: number; readOrder: number }
+  >();
+  private readOrder = 0;
+  private cacheEpoch = 0;
+  private destroyed = false;
+
+  onModuleDestroy(): void {
+    this.destroyed = true;
+    this.pixels.clear();
+  }
+
   constructor(
     private readonly config: ConfigService<BackendEnvironment, true>,
     private readonly auth: AuthService,
@@ -424,6 +438,8 @@ export class CameraBrowserUplinkService {
 
       await runner.commitTransaction();
       inTransaction = false;
+      this.cacheEpoch++;
+      this.pixels.delete(`${siteId.toLowerCase()}:${cameraId.toLowerCase()}`);
     } catch (error) {
       if (inTransaction) {
         await runner.rollbackTransaction().catch(() => {});
@@ -692,6 +708,8 @@ export class CameraBrowserUplinkService {
       leaseNotFound();
     }
 
+    this.cacheEpoch++;
+    this.pixels.delete(`${siteId.toLowerCase()}:${cameraId.toLowerCase()}`);
     return {
       schemaVersion: BROWSER_CAMERA_UPLINK_SCHEMA_VERSION,
       leaseId: command.leaseId,
@@ -739,24 +757,37 @@ export class CameraBrowserUplinkService {
       skipBytesIfMatch?: { leaseId: string; sequence: number };
     } = {},
   ): Promise<FreshBrowserUplinkPollResult> {
-    if (!this.isEnabled()) return { status: 'UNAVAILABLE' };
+    if (!this.isEnabled() || this.destroyed) return { status: 'UNAVAILABLE' };
+    const readOrder = ++this.readOrder;
+    const cacheEpoch = this.cacheEpoch;
     const nowMs = this.clock();
     const nowDate = new Date(nowMs);
+    const cacheKey = `${siteId.toLowerCase()}:${cameraId.toLowerCase()}`;
+    for (const [key, value] of this.pixels) {
+      if (nowMs - value.storedAt >= 2000 || nowMs < value.storedAt) this.pixels.delete(key);
+    }
+    // Retain this exact entry across the query; a concurrent read may replace the Map entry.
+    const cached = this.pixels.get(cacheKey);
+    const viewer = options.skipBytesIfMatch;
+    const skipCached = Boolean(
+      cached &&
+      (!viewer ||
+        viewer.leaseId.toLowerCase() !== cached.leaseId.toLowerCase() ||
+        viewer.sequence < cached.sequence),
+    );
+    const skip = skipCached ? cached : viewer;
     const rows = (await this.database.query(
       `SELECT
          lease_id,
          sequence,
          captured_at,
+         width,
+         height,
+         byte_length,
          CASE
-           WHEN $6::uuid IS NOT NULL AND lease_id = $6::uuid AND sequence <= $7::bigint THEN NULL
-           ELSE width
-         END AS width,
-         CASE
-           WHEN $6::uuid IS NOT NULL AND lease_id = $6::uuid AND sequence <= $7::bigint THEN NULL
-           ELSE height
-         END AS height,
-         CASE
-           WHEN $6::uuid IS NOT NULL AND lease_id = $6::uuid AND sequence <= $7::bigint THEN NULL
+           WHEN $6::uuid IS NOT NULL AND lease_id = $6::uuid
+             AND (CASE WHEN $8::boolean THEN sequence = $7::bigint ELSE sequence <= $7::bigint END)
+           THEN NULL
            ELSE jpeg_bytes
          END AS jpeg_bytes
        FROM camera_browser_uplink_frame
@@ -797,20 +828,24 @@ export class CameraBrowserUplinkService {
         nowDate,
         options.assigned?.leaseId ?? null,
         options.assigned?.afterSequence ?? 0,
-        options.skipBytesIfMatch?.leaseId ?? null,
-        options.skipBytesIfMatch?.sequence ?? 0,
+        skip?.leaseId ?? null,
+        skip?.sequence ?? 0,
+        skipCached,
       ],
     )) as Pick<
       UplinkRow,
-      'lease_id' | 'sequence' | 'width' | 'height' | 'captured_at' | 'jpeg_bytes'
+      'lease_id' | 'sequence' | 'width' | 'height' | 'captured_at' | 'jpeg_bytes' | 'byte_length'
     >[];
 
+    if (this.destroyed) return { status: 'UNAVAILABLE' };
     const row = rows[0];
     if (!row || !row.captured_at) {
+      if (!options.assigned && this.pixels.get(cacheKey) === cached) this.pixels.delete(cacheKey);
       return { status: 'UNAVAILABLE' };
     }
     const capturedAtIso = toIso(row.captured_at);
-    if (!capturedAtIso || !isFreshBrowserUplinkTimestamp(capturedAtIso, nowMs)) {
+    if (!capturedAtIso || !isFreshBrowserUplinkTimestamp(capturedAtIso, this.clock())) {
+      if (!options.assigned && this.pixels.get(cacheKey) === cached) this.pixels.delete(cacheKey);
       return { status: 'UNAVAILABLE' };
     }
     const sequence = Number(row.sequence);
@@ -822,16 +857,58 @@ export class CameraBrowserUplinkService {
       row.lease_id.toLowerCase() === options.skipBytesIfMatch.leaseId.toLowerCase() &&
       sequence <= options.skipBytesIfMatch.sequence
     ) {
+      if (cached && cached.leaseId.toLowerCase() !== row.lease_id.toLowerCase()) {
+        if (this.pixels.get(cacheKey) === cached) this.pixels.delete(cacheKey);
+      }
       return { status: 'UNCHANGED' };
     }
-    if (row.width === null || row.height === null || !row.jpeg_bytes) {
+    const matches =
+      cached &&
+      cached.leaseId.toLowerCase() === row.lease_id.toLowerCase() &&
+      cached.sequence === sequence &&
+      cached.capturedAt === capturedAtIso &&
+      cached.width === row.width &&
+      cached.height === row.height &&
+      cached.jpegBytes.length === row.byte_length;
+    if (row.width === null || row.height === null || (!row.jpeg_bytes && !matches)) {
+      if (this.pixels.get(cacheKey) === cached) this.pixels.delete(cacheKey);
       return { status: 'UNAVAILABLE' };
     }
-    const jpegBytes = Buffer.isBuffer(row.jpeg_bytes)
-      ? row.jpeg_bytes
-      : Buffer.from(row.jpeg_bytes);
+    const jpegBytes = matches
+      ? cached.jpegBytes
+      : Buffer.isBuffer(row.jpeg_bytes)
+        ? row.jpeg_bytes
+        : Buffer.from(row.jpeg_bytes!);
     if (!isValidBoundedJpegWithDimensions(jpegBytes, row.width, row.height)) {
       return { status: 'UNAVAILABLE' };
+    }
+    if (!matches) {
+      if (row.byte_length !== undefined && row.byte_length !== jpegBytes.length)
+        return { status: 'UNAVAILABLE' };
+      const current = this.pixels.get(cacheKey);
+      // Late queries may return their own validated snapshot, but cannot displace newer pixels
+      // or retain pixels across a committed start/stop lifecycle transition.
+      if (
+        typeof row.byte_length === 'number' &&
+        cacheEpoch === this.cacheEpoch &&
+        (!current ||
+          (current.readOrder < readOrder &&
+            (current.leaseId.toLowerCase() !== row.lease_id.toLowerCase() ||
+              current.sequence < sequence)))
+      ) {
+        this.pixels.delete(cacheKey);
+        while (this.pixels.size >= 16) this.pixels.delete(this.pixels.keys().next().value!);
+        this.pixels.set(cacheKey, {
+          leaseId: row.lease_id,
+          sequence,
+          capturedAt: capturedAtIso,
+          width: row.width,
+          height: row.height,
+          jpegBytes: Buffer.from(jpegBytes),
+          storedAt: nowMs,
+          readOrder,
+        });
+      }
     }
     return {
       status: 'FRAME',
@@ -841,7 +918,7 @@ export class CameraBrowserUplinkService {
         capturedAt: capturedAtIso,
         width: row.width,
         height: row.height,
-        jpegBytes,
+        jpegBytes: Buffer.from(jpegBytes),
       },
     };
   }
