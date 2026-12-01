@@ -28,7 +28,7 @@ import {
   type BrowserCameraContinuousErrorCode,
 } from '@smartsite/contracts/browser-camera-uplink';
 import { isUUID } from 'class-validator';
-import type { DataSource } from 'typeorm';
+import { DataSource } from 'typeorm';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import type { BackendEnvironment } from '../../config/environment.js';
 import { CameraStatus } from '../../database/entities/enums.js';

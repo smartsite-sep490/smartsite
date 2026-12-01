@@ -43,10 +43,11 @@ export const CAMERA_BROWSER_UPLINK_CLOCK = Symbol('CAMERA_BROWSER_UPLINK_CLOCK')
 
 const READER_SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
-// Both paths check the same owner and camera snapshot before reading frame data.
-const READABLE_BROWSER_FRAME_SQL = `
+// Continuous capture persists fresh frame metadata, while pixels stay on the assigned AI host.
+// Assignment and renewal require that live metadata, but do not require a stored JPEG.
+const ASSIGNABLE_BROWSER_CAPTURE_SQL = `
   ${CURRENT_BROWSER_CAPTURE_SQL}
-    AND f.sequence > 0 AND f.jpeg_bytes IS NOT NULL
+    AND f.sequence > 0 AND f.byte_length > 0 AND f.width > 0 AND f.height > 0
     AND f.captured_at > $3::timestamptz - INTERVAL '${BROWSER_CAMERA_UPLINK_MAX_PAST_AGE_MS} milliseconds'
     AND f.captured_at <= $3::timestamptz + INTERVAL '${BROWSER_CAMERA_UPLINK_MAX_FUTURE_SKEW_MS} milliseconds'
     AND NOT EXISTS (
@@ -55,6 +56,10 @@ const READABLE_BROWSER_FRAME_SQL = `
         AND (g.is_current = true OR g.superseded_at IS NULL)
         AND ${PHYSICAL_GENERATION_SQL}
     )`;
+
+// Pixel readers must never return old fallback pixels for a metadata-only heartbeat.
+const READABLE_BROWSER_FRAME_SQL = `${ASSIGNABLE_BROWSER_CAPTURE_SQL}
+    AND f.jpeg_bytes IS NOT NULL`;
 
 export interface BrowserUplinkRawFrameHeaders {
   contentType?: string;
@@ -771,7 +776,7 @@ export class CameraBrowserUplinkService {
     >(
       `SELECT f.site_id AS "siteId", f.camera_id AS "cameraId",
               c.external_id AS "cameraExternalId", f.lease_id AS "leaseId"
-       ${READABLE_BROWSER_FRAME_SQL}`,
+       ${ASSIGNABLE_BROWSER_CAPTURE_SQL}`,
       [cameraId, siteId, new Date(this.clock())],
     );
     return candidate && !this.hasStaticPreviewSource(candidate.cameraExternalId) ? candidate : null;
@@ -804,7 +809,7 @@ export class CameraBrowserUplinkService {
            AND (target.reader_expires_at IS NULL OR target.reader_expires_at <= $3
                 OR target.reader_secret_sha256 = $5)
            AND EXISTS (
-             SELECT 1 ${READABLE_BROWSER_FRAME_SQL}
+             SELECT 1 ${ASSIGNABLE_BROWSER_CAPTURE_SQL}
              AND f.lease_id = $4
            )
          RETURNING target.lease_id`,
