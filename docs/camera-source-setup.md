@@ -50,11 +50,16 @@ and approved video files belong to the selected source host. Browser-local USB
 cameras can use browser capture instead. Docker Desktop USB access requires
 platform configuration. A container does not inherit every host camera.
 
-Operators currently configure Site eligibility in `SMARTSITE_AI_SOURCE_HOSTS` and
-the corresponding AI source-control scope. Automatic RTSP selection operates
-within those eligible hosts. A new Site without a host assignment has no physical
-source host available. This configuration and a healthy deployed Backend remain
-requirements for public onboarding acceptance.
+Operators configure infrastructure eligibility once in `SMARTSITE_AI_SOURCE_HOSTS`
+and the corresponding AI source-control scope. Exact Site UUID lists remain the
+default restricted mode. An explicitly shared operator can use Backend
+`"siteIds":["*"]` paired with AI host `"scopes":[["*","*"]]`; newly created Sites
+then use that same running service without per-Site environment edits. Mixed
+wildcard/UUID lists are rejected. This infrastructure setting grants no user
+permissions: active role, requested Site, registered camera, source/capture lease
+and current generation checks still apply. Without an eligible reachable operator,
+physical source testing/processing remains unavailable. Registration alone does
+not prove connectivity, inference or deployed readiness.
 
 # Resume an accepted monitoring configuration
 
@@ -85,3 +90,68 @@ is distinct from configuration ACK, fresh frames and model quality. Only applica
 status queries are refreshed; refreshing configuration-reference would change the
 view. Runtime opt-in, canonical paired contract provenance and camera acceptance
 remain release gates; source-only tests do not activate a host or camera.
+
+### Trusted camera identity for source-control hosts
+
+After authorizing the caller's exact Site/camera scope, Backend source-control
+requests include `X-SmartSite-Camera-Id` with the registered internal Camera UUID.
+The Site and external camera ID remain in the existing scoped URL. The header is
+server supplied; the browser cannot use it to override authorization. JSON request
+and response shapes are unchanged, and exact-profile legacy hosts may ignore it.
+
+A host supporting dynamic camera templates must authenticate the Backend call,
+validate its configured Site policy and bind the external/internal camera IDs
+consistently. Capability reads must not allocate per-camera files, preview ports
+or hardware leases. Dynamic source allocation is an explicit host capability;
+this header alone does not assert AI readiness or create an assignment.
+
+## Automatic browser worker host (operator configuration)
+
+The capturing user selects the webcam in their own browser. The trusted source
+operator handles AI processing for that registered camera; the browser never
+chooses a processing host or receives its credentials. Before enabling automatic
+processing, install the reader/physical assignment migrations and configure a
+reachable trusted Site host on the Backend. These are operator permissions; a
+camera ID alone does not grant a host access to another Site.
+
+For SmartSite Backend's current single-token AI adapter, the operator's
+`SMARTSITE_AI_SOURCE_CONTROL_TOKEN` and `SMARTSITE_AI_PREVIEW_SERVICE_TOKEN` must
+both match Backend `SMARTSITE_AI_SERVICE_TOKEN`. The separate AI-to-Backend
+credential must match the Backend service authentication configuration too.
+Keep these values only in server/host secret storage. Operator APIs may support
+separate tokens, but that does not imply this Backend adapter selects two tokens.
+
+A reviewed operator profile opts into a small browser worker preview-port pool
+using `browserWorkerPreviewPorts`. Keep those private loopback ports distinct
+from the control port, template preview port and enrollment preview ports.
+The template supplies approved model/runtime paths; requests cannot provide a
+command, model, executable, Backend URL or filesystem path. New camera manifests
+and private handoffs are derived by the host and scoped to the issued generation.
+
+Deployment must preserve the exact Backend/AI protocol pairing. Source test
+success is not an assertion that the hosted website has installed migrations,
+configured host scopes/tokens or is already serving the new revision.
+
+### Connection ownership on Neon
+
+Camera dispatch and source activation retain session advisory locks while making
+remote calls outside database transactions. Neon transaction-pooling connections
+cannot own those locks. For these lock sessions only, the Backend derives the
+direct Neon endpoint by removing the `-pooler` hostname suffix, preserving the
+same credentials, database, TLS parameters and configured schema. Each owned lock
+uses one bounded direct connection, released after confirmed stop or completion;
+ordinary application queries continue using the configured pool. Direct-connection
+failure does not fall back to an unsafe pooled lock. Other providers must supply
+a connection that supports session state for camera operations.
+
+### Background execution on Cloud Run
+
+The Backend dispatcher runs between HTTP requests. A Cloud Run rollout must
+provide CPU for background work and keep an instance available, rather than rely
+on request-only CPU allocation and scale-to-zero. Review instance-based billing
+and minimum instances with the deployment owner before activation; these affect
+cost and are not changed by this source PR. Minimum instances alone do not select
+the billing/CPU allocation mode. Instances may still restart, so the same
+stop/recovery and durable generation fences remain required. See Google's
+[billing settings](https://docs.cloud.google.com/run/docs/configuring/billing-settings)
+and [minimum instances](https://docs.cloud.google.com/run/docs/configuring/min-instances).

@@ -1,4 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { BackendEnvironment } from '../../config/environment.js';
+import { sourceHostsSchema } from './camera-source-contract.js';
+import { requireAssignedGenerationScope } from './camera-assigned-configuration-authority.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { EntityManager } from 'typeorm';
 import type { WorkerEventDeliveryContext } from '@smartsite/contracts';
@@ -11,6 +15,7 @@ import {
 import { CameraViewRevisionEntity } from '../../database/entities/camera-configuration-reference.entity.js';
 import { PublicHttpException } from '../../common/http/public-http-exception.js';
 import { readHistoricalIssuedCameraBundleInTransaction } from './camera-configuration-bundle-reader.js';
+import { CURRENT_BROWSER_CAPTURE_SQL } from './camera-source-ownership.js';
 
 interface StoredTrackedReceipt {
   eventId: string;
@@ -28,6 +33,7 @@ function reject(status: number): never {
 
 @Injectable()
 export class CameraEventAdmissionService {
+  constructor(@Optional() private readonly config?: ConfigService<BackendEnvironment, true>) {}
   /** Producer authentication and issued state, never proof of physical capture time. */
   async admit(
     manager: EntityManager,
@@ -87,7 +93,7 @@ export class CameraEventAdmissionService {
         !/^[A-Za-z0-9_-]{43}$/.test(authentication.secret))
     )
       reject(401);
-    if (!allowedCameraIds.includes(context.cameraId)) reject(401);
+    const staticScope = allowedCameraIds.includes(context.cameraId);
     const camera = await manager
       .getRepository(CameraEntity)
       .findOne({ where: { id: context.cameraId }, lock: { mode: 'pessimistic_write' } });
@@ -122,8 +128,44 @@ export class CameraEventAdmissionService {
           )
         : storedReceipt !== null;
     if (!authenticated) reject(401);
-    const [{ now }] = await manager.query('SELECT clock_timestamp() AS now');
+    if (!staticScope) {
+      if (context.sourceKind !== 'LIVE') reject(401);
+      let hosts;
+      try {
+        hosts = sourceHostsSchema.parse(
+          JSON.parse(this.config?.get('SMARTSITE_AI_SOURCE_HOSTS', { infer: true }) ?? '[]'),
+        );
+      } catch {
+        reject(401);
+      }
+      // The secret or immutable stored producer receipt has already authenticated this generation above.
+      await requireAssignedGenerationScope(
+        manager,
+        {
+          siteId: camera.siteId,
+          cameraId: camera.id,
+          generationId: generation.id,
+          streamSessionId: generation.streamSessionId,
+        },
+        hosts,
+      );
+    }
+
+    const [{ now, browserReaderDigest }] = await manager.query(
+      `SELECT clock_timestamp() AS now,
+         to_jsonb(g)->>'browser_reader_sha256' AS "browserReaderDigest"
+       FROM camera_worker_generation g WHERE g.id = $1`,
+      [generation.id],
+    );
     if (!(now instanceof Date) || !Number.isFinite(now.getTime())) reject(409);
+    const browserAuthority = browserReaderDigest
+      ? await manager.query<Array<{ active: boolean }>>(
+          `SELECT EXISTS (SELECT 1 ${CURRENT_BROWSER_CAPTURE_SQL}
+           AND f.lease_id = $4 AND f.reader_expires_at > $3 AND f.reader_secret_sha256 = $5) AS active`,
+          [camera.id, camera.siteId, now, generation.streamSessionId, browserReaderDigest],
+        )
+      : undefined;
+    if (!staticScope && browserReaderDigest && browserAuthority?.[0]?.active !== true) reject(401);
     const receipt = await manager
       .getRepository(CameraConfigurationApplicationReceiptEntity)
       .findOneBy({
@@ -170,6 +212,7 @@ export class CameraEventAdmissionService {
       latest.receivedAt >= receipt.receivedAt &&
       now.getTime() - latest.receivedAt.getTime() <= 60000;
     const live =
+      (storedReceipt === null || storedReceipt.classification === 'LIVE') &&
       claimedCapture instanceof Date &&
       Number.isFinite(claimedCapture.getTime()) &&
       Number.isSafeInteger(clockToleranceMs) &&
@@ -178,6 +221,7 @@ export class CameraEventAdmissionService {
         Math.max(generation.issuedAt.getTime(), Date.parse(bundle.issuedAt)) - clockToleranceMs &&
       claimedCapture.getTime() <= now.getTime() + clockToleranceMs &&
       context.sourceKind === 'LIVE' &&
+      (!browserReaderDigest || browserAuthority?.[0]?.active === true) &&
       camera.status === CameraStatus.ACTIVE &&
       generation.isCurrent &&
       !generation.supersededAt &&

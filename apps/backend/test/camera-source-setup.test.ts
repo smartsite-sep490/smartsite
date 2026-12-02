@@ -7,6 +7,7 @@ import type { AuthService } from '../src/modules/auth/auth.service.js';
 import { UserRole } from '../src/database/entities/user.entity.js';
 import type { CameraConfigurationService } from '../src/modules/cameras/camera-configuration.service.js';
 import { CameraSourceService } from '../src/modules/cameras/camera-source.service.js';
+import type { DataSource } from 'typeorm';
 
 const site = '11111111-1111-4111-8111-111111111111';
 const other = '22222222-2222-4222-8222-222222222222';
@@ -75,6 +76,60 @@ function setup(
   };
 }
 
+test('source activation preserves its safe public failure when releasing a disconnected lock session', async () => {
+  const config = new ConfigService<BackendEnvironment, true>({
+    NODE_ENV: 'test',
+    SMARTSITE_AI_SOURCE_APPLY_ENABLED: true,
+    SMARTSITE_AI_SERVICE_TOKEN: 'server-only-token',
+    SMARTSITE_AI_SOURCE_HOSTS: JSON.stringify([
+      { id: 'edge', label: 'Edge', siteIds: [site], origin: 'http://127.0.0.1:62035' },
+    ]),
+  });
+  const auth = {
+    authenticate: async () => ({
+      user: {
+        mustChangePassword: false,
+        roleAssignments: [{ role: UserRole.SITE_MANAGER, siteId: site }],
+      },
+    }),
+  } as unknown as AuthService;
+  const cameras = {
+    get: async () => ({ id: camera, siteId: site, externalId: 'camera-a', type: 'ZONE' }),
+  } as unknown as CameraConfigurationService;
+  let closed = false;
+  const database = {
+    createQueryRunner: () => ({
+      connect: async () => {},
+      query: async (sql: string) => {
+        if (sql.includes('pg_try_advisory_lock')) return [{ acquired: true }];
+        if (sql.includes('pg_advisory_unlock')) throw new Error('private database failure');
+        return [];
+      },
+      release: async () => {
+        closed = true;
+      },
+    }),
+  } as unknown as DataSource;
+  const service = new CameraSourceService(
+    config,
+    auth,
+    cameras,
+    (async () => {
+      throw new Error('private transport failure');
+    }) as typeof fetch,
+    database,
+  );
+  await assert.rejects(
+    service.apply('token', site, camera, 'edge', {
+      commandId: camera,
+      receiptId: other,
+      expectedRevision: 0,
+    }),
+    (error) => (error as { getStatus?: () => number }).getStatus?.() === 503,
+  );
+  assert.equal(closed, true);
+});
+
 test('global Admin and foreign-site roles cannot read or probe camera source hosts', async () => {
   let calls = 0;
   const fetcher = (async () => {
@@ -108,8 +163,9 @@ test('global Admin and foreign-site roles cannot read or probe camera source hos
 test('automatic RTSP testing binds the receipt to a compatible host in the camera site', async () => {
   const endpoints: string[] = [];
   const { service } = setup(
-    (async (url) => {
+    (async (url, init) => {
       const parsed = new URL(String(url));
+      assert.equal(new Headers(init?.headers).get('x-smartsite-camera-id'), camera);
       endpoints.push(parsed.host + parsed.pathname);
       assert.equal(parsed.hostname, '127.0.0.1');
       if (parsed.pathname.endsWith('/probe')) {
@@ -193,6 +249,7 @@ test('host list is site-scoped, validates capabilities, and never sends service 
   const { service } = setup((async (url, init) => {
     calls.push(String(url));
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer server-only-token');
+    assert.equal(new Headers(init?.headers).get('x-smartsite-camera-id'), camera);
     return Response.json(caps);
   }) as typeof fetch);
   const result = await service.list('user-token', site, camera);
@@ -300,3 +357,43 @@ test('insecure remote origins, oversized response and cancelled requests fail cl
   );
   assert.equal(calls, before);
 });
+
+for (const code of ['SOURCE_BUSY', 'CAMERA_BINDING_UNAVAILABLE', 'SOURCE_STATE_CHANGED']) {
+  test(`automatic RTSP routing distinguishes capacity ${code} from ownership conflicts`, async () => {
+    const probes: string[] = [];
+    const { service } = setup(
+      (async (url) => {
+        const target = new URL(String(url));
+        const hostId = target.port === '62035' ? 'edge' : 'backup';
+        if (!target.pathname.endsWith('/probe'))
+          return Response.json({
+            ...caps,
+            hostId,
+            sourceKinds: ['RTSP'],
+            applySupported: true,
+            sourceRevision: 4,
+          });
+        probes.push(hostId);
+        return hostId === 'edge' ? Response.json({ code }, { status: 409 }) : Response.json(probe);
+      }) as typeof fetch,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    const request = service.probeAutomaticRtsp('token', site, camera, {
+      kind: 'RTSP',
+      endpoint: 'rtsp://camera.example.invalid/stream',
+    });
+    if (code === 'SOURCE_STATE_CHANGED') {
+      await assert.rejects(
+        request,
+        (error) => (error as { getStatus(): number }).getStatus() === 409,
+      );
+      assert.deepEqual(probes, ['edge']);
+    } else {
+      assert.equal((await request).hostId, 'backup');
+      assert.deepEqual(probes, ['edge', 'backup']);
+    }
+  });
+}

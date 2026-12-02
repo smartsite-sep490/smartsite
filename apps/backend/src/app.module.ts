@@ -19,6 +19,7 @@ import { AiConfigurationController } from './integrations/ai/ai-configuration.co
 import { HealthModule } from './modules/health/health.module.js';
 import { SitesModule } from './modules/sites/sites.module.js';
 import { CamerasModule } from './modules/cameras/cameras.module.js';
+import { CameraBrowserFrameReaderController } from './modules/cameras/camera-browser-frame-reader.controller.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 import { GatesModule } from './modules/gates/gates.module.js';
@@ -28,6 +29,7 @@ function isAiEndpoint(context: ExecutionContext): boolean {
   return (
     context.getClass() === AiIngestionController ||
     context.getClass() === AiConfigurationController ||
+    context.getClass() === CameraBrowserFrameReaderController ||
     context.getClass() === TrackedFrameResultController ||
     context.getClass() === TrackedRawPartController ||
     context.getClass() === TrackedFrameEvidenceController

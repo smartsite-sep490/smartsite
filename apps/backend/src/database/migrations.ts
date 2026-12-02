@@ -1,3 +1,5 @@
+import { PhysicalSourceAssignment1795824000002 } from './migrations/1795824000002-PhysicalSourceAssignment.js';
+import { CameraBrowserReaderAssignment1795824000001 } from './migrations/1795824000001-CameraBrowserReaderAssignment.js';
 import { ChecklistInspectionTiming1795900000000 } from './migrations/1795900000000-ChecklistInspectionTiming.js';
 import { CameraBrowserUplinkFrame1795824000000 } from './migrations/1795824000000-CameraBrowserUplinkFrame.js';
 import { AttendanceAbsenceReview1795651200000 } from './migrations/1795651200000-AttendanceAbsenceReview.js';
@@ -101,6 +103,8 @@ import { MissingRollCallAbsence1795651200004 } from './migrations/1795651200004-
 // General application registration; reviewed MF06 profile migrations remain in their pinned profile.
 export const MIGRATIONS = [
   ChecklistInspectionTiming1795900000000,
+  PhysicalSourceAssignment1795824000002,
+  CameraBrowserReaderAssignment1795824000001,
   CameraBrowserUplinkFrame1795824000000,
   MissingRollCallAbsence1795651200004,
   DirectWorkerQrSession1795651200003,

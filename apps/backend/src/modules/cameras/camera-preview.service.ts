@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { HttpStatus, Inject, Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { DataSource } from 'typeorm';
 import { parseCameraPreviewResponse, type CameraPreviewResponse } from '@smartsite/contracts';
 import { parseCameraMediaFrame, type CameraMediaFrame } from '@smartsite/contracts/camera-preview';
 import type { BackendEnvironment } from '../../config/environment.js';
@@ -8,6 +9,11 @@ import { conflict, missing, uuid } from '../../common/configuration/commands.js'
 import { PublicHttpException } from '../../common/http/public-http-exception.js';
 import { CameraStatus } from '../../database/entities/enums.js';
 import { AuthService } from '../auth/auth.service.js';
+import {
+  hasMatchingWorkerGenerationHeader,
+  isCameraUpstreamSourceCurrent,
+  resolveCameraUpstreamSource,
+} from './camera-assigned-preview-source.js';
 import { assertCameraMonitoringSiteAccess } from './camera-monitoring-access.js';
 import { CameraConfigurationService } from './camera-configuration.service.js';
 import {
@@ -90,6 +96,8 @@ export class CameraPreviewService implements OnModuleDestroy {
     private readonly fetcher: typeof fetch = globalThis.fetch,
     @Optional()
     private readonly browserUplink?: CameraBrowserUplinkService,
+    @Optional()
+    private readonly database?: DataSource,
   ) {}
 
   onModuleDestroy(): void {
@@ -122,16 +130,30 @@ export class CameraPreviewService implements OnModuleDestroy {
     const cameraId = uuid(requestedCamera).toLowerCase();
     await this.authorize(token, siteId);
     const camera = await this.camera(siteId, cameraId);
-    const sources = this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true });
-    if (!Object.hasOwn(sources, camera.externalId)) {
+    const resolved = await resolveCameraUpstreamSource(
+      this.config,
+      this.database,
+      siteId,
+      cameraId,
+      camera.externalId,
+    );
+    if (resolved.kind === 'NONE') {
       if (this.browserUplink?.isEnabled()) {
         yield* this.videoFromBrowserUplink(token, siteId, cameraId, camera.externalId, signal);
         return;
       }
       unavailable();
+      return;
+    }
+    if (resolved.kind === 'ASSIGNED_UNAVAILABLE') {
+      unavailable();
+      return;
     }
     if (this.shuttingDown) unavailable();
-    const origin = sources[camera.externalId]!;
+    const assigned = resolved.kind === 'ASSIGNED' ? resolved.assignment : null;
+    const origin = resolved.kind === 'STATIC' ? resolved.origin : resolved.assignment.origin;
+    const serviceToken = this.config.get('SMARTSITE_AI_SERVICE_TOKEN', { infer: true });
+    if (!serviceToken) unavailable();
     const count = this.mediaViewers.get(cameraId) ?? 0;
     if (count >= 2 || [...this.mediaViewers.values()].reduce((a, b) => a + b, 0) >= 4) {
       throw new PublicHttpException(HttpStatus.TOO_MANY_REQUESTS, {
@@ -156,8 +178,9 @@ export class CameraPreviewService implements OnModuleDestroy {
       try {
         response = await this.fetcher(url.href, {
           headers: {
-            Authorization: `Bearer ${this.config.get('SMARTSITE_AI_SERVICE_TOKEN', { infer: true })}`,
+            Authorization: `Bearer ${serviceToken}`,
             Accept: 'application/x-ndjson',
+            ...(assigned ? { 'X-SmartSite-Camera-Id': cameraId } : {}),
           },
           redirect: 'error',
           cache: 'no-store',
@@ -170,7 +193,8 @@ export class CameraPreviewService implements OnModuleDestroy {
       if (
         !response.ok ||
         !response.body ||
-        response.headers.get('content-type')?.split(';', 1)[0]?.trim() !== 'application/x-ndjson'
+        response.headers.get('content-type')?.split(';', 1)[0]?.trim() !== 'application/x-ndjson' ||
+        (assigned !== null && !hasMatchingWorkerGenerationHeader(response, assigned.generationId))
       ) {
         void response.body?.cancel().catch(() => {});
         unavailable();
@@ -211,18 +235,25 @@ export class CameraPreviewService implements OnModuleDestroy {
           }
           pending = pending.subarray(end + 1);
           if (frame.cameraExternalId !== camera.externalId) unavailable();
+          if (assigned !== null && frame.sessionId.toLowerCase() !== assigned.streamSessionId)
+            unavailable();
           const sequence = BigInt(frame.sequenceNumber);
           if (frame.sessionId === lastSession && sequence <= lastSequence) unavailable();
           await this.authorize(token, siteId);
           const current = await this.camera(siteId, cameraId);
           // Preserve the camera recheck after auth, then refuse revocation during its I/O.
           await this.authorize(token, siteId);
-          const currentSources = this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true });
           const age = Date.now() - Date.parse(frame.capturedAt);
           if (
             current.externalId !== camera.externalId ||
-            !Object.hasOwn(currentSources, current.externalId) ||
-            currentSources[current.externalId] !== origin ||
+            !(await isCameraUpstreamSourceCurrent(
+              this.config,
+              this.database,
+              siteId,
+              cameraId,
+              current.externalId,
+              resolved,
+            )) ||
             age >= 2000 ||
             age < -1000 ||
             controller.signal.aborted
@@ -280,10 +311,15 @@ export class CameraPreviewService implements OnModuleDestroy {
       await this.authorize(token, siteId);
       if (
         initialCamera.externalId !== externalId ||
-        Object.hasOwn(
-          this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true }),
-          initialCamera.externalId,
-        ) ||
+        (
+          await resolveCameraUpstreamSource(
+            this.config,
+            this.database,
+            siteId,
+            cameraId,
+            initialCamera.externalId,
+          )
+        ).kind !== 'NONE' ||
         controller.signal.aborted
       )
         return unavailable();
@@ -312,10 +348,15 @@ export class CameraPreviewService implements OnModuleDestroy {
         await this.authorize(token, siteId);
         if (
           current.externalId !== externalId ||
-          Object.hasOwn(
-            this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true }),
-            current.externalId,
-          ) ||
+          (
+            await resolveCameraUpstreamSource(
+              this.config,
+              this.database,
+              siteId,
+              cameraId,
+              current.externalId,
+            )
+          ).kind !== 'NONE' ||
           controller.signal.aborted
         )
           return;
@@ -358,9 +399,15 @@ export class CameraPreviewService implements OnModuleDestroy {
       cameraId = uuid(requestedCamera).toLowerCase();
     await this.authorize(token, siteId);
     const camera = await this.camera(siteId, cameraId);
-    const sources = this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true });
-    if (!Object.hasOwn(sources, camera.externalId)) unavailable();
-    const origin = sources[camera.externalId]!;
+    const resolved = await resolveCameraUpstreamSource(
+      this.config,
+      this.database,
+      siteId,
+      cameraId,
+      camera.externalId,
+    );
+    if (resolved.kind !== 'STATIC') return unavailable();
+    const origin = resolved.origin;
     const url = new URL('/v1/realtime/recorded-video', origin);
     url.searchParams.set('cameraExternalId', camera.externalId);
     const budget = AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
@@ -423,8 +470,14 @@ export class CameraPreviewService implements OnModuleDestroy {
     await this.authorize(token, siteId);
     if (
       current.externalId !== camera.externalId ||
-      this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true })[camera.externalId] !==
-        origin ||
+      !(await isCameraUpstreamSourceCurrent(
+        this.config,
+        this.database,
+        siteId,
+        cameraId,
+        current.externalId,
+        resolved,
+      )) ||
       budget.aborted
     )
       unavailable();
@@ -441,8 +494,14 @@ export class CameraPreviewService implements OnModuleDestroy {
     const cameraId = uuid(requestedCamera).toLowerCase();
     await this.authorize(token, siteId);
     const camera = await this.camera(siteId, cameraId);
-    const sources = this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true });
-    if (!Object.hasOwn(sources, camera.externalId)) {
+    const resolved = await resolveCameraUpstreamSource(
+      this.config,
+      this.database,
+      siteId,
+      cameraId,
+      camera.externalId,
+    );
+    if (resolved.kind === 'NONE') {
       if (this.browserUplink?.isEnabled()) {
         const fresh = await this.browserUplink.readFreshFrame(siteId, cameraId);
         if (!fresh || signal?.aborted) return unavailable();
@@ -451,10 +510,15 @@ export class CameraPreviewService implements OnModuleDestroy {
         await this.authorize(token, siteId);
         if (
           current.externalId !== camera.externalId ||
-          Object.hasOwn(
-            this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true }),
-            current.externalId,
-          ) ||
+          (
+            await resolveCameraUpstreamSource(
+              this.config,
+              this.database,
+              siteId,
+              cameraId,
+              current.externalId,
+            )
+          ).kind !== 'NONE' ||
           signal?.aborted
         )
           return unavailable();
@@ -479,9 +543,13 @@ export class CameraPreviewService implements OnModuleDestroy {
           },
         });
       }
-      unavailable();
+      return unavailable();
     }
-    const origin = sources[camera.externalId]!;
+    if (resolved.kind !== 'ASSIGNED' && resolved.kind !== 'STATIC') return unavailable();
+    const assigned = resolved.kind === 'ASSIGNED' ? resolved.assignment : null;
+    const origin = resolved.kind === 'STATIC' ? resolved.origin : resolved.assignment.origin;
+    const serviceToken = this.config.get('SMARTSITE_AI_SERVICE_TOKEN', { infer: true });
+    if (!serviceToken) unavailable();
     const url = new URL('/v1/realtime/preview/latest', origin);
     url.searchParams.set('cameraExternalId', camera.externalId);
     let result: CameraPreviewResponse;
@@ -489,13 +557,21 @@ export class CameraPreviewService implements OnModuleDestroy {
       const budget = AbortSignal.any([AbortSignal.timeout(2000), ...(signal ? [signal] : [])]);
       const response = await this.fetcher(url.href, {
         headers: {
-          Authorization: `Bearer ${this.config.get('SMARTSITE_AI_SERVICE_TOKEN', { infer: true })}`,
+          Authorization: `Bearer ${serviceToken}`,
           Accept: 'application/json',
+          ...(assigned ? { 'X-SmartSite-Camera-Id': cameraId } : {}),
         },
         redirect: 'error',
         cache: 'no-store',
         signal: budget,
       });
+      if (
+        assigned !== null &&
+        !hasMatchingWorkerGenerationHeader(response, assigned.generationId)
+      ) {
+        void response.body?.cancel().catch(() => {});
+        unavailable();
+      }
       const payload = await boundedJson(response, budget);
       if (
         !payload ||
@@ -510,6 +586,12 @@ export class CameraPreviewService implements OnModuleDestroy {
         cameraId,
         cameraExternalId: camera.externalId,
       });
+      if (
+        assigned !== null &&
+        (result.sourceKind !== 'LIVE' ||
+          result.frame.sessionId.toLowerCase() !== assigned.streamSessionId)
+      )
+        unavailable();
       const age = Date.now() - Date.parse(result.frame.capturedAt);
       if (age > 5000 || age < -30_000) unavailable();
       if (budget.aborted) unavailable();
@@ -519,11 +601,16 @@ export class CameraPreviewService implements OnModuleDestroy {
     await this.authorize(token, siteId);
     const current = await this.camera(siteId, cameraId);
     await this.authorize(token, siteId);
-    const currentSources = this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true });
     if (
       current.externalId !== camera.externalId ||
-      !Object.hasOwn(currentSources, current.externalId) ||
-      currentSources[current.externalId] !== origin ||
+      !(await isCameraUpstreamSourceCurrent(
+        this.config,
+        this.database,
+        siteId,
+        cameraId,
+        current.externalId,
+        resolved,
+      )) ||
       signal?.aborted
     )
       unavailable();
