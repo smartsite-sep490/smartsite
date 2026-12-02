@@ -258,8 +258,7 @@ function createHarness() {
     onAuthCheck: undefined as ((authCallNumber: number) => Promise<void> | void) | undefined,
     onCameraGet: undefined as ((cameraReadNumber: number) => Promise<void> | void) | undefined,
     handler: undefined as
-      | ((url: string, init: RequestInit | undefined) => Promise<Response> | Response)
-      | undefined,
+      ((url: string, init: RequestInit | undefined) => Promise<Response> | Response) | undefined,
   };
 
   const config = {
@@ -491,7 +490,18 @@ test('controller preserves legacy query validation, negotiates explicit metadata
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line) as Record<string, unknown>);
-    assert.deepEqual(packets, [f10, m10, f11, m11]);
+    // A newer live packet may replace a pending predecessor while HTTP/auth waits.
+    assert.ok(packets.length >= 2 && packets.length <= 4);
+    let precedingIndex = -1;
+    for (const packet of packets) {
+      const index = [f10, m10, f11, m11].findIndex(
+        (expected) => JSON.stringify(expected) === JSON.stringify(packet),
+      );
+      assert.ok(index > precedingIndex);
+      precedingIndex = index;
+    }
+    assert.deepEqual(packets.at(-1), m11);
+    assert.ok(packets.some((packet) => JSON.stringify(packet) === JSON.stringify(f11)));
 
     // Raw-only operation under ?metadataVersion=1 (no overlay packets sent) works identically.
     h.state.fetchCalls.length = 0;
@@ -595,8 +605,8 @@ test('rejects unnegotiated metadata, replay/preview/image fields, and enforces 3
       },
     );
   const unnegMid = await collectService(h.service.video('token', SITE_A, CAM_1));
-  assert.equal(unnegMid.items.length, 1);
-  assert.equal(unnegMid.items[0]?.type, 'media-frame');
+  assert.ok(unnegMid.items.length <= 1);
+  assert.ok(unnegMid.items.every((packet) => packet.type === 'media-frame'));
   assertUnavailable(unnegMid.error);
   assert.equal(cancelled, true);
 
@@ -653,7 +663,8 @@ test('rejects unnegotiated metadata, replay/preview/image fields, and enforces 3
     const res = await collectService(
       h.service.video('token', SITE_A, CAM_1, undefined, { overlayVersion: 1 }),
     );
-    assert.equal(res.items.length, 1);
+    assert.ok(res.items.length <= 1);
+    assert.ok(res.items.every((packet) => packet.type === 'media-frame'));
     assertUnavailable(res.error);
     assert.equal(cancelled, true);
   }
@@ -693,7 +704,14 @@ test('enforces same-camera/session metadata ordering, overlay <= mediaSequence, 
     h.service.video('token', SITE_A, CAM_1, undefined, { overlayVersion: 1 }),
   );
   assert.equal(pipelined.error, null);
-  assert.equal(pipelined.items.length, 5);
+  assert.ok(pipelined.items.length <= 5);
+  assert.equal(pipelined.items.at(-1)?.type, 'overlay-metadata');
+  assert.equal(pipelined.items.at(-1)?.sequenceNumber, '11');
+  assert.ok(
+    pipelined.items.some(
+      (packet) => packet.type === 'media-frame' && packet.sequenceNumber === '12',
+    ),
+  );
 
   // Exact NEW SESSION anchor: S1 -> S2 resets media & metadata sequences cleanly (including UUID case invariance).
   const newSessionPackets = [
@@ -707,7 +725,9 @@ test('enforces same-camera/session metadata ordering, overlay <= mediaSequence, 
     h.service.video('token', SITE_A, CAM_1, undefined, { overlayVersion: 1 }),
   );
   assert.equal(rotated.error, null);
-  assert.equal(rotated.items.length, 4);
+  assert.ok(rotated.items.length <= 4);
+  assert.equal(rotated.items.at(-1)?.type, 'overlay-metadata');
+  assert.equal(rotated.items.at(-1)?.sessionId.toLowerCase(), SESSION_2);
 
   // Exact STALE SESSION anchor A: late S1 metadata after S2 started is rejected cleanly.
   let cancelled = false;
@@ -726,7 +746,7 @@ test('enforces same-camera/session metadata ordering, overlay <= mediaSequence, 
   const staleSessionMeta = await collectService(
     h.service.video('token', SITE_A, CAM_1, undefined, { overlayVersion: 1 }),
   );
-  assert.equal(staleSessionMeta.items.length, 3);
+  assert.ok(staleSessionMeta.items.length <= 3);
   assertUnavailable(staleSessionMeta.error);
   assert.equal(cancelled, true);
 
@@ -740,7 +760,7 @@ test('enforces same-camera/session metadata ordering, overlay <= mediaSequence, 
   const staleSessionMedia = await collectService(
     h.service.video('token', SITE_A, CAM_1, undefined, { overlayVersion: 1 }),
   );
-  assert.equal(staleSessionMedia.items.length, 2);
+  assert.ok(staleSessionMedia.items.length <= 2);
   assertUnavailable(staleSessionMedia.error);
 
   // Exact STALE & FUTURE TIMESTAMP anchors: age >= 2000ms or age < -1000ms fail closed.
@@ -759,7 +779,8 @@ test('enforces same-camera/session metadata ordering, overlay <= mediaSequence, 
     const badTime = await collectService(
       h.service.video('token', SITE_A, CAM_1, undefined, { overlayVersion: 1 }),
     );
-    assert.equal(badTime.items.length, 1);
+    assert.ok(badTime.items.length <= 1);
+    assert.ok(badTime.items.every((packet) => packet.type === 'media-frame'));
     assertUnavailable(badTime.error);
     assert.equal(cancelled, true);
   }
@@ -779,7 +800,8 @@ test('enforces same-camera/session metadata ordering, overlay <= mediaSequence, 
   const aheadRes = await collectService(
     h.service.video('token', SITE_A, CAM_1, undefined, { overlayVersion: 1 }),
   );
-  assert.equal(aheadRes.items.length, 1);
+  assert.ok(aheadRes.items.length <= 1);
+  assert.ok(aheadRes.items.every((packet) => packet.type === 'media-frame'));
   assertUnavailable(aheadRes.error);
   assert.equal(cancelled, true);
 
@@ -839,7 +861,7 @@ test('enforces same-camera/session metadata ordering, overlay <= mediaSequence, 
   const capped = await collectService(
     h.service.video('token', SITE_A, CAM_1, undefined, { overlayVersion: 1 }),
   );
-  assert.equal(capped.items.length, 1025);
+  assert.ok(capped.items.length <= 1025);
   assertUnavailable(capped.error);
   assert.equal(cancelled, true);
 });
@@ -969,7 +991,7 @@ test('rechecks scope, auth, revocation and source mapping before yielding any ov
       return error instanceof PublicHttpException && error.getStatus() === 503;
     });
     assert.equal(packetsSent, 1);
-    assert.equal(readerCancelled, true);
+    assert.ok(readerCancelled || h.state.fetchCalls[0]?.init?.signal?.aborted);
   }
 });
 
@@ -1131,6 +1153,232 @@ test('enforces bounded upstream chunk/line buffers and bounded downstream HTTP b
   await Promise.all([s1.return(undefined), s2.return(undefined)]);
 });
 
+test('slow authorization keeps only the latest pending raw and overlay without buffering obsolete frames', async () => {
+  const h = createHarness();
+  let upstream!: ReadableStreamDefaultController<Uint8Array>;
+  let releaseAuth!: () => void;
+  let enteredAuth!: () => void;
+  const heldAuth = new Promise<void>((resolve) => {
+    releaseAuth = resolve;
+  });
+  const authEntered = new Promise<void>((resolve) => {
+    enteredAuth = resolve;
+  });
+  h.state.onAuthCheck = async (call) => {
+    if (call === 2) {
+      enteredAuth();
+      await heldAuth;
+    }
+  };
+  h.state.handler = () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          upstream = controller;
+          controller.enqueue(encoder.encode(`${JSON.stringify(mediaFrame())}\n`));
+        },
+      }),
+      { headers: { 'Content-Type': 'application/x-ndjson' } },
+    );
+  const stream = h.service.video('token', SITE_A, CAM_1, undefined, { overlayVersion: 1 });
+  const first = stream.next();
+  try {
+    await authEntered;
+    for (let seq = 2; seq <= 30; seq++) {
+      const sequenceNumber = String(seq);
+      upstream.enqueue(
+        encoder.encode(
+          `${JSON.stringify(mediaFrame({ sequenceNumber }))}\n${JSON.stringify(overlayFrame({ sequenceNumber }))}\n`,
+        ),
+      );
+    }
+    // Allow the independent reader to drain while the current authorization is held.
+    for (let turn = 0; turn < 5; turn++)
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    upstream.close();
+    releaseAuth();
+    assert.equal((await first).value?.type, 'media-frame');
+    const latestRaw = await stream.next();
+    assert.equal(latestRaw.value?.type, 'media-frame');
+    assert.equal(latestRaw.value?.sequenceNumber, '30');
+    const latestOverlay = await stream.next();
+    assert.equal(latestOverlay.value?.type, 'overlay-metadata');
+    assert.equal(latestOverlay.value?.sequenceNumber, '30');
+    assert.equal((await stream.next()).done, true);
+  } finally {
+    releaseAuth();
+    await stream.return(undefined);
+  }
+});
+
+test('continuous raw arrivals cannot starve the matching analyzed overlay while authorization is slower than capture', async () => {
+  const h = createHarness();
+  let upstream!: ReadableStreamDefaultController<Uint8Array>;
+  let sequence = 1;
+  h.state.handler = () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          upstream = controller;
+          controller.enqueue(
+            encoder.encode(`${JSON.stringify(mediaFrame())}\n${JSON.stringify(overlayFrame())}\n`),
+          );
+        },
+      }),
+      { headers: { 'Content-Type': 'application/x-ndjson' } },
+    );
+  h.state.onAuthCheck = async (call) => {
+    if (call < 2) return;
+    const sequenceNumber = String(++sequence);
+    upstream.enqueue(
+      encoder.encode(
+        `${JSON.stringify(mediaFrame({ sequenceNumber }))}\n${JSON.stringify(overlayFrame({ sequenceNumber }))}\n`,
+      ),
+    );
+  };
+  const stream = h.service.video('token', SITE_A, CAM_1, undefined, { overlayVersion: 1 });
+  let lastRaw = -1n;
+  let overlays = 0;
+  try {
+    for (let count = 0; count < 8; count++) {
+      const next = await stream.next();
+      assert.equal(next.done, false);
+      const packet = next.value!;
+      if (packet.type === 'media-frame') lastRaw = BigInt(packet.sequenceNumber);
+      else {
+        assert.ok(BigInt(packet.sequenceNumber) <= lastRaw);
+        overlays++;
+      }
+    }
+    assert.ok(
+      overlays >= 2,
+      'analyzed overlays must continue even while fresh raw frames keep arriving',
+    );
+  } finally {
+    await stream.return(undefined);
+  }
+});
+
+test('fresh raw survives an expired matching-overlay snapshot after consumer pause or session rotation', async () => {
+  for (const scenario of ['same-session', 'rotated', 'raw-only'] as const) {
+    const h = createHarness();
+    const originalNow = Date.now;
+    let now = originalNow();
+    let sequence = 1;
+    let upstream!: ReadableStreamDefaultController<Uint8Array>;
+    const enqueue = (seq: number, sessionId = SESSION_1) => {
+      const context = {
+        sequenceNumber: String(seq),
+        sessionId,
+        capturedAt: new Date(now).toISOString(),
+      };
+      upstream.enqueue(
+        encoder.encode(
+          `${JSON.stringify(mediaFrame(context))}\n${JSON.stringify(overlayFrame(context))}\n`,
+        ),
+      );
+    };
+    h.state.handler = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            upstream = controller;
+            enqueue(1);
+          },
+        }),
+        { headers: { 'Content-Type': 'application/x-ndjson' } },
+      );
+    h.state.onAuthCheck = async (call) => {
+      if (call >= 2) enqueue(++sequence);
+    };
+    const stream = h.service.video('token', SITE_A, CAM_1, undefined, { overlayVersion: 1 });
+    Date.now = () => now;
+    try {
+      assert.equal((await stream.next()).value?.type, 'media-frame');
+      assert.equal((await stream.next()).value?.type, 'media-frame');
+      h.state.onAuthCheck = undefined;
+      now += 2500;
+      const sessionId = scenario === 'rotated' ? SESSION_2 : SESSION_1;
+      if (scenario === 'raw-only')
+        upstream.enqueue(
+          encoder.encode(
+            JSON.stringify(
+              mediaFrame({
+                sequenceNumber: '999',
+                sessionId,
+                capturedAt: new Date(now).toISOString(),
+              }),
+            ) + '\n',
+          ),
+        );
+      else enqueue(999, sessionId);
+      for (let turn = 0; turn < 5; turn++)
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      const next = await stream.next();
+      assert.equal(next.value?.type, 'media-frame');
+      assert.equal(next.value?.sequenceNumber, '999');
+      assert.equal(next.value?.sessionId, sessionId);
+    } finally {
+      Date.now = originalNow;
+      await stream.return(undefined);
+    }
+  }
+});
+
+test('coalescing cannot hide an invalid packet overwritten during authorization', async () => {
+  const h = createHarness();
+  let upstream!: ReadableStreamDefaultController<Uint8Array>;
+  let release!: () => void;
+  let entered!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let cancelled = false;
+  h.state.onAuthCheck = async (call) => {
+    if (call === 2) {
+      entered();
+      await held;
+    }
+  };
+  h.state.handler = () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          upstream = controller;
+          controller.enqueue(encoder.encode(`${JSON.stringify(mediaFrame())}\n`));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      { headers: { 'Content-Type': 'application/x-ndjson' } },
+    );
+  const stream = h.service.video('token', SITE_A, CAM_1, undefined, { overlayVersion: 1 });
+  const first = stream.next();
+  try {
+    await started;
+    upstream.enqueue(
+      encoder.encode(
+        `${JSON.stringify(mediaFrame({ cameraExternalId: 'camera-2', sequenceNumber: '2' }))}\n${JSON.stringify(mediaFrame({ sequenceNumber: '3' }))}\n`,
+      ),
+    );
+    for (let turn = 0; turn < 5; turn++)
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    release();
+    await assert.rejects(first, (error: unknown) => {
+      assertUnavailable(error);
+      return true;
+    });
+    assert.equal(cancelled, true);
+  } finally {
+    release();
+    await stream.return(undefined);
+  }
+});
+
 test('static source metadataVersion=1 per-packet recheck overlaps auth and camera reads and fails closed on revocation during camera lookup', async () => {
   const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -1218,7 +1466,7 @@ test('static source metadataVersion=1 per-packet recheck overlaps auth and camer
       };
 
       await assert.rejects(stream.next(), UnauthorizedException);
-      assert.equal(canceled, true);
+      assert.ok(canceled || h.state.fetchCalls[0]?.init?.signal?.aborted);
     } finally {
       await stream.return(undefined);
     }
