@@ -42,8 +42,8 @@ and its critical migrations remain pinned separately. Do not move authority
 journal/cutover migrations into the general registry or use this separation to
 skip review of schema changes affecting authority history.
 
-This extraction changes only the source/runtime pins for `typeorm.options`.
-The replacement inventory references immutable source commit
+The original extraction changed only the source/runtime pins for `typeorm.options`.
+That inventory referenced immutable source commit
 `5f9bfc09d6a4be7371001803841ddbea8c8cfef1`, whose pinned sources match this
 extraction. The writer review and the other 210 pins are unchanged. The manifest
 diff is a proposed replacement requiring human release review before merge;
@@ -156,18 +156,35 @@ approval, activate an epoch, change Cloud Run settings, or assert deployment
 approval. Retain the previous image/inventory and use canonical authenticated
 rollover when releasing the reviewed replacement.
 
-## Proposed explicit Mask admission reader inventory
+## Proposed owner URL and default migration replacement
 
-The Task 5 source proposal references commit
-`694e1cd7` (full immutable SHA in the manifest). Only the source/runtime pair for
-`CameraEventAdmissionService` and its SELECT-only `check` review row change.
-The reader selects retained v2.1 policy bytes for an explicitly validated v1.8
-producer; generation, Site/camera, lease, original-receipt and source checks stay
-in place. Independent source review found no P0/P1. This is a proposed inventory,
-not operational approval, an epoch activation or a deployment instruction.
+The current branch proposes source commit
+`2af85a3a282b240978f5d0f1d7a8ee8c704188c7`: production accepts database owners,
+and the ordinary migration CLI defaults to the complete authority profile on
+`public`. The two changed source/runtime pairs are `typeorm.data-source` and
+`mf06-assessment-worker-runtime.service`. Linux hashes were reproduced using the
+Dockerfile's `compile` target. All other pins, the source registry and writer
+review rows are unchanged; this change adds no authority writers.
 
-Keep the current shared PPE/Zone runtime on its compatible v1.7 profile: MF06 has
-not adopted v1.8/v2.1 yet. Do not switch an operating camera merely because this
-opt-in source or inventory packages successfully. Future combined adoption needs
-paired MF06 compatibility, model qualification, release review and the canonical
-rollover. All other pins and the authority source registry remain unchanged.
+The PostgreSQL rehearsal covered owner startup, incomplete schema, unsafe session,
+fresh migration and repeat migration with no pending work. Schema/session checks,
+API authorization and the release verifier remain enabled. Database owners retain
+DDL/audit control, as explicitly requested for this project.
+
+The final Linux runtime image also passed an isolated PostgreSQL Compose smoke:
+111 migrations applied, production MF06 worker enabled with the pinned release,
+liveness/readiness returned 200 and an unauthenticated account request returned 401. This verifies startup and HTTP boundaries, not seeded MF06 processing.
+
+This manifest diff is a proposed replacement requiring human release review before
+merge or deployment. Keeping the existing provenance/writer-review fields does not
+assert that this new replacement has received that approval. Packaging only checks
+byte integrity. No production epoch activation or rollout is part of this change;
+use the canonical authenticated cutover above when releasing it. Seed is deferred.
+
+## Combined camera and current Main inventory
+
+The combined branch retains the three reviewed camera pin pairs together with
+Main #408 owner-URL/default-migration pins and #415 attendance query-optimization
+pins. Changes are disjoint and were reconciled against their common ancestor.
+The protected attendance refresh AST digest remains unchanged. This proposed
+inventory does not activate an authorization epoch or change cloud settings.

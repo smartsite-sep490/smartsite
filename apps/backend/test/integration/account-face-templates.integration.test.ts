@@ -5,6 +5,7 @@ import { after, test } from 'node:test';
 import { FaceEnrollmentService } from '../../src/modules/workforce/identity/face-enrollment.service.js';
 import { FaceEnrollmentController } from '../../src/modules/workforce/identity/face-enrollment.controller.js';
 import { FaceGateService } from '../../src/modules/workforce/access/face-gate.service.js';
+import { GateAccessLogsService } from '../../src/modules/workforce/access/gate-access-logs.service.js';
 import { ContractorOperationsService } from '../../src/modules/workforce/directory/contractor-operations.service.js';
 import { WorkforceConfigurationService } from '../../src/modules/workforce/directory/workforce-configuration.service.js';
 import {
@@ -310,6 +311,45 @@ test('account linking, encrypted DB enrollment, scoped matching and revocation',
       'a1000000-0000-4000-8000-000000000001',
     );
     assert.ok(afterRestart.items.some((log) => log.id === allowed.log?.id));
+    const history = new GateAccessLogsService(dataSource);
+    const pageOne = await history.list(actor, siteId, 'a1000000-0000-4000-8000-000000000001', {
+      offset: 0,
+      limit: 1,
+    });
+    const pageTwo = await history.list(actor, siteId, 'a1000000-0000-4000-8000-000000000001', {
+      offset: 1,
+      limit: 1,
+    });
+    assert.equal(pageOne.items.length, 1);
+    assert.equal(pageOne.hasMore, true);
+    assert.equal(pageTwo.items.length, 1);
+    assert.notEqual(pageOne.items[0]!.id, pageTwo.items[0]!.id);
+    assert.equal(pageOne.items[0]!.id, afterRestart.items[0]!.id);
+    for (const roleAssignments of [
+      [],
+      [{ role: UserRole.WORKER, siteId }],
+      [{ role: UserRole.SECURITY_OFFICER, siteId: otherSiteId }],
+    ]) {
+      await assert.rejects(
+        history.list({ ...actor, roleAssignments }, siteId, 'a1000000-0000-4000-8000-000000000001'),
+        /Gate operator access is required/,
+      );
+    }
+    await assert.rejects(
+      history.list(
+        { ...actor, mustChangePassword: true },
+        siteId,
+        'a1000000-0000-4000-8000-000000000001',
+      ),
+      /Gate operator access is required/,
+    );
+    const managerHistory = await history.list(
+      { ...actor, roleAssignments: [{ role: UserRole.SITE_MANAGER, siteId }] },
+      siteId,
+      'a1000000-0000-4000-8000-000000000001',
+      { offset: 0, limit: 1 },
+    );
+    assert.equal(managerHistory.items[0]!.id, pageOne.items[0]!.id);
     const countBeforeUnknown = await dataSource
       .getRepository(GateAccessLogEntity)
       .countBy({ siteId });

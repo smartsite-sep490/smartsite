@@ -76,7 +76,7 @@ it('renders the complete Schedule Setup heading cluster in the global top header
   );
   const header = within(screen.getByRole('banner'));
   expect(header.getByRole('heading', { level: 1, name: 'Schedule Setup' })).toBeTruthy();
-  expect(header.getByText('Workforce Management')).toBeTruthy();
+  expect(header.queryByText('Workforce Management')).toBeNull();
 
   // Test Vietnamese localization in the header cluster
   await i18n.changeLanguage('vi');
@@ -87,7 +87,7 @@ it('renders the complete Schedule Setup heading cluster in the global top header
   );
   const viHeader = within(screen.getByRole('banner'));
   expect(viHeader.getByRole('heading', { level: 1, name: 'Thiết lập lịch làm việc' })).toBeTruthy();
-  expect(viHeader.getByText('Quản lý nhân lực')).toBeTruthy();
+  expect(viHeader.queryByText('Quản lý nhân lực')).toBeNull();
 
   // Revert language back to English
   await i18n.changeLanguage('en');

@@ -8,7 +8,7 @@ import {
 } from './attendance-gate-review.js';
 import { attendanceZoneReviewContext, canConfirmZoneHours } from './attendance-zone-review.js';
 import { Injectable, Logger, type OnModuleInit, type OnModuleDestroy } from '@nestjs/common';
-import { DataSource, In, IsNull, LessThanOrEqual, MoreThan, type EntityManager } from 'typeorm';
+import { DataSource, In, IsNull, MoreThan, type EntityManager } from 'typeorm';
 import type { AttendanceDayResponse, AttendanceNotificationEvent } from '@smartsite/contracts';
 import {
   AttendanceDayEntity,
@@ -73,7 +73,8 @@ export class AttendanceReconciliationService implements OnModuleInit, OnModuleDe
               await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
                 `mf03:${day.siteId}:${day.workerId}`,
               ]);
-              await this.reassignEarlySessions(manager, day.id, now);
+              const repaired = await this.reassignEarlySessions(manager, day.id, now);
+              for (const targetId of repaired.targetIds) await this.refresh(manager, targetId, now);
             });
           } catch {
             this.logger.error({
@@ -88,11 +89,23 @@ export class AttendanceReconciliationService implements OnModuleInit, OnModuleDe
       }
       let cursor: string | undefined;
       while (true) {
-        const days = await this.source.getRepository(AttendanceDayEntity).find({
-          ...(cursor ? { where: { id: MoreThan(cursor) } } : {}),
-          order: { id: 'ASC' },
-          take: 500,
-        });
+        // Finalized days are refreshed by their owning write workflows, not by
+        // a minute-by-minute replay of all historical sessions and notifications.
+        const due = this.source
+          .getRepository(AttendanceDayEntity)
+          .createQueryBuilder('day')
+          .where(
+            `(day.status IN (:...statuses)
+            OR EXISTS (SELECT 1 FROM absence_request r WHERE r.worker_schedule_id = day.schedule_id
+              AND (r.created_at > day.updated_at OR r.reviewed_at > day.updated_at OR r.status = 'PENDING_MANAGER'))
+            OR EXISTS (SELECT 1 FROM overtime_request r WHERE r.schedule_id = day.schedule_id
+              AND (r.created_at > day.updated_at OR r.reviewed_at > day.updated_at OR r.status = 'PENDING')))`,
+            { statuses: ['IN_PROGRESS', 'NEEDS_REVIEW'] },
+          )
+          .orderBy('day.id', 'ASC')
+          .take(500);
+        if (cursor) due.andWhere('day.id > :cursor', { cursor });
+        const days = await due.getMany();
         if (!days.length) break;
         for (const day of days) {
           try {
@@ -135,15 +148,19 @@ export class AttendanceReconciliationService implements OnModuleInit, OnModuleDe
     // decides whether a shift has ended, including overnight shifts and DST.
     const latestDate = new Date(+now + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     while (true) {
-      const schedules = await this.source.getRepository(WorkerScheduleEntity).find({
-        where: {
-          isActive: true,
-          workDate: LessThanOrEqual(latestDate),
-          ...(cursor ? { id: MoreThan(cursor) } : {}),
-        },
-        order: { id: 'ASC' },
-        take: 500,
-      });
+      const missing = this.source
+        .getRepository(WorkerScheduleEntity)
+        .createQueryBuilder('schedule')
+        .where('schedule.is_active = true AND schedule.work_date <= :latestDate', { latestDate })
+        .andWhere(
+          `NOT EXISTS (SELECT 1 FROM attendance_day day
+          WHERE day.schedule_id = schedule.id AND day.site_id = schedule.site_id
+            AND day.worker_id = schedule.worker_id)`,
+        )
+        .orderBy('schedule.id', 'ASC')
+        .take(500);
+      if (cursor) missing.andWhere('schedule.id > :cursor', { cursor });
+      const schedules = await missing.getMany();
       if (!schedules.length) break;
       for (const candidate of schedules) {
         try {

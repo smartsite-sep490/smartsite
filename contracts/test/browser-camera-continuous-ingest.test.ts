@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
   BROWSER_CAMERA_CONTINUOUS_MAX_FRAME_BYTES,
+  BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT,
+  BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
   BROWSER_CAMERA_CONTINUOUS_TARGET_INTERVAL_MS,
   decodeContinuousBrowserFrame,
   encodeContinuousBrowserFrame,
@@ -84,6 +86,10 @@ test('continuous auth and server control message parsers enforce strict schemas'
   assert.throws(() =>
     parseBrowserContinuousAuthMessage(JSON.stringify({ type: 'auth', v: 1, token: 'bad token' })),
   );
+  assert.equal(BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS, 33);
+  assert.equal(BROWSER_CAMERA_CONTINUOUS_TARGET_INTERVAL_MS, 33);
+  assert.equal(BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT, 3);
+  // Backward-compatible ready message without maxInFlight
   assert.deepEqual(
     parseBrowserContinuousServerMessage(
       JSON.stringify({
@@ -99,9 +105,44 @@ test('continuous auth and server control message parsers enforce strict schemas'
       v: 1,
       leaseId: LEASE_ID,
       maxFrameBytes: 130_000,
-      targetIntervalMs: 67,
+      targetIntervalMs: 33,
     },
   );
+  // Ready message with optional bounded maxInFlight (1..3)
+  assert.deepEqual(
+    parseBrowserContinuousServerMessage(
+      JSON.stringify({
+        type: 'ready',
+        v: 1,
+        leaseId: LEASE_ID,
+        maxFrameBytes: 130_000,
+        targetIntervalMs: 33,
+        maxInFlight: 3,
+      }),
+    ),
+    {
+      type: 'ready',
+      v: 1,
+      leaseId: LEASE_ID,
+      maxFrameBytes: 130_000,
+      targetIntervalMs: 33,
+      maxInFlight: 3,
+    },
+  );
+  for (const badMaxInFlight of [0, 4, 1.5, '3', null]) {
+    assert.throws(() =>
+      parseBrowserContinuousServerMessage(
+        JSON.stringify({
+          type: 'ready',
+          v: 1,
+          leaseId: LEASE_ID,
+          maxFrameBytes: 130_000,
+          targetIntervalMs: 33,
+          maxInFlight: badMaxInFlight,
+        }),
+      ),
+    );
+  }
   assert.deepEqual(
     parseBrowserContinuousServerMessage(
       JSON.stringify({
@@ -109,7 +150,7 @@ test('continuous auth and server control message parsers enforce strict schemas'
         v: 1,
         sequence: 7,
         receivedAt: '2026-12-01T10:00:00.200Z',
-        recommendedIntervalMs: 67,
+        recommendedIntervalMs: 33,
       }),
     ),
     {
@@ -117,8 +158,19 @@ test('continuous auth and server control message parsers enforce strict schemas'
       v: 1,
       sequence: 7,
       receivedAt: '2026-12-01T10:00:00.200Z',
-      recommendedIntervalMs: 67,
+      recommendedIntervalMs: 33,
     },
+  );
+  assert.throws(() =>
+    parseBrowserContinuousServerMessage(
+      JSON.stringify({
+        type: 'ack',
+        v: 1,
+        sequence: 7,
+        receivedAt: '2026-12-01T10:00:00.200Z',
+        recommendedIntervalMs: 32,
+      }),
+    ),
   );
   assert.deepEqual(
     parseBrowserContinuousServerMessage(

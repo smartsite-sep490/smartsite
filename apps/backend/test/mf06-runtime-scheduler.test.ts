@@ -158,20 +158,20 @@ test('runtime refuses release missing the loaded cutover operator even with comp
     await runtime.onModuleDestroy();
   }
 });
-test('production worker refuses an unverified database role before scheduling claims', async () => {
+test('production worker refuses an incomplete database before scheduling claims', async () => {
   const release = await syntheticRelease();
   release.config.set('NODE_ENV', 'production');
   const db = idleDatabase();
   const runtime = new Mf06AssessmentWorkerRuntime(db.db, release.config);
   try {
-    await assert.rejects(runtime.onModuleInit(), /MF06_UNSAFE_RUNTIME_DATABASE_ROLE/);
+    await assert.rejects(runtime.onModuleInit(), /MF06_RUNTIME_DATABASE_NOT_READY/);
     assert.equal(db.count(), 1);
   } finally {
     await runtime.onModuleDestroy();
   }
 });
 
-test('production worker checks the release even when the database role passes', async () => {
+test('production worker checks the release after database readiness passes', async () => {
   const release = await syntheticRelease();
   release.config.set('NODE_ENV', 'production');
   const db = idleDatabase(
@@ -189,7 +189,7 @@ test('production worker checks the release even when the database role passes', 
 
 function idleDatabase(
   beforeClaim: () => Promise<void> = async () => {},
-  query: (sql: string) => Promise<unknown[]> = async () => [],
+  query: (sql: string, parameters?: unknown[]) => Promise<unknown[]> = async () => [],
 ) {
   let count = 0,
     active = 0,
@@ -262,3 +262,21 @@ test(
     }
   },
 );
+
+test('production database check failures never expose the underlying connection error', async () => {
+  const release = await syntheticRelease();
+  release.config.set('NODE_ENV', 'production');
+  const db = idleDatabase(
+    async () => {},
+    async () => {
+      throw new Error('postgresql://fake:secret-test-password@localhost/unavailable');
+    },
+  );
+  const runtime = new Mf06AssessmentWorkerRuntime(db.db, release.config);
+  try {
+    await assert.rejects(runtime.onModuleInit(), { message: 'MF06_RUNTIME_DATABASE_UNVERIFIED' });
+    assert.equal(db.count(), 1);
+  } finally {
+    await runtime.onModuleDestroy();
+  }
+});

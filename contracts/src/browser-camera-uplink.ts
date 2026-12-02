@@ -488,8 +488,9 @@ export const BROWSER_CAMERA_CONTINUOUS_MAX_FRAME_BYTES =
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_FRAME_BYTES;
 export const BROWSER_CAMERA_CONTINUOUS_MAX_BINARY_MESSAGE_BYTES = 131_584;
 export const BROWSER_CAMERA_CONTINUOUS_MAX_CONTROL_BYTES = 4_096;
-export const BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS = 50;
-export const BROWSER_CAMERA_CONTINUOUS_TARGET_INTERVAL_MS = 67;
+export const BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS = 33;
+export const BROWSER_CAMERA_CONTINUOUS_TARGET_INTERVAL_MS = 33;
+export const BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT = 3;
 export const BROWSER_CAMERA_CONTINUOUS_LEASE_RENEW_INTERVAL_MS = 1_200;
 
 export const BROWSER_CAMERA_CONTINUOUS_ERROR_CODES = [
@@ -537,6 +538,7 @@ export type BrowserCameraContinuousServerMessage =
       leaseId: string;
       maxFrameBytes: number;
       targetIntervalMs: number;
+      maxInFlight?: number;
     }
   | {
       type: 'ack';
@@ -836,10 +838,10 @@ export function parseBrowserContinuousServerMessage(
   if (obj.type === 'ready') {
     assertOnlyKeys(
       obj,
-      ['type', 'v', 'leaseId', 'maxFrameBytes', 'targetIntervalMs'],
+      ['type', 'v', 'leaseId', 'maxFrameBytes', 'targetIntervalMs', 'maxInFlight'],
       'Continuous browser ready message',
     );
-    return {
+    const result: Extract<BrowserCameraContinuousServerMessage, { type: 'ready' }> = {
       type: 'ready',
       v: BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
       leaseId: parseUuid(obj.leaseId, 'leaseId'),
@@ -856,6 +858,15 @@ export function parseBrowserContinuousServerMessage(
         'targetIntervalMs',
       ),
     };
+    if (obj.maxInFlight !== undefined) {
+      result.maxInFlight = parseIntRange(
+        obj.maxInFlight,
+        1,
+        BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT,
+        'maxInFlight',
+      );
+    }
+    return result;
   }
   if (obj.type === 'ack') {
     assertOnlyKeys(

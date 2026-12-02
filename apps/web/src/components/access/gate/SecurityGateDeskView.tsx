@@ -246,6 +246,7 @@ function ScopedSecurityGateDeskView({
       void queryClient.invalidateQueries({
         queryKey: ['attendance-days', apiUrl, sessionScope, selectedSiteId],
       });
+      setLogOffset(0);
       void queryClient.invalidateQueries({
         queryKey: ['gate-access-logs', apiUrl, sessionScope, selectedSiteId, selectedGateId],
       });
@@ -312,6 +313,7 @@ function ScopedSecurityGateDeskView({
       setQrCodeInput('');
       setFallback(null);
       qrCommand.current = null;
+      setLogOffset(0);
       void queryClient.invalidateQueries({
         queryKey: ['gate-access-logs', apiUrl, sessionScope, selectedSiteId, selectedGateId],
       });
@@ -320,11 +322,25 @@ function ScopedSecurityGateDeskView({
   const qrProcessing = qrVerification.isPending;
 
   // Recent Gate Events log
-  const logQueryKey = ['gate-access-logs', apiUrl, sessionScope, selectedSiteId, selectedGateId];
+  const [logOffset, setLogOffset] = useState(0);
+  const logLimit = 20;
+  const logQueryKey = [
+    'gate-access-logs',
+    apiUrl,
+    sessionScope,
+    selectedSiteId,
+    selectedGateId,
+    logOffset,
+  ];
   const accessLogs = useQuery({
     queryKey: logQueryKey,
     enabled: !!token && !!selectedSiteId && !!selectedGateId,
-    queryFn: () => client.listGateAccessLogs(token!, selectedSiteId, selectedGateId),
+    queryFn: () =>
+      client.listGateAccessLogs(token!, selectedSiteId, selectedGateId, {
+        offset: logOffset,
+        limit: logLimit,
+      }),
+    refetchInterval: logOffset === 0 ? 15_000 : false,
   });
   const recentEvents: GateDeskEventRecord[] = (accessLogs.data?.items ?? []).map((log) => ({
     id: log.id,
@@ -503,6 +519,7 @@ function ScopedSecurityGateDeskView({
             // Keep attempt for manual confirmation if auto-confirm is blocked
           }
         }
+        setLogOffset(0);
         await queryClient.invalidateQueries({
           queryKey: ['gate-access-logs', apiUrl, sessionScope, selectedSiteId, selectedGateId],
         });
@@ -530,6 +547,7 @@ function ScopedSecurityGateDeskView({
     token,
     updateCapturedPreview,
     handleNoScheduleDenial,
+    setFallback,
   ]);
 
   useEffect(() => {
@@ -1455,6 +1473,28 @@ function ScopedSecurityGateDeskView({
             </tbody>
           </table>
         </div>
+        <nav
+          aria-label={tr('security_gate_desk_view.gate_access_clearance_audit_trail')}
+          className="mt-4 flex items-center justify-between text-xs"
+        >
+          <button
+            type="button"
+            disabled={logOffset === 0 || accessLogs.isFetching}
+            onClick={() => setLogOffset(Math.max(0, logOffset - logLimit))}
+            className="rounded-lg border px-3 py-2 disabled:opacity-40"
+          >
+            {tr('common.previous')}
+          </button>
+          <span>{Math.floor(logOffset / logLimit) + 1}</span>
+          <button
+            type="button"
+            disabled={!accessLogs.data?.hasMore || accessLogs.isFetching || !!accessLogs.error}
+            onClick={() => setLogOffset(logOffset + logLimit)}
+            className="rounded-lg border px-3 py-2 disabled:opacity-40"
+          >
+            {tr('common.next')}
+          </button>
+        </nav>
       </section>
     </div>
   );

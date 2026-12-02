@@ -1,5 +1,6 @@
 import {
   BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+  BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT,
   encodeContinuousBrowserFrame,
   parseBrowserContinuousServerMessage,
   type BrowserCameraContinuousErrorCode,
@@ -166,19 +167,20 @@ export async function openBrowserCameraContinuousStream({
 
   let isClosed = false;
   let lastCloseError: BrowserCameraContinuousStreamError | null = null;
-  let pendingAck: {
+  const pendingAcks: Array<{
     sequence: number;
     resolve: (ack: BrowserCameraContinuousAckMessage) => void;
     reject: (err: BrowserCameraContinuousStreamError) => void;
     cleanup: () => void;
-  } | null = null;
+  }> = [];
 
   const failPending = (err: BrowserCameraContinuousStreamError) => {
-    if (!pendingAck) return;
-    const active = pendingAck;
-    pendingAck = null;
-    active.cleanup();
-    active.reject(err);
+    if (pendingAcks.length === 0) return;
+    const queued = pendingAcks.splice(0, pendingAcks.length);
+    for (const active of queued) {
+      active.cleanup();
+      active.reject(err);
+    }
   };
 
   const closeSocket = (
@@ -250,7 +252,8 @@ export async function openBrowserCameraContinuousStream({
       return;
     }
     if (parsed.type === 'ack') {
-      if (!pendingAck || parsed.sequence !== pendingAck.sequence) {
+      const head = pendingAcks[0];
+      if (!head || parsed.sequence !== head.sequence) {
         closeSocket(
           new BrowserCameraContinuousStreamError(
             'INVALID_RESPONSE',
@@ -260,10 +263,9 @@ export async function openBrowserCameraContinuousStream({
         );
         return;
       }
-      const active = pendingAck;
-      pendingAck = null;
-      active.cleanup();
-      active.resolve(parsed);
+      pendingAcks.shift();
+      head.cleanup();
+      head.resolve(parsed);
     }
   };
 
@@ -409,6 +411,11 @@ export async function openBrowserCameraContinuousStream({
     socket.addEventListener('close', onHandshakeClose);
   });
 
+  const maxInFlight = Math.min(
+    BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT,
+    Math.max(1, ready.maxInFlight ?? 1),
+  );
+
   socket.addEventListener('message', onSessionMessage);
   socket.addEventListener('close', onSessionClose);
   socket.addEventListener('error', onSessionError);
@@ -428,11 +435,11 @@ export async function openBrowserCameraContinuousStream({
             new BrowserCameraContinuousStreamError('CLOSED', 'Continuous ingest stream is closed'),
         );
       }
-      if (pendingAck) {
+      if (pendingAcks.length >= maxInFlight) {
         return Promise.reject(
           new BrowserCameraContinuousStreamError(
             'RATE_LIMITED',
-            'Only one continuous ingest frame may be in flight',
+            `At most ${maxInFlight} continuous ingest frame(s) may be in flight`,
           ),
         );
       }
@@ -492,7 +499,7 @@ export async function openBrowserCameraContinuousStream({
         };
         frameSignal?.addEventListener('abort', onFrameAbort, { once: true });
 
-        pendingAck = {
+        pendingAcks.push({
           sequence: frame.sequence,
           resolve,
           reject,
@@ -500,7 +507,7 @@ export async function openBrowserCameraContinuousStream({
             clearTimeout(timer);
             frameSignal?.removeEventListener('abort', onFrameAbort);
           },
-        };
+        });
 
         try {
           socket.send(encoded);

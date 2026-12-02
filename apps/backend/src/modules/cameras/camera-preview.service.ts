@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { HttpStatus, Inject, Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { DataSource } from 'typeorm';
+import { DataSource } from 'typeorm';
 import { parseCameraPreviewResponse, type CameraPreviewResponse } from '@smartsite/contracts';
 import {
   MAX_CAMERA_MEDIA_FRAME_BYTES,
@@ -220,6 +220,7 @@ export class CameraPreviewService implements OnModuleDestroy {
     let idle = setTimeout(abort, 2000);
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let abortRead: (() => void) | undefined;
+    let pump: Promise<void> | undefined;
     try {
       const url = new URL('/v1/realtime/video-stream', origin);
       url.searchParams.set('cameraExternalId', camera.externalId);
@@ -256,123 +257,223 @@ export class CameraPreviewService implements OnModuleDestroy {
         abortRead = () => reject(new Error('Camera stream cancelled'));
         controller.signal.addEventListener('abort', abortRead, { once: true });
       });
+      void aborted.catch(() => {});
       let pending: Buffer<ArrayBufferLike> = Buffer.alloc(0);
       let mediaSession = '';
       let mediaSequence = -1n;
       let metadataSession = '';
       let metadataSequence = -1n;
       const retiredSessions = new Set<string>();
-      while (!controller.signal.aborted) {
-        idle = setTimeout(abort, 2000);
-        let chunk: ReadableStreamReadResult<Uint8Array>;
+      // Drain independently of database/HTTP waits: live video must not queue old images.
+      let latestMedia: CameraMediaStreamPacket | undefined;
+      let latestMetadata: CameraMediaStreamPacket | undefined;
+      let finished = false;
+      let failed = false;
+      let wake: (() => void) | undefined;
+      const notify = () => {
+        wake?.();
+        wake = undefined;
+      };
+      pump = (async () => {
         try {
-          chunk = await Promise.race([reader.read(), aborted]);
+          while (!controller.signal.aborted) {
+            idle = setTimeout(abort, 2000);
+            let chunk: ReadableStreamReadResult<Uint8Array>;
+            try {
+              chunk = await Promise.race([reader.read(), aborted]);
+            } catch {
+              return unavailable();
+            } finally {
+              clearTimeout(idle);
+            }
+            if (chunk.done) {
+              if (pending.length !== 0) unavailable();
+              return;
+            }
+            if (
+              chunk.value.byteLength > 1_048_576 ||
+              pending.length + chunk.value.byteLength > 1_048_576
+            )
+              unavailable();
+            pending = Buffer.concat([pending, chunk.value]);
+            let end = pending.indexOf(10);
+            while (end !== -1) {
+              if (end === 0 || end > MAX_CAMERA_MEDIA_FRAME_BYTES) unavailable();
+              let packet: CameraMediaStreamPacket;
+              try {
+                packet = parseOptInCameraMediaStreamPayload(pending.subarray(0, end), {
+                  overlayVersion,
+                });
+              } catch {
+                return unavailable();
+              }
+              pending = pending.subarray(end + 1);
+              if (packet.cameraExternalId !== camera.externalId) unavailable();
+              const sessionKey = packet.sessionId.toLowerCase();
+              if (assigned !== null && sessionKey !== assigned.streamSessionId) unavailable();
+              const sequence = BigInt(packet.sequenceNumber);
+              if (packet.type === 'media-frame') {
+                if (retiredSessions.has(sessionKey)) unavailable();
+                if (sessionKey === mediaSession) {
+                  if (sequence <= mediaSequence) unavailable();
+                  mediaSequence = sequence;
+                } else {
+                  if (mediaSession !== '') {
+                    if (retiredSessions.size >= 1024) unavailable();
+                    retiredSessions.add(mediaSession);
+                  }
+                  mediaSession = sessionKey;
+                  mediaSequence = sequence;
+                  metadataSession = '';
+                  metadataSequence = -1n;
+                  latestMetadata = undefined;
+                }
+              } else {
+                // Forwarded metadata must stay bound to the active same-camera raw media session
+                // and must never outrun the latest raw media sequence for that session.
+                if (
+                  mediaSession === '' ||
+                  sessionKey !== mediaSession ||
+                  retiredSessions.has(sessionKey) ||
+                  sequence > mediaSequence
+                ) {
+                  unavailable();
+                }
+                if (sessionKey === metadataSession && sequence <= metadataSequence) unavailable();
+                metadataSession = sessionKey;
+                metadataSequence = sequence;
+              }
+              const age = Date.now() - Date.parse(packet.capturedAt);
+              if (!Number.isFinite(age) || age >= 2000 || age < -1000) unavailable();
+              if (packet.type === 'media-frame') latestMedia = packet;
+              else latestMetadata = packet;
+              notify();
+              end = pending.indexOf(10);
+            }
+            if (pending.length > MAX_CAMERA_MEDIA_FRAME_BYTES) unavailable();
+            pending = pending.length === 0 ? Buffer.alloc(0) : Buffer.from(pending);
+          }
         } catch {
-          return unavailable();
+          failed = true;
+          void reader?.cancel().catch(() => {});
         } finally {
-          clearTimeout(idle);
+          finished = true;
+          notify();
         }
-        if (chunk.done) {
-          if (pending.length !== 0) unavailable();
-          return;
-        }
+      })();
+      let deliveredSession = '';
+      let deliveredSequence = -1n;
+      let matchingMetadata: CameraMediaStreamPacket | undefined;
+      let consecutiveMedia = 0;
+      while (!controller.signal.aborted) {
+        if (failed) unavailable();
         if (
-          chunk.value.byteLength > 1_048_576 ||
-          pending.length + chunk.value.byteLength > 1_048_576
+          latestMedia &&
+          latestMetadata &&
+          Date.now() - Date.parse(latestMetadata.capturedAt) >= 2000
         )
-          unavailable();
-        pending = Buffer.concat([pending, chunk.value]);
-        let end = pending.indexOf(10);
-        while (end !== -1) {
-          if (end === 0 || end > MAX_CAMERA_MEDIA_FRAME_BYTES) unavailable();
-          let packet: CameraMediaStreamPacket;
+          latestMetadata = undefined;
+        // A retained overlay is expendable when newer pixels exist; an expired or
+        // retired snapshot must not terminate a fresh replacement stream.
+        if (
+          matchingMetadata &&
+          (matchingMetadata.sessionId.toLowerCase() !== mediaSession ||
+            (latestMedia && Date.now() - Date.parse(matchingMetadata.capturedAt) >= 2000))
+        )
+          matchingMetadata = undefined;
+        const readyMetadata =
+          latestMetadata?.sessionId.toLowerCase() === deliveredSession &&
+          BigInt(latestMetadata.sequenceNumber) <= deliveredSequence
+            ? latestMetadata
+            : matchingMetadata;
+        const packet =
+          readyMetadata && (consecutiveMedia >= 2 || !latestMedia) ? readyMetadata : latestMedia;
+        if (!packet) {
+          if (finished) return;
           try {
-            packet = parseOptInCameraMediaStreamPayload(pending.subarray(0, end), {
-              overlayVersion,
-            });
+            await Promise.race([
+              new Promise<void>((resolve) => {
+                wake = resolve;
+              }),
+              aborted,
+            ]);
           } catch {
             return unavailable();
           }
-          pending = pending.subarray(end + 1);
-          if (packet.cameraExternalId !== camera.externalId) unavailable();
-          const sessionKey = packet.sessionId.toLowerCase();
-          if (assigned !== null && sessionKey !== assigned.streamSessionId) unavailable();
-          const sequence = BigInt(packet.sequenceNumber);
-          if (packet.type === 'media-frame') {
-            if (retiredSessions.has(sessionKey)) unavailable();
-            if (sessionKey === mediaSession) {
-              if (sequence <= mediaSequence) unavailable();
-              mediaSequence = sequence;
-            } else {
-              if (mediaSession !== '') {
-                if (retiredSessions.size >= 1024) unavailable();
-                retiredSessions.add(mediaSession);
-              }
-              mediaSession = sessionKey;
-              mediaSequence = sequence;
-              metadataSession = '';
-              metadataSequence = -1n;
-            }
-          } else {
-            // Forwarded metadata must stay bound to the active same-camera raw media session
-            // and must never outrun the latest raw media sequence for that session.
-            if (
-              mediaSession === '' ||
-              sessionKey !== mediaSession ||
-              retiredSessions.has(sessionKey) ||
-              sequence > mediaSequence
-            ) {
-              unavailable();
-            }
-            if (sessionKey === metadataSession && sequence <= metadataSequence) unavailable();
-            metadataSession = sessionKey;
-            metadataSequence = sequence;
-          }
-          const [initialAuth, currentCamera, sourceCurrent] = await Promise.allSettled([
-            this.authorize(token, siteId),
-            this.camera(siteId, cameraId),
-            isCameraUpstreamSourceCurrent(
-              this.config,
-              this.database,
-              siteId,
-              cameraId,
-              camera.externalId,
-              resolved,
-            ),
-          ]);
-          if (initialAuth.status === 'rejected') {
-            throw initialAuth.reason instanceof Error ? initialAuth.reason : unavailable();
-          }
-          // Preserve revocation-during-I/O safety after concurrent camera and source lookups settle.
-          await this.authorize(token, siteId);
-          if (currentCamera.status === 'rejected') {
-            throw currentCamera.reason instanceof Error ? currentCamera.reason : unavailable();
-          }
-          const age = Date.now() - Date.parse(packet.capturedAt);
-          if (
-            currentCamera.value.externalId !== camera.externalId ||
-            sourceCurrent.status === 'rejected' ||
-            !sourceCurrent.value ||
-            !Number.isFinite(age) ||
-            age >= 2000 ||
-            age < -1000 ||
-            controller.signal.aborted
-          )
-            unavailable();
-          yield packet;
-          end = pending.indexOf(10);
+          continue;
         }
-        if (pending.length > MAX_CAMERA_MEDIA_FRAME_BYTES) unavailable();
-        pending = pending.length === 0 ? Buffer.alloc(0) : Buffer.from(pending);
+        if (packet.type === 'media-frame') latestMedia = undefined;
+        else {
+          if (packet === latestMetadata) latestMetadata = undefined;
+          matchingMetadata = undefined;
+        }
+        // Retain one matching overlay for the selected raw frame: newer input may
+        // arrive during authorization, but must not starve analysis on a slow link.
+        const pairedMetadata =
+          packet.type === 'media-frame' &&
+          latestMetadata?.sessionId.toLowerCase() === packet.sessionId.toLowerCase() &&
+          BigInt(latestMetadata.sequenceNumber) <= BigInt(packet.sequenceNumber)
+            ? latestMetadata
+            : undefined;
+        // Metadata is eligible only after matching raw pixels were actually delivered.
+        if (
+          packet.type !== 'media-frame' &&
+          (packet.sessionId.toLowerCase() !== deliveredSession ||
+            BigInt(packet.sequenceNumber) > deliveredSequence)
+        )
+          continue;
+        const [initialAuth, currentCamera, sourceCurrent] = await Promise.allSettled([
+          this.authorize(token, siteId),
+          this.camera(siteId, cameraId),
+          isCameraUpstreamSourceCurrent(
+            this.config,
+            this.database,
+            siteId,
+            cameraId,
+            camera.externalId,
+            resolved,
+          ),
+        ]);
+        if (initialAuth.status === 'rejected') {
+          throw initialAuth.reason instanceof Error ? initialAuth.reason : unavailable();
+        }
+        // Preserve revocation-during-I/O safety after concurrent camera and source lookups settle.
+        await this.authorize(token, siteId);
+        if (currentCamera.status === 'rejected') {
+          throw currentCamera.reason instanceof Error ? currentCamera.reason : unavailable();
+        }
+        const age = Date.now() - Date.parse(packet.capturedAt);
+        if (
+          currentCamera.value.externalId !== camera.externalId ||
+          sourceCurrent.status === 'rejected' ||
+          !sourceCurrent.value ||
+          !Number.isFinite(age) ||
+          age >= 2000 ||
+          age < -1000 ||
+          controller.signal.aborted
+        )
+          unavailable();
+        if (failed) unavailable();
+        if (packet.sessionId.toLowerCase() !== mediaSession) continue;
+        if (packet.type === 'media-frame') {
+          deliveredSession = packet.sessionId.toLowerCase();
+          deliveredSequence = BigInt(packet.sequenceNumber);
+          matchingMetadata = pairedMetadata;
+          consecutiveMedia = Math.min(2, consecutiveMedia + 1);
+        } else {
+          consecutiveMedia = 0;
+        }
+        yield packet;
       }
     } finally {
       clearTimeout(idle);
       clearTimeout(deadline);
-      if (abortRead) controller.signal.removeEventListener('abort', abortRead);
       controller.abort();
+      if (abortRead) controller.signal.removeEventListener('abort', abortRead);
       this.activeMediaControllers.delete(controller);
       signal?.removeEventListener('abort', abort);
       void reader?.cancel().catch(() => {});
+      await pump;
       const remaining = (this.mediaViewers.get(cameraId) ?? 1) - 1;
       if (remaining > 0) this.mediaViewers.set(cameraId, remaining);
       else this.mediaViewers.delete(cameraId);

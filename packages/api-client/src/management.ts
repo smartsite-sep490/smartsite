@@ -232,7 +232,8 @@ import type {
   NotificationDeleteResponse,
   FaceGateVerificationResponse,
   GateFacePresenceResponse,
-  GateAccessLogResponse,
+  GateAccessLogsQuery,
+  GateAccessLogsResponse,
   EnrollmentCaptureTarget,
 } from '@smartsite/contracts';
 export type { SchedulingRequestStatus };
@@ -3182,10 +3183,10 @@ export class SmartSiteManagementClient {
       form,
     );
   }
-  listGateAccessLogs(token: string, siteId: string, gateId: string) {
-    return this.request<{ items: GateAccessLogResponse[] }>(
+  listGateAccessLogs(token: string, siteId: string, gateId: string, query?: GateAccessLogsQuery) {
+    return this.request<GateAccessLogsResponse>(
       'GET',
-      `/sites/${pathId(siteId)}/gates/${pathId(gateId)}/access-logs`,
+      `/sites/${pathId(siteId)}/gates/${pathId(gateId)}/access-logs${query ? `?offset=${query.offset}&limit=${query.limit}` : ''}`,
       token,
     );
   }

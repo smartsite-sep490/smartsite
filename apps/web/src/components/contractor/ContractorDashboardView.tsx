@@ -1049,9 +1049,9 @@ export function ContractorDashboardView({
                 </div>
               ) : (
                 <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50/75 border-b border-slate-200/80 text-[10px] uppercase font-bold tracking-wider text-slate-500">
+                  <div className="@container">
+                    <table className="block w-full text-left text-xs @min-[64rem]:table">
+                      <thead className="hidden @min-[64rem]:table-header-group bg-slate-50/75 border-b border-slate-200/80 text-[10px] uppercase font-bold tracking-wider text-slate-500">
                         <tr>
                           <th className="py-3 px-4">{tr('common.team_name')}</th>
                           <th className="py-3 px-4">{tr('common.description')}</th>
@@ -1060,10 +1060,13 @@ export function ContractorDashboardView({
                           <th className="py-3 px-4 text-right">{tr('common.actions')}</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 font-medium">
+                      <tbody className="block divide-y divide-slate-100 font-medium @min-[64rem]:table-row-group">
                         {teamsQuery.data!.items.map((team) => (
-                          <tr key={team.id} className="hover:bg-slate-50/50 transition-colors">
-                            <td className="py-3.5 px-4 font-bold text-[#071A2B]">
+                          <tr
+                            key={team.id}
+                            className="grid min-w-0 grid-cols-2 gap-x-3 gap-y-3 p-4 hover:bg-slate-50/50 transition-colors @min-[64rem]:table-row @min-[64rem]:p-0"
+                          >
+                            <td className="col-span-2 min-w-0 break-words font-bold text-[#071A2B] @min-[64rem]:px-4 @min-[64rem]:py-3.5">
                               <span>{team.name}</span>
                               <p className="mt-1 text-xs font-medium text-slate-500">
                                 {team.leaderWorkerId === undefined
@@ -1083,14 +1086,14 @@ export function ContractorDashboardView({
                                   : tr('common.zone_unassigned')}
                               </p>
                             </td>
-                            <td className="py-3.5 px-4 text-slate-600 max-w-xs truncate">
+                            <td className="col-span-2 min-w-0 break-words text-slate-600 @min-[64rem]:max-w-xs @min-[64rem]:truncate @min-[64rem]:px-4 @min-[64rem]:py-3.5">
                               {team.description || (
                                 <span className="text-slate-400 italic">
                                   {tr('common.no_description')}
                                 </span>
                               )}
                             </td>
-                            <td className="py-3.5 px-4 text-center">
+                            <td className="min-w-0 @min-[64rem]:px-4 @min-[64rem]:py-3.5 @min-[64rem]:text-center">
                               <span
                                 className={`inline-flex items-center px-2.5 py-0.5 rounded-full font-bold text-[11px] ${
                                   team.memberCount > 0
@@ -1101,13 +1104,13 @@ export function ContractorDashboardView({
                                 {tr('counts.members', { count: team.memberCount })}
                               </span>
                             </td>
-                            <td className="py-3.5 px-4 text-center">
+                            <td className="min-w-0 @min-[64rem]:px-4 @min-[64rem]:py-3.5 @min-[64rem]:text-center">
                               <Badge variant={team.isActive ? 'success' : 'neutral'}>
                                 {team.isActive ? tr('common.active') : tr('common.archived')}
                               </Badge>
                             </td>
-                            <td className="py-3.5 px-4 text-right">
-                              <div className="flex items-center justify-end gap-1.5">
+                            <td className="col-span-2 min-w-0 border-t border-slate-100 pt-3 @min-[64rem]:border-0 @min-[64rem]:px-4 @min-[64rem]:py-3.5 @min-[64rem]:text-right">
+                              <div className="flex flex-wrap items-center gap-2 [&>button]:min-h-9 [&>button]:whitespace-nowrap @min-[64rem]:justify-end">
                                 <button
                                   type="button"
                                   onClick={() => {

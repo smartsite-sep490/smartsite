@@ -3,9 +3,16 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BrowserCameraContinuousStreamError,
+  openBrowserCameraContinuousStream,
   type BrowserCameraContinuousStreamSession,
+  type BrowserCameraContinuousWebSocketLike,
   type BrowserCameraUplinkClient,
 } from '@smartsite/api-client';
+import {
+  BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
+  BROWSER_CAMERA_CONTINUOUS_TARGET_INTERVAL_MS,
+  decodeContinuousBrowserFrame,
+} from '@smartsite/contracts/browser-camera-uplink';
 import { useBrowserCameraUplink } from './useBrowserCameraUplink';
 
 const SITE_ID = '11111111-1111-4111-8111-111111111111';
@@ -361,5 +368,508 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
     expect(result.current.transportMode).toBe('idle');
     expect(onRevoked).toHaveBeenCalledTimes(1);
     expect(client.uploadFrame).not.toHaveBeenCalled();
+  });
+
+  it('sustains >= 25 fps on 30 fps input under mocked 80ms WAN RTT with bounded pipelining, latest-only drops, and clean mid-flight REVOKED teardown', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-02T10:00:00.000Z') });
+    try {
+      const { track } = installFakeWebcam();
+
+      class DelayedRttFakeWebSocket implements BrowserCameraContinuousWebSocketLike {
+        readyState = 0;
+        binaryType = 'arraybuffer';
+        closeCalls = 0;
+        readonly receivedSeqs: number[] = [];
+        readonly capturedAtMs: number[] = [];
+        maxObservedInFlight = 0;
+        inFlightNow = 0;
+        rttMs = 80;
+        revokeOnSeq: number | null = null;
+        private readonly listeners = new Map<string, Set<(event: unknown) => void>>();
+        private readonly timers = new Set<ReturnType<typeof setTimeout>>();
+
+        constructor(readonly url: string) {
+          this.schedule(0, () => {
+            if (this.readyState === 3) return;
+            this.readyState = 1;
+            this.emit('open');
+          });
+        }
+
+        private schedule(delayMs: number, fn: () => void) {
+          const id = setTimeout(() => {
+            this.timers.delete(id);
+            fn();
+          }, delayMs);
+          this.timers.add(id);
+        }
+
+        addEventListener(type: string, listener: (event: unknown) => void): void {
+          const set = this.listeners.get(type) ?? new Set();
+          set.add(listener);
+          this.listeners.set(type, set);
+        }
+
+        removeEventListener(type: string, listener: (event: unknown) => void): void {
+          this.listeners.get(type)?.delete(listener);
+        }
+
+        send(data: string | Uint8Array): void {
+          if (this.readyState !== 1) return;
+          if (typeof data === 'string') {
+            const parsed = JSON.parse(data) as { type?: string };
+            if (parsed.type === 'auth') {
+              this.schedule(1, () => {
+                if (this.readyState !== 1) return;
+                const readyPayload: Record<string, unknown> = {
+                  type: 'ready',
+                  v: 1,
+                  leaseId: LEASE_ID,
+                  maxFrameBytes: 130_000,
+                  targetIntervalMs: BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
+                };
+                if (BROWSER_CAMERA_CONTINUOUS_TARGET_INTERVAL_MS <= 34) {
+                  readyPayload.maxInFlight = 3;
+                }
+                this.emit('message', { data: JSON.stringify(readyPayload) });
+              });
+            }
+            return;
+          }
+
+          const decoded = decodeContinuousBrowserFrame(data);
+          this.inFlightNow += 1;
+          if (this.inFlightNow > this.maxObservedInFlight) {
+            this.maxObservedInFlight = this.inFlightNow;
+          }
+          const halfRtt = Math.floor(this.rttMs / 2);
+          this.schedule(halfRtt, () => {
+            if (this.readyState !== 1) return;
+            if (this.revokeOnSeq !== null && decoded.header.sequence >= this.revokeOnSeq) {
+              this.schedule(halfRtt, () => {
+                if (this.readyState !== 1) return;
+                this.emit('message', {
+                  data: JSON.stringify({
+                    type: 'error',
+                    v: 1,
+                    code: 'REVOKED',
+                    message: 'session revoked mid-pipeline',
+                  }),
+                });
+                this.close();
+              });
+              return;
+            }
+            this.receivedSeqs.push(decoded.header.sequence);
+            this.capturedAtMs.push(Date.parse(decoded.header.capturedAt));
+            this.schedule(this.rttMs - halfRtt, () => {
+              this.inFlightNow = Math.max(0, this.inFlightNow - 1);
+              if (this.readyState !== 1) return;
+              this.emit('message', {
+                data: JSON.stringify({
+                  type: 'ack',
+                  v: 1,
+                  sequence: decoded.header.sequence,
+                  receivedAt: new Date(Date.now()).toISOString(),
+                  recommendedIntervalMs: BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
+                }),
+              });
+            });
+          });
+        }
+
+        close(): void {
+          this.closeCalls += 1;
+          this.readyState = 3;
+          for (const id of this.timers) clearTimeout(id);
+          this.timers.clear();
+        }
+
+        private emit(type: string, event: unknown = {}): void {
+          for (const listener of [...(this.listeners.get(type) ?? [])]) {
+            listener(event);
+          }
+        }
+      }
+
+      let fakeSocket: DelayedRttFakeWebSocket | null = null;
+      const onRevoked = vi.fn();
+      const client: BrowserCameraUplinkClient = {
+        status: vi.fn(),
+        start: vi.fn().mockResolvedValue(makeLeaseStart()),
+        uploadFrame: vi.fn(),
+        stop: vi.fn().mockResolvedValue(undefined),
+        openContinuousStream: vi.fn((apiUrl, token, siteId, cameraId, leaseId, signal, onClose) =>
+          openBrowserCameraContinuousStream({
+            apiUrl,
+            token,
+            siteId,
+            cameraId,
+            leaseId,
+            signal,
+            onClose,
+            webSocketFactory: (url) => {
+              fakeSocket = new DelayedRttFakeWebSocket(url);
+              return fakeSocket;
+            },
+          }),
+        ),
+      };
+      const frameEncoder = vi.fn().mockResolvedValue({
+        width: 320,
+        height: 240,
+        jpegBytes: SAMPLE_JPEG,
+      });
+
+      const { result } = renderHook(() =>
+        useBrowserCameraUplink({
+          apiUrl: 'https://api.smartsite.test',
+          token: 'tok',
+          siteId: SITE_ID,
+          cameraId: CAMERA_ID,
+          supported: true,
+          canWrite: true,
+          cameraInactive: false,
+          onRevoked,
+          client,
+          frameEncoder,
+        }),
+      );
+
+      result.current.videoRef.current = document.createElement('video');
+      await act(async () => {
+        const startPromise = result.current.start();
+        await vi.advanceTimersByTimeAsync(10);
+        await startPromise;
+      });
+
+      expect(result.current.transportMode).toBe('wss');
+      // Warm up 100ms, then measure steady-state ACKed FPS over 1,000ms at mocked 80ms WAN RTT
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      const uploadedAtWindowStart = result.current.framesUploaded;
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      const steadyAckedPerSec = result.current.framesUploaded - uploadedAtWindowStart;
+      // Record measured steady-state FPS under mocked 80ms WAN RTT for evidence logs
+      console.info(
+        `[task04-web-rtt80] measured_fps=${steadyAckedPerSec} maxObservedInFlight=${fakeSocket!.maxObservedInFlight} totalFrames=${fakeSocket!.receivedSeqs.length}`,
+      );
+
+      expect(steadyAckedPerSec).toBeGreaterThanOrEqual(25);
+      expect(fakeSocket!.maxObservedInFlight).toBeLessThanOrEqual(3);
+      expect(fakeSocket!.maxObservedInFlight).toBeGreaterThanOrEqual(2);
+      // Verify strict monotonic sequence and non-decreasing capturedAt timestamps
+      for (let i = 1; i < fakeSocket!.receivedSeqs.length; i += 1) {
+        expect(fakeSocket!.receivedSeqs[i]!).toBeGreaterThan(fakeSocket!.receivedSeqs[i - 1]!);
+        expect(fakeSocket!.capturedAtMs[i]!).toBeGreaterThanOrEqual(
+          fakeSocket!.capturedAtMs[i - 1]!,
+        );
+      }
+
+      // Spike RTT to 160ms so 3-in-flight saturates -> must drop stale ticks (latest-only), never >3 in-flight
+      fakeSocket!.rttMs = 160;
+      const droppedBeforeSpike = result.current.framesDropped;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(fakeSocket!.maxObservedInFlight).toBeLessThanOrEqual(3);
+      expect(result.current.framesDropped).toBeGreaterThan(droppedBeforeSpike);
+
+      // Trigger mid-flight REVOKED while frames are in flight -> immediate fail-closed, 1x onRevoked, 0 HTTP fallback
+      fakeSocket!.rttMs = 80;
+      const nextSeq = fakeSocket!.receivedSeqs[fakeSocket!.receivedSeqs.length - 1]! + 1;
+      fakeSocket!.revokeOnSeq = nextSeq;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
+
+      expect(result.current.phase).toBe('revoked');
+      expect(result.current.transportMode).toBe('idle');
+      expect(onRevoked).toHaveBeenCalledTimes(1);
+      expect(track.stop).toHaveBeenCalled();
+      expect(client.uploadFrame).not.toHaveBeenCalled();
+      const seqsAfterRevoke = fakeSocket!.receivedSeqs.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(fakeSocket!.receivedSeqs.length).toBe(seqsAfterRevoke);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('tears down cleanly with zero leaked sends or timers on unmount while 3 frames are in flight', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-02T10:05:00.000Z') });
+    try {
+      const { track } = installFakeWebcam();
+      const sentSeqs: number[] = [];
+      let closeCalls = 0;
+      const pendingRejects: Array<(err: Error) => void> = [];
+      let closed = false;
+
+      const session: BrowserCameraContinuousStreamSession = {
+        ready: {
+          type: 'ready',
+          v: 1,
+          leaseId: LEASE_ID,
+          maxFrameBytes: 130_000,
+          targetIntervalMs: 33,
+          maxInFlight: 3,
+        },
+        get closed() {
+          return closed;
+        },
+        closeError: null,
+        sendFrame: vi.fn((frame, signal) => {
+          sentSeqs.push(frame.sequence);
+          return new Promise<
+            Awaited<ReturnType<BrowserCameraContinuousStreamSession['sendFrame']>>
+          >((_resolve, reject) => {
+            pendingRejects.push(reject);
+            signal?.addEventListener(
+              'abort',
+              () => reject(new BrowserCameraContinuousStreamError('CLOSED', 'aborted')),
+              { once: true },
+            );
+          });
+        }),
+        close: vi.fn(() => {
+          closed = true;
+          closeCalls += 1;
+          while (pendingRejects.length > 0) {
+            pendingRejects.shift()!(new BrowserCameraContinuousStreamError('CLOSED', 'closed'));
+          }
+        }),
+      };
+
+      const client: BrowserCameraUplinkClient = {
+        status: vi.fn(),
+        start: vi.fn().mockResolvedValue(makeLeaseStart()),
+        uploadFrame: vi.fn(),
+        stop: vi.fn().mockResolvedValue(undefined),
+        openContinuousStream: vi.fn().mockResolvedValue(session),
+      };
+
+      const { result, unmount } = renderHook(() =>
+        useBrowserCameraUplink({
+          apiUrl: 'https://api.smartsite.test',
+          token: 'tok',
+          siteId: SITE_ID,
+          cameraId: CAMERA_ID,
+          supported: true,
+          canWrite: true,
+          cameraInactive: false,
+          onRevoked: vi.fn(),
+          client,
+          frameEncoder: vi.fn().mockResolvedValue({
+            width: 320,
+            height: 240,
+            jpegBytes: SAMPLE_JPEG,
+          }),
+        }),
+      );
+
+      result.current.videoRef.current = document.createElement('video');
+      await act(async () => {
+        await result.current.start();
+        await vi.advanceTimersByTimeAsync(75);
+      });
+
+      // Exactly 3 frames are now in-flight awaiting ACK
+      expect(sentSeqs).toEqual([1, 2, 3]);
+
+      unmount();
+      expect(closeCalls).toBe(1);
+      expect(track.stop).toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      // Zero additional frames dispatched and zero HTTP fallback calls after unmount
+      expect(sentSeqs).toEqual([1, 2, 3]);
+      expect(client.uploadFrame).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('isolates encoding and in-flight state per session so deferred old encode completion and late old ACK rejection cannot clobber a restarted session', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-02T10:10:00.000Z') });
+    try {
+      installFakeWebcam();
+
+      const deferredEncodes: Array<{
+        resolve: (val: { width: number; height: number; jpegBytes: Uint8Array }) => void;
+      }> = [];
+      const frameEncoder = vi.fn(
+        () =>
+          new Promise<{ width: number; height: number; jpegBytes: Uint8Array }>((resolve) => {
+            deferredEncodes.push({ resolve });
+          }),
+      );
+
+      type AckMsg = Awaited<ReturnType<BrowserCameraContinuousStreamSession['sendFrame']>>;
+      const session1PendingRejects: Array<(err: Error) => void> = [];
+      const session1Sent: number[] = [];
+      let session1Closed = false;
+      const session1: BrowserCameraContinuousStreamSession = {
+        ready: {
+          type: 'ready',
+          v: 1,
+          leaseId: LEASE_ID,
+          maxFrameBytes: 130_000,
+          targetIntervalMs: 33,
+          maxInFlight: 3,
+        },
+        get closed() {
+          return session1Closed;
+        },
+        closeError: null,
+        sendFrame: vi.fn((frame) => {
+          session1Sent.push(frame.sequence);
+          return new Promise<AckMsg>((_resolve, reject) => {
+            session1PendingRejects.push(reject);
+          });
+        }),
+        close: vi.fn(() => {
+          session1Closed = true;
+        }),
+      };
+
+      const session2Sent: number[] = [];
+      let session2Closed = false;
+      const session2: BrowserCameraContinuousStreamSession = {
+        ready: {
+          type: 'ready',
+          v: 1,
+          leaseId: LEASE_ID,
+          maxFrameBytes: 130_000,
+          targetIntervalMs: 33,
+          maxInFlight: 3,
+        },
+        get closed() {
+          return session2Closed;
+        },
+        closeError: null,
+        sendFrame: vi.fn((frame) => {
+          session2Sent.push(frame.sequence);
+          if (session2Sent.length > 3) {
+            return Promise.reject(
+              new BrowserCameraContinuousStreamError('RATE_LIMITED', 'window exceeded'),
+            );
+          }
+          return new Promise<AckMsg>(() => {
+            // Stay pending to saturate maxInFlight = 3
+          });
+        }),
+        close: vi.fn(() => {
+          session2Closed = true;
+        }),
+      };
+
+      let openCount = 0;
+      const client: BrowserCameraUplinkClient = {
+        status: vi.fn(),
+        start: vi.fn().mockResolvedValue(makeLeaseStart()),
+        uploadFrame: vi.fn(),
+        stop: vi.fn().mockResolvedValue(undefined),
+        openContinuousStream: vi.fn(async () => {
+          openCount += 1;
+          return openCount === 1 ? session1 : session2;
+        }),
+      };
+
+      const { result, unmount } = renderHook(() =>
+        useBrowserCameraUplink({
+          apiUrl: 'https://api.smartsite.test',
+          token: 'tok',
+          siteId: SITE_ID,
+          cameraId: CAMERA_ID,
+          supported: true,
+          canWrite: true,
+          cameraInactive: false,
+          onRevoked: vi.fn(),
+          client,
+          frameEncoder,
+        }),
+      );
+
+      result.current.videoRef.current = document.createElement('video');
+
+      // 1. Start Session 1: encode #1 resolves -> frame 1 in flight on session1;
+      //    tick 2 starts encode #2 which stays deferred across stop/restart.
+      await act(async () => {
+        await result.current.start();
+      });
+      expect(deferredEncodes).toHaveLength(1);
+      await act(async () => {
+        deferredEncodes[0]!.resolve({ width: 320, height: 240, jpegBytes: SAMPLE_JPEG });
+        await Promise.resolve();
+      });
+      expect(session1Sent).toEqual([1]);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(35);
+      });
+      expect(deferredEncodes).toHaveLength(2); // Old encode #2 is now pending
+
+      // 2. Stop Session 1 and immediately restart Session 2 while old encode #2 and old ACK #1 are still pending
+      await act(async () => {
+        await result.current.stop('USER_STOPPED');
+        await result.current.start();
+      });
+      expect(deferredEncodes).toHaveLength(3); // New encode #3 started in Session 2
+
+      // 3. Old encode #2 from Session 1 completes while Session 2's encode #3 is STILL pending:
+      //    must NOT clear Session 2's encoding lock or trigger a parallel encode #4!
+      await act(async () => {
+        deferredEncodes[1]!.resolve({ width: 320, height: 240, jpegBytes: SAMPLE_JPEG });
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(session2Sent).toEqual([]);
+      expect(frameEncoder).toHaveBeenCalledTimes(3); // Only #1, #2 (old), #3 (new) — zero parallel #4!
+
+      // 4. Fill Session 2 to maxInFlight = 3 (resolve encode #3, #4, #5)
+      await act(async () => {
+        deferredEncodes[2]!.resolve({ width: 320, height: 240, jpegBytes: SAMPLE_JPEG });
+        await vi.advanceTimersByTimeAsync(35);
+      });
+      expect(session2Sent).toEqual([1]);
+      expect(deferredEncodes).toHaveLength(4);
+
+      await act(async () => {
+        deferredEncodes[3]!.resolve({ width: 320, height: 240, jpegBytes: SAMPLE_JPEG });
+        await vi.advanceTimersByTimeAsync(35);
+      });
+      expect(session2Sent).toEqual([1, 2]);
+      expect(deferredEncodes).toHaveLength(5);
+
+      await act(async () => {
+        deferredEncodes[4]!.resolve({ width: 320, height: 240, jpegBytes: SAMPLE_JPEG });
+        await Promise.resolve();
+      });
+      expect(session2Sent).toEqual([1, 2, 3]);
+
+      // 5. Late ACK rejection from old Session 1 arrives AFTER Session 2 saturated maxInFlight = 3:
+      //    must NOT decrement Session 2's inFlightCount or allow a 4th in-flight send (RATE_LIMITED)!
+      await act(async () => {
+        session1PendingRejects[0]!(new BrowserCameraContinuousStreamError('CLOSED', 'late close'));
+        await vi.advanceTimersByTimeAsync(120);
+      });
+      // Saturation must prevent even starting another encode. A deferred sixth
+      // encode would otherwise hide the extra send allowed by a corrupted count.
+      expect(frameEncoder).toHaveBeenCalledTimes(5);
+      expect(session2Sent).toEqual([1, 2, 3]);
+      expect(result.current.transportMode).toBe('wss');
+      expect(client.uploadFrame).not.toHaveBeenCalled();
+
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
