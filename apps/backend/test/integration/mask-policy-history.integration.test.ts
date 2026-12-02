@@ -8,6 +8,7 @@ import { MaskPolicyStorage1795046400017 } from '../../src/database/migrations/17
 import { buildMigrationOptions } from '../../src/database/typeorm.migration-profile.js';
 import { readHistoricalIssuedCameraBundleInTransaction } from '../../src/modules/cameras/camera-configuration-bundle-reader.js';
 import { readStoredCameraPolicyBundle } from '../../src/modules/cameras/camera-policy-bundle-reader.js';
+import { preserveCameraPolicyBundle } from '../../src/modules/cameras/camera-policy-bundle-write.js';
 import { resolveIssuedPpeLocation } from '../../src/modules/cameras/camera-ppe-location.js';
 import { PublicHttpException } from '../../src/common/http/public-http-exception.js';
 import { AlertCandidateEvaluator } from '../../src/modules/safety/alerts/alert-candidate-evaluator.js';
@@ -64,7 +65,7 @@ test('v2.1 reads the exact historical camera and region policies in PostgreSQL',
     const issued = { ...content, bundleSha256: computeCanonicalPayloadHash(content) };
     const later = {
       ...content,
-      configurationVersion: 3,
+      configurationVersion: 4,
       cameraPpePolicy: { mode: 'DISABLED', reason: 'Later test policy' },
     } satisfies Omit<CameraPolicyConfigurationBundleV21, 'bundleSha256'>;
 
@@ -105,6 +106,32 @@ test('v2.1 reads the exact historical camera and region policies in PostgreSQL',
               region.ppePolicy,
             ],
           );
+        }
+        if (bundle.configurationVersion === 2) {
+          const nextGeometry = { ...legacy, configurationVersion: 3 };
+          await manager.query('UPDATE camera SET configuration_version=3 WHERE id=$1', [
+            fixture.cameraId,
+          ]);
+          assert.equal(
+            await preserveCameraPolicyBundle(manager, fixture.siteId, nextGeometry),
+            true,
+          );
+          const [header] = await manager.query(
+            'SELECT bundle_sha256,schema_version FROM camera_configuration_bundle WHERE camera_id=$1 AND configuration_version=3',
+            [fixture.cameraId],
+          );
+          assert.equal(header.schema_version, '2.1.0');
+          const preserved = await readStoredCameraPolicyBundle(
+            manager,
+            {
+              ...key,
+              configurationVersion: 3,
+              bundleSha256: header.bundle_sha256,
+            },
+            '2.1.0',
+          );
+          assert.deepEqual(preserved?.cameraPpePolicy, issued.cameraPpePolicy);
+          assert.deepEqual(preserved?.regions, issued.regions);
         }
       });
     }
@@ -234,12 +261,38 @@ test('v2.1 reads the exact historical camera and region policies in PostgreSQL',
     const unavailable = (error: unknown) =>
       error instanceof PublicHttpException && error.getStatus() === 503;
     await assert.rejects(
-      read({ ...requested, configurationVersion: 3, bundleSha256: 'a'.repeat(64) }),
+      read({ ...requested, configurationVersion: 4, bundleSha256: 'a'.repeat(64) }),
       unavailable,
     );
     await assert.rejects(
       db.transaction((manager) => readStoredCameraPolicyBundle(manager, requested)),
       unavailable,
+    );
+    await assert.rejects(
+      db.transaction((manager) =>
+        preserveCameraPolicyBundle(manager, fixture.siteId, {
+          ...legacy,
+          configurationVersion: 5,
+        }),
+      ),
+      unavailable,
+    );
+    // A newer legacy issuance after an adopted policy must not resurrect older policy rows.
+    await db.query(
+      `INSERT INTO camera_configuration_bundle(camera_id,configuration_version,site_id,camera_external_id,
+        view_revision,issued_at,bundle_sha256,schema_version)
+       SELECT camera_id,5,site_id,camera_external_id,view_revision,issued_at,$2,'1.0.0'
+       FROM camera_configuration_bundle WHERE camera_id=$1 AND configuration_version=1`,
+      [fixture.cameraId, 'c'.repeat(64)],
+    );
+    await assert.rejects(
+      db.transaction((manager) =>
+        preserveCameraPolicyBundle(manager, fixture.siteId, {
+          ...legacy,
+          configurationVersion: 6,
+        }),
+      ),
+      (error: unknown) => error instanceof PublicHttpException && error.getStatus() === 409,
     );
   } finally {
     await owned.dispose();
