@@ -22,6 +22,7 @@ export interface TrackedPartProfilePolicy {
   readonly wireVersion?: keyof typeof trackedValidators;
 }
 interface EventIdentity {
+  schemaVersion: keyof typeof trackedValidators;
   eventId: string;
   cameraExternalId: string;
   streamSessionId: string;
@@ -44,13 +45,12 @@ const trackedValidators = {
   '1.5.0': validateTrackedObservationEvent,
   '1.6.0': validateTrackedEntryOriginEvent,
   '1.7.0': validateTrackedCameraPpeEvent,
+  '1.8.0': validateTrackedMaskPpeEvent,
 };
 
 /** Validate original payloads from immutable tracked storage. */
 export function isStoredTrackedPayloadValid(payload: unknown): boolean {
   const version = (payload as { schemaVersion?: unknown } | null)?.schemaVersion;
-  // Historical validation can read Mask parts before any runtime can admit them.
-  if (version === '1.8.0') return validateTrackedMaskPpeEvent(payload).isValid;
   return (
     typeof version === 'string' &&
     Object.hasOwn(trackedValidators, version) &&
@@ -144,6 +144,8 @@ export class TrackedPartAuthenticator {
         : isStoredTrackedPayloadValid(payload);
     if (!context || !valid) reject(400);
     const event = payload as EventIdentity;
+    const isMaskWire = event.schemaVersion === '1.8.0';
+    if (isMaskWire !== (this.policy.wireVersion === '1.8.0')) reject(400);
     if (event.streamSessionId.toLowerCase() !== context.streamSessionId.toLowerCase()) reject(400);
     if (event.continuity.profileSha256 !== this.policy.profileSha256) reject(503);
     const capturedAt = parseNormalizedCapturedAt(event.capturedAt);
@@ -157,6 +159,7 @@ export class TrackedPartAuthenticator {
       policy.allowedCameraIds,
       capturedAt,
       policy.clockToleranceMs,
+      isMaskWire ? '2.1.0' : undefined,
     ] as const;
     if (authentication.storedEventId !== undefined && authentication.storedEventId !== eventId)
       reject(503);

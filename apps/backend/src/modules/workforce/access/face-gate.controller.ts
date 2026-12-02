@@ -5,17 +5,25 @@ import {
   Param,
   Post,
   Req,
+  Query,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { IsIn, IsUUID, ValidateIf } from 'class-validator';
+import { IsIn, IsUUID, ValidateIf, IsInt, Min, Max } from 'class-validator';
+import { Type } from 'class-transformer';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags, ApiBody } from '@nestjs/swagger';
 import type { AuthenticatedRequest } from '../../auth/auth.service.js';
 import { UserAuthGuard } from '../../auth/user-auth.guard.js';
 import { FaceGateService } from './face-gate.service.js';
+import { GateAccessLogsService } from './gate-access-logs.service.js';
 import type { UploadedFaceSample } from '../identity/face-enrollment.service.js';
+
+class GateLogQuery {
+  @Type(() => Number) @IsInt() @Min(0) @Max(1000000) offset = 0;
+  @Type(() => Number) @IsInt() @Min(1) @Max(100) limit = 50;
+}
 
 class GateVerificationCommand {
   @ValidateIf((_object, value) => value !== undefined)
@@ -37,7 +45,10 @@ class GatePresenceCommand {
 @UseGuards(UserAuthGuard)
 @Controller('sites/:siteId/gates/:gateId')
 export class FaceGateController {
-  constructor(private readonly gate: FaceGateService) {}
+  constructor(
+    private readonly gate: FaceGateService,
+    private readonly logs: GateAccessLogsService,
+  ) {}
   @ApiBody({
     schema: {
       type: 'object',
@@ -71,11 +82,12 @@ export class FaceGateController {
 
   @Get('access-logs')
   listLogs(
+    @Query() query: GateLogQuery,
     @Req() request: AuthenticatedRequest,
     @Param('siteId') siteId: string,
     @Param('gateId') gateId: string,
   ) {
-    return this.gate.listLogs(request.user!, siteId, gateId);
+    return this.logs.list(request.user!, siteId, gateId, query);
   }
 
   @ApiBody({

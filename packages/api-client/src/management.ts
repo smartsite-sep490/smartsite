@@ -232,7 +232,8 @@ import type {
   NotificationDeleteResponse,
   FaceGateVerificationResponse,
   GateFacePresenceResponse,
-  GateAccessLogResponse,
+  GateAccessLogsQuery,
+  GateAccessLogsResponse,
   EnrollmentCaptureTarget,
 } from '@smartsite/contracts';
 export type { SchedulingRequestStatus };
@@ -3182,10 +3183,10 @@ export class SmartSiteManagementClient {
       form,
     );
   }
-  listGateAccessLogs(token: string, siteId: string, gateId: string) {
-    return this.request<{ items: GateAccessLogResponse[] }>(
+  listGateAccessLogs(token: string, siteId: string, gateId: string, query?: GateAccessLogsQuery) {
+    return this.request<GateAccessLogsResponse>(
       'GET',
-      `/sites/${pathId(siteId)}/gates/${pathId(gateId)}/access-logs`,
+      `/sites/${pathId(siteId)}/gates/${pathId(gateId)}/access-logs${query ? `?offset=${query.offset}&limit=${query.limit}` : ''}`,
       token,
     );
   }
@@ -3543,8 +3544,13 @@ export class SmartSiteManagementClient {
         'timeoutMs must be a finite positive integer no greater than 2147483647.',
       );
     }
+    const overlayVersion = resolveStreamOverlayMetadataVersion(options);
     return this.runRequest(this.requestOptions(token, { signal: options?.signal }), (signal) =>
-      this.streamCameraVideoRequest(token, siteId, cameraId, onFrame, { ...options, signal }),
+      this.streamCameraVideoRequest(token, siteId, cameraId, onFrame, {
+        ...options,
+        ...(overlayVersion !== null ? { overlayMetadataVersion: overlayVersion } : {}),
+        signal,
+      }),
     );
   }
 
@@ -3555,8 +3561,11 @@ export class SmartSiteManagementClient {
     onFrame: (frame: CameraMediaFrame) => void,
     options?: CameraVideoStreamOptions,
   ): Promise<void> {
+    const overlayVersion = resolveStreamOverlayMetadataVersion(options);
     const sessionScopes = captureSessionScopes(token);
-    const path = `/sites/${pathId(siteId)}/cameras/${pathId(cameraId)}/video-stream`;
+    const basePath = `/sites/${pathId(siteId)}/cameras/${pathId(cameraId)}/video-stream`;
+    const path =
+      overlayVersion !== null ? `${basePath}?metadataVersion=${overlayVersion}` : basePath;
     const callerSignal = this.requestOptions(token, options)?.signal;
 
     // Initial connection timeout: only bounds the time to receive response headers,
@@ -3669,7 +3678,15 @@ export class SmartSiteManagementClient {
       (frame) => {
         if (!callerSignal?.aborted) onFrame(frame);
       },
-      { ...options, signal: callerSignal },
+      {
+        ...options,
+        onOverlayMetadata: options?.onOverlayMetadata
+          ? (overlay) => {
+              if (!callerSignal?.aborted) options.onOverlayMetadata?.(overlay);
+            }
+          : undefined,
+        signal: callerSignal,
+      },
     );
     if (callerSignal?.aborted)
       throw new ApiError('cancelled', 'Camera video stream request cancelled.');
@@ -4781,6 +4798,7 @@ import { parsePreviewCameraPage } from './preview-camera-page';
 import { captureSessionScopes, dispatchSessionExpired } from './session-expiry';
 import {
   processCameraMediaNdjsonStream,
+  resolveStreamOverlayMetadataVersion,
   type CameraVideoStreamOptions,
 } from './camera-media-stream';
 import {

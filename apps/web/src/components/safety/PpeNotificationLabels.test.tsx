@@ -8,7 +8,7 @@ import { formatNotificationDisplayMessage } from '../../features/notifications/n
 import { EpisodeEvidence } from '../safety-episodes/EpisodeEvidence';
 import { ConfirmedAlerts } from './SafetyWorkflowUi';
 
-const THREE_REMAINING_FAMILIES = [
+const THREE_NOTIFICATION_FAMILIES = [
   {
     subtype: 'PPE_GLOVES_MISSING' as const,
     en: 'Possible missing gloves',
@@ -25,6 +25,14 @@ const THREE_REMAINING_FAMILIES = [
     vi: 'Dấu hiệu thiếu kính bảo hộ',
   },
 ];
+
+const MASK_FINDING_FAMILY = {
+  subtype: 'PPE_MASK_MISSING' as const,
+  en: 'Possible missing mask',
+  vi: 'Dấu hiệu thiếu khẩu trang',
+};
+
+const FOUR_EXTENDED_FAMILIES = [...THREE_NOTIFICATION_FAMILIES, MASK_FINDING_FAMILY];
 
 const SITE_ID = '11111111-1111-4111-8111-111111111111';
 const CAMERA_ID = '22222222-2222-4222-8222-222222222222';
@@ -47,7 +55,7 @@ function makeEpisode(): SafetyEpisode {
       candidateWorkerId: null,
       identityState: 'UNKNOWN',
     },
-    findings: THREE_REMAINING_FAMILIES.map((family, idx) => ({
+    findings: FOUR_EXTENDED_FAMILIES.map((family, idx) => ({
       alertId: `44444444-4444-4444-8444-44444444440${idx + 1}`,
       alertType: 'PPE_VIOLATION',
       candidateSubtype: family.subtype,
@@ -61,7 +69,7 @@ function makeEpisode(): SafetyEpisode {
   } as unknown as SafetyEpisode;
 }
 
-describe('Five-family PPE notification and alert subtype labels (Gloves, Boots, Goggles)', () => {
+describe('Five-family notification labels and tracked MASK alert subtype labels (Gloves, Boots, Goggles, Mask)', () => {
   let queryClient: QueryClient;
 
   beforeEach(async () => {
@@ -82,7 +90,7 @@ describe('Five-family PPE notification and alert subtype labels (Gloves, Boots, 
   it('renders specific EN and VI evidence-oriented labels in SafetyWorkflow ConfirmedAlerts and EpisodeEvidence without generic fallback or raw keys', async () => {
     const client = new SmartSiteManagementClient('http://api.invalid');
     vi.spyOn(client, 'listSafetyAlerts').mockResolvedValue({
-      items: THREE_REMAINING_FAMILIES.map((family, idx) => ({
+      items: FOUR_EXTENDED_FAMILIES.map((family, idx) => ({
         id: `55555555-5555-4555-8555-55555555550${idx + 1}`,
         siteId: SITE_ID,
         zoneId: null,
@@ -97,7 +105,7 @@ describe('Five-family PPE notification and alert subtype labels (Gloves, Boots, 
         createdAt: '2026-11-24T10:00:00Z',
         updatedAt: '2026-11-24T10:05:00Z',
       })),
-      total: THREE_REMAINING_FAMILIES.length,
+      total: FOUR_EXTENDED_FAMILIES.length,
     });
 
     const workflowProps = {
@@ -132,10 +140,13 @@ describe('Five-family PPE notification and alert subtype labels (Gloves, Boots, 
     await screen.findAllByRole('checkbox');
 
     // English assertions across both rendered consumers and notification message formatter
-    for (const family of THREE_REMAINING_FAMILIES) {
+    expect(i18n.exists(`ppeNotifications.${MASK_FINDING_FAMILY.subtype}`)).toBe(true);
+    expect(i18n.t(`ppeNotifications.${MASK_FINDING_FAMILY.subtype}`)).toBe(MASK_FINDING_FAMILY.en);
+    for (const family of FOUR_EXTENDED_FAMILIES) {
       expect(screen.getAllByText(new RegExp(family.en, 'i')).length).toBeGreaterThanOrEqual(2);
       expect(container.textContent).not.toContain(family.subtype);
-
+    }
+    for (const family of THREE_NOTIFICATION_FAMILIES) {
       const formattedEn = formatNotificationDisplayMessage({
         event: 'PPE_ALERT_CREATED',
         message: 'Review the PPE observation.',
@@ -155,13 +166,15 @@ describe('Five-family PPE notification and alert subtype labels (Gloves, Boots, 
     // Vietnamese assertions after language switch
     await i18n.changeLanguage('vi');
     await waitFor(() => {
-      for (const family of THREE_REMAINING_FAMILIES) {
+      for (const family of FOUR_EXTENDED_FAMILIES) {
         expect(screen.getAllByText(new RegExp(family.vi, 'i')).length).toBeGreaterThanOrEqual(2);
       }
     });
-    for (const family of THREE_REMAINING_FAMILIES) {
+    expect(i18n.t(`ppeNotifications.${MASK_FINDING_FAMILY.subtype}`)).toBe(MASK_FINDING_FAMILY.vi);
+    for (const family of FOUR_EXTENDED_FAMILIES) {
       expect(container.textContent).not.toContain(family.subtype);
-
+    }
+    for (const family of THREE_NOTIFICATION_FAMILIES) {
       const formattedVi = formatNotificationDisplayMessage({
         event: 'PPE_ALERT_CREATED',
         message: 'Review the PPE observation.',
@@ -178,9 +191,10 @@ describe('Five-family PPE notification and alert subtype labels (Gloves, Boots, 
       expect(formattedVi).not.toContain(family.subtype);
     }
 
-    // Unsupported families MUST NOT have missing-alert translation keys
-    expect(i18n.exists('ppeNotifications.PPE_MASK_MISSING')).toBe(false);
+    // PRESENT_ONLY families MUST NEVER have missing-alert translation keys
     expect(i18n.exists('ppeNotifications.PPE_HARNESS_MISSING')).toBe(false);
     expect(i18n.exists('ppeNotifications.PPE_HOOK_MISSING')).toBe(false);
+    expect(i18n.exists('ppeNotifications.PPE_FULL_BODY_HARNESS_MISSING')).toBe(false);
+    expect(i18n.exists('ppeNotifications.PPE_LANYARD_HOOK_MISSING')).toBe(false);
   });
 });

@@ -181,6 +181,173 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
     await i18n.changeLanguage('vi');
   });
 
+  describe('capture deadline cadence', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => {
+      cleanup();
+      vi.useRealTimers();
+    });
+
+    async function startCapture(uploadMs: number, rateLimited = false) {
+      const fake = makeFakeStream();
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: {
+          getUserMedia: vi.fn().mockResolvedValue(fake.stream),
+          enumerateDevices: vi.fn().mockResolvedValue([]),
+        },
+      });
+      const fakeVideo = {
+        play: vi.fn().mockResolvedValue(undefined),
+        srcObject: null,
+      } as unknown as HTMLVideoElement;
+      const captureTimes: number[] = [];
+      let activeUploads = 0;
+      let maxActiveUploads = 0;
+      let uploadSignal: AbortSignal | undefined;
+      const client: BrowserCameraUplinkClient = {
+        status: vi.fn(),
+        start: vi.fn().mockResolvedValue(makeStartResponse()),
+        stop: vi.fn().mockResolvedValue({
+          schemaVersion: '1.0.0',
+          leaseId: LEASE_ID,
+          state: 'STOPPED',
+          stoppedAt: '2026-11-26T12:00:05.000Z',
+        }),
+        uploadFrame: async (_url, _token, _site, _camera, frame, signal) => {
+          uploadSignal = signal;
+          activeUploads++;
+          maxActiveUploads = Math.max(maxActiveUploads, activeUploads);
+          await new Promise((resolve) => setTimeout(resolve, uploadMs));
+          activeUploads--;
+          if (rateLimited && frame.sequence === 1)
+            throw new BrowserCameraUplinkError(429, 'RATE_LIMITED');
+          return {
+            schemaVersion: '1.0.0',
+            leaseId: LEASE_ID,
+            sequence: frame.sequence,
+            acceptedAt: new Date().toISOString(),
+            leaseExpiresAt: '2026-11-26T12:00:15.000Z',
+            width: frame.width,
+            height: frame.height,
+            byteLength: frame.jpegBytes.byteLength,
+          };
+        },
+      };
+      const { result } = renderHook(() =>
+        useBrowserCameraUplink({
+          apiUrl: 'https://api.example.test',
+          token: 'test-token',
+          siteId: SITE_ID,
+          cameraId: CAMERA_ID,
+          supported: true,
+          canWrite: true,
+          cameraInactive: false,
+          onRevoked: vi.fn(),
+          client,
+          frameEncoder: async () => {
+            captureTimes.push(performance.now());
+            return { width: 640, height: 480, jpegBytes: SAMPLE_JPEG };
+          },
+        }),
+      );
+      result.current.videoRef.current = fakeVideo;
+      await act(async () => {
+        await result.current.start();
+      });
+      return {
+        result,
+        captureTimes,
+        maxActiveUploads: () => maxActiveUploads,
+        signal: () => uploadSignal,
+      };
+    }
+
+    it('captures after a 700ms upload completes without waiting for the 1334ms interval tick', async () => {
+      const capture = await startCapture(700);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(699);
+      });
+      expect(capture.captureTimes).toEqual([0]);
+      expect(capture.result.current.framesDropped).toBe(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2);
+      });
+      expect(capture.captureTimes).toHaveLength(2);
+      expect(capture.captureTimes[1]).toBeGreaterThanOrEqual(700);
+      expect(capture.captureTimes[1]).toBeLessThanOrEqual(701);
+      expect(capture.maxActiveUploads()).toBe(1);
+    });
+
+    it('keeps rapid uploads bounded by the recommended 667ms cadence despite wall clock changes', async () => {
+      const capture = await startCapture(20);
+      vi.setSystemTime(new Date('2030-01-01T00:00:00Z'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(666);
+      });
+      expect(capture.captureTimes).toEqual([0]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(capture.captureTimes).toEqual([0, 667]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(667);
+      });
+      expect(capture.captureTimes).toEqual([0, 667, 1334]);
+      expect(capture.result.current.framesDropped).toBe(0);
+    });
+
+    it('waits a minimum cadence after a slow 429 instead of immediately retrying', async () => {
+      const capture = await startCapture(700, true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(700);
+      });
+      expect(capture.result.current.issue).toBe('RATE_LIMITED');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(666);
+      });
+      expect(capture.captureTimes).toEqual([0]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(capture.captureTimes).toEqual([0, 1367]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(700);
+      });
+      expect(capture.result.current.issue).toBeNull();
+      expect(capture.maxActiveUploads()).toBe(1);
+    });
+
+    it('rounds fractional remaining time up so timer truncation cannot exceed the cadence cap', async () => {
+      const capture = await startCapture(20);
+      vi.spyOn(performance, 'now').mockReturnValueOnce(20.4);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(666);
+      });
+      expect(capture.captureTimes).toEqual([0]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(capture.captureTimes).toEqual([0, 667]);
+    });
+
+    it('never reschedules when an aborted in-flight upload settles after stop', async () => {
+      const capture = await startCapture(700);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+        await capture.result.current.stop();
+      });
+      expect(capture.signal()?.aborted).toBe(true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(capture.captureTimes).toEqual([0]);
+      expect(capture.result.current.framesUploaded).toBe(0);
+      expect(capture.result.current.framesDropped).toBe(0);
+      expect(capture.result.current.phase).toBe('stopped');
+    });
+  });
+
   it('stays strictly unavailable and never calls getUserMedia when scoped browser-uplink status reports supported=false even if host caps claim true', async () => {
     const getUserMedia = vi.fn();
     Object.defineProperty(navigator, 'mediaDevices', {

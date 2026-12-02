@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { HttpStatus, Inject, Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { EntityManager } from 'typeorm';
+import { DataSource, type EntityManager } from 'typeorm';
 import {
   CONFIGURATION_REFERENCE_LIFETIME_MS,
   decodeConfigurationJpeg,
@@ -14,6 +14,11 @@ import { PublicHttpException } from '../../common/http/public-http-exception.js'
 import { CameraStatus } from '../../database/entities/enums.js';
 import { UserRole } from '../../database/entities/user.entity.js';
 import { AuthService } from '../auth/auth.service.js';
+import {
+  hasMatchingWorkerGenerationHeader,
+  isCameraUpstreamSourceCurrent,
+  resolveCameraUpstreamSource,
+} from './camera-assigned-preview-source.js';
 import { CameraConfigurationService } from './camera-configuration.service.js';
 import { CameraBrowserUplinkService } from './camera-browser-uplink.service.js';
 import { fetchConfigurationImageJson } from './camera-configuration-image.transport.js';
@@ -45,6 +50,8 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
     private readonly clock: () => number = Date.now,
     @Optional()
     private readonly browserUplink?: CameraBrowserUplinkService,
+    @Optional()
+    private readonly database?: DataSource,
   ) {}
 
   onModuleDestroy(): void {
@@ -86,12 +93,6 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
     return camera;
   }
 
-  private origin(externalId: string): string {
-    const sources = this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true });
-    if (!Object.hasOwn(sources, externalId)) unavailable();
-    return sources[externalId]!;
-  }
-
   async read(
     token: string,
     requestedSite: string,
@@ -108,9 +109,14 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
     try {
       const camera = await this.camera(siteId, cameraId);
       await this.authorize(token, siteId);
-      const sources = this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true });
-      const hasStaticOrigin = Object.hasOwn(sources, camera.externalId);
-      if (!hasStaticOrigin && this.browserUplink?.isEnabled()) {
+      const resolved = await resolveCameraUpstreamSource(
+        this.config,
+        this.database,
+        siteId,
+        cameraId,
+        camera.externalId,
+      );
+      if (resolved.kind === 'NONE' && this.browserUplink?.isEnabled()) {
         if (this.reads.has(cameraId) || this.reads.size >= 4) {
           throw new PublicHttpException(HttpStatus.TOO_MANY_REQUESTS, {
             code: 'RATE_LIMIT_EXCEEDED',
@@ -129,10 +135,15 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
         if (
           controller.signal.aborted ||
           current.externalId !== camera.externalId ||
-          Object.hasOwn(
-            this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true }),
-            current.externalId,
-          )
+          (
+            await resolveCameraUpstreamSource(
+              this.config,
+              this.database,
+              siteId,
+              cameraId,
+              current.externalId,
+            )
+          ).kind !== 'NONE'
         )
           return unavailable();
         if (current.configurationVersion !== camera.configurationVersion) conflict();
@@ -162,7 +173,11 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
           },
         };
       }
-      const origin = this.origin(camera.externalId);
+      if (resolved.kind !== 'ASSIGNED' && resolved.kind !== 'STATIC') return unavailable();
+      const assigned = resolved.kind === 'ASSIGNED' ? resolved.assignment : null;
+      const origin = resolved.kind === 'STATIC' ? resolved.origin : resolved.assignment.origin;
+      const serviceToken = this.config.get('SMARTSITE_AI_SERVICE_TOKEN', { infer: true });
+      if (!serviceToken) unavailable();
       if (this.reads.has(cameraId) || this.reads.size >= 4) {
         throw new PublicHttpException(HttpStatus.TOO_MANY_REQUESTS, {
           code: 'RATE_LIMIT_EXCEEDED',
@@ -176,13 +191,24 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
       deadline = setTimeout(abort, 2000);
       const url = new URL('/v1/realtime/configuration-image', origin);
       url.searchParams.set('cameraExternalId', camera.externalId);
+      const upstreamFetcher: typeof fetch = assigned
+        ? async (input, init) => {
+            const response = await this.fetcher(input, init);
+            if (!hasMatchingWorkerGenerationHeader(response, assigned.generationId)) {
+              void response.body?.cancel().catch(() => {});
+              throw new Error('Camera worker generation mismatch');
+            }
+            return response;
+          }
+        : this.fetcher;
       let image;
       try {
         image = parseCameraConfigurationSourceImage(
-          await fetchConfigurationImageJson(this.fetcher, url.href, {
+          await fetchConfigurationImageJson(upstreamFetcher, url.href, {
             headers: {
-              Authorization: `Bearer ${this.config.get('SMARTSITE_AI_SERVICE_TOKEN', { infer: true })}`,
+              Authorization: `Bearer ${serviceToken}`,
               Accept: 'application/json',
+              ...(assigned ? { 'X-SmartSite-Camera-Id': cameraId } : {}),
             },
             cache: 'no-store',
             redirect: 'error',
@@ -192,7 +218,10 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
         const bytes = decodeConfigurationJpeg(image.frame);
         if (
           createHash('sha256').update(bytes).digest('hex') !== image.frame.imageSha256 ||
-          image.frame.cameraExternalId !== camera.externalId
+          image.frame.cameraExternalId !== camera.externalId ||
+          (assigned !== null &&
+            (image.sourceKind !== 'LIVE' ||
+              image.frame.sessionId.toLowerCase() !== assigned.streamSessionId))
         )
           unavailable();
       } catch {
@@ -203,7 +232,17 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
       const current = await this.camera(siteId, cameraId);
       await this.authorize(token, siteId);
       if (controller.signal.aborted) unavailable();
-      if (current.externalId !== camera.externalId || this.origin(current.externalId) !== origin)
+      if (
+        current.externalId !== camera.externalId ||
+        !(await isCameraUpstreamSourceCurrent(
+          this.config,
+          this.database,
+          siteId,
+          cameraId,
+          current.externalId,
+          resolved,
+        ))
+      )
         unavailable();
       if (current.configurationVersion !== camera.configurationVersion) conflict();
       const now = this.clock();

@@ -23,7 +23,7 @@ import { StorageService } from '../../../integrations/storage/storage.service.js
 import { isStoredTrackedPayloadValid } from '../../../integrations/ai/tracked-part-authentication.js';
 import { parseNormalizedCapturedAt } from '../../../common/parse-normalized-captured-at.js';
 
-const TRACKED_VERSIONS = ['1.5.0', '1.6.0', '1.7.0'];
+const TRACKED_VERSIONS = ['1.5.0', '1.6.0', '1.7.0', '1.8.0'];
 const CONTENT_BOUND_VERSIONS = ['1.2.0', '1.3.0', '1.4.0', ...TRACKED_VERSIONS];
 const payloadVersion = (raw: unknown) =>
   raw && typeof raw === 'object' ? (raw as { schemaVersion?: string }).schemaVersion : undefined;

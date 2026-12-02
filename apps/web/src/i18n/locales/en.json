@@ -69,6 +69,7 @@
   "ppeNotifications.PPE_GLOVES_MISSING": "Possible missing gloves",
   "ppeNotifications.PPE_BOOTS_MISSING": "Possible missing safety boots",
   "ppeNotifications.PPE_GOGGLES_MISSING": "Possible missing safety goggles",
+  "ppeNotifications.PPE_MASK_MISSING": "Possible missing mask",
   "ppeNotifications.targetUnavailable": "This alert's site is unavailable or you no longer have access. Select an authorized site to continue.",
   "workerAccounts.title": "Worker accounts",
   "workerAccounts.create": "Create Worker account",
@@ -1994,7 +1995,7 @@
   "common.cameras": "Cameras",
   "common.progress": "Progress",
   "common.site_activity_82656f": "Site activity",
-  "common.today": "today",
+  "common.today": "Today",
   "common.live_systems": "Live systems",
   "common.12_cameras": "12 cameras",
   "common.48_active": "48 active",
@@ -4492,5 +4493,10 @@
   "checklistTiming.scheduleNotAttendance": "Scheduled does not mean present.",
   "workerIntake.completionHint": "Drafts may be incomplete. Creating an account requires a name, valid username, email, a group 3 card requirement and documents: a file and examination date for the health certificate; a file and expiry date for insurance and a safety card when required. Submission for review is a separate step after account creation.",
   "contractor_participation_directory.participationHint": "Participation status is evaluated when loading data. A site may have multiple participation periods.",
-  "workerIntake.completionTitle": "Information needed before creating an account"
+  "workerIntake.completionTitle": "Information needed before creating an account",
+  "attendance_report.monthly_title": "Monthly attendance",
+  "attendance_report.month_label": "Month",
+  "attendance_report.confirmed_total": "Confirmed total",
+  "attendance_report.monthly_empty": "No workers for the selected month.",
+  "attendance_report.provisional_hours": "Provisional hours"
 }

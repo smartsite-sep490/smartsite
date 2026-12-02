@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import type { PhysicalSourceAssignment } from '../../src/modules/cameras/camera-worker-generations.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
@@ -52,8 +53,10 @@ test('source resume coordinates an accepted configuration without replacing sour
         | 'legacy404'
         | 'gate'
         | 'scope404' = 'success',
+      assignment?: PhysicalSourceAssignment,
+      allowCamera = true,
     ) {
-      const f = await seedTrackedFrameFixture(db, ['HARD_HAT']);
+      const f = await seedTrackedFrameFixture(db, ['HARD_HAT'], assignment);
       await issueV2PolicyFixture(db, f);
       let permitted = true;
       const calls: string[] = [];
@@ -69,7 +72,7 @@ test('source resume coordinates an accepted configuration without replacing sour
         NODE_ENV: 'test',
         SMARTSITE_AI_SERVICE_TOKEN: 'synthetic-service-token',
         SMARTSITE_AI_SOURCE_APPLY_ENABLED: true,
-        AI_CONFIGURATION_CAMERA_IDS: [f.cameraId],
+        AI_CONFIGURATION_CAMERA_IDS: allowCamera ? [f.cameraId] : [],
         SMARTSITE_AI_SOURCE_HOSTS: JSON.stringify([
           {
             id: 'edge',
@@ -260,6 +263,73 @@ test('source resume coordinates an accepted configuration without replacing sour
       },
     );
     await t.test(
+      'assigned resume preserves tested receipt and source revision with new activation command',
+      async () => {
+        const assignment: PhysicalSourceAssignment = {
+          hostId: 'edge',
+          sourceKind: 'LIVE',
+          sourceRevision: 4,
+          probeReceiptId: randomUUID(),
+          activationCommandId: randomUUID(),
+        };
+        const f = await setup('success', assignment, false);
+        const result = await f.service.resume(
+          'synthetic-user-token',
+          f.siteId,
+          f.cameraId,
+          'edge',
+          f.command,
+        );
+        const [row] = await db.query(
+          'SELECT physical_host_id,physical_source_kind,physical_source_revision,physical_probe_receipt_id,physical_activation_command_id FROM camera_worker_generation WHERE id=$1',
+          [result.currentGenerationId],
+        );
+        assert.deepEqual(row, {
+          physical_host_id: 'edge',
+          physical_source_kind: 'LIVE',
+          physical_source_revision: '4',
+          physical_probe_receipt_id: assignment.probeReceiptId,
+          physical_activation_command_id: f.command.commandId,
+        });
+        assert.deepEqual(
+          await f.service.resume('synthetic-user-token', f.siteId, f.cameraId, 'edge', f.command),
+          result,
+        );
+      },
+    );
+    await t.test(
+      'nonstatic legacy-null generation cannot enroll through manual resume',
+      async () => {
+        const f = await setup('success', undefined, false);
+        await assert.rejects(
+          f.service.resume('synthetic-user-token', f.siteId, f.cameraId, 'edge', f.command),
+          /Physical source assignment is required/,
+        );
+        assert.ok(!f.calls.includes('prepare-resume'));
+      },
+    );
+    for (const mismatch of ['host', 'revision'] as const)
+      await t.test('assigned resume rejects changed ' + mismatch, async () => {
+        const assignment: PhysicalSourceAssignment = {
+          hostId: mismatch === 'host' ? 'other-edge' : 'edge',
+          sourceKind: 'LIVE',
+          sourceRevision: mismatch === 'revision' ? 3 : 4,
+          probeReceiptId: randomUUID(),
+          activationCommandId: randomUUID(),
+        };
+        const f = await setup('success', assignment, false);
+        await assert.rejects(
+          f.service.resume('synthetic-user-token', f.siteId, f.cameraId, 'edge', f.command),
+          /Physical source assignment changed/,
+        );
+        assert.ok(!f.calls.includes('prepare-resume'));
+        const [row] = await db.query(
+          'SELECT count(*) AS count FROM camera_worker_generation WHERE camera_id=$1',
+          [f.cameraId],
+        );
+        assert.equal(row.count, '1');
+      });
+    await t.test(
       'lost response replays committed status and superseded command never rotates again',
       async () => {
         const f = await setup('lost');
@@ -348,6 +418,9 @@ test('resumeAfterSourceGap transitions active heads/pending via canonical renewa
     async function setupScenario(
       options: {
         claimTracked?: boolean;
+        assignment?: PhysicalSourceAssignment;
+        dynamic?: boolean;
+        removeHostAtPrepare?: boolean;
         routeOverride?: 'LEGACY' | null;
         hostIdForSite?: string;
         changeConfigAtPrepare?: boolean;
@@ -365,7 +438,7 @@ test('resumeAfterSourceGap transitions active heads/pending via canonical renewa
         }) => Promise<void>;
       } = {},
     ) {
-      const f = await seedTrackedFrameFixture(db, ['HARD_HAT']);
+      const f = await seedTrackedFrameFixture(db, ['HARD_HAT'], options.assignment);
       await issueV2PolicyFixture(db, f);
       const routeEpoch = '00000000-0000-4000-8000-000000000001';
       const officer = randomUUID();
@@ -509,7 +582,7 @@ test('resumeAfterSourceGap transitions active heads/pending via canonical renewa
           wireVersion: '1.7.0',
           routeEpoch,
           profileSha256: 'a'.repeat(64),
-          allowedCameraIds: [f.cameraId],
+          allowedCameraIds: options.dynamic ? [] : [f.cameraId],
           clockToleranceMs: 5000,
         },
         pending: {
@@ -536,13 +609,13 @@ test('resumeAfterSourceGap transitions active heads/pending via canonical renewa
         ['SMARTSITE_AI_SERVICE_TOKEN', 'a'.repeat(32)],
         ['AI_TRACKED_FRAME_RUNTIME_ENABLED', true],
         ['SMARTSITE_AI_SOURCE_APPLY_ENABLED', true],
-        ['AI_CONFIGURATION_CAMERA_IDS', [f.cameraId]],
+        ['AI_CONFIGURATION_CAMERA_IDS', options.dynamic ? [] : [f.cameraId]],
         ['AI_TRACKED_FRAME_RUNTIME_POLICY', policy],
         [
           'SMARTSITE_AI_SOURCE_HOSTS',
           JSON.stringify([
             {
-              id: 'local-ai',
+              id: options.assignment?.hostId ?? 'local-ai',
               label: 'Local host',
               siteIds: [options.hostIdForSite ?? f.siteId],
               origin: 'http://127.0.0.1:62035',
@@ -580,7 +653,8 @@ test('resumeAfterSourceGap transitions active heads/pending via canonical renewa
           if (mode === 'invalid-payload') return Response.json({ bad: true });
           return Response.json({
             schemaVersion: '1.0.0',
-            hostId: mode === 'wrong-host' ? 'other-host' : 'local-ai',
+            hostId:
+              mode === 'wrong-host' ? 'other-host' : (options.assignment?.hostId ?? 'local-ai'),
             label: 'Local host',
             sourceKinds: ['WEBCAM'],
             webcams: [{ id: 'usb0', label: 'USB' }],
@@ -607,6 +681,7 @@ test('resumeAfterSourceGap transitions active heads/pending via canonical renewa
             viewRevision: 1,
             bundleSha256: f.context.bundleSha256,
           });
+          if (options.removeHostAtPrepare) envStore.set('SMARTSITE_AI_SOURCE_HOSTS', '[]');
           if (options.changeConfigAtPrepare)
             await db.query('UPDATE camera SET configuration_version=$2 WHERE id=$1', [
               f.cameraId,
@@ -691,6 +766,88 @@ test('resumeAfterSourceGap transitions active heads/pending via canonical renewa
       };
     }
 
+    await t.test(
+      'assigned dynamic camera resumes on persisted host rather than global fallback',
+      async () => {
+        const assignment: PhysicalSourceAssignment = {
+          hostId: 'assigned-edge',
+          sourceKind: 'LIVE',
+          sourceRevision: 4,
+          probeReceiptId: randomUUID(),
+          activationCommandId: randomUUID(),
+        };
+        const f = await setupScenario({ assignment, dynamic: true });
+        const result = await f.service.resumeAfterSourceGap(
+          {
+            cameraId: f.cameraId,
+            generationId: f.generation.workerGenerationId,
+            streamSessionId: f.generation.streamSessionId,
+          },
+          async () => true,
+        );
+        assert.equal(result.state, 'STARTED');
+        const [row] = await db.query(
+          'SELECT physical_host_id,physical_probe_receipt_id FROM camera_worker_generation WHERE id=$1',
+          [result.currentGenerationId],
+        );
+        assert.deepEqual(row, {
+          physical_host_id: 'assigned-edge',
+          physical_probe_receipt_id: assignment.probeReceiptId,
+        });
+        assert.deepEqual(f.envStore.get('AI_CONFIGURATION_CAMERA_IDS'), []);
+      },
+    );
+    await t.test(
+      'assigned recovery denies removed/cross-Site host, stale owner/revision and changed preparation',
+      async () => {
+        for (const mode of ['removed', 'cross-site', 'owner', 'revision', 'prepare'] as const) {
+          const assignment: PhysicalSourceAssignment = {
+            hostId: 'assigned-edge',
+            sourceKind: 'LIVE',
+            sourceRevision: mode === 'revision' ? 3 : 4,
+            probeReceiptId: randomUUID(),
+            activationCommandId: randomUUID(),
+          };
+          const f = await setupScenario({
+            assignment,
+            dynamic: true,
+            hostIdForSite: mode === 'cross-site' ? randomUUID() : undefined,
+            removeHostAtPrepare: mode === 'prepare',
+          });
+          if (mode === 'removed') f.envStore.set('SMARTSITE_AI_SOURCE_HOSTS', '[]');
+          await assert.rejects(
+            f.service.resumeAfterSourceGap(
+              {
+                cameraId: f.cameraId,
+                generationId: mode === 'owner' ? randomUUID() : f.generation.workerGenerationId,
+                streamSessionId: f.generation.streamSessionId,
+              },
+              async () => true,
+            ),
+          );
+          assert.ok(!f.calls.includes('commit-resume'));
+          const [row] = await db.query(
+            'SELECT count(*) AS count FROM camera_worker_generation WHERE camera_id=$1',
+            [f.cameraId],
+          );
+          assert.equal(row.count, '1');
+        }
+      },
+    );
+    await t.test('legacy null nonstatic owner cannot use global fallback', async () => {
+      const f = await setupScenario({ dynamic: true });
+      await assert.rejects(
+        f.service.resumeAfterSourceGap(
+          {
+            cameraId: f.cameraId,
+            generationId: f.generation.workerGenerationId,
+            streamSessionId: f.generation.streamSessionId,
+          },
+          async () => true,
+        ),
+      );
+      assert.deepEqual(f.calls, []);
+    });
     await t.test(
       'canonical renewal transitions active heads/pending, accepts fresh NULL route before commit, and preserves evidence',
       async () => {

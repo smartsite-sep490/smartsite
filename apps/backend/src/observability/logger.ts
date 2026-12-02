@@ -97,9 +97,11 @@ export function createHttpLoggerOptions(config: ConfigService<BackendEnvironment
     redact: {
       paths: [
         'req.headers.authorization',
+        'req.headers["x-browser-frame-reader-secret"]',
         'req.headers.cookie',
         'res.headers["set-cookie"]',
         'headers.authorization',
+        'headers["x-browser-frame-reader-secret"]',
         'headers.cookie',
         'headers["set-cookie"]',
         'body',

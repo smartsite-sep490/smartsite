@@ -59,3 +59,12 @@ test('a new application migration is included without changing the authority pro
     assert.equal(MIGRATIONS.pop(), ApplicationOnly1800000000000);
   }
 });
+
+test('camera source assignment storage is installed by the general migration registry', () => {
+  const names = MIGRATIONS.map((migration) => migration.name);
+  for (const name of [
+    'CameraBrowserReaderAssignment1795824000001',
+    'PhysicalSourceAssignment1795824000002',
+  ])
+    assert.equal(names.filter((registered) => registered === name).length, 1);
+});

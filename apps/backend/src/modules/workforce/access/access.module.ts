@@ -11,6 +11,7 @@ import { SiteAccessSetupController } from './site-access-setup.controller.js';
 import { QrAccessController, VisitorRegistrationController } from './qr-access.controller.js';
 import { FaceGateController } from './face-gate.controller.js';
 import { FaceGateService } from './face-gate.service.js';
+import { GateAccessLogsService } from './gate-access-logs.service.js';
 
 @Module({
   imports: [
@@ -26,6 +27,12 @@ import { FaceGateService } from './face-gate.service.js';
     SiteAccessSetupController,
     FaceGateController,
   ],
-  providers: [VisitorEmailService, QrAccessService, SiteAccessSetupService, FaceGateService],
+  providers: [
+    VisitorEmailService,
+    QrAccessService,
+    SiteAccessSetupService,
+    FaceGateService,
+    GateAccessLogsService,
+  ],
 })
 export class WorkforceAccessModule {}

@@ -26,6 +26,7 @@ export interface SupervisorPorts {
   launch(context: {
     cameraId: string;
     credentialFile: string;
+    browserReaderAssignmentFile?: string;
     outboxPath: string;
   }): Promise<OwnedWorker>;
   backoff?(attempt: number, signal: AbortSignal): Promise<void>;

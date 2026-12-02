@@ -102,11 +102,7 @@ export function parseWorkerGenerationArguments(args: string[]): {
   return { cameraId, leaseMs, output, databaseIdentity, ...condition };
 }
 
-export async function deliverWorkerGeneration<T>(
-  output: string,
-  cameraId: string,
-  issue: (deliver: (credential: WorkerGenerationCredential) => Promise<void>) => Promise<T>,
-): Promise<T> {
+export async function openPrivateWorkerFile(output: string) {
   if (!path.isAbsolute(output)) throw new Error('Absolute credential output required');
   const parent = path.dirname(path.resolve(output));
   const resolved = await realpath(parent);
@@ -123,7 +119,15 @@ export async function deliverWorkerGeneration<T>(
     ((metadata.mode & 0o077) !== 0 || metadata.uid !== process.getuid?.())
   )
     throw new Error('Credential parent must be private');
-  const file = await open(output, 'wx', 0o600);
+  return open(output, 'wx', 0o600);
+}
+
+export async function deliverWorkerGeneration<T>(
+  output: string,
+  cameraId: string,
+  issue: (deliver: (credential: WorkerGenerationCredential) => Promise<void>) => Promise<T>,
+): Promise<T> {
+  const file = await openPrivateWorkerFile(output);
   let delivered = false;
   try {
     const result = await issue(async (credential) => {

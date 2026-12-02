@@ -331,8 +331,15 @@ describe('Monitor optional Evidence Drawer, Focus Escape/double-click, and raw-v
       />,
     );
 
-    // Switch to Live source video while raw media is still CONNECTING
-    fireEvent.click(screen.getByRole('button', { name: 'Live source video' }));
+    // Default Live mode while raw media is still CONNECTING never claims active AI frames/detections
+    expect(screen.getByTestId('focused-people-state').textContent).toBe(
+      'Connecting · Person count pending',
+    );
+    expect(screen.getByTestId('focused-people-state').textContent).not.toMatch(/AI frame/i);
+    expect(screen.getByTestId('focused-raw-source-notice').textContent).toContain('no AI overlays');
+
+    // Recorded source video honestly states person count is unavailable on raw source video
+    fireEvent.click(screen.getByRole('button', { name: 'Recorded source video' }));
     expect(screen.getByTestId('focused-people-state').textContent).toBe(
       'Person count unavailable on raw source video',
     );

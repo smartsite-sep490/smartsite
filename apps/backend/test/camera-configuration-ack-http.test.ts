@@ -125,3 +125,93 @@ test('configuration ACK HTTP requires both service access and one generation cre
     await app.close();
   }
 });
+
+test('assigned ACK headers route a non-static camera without falling back on partial credentials', async () => {
+  const cameraId = randomUUID(),
+    siteId = randomUUID(),
+    generationId = randomUUID(),
+    sessionId = randomUUID(),
+    secret = 's'.repeat(43),
+    token = 'assigned-ack-test';
+  const body = {
+    commandId: randomUUID(),
+    workerGenerationId: generationId,
+    streamSessionId: sessionId,
+    configurationVersion: 1,
+    bundleSha256: 'a'.repeat(64),
+    viewRevision: 1,
+    outcome: 'LOADED',
+  };
+  const hosts = [
+    { id: 'edge', label: 'Test edge', origin: 'http://127.0.0.1:62035', siteIds: [siteId] },
+  ];
+  let calls = 0;
+  const module = await Test.createTestingModule({
+    controllers: [AiConfigurationController],
+    providers: [
+      ServiceAuthGuard,
+      {
+        provide: ConfigService,
+        useValue: createTestConfig({
+          SMARTSITE_AI_SERVICE_TOKEN: token,
+          AI_CONFIGURATION_CAMERA_IDS: '',
+          SMARTSITE_AI_SOURCE_HOSTS: JSON.stringify(hosts),
+        }),
+      },
+      {
+        provide: CameraConfigurationService,
+        useValue: {
+          async acknowledgeConfigurationForCamera(
+            id: string,
+            value: string,
+            input: unknown,
+            assignment: unknown,
+          ) {
+            assert.equal(id, cameraId);
+            assert.equal(value, secret);
+            assert.deepEqual(input, body);
+            assert.deepEqual(assignment, {
+              credential: { cameraId, siteId, generationId, streamSessionId: sessionId, secret },
+              hosts,
+            });
+            calls++;
+            return { ok: true };
+          },
+        },
+      },
+    ],
+  }).compile();
+  const app = module.createNestApplication<NestExpressApplication>();
+  app.setGlobalPrefix('api/v1');
+  app.useGlobalFilters(new HttpExceptionFilter());
+  await app.listen(0, '127.0.0.1');
+  try {
+    const url =
+      (await app.getUrl()) + '/api/v1/integrations/ai/cameras/' + cameraId + '/configuration-ack';
+    const headers = {
+      'content-type': 'application/json',
+      authorization: 'Bearer ' + token,
+      'x-worker-site-id': siteId,
+      'x-worker-generation-id': generationId,
+      'x-worker-stream-session-id': sessionId,
+      'x-worker-generation-secret': secret,
+    };
+    const send = (extra: Record<string, string>) =>
+      fetch(url, { method: 'POST', headers: extra, body: JSON.stringify(body) });
+    for (const key of [
+      'x-worker-site-id',
+      'x-worker-generation-id',
+      'x-worker-stream-session-id',
+    ]) {
+      const partial: Record<string, string> = { ...headers };
+      delete partial[key];
+      assert.equal((await send(partial)).status, 401);
+    }
+    assert.equal((await send({ ...headers, authorization: 'Bearer invalid' })).status, 401);
+    assert.equal(calls, 0);
+    assert.equal((await send(headers)).status, 200);
+    assert.equal(calls, 1);
+  } finally {
+    await app.close();
+  }
+});

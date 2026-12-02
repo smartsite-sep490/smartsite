@@ -22,6 +22,25 @@ test('reconciliation does not skip due days beyond the first 500 records', async
         const batch = reads++ === 0 ? ids.slice(0, 500) : ids.slice(500);
         return batch.map((id) => ({ id, siteId: 'synthetic-site', workerId: id, scheduleId: id }));
       },
+      createQueryBuilder: () => {
+        const builder = {
+          where: () => builder,
+          andWhere: () => builder,
+          orderBy: () => builder,
+          take: () => builder,
+          getMany: async () => {
+            if (entity === WorkerScheduleEntity) return [];
+            const batch = reads++ === 0 ? ids.slice(0, 500) : ids.slice(500);
+            return batch.map((id) => ({
+              id,
+              siteId: 'synthetic-site',
+              workerId: id,
+              scheduleId: id,
+            }));
+          },
+        };
+        return builder;
+      },
     }),
     transaction: async (action: (value: EntityManager) => Promise<void>) => action(manager),
   } as unknown as DataSource;

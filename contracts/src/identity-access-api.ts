@@ -62,6 +62,17 @@ export interface FaceGateVerificationResponse {
   };
 }
 
+export interface GateAccessLogsQuery {
+  offset: number;
+  limit: number;
+}
+
+export interface GateAccessLogsResponse {
+  items: GateAccessLogResponse[];
+  /** Absent on older servers; clients must not assume another page exists. */
+  hasMore?: boolean;
+}
+
 export interface GateAccessLogResponse {
   method?: 'FACE' | 'QR';
   id: string;

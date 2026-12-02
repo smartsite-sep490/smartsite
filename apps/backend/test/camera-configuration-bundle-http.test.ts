@@ -12,6 +12,41 @@ import { ServiceAuthGuard } from '../src/modules/auth/service-auth.guard.js';
 import { HttpExceptionFilter } from '../src/common/http/http-exception.filter.js';
 import { conflict } from '../src/common/configuration/commands.js';
 import { createTestConfig } from './support/config.js';
+import type { Request, Response } from 'express';
+
+test('assigned policy reader requires all unique credential headers before conditional response', async () => {
+  const cameraId = randomUUID(),
+    siteId = randomUUID(),
+    generationId = randomUUID(),
+    sessionId = randomUUID();
+  let reads = 0;
+  const service = {
+    readAssignedPolicyConfigurationBundle: async () => {
+      reads++;
+      return { bundleSha256: 'a'.repeat(64) };
+    },
+  };
+  const controller = new AiConfigurationController(
+    service as unknown as CameraConfigurationService,
+    createTestConfig(),
+  );
+  const entries = [
+    ['x-worker-site-id', siteId],
+    ['x-worker-generation-id', generationId],
+    ['x-worker-stream-session-id', sessionId],
+    ['x-worker-generation-secret', 's'.repeat(43)],
+  ];
+  const request = (pairs: string[][]) =>
+    ({ headers: Object.fromEntries(pairs), rawHeaders: pairs.flat() }) as unknown as Request;
+  const response = { setHeader: () => {}, status: () => {} } as unknown as Response;
+  for (const pairs of [entries.slice(1), entries.slice(0, 3), [...entries, entries[0]!]])
+    await assert.rejects(
+      controller.policyConfigurationBundle(cameraId, '*', response, request(pairs)),
+    );
+  assert.equal(reads, 0);
+  await controller.policyConfigurationBundle(cameraId, '*', response, request(entries));
+  assert.equal(reads, 1);
+});
 
 test('issued bundle HTTP authorizes before conditional reads and never treats caching as worker ACK', async () => {
   const cameraId = randomUUID(),

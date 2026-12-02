@@ -105,10 +105,18 @@ it.each([null, 0, 420])(
       </QueryClientProvider>,
     );
     await userEvent.click(await screen.findByRole('button', { name: 'View details' }));
-    const label = await screen.findByText('Net Working Hours');
+    const labels = await screen.findAllByText('Working Hours');
+    const label = labels.find((element) =>
+      element.parentElement?.querySelector('.text-emerald-700'),
+    )!;
     const expected =
       confirmedMinutes === null ? '1h 0m' : confirmedMinutes === 0 ? '0h 0m' : '7h 0m';
     expect(within(label.parentElement!).getByText(expected)).toBeTruthy();
+    expect(
+      screen.getByText(confirmedMinutes === null ? `${expected}*` : expected, {
+        selector: 'td.font-bold',
+      }),
+    ).toBeTruthy();
     expect(screen.queryByText('0h 3m 42s')).toBeNull();
     expect(screen.getByText('Effective: 08:00:28 – 08:04:11')).toBeTruthy();
     expect(screen.getByText(`${confirmedMinutes === 0 ? 0 : 1} mins`)).toBeTruthy();
@@ -124,6 +132,7 @@ it.each([null, 0, 420])(
     expect(screen.getByText(`${confirmedMinutes === 0 ? 0 : 1} phút`)).toBeTruthy();
     expect(screen.queryByText(/^-\d+ phút$/)).toBeNull();
     expect(screen.getByText('Đã ghép lượt vào / ra')).toBeTruthy();
+    expect(screen.getAllByText('Giờ làm việc').length).toBeGreaterThan(0);
     expect(screen.getByText('Hiệu lực: 08:00:28 – 08:04:11')).toBeTruthy();
     expect(screen.getByText('Thực tế: 08:00:28 – 08:04:11')).toBeTruthy();
     expect(screen.queryByText('0 giờ 3 phút 42 giây')).toBeNull();

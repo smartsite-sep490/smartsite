@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   browserCameraUplinkClient,
+  BrowserCameraContinuousStreamError,
   BrowserCameraUplinkError,
+  type BrowserCameraContinuousStreamSession,
   type BrowserCameraUplinkClient,
 } from '@smartsite/api-client';
 import {
+  BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT,
+  BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
   BROWSER_CAMERA_UPLINK_DEFAULT_INTERVAL_MS,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_FRAME_BYTES,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_HEIGHT,
@@ -59,6 +63,7 @@ export interface UseBrowserCameraUplinkOptions {
 
 export interface BrowserCameraUplinkController {
   stream?: MediaStream | null;
+  transportMode?: 'idle' | 'wss' | 'http-fallback';
   transportOwned?: boolean;
   blockedByActiveCapture?: boolean;
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -78,6 +83,12 @@ export interface BrowserCameraUplinkController {
 const defaultFrameEncoder: BrowserCameraFrameEncoder = (video, limits) =>
   encodeVideoFrameToJpeg(video, limits);
 
+function nowMonotonicMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
 export function useBrowserCameraUplink({
   apiUrl,
   token,
@@ -95,7 +106,13 @@ export function useBrowserCameraUplink({
   const streamRef = useRef<MediaStream | null>(null);
   const trackEndedListenerRef = useRef<(() => void) | null>(null);
   const leaseRef = useRef<BrowserCameraUplinkStartResponse | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const httpFallbackEpochRef = useRef(0);
+  const continuousStreamRef = useRef<BrowserCameraContinuousStreamSession | null>(null);
+  const continuousLoopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const continuousUpgradeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const upgradeProbeAbortRef = useRef<AbortController | null>(null);
+  const wssSessionAbortRef = useRef<AbortController | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const generationRef = useRef(0);
   const startingRef = useRef(false);
@@ -108,6 +125,7 @@ export function useBrowserCameraUplink({
   const scopeResetNeededRef = useRef(false);
 
   const [phase, setPhase] = useState<BrowserCameraUplinkPhase>('idle');
+  const [transportMode, setTransportMode] = useState<'idle' | 'wss' | 'http-fallback'>('idle');
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [issue, setIssue] = useState<BrowserCameraUplinkIssue>(null);
   const [devices, setDevices] = useState<BrowserCameraDevice[]>([]);
@@ -135,9 +153,27 @@ export function useBrowserCameraUplink({
     };
   }, [supported, canWrite, cameraInactive]);
   const clearTimerAndAbort = useCallback(() => {
+    httpFallbackEpochRef.current += 1;
     if (timerRef.current !== null) {
-      clearInterval(timerRef.current);
+      clearTimeout(timerRef.current);
       timerRef.current = null;
+    }
+    if (continuousLoopTimerRef.current !== null) {
+      clearTimeout(continuousLoopTimerRef.current);
+      continuousLoopTimerRef.current = null;
+    }
+    if (continuousUpgradeTimerRef.current !== null) {
+      clearTimeout(continuousUpgradeTimerRef.current);
+      continuousUpgradeTimerRef.current = null;
+    }
+    upgradeProbeAbortRef.current?.abort();
+    upgradeProbeAbortRef.current = null;
+    wssSessionAbortRef.current?.abort();
+    wssSessionAbortRef.current = null;
+    if (continuousStreamRef.current) {
+      const activeStream = continuousStreamRef.current;
+      continuousStreamRef.current = null;
+      activeStream.close();
     }
     abortRef.current?.abort();
     abortRef.current = null;
@@ -196,6 +232,7 @@ export function useBrowserCameraUplink({
       const activeLease = leaseRef.current;
       leaseRef.current = null;
       sequenceRef.current = 0;
+      setTransportMode('idle');
 
       const deferStoppedPhase = Boolean(nextPhase === 'stopped' && !keepalive && activeLease);
       if (nextPhase && !deferStoppedPhase) {
@@ -329,6 +366,7 @@ export function useBrowserCameraUplink({
             clearTimerAndAbort();
             releaseLocalMedia();
             leaseRef.current = null;
+            setTransportMode('idle');
             setPhase('revoked');
             setIssue(null);
             onRevoked();
@@ -344,7 +382,7 @@ export function useBrowserCameraUplink({
           }
           if (err.code === 'RATE_LIMITED' || err.status === 429) {
             setIssue('RATE_LIMITED');
-            return;
+            return true;
           }
         }
         setIssue('UPLOAD_FAILED');
@@ -381,6 +419,7 @@ export function useBrowserCameraUplink({
     leaseRef.current = null;
     sequenceRef.current = 0;
 
+    setTransportMode('idle');
     setPhase('starting');
     setIssue(null);
     setFramesUploaded(0);
@@ -521,11 +560,483 @@ export function useBrowserCameraUplink({
       setPhase('uploading');
       setIssue(null);
 
-      // Push first frame immediately, then maintain bounded cadence with 1-in-flight backpressure.
-      void pushSingleFrame(generation, started);
-      timerRef.current = setInterval(() => {
-        void pushSingleFrame(generation, started);
-      }, effectiveInterval);
+      const startHttpFallback = () => {
+        if (
+          generation !== generationRef.current ||
+          leaseRef.current?.leaseId !== started.leaseId ||
+          !eligibleRef.current
+        ) {
+          return;
+        }
+        if (continuousLoopTimerRef.current !== null) {
+          clearTimeout(continuousLoopTimerRef.current);
+          continuousLoopTimerRef.current = null;
+        }
+        wssSessionAbortRef.current?.abort();
+        wssSessionAbortRef.current = null;
+        if (continuousStreamRef.current) {
+          const oldStream = continuousStreamRef.current;
+          continuousStreamRef.current = null;
+          oldStream.close();
+        }
+        const fallbackEpoch = ++httpFallbackEpochRef.current;
+        if (timerRef.current !== null) {
+          clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
+        abortRef.current?.abort();
+        abortRef.current = null;
+        inFlightRef.current = false;
+        setTransportMode('http-fallback');
+        setIntervalMs(effectiveInterval);
+        const isCurrentHttpFallback = () =>
+          generation === generationRef.current &&
+          leaseRef.current?.leaseId === started.leaseId &&
+          continuousStreamRef.current === null &&
+          fallbackEpoch === httpFallbackEpochRef.current &&
+          eligibleRef.current;
+        const captureNext = async () => {
+          if (!isCurrentHttpFallback()) return;
+          const captureStartedAt = performance.now();
+          // Keep counting missed capture slots while I/O is pending, without queuing frames.
+          const countMissedSlot = () => {
+            if (!isCurrentHttpFallback()) return;
+            setFramesDropped((count) => count + 1);
+            timerRef.current = setTimeout(countMissedSlot, effectiveInterval);
+          };
+          timerRef.current = setTimeout(countMissedSlot, effectiveInterval);
+          const rateLimited = await pushSingleFrame(generation, started);
+          if (!isCurrentHttpFallback()) return;
+          if (timerRef.current !== null) {
+            clearTimeout(timerRef.current);
+            timerRef.current = null;
+          }
+          // Slow uploads resume with a fresh capture; a 429 retains a full cadence cooldown.
+          const delay = rateLimited
+            ? effectiveInterval
+            : Math.ceil(Math.max(0, effectiveInterval - (performance.now() - captureStartedAt)));
+          timerRef.current = setTimeout(() => {
+            void captureNext();
+          }, delay);
+        };
+        void captureNext();
+      };
+
+      const handleContinuousStreamFailure = async (
+        err: unknown,
+        options: {
+          retryAttempt?: number;
+          activeSession?: BrowserCameraContinuousStreamSession;
+        } = {},
+      ) => {
+        if (generation !== generationRef.current) return;
+        if (options.activeSession && continuousStreamRef.current !== options.activeSession) {
+          return;
+        }
+        if (err instanceof BrowserCameraContinuousStreamError) {
+          if (err.code === 'UNAUTHORIZED' || err.code === 'FORBIDDEN' || err.code === 'REVOKED') {
+            generationRef.current += 1;
+            startingRef.current = false;
+            clearTimerAndAbort();
+            releaseLocalMedia();
+            leaseRef.current = null;
+            setTransportMode('idle');
+            setPhase('revoked');
+            setIssue(null);
+            onRevoked();
+            return;
+          }
+          if (err.code === 'LEASE_HELD') {
+            await teardownAndNotifyStop('CLIENT_ERROR', false, 'lease-held', 'LEASE_HELD');
+            return;
+          }
+          if (err.code === 'LEASE_EXPIRED' || err.code === 'LEASE_NOT_FOUND') {
+            await teardownAndNotifyStop('CLIENT_ERROR', false, 'error', 'LEASE_EXPIRED');
+            return;
+          }
+          if (err.code === 'CLOSED') {
+            return;
+          }
+        }
+        if (options.activeSession) {
+          options.activeSession.close();
+          if (continuousStreamRef.current === options.activeSession) {
+            continuousStreamRef.current = null;
+          }
+        }
+        startHttpFallback();
+        if (
+          options.retryAttempt !== undefined &&
+          (err instanceof BrowserCameraContinuousStreamError
+            ? err.code === 'CONTINUOUS_INGEST_UNAVAILABLE' ||
+              err.code === 'NETWORK_ERROR' ||
+              err.code === 'UNAVAILABLE'
+            : true)
+        ) {
+          scheduleUpgradeRetry(options.retryAttempt);
+        }
+      };
+
+      const makeRemoteCloseHandler = (
+        getSession: () => BrowserCameraContinuousStreamSession | null,
+      ) => {
+        return (closeErr: BrowserCameraContinuousStreamError) => {
+          const activeSession = getSession();
+          if (
+            generation !== generationRef.current ||
+            leaseRef.current?.leaseId !== started.leaseId ||
+            (activeSession !== null && continuousStreamRef.current !== activeSession)
+          ) {
+            return;
+          }
+          if (continuousLoopTimerRef.current !== null) {
+            clearTimeout(continuousLoopTimerRef.current);
+            continuousLoopTimerRef.current = null;
+          }
+          void handleContinuousStreamFailure(closeErr, {
+            retryAttempt: 0,
+            activeSession: activeSession ?? undefined,
+          });
+        };
+      };
+
+      const startContinuousWssLoop = (session: BrowserCameraContinuousStreamSession) => {
+        if (
+          generation !== generationRef.current ||
+          leaseRef.current?.leaseId !== started.leaseId ||
+          !eligibleRef.current
+        ) {
+          session.close();
+          return;
+        }
+        httpFallbackEpochRef.current += 1;
+        if (timerRef.current !== null) {
+          clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
+        if (continuousUpgradeTimerRef.current !== null) {
+          clearTimeout(continuousUpgradeTimerRef.current);
+          continuousUpgradeTimerRef.current = null;
+        }
+        upgradeProbeAbortRef.current?.abort();
+        upgradeProbeAbortRef.current = null;
+        // Abort any in-flight HTTP POST /frames upload before taking over on WSS so
+        // late HTTP uploads cannot race with WSS or write stale Postgres JPEGs.
+        abortRef.current?.abort();
+        abortRef.current = null;
+        inFlightRef.current = false;
+
+        wssSessionAbortRef.current?.abort();
+        const sessionController = new AbortController();
+        wssSessionAbortRef.current = sessionController;
+
+        continuousStreamRef.current = session;
+        setTransportMode('wss');
+        const maxInFlight = Math.min(
+          BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT,
+          Math.max(1, session.ready.maxInFlight ?? 1),
+        );
+        let currentIntervalMs = Math.max(
+          BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
+          session.ready.targetIntervalMs,
+        );
+        setIntervalMs(currentIntervalMs);
+
+        let nextTickDeadlineMs = nowMonotonicMs();
+        let lastDispatchedAtMs = 0;
+        let droppedWhileFull = false;
+        let sessionFailed = false;
+        let inFlightCount = 0;
+        let encoding = false;
+        let lastCapturedAtMs = 0;
+        let sessionCanvas: HTMLCanvasElement | null = null;
+
+        const isCurrentSession = () =>
+          !sessionFailed &&
+          generation === generationRef.current &&
+          !sessionController.signal.aborted &&
+          leaseRef.current?.leaseId === started.leaseId &&
+          continuousStreamRef.current === session &&
+          eligibleRef.current;
+
+        const scheduleNextTick = (delayMs: number) => {
+          if (!isCurrentSession()) return;
+          if (continuousLoopTimerRef.current !== null) {
+            clearTimeout(continuousLoopTimerRef.current);
+          }
+          continuousLoopTimerRef.current = setTimeout(
+            () => {
+              continuousLoopTimerRef.current = null;
+              void runOneWssTick();
+            },
+            Math.max(0, Math.ceil(delayMs)),
+          );
+        };
+
+        const handleSessionError = async (wssErr: unknown) => {
+          if (
+            sessionFailed ||
+            generation !== generationRef.current ||
+            sessionController.signal.aborted
+          ) {
+            return;
+          }
+          sessionFailed = true;
+          if (continuousLoopTimerRef.current !== null) {
+            clearTimeout(continuousLoopTimerRef.current);
+            continuousLoopTimerRef.current = null;
+          }
+          if (wssSessionAbortRef.current === sessionController) {
+            wssSessionAbortRef.current = null;
+          }
+          sessionController.abort();
+          await handleContinuousStreamFailure(wssErr, {
+            retryAttempt: 0,
+            activeSession: session,
+          });
+        };
+
+        const runOneWssTick = async () => {
+          if (!isCurrentSession()) return;
+          if (session.closed) {
+            await handleSessionError(
+              session.closeError ??
+                new BrowserCameraContinuousStreamError(
+                  'CONTINUOUS_INGEST_UNAVAILABLE',
+                  'Continuous ingest stream closed',
+                ),
+            );
+            return;
+          }
+
+          const tickStartMs = nowMonotonicMs();
+          nextTickDeadlineMs =
+            tickStartMs - nextTickDeadlineMs > currentIntervalMs
+              ? tickStartMs + currentIntervalMs
+              : nextTickDeadlineMs + currentIntervalMs;
+
+          // Strict latest-only backpressure: never queue old bitmaps/JPEGs when the
+          // bounded in-flight window (1..3) or single-canvas encoder is saturated.
+          if (encoding || inFlightCount >= maxInFlight) {
+            droppedWhileFull = true;
+            setFramesDropped((count) => count + 1);
+            scheduleNextTick(nextTickDeadlineMs - nowMonotonicMs());
+            return;
+          }
+          const activeVideo = videoRef.current;
+          if (!activeVideo) return;
+
+          encoding = true;
+          let encoded: EncodedBrowserFrame;
+          try {
+            if (!sessionCanvas && typeof document !== 'undefined') {
+              sessionCanvas = document.createElement('canvas');
+            }
+            const maxBytes = Math.min(started.maxFrameBytes, session.ready.maxFrameBytes);
+            encoded =
+              frameEncoder === defaultFrameEncoder
+                ? await encodeVideoFrameToJpeg(activeVideo, {
+                    maxWidth: started.maxWidth,
+                    maxHeight: started.maxHeight,
+                    maxBytes,
+                    canvas: sessionCanvas ?? undefined,
+                  })
+                : await frameEncoder(activeVideo, {
+                    maxWidth: started.maxWidth,
+                    maxHeight: started.maxHeight,
+                    maxBytes,
+                  });
+          } catch (encodeErr) {
+            if (!isCurrentSession()) return;
+            if (encodeErr instanceof BrowserCameraCaptureError) {
+              if (encodeErr.code === 'FRAME_TOO_LARGE') {
+                setIssue('FRAME_TOO_LARGE');
+              } else if (encodeErr.code !== 'VIDEO_NOT_READY') {
+                setIssue('UPLOAD_FAILED');
+              }
+              scheduleNextTick(nextTickDeadlineMs - nowMonotonicMs());
+              return;
+            }
+            await handleSessionError(encodeErr);
+            return;
+          } finally {
+            encoding = false;
+          }
+
+          if (!isCurrentSession()) return;
+          if (inFlightCount >= maxInFlight) {
+            droppedWhileFull = true;
+            setFramesDropped((count) => count + 1);
+            scheduleNextTick(nextTickDeadlineMs - nowMonotonicMs());
+            return;
+          }
+
+          const nextSeq = sequenceRef.current + 1;
+          sequenceRef.current = nextSeq;
+          const capturedMs = Math.max(Date.now(), lastCapturedAtMs);
+          lastCapturedAtMs = capturedMs;
+          inFlightCount += 1;
+          lastDispatchedAtMs = nowMonotonicMs();
+          droppedWhileFull = false;
+
+          void session
+            .sendFrame(
+              {
+                sequence: nextSeq,
+                capturedAt: new Date(capturedMs).toISOString(),
+                width: encoded.width,
+                height: encoded.height,
+                jpegBytes: encoded.jpegBytes,
+              },
+              sessionController.signal,
+            )
+            .then(
+              (ack) => {
+                inFlightCount = Math.max(0, inFlightCount - 1);
+                if (!isCurrentSession()) return;
+                const nextInterval = Math.max(
+                  BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
+                  ack.recommendedIntervalMs,
+                );
+                currentIntervalMs = nextInterval;
+                setFramesUploaded((prev) => Math.max(prev, ack.sequence));
+                setLastAcceptedAt(ack.receivedAt);
+                setIntervalMs(nextInterval);
+                setIssue((current) =>
+                  current === 'RATE_LIMITED' ||
+                  current === 'FRAME_TOO_LARGE' ||
+                  current === 'UPLOAD_FAILED'
+                    ? null
+                    : current,
+                );
+                // When a slot frees after saturation, capture a fresh frame without
+                // bursting faster than currentIntervalMs.
+                if (droppedWhileFull && !encoding && inFlightCount < maxInFlight) {
+                  const elapsedSinceDispatch = nowMonotonicMs() - lastDispatchedAtMs;
+                  const wakeDelay = Math.max(0, currentIntervalMs - elapsedSinceDispatch);
+                  nextTickDeadlineMs = nowMonotonicMs() + wakeDelay;
+                  scheduleNextTick(wakeDelay);
+                }
+              },
+              (wssErr) => {
+                inFlightCount = Math.max(0, inFlightCount - 1);
+                void handleSessionError(wssErr);
+              },
+            );
+
+          // Pipeline next tick immediately without awaiting this frame's WAN ACK.
+          scheduleNextTick(nextTickDeadlineMs - nowMonotonicMs());
+        };
+
+        void runOneWssTick();
+      };
+
+      const scheduleUpgradeRetry = (attempt: number) => {
+        if (
+          attempt >= 3 ||
+          typeof client.openContinuousStream !== 'function' ||
+          generation !== generationRef.current ||
+          leaseRef.current?.leaseId !== started.leaseId ||
+          !eligibleRef.current
+        ) {
+          return;
+        }
+        if (continuousUpgradeTimerRef.current !== null) {
+          clearTimeout(continuousUpgradeTimerRef.current);
+        }
+        const delayMs = 5_000 * 2 ** attempt;
+        continuousUpgradeTimerRef.current = setTimeout(() => {
+          continuousUpgradeTimerRef.current = null;
+          if (
+            generation !== generationRef.current ||
+            leaseRef.current?.leaseId !== started.leaseId ||
+            continuousStreamRef.current !== null ||
+            !eligibleRef.current ||
+            typeof client.openContinuousStream !== 'function'
+          ) {
+            return;
+          }
+          const probeController = new AbortController();
+          upgradeProbeAbortRef.current?.abort();
+          upgradeProbeAbortRef.current = probeController;
+          let upgradedSession: BrowserCameraContinuousStreamSession | null = null;
+          void client
+            .openContinuousStream(
+              apiUrl,
+              token,
+              siteId,
+              cameraId,
+              started.leaseId,
+              probeController.signal,
+              makeRemoteCloseHandler(() => upgradedSession),
+            )
+            .then(
+              (session) => {
+                if (upgradeProbeAbortRef.current === probeController) {
+                  upgradeProbeAbortRef.current = null;
+                }
+                upgradedSession = session;
+                if (
+                  generation !== generationRef.current ||
+                  probeController.signal.aborted ||
+                  leaseRef.current?.leaseId !== started.leaseId ||
+                  !eligibleRef.current
+                ) {
+                  session.close();
+                  return;
+                }
+                startContinuousWssLoop(session);
+              },
+              (probeErr) => {
+                if (upgradeProbeAbortRef.current === probeController) {
+                  upgradeProbeAbortRef.current = null;
+                }
+                if (generation !== generationRef.current || probeController.signal.aborted) return;
+                void handleContinuousStreamFailure(probeErr, { retryAttempt: attempt + 1 });
+              },
+            );
+        }, delayMs);
+      };
+
+      if (typeof client.openContinuousStream === 'function') {
+        const wsConnectController = new AbortController();
+        abortRef.current = wsConnectController;
+        let initialSession: BrowserCameraContinuousStreamSession | null = null;
+        try {
+          const session = await client.openContinuousStream(
+            apiUrl,
+            token,
+            siteId,
+            cameraId,
+            started.leaseId,
+            wsConnectController.signal,
+            makeRemoteCloseHandler(() => initialSession),
+          );
+          initialSession = session;
+          if (abortRef.current === wsConnectController) {
+            abortRef.current = null;
+          }
+          if (
+            generation !== generationRef.current ||
+            wsConnectController.signal.aborted ||
+            !eligibleRef.current
+          ) {
+            session.close();
+            return;
+          }
+          startContinuousWssLoop(session);
+        } catch (wsErr) {
+          if (abortRef.current === wsConnectController) {
+            abortRef.current = null;
+          }
+          if (generation !== generationRef.current || wsConnectController.signal.aborted) {
+            return;
+          }
+          await handleContinuousStreamFailure(wsErr, { retryAttempt: 0 });
+        }
+      } else {
+        startHttpFallback();
+      }
     } catch (err) {
       if (abortRef.current && generation === generationRef.current) {
         abortRef.current = null;
@@ -535,6 +1046,7 @@ export function useBrowserCameraUplink({
       clearTimerAndAbort();
       releaseLocalMedia();
       leaseRef.current = null;
+      setTransportMode('idle');
 
       if (err instanceof BrowserCameraCaptureError) {
         setPhase('error');
@@ -578,6 +1090,7 @@ export function useBrowserCameraUplink({
     canWrite,
     clearTimerAndAbort,
     client,
+    frameEncoder,
     onRevoked,
     pushSingleFrame,
     releaseLocalMedia,
@@ -623,6 +1136,7 @@ export function useBrowserCameraUplink({
       scopeResetNeededRef.current = false;
       void Promise.resolve().then(() => {
         setStream(null);
+        setTransportMode('idle');
         setPhase((current) =>
           current === 'starting' || current === 'uploading' || current === 'stopping'
             ? 'stopped'
@@ -636,10 +1150,28 @@ export function useBrowserCameraUplink({
       const wasActive =
         leaseRef.current !== null || streamRef.current !== null || startingRef.current;
       generationRef.current += 1;
+      httpFallbackEpochRef.current += 1;
       startingRef.current = false;
       if (timerRef.current !== null) {
-        clearInterval(timerRef.current);
+        clearTimeout(timerRef.current);
         timerRef.current = null;
+      }
+      if (continuousLoopTimerRef.current !== null) {
+        clearTimeout(continuousLoopTimerRef.current);
+        continuousLoopTimerRef.current = null;
+      }
+      if (continuousUpgradeTimerRef.current !== null) {
+        clearTimeout(continuousUpgradeTimerRef.current);
+        continuousUpgradeTimerRef.current = null;
+      }
+      upgradeProbeAbortRef.current?.abort();
+      upgradeProbeAbortRef.current = null;
+      wssSessionAbortRef.current?.abort();
+      wssSessionAbortRef.current = null;
+      if (continuousStreamRef.current) {
+        const activeStream = continuousStreamRef.current;
+        continuousStreamRef.current = null;
+        activeStream.close();
       }
       abortRef.current?.abort();
       abortRef.current = null;
@@ -700,6 +1232,7 @@ export function useBrowserCameraUplink({
 
   return {
     stream,
+    transportMode,
     videoRef,
     phase: effectivePhase,
     issue: effectiveIssue,

@@ -29,7 +29,8 @@
     "./camera-observation-zones": "./dist/camera-observation-zones.js",
     "./ppe-items": "./dist/ppe-items.js",
     "./safety-identification": "./dist/safety-identification-api.js",
-    "./browser-camera-uplink": "./dist/browser-camera-uplink.js"
+    "./browser-camera-uplink": "./dist/browser-camera-uplink.js",
+    "./browser-worker-control": "./dist/browser-worker-control.js"
   },
   "types": "./dist/index.d.ts",
   "scripts": {

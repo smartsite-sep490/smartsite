@@ -220,8 +220,25 @@ export type {
 export type { TrackedEpisodeMediaResult } from './tracked-episode-media-response';
 export { readRecordedCameraVideo, MAX_RECORDED_VIDEO_BYTES } from './management';
 export type { RecordedCameraVideoOptions } from './management';
-export type { CameraMediaFrame } from '@smartsite/contracts/camera-preview';
-export type { CameraVideoStreamOptions } from './camera-media-stream';
+export type {
+  CameraMediaFrame,
+  CameraOverlayMetadataFrame,
+  CameraOverlayMetadataVersion,
+  CameraMediaStreamPacket,
+} from '@smartsite/contracts/camera-preview';
+export { CAMERA_OVERLAY_METADATA_VERSION } from '@smartsite/contracts/camera-preview';
+export {
+  MAX_CAMERA_STREAM_LINE_BYTES,
+  MAX_CAMERA_OVERLAY_METADATA_LINE_BYTES,
+  createCameraMediaStreamValidationState,
+  validateCameraMediaFrameEnvelope,
+  validateCameraOverlayMetadataEnvelope,
+  processCameraMediaNdjsonStream,
+} from './camera-media-stream';
+export type {
+  CameraVideoStreamOptions,
+  CameraMediaStreamValidationState,
+} from './camera-media-stream';
 
 export { isShiftStarted } from '@smartsite/contracts/management';
 export type {
@@ -245,6 +262,18 @@ export type {
   BrowserCameraUplinkFrameUpload,
   BrowserCameraUplinkStopOptions,
 } from './browser-camera-uplink';
+export {
+  buildBrowserCameraContinuousStreamUrl,
+  openBrowserCameraContinuousStream,
+  BrowserCameraContinuousStreamError,
+} from './browser-camera-continuous-stream';
+export type {
+  BrowserCameraContinuousStreamErrorCode,
+  BrowserCameraContinuousStreamSession,
+  BrowserCameraContinuousWebSocketFactory,
+  BrowserCameraContinuousWebSocketLike,
+  OpenBrowserCameraContinuousStreamOptions,
+} from './browser-camera-continuous-stream';
 export type { SourceActivationResult } from '@smartsite/contracts';
 export type {
   CameraSourceClient,

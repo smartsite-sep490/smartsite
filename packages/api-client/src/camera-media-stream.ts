@@ -1,31 +1,149 @@
-import { parseCameraMediaFrame, type CameraMediaFrame } from '@smartsite/contracts/camera-preview';
+import {
+  CAMERA_OVERLAY_METADATA_VERSION,
+  MAX_CAMERA_MEDIA_FRAME_BYTES,
+  MAX_CAMERA_OVERLAY_METADATA_BYTES,
+  parseOptInCameraMediaStreamPayload,
+  parseOptInOverlayMetadataVersion,
+  type CameraMediaFrame,
+  type CameraMediaStreamPacket,
+  type CameraOverlayMetadataFrame,
+  type CameraOverlayMetadataVersion,
+} from '@smartsite/contracts/camera-preview';
 import { ApiError } from './errors';
 
-export const MAX_CAMERA_STREAM_LINE_BYTES = 262144; // 262,144 bytes = 256 KB max NDJSON line
+export const MAX_CAMERA_STREAM_LINE_BYTES = MAX_CAMERA_MEDIA_FRAME_BYTES; // 262,144 bytes = 256 KB max NDJSON line
+export const MAX_CAMERA_OVERLAY_METADATA_LINE_BYTES = MAX_CAMERA_OVERLAY_METADATA_BYTES; // 32,768 bytes = 32 KiB max overlay line
+const MAX_RETAINED_RAW_IDENTITIES = 64;
+const RFC3339_TIMESTAMP =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-](\d{2}):(\d{2}))$/;
 
 export interface CameraVideoStreamOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
   expectedCameraExternalId?: string;
   now?: () => number;
+  /**
+   * Explicit opt-in overlay metadata version (`1`).
+   * Omit (`undefined`) to preserve legacy raw-only `media-frame` behavior.
+   */
+  overlayMetadataVersion?: CameraOverlayMetadataVersion;
+  /** Separate callback for validated pixel-free `overlay-metadata` packets when opted in. */
+  onOverlayMetadata?: (frame: CameraOverlayMetadataFrame) => void;
 }
 
 export interface CameraMediaStreamValidationState {
   currentSessionId: string | null;
   lastSequenceNumber: bigint;
+  expectedCameraExternalId?: string | null;
+  lastCapturedAtMicros?: bigint | null;
+  lastOverlaySequenceNumber?: bigint;
+  lastOverlayCapturedAtMicros?: bigint | null;
+  rawFrameCapturedAtBySequence?: Map<bigint, bigint>;
 }
 
 export function createCameraMediaStreamValidationState(): CameraMediaStreamValidationState {
   return {
     currentSessionId: null,
     lastSequenceNumber: -1n,
+    expectedCameraExternalId: null,
+    lastCapturedAtMicros: null,
+    lastOverlaySequenceNumber: -1n,
+    lastOverlayCapturedAtMicros: null,
+    rawFrameCapturedAtBySequence: new Map(),
+  };
+}
+
+/** Validates explicit opt-in stream options fail-closed before issuing any HTTP request. */
+export function resolveStreamOverlayMetadataVersion(
+  options?: Pick<CameraVideoStreamOptions, 'overlayMetadataVersion' | 'onOverlayMetadata'>,
+): CameraOverlayMetadataVersion | null {
+  if (options?.onOverlayMetadata !== undefined && typeof options.onOverlayMetadata !== 'function') {
+    throw new TypeError('onOverlayMetadata must be a function when specified.');
+  }
+  const version = options?.overlayMetadataVersion;
+  if (version === undefined) {
+    return null;
+  }
+  if (typeof version !== 'number') {
+    throw new RangeError('overlayMetadataVersion must be 1 when specified.');
+  }
+  try {
+    return parseOptInOverlayMetadataVersion(version);
+  } catch {
+    throw new RangeError('overlayMetadataVersion must be 1 when specified.');
+  }
+}
+
+function parseTimestampEpoch(
+  capturedAt: string,
+  label: string,
+): { capturedMs: number; epochMicros: bigint } {
+  const capturedMs = Date.parse(capturedAt);
+  const match = RFC3339_TIMESTAMP.exec(capturedAt);
+  if (!Number.isFinite(capturedMs) || !match) {
+    throw new ApiError('invalid-response', `${label} has an invalid capturedAt timestamp.`);
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const utc = Date.UTC(year, month - 1, day, hour, minute, second);
+  let offsetMinutes = 0;
+  const tz = match[8]!;
+  if (tz !== 'Z') {
+    const tzHours = Number(match[9]);
+    const tzMinutes = Number(match[10]);
+    offsetMinutes = (tz.startsWith('-') ? -1 : 1) * (tzHours * 60 + tzMinutes);
+  }
+  const epochMs = BigInt(utc) - BigInt(offsetMinutes) * 60_000n;
+  const micros = BigInt((match[7] ?? '').padEnd(6, '0'));
+  return { capturedMs, epochMicros: epochMs * 1000n + micros };
+}
+
+function validateCommonScopeAndFreshness(
+  packet: Pick<CameraMediaFrame | CameraOverlayMetadataFrame, 'cameraExternalId' | 'capturedAt'>,
+  state: CameraMediaStreamValidationState,
+  label: string,
+  options?: {
+    expectedCameraExternalId?: string;
+    now?: () => number;
+  },
+): { capturedMs: number; epochMicros: bigint; cameraExternalId: string } {
+  const expectedCamera =
+    options?.expectedCameraExternalId ?? state.expectedCameraExternalId ?? null;
+  if (expectedCamera !== null && packet.cameraExternalId !== expectedCamera) {
+    throw new ApiError(
+      'invalid-response',
+      `Camera external ID mismatch: expected '${expectedCamera}', got '${packet.cameraExternalId}'.`,
+    );
+  }
+
+  const { capturedMs, epochMicros } = parseTimestampEpoch(packet.capturedAt, label);
+  const currentTime = options?.now ? options.now() : Date.now();
+  const ageMs = currentTime - capturedMs;
+  if (ageMs >= 2000) {
+    throw new ApiError('invalid-response', `${label} is stale (${ageMs}ms old >= 2000ms limit).`);
+  }
+  const futureMs = capturedMs - currentTime;
+  if (futureMs > 1000) {
+    throw new ApiError(
+      'invalid-response',
+      `${label} timestamp is too far in the future (${futureMs}ms > 1000ms limit).`,
+    );
+  }
+  return {
+    capturedMs,
+    epochMicros,
+    cameraExternalId: expectedCamera ?? packet.cameraExternalId,
   };
 }
 
 /**
  * Validates a parsed CameraMediaFrame according to strict client-side streaming constraints:
- * 1. Matches expected camera external ID if provided.
- * 2. Monotonic sequence within the same stream session; resets sequence tracking when sessionId changes.
+ * 1. Matches expected camera external ID if provided (or established on this stream).
+ * 2. Monotonic sequence within the same stream session; resets session/overlay baselines when sessionId changes.
  * 3. Freshness: frame age must be < 2000ms (age >= 2000ms is rejected) and future timestamps <= 1000ms.
  */
 export function validateCameraMediaFrameEnvelope(
@@ -36,44 +154,19 @@ export function validateCameraMediaFrameEnvelope(
     now?: () => number;
   },
 ): CameraMediaFrame {
-  // 1. External ID check
-  if (
-    options?.expectedCameraExternalId !== undefined &&
-    frame.cameraExternalId !== options.expectedCameraExternalId
-  ) {
-    throw new ApiError(
-      'invalid-response',
-      `Camera external ID mismatch: expected '${options.expectedCameraExternalId}', got '${frame.cameraExternalId}'.`,
-    );
-  }
+  const { epochMicros, cameraExternalId } = validateCommonScopeAndFreshness(
+    frame,
+    state,
+    'Camera media frame',
+    options,
+  );
 
-  // 2. Timestamp freshness validation (age < 2000ms, future <= 1000ms; age >= 2000 is rejected)
-  const currentTime = options?.now ? options.now() : Date.now();
-  const capturedTime = Date.parse(frame.capturedAt);
-  if (!Number.isFinite(capturedTime)) {
-    throw new ApiError(
-      'invalid-response',
-      'Camera media frame has an invalid capturedAt timestamp.',
-    );
-  }
-  const ageMs = currentTime - capturedTime;
-  if (ageMs >= 2000) {
-    throw new ApiError(
-      'invalid-response',
-      `Camera media frame is stale (${ageMs}ms old >= 2000ms limit).`,
-    );
-  }
-  const futureMs = capturedTime - currentTime;
-  if (futureMs > 1000) {
-    throw new ApiError(
-      'invalid-response',
-      `Camera media frame timestamp is too far in the future (${futureMs}ms > 1000ms limit).`,
-    );
-  }
-
-  // 3. Monotonic sequence number validation per stream session
   const seq = BigInt(frame.sequenceNumber);
-  if (frame.sessionId === state.currentSessionId) {
+  const sameSession =
+    state.currentSessionId !== null &&
+    frame.sessionId.toLowerCase() === state.currentSessionId.toLowerCase();
+
+  if (sameSession) {
     if (seq <= state.lastSequenceNumber) {
       throw new ApiError(
         'invalid-response',
@@ -81,19 +174,137 @@ export function validateCameraMediaFrameEnvelope(
       );
     }
     state.lastSequenceNumber = seq;
+    state.lastCapturedAtMicros = epochMicros;
   } else {
-    // New stream session detected: reset sequence baseline
     state.currentSessionId = frame.sessionId;
     state.lastSequenceNumber = seq;
+    state.lastCapturedAtMicros = epochMicros;
+    state.lastOverlaySequenceNumber = -1n;
+    state.lastOverlayCapturedAtMicros = null;
+    state.rawFrameCapturedAtBySequence = new Map();
+  }
+
+  state.expectedCameraExternalId = cameraExternalId;
+  const history = state.rawFrameCapturedAtBySequence ?? new Map<bigint, bigint>();
+  state.rawFrameCapturedAtBySequence = history;
+  history.set(seq, epochMicros);
+  while (history.size > MAX_RETAINED_RAW_IDENTITIES) {
+    const oldestKey = history.keys().next().value;
+    if (oldestKey === undefined) break;
+    history.delete(oldestKey);
   }
 
   return frame;
 }
 
 /**
+ * Validates an opt-in pixel-free CameraOverlayMetadataFrame against the active raw stream scope:
+ * 1. Enforces identical cameraExternalId and active sessionId (never precedes raw or cross-session).
+ * 2. Rejects overlay sequences ahead of latest raw frame, duplicate, or regressing in-session.
+ * 3. Rejects stale/future timestamps, timestamps ahead of raw, or mismatched capturedAt for retained raw sequence.
+ */
+export function validateCameraOverlayMetadataEnvelope(
+  metadata: CameraOverlayMetadataFrame,
+  state: CameraMediaStreamValidationState,
+  options?: {
+    expectedCameraExternalId?: string;
+    now?: () => number;
+  },
+): CameraOverlayMetadataFrame {
+  const { epochMicros, cameraExternalId } = validateCommonScopeAndFreshness(
+    metadata,
+    state,
+    'Overlay metadata frame',
+    options,
+  );
+
+  if (state.currentSessionId === null || state.lastSequenceNumber < 0n) {
+    throw new ApiError(
+      'invalid-response',
+      'Overlay metadata arrived before an active raw stream session.',
+    );
+  }
+  if (metadata.sessionId.toLowerCase() !== state.currentSessionId.toLowerCase()) {
+    throw new ApiError(
+      'invalid-response',
+      `Overlay metadata session mismatch: expected '${state.currentSessionId}', got '${metadata.sessionId}'.`,
+    );
+  }
+
+  const seq = BigInt(metadata.sequenceNumber);
+  if (seq > state.lastSequenceNumber) {
+    throw new ApiError(
+      'invalid-response',
+      `Overlay metadata sequence ${seq} is ahead of raw video stream (${state.lastSequenceNumber}).`,
+    );
+  }
+  const lastOverlaySeq = state.lastOverlaySequenceNumber ?? -1n;
+  if (seq <= lastOverlaySeq) {
+    throw new ApiError(
+      'invalid-response',
+      `Stale or duplicate overlay metadata sequence in session '${metadata.sessionId}': received ${seq} <= previous ${lastOverlaySeq}.`,
+    );
+  }
+
+  if (state.lastCapturedAtMicros != null && epochMicros > state.lastCapturedAtMicros) {
+    throw new ApiError(
+      'invalid-response',
+      'Overlay metadata capturedAt is ahead of raw video stream.',
+    );
+  }
+  if (
+    state.lastOverlayCapturedAtMicros != null &&
+    epochMicros < state.lastOverlayCapturedAtMicros
+  ) {
+    throw new ApiError(
+      'invalid-response',
+      'Overlay metadata capturedAt regressed behind previous overlay frame.',
+    );
+  }
+
+  const history = state.rawFrameCapturedAtBySequence;
+  if (history) {
+    const exactRawMicros = history.get(seq);
+    if (exactRawMicros !== undefined && epochMicros !== exactRawMicros) {
+      throw new ApiError(
+        'invalid-response',
+        'Overlay metadata capturedAt does not match raw frame sequence identity.',
+      );
+    }
+    for (const [rawSeq, rawMicros] of history) {
+      if (seq > rawSeq && epochMicros < rawMicros) {
+        throw new ApiError(
+          'invalid-response',
+          'Overlay metadata capturedAt regressed relative to an earlier raw frame.',
+        );
+      }
+      if (seq < rawSeq && epochMicros > rawMicros) {
+        throw new ApiError(
+          'invalid-response',
+          'Overlay metadata capturedAt is ahead of a later raw frame.',
+        );
+      }
+    }
+  }
+
+  state.expectedCameraExternalId = cameraExternalId;
+  state.lastOverlaySequenceNumber = seq;
+  state.lastOverlayCapturedAtMicros = epochMicros;
+  return metadata;
+}
+
+function isAsciiHorizontalWhitespace(bytes: Uint8Array): boolean {
+  for (let i = 0; i < bytes.byteLength; i++) {
+    const b = bytes[i];
+    if (b !== 0x20 && b !== 0x09) return false;
+  }
+  return true;
+}
+
+/**
  * Streams and parses an NDJSON response from an incoming ReadableStream of Uint8Array chunks.
  * Handles split multi-byte UTF-8 sequences and lines split across chunk boundaries.
- * Strictly enforces MAX_CAMERA_STREAM_LINE_BYTES (262,144 bytes) per line.
+ * Enforces line byte ceilings, canonical contract validation, and opt-in pixel-free overlay gating.
  * Cancels the reader and cleans up event listeners in finally.
  * Drops incomplete trailing JSON on graceful stream termination (does not publish partial unterminated JSON).
  */
@@ -102,8 +313,14 @@ export async function processCameraMediaNdjsonStream(
   onFrame: (frame: CameraMediaFrame) => void,
   options?: CameraVideoStreamOptions,
 ): Promise<void> {
+  const optedInVersion = resolveStreamOverlayMetadataVersion(options);
+  const parseOptions =
+    optedInVersion === CAMERA_OVERLAY_METADATA_VERSION
+      ? { overlayVersion: optedInVersion }
+      : undefined;
+
   const reader = bodyStream.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   const validationState = createCameraMediaStreamValidationState();
 
   let lineChunks: Uint8Array[] = [];
@@ -115,6 +332,9 @@ export async function processCameraMediaNdjsonStream(
   options?.signal?.addEventListener('abort', onAbort);
 
   const flushLine = () => {
+    if (options?.signal?.aborted) {
+      throw new ApiError('cancelled', 'Stream reading was cancelled.');
+    }
     if (currentLineBytes === 0) {
       lineChunks = [];
       return;
@@ -126,7 +346,6 @@ export async function processCameraMediaNdjsonStream(
       );
     }
 
-    // Assemble concatenated Uint8Array line
     const merged = new Uint8Array(currentLineBytes);
     let offset = 0;
     for (const chunk of lineChunks) {
@@ -136,38 +355,55 @@ export async function processCameraMediaNdjsonStream(
     lineChunks = [];
     currentLineBytes = 0;
 
-    let lineText: string;
-    try {
-      lineText = decoder.decode(merged).trim();
-    } catch {
-      throw new ApiError('invalid-response', 'NDJSON stream contained malformed UTF-8 bytes.');
-    }
+    // Preserve any leading UTF-8 BOM (0xEF 0xBB 0xBF) so the canonical parser rejects it.
+    const lineBytes =
+      merged.byteLength > 0 && merged[merged.byteLength - 1] === 0x0d
+        ? merged.subarray(0, merged.byteLength - 1)
+        : merged;
 
-    if (lineText.length === 0) return;
+    if (isAsciiHorizontalWhitespace(lineBytes)) return;
 
-    let parsedJson: unknown;
+    let packet: CameraMediaStreamPacket;
     try {
-      parsedJson = JSON.parse(lineText);
-    } catch {
-      throw new ApiError('invalid-response', 'NDJSON stream line is not valid JSON.');
-    }
-
-    let parsedFrame: CameraMediaFrame;
-    try {
-      parsedFrame = parseCameraMediaFrame(parsedJson);
+      packet = parseOptInCameraMediaStreamPayload(lineBytes, parseOptions);
     } catch (err) {
+      let decoded: string;
+      try {
+        decoded = decoder.decode(lineBytes);
+      } catch {
+        throw new ApiError('invalid-response', 'NDJSON stream contained malformed UTF-8 bytes.');
+      }
+      if (!decoded.startsWith('\uFEFF')) {
+        try {
+          JSON.parse(decoded);
+        } catch {
+          throw new ApiError('invalid-response', 'NDJSON stream line is not valid JSON.');
+        }
+      }
       throw new ApiError(
         'invalid-response',
-        err instanceof Error ? err.message : 'Invalid CameraMediaFrame payload.',
+        err instanceof Error ? err.message : 'Invalid CameraMediaStreamPacket payload.',
       );
     }
 
-    const validated = validateCameraMediaFrameEnvelope(parsedFrame, validationState, {
+    if (packet.type === 'overlay-metadata') {
+      const validatedOverlay = validateCameraOverlayMetadataEnvelope(packet, validationState, {
+        expectedCameraExternalId: options?.expectedCameraExternalId,
+        now: options?.now,
+      });
+      if (!options?.signal?.aborted) {
+        options?.onOverlayMetadata?.(validatedOverlay);
+      }
+      return;
+    }
+
+    const validatedFrame = validateCameraMediaFrameEnvelope(packet, validationState, {
       expectedCameraExternalId: options?.expectedCameraExternalId,
       now: options?.now,
     });
-
-    onFrame(validated);
+    if (!options?.signal?.aborted) {
+      onFrame(validatedFrame);
+    }
   };
 
   try {
@@ -191,6 +427,9 @@ export async function processCameraMediaNdjsonStream(
 
       let chunkStart = 0;
       for (let i = 0; i < value.byteLength; i++) {
+        if (options?.signal?.aborted) {
+          throw new ApiError('cancelled', 'Stream reading was cancelled.');
+        }
         // 0x0A is LF ('\n')
         if (value[i] === 0x0a) {
           const slice = value.subarray(chunkStart, i);

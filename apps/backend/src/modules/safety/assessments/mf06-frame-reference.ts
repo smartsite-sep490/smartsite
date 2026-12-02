@@ -70,7 +70,11 @@ export function selectMf06FrameReference(
     const exp = asRecord(snapshotMf06Json(expected));
     const saved = snapshotMf06Json(raw);
     const rec = asRecord(saved);
-    if (!exp || !rec || !['1.2.0', '1.3.0', '1.4.0', '1.7.0'].includes(rec.schemaVersion as string))
+    if (
+      !exp ||
+      !rec ||
+      !['1.2.0', '1.3.0', '1.4.0', '1.7.0', '1.8.0'].includes(rec.schemaVersion as string)
+    )
       return null;
 
     const { eventId: expEventId, streamSessionId: expSessionId, payloadHash } = exp;
@@ -100,7 +104,9 @@ export function selectMf06FrameReference(
     if (!isPosSafeInt(width) || !isPosSafeInt(height) || !Array.isArray(rec.evidence)) return null;
 
     const partition =
-      rec.schemaVersion === '1.4.0' || rec.schemaVersion === '1.7.0'
+      rec.schemaVersion === '1.4.0' ||
+      rec.schemaVersion === '1.7.0' ||
+      rec.schemaVersion === '1.8.0'
         ? (rec.framePartition as unknown as ObservationFramePartition)
         : undefined;
     let selected: { sequenceNumber: number | string; uri: string; sha256: string } | null = null;

@@ -62,6 +62,20 @@ test('operator entry accepts explicit test-only paths and bounded restart config
   assert.equal(parsed.worker.manifestFile, fixture().worker.manifestFile);
 });
 
+test('browser supervisor configuration requires a scoped site and rejects physical recovery options', () => {
+  const browserSiteId = '22222222-2222-4222-8222-222222222222';
+  const parsed = parseSupervisorConfiguration({ ...fixture(), browserSiteId });
+  assert.equal(parsed.browserSiteId, browserSiteId);
+  assert.throws(() => parseSupervisorConfiguration({ ...fixture(), browserSiteId: 'invalid' }));
+  assert.throws(() =>
+    parseSupervisorConfiguration({
+      ...fixture(),
+      browserSiteId,
+      initialExpectedGenerationId: camera,
+    }),
+  );
+});
+
 test('operator entry refuses unknown options, inline secrets and shell fragments', () => {
   for (const input of [
     { ...fixture(), databaseUrl: 'postgresql://secret' },
