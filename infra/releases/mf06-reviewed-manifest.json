@@ -91,7 +91,7 @@
     },
     {
       "path": "apps/backend/src/database/typeorm.data-source.ts",
-      "sha256": "cc244c540eb6e8f34791a0b6d712d25cd503a829e3fabb85fb2aaf59e13e04dc"
+      "sha256": "873df6adbe7cf6e827243e63706cb834e5d5a47cfe1354965318ecd614d596ef"
     },
     {
       "path": "apps/backend/src/database/typeorm.migration-profile.ts",
@@ -183,7 +183,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-assessment-worker-runtime.service.ts",
-      "sha256": "2036b65f0377f3aeccaa30e3638414a3a9b155697434a8ce52284527e6bac077"
+      "sha256": "b092e0e012da3fce593ad4afc149aad7c6f10ecbb64087d97226c0a6c5e7664f"
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-assessment-worker.service.ts",
@@ -275,7 +275,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-reconciliation.service.ts",
-      "sha256": "08045e4815e1ad93a19c1cbb346f37b0aeae4cdc3b7b961059f34220e59075be"
+      "sha256": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3"
     },
     {
       "path": "apps/backend/src/modules/workforce/directory/contractor-operations.controller.ts",
@@ -441,7 +441,7 @@
     },
     {
       "path": "database/typeorm.data-source.js",
-      "sha256": "3a74b2235e92f5113eef44de2848b1dee6abe268be6fdc39b364eac0b3c3e931"
+      "sha256": "6bc1756bf67ea1be5020a91632335e1fe8c6ce89a221f66f632b33161e4b44a8"
     },
     {
       "path": "database/typeorm.options.js",
@@ -721,7 +721,7 @@
     },
     {
       "path": "modules/safety/assessments/mf06-assessment-worker-runtime.service.js",
-      "sha256": "69c725928517fef2681e718fbcd724d8eccd14848b7a6872b06349ac36f245b1"
+      "sha256": "648c605b8887aa28ae1a259726f3ad93b5dc5668c9eb50c67ede9e1d4ac42570"
     },
     {
       "path": "modules/safety/assessments/mf06-assessment-worker.service.js",
@@ -829,7 +829,7 @@
     },
     {
       "path": "modules/workforce/attendance/attendance-reconciliation.service.js",
-      "sha256": "ed892f14cae8b47f4a8e25751917ddcd7c8cc3b34e1d3add81269abd5e45e9e1"
+      "sha256": "78ce89bddc9d85bc507c3f5c855b9fe52162a7572834df63fa67d717ea20660d"
     },
     {
       "path": "modules/workforce/documents/document-notifications.service.js",
@@ -1360,12 +1360,12 @@
       {
         "file": "modules/workforce/attendance/attendance-reconciliation.service.ts",
         "method": "AttendanceReconciliationService.refresh",
-        "fileSha256": "08045e4815e1ad93a19c1cbb346f37b0aeae4cdc3b7b961059f34220e59075be",
+        "fileSha256": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3",
         "methodBodySha256": "bb62e7e4a50b1398807c11726c0e6a0487bf96a176b8442ce8d87a516b95d520",
         "classification": "OUTSIDE_MASK",
         "rationale": "OUTSIDE_MASK_NON_AUTHORITY_ATTENDANCE_PROJECTION_UPDATED",
-        "callerAndOwner": "Reviewed in MAIN-DEPLOY-AUTHORITY-DELTA-REVIEW.md against Main85abb863",
-        "deltaStatus": "REVIEWED_MODIFIED"
+        "callerAndOwner": "PR415 immutable source 03ad9ed77374f9bb419bdd9f77653f5e009e282b; reconcile/materialize query optimization changes source/runtime bytes; refresh normalized AST body remains exactly bb62e7e4a50b1398807c11726c0e6a0487bf96a176b8442ce8d87a516b95d520. Pin maintenance does not activate a runtime or authorization epoch.",
+        "deltaStatus": "UNCHANGED_BODY_CALLER_QUERY_OPTIMIZATION"
       },
       {
         "file": "modules/workforce/directory/contractor-operations.service.ts",
@@ -1918,6 +1918,6 @@
         "deltaStatus": "UNCHANGED_EXACT"
       }
     ],
-    "reviewBasis": "Composed Task 4 candidate inventory proposal referencing immutable source commit 2218b421cc8c94365c7cab4623d177ef7510bace (combining PR #407/#412 Task 4 integration with Root Auth commit 005cd9907617aee317e3ad844a260b2a7f69d6a4). Only the AuthService source/runtime pin pair and the enclosing AuthService.changePassword fileSha256/delta description change beyond 617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39; all other 105 source/runtime pins, sourceRegistryHash, sourceIndexSha256, and all 105 AST writer method digests remain unchanged. This is a proposed replacement inventory requiring human release review and independent Linux CI runtime verification before merge or canonical epoch rollover (operational approval or runtime activation not implied)."
+    "reviewBasis": "Composed Task 4 candidate inventory proposal referencing immutable source commit 2218b421cc8c94365c7cab4623d177ef7510bace (combining PR #407/#412 Task 4 integration with Root Auth commit 005cd9907617aee317e3ad844a260b2a7f69d6a4). Only the AuthService source/runtime pin pair and the enclosing AuthService.changePassword fileSha256/delta description change beyond 617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39; all other 105 source/runtime pins, sourceRegistryHash, sourceIndexSha256, and all 105 AST writer method digests remain unchanged. This is a proposed replacement inventory requiring human release review and independent Linux CI runtime verification before merge or canonical epoch rollover (operational approval or runtime activation not implied). Combined with current Main dbbe7950 through parent237e8182: preserve disjoint owner-URL/default-migration runtime and attendance optimization pins/writer row from #408/#415. No authorization epoch activation."
   }
 }
