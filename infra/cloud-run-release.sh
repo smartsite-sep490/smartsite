@@ -63,10 +63,16 @@ case "${1:-}" in
     current_pin="$(read_template_manifest_pin)"
     new_pin="$("$python_bin" -c 'import json; print(json.load(open("/workspace/.mf06-release-info.json"))["reviewedManifestSha256"])')"
     assert_template_manifest_pin "$current_pin" "$new_pin"
+    # The offline-verified image supplies identity; never inherit a stale commit/path.
+    release_commit="$("$python_bin" -c 'import json; print(json.load(open("/workspace/.mf06-release-info.json"))["releaseCommit"])')"
+    [[ "$new_pin" =~ ^[0-9a-f]{64}$ && "$release_commit" =~ ^[0-9a-f]{40}$ ]] || {
+      echo 'Invalid packaged MF06 release identity' >&2; exit 1;
+    }
     digest="$(gcloud artifacts docker images describe "$IMAGE_TAG" --project="$PROJECT_ID" --format='value(image_summary.digest)')"
     [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'Missing immutable image digest' >&2; exit 1; }
     image="${IMAGE_TAG%:*}@${digest}"
     gcloud run services update "$SERVICE" "${common[@]}" --image="$image" \
+      --update-env-vars="MF06_CUTOVER_MANIFEST_PATH=/app/reviewed-manifest.json,MF06_CUTOVER_MANIFEST_SHA256=$new_pin,MF06_CUTOVER_RELEASE_ROOT=/app/reviewed-source,MF06_CUTOVER_RELEASE_COMMIT=$release_commit" \
       --revision-suffix="main-${GIT_SHA:0:7}-${BUILD_ID:0:8}" \
       --labels="smartsite-git-sha=$GIT_SHA" --no-traffic --tag=main-candidate
     # Inspect this revision, never the service's previously Ready revision.

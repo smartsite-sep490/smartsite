@@ -66,6 +66,21 @@ confirm the Cloud Run service template `MF06_CUTOVER_MANIFEST_SHA256` matches
 revision readiness or leaking runtime environment values. Candidate readiness
 checks stay enforced in `promote` before shifting traffic.
 
+### Cloud Run release identity is synchronized with the candidate image
+
+After the manifest approval check, `prepare` reads the release commit from the
+image receipt produced by offline verification and updates all four
+`MF06_CUTOVER_*` settings together with the immutable image, on the no-traffic
+candidate revision. Other environment variables (including `DATABASE_URL`) are
+preserved. Operators do not need to copy the commit or packaged paths manually.
+The release commit identifies reviewed authority sources; it is not necessarily
+the latest application Main commit.
+
+This does not approve a new authority release or activate a database epoch.
+A different manifest still stops at preflight pending the reviewed migration and
+epoch rollover described above. Ordinary application migrations whose registration
+does not change pinned authority bytes continue to reuse the existing manifest.
+
 ## Camera assignment 3-file release inventory proposal
 
 This inventory replacement proposal references immutable source commit

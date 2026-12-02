@@ -80,6 +80,9 @@ function servicePayload({
               env: [
                 { name: 'DATABASE_URL', value: 'postgres://user:super_secret_pw@ep.invalid/db' },
                 { name: 'MF06_CUTOVER_MANIFEST_SHA256', value: manifestSha },
+                { name: 'MF06_CUTOVER_RELEASE_COMMIT', value: 'b'.repeat(40) },
+                { name: 'MF06_CUTOVER_MANIFEST_PATH', value: '/legacy/manifest.json' },
+                { name: 'MF06_CUTOVER_RELEASE_ROOT', value: '/legacy/source' },
               ],
             },
           ],
@@ -116,7 +119,10 @@ async function createShims(t, options = {}) {
 const crypto = require('node:crypto');
 const [logFile, ...args] = process.argv.slice(2);
 const code = args[1] || '';
-if (code.includes('reviewedManifestSha256')) {
+if (code.includes('["releaseCommit"]')) {
+  fs.appendFileSync(logFile, JSON.stringify({ args, stdin: null }) + '\\n');
+  console.log(${JSON.stringify(options.releaseCommit ?? 'c'.repeat(40))});
+} else if (code.includes('reviewedManifestSha256')) {
   fs.appendFileSync(logFile, JSON.stringify({ args, stdin: null }) + '\\n');
   console.log('${'2'.repeat(64)}');
 } else if (code.includes('sha256')) {
@@ -172,9 +178,11 @@ exit 127
   const reportedPython = options.pythonLocation ?? toPosixPath(pythonBin);
 
   const gcloudBin = join(shimDir, 'gcloud');
+  const gcloudLog = join(root, 'gcloud-calls.log');
   await writeFile(
     gcloudBin,
     `#!/bin/sh
+printf '%s\\n' "$*" >> "${toPosixPath(gcloudLog)}"
 case "$*" in
   *"info --format=value(basic.python_location)"*)
     printf '%s\\n' '${reportedPython}'
@@ -190,6 +198,13 @@ case "$*" in
     ;;
   *"builds list"*)
     printf '%s\\n' '${latestBuildId}'
+    ;;
+  *"artifacts docker images describe"*)
+    ${options.allowCandidate ? `printf '%s\\n' 'sha256:${'d'.repeat(64)}'` : 'echo "unexpected gcloud args: $*" >&2; exit 99'}
+    ;;
+  *"run services update "*)
+    echo 'stop before candidate inspection' >&2
+    exit 42
     ;;
   *"run services update-traffic"*)
     # Fail cleanly after verifying curl received the resolved candidate URL so host /workspace is not touched.
@@ -217,8 +232,46 @@ exit ${curlExit}
   );
   await chmod(curlBin, 0o755);
 
-  return { root, shimDir, pythonDir, pythonBin, pythonLog, curlLog };
+  return { root, shimDir, pythonDir, pythonBin, pythonLog, curlLog, gcloudLog };
 }
+
+test('prepare synchronizes all four MF06 settings from approved package in the image update', async (t) => {
+  const fx = await createShims(t, {
+    allowCandidate: true,
+    serviceDescribeJson: servicePayload({ manifestSha: '2'.repeat(64) }),
+  });
+  const result = await runReleaseScript(fx.shimDir, 'prepare');
+  assert.equal(result.code, 42, result.stderr);
+  const calls = (await readFile(fx.gcloudLog, 'utf8')).trim().split('\n');
+  const update = calls.find((line) => line.startsWith('run services update '));
+  assert.ok(update);
+  assert.ok(
+    update.includes(
+      `--image=asia-southeast1-docker.pkg.dev/synthetic-project/repo/image@sha256:${'d'.repeat(64)}`,
+    ),
+  );
+  assert.ok(
+    update.includes(
+      `--update-env-vars=MF06_CUTOVER_MANIFEST_PATH=/app/reviewed-manifest.json,MF06_CUTOVER_MANIFEST_SHA256=${'2'.repeat(64)},MF06_CUTOVER_RELEASE_ROOT=/app/reviewed-source,MF06_CUTOVER_RELEASE_COMMIT=${'c'.repeat(40)}`,
+    ),
+  );
+  assert.ok(update.includes('--no-traffic'));
+  assert.equal(update.includes('--set-env-vars'), false);
+  assert.equal(update.includes('DATABASE_URL'), false);
+  assert.equal(update.includes('super_secret_pw'), false);
+});
+
+test('prepare refuses malformed package commit before updating any Cloud Run revision', async (t) => {
+  const fx = await createShims(t, {
+    allowCandidate: true,
+    releaseCommit: 'not-a-commit',
+    serviceDescribeJson: servicePayload({ manifestSha: '2'.repeat(64) }),
+  });
+  const result = await runReleaseScript(fx.shimDir, 'prepare');
+  assert.equal(result.code, 1, result.stderr);
+  assert.match(result.stderr, /Invalid packaged MF06 release identity/);
+  assert.equal((await readFile(fx.gcloudLog, 'utf8')).includes('run services update '), false);
+});
 
 test('prepare uses gcloud python_location (quoted) for both JSON parsers instead of bare python3', async (t) => {
   const fx = await createShims(t);
