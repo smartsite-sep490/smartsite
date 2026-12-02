@@ -282,8 +282,6 @@ export class TrackedEpisodeFrameQuery {
     let observationIndexes: number[];
     let observedPpe: TrackedEpisodeOriginalObservation['observedPpe'];
     if (row.alertType === 'RESTRICTED_ZONE_INTRUSION') {
-      if (bundle.schemaVersion === '2.1.0')
-        conflict('Tracked Zone evidence configuration is unavailable');
       observationIndexes = await readTrackedZoneFindingIndexes(this.db, manager, {
         siteId: e.siteId,
         cameraId: e.cameraId,

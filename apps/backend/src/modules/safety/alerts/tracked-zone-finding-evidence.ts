@@ -1,11 +1,13 @@
 import type { DataSource, EntityManager } from 'typeorm';
 import type { HistoricalCameraBundle } from '../../cameras/camera-configuration-bundle-reader.js';
+import type { CameraPolicyConfigurationBundleV21 } from '@smartsite/contracts/camera-policy-configuration-bundle-v21';
 import { conflict } from '../../../common/configuration/commands.js';
 import { AiObservationEventEntity } from '../../../database/entities/ai-observation-event.entity.js';
 import { ZoneEntryAssessmentRequestEntity } from '../../../database/entities/zone-entry-assessment-request.entity.js';
 import { inspectMf06StoredBinding } from '../assessments/mf06-request-context.js';
 import { loadMf06RequestAdmission } from '../assessments/mf06-event-admission.js';
 import { Mf06AssessmentStore } from '../assessments/mf06-assessment-store.service.js';
+import { readConsistentMf06RawEvent } from '../assessments/mf06-observation-event.js';
 
 export interface TrackedZoneFindingSource {
   siteId: string;
@@ -15,7 +17,7 @@ export interface TrackedZoneFindingSource {
   personIndex: number;
   zoneId: string | null;
   subtype: string;
-  bundle: HistoricalCameraBundle;
+  bundle: HistoricalCameraBundle | CameraPolicyConfigurationBundleV21;
 }
 
 export async function readTrackedZoneFindingIndexes(
@@ -64,6 +66,9 @@ export async function readTrackedZoneFindingIndexes(
     .getRepository(AiObservationEventEntity)
     .findOneBy({ eventId: input.eventId });
   if (!event || event.payloadHash !== input.payloadHash) return unavailable();
+  const raw = readConsistentMf06RawEvent(event);
+  if (!raw || (raw.schemaVersion === '1.8.0') !== (input.bundle.schemaVersion === '2.1.0'))
+    return unavailable();
   const indexes = new Set<number>();
   const store = new Mf06AssessmentStore(db);
   for (const row of rows) {
