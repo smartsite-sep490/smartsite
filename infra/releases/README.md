@@ -188,3 +188,19 @@ Main #408 owner-URL/default-migration pins and #415 attendance query-optimizatio
 pins. Changes are disjoint and were reconciled against their common ancestor.
 The protected attendance refresh AST digest remains unchanged. This proposed
 inventory does not activate an authorization epoch or change cloud settings.
+
+## Task 5 retained Mask admission reader
+
+The Task 5 proposal combines current Main's inventory with the previously
+reviewed `CameraEventAdmissionService.check` source/runtime pair for explicit
+v1.8 events and retained v2.1 policy bundles. Both hashes were reproduced from
+the combined source and compiled output. All other source/runtime pairs and
+authority writer method bodies remain unchanged. The manifest identifies the
+immutable combined source commit; it does not grant operational approval.
+
+MF06 now reads that explicit version pair while preserving sealed-frame,
+capture-time configuration, Site/camera and evidence bindings. A PostgreSQL HTTP
+regression covers a mixed Mask PPE and Zone frame, grouped Officer inbox and
+retry behavior. This does not make the public policy writer issue v2.1 bundles
+or qualify a Mask detector. Keep the existing runtime profile until paired
+model/configuration readiness and the canonical operational rollout are verified.

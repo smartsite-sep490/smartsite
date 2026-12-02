@@ -28,7 +28,7 @@ import {
 
 export interface TrackedFrameRuntimeOptions {
   readonly profile: TrackedPartProfilePolicy & {
-    readonly wireVersion: '1.5.0' | '1.6.0' | '1.7.0';
+    readonly wireVersion: '1.5.0' | FencedWireVersion;
   };
   readonly pending: TrackedPendingPolicy;
   readonly heads: ConstructorParameters<typeof TrackedFrameAdmission>[1];
@@ -64,6 +64,29 @@ const v17ConstraintPins = {
     'cf3b240fb6dfc06077b0c0e0d7348024a4f0f9089e600bc0351dd5c73e83cffb',
 };
 
+const v18ConstraintPins = {
+  ...v17ConstraintPins,
+  'ai_observation_event.chk_ai_event_tracking_fields':
+    'c486116b5c1eedf50786780439bd3b3cce14566491ff44f1f1018ea1d8eb7930',
+  'ai_observation_event.chk_v18_requires_tracked_route':
+    '9212b83a2ecc42b54f03bff0543527754294ce3b2bb069824cac3498535d4b34',
+  'camera_worker_generation.chk_generation_tracked_wire_version':
+    '0d2588f72b6b68a3cd1f387cbe48c182a74c8b8184454983b93db40bf9a82708',
+  'camera_configuration_bundle.chk_camera_bundle_schema_version':
+    '5bcf947709a2f656af9e4cd81a375a837ed49838094fbf67255048820ce97faf',
+  'camera_configuration_bundle.chk_camera_bundle_ppe_mode':
+    '598927d31a9e3d96d452e70251e3f76c9a937b9a04d67c61204be12f106a9496',
+  'camera_configuration_bundle.chk_camera_bundle_command_context':
+    '45d7c7cbfe5d6ca8d9bafc6a95a8861b48e205ef8f94d6ee1dd436896fa83683',
+};
+
+const trackedConstraintPins = {
+  '1.6.0': v16ConstraintPins,
+  '1.7.0': v17ConstraintPins,
+  '1.8.0': v18ConstraintPins,
+};
+type FencedWireVersion = keyof typeof trackedConstraintPins;
+
 const triggerPins = {
   'ai_observation_event.trg_claim_tracked_generation_wire': {
     definition:
@@ -80,9 +103,9 @@ const triggerPins = {
 // The tracked profile must see the reviewed forward-migration fence before binding routes.
 async function requireTrackedDatabaseFence(
   db: DataSource,
-  version: '1.6.0' | '1.7.0',
+  version: FencedWireVersion,
 ): Promise<void> {
-  const constraintPins = version === '1.7.0' ? v17ConstraintPins : v16ConstraintPins;
+  const constraintPins = trackedConstraintPins[version];
   const schema = db.driver.schema;
   if (typeof schema !== 'string')
     throw new Error('Tracked database fencing is unavailable for ' + version);
@@ -146,7 +169,7 @@ async function requireTrackedDatabaseFence(
 class TrackedDatabaseFence implements OnModuleInit {
   constructor(
     private readonly db: DataSource,
-    private readonly version: '1.6.0' | '1.7.0',
+    private readonly version: FencedWireVersion,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -159,7 +182,11 @@ class TrackedDatabaseFence implements OnModuleInit {
 export class TrackedFrameRuntimeModule {
   static register(options?: TrackedFrameRuntimeOptions): DynamicModule {
     if (options === undefined) return { module: TrackedFrameRuntimeModule };
-    if (!options.profile || !['1.5.0', '1.6.0', '1.7.0'].includes(options.profile.wireVersion))
+    const wireVersion = options.profile?.wireVersion;
+    if (
+      !wireVersion ||
+      (wireVersion !== '1.5.0' && !Object.hasOwn(trackedConstraintPins, wireVersion))
+    )
       throw new Error('An explicit tracked wire version is required');
     const { profile, pending, heads, recovery, maxRecipients } = structuredClone(options);
     const { automaticResume, ...frameRecovery } = recovery;
@@ -199,13 +226,12 @@ export class TrackedFrameRuntimeModule {
               config.get('AI_EVIDENCE_OBJECT_STORAGE_ENABLED', { infer: true }) === true,
             ),
         },
-        ...(profile.wireVersion !== '1.5.0'
+        ...(wireVersion !== '1.5.0'
           ? [
               {
                 provide: TrackedDatabaseFence,
                 inject: [DataSource],
-                useFactory: (db: DataSource) =>
-                  new TrackedDatabaseFence(db, profile.wireVersion as '1.6.0' | '1.7.0'),
+                useFactory: (db: DataSource) => new TrackedDatabaseFence(db, wireVersion),
               },
             ]
           : []),

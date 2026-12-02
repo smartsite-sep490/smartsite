@@ -12,6 +12,7 @@ import type { EntityManager } from 'typeorm';
 import { AiObservationEventEntity as RawEvent } from '../../../database/entities/ai-observation-event.entity.js';
 import type { ZoneEntryAssessmentRequestEntity } from '../../../database/entities/zone-entry-assessment-request.entity.js';
 import { readHistoricalIssuedCameraBundleInTransaction } from '../../cameras/camera-configuration-bundle-reader.js';
+import { readStoredCameraPolicyBundle } from '../../cameras/camera-policy-bundle-reader.js';
 import { CameraConfigurationApplicationReceiptEntity } from '../../../database/entities/camera-worker-generation.entity.js';
 import { CameraViewRevisionEntity } from '../../../database/entities/camera-configuration-reference.entity.js';
 import { selectZoneEntrySubject } from '../identity/observation-identity-subject.js';
@@ -111,11 +112,15 @@ export async function loadMf06EventAdmission(
         outcome: 'LOADED',
       });
     if (!receipt) return undefined;
-    const bundle = await readHistoricalIssuedCameraBundleInTransaction(manager, {
+    const bundleKey = {
       ...context,
       siteId,
       cameraExternalId: event.cameraExternalId,
-    });
+    };
+    const bundle =
+      raw.schemaVersion === '1.8.0'
+        ? await readStoredCameraPolicyBundle(manager, bundleKey, '2.1.0')
+        : await readHistoricalIssuedCameraBundleInTransaction(manager, bundleKey);
     const view = await manager.getRepository(CameraViewRevisionEntity).findOneBy({
       cameraId: context.cameraId,
       siteId,

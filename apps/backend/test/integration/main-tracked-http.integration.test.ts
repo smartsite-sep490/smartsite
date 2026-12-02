@@ -5,6 +5,7 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
+import { computeCanonicalPayloadHash } from '@smartsite/contracts';
 import { AuthClientType } from '../../src/database/entities/auth-session.entity.js';
 import { AuthService } from '../../src/modules/auth/auth.service.js';
 import { hashPassword } from '../../src/modules/auth/password.js';
@@ -24,6 +25,8 @@ import { createTestConfig } from '../support/config.js';
 import { resolveTestDatabaseUrl } from '../support/test-environment.js';
 import { createIsolatedTestDatabase } from '../support/isolated-test-database.js';
 import { seedTrackedFrameFixture } from '../support/tracked-frame-fixture.js';
+import { MaskPolicyStorage1795046400017 } from '../../src/database/migrations/1795046400017-MaskPolicyStorage.js';
+import { readStoredCameraPolicyBundle } from '../../src/modules/cameras/camera-policy-bundle-reader.js';
 import { TrackedFrameAdmission } from '../../src/integrations/ai/tracked-frame-admission.js';
 import { TrackedFrameRecovery } from '../../src/integrations/ai/tracked-frame-recovery.js';
 import { buildMigrationOptions } from '../../src/database/typeorm.migration-profile.js';
@@ -43,15 +46,17 @@ for (const variant of [
   'region-stale-v17',
   'zone-uppercase',
   'zone-uppercase-v17',
+  'zone-uppercase-v18',
   'zone-retrospective-v17',
   'zone-unissued',
   'zone-disabled',
 ] as const)
   test(`registered tracked worker HTTP intake preserves ${variant} handling`, async () => {
-    const wire17 = variant.endsWith('-v17');
+    const wire18 = variant === 'zone-uppercase-v18';
+    const wire17 = variant.endsWith('-v17') || wire18;
     const retrospective = variant === 'zone-retrospective-v17';
     const uppercaseZone =
-      variant === 'zone-uppercase' || variant === 'zone-uppercase-v17' || retrospective;
+      variant === 'zone-uppercase' || variant === 'zone-uppercase-v17' || wire18 || retrospective;
     const zoneSubjectIndex = retrospective ? 3 : 0;
     const migrationProfile = retrospective
       ? 'tracked-v17-identification-ppe-authority'
@@ -117,9 +122,17 @@ for (const variant of [
         }
       }
       const routeEpoch = randomUUID();
+      if (wire18)
+        await db.transaction((manager) =>
+          new MaskPolicyStorage1795046400017().up(manager.queryRunner!),
+        );
       await db.query(
         "UPDATE camera_worker_generation SET observation_route_mode='EPISODE_TRACKED',tracking_route_epoch=$2,tracked_wire_version=$3 WHERE id=$1",
-        [fixture.generation.workerGenerationId, routeEpoch, wire17 ? '1.7.0' : '1.6.0'],
+        [
+          fixture.generation.workerGenerationId,
+          routeEpoch,
+          wire18 ? '1.8.0' : wire17 ? '1.7.0' : '1.6.0',
+        ],
       );
       const officer = randomUUID();
       const password = 'Synthetic_tracked_officer_123';
@@ -164,7 +177,7 @@ for (const variant of [
           : {}),
         AI_TRACKED_FRAME_RUNTIME_POLICY: JSON.stringify({
           profile: {
-            wireVersion: wire17 ? '1.7.0' : '1.6.0',
+            wireVersion: wire18 ? '1.8.0' : wire17 ? '1.7.0' : '1.6.0',
             routeEpoch,
             profileSha256: 'a'.repeat(64),
             allowedCameraIds: [fixture.cameraId],
@@ -252,10 +265,50 @@ for (const variant of [
           },
         );
         assert.equal(initialized.status, 201, await initialized.clone().text());
-        const [{ bundle_sha256: bundleSha256 }] = await runtimeDb.query(
+        let [{ bundle_sha256: bundleSha256 }] = await runtimeDb.query(
           'SELECT bundle_sha256 FROM camera_configuration_bundle WHERE camera_id=$1 AND configuration_version=2',
           [fixture.cameraId],
         );
+        if (wire18) {
+          // Synthetic issuance for the new reader; the public policy writer remains unchanged.
+          bundleSha256 = await runtimeDb.transaction(async (transaction) => {
+            const retained = await readStoredCameraPolicyBundle(transaction, {
+              ...fixture.context,
+              configurationVersion: 2,
+              bundleSha256,
+              siteId: fixture.siteId,
+              cameraExternalId: fixture.cameraId,
+            });
+            assert.ok(retained);
+            const { bundleSha256: previousHash, ...original } = retained;
+            assert.equal(previousHash, bundleSha256);
+            const cameraPpePolicy = { mode: 'EXPLICIT', requiredPpe: ['HARD_HAT', 'MASK'] };
+            const hash = computeCanonicalPayloadHash({
+              ...original,
+              configurationVersion: 3,
+              schemaVersion: '2.1.0',
+              cameraPpePolicy,
+            });
+            await transaction.query('UPDATE camera SET configuration_version=3 WHERE id=$1', [
+              fixture.cameraId,
+            ]);
+            await transaction.query(
+              `INSERT INTO camera_configuration_bundle(camera_id,configuration_version,site_id,camera_external_id,
+                view_revision,issued_at,bundle_sha256,schema_version,camera_ppe_policy)
+                SELECT camera_id,3,site_id,camera_external_id,view_revision,issued_at,$3,'2.1.0',$2::jsonb
+                FROM camera_configuration_bundle WHERE camera_id=$1 AND configuration_version=2`,
+              [fixture.cameraId, JSON.stringify(cameraPpePolicy), hash],
+            );
+            await transaction.query(
+              `INSERT INTO camera_configuration_bundle_region(camera_id,configuration_version,region_id,
+                geometry_version,zone_id,policy_revision,ppe_policy)
+                SELECT camera_id,3,region_id,geometry_version,zone_id,policy_revision,ppe_policy
+                FROM camera_configuration_bundle_region WHERE camera_id=$1 AND configuration_version=2`,
+              [fixture.cameraId],
+            );
+            return hash;
+          });
+        }
         const receiptCommandId = randomUUID();
         await recordCameraConfigurationAcknowledgement(
           runtimeDb,
@@ -265,13 +318,17 @@ for (const variant of [
             commandId: receiptCommandId,
             workerGenerationId: fixture.generation.workerGenerationId,
             streamSessionId: fixture.generation.streamSessionId,
-            configurationVersion: 2,
+            configurationVersion: wire18 ? 3 : 2,
             bundleSha256,
             viewRevision: 1,
             outcome: 'LOADED',
           },
         );
-        Object.assign(fixture.context, { configurationVersion: 2, bundleSha256, receiptCommandId });
+        Object.assign(fixture.context, {
+          configurationVersion: wire18 ? 3 : 2,
+          bundleSha256,
+          receiptCommandId,
+        });
       }
       const base = fixture.event();
       const rectangles = Array.from({ length: 10 }, (_, i) => ({
@@ -297,7 +354,7 @@ for (const variant of [
         );
       const event = {
         ...base,
-        schemaVersion: wire17 ? '1.7.0' : '1.6.0',
+        schemaVersion: wire18 ? '1.8.0' : wire17 ? '1.7.0' : '1.6.0',
         evidence: [
           {
             kind: 'FRAME',
@@ -321,7 +378,7 @@ for (const variant of [
                 }
               : {}),
           },
-          ...['HARD_HAT', 'SAFETY_VEST'].map((ppeItem) => ({
+          ...(wire18 ? ['HARD_HAT', 'MASK'] : ['HARD_HAT', 'SAFETY_VEST']).map((ppeItem) => ({
             type: 'PPE',
             trackId: 1,
             ppeItem,
@@ -371,7 +428,7 @@ for (const variant of [
             },
           },
           ...(i < 3
-            ? ['HARD_HAT', 'SAFETY_VEST'].map((ppeItem) => ({
+            ? (wire18 ? ['HARD_HAT', 'MASK'] : ['HARD_HAT', 'SAFETY_VEST']).map((ppeItem) => ({
                 type: 'PPE',
                 trackId: i + 1,
                 ppeItem,

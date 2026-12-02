@@ -11,7 +11,17 @@ import {
   type HistoricalCameraBundle,
 } from '../../cameras/camera-configuration-bundle-reader.js';
 import { resolveIssuedPpeLocation } from '../../cameras/camera-ppe-location.js';
-import { resolvePpePolicyAtLocation } from '@smartsite/contracts/camera-ppe-policy';
+import {
+  resolvePpePolicyAtLocation,
+  type RegionPpePolicy,
+} from '@smartsite/contracts/camera-ppe-policy';
+import type { PpeItem } from '@smartsite/contracts';
+import { readStoredCameraPolicyBundle } from '../../cameras/camera-policy-bundle-reader.js';
+import {
+  resolvePpePolicyV21AtLocation,
+  type CameraPolicyConfigurationBundleV21,
+  type CameraPolicyPpeItemV21,
+} from '@smartsite/contracts/camera-policy-configuration-bundle-v21';
 import {
   ObservationContextResolverService,
   type ResolvedObservationContext,
@@ -30,13 +40,14 @@ interface Input {
   scopeSha256: string;
   coordinatorEventId: string;
 }
-interface Payload {
+interface Payload<Item extends string = PpeItem> {
+  schemaVersion: string;
   eventId: string;
   cameraExternalId: string;
   streamSessionId: string;
   capturedAt: string;
   framePartition: { partIndex: number; partCount: number; frameId: string };
-  observations: Observation[];
+  observations: Observation<Item>[];
   continuity: {
     subjects: Array<{ personObservationIndex: number; segmentId: string }>;
     retiredSegments: Array<{ segmentId: string }>;
@@ -60,9 +71,10 @@ interface Raw {
 }
 interface Contribution {
   row: Raw;
-  payload: Payload;
+  payload: Payload<CameraPolicyPpeItemV21>;
   personIndex: number;
   candidate: AlertCandidate;
+  bundle: HistoricalCameraBundle | CameraPolicyConfigurationBundleV21;
   regions: string[];
 }
 interface Batch {
@@ -163,7 +175,7 @@ export class TrackedPpeEpisodeProjection {
         row.context?.classification !== 'LIVE'
       )
         unavailable();
-      const payload = row.rawPayload as Payload,
+      const payload = row.rawPayload as Payload<CameraPolicyPpeItemV21>,
         context = parseWorkerEventDeliveryContext(row.context.context);
       if (
         !context ||
@@ -174,73 +186,26 @@ export class TrackedPpeEpisodeProjection {
         computeWorkerEventBindingHash(row.payloadHash, context) !== row.context.bindingHash
       )
         unavailable();
-      const bundle = await readHistoricalIssuedCameraBundleInTransaction(manager, {
+      const bundleKey = {
         ...context,
         siteId: scope.siteId,
         cameraExternalId: payload.cameraExternalId,
-      });
+      };
+      const bundle =
+        payload.schemaVersion === '1.8.0'
+          ? await readStoredCameraPolicyBundle(manager, bundleKey, '2.1.0')
+          : await readHistoricalIssuedCameraBundleInTransaction(manager, bundleKey);
       if (!bundle) unavailable();
-      const contexts = new Map<string, ResolvedObservationContext>();
-      let cameraPpe: Parameters<AlertCandidateEvaluator['evaluate']>[3];
-      const resolver = new ObservationContextResolverService();
-      for (const observation of payload.observations) {
-        if (observation.type !== 'PPE') continue;
-
-        if (observation.scope === 'CAMERA') {
-          if (bundle.schemaVersion !== '2.0.0') unavailable();
-          const person = payload.observations.find(
-            (entry) => entry.type === 'PERSON' && entry.trackId === observation.trackId,
-          );
-          const location = resolveIssuedPpeLocation(
-            bundle,
-            person?.type === 'PERSON' ? person.boundingBox : undefined,
-          );
-          if (location?.policy.scope !== 'CAMERA') unavailable();
-          cameraPpe = { cameraId: scope.cameraId, requiredPpe: location.policy.requiredPpe };
-          continue;
-        }
-
-        if (bundle.schemaVersion === '2.0.0') {
-          const person = payload.observations.find(
-            (entry) => entry.type === 'PERSON' && entry.trackId === observation.trackId,
-          );
-          const location = resolveIssuedPpeLocation(
-            bundle,
-            person?.type === 'PERSON' ? person.boundingBox : undefined,
-          );
-          if (
-            !location?.regions.some(
-              (region) =>
-                region.regionId === observation.regionId.toLowerCase() &&
-                region.geometryVersion === observation.geometryVersion,
-            )
-          )
-            unavailable();
-        }
-        const key = `${observation.regionId}:${observation.geometryVersion}`;
-        if (!contexts.has(key)) {
-          const resolved = await resolver.resolveIssuedRegion(
-            manager,
-            scope.siteId,
-            bundle,
-            observation.regionId,
-            observation.geometryVersion,
-          );
-          if (!resolved) unavailable();
-          contexts.set(key, resolved);
-        }
-      }
-      // Zone-entry assessments retain their capture-time authority pipeline; never infer one here.
-      const candidates = new AlertCandidateEvaluator().evaluate(
-        {
-          streamSessionId: payload.streamSessionId,
-          cameraExternalId: payload.cameraExternalId,
-          observations: payload.observations.filter((o) => o.type !== 'ZONE_ENTRY'),
-        },
-        contexts,
-        undefined,
-        cameraPpe,
-      );
+      const candidates =
+        bundle.schemaVersion === '2.1.0'
+          ? new AlertCandidateEvaluator().evaluateTrackedPpeV18(payload, bundle)
+          : await this.evaluateLegacy(
+              manager,
+              payload as Payload,
+              bundle,
+              scope.cameraId,
+              scope.siteId,
+            );
       for (const candidate of candidates) {
         if (candidate.alertType !== 'PPE_VIOLATION') unavailable();
         const personIndex = payload.observations.findIndex(
@@ -261,6 +226,7 @@ export class TrackedPpeEpisodeProjection {
           payload,
           personIndex,
           candidate,
+          bundle,
           regions: this.regions(payload, personIndex, candidate, bundle),
         });
         batch.findings.set(key, contributors);
@@ -360,17 +326,15 @@ export class TrackedPpeEpisodeProjection {
           );
           if (!previous.length || previous.length > 1024) unavailable();
           // Scope is immutable, so the current issued bundle also resolves prior same-scope region bindings.
-          const ctx = parseWorkerEventDeliveryContext(original.row.context.context)!;
-          const bundle = await readHistoricalIssuedCameraBundleInTransaction(manager, {
-            ...ctx,
-            siteId: scope.siteId,
-            cameraExternalId: original.payload.cameraExternalId,
-          });
-          if (!bundle) unavailable();
           const before = [
             ...new Set(
               previous.flatMap((p) =>
-                this.regions(p.rawPayload as Payload, p.personIndex, candidate, bundle),
+                this.regions(
+                  p.rawPayload as Payload<CameraPolicyPpeItemV21>,
+                  p.personIndex,
+                  candidate,
+                  original.bundle,
+                ),
               ),
             ),
           ].sort();
@@ -413,14 +377,88 @@ export class TrackedPpeEpisodeProjection {
     ]);
     return projected;
   }
-  private regions(
+  private async evaluateLegacy(
+    manager: EntityManager,
     payload: Payload,
+    bundle: HistoricalCameraBundle,
+    cameraId: string,
+    siteId: string,
+  ) {
+    const contexts = new Map<string, ResolvedObservationContext>();
+    let cameraPpe: Parameters<AlertCandidateEvaluator['evaluate']>[3];
+    const resolver = new ObservationContextResolverService();
+    for (const observation of payload.observations) {
+      if (observation.type !== 'PPE') continue;
+
+      if (observation.scope === 'CAMERA') {
+        if (bundle.schemaVersion !== '2.0.0') unavailable();
+        const person = payload.observations.find(
+          (entry) => entry.type === 'PERSON' && entry.trackId === observation.trackId,
+        );
+        const location = resolveIssuedPpeLocation(
+          bundle,
+          person?.type === 'PERSON' ? person.boundingBox : undefined,
+        );
+        if (location?.policy.scope !== 'CAMERA') unavailable();
+        cameraPpe = { cameraId, requiredPpe: location.policy.requiredPpe };
+        continue;
+      }
+
+      if (bundle.schemaVersion === '2.0.0') {
+        const person = payload.observations.find(
+          (entry) => entry.type === 'PERSON' && entry.trackId === observation.trackId,
+        );
+        const location = resolveIssuedPpeLocation(
+          bundle,
+          person?.type === 'PERSON' ? person.boundingBox : undefined,
+        );
+        if (
+          !location?.regions.some(
+            (region) =>
+              region.regionId === observation.regionId.toLowerCase() &&
+              region.geometryVersion === observation.geometryVersion,
+          )
+        )
+          unavailable();
+      }
+      const key = `${observation.regionId}:${observation.geometryVersion}`;
+      if (!contexts.has(key)) {
+        const resolved = await resolver.resolveIssuedRegion(
+          manager,
+          siteId,
+          bundle,
+          observation.regionId,
+          observation.geometryVersion,
+        );
+        if (!resolved) unavailable();
+        contexts.set(key, resolved);
+      }
+    }
+    // Zone-entry assessments retain their capture-time authority pipeline; never infer one here.
+    return new AlertCandidateEvaluator().evaluate(
+      {
+        streamSessionId: payload.streamSessionId,
+        cameraExternalId: payload.cameraExternalId,
+        observations: payload.observations.filter((o) => o.type !== 'ZONE_ENTRY'),
+      },
+      contexts,
+      undefined,
+      cameraPpe,
+    );
+  }
+
+  private regions(
+    payload: Payload<CameraPolicyPpeItemV21>,
     personIndex: number,
     candidate: AlertCandidate,
-    bundle: HistoricalCameraBundle,
+    bundle: HistoricalCameraBundle | CameraPolicyConfigurationBundleV21,
   ): string[] {
     const person = payload.observations[personIndex];
     if (!person || person.type !== 'PERSON') unavailable();
+    const regions =
+      bundle.schemaVersion === '2.1.0'
+        ? (resolveIssuedPpeLocation(bundle, person.boundingBox)?.regions ?? [])
+        : bundle.regions;
     return [
       ...new Set(
         payload.observations.flatMap((o) => {
@@ -433,13 +471,18 @@ export class TrackedPpeEpisodeProjection {
           )
             return [];
           const regionId = o.regionId.toLowerCase();
-          const applies = bundle.regions.some((r) => {
-            const requiredPpe =
+          const applies = regions.some((r) => {
+            const requiredPpe: readonly CameraPolicyPpeItemV21[] =
               'requiredPpe' in r
                 ? r.requiredPpe
                 : bundle.schemaVersion === '2.0.0'
-                  ? resolvePpePolicyAtLocation(bundle.cameraPpePolicy, [r.ppePolicy]).requiredPpe
-                  : [];
+                  ? resolvePpePolicyAtLocation(bundle.cameraPpePolicy, [
+                      r.ppePolicy as RegionPpePolicy,
+                    ]).requiredPpe
+                  : bundle.schemaVersion === '2.1.0'
+                    ? resolvePpePolicyV21AtLocation(bundle.cameraPpePolicy, [r.ppePolicy])
+                        .requiredPpe
+                    : [];
             return (
               r.regionId === regionId &&
               r.geometryVersion === o.geometryVersion &&
