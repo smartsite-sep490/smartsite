@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AttendanceDaysResponse } from '@smartsite/contracts';
 import { AttendanceDaysView } from './AttendanceDaysView';
 import { notificationHref } from '../../../features/notifications/notification-utils';
+import { attendanceDate } from './attendance-display';
 
 describe('MF03 Web', () => {
   it('separates provisional hours from confirmed timesheet and hides review controls from worker', () => {
@@ -40,8 +41,9 @@ describe('MF03 Web', () => {
         },
       ],
     };
+    const today = attendanceDate(new Date(), 'Asia/Ho_Chi_Minh');
     cache.setQueryData(
-      ['attendance-days', 'https://api.example.test', 'user-1', 'site-1', '', '', '', '', 0],
+      ['attendance-days', 'https://api.example.test', 'user-1', 'site-1', today, today, '', '', 0],
       data,
     );
     cache.setQueryData(['attendance-schedules', 'https://api.example.test', 'user-1', 'site-1'], {
@@ -49,7 +51,7 @@ describe('MF03 Web', () => {
       total: 0,
     });
     cache.setQueryData(
-      ['attendance-timesheets', 'https://api.example.test', 'user-1', 'site-1', '', '', ''],
+      ['attendance-timesheets', 'https://api.example.test', 'user-1', 'site-1', today, today, ''],
       { items: [] },
     );
     try {

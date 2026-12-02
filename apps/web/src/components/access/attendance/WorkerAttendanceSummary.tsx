@@ -18,7 +18,6 @@ import {
   attendanceDate,
   attendanceHours,
   attendanceLabel,
-  attendanceSessionDuration,
   attendanceTime,
   formatWorkDate,
 } from './attendance-display';
@@ -374,11 +373,6 @@ export function WorkerAttendanceSummary({
                           <span className="font-semibold text-[#071A2B]">
                             {attendanceLabel(s.status)}
                           </span>
-                          {s.workedMinutes !== null && (
-                            <span className="font-mono font-bold text-emerald-700 text-xs">
-                              {attendanceSessionDuration(s.effectiveInAt, s.effectiveOutAt)}
-                            </span>
-                          )}
                         </div>
                         {duplicate ? (
                           <p className="text-slate-600">

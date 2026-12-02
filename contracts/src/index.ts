@@ -89,6 +89,8 @@ export type {
   FaceGateDecisionResponse,
   FaceGateVerificationResponse,
   GateAccessLogResponse,
+  GateAccessLogsQuery,
+  GateAccessLogsResponse,
   FaceGateReasonCode,
   FaceProfileStatus,
   FaceVerificationTechnicalOutcome,

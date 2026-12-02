@@ -30,11 +30,14 @@ export function GateObservationView({
   const [requestedGate, setGateId] = useState('');
   const gateId = gates.some((g) => g.id === requestedGate) ? requestedGate : (gates[0]?.id ?? '');
 
+  const [page, setPage] = useState({ gateId, offset: 0 });
+  const offset = page.gateId === gateId ? page.offset : 0;
+  const limit = 20;
   const logs = useQuery({
-    queryKey: ['gate-access-logs', apiUrl, sessionScope, siteId, gateId],
-    queryFn: () => client.listGateAccessLogs(token, siteId, gateId),
+    queryKey: ['gate-access-logs', apiUrl, sessionScope, siteId, gateId, offset],
+    queryFn: () => client.listGateAccessLogs(token, siteId, gateId, { offset, limit }),
     enabled: !!gateId,
-    refetchInterval: 15_000,
+    refetchInterval: offset === 0 ? 15_000 : false,
   });
 
   return (
@@ -59,7 +62,10 @@ export function GateObservationView({
               aria-label={t('gateObservation.gateSelectAria')}
               className="min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#F66B17]/20 focus:border-[#F66B17] transition-all cursor-pointer"
               value={gateId}
-              onChange={(e) => setGateId(e.target.value)}
+              onChange={(e) => {
+                setGateId(e.target.value);
+                setPage({ gateId: e.target.value, offset: 0 });
+              }}
             >
               {gates.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -146,6 +152,28 @@ export function GateObservationView({
         </table>
       </div>
 
+      <nav
+        aria-label={t('gateObservation.title')}
+        className="flex items-center justify-between gap-3 text-xs"
+      >
+        <button
+          type="button"
+          disabled={offset === 0 || logs.isFetching}
+          onClick={() => setPage({ gateId, offset: Math.max(0, offset - limit) })}
+          className="rounded-lg border px-3 py-2 disabled:opacity-40"
+        >
+          {t('common.previous')}
+        </button>
+        <span>{Math.floor(offset / limit) + 1}</span>
+        <button
+          type="button"
+          disabled={!logs.data?.hasMore || logs.isFetching || !!logs.error}
+          onClick={() => setPage({ gateId, offset: offset + limit })}
+          className="rounded-lg border px-3 py-2 disabled:opacity-40"
+        >
+          {t('common.next')}
+        </button>
+      </nav>
       {logs.data?.items.length === 0 && (
         <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 p-8 text-center">
           <p className="text-xs text-slate-500">{t('gateObservation.empty')}</p>
