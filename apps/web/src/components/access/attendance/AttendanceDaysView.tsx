@@ -169,7 +169,7 @@ export function AttendanceDaysView({
   const [reviewNote, setReviewNote] = useState('');
   const [rejectingRequest, setRejectingRequest] = useState('');
   const [rejectionReason, setRejectionReason] = useState('');
-  const [requestKind, setRequestKind] = useState<'OVERTIME' | 'LEAVE'>('OVERTIME');
+  const [requestKind, setRequestKind] = useState<'OVERTIME' | 'LEAVE'>('LEAVE');
   const [requestStatus, setRequestStatus] = useState<'' | 'PENDING' | 'APPROVED' | 'REJECTED'>('');
   const [requestOffset, setRequestOffset] = useState(0);
   const requestId = useRef<{ fingerprint: string; id: string } | null>(null);
@@ -440,6 +440,9 @@ export function AttendanceDaysView({
     },
     onSuccess: async (result) => {
       setSubmittedRequest({ id: result.id, kind: result.kind });
+      setRequestKind(result.kind);
+      setRequestStatus('');
+      setRequestOffset(0);
       requestId.current = null;
       setReason('');
       await invalidate();
@@ -1768,7 +1771,7 @@ export function AttendanceDaysView({
         ) : null}
 
         {/* ── TIME REQUESTS QUEUE ─────────────────────────────── */}
-        <AttendanceRequestSection title={tr('common.time_requests')}>
+        <AttendanceRequestSection title={tr('common.time_requests')} initiallyOpen>
           <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-slate-100 bg-gradient-to-r from-slate-50/50 to-white">
             <div className="flex items-center gap-2.5">
               <label htmlFor="queue-kind" className="sr-only">

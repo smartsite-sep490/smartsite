@@ -117,6 +117,8 @@ it('sends explicit planned leave, offers only eligible shifts and retains the sa
   api.requestAttendanceTime.mockRejectedValueOnce(new Error('offline'));
   mount();
   await leave();
+  fireEvent.change(screen.getByLabelText('Queue type'), { target: { value: 'OVERTIME' } });
+  fireEvent.change(screen.getByLabelText('Request status'), { target: { value: 'REJECTED' } });
   await screen.findByText(/Planned leave must be submitted/);
   expect(screen.getByRole('option', { name: /2030-10-09 · Morning/ })).toBeTruthy();
   expect(screen.queryByRole('option', { name: /2030-10-08 · Morning/ })).toBeNull();
@@ -145,7 +147,64 @@ it('sends explicit planned leave, offers only eligible shifts and retains the sa
   await waitFor(() => expect(api.requestAttendanceTime).toHaveBeenCalledTimes(2));
   expect(api.requestAttendanceTime.mock.calls[1]![2].requestId).toBe(input.requestId);
   await screen.findByRole('region', { name: 'Submitted request' });
+  expect((screen.getByLabelText('Queue type') as HTMLSelectElement).value).toBe('LEAVE');
+  expect((screen.getByLabelText('Request status') as HTMLSelectElement).value).toBe('');
+  await waitFor(() =>
+    expect(api.attendanceTimeRequests).toHaveBeenCalledWith('synthetic', 'site', {
+      kind: 'LEAVE',
+      offset: 0,
+      limit: 20,
+    }),
+  );
 });
+
+it.each([true, false])(
+  'shows saved leave requests in an open queue after mounting (worker: %s)',
+  async (isWorker) => {
+    api.attendanceDays.mockResolvedValue({
+      items: [],
+      total: 0,
+      requests: [],
+      canRequest: isWorker,
+      canReview: !isWorker,
+    });
+    api.attendanceTimeRequests.mockImplementation(async (_token, _site, query) => ({
+      items:
+        query.kind === 'LEAVE'
+          ? [
+              {
+                id: 'saved-leave',
+                kind: 'LEAVE',
+                workerName: 'Synthetic Worker',
+                startsAt: '2030-10-09T01:00:00Z',
+                endsAt: '2030-10-09T10:00:00Z',
+                reason: 'Previously submitted leave',
+                status: 'PENDING_MANAGER',
+                reviewNote: null,
+              },
+            ]
+          : [],
+      total: query.kind === 'LEAVE' ? 1 : 0,
+    }));
+    cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={cache}>
+        <AttendanceDaysView
+          apiUrl="https://synthetic.test"
+          token="synthetic"
+          siteId="site"
+          sessionScope="session"
+          isWorker={isWorker}
+          activeSubTab="requests"
+        />
+      </QueryClientProvider>,
+    );
+    const reason = await screen.findByText('Previously submitted leave');
+    expect(reason.closest('details')?.open).toBe(true);
+    expect((screen.getByLabelText('Queue type') as HTMLSelectElement).value).toBe('LEAVE');
+    expect(screen.queryByRole('button', { name: 'Approve' }) !== null).toBe(!isWorker);
+  },
+);
 
 it('switches to emergency leave with a cleared draft and includes the ongoing previous-day night shift', async () => {
   mount();
