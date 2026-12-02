@@ -153,8 +153,9 @@ export function AttendanceDaysView({
 
   const client = useManagementClient(apiUrl);
   const cache = useQueryClient();
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
+  const [today] = useState(() => attendanceDate(new Date(), 'Asia/Ho_Chi_Minh'));
+  const [fromDate, setFromDate] = useState(today);
+  const [toDate, setToDate] = useState(today);
   const [workerSelection, setWorkerFilter] = useState('');
   const workerFilter = workerId ?? workerSelection;
   const [statusFilter, setStatusFilter] = useState<AttendanceDayStatus | ''>('');

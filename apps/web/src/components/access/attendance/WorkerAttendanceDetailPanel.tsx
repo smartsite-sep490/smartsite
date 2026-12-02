@@ -359,6 +359,15 @@ export function WorkerAttendanceDetailPanel({
                       .map((day) => {
                         const isOff = day.status === 'OFF';
                         const isExpanded = expandedDayId === day.attendanceDayId;
+                        const detail = isExpanded ? dayDetailQuery.data?.day : undefined;
+                        const workingMinutes = detail
+                          ? (detail.confirmedMinutes ?? detail.provisionalMinutes)
+                          : day.hoursStatus === 'CONFIRMED'
+                            ? day.totalMinutes
+                            : day.provisionalMinutes;
+                        const workingProvisional = detail
+                          ? detail.confirmedMinutes == null
+                          : day.hoursStatus !== 'CONFIRMED';
                         const shiftName = day.shifts[0]?.name ?? (isOff ? tr('labels.OFF') : '—');
 
                         return (
@@ -384,11 +393,8 @@ export function WorkerAttendanceDetailPanel({
                               {formatShortTime(day.lastCheckOutAt)}
                             </td>
                             <td className="p-3.5 tabular-nums font-bold text-[#071A2B] whitespace-nowrap">
-                              {day.hoursStatus === 'CONFIRMED'
-                                ? attendanceHours(day.totalMinutes)
-                                : day.provisionalMinutes > 0
-                                  ? `${attendanceHours(day.provisionalMinutes)}*`
-                                  : attendanceHours(0)}
+                              {attendanceHours(workingMinutes)}
+                              {workingProvisional && workingMinutes > 0 ? '*' : ''}
                             </td>
                             <td className="p-3.5 tabular-nums text-slate-600 whitespace-nowrap">
                               {attendanceHours(day.regularMinutes)}
@@ -549,7 +555,7 @@ export function WorkerAttendanceDetailPanel({
                       </div>
                       <div>
                         <span className="text-slate-400 block text-[10px] font-bold uppercase">
-                          {tr('attendance_report.actual_working_hours')}
+                          {tr('attendance_report.working_hours')}
                         </span>
                         <span className="font-semibold tabular-nums text-emerald-700">
                           {attendanceHours(

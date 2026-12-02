@@ -3,7 +3,7 @@ import { beforeEach } from 'vitest';
 import { mockGateCatalog } from './test-gate-catalog';
 beforeEach(mockGateCatalog);
 import { afterEach, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SmartSiteManagementClient } from '@smartsite/api-client';
 import i18n from '../../i18n';
@@ -13,6 +13,59 @@ afterEach(async () => {
   cleanup();
   vi.restoreAllMocks();
   await i18n.changeLanguage('en');
+});
+
+it('requests bounded server pages and can return to the first page', async () => {
+  await i18n.changeLanguage('en');
+  const list = vi
+    .spyOn(SmartSiteManagementClient.prototype, 'listGateAccessLogs')
+    .mockImplementation(async (_token, _site, _gate, query) => ({
+      items: [],
+      hasMore: query?.offset === 0,
+    }));
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={cache}>
+      <GateObservationView
+        apiUrl="https://example.test"
+        token="synthetic"
+        siteId="site"
+        sessionScope="security"
+      />
+    </QueryClientProvider>,
+  );
+  await waitFor(() =>
+    expect(list).toHaveBeenCalledWith('synthetic', 'site', expect.any(String), {
+      offset: 0,
+      limit: 20,
+    }),
+  );
+  await waitFor(() =>
+    expect((screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  await waitFor(() =>
+    expect(list).toHaveBeenLastCalledWith('synthetic', 'site', expect.any(String), {
+      offset: 20,
+      limit: 20,
+    }),
+  );
+  await waitFor(() =>
+    expect((screen.getByRole('button', { name: 'Previous' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
+  await waitFor(() =>
+    expect(list).toHaveBeenLastCalledWith('synthetic', 'site', expect.any(String), {
+      offset: 0,
+      limit: 20,
+    }),
+  );
+  view.unmount();
+  cache.clear();
 });
 
 it('switches populated gate logs both ways without refetching or translating authored names', async () => {

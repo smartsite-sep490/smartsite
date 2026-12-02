@@ -239,13 +239,11 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
           : functionLabel || pageLabel;
   const headerContext = siteOperationsHeader
     ? t('integrated_ui.site_operations')
-    : activeTab === 'schedule-setup'
-      ? t('common.workforce_management')
-      : attendanceHeader
-        ? t('common.workforce_operations')
-        : !contractorReviewHeader && functionLabel && pageLabel !== functionLabel
-          ? pageLabel
-          : '';
+    : activeTab === 'schedule-setup' || attendanceHeader
+      ? ''
+      : !contractorReviewHeader && functionLabel && pageLabel !== functionLabel
+        ? pageLabel
+        : '';
   const HeaderIcon = siteOperationsHeader
     ? IconBuilding
     : contractorReviewHeader

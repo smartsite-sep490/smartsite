@@ -1,4 +1,5 @@
 import { AttendanceRequestSection } from './AttendanceRequestSection';
+import { ContractorMonthlyAttendance } from './ContractorMonthlyAttendance';
 import { teamText } from '../../team-attendance/team-attendance-copy';
 import { SmartNativeSelect } from '../../ui/SmartNativeSelect';
 import { useManagementClient } from '../../../features/auth/auth-session';
@@ -119,6 +120,7 @@ export function AttendanceView({
   isWorker,
   showRequests = true,
   canExport = false,
+  canViewMonthly = false,
 }: {
   apiUrl: string;
   token: string;
@@ -127,6 +129,7 @@ export function AttendanceView({
   isWorker?: boolean;
   showRequests?: boolean;
   canExport?: boolean;
+  canViewMonthly?: boolean;
 }) {
   useTranslation();
 
@@ -934,6 +937,14 @@ export function AttendanceView({
 
       {/* ── TIMESHEET TAB VIEW ── */}
       <div className={activeSubTab === 'requests' ? 'hidden' : 'space-y-6'}>
+        {canViewMonthly && activeSubTab === 'timesheet' && (
+          <ContractorMonthlyAttendance
+            apiUrl={apiUrl}
+            token={token}
+            siteId={siteId}
+            sessionScope={sessionScope}
+          />
+        )}
         {/* 4 Summary Cards (Total Workers, Total Working Hours, Absent Today, Overtime Hours) */}
         <AttendanceSummaryCards summary={summary.data} isLoading={summary.isPending} />
 

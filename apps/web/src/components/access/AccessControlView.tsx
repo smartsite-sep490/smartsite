@@ -469,6 +469,7 @@ export function AccessControlView({ apiUrl }: AccessControlViewProps) {
           )}
           {activeTab === 'attendance' && (
             <AttendanceView
+              canViewMonthly={siteRoles.includes('CONTRACTOR_REPRESENTATIVE')}
               key={`${sessionScope}:${siteId}:attendance`}
               apiUrl={apiUrl}
               token={token}
