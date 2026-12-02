@@ -310,4 +310,151 @@ describe('browserCameraContinuousStream', () => {
     expect(binSession.closed).toBe(true);
     expect(binClosed[0]?.code).toBe('INVALID_RESPONSE');
   });
+
+  it('supports bounded 3-in-flight FIFO pipelining when ready advertises maxInFlight, rejects 4th with RATE_LIMITED, enforces ordered ACK, and rejects all pending on REVOKED', async () => {
+    let socket: FakeWebSocket | null = null;
+    const closedErrors: BrowserCameraContinuousStreamError[] = [];
+    const openPromise = openBrowserCameraContinuousStream({
+      apiUrl: 'https://api.smartsite.test',
+      token: 'tok',
+      siteId: SITE_ID,
+      cameraId: CAMERA_ID,
+      leaseId: LEASE_ID,
+      onClose: (err) => closedErrors.push(err),
+      webSocketFactory: (url) => {
+        socket = new FakeWebSocket(url);
+        return socket;
+      },
+    });
+    socket!.emit('open');
+    socket!.emit('message', {
+      data: JSON.stringify({
+        type: 'ready',
+        v: 1,
+        leaseId: LEASE_ID,
+        maxFrameBytes: 130_000,
+        targetIntervalMs: 33,
+        maxInFlight: 3,
+      }),
+    });
+    const session = await openPromise;
+    expect(session.ready.maxInFlight).toBe(3);
+
+    const p1 = session.sendFrame({
+      sequence: 1,
+      capturedAt: '2026-12-02T10:00:00.000Z',
+      width: 320,
+      height: 240,
+      jpegBytes: SAMPLE_JPEG,
+    });
+    const p2 = session.sendFrame({
+      sequence: 2,
+      capturedAt: '2026-12-02T10:00:00.033Z',
+      width: 320,
+      height: 240,
+      jpegBytes: SAMPLE_JPEG,
+    });
+    const p3 = session.sendFrame({
+      sequence: 3,
+      capturedAt: '2026-12-02T10:00:00.066Z',
+      width: 320,
+      height: 240,
+      jpegBytes: SAMPLE_JPEG,
+    });
+
+    // 4th concurrent frame exceeds bounded maxInFlight=3 -> RATE_LIMITED without closing valid 1..3
+    await expect(
+      session.sendFrame({
+        sequence: 4,
+        capturedAt: '2026-12-02T10:00:00.099Z',
+        width: 320,
+        height: 240,
+        jpegBytes: SAMPLE_JPEG,
+      }),
+    ).rejects.toMatchObject({ code: 'RATE_LIMITED' });
+    expect(session.closed).toBe(false);
+
+    // Ordered FIFO ACK 1 resolves p1 and frees 1 slot for sequence 4
+    socket!.emit('message', {
+      data: JSON.stringify({
+        type: 'ack',
+        v: 1,
+        sequence: 1,
+        receivedAt: '2026-12-02T10:00:00.080Z',
+        recommendedIntervalMs: 33,
+      }),
+    });
+    expect((await p1).sequence).toBe(1);
+
+    const p4 = session.sendFrame({
+      sequence: 4,
+      capturedAt: '2026-12-02T10:00:00.099Z',
+      width: 320,
+      height: 240,
+      jpegBytes: SAMPLE_JPEG,
+    });
+
+    // Mid-flight REVOKED rejects ALL 3 remaining pending frames (2, 3, 4) and closes cleanly
+    socket!.emit('message', {
+      data: JSON.stringify({ type: 'error', v: 1, code: 'REVOKED', message: 'revoked' }),
+    });
+    await expect(p2).rejects.toMatchObject({ code: 'REVOKED' });
+    await expect(p3).rejects.toMatchObject({ code: 'REVOKED' });
+    await expect(p4).rejects.toMatchObject({ code: 'REVOKED' });
+    expect(session.closed).toBe(true);
+    expect(closedErrors).toHaveLength(1);
+    expect(closedErrors[0]?.code).toBe('REVOKED');
+
+    // Out-of-order ACK fails closed INVALID_RESPONSE and rejects all pending frames
+    let oooSocket: FakeWebSocket | null = null;
+    const oooPromise = openBrowserCameraContinuousStream({
+      apiUrl: 'https://api.smartsite.test',
+      token: 'tok',
+      siteId: SITE_ID,
+      cameraId: CAMERA_ID,
+      leaseId: LEASE_ID,
+      webSocketFactory: (url) => {
+        oooSocket = new FakeWebSocket(url);
+        return oooSocket;
+      },
+    });
+    oooSocket!.emit('open');
+    oooSocket!.emit('message', {
+      data: JSON.stringify({
+        type: 'ready',
+        v: 1,
+        leaseId: LEASE_ID,
+        maxFrameBytes: 130_000,
+        targetIntervalMs: 33,
+        maxInFlight: 3,
+      }),
+    });
+    const oooSession = await oooPromise;
+    const o1 = oooSession.sendFrame({
+      sequence: 1,
+      capturedAt: '2026-12-02T10:00:00.000Z',
+      width: 320,
+      height: 240,
+      jpegBytes: SAMPLE_JPEG,
+    });
+    const o2 = oooSession.sendFrame({
+      sequence: 2,
+      capturedAt: '2026-12-02T10:00:00.033Z',
+      width: 320,
+      height: 240,
+      jpegBytes: SAMPLE_JPEG,
+    });
+    oooSocket!.emit('message', {
+      data: JSON.stringify({
+        type: 'ack',
+        v: 1,
+        sequence: 2,
+        receivedAt: '2026-12-02T10:00:00.080Z',
+        recommendedIntervalMs: 33,
+      }),
+    });
+    await expect(o1).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    await expect(o2).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    expect(oooSession.closed).toBe(true);
+  });
 });

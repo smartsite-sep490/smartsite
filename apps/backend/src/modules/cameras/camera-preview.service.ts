@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { HttpStatus, Inject, Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { DataSource } from 'typeorm';
+import { DataSource } from 'typeorm';
 import { parseCameraPreviewResponse, type CameraPreviewResponse } from '@smartsite/contracts';
 import {
   MAX_CAMERA_MEDIA_FRAME_BYTES,

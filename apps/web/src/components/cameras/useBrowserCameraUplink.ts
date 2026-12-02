@@ -7,6 +7,7 @@ import {
   type BrowserCameraUplinkClient,
 } from '@smartsite/api-client';
 import {
+  BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT,
   BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
   BROWSER_CAMERA_UPLINK_DEFAULT_INTERVAL_MS,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_FRAME_BYTES,
@@ -111,6 +112,7 @@ export function useBrowserCameraUplink({
   const continuousLoopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const continuousUpgradeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const upgradeProbeAbortRef = useRef<AbortController | null>(null);
+  const wssSessionAbortRef = useRef<AbortController | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const generationRef = useRef(0);
   const startingRef = useRef(false);
@@ -166,6 +168,8 @@ export function useBrowserCameraUplink({
     }
     upgradeProbeAbortRef.current?.abort();
     upgradeProbeAbortRef.current = null;
+    wssSessionAbortRef.current?.abort();
+    wssSessionAbortRef.current = null;
     if (continuousStreamRef.current) {
       const activeStream = continuousStreamRef.current;
       continuousStreamRef.current = null;
@@ -568,6 +572,8 @@ export function useBrowserCameraUplink({
           clearTimeout(continuousLoopTimerRef.current);
           continuousLoopTimerRef.current = null;
         }
+        wssSessionAbortRef.current?.abort();
+        wssSessionAbortRef.current = null;
         if (continuousStreamRef.current) {
           const oldStream = continuousStreamRef.current;
           continuousStreamRef.current = null;
@@ -720,140 +726,209 @@ export function useBrowserCameraUplink({
         abortRef.current = null;
         inFlightRef.current = false;
 
+        wssSessionAbortRef.current?.abort();
+        const sessionController = new AbortController();
+        wssSessionAbortRef.current = sessionController;
+
         continuousStreamRef.current = session;
         setTransportMode('wss');
-        const initialInterval = Math.max(
+        const maxInFlight = Math.min(
+          BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT,
+          Math.max(1, session.ready.maxInFlight ?? 1),
+        );
+        let currentIntervalMs = Math.max(
           BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
           session.ready.targetIntervalMs,
         );
-        setIntervalMs(initialInterval);
+        setIntervalMs(currentIntervalMs);
 
-        const runOneWssFrame = async () => {
+        let nextTickDeadlineMs = nowMonotonicMs();
+        let lastDispatchedAtMs = 0;
+        let droppedWhileFull = false;
+        let sessionFailed = false;
+        let inFlightCount = 0;
+        let encoding = false;
+        let lastCapturedAtMs = 0;
+        let sessionCanvas: HTMLCanvasElement | null = null;
+
+        const isCurrentSession = () =>
+          !sessionFailed &&
+          generation === generationRef.current &&
+          !sessionController.signal.aborted &&
+          leaseRef.current?.leaseId === started.leaseId &&
+          continuousStreamRef.current === session &&
+          eligibleRef.current;
+
+        const scheduleNextTick = (delayMs: number) => {
+          if (!isCurrentSession()) return;
+          if (continuousLoopTimerRef.current !== null) {
+            clearTimeout(continuousLoopTimerRef.current);
+          }
+          continuousLoopTimerRef.current = setTimeout(
+            () => {
+              continuousLoopTimerRef.current = null;
+              void runOneWssTick();
+            },
+            Math.max(0, Math.ceil(delayMs)),
+          );
+        };
+
+        const handleSessionError = async (wssErr: unknown) => {
           if (
+            sessionFailed ||
             generation !== generationRef.current ||
-            leaseRef.current?.leaseId !== started.leaseId ||
-            continuousStreamRef.current !== session ||
-            !eligibleRef.current
+            sessionController.signal.aborted
           ) {
             return;
           }
+          sessionFailed = true;
+          if (continuousLoopTimerRef.current !== null) {
+            clearTimeout(continuousLoopTimerRef.current);
+            continuousLoopTimerRef.current = null;
+          }
+          if (wssSessionAbortRef.current === sessionController) {
+            wssSessionAbortRef.current = null;
+          }
+          sessionController.abort();
+          await handleContinuousStreamFailure(wssErr, {
+            retryAttempt: 0,
+            activeSession: session,
+          });
+        };
+
+        const runOneWssTick = async () => {
+          if (!isCurrentSession()) return;
           if (session.closed) {
-            await handleContinuousStreamFailure(
+            await handleSessionError(
               session.closeError ??
                 new BrowserCameraContinuousStreamError(
                   'CONTINUOUS_INGEST_UNAVAILABLE',
                   'Continuous ingest stream closed',
                 ),
-              { retryAttempt: 0, activeSession: session },
             );
             return;
           }
-          if (inFlightRef.current) {
+
+          const tickStartMs = nowMonotonicMs();
+          nextTickDeadlineMs =
+            tickStartMs - nextTickDeadlineMs > currentIntervalMs
+              ? tickStartMs + currentIntervalMs
+              : nextTickDeadlineMs + currentIntervalMs;
+
+          // Strict latest-only backpressure: never queue old bitmaps/JPEGs when the
+          // bounded in-flight window (1..3) or single-canvas encoder is saturated.
+          if (encoding || inFlightCount >= maxInFlight) {
+            droppedWhileFull = true;
             setFramesDropped((count) => count + 1);
-            continuousLoopTimerRef.current = setTimeout(() => {
-              void runOneWssFrame();
-            }, initialInterval);
+            scheduleNextTick(nextTickDeadlineMs - nowMonotonicMs());
             return;
           }
           const activeVideo = videoRef.current;
           if (!activeVideo) return;
 
-          inFlightRef.current = true;
-          const frameStartedAt = nowMonotonicMs();
-          const frameController = new AbortController();
-          abortRef.current = frameController;
-
+          encoding = true;
+          let encoded: EncodedBrowserFrame;
           try {
-            if (!canvasRef.current && typeof document !== 'undefined') {
-              canvasRef.current = document.createElement('canvas');
+            if (!sessionCanvas && typeof document !== 'undefined') {
+              sessionCanvas = document.createElement('canvas');
             }
             const maxBytes = Math.min(started.maxFrameBytes, session.ready.maxFrameBytes);
-            const encoded =
+            encoded =
               frameEncoder === defaultFrameEncoder
                 ? await encodeVideoFrameToJpeg(activeVideo, {
                     maxWidth: started.maxWidth,
                     maxHeight: started.maxHeight,
                     maxBytes,
-                    canvas: canvasRef.current ?? undefined,
+                    canvas: sessionCanvas ?? undefined,
                   })
                 : await frameEncoder(activeVideo, {
                     maxWidth: started.maxWidth,
                     maxHeight: started.maxHeight,
                     maxBytes,
                   });
-            if (
-              generation !== generationRef.current ||
-              frameController.signal.aborted ||
-              continuousStreamRef.current !== session ||
-              !eligibleRef.current
-            ) {
+          } catch (encodeErr) {
+            if (!isCurrentSession()) return;
+            if (encodeErr instanceof BrowserCameraCaptureError) {
+              if (encodeErr.code === 'FRAME_TOO_LARGE') {
+                setIssue('FRAME_TOO_LARGE');
+              } else if (encodeErr.code !== 'VIDEO_NOT_READY') {
+                setIssue('UPLOAD_FAILED');
+              }
+              scheduleNextTick(nextTickDeadlineMs - nowMonotonicMs());
               return;
             }
-            const nextSeq = sequenceRef.current + 1;
-            sequenceRef.current = nextSeq;
-            const ack = await session.sendFrame(
+            await handleSessionError(encodeErr);
+            return;
+          } finally {
+            encoding = false;
+          }
+
+          if (!isCurrentSession()) return;
+          if (inFlightCount >= maxInFlight) {
+            droppedWhileFull = true;
+            setFramesDropped((count) => count + 1);
+            scheduleNextTick(nextTickDeadlineMs - nowMonotonicMs());
+            return;
+          }
+
+          const nextSeq = sequenceRef.current + 1;
+          sequenceRef.current = nextSeq;
+          const capturedMs = Math.max(Date.now(), lastCapturedAtMs);
+          lastCapturedAtMs = capturedMs;
+          inFlightCount += 1;
+          lastDispatchedAtMs = nowMonotonicMs();
+          droppedWhileFull = false;
+
+          void session
+            .sendFrame(
               {
                 sequence: nextSeq,
-                capturedAt: new Date().toISOString(),
+                capturedAt: new Date(capturedMs).toISOString(),
                 width: encoded.width,
                 height: encoded.height,
                 jpegBytes: encoded.jpegBytes,
               },
-              frameController.signal,
+              sessionController.signal,
+            )
+            .then(
+              (ack) => {
+                inFlightCount = Math.max(0, inFlightCount - 1);
+                if (!isCurrentSession()) return;
+                const nextInterval = Math.max(
+                  BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
+                  ack.recommendedIntervalMs,
+                );
+                currentIntervalMs = nextInterval;
+                setFramesUploaded((prev) => Math.max(prev, ack.sequence));
+                setLastAcceptedAt(ack.receivedAt);
+                setIntervalMs(nextInterval);
+                setIssue((current) =>
+                  current === 'RATE_LIMITED' ||
+                  current === 'FRAME_TOO_LARGE' ||
+                  current === 'UPLOAD_FAILED'
+                    ? null
+                    : current,
+                );
+                // When a slot frees after saturation, capture a fresh frame without
+                // bursting faster than currentIntervalMs.
+                if (droppedWhileFull && !encoding && inFlightCount < maxInFlight) {
+                  const elapsedSinceDispatch = nowMonotonicMs() - lastDispatchedAtMs;
+                  const wakeDelay = Math.max(0, currentIntervalMs - elapsedSinceDispatch);
+                  nextTickDeadlineMs = nowMonotonicMs() + wakeDelay;
+                  scheduleNextTick(wakeDelay);
+                }
+              },
+              (wssErr) => {
+                inFlightCount = Math.max(0, inFlightCount - 1);
+                void handleSessionError(wssErr);
+              },
             );
-            if (
-              generation !== generationRef.current ||
-              frameController.signal.aborted ||
-              continuousStreamRef.current !== session ||
-              !eligibleRef.current
-            ) {
-              return;
-            }
-            const nextInterval = Math.max(
-              BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
-              ack.recommendedIntervalMs,
-            );
-            setFramesUploaded(ack.sequence);
-            setLastAcceptedAt(ack.receivedAt);
-            setIntervalMs(nextInterval);
-            setIssue((current) =>
-              current === 'RATE_LIMITED' ||
-              current === 'FRAME_TOO_LARGE' ||
-              current === 'UPLOAD_FAILED'
-                ? null
-                : current,
-            );
-            const elapsed = nowMonotonicMs() - frameStartedAt;
-            const delayMs = Math.max(0, Math.ceil(nextInterval - elapsed));
-            continuousLoopTimerRef.current = setTimeout(() => {
-              void runOneWssFrame();
-            }, delayMs);
-          } catch (wssErr) {
-            if (generation !== generationRef.current || frameController.signal.aborted) return;
-            if (wssErr instanceof BrowserCameraCaptureError) {
-              if (wssErr.code === 'FRAME_TOO_LARGE') {
-                setIssue('FRAME_TOO_LARGE');
-              } else if (wssErr.code !== 'VIDEO_NOT_READY') {
-                setIssue('UPLOAD_FAILED');
-              }
-              continuousLoopTimerRef.current = setTimeout(() => {
-                void runOneWssFrame();
-              }, initialInterval);
-              return;
-            }
-            await handleContinuousStreamFailure(wssErr, {
-              retryAttempt: 0,
-              activeSession: session,
-            });
-          } finally {
-            if (abortRef.current === frameController) {
-              inFlightRef.current = false;
-              abortRef.current = null;
-            }
-          }
+
+          // Pipeline next tick immediately without awaiting this frame's WAN ACK.
+          scheduleNextTick(nextTickDeadlineMs - nowMonotonicMs());
         };
 
-        void runOneWssFrame();
+        void runOneWssTick();
       };
 
       const scheduleUpgradeRetry = (attempt: number) => {
@@ -1091,6 +1166,8 @@ export function useBrowserCameraUplink({
       }
       upgradeProbeAbortRef.current?.abort();
       upgradeProbeAbortRef.current = null;
+      wssSessionAbortRef.current?.abort();
+      wssSessionAbortRef.current = null;
       if (continuousStreamRef.current) {
         const activeStream = continuousStreamRef.current;
         continuousStreamRef.current = null;
