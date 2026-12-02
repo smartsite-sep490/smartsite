@@ -1031,9 +1031,7 @@ export function WorkerEnrollmentView({
                 !consentAcknowledged ||
                 !selectedWorker?.isActive ||
                 isSubmitting ||
-                !linkedWorker.data?.isActive ||
-                linkedWorker.isPending ||
-                linkedWorker.isError
+                (!worker && (linkedWorker.isPending || linkedWorker.isError))
               }
               onClick={() => {
                 setIsSubmitting(true);

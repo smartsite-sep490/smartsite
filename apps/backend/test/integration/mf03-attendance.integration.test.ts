@@ -156,7 +156,13 @@ test('MF03: interval totals, missing checkout, notifications, approvals, scope a
     assert.equal(absentDay.status, 'ABSENT');
     assert.equal(absentDay.regularMinutes, 0);
     assert.equal(absentDay.confirmedMinutes, null);
+    const repeatedAbsence = t.mock.method(reconciliation, 'refresh');
     await reconciliation.runDue(at('18:00'));
+    assert.equal(
+      repeatedAbsence.mock.calls.some(({ arguments: args }) => args[1] === absentDay.id),
+      false,
+    );
+    repeatedAbsence.mock.restore();
     const absenceNotifications = await dataSource
       .getRepository(UserNotificationEntity)
       .findBy({ siteId, event: 'ABSENT' });

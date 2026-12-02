@@ -1994,7 +1994,7 @@
   "common.cameras": "Camera",
   "common.progress": "Tiến độ",
   "common.site_activity_82656f": "Hoạt động công trường",
-  "common.today": "hôm nay",
+  "common.today": "Hôm nay",
   "common.live_systems": "Hệ thống trực tiếp",
   "common.12_cameras": "12 camera",
   "common.48_active": "48 đang hoạt động",
@@ -4492,5 +4492,10 @@
   "checklistTiming.scheduleNotAttendance": "Có lịch không đồng nghĩa đã có mặt.",
   "workerIntake.completionHint": "Lưu nháp chưa cần đủ thông tin. Trước khi tạo tài khoản, cần có họ tên, tên đăng nhập hợp lệ, email, lựa chọn thẻ nhóm 3 và hồ sơ: tệp + ngày khám cho giấy khám sức khỏe; tệp + ngày hết hạn cho bảo hiểm và thẻ nhóm 3 nếu cần. Gửi duyệt là bước riêng sau khi tạo tài khoản.",
   "contractor_participation_directory.participationHint": "Trạng thái tham gia được cập nhật khi tải dữ liệu. Một công trường có thể có nhiều đợt tham gia.",
-  "workerIntake.completionTitle": "Thông tin cần đủ trước khi tạo tài khoản"
+  "workerIntake.completionTitle": "Thông tin cần đủ trước khi tạo tài khoản",
+  "attendance_report.monthly_title": "Thống kê theo tháng",
+  "attendance_report.month_label": "Tháng",
+  "attendance_report.confirmed_total": "Tổng đã xác nhận",
+  "attendance_report.monthly_empty": "Không có công nhân trong tháng đã chọn.",
+  "attendance_report.provisional_hours": "Giờ tạm tính"
 }

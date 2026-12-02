@@ -7,6 +7,7 @@ import { Test } from '@nestjs/testing';
 import { UserAuthGuard } from '../src/modules/auth/user-auth.guard.js';
 import { FaceGateController } from '../src/modules/workforce/access/face-gate.controller.js';
 import { FaceGateService } from '../src/modules/workforce/access/face-gate.service.js';
+import { GateAccessLogsService } from '../src/modules/workforce/access/gate-access-logs.service.js';
 
 test('Security webcam multipart allows absent source, validates supplied IDs and rejects unknown fields', async () => {
   const calls: unknown[][] = [];
@@ -25,6 +26,10 @@ test('Security webcam multipart allows absent source, validates supplied IDs and
             return { decision: { technicalOutcome: 'UNKNOWN' } };
           },
         },
+      },
+      {
+        provide: GateAccessLogsService,
+        useValue: { list: async () => ({ items: [], total: 0 }) },
       },
     ],
   })
