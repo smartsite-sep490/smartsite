@@ -3,8 +3,53 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ApiError } from '@smartsite/api-client';
 import { CommandForm, Dialog, Field } from './SafetyWorkflowUi';
+import { toast } from '../ui/toast-manager';
 
 afterEach(cleanup);
+
+it('uses one toast for the first generic mutation failure without leaving an inline banner', () => {
+  const notify = vi.spyOn(toast, 'add');
+  const { rerender } = render(
+    <CommandForm pending={false} label="Save" onSubmit={() => {}}>
+      <Field name="description" label="Description" />
+    </CommandForm>,
+  );
+  rerender(
+    <CommandForm
+      error={new Error('Network unavailable')}
+      pending={false}
+      label="Save"
+      onSubmit={() => {}}
+    >
+      <Field name="description" label="Description" />
+    </CommandForm>,
+  );
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('alert')).toBeNull();
+  notify.mockRestore();
+});
+
+it('reports structured errors that have no rendered field instead of hiding them', () => {
+  const notify = vi.spyOn(toast, 'add');
+  const error = new ApiError('http', 'private diagnostic', 400, {
+    success: false,
+    statusCode: 400,
+    code: 'VALIDATION_FAILED',
+    message: 'Validation failed',
+    requestId: 'test',
+    timestamp: '2026-11-28T00:00:00Z',
+    path: '/checklists',
+    issues: [{ code: 'INVALID_VALUE', path: '/missingField', message: 'private diagnostic' }],
+  });
+  render(
+    <CommandForm error={error} pending={false} label="Save" onSubmit={() => {}}>
+      <Field name="description" label="Description" />
+    </CommandForm>,
+  );
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+  expect(screen.queryByText('private diagnostic')).toBeNull();
+  notify.mockRestore();
+});
 
 it('shows required errors beside fields and rejects whitespace before calling the command', () => {
   const submit = vi.fn();
@@ -27,31 +72,41 @@ it('shows required errors beside fields and rejects whitespace before calling th
   expect(submit).toHaveBeenCalledTimes(1);
 });
 
-it('places a structured API error on its field without exposing backend diagnostics', () => {
-  const error = new ApiError('http', 'PRIVATE_DIAGNOSTIC', 400, {
-    success: false,
-    statusCode: 400,
-    code: 'VALIDATION_FAILED',
-    message: 'Validation failed',
-    requestId: 'test',
-    timestamp: '2026-11-27T00:00:00Z',
-    path: '/api/v1/incidents',
-    issues: [
-      { code: 'INVALID_VALUE', path: '/initialAction/description', message: 'PRIVATE_DIAGNOSTIC' },
-    ],
-  });
-  render(
-    <Dialog title="Handover" error={error} onClose={() => {}}>
-      <CommandForm pending={false} label="Save" onSubmit={() => {}}>
-        <Field name="actionDescription" label="Handling request" required />
-      </CommandForm>
-    </Dialog>,
-  );
-  const input = screen.getByLabelText('Handling request');
-  expect(input.getAttribute('aria-invalid')).toBe('true');
-  expect(input.getAttribute('aria-describedby')).toBeTruthy();
-  expect(screen.queryByText(/PRIVATE_DIAGNOSTIC/)).toBeNull();
-});
+it.each([400, 409])(
+  'places a structured API %i error on its field without a duplicate toast or backend diagnostics',
+  (status) => {
+    const notify = vi.spyOn(toast, 'add');
+    const error = new ApiError('http', 'PRIVATE_DIAGNOSTIC', status, {
+      success: false,
+      statusCode: status,
+      code: 'VALIDATION_FAILED',
+      message: 'Validation failed',
+      requestId: 'test',
+      timestamp: '2026-11-27T00:00:00Z',
+      path: '/api/v1/incidents',
+      issues: [
+        {
+          code: 'INVALID_VALUE',
+          path: '/initialAction/description',
+          message: 'PRIVATE_DIAGNOSTIC',
+        },
+      ],
+    });
+    render(
+      <Dialog title="Handover" error={error} onClose={() => {}}>
+        <CommandForm pending={false} label="Save" onSubmit={() => {}}>
+          <Field name="actionDescription" label="Handling request" required />
+        </CommandForm>
+      </Dialog>,
+    );
+    const input = screen.getByLabelText('Handling request');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.getAttribute('aria-describedby')).toBeTruthy();
+    expect(screen.queryByText(/PRIVATE_DIAGNOSTIC/)).toBeNull();
+    expect(notify).not.toHaveBeenCalled();
+    notify.mockRestore();
+  },
+);
 
 it('responsibility-only submission validates responsibility without requiring handling fields', () => {
   const submit = vi.fn();

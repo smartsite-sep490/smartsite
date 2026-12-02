@@ -58,6 +58,9 @@ export interface UseBrowserCameraUplinkOptions {
 }
 
 export interface BrowserCameraUplinkController {
+  stream?: MediaStream | null;
+  transportOwned?: boolean;
+  blockedByActiveCapture?: boolean;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   phase: BrowserCameraUplinkPhase;
   issue: BrowserCameraUplinkIssue;
@@ -105,6 +108,7 @@ export function useBrowserCameraUplink({
   const scopeResetNeededRef = useRef(false);
 
   const [phase, setPhase] = useState<BrowserCameraUplinkPhase>('idle');
+  const [stream, setStream] = useState<MediaStream | null>(null);
   const [issue, setIssue] = useState<BrowserCameraUplinkIssue>(null);
   const [devices, setDevices] = useState<BrowserCameraDevice[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
@@ -113,6 +117,23 @@ export function useBrowserCameraUplink({
   const [lastAcceptedAt, setLastAcceptedAt] = useState<string | null>(null);
   const [intervalMs, setIntervalMs] = useState(BROWSER_CAMERA_UPLINK_DEFAULT_INTERVAL_MS);
 
+  useEffect(() => {
+    if (!supported || !canWrite || cameraInactive) return;
+    const mediaDevices = navigator.mediaDevices;
+    let cancelled = false;
+    let revision = 0;
+    const refreshDevices = async () => {
+      const requestedRevision = ++revision;
+      const available = await enumerateBrowserVideoDevices(mediaDevices);
+      if (!cancelled && requestedRevision === revision) setDevices(available);
+    };
+    void refreshDevices();
+    mediaDevices?.addEventListener?.('devicechange', refreshDevices);
+    return () => {
+      cancelled = true;
+      mediaDevices?.removeEventListener?.('devicechange', refreshDevices);
+    };
+  }, [supported, canWrite, cameraInactive]);
   const clearTimerAndAbort = useCallback(() => {
     if (timerRef.current !== null) {
       clearInterval(timerRef.current);
@@ -133,6 +154,7 @@ export function useBrowserCameraUplink({
     }
     trackEndedListenerRef.current = null;
     streamRef.current = null;
+    setStream(null);
     const targetVideo = videoRef.current ?? attachedVideoRef.current;
     attachedVideoRef.current = null;
     releaseBrowserCameraStream(currentStream, targetVideo);
@@ -395,6 +417,7 @@ export function useBrowserCameraUplink({
       }
 
       streamRef.current = stream;
+      setStream(stream);
       const video = videoRef.current;
       if (video) {
         video.srcObject = stream;
@@ -586,7 +609,7 @@ export function useBrowserCameraUplink({
   useEffect(() => {
     const onPageHide = () => {
       if (!leaseRef.current && !streamRef.current && !startingRef.current) return;
-      void teardownAndNotifyStop('PAGE_HIDDEN', true);
+      void teardownAndNotifyStop('PAGE_HIDDEN', true, 'stopped', null);
     };
     window.addEventListener('pagehide', onPageHide);
     return () => {
@@ -599,6 +622,7 @@ export function useBrowserCameraUplink({
     if (scopeResetNeededRef.current) {
       scopeResetNeededRef.current = false;
       void Promise.resolve().then(() => {
+        setStream(null);
         setPhase((current) =>
           current === 'starting' || current === 'uploading' || current === 'stopping'
             ? 'stopped'
@@ -675,6 +699,7 @@ export function useBrowserCameraUplink({
     !canWrite || !supported || cameraInactive ? null : issue;
 
   return {
+    stream,
     videoRef,
     phase: effectivePhase,
     issue: effectiveIssue,

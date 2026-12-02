@@ -40,11 +40,22 @@ test('Main tracked profile upgrades and rolls back a populated event-local schem
     delete process.env.DATABASE_URL_UNPOOLED;
     delete process.env.DATABASE_SCHEMA;
     delete process.env.SMARTSITE_DB_MIGRATION_PROFILE;
-    const defaultMigrations = (await openProfile('default')).options.migrations;
+    const defaultSource = await openProfile('default');
+    assert.equal(defaultSource.driver.schema, 'public');
+    const defaultMigrations = defaultSource.options.migrations;
     assert.ok(Array.isArray(defaultMigrations) && defaultMigrations.length > 0);
     assert.ok(
-      defaultMigrations.every(
-        (migration) => typeof migration === 'function' && !migrations.includes(migration.name),
+      migrations.every((name) =>
+        defaultMigrations.some(
+          (migration) => typeof migration === 'function' && migration.name === name,
+        ),
+      ),
+    );
+    assert.ok(
+      defaultMigrations.some(
+        (migration) =>
+          typeof migration === 'function' &&
+          migration.name === 'Mf06RetrospectiveResult1795046400016',
       ),
     );
     process.env.SMARTSITE_DB_MIGRATION_PROFILE = 'tracked-v16';

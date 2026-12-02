@@ -45,6 +45,12 @@ IP/RTSP cameras use a separate URL and credentials. With browser webcam upload
 enabled, a Site Manager can send bounded JPEG frames from the webcam of the
 computer running the browser. This path uses the selected camera and signed-in
 session. The browser does not need a physical AI host to send or preview frames.
+Capture continues in the same authenticated tab while moving from setup to regions,
+PPE or Zone monitoring. The ongoing capture bar identifies its camera and stops
+the stream. Stop that capture before starting a different Site/camera. Signing
+out, losing Site Manager scope, changing the session token or closing the page
+stops local capture; token refresh requires an explicit restart. Uploading frames
+does not by itself establish AI analysis readiness.
 Successful host connection tests show a real image but do not persist source changes or start AI:
 `applySupported=false` on a test-only host. An operator-configured source driver
 and `SMARTSITE_AI_SOURCE_APPLY_ENABLED=true` enable receipt-bound LIVE source
@@ -417,6 +423,21 @@ Application CI currently verifies:
 - Docker image builds;
 - PostgreSQL readiness;
 - application container smoke tests.
+
+Pull requests run these checks only for affected workspaces. Web, Backend and Mobile
+changes select their own suites; shared package changes also select their indirect
+consumers from workspace dependencies. Contracts select all three applications.
+Lockfile, shared tooling and unclassified changes select the full suite. Ordinary
+documentation-only PRs skip application jobs. Pushes to `main` and manual runs always
+run everything. The `verify` check requires every selected job to succeed, including
+container smoke checks; a selected skipped or cancelled job is not a passing check.
+
+Web-only container checks start the static Web image without Backend or PostgreSQL.
+Backend checks use isolated PostgreSQL, run the already compiled migration CLI and
+reuse the unit-test compilation for sequential integration tests. Only the pnpm
+store is cached; database tests and Backend test preparation always run. Local
+`pnpm check` remains the full repository check. CI selection and its regression
+tests live in `scripts/ci-checks.mjs` and `scripts/ci-checks.test.mjs`.
 
 Backend integration tests use a separate PostgreSQL 18 service with ephemeral storage, never the development volume or Neon. To run them locally:
 

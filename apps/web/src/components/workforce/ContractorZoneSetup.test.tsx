@@ -86,11 +86,20 @@ it('retains the request ID when a failed permission assignment is retried', asyn
   await user.click(screen.getByLabelText('Zone'));
   await user.click(within(screen.getByRole('dialog')).getByRole('option', { name: 'Work area' }));
   await user.click(screen.getByRole('button', { name: 'Assign Contractor Zone' }));
-  await screen.findByText('Something went wrong. Please try again.');
+  await waitFor(() =>
+    expect(document.querySelector('.app-toast[data-type="error"]')?.textContent).toContain(
+      'Something went wrong. Please try again.',
+    ),
+  );
   await user.click(screen.getByRole('button', { name: 'Assign Contractor Zone' }));
   await waitFor(() => expect(grant).toHaveBeenCalledTimes(2));
   expect(grant.mock.calls[0]?.[2].requestId).toBe(grant.mock.calls[1]?.[2].requestId);
-  await screen.findByText('Contractor Zone assigned.');
+  await waitFor(() =>
+    expect(document.querySelector('.app-toast[data-type="success"]')?.textContent).toContain(
+      'Zone assigned successfully.',
+    ),
+  );
+  expect(screen.queryByText('Contractor Zone assigned.')).toBeNull();
 });
 
 it('only accepts calendar dates, includes the entire selected end day and permits a single-day assignment', async () => {

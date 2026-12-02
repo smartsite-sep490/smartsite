@@ -6,7 +6,7 @@ import {
   type InputHTMLAttributes,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { WorkflowErrors } from './workflow-validation';
+import { WorkflowErrors } from './form-validation';
 
 export function FormField({
   name,

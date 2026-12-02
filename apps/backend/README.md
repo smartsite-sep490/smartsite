@@ -192,7 +192,7 @@ AI đọc `GET /api/v1/integrations/ai/cameras/:cameraId/configuration` bằng s
 
 Login giới hạn 5 lần/phút/IP, refresh 10 lần/phút/IP và đổi mật khẩu 5 lần/phút/user; quota hiện lưu trong bộ nhớ mỗi instance. Các module nghiệp vụ kiểm tra đúng cặp `requiredRole + targetSiteId` khi mở quyền; tuyệt đối không ghép role của Site này với scope Site khác. Tạo tài khoản Worker không tự cấp quyền Site/Zone/cổng; các luồng nhận diện và phân quyền kiểm tra điều kiện hiện hành riêng.
 
-CLI dùng `src/database/typeorm.data-source.ts` với cấu hình **chỉ cho database**, không yêu cầu CORS, service token hay logging. Development đọc `apps/backend/.env`; test/production không đọc file này. Chọn nhóm URL trong process trước nhóm trong file; trong nhóm đã chọn, thứ tự là `DIRECT_URL > DATABASE_URL_UNPOOLED > DATABASE_URL`. Một `DATABASE_URL` được truyền vào process vì vậy thắng `DIRECT_URL` cũ trong file. URL Neon pooled bị từ chối cho migration; runtime vẫn dùng pooled `DATABASE_URL`.
+CLI dùng `src/database/typeorm.data-source.ts` với cấu hình **chỉ cho database**, không yêu cầu CORS, service token hay logging. Development đọc `apps/backend/.env`; test/production không đọc file này. Chọn nhóm URL trong process trước nhóm trong file; trong nhóm đã chọn, thứ tự là `DIRECT_URL > DATABASE_URL_UNPOOLED > DATABASE_URL`. Một `DATABASE_URL` được truyền vào process vì vậy thắng `DIRECT_URL` cũ trong file. URL Neon pooled bị từ chối cho migration; runtime dùng nguyên `DATABASE_URL`.
 
 Các script sau build rồi mới chạy CLI:
 
@@ -211,6 +211,41 @@ pnpm --filter @smartsite/backend typeorm migration:run -d dist/database/typeorm.
 ```
 
 Docker Compose chạy service `migrate` trước Backend. Staging/production phải chạy migration có kiểm soát trước khi deploy phiên bản cần schema mới. Kiểm tra đường rollback và tương thích dữ liệu; `revert` chỉ hoàn tác migration gần nhất, không thay backup.
+
+### Đổi PostgreSQL/Neon database
+
+Dùng lệnh sau từ thư mục gốc repo, trên cả Git Bash và PowerShell:
+
+```sh
+pnpm --filter @smartsite/backend db:migrate:run
+```
+
+Các lệnh CLI migration mặc định chọn đầy đủ profile
+`tracked-v17-identification-ppe-authority` và schema `public`; không cần biến bật
+chế độ riêng. `DATABASE_SCHEMA` trong process có thể chọn schema khác. Nếu chủ
+động đặt `SMARTSITE_DB_MIGRATION_PROFILE`, vẫn phải chỉ rõ `DATABASE_SCHEMA` như
+trước. Chạy lại không áp dụng lại migration đã hoàn tất. Lệnh không tự bật worker,
+seed dữ liệu hoặc kích hoạt authority epoch.
+
+Để dùng một URL, lấy URL PostgreSQL **direct, không pooled**, có TLS khi kết
+nối Neon. Đặt URL mới trong `apps/backend/.env` ở `DATABASE_URL` và trong runtime
+`DATABASE_URL` của Cloud Run. Xóa `DIRECT_URL`/`DATABASE_URL_UNPOOLED` cũ nếu không
+còn dùng; chúng có độ ưu tiên cao hơn trong nhóm URL đã chọn. Không commit URL thật.
+Project/organization Neon không bị cố định trong code; URL phải trỏ đúng database,
+có tài khoản hợp lệ và đủ quyền chạy migration.
+
+Backend chấp nhận tài khoản chủ DB (ví dụ `neondb_owner`) cả local lẫn production;
+không yêu cầu user DB riêng hoặc cờ demo. Owner có quyền sửa/xóa đối tượng DB,
+nên lịch sử audit không được cách ly khỏi người giữ credential này. Kiểm tra
+schema/session, reviewed release, xác thực và quyền Site/Zone vẫn giữ nguyên.
+Các chức năng MF06 dùng lịch sử authority vẫn cần epoch được kích hoạt theo quy
+trình release; phần seed/khởi tạo DB trắng là bước riêng.
+
+Sau khi bản sửa đã được review và phát hành, lần đổi DB thông thường là: thay URL
+ở local và Cloud Run, chạy `db:migrate:run`, rồi deploy revision dùng URL mới và
+kiểm tra `/health/ready`. DB mới không tự có tài khoản/dữ liệu của DB cũ; chuyển dữ
+liệu hoặc seed theo quy trình riêng khi cần. Migration chạy từ máy local cập nhật
+chính DB Neon trong URL; Cloud Run trỏ cùng DB không cần chạy lại migration.
 
 Migration `ZoneEntryTrackIdRange1790812800001` mở rộng `zone_entry_decision.track_id` từ
 PostgreSQL `integer` sang `bigint`, với CHECK `0..9007199254740991` đúng contract observation
@@ -279,6 +314,21 @@ docker compose -f infra/compose.yaml --profile test down
 ```
 
 Nếu không có Docker/database thì báo rõ phần integration/smoke chưa chạy; build thành công không thay cho các bước này. CI cấu hình ở [application-checks.yml](../../.github/workflows/application-checks.yml). Các lệnh trong tài liệu là hướng dẫn kiểm tra, không phải báo cáo đã pass.
+
+## Checklist inspection timing
+
+New Web requests send `inspectionDate` (`YYYY-MM-DD`), `timezone` and
+`reportDueAt` (RFC 3339). Optional `startsAt`/`endsAt` reference an existing work
+window and must be supplied together; they never create worker schedules.
+A date-only assignment requires an overlapping active team/contractor Zone grant
+on that day; a referenced window requires full grant coverage. Late reports remain
+submittable. Recording a report does not authorize work.
+
+Legacy requests containing only a work window remain accepted. Migration
+`ChecklistInspectionTiming1795900000000` derives the legacy inspection date in
+Vietnam time, preserves the original window and leaves the reporting deadline
+unset. Rollback refuses to discard new timing data. Checklist states, evidence
+and audit history remain unchanged.
 
 ## Dependency và giới hạn hiện tại
 

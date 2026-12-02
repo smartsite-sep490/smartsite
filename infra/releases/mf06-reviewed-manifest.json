@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "7a5ce4d067d8ce4cf5dcc9a22bf1c932eb32ae2d",
+  "releaseCommit": "2af85a3a282b240978f5d0f1d7a8ee8c704188c7",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -91,7 +91,7 @@
     },
     {
       "path": "apps/backend/src/database/typeorm.data-source.ts",
-      "sha256": "cc244c540eb6e8f34791a0b6d712d25cd503a829e3fabb85fb2aaf59e13e04dc"
+      "sha256": "873df6adbe7cf6e827243e63706cb834e5d5a47cfe1354965318ecd614d596ef"
     },
     {
       "path": "apps/backend/src/database/typeorm.migration-profile.ts",
@@ -99,7 +99,7 @@
     },
     {
       "path": "apps/backend/src/database/typeorm.options.ts",
-      "sha256": "8407beed267dc389ec49bd2c51fff413df3ad825435d2f53ff584019be8042b8"
+      "sha256": "a6100b4c7133ec7da7eabf6b15179ed6e572c2f8f55157a931b7439d6d3fbf6a"
     },
     {
       "path": "apps/backend/src/integrations/ai/tracked-frame-storage.ts",
@@ -183,7 +183,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-assessment-worker-runtime.service.ts",
-      "sha256": "2036b65f0377f3aeccaa30e3638414a3a9b155697434a8ce52284527e6bac077"
+      "sha256": "b092e0e012da3fce593ad4afc149aad7c6f10ecbb64087d97226c0a6c5e7664f"
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-assessment-worker.service.ts",
@@ -441,11 +441,11 @@
     },
     {
       "path": "database/typeorm.data-source.js",
-      "sha256": "3a74b2235e92f5113eef44de2848b1dee6abe268be6fdc39b364eac0b3c3e931"
+      "sha256": "6bc1756bf67ea1be5020a91632335e1fe8c6ce89a221f66f632b33161e4b44a8"
     },
     {
       "path": "database/typeorm.options.js",
-      "sha256": "c559296facf2f5d58b232ee7356c3ca8300743e8f7bf356f4abd548e663f22aa"
+      "sha256": "4792ae7279959b9ac21cbabf01fd6e7b2ebb46bd00e1e432eca3964f6588f68e"
     },
     {
       "path": "database/typeorm.migration-profile.js",
@@ -721,7 +721,7 @@
     },
     {
       "path": "modules/safety/assessments/mf06-assessment-worker-runtime.service.js",
-      "sha256": "69c725928517fef2681e718fbcd724d8eccd14848b7a6872b06349ac36f245b1"
+      "sha256": "648c605b8887aa28ae1a259726f3ad93b5dc5668c9eb50c67ede9e1d4ac42570"
     },
     {
       "path": "modules/safety/assessments/mf06-assessment-worker.service.js",

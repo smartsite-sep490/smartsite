@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { CAMERA_BUTTON_STYLES, CAMERA_FIELD_STYLES } from './camera-dialog-styles';
@@ -23,6 +23,16 @@ export function BrowserCameraUplinkPanel({
 }: BrowserCameraUplinkPanelProps) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const id = useId();
+  const previewRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const video = previewRef.current;
+    if (!controller.transportOwned || !video) return;
+    video.srcObject = controller.stream ?? null;
+    if (controller.stream) void video.play().catch(() => {});
+    return () => {
+      video.srcObject = null;
+    };
+  }, [controller.transportOwned, controller.stream]);
   const {
     videoRef,
     phase,
@@ -38,7 +48,14 @@ export function BrowserCameraUplinkPanel({
 
   const isUploading = phase === 'uploading';
   const isBusy = phase === 'starting' || phase === 'stopping';
-  const canStart = Boolean(canWrite && !cameraInactive && !disabled && !isBusy && !isUploading);
+  const canStart = Boolean(
+    canWrite &&
+    !cameraInactive &&
+    !disabled &&
+    !isBusy &&
+    !isUploading &&
+    !controller.blockedByActiveCapture,
+  );
 
   const issueKey =
     issue === 'UNSUPPORTED'
@@ -69,6 +86,7 @@ export function BrowserCameraUplinkPanel({
       <p data-testid="browser-uplink-scope" className="text-xs leading-relaxed text-slate-600">
         {t('cameraSource.browserUplinkScope')}
       </p>
+      {controller.blockedByActiveCapture && <p role="status">{t('cameraCapture.otherCamera')}</p>}
 
       {cameraInactive && (
         <p
@@ -192,7 +210,7 @@ export function BrowserCameraUplinkPanel({
           )}
         </figcaption>
         <video
-          ref={videoRef}
+          ref={controller.transportOwned ? previewRef : videoRef}
           autoPlay
           playsInline
           muted

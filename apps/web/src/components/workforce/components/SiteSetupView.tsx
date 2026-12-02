@@ -1,4 +1,5 @@
-import { localizedError, localizeMessage, userErrorMessage } from '../../../i18n/messages';
+import { notifyWorkflowSuccess, notifyWorkflowFailure } from '../../ui/form-feedback';
+import { localizedError } from '../../../i18n/messages';
 import { uiLocale } from '../../../i18n';
 import { translate as tr } from '../../../i18n';
 import { useTranslation } from 'react-i18next';
@@ -7,13 +8,11 @@ import { ContractorZoneSetup } from './ContractorZoneSetup';
 import { ManagerContractorDetails } from '../../dashboard/ManagerContractorDetails';
 import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ApiError } from '@smartsite/api-client';
 import { useManagementClient, useAuth, useCurrentUser } from '../../../features/auth/auth-session';
 import {
   IconBuilding,
   IconBuilding2,
   IconPlus,
-  IconCheckCircle2,
   IconAlertCircle,
   IconLoader,
   IconRefreshCw,
@@ -108,12 +107,10 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
     expectedName: string;
   } | null>(null);
   const [repError, setRepError] = useState<string | null>(null);
-  const [repSuccessMsg, setRepSuccessMsg] = useState<string | null>(null);
   const [existingRepId, setExistingRepId] = useState('');
   const [assignRepError, setAssignRepError] = useState<string | null>(null);
   const [managerError, setManagerError] = useState<string | null>(null);
   const [revokeManagerId, setRevokeManagerId] = useState<string | null>(null);
-  const [managerSuccessMsg, setManagerSuccessMsg] = useState<string | null>(null);
   const [managerUsername, setManagerUsername] = useState('');
   const [managerDisplayName, setManagerDisplayName] = useState('');
   const [managerPassword, setManagerPassword] = useState('');
@@ -259,6 +256,7 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
     mutationFn: (input: { code: string; name: string }) => client.createSite(accessToken!, input),
     onSuccess: (newSite) => {
       setSiteError(null);
+      notifyWorkflowSuccess();
       setSiteName('');
       setSiteCode('');
       setShowCreateSiteModal(false);
@@ -266,20 +264,16 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
       void queryClient.invalidateQueries({ queryKey: ['account-management', apiUrl] });
       setSelectedSiteId(newSite.id);
     },
-    onError: (err: unknown) => {
-      if (err instanceof ApiError) {
-        setSiteError(userErrorMessage(err));
-      } else {
-        setSiteError(tr('site_setup_view.failed_to_create_site_please_check_input_parameters'));
-      }
-    },
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
 
   const renameSiteMutation = useMutation({
+    onError: (error) => notifyWorkflowFailure(error, true),
     mutationFn: (input: { id: string; name: string }) =>
       client.renameSite(accessToken!, input.id, input.name.trim()),
     onSuccess: () => {
       setRenameSite(null);
+      notifyWorkflowSuccess();
       void queryClient.invalidateQueries({ queryKey: [...setupKey, 'sites'] });
       void queryClient.invalidateQueries({ queryKey: ['account-management', apiUrl] });
     },
@@ -308,7 +302,7 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
     },
     onSuccess: (user) => {
       setRepError(null);
-      setRepSuccessMsg(tr('messages.9de22f131041', { value1: user.username }));
+      notifyWorkflowSuccess(tr('messages.9de22f131041', { value1: user.username }));
       setRepUsername('');
       setRepDisplayName('');
       setRepPassword('');
@@ -323,22 +317,12 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
         queryKey: [...setupKey, 'contractor-representative-assignments', activeSiteId],
       });
       queryClient.invalidateQueries({ queryKey: [...setupKey, 'contractors', activeSiteId] });
-      setTimeout(() => setRepSuccessMsg(null), 5000);
     },
-    onError: (err: unknown) => {
-      if (err instanceof ApiError) {
-        setRepError(userErrorMessage(err));
-      } else {
-        setRepError(
-          tr(
-            'site_setup_view.could_not_create_the_representative_account_verify_password_policy_and_inputs',
-          ),
-        );
-      }
-    },
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
 
   const renameProfile = useMutation({
+    onError: (error) => notifyWorkflowFailure(error, true),
     mutationFn: (profile: NonNullable<typeof editProfile>) =>
       profile.kind === 'contractor'
         ? client.renameContractor(accessToken!, activeSiteId!, profile.id, {
@@ -372,7 +356,7 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
     onSuccess: () => {
       const representative = siteRepresentatives.find((user) => user.id === existingRepId);
       setAssignRepError(null);
-      setRepSuccessMsg(
+      notifyWorkflowSuccess(
         tr('messages.b88c8ce7f3f0', {
           value1: representative?.username ?? tr('common.selected_account'),
         }),
@@ -383,19 +367,8 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
       queryClient.invalidateQueries({
         queryKey: [...setupKey, 'contractor-representative-assignments', activeSiteId],
       });
-      setTimeout(() => setRepSuccessMsg(null), 5000);
     },
-    onError: (err: unknown) => {
-      if (err instanceof ApiError) {
-        setAssignRepError(userErrorMessage(err));
-      } else {
-        setAssignRepError(
-          tr(
-            'site_setup_view.could_not_assign_the_representative_account_verify_the_account_and_contractor_scop',
-          ),
-        );
-      }
-    },
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
 
   const assignSiteManagerMutation = useMutation({
@@ -416,26 +389,13 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
     },
     onSuccess: (user) => {
       setManagerError(null);
-      setManagerSuccessMsg(tr('messages.2c107fddb236', { value1: user.username }));
+      notifyWorkflowSuccess(tr('messages.2c107fddb236', { value1: user.username }));
       setSelectedManagerId('');
       setShowAssignManagerModal(false);
       queryClient.invalidateQueries({ queryKey: [...setupKey, 'users'] });
       void queryClient.invalidateQueries({ queryKey: ['account-management', apiUrl] });
-      setTimeout(() => setManagerSuccessMsg(null), 5000);
     },
-    onError: (err: unknown) => {
-      if (err instanceof ApiError) {
-        setManagerError(userErrorMessage(err));
-      } else if (err instanceof Error) {
-        setManagerError(userErrorMessage(err));
-      } else {
-        setManagerError(
-          tr(
-            'site_setup_view.could_not_assign_the_site_manager_account_refresh_the_page_and_try_again',
-          ),
-        );
-      }
-    },
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
 
   const revokeSiteManagerMutation = useMutation({
@@ -448,7 +408,7 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
       await queryClient.invalidateQueries({ queryKey: [...setupKey, 'users'] });
       void queryClient.invalidateQueries({ queryKey: ['account-management', apiUrl] });
     },
-    onError: (error) => setManagerError(userErrorMessage(error)),
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
 
   const createSiteManagerMutation = useMutation({
@@ -468,7 +428,7 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
     },
     onSuccess: (user) => {
       setCreateManagerError(null);
-      setManagerSuccessMsg(tr('messages.35eb7f0050a0', { value1: user.username }));
+      notifyWorkflowSuccess(tr('messages.35eb7f0050a0', { value1: user.username }));
       setManagerUsername('');
       setManagerDisplayName('');
       setManagerPassword('');
@@ -476,19 +436,8 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
       setShowAssignManagerModal(false);
       queryClient.invalidateQueries({ queryKey: [...setupKey, 'users'] });
       void queryClient.invalidateQueries({ queryKey: ['account-management', apiUrl] });
-      setTimeout(() => setManagerSuccessMsg(null), 5000);
     },
-    onError: (err: unknown) => {
-      if (err instanceof ApiError) {
-        setCreateManagerError(userErrorMessage(err));
-      } else {
-        setCreateManagerError(
-          tr(
-            'site_setup_view.could_not_create_the_site_manager_account_verify_the_inputs_and_password_policy',
-          ),
-        );
-      }
-    },
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
 
   // ── Access Guard ────────────────────────────────────────────────────────────
@@ -759,37 +708,6 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
           {tr(
             'site_setup_view.could_not_load_complete_site_setup_data_use_refresh_to_try_again_manager_readiness',
           )}
-        </div>
-      )}
-      {repSuccessMsg && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between animate-in fade-in duration-200">
-          <div className="flex items-center gap-2.5 font-medium">
-            <IconCheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{localizeMessage(repSuccessMsg)}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setRepSuccessMsg(null)}
-            className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
-          >
-            <IconX className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
-      {managerSuccessMsg && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between animate-in fade-in duration-200">
-          <div className="flex items-center gap-2.5 font-medium">
-            <IconCheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{localizeMessage(managerSuccessMsg)}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setManagerSuccessMsg(null)}
-            className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
-          >
-            <IconX className="w-4 h-4" />
-          </button>
         </div>
       )}
 
@@ -1912,9 +1830,6 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
               }
             />
           </label>
-          {renameSiteMutation.isError && (
-            <p role="alert">{userErrorMessage(renameSiteMutation.error)}</p>
-          )}
           <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
             <Button
               variant="outline"
@@ -2090,11 +2005,6 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
                 onChange={(event) => setEditProfile({ ...editProfile, name: event.target.value })}
               />
             </label>
-            {renameProfile.error && (
-              <p role="alert" className="text-sm text-red-700">
-                {userErrorMessage(renameProfile.error)}
-              </p>
-            )}
             <div className="flex justify-end gap-2">
               <button
                 type="button"

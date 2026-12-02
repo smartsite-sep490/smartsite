@@ -1,6 +1,6 @@
+import { notifyWorkflowFailure } from '../../ui/form-feedback';
 import { SmartNativeSelect } from '../../ui/SmartNativeSelect';
 import { useManagementClient } from '../../../features/auth/auth-session';
-import { userErrorMessage } from '../../../i18n/messages';
 import { translate as tr } from '../../../i18n';
 import { useTranslation } from 'react-i18next';
 import { useId, useRef, useState } from 'react';
@@ -83,6 +83,7 @@ export function SiteZoneSetup({
 
   const remove = useMutation({
     mutationFn: (zone: ZoneResponse) => client.deleteZone(token, siteId, zone.id),
+    onError: (error) => notifyWorkflowFailure(error, true),
     onSuccess: () => {
       setDeleting(null);
       toast.add({ title: tr('zone_actions.deleted'), type: 'success', timeout: 5000 });
@@ -118,6 +119,7 @@ export function SiteZoneSetup({
         });
       }
     },
+    onError: (error) => notifyWorkflowFailure(error, true),
     onSuccess: () => {
       setEditing(null);
       setName('');
@@ -139,6 +141,7 @@ export function SiteZoneSetup({
         restrictionPolicy: policy,
         requiredPpe: [...(hardHat ? ['HARD_HAT'] : []), ...(vest ? ['SAFETY_VEST'] : [])],
       }),
+    onError: (error) => notifyWorkflowFailure(error, true),
     onSuccess: () => {
       setEditing(null);
       setName('');
@@ -147,6 +150,7 @@ export function SiteZoneSetup({
       setHardHat(false);
       setVest(false);
       saveEdit.reset();
+      toast.add({ title: tr('common.zone_created'), type: 'success', timeout: 5000 });
       void cache.invalidateQueries({ queryKey: key });
       void cache.invalidateQueries({
         queryKey: ['access-control', apiUrl, userId, siteId, 'access-setup'],
@@ -192,11 +196,6 @@ export function SiteZoneSetup({
               {tr('common.cancel')}
             </button>
           </div>
-          {remove.error && (
-            <p role="alert" className="text-xs text-rose-600 font-medium">
-              {userErrorMessage(remove.error)}
-            </p>
-          )}
         </section>
       )}
 
@@ -379,25 +378,6 @@ export function SiteZoneSetup({
               )}
             </div>
           </form>
-
-          {(create.isError || saveEdit.isError) && (
-            <div
-              role="alert"
-              className="rounded-xl border border-rose-200 bg-rose-50/80 px-4 py-3 text-xs text-rose-700 flex items-center gap-2"
-            >
-              <IconAlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
-              <span>{userErrorMessage(create.error || saveEdit.error)}</span>
-            </div>
-          )}
-          {create.isSuccess && !editing && (
-            <div
-              role="status"
-              className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-700 flex items-center gap-2"
-            >
-              <IconCheck className="w-4 h-4 shrink-0 text-emerald-600" />
-              <span>{tr('common.zone_created')}</span>
-            </div>
-          )}
         </div>
       </section>
 

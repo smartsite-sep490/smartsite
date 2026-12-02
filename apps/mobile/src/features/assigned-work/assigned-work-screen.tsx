@@ -39,13 +39,11 @@ export function AssignedWorkScreen({
   initialKind,
   initialActionId,
   onBack,
-  onScopeChange,
 }: {
   initialId?: string;
   initialKind?: string;
   initialActionId?: string;
   onBack: () => void;
-  onScopeChange?: () => void;
 }) {
   useTranslation();
   const { scope, client, token, user, queryKey } = useWorkspace();
@@ -91,10 +89,6 @@ export function AssignedWorkScreen({
   const header = (
     <ScreenHeader
       mode="detail"
-      showSiteInfo
-      siteName={scope.siteName}
-      scopeLabel={scope.contractorName}
-      onScopeChange={onScopeChange}
       title={tr(
         id
           ? kind === 'checklist'
@@ -134,7 +128,6 @@ export function AssignedWorkScreen({
     <>
       {header}
       <Page>
-        <Text style={workStyles.context}>{scope.siteName}</Text>
         <ManagementTabs
           value={kind}
           onChange={(v) => {
@@ -207,7 +200,10 @@ export function AssignedWorkScreen({
                           label={tr('common.zone')}
                           value={c.zoneName ?? tr('common.notRecorded')}
                         />
-                        <WorkMeta label={tr('common.deadline')} value={displayTime(c.endsAt)} />
+                        <WorkMeta
+                          label={tr('common.deadline')}
+                          value={displayTime(c.reportDueAt ?? null)}
+                        />
                       </View>
                       <View style={workStyles.itemFooter}>
                         <Text style={workStyles.link}>{tr('assignedWork.openChecklist')}</Text>
@@ -301,8 +297,14 @@ function ChecklistDetail({ id, onIncident }: { id: string; onIncident: (id: stri
                   label={tr('common.zone')}
                   value={data.zoneName ?? tr('common.notRecorded')}
                 />
-                <WorkMeta label={tr('assignedWork.startsAt')} value={displayTime(data.startsAt)} />
-                <WorkMeta label={tr('common.deadline')} value={displayTime(data.endsAt)} />
+                <WorkMeta
+                  label={tr('assignedWork.inspectionDate')}
+                  value={data.inspectionDate ?? displayTime(data.startsAt)}
+                />
+                <WorkMeta
+                  label={tr('common.deadline')}
+                  value={displayTime(data.reportDueAt ?? null)}
+                />
                 {data.assignedTo === user.id && data.status === 'ASSIGNED' && (
                   <Button
                     label={t('assignedWork.startChecklist')}

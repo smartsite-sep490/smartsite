@@ -603,11 +603,6 @@ export function AttendanceView({
                 onChange={setProposedOut}
               />
             </div>
-            <p className="text-xs text-slate-500">
-              {tr('common.timezone_value', {
-                value1: Intl.DateTimeFormat().resolvedOptions().timeZone,
-              })}
-            </p>
             {data.sessions.find((s) => s.id === sessionId)?.status === 'MISSING_IN' && (
               <p className="text-xs text-amber-700 bg-amber-50 p-3 rounded-xl border border-amber-200">
                 {tr(

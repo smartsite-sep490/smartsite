@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -9,6 +10,9 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, '..');
+const MANIFEST_SHA256 = createHash('sha256')
+  .update(readFileSync(join(REPO_ROOT, 'infra/releases/mf06-reviewed-manifest.json')))
+  .digest('hex');
 const GIT_SHA = 'a'.repeat(40);
 const BUILD_ID = '12345678-1234-4123-8123-1234567890ab';
 const CANDIDATE = `smartsite-backend-main-${GIT_SHA.slice(0, 7)}-${BUILD_ID.slice(0, 8)}`;
@@ -61,6 +65,34 @@ async function runReleaseScript(shimDir, action, extraEnv = {}) {
   }
 }
 
+function servicePayload({
+  manifestSha = MANIFEST_SHA256,
+  servingRevision = 'smartsite-backend-main-f99fa2b-77534d11',
+  readyStatus = 'True',
+  readyReason = '',
+} = {}) {
+  return JSON.stringify({
+    spec: {
+      template: {
+        spec: {
+          containers: [
+            {
+              env: [
+                { name: 'DATABASE_URL', value: 'postgres://user:super_secret_pw@ep.invalid/db' },
+                { name: 'MF06_CUTOVER_MANIFEST_SHA256', value: manifestSha },
+              ],
+            },
+          ],
+        },
+      },
+    },
+    status: {
+      conditions: [{ type: 'Ready', status: readyStatus, reason: readyReason }],
+      traffic: servingRevision ? [{ revisionName: servingRevision, percent: 100 }] : [],
+    },
+  });
+}
+
 async function createShims(t, options = {}) {
   const tempBase = await realpath(tmpdir());
   const root = await mkdtemp(join(tempBase, 'cloud-run-release-test-'));
@@ -81,11 +113,15 @@ async function createShims(t, options = {}) {
   await writeFile(
     pyShimScript,
     `const fs = require('node:fs');
+const crypto = require('node:crypto');
 const [logFile, ...args] = process.argv.slice(2);
 const code = args[1] || '';
 if (code.includes('reviewedManifestSha256')) {
   fs.appendFileSync(logFile, JSON.stringify({ args, stdin: null }) + '\\n');
   console.log('${'2'.repeat(64)}');
+} else if (code.includes('sha256')) {
+  fs.appendFileSync(logFile, JSON.stringify({ args, stdin: null }) + '\\n');
+  console.log(crypto.createHash('sha256').update(fs.readFileSync(args[2])).digest('hex'));
 } else if (code.includes('MF06_CUTOVER_MANIFEST_SHA256')) {
   const stdin = fs.readFileSync(0, 'utf8');
   fs.appendFileSync(logFile, JSON.stringify({ args, stdin }) + '\\n');
@@ -128,7 +164,13 @@ exit 127
   );
   await chmod(barePython3, 0o755);
 
+  const serviceDescribeJson =
+    options.serviceDescribeJson ?? servicePayload({ manifestSha: '1'.repeat(64) });
+  const buildTrigger = options.buildTrigger ?? 'trigger-123';
+  const latestBuildId = options.latestBuildId ?? BUILD_ID;
+  const curlExit = options.curlExit ?? 0;
   const reportedPython = options.pythonLocation ?? toPosixPath(pythonBin);
+
   const gcloudBin = join(shimDir, 'gcloud');
   await writeFile(
     gcloudBin,
@@ -141,13 +183,13 @@ case "$*" in
     printf '%s\\n' '{"status":{"traffic":[{"tag":"main-candidate","revisionName":"${CANDIDATE}","url":"https://candidate.example.invalid"}]}}'
     ;;
   *"run services describe"*"--format=json"*)
-    printf '%s\\n' '{"spec":{"template":{"spec":{"containers":[{"env":[{"name":"MF06_CUTOVER_MANIFEST_SHA256","value":"${'1'.repeat(64)}"}]}]}}}}'
+    printf '%s\\n' '${serviceDescribeJson}'
     ;;
   *"builds describe"*)
-    printf '%s\\n' 'trigger-123'
+    printf '%s\\n' '${buildTrigger}'
     ;;
   *"builds list"*)
-    printf '%s\\n' '${BUILD_ID}'
+    printf '%s\\n' '${latestBuildId}'
     ;;
   *"run services update-traffic"*)
     # Fail cleanly after verifying curl received the resolved candidate URL so host /workspace is not touched.
@@ -169,7 +211,7 @@ esac
     curlBin,
     `#!/bin/sh
 printf '%s\\n' "$*" >> "${toPosixPath(curlLog)}"
-exit 0
+exit ${curlExit}
 `,
     'utf8',
   );
@@ -220,10 +262,97 @@ test('fails closed when gcloud info python_location is missing, directory, or no
 
   for (const invalidTarget of ['', join(fx.root, 'does-not-exist'), fx.root, nonExecutable]) {
     const caseFx = await createShims(t, { pythonLocation: toPosixPath(invalidTarget) });
-    for (const action of ['prepare', 'promote']) {
+    for (const action of ['preflight', 'prepare', 'promote']) {
       const res = await runReleaseScript(caseFx.shimDir, action);
       assert.equal(res.code, 1, `expected failure for "${invalidTarget}" on ${action}`);
       assert.match(res.stderr, /Missing executable Python from gcloud info/);
     }
   }
+});
+
+test('preflight blocks template manifest pin mismatch before build and push without leaking secrets', async (t) => {
+  const oldPin = '89dd945589a1063ff4c0306ac884e2ce9ee8c3d0d121b3bfab0619cd948a74a0';
+  const fx = await createShims(t, {
+    serviceDescribeJson: servicePayload({ manifestSha: oldPin }),
+  });
+
+  const res = await runReleaseScript(fx.shimDir, 'preflight');
+  assert.equal(res.code, 1);
+  assert.match(res.stderr, /The reviewed authority release changed/i);
+  assert.match(res.stderr, new RegExp(oldPin));
+  assert.match(res.stderr, new RegExp(MANIFEST_SHA256));
+  assert.equal(res.stdout.includes('super_secret_pw'), false);
+  assert.equal(res.stderr.includes('super_secret_pw'), false);
+  assert.equal(res.stderr.includes('DATABASE_URL'), false);
+  assert.equal(existsSync(fx.curlLog), false);
+});
+
+test('preflight blocks superseded trigger builds before build and push', async (t) => {
+  const fx = await createShims(t, {
+    latestBuildId: '99999999-1234-4123-8123-1234567890ab',
+    serviceDescribeJson: servicePayload(),
+  });
+
+  const res = await runReleaseScript(fx.shimDir, 'preflight');
+  assert.equal(res.code, 1);
+  assert.match(res.stderr, /Superseded Main build/);
+  assert.equal(existsSync(fx.curlLog), false);
+});
+
+test('preflight permits recovery when old serving revision is unhealthy while promote still gates candidate readiness', async (t) => {
+  const fx = await createShims(t, {
+    buildTrigger: 'trigger-123',
+    serviceDescribeJson: servicePayload({
+      manifestSha: MANIFEST_SHA256,
+      servingRevision: 'smartsite-backend-main-oldbug1-11111111',
+      readyStatus: 'False',
+      readyReason: 'HealthCheckContainerError',
+    }),
+    curlExit: 22,
+  });
+
+  const preflight = await runReleaseScript(fx.shimDir, 'preflight');
+  assert.equal(preflight.code, 0, preflight.stderr);
+  assert.equal(existsSync(fx.curlLog), false, 'preflight must not probe old serving readiness');
+
+  const promote = await runReleaseScript(fx.shimDir, 'promote');
+  assert.equal(promote.code, 22, 'promote must still fail when new candidate /health/ready fails');
+  assert.match(
+    await readFile(fx.curlLog, 'utf8'),
+    /https:\/\/candidate\.example\.invalid\/api\/v1\/health\/ready/,
+  );
+});
+
+test('preflight and prepare support planned epoch rollover when template pin is updated while traffic stays on old revision', async (t) => {
+  const oldServingRevision = 'smartsite-backend-main-f99fa2b-77534d11';
+  const preflightFx = await createShims(t, {
+    buildTrigger: '',
+    serviceDescribeJson: servicePayload({
+      manifestSha: MANIFEST_SHA256,
+      servingRevision: oldServingRevision,
+    }),
+  });
+  const preflight = await runReleaseScript(preflightFx.shimDir, 'preflight');
+  assert.equal(preflight.code, 0, preflight.stderr);
+  assert.equal(existsSync(preflightFx.curlLog), false);
+
+  const prepareFx = await createShims(t, {
+    serviceDescribeJson: servicePayload({
+      manifestSha: '2'.repeat(64),
+      servingRevision: oldServingRevision,
+    }),
+  });
+  const prepare = await runReleaseScript(prepareFx.shimDir, 'prepare');
+  assert.equal(prepare.code, 99, prepare.stderr);
+  assert.match(prepare.stderr, /unexpected gcloud args: artifacts docker images describe/);
+});
+
+test('cloudbuild.backend.yaml runs preflight before build and push', async () => {
+  const yaml = await readFile(join(REPO_ROOT, 'cloudbuild.backend.yaml'), 'utf8');
+  const preflightIndex = yaml.indexOf('id: preflight');
+  const buildIndex = yaml.indexOf('id: build');
+  const pushIndex = yaml.indexOf('id: push');
+  assert.ok(preflightIndex !== -1, 'expected preflight step in cloudbuild.backend.yaml');
+  assert.ok(preflightIndex < buildIndex, 'preflight must execute before build');
+  assert.ok(buildIndex < pushIndex, 'build must execute before push');
 });

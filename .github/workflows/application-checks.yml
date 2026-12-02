@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,14 +13,152 @@ concurrency:
   group: application-checks-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CI: 'true'
+  EXPO_NO_TELEMETRY: '1'
+  EXPO_OFFLINE: '1'
+
 jobs:
-  verify:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      plan: ${{ steps.scope.outputs.plan }}
+      workspaces: ${{ steps.scope.outputs.workspaces }}
+      applications: ${{ steps.scope.outputs.applications }}
+      tooling: ${{ steps.scope.outputs.tooling }}
+      containers: ${{ steps.scope.outputs.containers }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version-file: .node-version
+      - name: Select affected checks
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci-checks.mjs
+
+  tooling:
+    needs: changes
+    if: needs.changes.outputs.tooling == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm peers check
+      - run: pnpm exec eslint scripts eslint.config.mjs --max-warnings 0
+      - run: node --test scripts/*.test.mjs
+
+  checks:
+    name: ${{ matrix.workspace.name }}
+    needs: changes
+    if: needs.changes.outputs.applications == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: ${{ fromJSON(needs.changes.outputs.workspaces) }}
     env:
-      CI: 'true'
-      EXPO_NO_TELEMETRY: '1'
-      EXPO_OFFLINE: '1'
+      WORKSPACE: ${{ matrix.workspace.name }}
+      WORKSPACE_DIRECTORY: ${{ matrix.workspace.directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Install Backend PDF validation tools
+        if: matrix.workspace.name == '@smartsite/backend'
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: Lint selected workspace
+        run: pnpm exec eslint "$WORKSPACE_DIRECTORY" --max-warnings 0
+      - name: Typecheck selected workspace and build its dependencies
+        run: pnpm exec turbo run typecheck --filter="$WORKSPACE"
+      - name: Test selected workspace
+        # Backend preparation must execute here; .test-build is not a cached artifact.
+        run: pnpm --filter "$WORKSPACE" test
+      - name: Build selected workspace
+        run: pnpm exec turbo run build --filter="$WORKSPACE"
+      - name: Check Mobile dependencies against the pinned Expo SDK
+        if: matrix.workspace.name == '@smartsite/mobile'
+        run: pnpm --filter @smartsite/mobile check:dependencies
+      - name: Check reviewed Backend runtime pins
+        if: matrix.workspace.name == '@smartsite/backend'
+        run: node scripts/package-mf06-release.mjs infra/releases/mf06-reviewed-manifest.json "$RUNNER_TEMP/mf06-reviewed-release"
+      - name: Start PostgreSQL containers
+        if: matrix.workspace.name == '@smartsite/backend'
+        run: docker compose -f infra/compose.yaml --profile test up -d postgres postgres-test --wait --wait-timeout 60
+      - name: Run compiled TypeORM migrations
+        if: matrix.workspace.name == '@smartsite/backend'
+        env:
+          DATABASE_URL: postgresql://smartsite:smartsite_local_only@127.0.0.1:5432/smartsite
+        run: pnpm --filter @smartsite/backend exec typeorm migration:run -d dist/database/typeorm.data-source.js
+      - name: Run Backend integration tests with the prepared test build
+        if: matrix.workspace.name == '@smartsite/backend'
+        env:
+          TEST_DATABASE_URL: postgresql://smartsite_test:smartsite_test_only@127.0.0.1:5433/smartsite_test
+        run: pnpm --filter @smartsite/backend exec node scripts/run-tests.mjs --integration
+      - name: Show PostgreSQL status and logs
+        if: always() && matrix.workspace.name == '@smartsite/backend'
+        run: |
+          docker compose -f infra/compose.yaml --profile test ps -a
+          docker compose -f infra/compose.yaml --profile test logs --no-color --tail=100
+      - name: Stop PostgreSQL containers
+        if: always() && matrix.workspace.name == '@smartsite/backend'
+        run: docker compose -f infra/compose.yaml --profile test down --volumes
+
+  containers:
+    needs: [changes, tooling, checks]
+    if: needs.changes.outputs.containers == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CHECK_WEB: ${{ fromJSON(needs.changes.outputs.plan).smoke.web }}
+      CHECK_BACKEND: ${{ fromJSON(needs.changes.outputs.plan).smoke.backend }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build and check selected containers
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$CHECK_BACKEND" == 'true' ]]; then
+            docker compose -f infra/compose.yaml up -d --build --wait --wait-timeout 120 postgres migrate backend
+            curl --fail --max-time 10 http://localhost:3000/api/v1/health/ready
+          fi
+          if [[ "$CHECK_WEB" == 'true' ]]; then
+            if [[ "$CHECK_BACKEND" == 'true' ]]; then
+              docker compose -f infra/compose.yaml up -d --build --wait --wait-timeout 120 web
+            else
+              docker compose -f infra/compose.yaml up -d --no-deps --build --wait --wait-timeout 120 web
+            fi
+            curl --fail --max-time 10 http://localhost:5173/healthz
+            curl --fail --max-time 10 http://localhost:5173/ > /dev/null
+          fi
+      - name: Show container status and logs
+        if: always()
+        run: |
+          docker compose -f infra/compose.yaml ps -a
+          docker compose -f infra/compose.yaml logs --no-color --tail=100
+      - name: Stop local containers
+        if: always()
+        run: docker compose -f infra/compose.yaml down --volumes
+
+  # Keep the existing required-check name, even for documentation-only PRs.
+  verify:
+    needs: [changes, tooling, checks, containers]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
         with:
@@ -27,37 +166,8 @@ jobs:
       - uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
         with:
           node-version-file: .node-version
-      - run: npm install --global pnpm@12.4.2
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm peers check
-      - name: Install PDF validation tools
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
-      - run: pnpm check
-      # Validate against the locked Expo SDK's bundled compatibility map.
-      # Remote recommendations can change without any repository change.
-      - name: Check Mobile dependencies against the pinned Expo SDK
-        run: pnpm --filter @smartsite/mobile check:dependencies
-      - name: Start PostgreSQL container
-        run: docker compose -f infra/compose.yaml up -d postgres --wait --wait-timeout 60
-      - name: Run TypeORM migrations
+      - name: Require success for every selected job
         env:
-          DATABASE_URL: postgresql://smartsite:smartsite_local_only@127.0.0.1:5432/smartsite
-        run: pnpm --filter @smartsite/backend db:migrate:run
-      - name: Start isolated test PostgreSQL container
-        run: docker compose -f infra/compose.yaml --profile test up -d postgres-test --wait --wait-timeout 60
-      - name: Run backend database integration tests
-        env:
-          TEST_DATABASE_URL: postgresql://smartsite_test:smartsite_test_only@127.0.0.1:5433/smartsite_test
-        run: pnpm --filter @smartsite/backend test:integration
-      - name: Build and start local containers
-        run: docker compose -f infra/compose.yaml up -d --build --wait --wait-timeout 120
-      - name: Check real database readiness and Web
-        run: |
-          curl --fail --max-time 10 http://localhost:3000/api/v1/health/ready
-          curl --fail --max-time 10 http://localhost:5173/healthz
-      - name: Show container status
-        if: always()
-        run: docker compose -f infra/compose.yaml --profile test ps -a
-      - name: Stop local containers
-        if: always()
-        run: docker compose -f infra/compose.yaml --profile test down
+          CHECK_PLAN: ${{ needs.changes.outputs.plan }}
+          CHECK_RESULTS: '{"changes":"${{ needs.changes.result }}","tooling":"${{ needs.tooling.result }}","checks":"${{ needs.checks.result }}","containers":"${{ needs.containers.result }}"}'
+        run: node scripts/ci-checks.mjs --verify

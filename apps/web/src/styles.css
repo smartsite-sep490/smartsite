@@ -477,28 +477,55 @@ input::-webkit-credentials-auto-fill-button {
   min-height: 0;
 }
 .workflow-filter-toolbar {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0.75rem;
   padding: 0.25rem;
 }
-.workflow-filter-field {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
+.workflow-filter-field,
+.workflow-filter-toolbar > div > label {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.25rem;
+  min-width: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
 }
-.workflow-filter-toolbar label {
+.workflow-filter-toolbar > label,
+.workflow-filter-toolbar > div:has(.workflow-field) {
+  flex: 0 1 14rem;
   min-width: 0;
 }
 .workflow-filter-toolbar span:has(> select) {
-  margin-top: 0;
-  width: auto;
-  min-width: 10rem;
-}
-.workflow-filter-toolbar > div > label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
+  width: 100%;
+  min-width: 0;
 }
 .workflow-filter-toolbar button {
   min-height: 44px;
+}
+.workflow-detail-tabs {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.safety-overview,
+.safety-overview section,
+.safety-team-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.safety-team-card > p {
+  margin: 0;
+}
+@media (max-width: 639px) {
+  .workflow-filter-toolbar > label,
+  .workflow-filter-toolbar > div,
+  .workflow-filter-toolbar > button {
+    flex-basis: 100%;
+    width: 100%;
+    min-width: 0;
+  }
 }
 
 .workflow-detail-navigation {
@@ -588,4 +615,9 @@ input::-webkit-credentials-auto-fill-button {
   .app-toast {
     transition: none;
   }
+}
+
+.workflow-field[data-invalid] button[aria-invalid='true'] {
+  border-color: var(--semantic-red-text);
+  outline-color: var(--semantic-red-text);
 }

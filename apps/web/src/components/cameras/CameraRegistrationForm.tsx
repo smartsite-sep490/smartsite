@@ -96,6 +96,10 @@ export function CameraRegistrationForm(props: CameraRegistrationFormProps) {
   );
 }
 
+function generateOpaqueCameraExternalId(): string {
+  return `zone-cam-${crypto.randomUUID()}`;
+}
+
 function validate(input: CameraInput): FieldErrors {
   const errors: FieldErrors = {};
   for (const field of ['code', 'name'] as const) {
@@ -110,12 +114,12 @@ function validate(input: CameraInput): FieldErrors {
   }
   const trimmedExternalId = input.externalId.trim();
   if (
-    !trimmedExternalId ||
     Array.from(input.externalId).length > 128 ||
     /[\p{Cs}]/u.test(input.externalId) ||
     input.externalId.includes('\0') ||
-    /^[a-z][a-z0-9+.-]*:\/\//iu.test(trimmedExternalId) ||
-    /[^/\s:@]+:[^/\s@]+@/u.test(trimmedExternalId)
+    (trimmedExternalId.length > 0 &&
+      (/^[a-z][a-z0-9+.-]*:\/\//iu.test(trimmedExternalId) ||
+        /[^/\s:@]+:[^/\s@]+@/u.test(trimmedExternalId)))
   ) {
     errors.externalId = validationKeys.externalId;
   }
@@ -257,6 +261,7 @@ function ScopedCameraRegistrationForm(
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!active.current || submitting.current || blocked || !props.canManageCamera) return;
+    const trimmedExternalId = draft.externalId.trim();
     const input = { ...draft, code: draft.code.trim(), name: draft.name.trim() };
     const invalid = validate(input);
     setErrors(invalid);
@@ -267,8 +272,13 @@ function ScopedCameraRegistrationForm(
       if (field) document.getElementById(`${id}-${field}`)?.focus();
       return;
     }
+    const payload: CameraInput = {
+      code: input.code,
+      name: input.name,
+      externalId: trimmedExternalId || generateOpaqueCameraExternalId(),
+    };
     submitting.current = true;
-    create.mutate(input);
+    create.mutate(payload);
   };
   const cancel = () => {
     if (submitting.current) return;
@@ -319,14 +329,21 @@ function ScopedCameraRegistrationForm(
       </div>
       {fields.map((field) => (
         <div key={field} className="min-w-0 space-y-1.5">
-          <label htmlFor={`${id}-${field}`} className={CAMERA_FIELD_STYLES.label}>
-            {t(labelKeys[field])}
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor={`${id}-${field}`} className={CAMERA_FIELD_STYLES.label}>
+              {t(labelKeys[field])}
+            </label>
+            {field === 'externalId' && (
+              <span className="text-xs font-normal text-slate-500">
+                {t('cameraSetup.register.optionalTag')}
+              </span>
+            )}
+          </div>
           <input
             id={`${id}-${field}`}
             value={draft[field]}
             autoComplete="off"
-            required
+            required={field !== 'externalId'}
             disabled={create.isPending || blocked}
             aria-invalid={Boolean(errors[field])}
             aria-describedby={

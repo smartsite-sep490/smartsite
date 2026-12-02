@@ -1,4 +1,4 @@
-import { FormField } from './FormField';
+import { FormField } from '../ui/FormField';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { translate as tr } from '../../i18n';
 import { useTranslation } from 'react-i18next';

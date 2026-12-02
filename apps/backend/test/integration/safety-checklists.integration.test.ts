@@ -319,6 +319,98 @@ const create = () => ({
   endsAt,
   items: [{ text: 'Inspection document available', evidenceRequired: true }],
 });
+
+test('inspection date and reporting deadline do not require or create a worker shift', async () => {
+  const { startsAt: omittedStart, endsAt: omittedEnd, ...input } = create();
+  void omittedStart;
+  void omittedEnd;
+  const before = await source.getRepository(WorkerScheduleEntity).count();
+  const created = await checklists.create(id.site, id.safety, {
+    ...input,
+    inspectionDate: '2026-10-13',
+    timezone: 'Asia/Ho_Chi_Minh',
+    reportDueAt: '2026-10-13T09:00:00Z',
+  });
+  assert.equal(created.resource.inspectionDate, '2026-10-13');
+  assert.equal(created.resource.reportDueAt, '2026-10-13T09:00:00.000Z');
+  assert.equal(created.resource.startsAt, null);
+  assert.equal(created.resource.endsAt, null);
+  assert.equal(await source.getRepository(WorkerScheduleEntity).count(), before);
+  const listed = await checklists.list(id.site, id.safety, {
+    fromDate: '2026-10-13',
+    toDate: '2026-10-13',
+    timezone: 'Asia/Ho_Chi_Minh',
+  });
+  assert.ok(listed.items.some((item) => item.id === created.resource.id));
+  await assert.rejects(
+    checklists.create(id.site, id.safety, {
+      ...input,
+      commandId: randomUUID(),
+      inspectionDate: '2026-10-13',
+      timezone: 'invalid',
+      reportDueAt: '2026-10-13T09:00:00Z',
+    }),
+    failure('VALIDATION_FAILED'),
+  );
+  await assert.rejects(
+    checklists.create(id.site, id.safety, {
+      ...input,
+      commandId: randomUUID(),
+      inspectionDate: '2026-10-13',
+      timezone: 'Asia/Ho_Chi_Minh',
+    }),
+    failure('VALIDATION_FAILED'),
+  );
+});
+
+test('date-only checklists require a real overlapping Zone grant, while reference windows require full coverage', async () => {
+  const repo = source.getRepository(TeamZonePermissionEntity);
+  const grant = await repo.findOneByOrFail({ teamId: id.team });
+  const original = { validFrom: grant.validFrom, validUntil: grant.validUntil };
+  const { startsAt: omittedStart, endsAt: omittedEnd, ...input } = create();
+  void omittedStart;
+  void omittedEnd;
+  const dated = {
+    ...input,
+    inspectionDate: '2026-10-13',
+    timezone: 'Asia/Ho_Chi_Minh',
+    reportDueAt: '2026-10-13T09:00:00Z',
+  };
+  try {
+    await repo.update(grant.id, {
+      validFrom: new Date('2026-10-13T02:00:00Z'),
+      validUntil: new Date('2026-10-13T03:00:00Z'),
+    });
+    assert.equal((await checklists.create(id.site, id.safety, dated)).resource.startsAt, null);
+    await assert.rejects(
+      checklists.create(id.site, id.safety, {
+        ...dated,
+        commandId: randomUUID(),
+        startsAt,
+        endsAt,
+      }),
+      failure('CONFLICT'),
+    );
+    await assert.rejects(
+      checklists.create(id.site, id.safety, {
+        ...dated,
+        commandId: randomUUID(),
+        inspectionDate: '2026-10-12',
+      }),
+      failure('CONFLICT'),
+    );
+    await assert.rejects(
+      checklists.create(id.site, id.safety, {
+        ...dated,
+        commandId: randomUUID(),
+        assignedTo: id.outsider,
+      }),
+      failure('FORBIDDEN'),
+    );
+  } finally {
+    await repo.update(grant.id, original);
+  }
+});
 test('Safety overview resolves a past scheduled team, persists role checks and keeps date/Zone validation', async () => {
   const a = await actor(id.safety);
   const value = await overview.overview(a, id.site, { date, timezone: 'Asia/Ho_Chi_Minh' });
@@ -1090,6 +1182,8 @@ test('Manager lookup and Overview summaries match drill-down for two contractors
     pastStartWithoutReport: 1,
     lateFirstReports: 4,
     reviewPendingPastStart: 1,
+    overdueWithoutReport: 0,
+    lateReports: 0,
     findingsWithoutIncident: 1,
     openIncidentFindings: 0,
     closedIncidentFindings: 0,

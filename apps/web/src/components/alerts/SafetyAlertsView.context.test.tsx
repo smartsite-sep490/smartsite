@@ -82,10 +82,10 @@ function mount() {
 it('shows one work context without source records or photos in Review and Evidence', async () => {
   mount();
   expect(await screen.findByText(/Lobby level 1.*Lobby camera/)).toBeTruthy();
-  expect(screen.getAllByRole('heading', { name: 'Work context' })).toHaveLength(1);
+  expect(screen.getAllByRole('heading', { name: 'Information at the time of the alert' })).toHaveLength(1);
   fireEvent.click(screen.getByRole('tab', { name: 'Evidence' }));
   expect(screen.getByText(/Lobby level 1.*Lobby camera/)).toBeTruthy();
-  expect(screen.getAllByRole('heading', { name: 'Work context' })).toHaveLength(1);
+  expect(screen.getAllByRole('heading', { name: 'Information at the time of the alert' })).toHaveLength(1);
 });
 it('keeps explicit metadata placeholders when the context exists but names are missing', async () => {
   vi.mocked(SmartSiteManagementClient.prototype.getAlertWorkContext).mockResolvedValue({
@@ -123,14 +123,14 @@ it('does not repeat the alert context for multiple source observations', async (
   await screen.findByText(/Lobby level 1.*Lobby camera/);
   fireEvent.click(screen.getByRole('tab', { name: 'Evidence' }));
   expect(screen.getAllByText('test-camera')).toHaveLength(2);
-  expect(screen.getAllByRole('heading', { name: 'Work context' })).toHaveLength(1);
+  expect(screen.getAllByRole('heading', { name: 'Information at the time of the alert' })).toHaveLength(1);
 });
 it('shows a retryable context error without inventing camera or zone metadata', async () => {
   vi.mocked(SmartSiteManagementClient.prototype.getAlertWorkContext)
     .mockRejectedValueOnce(new ApiError('http', 'Context unavailable', 403))
     .mockResolvedValueOnce(context);
   mount();
-  const heading = await screen.findByRole('heading', { name: 'Work context' });
+  const heading = await screen.findByRole('heading', { name: 'Information at the time of the alert' });
   const section = within(heading.parentElement!);
   const retry = await section.findByRole('button', { name: 'Retry' });
   expect(section.queryByText(/Lobby level 1|Lobby camera/)).toBeNull();

@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SmartSiteManagementClient, type AttendanceDayResponse } from '@smartsite/api-client';
 import type { useWorkspace } from '../workspace/workspace-context';
 import { MobileLayoutProvider } from '../shared/mobile-layout';
-import { translate as t } from '../../i18n';
+import { setLanguage, translate as t } from '../../i18n';
+import { ScrollView, Text } from 'react-native';
 import { ContractorHome } from './contractor-home';
 import { ContractorSchedule } from './contractor-schedule';
 import { WorkforceScreen } from './workforce-screen';
@@ -180,6 +181,7 @@ afterEach(async () => {
   if (root) await act(async () => root.unmount());
   cache.clear();
   vi.restoreAllMocks();
+  await setLanguage('vi');
 });
 
 it('shows real workforce and pending totals and keeps secondary tools one tap away', async () => {
@@ -211,6 +213,44 @@ it('paginates the contractor roster in eight compact rows without leaking anothe
   await click(t('workforce.editWorker'));
   expect(buttons(t('common.save'))).toHaveLength(1);
 });
+
+it.each(['vi', 'en'] as const)(
+  'fits all record filters without horizontal scrolling and requests the selected status in %s',
+  async (language) => {
+    await setLanguage(language);
+    const compliance = vi.spyOn(workspace.client, 'listWorkerCompliance').mockResolvedValue({
+      items: [],
+      total: 0,
+    });
+    await mount(<WorkforceScreen />);
+    expect(root.root.findAllByType(ScrollView).some((node) => node.props.horizontal)).toBe(false);
+    const labels = [
+      t('common.all'),
+      t('onboarding.filterSupplement'),
+      t('onboarding.filterPending'),
+      t('onboarding.expiring'),
+    ];
+    for (const label of labels) {
+      expect(buttons(label)).toHaveLength(1);
+      const text = buttons(label)[0]!.findAllByType(Text)[0]!;
+      expect(text.props.numberOfLines).toBe(1);
+      expect(text.props.adjustsFontSizeToFit).toBe(true);
+    }
+    expect(JSON.stringify(root.toJSON())).not.toContain(workspace.scope.siteName);
+    await click(t('onboarding.filterSupplement'));
+    expect(compliance).toHaveBeenLastCalledWith(
+      'token',
+      'site',
+      expect.objectContaining({ contractorId: 'contractor', needsSupplement: true }),
+    );
+    await click(t('onboarding.expiring'));
+    expect(compliance).toHaveBeenLastCalledWith(
+      'token',
+      'site',
+      expect.objectContaining({ contractorId: 'contractor', expiringOnly: true }),
+    );
+  },
+);
 
 it('keeps contractor schedule filters collapsed and sends the contractor scope and page size', async () => {
   await mount(<ContractorSchedule initialDate="2026-11-09" />);

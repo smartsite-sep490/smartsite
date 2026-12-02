@@ -585,7 +585,7 @@ export function ScheduleAssignmentForm({
               options={availableShifts.map((shift) => ({
                 value: shift.id,
                 label: shift.name,
-                description: `${formatShiftRange(shift.startsAt, shift.endsAt, shift.timezone)} (${shift.timezone})`,
+                description: `${formatShiftRange(shift.startsAt, shift.endsAt, shift.timezone)}`,
                 badge: `${clock(shift.startsAt, shift.timezone)} – ${clock(shift.endsAt, shift.timezone)}`,
               }))}
             />
@@ -601,8 +601,7 @@ export function ScheduleAssignmentForm({
               <option value="">{tr('common.select_shift')}</option>
               {availableShifts.map((shift) => (
                 <option key={shift.id} value={shift.id}>
-                  {shift.name} · {formatShiftRange(shift.startsAt, shift.endsAt, shift.timezone)} (
-                  {shift.timezone})
+                  {shift.name} · {formatShiftRange(shift.startsAt, shift.endsAt, shift.timezone)}
                 </option>
               ))}
             </select>

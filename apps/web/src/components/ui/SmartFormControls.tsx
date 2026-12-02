@@ -776,6 +776,9 @@ export function SmartDatePicker({
               ref={triggerRef}
               type="button"
               aria-label={label}
+              aria-required={fieldRequired || undefined}
+              aria-invalid={!!error || undefined}
+              aria-describedby={error ? id + '-error' : undefined}
               className={`${triggerClass} flex items-center justify-between gap-1 text-left cursor-pointer ${
                 !displayValue ? 'text-[#94A3B8] font-normal' : ''
               }`}
@@ -838,7 +841,11 @@ export function SmartDatePicker({
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
-      {error && <p className="text-[11px] text-red-500 font-medium">{localizeMessage(error)}</p>}
+      {error && (
+        <p id={id + '-error'} role="alert" className="text-sm text-[var(--semantic-red-text)]">
+          {localizeMessage(error)}
+        </p>
+      )}
     </div>
   );
 }

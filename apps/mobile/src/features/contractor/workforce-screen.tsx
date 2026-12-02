@@ -85,33 +85,34 @@ export function WorkforceScreen({
     />
   ) : null;
   if (detail && tab === 'roster') return detail;
+  const tabs = (
+    <CompactTabs
+      value={tab}
+      options={[
+        { value: 'roster', label: t('onboarding.rosterTab') },
+        { value: 'onboarding', label: t('onboarding.intakeTab') },
+      ]}
+      onChange={(value) => {
+        setOpenIntakeEditor(false);
+        setTab(value);
+      }}
+    />
+  );
   return (
     <>
       <View style={[styles.content, detail && styles.hidden]}>
-        <Page title={t(tab === 'onboarding' ? 'onboarding.title' : 'onboarding.roster')}>
-          <Text style={styles.subtitle}>
-            {scope.contractorName} {'\u00b7'} {scope.siteName}
-          </Text>
-          <CompactTabs
-            value={tab}
-            options={[
-              { value: 'roster', label: t('onboarding.rosterTab') },
-              { value: 'onboarding', label: t('onboarding.intakeTab') },
-            ]}
-            onChange={(value) => {
+        {tab === 'onboarding' ? (
+          <WorkerOnboarding
+            header={tabs}
+            openAdd={openIntakeEditor}
+            onOpenWorker={(workerId) => {
               setOpenIntakeEditor(false);
-              setTab(value);
+              setRequestedWorker(workerId);
             }}
           />
-          {tab === 'onboarding' ? (
-            <WorkerOnboarding
-              openAdd={openIntakeEditor}
-              onOpenWorker={(workerId) => {
-                setOpenIntakeEditor(false);
-                setRequestedWorker(workerId);
-              }}
-            />
-          ) : (
+        ) : (
+          <Page title={t('onboarding.roster')}>
+            {tabs}
             <QueryState query={workers}>
               {(allData) => {
                 const people = allData.filter(
@@ -187,11 +188,12 @@ export function WorkforceScreen({
                       </Pressable>
                     </View>
                     <CompactTabs
+                      fit
                       value={statusFilter}
                       options={[
                         { value: 'ALL', label: t('common.all') },
-                        { value: 'SUPPLEMENT', label: t('documents.needsSupplement') },
-                        { value: 'PENDING', label: t('documents.PENDING') },
+                        { value: 'SUPPLEMENT', label: t('onboarding.filterSupplement') },
+                        { value: 'PENDING', label: t('onboarding.filterPending') },
                         { value: 'EXPIRING', label: t('onboarding.expiring') },
                       ]}
                       onChange={(value) => {
@@ -295,8 +297,8 @@ export function WorkforceScreen({
                 );
               }}
             </QueryState>
-          )}
-        </Page>
+          </Page>
+        )}
       </View>
       {detail}
     </>
@@ -497,7 +499,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primaryLight,
   },
   editText: { color: colors.primary, fontSize: 12, fontWeight: '600' },
-  subtitle: { fontSize: 12, lineHeight: 20, color: colors.textMuted, marginTop: -8 },
   searchCard: { gap: 14 },
   workerCard: {
     padding: 16,

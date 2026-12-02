@@ -82,6 +82,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     open,
     close,
     selectSite,
+    rememberCreatedCamera,
     refreshCameras,
     publishCameraUpdate,
     syncCameraSelection,
@@ -827,6 +828,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
               return;
             }
             if (createdCamera) {
+              rememberCreatedCamera(createdCamera);
+              setTaskSelection(null);
               setFocusSelection({
                 siteId: site.id,
                 requestedId: createdCamera.id,

@@ -75,10 +75,12 @@ export class SafetyOverviewService {
        count(*) FILTER(WHERE a.status='SUBMITTED')::int AS "awaitingReview",
        count(*) FILTER(WHERE a.status='ACCEPTED' AND last.failed)::int AS "recordedWithFindings",
        count(*) FILTER(WHERE a.status='ACCEPTED' AND NOT last.failed)::int AS "recordedWithoutFailures",
-       count(*) FILTER(WHERE a.status IN ('ASSIGNED','IN_PROGRESS','SUBMITTED') AND a.starts_at<=$5::timestamptz)::int AS "pastPlannedStart"
-       ,count(*) FILTER(WHERE a.status<>'CANCELLED' AND last.first_submitted_at IS NULL AND a.starts_at<=$5::timestamptz)::int AS "pastStartWithoutReport"
+       count(*) FILTER(WHERE a.status IN ('ASSIGNED','IN_PROGRESS','SUBMITTED') AND a.starts_at<=$4::timestamptz)::int AS "pastPlannedStart"
+       ,count(*) FILTER(WHERE a.status<>'CANCELLED' AND last.first_submitted_at IS NULL AND a.starts_at<=$4::timestamptz)::int AS "pastStartWithoutReport"
        ,count(*) FILTER(WHERE last.first_submitted_at>a.starts_at)::int AS "lateFirstReports"
-       ,count(*) FILTER(WHERE a.status='SUBMITTED' AND a.starts_at<=$5::timestamptz)::int AS "reviewPendingPastStart"
+       ,count(*) FILTER(WHERE a.status='SUBMITTED' AND a.starts_at<=$4::timestamptz)::int AS "reviewPendingPastStart"
+       ,count(*) FILTER(WHERE last.first_submitted_at IS NULL AND a.report_due_at<=$4::timestamptz)::int AS "overdueWithoutReport"
+       ,count(*) FILTER(WHERE last.first_submitted_at>a.report_due_at)::int AS "lateReports"
        ,COALESCE(sum(last.unlinked) FILTER(WHERE a.status='ACCEPTED'),0)::int AS "findingsWithoutIncident"
        ,COALESCE(sum(last.open_cases) FILTER(WHERE a.status='ACCEPTED'),0)::int AS "openIncidentFindings"
        ,COALESCE(sum(last.closed_cases) FILTER(WHERE a.status='ACCEPTED'),0)::int AS "closedIncidentFindings"
@@ -91,8 +93,8 @@ export class SafetyOverviewService {
         (SELECT count(*) FROM safety_checklist_item_result r JOIN incident i ON i.source_checklist_result_id=r.id AND i.site_id=a.site_id WHERE r.submission_id=s.id AND r.answer='FAIL' AND i.status='CLOSED') AS closed_cases
         FROM safety_checklist_submission s WHERE s.assignment_id=a.id ORDER BY s.submitted_at DESC,s.id DESC LIMIT 1
        ) last ON TRUE WHERE a.site_id=$1 AND a.team_id=ANY($2::uuid[]) AND a.status<>'CANCELLED'
-       AND a.starts_at<(($3::date+1)::timestamp AT TIME ZONE $4) AND a.ends_at>($3::date::timestamp AT TIME ZONE $4) GROUP BY a.team_id`,
-        [siteId, ids, q.date, q.timezone, updatedAt],
+       AND a.inspection_date=$3::date GROUP BY a.team_id`,
+        [siteId, ids, q.date, updatedAt],
       )) as (Omit<SafetyChecklistSummary, 'noChecklistAssigned'> & { teamId: string })[];
       for (const team of teams) {
         team.attentionAlertCount =
@@ -106,6 +108,8 @@ export class SafetyOverviewService {
           recordedWithFindings: 0,
           recordedWithoutFailures: 0,
           pastPlannedStart: 0,
+          overdueWithoutReport: 0,
+          lateReports: 0,
         };
         if (row) {
           const { teamId: omitted, ...counts } = row;

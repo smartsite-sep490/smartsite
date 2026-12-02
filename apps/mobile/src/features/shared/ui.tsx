@@ -207,13 +207,15 @@ export function CompactTabs({
   value,
   options,
   onChange,
+  fit = false,
 }: {
   value: string;
   options: { value: string; label: string }[];
   onChange: (value: string) => void;
+  fit?: boolean;
 }) {
   return (
-    <View style={compactStyles.tabs}>
+    <View style={[compactStyles.tabs, fit && compactStyles.fittedTabs]}>
       {options.map((option) => (
         <Pressable
           key={option.value}
@@ -221,10 +223,21 @@ export function CompactTabs({
           accessibilityLabel={option.label}
           accessibilityState={{ selected: option.value === value }}
           onPress={() => onChange(option.value)}
-          style={[compactStyles.tab, option.value === value && compactStyles.selectedTab]}
+          style={[
+            compactStyles.tab,
+            fit && [compactStyles.fittedTab, { flexGrow: Math.max(option.label.length, 6) }],
+            option.value === value && compactStyles.selectedTab,
+          ]}
         >
           <Text
-            style={[compactStyles.tabText, option.value === value && compactStyles.selectedTabText]}
+            numberOfLines={fit ? 1 : undefined}
+            adjustsFontSizeToFit={fit}
+            minimumFontScale={fit ? 0.85 : undefined}
+            style={[
+              compactStyles.tabText,
+              fit && compactStyles.fittedTabText,
+              option.value === value && compactStyles.selectedTabText,
+            ]}
           >
             {option.label}
           </Text>
@@ -626,6 +639,9 @@ const compactStyles = StyleSheet.create({
     borderRadius: 11,
   },
   selectedTab: { backgroundColor: colors.surface },
+  fittedTabs: { flexWrap: 'nowrap', gap: 2, padding: 3 },
+  fittedTab: { minWidth: 0, paddingHorizontal: 4 },
+  fittedTabText: { fontSize: 11, lineHeight: 16 },
   tabText: { fontSize: 12, fontWeight: '600', color: colors.textMuted, textAlign: 'center' },
   selectedTabText: { color: colors.primary, fontWeight: '800' },
 });

@@ -152,7 +152,6 @@ function WorkspaceApp({ onScopeChange }: { onScopeChange: () => void }) {
                 avatarRole={scope.role}
                 showAvatar={contractor && route !== 'home'}
                 showTagline={!contractor}
-                showSiteInfo={contractor}
                 unreadCount={notices.data?.unreadCount ?? 0}
                 onBack={!main ? back : undefined}
                 onScopeChange={contractor && !canSwitchScope ? undefined : onScopeChange}
@@ -202,7 +201,6 @@ function WorkspaceApp({ onScopeChange }: { onScopeChange: () => void }) {
                   initialId={navigation.id}
                   initialKind={navigation.kind}
                   initialActionId={navigation.actionId}
-                  onScopeChange={canSwitchScope ? onScopeChange : undefined}
                   onBack={back}
                 />
               )}

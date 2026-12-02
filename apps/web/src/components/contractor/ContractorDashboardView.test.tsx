@@ -390,7 +390,8 @@ describe('ContractorDashboardView Integration & UI Rules', () => {
     expect(screen.getByText(/Create New Contractor Team/i)).not.toBeNull();
 
     const nameInput = screen.getByLabelText(/Team Name/i);
-    const descInput = screen.getByLabelText(/Description \(Optional\)/i);
+    const descInput = screen.getByLabelText(/^Description$/i);
+    expect(descInput).toHaveProperty('required', false);
 
     await user.type(nameInput, 'Specialist Spray Team');
     await user.type(descInput, 'Spray painting');

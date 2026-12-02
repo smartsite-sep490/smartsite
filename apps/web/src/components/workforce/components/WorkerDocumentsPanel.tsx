@@ -1,4 +1,9 @@
-import { useRef, useState } from 'react';
+import { FormField } from '../../ui/FormField';
+import { DateField } from '../../ui/DateField';
+import { ValidatedForm } from '../../ui/ValidatedForm';
+import { apiFieldErrors } from '../../ui/form-validation';
+import { notifyWorkflowSuccess, notifyWorkflowFailure } from '../../ui/form-feedback';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -109,7 +114,6 @@ function CertificateWorkspace(
   const { profile } = p;
   const [opened, setOpened] = useState<WorkerDocumentKind>();
   const preview = useDocumentPreview(p);
-  const [outcome, setOutcome] = useState<'saved' | 'sent'>();
 
   const send = useMutation({
     mutationFn: async () => {
@@ -125,10 +129,13 @@ function CertificateWorkspace(
       }
     },
     onSuccess: () => {
-      setOutcome('sent');
+      notifyWorkflowSuccess();
       p.refresh();
     },
-    onError: p.refresh,
+    onError: (error) => {
+      notifyWorkflowFailure(error, true);
+      p.refresh();
+    },
   });
 
   const required = profile.draftSafetyCardRequired ?? profile.safetyCardRequired ?? true;
@@ -145,28 +152,12 @@ function CertificateWorkspace(
             type="button"
             disabled={!canSubmit || !profile.contractorId || send.isPending}
             onClick={() => {
-              setOutcome(undefined);
               send.mutate();
             }}
           >
             {tr('workerIntake.send')}
           </button>
         </div>
-      )}
-      {outcome && (
-        <p role="status" className="text-sm font-medium text-emerald-800">
-          {tr(outcome === 'sent' ? 'documents.saved' : 'workerIntake.savedDraft')}
-        </p>
-      )}
-      {send.isError && (
-        <p role="alert" className="text-sm text-red-700">
-          {userErrorMessage(send.error)}
-        </p>
-      )}
-      {preview.isError && (
-        <p role="alert" className="text-sm text-red-700">
-          {userErrorMessage(preview.error)}
-        </p>
       )}
       <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
         {documentKinds.map((kind) => {
@@ -250,7 +241,6 @@ function CertificateWorkspace(
                   current={current}
                   onSaved={() => {
                     setOpened(undefined);
-                    setOutcome('saved');
                     p.refresh();
                   }}
                   onClose={() => setOpened(undefined)}
@@ -268,6 +258,7 @@ function CertificateWorkspace(
 
 function useDocumentPreview(p: Props) {
   return useMutation({
+    onError: (error) => notifyWorkflowFailure(error, true),
     mutationFn: async (doc: WorkerDocumentResponse) => ({
       blob: await p.client.workerDocumentFile(p.token, p.siteId, p.workerId, doc.id),
       type: doc.mediaType,
@@ -377,7 +368,6 @@ function CertificateDraftForm(
     ? isWorkerDocumentDate(issuedOn)
     : isWorkerDocumentDate(expiresOn) &&
       (!issuedOn || (isWorkerDocumentDate(issuedOn) && issuedOn <= expiresOn));
-  const canSave = changeRequirement && !required ? true : !!(file || currentDraft) && datesAreValid;
   const save = useMutation({
     mutationFn: () =>
       p.client.submitWorkerDocuments(
@@ -399,15 +389,34 @@ function CertificateDraftForm(
         },
         file && (required || !changeRequirement) ? { [p.kind]: file } : {},
       ),
-    onSuccess: p.onSaved,
+    onSuccess: () => {
+      notifyWorkflowSuccess();
+      p.onSaved();
+    },
   });
   return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (canSave) save.mutate();
+    <ValidatedForm
+      pending={save.isPending}
+      error={save.error}
+      label={tr('workerIntake.save')}
+      onSubmit={() => save.mutate()}
+      validate={() => {
+        if (changeRequirement && !required) return {};
+        const errors: Record<string, string> = {};
+        if (!file && !currentDraft) errors['files.' + p.kind] = tr('safetyForm.required');
+        if (health && !isWorkerDocumentDate(issuedOn))
+          errors['documents.' + p.kind + '.submittedIssuedOn'] = tr('safetyForm.required');
+        if (!health && !isWorkerDocumentDate(expiresOn))
+          errors['documents.' + p.kind + '.submittedExpiresOn'] = tr('safetyForm.required');
+        if (!health && issuedOn && (!isWorkerDocumentDate(issuedOn) || issuedOn > expiresOn))
+          errors['documents.' + p.kind + '.submittedIssuedOn'] = tr('documents.reviewDatesInvalid');
+        return errors;
       }}
-      className="rounded-lg border border-slate-200 bg-slate-50 p-3"
+      secondaryAction={
+        <button type="button" className={documentButton} onClick={p.onClose}>
+          {tr('common.cancel')}
+        </button>
+      }
     >
       <fieldset className="space-y-3" disabled={save.isPending}>
         {changeRequirement && (
@@ -429,6 +438,8 @@ function CertificateDraftForm(
         {(required || !changeRequirement) && (
           <>
             <DocumentAttachmentInput
+              name={'files.' + p.kind}
+              required
               label={tr('documents.' + p.kind)}
               file={file}
               savedName={currentDraft?.originalName}
@@ -438,8 +449,10 @@ function CertificateDraftForm(
               }}
             />
             <div className="grid gap-3 sm:grid-cols-2">
-              <SmartDatePicker
+              <DateField
                 className={documentField}
+                name={'documents.' + p.kind + '.submittedIssuedOn'}
+                required={health}
                 label={health ? tr('documents.submittedIssuedOn') : issueDateLabel(p.kind)}
                 value={issuedOn}
                 disablePast={false}
@@ -449,8 +462,10 @@ function CertificateDraftForm(
                 }}
               />
               {!health && (
-                <SmartDatePicker
+                <DateField
                   className={documentField}
+                  name={'documents.' + p.kind + '.submittedExpiresOn'}
+                  required
                   label={tr('documents.submittedExpiresOn')}
                   value={expiresOn}
                   disablePast={false}
@@ -466,21 +481,8 @@ function CertificateDraftForm(
             )}
           </>
         )}
-        {save.isError && (
-          <p role="alert" className="text-sm text-red-700">
-            {userErrorMessage(save.error)}
-          </p>
-        )}
-        <div className="flex gap-2">
-          <button className={documentPrimaryButton} type="submit" disabled={!canSave}>
-            {tr('workerIntake.save')}
-          </button>
-          <button className={documentButton} type="button" onClick={p.onClose}>
-            {tr('common.cancel')}
-          </button>
-        </div>
       </fieldset>
-    </form>
+    </ValidatedForm>
   );
 }
 
@@ -516,7 +518,19 @@ function SafetyDocumentPanel(
   const review = useMutation({
     mutationFn: ({ id, choice }: { id: string; choice: ReviewWorkerDocumentCommand }) =>
       p.client.reviewWorkerDocument(p.token, p.siteId, p.workerId, id, choice),
-    onSuccess: p.refresh,
+    onSuccess: () => {
+      notifyWorkflowSuccess();
+      p.refresh();
+    },
+    onError: (error) => {
+      const paths = Object.keys(apiFieldErrors(error));
+      if (
+        !paths.length ||
+        paths.some((path) => !['issuedOn', 'expiresOn', 'reviewNote'].includes(path))
+      ) {
+        notifyWorkflowFailure(error, true);
+      }
+    },
   });
   return (
     <section className="min-w-0 space-y-3">
@@ -576,6 +590,8 @@ function SafetyDocumentPanel(
           </div>
           {current.status === 'PENDING' ? (
             <ReviewDocument
+              error={review.error}
+              clearError={review.reset}
               key={current.id + ':' + current.version}
               doc={current}
               disabled={review.isPending}
@@ -593,21 +609,6 @@ function SafetyDocumentPanel(
         </p>
       ) : null}
       <DocumentHistory documents={history} preview={preview} />
-      {preview.isError && (
-        <p role="alert" className="text-sm text-red-700">
-          {userErrorMessage(preview.error)}
-        </p>
-      )}
-      {review.isError && (
-        <p role="alert" className="text-sm text-red-700">
-          {userErrorMessage(review.error)}
-        </p>
-      )}
-      {review.isSuccess && (
-        <p role="status" className="text-sm text-emerald-800">
-          {tr('workerIntake.success')}
-        </p>
-      )}
       <details className="rounded-xl border border-slate-200 p-3">
         <summary className="cursor-pointer text-sm font-semibold">
           {tr('documents.personalDetails')}
@@ -629,17 +630,25 @@ function ReviewDocument(p: {
   doc: WorkerDocumentResponse;
   disabled: boolean;
   opened: boolean;
+  error?: unknown;
+  clearError: () => void;
   submit: (input: ReviewWorkerDocumentCommand) => void;
 }) {
+  const fieldErrors = apiFieldErrors(p.error);
+  const [attempted, setAttempted] = useState(false);
+  const fieldset = useRef<HTMLFieldSetElement>(null);
   const health = p.doc.kind === 'HEALTH_CERTIFICATE';
   const [dates, setDates] = useState({
     issuedOn: p.doc.submittedIssuedOn ?? '',
     expiresOn: p.doc.submittedExpiresOn ?? '',
   });
   const [editedDates, setEditedDates] = useState<typeof dates>();
-  const [returning, setReturning] = useState(false);
+  const [isReturning, setReturning] = useState(false);
+  const returning = isReturning || !!fieldErrors.reviewNote;
+  const editingDates =
+    editedDates ?? (fieldErrors.issuedOn || fieldErrors.expiresOn ? dates : undefined);
   const [note, setNote] = useState('');
-  const { issuedOn, expiresOn: declaredExpiry } = editedDates ?? dates;
+  const { issuedOn, expiresOn: declaredExpiry } = editingDates ?? dates;
   const expiresOn = health ? (healthCertificateExpiry(issuedOn) ?? '') : declaredExpiry;
   const today = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Ho_Chi_Minh',
@@ -651,20 +660,42 @@ function ReviewDocument(p: {
   const datesValid = !missingDates && issuedOn <= today && expiresOn >= today;
   const issueLabel = issueDateLabel(p.doc.kind);
   const expiryLabel = tr('documents.expiresOn');
+  useEffect(() => {
+    const errors = apiFieldErrors(p.error);
+    if (Object.keys(errors).length) {
+      const frame = requestAnimationFrame(() => {
+        const control = fieldset.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+        control?.focus();
+        control?.scrollIntoView?.({ block: 'nearest' });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [p.error]);
   return (
     <fieldset
+      ref={fieldset}
       disabled={p.disabled}
       className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3"
     >
       <legend className="px-1 text-sm font-semibold">{tr('documents.reviewDecision')}</legend>
-      {editedDates ? (
+      {editingDates ? (
         <div className="grid gap-3 sm:grid-cols-2">
           <SmartDatePicker
             className={documentField}
             label={issueLabel}
+            fieldRequired
+            error={
+              fieldErrors.issuedOn ??
+              (attempted && (!isWorkerDocumentDate(issuedOn) || issuedOn > today)
+                ? tr('documents.reviewDatesInvalid')
+                : undefined)
+            }
             value={issuedOn}
             disablePast={false}
-            onChange={(value) => setEditedDates({ ...editedDates, issuedOn: value })}
+            onChange={(value) => {
+              p.clearError();
+              setEditedDates({ ...editingDates, issuedOn: value });
+            }}
           />
           {health ? (
             <div className="space-y-1 text-sm">
@@ -675,9 +706,20 @@ function ReviewDocument(p: {
             <SmartDatePicker
               className={documentField}
               label={expiryLabel}
+              fieldRequired
+              error={
+                fieldErrors.expiresOn ??
+                (attempted &&
+                (!isWorkerDocumentDate(expiresOn) || expiresOn < today || expiresOn < issuedOn)
+                  ? tr('documents.reviewDatesInvalid')
+                  : undefined)
+              }
               value={expiresOn}
               disablePast={false}
-              onChange={(value) => setEditedDates({ ...editedDates, expiresOn: value })}
+              onChange={(value) => {
+                p.clearError();
+                setEditedDates({ ...editingDates, expiresOn: value });
+              }}
             />
           )}
         </div>
@@ -705,31 +747,50 @@ function ReviewDocument(p: {
           {tr(missingDates ? 'documents.reviewDatesRequired' : 'documents.reviewDatesInvalid')}
         </p>
       )}
-      {!returning && !editedDates && datesValid && !p.opened && (
+      {!returning && !editingDates && datesValid && !p.opened && (
         <p className="text-xs text-slate-600">{tr('documents.openOriginalBeforeApproval')}</p>
       )}
       {returning && (
-        <label className="grid gap-1 text-sm font-medium">
-          {tr('documents.returnNote')}
+        <FormField
+          name="reviewNote"
+          label={tr('documents.returnNote')}
+          required
+          error={
+            fieldErrors.reviewNote ??
+            (attempted && !note.trim() ? tr('safetyForm.required') : undefined)
+          }
+        >
           <textarea
             className={documentField}
             value={note}
             maxLength={1000}
             rows={2}
             required
-            onChange={(event) => setNote(event.target.value)}
+            onChange={(event) => {
+              p.clearError();
+              setReturning(true);
+              setNote(event.target.value);
+            }}
           />
-        </label>
+        </FormField>
       )}
       <div className="flex flex-wrap gap-2">
-        {editedDates ? (
+        {editingDates ? (
           <>
             <button
               type="button"
               className={documentPrimaryButton}
-              disabled={!datesValid}
               onClick={() => {
-                setDates(editedDates);
+                setAttempted(true);
+                if (!datesValid || expiresOn < issuedOn) {
+                  requestAnimationFrame(() =>
+                    fieldset.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(),
+                  );
+                  return;
+                }
+                setAttempted(false);
+                p.clearError();
+                setDates(editingDates);
                 setEditedDates(undefined);
               }}
             >
@@ -738,7 +799,10 @@ function ReviewDocument(p: {
             <button
               className={documentButton}
               type="button"
-              onClick={() => setEditedDates(undefined)}
+              onClick={() => {
+                p.clearError();
+                setEditedDates(undefined);
+              }}
             >
               {tr('common.cancel')}
             </button>
@@ -748,18 +812,29 @@ function ReviewDocument(p: {
             <button
               type="button"
               className={documentPrimaryButton}
-              disabled={!note.trim()}
-              onClick={() =>
+              onClick={() => {
+                setAttempted(true);
+                if (!note.trim()) {
+                  fieldset.current?.querySelector('textarea')?.focus();
+                  return;
+                }
                 p.submit({
                   expectedVersion: p.doc.version,
                   approve: false,
                   reviewNote: note.trim(),
-                })
-              }
+                });
+              }}
             >
               {tr('documents.confirmReturn')}
             </button>
-            <button className={documentButton} type="button" onClick={() => setReturning(false)}>
+            <button
+              className={documentButton}
+              type="button"
+              onClick={() => {
+                p.clearError();
+                setReturning(false);
+              }}
+            >
               {tr('common.cancel')}
             </button>
           </>
