@@ -9,6 +9,7 @@ import { CameraConfigurationService } from './camera-configuration.service.js';
 import { DataSource } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import {
+  type PhysicalSourceAssignment,
   bootstrapCameraWorkerGeneration,
   renewCameraWorkerGeneration,
 } from './camera-worker-generations.js';
@@ -16,8 +17,10 @@ import { activateTestedCameraSource } from './camera-source-activation.js';
 import { readCurrentCameraPolicyBundle } from './camera-policy-bundle-reader.js';
 import { resumeAcceptedCameraSource } from './camera-source-resume.js';
 import { hasActiveBrowserUplinkLease } from './camera-source-ownership.js';
+import { openCameraSessionConnection } from './camera-session-connection.js';
 import type { SourceConfigurationResumeResult } from '@smartsite/contracts';
 import {
+  hostSupportsSite,
   sourceCapabilitiesSchema,
   sourceDraftSchema,
   sourceHostsSchema,
@@ -30,6 +33,11 @@ import {
 
 export const CAMERA_SOURCE_FETCH = Symbol('CAMERA_SOURCE_FETCH');
 class CameraSourceScopeMissing extends Error {}
+class CameraSourceCapacityUnavailable extends PublicHttpException {
+  constructor() {
+    super(409, { code: 'CONFLICT', message: 'Camera source host is busy' });
+  }
+}
 const unavailable = (): never => {
   throw new PublicHttpException(503, {
     code: 'SERVICE_UNAVAILABLE',
@@ -123,7 +131,7 @@ export class CameraSourceService {
         )
           unavailable();
       }
-      return hosts.filter((h) => h.siteIds.some((id) => id.toLowerCase() === siteId));
+      return hosts.filter((h) => hostSupportsSite(h, siteId));
     } catch {
       return unavailable();
     }
@@ -143,6 +151,7 @@ export class CameraSourceService {
     path: string,
     body: unknown,
     signal: AbortSignal,
+    cameraId: string,
     expectedMissing?: 'resume' | 'scope',
   ) {
     if (signal.aborted) unavailable();
@@ -152,7 +161,11 @@ export class CameraSourceService {
       method: body === undefined ? 'GET' : 'POST',
       redirect: 'error',
       signal,
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      headers: {
+        Authorization: 'Bearer ' + token,
+        'Content-Type': 'application/json',
+        'X-SmartSite-Camera-Id': uuid(cameraId).toLowerCase(),
+      },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (!response.ok) {
@@ -171,6 +184,18 @@ export class CameraSourceService {
           return undefined;
         }
         unavailable();
+      }
+      if (response.status === 409 && path.endsWith('/probe')) {
+        const value = await boundedBody(response, signal);
+        if (
+          value &&
+          typeof value === 'object' &&
+          !Array.isArray(value) &&
+          Object.keys(value).length === 1 &&
+          Object.hasOwn(value, 'code') &&
+          ['SOURCE_BUSY', 'CAMERA_BINDING_UNAVAILABLE'].includes((value as { code: string }).code)
+        )
+          throw new CameraSourceCapacityUnavailable();
       }
       void response.body?.cancel().catch(() => {});
       if ([400, 409, 504].includes(response.status))
@@ -205,6 +230,7 @@ export class CameraSourceService {
               `/v1/source-control/${siteId}/${encodeURIComponent(camera.externalId)}/capabilities`,
               undefined,
               budget,
+              cameraId,
               'scope',
             ),
           );
@@ -264,6 +290,7 @@ export class CameraSourceService {
         const result = await this.probe(token, siteId, cameraId, host.id, draft.data, budget);
         return { hostId: host.id, sourceRevision: host.capabilities.sourceRevision, result };
       } catch (error) {
+        if (error instanceof CameraSourceCapacityUnavailable) continue;
         if (!(error instanceof HttpException) || error.getStatus() !== 503) throw error;
       }
     }
@@ -297,6 +324,7 @@ export class CameraSourceService {
           `/v1/source-control/${siteId}/${encodeURIComponent(camera.externalId)}/probe`,
           draft.data,
           budget,
+          cameraId,
         ),
       );
       if (
@@ -340,18 +368,21 @@ export class CameraSourceService {
       };
     const policy = this.config.get('AI_TRACKED_FRAME_RUNTIME_POLICY', { infer: true });
     const automatic = policy?.recovery.automaticResume;
-    const enabled = () => {
+    const enabled = (assigned: boolean) => {
       const current = this.config.get('AI_TRACKED_FRAME_RUNTIME_POLICY', { infer: true });
       return (
         this.config.get('AI_TRACKED_FRAME_RUNTIME_ENABLED', { infer: true }) === true &&
         this.config.get('SMARTSITE_AI_SOURCE_APPLY_ENABLED', { infer: true }) === true &&
-        current?.recovery.automaticResume?.hostId === automatic?.hostId &&
         current?.recovery.automaticResume !== undefined &&
-        current.profile.allowedCameraIds.includes(cameraId) &&
-        (this.config.get('AI_CONFIGURATION_CAMERA_IDS', { infer: true }) ?? []).includes(cameraId)
+        (assigned ||
+          (current.recovery.automaticResume.hostId === automatic?.hostId &&
+            current.profile.allowedCameraIds.includes(cameraId) &&
+            (this.config.get('AI_CONFIGURATION_CAMERA_IDS', { infer: true }) ?? []).includes(
+              cameraId,
+            )))
       );
     };
-    if (!automatic || !enabled() || !this.database) unavailable();
+    if (!automatic || !enabled(true) || !this.database) return unavailable();
     const database = this.database!;
     const rows = await database.query<
       Array<{
@@ -360,26 +391,59 @@ export class CameraSourceService {
         configuration_version: string;
         view_revision: string;
         bundle_sha256: string;
+        physical_host_id: string | null;
+        physical_source_kind: string | null;
+        physical_source_revision: string | null;
+        physical_probe_receipt_id: string | null;
+        physical_activation_command_id: string | null;
       }>
     >(
-      `SELECT c.site_id,c.external_id,c.configuration_version,v.revision AS view_revision,b.bundle_sha256
+      `SELECT c.site_id,c.external_id,c.configuration_version,v.revision AS view_revision,b.bundle_sha256,
+         to_jsonb(g)->>'physical_host_id' AS physical_host_id,
+         to_jsonb(g)->>'physical_source_kind' AS physical_source_kind,
+         to_jsonb(g)->>'physical_source_revision' AS physical_source_revision,
+         to_jsonb(g)->>'physical_probe_receipt_id' AS physical_probe_receipt_id,
+         to_jsonb(g)->>'physical_activation_command_id' AS physical_activation_command_id
        FROM camera c JOIN camera_worker_generation g ON g.camera_id=c.id AND g.site_id=c.site_id
        JOIN camera_view_revision v ON v.camera_id=c.id AND v.site_id=c.site_id AND v.is_current AND v.source_kind='LIVE'
        JOIN camera_configuration_bundle b ON b.camera_id=c.id AND b.site_id=c.site_id
          AND b.configuration_version=c.configuration_version AND b.view_revision=v.revision
        WHERE c.id=$1 AND c.status='ACTIVE' AND g.id=$2 AND g.stream_session_id=$3
          AND g.is_current AND g.revoked_at IS NULL AND g.superseded_at IS NULL
-         AND g.expires_at>clock_timestamp() AND g.observation_route_mode='EPISODE_TRACKED'`,
+         AND g.expires_at>clock_timestamp() AND g.issued_at<=clock_timestamp()
+         AND to_jsonb(g)->>'browser_reader_sha256' IS NULL AND g.observation_route_mode='EPISODE_TRACKED'`,
       [cameraId, owner.generationId, owner.streamSessionId],
     );
     const snapshot = rows[0];
     if (rows.length !== 1 || !snapshot) conflict('Camera recovery source changed');
-    const siteId = uuid(snapshot!.site_id),
-      host = this.hosts(siteId).find((h) => h.id === automatic!.hostId);
-    if (!host) unavailable();
+    const physicalFields = [
+      snapshot.physical_host_id,
+      snapshot.physical_source_kind,
+      snapshot.physical_source_revision,
+      snapshot.physical_probe_receipt_id,
+      snapshot.physical_activation_command_id,
+    ];
+    const assigned = physicalFields.some((value) => value != null);
+    if (
+      assigned &&
+      (physicalFields.some((value) => value == null) ||
+        snapshot.physical_source_kind !== 'LIVE' ||
+        !Number.isSafeInteger(Number(snapshot.physical_source_revision)) ||
+        Number(snapshot.physical_source_revision) < 1)
+    )
+      conflict('Camera recovery assignment changed');
+    if (!enabled(assigned)) unavailable();
+    const siteId = uuid(snapshot.site_id),
+      hostId = assigned ? snapshot.physical_host_id! : automatic.hostId,
+      host = this.hosts(siteId).find((h) => h.id === hostId);
+    if (!host) return unavailable();
     let renewed = false;
     const authorize = async () => {
-      if (!enabled()) unavailable();
+      if (
+        !enabled(assigned) ||
+        !this.hosts(siteId).some((h) => h.id === hostId && h.origin === host.origin)
+      )
+        unavailable();
       const matches = await database.query(
         `SELECT 1 FROM camera c JOIN camera_worker_generation g ON g.camera_id=c.id AND g.site_id=c.site_id
          JOIN camera_view_revision v ON v.camera_id=c.id AND v.site_id=c.site_id AND v.is_current AND v.source_kind='LIVE'
@@ -388,9 +452,21 @@ export class CameraSourceService {
          WHERE c.id=$1 AND c.site_id=$2 AND c.status='ACTIVE' AND c.configuration_version=$5
            AND c.external_id=$8 AND g.id=$3 AND g.stream_session_id=$4
            AND g.is_current AND g.revoked_at IS NULL AND g.superseded_at IS NULL
-           AND g.expires_at>clock_timestamp()
+           AND g.expires_at>clock_timestamp() AND g.issued_at<=clock_timestamp()
+           AND to_jsonb(g)->>'browser_reader_sha256' IS NULL
            AND (g.observation_route_mode='EPISODE_TRACKED' OR ($9::boolean AND g.observation_route_mode IS NULL))
-           AND v.revision=$6 AND b.bundle_sha256=$7`,
+           AND v.revision=$6 AND b.bundle_sha256=$7
+           AND ((NOT $10::boolean AND to_jsonb(g)->>'physical_host_id' IS NULL
+             AND to_jsonb(g)->>'physical_source_kind' IS NULL
+             AND to_jsonb(g)->>'physical_source_revision' IS NULL
+             AND to_jsonb(g)->>'physical_probe_receipt_id' IS NULL
+             AND to_jsonb(g)->>'physical_activation_command_id' IS NULL)
+             OR ($10::boolean AND to_jsonb(g)->>'physical_host_id'=$11
+             AND to_jsonb(g)->>'physical_source_kind'='LIVE'
+             AND to_jsonb(g)->>'physical_source_revision'=$12
+             AND to_jsonb(g)->>'physical_probe_receipt_id'=$13
+             AND to_jsonb(g)->>'physical_activation_command_id' IS NOT NULL
+             AND to_jsonb(g)->>'browser_reader_sha256' IS NULL))`,
         [
           cameraId,
           siteId,
@@ -401,6 +477,10 @@ export class CameraSourceService {
           snapshot!.bundle_sha256,
           snapshot!.external_id,
           renewed,
+          assigned,
+          hostId,
+          snapshot.physical_source_revision,
+          snapshot.physical_probe_receipt_id,
         ],
       );
       if (matches.length !== 1 || (!renewed && !(await gapStillCurrent())))
@@ -415,6 +495,7 @@ export class CameraSourceService {
           `/v1/source-control/${siteId}/${encodeURIComponent(snapshot!.external_id)}/capabilities`,
           undefined,
           AbortSignal.timeout(5000),
+          cameraId,
         ),
       );
     } catch (error) {
@@ -422,16 +503,17 @@ export class CameraSourceService {
       return unavailable();
     }
     if (
-      capabilities.hostId !== automatic!.hostId ||
+      capabilities.hostId !== hostId ||
       capabilities.configurationResumeSupported !== true ||
-      capabilities.sourceRevision === undefined
+      capabilities.sourceRevision === undefined ||
+      (assigned && capabilities.sourceRevision !== Number(snapshot.physical_source_revision))
     )
       unavailable();
     return this.resumeWithAuthority(
       authorize,
       siteId,
       cameraId,
-      automatic!.hostId,
+      hostId,
       {
         commandId: randomUUID(),
         expectedRevision: capabilities.sourceRevision,
@@ -441,6 +523,7 @@ export class CameraSourceService {
       () => {
         renewed = true;
       },
+      assigned,
     );
   }
 
@@ -452,6 +535,7 @@ export class CameraSourceService {
     input: unknown,
     expectedSource?: { generationId: string; streamSessionId: string },
     onIssued?: () => void,
+    assignedRecovery = false,
   ): Promise<SourceConfigurationResumeResult> {
     const siteId = uuid(siteValue),
       cameraId = uuid(cameraValue);
@@ -460,16 +544,17 @@ export class CameraSourceService {
     if (!command.success) invalid('Invalid camera configuration resume');
     const camera = await this.monitoringCamera(siteId, cameraId),
       host = this.hosts(siteId).find((h) => h.id === hostId);
-    const allowed = this.config.get('AI_CONFIGURATION_CAMERA_IDS', { infer: true }) ?? [];
-    if (!host || camera.siteId !== siteId || !allowed.includes(cameraId)) missing();
+    const staticCameraIds = this.config.get('AI_CONFIGURATION_CAMERA_IDS', { infer: true }) ?? [];
+    const staticallyAllowed = staticCameraIds.includes(cameraId);
+    if (!host || camera.siteId !== siteId) missing();
     if (
       this.config.get('SMARTSITE_AI_SOURCE_APPLY_ENABLED', { infer: true }) !== true ||
       !this.database
     )
       unavailable();
     const database = this.database!,
-      runner = database.createQueryRunner();
-    await runner.connect();
+      session = await openCameraSessionConnection(database),
+      runner = session.runner;
     let locked = false;
     try {
       const [lock] = await runner.query(
@@ -489,7 +574,13 @@ export class CameraSourceService {
       }
       const path = `/v1/source-control/${siteId}/${encodeURIComponent(camera.externalId)}`;
       const capabilities = sourceCapabilitiesSchema.parse(
-        await this.call(host!.origin, path + '/capabilities', undefined, AbortSignal.timeout(5000)),
+        await this.call(
+          host!.origin,
+          path + '/capabilities',
+          undefined,
+          AbortSignal.timeout(5000),
+          cameraId,
+        ),
       );
       if (capabilities.hostId !== hostId || capabilities.configurationResumeSupported !== true)
         unavailable();
@@ -509,13 +600,25 @@ export class CameraSourceService {
               generation_id: string;
               stream_session_id: string;
               external_id: string;
+              physical_host_id: string | null;
+              physical_source_kind: string | null;
+              physical_source_revision: string | null;
+              physical_probe_receipt_id: string | null;
+              physical_activation_command_id: string | null;
             }>
           >(
-            `SELECT c.configuration_version,v.revision AS view_revision,b.bundle_sha256,g.id AS generation_id,g.stream_session_id,c.external_id
+            `SELECT c.configuration_version,v.revision AS view_revision,b.bundle_sha256,g.id AS generation_id,g.stream_session_id,c.external_id,
+              to_jsonb(g)->>'physical_host_id' AS physical_host_id,
+              to_jsonb(g)->>'physical_source_kind' AS physical_source_kind,
+              to_jsonb(g)->>'physical_source_revision' AS physical_source_revision,
+              to_jsonb(g)->>'physical_probe_receipt_id' AS physical_probe_receipt_id,
+              to_jsonb(g)->>'physical_activation_command_id' AS physical_activation_command_id
              FROM camera c JOIN camera_worker_generation g ON g.camera_id=c.id AND g.site_id=c.site_id AND g.is_current AND g.revoked_at IS NULL AND g.superseded_at IS NULL
              JOIN camera_view_revision v ON v.camera_id=c.id AND v.site_id=c.site_id AND v.is_current AND v.source_kind='LIVE'
              JOIN camera_configuration_bundle b ON b.camera_id=c.id AND b.site_id=c.site_id AND b.configuration_version=c.configuration_version AND b.view_revision=v.revision
-             WHERE c.id=$1 AND c.site_id=$2 AND c.status='ACTIVE'`,
+             WHERE c.id=$1 AND c.site_id=$2 AND c.status='ACTIVE'
+               AND g.expires_at>clock_timestamp() AND g.issued_at<=clock_timestamp()
+               AND to_jsonb(g)->>'browser_reader_sha256' IS NULL`,
             [cameraId, siteId],
           );
           const row = rows[0];
@@ -545,16 +648,54 @@ export class CameraSourceService {
           return { expected: row, policyBundle: policy };
         },
       );
+      const physicalFields = [
+        expected.physical_host_id,
+        expected.physical_source_kind,
+        expected.physical_source_revision,
+        expected.physical_probe_receipt_id,
+        expected.physical_activation_command_id,
+      ];
+      let assignment: PhysicalSourceAssignment | undefined;
+      if (assignedRecovery && !expectedSource) conflict('Camera recovery assignment changed');
+      if (!staticallyAllowed && physicalFields.some((value) => value == null))
+        conflict('Physical source assignment is required');
+      if (assignedRecovery && physicalFields.some((value) => value == null))
+        conflict('Camera recovery assignment changed');
+      if (physicalFields.some((value) => value !== null)) {
+        if (
+          physicalFields.some((value) => value === null) ||
+          expected.physical_host_id !== hostId ||
+          expected.physical_source_kind !== 'LIVE' ||
+          Number(expected.physical_source_revision) !== command.data.expectedRevision
+        )
+          conflict('Physical source assignment changed');
+        assignment = {
+          hostId,
+          sourceKind: 'LIVE',
+          sourceRevision: command.data.expectedRevision,
+          probeReceiptId: uuid(expected.physical_probe_receipt_id!).toLowerCase(),
+          activationCommandId: command.data.commandId,
+        };
+      }
       const configuration = {
         configurationVersion: policyBundle.configurationVersion,
         viewRevision: policyBundle.viewRevision,
         bundleSha256: policyBundle.bundleSha256,
+      };
+      const reauthorize = async () => {
+        await authorize();
+        if (
+          this.config.get('SMARTSITE_AI_SOURCE_APPLY_ENABLED', { infer: true }) !== true ||
+          !this.hosts(siteId).some((h) => h.id === hostId && h.origin === host.origin)
+        )
+          conflict('Physical source host changed');
       };
       const known = await this.call(
         host!.origin,
         path + '/resume-status',
         { commandId: command.data.commandId },
         AbortSignal.timeout(5000),
+        cameraId,
         'resume',
       );
       if (known !== undefined) {
@@ -582,7 +723,7 @@ export class CameraSourceService {
               code: 'CONFLICT',
               message: 'Configuration resume owner changed',
             });
-          await authorize();
+          await reauthorize();
           return {
             state: 'STARTED',
             commandId: status.commandId,
@@ -603,10 +744,10 @@ export class CameraSourceService {
       }
       const remote = async (suffix: string, body: unknown) =>
         sourceActivationStateSchema.parse(
-          await this.call(host!.origin, path + suffix, body, AbortSignal.timeout(45000)),
+          await this.call(host.origin, path + suffix, body, AbortSignal.timeout(45000), cameraId),
         );
       const running = await resumeAcceptedCameraSource(command.data, expected.generation_id, {
-        authorize,
+        authorize: reauthorize,
         prepare: () =>
           remote('/prepare-resume', {
             commandId: command.data.commandId,
@@ -619,10 +760,13 @@ export class CameraSourceService {
             configuration,
           }),
         issue: async (owner, id) => {
+          const currentHost = this.hosts(siteId).find((h) => h.id === hostId);
+          if (!currentHost || currentHost.origin !== host.origin)
+            conflict('Physical source host changed');
           const issued = await renewCameraWorkerGeneration(
             database,
             cameraId,
-            allowed,
+            assignment ? [cameraId] : staticCameraIds,
             43200000,
             undefined,
             owner,
@@ -631,6 +775,7 @@ export class CameraSourceService {
               ...configuration,
               streamSessionId: expected.stream_session_id,
             },
+            assignment,
           );
           if (expectedSource) {
             expectedSource.generationId = issued.workerGenerationId;
@@ -652,14 +797,17 @@ export class CameraSourceService {
       if (error instanceof HttpException) throw error;
       return unavailable();
     } finally {
+      let releaseError: Error | undefined;
       try {
         if (locked)
           await runner.query(
             "SELECT pg_advisory_unlock(hashtext(current_schema() || ':source-apply'),hashtext($1))",
             [cameraId],
           );
+      } catch {
+        releaseError = new Error('Camera source lock release failed');
       } finally {
-        await runner.release();
+        await session.close(releaseError);
       }
     }
   }
@@ -678,16 +826,15 @@ export class CameraSourceService {
     if (!parsed.success) invalid('Invalid source activation');
     const camera = await this.monitoringCamera(siteId, cameraId);
     const host = this.hosts(siteId).find((h) => h.id === hostId);
-    const allowed = this.config.get('AI_CONFIGURATION_CAMERA_IDS', { infer: true }) ?? [];
-    if (!host || camera.siteId !== siteId || !allowed.includes(cameraId)) missing();
+    if (!host || camera.siteId !== siteId) missing();
     // Source activation is separately opt-in; connection testing alone grants no issuance.
     if (
       this.config.get('SMARTSITE_AI_SOURCE_APPLY_ENABLED', { infer: true }) !== true ||
       !this.database
     )
       unavailable();
-    const runner = this.database!.createQueryRunner();
-    await runner.connect();
+    const session = await openCameraSessionConnection(this.database!),
+      runner = session.runner;
     let locked = false;
     try {
       const [lock] = await runner.query(
@@ -706,25 +853,52 @@ export class CameraSourceService {
         );
       }
       const path = `/v1/source-control/${siteId}/${encodeURIComponent(camera.externalId)}`;
+      const reauthorize = async () => {
+        await this.authorize(token, siteId, true);
+        if (
+          this.config.get('SMARTSITE_AI_SOURCE_APPLY_ENABLED', { infer: true }) !== true ||
+          !this.hosts(siteId).some((h) => h.id === hostId && h.origin === host.origin)
+        )
+          conflict('Physical source host changed');
+      };
       const remote = async (suffix: string, body: unknown) =>
         sourceActivationStateSchema.parse(
-          await this.call(host!.origin, path + suffix, body, AbortSignal.timeout(45000)),
+          await this.call(host.origin, path + suffix, body, AbortSignal.timeout(45000), cameraId),
         );
       return await activateTestedCameraSource(parsed.data, {
-        authorize: () => this.authorize(token, siteId, true),
+        authorize: reauthorize,
         prepare: (command) => remote('/prepare', command),
         issue: async (expected, command) => {
+          const currentHost = this.hosts(siteId).find((h) => h.id === hostId);
+          if (!currentHost || currentHost.origin !== host.origin)
+            conflict('Physical source host changed');
+          const assignment: PhysicalSourceAssignment = {
+            hostId,
+            sourceKind: 'LIVE',
+            sourceRevision: parsed.data.expectedRevision + 1,
+            probeReceiptId: parsed.data.receiptId,
+            activationCommandId: command,
+          };
           const generation =
             expected === null
-              ? await bootstrapCameraWorkerGeneration(this.database!, cameraId, allowed, 43200000)
+              ? await bootstrapCameraWorkerGeneration(
+                  this.database!,
+                  cameraId,
+                  [cameraId],
+                  43200000,
+                  undefined,
+                  assignment,
+                )
               : await renewCameraWorkerGeneration(
                   this.database!,
                   cameraId,
-                  allowed,
+                  [cameraId],
                   43200000,
                   undefined,
                   expected,
                   command,
+                  undefined,
+                  assignment,
                 );
           // The old process has stopped and no new process may start before old geometry is retired.
           await this.database!.transaction(async (manager) => {
@@ -746,14 +920,17 @@ export class CameraSourceService {
       if (error instanceof HttpException) throw error;
       return unavailable();
     } finally {
+      let releaseError: Error | undefined;
       try {
         if (locked)
           await runner.query(
             "SELECT pg_advisory_unlock(hashtext(current_schema() || ':source-apply'),hashtext($1))",
             [cameraId],
           );
+      } catch {
+        releaseError = new Error('Camera source lock release failed');
       } finally {
-        await runner.release();
+        await session.close(releaseError);
       }
     }
   }

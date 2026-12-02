@@ -128,7 +128,7 @@ test('known running retry never issues again and uncertain commit is never retri
   assert.equal(commits, 1);
 });
 
-test('resumeAfterSourceGap enforces feature flags, automaticResume camera allowlists, and database availability before remote calls', async () => {
+test('resumeAfterSourceGap enforces feature flags, automaticResume opt-in, and database availability before remote calls', async () => {
   const site = '11111111-1111-4111-8111-111111111111';
   const other = '22222222-2222-4222-8222-222222222222';
   const camera = '33333333-3333-4333-8333-333333333333';
@@ -207,13 +207,6 @@ test('resumeAfterSourceGap enforces feature flags, automaticResume camera allowl
       AI_TRACKED_FRAME_RUNTIME_POLICY: {
         ...basePolicy,
         recovery: { intervalMs: 50, maxFramesPerCamera: 8 },
-      },
-    }),
-    makeService({ AI_CONFIGURATION_CAMERA_IDS: [other] }),
-    makeService({
-      AI_TRACKED_FRAME_RUNTIME_POLICY: {
-        ...basePolicy,
-        profile: { ...basePolicy.profile, allowedCameraIds: [other] },
       },
     }),
     makeService({}, false),

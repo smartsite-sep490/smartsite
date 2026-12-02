@@ -202,3 +202,64 @@ test(
     }
   },
 );
+
+test(
+  'each sweep refreshes recovery and pending-expiry scope; lookup failures stop work',
+  { timeout: 2000 },
+  async () => {
+    const dynamicCamera = randomUUID();
+    const recovered: string[] = [];
+    const expired: string[][] = [];
+    const eligible: string[][] = [];
+    const done = deferred();
+    let lookups = 0;
+    const source = {
+      async query(_sql: string, params: unknown[]) {
+        expired.push(params[0] as string[]);
+        return [];
+      },
+    } as unknown as DataSource;
+    const admission = {
+      async recoverCurrent(_source: DataSource, id: string) {
+        recovered.push(id);
+      },
+    } as unknown as TrackedFrameAdmission;
+    const recovery = new TrackedFrameRecovery(source, admission, {
+      cameraIds: [cameraId],
+      intervalMs: 5,
+      maxFramesPerCamera: 2,
+      resolveCameraIds: async () => {
+        lookups++;
+        if (lookups === 1) return [cameraId];
+        if (lookups === 2) return [dynamicCamera];
+        done.resolve();
+        throw new Error('scope unavailable');
+      },
+      sourceGap: {
+        minPersistentMs: 5,
+        onGap: () => true,
+        setEligibleCameraIds(ids) {
+          eligible.push([...ids]);
+        },
+      },
+    });
+    // No source gap is needed here: prove the expiry and scope path using the normal recover seam.
+    Object.assign(admission, {
+      async readCurrentScope(_source: DataSource, id: string) {
+        recovered.push(id);
+        return undefined;
+      },
+    });
+    const keepAlive = setInterval(() => {}, 25);
+    recovery.onApplicationBootstrap();
+    try {
+      await done.promise;
+    } finally {
+      clearInterval(keepAlive);
+      await recovery.onModuleDestroy();
+    }
+    assert.deepEqual(recovered, [cameraId, dynamicCamera]);
+    assert.deepEqual(expired, [[cameraId], [dynamicCamera]]);
+    assert.deepEqual(eligible, [[cameraId], [dynamicCamera], []]);
+  },
+);

@@ -1,5 +1,6 @@
 import {
   parseCameraPreviewFrame,
+  type CameraOverlayMetadataFrame,
   type CameraPreviewDetection,
   type CameraPreviewFrame,
 } from '@smartsite/contracts/camera-preview';
@@ -74,5 +75,36 @@ export function parseScopedRealtimePreview(value: unknown): ScopedRealtimePrevie
     zoneDetections: frame.zoneDetections.map((item) =>
       toDisplayDetection(item, frame.cameraExternalId, 'zone'),
     ),
+  };
+}
+
+/** Pixel-free overlay-metadata v1 projection matching ScopedRealtimePreview display detections. */
+export type ScopedOverlayMetadataPreview = Omit<
+  CameraOverlayMetadataFrame,
+  'type' | 'overlayVersion' | 'sourceKind' | 'detections' | 'zoneDetections'
+> & {
+  detections: ScopedPreviewDetection[];
+  zoneDetections: ScopedPreviewDetection[];
+};
+
+export function toScopedOverlayMetadataPreview(
+  frame: CameraOverlayMetadataFrame,
+): ScopedOverlayMetadataPreview {
+  return {
+    cameraExternalId: frame.cameraExternalId,
+    sessionId: frame.sessionId,
+    sequenceNumber: frame.sequenceNumber,
+    capturedAt: frame.capturedAt,
+    width: frame.width,
+    height: frame.height,
+    ...(frame.zoneAnchor ? { zoneAnchor: frame.zoneAnchor } : {}),
+    zonePolygons: frame.zonePolygons,
+    detections: frame.detections.map((item) =>
+      toDisplayDetection(item, frame.cameraExternalId, 'ppe'),
+    ),
+    zoneDetections: frame.zoneDetections.map((item) =>
+      toDisplayDetection(item, frame.cameraExternalId, 'zone'),
+    ),
+    ...(frame.modelObjects ? { modelObjects: frame.modelObjects } : {}),
   };
 }

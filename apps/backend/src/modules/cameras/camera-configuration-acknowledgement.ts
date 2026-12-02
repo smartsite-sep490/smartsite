@@ -1,3 +1,7 @@
+import {
+  requireAssignedConfigurationAuthority,
+  type AssignedConfigurationCredential,
+} from './camera-assigned-configuration-authority.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { DataSource } from 'typeorm';
 import {
@@ -28,6 +32,10 @@ export async function recordCameraConfigurationAcknowledgement(
   cameraId: string,
   secret: string,
   input: unknown,
+  assigned?: {
+    credential: AssignedConfigurationCredential;
+    hosts: readonly { id: string; siteIds: readonly string[] }[];
+  },
 ) {
   cameraId = uuid(cameraId).toLowerCase();
   if (typeof secret !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(secret)) unauthorized();
@@ -47,6 +55,18 @@ export async function recordCameraConfigurationAcknowledgement(
         .getRepository(CameraEntity)
         .findOne({ where: { id: cameraId }, lock: { mode: 'pessimistic_write' } });
       if (!camera) missing();
+      if (assigned) {
+        const scope = assigned.credential;
+        if (
+          scope.cameraId.toLowerCase() !== cameraId ||
+          scope.secret !== secret ||
+          scope.generationId.toLowerCase() !== ack.workerGenerationId ||
+          scope.streamSessionId.toLowerCase() !== ack.streamSessionId
+        )
+          unauthorized();
+        await requireAssignedConfigurationAuthority(manager, scope, assigned.hosts);
+      }
+
       const [{ now }] = await manager.query('SELECT clock_timestamp() AS now');
       if (!(now instanceof Date) || !Number.isFinite(now.getTime()))
         throw new Error('Unavailable clock');

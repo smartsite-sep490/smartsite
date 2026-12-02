@@ -53,13 +53,46 @@ export const sourceProbeSchema = z
   })
   .strict();
 
+export const ALL_SITES_WILDCARD = '*';
+
+export const sourceHostSiteIdsSchema = z.union([
+  z.tuple([z.literal(ALL_SITES_WILDCARD)]),
+  z.array(z.uuid()).min(1).max(128),
+]);
+
+const siteUuidSchema = z.uuid();
+
+export function isWildcardSiteScope(siteIds: readonly string[]): boolean {
+  return Array.isArray(siteIds) && siteIds.length === 1 && siteIds[0] === ALL_SITES_WILDCARD;
+}
+
+export function hostSupportsSite(
+  host: { readonly siteIds: readonly string[] },
+  siteId: string,
+): boolean {
+  if (typeof siteId !== 'string' || !siteUuidSchema.safeParse(siteId).success) return false;
+  if (!Array.isArray(host.siteIds) || host.siteIds.length === 0 || host.siteIds.length > 128) {
+    return false;
+  }
+  if (isWildcardSiteScope(host.siteIds)) return true;
+  if (
+    host.siteIds.some(
+      (entry) => typeof entry !== 'string' || !siteUuidSchema.safeParse(entry).success,
+    )
+  ) {
+    return false;
+  }
+  const normalizedSiteId = siteId.toLowerCase();
+  return host.siteIds.some((entry) => entry.toLowerCase() === normalizedSiteId);
+}
+
 export const sourceHostsSchema = z
   .array(
     z
       .object({
         id,
         label: z.string().min(1).max(128),
-        siteIds: z.array(z.uuid()).min(1).max(128),
+        siteIds: sourceHostSiteIdsSchema,
         origin: z.string().url(),
       })
       .strict(),

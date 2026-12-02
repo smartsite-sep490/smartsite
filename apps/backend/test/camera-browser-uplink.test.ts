@@ -66,6 +66,7 @@ function buildUplinkFixture(options: {
   advisoryLockAcquired?: boolean;
 }) {
   const queries: string[] = [];
+  const transactionEvents: string[] = [];
   let lockReleased = false;
   let runnerReleased = false;
   const config = new ConfigService<BackendEnvironment, true>({
@@ -110,6 +111,10 @@ function buildUplinkFixture(options: {
 
   const runSql = async (sql: string) => {
     queries.push(sql);
+    if (sql.includes('advisory')) transactionEvents.push(sql);
+    if (sql.includes('pg_try_advisory_xact_lock_shared')) {
+      return [{ acquired: options.advisoryLockAcquired ?? true }];
+    }
     if (sql.includes('pg_try_advisory_lock_shared')) {
       return [{ acquired: options.advisoryLockAcquired ?? true }];
     }
@@ -137,9 +142,17 @@ function buildUplinkFixture(options: {
     query: runSql,
     createQueryRunner: () => ({
       connect: async () => {},
-      startTransaction: async () => {},
-      commitTransaction: async () => {},
-      rollbackTransaction: async () => {},
+      startTransaction: async () => {
+        transactionEvents.push('begin');
+      },
+      commitTransaction: async () => {
+        transactionEvents.push('commit');
+        lockReleased = options.advisoryLockAcquired !== false;
+      },
+      rollbackTransaction: async () => {
+        transactionEvents.push('rollback');
+        lockReleased = options.advisoryLockAcquired !== false;
+      },
       release: async () => {
         runnerReleased = true;
       },
@@ -158,9 +171,23 @@ function buildUplinkFixture(options: {
   return {
     service,
     queries,
+    transactionEvents,
     lockState: () => ({ lockReleased, runnerReleased }),
   };
 }
+
+test('browser start takes its shared ownership lock inside the transaction and never unlocks another pooled session', async () => {
+  const fixture = buildUplinkFixture({ enabled: true, dbRows: [{ lease_id: LEASE_ID }] });
+  await fixture.service.start('token', SITE_A, CAMERA_ID, { clientSessionId: 'pool-safe-browser' });
+  assert.equal(fixture.transactionEvents[0], 'begin');
+  assert.match(fixture.transactionEvents[1]!, /pg_try_advisory_xact_lock_shared/);
+  assert.equal(fixture.transactionEvents.at(-1), 'commit');
+  assert.equal(
+    fixture.queries.some((sql) => sql.includes('pg_advisory_unlock_shared')),
+    false,
+  );
+  assert.equal(fixture.lockState().runnerReleased, true);
+});
 
 test('BROWSER_CAMERA_UPLINK_ENABLED defaults to false and parses explicit boolean strings', () => {
   assert.equal(validateEnvironment({ NODE_ENV: 'test' }).BROWSER_CAMERA_UPLINK_ENABLED, false);

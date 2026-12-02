@@ -10,6 +10,63 @@ import { TrackedSourceGapResume } from '../src/integrations/ai/tracked-source-ga
 const camera1 = '11111111-1111-4111-8111-111111111111';
 const camera2 = '22222222-2222-4222-8222-222222222222';
 
+test('refreshing dynamic recovery scope preserves restart budgets and stops removed cameras', async () => {
+  let calls = 0;
+  const coordinator = new TrackedSourceGapResume(
+    {
+      resumeAfterSourceGap: async () => {
+        calls++;
+        return {
+          state: 'STARTED' as const,
+          commandId: randomUUID(),
+          sourceRevision: 1,
+          currentGenerationId: randomUUID(),
+          configurationVersion: 1,
+          viewRevision: 1,
+          bundleSha256: 'a'.repeat(64),
+        };
+      },
+    },
+    async () => true,
+    [camera1],
+    1,
+  );
+  coordinator.setEligibleCameraIds([camera1, camera2]);
+  coordinator.notify(makeKey(camera2));
+  await coordinator.onModuleDestroy();
+  assert.equal(calls, 0);
+  const active = new TrackedSourceGapResume(
+    {
+      resumeAfterSourceGap: async () => {
+        calls++;
+        return {
+          state: 'STARTED' as const,
+          commandId: randomUUID(),
+          sourceRevision: 1,
+          currentGenerationId: randomUUID(),
+          configurationVersion: 1,
+          viewRevision: 1,
+          bundleSha256: 'a'.repeat(64),
+        };
+      },
+    },
+    async () => true,
+    [camera1],
+    1,
+  );
+  active.setEligibleCameraIds([camera1, camera2]);
+  active.notify(makeKey(camera2));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 1);
+  active.setEligibleCameraIds([camera1]);
+  active.notify(makeKey(camera2));
+  active.setEligibleCameraIds([camera1, camera2]);
+  active.notify(makeKey(camera2));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 1);
+  await active.onModuleDestroy();
+});
+
 function makeKey(
   cameraId = camera1,
   generationId = randomUUID(),
@@ -521,4 +578,30 @@ test('shutdown while initial recheck waits never calls service; gapStillCurrent 
   assert.equal(postAwaitResult, false);
   assert.equal(preAwaitResult, false);
   assert.equal(recheckCalls2, 2);
+});
+
+test('removal while the ownership recheck waits prevents a queued source restart', async () => {
+  let release!: () => void;
+  const wait = new Promise<boolean>((resolve) => {
+    release = () => resolve(true);
+  });
+  let calls = 0;
+  const coordinator = new TrackedSourceGapResume(
+    {
+      async resumeAfterSourceGap() {
+        calls++;
+        throw new Error('must not restart');
+      },
+    },
+    () => wait,
+    [camera1],
+    3,
+  );
+  coordinator.notify(makeKey());
+  await Promise.resolve();
+  coordinator.setEligibleCameraIds([]);
+  release();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 0);
+  await coordinator.onModuleDestroy();
 });

@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "2af85a3a282b240978f5d0f1d7a8ee8c704188c7",
+  "releaseCommit": "43b285ba7971e3c6c425309ace29fec37c303170",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -119,7 +119,7 @@
     },
     {
       "path": "apps/backend/src/modules/auth/auth.service.ts",
-      "sha256": "d95a7c5de75967094a86245abc31fcb6b0447db236adb132569f27b2e5203f9a"
+      "sha256": "119993e6557d0dfb3bf1968a2fdd114f50bcefa628474a91165f76d75d0f6a80"
     },
     {
       "path": "apps/backend/src/modules/auth/configuration-command-context.ts",
@@ -135,7 +135,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-configuration-acknowledgement.ts",
-      "sha256": "0ab27e184e59b337b6030b86de92f7d45507162f910515bb3715853e22e72178"
+      "sha256": "a4cb0a59359edab924de2ed3dd5fac363bd19f4ce6bd61e70c9195da1f8c6744"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-configuration-reference.service.ts",
@@ -143,11 +143,11 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-configuration.service.ts",
-      "sha256": "cc641b9d7ee48fc2efa9a95aadb0bba124e2e80381b2940f206a6b71f2c026e7"
+      "sha256": "a7a9a6fa43e0003f84a3550e2851228295ed67ac7bcc78ae1f6a0c65832d1c45"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-event-admission.service.ts",
-      "sha256": "b9b261cf06914286bbc540e11bca761a5ff752c0d37f5ed9d5eb2a37f863348b"
+      "sha256": "7f535a2639bdfc687dc159eb72b6eb3a4f86f3d9aec5730fe01f1a44cfc9be5f"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-ppe-policy.service.ts",
@@ -275,7 +275,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-reconciliation.service.ts",
-      "sha256": "08045e4815e1ad93a19c1cbb346f37b0aeae4cdc3b7b961059f34220e59075be"
+      "sha256": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3"
     },
     {
       "path": "apps/backend/src/modules/workforce/directory/contractor-operations.controller.ts",
@@ -653,7 +653,7 @@
     },
     {
       "path": "modules/cameras/camera-configuration.service.js",
-      "sha256": "a3989c9255e8f3a8dfe468c49d9d6e4a5ad64a5fab35b4d59d98fcd7f1a7423b"
+      "sha256": "ecc97e0faa82b5aca3f58df1d79ea1e7b4daee618bf79f123cf220e8eee7d267"
     },
     {
       "path": "modules/cameras/cameras.controller.js",
@@ -661,7 +661,7 @@
     },
     {
       "path": "modules/auth/auth.service.js",
-      "sha256": "dc65f132835af966aca502124aceda7e18aaf6b23883c7913d0b85377ea32535"
+      "sha256": "0a5d269d16ba59e15159e5835d426f91ea5587e453a4868bad28b973c14d8772"
     },
     {
       "path": "modules/zones/main-authority-cutover.service.js",
@@ -781,7 +781,7 @@
     },
     {
       "path": "modules/cameras/camera-configuration-acknowledgement.js",
-      "sha256": "aa394e99fb1349ba3662816e75c02041312cd445c8e5fcfd8f78cddf3503a05b"
+      "sha256": "4ff832c41edc20b246185deaffd779d50220c8d94eb2f9ec750e007f4eb7d891"
     },
     {
       "path": "modules/cameras/camera-configuration-reference.service.js",
@@ -789,7 +789,7 @@
     },
     {
       "path": "modules/cameras/camera-event-admission.service.js",
-      "sha256": "4f43b600d5e8d38dd1d2d2b0edb9de18e893fb33ff67a3ef6ddef2460c665b77"
+      "sha256": "3bd2d083b38eb5a22da65bf3c600a84ce13eb10253c7754fceb95580914cfbd5"
     },
     {
       "path": "modules/cameras/camera-ppe-policy.service.js",
@@ -829,7 +829,7 @@
     },
     {
       "path": "modules/workforce/attendance/attendance-reconciliation.service.js",
-      "sha256": "ed892f14cae8b47f4a8e25751917ddcd7c8cc3b34e1d3add81269abd5e45e9e1"
+      "sha256": "78ce89bddc9d85bc507c3f5c855b9fe52162a7572834df63fa67d717ea20660d"
     },
     {
       "path": "modules/workforce/documents/document-notifications.service.js",
@@ -908,22 +908,23 @@
       {
         "file": "modules/auth/auth.service.ts",
         "method": "AuthService.changePassword",
-        "fileSha256": "d95a7c5de75967094a86245abc31fcb6b0447db236adb132569f27b2e5203f9a",
+        "fileSha256": "119993e6557d0dfb3bf1968a2fdd114f50bcefa628474a91165f76d75d0f6a80",
         "methodBodySha256": "b8985dd548932d69327956b7e30420f33e071db5e40e9798fd9587df44910869",
         "classification": "MASKED_COMMAND",
         "rationale": "USER_PASSWORD_CHANGE password_hash/must_change_password; session revocation outside mask. Original bearer rechecked inside tx; self-ID callback, temporary-password helper.",
-        "callerAndOwner": "Canonical module owner; unchanged file and AST method body reconciled against 8e60f046 in ROOT-WRITER-DELTA-REVIEW.md.",
-        "deltaStatus": "UNCHANGED_EXACT"
+        "callerAndOwner": "Canonical module owner; changePassword AST method body unchanged from the previous reviewed source. Read-only session authentication uses one current database snapshot; proposed replacement requires human release review.",
+        "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
         "file": "modules/cameras/camera-configuration-acknowledgement.ts",
         "method": "recordCameraConfigurationAcknowledgement",
-        "fileSha256": "0ab27e184e59b337b6030b86de92f7d45507162f910515bb3715853e22e72178",
-        "methodBodySha256": "2a89faa9758051b1ec943a61f156d909764beb45f5dc237101fefc12a69f118f",
+        "fileSha256": "a4cb0a59359edab924de2ed3dd5fac363bd19f4ce6bd61e70c9195da1f8c6744",
+        "methodBodySha256": "e2802dcc7b2b65fe097f1ef7bd6fc768097e97978f4c914b8aa385af6f87a04e",
         "classification": "OUTSIDE_MASK",
-        "rationale": "Buffer.from digest and CameraConfigurationApplicationReceiptEntity insert; Camera/Region read only. Generation authentication/bundle binding govern receipt validity.",
-        "callerAndOwner": "Canonical module owner; unchanged file and AST method body reconciled against 8e60f046 in ROOT-WRITER-DELTA-REVIEW.md.",
-        "deltaStatus": "UNCHANGED_EXACT"
+        "rationale": "OUTSIDE_MASK: Optional fail-closed assigned-host/site/generation/browser-reader pre-write gate (requireAssignedConfigurationAuthority) added before receipt persistence; Camera/Region read-only and core generation auth, replay/conflict, bundle/view/version regression checks & CameraConfigurationApplicationReceiptEntity insert unchanged.",
+        "callerAndOwner": "Canonical module owner; independent 3-file writer delta review on bbc4ecd48b2243acb9835a72844df0feccee9969 (proposal pending Tuan/human release review).",
+        "deltaStatus": "CHANGED_BODY_PROPOSAL_BBC4ECD4",
+        "astBodyReference": "apps/backend/src/modules/cameras/camera-configuration-acknowledgement.ts#recordCameraConfigurationAcknowledgement (L30-L173; ts.createPrinter({ newLine: LineFeed, removeComments: true }).printNode(body))"
       },
       {
         "file": "modules/cameras/camera-configuration-reference.service.ts",
@@ -938,72 +939,73 @@
       {
         "file": "modules/cameras/camera-configuration.service.ts",
         "method": "CameraConfigurationService.bump",
-        "fileSha256": "cc641b9d7ee48fc2efa9a95aadb0bba124e2e80381b2940f206a6b71f2c026e7",
+        "fileSha256": "a7a9a6fa43e0003f84a3550e2851228295ed67ac7bcc78ae1f6a0c65832d1c45",
         "methodBodySha256": "2efcbd70aa3330bf3102a41707145e9225e60a043eccfb4724015240c094fa1b",
         "classification": "INTERNAL_ONLY",
         "rationale": "CAMERA status/configuration_version update with supplied manager; only setStatus/createRegionMutation/changeRegion call inside outer command.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed 8e60f046 fileSha256 reconciled in ROOT-WRITER-DELTA-REVIEW.md.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed bbc4ecd4 fileSha256 (only readAssignedPolicyConfigurationBundle read-only query and optional assigned pass-through on acknowledgeConfigurationForCamera added; independent 3-file review proposal pending Tuan/human release review).",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
         "file": "modules/cameras/camera-configuration.service.ts",
         "method": "CameraConfigurationService.changeRegion",
-        "fileSha256": "cc641b9d7ee48fc2efa9a95aadb0bba124e2e80381b2940f206a6b71f2c026e7",
+        "fileSha256": "a7a9a6fa43e0003f84a3550e2851228295ed67ac7bcc78ae1f6a0c65832d1c45",
         "methodBodySha256": "9874b0da854631d5398cff3d059a6b5628c5203bff531034fb74ecf2cd4244f6",
         "classification": "MASKED_COMMAND",
         "rationale": "Original bearer/current scoped Site Manager callback. Camera locked by Site; Region scoped by Camera; creation and reactivation lock live Site-scoped Zone. CAMERA/REGION and children share outer command.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed 8e60f046 fileSha256 reconciled in ROOT-WRITER-DELTA-REVIEW.md.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed bbc4ecd4 fileSha256 (only readAssignedPolicyConfigurationBundle read-only query and optional assigned pass-through on acknowledgeConfigurationForCamera added; independent 3-file review proposal pending Tuan/human release review).",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
         "file": "modules/cameras/camera-configuration.service.ts",
         "method": "CameraConfigurationService.create",
-        "fileSha256": "cc641b9d7ee48fc2efa9a95aadb0bba124e2e80381b2940f206a6b71f2c026e7",
+        "fileSha256": "a7a9a6fa43e0003f84a3550e2851228295ed67ac7bcc78ae1f6a0c65832d1c45",
         "methodBodySha256": "856ab14042be5992c0b79caa9eccf97cdc9444ba18c7814a5c7af8d60d94532f",
         "classification": "MASKED_COMMAND",
         "rationale": "Original bearer/current scoped Site Manager callback. Camera locked by Site; Region scoped by Camera; creation and reactivation lock live Site-scoped Zone. CAMERA/REGION and children share outer command.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed 8e60f046 fileSha256 reconciled in ROOT-WRITER-DELTA-REVIEW.md.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed bbc4ecd4 fileSha256 (only readAssignedPolicyConfigurationBundle read-only query and optional assigned pass-through on acknowledgeConfigurationForCamera added; independent 3-file review proposal pending Tuan/human release review).",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
         "file": "modules/cameras/camera-configuration.service.ts",
         "method": "CameraConfigurationService.createRegionMutation",
-        "fileSha256": "cc641b9d7ee48fc2efa9a95aadb0bba124e2e80381b2940f206a6b71f2c026e7",
+        "fileSha256": "a7a9a6fa43e0003f84a3550e2851228295ed67ac7bcc78ae1f6a0c65832d1c45",
         "methodBodySha256": "4890d737fed1fd0f395a750325b7ede47012bcbb6af59baec22f8e52ce02a6d0",
         "classification": "MASKED_COMMAND",
         "rationale": "Original bearer/current scoped Site Manager callback. Camera locked by Site; Region scoped by Camera; creation and reactivation lock live Site-scoped Zone. CAMERA/REGION and children share outer command.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed 8e60f046 fileSha256 reconciled in ROOT-WRITER-DELTA-REVIEW.md.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed bbc4ecd4 fileSha256 (only readAssignedPolicyConfigurationBundle read-only query and optional assigned pass-through on acknowledgeConfigurationForCamera added; independent 3-file review proposal pending Tuan/human release review).",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
         "file": "modules/cameras/camera-configuration.service.ts",
         "method": "CameraConfigurationService.rename",
-        "fileSha256": "cc641b9d7ee48fc2efa9a95aadb0bba124e2e80381b2940f206a6b71f2c026e7",
+        "fileSha256": "a7a9a6fa43e0003f84a3550e2851228295ed67ac7bcc78ae1f6a0c65832d1c45",
         "methodBodySha256": "c3c3f5079a77c43d20f6b3287e48f69c5ece9bd29391d6ed1237ff9f78b0c2de",
         "classification": "OUTSIDE_MASK",
         "rationale": "Only camera.name; metadata reauth and scoped Site Manager.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed 8e60f046 fileSha256 reconciled in ROOT-WRITER-DELTA-REVIEW.md.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed bbc4ecd4 fileSha256 (only readAssignedPolicyConfigurationBundle read-only query and optional assigned pass-through on acknowledgeConfigurationForCamera added; independent 3-file review proposal pending Tuan/human release review).",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
         "file": "modules/cameras/camera-configuration.service.ts",
         "method": "CameraConfigurationService.setStatus",
-        "fileSha256": "cc641b9d7ee48fc2efa9a95aadb0bba124e2e80381b2940f206a6b71f2c026e7",
+        "fileSha256": "a7a9a6fa43e0003f84a3550e2851228295ed67ac7bcc78ae1f6a0c65832d1c45",
         "methodBodySha256": "64ebc611797d5d5cb1413d8bad843b5065772649e938f02a49828532ca093a25",
         "classification": "MASKED_COMMAND",
         "rationale": "Original bearer/current scoped Site Manager callback. Camera locked by Site; Region scoped by Camera; creation and reactivation lock live Site-scoped Zone. CAMERA/REGION and children share outer command.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed 8e60f046 fileSha256 reconciled in ROOT-WRITER-DELTA-REVIEW.md.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed bbc4ecd4 fileSha256 (only readAssignedPolicyConfigurationBundle read-only query and optional assigned pass-through on acknowledgeConfigurationForCamera added; independent 3-file review proposal pending Tuan/human release review).",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
         "file": "modules/cameras/camera-event-admission.service.ts",
         "method": "CameraEventAdmissionService.check",
-        "fileSha256": "b9b261cf06914286bbc540e11bca761a5ff752c0d37f5ed9d5eb2a37f863348b",
-        "methodBodySha256": "15f7c80ab17e789ab5cdaf6d75165fe4e7a3368dec42cf167987add428da1c2e",
+        "fileSha256": "7f535a2639bdfc687dc159eb72b6eb3a4f86f3d9aec5730fe01f1a44cfc9be5f",
+        "methodBodySha256": "1f93bafa43c94650a3741a1254b1a88a8b2218d2cb51ca8e37d0586fdf6aaf72",
         "classification": "OUTSIDE_MASK",
-        "rationale": "OUTSIDE_MASK: SELECT-only stored tracked receipt freshness check matching generation/Site/session/configuration/view/bundle; writes no authority source or permission (ROOT-WRITER-DELTA-REVIEW.md).",
-        "callerAndOwner": "Canonical module owner; changed method delta reviewed on 8e60f046 in ROOT-WRITER-DELTA-REVIEW.md.",
-        "deltaStatus": "CHANGED_BODY_RECONCILED_8E60F046"
+        "rationale": "OUTSIDE_MASK: SELECT-only transactional admission gate selects the exact retained v2.1 policy bundle only for an explicitly validated v1.8 producer. Existing assigned-generation, source, lease, original receipt and camera/site checks remain enforced. Writes no authority source or permission.",
+        "callerAndOwner": "Canonical module owner; independent source review against c03f2b81 reports no P0/P1. Proposed inventory only, pending human operational review and canonical release rollover. v1.8 is not yet a combined PPE/MF06 deployment profile.",
+        "deltaStatus": "CHANGED_BODY_MASK_READER_PROPOSAL",
+        "astBodyReference": "apps/backend/src/modules/cameras/camera-event-admission.service.ts#CameraEventAdmissionService.check (ts.createPrinter({ newLine: LineFeed, removeComments: true }).printNode(body))"
       },
       {
         "file": "modules/cameras/camera-ppe-policy.service.ts",
@@ -1358,12 +1360,12 @@
       {
         "file": "modules/workforce/attendance/attendance-reconciliation.service.ts",
         "method": "AttendanceReconciliationService.refresh",
-        "fileSha256": "08045e4815e1ad93a19c1cbb346f37b0aeae4cdc3b7b961059f34220e59075be",
+        "fileSha256": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3",
         "methodBodySha256": "bb62e7e4a50b1398807c11726c0e6a0487bf96a176b8442ce8d87a516b95d520",
         "classification": "OUTSIDE_MASK",
         "rationale": "OUTSIDE_MASK_NON_AUTHORITY_ATTENDANCE_PROJECTION_UPDATED",
-        "callerAndOwner": "Reviewed in MAIN-DEPLOY-AUTHORITY-DELTA-REVIEW.md against Main85abb863",
-        "deltaStatus": "REVIEWED_MODIFIED"
+        "callerAndOwner": "PR415 immutable source 03ad9ed77374f9bb419bdd9f77653f5e009e282b; reconcile/materialize query optimization changes source/runtime bytes; refresh normalized AST body remains exactly bb62e7e4a50b1398807c11726c0e6a0487bf96a176b8442ce8d87a516b95d520. Pin maintenance does not activate a runtime or authorization epoch.",
+        "deltaStatus": "UNCHANGED_BODY_CALLER_QUERY_OPTIMIZATION"
       },
       {
         "file": "modules/workforce/directory/contractor-operations.service.ts",
@@ -1916,6 +1918,6 @@
         "deltaStatus": "UNCHANGED_EXACT"
       }
     ],
-    "reviewBasis": "Independent Main85 authority delta source review plus preserved prior unchanged writer inventory; operational activation not implied"
+    "reviewBasis": "Composed Task 4 candidate inventory proposal referencing immutable source commit 2218b421cc8c94365c7cab4623d177ef7510bace (combining PR #407/#412 Task 4 integration with Root Auth commit 005cd9907617aee317e3ad844a260b2a7f69d6a4). Only the AuthService source/runtime pin pair and the enclosing AuthService.changePassword fileSha256/delta description change beyond 617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39; all other 105 source/runtime pins, sourceRegistryHash, sourceIndexSha256, and all 105 AST writer method digests remain unchanged. This is a proposed replacement inventory requiring human release review and independent Linux CI runtime verification before merge or canonical epoch rollover (operational approval or runtime activation not implied). Combined with current Main dbbe7950 through parent237e8182: preserve disjoint owner-URL/default-migration runtime and attendance optimization pins/writer row from #408/#415. No authorization epoch activation. Task5 reader inventory proposal: retain all reviewed current Main pairs and add only the previously reviewed CameraEventAdmissionService.check v1.8/v2.1 reader source/runtime pair from84a5af21, verified against compiled output. MF06 compatibility regression is separate and unpinned; no authority writer changes, epoch activation, Cloud Run settings or operational approval. Immutable combined source commit 43b285ba7971e3c6c425309ace29fec37c303170."
   }
 }

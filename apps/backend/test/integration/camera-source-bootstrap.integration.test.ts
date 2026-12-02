@@ -37,6 +37,7 @@ interface HarnessOptions {
   targetSiteId?: string;
   hostId?: string;
   revokeAfterPrepare?: boolean;
+  removeHostAfterPrepare?: boolean;
   failCommitStatus?: number;
   prepareDelayMs?: number;
   commitRevision?: number;
@@ -141,6 +142,7 @@ test('first-source bootstrap in PostgreSQL 5433 issues unowned owner once and en
           prepareCalls++;
           if (options.prepareDelayMs) await delay(options.prepareDelayMs);
           if (options.revokeAfterPrepare) permitted = false;
+          if (options.removeHostAfterPrepare) config.set('SMARTSITE_AI_SOURCE_HOSTS', '[]');
           if (options.prepareState)
             return Response.json(options.prepareState(String(body.commandId)));
           if (committedGeneration) {
@@ -210,6 +212,59 @@ test('first-source bootstrap in PostgreSQL 5433 issues unowned owner once and en
     }
 
     await t.test(
+      'new camera absent static configuration list activates with a scoped receipt-bound assignment',
+      async () => {
+        const f = await setup({ allowCamera: false });
+        const command = { commandId: randomUUID(), receiptId: randomUUID(), expectedRevision: 0 };
+        const result = await f.service.apply(
+          'synthetic-user-token',
+          f.siteId,
+          f.cameraId,
+          'edge',
+          command,
+        );
+        assert.equal(result.state, 'RUNNING');
+        const [row] = await db.query(
+          'SELECT physical_host_id,physical_probe_receipt_id,physical_source_revision FROM camera_worker_generation WHERE camera_id=$1',
+          [f.cameraId],
+        );
+        assert.deepEqual(row, {
+          physical_host_id: 'edge',
+          physical_probe_receipt_id: command.receiptId,
+          physical_source_revision: '1',
+        });
+      },
+    );
+    await t.test(
+      'nonstatic activation denies removed host and failed preparation without issuance',
+      async () => {
+        for (const opts of [
+          { removeHostAfterPrepare: true },
+          {
+            prepareState: (commandId: string) => ({
+              schemaVersion: '1.1.0',
+              state: 'PREPARED',
+              commandId,
+              sourceRevision: 1,
+              sourceKind: 'LIVE',
+              currentGenerationId: null,
+            }),
+          },
+        ]) {
+          const f = await setup({ allowCamera: false, ...opts });
+          await assert.rejects(
+            f.service.apply('synthetic-user-token', f.siteId, f.cameraId, 'edge', {
+              commandId: randomUUID(),
+              receiptId: randomUUID(),
+              expectedRevision: 0,
+            }),
+          );
+          assert.equal((await f.rows()).length, 0);
+          assert.equal(f.counts().commitCalls, 0);
+        }
+      },
+    );
+    await t.test(
       'fresh unowned ACTIVE ZONE camera issues once, leaks no secret, and RUNNING retry issues nothing',
       async () => {
         const f = await setup();
@@ -231,6 +286,17 @@ test('first-source bootstrap in PostgreSQL 5433 issues unowned owner once and en
         assert.equal(first.commandId, command.commandId);
         assert.equal(first.sourceRevision, 1);
         assert.equal(first.sourceKind, 'LIVE');
+        const [assignment] = await db.query(
+          'SELECT physical_host_id,physical_source_kind,physical_source_revision,physical_probe_receipt_id,physical_activation_command_id FROM camera_worker_generation WHERE id=$1',
+          [first.currentGenerationId],
+        );
+        assert.deepEqual(assignment, {
+          physical_host_id: 'edge',
+          physical_source_kind: 'LIVE',
+          physical_source_revision: '1',
+          physical_probe_receipt_id: command.receiptId,
+          physical_activation_command_id: command.commandId,
+        });
         assert.doesNotMatch(JSON.stringify(first), /secret|token/);
 
         const issued = await f.rows();
@@ -341,7 +407,7 @@ test('first-source bootstrap in PostgreSQL 5433 issues unowned owner once and en
     );
 
     await t.test(
-      'cross-Site, allowlist, host allowlist, GATE, INACTIVE, and role boundaries remain unchanged',
+      'cross-Site, configured host, GATE, INACTIVE, and role boundaries remain enforced',
       async () => {
         const cases: Array<{
           name: string;
@@ -354,11 +420,7 @@ test('first-source bootstrap in PostgreSQL 5433 issues unowned owner once and en
             opts: { targetSiteId: randomUUID() },
             status: 404,
           },
-          {
-            name: 'camera outside allowlist',
-            opts: { allowCamera: false },
-            status: 404,
-          },
+
           {
             name: 'unknown host',
             opts: {},

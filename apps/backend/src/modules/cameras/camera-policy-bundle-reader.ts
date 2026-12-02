@@ -148,10 +148,21 @@ export async function readIssuedCameraPolicyBundle(source: DataSource, cameraId:
 }
 
 /** Current worker eligibility requires current camera/view/geometry; saved is not APPLIED. */
+export function readCurrentCameraPolicyBundle(
+  manager: EntityManager,
+  cameraId: string,
+  wireVersion?: '2.0.0',
+): Promise<CameraPolicyConfigurationBundle>;
+export function readCurrentCameraPolicyBundle(
+  manager: EntityManager,
+  cameraId: string,
+  wireVersion: '2.1.0',
+): Promise<CameraPolicyConfigurationBundleV21>;
 export async function readCurrentCameraPolicyBundle(
   manager: EntityManager,
   cameraId: string,
-): Promise<CameraPolicyConfigurationBundle> {
+  wireVersion: '2.0.0' | '2.1.0' = '2.0.0',
+): Promise<CameraPolicyConfigurationBundle | CameraPolicyConfigurationBundleV21> {
   requireTransaction(manager);
   cameraId = uuid(cameraId).toLowerCase();
   const camera = await manager.getRepository(CameraEntity).findOneBy({ id: cameraId });
@@ -167,7 +178,7 @@ export async function readCurrentCameraPolicyBundle(
   if (!header) conflict('Issued camera policy configuration is unavailable');
   if (header.schema_version == null || header.schema_version === '1.0.0')
     conflict('Camera PPE policy initialization is required');
-  if (header.schema_version !== '2.0.0') unavailable();
+  if (header.schema_version !== wireVersion) unavailable();
   const view = await manager.getRepository(CameraViewRevisionEntity).findOneBy({
     cameraId,
     siteId: camera.siteId,
@@ -175,14 +186,18 @@ export async function readCurrentCameraPolicyBundle(
     isCurrent: true,
   });
   if (!view) conflict('Issued camera policy configuration is unavailable');
-  const bundle = await readStoredCameraPolicyBundle(manager, {
+  const key = {
     cameraId,
     siteId: camera.siteId,
     cameraExternalId: camera.externalId,
     configurationVersion: camera.configurationVersion,
     viewRevision: Number(header.view_revision),
     bundleSha256: header.bundle_sha256,
-  });
+  };
+  const bundle =
+    wireVersion === '2.1.0'
+      ? await readStoredCameraPolicyBundle(manager, key, '2.1.0')
+      : await readStoredCameraPolicyBundle(manager, key);
   if (!bundle) unavailable();
   const current = await manager.getRepository(CameraObservationRegionEntity).find({
     where: { cameraId, isActive: true },

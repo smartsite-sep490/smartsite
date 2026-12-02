@@ -89,9 +89,11 @@ export async function readCameraApplicationStatus(
           [cameraId, siteId, camera.configurationVersion],
         );
         bundle =
-          issued?.version === '2.0.0'
-            ? await readCurrentCameraPolicyBundle(manager, cameraId)
-            : await readIssuedCameraBundleInTransaction(manager, cameraId);
+          issued?.version === '2.1.0'
+            ? await readCurrentCameraPolicyBundle(manager, cameraId, '2.1.0')
+            : issued?.version === '2.0.0'
+              ? await readCurrentCameraPolicyBundle(manager, cameraId)
+              : await readIssuedCameraBundleInTransaction(manager, cameraId);
       } catch (error) {
         if (error instanceof PublicHttpException && error.getStatus() === 409) {
           viewValidity = 'NEEDS_REVALIDATION';

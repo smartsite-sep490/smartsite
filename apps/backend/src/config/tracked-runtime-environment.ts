@@ -7,7 +7,7 @@ const lowerUuid = z.uuid().refine((value) => value === value.toLowerCase(), 'mus
 const policySchema = z
   .strictObject({
     profile: z.strictObject({
-      wireVersion: z.enum(['1.6.0', '1.7.0']),
+      wireVersion: z.enum(['1.6.0', '1.7.0', '1.8.0']),
       routeEpoch: lowerUuid,
       profileSha256: z.string().regex(/^[0-9a-f]{64}$/),
       allowedCameraIds: z

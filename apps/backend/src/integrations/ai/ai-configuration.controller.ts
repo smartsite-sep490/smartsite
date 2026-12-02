@@ -35,6 +35,7 @@ import type { BackendEnvironment } from '../../config/environment.js';
 import { PublicHttpException } from '../../common/http/public-http-exception.js';
 import { CameraConfigurationService } from '../../modules/cameras/camera-configuration.service.js';
 import { ServiceAuthGuard } from '../../modules/auth/service-auth.guard.js';
+import { sourceHostsSchema } from '../../modules/cameras/camera-source-contract.js';
 
 function configurationEtag(configuration: unknown): string {
   return `"sha256:${computeCanonicalPayloadHash(configuration)}"`;
@@ -101,7 +102,13 @@ export class AiConfigurationController {
     @Req() request: Request,
     @Body() body: unknown,
   ) {
-    this.assertCameraAllowed(cameraId);
+    const assignedNames = [
+      'x-worker-site-id',
+      'x-worker-generation-id',
+      'x-worker-stream-session-id',
+    ];
+    const assigned = assignedNames.some((name) => request.headers[name] !== undefined);
+    if (!assigned) this.assertCameraAllowed(cameraId);
     const secret = request.headers['x-worker-generation-secret'];
     let occurrences = 0;
     for (let i = 0; i < request.rawHeaders.length; i += 2)
@@ -115,6 +122,46 @@ export class AiConfigurationController {
     if (typeof serialized !== 'string') invalid();
     const parsed = parseCameraConfigurationAcknowledgementPayload(serialized);
     if (!parsed.isValid || !parsed.value) invalid();
+    if (assigned) {
+      const values = assignedNames.map((name) => {
+        let count = 0;
+        for (let i = 0; i < request.rawHeaders.length; i += 2)
+          if (request.rawHeaders[i]?.toLowerCase() === name) count++;
+        const value = request.headers[name];
+        if (count !== 1 || typeof value !== 'string')
+          throw new PublicHttpException(401, {
+            code: 'UNAUTHORIZED',
+            message: 'Worker credential is invalid',
+          });
+        return value;
+      });
+      let hosts;
+      try {
+        hosts = sourceHostsSchema.parse(
+          JSON.parse(this.config.get('SMARTSITE_AI_SOURCE_HOSTS', { infer: true }) ?? '[]'),
+        );
+      } catch {
+        throw new PublicHttpException(503, {
+          code: 'SERVICE_UNAVAILABLE',
+          message: 'Assigned configuration is unavailable',
+        });
+      }
+      return this.cameras.acknowledgeConfigurationForCamera(
+        cameraId.toLowerCase(),
+        secret,
+        parsed.value,
+        {
+          credential: {
+            cameraId,
+            siteId: values[0]!,
+            generationId: values[1]!,
+            streamSessionId: values[2]!,
+            secret,
+          },
+          hosts,
+        },
+      );
+    }
     return this.cameras.acknowledgeConfigurationForCamera(
       cameraId.toLowerCase(),
       secret,
@@ -154,9 +201,54 @@ export class AiConfigurationController {
     @Param('cameraId') cameraId: string,
     @Headers('if-none-match') ifNoneMatch: string | undefined,
     @Res({ passthrough: true }) response: Response,
+    @Req() request?: Request,
   ) {
-    this.assertCameraAllowed(cameraId);
-    const bundle = await this.cameras.readPolicyConfigurationBundleForCamera(cameraId);
+    const names = [
+      'x-worker-site-id',
+      'x-worker-generation-id',
+      'x-worker-stream-session-id',
+      'x-worker-generation-secret',
+    ];
+    const assigned = names.some((name) => request?.headers[name] !== undefined);
+    let bundle;
+    if (assigned) {
+      const values = names.map((name) => {
+        let count = 0;
+        for (let i = 0; i < (request?.rawHeaders.length ?? 0); i += 2)
+          if (request!.rawHeaders[i]?.toLowerCase() === name) count++;
+        const value = request?.headers[name];
+        if (count !== 1 || typeof value !== 'string')
+          throw new PublicHttpException(401, {
+            code: 'UNAUTHORIZED',
+            message: 'Worker credential is invalid',
+          });
+        return value;
+      });
+      let hosts;
+      try {
+        hosts = sourceHostsSchema.parse(
+          JSON.parse(this.config.get('SMARTSITE_AI_SOURCE_HOSTS', { infer: true }) ?? '[]'),
+        );
+      } catch {
+        throw new PublicHttpException(503, {
+          code: 'SERVICE_UNAVAILABLE',
+          message: 'Assigned configuration is unavailable',
+        });
+      }
+      bundle = await this.cameras.readAssignedPolicyConfigurationBundle(
+        {
+          cameraId,
+          siteId: values[0]!,
+          generationId: values[1]!,
+          streamSessionId: values[2]!,
+          secret: values[3]!,
+        },
+        hosts,
+      );
+    } else {
+      this.assertCameraAllowed(cameraId);
+      bundle = await this.cameras.readPolicyConfigurationBundleForCamera(cameraId);
+    }
     const etag = `"sha256:${bundle.bundleSha256}"`;
     response.setHeader('ETag', etag);
     if (matchesIfNoneMatch(ifNoneMatch, etag)) {

@@ -3,7 +3,11 @@ import type { CameraRegionConfiguration, PpeItem } from '@smartsite/contracts';
 import type { DataSource } from 'typeorm';
 import { ZoneType, ZoneRestrictionPolicy } from '../../src/database/entities/enums.js';
 import { CameraEntity } from '../../src/database/entities/camera.entity.js';
-import { provisionCameraWorkerGeneration } from '../../src/modules/cameras/camera-worker-generations.js';
+import {
+  bootstrapCameraWorkerGeneration,
+  type PhysicalSourceAssignment,
+  provisionCameraWorkerGeneration,
+} from '../../src/modules/cameras/camera-worker-generations.js';
 import { recordCameraConfigurationBundle } from '../../src/modules/cameras/camera-configuration-bundles.js';
 import { recordCameraConfigurationAcknowledgement } from '../../src/modules/cameras/camera-configuration-acknowledgement.js';
 import { ZoneConfigurationService } from '../../src/modules/zones/zone-configuration.service.js';
@@ -13,6 +17,7 @@ import { SiteConfigurationService } from '../../src/modules/sites/site-configura
 export async function seedTrackedFrameFixture(
   db: DataSource,
   requiredPpe: readonly PpeItem[] = [],
+  assignment?: PhysicalSourceAssignment,
 ) {
   const siteId = randomUUID(),
     cameraId = randomUUID();
@@ -24,7 +29,9 @@ export async function seedTrackedFrameFixture(
     "INSERT INTO camera(type,id,site_id,external_id,code,name) VALUES('ZONE',$1,$2,$1::uuid::text,$1::uuid::text,'Synthetic staging camera')",
     [cameraId, siteId],
   );
-  const generation = await provisionCameraWorkerGeneration(db, cameraId, [cameraId], 120000);
+  const generation = assignment
+    ? await bootstrapCameraWorkerGeneration(db, cameraId, [cameraId], 120000, undefined, assignment)
+    : await provisionCameraWorkerGeneration(db, cameraId, [cameraId], 120000);
   await db.query(
     `INSERT INTO camera_view_revision(camera_id,revision,site_id,session_id,source_kind,width,height,view_validity,is_current,created_at)
     VALUES($1,1,$2,$3,'LIVE',120,80,'UNCONFIRMED',true,clock_timestamp())`,

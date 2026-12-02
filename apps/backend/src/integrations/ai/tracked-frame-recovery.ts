@@ -6,10 +6,12 @@ import type {
   TrackedRecoveryScope,
 } from './tracked-frame-admission.js';
 import { expireTrackedPending } from './tracked-pending-expiry.js';
+import { validRecoveryCameraScope } from './tracked-recovery-camera-scope.js';
 
 interface SourceGapOptions {
   minPersistentMs: number;
   onGap(signal: Readonly<TrackedFrameKey>): void | boolean;
+  setEligibleCameraIds?(cameraIds: readonly string[]): void;
 }
 
 interface SourceGapState {
@@ -29,6 +31,7 @@ function matchesSource(scope: TrackedRecoveryScope, current?: TrackedRecoverySco
 
 interface TrackedRecoveryOptions {
   cameraIds: readonly string[];
+  resolveCameraIds?: () => Promise<readonly string[]>;
   intervalMs: number;
   maxFramesPerCamera: number;
   sourceGap?: SourceGapOptions;
@@ -68,6 +71,7 @@ export class TrackedFrameRecovery implements OnApplicationBootstrap, OnModuleDes
       intervalMs,
       maxFramesPerCamera,
       sourceGap: sourceGap && { ...sourceGap },
+      resolveCameraIds: options.resolveCameraIds,
     };
   }
 
@@ -96,7 +100,22 @@ export class TrackedFrameRecovery implements OnApplicationBootstrap, OnModuleDes
   }
 
   private async sweep() {
-    const { cameraIds, maxFramesPerCamera } = this.options;
+    const { maxFramesPerCamera } = this.options;
+    let cameraIds: readonly string[];
+    try {
+      cameraIds = this.options.resolveCameraIds
+        ? await this.options.resolveCameraIds()
+        : this.options.cameraIds;
+      if (!validRecoveryCameraScope(cameraIds)) throw new Error('Invalid recovery scope');
+      this.options.sourceGap?.setEligibleCameraIds?.(cameraIds);
+      for (const id of this.gapStates.keys())
+        if (!cameraIds.includes(id)) this.gapStates.delete(id);
+    } catch {
+      this.gapStates.clear();
+      this.options.sourceGap?.setEligibleCameraIds?.([]);
+      this.logger.warn('Tracked camera recovery scope is unavailable');
+      return;
+    }
     for (const cameraId of cameraIds) {
       if (this.shutdown.signal.aborted) break;
       try {

@@ -66,6 +66,111 @@ confirm the Cloud Run service template `MF06_CUTOVER_MANIFEST_SHA256` matches
 revision readiness or leaking runtime environment values. Candidate readiness
 checks stay enforced in `promote` before shifting traffic.
 
+### Cloud Run release identity is synchronized with the candidate image
+
+After the manifest approval check, `prepare` reads the release commit from the
+image receipt produced by offline verification and updates all four
+`MF06_CUTOVER_*` settings together with the immutable image, on the no-traffic
+candidate revision. Other environment variables (including `DATABASE_URL`) are
+preserved. Operators do not need to copy the commit or packaged paths manually.
+The release commit identifies reviewed authority sources; it is not necessarily
+the latest application Main commit.
+
+This does not approve a new authority release or activate a database epoch.
+A different manifest still stops at preflight pending the reviewed migration and
+epoch rollover described above. Ordinary application migrations whose registration
+does not change pinned authority bytes continue to reuse the existing manifest.
+
+## Camera assignment 3-file release inventory proposal
+
+This inventory replacement proposal references immutable source commit
+`bbc4ecd48b2243acb9835a72844df0feccee9969` and updates only the three canonical
+camera source/runtime pin pairs already tracked in
+`mf06-reviewed-manifest.json`:
+
+- `apps/backend/src/modules/cameras/camera-configuration-acknowledgement.ts` and
+  `modules/cameras/camera-configuration-acknowledgement.js`
+- `apps/backend/src/modules/cameras/camera-configuration.service.ts` and
+  `modules/cameras/camera-configuration.service.js`
+- `apps/backend/src/modules/cameras/camera-event-admission.service.ts` and
+  `modules/cameras/camera-event-admission.service.js`
+
+Inside `writerReview`, the 105-method / 40-file closure,
+`sourceRegistryHash`, `sourceIndexSha256`, and all 97 unrelated writer rows
+(including separate attendance inventory rows) remain unchanged. Within the 8
+rows across the 3 camera files, all 6 protected `CameraConfigurationService`
+writer method bodies keep identical `methodBodySha256` digests (with refreshed
+`fileSha256`), while the 2 modified `OUTSIDE_MASK` bodies
+(`recordCameraConfigurationAcknowledgement` and
+`CameraEventAdmissionService.check`) record updated `methodBodySha256` digests
+computed with the exact existing TypeScript AST printer convention
+(`ts.createPrinter({ newLine: ts.NewLineKind.LineFeed, removeComments: true })`).
+Independent 3-file writer delta review confirmed protected authority writes are
+unchanged, new assigned ACK / generation scope / browser reader checks fail
+closed, and no identity or permission model changes were introduced.
+
+The other 103 source and 103 runtime pins (206 unaffected pins) remain
+unchanged. Other authors' new or unpinned helper/source/browser-uplink/dispatch
+modules are intentionally not added to the cutover pin list, and no new review
+approval flags are added or forced to `true`.
+
+This diff is a proposed replacement inventory only: a passing packager or
+container compile check does not grant operational approval, merge clearance,
+or runtime epoch activation. **Tuan / human release review** before merge and a
+**canonical epoch rollover** (updating all `MF06_CUTOVER_*` settings together
+with the actual previous epoch without weakening Cloud Run guards) remain
+required before deployment.
+
+### Follow-up refresh for Neon session locks and shared AI host site scope
+
+The follow-up inventory refresh updates `releaseCommit` to the combined
+immutable source commit `617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39`, integrating:
+
+- Automatic browser worker dispatch runtime (`2774e821`),
+- Dedicated direct Neon session connections for `pg_advisory` locks
+  (`3492e49d`: `camera-session-connection.ts`, `camera-source.service.ts`, and
+  `camera-browser-worker-dispatch.ts`), and
+- Explicit operator opt-in shared-site scope for `SMARTSITE_AI_SOURCE_HOSTS`
+  (`dd3dc581`: `sourceHostSiteIdsSchema` / `hostSupportsSite` in
+  `camera-source-contract.ts`, wired across unpinned camera source/preview/
+  authority/uplink/dispatch/recovery helpers).
+
+Under this explicit operator scope delta, `SMARTSITE_AI_SOURCE_HOSTS` entries may
+use either an explicit Site UUID allowlist or the single wildcard tuple `['*']`
+to allow that trusted AI host infrastructure across active Sites, while existing
+user role assignments, Site/Camera ownership, worker credentials, generation
+expiry, and `CURRENT_BROWSER_CAPTURE_SQL` session checks remain mandatory and
+unchanged. Because none of the files modified in `3492e49d` (including
+`camera-source.service.ts`) or `dd3dc581` are in the 106-file cutover pin set,
+zero additional source, runtime, or AST writer digests changed beyond the
+3-file camera delta pinned from `fcdc9288`. Tuan / human release review and
+canonical epoch rollover remain required before merge or deployment, with no
+guard weakening or runtime activation.
+
+### Proposed current-session read optimization on composed Task 4 candidate
+
+The composed Task 4 replacement proposes immutable source commit
+`2218b421cc8c94365c7cab4623d177ef7510bace` (incorporating Root Auth commit
+`005cd9907617aee317e3ad844a260b2a7f69d6a4`, aligned with PR #412 inventory
+proposal `9011695e9e7c0b5851423d33399e175d8d418320`). Beyond
+`617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39`, only the source/runtime pin pair for
+`AuthService` changes (`auth.service.ts` / `auth.service.js`): ordinary reads
+load the active account, current session, and roles in one database snapshot
+with zero authorization cache. The transactional mutation path and
+`AuthService.changePassword` AST method body are unchanged; its writer row
+refreshes only the enclosing file digest and delta explanation. All other 105
+source/runtime pins, `sourceRegistryHash`, `sourceIndexSha256`, and all 105 AST
+writer method digests remain unchanged.
+
+The complete PostgreSQL integration suite passed 750 tests on the Auth source
+before composition, and packaging plus its regression tests run against the
+composed build. Linux CI must independently reproduce the runtime digest before
+this proposed inventory can be accepted. This is a source proposal requiring
+human release review before operational use; it does not grant operational
+approval, activate an epoch, change Cloud Run settings, or assert deployment
+approval. Retain the previous image/inventory and use canonical authenticated
+rollover when releasing the reviewed replacement.
+
 ## Proposed owner URL and default migration replacement
 
 The current branch proposes source commit
@@ -90,3 +195,27 @@ merge or deployment. Keeping the existing provenance/writer-review fields does n
 assert that this new replacement has received that approval. Packaging only checks
 byte integrity. No production epoch activation or rollout is part of this change;
 use the canonical authenticated cutover above when releasing it. Seed is deferred.
+
+## Combined camera and current Main inventory
+
+The combined branch retains the three reviewed camera pin pairs together with
+Main #408 owner-URL/default-migration pins and #415 attendance query-optimization
+pins. Changes are disjoint and were reconciled against their common ancestor.
+The protected attendance refresh AST digest remains unchanged. This proposed
+inventory does not activate an authorization epoch or change cloud settings.
+
+## Task 5 retained Mask admission reader
+
+The Task 5 proposal combines current Main's inventory with the previously
+reviewed `CameraEventAdmissionService.check` source/runtime pair for explicit
+v1.8 events and retained v2.1 policy bundles. Both hashes were reproduced from
+the combined source and compiled output. All other source/runtime pairs and
+authority writer method bodies remain unchanged. The manifest identifies the
+immutable combined source commit; it does not grant operational approval.
+
+MF06 now reads that explicit version pair while preserving sealed-frame,
+capture-time configuration, Site/camera and evidence bindings. A PostgreSQL HTTP
+regression covers a mixed Mask PPE and Zone frame, grouped Officer inbox and
+retry behavior. This does not make the public policy writer issue v2.1 bundles
+or qualify a Mask detector. Keep the existing runtime profile until paired
+model/configuration readiness and the canonical operational rollout are verified.

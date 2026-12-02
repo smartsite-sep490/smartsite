@@ -343,3 +343,19 @@ and audit history remain unchanged.
 | Ajv hiện có trong contracts            | Giữ validation canonical AI contract; không thay bằng DTO/Zod.                |
 
 Đây là nền để nhóm tiếp tục phát triển, chưa phải chứng nhận production. Phân quyền theo Site/Contractor/Zone, nhận diện Worker từ camera, cấu hình proxy, quota chia sẻ nhiều replica, retention/backup và vận hành triển khai còn cần yêu cầu và kiểm chứng riêng. AI không được quyết định danh tính, quyền Zone, vi phạm hay đóng incident. Mọi thay đổi cần một thành viên khác review trước khi merge.
+
+## Explicit Mask-capable tracked runtime
+
+The tracked runtime policy accepts wire versions `1.6.0`, `1.7.0`, and `1.8.0`.
+`1.8.0` is an explicit operator choice for reviewed Mask observations and requires
+the exact compatible Mask storage schema, generation wire fence and issued v2.1
+policy bundle. Startup checks fail closed if these prerequisites are absent or
+modified. Older wire versions retain their existing validation and behavior.
+
+This configuration support does not turn the runtime on, change camera allowlists,
+issue a policy, qualify a model, or enable a deployed camera. Preserve the existing
+runtime enable flag, scoped service credentials, release review and epoch rollout.
+Missing Mask plus other configured missing items share the existing tracked
+subject episode and Officer inbox revision; repeated frames do not create another
+episode. Harness and hook remain positive object evidence only, without missing,
+wearing or anchorage conclusions.

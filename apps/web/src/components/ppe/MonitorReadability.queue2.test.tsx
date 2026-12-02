@@ -306,14 +306,20 @@ describe('Camera Monitor Queue 2 readability, state distinction, and layout cont
       />,
     );
 
-    expect(screen.getByTestId('focused-source-state').textContent).toBe('LIVE');
-    expect(screen.getByTestId('focused-people-state').textContent).toBe('2 Person detection(s)');
+    // Default Live mode without matched overlay metadata honestly reports awaiting AI (EN & VI)
+    expect(screen.getByTestId('focused-source-state').textContent).toBe('Live video · awaiting AI');
+    expect(screen.getByTestId('focused-people-state').textContent).toBe(
+      'Live video active · waiting for matching AI overlays',
+    );
     expect(screen.getByTestId('focused-technical-details').textContent).toContain('rtsp-cam-01');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Live source video' }));
-    expect(screen.getByTestId('focused-source-state').textContent).toBe(
-      'Raw source only (AI overlay off)',
-    );
+    // Optional legacy AI snapshot remains selectable and reports exact analyzed counts
+    fireEvent.click(screen.getByRole('button', { name: 'AI snapshot' }));
+    expect(screen.getByTestId('focused-source-state').textContent).toBe('LIVE');
+    expect(screen.getByTestId('focused-people-state').textContent).toBe('2 Person detection(s)');
+
+    // Recorded source video honestly reports raw-only without AI overlays (EN & VI)
+    fireEvent.click(screen.getByRole('button', { name: 'Recorded source video' }));
     expect(screen.getByTestId('focused-people-state').textContent).toBe(
       'Person count unavailable on raw source video',
     );

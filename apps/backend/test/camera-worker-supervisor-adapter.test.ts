@@ -3,10 +3,11 @@ import { ChildProcess } from 'node:child_process';
 import { test } from 'node:test';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import {
   workerRuntimeCommand,
   operatorSupervisorPorts,
+  createBrowserWorkerLauncher,
 } from '../src/scripts/camera-worker-supervisor-adapter.js';
 
 const cameraId = '11111111-1111-4111-8111-111111111111';
@@ -46,6 +47,81 @@ test('worker stop confirms an exit already in progress when the signal could not
   await worker.stop();
   assert.equal(kill.mock.callCount(), 1);
   assert.deepEqual(await worker.exited, { code: 0, termination: 'EXITED' });
+});
+
+test('browser launcher gives the child two private matching files and removes them after exit', async () => {
+  const dir = await mkdtemp(path.join(root, 'browser-handoff-'));
+  try {
+    const siteId = '22222222-2222-4222-8222-222222222222';
+    const leaseId = '33333333-3333-4333-8333-333333333333';
+    const readerSecret = 'r'.repeat(43);
+    const generation = {
+      workerGenerationId: '44444444-4444-4444-8444-444444444444',
+      streamSessionId: leaseId,
+      secret: 'g'.repeat(43),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    let resolveExit!: (value: { code: number; termination: 'EXITED' }) => void;
+    const childExit = new Promise<{ code: number; termination: 'EXITED' }>((resolve) => {
+      resolveExit = resolve;
+    });
+    const launch = createBrowserWorkerLauncher(
+      { siteId, cameraId, credentialDirectory: dir, outboxPath: context.outboxPath },
+      async (handoff) => {
+        assert.ok(handoff.browserReaderAssignmentFile);
+        assert.deepEqual(JSON.parse(await readFile(handoff.credentialFile, 'utf8')), {
+          schemaVersion: '1.0.0',
+          cameraId,
+          ...generation,
+        });
+        assert.deepEqual(JSON.parse(await readFile(handoff.browserReaderAssignmentFile, 'utf8')), {
+          siteId,
+          cameraId,
+          leaseId,
+          readerSecret,
+        });
+        const command = workerRuntimeCommand(input, handoff, { DATABASE_URL: 'issuer-only' });
+        assert.deepEqual(command.args.slice(-2), [
+          '--browser-reader-assignment-file',
+          handoff.browserReaderAssignmentFile,
+        ]);
+        assert.equal(
+          command.args.some((arg) => arg.includes(readerSecret) || arg.includes(generation.secret)),
+          false,
+        );
+        assert.equal(command.options.env?.DATABASE_URL, undefined);
+        return {
+          exited: childExit,
+          stop: async () => {
+            resolveExit({ code: 0, termination: 'EXITED' });
+          },
+        };
+      },
+    );
+    const worker = await launch({ leaseId, readerSecret }, generation);
+    assert.equal((await readdir(dir)).length, 2);
+    await worker.stop();
+    assert.deepEqual(await readdir(dir), []);
+
+    let attempts = 0;
+    const failing = createBrowserWorkerLauncher(
+      { siteId, cameraId, credentialDirectory: dir, outboxPath: context.outboxPath },
+      async () => {
+        attempts++;
+        throw new Error('Synthetic spawn failure');
+      },
+    );
+    await assert.rejects(
+      failing({ leaseId: cameraId, readerSecret }, generation),
+      /lease does not match/,
+    );
+    assert.equal(attempts, 0);
+    await assert.rejects(failing({ leaseId, readerSecret }, generation), /Synthetic spawn failure/);
+    assert.equal(attempts, 1);
+    assert.deepEqual(await readdir(dir), []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('fixed isolated runtime command binds camera/outbox and never passes issuer env', () => {

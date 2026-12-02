@@ -27,12 +27,28 @@ const policy = (wireVersion: string, recoveryOverrides?: Record<string, unknown>
     maxRecipients: 8,
   });
 
-test('explicit worker v1.7 policy is accepted without dropping v1.6 or accepting unknown versions', () => {
+test('explicit v1.8 Mask runtime policy preserves older versions and rejects unknown versions', () => {
   assert.equal(trackedRuntimePolicyEnvironment.parse(policy('1.6.0')).profile.wireVersion, '1.6.0');
   const parsedV17 = trackedRuntimePolicyEnvironment.parse(policy('1.7.0'));
   assert.equal(parsedV17.profile.wireVersion, '1.7.0');
   assert.equal(parsedV17.recovery.automaticResume, undefined);
-  assert.equal(trackedRuntimePolicyEnvironment.safeParse(policy('1.8.0')).success, false);
+  const parsedV18 = trackedRuntimePolicyEnvironment.parse(policy('1.8.0'));
+  assert.equal(parsedV18.profile.wireVersion, '1.8.0');
+  assert.deepEqual(parsedV18.profile.allowedCameraIds, parsedV17.profile.allowedCameraIds);
+  assert.equal(parsedV18.recovery.automaticResume, undefined);
+  assert.equal(trackedRuntimePolicyEnvironment.safeParse(policy('1.9.0')).success, false);
+  const missingScope = JSON.parse(policy('1.8.0'));
+  missingScope.profile.allowedCameraIds = [];
+  assert.equal(
+    trackedRuntimePolicyEnvironment.safeParse(JSON.stringify(missingScope)).success,
+    false,
+  );
+  const unknownField = JSON.parse(policy('1.8.0'));
+  unknownField.profile.assumeAllowed = true;
+  assert.equal(
+    trackedRuntimePolicyEnvironment.safeParse(JSON.stringify(unknownField)).success,
+    false,
+  );
 });
 
 test('recovery.automaticResume parses bounded config and rejects invalid bounds or unknown fields', () => {

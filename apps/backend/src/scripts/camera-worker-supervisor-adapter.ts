@@ -1,7 +1,11 @@
 import { spawn, type SpawnOptions } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { parseWorkerGenerationArguments } from './worker-generation-delivery.js';
-import { lstat, readFile, realpath } from 'node:fs/promises';
+import {
+  openPrivateWorkerFile,
+  parseWorkerGenerationArguments,
+  type WorkerGenerationCredential,
+} from './worker-generation-delivery.js';
+import { lstat, readFile, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { bootstrapUnownedCameraWorker, provisionCameraWorker } from './provision-camera-worker.js';
@@ -31,6 +35,9 @@ export function workerRuntimeCommand(
       input.workingDirectory,
       context.credentialFile,
       context.outboxPath,
+      ...(context.browserReaderAssignmentFile === undefined
+        ? []
+        : [context.browserReaderAssignmentFile]),
     ].some((value) => !path.isAbsolute(value))
   )
     throw new Error('Absolute reviewed worker paths required');
@@ -49,6 +56,9 @@ export function workerRuntimeCommand(
       context.cameraId,
       '--expected-outbox',
       context.outboxPath,
+      ...(context.browserReaderAssignmentFile === undefined
+        ? []
+        : ['--browser-reader-assignment-file', context.browserReaderAssignmentFile]),
     ],
     options: {
       cwd: input.workingDirectory,
@@ -72,6 +82,61 @@ async function checkedPath(value: string, directory: boolean): Promise<void> {
     (directory ? !metadata.isDirectory() : !metadata.isFile())
   )
     throw new Error('Invalid reviewed worker path');
+}
+
+/** Compose the trusted supervisor callback with the same isolated Python launcher. */
+export function createBrowserWorkerLauncher(
+  scope: { siteId: string; cameraId: string; credentialDirectory: string; outboxPath: string },
+  launch: SupervisorPorts['launch'],
+) {
+  const { siteId, cameraId, credentialDirectory, outboxPath } = scope;
+  if (!path.isAbsolute(credentialDirectory) || !path.isAbsolute(outboxPath))
+    throw new Error('Absolute browser worker paths required');
+  return async (
+    reader: { leaseId: string; readerSecret: string },
+    generation: WorkerGenerationCredential,
+  ): Promise<OwnedWorker> => {
+    if (reader.leaseId !== generation.streamSessionId)
+      throw new Error('Browser reader lease does not match the worker generation');
+    const prefix = randomUUID();
+    const credentialFile = path.join(credentialDirectory, `${prefix}-generation.json`);
+    const browserReaderAssignmentFile = path.join(credentialDirectory, `${prefix}-reader.json`);
+    const created: string[] = [];
+    const cleanup = () => Promise.all(created.map((file) => rm(file, { force: true })));
+    const write = async (output: string, document: object) => {
+      const file = await openPrivateWorkerFile(output);
+      created.push(output);
+      try {
+        await file.writeFile(JSON.stringify(document) + '\n');
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+    };
+    try {
+      await write(credentialFile, { schemaVersion: '1.0.0', cameraId, ...generation });
+      await write(browserReaderAssignmentFile, { siteId, cameraId, ...reader });
+      const worker = await launch({
+        cameraId,
+        outboxPath,
+        credentialFile,
+        browserReaderAssignmentFile,
+      });
+      const exited = worker.exited.finally(cleanup);
+      void exited.catch(() => {});
+      return {
+        exited,
+        sourceGapSignal: worker.sourceGapSignal,
+        stop: async () => {
+          await worker.stop();
+          await exited;
+        },
+      };
+    } catch (error) {
+      await cleanup();
+      throw error;
+    }
+  };
 }
 
 /** Test-only operator composition; importing it does not issue credentials or start a worker. */
@@ -110,6 +175,8 @@ export async function operatorSupervisorPorts(
       await checkedPath(worker.manifestFile, false);
       await checkedPath(worker.workingDirectory, true);
       await checkedPath(context.credentialFile, false);
+      if (context.browserReaderAssignmentFile !== undefined)
+        await checkedPath(context.browserReaderAssignmentFile, false);
       if (
         createHash('sha256')
           .update(await readFile(worker.manifestFile))
