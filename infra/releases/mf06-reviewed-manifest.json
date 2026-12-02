@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "2af85a3a282b240978f5d0f1d7a8ee8c704188c7",
+  "releaseCommit": "03ad9ed77374f9bb419bdd9f77653f5e009e282b",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -275,7 +275,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-reconciliation.service.ts",
-      "sha256": "08045e4815e1ad93a19c1cbb346f37b0aeae4cdc3b7b961059f34220e59075be"
+      "sha256": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3"
     },
     {
       "path": "apps/backend/src/modules/workforce/directory/contractor-operations.controller.ts",
@@ -829,7 +829,7 @@
     },
     {
       "path": "modules/workforce/attendance/attendance-reconciliation.service.js",
-      "sha256": "ed892f14cae8b47f4a8e25751917ddcd7c8cc3b34e1d3add81269abd5e45e9e1"
+      "sha256": "78ce89bddc9d85bc507c3f5c855b9fe52162a7572834df63fa67d717ea20660d"
     },
     {
       "path": "modules/workforce/documents/document-notifications.service.js",
@@ -1358,12 +1358,12 @@
       {
         "file": "modules/workforce/attendance/attendance-reconciliation.service.ts",
         "method": "AttendanceReconciliationService.refresh",
-        "fileSha256": "08045e4815e1ad93a19c1cbb346f37b0aeae4cdc3b7b961059f34220e59075be",
+        "fileSha256": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3",
         "methodBodySha256": "bb62e7e4a50b1398807c11726c0e6a0487bf96a176b8442ce8d87a516b95d520",
         "classification": "OUTSIDE_MASK",
         "rationale": "OUTSIDE_MASK_NON_AUTHORITY_ATTENDANCE_PROJECTION_UPDATED",
-        "callerAndOwner": "Reviewed in MAIN-DEPLOY-AUTHORITY-DELTA-REVIEW.md against Main85abb863",
-        "deltaStatus": "REVIEWED_MODIFIED"
+        "callerAndOwner": "PR415 immutable source 03ad9ed77374f9bb419bdd9f77653f5e009e282b; reconcile/materialize query optimization changes source/runtime bytes; refresh normalized AST body remains exactly bb62e7e4a50b1398807c11726c0e6a0487bf96a176b8442ce8d87a516b95d520. Pin maintenance does not activate a runtime or authorization epoch.",
+        "deltaStatus": "UNCHANGED_BODY_CALLER_QUERY_OPTIMIZATION"
       },
       {
         "file": "modules/workforce/directory/contractor-operations.service.ts",
