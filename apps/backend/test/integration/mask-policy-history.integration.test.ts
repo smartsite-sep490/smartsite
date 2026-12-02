@@ -7,7 +7,12 @@ import type { CameraPolicyConfigurationBundleV21 } from '@smartsite/contracts/ca
 import { MaskPolicyStorage1795046400017 } from '../../src/database/migrations/1795046400017-MaskPolicyStorage.js';
 import { buildMigrationOptions } from '../../src/database/typeorm.migration-profile.js';
 import { readHistoricalIssuedCameraBundleInTransaction } from '../../src/modules/cameras/camera-configuration-bundle-reader.js';
-import { readStoredCameraPolicyBundle } from '../../src/modules/cameras/camera-policy-bundle-reader.js';
+import {
+  readCurrentCameraPolicyBundle,
+  readStoredCameraPolicyBundle,
+} from '../../src/modules/cameras/camera-policy-bundle-reader.js';
+import { readCameraApplicationStatus } from '../../src/modules/cameras/camera-application-status.js';
+import { recordCameraConfigurationAcknowledgement } from '../../src/modules/cameras/camera-configuration-acknowledgement.js';
 import { preserveCameraPolicyBundle } from '../../src/modules/cameras/camera-policy-bundle-write.js';
 import { resolveIssuedPpeLocation } from '../../src/modules/cameras/camera-ppe-location.js';
 import { PublicHttpException } from '../../src/common/http/public-http-exception.js';
@@ -134,6 +139,53 @@ test('v2.1 reads the exact historical camera and region policies in PostgreSQL',
           assert.deepEqual(preserved?.regions, issued.regions);
         }
       });
+      if (bundle.configurationVersion === 2) {
+        const status = await readCameraApplicationStatus(
+          db,
+          fixture.siteId,
+          fixture.cameraId,
+          60000,
+        );
+        assert.equal(status.applicationState, 'PENDING');
+        assert.equal(status.reasonCode, 'DESIRED_CONFIGURATION_PENDING');
+        assert.equal(status.desiredRevision, 3);
+        assert.equal(status.reportedRevision, 1);
+        await assert.rejects(
+          db.transaction((manager) => readCurrentCameraPolicyBundle(manager, fixture.cameraId)),
+          (error: unknown) => error instanceof PublicHttpException && error.getStatus() === 503,
+        );
+        await assert.rejects(
+          readCameraApplicationStatus(db, randomUUID(), fixture.cameraId, 60000),
+          (error: unknown) => error instanceof PublicHttpException && error.getStatus() === 404,
+        );
+        const [{ bundle_sha256: currentHash }] = await db.query(
+          'SELECT bundle_sha256 FROM camera_configuration_bundle WHERE camera_id=$1 AND configuration_version=3',
+          [fixture.cameraId],
+        );
+        await recordCameraConfigurationAcknowledgement(
+          db,
+          fixture.cameraId,
+          fixture.generation.secret,
+          {
+            commandId: randomUUID(),
+            workerGenerationId: fixture.generation.workerGenerationId,
+            streamSessionId: fixture.generation.streamSessionId,
+            configurationVersion: 3,
+            viewRevision: 1,
+            bundleSha256: currentHash,
+            outcome: 'LOADED',
+          },
+        );
+        const applied = await readCameraApplicationStatus(
+          db,
+          fixture.siteId,
+          fixture.cameraId,
+          60000,
+        );
+        assert.equal(applied.applicationState, 'LOADED');
+        assert.equal(applied.reportedRevision, 3);
+        assert.equal(applied.viewValidity, 'UNCONFIRMED');
+      }
     }
 
     const requested = { ...key, configurationVersion: 2, bundleSha256: issued.bundleSha256 };
@@ -260,6 +312,10 @@ test('v2.1 reads the exact historical camera and region policies in PostgreSQL',
     assert.equal(await read({ ...requested, bundleSha256: 'b'.repeat(64) }), undefined);
     const unavailable = (error: unknown) =>
       error instanceof PublicHttpException && error.getStatus() === 503;
+    await assert.rejects(
+      readCameraApplicationStatus(db, fixture.siteId, fixture.cameraId, 60000),
+      unavailable,
+    );
     await assert.rejects(
       read({ ...requested, configurationVersion: 4, bundleSha256: 'a'.repeat(64) }),
       unavailable,
