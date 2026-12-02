@@ -32,8 +32,19 @@ export interface AuthenticatedRequest {
   clientType?: AuthClientType;
 }
 
+type PublicUserProjection = Pick<
+  UserEntity,
+  | 'id'
+  | 'username'
+  | 'displayName'
+  | 'isActive'
+  | 'mustChangePassword'
+  | 'email'
+  | 'emailVerifiedAt'
+>;
+
 export function publicUser(
-  user: UserEntity,
+  user: PublicUserProjection,
   assignments: Array<Pick<UserRoleAssignmentEntity, 'role' | 'siteId'>>,
 ): AuthenticatedUser {
   return {
@@ -127,6 +138,7 @@ export class AuthService {
     if (mutationManager && !mutationManager.queryRunner?.isTransactionActive)
       throw new UnauthorizedException();
     const claims = await this.tokens.verifyAccessToken(token);
+    if (!mutationManager) return this.authenticateReadOnly(claims);
     const manager = mutationManager ?? this.dataSource.manager;
     // Same account-first order as password/status/role writers; logout locks only the session.
     const user = mutationManager
@@ -161,6 +173,62 @@ export class AuthService {
       user: await this.userResponse(manager, user),
       sessionId: session.id,
       clientType: session.clientType,
+    };
+  }
+
+  /** One statement reads current authority per call; no permission/session cache is retained. */
+  private async authenticateReadOnly(
+    claims: Awaited<ReturnType<AuthTokenService['verifyAccessToken']>>,
+  ) {
+    const snapshot = await this.dataSource.manager
+      .getRepository(UserEntity)
+      .createQueryBuilder('account')
+      .innerJoin(
+        AuthSessionEntity,
+        'session',
+        'session.userId = account.id AND session.id = :sessionId',
+        {
+          sessionId: claims.sessionId,
+        },
+      )
+      .innerJoin(UserRoleAssignmentEntity, 'assignment', 'assignment.userId = account.id')
+      .select([
+        'account.id AS "id"',
+        'account.username AS "username"',
+        'account.displayName AS "displayName"',
+        'account.isActive AS "isActive"',
+        'account.mustChangePassword AS "mustChangePassword"',
+        'account.email AS "email"',
+        'account.emailVerifiedAt AS "emailVerifiedAt"',
+        'session.id AS "sessionId"',
+        'session.clientType AS "clientType"',
+        'session.expiresAt AS "sessionExpiresAt"',
+        `jsonb_agg(jsonb_build_object('role', assignment.role, 'siteId', assignment.siteId)) AS "roleAssignments"`,
+      ])
+      .where('account.id = :userId AND account.isActive = true', { userId: claims.userId })
+      .andWhere('session.revokedAt IS NULL AND session.expiresAt > :now', { now: new Date() })
+      .groupBy('account.id')
+      .addGroupBy('session.id')
+      .getRawOne<
+        PublicUserProjection & {
+          sessionId: string;
+          clientType: AuthClientType;
+          sessionExpiresAt: Date;
+          roleAssignments: AuthenticatedUser['roleAssignments'];
+        }
+      >();
+    if (
+      !snapshot ||
+      snapshot.sessionExpiresAt.getTime() <= Date.now() ||
+      claims.expiresAt.getTime() <= Date.now() ||
+      !Array.isArray(snapshot.roleAssignments) ||
+      snapshot.roleAssignments.length === 0
+    )
+      throw new UnauthorizedException();
+    return {
+      user: publicUser(snapshot, snapshot.roleAssignments),
+      sessionId: snapshot.sessionId,
+      clientType: snapshot.clientType,
     };
   }
 

@@ -37,10 +37,33 @@ export const MONITOR_READABILITY_EN = {
   'monitor.state.accessRestrictedHint': 'Your current session cannot access this camera stream.',
   'monitor.state.aiPaused': 'AI paused',
   'monitor.state.rawNoAi': 'Raw source only (AI overlay off)',
+  'monitor.state.liveSynced': 'Live · AI synced',
+  'monitor.state.liveApprox': 'Live · AI ~{lagMs}ms',
+  'monitor.state.livePendingAi': 'Live video · awaiting AI',
+  'monitor.state.liveOverlayPausedLag': 'Live video · AI overlays paused',
+  'monitor.state.liveLocalCamera': 'Live local fallback · awaiting AI',
+  'monitor.state.liveLocalNoAi': 'Live local fallback (no AI)',
   'monitor.people.paused': 'Person count unavailable',
   'monitor.people.connecting': 'Connecting · Person count pending',
   'monitor.people.unavailable': 'Person count unavailable (no active AI frame)',
   'monitor.people.rawMode': 'Person count unavailable on raw source video',
+  'monitor.people.liveLocalSeparateAi':
+    'Local camera fallback active · waiting for AI overlays (no AI boxes on native video)',
+  'monitor.people.liveLocalNoAi': 'Local camera fallback active (no AI overlays on native video)',
+  'monitor.people.liveAwaitingAi': 'Live video active · waiting for matching AI overlays',
+  'monitor.people.liveOverlayLag': 'Live video active · moving boxes withheld (AI lag {lagMs}ms)',
+  'monitor.liveHint.local':
+    'Native browser camera fallback only (no AI boxes on native video). Switches automatically to Live AI once matched frames arrive.',
+  'monitor.liveHint.connecting':
+    'Connecting to live AI stream; no AI overlays until aligned live frames arrive.',
+  'monitor.liveHint.synced': 'Continuous live video with matched pixel-free AI overlays.',
+  'monitor.liveHint.lag':
+    'Live video stays smooth; moving boxes resume when AI catches up. Open AI snapshot for the latest analyzed frame.',
+  'monitor.liveHint.pending':
+    'Live video active; no AI overlays yet until a matched live frame arrives.',
+  'monitor.wall.connectingLive': 'Connecting to live AI stream…',
+  'monitor.wall.liveUnavailable': 'Live stream unavailable',
+  'monitor.localCanvas.ariaLabel': 'Live local camera video from this browser',
   'monitor.zones.linkedCount': '{count} zone(s)',
   'monitor.tech.summary': 'Technical & source details',
   'monitor.tech.sourceId': 'Source ID:',
@@ -107,10 +130,34 @@ export const MONITOR_READABILITY_VI: Record<MonitorReadabilityKey, string> = {
     'Phiên làm việc hiện tại không có quyền truy cập luồng camera này.',
   'monitor.state.aiPaused': 'Tạm dừng AI',
   'monitor.state.rawNoAi': 'Nguồn gốc trực tiếp (tắt lớp phủ AI)',
+  'monitor.state.liveSynced': 'Trực tiếp · Đồng bộ AI',
+  'monitor.state.liveApprox': 'Trực tiếp · AI trễ ~{lagMs}ms',
+  'monitor.state.livePendingAi': 'Video trực tiếp · chờ AI',
+  'monitor.state.liveOverlayPausedLag': 'Video trực tiếp · tạm ẩn lớp phủ AI',
+  'monitor.state.liveLocalCamera': 'Xem trực tiếp từ máy · chờ AI',
+  'monitor.state.liveLocalNoAi': 'Xem trực tiếp từ máy (chưa có AI)',
   'monitor.people.paused': 'Số người chưa khả dụng',
   'monitor.people.connecting': 'Đang kết nối · Đang chờ số người',
   'monitor.people.unavailable': 'Số người không khả dụng (chưa có frame AI hiện hành)',
   'monitor.people.rawMode': 'Số người không khả dụng ở chế độ video nguồn gốc',
+  'monitor.people.liveLocalSeparateAi':
+    'Đang xem dự phòng từ máy này · chờ lớp phủ AI (không vẽ khung AI trên video gốc)',
+  'monitor.people.liveLocalNoAi':
+    'Đang xem dự phòng từ máy này (không vẽ lớp phủ AI trên video gốc)',
+  'monitor.people.liveAwaitingAi': 'Video đang chạy · chờ lớp phủ AI khớp',
+  'monitor.people.liveOverlayLag': 'Video đang chạy · tạm ẩn khung di chuyển (AI trễ {lagMs}ms)',
+  'monitor.liveHint.local':
+    'Chỉ là luồng dự phòng từ trình duyệt (không vẽ khung AI lên video gốc). Sẽ tự chuyển sang Video trực tiếp kèm AI khi có khung khớp.',
+  'monitor.liveHint.connecting':
+    'Đang kết nối luồng trực tiếp kèm AI; chưa hiển thị lớp phủ AI cho đến khi nhận được khung khớp.',
+  'monitor.liveHint.synced': 'Video trực tiếp mượt kèm lớp phủ AI đã khớp khung hình.',
+  'monitor.liveHint.lag':
+    'Video vẫn phát mượt; khung di chuyển sẽ hiện lại khi AI bắt kịp. Mở Ảnh phân tích AI để xem khung mới nhất.',
+  'monitor.liveHint.pending':
+    'Video trực tiếp đang chạy; chưa có lớp phủ AI cho đến khi nhận được khung khớp.',
+  'monitor.wall.connectingLive': 'Đang kết nối luồng trực tiếp kèm AI…',
+  'monitor.wall.liveUnavailable': 'Luồng trực tiếp không khả dụng',
+  'monitor.localCanvas.ariaLabel': 'Video trực tiếp từ camera trên trình duyệt này',
   'monitor.zones.linkedCount': '{count} khu vực',
   'monitor.tech.summary': 'Chi tiết kỹ thuật & mã nguồn',
   'monitor.tech.sourceId': 'Mã nguồn:',

@@ -1,4 +1,7 @@
-import { installGateSchemaForHistoricalFixture } from '../support/historical-gate-schema.js';
+import {
+  installGateSchemaForHistoricalFixture,
+  installEmptyCameraOwnershipForHistoricalFixture,
+} from '../support/historical-gate-schema.js';
 import 'reflect-metadata';
 import { CameraPpePolicyService } from '../../src/modules/cameras/camera-ppe-policy.service.js';
 import { ZoneConfigurationService } from '../../src/modules/zones/zone-configuration.service.js';
@@ -48,6 +51,7 @@ let sourceSession = randomUUID();
 before(async () => {
   await owned.initialize();
   await installGateSchemaForHistoricalFixture(db);
+  await installEmptyCameraOwnershipForHistoricalFixture(db);
   hash = await hashPassword(password);
   await db.query(
     'INSERT INTO site(id,code,name) VALUES($1::uuid,$1::text,$1::text),($2::uuid,$2::text,$2::text)',

@@ -89,13 +89,55 @@ vi.mock('../cameras/useScopedCameraPreview', () => ({
 }));
 
 vi.mock('../cameras/useScopedCameraMedia', () => ({
-  useScopedCameraMedia: () => ({
-    image: null,
-    frame: null,
-    status: 'CONNECTING',
-    errorStatus: null,
-    retry: vi.fn(),
-  }),
+  useScopedCameraMedia: () => {
+    if (!mockState.preview || mockState.status !== 'LIVE') {
+      return {
+        image: null,
+        frame: null,
+        overlayMetadata: null,
+        overlayCandidates: [],
+        status: mockState.status === 'CONNECTING' ? 'CONNECTING' : 'HALTED',
+        errorStatus: mockState.errorStatus,
+        retry: vi.fn(),
+      };
+    }
+    const f = mockState.preview.frame;
+    const rawWidth = Math.min(640, f.width);
+    const rawHeight = Math.round((rawWidth * f.height) / f.width);
+    const rawImage = { naturalWidth: rawWidth, naturalHeight: rawHeight } as HTMLImageElement;
+    const overlayMetadata = {
+      type: 'overlay-metadata' as const,
+      overlayVersion: 1 as const,
+      sourceKind: 'LIVE' as const,
+      cameraExternalId: f.cameraExternalId,
+      sessionId: f.sessionId,
+      sequenceNumber: f.sequenceNumber,
+      capturedAt: f.capturedAt,
+      width: f.width,
+      height: f.height,
+      zoneAnchor: 'BOTTOM_CENTER' as const,
+      zonePolygons: f.zonePolygons,
+      detections: f.detections,
+      zoneDetections: f.zoneDetections,
+    };
+    return {
+      image: rawImage,
+      frame: {
+        cameraExternalId: f.cameraExternalId,
+        sessionId: f.sessionId,
+        sequenceNumber: f.sequenceNumber,
+        capturedAt: f.capturedAt,
+        width: rawWidth,
+        height: rawHeight,
+        imageDataUrl: f.imageDataUrl,
+      },
+      overlayMetadata,
+      overlayCandidates: [overlayMetadata],
+      status: 'LIVE',
+      errorStatus: mockState.errorStatus,
+      retry: vi.fn(),
+    };
+  },
 }));
 
 vi.mock('../cameras/useScopedRecordedVideo', () => ({
@@ -230,7 +272,7 @@ describe('PPE Monitor operational composition redesign (1-camera stage, adaptive
     expect(screen.getByTestId('four-source-wall-grid')).toBeTruthy();
   });
 
-  it.each(['Live source video', 'Recorded source video'])(
+  it.each(['AI snapshot', 'Recorded source video'])(
     'keeps the explicitly selected %s open when a camera catalog refresh adds sources',
     async (transportName) => {
       render(

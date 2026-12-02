@@ -1,3 +1,4 @@
+import type { Server as HttpServer } from 'node:http';
 import { ConfigService } from '@nestjs/config';
 import { HttpStatus, NotFoundException, ValidationPipe } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -14,6 +15,7 @@ import { installRequestLogging } from './observability/logger.js';
 import { PublicHttpException } from './common/http/public-http-exception.js';
 
 import { validationIssues } from './common/http/validation-issues.js';
+import { CameraBrowserContinuousIngestService } from './modules/cameras/camera-browser-continuous-ingest.service.js';
 
 export async function configureApplication(app: NestExpressApplication): Promise<void> {
   const config = app.get<ConfigService<BackendEnvironment, true>>(ConfigService);
@@ -75,6 +77,10 @@ export async function configureApplication(app: NestExpressApplication): Promise
   }
 
   await app.init();
+  const continuousIngest = app.get(CameraBrowserContinuousIngestService, { strict: false });
+  if (continuousIngest) {
+    continuousIngest.attachToServer(app.getHttpServer() as HttpServer);
+  }
   // Nest scopes its default 404 handler to the API prefix. Cover other paths too.
   const filter = app.get(HttpExceptionFilter);
   const adapter = app.getHttpAdapter() as ExpressAdapter;

@@ -132,6 +132,30 @@ zero additional source, runtime, or AST writer digests changed beyond the
 canonical epoch rollover remain required before merge or deployment, with no
 guard weakening or runtime activation.
 
+### Proposed current-session read optimization on composed Task 4 candidate
+
+The composed Task 4 replacement proposes immutable source commit
+`2218b421cc8c94365c7cab4623d177ef7510bace` (incorporating Root Auth commit
+`005cd9907617aee317e3ad844a260b2a7f69d6a4`, aligned with PR #412 inventory
+proposal `9011695e9e7c0b5851423d33399e175d8d418320`). Beyond
+`617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39`, only the source/runtime pin pair for
+`AuthService` changes (`auth.service.ts` / `auth.service.js`): ordinary reads
+load the active account, current session, and roles in one database snapshot
+with zero authorization cache. The transactional mutation path and
+`AuthService.changePassword` AST method body are unchanged; its writer row
+refreshes only the enclosing file digest and delta explanation. All other 105
+source/runtime pins, `sourceRegistryHash`, `sourceIndexSha256`, and all 105 AST
+writer method digests remain unchanged.
+
+The complete PostgreSQL integration suite passed 750 tests on the Auth source
+before composition, and packaging plus its regression tests run against the
+composed build. Linux CI must independently reproduce the runtime digest before
+this proposed inventory can be accepted. This is a source proposal requiring
+human release review before operational use; it does not grant operational
+approval, activate an epoch, change Cloud Run settings, or assert deployment
+approval. Retain the previous image/inventory and use canonical authenticated
+rollover when releasing the reviewed replacement.
+
 ## Proposed owner URL and default migration replacement
 
 The current branch proposes source commit
