@@ -499,7 +499,7 @@ async function status(config) {
       web: await probe(endpoints.webUrl),
       aiApi: await probe(`${endpoints.aiUrl}/health/ready`),
     },
-    note: 'AI API readiness confirms the API lifecycle only. Model and source open when a realtime client connects.',
+    note: 'Verify fresh frames and matching analysis through the Backend preview for the selected camera.',
     statePath: paths.statePath,
   };
 }

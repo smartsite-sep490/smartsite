@@ -240,8 +240,10 @@ export type {
   SourceConfigurationResumeResult,
   SourceHost,
   SourceTestResult,
+  AutomaticRtspProbeResult,
 } from './camera-source-setup.js';
 export type { SourceActivationResult, SourcePreparationResult } from './camera-source-setup.js';
+export * from './browser-camera-uplink.js';
 
 export type {
   SubmitWorkerDocumentsCommand,

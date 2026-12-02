@@ -5,6 +5,7 @@ import {
   validateTrackedObservationEvent,
   validateTrackedEntryOriginEvent,
   validateTrackedCameraPpeEvent,
+  validateTrackedMaskPpeEvent,
 } from '@smartsite/contracts';
 import type { EntityManager } from 'typeorm';
 import { PublicHttpException } from '../../common/http/public-http-exception.js';
@@ -48,6 +49,8 @@ const trackedValidators = {
 /** Validate original payloads from immutable tracked storage. */
 export function isStoredTrackedPayloadValid(payload: unknown): boolean {
   const version = (payload as { schemaVersion?: unknown } | null)?.schemaVersion;
+  // Historical validation can read Mask parts before any runtime can admit them.
+  if (version === '1.8.0') return validateTrackedMaskPpeEvent(payload).isValid;
   return (
     typeof version === 'string' &&
     Object.hasOwn(trackedValidators, version) &&

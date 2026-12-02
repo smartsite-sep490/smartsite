@@ -45,6 +45,45 @@ test('nonzero orphan parts remain pending without fabricating a coordinator or s
   });
   assert.throws(() => inspectTrackedFrameParts([]));
 });
+
+test('a stored Mask frame retains both PPE findings on one original subject', () => {
+  const payload = {
+    ...event(),
+    schemaVersion: '1.8.0',
+    observations: [
+      {
+        type: 'PERSON',
+        trackId: 9,
+        boundingBox: { coordinateSpace: 'NORMALIZED_0_1', x1: 0.2, y1: 0.2, x2: 0.4, y2: 0.8 },
+      },
+      { type: 'PPE', trackId: 9, scope: 'CAMERA', ppeItem: 'MASK', status: 'MISSING' },
+      { type: 'PPE', trackId: 9, scope: 'CAMERA', ppeItem: 'HARD_HAT', status: 'MISSING' },
+    ],
+  };
+  const original = row(payload);
+  const result = inspectTrackedFrameParts([original]);
+  assert.equal(result.kind, 'COMPLETE');
+  if (result.kind !== 'COMPLETE') throw new Error('Expected complete Mask frame');
+  assert.equal(result.sequenceNumber, '18446744073709551615');
+  assert.deepEqual(
+    result.subjects.map(({ segmentId, eventId, personObservationIndex }) => ({
+      segmentId,
+      eventId,
+      personObservationIndex,
+    })),
+    [{ segmentId: id(4), eventId: payload.eventId, personObservationIndex: 0 }],
+  );
+  assert.equal(computeCanonicalPayloadHash(payload), original.payloadHash);
+  assert.throws(() => inspectTrackedFrameParts([row({ ...payload, schemaVersion: '1.7.0' })]));
+  const wrongTrack = {
+    ...payload,
+    observations: payload.observations.map((item) =>
+      item.ppeItem === 'MASK' ? { ...item, trackId: 10 } : item,
+    ),
+  };
+  assert.throws(() => inspectTrackedFrameParts([row(wrongTrack)]));
+  assert.throws(() => inspectTrackedFrameParts([{ ...original, payloadHash: 'c'.repeat(64) }]));
+});
 test('reverse arrival folds one repeated PERSON to its lowest original part/index without rounding uint64', () => {
   const result = inspectTrackedFrameParts([row(event(1, 2)), row(event(0, 2))]);
   assert.equal(result.kind, 'COMPLETE');

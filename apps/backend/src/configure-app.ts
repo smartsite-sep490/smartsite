@@ -1,6 +1,5 @@
 import { ConfigService } from '@nestjs/config';
 import { HttpStatus, NotFoundException, ValidationPipe } from '@nestjs/common';
-import type { ValidationError } from 'class-validator';
 import type { Request, Response } from 'express';
 import type { ExpressAdapter, NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -12,32 +11,9 @@ import {
   normalizeBodyParserError,
 } from './common/http/http-exception.filter.js';
 import { installRequestLogging } from './observability/logger.js';
-import {
-  PublicHttpException,
-  type PublicValidationIssue,
-} from './common/http/public-http-exception.js';
+import { PublicHttpException } from './common/http/public-http-exception.js';
 
-function pointerSegment(value: string): string {
-  return value.replaceAll('~', '~0').replaceAll('/', '~1');
-}
-
-function validationIssues(errors: ValidationError[], parent = ''): PublicValidationIssue[] {
-  return errors.flatMap((error) => {
-    const path = `${parent}/${pointerSegment(error.property)}`;
-    const constraints = Object.keys(error.constraints ?? {});
-    const unknownField = constraints.includes('whitelistValidation');
-    const own = constraints.length
-      ? [
-          {
-            code: unknownField ? 'UNKNOWN_FIELD' : 'INVALID_VALUE',
-            path,
-            message: unknownField ? 'Unknown field' : 'Invalid value',
-          },
-        ]
-      : [];
-    return [...own, ...validationIssues(error.children ?? [], path)];
-  });
-}
+import { validationIssues } from './common/http/validation-issues.js';
 
 export async function configureApplication(app: NestExpressApplication): Promise<void> {
   const config = app.get<ConfigService<BackendEnvironment, true>>(ConfigService);
@@ -47,7 +23,16 @@ export async function configureApplication(app: NestExpressApplication): Promise
   // Mount CORS before parsers so preflight and parser errors have the same public headers.
   app.getHttpAdapter().enableCors({
     origin: config.get('CORS_ORIGINS', { infer: true }),
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Request-Id',
+      'X-Uplink-Lease-Id',
+      'X-Uplink-Sequence',
+      'X-Uplink-Captured-At',
+      'X-Uplink-Width',
+      'X-Uplink-Height',
+    ],
     exposedHeaders: ['X-Request-Id', 'Retry-After'],
     credentials: true,
   });

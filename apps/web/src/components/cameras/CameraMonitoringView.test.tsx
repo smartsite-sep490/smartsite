@@ -70,18 +70,22 @@ describe('CameraMonitoringView DOM Regression & Liveness Claim Prevention', () =
 
   it('1. Neutral Parent Badge: never claims Live AI Active even when stream is disconnected or erroring', async () => {
     // Simulate stream in disconnected/error state
-    vi.spyOn(useRealtimePreviewModule, 'useRealtimePreview').mockReturnValue({
-      url: null,
-      preview: null,
-      connected: false,
-      error: 'Connection refused: AI worker stream offline',
-    });
+    const previewConnection = vi
+      .spyOn(useRealtimePreviewModule, 'useRealtimePreview')
+      .mockReturnValue({
+        url: null,
+        preview: null,
+        connected: false,
+        error: 'Connection refused: AI worker stream offline',
+      });
 
     render(
       <QueryClientProvider client={queryClient}>
         <CameraMonitoringView />
       </QueryClientProvider>,
     );
+
+    expect(previewConnection).toHaveBeenCalledWith(null);
 
     // Parent header must display neutral workspace label
     expect(screen.getByText('Camera Monitoring')).not.toBeNull();
@@ -99,12 +103,14 @@ describe('CameraMonitoringView DOM Regression & Liveness Claim Prevention', () =
 
   it('2. Sub-tab switching: preserves neutral parent header and switches to Restricted Zones view', async () => {
     const user = userEvent.setup();
-    vi.spyOn(useRealtimePreviewModule, 'useRealtimePreview').mockReturnValue({
-      url: null,
-      preview: null,
-      connected: false,
-      error: 'AI backend unavailable',
-    });
+    const previewConnection = vi
+      .spyOn(useRealtimePreviewModule, 'useRealtimePreview')
+      .mockReturnValue({
+        url: null,
+        preview: null,
+        connected: false,
+        error: 'AI backend unavailable',
+      });
 
     render(
       <QueryClientProvider client={queryClient}>
@@ -118,6 +124,9 @@ describe('CameraMonitoringView DOM Regression & Liveness Claim Prevention', () =
 
     // Switch to Restricted Zones sub-tab
     await user.click(zonesTabButton);
+
+    expect(previewConnection.mock.calls.length).toBeGreaterThan(1);
+    expect(previewConnection.mock.calls.every(([url]) => url === null)).toBe(true);
 
     // Parent header remains strictly neutral
     expect(screen.getByText('Vision Workspace')).not.toBeNull();

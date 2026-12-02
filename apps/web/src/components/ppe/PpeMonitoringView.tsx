@@ -21,7 +21,6 @@ import {
   type VideoTestTimeline,
 } from '../cameras/videoTestFixture';
 import {
-  buildAiWebSocketUrl,
   getEffectiveDetections,
   getPpeItemDisplayState,
   getPpeResultState,
@@ -81,24 +80,14 @@ export function PpeMonitoringView({ onNavigate }: PpeMonitoringViewProps = {}) {
     timecode: string;
   } | null>(null);
 
-  const rawUrl = import.meta.env.VITE_AI_WS_URL;
-  const token =
-    import.meta.env.VITE_AI_BACKEND_SERVICE_TOKEN ??
-    import.meta.env.VITE_AI_WS_TOKEN ??
-    import.meta.env.VITE_AI_SERVICE_TOKEN ??
-    '';
-
-  const wsConfig = useMemo(() => {
-    return buildAiWebSocketUrl(rawUrl, token);
-  }, [rawUrl, token]);
-
+  // This standalone view uses recorded fixtures. Live cameras require a scoped Backend session.
   const {
     preview,
     connected: socketConnected,
     error: socketRuntimeError,
-  } = useRealtimePreview(wsConfig.url);
+  } = useRealtimePreview(null);
   const liveDetections = preview?.frame.detections ?? null;
-  const socketError = wsConfig.error ?? socketRuntimeError;
+  const socketError = socketRuntimeError;
 
   // Update real-time clock every second
   useEffect(() => {

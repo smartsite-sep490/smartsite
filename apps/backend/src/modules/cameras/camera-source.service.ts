@@ -15,6 +15,7 @@ import {
 import { activateTestedCameraSource } from './camera-source-activation.js';
 import { readCurrentCameraPolicyBundle } from './camera-policy-bundle-reader.js';
 import { resumeAcceptedCameraSource } from './camera-source-resume.js';
+import { hasActiveBrowserUplinkLease } from './camera-source-ownership.js';
 import type { SourceConfigurationResumeResult } from '@smartsite/contracts';
 import {
   sourceCapabilitiesSchema,
@@ -208,7 +209,17 @@ export class CameraSourceService {
             ),
           );
           if (parsed.hostId !== host.id) unavailable();
-          return { id: host.id, label: host.label, available: true as const, capabilities: parsed };
+          return {
+            id: host.id,
+            label: host.label,
+            available: true as const,
+            ...(parsed.applySupported &&
+              parsed.sourceRevision !== undefined &&
+              parsed.sourceKinds.includes('RTSP') && {
+                automaticRtspProbeSupported: true as const,
+              }),
+            capabilities: parsed,
+          };
         } catch (error) {
           return {
             id: host.id,
@@ -224,6 +235,39 @@ export class CameraSourceService {
     );
     await this.authorize(token, siteId, false);
     return { hosts };
+  }
+
+  async probeAutomaticRtsp(
+    token: string,
+    siteValue: string,
+    cameraValue: string,
+    input: unknown,
+    signal?: AbortSignal,
+  ) {
+    const siteId = uuid(siteValue);
+    const cameraId = uuid(cameraValue);
+    await this.authorize(token, siteId, true);
+    const draft = sourceDraftSchema.safeParse(input);
+    if (!draft.success || draft.data.kind !== 'RTSP') invalid('Invalid RTSP camera source');
+    const deadline = AbortSignal.timeout(20000);
+    const budget = signal ? AbortSignal.any([deadline, signal]) : deadline;
+    const { hosts } = await this.list(token, siteId, cameraId, budget);
+    for (const host of hosts) {
+      if (
+        !host.available ||
+        !host.automaticRtspProbeSupported ||
+        host.capabilities.sourceRevision === undefined
+      )
+        continue;
+      if (budget.aborted) unavailable();
+      try {
+        const result = await this.probe(token, siteId, cameraId, host.id, draft.data, budget);
+        return { hostId: host.id, sourceRevision: host.capabilities.sourceRevision, result };
+      } catch (error) {
+        if (!(error instanceof HttpException) || error.getStatus() !== 503) throw error;
+      }
+    }
+    return unavailable();
   }
 
   async probe(
@@ -438,6 +482,11 @@ export class CameraSourceService {
           code: 'CONFLICT',
           message: 'Camera source operation in progress',
         });
+      if (await hasActiveBrowserUplinkLease(runner, siteId, cameraId)) {
+        conflict(
+          'Camera has an active browser uplink session; stop it before resuming a physical source',
+        );
+      }
       const path = `/v1/source-control/${siteId}/${encodeURIComponent(camera.externalId)}`;
       const capabilities = sourceCapabilitiesSchema.parse(
         await this.call(host!.origin, path + '/capabilities', undefined, AbortSignal.timeout(5000)),
@@ -651,6 +700,11 @@ export class CameraSourceService {
           code: 'CONFLICT',
           message: 'Camera source operation in progress',
         });
+      if (await hasActiveBrowserUplinkLease(runner, siteId, cameraId)) {
+        conflict(
+          'Camera has an active browser uplink session; stop it before applying a physical source',
+        );
+      }
       const path = `/v1/source-control/${siteId}/${encodeURIComponent(camera.externalId)}`;
       const remote = async (suffix: string, body: unknown) =>
         sourceActivationStateSchema.parse(

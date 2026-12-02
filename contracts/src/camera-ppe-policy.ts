@@ -1,24 +1,25 @@
 import { PPE_ITEMS, type PpeItem } from './ppe-items.js';
 
 /** New-mode configuration only; these shapes do not authorize a policy change. */
-export type CameraPpePolicy =
-  | { readonly mode: 'EXPLICIT'; readonly requiredPpe: readonly PpeItem[] }
+export type CameraPpePolicy<Item extends string = PpeItem> =
+  | { readonly mode: 'EXPLICIT'; readonly requiredPpe: readonly Item[] }
   | { readonly mode: 'DISABLED'; readonly reason: string };
 
-export type RegionPpePolicy = CameraPpePolicy | { readonly mode: 'INHERIT' };
+export type RegionPpePolicy<Item extends string = PpeItem> =
+  CameraPpePolicy<Item> | { readonly mode: 'INHERIT' };
 
-export interface PpePolicyContribution {
+export interface PpePolicyContribution<Item extends string = PpeItem> {
   /** Index in the supplied containing bindings; null denotes camera fallback. */
   readonly bindingIndex: number | null;
   readonly mode: RegionPpePolicy['mode'];
   readonly source: 'CAMERA_DEFAULT' | 'REGION';
-  readonly requiredPpe: readonly PpeItem[];
+  readonly requiredPpe: readonly Item[];
 }
 
-export interface ResolvedLocationPpePolicy {
+export interface ResolvedLocationPpePolicy<Item extends string = PpeItem> {
   readonly scope: 'CAMERA' | 'REGIONS';
-  readonly requiredPpe: readonly PpeItem[];
-  readonly contributions: readonly PpePolicyContribution[];
+  readonly requiredPpe: readonly Item[];
+  readonly contributions: readonly PpePolicyContribution<Item>[];
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -36,7 +37,10 @@ function exact(value: Record<string, unknown>, keys: readonly string[]): boolean
 }
 
 /** Returns detached, canonically ordered values; invalid/legacy input never means DISABLED. */
-export function parseRegionPpePolicy(value: unknown): RegionPpePolicy | null {
+function parseRegionPolicy<Item extends string>(
+  value: unknown,
+  allowedItems: readonly Item[],
+): RegionPpePolicy<Item> | null {
   if (!object(value)) return null;
   if (value.mode === 'INHERIT') return exact(value, ['mode']) ? { mode: 'INHERIT' } : null;
   if (value.mode === 'DISABLED') {
@@ -50,12 +54,16 @@ export function parseRegionPpePolicy(value: unknown): RegionPpePolicy | null {
   if (
     !Array.isArray(items) ||
     items.length < 1 ||
-    items.length > PPE_ITEMS.length ||
+    items.length > allowedItems.length ||
     new Set(items).size !== items.length ||
-    ![...items].every((item) => PPE_ITEMS.includes(item))
+    ![...items].every((item) => allowedItems.includes(item))
   )
     return null;
   return { mode: 'EXPLICIT', requiredPpe: [...items].sort() };
+}
+
+export function parseRegionPpePolicy(value: unknown): RegionPpePolicy | null {
+  return parseRegionPolicy(value, PPE_ITEMS);
 }
 
 export function parseCameraPpePolicy(value: unknown): CameraPpePolicy | null {
@@ -63,12 +71,12 @@ export function parseCameraPpePolicy(value: unknown): CameraPpePolicy | null {
   return policy?.mode === 'INHERIT' ? null : policy;
 }
 
-function contribution(
-  policy: CameraPpePolicy,
+function contribution<Item extends string>(
+  policy: CameraPpePolicy<Item>,
   bindingIndex: number | null,
   mode: RegionPpePolicy['mode'],
   source: PpePolicyContribution['source'],
-): PpePolicyContribution {
+): PpePolicyContribution<Item> {
   return {
     bindingIndex,
     mode,
@@ -86,16 +94,30 @@ export function resolvePpePolicyAtLocation(
   cameraPolicy: CameraPpePolicy,
   containingPolicies: readonly RegionPpePolicy[],
 ): ResolvedLocationPpePolicy {
-  const camera = parseCameraPpePolicy(cameraPolicy);
-  if (!camera || !Array.isArray(containingPolicies) || containingPolicies.length > 64)
+  return resolvePpePolicyAtLocationForItems(cameraPolicy, containingPolicies, PPE_ITEMS);
+}
+
+/** Shared evaluator for explicitly versioned policy vocabularies. */
+export function resolvePpePolicyAtLocationForItems<Item extends string>(
+  cameraPolicy: CameraPpePolicy<Item>,
+  containingPolicies: readonly RegionPpePolicy<Item>[],
+  allowedItems: readonly Item[],
+): ResolvedLocationPpePolicy<Item> {
+  const camera = parseRegionPolicy(cameraPolicy, allowedItems);
+  if (
+    !camera ||
+    camera.mode === 'INHERIT' ||
+    !Array.isArray(containingPolicies) ||
+    containingPolicies.length > 64
+  )
     throw new Error('Invalid location PPE policy');
-  const contributions: PpePolicyContribution[] = [];
+  const contributions: PpePolicyContribution<Item>[] = [];
   if (containingPolicies.length === 0) {
     contributions.push(contribution(camera, null, camera.mode, 'CAMERA_DEFAULT'));
   } else {
     // for..of also visits array holes, which must not silently omit a binding.
     for (const [index, input] of containingPolicies.entries()) {
-      const policy = parseRegionPpePolicy(input);
+      const policy = parseRegionPolicy(input, allowedItems);
       if (!policy) throw new Error('Invalid location PPE policy');
       contributions.push(
         policy.mode === 'INHERIT'

@@ -23,6 +23,8 @@ const session = vi.hoisted(() => {
   }));
   return { token: '', user: null as AccountResponse | null };
 });
+// This journey starts in the signed-in workspace and never mounts the landing page.
+vi.mock('./components/landing/LandingPage', () => ({ LandingPage: () => null }));
 vi.mock('./features/auth/auth-session', async (original) => ({
   ...(await original<typeof import('./features/auth/auth-session')>()),
   useAuth: () => ({ accessToken: session.token, isSessionExpired: false }),

@@ -1,17 +1,22 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { CAMERA_BUTTON_STYLES, CAMERA_FIELD_STYLES } from './camera-dialog-styles';
 import {
+  browserCameraUplinkClient,
+  BrowserCameraUplinkError,
   cameraSourceClient,
   SourceSetupError,
+  type BrowserCameraUplinkClient,
   type CameraSourceClient,
   type CameraSourceDraft,
   type CameraSourceKind,
   type SourceTestResult,
 } from '@smartsite/api-client';
 import './camera-source-copy';
+import { BrowserCameraUplinkPanel } from './BrowserCameraUplinkPanel';
+import { useBrowserCameraUplink, type BrowserCameraFrameEncoder } from './useBrowserCameraUplink';
 import {
   useCameraSourceResumeController,
   type CameraSourceResumeController,
@@ -32,8 +37,14 @@ export interface CameraSourceSetupProps {
   onUnauthorized: () => void;
   onOpenRegions?: () => void;
   client?: CameraSourceClient;
+  browserUplinkClient?: BrowserCameraUplinkClient;
+  browserUplinkFrameEncoder?: BrowserCameraFrameEncoder;
   embedded?: boolean;
   resumeController?: CameraSourceResumeController;
+}
+
+function readNowMs(): number {
+  return Date.now();
 }
 
 function isValidRtspEndpoint(raw: string): boolean {
@@ -64,12 +75,15 @@ function SourceWorkspace({
   onUnauthorized,
   onOpenRegions,
   client = cameraSourceClient,
+  browserUplinkClient,
+  browserUplinkFrameEncoder,
   embedded = false,
   resumeController: externalController,
 }: CameraSourceSetupProps) {
   const { t } = useTranslation(SAFETY_NAMESPACE),
     id = useId();
   const [kind, setKind] = useState<CameraSourceKind | 'BROWSER'>('WEBCAM');
+  const [userSelectedKind, setUserSelectedKind] = useState(false);
   const [device, setDevice] = useState(''),
     [asset, setAsset] = useState(''),
     [endpoint, setEndpoint] = useState('');
@@ -77,13 +91,20 @@ function SourceWorkspace({
     [password, setPassword] = useState('');
   const [pending, setPending] = useState(false),
     [result, setResult] = useState<SourceTestResult | null>(null);
+  const [testedTarget, setTestedTarget] = useState<{
+    hostId: string;
+    sourceRevision: number;
+    applySupported: boolean;
+  } | null>(null);
   const [confirmApply, setConfirmApply] = useState(false);
   const [error, setError] = useState(''),
     [now, setNow] = useState(() => Date.now());
   const operation = useRef<{ version: number; abort?: AbortController }>({ version: 0 });
+  const uplinkAuthFailureNotifiedRef = useRef(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const hostSelectRef = useRef<HTMLSelectElement>(null);
   const cache = useQueryClient();
+  const resolvedBrowserUplinkClient = browserUplinkClient ?? browserCameraUplinkClient;
 
   const internalController = useCameraSourceResumeController({
     apiUrl,
@@ -115,17 +136,98 @@ function SourceWorkspace({
     triggerResume,
   } = controller;
 
+  const automaticRtsp =
+    kind === 'RTSP' &&
+    !hostId &&
+    Boolean(
+      client.probeAutomaticRtsp &&
+      availableHosts.some((entry) => entry.automaticRtspProbeSupported),
+    );
+  const localSource = kind === 'WEBCAM' || kind === 'VIDEO';
+  const inventoryHosts = hostId ? (host?.available ? [host] : []) : availableHosts;
+  const sourceOptions = localSource
+    ? inventoryHosts.flatMap((entry) => {
+        if (!entry.capabilities?.sourceKinds.includes(kind)) return [];
+        const sources = kind === 'WEBCAM' ? entry.capabilities.webcams : entry.capabilities.videos;
+        return sources.map((source) => ({
+          ...source,
+          host: entry,
+          key: `${entry.id}:${source.id}`,
+          value: inventoryHosts.length > 1 ? `${entry.id}:${source.id}` : source.id,
+        }));
+      })
+    : [];
+  const selectedSource = sourceOptions.find(
+    (item) => item.key === (kind === 'WEBCAM' ? device : asset),
+  );
+  const sourceLabelCounts = new Map<string, number>();
+  for (const { label } of sourceOptions) {
+    sourceLabelCounts.set(label, (sourceLabelCounts.get(label) ?? 0) + 1);
+  }
+  const sourceChoices = sourceOptions.map((item) => (
+    <option key={item.key} value={item.value}>
+      {sourceLabelCounts.get(item.label) === 1 ? item.label : `${item.label} · ${item.host.label}`}
+    </option>
+  ));
+  const routeHost = localSource ? selectedSource?.host : host;
+  const testedHostAvailable = availableHosts.some((entry) => entry.id === testedTarget?.hostId);
+  const testedSourceAvailable =
+    testedHostAvailable && (!localSource || selectedSource?.host.id === testedTarget?.hostId);
+  const canApplyTestedSource = testedSourceAvailable && testedTarget?.applySupported === true;
+
   const isCameraInactive = camera.status === 'INACTIVE';
+  const browserUplinkStatus = useQuery({
+    queryKey: [...setupKey, 'camera-browser-uplink-status', siteId, camera.id],
+    retry: false,
+    enabled: Boolean(siteId && camera.id && !revoked && !hostAccessDenied),
+    queryFn: ({ signal }) =>
+      resolvedBrowserUplinkClient.status(apiUrl, token, siteId, camera.id, signal),
+  });
+
+  const browserUplinkAccessDenied =
+    browserUplinkStatus.error instanceof BrowserCameraUplinkError &&
+    [401, 403].includes(browserUplinkStatus.error.status);
+
+  const scopedBrowserUplinkStatus =
+    !revoked &&
+    !hostAccessDenied &&
+    !browserUplinkAccessDenied &&
+    !browserUplinkStatus.isError &&
+    browserUplinkStatus.data &&
+    browserUplinkStatus.data.siteId.toLowerCase() === siteId.toLowerCase() &&
+    browserUplinkStatus.data.cameraId.toLowerCase() === camera.id.toLowerCase()
+      ? browserUplinkStatus.data
+      : null;
+
+  const browserUplinkSupported = scopedBrowserUplinkStatus?.supported === true;
+  const handleBrowserUplinkRevoked = useCallback(() => {
+    markRevoked();
+    setPassword('');
+    onUnauthorized();
+  }, [markRevoked, onUnauthorized]);
+
+  const browserUplink = useBrowserCameraUplink({
+    apiUrl,
+    token,
+    siteId,
+    cameraId: camera.id,
+    supported: browserUplinkSupported,
+    canWrite: canWrite && !revoked && !hostAccessDenied && !browserUplinkAccessDenied,
+    cameraInactive: isCameraInactive,
+    onRevoked: handleBrowserUplinkRevoked,
+    client: resolvedBrowserUplinkClient,
+    frameEncoder: browserUplinkFrameEncoder,
+  });
 
   const applying = useMutation({
     mutationFn: async () => {
       if (
         isCameraInactive ||
         hosts.isError ||
-        !host?.available ||
         !result ||
         result.sourceKind !== 'LIVE' ||
-        !caps?.applySupported ||
+        !canApplyTestedSource ||
+        !testedTarget ||
         !client.apply ||
         resuming.isPending ||
         now >= Date.parse(result.expiresAt)
@@ -136,11 +238,11 @@ function SourceWorkspace({
         token,
         siteId,
         camera.id,
-        hostId,
+        testedTarget.hostId,
         {
           commandId: crypto.randomUUID(),
           receiptId: result.receiptId,
-          expectedRevision: caps.sourceRevision ?? 0,
+          expectedRevision: testedTarget.sourceRevision,
         },
         new AbortController().signal,
       );
@@ -192,12 +294,42 @@ function SourceWorkspace({
       operation.current.abort?.abort();
     }
   }, [hostAccessDenied]);
-  const supported = kind !== 'BROWSER' && host?.available && caps?.sourceKinds.includes(kind);
+  useEffect(() => {
+    if (
+      browserUplinkAccessDenied &&
+      !hostAccessDenied &&
+      !revoked &&
+      !uplinkAuthFailureNotifiedRef.current
+    ) {
+      uplinkAuthFailureNotifiedRef.current = true;
+      operation.current.version++;
+      operation.current.abort?.abort();
+      markRevoked();
+      setPassword('');
+      onUnauthorized();
+    }
+  }, [browserUplinkAccessDenied, hostAccessDenied, markRevoked, onUnauthorized, revoked]);
+
+  const hasAvailableHost = availableHosts.length > 0;
+  const hasUsableHost = Boolean(!hosts.isPending && !hosts.isError && hasAvailableHost);
+  const showSourcePicker = hasUsableHost || browserUplinkSupported;
+  const effectiveKind: CameraSourceKind | 'BROWSER' =
+    !userSelectedKind && !hasUsableHost && !hosts.isPending && browserUplinkSupported
+      ? 'BROWSER'
+      : kind;
+
+  const supported =
+    effectiveKind !== 'BROWSER' &&
+    (automaticRtsp ||
+      (localSource
+        ? inventoryHosts.some((entry) => entry.capabilities?.sourceKinds.includes(kind))
+        : host?.available && caps?.sourceKinds.includes(effectiveKind)));
   const reset = () => {
     operation.current.version++;
     operation.current.abort?.abort();
     setPending(false);
     setResult(null);
+    setTestedTarget(null);
     setConfirmApply(false);
     setError('');
   };
@@ -209,15 +341,15 @@ function SourceWorkspace({
   };
   const trimmedEndpoint = endpoint.trim();
   const rtspInvalid =
-    kind === 'RTSP' && trimmedEndpoint.length > 0 && !isValidRtspEndpoint(trimmedEndpoint);
+    effectiveKind === 'RTSP' && trimmedEndpoint.length > 0 && !isValidRtspEndpoint(trimmedEndpoint);
   const draft: CameraSourceDraft | null =
-    kind === 'WEBCAM' && device
-      ? { kind, deviceId: device }
-      : kind === 'VIDEO' && asset
-        ? { kind, assetId: asset }
-        : kind === 'RTSP' && trimmedEndpoint && !rtspInvalid
+    effectiveKind === 'WEBCAM' && selectedSource
+      ? { kind: effectiveKind, deviceId: selectedSource.id }
+      : effectiveKind === 'VIDEO' && selectedSource
+        ? { kind: effectiveKind, assetId: selectedSource.id }
+        : effectiveKind === 'RTSP' && trimmedEndpoint && !rtspInvalid
           ? {
-              kind,
+              kind: effectiveKind,
               endpoint: trimmedEndpoint,
               ...(username || password ? { username, password } : {}),
             }
@@ -233,7 +365,7 @@ function SourceWorkspace({
     !resuming.isPending,
   );
   async function test() {
-    if (!canTest || !draft) return;
+    if (!canTest || !draft || (!automaticRtsp && !routeHost)) return;
     applying.reset();
     reset();
     const version = operation.current.version,
@@ -241,18 +373,29 @@ function SourceWorkspace({
     operation.current.abort = abort;
     setPending(true);
     try {
-      const value = await client.probe(
-        apiUrl,
-        token,
-        siteId,
-        camera.id,
-        hostId,
-        draft,
-        abort.signal,
-      );
+      const automatic =
+        automaticRtsp && draft.kind === 'RTSP' && client.probeAutomaticRtsp
+          ? await client.probeAutomaticRtsp(apiUrl, token, siteId, camera.id, draft, abort.signal)
+          : null;
+      const target = automatic
+        ? {
+            hostId: automatic.hostId,
+            sourceRevision: automatic.sourceRevision,
+            applySupported: true,
+          }
+        : routeHost && {
+            hostId: routeHost.id,
+            sourceRevision: routeHost.capabilities?.sourceRevision ?? 0,
+            applySupported: routeHost.capabilities?.applySupported === true,
+          };
+      if (!target) return;
+      const value =
+        automatic?.result ??
+        (await client.probe(apiUrl, token, siteId, camera.id, target.hostId, draft, abort.signal));
       if (operation.current.version !== version || abort.signal.aborted) return;
+      setTestedTarget(target);
       setResult(value);
-      setNow(Date.now());
+      setNow(readNowMs());
     } catch (e) {
       if (operation.current.version !== version || abort.signal.aborted) return;
       const status = e instanceof SourceSetupError ? e.status : undefined;
@@ -267,7 +410,7 @@ function SourceWorkspace({
     }
   }
   const blocked = revoked || !canWrite || applying.isPending || resuming.isPending;
-  if (hostAccessDenied || revoked) {
+  if (hostAccessDenied || browserUplinkAccessDenied || revoked) {
     return (
       <section
         role="alert"
@@ -277,35 +420,50 @@ function SourceWorkspace({
       </section>
     );
   }
-  const activeResult = result && host?.available && !hosts.isError ? result : null;
+  const activeResult = result && testedSourceAvailable && !hosts.isError ? result : null;
   const isExpired = Boolean(activeResult && now >= Date.parse(activeResult.expiresAt));
   const remainingSeconds =
     activeResult && !isExpired
       ? Math.max(1, Math.ceil((Date.parse(activeResult.expiresAt) - now) / 1000))
       : 0;
-  const stage2Tone = pending
-    ? { dot: 'bg-teal-600', text: 'text-teal-900', key: 'cameraSource.stage2Pending' as const }
-    : activeResult
-      ? isExpired
-        ? {
-            dot: 'bg-rose-600',
-            text: 'text-rose-800',
-            key: 'cameraSource.stage2Expired' as const,
-          }
-        : activeResult.sourceKind === 'REPLAY'
-          ? {
-              dot: 'bg-amber-600',
-              text: 'text-amber-900',
-              key: 'cameraSource.stage2Replay' as const,
-            }
-          : {
-              dot: 'bg-emerald-600',
-              text: 'text-emerald-800',
-              key: 'cameraSource.stage2Live' as const,
-            }
-      : error
-        ? { dot: 'bg-rose-600', text: 'text-rose-800', key: 'cameraSource.stage2Error' as const }
-        : { dot: 'bg-slate-400', text: 'text-slate-700', key: 'cameraSource.stage2Idle' as const };
+  const stage2Tone =
+    effectiveKind === 'BROWSER' && browserUplinkSupported && browserUplink.phase === 'uploading'
+      ? {
+          dot: 'bg-teal-600',
+          text: 'text-teal-900',
+          key: 'cameraSource.stage2BrowserUploading' as const,
+        }
+      : pending
+        ? { dot: 'bg-teal-600', text: 'text-teal-900', key: 'cameraSource.stage2Pending' as const }
+        : activeResult
+          ? isExpired
+            ? {
+                dot: 'bg-rose-600',
+                text: 'text-rose-800',
+                key: 'cameraSource.stage2Expired' as const,
+              }
+            : activeResult.sourceKind === 'REPLAY'
+              ? {
+                  dot: 'bg-amber-600',
+                  text: 'text-amber-900',
+                  key: 'cameraSource.stage2Replay' as const,
+                }
+              : {
+                  dot: 'bg-emerald-600',
+                  text: 'text-emerald-800',
+                  key: 'cameraSource.stage2Live' as const,
+                }
+          : error
+            ? {
+                dot: 'bg-rose-600',
+                text: 'text-rose-800',
+                key: 'cameraSource.stage2Error' as const,
+              }
+            : {
+                dot: 'bg-slate-400',
+                text: 'text-slate-700',
+                key: 'cameraSource.stage2Idle' as const,
+              };
   const stage4Status = applying.isSuccess
     ? {
         dot: 'bg-emerald-600',
@@ -352,7 +510,9 @@ function SourceWorkspace({
             aria-hidden="true"
             className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${stage2Tone.dot}`}
           />
-          <span className="min-w-0 break-words [overflow-wrap:anywhere]">{t(stage2Tone.key)}</span>
+          <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+            {t(stage2Tone.key, { count: browserUplink.framesUploaded })}
+          </span>
         </dd>
       </div>
       <div className="min-w-0 px-3.5 py-2.5 space-y-1">
@@ -383,13 +543,11 @@ function SourceWorkspace({
   );
 
   const hasConfiguredHosts = Boolean(hosts.data && hosts.data.length > 0);
-  const hasAvailableHost = availableHosts.length > 0;
-  const hasUsableHost = Boolean(!hosts.isPending && !hosts.isError && hasAvailableHost);
   const allHostsOffline = Boolean(hasConfiguredHosts && !hasAvailableHost);
   const isEmptyHostList = Boolean(!hosts.isPending && !hosts.isError && hosts.data?.length === 0);
   const hasMultipleHosts = (hosts.data?.length ?? 0) > 1;
   const hasMultipleUsableHosts = availableHosts.length > 1;
-  const needsHostSelection = hasMultipleUsableHosts && !hostId;
+  const needsHostSelection = kind === 'RTSP' && hasMultipleUsableHosts && !hostId && !automaticRtsp;
   const unavailableHosts = hosts.data?.filter((entry) => !entry.available) ?? [];
   const allCameraUnbound =
     unavailableHosts.length > 0 &&
@@ -422,33 +580,40 @@ function SourceWorkspace({
         : ('cameraSource.unavailable' as const);
 
   const connectionStatus =
-    hosts.isPending || pending || applying.isPending
+    hosts.isPending || pending || applying.isPending || browserUplink.phase === 'starting'
       ? {
           state: 'checking' as const,
           dot: 'bg-teal-600 animate-pulse',
           pill: 'border-teal-200 bg-teal-50 text-teal-900',
           key: 'cameraSource.statusChecking' as const,
         }
-      : applying.isSuccess
+      : browserUplinkSupported && browserUplink.phase === 'uploading'
         ? {
-            state: 'activation-acknowledged' as const,
+            state: 'browser-uploading' as const,
             dot: 'bg-teal-600',
             pill: 'border-teal-200 bg-teal-50 text-teal-900',
-            key: 'cameraSource.statusConnected' as const,
+            key: 'cameraSource.statusBrowserUploading' as const,
           }
-        : activeResult && !isExpired
+        : applying.isSuccess
           ? {
-              state: 'tested' as const,
-              dot: 'bg-sky-600',
-              pill: 'border-sky-200 bg-sky-50 text-sky-900',
-              key: 'cameraSource.statusTested' as const,
+              state: 'activation-acknowledged' as const,
+              dot: 'bg-teal-600',
+              pill: 'border-teal-200 bg-teal-50 text-teal-900',
+              key: 'cameraSource.statusConnected' as const,
             }
-          : {
-              state: 'not-checked' as const,
-              dot: 'bg-slate-400',
-              pill: 'border-slate-200 bg-slate-50 text-slate-700',
-              key: 'cameraSource.statusNotConnected' as const,
-            };
+          : activeResult && !isExpired
+            ? {
+                state: 'tested' as const,
+                dot: 'bg-sky-600',
+                pill: 'border-sky-200 bg-sky-50 text-sky-900',
+                key: 'cameraSource.statusTested' as const,
+              }
+            : {
+                state: 'not-checked' as const,
+                dot: 'bg-slate-400',
+                pill: 'border-slate-200 bg-slate-50 text-slate-700',
+                key: 'cameraSource.statusNotConnected' as const,
+              };
 
   const hasLiveApplyCta = Boolean(
     activeResult &&
@@ -456,7 +621,7 @@ function SourceWorkspace({
     activeResult.sourceKind === 'LIVE' &&
     !isCameraInactive &&
     !hosts.isError &&
-    caps?.applySupported &&
+    canApplyTestedSource &&
     canWrite &&
     !applying.isSuccess,
   );
@@ -471,12 +636,15 @@ function SourceWorkspace({
   const renderSourceOption = (
     option: CameraSourceKind | 'BROWSER',
     secondary = false,
-    badgeKey?: 'cameraSource.badgeUnavailable' | 'cameraSource.badgeReplay',
+    badgeKey?:
+      | 'cameraSource.badgeUnavailable'
+      | 'cameraSource.badgeBrowserReady'
+      | 'cameraSource.badgeReplay',
   ) => (
     <label
       key={option}
       className={`min-w-0 cursor-pointer rounded-lg border px-2.5 py-1.5 transition-colors focus-within:ring-2 focus-within:ring-[#0F172A] ${
-        kind === option
+        effectiveKind === option
           ? 'border-[#0F172A] bg-slate-50 ring-1 ring-[#0F172A]/10'
           : secondary
             ? 'border-slate-200/90 bg-slate-50/45 hover:border-slate-300 hover:bg-white'
@@ -488,9 +656,13 @@ function SourceWorkspace({
           className="mt-0.5 shrink-0 accent-[#0F172A]"
           type="radio"
           name={`${id}-kind`}
-          checked={kind === option}
+          checked={effectiveKind === option}
           onChange={() =>
             change(() => {
+              if (effectiveKind === 'BROWSER' && option !== 'BROWSER') {
+                void browserUplink.stop('SOURCE_SWITCHED', false);
+              }
+              setUserSelectedKind(true);
               setKind(option);
               setPassword('');
             })
@@ -504,9 +676,11 @@ function SourceWorkspace({
             {badgeKey && (
               <span
                 className={`inline-flex items-center rounded-md border px-1.5 text-[11px] leading-4 font-medium ${
-                  option === 'BROWSER'
-                    ? 'border-amber-200 bg-amber-50/90 text-amber-900'
-                    : 'border-slate-200 bg-white text-slate-600'
+                  badgeKey === 'cameraSource.badgeBrowserReady'
+                    ? 'border-teal-200 bg-teal-50/90 text-teal-900'
+                    : option === 'BROWSER'
+                      ? 'border-amber-200 bg-amber-50/90 text-amber-900'
+                      : 'border-slate-200 bg-white text-slate-600'
                 }`}
               >
                 {t(badgeKey)}
@@ -514,12 +688,159 @@ function SourceWorkspace({
             )}
           </span>
           <span className="block text-xs leading-snug text-slate-600">
-            {t(`cameraSource.${option}Help`)}
+            {t(
+              option === 'BROWSER' && browserUplinkSupported
+                ? 'cameraSource.BROWSERReadyHelp'
+                : `cameraSource.${option}Help`,
+            )}
           </span>
         </span>
       </span>
     </label>
   );
+
+  const physicalHostPrerequisite = hosts.isPending ? (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="camera-source-host-loading"
+      className="flex min-w-0 items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-sm text-slate-700"
+    >
+      <span
+        aria-hidden="true"
+        className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-slate-400"
+      />
+      <p className="min-w-0 leading-relaxed">{t('cameraSource.loading')}</p>
+    </div>
+  ) : hosts.isError ? (
+    <div
+      role="alert"
+      data-testid="camera-source-host-prerequisite"
+      data-host-state="error"
+      className="min-w-0 space-y-3 rounded-xl border border-rose-200 border-l-[3px] border-l-rose-600 bg-rose-50/80 p-4 text-rose-950"
+    >
+      <div className="space-y-1">
+        <h3 className="text-sm font-semibold tracking-tight text-rose-950">
+          {t('cameraSource.hostFetchErrorHeading')}
+        </h3>
+        <p className="max-w-[65ch] text-sm leading-relaxed text-rose-900 break-words">
+          {t('cameraSource.hostFetchError')}
+        </p>
+      </div>
+      <div>
+        <button
+          type="button"
+          className={CAMERA_BUTTON_STYLES.compactSecondary}
+          disabled={hosts.isFetching || pending || applying.isPending}
+          onClick={() => {
+            reset();
+            void refreshHosts();
+          }}
+        >
+          {t(hosts.isFetching ? 'cameraSource.refreshing' : 'cameraSource.retryHosts')}
+        </button>
+      </div>
+    </div>
+  ) : isEmptyHostList ? (
+    <div
+      role="status"
+      data-testid="camera-source-host-prerequisite"
+      data-host-state="empty"
+      className="min-w-0 space-y-3 rounded-xl border border-amber-200/90 border-l-[3px] border-l-amber-600 bg-amber-50/60 p-4 text-amber-950"
+    >
+      <div className="space-y-1">
+        <p className="text-xs font-medium tracking-wide text-amber-900/80">
+          {t('cameraSource.prerequisiteLabel')}
+        </p>
+        <h3 className="text-sm font-semibold tracking-tight text-slate-950">
+          {t('cameraSource.noHostsHeading')}
+        </h3>
+        <p className="max-w-[65ch] text-sm leading-relaxed text-slate-700 break-words">
+          {t('cameraSource.noHosts')}
+        </p>
+      </div>
+      <div>
+        <button
+          type="button"
+          className={CAMERA_BUTTON_STYLES.secondary}
+          disabled={hosts.isFetching || pending || applying.isPending}
+          onClick={() => {
+            reset();
+            void refreshHosts();
+          }}
+        >
+          {t(hosts.isFetching ? 'cameraSource.refreshing' : 'cameraSource.refresh')}
+        </button>
+      </div>
+    </div>
+  ) : allHostsOffline ? (
+    <div
+      role="status"
+      data-testid="camera-source-host-prerequisite"
+      data-host-state={unavailableGate.state}
+      className="min-w-0 space-y-3 rounded-xl border border-amber-200/90 border-l-[3px] border-l-amber-600 bg-amber-50/60 p-4 text-amber-950"
+    >
+      <div className="space-y-1">
+        <p className="text-xs font-medium tracking-wide text-amber-900/80">
+          {t('cameraSource.prerequisiteLabel')}
+        </p>
+        <h3 className="text-sm font-semibold tracking-tight text-slate-950">
+          {t(unavailableGate.headingKey)}
+        </h3>
+        <p
+          data-testid="camera-source-prerequisite-message"
+          className="max-w-[65ch] text-sm leading-relaxed text-slate-700 break-words"
+        >
+          {t(unavailableGate.bodyKey)}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          className={CAMERA_BUTTON_STYLES.secondary}
+          disabled={hosts.isFetching || pending || applying.isPending}
+          onClick={() => {
+            reset();
+            void refreshHosts();
+          }}
+        >
+          {t(hosts.isFetching ? 'cameraSource.refreshing' : 'cameraSource.refresh')}
+        </button>
+      </div>
+      <details
+        data-testid="camera-source-unavailable-details"
+        className="group min-w-0 rounded-lg border border-amber-200/80 bg-white/80 px-3 py-2 text-xs text-slate-700"
+      >
+        <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-md py-0.5 font-medium text-slate-700 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
+          <span>{t('cameraSource.technicalDetailsToggle')}</span>
+          <span
+            aria-hidden="true"
+            className="text-xs text-slate-400 transition-transform duration-150 group-open:rotate-180"
+          >
+            ▾
+          </span>
+        </summary>
+        <ul className="mt-2 space-y-1.5 border-t border-slate-200 pt-2">
+          {unavailableHosts.map((entry) => (
+            <li key={entry.id} className="min-w-0 break-words leading-relaxed">
+              <span className="font-semibold text-slate-900">{entry.label}</span>{' '}
+              <span className="font-mono text-[11px] text-slate-500">({entry.id})</span>
+              {' — '}
+              <span>
+                {t(
+                  entry.reason === 'CAMERA_UNBOUND'
+                    ? 'cameraSource.reasonDetail.CAMERA_UNBOUND'
+                    : entry.reason === 'AGENT_UNAVAILABLE'
+                      ? 'cameraSource.reasonDetail.AGENT_UNAVAILABLE'
+                      : 'cameraSource.reasonDetail.UNKNOWN',
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  ) : null;
 
   return (
     <section
@@ -619,147 +940,8 @@ function SourceWorkspace({
         )}
         {!embedded && stageSummaryList}
 
-        {hosts.isPending ? (
-          <div
-            role="status"
-            aria-live="polite"
-            data-testid="camera-source-host-loading"
-            className="flex min-w-0 items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-sm text-slate-700"
-          >
-            <span
-              aria-hidden="true"
-              className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-slate-400"
-            />
-            <p className="min-w-0 leading-relaxed">{t('cameraSource.loading')}</p>
-          </div>
-        ) : hosts.isError ? (
-          <div
-            role="alert"
-            data-testid="camera-source-host-prerequisite"
-            data-host-state="error"
-            className="min-w-0 space-y-3 rounded-xl border border-rose-200 border-l-[3px] border-l-rose-600 bg-rose-50/80 p-4 text-rose-950"
-          >
-            <div className="space-y-1">
-              <h3 className="text-sm font-semibold tracking-tight text-rose-950">
-                {t('cameraSource.hostFetchErrorHeading')}
-              </h3>
-              <p className="max-w-[65ch] text-sm leading-relaxed text-rose-900 break-words">
-                {t('cameraSource.hostFetchError')}
-              </p>
-            </div>
-            <div>
-              <button
-                type="button"
-                className={CAMERA_BUTTON_STYLES.compactSecondary}
-                disabled={hosts.isFetching || pending || applying.isPending}
-                onClick={() => {
-                  reset();
-                  void refreshHosts();
-                }}
-              >
-                {t(hosts.isFetching ? 'cameraSource.refreshing' : 'cameraSource.retryHosts')}
-              </button>
-            </div>
-          </div>
-        ) : isEmptyHostList ? (
-          <div
-            role="status"
-            data-testid="camera-source-host-prerequisite"
-            data-host-state="empty"
-            className="min-w-0 space-y-3 rounded-xl border border-amber-200/90 border-l-[3px] border-l-amber-600 bg-amber-50/60 p-4 text-amber-950"
-          >
-            <div className="space-y-1">
-              <p className="text-xs font-medium tracking-wide text-amber-900/80">
-                {t('cameraSource.prerequisiteLabel')}
-              </p>
-              <h3 className="text-sm font-semibold tracking-tight text-slate-950">
-                {t('cameraSource.noHostsHeading')}
-              </h3>
-              <p className="max-w-[65ch] text-sm leading-relaxed text-slate-700 break-words">
-                {t('cameraSource.noHosts')}
-              </p>
-            </div>
-            <div>
-              <button
-                type="button"
-                className={CAMERA_BUTTON_STYLES.secondary}
-                disabled={hosts.isFetching || pending || applying.isPending}
-                onClick={() => {
-                  reset();
-                  void refreshHosts();
-                }}
-              >
-                {t(hosts.isFetching ? 'cameraSource.refreshing' : 'cameraSource.refresh')}
-              </button>
-            </div>
-          </div>
-        ) : allHostsOffline ? (
-          <div
-            role="status"
-            data-testid="camera-source-host-prerequisite"
-            data-host-state={unavailableGate.state}
-            className="min-w-0 space-y-3 rounded-xl border border-amber-200/90 border-l-[3px] border-l-amber-600 bg-amber-50/60 p-4 text-amber-950"
-          >
-            <div className="space-y-1">
-              <p className="text-xs font-medium tracking-wide text-amber-900/80">
-                {t('cameraSource.prerequisiteLabel')}
-              </p>
-              <h3 className="text-sm font-semibold tracking-tight text-slate-950">
-                {t(unavailableGate.headingKey)}
-              </h3>
-              <p
-                data-testid="camera-source-prerequisite-message"
-                className="max-w-[65ch] text-sm leading-relaxed text-slate-700 break-words"
-              >
-                {t(unavailableGate.bodyKey)}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                className={CAMERA_BUTTON_STYLES.secondary}
-                disabled={hosts.isFetching || pending || applying.isPending}
-                onClick={() => {
-                  reset();
-                  void refreshHosts();
-                }}
-              >
-                {t(hosts.isFetching ? 'cameraSource.refreshing' : 'cameraSource.refresh')}
-              </button>
-            </div>
-            <details
-              data-testid="camera-source-unavailable-details"
-              className="group min-w-0 rounded-lg border border-amber-200/80 bg-white/80 px-3 py-2 text-xs text-slate-700"
-            >
-              <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-md py-0.5 font-medium text-slate-700 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
-                <span>{t('cameraSource.technicalDetailsToggle')}</span>
-                <span
-                  aria-hidden="true"
-                  className="text-xs text-slate-400 transition-transform duration-150 group-open:rotate-180"
-                >
-                  ▾
-                </span>
-              </summary>
-              <ul className="mt-2 space-y-1.5 border-t border-slate-200 pt-2">
-                {unavailableHosts.map((entry) => (
-                  <li key={entry.id} className="min-w-0 break-words leading-relaxed">
-                    <span className="font-semibold text-slate-900">{entry.label}</span>{' '}
-                    <span className="font-mono text-[11px] text-slate-500">({entry.id})</span>
-                    {' — '}
-                    <span>
-                      {t(
-                        entry.reason === 'CAMERA_UNBOUND'
-                          ? 'cameraSource.reasonDetail.CAMERA_UNBOUND'
-                          : entry.reason === 'AGENT_UNAVAILABLE'
-                            ? 'cameraSource.reasonDetail.AGENT_UNAVAILABLE'
-                            : 'cameraSource.reasonDetail.UNKNOWN',
-                      )}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          </div>
+        {!showSourcePicker ? (
+          physicalHostPrerequisite
         ) : (
           <>
             <fieldset className="min-w-0 space-y-2" disabled={blocked}>
@@ -778,24 +960,43 @@ function SourceWorkspace({
                   {t('cameraSource.groupSecondary')}
                 </p>
                 <div className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {renderSourceOption('BROWSER', true, 'cameraSource.badgeUnavailable')}
+                  {renderSourceOption(
+                    'BROWSER',
+                    !browserUplinkSupported,
+                    browserUplinkSupported
+                      ? 'cameraSource.badgeBrowserReady'
+                      : 'cameraSource.badgeUnavailable',
+                  )}
                   {renderSourceOption('VIDEO', true, 'cameraSource.badgeReplay')}
                 </div>
               </div>
             </fieldset>
-            {kind === 'BROWSER' ? (
-              <div
-                role="status"
-                data-testid="camera-source-browser-unavailable"
-                className="space-y-1 rounded-xl border border-amber-200 border-l-[3px] border-l-amber-600 bg-amber-50/70 px-3.5 py-2.5 text-sm text-amber-950"
-              >
-                <p className="font-semibold text-slate-950">
-                  {t('cameraSource.browserUnavailableHeading')}
-                </p>
-                <p className="max-w-[70ch] text-xs sm:text-sm leading-relaxed text-slate-700">
-                  {t('cameraSource.browserUnavailable')}
-                </p>
-              </div>
+            {effectiveKind === 'BROWSER' ? (
+              browserUplinkSupported ? (
+                <BrowserCameraUplinkPanel
+                  cameraName={camera.name}
+                  canWrite={canWrite}
+                  cameraInactive={isCameraInactive}
+                  disabled={blocked}
+                  controller={browserUplink}
+                  onOpenRegions={onOpenRegions}
+                />
+              ) : (
+                <div
+                  role="status"
+                  data-testid="camera-source-browser-unavailable"
+                  className="space-y-1 rounded-xl border border-amber-200 border-l-[3px] border-l-amber-600 bg-amber-50/70 px-3.5 py-2.5 text-sm text-amber-950"
+                >
+                  <p className="font-semibold text-slate-950">
+                    {t('cameraSource.browserUnavailableHeading')}
+                  </p>
+                  <p className="max-w-[70ch] text-xs sm:text-sm leading-relaxed text-slate-700">
+                    {t('cameraSource.browserUnavailable')}
+                  </p>
+                </div>
+              )
+            ) : !hasUsableHost ? (
+              physicalHostPrerequisite
             ) : (
               <>
                 {needsHostSelection && (
@@ -822,7 +1023,7 @@ function SourceWorkspace({
                     {t(selectedUnavailableKey)}
                   </p>
                 )}
-                {host?.available && caps && caps.applySupported === false && (
+                {(routeHost ?? host)?.capabilities?.applySupported === false && (
                   <p
                     role="status"
                     data-testid="camera-source-test-only-note"
@@ -831,14 +1032,15 @@ function SourceWorkspace({
                     {t('cameraSource.testOnlyNote')}
                   </p>
                 )}
-                {host?.available && !supported && (
-                  <p role="status" className="text-sm text-amber-900">
-                    {t('cameraSource.unsupported')}
-                  </p>
-                )}
+                {(host?.available || (!hostId && localSource && hasAvailableHost)) &&
+                  !supported && (
+                    <p role="status" className="text-sm text-amber-900">
+                      {t('cameraSource.unsupported')}
+                    </p>
+                  )}
                 {supported && (
                   <div className="max-w-3xl space-y-2.5 border-t border-slate-200/80 pt-3">
-                    {kind === 'WEBCAM' && (
+                    {effectiveKind === 'WEBCAM' && (
                       <div className="space-y-1.5">
                         <p
                           data-testid="camera-source-webcam-scope"
@@ -852,18 +1054,21 @@ function SourceWorkspace({
                         <select
                           id={`${id}-device`}
                           className={CAMERA_FIELD_STYLES.input}
-                          value={device}
-                          disabled={blocked || (caps?.webcams.length ?? 0) === 0}
-                          onChange={(e) => change(() => setDevice(e.target.value))}
+                          value={selectedSource?.value ?? ''}
+                          disabled={blocked || sourceOptions.length === 0}
+                          onChange={(e) =>
+                            change(() =>
+                              setDevice(
+                                sourceOptions.find((item) => item.value === e.target.value)?.key ??
+                                  '',
+                              ),
+                            )
+                          }
                         >
                           <option value="">{t('cameraSource.chooseDevice')}</option>
-                          {caps?.webcams.map((d) => (
-                            <option key={d.id} value={d.id}>
-                              {d.label}
-                            </option>
-                          ))}
+                          {sourceChoices}
                         </select>
-                        {host && caps && caps.webcams.length === 0 && (
+                        {sourceOptions.length === 0 && (
                           <p
                             role="status"
                             data-testid="camera-source-empty-devices"
@@ -874,7 +1079,7 @@ function SourceWorkspace({
                         )}
                       </div>
                     )}
-                    {kind === 'VIDEO' && (
+                    {effectiveKind === 'VIDEO' && (
                       <div className="space-y-1.5">
                         <p
                           data-testid="camera-source-video-scope"
@@ -888,18 +1093,21 @@ function SourceWorkspace({
                         <select
                           id={`${id}-asset`}
                           className={CAMERA_FIELD_STYLES.input}
-                          value={asset}
-                          disabled={blocked || (caps?.videos.length ?? 0) === 0}
-                          onChange={(e) => change(() => setAsset(e.target.value))}
+                          value={selectedSource?.value ?? ''}
+                          disabled={blocked || sourceOptions.length === 0}
+                          onChange={(e) =>
+                            change(() =>
+                              setAsset(
+                                sourceOptions.find((item) => item.value === e.target.value)?.key ??
+                                  '',
+                              ),
+                            )
+                          }
                         >
                           <option value="">{t('cameraSource.chooseVideo')}</option>
-                          {caps?.videos.map((d) => (
-                            <option key={d.id} value={d.id}>
-                              {d.label}
-                            </option>
-                          ))}
+                          {sourceChoices}
                         </select>
-                        {host && caps && caps.videos.length === 0 && (
+                        {sourceOptions.length === 0 && (
                           <p
                             role="status"
                             data-testid="camera-source-empty-videos"
@@ -910,7 +1118,7 @@ function SourceWorkspace({
                         )}
                       </div>
                     )}
-                    {kind === 'RTSP' && (
+                    {effectiveKind === 'RTSP' && (
                       <fieldset className="space-y-2.5" disabled={blocked}>
                         <div className="space-y-1">
                           <label htmlFor={`${id}-endpoint`} className={CAMERA_FIELD_STYLES.label}>
@@ -1262,7 +1470,7 @@ function SourceWorkspace({
             )}
             {!isCameraInactive &&
               !hosts.isError &&
-              caps?.applySupported &&
+              canApplyTestedSource &&
               canWrite &&
               activeResult.sourceKind === 'LIVE' &&
               !applying.isSuccess && (
