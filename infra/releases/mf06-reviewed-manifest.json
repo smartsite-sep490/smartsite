@@ -1684,7 +1684,7 @@
         "methodBodySha256": "f94831af022aa9175446ea1ef01c1a4060a482b8028a0ccfcd64b160eceea343",
         "classification": "OUTSIDE_MASK",
         "rationale": "recordNoScheduleDenial hashes notification ID; read/readAll/deleteRead/delete UPDATE user_notification only; scope predicates read authority.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in infra/releases/README.md; no authority-state writes added.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in PR #422; no authority-state writes added.",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
@@ -1694,7 +1694,7 @@
         "methodBodySha256": "718437bdd4c744dedd9a6dc88a4076553b62ca24bba4d286e0ba554f80518634",
         "classification": "OUTSIDE_MASK",
         "rationale": "recordNoScheduleDenial hashes notification ID; read/readAll/deleteRead/delete UPDATE user_notification only; scope predicates read authority.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in infra/releases/README.md; no authority-state writes added.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in PR #422; no authority-state writes added.",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
@@ -1704,7 +1704,7 @@
         "methodBodySha256": "bf37d8dc547e9352bea48f14901ff5b30df36fef8843215458372bc214fcd0e6",
         "classification": "OUTSIDE_MASK",
         "rationale": "recordNoScheduleDenial hashes notification ID; read/readAll/deleteRead/delete UPDATE user_notification only; scope predicates read authority.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in infra/releases/README.md; no authority-state writes added.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in PR #422; no authority-state writes added.",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
@@ -1714,7 +1714,7 @@
         "methodBodySha256": "84e9d215f7b30d0aab7aebb1f4741eabbca904f37445b80526922a25d3dd5468",
         "classification": "OUTSIDE_MASK",
         "rationale": "recordNoScheduleDenial hashes notification ID; read/readAll/deleteRead/delete UPDATE user_notification only; scope predicates read authority.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in infra/releases/README.md; no authority-state writes added.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in PR #422; no authority-state writes added.",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
@@ -1724,7 +1724,7 @@
         "methodBodySha256": "a23efc70b1a225353d4c22be2276f6efe46efb390990b174f2b6b3a6bae699c8",
         "classification": "OUTSIDE_MASK",
         "rationale": "recordNoScheduleDenial hashes notification ID; read/readAll/deleteRead/delete UPDATE user_notification only; scope predicates read authority.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in infra/releases/README.md; no authority-state writes added.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in PR #422; no authority-state writes added.",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
