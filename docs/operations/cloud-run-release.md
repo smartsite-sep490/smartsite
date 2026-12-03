@@ -60,3 +60,19 @@ readiness and refuses superseded builds. Other environment settings are preserve
 The artifact manifest still pins full reviewed bytes. Separating artifact identity
 from authority compatibility requires a separate reviewed protocol; this release
 change does not reinterpret or weaken historical authorization.
+
+## Frontend PRs carrying an old manifest
+
+The `MF06 manifest reconcile` workflow handles open same-repository PRs targeting
+Main when every other changed path belongs to Web, Mobile, documentation or the
+root README. It copies the exact current Main manifest and merges Main into the
+feature branch without rewriting its history. Backend, contract, dependency and
+tooling changes retain their normal release review. Conflicts stop the operation
+without discarding feature code.
+
+The privileged workflow runs only the helper checked out from trusted Main. It
+never builds or executes PR code. The manifest commit uses an expected-head check
+to reject concurrent branch changes. It dispatches the ordinary read-only
+repository/application workflows after repair; their checks must still pass.
+For a failed dispatch, rerun the reconciliation workflow with the PR number and
+current head SHA. This does not authorize merging or deploying the PR.
