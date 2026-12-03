@@ -56,7 +56,7 @@ export const MONITOR_READABILITY_EN = {
     'Native browser camera fallback only (no AI boxes on native video). Switches automatically to Live AI once matched frames arrive.',
   'monitor.liveHint.connecting':
     'Connecting to live AI stream; no AI overlays until aligned live frames arrive.',
-  'monitor.liveHint.synced': 'Continuous live video with matched pixel-free AI overlays.',
+  'monitor.liveHint.synced': 'Image and AI results use the same captured frame.',
   'monitor.liveHint.lag':
     'Live video stays smooth; moving boxes resume when AI catches up. Open AI snapshot for the latest analyzed frame.',
   'monitor.liveHint.pending':
@@ -150,7 +150,7 @@ export const MONITOR_READABILITY_VI: Record<MonitorReadabilityKey, string> = {
     'Chỉ là luồng dự phòng từ trình duyệt (không vẽ khung AI lên video gốc). Sẽ tự chuyển sang Video trực tiếp kèm AI khi có khung khớp.',
   'monitor.liveHint.connecting':
     'Đang kết nối luồng trực tiếp kèm AI; chưa hiển thị lớp phủ AI cho đến khi nhận được khung khớp.',
-  'monitor.liveHint.synced': 'Video trực tiếp mượt kèm lớp phủ AI đã khớp khung hình.',
+  'monitor.liveHint.synced': 'Hình ảnh và kết quả AI được đồng bộ theo cùng khung hình.',
   'monitor.liveHint.lag':
     'Video vẫn phát mượt; khung di chuyển sẽ hiện lại khi AI bắt kịp. Mở Ảnh phân tích AI để xem khung mới nhất.',
   'monitor.liveHint.pending':

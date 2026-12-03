@@ -9,12 +9,12 @@ import type { CameraResponse } from '@smartsite/contracts/management';
 import { formatClockTime } from '../cameras/monitoringUtils';
 import { useScopedCameraPreview } from '../cameras/useScopedCameraPreview';
 import { useScopedCameraMedia } from '../cameras/useScopedCameraMedia';
-import { useScopedRecordedVideo } from '../cameras/useScopedRecordedVideo';
 import { ScopedRealtimePreviewCanvas } from '../cameras/ScopedRealtimePreviewCanvas';
 import { RawCameraMediaCanvas } from '../cameras/RawCameraMediaCanvas';
 import { LocalBrowserMediaPreview } from '../cameras/LocalBrowserMediaPreview';
 import { resolveLiveOverlayAlignment } from '../cameras/liveOverlayAlignment';
 import {
+  SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES,
   toScopedOverlayMetadataPreview,
   type ScopedDecodedPreview,
 } from '../cameras/scopedRealtimePreview';
@@ -41,28 +41,28 @@ registerFeatureCatalog({
     'focus.context.site': 'Site',
     'focus.ai': 'AI snapshot',
     'focus.live': 'Live source video',
-    'focus.recorded': 'Recorded source video',
     'focus.views': 'Camera view',
     'focus.loading': 'Connecting…',
     'focus.unavailable': 'This source is unavailable.',
     'focus.retry': 'Retry',
-    'focus.rawHint':
-      'Source video has no AI overlays. Use AI snapshot to inspect an analyzed frame.',
     'focus.paused': 'Camera media is disabled while AI work is paused.',
+    'focus.supplementalObjects.label': 'Show PPE objects',
+    'focus.supplementalObjects.title':
+      'Show detected PPE object boxes (observation only; not a violation, compliance, or anchorage confirmation)',
   },
   vi: {
     'focus.context.camera': 'Camera',
     'focus.context.site': 'Công trường',
     'focus.ai': 'Ảnh phân tích AI',
     'focus.live': 'Video trực tiếp',
-    'focus.recorded': 'Video đã ghi',
     'focus.views': 'Chế độ camera',
     'focus.loading': 'Đang kết nối…',
     'focus.unavailable': 'Nguồn này chưa khả dụng.',
     'focus.retry': 'Thử lại',
-    'focus.rawHint':
-      'Video nguồn không vẽ kết quả AI. Chọn ảnh phân tích để xem đúng frame đã nhận diện.',
     'focus.paused': 'Đang tạm dừng tác vụ AI; xem camera đã tắt.',
+    'focus.supplementalObjects.label': 'Hiện vật thể PPE',
+    'focus.supplementalObjects.title':
+      'Hiển thị khung vật thể PPE phát hiện được (chỉ quan sát vật thể; không phải vi phạm hay xác nhận đeo/móc đúng)',
   },
 });
 
@@ -77,6 +77,8 @@ interface Props {
   camera: CameraResponse;
   aiPaused: boolean;
   observationMode?: 'ppe' | 'zone';
+  showModelObjects?: boolean;
+  onToggleModelObjects?: () => void;
   onExitFocus?: () => void;
   onOpenEvidence?: () => void;
   onTransportChoice?: () => void;
@@ -141,6 +143,8 @@ export function FocusedCameraMedia({
   camera,
   aiPaused,
   observationMode = 'ppe',
+  showModelObjects,
+  onToggleModelObjects,
   siteCode,
   siteName,
   onExitFocus,
@@ -158,7 +162,12 @@ export function FocusedCameraMedia({
     queryClient && typeof scope.client?.getCameraObservationZones === 'function',
   );
   const [zonesErrorStatus, setZonesErrorStatus] = useState<number | null>(null);
-  const [mode, setMode] = useState<'live' | 'ai' | 'recorded'>('live');
+  const [mode, setMode] = useState<'live' | 'ai'>('live');
+  const [internalShowModelObjects, setInternalShowModelObjects] = useState(true);
+  const effectiveShowModelObjects = showModelObjects ?? internalShowModelObjects;
+  const handleToggleModelObjects =
+    onToggleModelObjects ?? (() => setInternalShowModelObjects((prev) => !prev));
+  const showSupplementalObjectsOverlay = observationMode === 'ppe' && effectiveShowModelObjects;
   const options = { ...scope, cameraId: camera.id, cameraExternalId: camera.externalId };
 
   // Capturing-browser native MediaStream is ONLY a labeled fallback while waiting for
@@ -196,24 +205,25 @@ export function FocusedCameraMedia({
     isLive: mode === 'live',
     overlayMetadataVersion: CAMERA_OVERLAY_METADATA_VERSION,
   });
-  const recorded = useScopedRecordedVideo({
-    ...options,
-    enabled: !aiPaused && mode === 'recorded',
-    isRecorded: mode === 'recorded',
-  });
-  const current = mode === 'ai' ? snapshot : mode === 'live' ? raw : recorded;
+  const current = mode === 'ai' ? snapshot : raw;
   const effectiveErrorStatus =
     current.errorStatus === 401 || zonesErrorStatus === 401 ? 401 : (current.errorStatus ?? null);
   const denied = [401, 403, 404].includes(effectiveErrorStatus ?? 0);
 
+  const matchedPresentation = raw.matchedPresentation ?? null;
+  const isPresentationLatched = Boolean(raw.hasMatchedPresentation);
+  const fallbackLiveImage = isPresentationLatched ? null : raw.image;
+  const fallbackLiveFrame = isPresentationLatched ? null : raw.frame;
+  const presentationOverlayMetadata = matchedPresentation?.overlayMetadata ?? raw.overlayMetadata;
   const liveOverlayFrame = useMemo(
-    () => (raw.overlayMetadata ? toScopedOverlayMetadataPreview(raw.overlayMetadata) : null),
-    [raw.overlayMetadata],
+    () =>
+      presentationOverlayMetadata
+        ? toScopedOverlayMetadataPreview(presentationOverlayMetadata)
+        : null,
+    [presentationOverlayMetadata],
   );
-  const liveOverlayCandidates = useMemo(
-    () => (raw.overlayCandidates ?? []).map(toScopedOverlayMetadataPreview),
-    [raw.overlayCandidates],
-  );
+  const presentationImage = matchedPresentation?.image ?? fallbackLiveImage;
+  const presentationFrame = matchedPresentation?.frame ?? fallbackLiveFrame;
   const overlayAlignment = useMemo(
     () =>
       resolveLiveOverlayAlignment({
@@ -221,11 +231,11 @@ export function FocusedCameraMedia({
         observationMode,
         expectedCameraExternalId: camera.externalId,
         rawStatus: raw.status,
-        rawImage: raw.image,
-        rawFrame: raw.frame,
+        rawImage: presentationImage,
+        rawFrame: presentationFrame,
         preview: null,
         overlayMetadata: liveOverlayFrame,
-        candidatePreviews: liveOverlayCandidates,
+        candidatePreviews: matchedPresentation && liveOverlayFrame ? [liveOverlayFrame] : [],
         previewSourceKind: liveOverlayFrame ? 'LIVE' : null,
         previewStatus: liveOverlayFrame
           ? 'LIVE'
@@ -234,6 +244,10 @@ export function FocusedCameraMedia({
             : 'UNAVAILABLE',
         previewErrorStatus: effectiveErrorStatus,
         previewIsLoading: raw.status === 'CONNECTING',
+        maxMovingLagMs: 0,
+        maxPreviewAheadMs: 0,
+        allowApproximate: false,
+        forbidMovingOverlay: !matchedPresentation,
         geometryRevisionStale: zonesErrorStatus === 409,
       }),
     [
@@ -241,18 +255,22 @@ export function FocusedCameraMedia({
       observationMode,
       camera.externalId,
       raw.status,
-      raw.image,
-      raw.frame,
+      presentationImage,
+      presentationFrame,
       liveOverlayFrame,
-      liveOverlayCandidates,
+      matchedPresentation,
       effectiveErrorStatus,
       zonesErrorStatus,
     ],
   );
-  const rawReady = !aiPaused && mode === 'live' && Boolean(raw.image);
+  const hasAlignedLiveOverlay =
+    !aiPaused && mode === 'live' && overlayAlignment.status === 'ALIGNED_EXACT';
+  const displayLiveImage = hasAlignedLiveOverlay ? presentationImage : fallbackLiveImage;
+  const displayLiveFrame = hasAlignedLiveOverlay ? presentationFrame : fallbackLiveFrame;
+  const rawReady = !aiPaused && mode === 'live' && Boolean(displayLiveImage);
   const rawHasAiMultiplexed = Boolean(
     rawReady &&
-    (overlayAlignment.overlay !== null ||
+    (hasAlignedLiveOverlay ||
       overlayAlignment.staticGeometry !== null ||
       overlayAlignment.status === 'STALE_TIME_ALIGNMENT' ||
       overlayAlignment.status === 'PREVIEW_AHEAD_OF_RAW'),
@@ -265,35 +283,33 @@ export function FocusedCameraMedia({
     localBrowserStream &&
     !denied &&
     effectiveErrorStatus !== 429 &&
-    !rawHasAiMultiplexed,
+    !rawHasAiMultiplexed &&
+    !isPresentationLatched,
   );
+  const hasVisibleAlignedLiveOverlay = hasAlignedLiveOverlay && !showLocalFallback;
   const pending =
     mode === 'ai'
       ? snapshot.isLoading
-      : mode === 'live'
-        ? !showLocalFallback && raw.status === 'CONNECTING'
-        : recorded.isLoading;
+      : !showLocalFallback &&
+        (raw.status === 'CONNECTING' ||
+          (isPresentationLatched && !hasAlignedLiveOverlay && raw.status === 'LIVE'));
   const present =
     !aiPaused &&
-    (mode === 'ai'
-      ? !!snapshot.preview
-      : mode === 'live'
-        ? showLocalFallback || Boolean(raw.image)
-        : !!recorded.videoUrl);
-  const hasAlignedLiveOverlay =
-    !aiPaused && mode === 'live' && !showLocalFallback && overlayAlignment.overlay !== null;
+    (mode === 'ai' ? !!snapshot.preview : showLocalFallback || Boolean(displayLiveImage));
   const liveOverlayWithheldForLag =
     !aiPaused &&
     mode === 'live' &&
     !showLocalFallback &&
     rawReady &&
-    (overlayAlignment.status === 'STALE_TIME_ALIGNMENT' ||
+    ((overlayAlignment.status === 'STALE_TIME_ALIGNMENT' &&
+      (overlayAlignment.timeDeltaMs ?? 0) > 0) ||
       overlayAlignment.status === 'PREVIEW_AHEAD_OF_RAW');
   const liveAlignedPreview = useMemo<ScopedDecodedPreview | null>(() => {
-    const matchedOverlay = overlayAlignment.overlay;
-    if (!hasAlignedLiveOverlay || !raw.image || !matchedOverlay) return null;
+    const matchedOverlay =
+      overlayAlignment.status === 'ALIGNED_EXACT' ? overlayAlignment.overlay : null;
+    if (!hasVisibleAlignedLiveOverlay || !displayLiveImage || !matchedOverlay) return null;
     return {
-      image: raw.image,
+      image: displayLiveImage,
       frame: {
         cameraExternalId: matchedOverlay.cameraExternalId,
         sessionId: matchedOverlay.sessionId,
@@ -301,25 +317,19 @@ export function FocusedCameraMedia({
         capturedAt: matchedOverlay.capturedAt,
         width: matchedOverlay.width,
         height: matchedOverlay.height,
-        imageDataUrl: raw.frame?.imageDataUrl ?? '',
+        imageDataUrl: displayLiveFrame?.imageDataUrl ?? '',
         zoneAnchor: matchedOverlay.zoneAnchor,
         zonePolygons: matchedOverlay.zonePolygons,
         detections: [...matchedOverlay.detections],
         zoneDetections: [...matchedOverlay.zoneDetections],
-        ...(liveOverlayFrame &&
-        liveOverlayFrame.sessionId === matchedOverlay.sessionId &&
-        liveOverlayFrame.sequenceNumber === matchedOverlay.sequenceNumber &&
-        liveOverlayFrame.modelObjects
-          ? { modelObjects: liveOverlayFrame.modelObjects }
-          : {}),
+        ...(matchedOverlay.modelObjects ? { modelObjects: matchedOverlay.modelObjects } : {}),
       },
     };
   }, [
-    hasAlignedLiveOverlay,
-    raw.image,
-    raw.frame?.imageDataUrl,
-    overlayAlignment.overlay,
-    liveOverlayFrame,
+    hasVisibleAlignedLiveOverlay,
+    displayLiveImage,
+    displayLiveFrame?.imageDataUrl,
+    overlayAlignment,
   ]);
 
   const aiStatus =
@@ -339,29 +349,31 @@ export function FocusedCameraMedia({
   const displayedAiSourceKind = !aiPaused
     ? mode === 'ai'
       ? (snapshot.sourceKind ?? null)
-      : hasAlignedLiveOverlay
-        ? (raw.overlayMetadata?.sourceKind ?? 'LIVE')
+      : hasVisibleAlignedLiveOverlay
+        ? (matchedPresentation?.overlayMetadata.sourceKind ??
+          raw.overlayMetadata?.sourceKind ??
+          'LIVE')
         : null
     : null;
   const displayedAiCapturedAt = !aiPaused
     ? mode === 'ai'
       ? (snapshot.capturedAt ?? snapshot.preview?.frame?.capturedAt ?? null)
-      : hasAlignedLiveOverlay
-        ? (overlayAlignment.overlay?.capturedAt ?? raw.frame?.capturedAt ?? null)
+      : hasVisibleAlignedLiveOverlay
+        ? (overlayAlignment.overlay?.capturedAt ?? displayLiveFrame?.capturedAt ?? null)
         : null
     : null;
   const detectionsCount =
     mode === 'ai'
       ? (snapshot.preview?.frame?.detections?.length ?? 0)
-      : hasAlignedLiveOverlay
+      : hasVisibleAlignedLiveOverlay
         ? (overlayAlignment.overlay?.detections.length ?? 0)
         : 0;
   const isNonSnapshotMode = !aiPaused && mode !== 'ai';
-  const isRawWithoutAi =
-    !aiPaused && (mode === 'recorded' || (mode === 'live' && !hasAlignedLiveOverlay));
+  const isRawWithoutAi = !aiPaused && mode === 'live' && !hasVisibleAlignedLiveOverlay;
   const telemetry = resolveMonitorTelemetryState({
     isAiPaused: aiPaused,
-    hasActiveAiPreview: (mode === 'ai' && Boolean(snapshot.preview)) || hasAlignedLiveOverlay,
+    hasActiveAiPreview:
+      (mode === 'ai' && Boolean(snapshot.preview)) || hasVisibleAlignedLiveOverlay,
     detectionsCount,
     status: pending ? 'CONNECTING' : aiStatus,
     errorStatus: effectiveErrorStatus,
@@ -413,11 +425,9 @@ export function FocusedCameraMedia({
   const capturedIso =
     mode === 'ai'
       ? (snapshot.capturedAt ?? snapshot.preview?.frame?.capturedAt ?? null)
-      : mode === 'live'
-        ? showLocalFallback
-          ? (browserCapture?.controller.lastAcceptedAt ?? null)
-          : (raw.frame?.capturedAt ?? null)
-        : null;
+      : showLocalFallback
+        ? (browserCapture?.controller.lastAcceptedAt ?? null)
+        : (displayLiveFrame?.capturedAt ?? null);
   const parsedCaptured = capturedIso ? new Date(capturedIso) : null;
   const formattedTime =
     parsedCaptured && !Number.isNaN(parsedCaptured.getTime())
@@ -439,7 +449,7 @@ export function FocusedCameraMedia({
   const isLiveBadge =
     !aiPaused &&
     present &&
-    ((mode === 'ai' && snapshot.sourceKind !== 'REPLAY') || hasAlignedLiveOverlay);
+    ((mode === 'ai' && snapshot.sourceKind !== 'REPLAY') || hasVisibleAlignedLiveOverlay);
   const isReplayBadge =
     !aiPaused && !isNonSnapshotMode && present && snapshot.sourceKind === 'REPLAY';
 
@@ -447,30 +457,21 @@ export function FocusedCameraMedia({
     ? rawUnavailable
       ? trMonitor('monitor.state.liveLocalNoAi')
       : trMonitor('monitor.state.liveLocalCamera')
-    : overlayAlignment.status === 'ALIGNED_EXACT'
+    : hasVisibleAlignedLiveOverlay
       ? trMonitor('monitor.state.liveSynced')
-      : overlayAlignment.status === 'ALIGNED_APPROXIMATE'
-        ? trMonitor('monitor.state.liveApprox', {
-            lagMs: Math.max(1, Math.round(overlayAlignment.timeDeltaMs)),
-          })
-        : liveOverlayWithheldForLag
-          ? trMonitor('monitor.state.liveOverlayPausedLag')
-          : mode === 'live'
-            ? trMonitor('monitor.state.livePendingAi')
-            : trMonitor('monitor.state.rawNoAi');
+      : liveOverlayWithheldForLag
+        ? trMonitor('monitor.state.liveOverlayPausedLag')
+        : trMonitor('monitor.state.livePendingAi');
 
-  const liveHintText =
-    mode === 'recorded'
-      ? t('focus.rawHint')
-      : showLocalFallback
-        ? trMonitor('monitor.liveHint.local')
-        : hasAlignedLiveOverlay
-          ? trMonitor('monitor.liveHint.synced')
-          : liveOverlayWithheldForLag
-            ? trMonitor('monitor.liveHint.lag')
-            : present
-              ? trMonitor('monitor.liveHint.pending')
-              : trMonitor('monitor.liveHint.connecting');
+  const liveHintText = showLocalFallback
+    ? trMonitor('monitor.liveHint.local')
+    : hasVisibleAlignedLiveOverlay
+      ? trMonitor('monitor.liveHint.synced')
+      : liveOverlayWithheldForLag
+        ? trMonitor('monitor.liveHint.lag')
+        : present
+          ? trMonitor('monitor.liveHint.pending')
+          : trMonitor('monitor.liveHint.connecting');
 
   return (
     <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#0B0F17] text-white shadow-2xs">
@@ -539,7 +540,7 @@ export function FocusedCameraMedia({
             aria-label={t('focus.views')}
             className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1 rounded-lg border border-white/15 bg-slate-900 p-0.5"
           >
-            {(['live', 'ai', 'recorded'] as const).map((view) => (
+            {(['live', 'ai'] as const).map((view) => (
               <button
                 key={view}
                 type="button"
@@ -554,6 +555,25 @@ export function FocusedCameraMedia({
               </button>
             ))}
           </div>
+          {observationMode === 'ppe' && (
+            <button
+              type="button"
+              data-testid="focused-supplemental-objects-toggle"
+              aria-pressed={effectiveShowModelObjects}
+              title={t('focus.supplementalObjects.title')}
+              aria-label={`${t('focus.supplementalObjects.label')} — ${t('focus.supplementalObjects.title')}`}
+              onClick={handleToggleModelObjects}
+              className="inline-flex min-h-9 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-white/20 bg-white/5 px-2.5 py-1.5 text-xs sm:text-sm font-medium text-slate-200 whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white aria-pressed:border-sky-400/70 aria-pressed:bg-sky-500/20 aria-pressed:font-semibold aria-pressed:text-sky-100 cursor-pointer"
+            >
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  effectiveShowModelObjects ? 'bg-sky-400' : 'bg-slate-500'
+                }`}
+              />
+              <span>{t('focus.supplementalObjects.label')}</span>
+            </button>
+          )}
           {onOpenEvidence && (
             <button
               type="button"
@@ -592,6 +612,11 @@ export function FocusedCameraMedia({
           <ScopedRealtimePreviewCanvas
             preview={snapshot.preview}
             mode={observationMode}
+            showModelObjects={showSupplementalObjectsOverlay}
+            filterClasses={
+              observationMode === 'ppe' ? SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES : undefined
+            }
+            modelObjectMode={observationMode === 'ppe' ? 'supplemental-positive' : undefined}
             hideFrameDetailsOverlay
           />
         )}
@@ -603,21 +628,16 @@ export function FocusedCameraMedia({
         )}
         {!aiPaused && mode === 'live' && !showLocalFallback && (
           <RawCameraMediaCanvas
-            image={raw.image}
-            frame={raw.frame}
+            image={displayLiveImage}
+            frame={displayLiveFrame}
             staticGeometry={overlayAlignment.staticGeometry}
-            alignedOverlay={overlayAlignment.overlay}
+            alignedOverlay={hasVisibleAlignedLiveOverlay ? overlayAlignment.overlay : null}
             overlayStatus={overlayAlignment.status}
             observationMode={observationMode}
-          />
-        )}
-        {!aiPaused && mode === 'recorded' && recorded.videoUrl && (
-          <video
-            key={recorded.videoUrl}
-            src={recorded.videoUrl}
-            controls
-            playsInline
-            className="h-full w-full object-contain"
+            showModelObjects={showSupplementalObjectsOverlay}
+            filterClasses={
+              observationMode === 'ppe' ? SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES : undefined
+            }
           />
         )}
         {!present && (
@@ -672,17 +692,15 @@ export function FocusedCameraMedia({
                         ? rawUnavailable
                           ? trMonitor('monitor.people.liveLocalNoAi')
                           : trMonitor('monitor.people.liveLocalSeparateAi')
-                        : mode === 'live'
-                          ? !present
-                            ? pending
-                              ? trMonitor('monitor.people.connecting')
-                              : trMonitor('monitor.people.unavailable')
-                            : liveOverlayWithheldForLag
-                              ? trMonitor('monitor.people.liveOverlayLag', {
-                                  lagMs: Math.max(1, Math.round(overlayAlignment.timeDeltaMs ?? 0)),
-                                })
-                              : trMonitor('monitor.people.liveAwaitingAi')
-                          : trMonitor('monitor.people.rawMode')
+                        : !present
+                          ? pending
+                            ? trMonitor('monitor.people.connecting')
+                            : trMonitor('monitor.people.unavailable')
+                          : liveOverlayWithheldForLag
+                            ? trMonitor('monitor.people.liveOverlayLag', {
+                                lagMs: Math.max(1, Math.round(overlayAlignment.timeDeltaMs ?? 0)),
+                              })
+                            : trMonitor('monitor.people.liveAwaitingAi')
                       : telemetry.peopleState.kind === 'CONNECTING'
                         ? trMonitor('monitor.people.connecting')
                         : trMonitor('monitor.people.unavailable')}

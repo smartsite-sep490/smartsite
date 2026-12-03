@@ -42,6 +42,9 @@ registerFeatureCatalog({
     'monitor.loaded': '{loaded} loaded / {total} reported',
     'monitor.hint':
       'Choose a Site, then select or enlarge a camera. Saved findings are reviewed in safety records.',
+    'monitor.supplementalObjects.label': 'Show PPE objects',
+    'monitor.supplementalObjects.title':
+      'Show detected PPE object boxes (observation only; not a violation, compliance, or anchorage confirmation)',
   },
   vi: {
     'monitor.title': 'Giám sát bảo hộ',
@@ -68,6 +71,9 @@ registerFeatureCatalog({
     'monitor.loaded': 'Đã tải {loaded} / tổng báo về {total}',
     'monitor.hint':
       'Chọn công trường rồi chọn hoặc phóng to camera. Xem các phát hiện đã lưu tại hồ sơ an toàn.',
+    'monitor.supplementalObjects.label': 'Hiện vật thể PPE',
+    'monitor.supplementalObjects.title':
+      'Hiển thị khung vật thể PPE phát hiện được (chỉ quan sát vật thể; không phải vi phạm hay xác nhận đeo/móc đúng)',
   },
 });
 
@@ -552,6 +558,11 @@ function CameraScope({
     [scope, site.id, updateScopeState],
   );
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showSupplementalObjects, setShowSupplementalObjects] = useState(true);
+  const toggleSupplementalObjects = useCallback(
+    () => setShowSupplementalObjects((prev) => !prev),
+    [],
+  );
   const container = useRef<HTMLDivElement>(null);
   const fullscreenBtnRef = useRef<HTMLButtonElement>(null);
   const fullscreenExitBtnRef = useRef<HTMLButtonElement>(null);
@@ -670,7 +681,7 @@ function CameraScope({
     siteName: site.name,
     enabled: !aiPaused,
     isAiWorkPaused: aiPaused,
-    showModelObjects: false,
+    showModelObjects: showSupplementalObjects,
   };
 
   return (
@@ -748,6 +759,25 @@ function CameraScope({
             >
               {isFullscreen ? trMonitor('monitor.layout.exitFullscreen') : t('monitor.fullscreen')}
             </button>
+            {!focus && (
+              <button
+                type="button"
+                data-testid="monitor-supplemental-objects-toggle"
+                aria-pressed={showSupplementalObjects}
+                title={t('monitor.supplementalObjects.title')}
+                aria-label={`${t('monitor.supplementalObjects.label')} — ${t('monitor.supplementalObjects.title')}`}
+                onClick={toggleSupplementalObjects}
+                className="inline-flex min-h-10 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 aria-pressed:border-sky-600 aria-pressed:bg-sky-50 aria-pressed:font-semibold aria-pressed:text-sky-950 cursor-pointer"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    showSupplementalObjects ? 'bg-sky-500' : 'bg-slate-400'
+                  }`}
+                />
+                <span>{t('monitor.supplementalObjects.label')}</span>
+              </button>
+            )}
           </div>
         )}
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:ml-auto">
@@ -980,6 +1010,8 @@ function CameraScope({
               siteName={site.name}
               camera={selected}
               aiPaused={!!aiPaused}
+              showModelObjects={showSupplementalObjects}
+              onToggleModelObjects={toggleSupplementalObjects}
               onOpenEvidence={
                 canViewSafetyRecords ? () => setEvidenceCameraId(selected.id) : undefined
               }

@@ -2,10 +2,12 @@ import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { translate as tr } from '../../i18n';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
+import { paintModelObjectOverlays } from './canvasOverlayPainter';
 import { registerScopedPreviewCanvasCatalog } from './scoped-preview-canvas-catalog';
 import {
-  POSITIVE_PPE_OBJECT_CLASSES,
-  NEGATIVE_PPE_OBJECT_CLASSES,
+  filterModelObjectDetections,
+  formatModelObjectLabel,
+  isSupplementalPositiveFilter,
   type ScopedDecodedPreview,
   type ScopedPreviewDetection,
 } from './scopedRealtimePreview';
@@ -23,6 +25,7 @@ export interface ScopedRealtimePreviewCanvasProps {
   mode: 'ppe' | 'zone';
   showModelObjects?: boolean;
   filterClasses?: readonly string[];
+  modelObjectMode?: 'all' | 'supplemental-positive';
   hideFrameDetailsOverlay?: boolean;
 }
 
@@ -31,6 +34,7 @@ export function ScopedRealtimePreviewCanvas({
   mode,
   showModelObjects = false,
   filterClasses,
+  modelObjectMode,
   hideFrameDetailsOverlay = false,
 }: ScopedRealtimePreviewCanvasProps) {
   registerScopedPreviewCanvasCatalog();
@@ -39,6 +43,13 @@ export function ScopedRealtimePreviewCanvas({
     ? 'vi'
     : 'en';
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const shouldPaintModelObjects = Boolean(showModelObjects);
+  const effectiveSupplementalOnly =
+    modelObjectMode === 'supplemental-positive'
+      ? true
+      : modelObjectMode === 'all'
+        ? false
+        : isSupplementalPositiveFilter(filterClasses);
 
   // Accessible current-frame text list derived synchronously for screen readers & semantic DOM
   const detections = useMemo(
@@ -59,14 +70,33 @@ export function ScopedRealtimePreviewCanvas({
   }, [detections, mode, t, language]);
 
   const accessibleModelObjects = useMemo(() => {
-    if (!preview.frame.modelObjects?.detections.length) return [];
-    return preview.frame.modelObjects.detections.map((obj) =>
-      t('ppe.previewCanvas.experimentalObjectSummary', {
-        className: obj.className,
-        confidence: Math.round(obj.confidence * 100),
-      }),
-    );
-  }, [preview.frame.modelObjects, t]);
+    if (mode !== 'ppe' || !shouldPaintModelObjects) {
+      return [];
+    }
+    const filtered = filterModelObjectDetections(preview.frame.modelObjects, {
+      filterClasses,
+      supplementalPositiveOnly: effectiveSupplementalOnly,
+    });
+    if (filtered.length === 0) return [];
+    return filtered.map((obj) => {
+      const confidence = Math.round(obj.confidence * 100);
+      if (effectiveSupplementalOnly) {
+        return `${formatModelObjectLabel(obj, language, true)} (${confidence}%).`;
+      }
+      return t('ppe.previewCanvas.experimentalObjectSummary', {
+        className: formatModelObjectLabel(obj, language, false),
+        confidence,
+      });
+    });
+  }, [
+    preview.frame.modelObjects,
+    mode,
+    shouldPaintModelObjects,
+    filterClasses,
+    effectiveSupplementalOnly,
+    language,
+    t,
+  ]);
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
@@ -161,61 +191,25 @@ export function ScopedRealtimePreviewCanvas({
       context.fillText(text, rect.left + 6, Math.round(rect.top + rect.height / 2));
     }
 
-    // 8. Draw raw experimental modelObjects bounding boxes if toggled on
-    if (showModelObjects && frame.modelObjects?.detections) {
-      for (const obj of frame.modelObjects.detections) {
-        const isPositivePpe = (POSITIVE_PPE_OBJECT_CLASSES as readonly string[]).includes(
-          obj.className,
-        );
-        const isNegativePpe = (NEGATIVE_PPE_OBJECT_CLASSES as readonly string[]).includes(
-          obj.className,
-        );
-
-        // Apply display filter preset if provided (display focus only)
-        if (
-          filterClasses &&
-          filterClasses.length > 0 &&
-          isPositivePpe &&
-          !filterClasses.includes(obj.className)
-        ) {
-          continue;
-        }
-
-        const { x1, y1, x2, y2 } = obj.boundingBox;
-        const left = Math.round(x1 * frame.width);
-        const top = Math.round(y1 * frame.height);
-        const width = Math.round((x2 - x1) * frame.width);
-        const height = Math.round((y2 - y1) * frame.height);
-
-        context.lineWidth = 1.5;
-        if (isPositivePpe) {
-          context.strokeStyle = '#0284c7'; // Sky-600
-        } else if (isNegativePpe) {
-          context.strokeStyle = '#dc2626'; // Red-600
-        } else {
-          context.strokeStyle = '#9333ea'; // Purple-600 (Person)
-        }
-        context.strokeRect(left, top, width, height);
-
-        // Compact tag
-        const tagText = `${obj.className} ${Math.round(obj.confidence * 100)}%`;
-        const textWidth = context.measureText(tagText).width;
-        const tagHeight = 14;
-        const tagTop = Math.max(0, top - tagHeight - 2);
-
-        context.fillStyle = isPositivePpe
-          ? 'rgba(2, 132, 199, 0.85)'
-          : isNegativePpe
-            ? 'rgba(220, 38, 38, 0.85)'
-            : 'rgba(147, 51, 234, 0.85)';
-        context.fillRect(left, tagTop, textWidth + 6, tagHeight);
-
-        context.fillStyle = '#ffffff';
-        context.font = 'bold 9px sans-serif';
-        context.fillText(tagText, left + 3, Math.round(tagTop + tagHeight / 2));
-      }
+    // 8. Draw supplemental/experimental modelObjects bounding boxes if toggled on in PPE mode
+    if (mode === 'ppe' && shouldPaintModelObjects && frame.modelObjects) {
+      paintModelObjectOverlays(context, frame.modelObjects, {
+        canvasWidth: frame.width,
+        canvasHeight: frame.height,
+        locale: language,
+        filterClasses,
+        supplementalPositiveOnly: effectiveSupplementalOnly,
+      });
     }
-  }, [preview, mode, detections, showModelObjects, filterClasses, language]);
+  }, [
+    preview,
+    mode,
+    detections,
+    shouldPaintModelObjects,
+    filterClasses,
+    effectiveSupplementalOnly,
+    language,
+  ]);
 
   return (
     <div className="absolute inset-0 w-full h-full pointer-events-none">

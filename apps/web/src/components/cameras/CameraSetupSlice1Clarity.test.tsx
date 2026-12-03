@@ -312,7 +312,7 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
     ) as HTMLDetailsElement;
     expect(unsupportedDetails.tagName).toBe('DETAILS');
     expect(unsupportedDetails.open).toBe(false);
-    expect(unsupportedDetails.textContent).toMatch(/Unsupported PPE types \(3 of 8\)/i);
+    expect(unsupportedDetails.textContent).toMatch(/Compliance check not supported \(3 of 8\)/i);
     expect(unsupportedDetails.textContent).toMatch(/Mask.*Full-body harness.*Lanyard hook/i);
     expect(within(unsupportedDetails).queryAllByRole('checkbox')).toHaveLength(0);
     expect(unsupportedDetails.textContent).not.toMatch(/contract/i);
@@ -337,7 +337,7 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
     await waitFor(() => {
       expect(screen.getByTestId('ppe-readiness-guidance').textContent).toMatch(/Mũ, áo: cơ bản/);
       const viUnsupported = screen.getByTestId('ppe-catalog-not-selectable');
-      expect(viUnsupported.textContent).toMatch(/Thiết bị chưa hỗ trợ \(3 \/ 8\)/);
+      expect(viUnsupported.textContent).toMatch(/Chưa hỗ trợ xác nhận tuân thủ \(3 \/ 8\)/);
       expect(viUnsupported.textContent).toMatch(
         /Khẩu trang.*Dây đai an toàn toàn thân.*Móc dây an toàn/,
       );

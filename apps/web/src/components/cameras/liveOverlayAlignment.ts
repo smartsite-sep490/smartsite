@@ -77,6 +77,7 @@ export type LiveOverlayCandidateFrame = Pick<
   | 'zonePolygons'
   | 'detections'
   | 'zoneDetections'
+  | 'modelObjects'
 >;
 
 export interface AlignedLiveOverlayPayload {
@@ -94,6 +95,7 @@ export interface AlignedLiveOverlayPayload {
   zonePolygons: CameraPreviewFrame['zonePolygons'];
   detections: readonly ScopedPreviewDetection[];
   zoneDetections: readonly ScopedPreviewDetection[];
+  modelObjects?: ScopedRealtimePreview['modelObjects'];
 }
 
 export type LiveOverlayAlignmentResult =
@@ -156,6 +158,16 @@ export interface LiveOverlayAlignmentInput {
   maxMovingLagMs?: number;
   maxPreviewAheadMs?: number;
   maxStaticGeometryAgeMs?: number;
+  /**
+   * When false, disables approximate (<=250ms) moving-box fallback so moving overlays
+   * require an exact sequenceNumber + capturedAt match (still preserving static zone geometry).
+   */
+  allowApproximate?: boolean;
+  /**
+   * When true, unconditionally withholds moving overlays (e.g. raw-video fallback when
+   * no fresh exact buffered pair exists) while preserving validated static zone geometry.
+   */
+  forbidMovingOverlay?: boolean;
   /** Authoritative active Backend regions (id + version) when known for this camera scope. */
   authoritativeRegions?: readonly AuthoritativeActiveRegionVersion[] | null;
   /** True when camera config revision advanced or worker reports stale/pending/rejected revision. */
@@ -269,6 +281,7 @@ function toAlignedPayload(
     zonePolygons: candidate.zonePolygons,
     detections: candidate.detections,
     zoneDetections: candidate.zoneDetections,
+    ...(candidate.modelObjects ? { modelObjects: candidate.modelObjects } : {}),
   };
 }
 
@@ -303,6 +316,8 @@ export function resolveLiveOverlayAlignment(
     maxMovingLagMs = DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
     maxPreviewAheadMs = DEFAULT_MAX_PREVIEW_AHEAD_MS,
     maxStaticGeometryAgeMs = DEFAULT_MAX_STATIC_GEOMETRY_AGE_MS,
+    allowApproximate = true,
+    forbidMovingOverlay = false,
     authoritativeRegions,
     geometryRevisionStale = false,
   } = input;
@@ -461,6 +476,22 @@ export function resolveLiveOverlayAlignment(
         }
       : null;
 
+  // Unmatched raw-video fallback: keep static validated zone geometry, never draw moving boxes.
+  if (forbidMovingOverlay) {
+    return {
+      status:
+        !Number.isFinite(maxPreviewAheadMs) ||
+        maxPreviewAheadMs < 0 ||
+        signedLagMs < -maxPreviewAheadMs
+          ? 'PREVIEW_AHEAD_OF_RAW'
+          : 'STALE_TIME_ALIGNMENT',
+      overlay: null,
+      staticGeometry,
+      timeDeltaMs: absDeltaMs,
+      signedLagMs,
+    };
+  }
+
   // Layer 2, Priority 1: Prefer exact same capture sequence & timestamp where available,
   // never resurrecting a superseded geometry revision from older cached candidates.
   const latestGeometrySignature = zonePolygonsRevisionSignature(previewFrame.zonePolygons);
@@ -534,7 +565,9 @@ export function resolveLiveOverlayAlignment(
   }
 
   // Layer 2, Priority 3: Reject moving boxes past the short motion synchronization window
+  // or whenever exact-only alignment is enforced (never fall back to approximate moving boxes).
   if (
+    !allowApproximate ||
     !Number.isFinite(maxMovingLagMs) ||
     maxMovingLagMs < 0 ||
     signedLagMs > maxMovingLagMs ||

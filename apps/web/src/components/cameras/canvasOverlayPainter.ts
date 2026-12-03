@@ -1,5 +1,6 @@
 import type {
   CameraPreviewFrame,
+  CameraPreviewModelObjects,
   CameraPreviewZoneAnchor,
 } from '@smartsite/contracts/camera-preview';
 import {
@@ -8,6 +9,13 @@ import {
   type OverlayLabelLocale,
   type PlacedDetectionOverlay,
 } from './overlayLayoutUtils';
+import {
+  filterModelObjectDetections,
+  formatModelObjectLabel,
+  isSupplementalPositiveFilter,
+  NEGATIVE_PPE_OBJECT_CLASSES,
+  POSITIVE_PPE_OBJECT_CLASSES,
+} from './scopedRealtimePreview';
 
 export const OVERLAY_RENDER_FONT = 'bold 11px sans-serif';
 
@@ -103,4 +111,88 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
   }
 
   return overlays;
+}
+
+const MODEL_OBJECT_TAG_FONT = 'bold 9px sans-serif';
+
+export interface PaintModelObjectOverlaysOptions {
+  canvasWidth: number;
+  canvasHeight: number;
+  locale: OverlayLabelLocale;
+  filterClasses?: readonly string[];
+  /**
+   * When true, strictly paints only supplemental positive PPE IDs (5, 7, 9, 11, 13, 14)
+   * with plain VI/EN object labels and neutral object-only styling.
+   * Defaults to `isSupplementalPositiveFilter(filterClasses)`.
+   */
+  supplementalPositiveOnly?: boolean;
+}
+
+export function paintModelObjectOverlays(
+  context: CanvasRenderingContext2D,
+  modelObjects: CameraPreviewModelObjects | null | undefined,
+  options: PaintModelObjectOverlaysOptions,
+): void {
+  const supplementalOnly =
+    options.supplementalPositiveOnly ?? isSupplementalPositiveFilter(options.filterClasses);
+  const filtered = filterModelObjectDetections(modelObjects, {
+    filterClasses: options.filterClasses,
+    supplementalPositiveOnly: supplementalOnly,
+  });
+  if (filtered.length === 0) return;
+
+  context.save?.();
+  try {
+    context.font = MODEL_OBJECT_TAG_FONT;
+    context.textBaseline = 'middle';
+
+    for (const obj of filtered) {
+      const isPositivePpe =
+        supplementalOnly ||
+        (POSITIVE_PPE_OBJECT_CLASSES as readonly string[]).includes(obj.className);
+      const isNegativePpe =
+        !supplementalOnly &&
+        (NEGATIVE_PPE_OBJECT_CLASSES as readonly string[]).includes(obj.className);
+
+      const { x1, y1, x2, y2 } = obj.boundingBox;
+      const left = Math.round(x1 * options.canvasWidth);
+      const top = Math.round(y1 * options.canvasHeight);
+      const width = Math.round((x2 - x1) * options.canvasWidth);
+      const height = Math.round((y2 - y1) * options.canvasHeight);
+
+      context.lineWidth = 1.5;
+      if (isPositivePpe) {
+        context.strokeStyle = '#0284c7'; // Sky-600 (neutral object-only highlight)
+      } else if (isNegativePpe) {
+        context.strokeStyle = '#dc2626'; // Red-600
+      } else {
+        context.strokeStyle = '#9333ea'; // Purple-600 (Person)
+      }
+      context.strokeRect(left, top, width, height);
+
+      const label = formatModelObjectLabel(obj, options.locale, supplementalOnly);
+      const tagText = `${label} ${Math.round(obj.confidence * 100)}%`;
+      context.font = MODEL_OBJECT_TAG_FONT;
+      const textWidth = context.measureText(tagText).width;
+      const tagWidth = textWidth + 6;
+      const tagHeight = 14;
+      const tagTop = Math.max(0, top - tagHeight - 2);
+      const tagLeft =
+        left + tagWidth <= options.canvasWidth
+          ? Math.max(0, left)
+          : Math.max(0, options.canvasWidth - tagWidth);
+
+      context.fillStyle = isPositivePpe
+        ? 'rgba(2, 132, 199, 0.85)'
+        : isNegativePpe
+          ? 'rgba(220, 38, 38, 0.85)'
+          : 'rgba(147, 51, 234, 0.85)';
+      context.fillRect(tagLeft, tagTop, tagWidth, tagHeight);
+
+      context.fillStyle = '#ffffff';
+      context.fillText(tagText, tagLeft + 3, Math.round(tagTop + tagHeight / 2));
+    }
+  } finally {
+    context.restore?.();
+  }
 }

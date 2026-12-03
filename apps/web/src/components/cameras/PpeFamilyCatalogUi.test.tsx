@@ -85,7 +85,8 @@ describe('Slice 2: Canonical 8-family PPE_FAMILY_CATALOG UI in Camera PPE policy
     expect(unsupportedSection.tagName).toBe('DETAILS');
     expect(unsupportedSection.open).toBe(false);
     expect(within(unsupportedSection).queryAllByRole('checkbox')).toHaveLength(0);
-    expect(unsupportedSection.textContent).toMatch(/3 of 8/i);
+    expect(unsupportedSection.textContent).toMatch(/Compliance check not supported \(3 of 8\)/i);
+    expect(unsupportedSection.textContent).not.toMatch(/Unsupported PPE types/i);
     expect(unsupportedSection.textContent).not.toMatch(/FULL_BODY_HARNESS|LANYARD_HOOK|\bMASK\b/);
     expect(unsupportedSection.textContent).not.toMatch(/contract|safety boundary/i);
 
@@ -124,7 +125,8 @@ describe('Slice 2: Canonical 8-family PPE_FAMILY_CATALOG UI in Camera PPE policy
     await i18n.changeLanguage('vi');
     await waitFor(() => {
       const viUnsupported = screen.getByTestId('ppe-catalog-not-selectable');
-      expect(viUnsupported.textContent).toMatch(/3 \/ 8/i);
+      expect(viUnsupported.textContent).toMatch(/Chưa hỗ trợ xác nhận tuân thủ \(3 \/ 8\)/);
+      expect(viUnsupported.textContent).not.toMatch(/Thiết bị chưa hỗ trợ/i);
       expect(viUnsupported.textContent).toMatch(/Khẩu trang/i);
       expect(viUnsupported.textContent).toMatch(/Dây đai an toàn toàn thân/i);
       expect(viUnsupported.textContent).toMatch(/Móc dây an toàn/i);
@@ -193,7 +195,8 @@ describe('Slice 2: Canonical 8-family PPE_FAMILY_CATALOG UI in Camera PPE policy
     expect(unsupportedBox.tagName).toBe('DETAILS');
     expect(unsupportedBox.open).toBe(false);
     expect(within(unsupportedBox).queryAllByRole('checkbox')).toHaveLength(0);
-    expect(unsupportedBox.textContent).toMatch(/3 of 8/i);
+    expect(unsupportedBox.textContent).toMatch(/Compliance check not supported \(3 of 8\)/i);
+    expect(unsupportedBox.textContent).not.toMatch(/Unsupported PPE types/i);
     expect(unsupportedBox.textContent).not.toMatch(/FULL_BODY_HARNESS|LANYARD_HOOK|\bMASK\b/);
     expect(unsupportedBox.textContent).not.toMatch(/contract|safety boundary/i);
 
@@ -245,6 +248,8 @@ describe('Slice 2: Canonical 8-family PPE_FAMILY_CATALOG UI in Camera PPE policy
     );
 
     const viUnsupportedBox = screen.getByTestId('zone-ppe-catalog-not-selectable');
+    expect(viUnsupportedBox.textContent).toMatch(/Chưa hỗ trợ xác nhận tuân thủ \(3 \/ 8\)/);
+    expect(viUnsupportedBox.textContent).not.toMatch(/Thiết bị chưa hỗ trợ/i);
     expect(viUnsupportedBox.textContent).toMatch(/Khẩu trang/i);
     expect(viUnsupportedBox.textContent).toMatch(/Dây đai an toàn toàn thân/i);
     expect(viUnsupportedBox.textContent).toMatch(/Móc dây an toàn/i);
