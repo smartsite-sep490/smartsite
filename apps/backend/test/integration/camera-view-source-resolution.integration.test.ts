@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import type { EntityManager } from 'typeorm';
 import { PublicHttpException } from '../../src/common/http/public-http-exception.js';
 import { CameraEntity, SiteEntity, UserEntity } from '../../src/database/entities/index.js';
+import { CameraViewSourceDimensions1795950000000 } from '../../src/database/migrations/1795950000000-CameraViewSourceDimensions.js';
 import { TrackedPartAuthenticator } from '../../src/integrations/ai/tracked-part-authentication.js';
 import { recordCameraConfigurationAcknowledgement } from '../../src/modules/cameras/camera-configuration-acknowledgement.js';
 import { recordCameraConfigurationBundle } from '../../src/modules/cameras/camera-configuration-bundles.js';
@@ -23,14 +24,29 @@ const status = (expected: number) => (error: unknown) =>
 test('CameraViewSourceDimensions migration and strict 1920x1080 tracked authentication on isolated PostgreSQL', async (t) => {
   const owned = createIsolatedTestDatabase();
   const db = owned.dataSource;
+  const migration = new CameraViewSourceDimensions1795950000000();
   try {
     await owned.initialize();
 
     await t.test('empty rollback and re-apply preserve constraints', async () => {
-      const [last] = await db.query('SELECT name FROM migrations ORDER BY id DESC LIMIT 1');
-      assert.equal(last.name, 'CameraViewSourceDimensions1795950000000');
-      await db.undoLastMigration();
-      await db.runMigrations();
+      const name = CameraViewSourceDimensions1795950000000.name;
+      assert.deepEqual(await db.query('SELECT name FROM migrations WHERE name=$1', [name]), [
+        { name },
+      ]);
+      // Target this migration even when newer application migrations follow it.
+      await db.transaction(async (manager) => {
+        assert.ok(manager.queryRunner);
+        await migration.down(manager.queryRunner);
+        const [columns] = await manager.query(`SELECT count(*)::int AS count
+          FROM information_schema.columns WHERE table_schema=current_schema()
+          AND table_name IN ('camera_view_revision','camera_configuration_reference')
+          AND column_name IN ('source_width','source_height')`);
+        assert.equal(columns.count, 0);
+      });
+      await db.transaction(async (manager) => {
+        assert.ok(manager.queryRunner);
+        await migration.up(manager.queryRunner);
+      });
     });
 
     const siteId = randomUUID();
@@ -280,7 +296,13 @@ test('CameraViewSourceDimensions migration and strict 1920x1080 tracked authenti
         );
 
         // Populated provenance refuses rollback.
-        await assert.rejects(db.undoLastMigration(), /provenance must be retained/);
+        await assert.rejects(
+          db.transaction(async (manager) => {
+            assert.ok(manager.queryRunner);
+            await migration.down(manager.queryRunner);
+          }),
+          /provenance must be retained/,
+        );
       },
     );
 

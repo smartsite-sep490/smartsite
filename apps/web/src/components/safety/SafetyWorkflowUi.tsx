@@ -34,6 +34,8 @@ export function Field({
   type = 'text',
   defaultValue,
   maxLength = 10000,
+  max,
+  step,
 }: {
   name: string;
   label: string;
@@ -41,6 +43,8 @@ export function Field({
   type?: string;
   defaultValue?: string;
   maxLength?: number;
+  max?: string;
+  step?: string;
 }) {
   useTranslation();
 
@@ -60,6 +64,8 @@ export function Field({
           className={fieldClass}
           name={name}
           type={type}
+          max={max}
+          step={step}
           data-validation={
             ['zoneId', 'sourceAlertId', 'sourceIncidentId'].includes(name) ? 'uuid' : undefined
           }
@@ -71,7 +77,10 @@ export function Field({
     </FormField>
   );
 }
-export function ResultFields({ onFileChange }: { onFileChange?: (file?: File) => void } = {}) {
+export function ResultFields({
+  onFileChange,
+  includeResult = true,
+}: { onFileChange?: (file?: File) => void; includeResult?: boolean } = {}) {
   useTranslation();
 
   const input = useRef<HTMLInputElement>(null);
@@ -79,15 +88,17 @@ export function ResultFields({ onFileChange }: { onFileChange?: (file?: File) =>
     [error, setError] = useState<unknown>();
   return (
     <>
-      <Field
-        name="resultDescription"
-        label={tr('common.result_description')}
-        type="textarea"
-        required
-      />
+      {includeResult && (
+        <Field
+          name="resultDescription"
+          label={tr('common.result_description')}
+          type="textarea"
+          required
+        />
+      )}
       <FormField
         name="file"
-        label={tr('safetyForm.photo')}
+        label={tr(includeResult ? 'safetyForm.photo' : 'incidentCreate.initialPhoto')}
         hint={tr('safetyForm.photoHint')}
         error={error ? userErrorMessage(error) : undefined}
       >
@@ -528,7 +539,7 @@ export function Evidence({
   evidenceId,
 }: {
   p: WorkflowProps;
-  type: 'incidents' | 'safety-tasks';
+  type: 'incidents';
   id: string;
   evidenceId: string;
 }) {

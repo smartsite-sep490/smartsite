@@ -1,5 +1,6 @@
 import type { SafetyAuditResponse, VersionCommand } from './safety-workflow-api.js';
 export type ChecklistStatus = 'ASSIGNED' | 'IN_PROGRESS' | 'SUBMITTED' | 'ACCEPTED' | 'CANCELLED';
+export type ChecklistKind = 'INTERNAL' | 'CONTRACTOR';
 export type ChecklistAnswer = 'PASS' | 'FAIL' | 'NOT_APPLICABLE';
 export type ChecklistSubmissionStatus = 'PENDING' | 'ACCEPTED' | 'RETURNED';
 export type ChecklistNotificationEvent =
@@ -10,7 +11,8 @@ export interface ChecklistItemInput {
 }
 export interface CreateChecklistCommand {
   commandId: string;
-  teamId: string;
+  kind?: ChecklistKind;
+  teamId?: string | null;
   zoneId: string;
   assignedTo: string;
   description: string;
@@ -72,12 +74,13 @@ export interface ChecklistSubmissionResponse {
   results: ChecklistResultResponse[];
 }
 export interface ChecklistResponse {
+  kind?: ChecklistKind;
   firstSubmittedAt?: string | null;
   id: string;
   siteId: string;
-  contractorId: string;
+  contractorId: string | null;
   contractorName: string | null;
-  teamId: string;
+  teamId: string | null;
   teamName: string | null;
   zoneId: string;
   zoneName: string | null;

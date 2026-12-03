@@ -35,9 +35,14 @@ export class ChecklistItemDto {
   evidenceRequired!: boolean;
 }
 export class CreateChecklistDto extends WorkflowCommand {
+  @ApiProperty({ enum: ['INTERNAL', 'CONTRACTOR'], required: false, default: 'CONTRACTOR' })
+  @IsOptional()
+  @IsIn(['INTERNAL', 'CONTRACTOR'])
+  kind?: 'INTERNAL' | 'CONTRACTOR';
   @ApiProperty({ format: 'uuid' })
+  @IsOptional()
   @IsUUID()
-  teamId!: string;
+  teamId?: string | null;
   @ApiProperty({ format: 'uuid' })
   @IsUUID()
   zoneId!: string;

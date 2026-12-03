@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "01b5f5cdc996f4cca144a04ea6ec1e9130238cdb",
+  "releaseCommit": "9813865e038c55cff84faf2f1ba3e6a9589de428",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -335,7 +335,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/notifications/scheduling-notification.service.ts",
-      "sha256": "a7510a8e0cf8aa146ff5061fe8d0749d4015824bc4576b762ca25e26a2c38126"
+      "sha256": "ba946352f0985a58b853c50bdf22d409fba17216a5fb23543065b345bcf08f70"
     },
     {
       "path": "apps/backend/src/modules/workforce/safety-face-profile.reader.ts",
@@ -841,7 +841,7 @@
     },
     {
       "path": "modules/workforce/notifications/scheduling-notification.service.js",
-      "sha256": "6f87bb3ed5e51ebdec8cb406cfae0d2e3ab35d6a519fcc511bf0479d8e71bdf6"
+      "sha256": "725b1fb43d06a83084d13f7c86aae2f8298a0995c31cdec23635dcf6fbc8c6ab"
     },
     {
       "path": "modules/workforce/safety-face-profile.reader.js",
@@ -1680,51 +1680,51 @@
       {
         "file": "modules/workforce/notifications/scheduling-notification.service.ts",
         "method": "SchedulingNotificationService.delete",
-        "fileSha256": "a7510a8e0cf8aa146ff5061fe8d0749d4015824bc4576b762ca25e26a2c38126",
+        "fileSha256": "ba946352f0985a58b853c50bdf22d409fba17216a5fb23543065b345bcf08f70",
         "methodBodySha256": "f94831af022aa9175446ea1ef01c1a4060a482b8028a0ccfcd64b160eceea343",
         "classification": "OUTSIDE_MASK",
         "rationale": "recordNoScheduleDenial hashes notification ID; read/readAll/deleteRead/delete UPDATE user_notification only; scope predicates read authority.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed 8e60f046 fileSha256 reconciled in ROOT-WRITER-DELTA-REVIEW.md.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in PR #422; no authority-state writes added.",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
         "file": "modules/workforce/notifications/scheduling-notification.service.ts",
         "method": "SchedulingNotificationService.deleteRead",
-        "fileSha256": "a7510a8e0cf8aa146ff5061fe8d0749d4015824bc4576b762ca25e26a2c38126",
+        "fileSha256": "ba946352f0985a58b853c50bdf22d409fba17216a5fb23543065b345bcf08f70",
         "methodBodySha256": "718437bdd4c744dedd9a6dc88a4076553b62ca24bba4d286e0ba554f80518634",
         "classification": "OUTSIDE_MASK",
         "rationale": "recordNoScheduleDenial hashes notification ID; read/readAll/deleteRead/delete UPDATE user_notification only; scope predicates read authority.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed 8e60f046 fileSha256 reconciled in ROOT-WRITER-DELTA-REVIEW.md.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in PR #422; no authority-state writes added.",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
         "file": "modules/workforce/notifications/scheduling-notification.service.ts",
         "method": "SchedulingNotificationService.read",
-        "fileSha256": "a7510a8e0cf8aa146ff5061fe8d0749d4015824bc4576b762ca25e26a2c38126",
+        "fileSha256": "ba946352f0985a58b853c50bdf22d409fba17216a5fb23543065b345bcf08f70",
         "methodBodySha256": "bf37d8dc547e9352bea48f14901ff5b30df36fef8843215458372bc214fcd0e6",
         "classification": "OUTSIDE_MASK",
         "rationale": "recordNoScheduleDenial hashes notification ID; read/readAll/deleteRead/delete UPDATE user_notification only; scope predicates read authority.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed 8e60f046 fileSha256 reconciled in ROOT-WRITER-DELTA-REVIEW.md.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in PR #422; no authority-state writes added.",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
         "file": "modules/workforce/notifications/scheduling-notification.service.ts",
         "method": "SchedulingNotificationService.readAll",
-        "fileSha256": "a7510a8e0cf8aa146ff5061fe8d0749d4015824bc4576b762ca25e26a2c38126",
+        "fileSha256": "ba946352f0985a58b853c50bdf22d409fba17216a5fb23543065b345bcf08f70",
         "methodBodySha256": "84e9d215f7b30d0aab7aebb1f4741eabbca904f37445b80526922a25d3dd5468",
         "classification": "OUTSIDE_MASK",
         "rationale": "recordNoScheduleDenial hashes notification ID; read/readAll/deleteRead/delete UPDATE user_notification only; scope predicates read authority.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed 8e60f046 fileSha256 reconciled in ROOT-WRITER-DELTA-REVIEW.md.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in PR #422; no authority-state writes added.",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
         "file": "modules/workforce/notifications/scheduling-notification.service.ts",
         "method": "SchedulingNotificationService.recordNoScheduleDenial",
-        "fileSha256": "a7510a8e0cf8aa146ff5061fe8d0749d4015824bc4576b762ca25e26a2c38126",
+        "fileSha256": "ba946352f0985a58b853c50bdf22d409fba17216a5fb23543065b345bcf08f70",
         "methodBodySha256": "a23efc70b1a225353d4c22be2276f6efe46efb390990b174f2b6b3a6bae699c8",
         "classification": "OUTSIDE_MASK",
         "rationale": "recordNoScheduleDenial hashes notification ID; read/readAll/deleteRead/delete UPDATE user_notification only; scope predicates read authority.",
-        "callerAndOwner": "Canonical module owner; unchanged AST method body with refreshed 8e60f046 fileSha256 reconciled in ROOT-WRITER-DELTA-REVIEW.md.",
+        "callerAndOwner": "Canonical module owner; unchanged AST method body verified against 43b285ba with refreshed f0ef4a16 fileSha256. INTERNAL/CONTRACTOR checklist notification scope and recipient routing reviewed in PR #422; no authority-state writes added.",
         "deltaStatus": "UNCHANGED_BODY_FILE_REFRESHED"
       },
       {
@@ -1918,6 +1918,6 @@
         "deltaStatus": "UNCHANGED_EXACT"
       }
     ],
-    "reviewBasis": "Composed Task 4 candidate inventory proposal referencing immutable source commit 2218b421cc8c94365c7cab4623d177ef7510bace (combining PR #407/#412 Task 4 integration with Root Auth commit 005cd9907617aee317e3ad844a260b2a7f69d6a4). Only the AuthService source/runtime pin pair and the enclosing AuthService.changePassword fileSha256/delta description change beyond 617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39; all other 105 source/runtime pins, sourceRegistryHash, sourceIndexSha256, and all 105 AST writer method digests remain unchanged. This is a proposed replacement inventory requiring human release review and independent Linux CI runtime verification before merge or canonical epoch rollover (operational approval or runtime activation not implied). Combined with current Main dbbe7950 through parent237e8182: preserve disjoint owner-URL/default-migration runtime and attendance optimization pins/writer row from #408/#415. No authorization epoch activation. Task5 reader inventory proposal: retain all reviewed current Main pairs and add only the previously reviewed CameraEventAdmissionService.check v1.8/v2.1 reader source/runtime pair from84a5af21, verified against compiled output. MF06 compatibility regression is separate and unpinned; no authority writer changes, epoch activation, Cloud Run settings or operational approval. Immutable combined source commit 43b285ba7971e3c6c425309ace29fec37c303170. Phase 2A view source resolution provenance (PR #421): retain all other reviewed pins and update only the CameraConfigurationReferenceService.read OUTSIDE_MASK source/runtime pair and writer row for immutable reviewed source commit 01b5f5cdc996f4cca144a04ea6ec1e9130238cdb (w9:p5 APPROVED 0 P0/0 P1/0 P2); no authority writer changes, epoch activation, or operational approval."
+    "reviewBasis": "Composed Task 4 candidate inventory proposal referencing immutable source commit 2218b421cc8c94365c7cab4623d177ef7510bace (combining PR #407/#412 Task 4 integration with Root Auth commit 005cd9907617aee317e3ad844a260b2a7f69d6a4). Only the AuthService source/runtime pin pair and the enclosing AuthService.changePassword fileSha256/delta description change beyond 617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39; all other 105 source/runtime pins, sourceRegistryHash, sourceIndexSha256, and all 105 AST writer method digests remain unchanged. This is a proposed replacement inventory requiring human release review and independent Linux CI runtime verification before merge or canonical epoch rollover (operational approval or runtime activation not implied). Combined with current Main dbbe7950 through parent237e8182: preserve disjoint owner-URL/default-migration runtime and attendance optimization pins/writer row from #408/#415. No authorization epoch activation. Task5 reader inventory proposal: retain all reviewed current Main pairs and add only the previously reviewed CameraEventAdmissionService.check v1.8/v2.1 reader source/runtime pair from84a5af21, verified against compiled output. MF06 compatibility regression is separate and unpinned; no authority writer changes, epoch activation, Cloud Run settings or operational approval. Immutable combined source commit 43b285ba7971e3c6c425309ace29fec37c303170. Safety checklist inventory proposal: immutable source commit f0ef4a160a6ea0a24098dc2a88f90572bff04b6e changes only the SchedulingNotificationService source/runtime pin pair and the five enclosing writer file digests/owner explanations. All five AST bodies match the existing pins; all other 105 source/runtime pairs, all 105 writer body digests, sourceRegistryHash, sourceIndexSha256, classifications and review flags remain unchanged. The shared checklist visibility predicate and recordChecklist recipient routing retain current active-account/Site-role checks, require the INTERNAL assignee or a different SITE_MANAGER reviewer, and retain existing contractor grant/participation checks. Linux compile reproduced both inventories. Human release review and canonical epoch rollover are still required before operational use; this proposal does not change Cloud Run or activate an epoch. Phase 2A view source resolution provenance (PR #421): retain all other reviewed pins and update only the CameraConfigurationReferenceService.read OUTSIDE_MASK source/runtime pair and writer row for immutable reviewed source commit 01b5f5cdc996f4cca144a04ea6ec1e9130238cdb (w9:p5 APPROVED 0 P0/0 P1/0 P2); no authority writer changes, epoch activation, or operational approval. Combined Main/Safety source proposal: immutable merge commit 9813865e038c55cff84faf2f1ba3e6a9589de428 retains Main #421 CameraConfigurationReferenceService.read provenance pins and #422 SchedulingNotificationService checklist notification pins together. Only these two disjoint source/runtime pairs differ from common ancestor 9e674e1a; the six affected writer rows retain their respective branch-reviewed body digests/classifications, and the other 104 pairs, sourceRegistryHash and sourceIndexSha256 remain unchanged. Migration registration retains all three new migrations; the camera regression targets its own migration instead of rolling back a later Safety migration. Linux compile and isolated PostgreSQL rehearsal verified the composed code. No runtime epoch activation, Cloud Run change or operational approval is implied."
   }
 }

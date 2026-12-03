@@ -14,7 +14,6 @@ import { translate as tr } from '../../i18n';
 import { useTranslation } from 'react-i18next';
 import { StatusBadge, WorkflowDetailTabs, WorkflowSplit } from '../safety/SafetyWorkflowUi';
 import { IncidentView } from '../safety/IncidentView';
-import { SafetyTasksView } from '../safety/SafetyTasksView';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useInRouterContext } from 'react-router-dom';
 import type { FormEvent } from 'react';
@@ -167,15 +166,14 @@ function AlertRow({
   );
 }
 
-type WorkspaceTab =
-  'Overview' | 'Alerts' | 'Incidents' | 'Checklists' | 'Safety Tasks' | 'Documents';
+type WorkspaceTab = 'Overview' | 'Alerts' | 'Incidents' | 'Checklists' | 'Documents';
 function initialWorkspaceTab(session: Pick<LoginResponse, 'user'>): WorkspaceTab {
   const roles = session.user.roleAssignments;
   return roles.some(({ role }) => role === 'SAFETY_OFFICER')
     ? 'Overview'
     : roles.some(({ role }) => role === 'CONTRACTOR_REPRESENTATIVE')
       ? 'Incidents'
-      : 'Safety Tasks';
+      : 'Checklists';
 }
 
 export function SafetyAlertsView({
@@ -458,7 +456,7 @@ export function SafetyAlertsView({
   const canAlerts = session?.user.roleAssignments.some(
     (r) => r.role === 'SAFETY_OFFICER' && r.siteId === selectedSiteId,
   );
-  const canTasks = session?.user.roleAssignments.some(
+  const canOverview = session?.user.roleAssignments.some(
     (r) =>
       ['SAFETY_OFFICER', 'SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE'].includes(r.role) &&
       r.siteId === selectedSiteId,
@@ -751,7 +749,6 @@ export function SafetyAlertsView({
                   'Alerts',
                   'Incidents',
                   'Checklists',
-                  'Safety Tasks',
                   ...(canReviewSafety ? ['Documents' as const] : []),
                 ] as const
               ).map((tab) => (
@@ -760,8 +757,7 @@ export function SafetyAlertsView({
                   key={tab}
                   aria-pressed={workspaceTab === tab}
                   disabled={
-                    (tab === 'Alerts' && !canAlerts) ||
-                    ((tab === 'Safety Tasks' || tab === 'Overview') && !canTasks)
+                    (tab === 'Alerts' && !canAlerts) || (tab === 'Overview' && !canOverview)
                   }
                   onClick={() => setWorkspaceTab(tab)}
                   className={
@@ -859,7 +855,7 @@ export function SafetyAlertsView({
           initialWorkerId={initialDocumentWorkerId}
         />
       )}
-      {selectedSiteId && canTasks && (
+      {selectedSiteId && canOverview && (
         <section hidden={workspaceTab !== 'Overview'}>
           <SafetyOverviewView
             key={'overview' + sessionScope + selectedSiteId}
@@ -986,17 +982,6 @@ export function SafetyAlertsView({
           user={session.user}
           initialAlertId={incidentSourceAlert}
           onSourceConsumed={() => setIncidentSourceAlert('')}
-        />
-      )}
-      {selectedSiteId && workspaceTab === 'Safety Tasks' && canTasks && (
-        <SafetyTasksView
-          key={sessionScope + selectedSiteId}
-          client={client}
-          apiUrl={apiUrl}
-          scope={sessionScope}
-          token={token}
-          siteId={selectedSiteId}
-          user={session.user}
         />
       )}
       {selectedSiteId && workspaceTab === 'Alerts' && canAlerts && (

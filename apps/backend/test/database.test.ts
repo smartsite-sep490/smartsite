@@ -8,7 +8,17 @@ import { buildTypeOrmOptions } from '../src/database/typeorm.options.js';
 import { DatabaseService } from '../src/database/database.service.js';
 import { resolveCliEnvironment } from '../src/config/cli-environment.js';
 import { numericTransformer } from '../src/database/entities/numeric.transformer.js';
+import { ENTITIES } from '../src/database/entities/index.js';
 import { resolveTestDatabaseUrl } from './support/test-environment.js';
+
+test('runtime persistence excludes retired Manager-to-Safety tasks and keeps shared evidence/history', () => {
+  const names = ENTITIES.map((entity) => entity.name);
+  assert.ok(!names.includes('SafetyTaskEntity'));
+  assert.ok(names.includes('IncidentEntity'));
+  assert.ok(names.includes('SafetyChecklistAssignmentEntity'));
+  assert.ok(names.includes('SafetyEvidenceEntity'));
+  assert.ok(names.includes('SafetyWorkflowAuditEntity'));
+});
 
 test('buildTypeOrmOptions enforces production safety invariants and connection limits', () => {
   const options = buildTypeOrmOptions({

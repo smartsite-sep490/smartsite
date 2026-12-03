@@ -177,7 +177,6 @@
     "attendanceSub": "Đối soát giờ vào/ra & ngày công của đội",
     "assignedChecklists": "Checklist an toàn được giao",
     "safetyChecklistsSub": "{{count}} danh mục kiểm tra an toàn",
-    "safetyTasksDefault": "Nhiệm vụ kiểm tra an toàn công trường",
     "deadlineToday": "Hạn 17:00 hôm nay",
     "addWorker": "Thêm công nhân",
     "addWorkerSub": "Tạo hồ sơ mới",
@@ -186,7 +185,6 @@
     "workforceAndAccounts": "Nhân sự & tài khoản Worker",
     "workerTeamsAndZones": "Nhóm công nhân & khu vực",
     "zoneAssignments": "Phân công & quyền vào khu vực",
-    "safetyTasksAssigned": "Công việc an toàn được giao",
     "teamAttendance": "Công & giờ làm của đội",
     "approveRequests": "Duyệt yêu cầu công nhân"
   },
@@ -1268,7 +1266,6 @@
     "ACCESS_VALID": "Quyền truy cập hợp lệ",
     "ALERTS": "Cảnh báo",
     "INCIDENTS": "Sự cố",
-    "SAFETY_TASKS": "Nhiệm vụ an toàn",
     "MISSING_HELMET": "Thiếu mũ bảo hộ",
     "LOGGED": "Đã ghi nhận",
     "OBSERVATION_ACTIVE": "Quan sát đang hoạt động",

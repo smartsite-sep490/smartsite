@@ -118,6 +118,12 @@ async function mount(
     await new Promise((r) => setTimeout(r, 20));
   });
 }
+it('does not expose internal checklists as contractor assignments', async () => {
+  detail = { ...detail, kind: 'INTERNAL', teamId: null, contractorId: null };
+  await mount();
+  expect(buttons('Bắt đầu kiểm tra')).toHaveLength(0);
+  expect(buttons('Nộp báo cáo kiểm tra')).toHaveLength(0);
+});
 it('starts an assigned checklist and submits its real criterion with the refreshed version', async () => {
   const start = vi.spyOn(workspace.client, 'checklistCommand').mockImplementation(async () => {
     detail = { ...detail, status: 'IN_PROGRESS', version: 2 };
