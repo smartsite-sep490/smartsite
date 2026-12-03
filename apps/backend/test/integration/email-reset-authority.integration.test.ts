@@ -25,9 +25,12 @@ import { UserAuthGuard } from '../../src/modules/auth/user-auth.guard.js';
 import {
   MAIN_AUTHORITY_CUTOVER_RELEASE_FILES,
   MAIN_AUTHORITY_CUTOVER_RUNTIME_FILES,
+  verifyMainAuthorityCutoverRelease,
   type MainAuthorityCutoverReleaseConfig,
 } from '../../src/modules/zones/main-authority-cutover-release.js';
 import { MainAuthorityCutoverService } from '../../src/modules/zones/main-authority-cutover.service.js';
+import { readMf06ReleaseAdmission } from '../../src/modules/zones/mf06-release-admission.service.js';
+import { DatabaseService } from '../../src/database/database.service.js';
 import { createIsolatedTestDatabase } from '../support/isolated-test-database.js';
 import { resolveTestDatabaseUrl } from '../support/test-environment.js';
 
@@ -189,12 +192,14 @@ async function setupReadyAuthorityFixture(
 
     return {
       db,
+      admissionDb: authoritySource,
+      release: synthetic.release,
       config,
       secret,
       epochId: cutover.epochId,
       users: createdUsers,
       service: new AccountEmailService(db, config),
-      async rolloverAuthority(expectedPreviousEpochId: string) {
+      async rolloverAuthority(expectedPreviousEpochId: string, witnessConfirmed = true) {
         const replacement = await createSyntheticCutoverRelease(registry.hash, 'e'.repeat(40));
         try {
           const receipt = await new MainAuthorityCutoverService(
@@ -205,6 +210,7 @@ async function setupReadyAuthorityFixture(
           ).activate(adminRequest, expectedPreviousEpochId);
           assert.equal(receipt.manifestSha256, replacement.release.reviewedManifestSha256);
           assert.equal(receipt.provenance, 'SYNTHETIC_TEST');
+          assert.equal(receipt.witnessConfirmed, witnessConfirmed);
           return receipt;
         } finally {
           await replacement.cleanup();
@@ -307,6 +313,85 @@ test('replacement release rolls over an existing epoch only with its actual pred
       epochs.find((epoch) => epoch.epoch_id === receipt.epochId)?.writer_manifest_hash,
       receipt.manifestSha256,
     );
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+// Reuse the real canonical cutover fixture, including guards and commit witnesses, not stub tables.
+test('MF06 release admission follows canonical PostgreSQL rollover without writing history', async () => {
+  const fixture = await setupReadyAuthorityFixture([]);
+  try {
+    const release = await verifyMainAuthorityCutoverRelease(fixture.release, 'test');
+    const source = fixture.admissionDb;
+    assert.equal(await new DatabaseService(source).isSchemaCurrent(), true);
+    const before = await source.query('SELECT epoch_id FROM authorization_history_control');
+    assert.deepEqual(await readMf06ReleaseAdmission(source, release), { ready: true });
+    assert.deepEqual(
+      await readMf06ReleaseAdmission(source, { ...release, manifestSha256: 'f'.repeat(64) }),
+      { ready: false, code: 'MF06_EPOCH_MANIFEST_MISMATCH' },
+    );
+    source.migrations.push({
+      name: 'SyntheticPending1234567890000',
+      async up() {},
+      async down() {},
+    });
+    try {
+      assert.equal(await new DatabaseService(source).isSchemaCurrent(), false);
+    } finally {
+      source.migrations.pop();
+    }
+    assert.deepEqual(
+      await source.query('SELECT epoch_id FROM authorization_history_control'),
+      before,
+    );
+    const replacement = await fixture.rolloverAuthority(fixture.epochId);
+    assert.deepEqual(await readMf06ReleaseAdmission(source, release), {
+      ready: false,
+      code: 'MF06_EPOCH_MANIFEST_MISMATCH',
+    });
+    assert.deepEqual(
+      await readMf06ReleaseAdmission(source, {
+        ...release,
+        manifestSha256: replacement.manifestSha256,
+      }),
+      { ready: true },
+    );
+    const originalQuery = fixture.db.query.bind(fixture.db);
+    fixture.db.query = ((...args: Parameters<DataSource['query']>) => {
+      if (args[0].startsWith('INSERT INTO authorization_history_commit_receipt'))
+        return Promise.reject(new Error('Synthetic witness transport failure'));
+      return originalQuery(...args);
+    }) as DataSource['query'];
+    let unwitnessed;
+    try {
+      unwitnessed = await fixture.rolloverAuthority(replacement.epochId, false);
+    } finally {
+      fixture.db.query = originalQuery;
+    }
+    assert.deepEqual(
+      await readMf06ReleaseAdmission(source, {
+        ...release,
+        manifestSha256: unwitnessed.manifestSha256,
+      }),
+      { ready: false, code: 'MF06_EPOCH_NOT_READY' },
+    );
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test('a real unattributed authority write blocks release admission after a valid baseline', async () => {
+  const fixture = await setupReadyAuthorityFixture([]);
+  try {
+    const release = await verifyMainAuthorityCutoverRelease(fixture.release, 'test');
+    assert.deepEqual(await readMf06ReleaseAdmission(fixture.admissionDb, release), { ready: true });
+    // This isolated fixture deliberately exercises the journal's out-of-band-write detector.
+    await fixture.db.query('UPDATE app_user SET is_active=false WHERE is_active');
+    assert.deepEqual(await readMf06ReleaseAdmission(fixture.admissionDb, release), {
+      ready: false,
+      code: 'MF06_EPOCH_NOT_READY',
+    });
   } finally {
     await fixture.dispose();
   }
