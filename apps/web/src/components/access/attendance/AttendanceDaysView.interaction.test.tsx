@@ -412,6 +412,8 @@ describe('MF03 interactive UI', () => {
       total: 101,
     }));
     mount();
+    await screen.findByLabelText('Queue type');
+    fireEvent.change(screen.getByLabelText('Queue type'), { target: { value: 'OVERTIME' } });
     await screen.findByText('101 requests');
     for (let page = 1; page <= 5; page++) {
       await userEvent.click(screen.getByRole('button', { name: 'Next requests' }));
