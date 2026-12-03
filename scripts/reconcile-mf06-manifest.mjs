@@ -31,6 +31,7 @@ const VALID_FILE_STATUSES = new Set([
   'copied',
   'changed',
 ]);
+const RETRYABLE_RUN_CONCLUSIONS = new Set(['cancelled', 'skipped']);
 
 const CREATE_COMMIT_ON_BRANCH_MUTATION = `
 mutation CreateManifestReconcileCommit($input: CreateCommitOnBranchInput!) {
@@ -430,6 +431,16 @@ export function classifyPullRequestFiles(files) {
   };
 }
 
+function isReusableWorkflowRun(run, sourceBranch, headSha) {
+  if (!run || run.head_sha !== headSha || run.head_branch !== sourceBranch) return false;
+  if (run.status === 'cancelled') return false;
+  if (run.conclusion != null && RETRYABLE_RUN_CONCLUSIONS.has(run.conclusion)) return false;
+  if (run.status === 'completed' && (typeof run.conclusion !== 'string' || !run.conclusion)) {
+    return false;
+  }
+  return true;
+}
+
 async function dispatchMissingWorkflows(api, { owner, repo, sourceBranch, headSha }) {
   const results = [];
   let incomplete = false;
@@ -449,13 +460,7 @@ async function dispatchMissingWorkflows(api, { owner, repo, sourceBranch, headSh
         results.push({ workflow: workflowId, status: 'failed', reason: 'Invalid runs payload' });
         continue;
       }
-      const alreadyPresent = runs.some(
-        (run) =>
-          run &&
-          run.head_sha === headSha &&
-          run.head_branch === sourceBranch &&
-          run.status !== 'cancelled',
-      );
+      const alreadyPresent = runs.some((run) => isReusableWorkflowRun(run, sourceBranch, headSha));
       if (alreadyPresent) {
         results.push({ workflow: workflowId, status: 'already_present' });
         continue;
@@ -494,203 +499,18 @@ export function isSuccessOutcome(outcome) {
   );
 }
 
-export async function reconcileMf06Manifest({
+async function mergeAndVerifyThenDispatch({
+  api,
   owner,
   repo,
   pullNumber,
-  expectedHeadOid,
-  api,
-  maxChangedFiles = DEFAULT_MAX_CHANGED_FILES,
+  meta,
+  fileLimit,
+  mainSha,
+  mainManifestBytes,
+  preMergeHeadSha,
+  commitSha,
 }) {
-  if (
-    typeof owner !== 'string' ||
-    !REPO_SEGMENT_RE.test(owner) ||
-    typeof repo !== 'string' ||
-    !REPO_SEGMENT_RE.test(repo) ||
-    !Number.isSafeInteger(pullNumber) ||
-    pullNumber <= 0
-  ) {
-    return {
-      outcome: 'REJECTED_AMBIGUOUS_METADATA',
-      mutated: false,
-      reason: 'Invalid owner, repo, or pullNumber',
-    };
-  }
-
-  const fileLimit = Math.min(
-    Math.max(
-      1,
-      Number.isSafeInteger(maxChangedFiles) ? maxChangedFiles : DEFAULT_MAX_CHANGED_FILES,
-    ),
-    HARD_MAX_CHANGED_FILES,
-  );
-
-  const pr = await api.getPull({ owner, repo, pullNumber });
-  const meta = validatePullRequestMetadata(pr, { owner, repo, pullNumber, expectedHeadOid });
-  if (!meta.ok) {
-    return { outcome: meta.outcome, mutated: false, pullNumber, reason: meta.reason };
-  }
-
-  const listed = await listAllPullRequestFiles(api, {
-    owner,
-    repo,
-    pullNumber,
-    expectedFileCount: meta.expectedFileCount,
-    limit: fileLimit,
-  });
-  if (!listed.ok) {
-    return {
-      outcome: listed.outcome,
-      mutated: false,
-      pullNumber,
-      sourceBranch: meta.sourceBranch,
-      headSha: meta.headSha,
-      reason: listed.reason,
-    };
-  }
-
-  const classification = classifyPullRequestFiles(listed.files);
-  if (!classification.ok) {
-    return {
-      outcome: classification.outcome,
-      mutated: false,
-      pullNumber,
-      sourceBranch: meta.sourceBranch,
-      headSha: meta.headSha,
-      reason: classification.reason,
-      blockedPaths: classification.blockedPaths.slice(0, 20),
-    };
-  }
-
-  // Case 1: No manifest diff on PR. Distinguish normal no-op from recovery rerun after failed CI dispatch.
-  if (!classification.hasManifestChange) {
-    const headCommit = await api.getCommit({ owner, repo, ref: meta.headSha });
-    const headMessage = headCommit?.commit?.message ?? '';
-    if (!isReconciliationCommitMessage(headMessage)) {
-      return {
-        outcome: 'NO_OP_NO_MANIFEST_CHANGE',
-        mutated: false,
-        pullNumber,
-        sourceBranch: meta.sourceBranch,
-        headSha: meta.headSha,
-      };
-    }
-
-    const mainRef = await api.getBranchRef({ owner, repo, branch: TARGET_BASE_BRANCH });
-    const mainSha = mainRef?.object?.sha;
-    if (!isValidCommitSha(mainSha)) {
-      return {
-        outcome: 'REJECTED_AMBIGUOUS_METADATA',
-        mutated: false,
-        pullNumber,
-        reason: 'Could not resolve immutable main branch SHA',
-      };
-    }
-
-    const [mainManifestPayload, headManifestPayload] = await Promise.all([
-      api.getContent({ owner, repo, path: MANIFEST_PATH, ref: mainSha }),
-      api.getContent({ owner, repo, path: MANIFEST_PATH, ref: meta.headSha }),
-    ]);
-    const mainManifestBytes = decodeExactManifestContent(mainManifestPayload, 'main');
-    assertValidMainManifestBytes(mainManifestBytes);
-    const headManifestBytes = decodeExactManifestContent(headManifestPayload, 'head');
-
-    if (!headManifestBytes.equals(mainManifestBytes)) {
-      return {
-        outcome: 'VERIFICATION_FAILED',
-        mutated: false,
-        pullNumber,
-        sourceBranch: meta.sourceBranch,
-        headSha: meta.headSha,
-        mainSha,
-        reason: 'Head manifest bytes do not match current main manifest during dispatch recovery',
-      };
-    }
-
-    const dispatch = await dispatchMissingWorkflows(api, {
-      owner,
-      repo,
-      sourceBranch: meta.sourceBranch,
-      headSha: meta.headSha,
-    });
-    if (dispatch.incomplete) {
-      return {
-        outcome: 'DISPATCH_INCOMPLETE',
-        mutated: false,
-        pullNumber,
-        sourceBranch: meta.sourceBranch,
-        headSha: meta.headSha,
-        mainSha,
-        dispatches: dispatch.results,
-        reason: 'One or more required read-only CI workflow dispatches failed',
-      };
-    }
-    const dispatchedAny = dispatch.results.some((item) => item.status === 'dispatched');
-    return {
-      outcome: dispatchedAny ? 'RECOVERED_DISPATCH' : 'NO_OP_ALREADY_RECONCILED_AND_DISPATCHED',
-      mutated: false,
-      pullNumber,
-      sourceBranch: meta.sourceBranch,
-      headSha: meta.headSha,
-      mainSha,
-      manifestSha256: sha256Hex(mainManifestBytes),
-      dispatches: dispatch.results,
-    };
-  }
-
-  // Case 2: Eligible pure Web/Mobile/docs/README PR with stale manifest diff.
-  const mainRef = await api.getBranchRef({ owner, repo, branch: TARGET_BASE_BRANCH });
-  const mainSha = mainRef?.object?.sha;
-  if (!isValidCommitSha(mainSha)) {
-    return {
-      outcome: 'REJECTED_AMBIGUOUS_METADATA',
-      mutated: false,
-      pullNumber,
-      sourceBranch: meta.sourceBranch,
-      headSha: meta.headSha,
-      reason: 'Could not resolve immutable main branch SHA',
-    };
-  }
-
-  const [mainManifestPayload, headManifestPayload] = await Promise.all([
-    api.getContent({ owner, repo, path: MANIFEST_PATH, ref: mainSha }),
-    api.getContent({ owner, repo, path: MANIFEST_PATH, ref: meta.headSha }),
-  ]);
-  const mainManifestBytes = decodeExactManifestContent(mainManifestPayload, 'main');
-  assertValidMainManifestBytes(mainManifestBytes);
-  const headManifestBytes = decodeExactManifestContent(headManifestPayload, 'head');
-
-  let currentHeadSha = meta.headSha;
-  let commitSha = null;
-
-  if (!headManifestBytes.equals(mainManifestBytes)) {
-    const commitResult = await api.createCommitOnBranch({
-      repositoryNameWithOwner: `${owner}/${repo}`,
-      branchName: meta.sourceBranch,
-      expectedHeadOid: meta.headSha,
-      headline: RECONCILE_COMMIT_HEADLINE,
-      body: `Copy exact ${MANIFEST_PATH} bytes from main (${mainSha}) for PR #${pullNumber}.`,
-      filePath: MANIFEST_PATH,
-      fileContentsBase64: mainManifestBytes.toString('base64'),
-    });
-    if (commitResult?.conflict) {
-      return {
-        outcome: 'STALE_HEAD_CONFLICT',
-        mutated: false,
-        pullNumber,
-        sourceBranch: meta.sourceBranch,
-        headSha: meta.headSha,
-        mainSha,
-        reason: commitResult.reason ?? 'expectedHeadOid did not match current branch tip',
-      };
-    }
-    if (!isValidCommitSha(commitResult?.oid)) {
-      throw new Error('createCommitOnBranch did not return a valid commit OID');
-    }
-    commitSha = commitResult.oid;
-    currentHeadSha = commitResult.oid;
-  }
-
   const mergeResult = await api.mergeBranch({
     owner,
     repo,
@@ -706,22 +526,65 @@ export async function reconcileMf06Manifest({
       pullNumber,
       sourceBranch: meta.sourceBranch,
       headSha: meta.headSha,
+      preMergeHeadSha,
       commitSha,
-      finalHeadSha: currentHeadSha,
+      finalHeadSha: preMergeHeadSha,
       mainSha,
       reason:
         'Non-destructive merge from main conflicted outside the manifest; feature commits preserved',
     };
   }
 
+  let currentHeadSha = preMergeHeadSha;
   let mergeCommitSha = null;
+
   if (mergeResult?.status === 'merged') {
     if (!isValidCommitSha(mergeResult.sha)) {
       throw new Error('Branch merge returned an invalid commit SHA');
     }
+    const parents = mergeResult.parents;
+    if (
+      !Array.isArray(parents) ||
+      parents.length !== 2 ||
+      parents[0] !== preMergeHeadSha ||
+      parents[1] !== mainSha
+    ) {
+      return {
+        outcome: 'STALE_HEAD_CONFLICT',
+        mutated: true,
+        pullNumber,
+        sourceBranch: meta.sourceBranch,
+        headSha: meta.headSha,
+        preMergeHeadSha,
+        commitSha,
+        mergeCommitSha: mergeResult.sha,
+        finalHeadSha: mergeResult.sha,
+        mainSha,
+        reason:
+          'Merge commit parents did not match expected [preMergeHeadSha, mainSha]; concurrent branch update detected before dispatch',
+      };
+    }
     mergeCommitSha = mergeResult.sha;
     currentHeadSha = mergeResult.sha;
-  } else if (mergeResult?.status !== 'up_to_date') {
+  } else if (mergeResult?.status === 'up_to_date') {
+    const branchRefAfter = await api.getBranchRef({ owner, repo, branch: meta.sourceBranch });
+    const actualBranchSha = branchRefAfter?.object?.sha;
+    if (actualBranchSha !== preMergeHeadSha) {
+      return {
+        outcome: 'STALE_HEAD_CONFLICT',
+        mutated: commitSha !== null,
+        pullNumber,
+        sourceBranch: meta.sourceBranch,
+        headSha: meta.headSha,
+        preMergeHeadSha,
+        commitSha,
+        finalHeadSha: isValidCommitSha(actualBranchSha) ? actualBranchSha : preMergeHeadSha,
+        mainSha,
+        reason:
+          'Source branch head moved concurrently during up-to-date merge check; refusing dispatch',
+      };
+    }
+  } else {
     throw new Error(`Unexpected merge branch status: ${String(mergeResult?.status ?? 'unknown')}`);
   }
 
@@ -844,6 +707,273 @@ export async function reconcileMf06Manifest({
   };
 }
 
+export async function reconcileMf06Manifest({
+  owner,
+  repo,
+  pullNumber,
+  expectedHeadOid,
+  api,
+  maxChangedFiles = DEFAULT_MAX_CHANGED_FILES,
+}) {
+  if (
+    typeof owner !== 'string' ||
+    !REPO_SEGMENT_RE.test(owner) ||
+    typeof repo !== 'string' ||
+    !REPO_SEGMENT_RE.test(repo) ||
+    !Number.isSafeInteger(pullNumber) ||
+    pullNumber <= 0
+  ) {
+    return {
+      outcome: 'REJECTED_AMBIGUOUS_METADATA',
+      mutated: false,
+      reason: 'Invalid owner, repo, or pullNumber',
+    };
+  }
+
+  const fileLimit = Math.min(
+    Math.max(
+      1,
+      Number.isSafeInteger(maxChangedFiles) ? maxChangedFiles : DEFAULT_MAX_CHANGED_FILES,
+    ),
+    HARD_MAX_CHANGED_FILES,
+  );
+
+  const pr = await api.getPull({ owner, repo, pullNumber });
+  const meta = validatePullRequestMetadata(pr, { owner, repo, pullNumber, expectedHeadOid });
+  if (!meta.ok) {
+    return { outcome: meta.outcome, mutated: false, pullNumber, reason: meta.reason };
+  }
+
+  const listed = await listAllPullRequestFiles(api, {
+    owner,
+    repo,
+    pullNumber,
+    expectedFileCount: meta.expectedFileCount,
+    limit: fileLimit,
+  });
+  if (!listed.ok) {
+    return {
+      outcome: listed.outcome,
+      mutated: false,
+      pullNumber,
+      sourceBranch: meta.sourceBranch,
+      headSha: meta.headSha,
+      reason: listed.reason,
+    };
+  }
+
+  const classification = classifyPullRequestFiles(listed.files);
+  if (!classification.ok) {
+    return {
+      outcome: classification.outcome,
+      mutated: false,
+      pullNumber,
+      sourceBranch: meta.sourceBranch,
+      headSha: meta.headSha,
+      reason: classification.reason,
+      blockedPaths: classification.blockedPaths.slice(0, 20),
+    };
+  }
+
+  // Case 1: No manifest diff on PR. Distinguish normal no-op from recovery rerun after failed merge or CI dispatch.
+  if (!classification.hasManifestChange) {
+    const headCommit = await api.getCommit({ owner, repo, ref: meta.headSha });
+    const headMessage = headCommit?.commit?.message ?? '';
+    if (!isReconciliationCommitMessage(headMessage)) {
+      return {
+        outcome: 'NO_OP_NO_MANIFEST_CHANGE',
+        mutated: false,
+        pullNumber,
+        sourceBranch: meta.sourceBranch,
+        headSha: meta.headSha,
+      };
+    }
+
+    const mainRef = await api.getBranchRef({ owner, repo, branch: TARGET_BASE_BRANCH });
+    const mainSha = mainRef?.object?.sha;
+    if (!isValidCommitSha(mainSha)) {
+      return {
+        outcome: 'REJECTED_AMBIGUOUS_METADATA',
+        mutated: false,
+        pullNumber,
+        reason: 'Could not resolve immutable main branch SHA',
+      };
+    }
+
+    const [mainManifestPayload, headManifestPayload] = await Promise.all([
+      api.getContent({ owner, repo, path: MANIFEST_PATH, ref: mainSha }),
+      api.getContent({ owner, repo, path: MANIFEST_PATH, ref: meta.headSha }),
+    ]);
+    const mainManifestBytes = decodeExactManifestContent(mainManifestPayload, 'main');
+    assertValidMainManifestBytes(mainManifestBytes);
+    const headManifestBytes = decodeExactManifestContent(headManifestPayload, 'head');
+
+    if (!headManifestBytes.equals(mainManifestBytes)) {
+      return {
+        outcome: 'VERIFICATION_FAILED',
+        mutated: false,
+        pullNumber,
+        sourceBranch: meta.sourceBranch,
+        headSha: meta.headSha,
+        mainSha,
+        reason: 'Head manifest bytes do not match current main manifest during recovery',
+      };
+    }
+
+    // Verify whether immutable mainSha is already merged into meta.headSha before dispatching.
+    // If manifest commit succeeded earlier but merge failed, retry merge + CAS + readback first.
+    const comparison = await api.compareCommits({
+      owner,
+      repo,
+      base: meta.headSha,
+      head: mainSha,
+    });
+    const compareStatus = comparison?.status;
+    const aheadBy = comparison?.ahead_by;
+    if (
+      !['identical', 'behind', 'ahead', 'diverged'].includes(compareStatus) ||
+      !Number.isSafeInteger(aheadBy) ||
+      aheadBy < 0
+    ) {
+      return {
+        outcome: 'VERIFICATION_FAILED',
+        mutated: false,
+        pullNumber,
+        sourceBranch: meta.sourceBranch,
+        headSha: meta.headSha,
+        mainSha,
+        reason: 'Ambiguous commit ancestry comparison between source branch and main',
+      };
+    }
+
+    const mainAlreadyMerged =
+      (compareStatus === 'identical' || compareStatus === 'behind') && aheadBy === 0;
+    if (!mainAlreadyMerged) {
+      return mergeAndVerifyThenDispatch({
+        api,
+        owner,
+        repo,
+        pullNumber,
+        meta,
+        fileLimit,
+        mainSha,
+        mainManifestBytes,
+        preMergeHeadSha: meta.headSha,
+        commitSha: null,
+      });
+    }
+
+    const branchRefNow = await api.getBranchRef({ owner, repo, branch: meta.sourceBranch });
+    if (branchRefNow?.object?.sha !== meta.headSha) {
+      return {
+        outcome: 'STALE_HEAD_CONFLICT',
+        mutated: false,
+        pullNumber,
+        sourceBranch: meta.sourceBranch,
+        headSha: meta.headSha,
+        mainSha,
+        reason: 'Source branch head moved concurrently before dispatch recovery',
+      };
+    }
+
+    const dispatch = await dispatchMissingWorkflows(api, {
+      owner,
+      repo,
+      sourceBranch: meta.sourceBranch,
+      headSha: meta.headSha,
+    });
+    if (dispatch.incomplete) {
+      return {
+        outcome: 'DISPATCH_INCOMPLETE',
+        mutated: false,
+        pullNumber,
+        sourceBranch: meta.sourceBranch,
+        headSha: meta.headSha,
+        mainSha,
+        dispatches: dispatch.results,
+        reason: 'One or more required read-only CI workflow dispatches failed',
+      };
+    }
+    const dispatchedAny = dispatch.results.some((item) => item.status === 'dispatched');
+    return {
+      outcome: dispatchedAny ? 'RECOVERED_DISPATCH' : 'NO_OP_ALREADY_RECONCILED_AND_DISPATCHED',
+      mutated: false,
+      pullNumber,
+      sourceBranch: meta.sourceBranch,
+      headSha: meta.headSha,
+      mainSha,
+      manifestSha256: sha256Hex(mainManifestBytes),
+      dispatches: dispatch.results,
+    };
+  }
+
+  // Case 2: Eligible pure Web/Mobile/docs/README PR with stale manifest diff.
+  const mainRef = await api.getBranchRef({ owner, repo, branch: TARGET_BASE_BRANCH });
+  const mainSha = mainRef?.object?.sha;
+  if (!isValidCommitSha(mainSha)) {
+    return {
+      outcome: 'REJECTED_AMBIGUOUS_METADATA',
+      mutated: false,
+      pullNumber,
+      sourceBranch: meta.sourceBranch,
+      headSha: meta.headSha,
+      reason: 'Could not resolve immutable main branch SHA',
+    };
+  }
+
+  const [mainManifestPayload, headManifestPayload] = await Promise.all([
+    api.getContent({ owner, repo, path: MANIFEST_PATH, ref: mainSha }),
+    api.getContent({ owner, repo, path: MANIFEST_PATH, ref: meta.headSha }),
+  ]);
+  const mainManifestBytes = decodeExactManifestContent(mainManifestPayload, 'main');
+  assertValidMainManifestBytes(mainManifestBytes);
+  const headManifestBytes = decodeExactManifestContent(headManifestPayload, 'head');
+
+  let preMergeHeadSha = meta.headSha;
+  let commitSha = null;
+
+  if (!headManifestBytes.equals(mainManifestBytes)) {
+    const commitResult = await api.createCommitOnBranch({
+      repositoryNameWithOwner: `${owner}/${repo}`,
+      branchName: meta.sourceBranch,
+      expectedHeadOid: meta.headSha,
+      headline: RECONCILE_COMMIT_HEADLINE,
+      body: `Copy exact ${MANIFEST_PATH} bytes from main (${mainSha}) for PR #${pullNumber}.`,
+      filePath: MANIFEST_PATH,
+      fileContentsBase64: mainManifestBytes.toString('base64'),
+    });
+    if (commitResult?.conflict) {
+      return {
+        outcome: 'STALE_HEAD_CONFLICT',
+        mutated: false,
+        pullNumber,
+        sourceBranch: meta.sourceBranch,
+        headSha: meta.headSha,
+        mainSha,
+        reason: commitResult.reason ?? 'expectedHeadOid did not match current branch tip',
+      };
+    }
+    if (!isValidCommitSha(commitResult?.oid)) {
+      throw new Error('createCommitOnBranch did not return a valid commit OID');
+    }
+    commitSha = commitResult.oid;
+    preMergeHeadSha = commitResult.oid;
+  }
+
+  return mergeAndVerifyThenDispatch({
+    api,
+    owner,
+    repo,
+    pullNumber,
+    meta,
+    fileLimit,
+    mainSha,
+    mainManifestBytes,
+    preMergeHeadSha,
+    commitSha,
+  });
+}
+
 function encodePathSegments(filePath) {
   return filePath
     .split('/')
@@ -945,6 +1075,17 @@ export function createGitHubApiClient({
       return data;
     },
 
+    async compareCommits({ owner, repo, base, head }) {
+      if (!isValidCommitSha(base) || !isValidCommitSha(head)) {
+        throw new Error('compareCommits requires 40-char immutable base and head SHAs');
+      }
+      const { data } = await rest(
+        'GET',
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
+      );
+      return data;
+    },
+
     async getContent({ owner, repo, path, ref }) {
       const { data } = await rest(
         'GET',
@@ -1021,9 +1162,12 @@ export function createGitHubApiClient({
           expectedStatuses: [201, 204, 409],
         },
       );
-      if (status === 204) return { status: 'up_to_date', sha: null };
-      if (status === 409) return { status: 'conflict', sha: null };
-      return { status: 'merged', sha: data?.sha ?? null };
+      if (status === 204) return { status: 'up_to_date', sha: null, parents: null };
+      if (status === 409) return { status: 'conflict', sha: null, parents: null };
+      const parents = Array.isArray(data?.parents)
+        ? data.parents.map((parent) => (typeof parent?.sha === 'string' ? parent.sha : null))
+        : null;
+      return { status: 'merged', sha: data?.sha ?? null, parents };
     },
 
     async listWorkflowRuns({ owner, repo, workflowId, branch, headSha }) {
