@@ -189,7 +189,10 @@ function SourceWorkspace({
 
   const hasAvailableHost = availableHosts.length > 0;
   const hasUsableHost = Boolean(!hosts.isPending && !hosts.isError && hasAvailableHost);
-  const showSourcePicker = hasUsableHost || browserUplinkSupported;
+  const showSourcePicker =
+    hasUsableHost ||
+    browserUplinkSupported ||
+    (!hosts.isPending && !hosts.isError && !revoked && canWrite);
   const defaultKind: CameraSourceKind | 'BROWSER' =
     !hasUsableHost && !hosts.isPending && browserUplinkSupported
       ? 'BROWSER'
@@ -389,6 +392,7 @@ function SourceWorkspace({
     canWrite &&
     !revoked &&
     !hosts.isError &&
+    hasUsableHost &&
     supported &&
     draft &&
     !pending &&
@@ -396,7 +400,7 @@ function SourceWorkspace({
     !resuming.isPending,
   );
   async function test() {
-    if (!canTest || !draft || (!automaticRtsp && !routeHost)) return;
+    if (!canTest || !hasUsableHost || !draft || (!automaticRtsp && !routeHost)) return;
     applying.reset();
     reset();
     const version = operation.current.version,
@@ -908,6 +912,93 @@ function SourceWorkspace({
     </div>
   ) : null;
 
+  const testActionControls = (
+    <div className="flex flex-wrap gap-2 pt-0.5">
+      <button
+        type="button"
+        className={hasLiveApplyCta ? CAMERA_BUTTON_STYLES.secondary : CAMERA_BUTTON_STYLES.primary}
+        disabled={!canTest}
+        onClick={() => void test()}
+      >
+        {t(pending ? 'cameraSource.testing' : 'cameraSource.test')}
+      </button>
+      {pending && (
+        <button type="button" className={CAMERA_BUTTON_STYLES.secondary} onClick={reset}>
+          {t('cameraSource.cancel')}
+        </button>
+      )}
+    </div>
+  );
+
+  const rtspFormSection = (
+    <div className="max-w-3xl space-y-2.5 border-t border-slate-200/80 pt-3">
+      <fieldset className="space-y-2.5" disabled={blocked}>
+        <div className="space-y-1">
+          <label htmlFor={`${id}-endpoint`} className={CAMERA_FIELD_STYLES.label}>
+            {t('cameraSource.endpoint')}
+          </label>
+          <input
+            id={`${id}-endpoint`}
+            value={endpoint}
+            autoComplete="off"
+            aria-invalid={rtspInvalid}
+            aria-describedby={
+              rtspInvalid ? `${id}-rtsp-error ${id}-rtsp-reachability` : `${id}-rtsp-reachability`
+            }
+            placeholder={t('cameraSource.endpointExample')}
+            className={CAMERA_FIELD_STYLES.input}
+            onChange={(e) => change(() => setEndpoint(e.target.value))}
+          />
+          {rtspInvalid && (
+            <p
+              id={`${id}-rtsp-error`}
+              role="alert"
+              data-testid="camera-source-rtsp-error"
+              className={CAMERA_FIELD_STYLES.error}
+            >
+              {t('cameraSource.rtspValidationError')}
+            </p>
+          )}
+        </div>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label htmlFor={`${id}-username`} className={CAMERA_FIELD_STYLES.label}>
+              {t('cameraSource.username')}
+            </label>
+            <input
+              id={`${id}-username`}
+              value={username}
+              autoComplete="off"
+              className={CAMERA_FIELD_STYLES.input}
+              onChange={(e) => change(() => setUsername(e.target.value))}
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor={`${id}-password`} className={CAMERA_FIELD_STYLES.label}>
+              {t('cameraSource.password')}
+            </label>
+            <input
+              id={`${id}-password`}
+              type="password"
+              value={displayedPassword}
+              autoComplete="new-password"
+              className={CAMERA_FIELD_STYLES.input}
+              onChange={(e) => change(() => setPassword(e.target.value))}
+            />
+          </div>
+        </div>
+        <p
+          id={`${id}-rtsp-reachability`}
+          data-testid="camera-source-rtsp-reachability"
+          className="text-xs leading-relaxed text-slate-600"
+        >
+          {t('cameraSource.credentialHelp')}
+        </p>
+      </fieldset>
+      {testActionControls}
+    </div>
+  );
+
   return (
     <section
       data-testid="camera-source-setup-panel"
@@ -1062,7 +1153,10 @@ function SourceWorkspace({
                 </div>
               )
             ) : !hasUsableHost ? (
-              physicalHostPrerequisite
+              <>
+                {physicalHostPrerequisite}
+                {effectiveKind === 'RTSP' && rtspFormSection}
+              </>
             ) : (
               <>
                 {needsHostSelection && (
@@ -1104,178 +1198,91 @@ function SourceWorkspace({
                       {t('cameraSource.unsupported')}
                     </p>
                   )}
-                {supported && (
-                  <div className="max-w-3xl space-y-2.5 border-t border-slate-200/80 pt-3">
-                    {effectiveKind === 'WEBCAM' && (
-                      <div className="space-y-1.5">
-                        <p
-                          data-testid="camera-source-webcam-scope"
-                          className="text-xs leading-relaxed text-slate-600"
-                        >
-                          {t('cameraSource.webcamScope')}
-                        </p>
-                        <label htmlFor={`${id}-device`} className={CAMERA_FIELD_STYLES.label}>
-                          {t('cameraSource.device')}
-                        </label>
-                        <select
-                          id={`${id}-device`}
-                          className={CAMERA_FIELD_STYLES.input}
-                          value={selectedSource?.value ?? ''}
-                          disabled={blocked || sourceOptions.length === 0}
-                          onChange={(e) =>
-                            change(() =>
-                              setDevice(
-                                sourceOptions.find((item) => item.value === e.target.value)?.key ??
-                                  '',
-                              ),
-                            )
-                          }
-                        >
-                          <option value="">{t('cameraSource.chooseDevice')}</option>
-                          {sourceChoices}
-                        </select>
-                        {sourceOptions.length === 0 && (
-                          <p
-                            role="status"
-                            data-testid="camera-source-empty-devices"
-                            className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs leading-relaxed text-amber-950"
-                          >
-                            {t('cameraSource.emptyWebcams')}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                    {effectiveKind === 'VIDEO' && (
-                      <div className="space-y-1.5">
-                        <p
-                          data-testid="camera-source-video-scope"
-                          className="text-xs leading-relaxed text-slate-600"
-                        >
-                          {t('cameraSource.videoScope')}
-                        </p>
-                        <label htmlFor={`${id}-asset`} className={CAMERA_FIELD_STYLES.label}>
-                          {t('cameraSource.video')}
-                        </label>
-                        <select
-                          id={`${id}-asset`}
-                          className={CAMERA_FIELD_STYLES.input}
-                          value={selectedSource?.value ?? ''}
-                          disabled={blocked || sourceOptions.length === 0}
-                          onChange={(e) =>
-                            change(() =>
-                              setAsset(
-                                sourceOptions.find((item) => item.value === e.target.value)?.key ??
-                                  '',
-                              ),
-                            )
-                          }
-                        >
-                          <option value="">{t('cameraSource.chooseVideo')}</option>
-                          {sourceChoices}
-                        </select>
-                        {sourceOptions.length === 0 && (
-                          <p
-                            role="status"
-                            data-testid="camera-source-empty-videos"
-                            className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs leading-relaxed text-amber-950"
-                          >
-                            {t('cameraSource.emptyVideos')}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                    {effectiveKind === 'RTSP' && (
-                      <fieldset className="space-y-2.5" disabled={blocked}>
-                        <div className="space-y-1">
-                          <label htmlFor={`${id}-endpoint`} className={CAMERA_FIELD_STYLES.label}>
-                            {t('cameraSource.endpoint')}
-                          </label>
-                          <input
-                            id={`${id}-endpoint`}
-                            value={endpoint}
-                            autoComplete="off"
-                            aria-invalid={rtspInvalid}
-                            aria-describedby={
-                              rtspInvalid
-                                ? `${id}-rtsp-error ${id}-rtsp-reachability`
-                                : `${id}-rtsp-reachability`
-                            }
-                            placeholder={t('cameraSource.endpointExample')}
-                            className={CAMERA_FIELD_STYLES.input}
-                            onChange={(e) => change(() => setEndpoint(e.target.value))}
-                          />
-                          {rtspInvalid && (
+                {effectiveKind === 'RTSP'
+                  ? rtspFormSection
+                  : supported && (
+                      <div className="max-w-3xl space-y-2.5 border-t border-slate-200/80 pt-3">
+                        {effectiveKind === 'WEBCAM' && (
+                          <div className="space-y-1.5">
                             <p
-                              id={`${id}-rtsp-error`}
-                              role="alert"
-                              data-testid="camera-source-rtsp-error"
-                              className={CAMERA_FIELD_STYLES.error}
+                              data-testid="camera-source-webcam-scope"
+                              className="text-xs leading-relaxed text-slate-600"
                             >
-                              {t('cameraSource.rtspValidationError')}
+                              {t('cameraSource.webcamScope')}
                             </p>
-                          )}
-                        </div>
-                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                          <div className="space-y-1">
-                            <label htmlFor={`${id}-username`} className={CAMERA_FIELD_STYLES.label}>
-                              {t('cameraSource.username')}
+                            <label htmlFor={`${id}-device`} className={CAMERA_FIELD_STYLES.label}>
+                              {t('cameraSource.device')}
                             </label>
-                            <input
-                              id={`${id}-username`}
-                              value={username}
-                              autoComplete="off"
+                            <select
+                              id={`${id}-device`}
                               className={CAMERA_FIELD_STYLES.input}
-                              onChange={(e) => change(() => setUsername(e.target.value))}
-                            />
+                              value={selectedSource?.value ?? ''}
+                              disabled={blocked || sourceOptions.length === 0}
+                              onChange={(e) =>
+                                change(() =>
+                                  setDevice(
+                                    sourceOptions.find((item) => item.value === e.target.value)
+                                      ?.key ?? '',
+                                  ),
+                                )
+                              }
+                            >
+                              <option value="">{t('cameraSource.chooseDevice')}</option>
+                              {sourceChoices}
+                            </select>
+                            {sourceOptions.length === 0 && (
+                              <p
+                                role="status"
+                                data-testid="camera-source-empty-devices"
+                                className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs leading-relaxed text-amber-950"
+                              >
+                                {t('cameraSource.emptyWebcams')}
+                              </p>
+                            )}
                           </div>
-                          <div className="space-y-1">
-                            <label htmlFor={`${id}-password`} className={CAMERA_FIELD_STYLES.label}>
-                              {t('cameraSource.password')}
+                        )}
+                        {effectiveKind === 'VIDEO' && (
+                          <div className="space-y-1.5">
+                            <p
+                              data-testid="camera-source-video-scope"
+                              className="text-xs leading-relaxed text-slate-600"
+                            >
+                              {t('cameraSource.videoScope')}
+                            </p>
+                            <label htmlFor={`${id}-asset`} className={CAMERA_FIELD_STYLES.label}>
+                              {t('cameraSource.video')}
                             </label>
-                            <input
-                              id={`${id}-password`}
-                              type="password"
-                              value={displayedPassword}
-                              autoComplete="new-password"
+                            <select
+                              id={`${id}-asset`}
                               className={CAMERA_FIELD_STYLES.input}
-                              onChange={(e) => change(() => setPassword(e.target.value))}
-                            />
+                              value={selectedSource?.value ?? ''}
+                              disabled={blocked || sourceOptions.length === 0}
+                              onChange={(e) =>
+                                change(() =>
+                                  setAsset(
+                                    sourceOptions.find((item) => item.value === e.target.value)
+                                      ?.key ?? '',
+                                  ),
+                                )
+                              }
+                            >
+                              <option value="">{t('cameraSource.chooseVideo')}</option>
+                              {sourceChoices}
+                            </select>
+                            {sourceOptions.length === 0 && (
+                              <p
+                                role="status"
+                                data-testid="camera-source-empty-videos"
+                                className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs leading-relaxed text-amber-950"
+                              >
+                                {t('cameraSource.emptyVideos')}
+                              </p>
+                            )}
                           </div>
-                        </div>
-                        <p
-                          id={`${id}-rtsp-reachability`}
-                          data-testid="camera-source-rtsp-reachability"
-                          className="text-xs leading-relaxed text-slate-600"
-                        >
-                          {t('cameraSource.credentialHelp')}
-                        </p>
-                      </fieldset>
+                        )}
+                        {testActionControls}
+                      </div>
                     )}
-                    <div className="flex flex-wrap gap-2 pt-0.5">
-                      <button
-                        type="button"
-                        className={
-                          hasLiveApplyCta
-                            ? CAMERA_BUTTON_STYLES.secondary
-                            : CAMERA_BUTTON_STYLES.primary
-                        }
-                        disabled={!canTest}
-                        onClick={() => void test()}
-                      >
-                        {t(pending ? 'cameraSource.testing' : 'cameraSource.test')}
-                      </button>
-                      {pending && (
-                        <button
-                          type="button"
-                          className={CAMERA_BUTTON_STYLES.secondary}
-                          onClick={reset}
-                        >
-                          {t('cameraSource.cancel')}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
                 <details
                   ref={detailsRef}
                   data-testid="camera-source-connection-details"

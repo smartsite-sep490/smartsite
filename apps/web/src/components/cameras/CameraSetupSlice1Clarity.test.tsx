@@ -133,6 +133,7 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
       ]);
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const probe = vi.fn();
     render(
       <QueryClientProvider client={queryClient}>
         <CameraSourceSetupPanel
@@ -143,7 +144,7 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
           setupKey={['slice1-hosts']}
           canWrite
           onUnauthorized={vi.fn()}
-          client={{ hosts: hostsFn, probe: vi.fn() }}
+          client={{ hosts: hostsFn, probe }}
         />
       </QueryClientProvider>,
     );
@@ -159,7 +160,7 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
       }),
     ).toBeNull();
 
-    // Clicking Retry refetches -> 2) Empty hosts list -> distinct no-host prerequisite gate hiding unusable controls
+    // Clicking Retry refetches -> 2) Empty hosts list -> distinct no-host prerequisite gate with RTSP fields accessible and probe/apply fail-closed
     await user.click(within(errorPrereq).getByRole('button', { name: /Retry|Thử lại/i }));
     await waitFor(() => {
       const noHostBanner = screen.getByTestId('camera-source-host-prerequisite');
@@ -167,14 +168,25 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
       expect(noHostBanner.textContent).toMatch(/No camera connection is set up for this site/i);
       expect(noHostBanner.textContent).toMatch(/Ask your operator/i);
     });
-    expect(screen.queryByRole('radio', { name: /USB camera connected at site/i })).toBeNull();
     expect(
       screen.queryByRole('combobox', {
         name: /^(AI host|Máy AI|Camera processing computer|Máy xử lý camera)$/,
       }),
     ).toBeNull();
+    await user.click(screen.getByRole('radio', { name: /IP camera \/ RTSP/i }));
+    expect(screen.getByLabelText('RTSP URL')).toBeTruthy();
+    expect(screen.getByLabelText('Camera username')).toBeTruthy();
+    expect(screen.getByLabelText('Camera password')).toBeTruthy();
+    const emptyTestBtn = screen.getByRole('button', {
+      name: 'Test connection',
+    }) as HTMLButtonElement;
+    expect(emptyTestBtn.disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: /Save and activate/i })).toBeNull();
+    await user.click(emptyTestBtn);
+    expect(probe).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('radio', { name: /USB camera connected at site/i }));
 
-    // Refresh -> 3) All assigned hosts unavailable for this camera -> distinct unavailable prerequisite naming the host without claiming offline
+    // Refresh -> 3) All assigned hosts unavailable for this camera -> distinct unavailable prerequisite with RTSP fields accessible and probe/apply fail-closed
     await user.click(screen.getByRole('button', { name: /Check connection again/i }));
     await waitFor(() => {
       const unavailableBanner = screen.getByTestId('camera-source-host-prerequisite');
@@ -182,7 +194,18 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
       expect(unavailableBanner.textContent).toMatch(/Cannot connect this camera yet/i);
       expect(unavailableBanner.textContent).not.toMatch(/\boffline\b/i);
     });
-    expect(screen.queryByRole('radio', { name: /USB camera connected at site/i })).toBeNull();
+    await user.click(screen.getByRole('radio', { name: /IP camera \/ RTSP/i }));
+    expect(screen.getByLabelText('RTSP URL')).toBeTruthy();
+    expect(screen.getByLabelText('Camera username')).toBeTruthy();
+    expect(screen.getByLabelText('Camera password')).toBeTruthy();
+    const unavailableTestBtn = screen.getByRole('button', {
+      name: 'Test connection',
+    }) as HTMLButtonElement;
+    expect(unavailableTestBtn.disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: /Save and activate/i })).toBeNull();
+    await user.click(unavailableTestBtn);
+    expect(probe).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('radio', { name: /USB camera connected at site/i }));
 
     // Refresh -> 4) Online test-only host with 0 webcams and 0 videos -> upfront test-only note + explicit empty device/video hints
     await user.click(screen.getByRole('button', { name: /Check connection again/i }));
