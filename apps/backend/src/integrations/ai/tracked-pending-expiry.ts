@@ -23,6 +23,7 @@ export async function expireTrackedPending(
   allowedCameraIds: readonly string[],
   maxCandidateRows: number,
   signal?: AbortSignal,
+  requestBound = false,
 ) {
   if (
     !allowedCameraIds.length ||
@@ -53,6 +54,10 @@ export async function expireTrackedPending(
     if (seen.has(key)) continue;
     seen.add(key);
     const result = await source.transaction(async (manager) => {
+      if (requestBound) {
+        await manager.query("SET LOCAL lock_timeout='1500ms'");
+        await manager.query("SET LOCAL statement_timeout='1800ms'");
+      }
       const cameras = await manager.query('SELECT id FROM camera WHERE id=$1 FOR UPDATE', [
         candidate.cameraId,
       ]);

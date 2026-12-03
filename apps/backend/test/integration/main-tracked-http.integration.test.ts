@@ -37,6 +37,7 @@ import { proveMf06RetrospectiveHttp } from '../support/mf06-retrospective-http-p
 
 for (const variant of [
   'ppe-only',
+  'request-v17',
   'ppe-c02',
   'camera-v17',
   'camera-upload-v17',
@@ -184,7 +185,7 @@ for (const variant of [
             clockToleranceMs: 5000,
           },
           pending: {
-            pendingTtlMs: 30000,
+            pendingTtlMs: variant === 'request-v17' ? 5000 : 30000,
             maxPendingFrames: 8,
             maxPendingParts: 16,
             maxPendingPayloadBytes: 100000,
@@ -195,7 +196,11 @@ for (const variant of [
             maxSourceSequenceGap: '1',
             maxSegmentRows: 32,
           },
-          recovery: { intervalMs: 50, maxFramesPerCamera: 8 },
+          recovery: {
+            intervalMs: 50,
+            maxFramesPerCamera: 8,
+            ...(variant === 'request-v17' ? { mode: 'REQUEST_DRIVEN' } : {}),
+          },
           maxRecipients: 8,
         }),
       };
@@ -331,6 +336,7 @@ for (const variant of [
         });
       }
       const base = fixture.event();
+      if (variant === 'request-v17') base.framePartition.sequenceNumber = '1';
       const rectangles = Array.from({ length: 10 }, (_, i) => ({
         input: Buffer.from(
           `<svg width="12" height="20"><rect width="12" height="20" fill="${i === 1 ? '#00ff00' : '#ff0000'}"/></svg>`,
@@ -348,7 +354,15 @@ for (const variant of [
       // The upload-enabled journey must succeed without a legacy local worker file.
       if (variant !== 'camera-v17' && variant !== 'camera-upload-v17')
         await writeFile(
-          join(evidenceRoot, base.streamSessionId + '_0_' + base.eventId + '.jpg'),
+          join(
+            evidenceRoot,
+            base.streamSessionId +
+              '_' +
+              base.framePartition.sequenceNumber +
+              '_' +
+              base.eventId +
+              '.jpg',
+          ),
           bytes,
           { flag: 'wx' },
         );
@@ -358,7 +372,14 @@ for (const variant of [
         evidence: [
           {
             kind: 'FRAME',
-            uri: 'local://evidence/' + base.streamSessionId + '/0/' + base.eventId + '.jpg',
+            uri:
+              'local://evidence/' +
+              base.streamSessionId +
+              '/' +
+              base.framePartition.sequenceNumber +
+              '/' +
+              base.eventId +
+              '.jpg',
             sha256: digest,
           },
         ],
@@ -537,6 +558,35 @@ for (const variant of [
         }
         return;
       }
+      let expiredFrameId: string | undefined;
+      if (variant === 'request-v17') {
+        const oldEvent = {
+          ...event,
+          eventId: randomUUID(),
+          framePartition: {
+            ...event.framePartition,
+            frameId: randomUUID(),
+            sequenceNumber: '0',
+            partCount: 2,
+          },
+          observations: [],
+          evidence: [],
+          continuity: { ...event.continuity, subjects: [], retiredSegments: [] },
+        };
+        expiredFrameId = oldEvent.framePartition.frameId;
+        const oldReceipt = await fetch(prefix + '/tracked-parts', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            schemaVersion: '1.0.0',
+            event: oldEvent,
+            context: fixture.context,
+          }),
+        });
+        assert.equal(oldReceipt.status, 200, await oldReceipt.clone().text());
+        // Let the short fixture TTL expire without bypassing immutable-row guards.
+        await new Promise((resolve) => setTimeout(resolve, 5100));
+      }
       const post = () =>
         fetch(prefix + '/tracked-parts', {
           method: 'POST',
@@ -592,6 +642,80 @@ for (const variant of [
         return;
       }
       let sealed = false;
+      if (variant === 'request-v17') {
+        assert.equal(
+          (await fetch(resultPath, { headers })).status,
+          404,
+          'Raw upload and GET must not project without timer or command',
+        );
+        const processPath = resultPath.replace(/\/result$/, '/process');
+        assert.equal(
+          (
+            await fetch(processPath, {
+              method: 'POST',
+              headers: { authorization: headers.authorization },
+            })
+          ).status,
+          401,
+        );
+        assert.equal(
+          (
+            await fetch(processPath, {
+              method: 'POST',
+              headers: {
+                authorization: headers.authorization,
+                'x-worker-generation-secret': 'q'.repeat(43),
+              },
+            })
+          ).status,
+          404,
+        );
+        assert.equal(
+          (
+            await fetch(processPath.replace(fixture.cameraId, randomUUID()), {
+              method: 'POST',
+              headers: {
+                authorization: headers.authorization,
+                'x-worker-generation-secret': headers['x-worker-generation-secret'],
+              },
+            })
+          ).status,
+          404,
+        );
+        assert.equal((await db.query('SELECT count(*)::int AS n FROM safety_episode'))[0].n, 0);
+        const lock = runtimeDb.createQueryRunner();
+        await lock.connect();
+        await lock.startTransaction();
+        try {
+          await lock.query('SELECT id FROM camera WHERE id=$1 FOR UPDATE', [fixture.cameraId]);
+          const blocked = await fetch(processPath, {
+            method: 'POST',
+            headers: {
+              authorization: headers.authorization,
+              'x-worker-generation-secret': headers['x-worker-generation-secret'],
+            },
+          });
+          assert.equal(blocked.status, 503, await blocked.clone().text());
+          assert.equal((await blocked.json()).code, 'AI_INGESTION_UNAVAILABLE');
+        } finally {
+          await lock.rollbackTransaction();
+          await lock.release();
+        }
+        for (const response of await Promise.all(
+          [0, 1, 2].map(() =>
+            fetch(processPath, {
+              method: 'POST',
+              headers: {
+                authorization: headers.authorization,
+                'x-worker-generation-secret': headers['x-worker-generation-secret'],
+              },
+            }),
+          ),
+        )) {
+          assert.equal(response.status, 200, await response.clone().text());
+          assert.deepEqual(await response.json(), { kind: 'TRACKED_FRAME_CHECKED' });
+        }
+      }
       for (let attempt = 0; attempt < 50; attempt++) {
         const result = await fetch(resultPath, { headers });
         if (result.status === 200) {
@@ -603,6 +727,13 @@ for (const variant of [
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       assert.ok(sealed, 'Recovery did not seal the accepted frame');
+      if (expiredFrameId) {
+        const expired = await db.query(
+          "SELECT tracking_frame_state state,tracking_frame_result->>'reason' reason FROM ai_observation_event WHERE tracking_frame_id=$1",
+          [expiredFrameId],
+        );
+        assert.deepEqual(expired, [{ state: 'REVIEW_ONLY', reason: 'PARTS_EXPIRED' }]);
+      }
       const retry = await post();
       assert.equal(retry.status, 200);
       assert.deepEqual(await retry.json(), receipt);

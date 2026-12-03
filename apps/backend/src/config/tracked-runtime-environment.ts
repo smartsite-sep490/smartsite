@@ -35,6 +35,7 @@ const policySchema = z
       maxSegmentRows: positiveInteger,
     }),
     recovery: z.strictObject({
+      mode: z.enum(['TIMER', 'REQUEST_DRIVEN']).optional(),
       intervalMs: positiveInteger.max(2_147_483_647),
       maxFramesPerCamera: positiveInteger,
       automaticResume: z
@@ -52,6 +53,12 @@ const policySchema = z
     maxRecipients: positiveInteger.max(4096),
   })
   .superRefine(({ recovery, pending }, context) => {
+    if (recovery.mode === 'REQUEST_DRIVEN' && recovery.automaticResume) {
+      context.addIssue({
+        code: 'custom',
+        message: 'request-driven recovery cannot run autonomous source-gap timers',
+      });
+    }
     const automatic = recovery.automaticResume;
     if (
       automatic &&
