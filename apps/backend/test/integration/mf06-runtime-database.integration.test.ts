@@ -9,6 +9,7 @@ import { DataSource } from 'typeorm';
 import type { BackendEnvironment } from '../../src/config/environment.js';
 import { buildMigrationOptions } from '../../src/database/typeorm.migration-profile.js';
 import { Mf06AssessmentWorkerRuntime } from '../../src/modules/safety/assessments/mf06-assessment-worker-runtime.service.js';
+import { readMf06ReleaseAdmission } from '../../src/modules/zones/mf06-release-admission.service.js';
 import { createIsolatedTestDatabase } from '../support/isolated-test-database.js';
 import { resolveTestDatabaseUrl } from '../support/test-environment.js';
 
@@ -28,6 +29,15 @@ test('production permits a real PostgreSQL owner but still rejects incomplete sc
     db = new DataSource({ ...options, extra: { ...options.extra, max: 1 } });
     await db.initialize();
     await db.runMigrations();
+    assert.deepEqual(
+      await readMf06ReleaseAdmission(db, {
+        manifestSha256: 'a'.repeat(64),
+        sourceRegistryHash: 'b'.repeat(64),
+        releaseCommit: 'c'.repeat(40),
+        provenance: 'SYNTHETIC_TEST',
+      }),
+      { ready: false, code: 'MF06_EPOCH_NOT_READY' },
+    );
     const config = new ConfigService<BackendEnvironment, true>({
       NODE_ENV: 'production',
       MF06_WORKER_ENABLED: true,

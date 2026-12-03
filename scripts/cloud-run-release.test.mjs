@@ -238,7 +238,7 @@ exit ${curlExit}
 test('prepare synchronizes all four MF06 settings from approved package in the image update', async (t) => {
   const fx = await createShims(t, {
     allowCandidate: true,
-    serviceDescribeJson: servicePayload({ manifestSha: '2'.repeat(64) }),
+    serviceDescribeJson: servicePayload({ manifestSha: '1'.repeat(64) }),
   });
   const result = await runReleaseScript(fx.shimDir, 'prepare');
   assert.equal(result.code, 42, result.stderr);
@@ -273,11 +273,10 @@ test('prepare refuses malformed package commit before updating any Cloud Run rev
   assert.equal((await readFile(fx.gcloudLog, 'utf8')).includes('run services update '), false);
 });
 
-test('prepare uses gcloud python_location (quoted) for both JSON parsers instead of bare python3', async (t) => {
-  const fx = await createShims(t);
+test('prepare reads the two image identity fields without inheriting old Cloud Run pins', async (t) => {
+  const fx = await createShims(t, { allowCandidate: true });
   const res = await runReleaseScript(fx.shimDir, 'prepare');
-  assert.equal(res.code, 1, res.stderr);
-  assert.match(res.stderr, /reviewed authority release changed/i);
+  assert.equal(res.code, 42, res.stderr);
   assert.equal(res.stderr.includes('bare python3 on PATH must not be invoked'), false);
 
   const calls = (await readFile(fx.pythonLog, 'utf8'))
@@ -285,8 +284,9 @@ test('prepare uses gcloud python_location (quoted) for both JSON parsers instead
     .split('\n')
     .map((line) => JSON.parse(line));
   assert.equal(calls.length, 2);
-  assert.ok(calls[0].args[1].includes('MF06_CUTOVER_MANIFEST_SHA256'));
-  assert.ok(calls[1].args[1].includes('/workspace/.mf06-release-info.json'));
+  assert.ok(calls.every((call) => call.args[1].includes('/workspace/.mf06-release-info.json')));
+  const gcloudCalls = await readFile(fx.gcloudLog, 'utf8');
+  assert.equal(gcloudCalls.includes('run services describe'), false);
 });
 
 test('promote uses gcloud python_location (quoted) for candidate URL JSON parser instead of bare python3', async (t) => {
@@ -323,17 +323,14 @@ test('fails closed when gcloud info python_location is missing, directory, or no
   }
 });
 
-test('preflight blocks template manifest pin mismatch before build and push without leaking secrets', async (t) => {
+test('preflight permits building a changed package without manually editing Cloud Run pins', async (t) => {
   const oldPin = '89dd945589a1063ff4c0306ac884e2ce9ee8c3d0d121b3bfab0619cd948a74a0';
   const fx = await createShims(t, {
     serviceDescribeJson: servicePayload({ manifestSha: oldPin }),
   });
 
   const res = await runReleaseScript(fx.shimDir, 'preflight');
-  assert.equal(res.code, 1);
-  assert.match(res.stderr, /The reviewed authority release changed/i);
-  assert.match(res.stderr, new RegExp(oldPin));
-  assert.match(res.stderr, new RegExp(MANIFEST_SHA256));
+  assert.equal(res.code, 0, res.stderr);
   assert.equal(res.stdout.includes('super_secret_pw'), false);
   assert.equal(res.stderr.includes('super_secret_pw'), false);
   assert.equal(res.stderr.includes('DATABASE_URL'), false);

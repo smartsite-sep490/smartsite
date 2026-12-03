@@ -1,0 +1,62 @@
+# Cloud Run release and MF06 package identity
+
+Main builds package and verify the reviewed MF06 source/runtime bytes inside the
+new immutable image. `prepare` updates these four settings together from that
+package, without copying values from a PR description or editing Cloud Run first:
+
+- `MF06_CUTOVER_MANIFEST_PATH`
+- `MF06_CUTOVER_MANIFEST_SHA256`
+- `MF06_CUTOVER_RELEASE_ROOT`
+- `MF06_CUTOVER_RELEASE_COMMIT`
+
+The candidate initially receives no production traffic. With production MF06
+enabled, it must pass both database reachability and release admission before
+`/api/v1/health/ready` returns 200. The background assessor uses the same admission
+check before claiming a job; zero HTTP traffic alone does not stop background work.
+
+Admission is read-only and checks the configured migration inventory, schema,
+current READY authority epoch, exact release manifest hash, source registry and
+baseline commit witness. A missing or NULL epoch is not a qualified release.
+Event-time permission qualification still runs independently for each assessment.
+With MF06 disabled, its optional artifact/epoch dependency is not required; the
+configured application migration profile must still be current in production.
+
+Concurrent health checks share a 500 ms release snapshot. Migration checks share
+a 1 second snapshot. The worker always reads the current epoch freshly before
+claiming work; successful epoch admission is never cached for that path.
+
+## When a candidate is held
+
+Container liveness can remain 200 while release readiness is 503. Google marking
+the revision Ready does not prove that its application release is qualified.
+The existing production revision retains its traffic until promotion succeeds.
+
+The readiness response retains the public `SERVICE_UNAVAILABLE` error contract
+and includes a bounded operational reason in its message:
+
+- `SCHEMA_MIGRATION_PENDING`: apply the reviewed migrations for the selected
+  database profile using the established operator procedure.
+- `MF06_EPOCH_NOT_READY`: bootstrap or qualify the authority epoch through the
+  canonical operator procedure; do not write epoch/control rows directly.
+- `MF06_EPOCH_MANIFEST_MISMATCH`: complete the reviewed epoch rollover for the
+  exact new image. This is separate from updating package environment settings.
+- `MF06_SOURCE_REGISTRY_MISMATCH`: reconcile the reviewed authority schema/profile.
+- `MF06_RELEASE_UNAVAILABLE`, `MF06_RELEASE_SCHEMA_UNVERIFIED` or
+  `MF06_RELEASE_DATABASE_UNAVAILABLE`: inspect the packaged release, schema or
+  connectivity. Credentials and SQL errors are not returned to callers.
+
+The canonical cutover CLI remains `dist/scripts/activate-authority-cutover.js`.
+Run it against the verified image/package with the actual predecessor epoch and
+an authorized private operator input. It reauthorizes, commits transactionally
+and reports a commit witness. Keep the existing history and drain incompatible
+older assessors as part of the controlled handoff. Do not embed an Admin session
+in CI, automatically migrate at application startup, or disable MF06 to force a
+green readiness result.
+
+After qualification, rerun the current Main release workflow. Its package settings
+are synchronized automatically; promotion checks that exact candidate's HTTP
+readiness and refuses superseded builds. Other environment settings are preserved.
+
+The artifact manifest still pins full reviewed bytes. Separating artifact identity
+from authority compatibility requires a separate reviewed protocol; this release
+change does not reinterpret or weaken historical authorization.
