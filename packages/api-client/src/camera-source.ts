@@ -8,6 +8,11 @@ import type {
   SourceConfigurationResumeCommand,
   SourceConfigurationResumeResult,
 } from '@smartsite/contracts';
+import {
+  parseBackendErrorEnvelope,
+  type BackendErrorCode,
+  type BackendErrorEnvelope,
+} from './errors';
 export type {
   CameraSourceKind,
   CameraSourceDraft,
@@ -15,8 +20,62 @@ export type {
   SourceTestResult,
 } from '@smartsite/contracts';
 export class SourceSetupError extends Error {
-  constructor(readonly status: number) {
+  readonly code?: BackendErrorCode;
+  readonly backendMessage?: string;
+
+  constructor(
+    readonly status: number,
+    readonly backendError?: BackendErrorEnvelope,
+  ) {
     super('Camera source operation failed');
+    this.name = 'SourceSetupError';
+    this.code = backendError?.code;
+    this.backendMessage = backendError?.message;
+  }
+}
+const MAX_ERROR_BODY_BYTES = 16_384;
+async function readBoundedErrorEnvelope(
+  response: Response,
+): Promise<BackendErrorEnvelope | undefined> {
+  if (
+    response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json'
+  ) {
+    void response.body?.cancel().catch(() => {});
+    return undefined;
+  }
+  const length = response.headers.get('content-length');
+  if (length !== null && (!/^\d+$/.test(length) || Number(length) > MAX_ERROR_BODY_BYTES)) {
+    void response.body?.cancel().catch(() => {});
+    return undefined;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return undefined;
+  const chunks: Uint8Array[] = [];
+  let count = 0;
+  try {
+    while (true) {
+      const row = await reader.read();
+      if (row.done) break;
+      count += row.value.length;
+      if (count > MAX_ERROR_BODY_BYTES) return undefined;
+      chunks.push(row.value);
+    }
+  } catch {
+    return undefined;
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+  if (count === 0) return undefined;
+  const all = new Uint8Array(count);
+  let offset = 0;
+  for (const chunk of chunks) {
+    all.set(chunk, offset);
+    offset += chunk.length;
+  }
+  try {
+    return parseBackendErrorEnvelope(JSON.parse(new TextDecoder().decode(all)), response.status);
+  } catch {
+    return undefined;
   }
 }
 const record = (value: unknown): Record<string, unknown> => {
@@ -133,8 +192,8 @@ async function request(
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   if (!response.ok) {
-    void response.body?.cancel().catch(() => {});
-    throw new SourceSetupError(response.status);
+    const backendError = await readBoundedErrorEnvelope(response);
+    throw new SourceSetupError(response.status, backendError);
   }
   if (response.headers.get('content-type')?.split(';')[0] !== 'application/json') {
     void response.body?.cancel().catch(() => {});

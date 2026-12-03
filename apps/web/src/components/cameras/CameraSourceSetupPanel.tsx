@@ -19,6 +19,10 @@ import { BrowserCameraUplinkPanel } from './BrowserCameraUplinkPanel';
 import type { BrowserCameraFrameEncoder } from './useBrowserCameraUplink';
 import { useSessionBrowserCameraUplink } from './useSessionBrowserCameraUplink';
 import {
+  getCameraResumeButtonCopyKey,
+  getCameraResumeKnownConflictCopyKey,
+} from './camera-resume-conflict';
+import {
   useCameraSourceResumeController,
   type CameraSourceResumeController,
 } from './useCameraSourceResumeController';
@@ -136,6 +140,7 @@ function SourceWorkspace({
     refreshingCaps,
     refreshHosts,
     onSourceApplied,
+    resumeKnownConflict,
     triggerResume,
   } = controller;
 
@@ -1402,7 +1407,11 @@ function SourceWorkspace({
             {t(error)}
           </p>
         )}
-        {(hasUsableHost || resuming.isPending || resuming.isSuccess || resuming.isError) &&
+        {(hasUsableHost ||
+          resuming.isPending ||
+          resuming.isSuccess ||
+          resuming.isError ||
+          Boolean(resumeKnownConflict)) &&
           !isCameraInactive &&
           !externalController &&
           resumeHost?.available &&
@@ -1434,11 +1443,11 @@ function SourceWorkspace({
                 onClick={triggerResume}
               >
                 {t(
-                  resuming.isPending
-                    ? 'cameraSource.resuming'
-                    : resuming.isError
-                      ? 'cameraSource.retryResume'
-                      : 'cameraSource.resume',
+                  getCameraResumeButtonCopyKey({
+                    isPending: resuming.isPending,
+                    knownConflict: resumeKnownConflict,
+                    isError: resuming.isError,
+                  }),
                 )}
               </button>
               {resuming.isSuccess && (
@@ -1446,7 +1455,17 @@ function SourceWorkspace({
                   {t('cameraSource.resumeStarted')}
                 </p>
               )}
-              {resuming.isError && (
+              {resumeKnownConflict && (
+                <p
+                  role="alert"
+                  data-testid="camera-resume-known-conflict"
+                  data-conflict-kind={resumeKnownConflict}
+                  className="text-sm font-medium text-amber-950"
+                >
+                  {t(getCameraResumeKnownConflictCopyKey(resumeKnownConflict))}
+                </p>
+              )}
+              {!resumeKnownConflict && resuming.isError && (
                 <p role="alert" className="text-sm font-medium text-rose-900">
                   {t('cameraSource.resumeError')}
                 </p>
