@@ -149,7 +149,7 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
                 incidentLink,
                 currentUser.data!.roleAssignments.some((r) => r.role === 'SAFETY_OFFICER')
                   ? 'Alerts'
-                  : 'Safety Tasks',
+                  : 'Checklists',
               )
         }
         onViewChange={(next, siteId) =>
@@ -166,7 +166,14 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
         onSiteChange={(siteId) => {
           const next = new URLSearchParams(location.search);
           next.set('siteId', siteId);
-          for (const key of ['incidentId', 'actionId', 'alertId', 'checklistId', 'workerId'])
+          for (const key of [
+            'incidentId',
+            'actionId',
+            'alertId',
+            'checklistId',
+            'taskId',
+            'workerId',
+          ])
             next.delete(key);
           navigate(location.pathname + '?' + next);
         }}

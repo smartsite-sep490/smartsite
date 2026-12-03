@@ -9,7 +9,15 @@ import type {
   CreateChecklistCommand,
   ChecklistAnswer,
 } from '@smartsite/api-client';
-import { type WorkflowProps, fieldClass, buttonClass, cardClass, date } from './safety-workflow';
+import {
+  type WorkflowProps,
+  fieldClass,
+  buttonClass,
+  cardClass,
+  date,
+  hasRole,
+} from './safety-workflow';
+import { loadAllPages } from '../workforce/load-all-pages';
 import { Assignee, BlobImage, CommandForm, Field, RequestError } from './SafetyWorkflowUi';
 import { FormField } from '../ui/FormField';
 import type { FieldErrors } from './workflow-validation';
@@ -69,6 +77,10 @@ export function CreateChecklistForm(
 ) {
   useTranslation();
 
+  const [kind, setKind] = useState<'INTERNAL' | 'CONTRACTOR'>(
+    hasRole(p, 'SITE_MANAGER') ? 'INTERNAL' : 'CONTRACTOR',
+  );
+  const internal = kind === 'INTERNAL';
   const [day, setDay] = useState(p.draft?.day ?? localDay()),
     [contractor, setContractor] = useState(''),
     [teamId, setTeam] = useState(p.draft?.teamId ?? ''),
@@ -83,12 +95,13 @@ export function CreateChecklistForm(
   const contractors = useQuery({
     queryKey: [...base, 'contractor-options'],
     queryFn: ({ signal }) => safetyContractors(p, signal),
+    enabled: !internal,
     retry: false,
   });
   const teams = useQuery({
     queryKey: [...base, 'team-options', day, timezone, contractor],
     queryFn: ({ signal }) => safetyTeams(p, day, timezone, contractor, signal),
-    enabled: !!day,
+    enabled: !internal && !!day,
     retry: false,
   });
   const team = teams.data?.find((t) => t.id === teamId);
@@ -102,10 +115,17 @@ export function CreateChecklistForm(
         { date: day, timezone, limit: 20 },
         { signal },
       ),
-    enabled: !!teamId && !!day,
+    enabled: !internal && !!teamId && !!day,
     retry: false,
   });
-  const windows = detail.data?.workWindows ?? [];
+  const allZones = useQuery({
+    queryKey: [...base, 'internal-checklist-zones'],
+    queryFn: ({ signal }) =>
+      loadAllPages((options) => p.client.listZones(p.token, p.siteId, options, { signal }), signal),
+    enabled: internal,
+    retry: false,
+  });
+  const windows = internal ? [] : (detail.data?.workWindows ?? []);
   const clock = (value: string) =>
     new Date(value).toLocaleTimeString(uiLocale(), {
       hour: '2-digit',
@@ -113,7 +133,11 @@ export function CreateChecklistForm(
       hour12: false,
     });
   const planned = windowChoice ? windows[Number(windowChoice) - 1] : undefined;
-  const zones = detail.isError ? [] : (detail.data?.zones ?? []);
+  const zones = internal
+    ? (allZones.data?.items ?? []).map((z) => ({ ...z, validFrom: '', validUntil: '' }))
+    : detail.isError
+      ? []
+      : (detail.data?.zones ?? []);
   const zoneIds = [...new Set(zones.map((z) => z.id))];
   const selectedZone = zoneIds.includes(zoneId) ? zoneId : zoneIds.length === 1 ? zoneIds[0]! : '';
   const applyPreset = () => {
@@ -127,7 +151,7 @@ export function CreateChecklistForm(
       label={tr('safety_workspace.assign_checklist')}
       validate={() => {
         const errors: FieldErrors = {};
-        if (!team || detail.isPending || detail.isError)
+        if (!internal && (!team || detail.isPending || detail.isError))
           errors.teamId = tr('safety_workspace.choose_a_team_and_zone');
         if (!selectedZone) errors.zoneId = tr('safetyForm.required');
         if (
@@ -144,12 +168,13 @@ export function CreateChecklistForm(
         return errors;
       }}
       onSubmit={(form) => {
-        if (!team || !selectedZone || detail.isPending || detail.isError)
+        if (!selectedZone || (!internal && (!team || detail.isPending || detail.isError)))
           throw Error(tr('safety_workspace.choose_a_team_and_zone'));
         if (!items.length || items.some((i) => !i.text.trim()))
           throw Error(tr('safety_workspace.every_criterion_needs_a_description'));
         p.onSubmit({
-          teamId,
+          kind,
+          ...(internal ? {} : { teamId }),
           zoneId: selectedZone,
           assignedTo: String(form.get('assignedTo') ?? ''),
           description: String(form.get('description') ?? '').trim(),
@@ -162,6 +187,24 @@ export function CreateChecklistForm(
         });
       }}
     >
+      {hasRole(p, 'SITE_MANAGER') && hasRole(p, 'SAFETY_OFFICER') && (
+        <FormField name="kind" label={tr('checklistKind.label')}>
+          <SmartNativeSelect
+            value={kind}
+            onChange={(e) => {
+              setKind(e.target.value as typeof kind);
+              setZone('');
+              setWindowChoice('');
+            }}
+          >
+            <option value="INTERNAL">{tr('checklistKind.internal')}</option>
+            <option value="CONTRACTOR">{tr('checklistKind.contractor')}</option>
+          </SmartNativeSelect>
+        </FormField>
+      )}
+      <p className="text-sm">
+        {tr(internal ? 'safetyUi.managerToSafety' : 'safetyUi.safetyToContractor')}
+      </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="sm:col-span-2 font-semibold">{tr('checklistTiming.heading')}</div>
         <FormField name="inspectionDate" label={tr('checklistTiming.inspectionDate')} required>
@@ -178,58 +221,62 @@ export function CreateChecklistForm(
             }}
           />
         </FormField>
-        <details className="text-sm">
-          <summary className="cursor-pointer font-semibold">
-            {tr('safetyForm.contractorFilter')}
-          </summary>
-          <label className="text-sm font-semibold">
-            {tr('common.contractor')}
-            <SmartNativeSelect
-              className={fieldClass}
-              value={contractor}
-              onChange={(e) => {
-                setContractor(e.target.value);
-                setTeam('');
-                setZone('');
-              }}
-            >
-              <option value="">{tr('safety_workspace.all_contractors')}</option>
-              {contractors.data?.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </SmartNativeSelect>
-          </label>
-        </details>
-        <FormField name="teamId" label={tr('labels.TEAM')} required>
-          <SmartNativeSelect
-            className={fieldClass}
-            required
-            name="teamId"
-            value={teamId}
-            onChange={(e) => {
-              setTeam(e.target.value);
-              setWindowChoice('');
-              setZone('');
-            }}
-          >
-            <option value="">{tr('safety_workspace.choose_a_team')}</option>
-            {teams.data
-              ?.filter((t) => t.isActive)
-              .map((t) => (
-                <option value={t.id} key={t.id}>
-                  {t.contractorName} · {t.name}
-                </option>
-              ))}
-          </SmartNativeSelect>
-        </FormField>
+        {!internal && (
+          <>
+            <details className="text-sm">
+              <summary className="cursor-pointer font-semibold">
+                {tr('safetyForm.contractorFilter')}
+              </summary>
+              <label className="text-sm font-semibold">
+                {tr('common.contractor')}
+                <SmartNativeSelect
+                  className={fieldClass}
+                  value={contractor}
+                  onChange={(e) => {
+                    setContractor(e.target.value);
+                    setTeam('');
+                    setZone('');
+                  }}
+                >
+                  <option value="">{tr('safety_workspace.all_contractors')}</option>
+                  {contractors.data?.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </SmartNativeSelect>
+              </label>
+            </details>
+            <FormField name="teamId" label={tr('labels.TEAM')} required>
+              <SmartNativeSelect
+                className={fieldClass}
+                required
+                name="teamId"
+                value={teamId}
+                onChange={(e) => {
+                  setTeam(e.target.value);
+                  setWindowChoice('');
+                  setZone('');
+                }}
+              >
+                <option value="">{tr('safety_workspace.choose_a_team')}</option>
+                {teams.data
+                  ?.filter((t) => t.isActive)
+                  .map((t) => (
+                    <option value={t.id} key={t.id}>
+                      {t.contractorName} · {t.name}
+                    </option>
+                  ))}
+              </SmartNativeSelect>
+            </FormField>
+          </>
+        )}
         <FormField
           name="zoneId"
           label={tr('common.zone')}
           required
           hint={
-            teamId && detail.data && !detail.data.zones.length
+            !internal && teamId && detail.data && !detail.data.zones.length
               ? tr(
                   'safety_workspace.no_applicable_zone_grant_coordinate_with_the_site_manager_before_assigning',
                 )
@@ -243,7 +290,13 @@ export function CreateChecklistForm(
             value={selectedZone}
             onChange={(e) => setZone(e.target.value)}
           >
-            <option value="">{tr('safety_workspace.choose_a_recorded_zone_grant')}</option>
+            <option value="">
+              {tr(
+                internal
+                  ? 'incidentCreate.chooseZone'
+                  : 'safety_workspace.choose_a_recorded_zone_grant',
+              )}
+            </option>
             {zones.map((z) => (
               <option key={z.id + z.validFrom} value={z.id}>
                 {z.name} · {z.code}
@@ -251,7 +304,7 @@ export function CreateChecklistForm(
             ))}
           </SmartNativeSelect>
         </FormField>
-        {selectedZone && (
+        {!internal && selectedZone && (
           <div className="sm:col-span-2 text-xs text-[var(--text-secondary)]">
             {zones
               .filter((zone) => zone.id === selectedZone)
@@ -271,30 +324,39 @@ export function CreateChecklistForm(
           type="datetime-local"
           required
         />
-        <FormField
-          name="referenceShift"
-          label={tr('checklistTiming.referenceShift')}
-          hint={tr(windows.length ? 'checklistTiming.shiftHint' : 'checklistTiming.noShift')}
-        >
-          <SmartNativeSelect
-            className={fieldClass}
-            value={windowChoice}
-            onChange={(e) => setWindowChoice(e.target.value)}
+        {!internal && (
+          <FormField
+            name="referenceShift"
+            label={tr('checklistTiming.referenceShift')}
+            hint={tr(windows.length ? 'checklistTiming.shiftHint' : 'checklistTiming.noShift')}
           >
-            <option value="">{tr('checklistTiming.noReferenceShift')}</option>
-            {windows.map((w, i) => (
-              <option key={i} value={String(i + 1)}>
-                {w.shiftName} · {clock(w.startsAt)} – {clock(w.endsAt)}
-                {localDay(new Date(w.startsAt)) !== localDay(new Date(w.endsAt)) ? ' (+1)' : ''}
-              </option>
-            ))}
-          </SmartNativeSelect>
-        </FormField>
+            <SmartNativeSelect
+              className={fieldClass}
+              value={windowChoice}
+              onChange={(e) => setWindowChoice(e.target.value)}
+            >
+              <option value="">{tr('checklistTiming.noReferenceShift')}</option>
+              {windows.map((w, i) => (
+                <option key={i} value={String(i + 1)}>
+                  {w.shiftName} · {clock(w.startsAt)} – {clock(w.endsAt)}
+                  {localDay(new Date(w.startsAt)) !== localDay(new Date(w.endsAt)) ? ' (+1)' : ''}
+                </option>
+              ))}
+            </SmartNativeSelect>
+          </FormField>
+        )}
       </div>
-      <p className="text-xs text-[var(--text-secondary)]">{tr('checklistTiming.purposeHint')}</p>
-      <RequestError error={contractors.error} retry={() => void contractors.refetch()} />
-      <RequestError error={teams.error} retry={() => void teams.refetch()} />
-      <RequestError error={detail.error} retry={() => void detail.refetch()} />
+      <p className="text-xs text-[var(--text-secondary)]">
+        {tr(internal ? 'checklistKind.internalPurpose' : 'checklistTiming.purposeHint')}
+      </p>
+      {!internal && (
+        <>
+          <RequestError error={contractors.error} retry={() => void contractors.refetch()} />
+          <RequestError error={teams.error} retry={() => void teams.refetch()} />
+          <RequestError error={detail.error} retry={() => void detail.refetch()} />
+        </>
+      )}
+      {internal && <RequestError error={allZones.error} retry={() => void allZones.refetch()} />}
       <Field
         name="description"
         label={tr('safety_workspace.work_description')}
@@ -302,14 +364,18 @@ export function CreateChecklistForm(
         maxLength={2000}
         required
       />
-      {team && (
-        <Assignee
-          key={team.contractorId}
-          p={p}
-          role="CONTRACTOR_REPRESENTATIVE"
-          contractorId={team.contractorId}
-          autoSelectSingle
-        />
+      {internal ? (
+        <Assignee p={p} role="SAFETY_OFFICER" />
+      ) : (
+        team && (
+          <Assignee
+            key={team.contractorId}
+            p={p}
+            role="CONTRACTOR_REPRESENTATIVE"
+            contractorId={team.contractorId}
+            autoSelectSingle
+          />
+        )
       )}
       <details
         onInvalidCapture={(e) => {

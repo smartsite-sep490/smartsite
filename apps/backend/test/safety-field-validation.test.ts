@@ -5,6 +5,19 @@ import { command } from '../src/common/configuration/commands.js';
 import { PublicHttpException } from '../src/common/http/public-http-exception.js';
 import { SubmitChecklistDto } from '../src/modules/safety/safety-checklist.commands.js';
 import { validateChecklistResults } from '../src/modules/safety/checklist-policy.js';
+import { CreateIncidentDto } from '../src/modules/safety/safety-workflow.commands.js';
+
+test('alert incident accepts omitted occurrence, while manual incident requires it', () => {
+  const input = {
+    commandId: '50000000-0000-4000-8000-000000000001',
+    title: 'Hazard',
+    description: 'Loose cable',
+    severity: 'LOW',
+    alertIds: ['50000000-0000-4000-8000-000000000002'],
+  };
+  assert.doesNotThrow(() => command(CreateIncidentDto, input));
+  assert.throws(() => command(CreateIncidentDto, { ...input, alertIds: [] }));
+});
 
 test('multipart checklist DTO validation retains nested field paths without values', () => {
   assert.throws(

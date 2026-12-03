@@ -1,11 +1,9 @@
-export type SafetyOperationsView =
-  'Overview' | 'Alerts' | 'Incidents' | 'Checklists' | 'Safety Tasks' | 'Documents';
+export type SafetyOperationsView = 'Overview' | 'Alerts' | 'Incidents' | 'Checklists' | 'Documents';
 
 export const safetyOperationTabs = [
   { view: 'Alerts', tab: 'alerts', label: 'labels.ALERTS' },
   { view: 'Incidents', tab: 'incidents', label: 'labels.INCIDENTS' },
   { view: 'Checklists', tab: 'checklists', label: 'labels.CHECKLISTS' },
-  { view: 'Safety Tasks', tab: 'tasks', label: 'labels.SAFETY_TASKS' },
 ] as const;
 
 export function safetyViewFromSearch(

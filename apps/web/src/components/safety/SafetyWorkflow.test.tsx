@@ -5,10 +5,18 @@ import { SafetyAlertsView } from '../alerts/SafetyAlertsView';
 
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { IncidentView } from './IncidentView';
-import { SafetyTasksView } from './SafetyTasksView';
 import { ApiError, SmartSiteManagementClient } from '@smartsite/api-client';
+beforeEach(() => {
+  vi.spyOn(SmartSiteManagementClient.prototype, 'safetyServerTime').mockResolvedValue({
+    now: new Date().toISOString(),
+  });
+  vi.spyOn(SmartSiteManagementClient.prototype, 'listZones').mockResolvedValue({
+    items: [],
+    total: 0,
+  });
+});
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -77,30 +85,6 @@ describe('MF08 role screens', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('No incidents found.')).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Create incident' })).toBeNull();
-  });
-  it('Manager can create SafetyTask and preserves receiver role lookup', async () => {
-    const user = {
-      ...props.user,
-      id: 'manager',
-      roleAssignments: [{ role: 'SITE_MANAGER' as const, siteId: 'site' }],
-    };
-    vi.spyOn(props.client, 'listSafetyTasks').mockResolvedValue({ items: [], total: 0 });
-    const lookup = vi
-      .spyOn(props.client, 'listSafetyAssignees')
-      .mockResolvedValue({ items: [{ id: 'safety', displayName: 'Safety A' }], total: 1 });
-    mount(<SafetyTasksView {...props} user={user} />);
-    fireEvent.click(screen.getByRole('button', { name: 'New safety task' }));
-    expect(
-      await within(screen.getByRole('dialog')).findByRole('option', { name: 'Safety A' }),
-    ).not.toBeNull();
-    expect(lookup).toHaveBeenCalledWith(
-      'test-token',
-      'site',
-      'SAFETY_OFFICER',
-      expect.anything(),
-      expect.anything(),
-    );
-    expect(screen.getByRole('button', { name: 'Create task' })).not.toBeNull();
   });
 });
 
@@ -232,100 +216,6 @@ it('Contractor representative can resubmit a rejected action while retaining the
     expect.anything(),
   );
 });
-it.each(['current', 'cancelled', 'offline'])(
-  'Manager conflict refresh retains the reason and blocks an unavailable task: %s',
-  async (outcome) => {
-    const p = {
-      ...props,
-      user: {
-        ...props.user,
-        id: 'manager',
-        roleAssignments: [{ role: 'SITE_MANAGER' as const, siteId: 'site' }],
-      },
-    };
-    const task = {
-      id: 'task',
-      siteId: 'site',
-      zoneId: null,
-      kind: 'SAFETY_PATROL' as const,
-      sourceAlertId: null,
-      sourceIncidentId: null,
-      assignedTo: 'safety',
-      assignedBy: 'manager',
-      description: 'Patrol check',
-      dueAt: null,
-      status: 'COMPLETED' as const,
-      resultSummary: 'Checked',
-      resultEvidence: null,
-      completedAt: timestamp,
-      verifiedBy: null,
-      verifiedAt: null,
-      version: 3,
-      createdAt: timestamp,
-      updatedAt: timestamp,
-      audit: [],
-    };
-    vi.spyOn(props.client, 'listSafetyTasks').mockResolvedValue({ items: [task], total: 1 });
-    vi.spyOn(props.client, 'listSafetyAssignees').mockResolvedValue({ items: [], total: 0 });
-    vi.spyOn(props.client, 'getSafetyTask')
-      .mockResolvedValueOnce(task)
-      .mockImplementation(async () => {
-        if (outcome === 'offline') throw new Error('Offline during refresh');
-        return { ...task, version: 4, status: outcome === 'cancelled' ? 'CANCELLED' : 'COMPLETED' };
-      });
-    const command = vi
-      .spyOn(props.client, 'safetyTaskCommand')
-      .mockRejectedValueOnce(new ApiError('http', 'Conflict', 409))
-      .mockResolvedValue({
-        resource: {
-          ...task,
-          status: 'VERIFIED',
-          verifiedBy: 'manager',
-          verifiedAt: timestamp,
-          version: 5,
-        },
-        replayed: false,
-      });
-    mount(<SafetyTasksView {...p} />);
-    fireEvent.click(await screen.findByRole('button', { name: /Patrol check/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Review task' }));
-    fireEvent.change(await screen.findByLabelText('Task review reason'), {
-      target: { value: 'Confirmed' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Record task review' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Reload');
-    fireEvent.click(screen.getByRole('button', { name: 'Reload data' }));
-    if (outcome === 'offline') {
-      await waitFor(() =>
-        expect(
-          screen.getByRole('button', { name: 'Record task review' }).matches(':disabled'),
-        ).toBe(true),
-      );
-      expect((screen.getByLabelText('Task review reason') as HTMLTextAreaElement).value).toBe(
-        'Confirmed',
-      );
-      expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toContain(
-        'Something went wrong. Please try again.',
-      );
-      expect(command).toHaveBeenCalledTimes(1);
-      return;
-    }
-    await waitFor(() => expect(props.client.getSafetyTask).toHaveBeenCalledTimes(2));
-    if (outcome === 'cancelled') {
-      expect(screen.getByRole('button', { name: 'Record task review' }).matches(':disabled')).toBe(
-        true,
-      );
-      expect((screen.getByLabelText('Task review reason') as HTMLTextAreaElement).value).toBe(
-        'Confirmed',
-      );
-      expect(command).toHaveBeenCalledTimes(1);
-      return;
-    }
-    fireEvent.click(screen.getByRole('button', { name: 'Record task review' }));
-    await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
-    expect(command.mock.calls[1]?.[4]).toMatchObject({ expectedVersion: 4, reason: 'Confirmed' });
-  },
-);
 it('Logout cancels MF08 queries and removes sensitive caches before switching account', async () => {
   const login = {
     accessToken: 'security-token',
@@ -510,87 +400,11 @@ it('Create-from-alert navigation does not carry a hidden Alert into another Site
   fireEvent.change(screen.getByLabelText('Description'), {
     target: { value: 'Manual description' },
   });
+  await screen.findByLabelText('Occurred at');
   fireEvent.click(screen.getByRole('button', { name: 'Create incident' }));
   await waitFor(() => expect(create).toHaveBeenCalled());
   expect(create.mock.calls[0]?.[1]).toBe('other');
   expect(create.mock.calls[0]?.[2].alertIds).toEqual([]);
-});
-
-it('Refresh tasks loads the selected task changed by another officer within the cache window', async () => {
-  const p = {
-    ...props,
-    user: {
-      ...props.user,
-      id: 'manager',
-      roleAssignments: [{ role: 'SITE_MANAGER' as const, siteId: 'site' }],
-    },
-  };
-  const task = {
-    id: 'task',
-    siteId: 'site',
-    zoneId: null,
-    kind: 'SAFETY_PATROL' as const,
-    sourceAlertId: null,
-    sourceIncidentId: null,
-    assignedTo: 'safety',
-    assignedBy: 'manager',
-    description: 'External officer update',
-    dueAt: null,
-    status: 'ASSIGNED' as const,
-    resultSummary: null,
-    resultEvidence: null,
-    completedAt: null,
-    verifiedBy: null,
-    verifiedAt: null,
-    version: 1,
-    createdAt: timestamp,
-    updatedAt: timestamp,
-    audit: [],
-  };
-  const updated = {
-    ...task,
-    status: 'COMPLETED' as const,
-    resultSummary: 'Officer submitted work',
-    completedAt: timestamp,
-    version: 3,
-  };
-  vi.spyOn(props.client, 'listSafetyTasks').mockResolvedValue({ items: [task], total: 1 });
-  vi.spyOn(props.client, 'listSafetyAssignees').mockResolvedValue({ items: [], total: 0 });
-  vi.spyOn(props.client, 'getSafetyTask').mockResolvedValueOnce(task).mockResolvedValue(updated);
-  const cache = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
-  });
-  render(
-    <QueryClientProvider client={cache}>
-      <SafetyTasksView {...p} />
-    </QueryClientProvider>,
-  );
-  fireEvent.click(await screen.findByRole('button', { name: /External officer update/ }));
-  await screen.findByRole('heading', { name: 'External officer update' });
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh tasks' }));
-  fireEvent.click(screen.getByRole('tab', { name: 'Results' }));
-  expect(await screen.findByText('Officer submitted work')).not.toBeNull();
-  expect(screen.getByRole('button', { name: 'Review task' })).not.toBeNull();
-});
-
-it('Task creation opens on demand and Cancel returns focus without losing the list', async () => {
-  const p = {
-    ...props,
-    user: { ...props.user, roleAssignments: [{ role: 'SITE_MANAGER' as const, siteId: 'site' }] },
-  };
-  vi.spyOn(props.client, 'listSafetyTasks').mockResolvedValue({ items: [], total: 0 });
-  vi.spyOn(props.client, 'listSafetyAssignees').mockResolvedValue({ items: [], total: 0 });
-  mount(<SafetyTasksView {...p} />);
-  await screen.findByText('No safety tasks found.');
-  expect(screen.queryByLabelText('Task description')).toBeNull();
-  const trigger = screen.getByRole('button', { name: 'New safety task' });
-  trigger.focus();
-  fireEvent.click(trigger);
-  expect(screen.getByRole('dialog', { name: 'New safety task' })).not.toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  expect(screen.queryByRole('dialog')).toBeNull();
-  expect(document.activeElement).toBe(trigger);
-  expect(screen.getByText('No safety tasks found.')).not.toBeNull();
 });
 it('Result photo preview rejects oversized files and Remove photo clears the submitted file', () => {
   const create = vi.fn(() => 'blob:preview'),
@@ -1050,6 +864,26 @@ it.each(['APPROVED', 'REJECTED'] as const)(
 );
 
 it('creates an alert Incident and its first scoped handover in one request', async () => {
+  vi.spyOn(props.client, 'getSafetyAlert').mockResolvedValue({
+    id: 'alert-a',
+    siteId: 'site',
+    zoneId: null,
+    incidentId: null,
+    candidateWorkerId: null,
+    alertType: 'PPE_VIOLATION',
+    candidateSubtype: 'PPE_HARD_HAT_MISSING',
+    status: 'CONFIRMED',
+    firstDetectedAt: '2026-10-02T01:02:03Z',
+    lastDetectedAt: '2026-10-02T02:03:04.567Z',
+    detectionCount: 1,
+    revision: 1,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    detections: [],
+    detectionsTotal: 0,
+    reviews: [],
+    reviewsTotal: 0,
+  });
   const user = {
     ...props.user,
     id: 'safety',

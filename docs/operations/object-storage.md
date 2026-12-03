@@ -1,6 +1,6 @@
 # Cấu hình lưu file dùng chung Local / Cloudflare R2
 
-Storage là hạ tầng dùng chung SmartSite. Feature tự kiểm tra quyền, loại file, giới hạn và thời gian giữ; adapter không phụ thuộc Safety. Hiện đã nối ảnh kết quả CorrectiveAction và SafetyTask. Evidence camera AI và ảnh Face tạm thời tiếp tục dùng cơ chế hiện có.
+Storage là hạ tầng dùng chung SmartSite. Feature tự kiểm tra quyền, loại file, giới hạn và thời gian giữ; adapter không phụ thuộc Safety. Hiện đã nối ảnh kết quả CorrectiveAction và checklist. Evidence camera AI và ảnh Face tạm thời tiếp tục dùng cơ chế hiện có.
 
 ## Cấu hình
 
@@ -44,4 +44,4 @@ Neon/R2 đã smoke bằng một JPEG tổng hợp qua Report handling outcome tr
 
 ## Checklist evidence
 
-Checklist dùng cùng adapter/storage metadata với Incident: JPEG/PNG/PDF tối đa 5 MiB/file, 3 file/mục, 20 MiB/lần nộp; Incident/SafetyTask vẫn JPEG 1 MiB. PDF tải qua Backend có authentication/no-store/nosniff, không public bucket.
+Checklist dùng cùng adapter/storage metadata với Incident: JPEG/PNG/PDF tối đa 5 MiB/file, 3 file/mục, 20 MiB/lần nộp; Incident vẫn JPEG 1 MiB. PDF tải qua Backend có authentication/no-store/nosniff, không public bucket.

@@ -130,12 +130,9 @@ import type {
   IncidentWorkerResponse,
   IncidentResponse,
   IncidentDetailResponse,
-  SafetyTaskResponse,
-  SafetyTaskDetailResponse,
   SafetyAssigneeResponse,
   WorkflowMutationResponse,
   CreateIncidentCommand,
-  CreateSafetyTaskCommand,
   VersionCommand,
   ReasonCommand,
   LinkIncidentAlertsCommand,
@@ -1723,12 +1720,35 @@ export class SmartSiteManagementClient {
       options,
     );
   }
+  safetyServerTime(token: string, siteId: string, options?: RequestOptions) {
+    return this.request<{ now: string }>(
+      'GET',
+      `/sites/${pathId(siteId)}/safety-server-time`,
+      token,
+      undefined,
+      undefined,
+      options,
+    );
+  }
   createIncident(
     token: string,
     siteId: string,
     input: CreateIncidentCommand,
     options?: RequestOptions,
+    file?: UploadFile,
   ) {
+    if (file) {
+      const form = new FormData();
+      form.append('command', JSON.stringify(input));
+      appendFile(form, 'file', file);
+      return this.requestFormData<WorkflowMutationResponse<IncidentDetailResponse>>(
+        'POST',
+        `/sites/${pathId(siteId)}/incidents`,
+        token,
+        form,
+        options,
+      );
+    }
     return this.request<WorkflowMutationResponse<IncidentDetailResponse>>(
       'POST',
       `/sites/${pathId(siteId)}/incidents`,
@@ -1798,73 +1818,6 @@ export class SmartSiteManagementClient {
       options,
     );
   }
-  listSafetyTasks(
-    token: string,
-    siteId: string,
-    filters: PageOptions & { status?: string; assignedTo?: string } = {},
-    options?: RequestOptions,
-  ) {
-    return this.request<Page<SafetyTaskResponse>>(
-      'GET',
-      this.workflowListPath(`/sites/${pathId(siteId)}/safety-tasks`, filters),
-      token,
-      undefined,
-      undefined,
-      options,
-    );
-  }
-  getSafetyTask(token: string, siteId: string, id: string, options?: RequestOptions) {
-    return this.request<SafetyTaskDetailResponse>(
-      'GET',
-      `/sites/${pathId(siteId)}/safety-tasks/${pathId(id)}`,
-      token,
-      undefined,
-      undefined,
-      options,
-    );
-  }
-  createSafetyTask(
-    token: string,
-    siteId: string,
-    input: CreateSafetyTaskCommand,
-    options?: RequestOptions,
-  ) {
-    return this.request<WorkflowMutationResponse<SafetyTaskDetailResponse>>(
-      'POST',
-      `/sites/${pathId(siteId)}/safety-tasks`,
-      token,
-      input,
-      undefined,
-      options,
-    );
-  }
-  safetyTaskCommand(
-    token: string,
-    siteId: string,
-    id: string,
-    operation: 'start' | 'submit' | 'verify' | 'return' | 'cancel',
-    input: VersionCommand | SubmitSafetyResultCommand | ReasonCommand,
-    file?: UploadFile,
-    options?: RequestOptions,
-  ) {
-    const path = `/sites/${pathId(siteId)}/safety-tasks/${pathId(id)}/${operation === 'submit' ? 'submissions' : operation}`;
-    if (operation === 'submit')
-      return this.requestFormData<WorkflowMutationResponse<SafetyTaskDetailResponse>>(
-        'POST',
-        path,
-        token,
-        this.resultForm(input, file),
-        options,
-      );
-    return this.request<WorkflowMutationResponse<SafetyTaskDetailResponse>>(
-      'POST',
-      path,
-      token,
-      input,
-      undefined,
-      options,
-    );
-  }
   private resultForm(input: VersionCommand, file?: UploadFile) {
     const form = new FormData();
     for (const [name, value] of Object.entries(input)) form.append(name, String(value));
@@ -1874,7 +1827,7 @@ export class SmartSiteManagementClient {
   getWorkflowEvidence(
     token: string,
     siteId: string,
-    type: 'incidents' | 'safety-tasks',
+    type: 'incidents',
     id: string,
     evidenceId: string,
     options?: RequestOptions,
