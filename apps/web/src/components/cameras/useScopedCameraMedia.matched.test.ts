@@ -1,0 +1,519 @@
+// @vitest-environment jsdom
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, type SmartSiteManagementClient } from '@smartsite/api-client';
+import type {
+  CameraMediaFrame,
+  CameraOverlayMetadataFrame,
+} from '@smartsite/contracts/camera-preview';
+import { useScopedCameraMedia } from './useScopedCameraMedia';
+
+const SESSION_1 = '11111111-1111-4111-8111-111111111111';
+const SESSION_2 = '22222222-2222-4222-8222-222222222222';
+const BASE_MS = Date.parse('2026-12-03T10:00:00.000Z');
+
+function makeMediaFrame(
+  seq: string,
+  capturedAtMs: number,
+  overrides: Partial<CameraMediaFrame> = {},
+): CameraMediaFrame {
+  return {
+    type: 'media-frame',
+    mediaVersion: 1,
+    cameraExternalId: 'cam-ext-1',
+    sessionId: SESSION_1,
+    sequenceNumber: seq,
+    capturedAt: new Date(capturedAtMs).toISOString(),
+    width: 640,
+    height: 360,
+    imageDataUrl: `data:image/jpeg;base64,seq-${seq}`,
+    ...overrides,
+  };
+}
+
+function makeOverlay(
+  seq: string,
+  capturedAtMs: number,
+  overrides: Partial<CameraOverlayMetadataFrame> = {},
+): CameraOverlayMetadataFrame {
+  return {
+    type: 'overlay-metadata',
+    overlayVersion: 1,
+    sourceKind: 'LIVE',
+    cameraExternalId: 'cam-ext-1',
+    sessionId: SESSION_1,
+    sequenceNumber: seq,
+    capturedAt: new Date(capturedAtMs).toISOString(),
+    width: 1280,
+    height: 720,
+    zonePolygons: [],
+    detections: [],
+    zoneDetections: [],
+    ...overrides,
+  };
+}
+
+function visibility(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
+  act(() => document.dispatchEvent(new Event('visibilitychange')));
+}
+
+describe('useScopedCameraMedia exact matchedPresentation', () => {
+  const OriginalImage = globalThis.Image;
+  const decodedImagesByUrl = new Map<string, HTMLImageElement>();
+  const deferredDecodes = new Map<string, () => void>();
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    visibility(false);
+    decodedImagesByUrl.clear();
+    deferredDecodes.clear();
+
+    class FakeImage {
+      src = '';
+      naturalWidth = 640;
+      naturalHeight = 360;
+      decode() {
+        decodedImagesByUrl.set(this.src, this as unknown as HTMLImageElement);
+        const manualKey = this.src;
+        if (manualKey.includes('defer-decode')) {
+          return new Promise<void>((resolve) => {
+            deferredDecodes.set(manualKey, resolve);
+          });
+        }
+        return Promise.resolve();
+      }
+    }
+    vi.stubGlobal('Image', FakeImage);
+  });
+
+  afterEach(() => {
+    cleanupAll();
+  });
+
+  function cleanupAll() {
+    visibility(false);
+    vi.useRealTimers();
+    vi.stubGlobal('Image', OriginalImage);
+    vi.restoreAllMocks();
+  }
+
+  function createHarness(initialCameraId = 'cam-1', initialToken = 'tok-1') {
+    let nowMs = BASE_MS;
+    const now = () => nowMs;
+    const callbacks: {
+      onFrame: ((frame: CameraMediaFrame) => void) | null;
+      onOverlay: ((frame: CameraOverlayMetadataFrame) => void) | null;
+      rejectStream: ((err: unknown) => void) | null;
+      resolveStream: (() => void) | null;
+    } = {
+      onFrame: null,
+      onOverlay: null,
+      rejectStream: null,
+      resolveStream: null,
+    };
+
+    const streamCameraVideo = vi.fn(
+      (
+        _token: string,
+        _siteId: string,
+        _cameraId: string,
+        onFrame: (frame: CameraMediaFrame) => void,
+        options?: {
+          overlayMetadataVersion?: 1;
+          onOverlayMetadata?: (frame: CameraOverlayMetadataFrame) => void;
+        },
+      ) => {
+        callbacks.onFrame = onFrame;
+        callbacks.onOverlay = options?.onOverlayMetadata ?? null;
+        return new Promise<void>((resolve, reject) => {
+          callbacks.resolveStream = resolve;
+          callbacks.rejectStream = reject;
+        });
+      },
+    );
+
+    const client = { streamCameraVideo } as unknown as SmartSiteManagementClient;
+    const hook = renderHook(
+      ({ cameraId, token }: { cameraId: string; token: string }) =>
+        useScopedCameraMedia({
+          client,
+          token,
+          sessionScope: 'sess',
+          siteId: 'site-1',
+          cameraId,
+          cameraExternalId: 'cam-ext-1',
+          isLive: true,
+          enabled: true,
+          overlayMetadataVersion: 1,
+          now,
+        }),
+      { initialProps: { cameraId: initialCameraId, token: initialToken } },
+    );
+
+    return {
+      hook,
+      callbacks,
+      streamCameraVideo,
+      advanceClock: (deltaMs: number) => {
+        nowMs += deltaMs;
+        vi.advanceTimersByTime(deltaMs);
+      },
+      getNowMs: () => nowMs,
+    };
+  }
+
+  it('pairs delayed metadata with its exact historical decoded pixels instead of newest raw frames', async () => {
+    const h = createHarness();
+
+    for (let seq = 1; seq <= 4; seq += 1) {
+      await act(async () => {
+        h.advanceClock(33);
+        h.callbacks.onFrame?.(makeMediaFrame(String(seq), h.getNowMs()));
+        await Promise.resolve();
+      });
+    }
+
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('4');
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(false);
+
+    // Delayed AI metadata for seq 2 arrives after seq 4 raw pixels are already displayed
+    const seq2CapturedAtMs = BASE_MS + 66;
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('2', seq2CapturedAtMs));
+    });
+
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('4');
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('2');
+    expect(h.hook.result.current.matchedPresentation?.overlayMetadata.sequenceNumber).toBe('2');
+    expect(h.hook.result.current.matchedPresentation?.image).toBe(
+      decodedImagesByUrl.get('data:image/jpeg;base64,seq-2'),
+    );
+    expect(h.hook.result.current.matchedPresentation?.image).not.toBe(h.hook.result.current.image);
+
+    // Advance to match seq 4, then verify older metadata (seq 3) cannot regress matchedPresentation
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('4', BASE_MS + 132));
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('4');
+
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('3', BASE_MS + 99));
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('4');
+  });
+
+  it('supports overlay-first arrival while raw frame is still decoding, enforces same-session monotonic expiry at 2s while keeping hasMatchedPresentation latch true, and resets across sessions', async () => {
+    const h = createHarness();
+
+    // Session 1 matched at seq 1
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', h.getNowMs()));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('1', h.getNowMs()));
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sessionId).toBe(SESSION_1);
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+
+    // Session 2 frame 1 begins decoding while Session 2 overlay 1 arrives first
+    const s2Url = 'data:image/jpeg;base64,defer-decode-s2-1';
+    let s2CapturedMs = 0;
+    act(() => {
+      h.advanceClock(33);
+      s2CapturedMs = h.getNowMs();
+      h.callbacks.onFrame?.(
+        makeMediaFrame('1', s2CapturedMs, { sessionId: SESSION_2, imageDataUrl: s2Url }),
+      );
+      h.callbacks.onOverlay?.(makeOverlay('1', s2CapturedMs, { sessionId: SESSION_2 }));
+    });
+    // Not committed until frame 1 finishes decoding
+    expect(h.hook.result.current.matchedPresentation?.frame.sessionId).toBe(SESSION_1);
+
+    await act(async () => {
+      deferredDecodes.get(s2Url)?.();
+      await Promise.resolve();
+    });
+
+    expect(h.hook.result.current.matchedPresentation?.frame.sessionId).toBe(SESSION_2);
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('1');
+    expect(h.hook.result.current.matchedPresentation?.image).toBe(decodedImagesByUrl.get(s2Url));
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+
+    // Overlay-first match expires at exact 2s capture age while feeding fresh raw <2s keeps raw LIVE
+    // and keeps hasMatchedPresentation latched true (no raw fallback once session latched)
+    await act(async () => {
+      h.advanceClock(900);
+      h.callbacks.onFrame?.(makeMediaFrame('2', h.getNowMs(), { sessionId: SESSION_2 }));
+      await Promise.resolve();
+    });
+    const remainingTo2000 = 2000 - (h.getNowMs() - s2CapturedMs);
+    expect(remainingTo2000).toBe(1100);
+    await act(async () => {
+      h.advanceClock(remainingTo2000 - 1);
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('1');
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+
+    await act(async () => {
+      h.advanceClock(1);
+    });
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+    expect(h.hook.result.current.status).toBe('LIVE');
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('2');
+
+    // Old watermark (seq 1) must NOT resurrect after 2s TTL expiry; fresh seq 3 matches cleanly
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('1', s2CapturedMs, { sessionId: SESSION_2 }));
+    });
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('3', h.getNowMs(), { sessionId: SESSION_2 }));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('3', h.getNowMs(), { sessionId: SESSION_2 }));
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('3');
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+
+    // Camera/session/dimension exact-match guard test on incoming frame vs overlay in session 2
+    await act(async () => {
+      h.advanceClock(30);
+      const badDimsMs = h.getNowMs();
+      h.callbacks.onFrame?.(makeMediaFrame('4', badDimsMs, { sessionId: SESSION_2 }));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(
+        makeOverlay('4', badDimsMs, { sessionId: SESSION_2, width: 720, height: 1280 }),
+      );
+    });
+    // Must keep valid seq 3 instead of pairing mismatched dimensions on seq 4
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('3');
+  });
+
+  it('refuses mismatches, enforces 500ms/16-frame retention limits without approximate fallback, expires matched pair at 2s while preserving raw LIVE stream, latch, and watermark', async () => {
+    const h = createHarness();
+
+    // Emit 17 fresh frames within 255ms -> seq 1 is evicted by 16-frame cap
+    for (let seq = 1; seq <= 17; seq += 1) {
+      await act(async () => {
+        h.advanceClock(15);
+        h.callbacks.onFrame?.(makeMediaFrame(String(seq), h.getNowMs()));
+        await Promise.resolve();
+      });
+    }
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(false);
+
+    // Mismatched capturedAt for seq 17 -> stays null and unlatched
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('17', h.getNowMs() - 1));
+    });
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(false);
+
+    // Evicted seq 1 overlay -> stays null (zero approximate fallback to latest raw frame)
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('1', BASE_MS + 15));
+    });
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(false);
+
+    // Exact match on seq 17 works and latches hasMatchedPresentation true
+    const seq17Ms = h.getNowMs();
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('17', seq17Ms));
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('17');
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+
+    // Advance +600ms (seq 16 evicted past 500ms ring) while feeding fresh raw seq 18 (<2s apart)
+    await act(async () => {
+      h.advanceClock(600);
+      h.callbacks.onFrame?.(makeMediaFrame('18', h.getNowMs()));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('16', BASE_MS + 240));
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('17');
+
+    // At exactly 2000ms from seq 17 capture, matchedPresentation clears to null while raw stays LIVE
+    // (raw seq 18 is only 1400ms old) and hasMatchedPresentation stays latched true
+    const remainingTo2000 = 2000 - (h.getNowMs() - seq17Ms);
+    expect(remainingTo2000).toBe(1400);
+    await act(async () => {
+      h.advanceClock(remainingTo2000 - 1);
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('17');
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+
+    await act(async () => {
+      h.advanceClock(1);
+    });
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+    expect(h.hook.result.current.status).toBe('LIVE');
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('18');
+
+    // Retained watermark prevents regressing/resurrecting seq 16 or seq 17 after 2s TTL expiry
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('16', BASE_MS + 240));
+      h.callbacks.onOverlay?.(makeOverlay('17', seq17Ms));
+    });
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+
+    // Fresh seq 19 pair (< 500ms in ring) advances matchedPresentation cleanly after 2s expiry
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('19', h.getNowMs()));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('19', h.getNowMs()));
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('19');
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+  });
+
+  it('clears matchedPresentation and resets hasMatchedPresentation latch fail-closed on session switch, scope switch, hidden tab, EOF, and 403/503 disconnect', async () => {
+    const h = createHarness();
+
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', h.getNowMs()));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('1', h.getNowMs()));
+    });
+    expect(h.hook.result.current.matchedPresentation).not.toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+
+    // New raw session without matching overlay clears BOTH matchedPresentation and latch immediately
+    await act(async () => {
+      h.advanceClock(30);
+      h.callbacks.onFrame?.(makeMediaFrame('1', h.getNowMs(), { sessionId: SESSION_2 }));
+      await Promise.resolve();
+    });
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(false);
+
+    // Match in session 2 re-latches true, then switching camera scope synchronously clears both
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('1', h.getNowMs(), { sessionId: SESSION_2 }));
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sessionId).toBe(SESSION_2);
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+
+    h.hook.rerender({ cameraId: 'cam-2', token: 'tok-1' });
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(false);
+
+    // Match on cam-2 then hide tab -> clears both immediately
+    await act(async () => {
+      h.advanceClock(30);
+      h.callbacks.onFrame?.(makeMediaFrame('2', h.getNowMs(), { sessionId: SESSION_2 }));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('2', h.getNowMs(), { sessionId: SESSION_2 }));
+    });
+    expect(h.hook.result.current.matchedPresentation).not.toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+    visibility(true);
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(false);
+
+    // Restore visibility, match again, then verify EOF clears both
+    visibility(false);
+    await act(async () => {
+      h.advanceClock(30);
+      h.callbacks.onFrame?.(makeMediaFrame('3', h.getNowMs(), { sessionId: SESSION_2 }));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('3', h.getNowMs(), { sessionId: SESSION_2 }));
+    });
+    expect(h.hook.result.current.matchedPresentation).not.toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+
+    await act(async () => {
+      h.callbacks.resolveStream?.();
+      await Promise.resolve();
+    });
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(false);
+
+    // Token change + 403 HALT keeps both null/false
+    h.hook.rerender({ cameraId: 'cam-2', token: 'tok-2' });
+    await act(async () => {
+      h.callbacks.rejectStream?.(new ApiError('http', 'Forbidden', 403));
+      await Promise.resolve();
+    });
+    expect(h.hook.result.current.status).toBe('HALTED');
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(false);
+  });
+
+  it('deduplicates repeated (sequenceNumber, capturedAt) overlays, keeps metadata head on newest candidate, and prevents older 1950ms overlay from shortening newer TTL', async () => {
+    const h = createHarness();
+
+    await act(async () => {
+      h.advanceClock(1950);
+    });
+    const freshMs = h.getNowMs();
+    const oldPacketMs = BASE_MS; // 1950ms old (< 2000ms limit -> accepted into sorted ring)
+
+    // Decode seq 10 and match seq 10
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('10', freshMs));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('10', freshMs));
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('10');
+
+    // Start deferred decode for seq 11 while overlay 11 and overlay 12 arrive
+    const seq11Url = 'data:image/jpeg;base64,defer-decode-pending-11';
+    act(() => {
+      h.callbacks.onFrame?.(makeMediaFrame('11', freshMs, { imageDataUrl: seq11Url }));
+      h.callbacks.onOverlay?.(makeOverlay('11', freshMs));
+      h.callbacks.onOverlay?.(makeOverlay('12', freshMs));
+    });
+    expect(h.hook.result.current.overlayMetadata?.sequenceNumber).toBe('12');
+    expect(h.hook.result.current.overlayCandidates.map((c) => c.sequenceNumber)).toEqual([
+      '10',
+      '11',
+      '12',
+    ]);
+
+    // 5 duplicate emissions of overlay 12 must NOT evict pending distinct seq 11
+    for (let dup = 0; dup < 5; dup += 1) {
+      await act(async () => {
+        h.callbacks.onOverlay?.(makeOverlay('12', freshMs));
+      });
+    }
+    expect(h.hook.result.current.overlayCandidates.map((c) => c.sequenceNumber)).toEqual([
+      '10',
+      '11',
+      '12',
+    ]);
+
+    // Older 1950ms overlay 1 enters sorted candidates without moving head off newest ('12')
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('1', oldPacketMs));
+    });
+    expect(h.hook.result.current.overlayMetadata?.sequenceNumber).toBe('12');
+    expect(h.hook.result.current.overlayCandidates.map((c) => c.sequenceNumber)).toEqual([
+      '1',
+      '10',
+      '11',
+      '12',
+    ]);
+
+    // Advancing 100ms (past overlay 1's 2s expiry, while seq 10 matched pair is only 100ms old)
+    // must NOT prematurely expire newer overlayMetadata head or newer matchedPresentation
+    await act(async () => {
+      h.advanceClock(100);
+    });
+    expect(h.hook.result.current.overlayMetadata?.sequenceNumber).toBe('12');
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('10');
+
+    // Pending seq 11 finishes decoding -> matches cleanly and advances matchedPresentation
+    await act(async () => {
+      deferredDecodes.get(seq11Url)?.();
+      await Promise.resolve();
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('11');
+  });
+});

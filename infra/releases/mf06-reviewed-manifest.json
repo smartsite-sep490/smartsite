@@ -139,7 +139,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-configuration-reference.service.ts",
-      "sha256": "f2d69a993b25e1009ae9b7e5a93431157678f2fa16c36b4698317714a92f8ca9"
+      "sha256": "58f6762ed7cf2f2bb726a160542286f0c89fc464bdf710df26e16e67257e99d5"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-configuration.service.ts",
@@ -785,7 +785,7 @@
     },
     {
       "path": "modules/cameras/camera-configuration-reference.service.js",
-      "sha256": "c5a347f466c706bd427fc5c959d50c0b60b59610cc98dca402b7c193f4c8dd9f"
+      "sha256": "12aff16096139816c4811492c36b31660fdaecad74b3a326f328ddf370d5e6f7"
     },
     {
       "path": "modules/cameras/camera-event-admission.service.js",
@@ -929,12 +929,12 @@
       {
         "file": "modules/cameras/camera-configuration-reference.service.ts",
         "method": "CameraConfigurationReferenceService.read",
-        "fileSha256": "f2d69a993b25e1009ae9b7e5a93431157678f2fa16c36b4698317714a92f8ca9",
-        "methodBodySha256": "3baabb43fa8014d73e26d81c227ac2ab5028418e7b694df2e027f0bbf59a4443",
+        "fileSha256": "58f6762ed7cf2f2bb726a160542286f0c89fc464bdf710df26e16e67257e99d5",
+        "methodBodySha256": "ca8b4b2ed5316855b5dc089d34842ca387a73e1c1c1f1d98b2395cd1b1f632ef",
         "classification": "OUTSIDE_MASK",
-        "rationale": "views alias CameraViewRevisionEntity; view retirement/insertion plus reference insert only. Camera locked/read, no masked update; original bearer rechecked in tx.",
-        "callerAndOwner": "Canonical module owner; unchanged file and AST method body reconciled against 8e60f046 in ROOT-WRITER-DELTA-REVIEW.md.",
-        "deltaStatus": "UNCHANGED_EXACT"
+        "rationale": "OUTSIDE_MASK: views alias CameraViewRevisionEntity; view retirement/insertion plus reference insert with optional paired source_width/source_height provenance and null-aware view rotation only. Camera locked/read, no masked update or authority change; original bearer rechecked in tx.",
+        "callerAndOwner": "Canonical module owner; PR #421 immutable source 01b5f5cdc996f4cca144a04ea6ec1e9130238cdb independently reviewed (w9:p5 APPROVED 0 P0/0 P1/0 P2 in TAPO-PHASE2A-P5-REVIEW.md). Pin maintenance only; does not activate a runtime or authorization epoch.",
+        "deltaStatus": "CHANGED_BODY_VIEW_SOURCE_RESOLUTION_PROVENANCE"
       },
       {
         "file": "modules/cameras/camera-configuration.service.ts",
@@ -1918,6 +1918,6 @@
         "deltaStatus": "UNCHANGED_EXACT"
       }
     ],
-    "reviewBasis": "Composed Task 4 candidate inventory proposal referencing immutable source commit 2218b421cc8c94365c7cab4623d177ef7510bace (combining PR #407/#412 Task 4 integration with Root Auth commit 005cd9907617aee317e3ad844a260b2a7f69d6a4). Only the AuthService source/runtime pin pair and the enclosing AuthService.changePassword fileSha256/delta description change beyond 617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39; all other 105 source/runtime pins, sourceRegistryHash, sourceIndexSha256, and all 105 AST writer method digests remain unchanged. This is a proposed replacement inventory requiring human release review and independent Linux CI runtime verification before merge or canonical epoch rollover (operational approval or runtime activation not implied). Combined with current Main dbbe7950 through parent237e8182: preserve disjoint owner-URL/default-migration runtime and attendance optimization pins/writer row from #408/#415. No authorization epoch activation. Task5 reader inventory proposal: retain all reviewed current Main pairs and add only the previously reviewed CameraEventAdmissionService.check v1.8/v2.1 reader source/runtime pair from84a5af21, verified against compiled output. MF06 compatibility regression is separate and unpinned; no authority writer changes, epoch activation, Cloud Run settings or operational approval. Immutable combined source commit 43b285ba7971e3c6c425309ace29fec37c303170. Safety checklist inventory proposal: immutable source commit f0ef4a160a6ea0a24098dc2a88f90572bff04b6e changes only the SchedulingNotificationService source/runtime pin pair and the five enclosing writer file digests/owner explanations. All five AST bodies match the existing pins; all other 105 source/runtime pairs, all 105 writer body digests, sourceRegistryHash, sourceIndexSha256, classifications and review flags remain unchanged. The shared checklist visibility predicate and recordChecklist recipient routing retain current active-account/Site-role checks, require the INTERNAL assignee or a different SITE_MANAGER reviewer, and retain existing contractor grant/participation checks. Linux compile reproduced both inventories. Human release review and canonical epoch rollover are still required before operational use; this proposal does not change Cloud Run or activate an epoch."
+    "reviewBasis": "Composed Task 4 candidate inventory proposal referencing immutable source commit 2218b421cc8c94365c7cab4623d177ef7510bace (combining PR #407/#412 Task 4 integration with Root Auth commit 005cd9907617aee317e3ad844a260b2a7f69d6a4). Only the AuthService source/runtime pin pair and the enclosing AuthService.changePassword fileSha256/delta description change beyond 617dd1a3de06f32b66a2bb6b7b126fe4a6cd7c39; all other 105 source/runtime pins, sourceRegistryHash, sourceIndexSha256, and all 105 AST writer method digests remain unchanged. This is a proposed replacement inventory requiring human release review and independent Linux CI runtime verification before merge or canonical epoch rollover (operational approval or runtime activation not implied). Combined with current Main dbbe7950 through parent237e8182: preserve disjoint owner-URL/default-migration runtime and attendance optimization pins/writer row from #408/#415. No authorization epoch activation. Task5 reader inventory proposal: retain all reviewed current Main pairs and add only the previously reviewed CameraEventAdmissionService.check v1.8/v2.1 reader source/runtime pair from84a5af21, verified against compiled output. MF06 compatibility regression is separate and unpinned; no authority writer changes, epoch activation, Cloud Run settings or operational approval. Immutable combined source commit 43b285ba7971e3c6c425309ace29fec37c303170. Safety checklist inventory proposal: immutable source commit f0ef4a160a6ea0a24098dc2a88f90572bff04b6e changes only the SchedulingNotificationService source/runtime pin pair and the five enclosing writer file digests/owner explanations. All five AST bodies match the existing pins; all other 105 source/runtime pairs, all 105 writer body digests, sourceRegistryHash, sourceIndexSha256, classifications and review flags remain unchanged. The shared checklist visibility predicate and recordChecklist recipient routing retain current active-account/Site-role checks, require the INTERNAL assignee or a different SITE_MANAGER reviewer, and retain existing contractor grant/participation checks. Linux compile reproduced both inventories. Human release review and canonical epoch rollover are still required before operational use; this proposal does not change Cloud Run or activate an epoch. Phase 2A view source resolution provenance (PR #421): retain all other reviewed pins and update only the CameraConfigurationReferenceService.read OUTSIDE_MASK source/runtime pair and writer row for immutable reviewed source commit 01b5f5cdc996f4cca144a04ea6ec1e9130238cdb (w9:p5 APPROVED 0 P0/0 P1/0 P2); no authority writer changes, epoch activation, or operational approval."
   }
 }

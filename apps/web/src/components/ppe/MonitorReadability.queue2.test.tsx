@@ -313,21 +313,20 @@ describe('Camera Monitor Queue 2 readability, state distinction, and layout cont
     );
     expect(screen.getByTestId('focused-technical-details').textContent).toContain('rtsp-cam-01');
 
-    // Optional legacy AI snapshot remains selectable and reports exact analyzed counts
+    // Optional legacy AI snapshot remains selectable and reports exact analyzed counts; Recorded tab is removed
+    expect(
+      screen.queryByRole('button', { name: /Recorded source video|Video đã ghi/i }),
+    ).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'AI snapshot' }));
     expect(screen.getByTestId('focused-source-state').textContent).toBe('LIVE');
     expect(screen.getByTestId('focused-people-state').textContent).toBe('2 Person detection(s)');
 
-    // Recorded source video honestly reports raw-only without AI overlays (EN & VI)
-    fireEvent.click(screen.getByRole('button', { name: 'Recorded source video' }));
-    expect(screen.getByTestId('focused-people-state').textContent).toBe(
-      'Person count unavailable on raw source video',
-    );
-
+    // Switching back to Live mode without matched overlay metadata honestly reports awaiting AI in VI too
+    fireEvent.click(screen.getByRole('button', { name: 'Live source video' }));
     await i18n.changeLanguage('vi');
     await waitFor(() => {
-      expect(screen.getByTestId('focused-people-state').textContent).toContain(
-        'Số người không khả dụng',
+      expect(screen.getByTestId('focused-people-state').textContent).toBe(
+        'Video đang chạy · chờ lớp phủ AI khớp',
       );
     });
 

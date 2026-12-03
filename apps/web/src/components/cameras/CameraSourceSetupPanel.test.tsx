@@ -384,12 +384,13 @@ describe('source-specific camera setup', () => {
   });
 
   describe('host prerequisite progressive disclosure and distinct states', () => {
-    it('shows a clear no-host prerequisite gate for empty host lists, hides unusable source/host inputs, keeps Refresh hosts, and avoids conflicting disabled-camera test copy (EN/VI)', async () => {
+    it('shows a clear no-host prerequisite gate for empty host lists, keeps RTSP selectable with disabled Test, hides unusable host selector, keeps Refresh hosts, and avoids conflicting disabled-camera test copy (EN/VI)', async () => {
       const user = userEvent.setup();
       const hostsFn = vi
         .fn<CameraSourceClient['hosts']>()
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([]);
+      const probe = vi.fn<CameraSourceClient['probe']>();
 
       const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       render(
@@ -407,7 +408,7 @@ describe('source-specific camera setup', () => {
             setupKey={['prereq-empty']}
             canWrite
             onUnauthorized={vi.fn()}
-            client={{ hosts: hostsFn, probe: vi.fn() }}
+            client={{ hosts: hostsFn, probe }}
           />
         </QueryClientProvider>,
       );
@@ -423,15 +424,23 @@ describe('source-specific camera setup', () => {
       expect(gate.textContent).toMatch(/Registering a camera only saves its details/i);
       expect(gate.textContent).toMatch(/Ask your operator/i);
 
-      // Must NOT render unusable host selector, source-type radio cards, or fake onboarding links
+      // Must NOT render unusable host selector or fake onboarding links; RTSP remains selectable with fields visible and Test disabled
       expect(
         screen.queryByRole('combobox', {
           name: /^(AI host|Máy AI|Camera processing computer|Máy xử lý camera)$/,
         }),
       ).toBeNull();
-      expect(screen.queryByRole('radio', { name: /USB camera connected at site/i })).toBeNull();
-      expect(screen.queryByRole('radio', { name: /IP camera/i })).toBeNull();
       expect(screen.queryByRole('link')).toBeNull();
+      await user.click(screen.getByRole('radio', { name: /IP camera \/ RTSP|Camera IP \/ RTSP/i }));
+      expect(screen.getByLabelText(/^(RTSP URL|Địa chỉ RTSP)$/)).toBeTruthy();
+      expect(screen.getByLabelText(/^(Camera username|Tài khoản camera)$/)).toBeTruthy();
+      expect(screen.getByLabelText(/^(Camera password|Mật khẩu camera)$/)).toBeTruthy();
+      const emptyTestBtn = screen.getByRole('button', {
+        name: /^(Test connection|Kiểm tra kết nối)$/,
+      }) as HTMLButtonElement;
+      expect(emptyTestBtn.disabled).toBe(true);
+      await user.click(emptyTestBtn);
+      expect(probe).not.toHaveBeenCalled();
 
       // Must NOT show conflicting "you can test a connection now" or "Test only" badge while no host exists
       expect(screen.getByTestId('camera-source-inactive-badge').textContent).not.toMatch(
@@ -446,7 +455,7 @@ describe('source-specific camera setup', () => {
       await user.click(refreshBtn);
       await waitFor(() => expect(hostsFn).toHaveBeenCalledTimes(2));
 
-      // Vietnamese copy parity
+      // Vietnamese copy parity (prerequisite gate + visible RTSP form with disabled Test action)
       await i18n.changeLanguage('vi');
       await waitFor(() => {
         const viGate = screen.getByTestId('camera-source-host-prerequisite');
@@ -459,6 +468,12 @@ describe('source-specific camera setup', () => {
         expect(viGate.textContent).toMatch(/người vận hành/i);
         expect(viGate.textContent).not.toMatch(/nguồn hình vật lý|do vận hành gắn|máy AI/i);
         expect(within(viGate).getByRole('button', { name: /Kiểm tra lại kết nối/i })).toBeTruthy();
+        expect(screen.getByLabelText('Địa chỉ RTSP')).toBeTruthy();
+        expect(screen.getByLabelText('Tài khoản camera')).toBeTruthy();
+        expect(screen.getByLabelText('Mật khẩu camera')).toBeTruthy();
+        expect(
+          (screen.getByRole('button', { name: 'Kiểm tra kết nối' }) as HTMLButtonElement).disabled,
+        ).toBe(true);
       });
     });
 
@@ -531,7 +546,7 @@ describe('source-specific camera setup', () => {
       });
     });
 
-    it('keeps per-camera unavailable distinct from empty list, hides unusable controls, and preserves sibling unavailable inspection inside connection details when another host is usable', async () => {
+    it('keeps per-camera unavailable distinct from empty list, keeps RTSP selectable with disabled Test, and preserves sibling unavailable inspection inside connection details when another host is usable', async () => {
       const user = userEvent.setup();
       const unavailableHost: SourceHost = {
         id: 'edge-off',
@@ -542,8 +557,9 @@ describe('source-specific camera setup', () => {
         .fn<CameraSourceClient['hosts']>()
         .mockResolvedValueOnce([unavailableHost])
         .mockResolvedValueOnce([host, unavailableHost]);
+      const probe = vi.fn<CameraSourceClient['probe']>();
 
-      setup({ hosts: hostsFn, probe: vi.fn() });
+      setup({ hosts: hostsFn, probe });
 
       const unavailGate = await screen.findByTestId('camera-source-host-prerequisite');
       expect(unavailGate.getAttribute('role')).toBe('status');
@@ -556,7 +572,19 @@ describe('source-specific camera setup', () => {
       expect(unavailGate.textContent).toMatch(/Site A Edge Box/);
       expect(unavailGate.textContent).not.toMatch(/\boffline\b/i);
       expect(screen.queryByRole('combobox')).toBeNull();
-      expect(screen.queryByRole('radio')).toBeNull();
+      await user.click(screen.getByRole('radio', { name: /IP camera \/ RTSP|Camera IP \/ RTSP/i }));
+      expect(screen.getByLabelText(/^(RTSP URL|Địa chỉ RTSP)$/)).toBeTruthy();
+      expect(screen.getByLabelText(/^(Camera username|Tài khoản camera)$/)).toBeTruthy();
+      expect(screen.getByLabelText(/^(Camera password|Mật khẩu camera)$/)).toBeTruthy();
+      const unavailTestBtn = screen.getByRole('button', {
+        name: /^(Test connection|Kiểm tra kết nối)$/,
+      }) as HTMLButtonElement;
+      expect(unavailTestBtn.disabled).toBe(true);
+      await user.click(unavailTestBtn);
+      expect(probe).not.toHaveBeenCalled();
+      await user.click(
+        screen.getByRole('radio', { name: /USB camera connected at site|Camera USB đã kết nối/i }),
+      );
 
       // Refreshing to a mix of 1 usable + 1 unavailable sibling auto-binds the usable host in primary flow and allows inspecting the unavailable sibling inside Connection details
       await user.click(
@@ -1580,6 +1608,300 @@ describe('source-specific camera setup', () => {
       expect(nextRegionsBtn.textContent).toMatch(/Configure monitoring areas/i);
       await user.click(nextRegionsBtn);
       expect(onOpenRegions).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps RTSP URL, username, password, and disabled Test connection visible on a USB-only host without RTSP capability, blocks probes, and preserves draft until an RTSP-capable host arrives', async () => {
+      const user = userEvent.setup();
+      const usbOnlyHost: SourceHost = {
+        id: 'demo-edge',
+        label: 'USB Processing PC',
+        available: true,
+        capabilities: {
+          sourceKinds: ['WEBCAM'],
+          webcams: [{ id: 'usb0', label: 'USB Camera' }],
+          videos: [],
+          browserCameraSupported: false,
+          applySupported: true,
+          sourceRevision: 1,
+        },
+      };
+      const rtspHost: SourceHost = {
+        id: 'demo-rtsp-edge',
+        label: 'RTSP Processing PC',
+        available: true,
+        capabilities: {
+          sourceKinds: ['RTSP'],
+          webcams: [],
+          videos: [],
+          browserCameraSupported: false,
+          applySupported: true,
+          sourceRevision: 0,
+        },
+      };
+      const hostsFn = vi
+        .fn<CameraSourceClient['hosts']>()
+        .mockResolvedValueOnce([usbOnlyHost])
+        .mockResolvedValueOnce([usbOnlyHost, rtspHost]);
+      const probe = vi.fn<CameraSourceClient['probe']>().mockResolvedValue({
+        state: 'TESTED',
+        receiptId: 'rtsp-after-refresh',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        sourceKind: 'LIVE',
+        frame: {
+          width: 640,
+          height: 360,
+          capturedAt: new Date().toISOString(),
+          imageDataUrl: 'data:image/jpeg;base64,/9j/2Q==',
+        },
+      });
+      const probeAutomaticRtsp = vi.fn();
+
+      setup({ hosts: hostsFn, probe, probeAutomaticRtsp });
+      await screen.findByLabelText(/Device|Thiết bị/);
+
+      await user.click(screen.getByRole('radio', { name: /IP camera \/ RTSP/i }));
+      expect(
+        screen.getByText(/This source type is not enabled on the selected connection/i),
+      ).toBeTruthy();
+
+      const endpointInput = screen.getByLabelText('RTSP URL') as HTMLInputElement;
+      const usernameInput = screen.getByLabelText('Camera username') as HTMLInputElement;
+      const passwordInput = screen.getByLabelText('Camera password') as HTMLInputElement;
+      const testBtn = screen.getByRole('button', { name: 'Test connection' }) as HTMLButtonElement;
+
+      await user.type(endpointInput, 'rtsp://192.168.1.50:554/stream1');
+      await user.type(usernameInput, 'tapo_user');
+      await user.type(passwordInput, 'TapoSecret123');
+
+      expect(testBtn.disabled).toBe(true);
+      await user.click(testBtn);
+      expect(probe).not.toHaveBeenCalled();
+      expect(probeAutomaticRtsp).not.toHaveBeenCalled();
+
+      // Refresh hosts -> an RTSP-capable host arrives, draft stays intact, Test connection enables without mandatory host choice
+      const details = screen.getByTestId('camera-source-connection-details') as HTMLDetailsElement;
+      details.open = true;
+      await user.click(within(details).getByRole('button', { name: /Check connection again/i }));
+
+      await waitFor(() => expect(testBtn.disabled).toBe(false));
+      expect(screen.queryByTestId('camera-source-host-choice-required')).toBeNull();
+      expect((screen.getByLabelText('RTSP URL') as HTMLInputElement).value).toBe(
+        'rtsp://192.168.1.50:554/stream1',
+      );
+      expect((screen.getByLabelText('Camera username') as HTMLInputElement).value).toBe(
+        'tapo_user',
+      );
+      expect((screen.getByLabelText('Camera password') as HTMLInputElement).value).toBe(
+        'TapoSecret123',
+      );
+
+      await user.click(testBtn);
+      await waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
+      expect(probe.mock.calls[0]?.slice(4, 6)).toEqual([
+        'demo-rtsp-edge',
+        {
+          kind: 'RTSP',
+          endpoint: 'rtsp://192.168.1.50:554/stream1',
+          username: 'tapo_user',
+          password: 'TapoSecret123',
+        },
+      ]);
+    });
+
+    it('keeps RTSP fields and disabled Test connection visible when no physical host is configured or online, blocks probes, preserves draft on refresh, and clears secret on camera change', async () => {
+      const user = userEvent.setup();
+      const offlineHost: SourceHost = {
+        id: 'demo-rtsp-off',
+        label: 'Offline RTSP Box',
+        available: false,
+        reason: 'AGENT_UNAVAILABLE',
+      };
+      const rtspHost: SourceHost = {
+        id: 'demo-rtsp-edge',
+        label: 'RTSP Processing PC',
+        available: true,
+        capabilities: {
+          sourceKinds: ['RTSP'],
+          webcams: [],
+          videos: [],
+          browserCameraSupported: false,
+          applySupported: true,
+          sourceRevision: 0,
+        },
+      };
+      const hostsFn = vi
+        .fn<CameraSourceClient['hosts']>()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([offlineHost])
+        .mockResolvedValue([rtspHost]);
+      const probe = vi.fn<CameraSourceClient['probe']>().mockResolvedValue({
+        state: 'TESTED',
+        receiptId: 'rtsp-after-online',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        sourceKind: 'LIVE',
+        frame: {
+          width: 640,
+          height: 360,
+          capturedAt: new Date().toISOString(),
+          imageDataUrl: 'data:image/jpeg;base64,/9j/2Q==',
+        },
+      });
+      const probeAutomaticRtsp = vi.fn();
+      const browserUplinkClient = {
+        status: vi.fn().mockImplementation(async (_api, _tok, siteId, cameraId) => ({
+          schemaVersion: '1.0.0' as const,
+          siteId,
+          cameraId,
+          supported: true,
+          activeLease: null,
+          maxFrameBytes: 512_000,
+          maxFramesPerSecond: 4,
+          leaseTtlSeconds: 15,
+        })),
+        start: vi.fn(),
+        uploadFrame: vi.fn(),
+        stop: vi.fn(),
+      };
+
+      const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const renderCam = (cameraId: string, name: string) => (
+        <QueryClientProvider client={cache}>
+          <CameraSourceSetupPanel
+            apiUrl="http://localhost"
+            token="private-token"
+            siteId="site-a"
+            camera={{ id: cameraId, name, configurationVersion: 1, status: 'ACTIVE' }}
+            setupKey={['rtsp-no-host-scope']}
+            canWrite
+            onUnauthorized={vi.fn()}
+            client={{ hosts: hostsFn, probe, probeAutomaticRtsp }}
+            browserUplinkClient={browserUplinkClient}
+          />
+        </QueryClientProvider>
+      );
+
+      const view = render(renderCam('cam-tapo-1', 'CameraTapoDemo'));
+      await screen.findByTestId('browser-uplink-start-btn');
+
+      // 1) No host configured (empty) -> RTSP shows prerequisite gate AND all 3 RTSP fields with disabled Test button
+      await user.click(screen.getByRole('radio', { name: /IP camera \/ RTSP/i }));
+      const emptyGate = await screen.findByTestId('camera-source-host-prerequisite');
+      expect(emptyGate.getAttribute('data-host-state')).toBe('empty');
+
+      const endpointInput = screen.getByLabelText('RTSP URL') as HTMLInputElement;
+      const usernameInput = screen.getByLabelText('Camera username') as HTMLInputElement;
+      const passwordInput = screen.getByLabelText('Camera password') as HTMLInputElement;
+      const testBtn = screen.getByRole('button', { name: 'Test connection' }) as HTMLButtonElement;
+
+      await user.type(endpointInput, 'rtsp://192.168.1.50:554/stream1');
+      await user.type(usernameInput, 'cam_user');
+      await user.type(passwordInput, 'CamSecret99');
+      expect(testBtn.disabled).toBe(true);
+      await user.click(testBtn);
+      expect(probe).not.toHaveBeenCalled();
+      expect(probeAutomaticRtsp).not.toHaveBeenCalled();
+
+      // 2) Refresh -> host is offline (AGENT_UNAVAILABLE) -> draft stays intact, Test stays disabled, zero probes
+      await user.click(within(emptyGate).getByRole('button', { name: /Check connection again/i }));
+      await waitFor(() =>
+        expect(
+          screen.getByTestId('camera-source-host-prerequisite').getAttribute('data-host-state'),
+        ).toBe('agent-unavailable'),
+      );
+      expect((screen.getByLabelText('RTSP URL') as HTMLInputElement).value).toBe(
+        'rtsp://192.168.1.50:554/stream1',
+      );
+      expect((screen.getByLabelText('Camera username') as HTMLInputElement).value).toBe('cam_user');
+      expect((screen.getByLabelText('Camera password') as HTMLInputElement).value).toBe(
+        'CamSecret99',
+      );
+      expect(
+        (screen.getByRole('button', { name: 'Test connection' }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+      expect(probe).not.toHaveBeenCalled();
+
+      // 3) Refresh -> RTSP host becomes available -> draft preserved and Test enables
+      await user.click(
+        within(screen.getByTestId('camera-source-host-prerequisite')).getByRole('button', {
+          name: /Check connection again/i,
+        }),
+      );
+      await waitFor(() =>
+        expect(
+          (screen.getByRole('button', { name: 'Test connection' }) as HTMLButtonElement).disabled,
+        ).toBe(false),
+      );
+      expect((screen.getByLabelText('Camera password') as HTMLInputElement).value).toBe(
+        'CamSecret99',
+      );
+
+      // 4) Switching to a different camera clears RTSP draft and secret password cleanly
+      view.rerender(renderCam('cam-tapo-2', 'CameraTapoSecond'));
+      await waitFor(() =>
+        expect((screen.getByLabelText('RTSP URL') as HTMLInputElement).value).toBe(''),
+      );
+      expect((screen.getByLabelText('Camera username') as HTMLInputElement).value).toBe('');
+      expect((screen.getByLabelText('Camera password') as HTMLInputElement).value).toBe('');
+    });
+
+    it('keeps RTSP selectable with all 3 fields visible and Test disabled when no hosts exist and browser uplink is unsupported', async () => {
+      const user = userEvent.setup();
+      const probe = vi.fn<CameraSourceClient['probe']>();
+      const probeAutomaticRtsp = vi.fn();
+      const unsupportedBrowserUplink = {
+        status: vi.fn().mockResolvedValue({
+          schemaVersion: '1.0.0' as const,
+          siteId: 'site-a',
+          cameraId: 'cam-a',
+          supported: false,
+          activeLease: null,
+          maxFrameBytes: 512_000,
+          maxFramesPerSecond: 4,
+          leaseTtlSeconds: 15,
+        }),
+        start: vi.fn(),
+        uploadFrame: vi.fn(),
+        stop: vi.fn(),
+      };
+      const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={cache}>
+          <CameraSourceSetupPanel
+            apiUrl="http://localhost"
+            token="private-token"
+            siteId="site-a"
+            camera={{
+              id: 'cam-a',
+              name: 'CameraTapoDemo',
+              configurationVersion: 1,
+              status: 'ACTIVE',
+            }}
+            setupKey={['rtsp-no-host-browser-false']}
+            canWrite
+            onUnauthorized={vi.fn()}
+            client={{ hosts: async () => [], probe, probeAutomaticRtsp }}
+            browserUplinkClient={unsupportedBrowserUplink}
+          />
+        </QueryClientProvider>,
+      );
+
+      const emptyGate = await screen.findByTestId('camera-source-host-prerequisite');
+      expect(emptyGate.getAttribute('data-host-state')).toBe('empty');
+
+      await user.click(screen.getByRole('radio', { name: /IP camera \/ RTSP/i }));
+      const endpointInput = screen.getByLabelText('RTSP URL') as HTMLInputElement;
+      const usernameInput = screen.getByLabelText('Camera username') as HTMLInputElement;
+      const passwordInput = screen.getByLabelText('Camera password') as HTMLInputElement;
+      const testBtn = screen.getByRole('button', { name: 'Test connection' }) as HTMLButtonElement;
+
+      await user.type(endpointInput, 'rtsp://192.168.1.50:554/stream1');
+      await user.type(usernameInput, 'tapo_user');
+      await user.type(passwordInput, 'TapoSecret456');
+
+      expect(testBtn.disabled).toBe(true);
+      await user.click(testBtn);
+      expect(probe).not.toHaveBeenCalled();
+      expect(probeAutomaticRtsp).not.toHaveBeenCalled();
     });
   });
 });

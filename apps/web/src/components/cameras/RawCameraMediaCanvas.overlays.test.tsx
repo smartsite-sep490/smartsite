@@ -285,4 +285,186 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     expect(ctx.fillText).not.toHaveBeenCalled();
     expect(ctx.stroke).not.toHaveBeenCalled();
   });
+
+  it('draws ONLY supplemental positive PPE object IDs (5,7,9,11,13,14) with plain VI/EN object labels on live PPE canvas, excluding 0..4 and negatives 6,8,10,12, and never draws in Zone mode or on foreign/stale frames', async () => {
+    const rawImage = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
+    const rawFrame = {
+      cameraExternalId: 'cam-north-01',
+      sessionId: SESSION_A,
+      sequenceNumber: '42',
+      capturedAt: '2026-11-26T10:00:00.000Z',
+      width: 640,
+      height: 360,
+    };
+    const all15ModelObjects = {
+      modelFamily: 'yolo11s' as const,
+      experimental: true as const,
+      scope: 'OBJECT_DETECTION_ONLY' as const,
+      artifactId: 'person-anchored-ppe',
+      artifactSha256: 'b'.repeat(64),
+      detections: [
+        { classId: 0, className: 'Person' as const, confidence: 0.96 },
+        { classId: 1, className: 'Hardhat' as const, confidence: 0.92 },
+        { classId: 2, className: 'NO-Hardhat' as const, confidence: 0.89 },
+        { classId: 3, className: 'Safety Vest' as const, confidence: 0.91 },
+        { classId: 4, className: 'NO-Safety Vest' as const, confidence: 0.88 },
+        { classId: 5, className: 'Gloves' as const, confidence: 0.81 },
+        { classId: 6, className: 'NO-Gloves' as const, confidence: 0.77 },
+        { classId: 7, className: 'Boots' as const, confidence: 0.75 },
+        { classId: 8, className: 'NO-Boots' as const, confidence: 0.73 },
+        { classId: 9, className: 'Goggles' as const, confidence: 0.69 },
+        { classId: 10, className: 'NO-Goggles' as const, confidence: 0.67 },
+        { classId: 11, className: 'Mask' as const, confidence: 0.78 },
+        { classId: 12, className: 'NO-Mask' as const, confidence: 0.65 },
+        { classId: 13, className: 'fullbody-Harness' as const, confidence: 0.64 },
+        { classId: 14, className: 'Lanyard-Hook' as const, confidence: 0.88 },
+      ].map((d, idx) => ({
+        ...d,
+        boundingBox: {
+          x1: 0.05 + idx * 0.02,
+          y1: 0.1,
+          x2: 0.15 + idx * 0.02,
+          y2: 0.3,
+          coordinateSpace: 'NORMALIZED_0_1' as const,
+        },
+      })),
+    };
+
+    const overlayWithObjects: AlignedLiveOverlayPayload = {
+      ...makeAlignedOverlay('ppe', 'EXACT'),
+      modelObjects: all15ModelObjects,
+    };
+
+    // Vietnamese plain object-only labels
+    await i18n.changeLanguage('vi');
+    const { rerender } = render(
+      <RawCameraMediaCanvas
+        image={rawImage}
+        frame={rawFrame}
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={overlayWithObjects}
+        overlayStatus="ALIGNED_EXACT"
+        observationMode="ppe"
+        showModelObjects={true}
+      />,
+    );
+
+    const viTexts = ctx.fillText.mock.calls.map((c) => String(c[0]));
+    expect(viTexts).toContain('Găng tay 81%');
+    expect(viTexts).toContain('Giày bảo hộ 75%');
+    expect(viTexts).toContain('Kính bảo hộ 69%');
+    expect(viTexts).toContain('Khẩu trang 78%');
+    expect(viTexts).toContain('Dây đai toàn thân 64%');
+    expect(viTexts).toContain('Móc dây an toàn 88%');
+    // Strictly EXCLUDED: Person/core 0..4 and negatives 6,8,10,12
+    for (const excluded of [
+      'Person',
+      'Hardhat',
+      'NO-Hardhat',
+      'Safety Vest',
+      'NO-Safety Vest',
+      'NO-Gloves',
+      'NO-Boots',
+      'NO-Goggles',
+      'NO-Mask',
+      'Mũ bảo hộ 92%',
+      'Áo phản quang 91%',
+    ]) {
+      expect(viTexts.some((t) => t.includes(excluded))).toBe(false);
+    }
+    // Live sr-only parity: includes filtered VI positive objects only, excluding Person/core/negatives
+    const viSrList = screen.getByRole('list', { name: 'Các quan sát trong khung hình hiện tại' });
+    expect(viSrList.textContent).toContain('Khẩu trang (78%).');
+    expect(viSrList.textContent).toContain('Móc dây an toàn (88%).');
+    expect(viSrList.textContent).not.toContain('Person');
+    expect(viSrList.textContent).not.toContain('NO-Mask');
+
+    // English plain object-only labels
+    ctx.fillText.mockClear();
+    await i18n.changeLanguage('en');
+    rerender(
+      <RawCameraMediaCanvas
+        image={rawImage}
+        frame={rawFrame}
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={overlayWithObjects}
+        overlayStatus="ALIGNED_EXACT"
+        observationMode="ppe"
+        showModelObjects={true}
+      />,
+    );
+    const enTexts = ctx.fillText.mock.calls.map((c) => String(c[0]));
+    expect(enTexts).toContain('Gloves 81%');
+    expect(enTexts).toContain('Boots 75%');
+    expect(enTexts).toContain('Goggles 69%');
+    expect(enTexts).toContain('Mask 78%');
+    expect(enTexts).toContain('Full-body harness 64%');
+    expect(enTexts).toContain('Lanyard hook 88%');
+    expect(enTexts.some((t) => t.includes('Person 96%'))).toBe(false);
+    expect(enTexts.some((t) => t.includes('NO-Mask'))).toBe(false);
+    const enSrList = screen.getByRole('list', { name: 'Current frame observations' });
+    expect(enSrList.textContent).toContain('Mask (78%).');
+    expect(enSrList.textContent).toContain('Lanyard hook (88%).');
+    expect(enSrList.textContent).not.toContain('NO-Mask');
+
+    // Toggle OFF hides supplemental objects on BOTH canvas and sr-only while retaining tracked person badge
+    ctx.fillText.mockClear();
+    rerender(
+      <RawCameraMediaCanvas
+        image={rawImage}
+        frame={rawFrame}
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={overlayWithObjects}
+        overlayStatus="ALIGNED_EXACT"
+        observationMode="ppe"
+        showModelObjects={false}
+      />,
+    );
+    const offTexts = ctx.fillText.mock.calls.map((c) => String(c[0]));
+    expect(offTexts).toContain('Track #7 · Missing Hard hat');
+    expect(offTexts.some((t) => t.includes('Mask 78%'))).toBe(false);
+    expect(offTexts.some((t) => t.includes('Lanyard hook 88%'))).toBe(false);
+    expect(
+      screen.getByRole('list', { name: 'Current frame observations' }).textContent,
+    ).not.toContain('Mask (78%).');
+
+    // Zone mode NEVER draws or exposes PPE modelObjects in sr-only even when showModelObjects is true
+    ctx.fillText.mockClear();
+    rerender(
+      <RawCameraMediaCanvas
+        image={rawImage}
+        frame={rawFrame}
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={{ ...makeAlignedOverlay('zone', 'EXACT'), modelObjects: all15ModelObjects }}
+        overlayStatus="ALIGNED_EXACT"
+        observationMode="zone"
+        showModelObjects={true}
+      />,
+    );
+    const zoneTexts = ctx.fillText.mock.calls.map((c) => String(c[0]));
+    expect(zoneTexts).toContain('ZONE ENTRY · #7');
+    expect(zoneTexts.some((t) => t.includes('Mask 78%'))).toBe(false);
+    expect(zoneTexts.some((t) => t.includes('Lanyard hook 88%'))).toBe(false);
+    expect(
+      screen.getByRole('list', { name: 'Current frame observations' }).textContent,
+    ).not.toContain('Mask (78%).');
+
+    // Foreign camera overlay is strictly refused (ZERO boxes, modelObjects, or sr-only list rendered)
+    ctx.fillText.mockClear();
+    ctx.strokeRect.mockClear();
+    rerender(
+      <RawCameraMediaCanvas
+        image={rawImage}
+        frame={rawFrame}
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={{ ...overlayWithObjects, cameraExternalId: 'cam-foreign-99' }}
+        overlayStatus="ALIGNED_EXACT"
+        observationMode="ppe"
+        showModelObjects={true}
+      />,
+    );
+    expect(ctx.strokeRect).not.toHaveBeenCalled();
+    expect(ctx.fillText).not.toHaveBeenCalled();
+    expect(screen.queryByRole('list', { name: 'Current frame observations' })).toBeNull();
+  });
 });

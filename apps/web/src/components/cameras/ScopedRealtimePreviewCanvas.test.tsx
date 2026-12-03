@@ -6,6 +6,7 @@ import i18n from '../../i18n';
 import {
   POSITIVE_PPE_OBJECT_CLASSES,
   NEGATIVE_PPE_OBJECT_CLASSES,
+  SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES,
   parseScopedRealtimePreview,
   type ScopedDecodedPreview,
 } from './scopedRealtimePreview';
@@ -329,7 +330,7 @@ describe('ScopedRealtimePreviewCanvas software draw-call and accessible DOM boun
     expect(textsWhenFiltered).toContain('Track #7 · Unclear');
   });
 
-  it('renders accessible current-frame summaries in EN and VI, preserves UNKNOWN wearer states, and exposes frame observation details', async () => {
+  it('renders accessible current-frame summaries in EN and VI, preserves UNKNOWN wearer states, gates object summaries on showModelObjects, and exposes frame observation details', async () => {
     const positiveClassPrimary = POSITIVE_PPE_OBJECT_CLASSES[0];
     const preview = makePreviewFixture();
 
@@ -339,8 +340,12 @@ describe('ScopedRealtimePreviewCanvas software draw-call and accessible DOM boun
     expect(srList.textContent).toContain(
       'Track #7: Insufficient technical evidence to determine PPE in this frame.',
     );
-    expect(srList.textContent).toContain(`Experimental object: ${positiveClassPrimary} (92%).`);
+    // Default showModelObjects=false hides raw object summaries from sr-only (same gate as painter)
+    expect(srList.textContent).not.toContain(`Experimental object: ${positiveClassPrimary}`);
     expect(srList.textContent).not.toMatch(/worker/i);
+
+    rerender(<ScopedRealtimePreviewCanvas preview={preview} mode="ppe" showModelObjects={true} />);
+    expect(srList.textContent).toContain(`Experimental object: ${positiveClassPrimary} (92%).`);
 
     const detailsRegion = screen.getByLabelText('Frame observation details');
     expect(detailsRegion.textContent).toContain('Frame (1 observation(s))');
@@ -364,7 +369,132 @@ describe('ScopedRealtimePreviewCanvas software draw-call and accessible DOM boun
     await act(async () => {
       await i18n.changeLanguage('en');
     });
-    rerender(<ScopedRealtimePreviewCanvas preview={preview} mode="zone" />);
+    rerender(<ScopedRealtimePreviewCanvas preview={preview} mode="zone" showModelObjects={true} />);
     expect(srList.textContent).toContain('Track #9 · Region: region-alpha: Zone entry observed.');
+    expect(srList.textContent).not.toContain(`Experimental object: ${positiveClassPrimary}`);
+  });
+
+  it('draws ONLY supplemental positive IDs (5,7,9,11,13,14) with plain VI/EN object labels in supplemental-positive mode, excluding 0..4 and negatives 6,8,10,12', async () => {
+    const base = makePreviewFixture();
+    const preview: ScopedDecodedPreview = {
+      ...base,
+      frame: {
+        ...base.frame,
+        modelObjects: {
+          modelFamily: 'yolo11s',
+          experimental: true,
+          scope: 'OBJECT_DETECTION_ONLY',
+          artifactId: 'person-anchored-ppe',
+          artifactSha256: 'c'.repeat(64),
+          detections: (
+            [
+              { classId: 0, className: 'Person', confidence: 0.96 },
+              { classId: 1, className: 'Hardhat', confidence: 0.92 },
+              { classId: 3, className: 'Safety Vest', confidence: 0.91 },
+              { classId: 5, className: 'Gloves', confidence: 0.81 },
+              { classId: 6, className: 'NO-Gloves', confidence: 0.77 },
+              { classId: 11, className: 'Mask', confidence: 0.79 },
+              { classId: 12, className: 'NO-Mask', confidence: 0.74 },
+              { classId: 13, className: 'fullbody-Harness', confidence: 0.66 },
+              { classId: 14, className: 'Lanyard-Hook', confidence: 0.84 },
+            ] as const
+          ).map((d, idx) => ({
+            ...d,
+            boundingBox: {
+              x1: 0.1 + idx * 0.03,
+              y1: 0.1,
+              x2: 0.2 + idx * 0.03,
+              y2: 0.3,
+              coordinateSpace: 'NORMALIZED_0_1' as const,
+            },
+          })),
+        },
+      },
+    };
+
+    await act(async () => {
+      await i18n.changeLanguage('vi');
+    });
+    const { rerender } = render(
+      <ScopedRealtimePreviewCanvas
+        preview={preview}
+        mode="ppe"
+        showModelObjects={true}
+        modelObjectMode="supplemental-positive"
+        filterClasses={SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES}
+      />,
+    );
+
+    const texts = mockCtx.fillText.mock.calls.map((c) => String(c[0]));
+    expect(texts).toContain('Găng tay 81%');
+    expect(texts).toContain('Khẩu trang 79%');
+    expect(texts).toContain('Dây đai toàn thân 66%');
+    expect(texts).toContain('Móc dây an toàn 84%');
+    expect(texts.some((t) => t.includes('Person'))).toBe(false);
+    expect(texts.some((t) => t.includes('Hardhat'))).toBe(false);
+    expect(texts.some((t) => t.includes('Safety Vest'))).toBe(false);
+    expect(texts.some((t) => t.includes('NO-Gloves'))).toBe(false);
+    expect(texts.some((t) => t.includes('NO-Mask'))).toBe(false);
+    // Tracked wearer badge stays unchanged
+    expect(texts).toContain('Track #7 · Chưa rõ');
+
+    // Snapshot sr-only parity: matches filtered supplemental objects only (excludes Person/core/negatives)
+    const viSr = screen.getByRole('list', { name: 'Các quan sát trong khung hình hiện tại' });
+    expect(viSr.textContent).toContain('Khẩu trang (79%).');
+    expect(viSr.textContent).toContain('Móc dây an toàn (84%).');
+    expect(viSr.textContent).not.toContain('Person');
+    expect(viSr.textContent).not.toContain('Hardhat');
+    expect(viSr.textContent).not.toContain('NO-Mask');
+
+    // Explicit modelObjectMode="supplemental-positive" keeps allowlist even with empty filterClasses=[]
+    mockCtx.fillText.mockClear();
+    rerender(
+      <ScopedRealtimePreviewCanvas
+        preview={preview}
+        mode="ppe"
+        showModelObjects={true}
+        modelObjectMode="supplemental-positive"
+        filterClasses={[]}
+      />,
+    );
+    const emptyFilterTexts = mockCtx.fillText.mock.calls.map((c) => String(c[0]));
+    expect(emptyFilterTexts).toContain('Khẩu trang 79%');
+    expect(emptyFilterTexts.some((t) => t.includes('Person') || t.includes('NO-Mask'))).toBe(false);
+
+    // Toggle OFF omits modelObjects from both canvas and sr-only
+    mockCtx.fillText.mockClear();
+    rerender(
+      <ScopedRealtimePreviewCanvas
+        preview={preview}
+        mode="ppe"
+        showModelObjects={false}
+        modelObjectMode="supplemental-positive"
+        filterClasses={SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES}
+      />,
+    );
+    expect(mockCtx.fillText.mock.calls.some((c) => String(c[0]).includes('Khẩu trang'))).toBe(
+      false,
+    );
+    expect(
+      screen.getByRole('list', { name: 'Các quan sát trong khung hình hiện tại' }).textContent,
+    ).not.toContain('Khẩu trang');
+
+    // Zone mode omits modelObjects from both canvas and sr-only even when showModelObjects=true
+    mockCtx.fillText.mockClear();
+    rerender(
+      <ScopedRealtimePreviewCanvas
+        preview={preview}
+        mode="zone"
+        showModelObjects={true}
+        modelObjectMode="supplemental-positive"
+        filterClasses={SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES}
+      />,
+    );
+    expect(mockCtx.fillText.mock.calls.some((c) => String(c[0]).includes('Khẩu trang'))).toBe(
+      false,
+    );
+    expect(
+      screen.getByRole('list', { name: 'Các quan sát trong khung hình hiện tại' }).textContent,
+    ).not.toContain('Khẩu trang');
   });
 });

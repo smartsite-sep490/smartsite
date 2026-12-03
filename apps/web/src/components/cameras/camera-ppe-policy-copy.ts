@@ -58,7 +58,7 @@ const en = {
   readinessGuidanceNote:
     'Hard hat, vest: baseline; gloves, boots, goggles: experimental. Saved changes apply once camera confirms.',
   catalogUnsupportedSummary:
-    'Unsupported PPE types ({{unsupportedCount}} of {{totalCount}}): {{names}}',
+    'Compliance check not supported ({{unsupportedCount}} of {{totalCount}}): {{names}}',
   catalogSemanticsPresentOnly: 'Presence only',
   catalogSemanticsContractPending: 'Not configurable yet',
   'catalogReason.NOT_IN_POLICY_CONTRACT': 'Cannot be selected as a required monitoring rule yet.',
@@ -199,7 +199,7 @@ const vi: Record<keyof typeof en, string> = {
   readinessGuidanceNote:
     'Mũ, áo: cơ bản; găng, giày, kính: thử nghiệm. Bản đã lưu chỉ áp dụng sau khi camera xác nhận.',
   catalogUnsupportedSummary:
-    'Thiết bị chưa hỗ trợ ({{unsupportedCount}} / {{totalCount}}): {{names}}',
+    'Chưa hỗ trợ xác nhận tuân thủ ({{unsupportedCount}} / {{totalCount}}): {{names}}',
   catalogSemanticsPresentOnly: 'Chỉ ghi nhận trang bị',
   catalogSemanticsContractPending: 'Chưa hỗ trợ cấu hình',
   'catalogReason.NOT_IN_POLICY_CONTRACT': 'Hiện chưa thể chọn làm yêu cầu giám sát tự động.',
