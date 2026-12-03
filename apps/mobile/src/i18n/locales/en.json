@@ -177,7 +177,6 @@
     "attendanceSub": "Reconcile shift check-in & hours",
     "assignedChecklists": "Assigned Safety Checklists",
     "safetyChecklistsSub": "{{count}} safety checklists assigned",
-    "safetyTasksDefault": "Site safety inspection checklist",
     "deadlineToday": "Due 17:00 today",
     "addWorker": "Add Worker",
     "addWorkerSub": "Create worker profile",
@@ -186,7 +185,6 @@
     "workforceAndAccounts": "Workforce & Worker Accounts",
     "workerTeamsAndZones": "Worker Teams & Zones",
     "zoneAssignments": "Assignments & Zone Access",
-    "safetyTasksAssigned": "Assigned Safety Tasks",
     "teamAttendance": "Team Hours & Attendance",
     "approveRequests": "Review worker requests"
   },
@@ -1268,7 +1266,6 @@
     "ACCESS_VALID": "Access valid",
     "ALERTS": "Alerts",
     "INCIDENTS": "Incidents",
-    "SAFETY_TASKS": "Safety tasks",
     "MISSING_HELMET": "Missing helmet",
     "LOGGED": "Logged",
     "OBSERVATION_ACTIVE": "Observation active",

@@ -1262,3 +1262,149 @@ test('Manager lookup and Overview summaries match drill-down for two contractors
     0,
   );
 });
+
+test('internal checklist uses Safety assignee and Manager review with scoped evidence, returns and notifications', async () => {
+  const input = { ...create(), kind: 'INTERNAL', teamId: undefined, assignedTo: id.safety };
+  for (const actorId of [id.safety, id.rep, id.admin, id.none, id.foreignSafety])
+    await assert.rejects(
+      checklists.create(id.site, actorId, { ...input, commandId: randomUUID() }),
+      failure('FORBIDDEN'),
+    );
+  await assert.rejects(
+    checklists.create(id.site, id.manager, { ...input, assignedTo: id.foreignSafety }),
+  );
+  await assert.rejects(
+    checklists.create(id.site, id.manager, { ...input, zoneId: id.foreignZone }),
+  );
+  await assert.rejects(checklists.create(id.site, id.manager, { ...input, teamId: id.team }));
+  let a = (await checklists.create(id.site, id.manager, input)).resource;
+  assert.equal(a.kind, 'INTERNAL');
+  assert.equal(a.contractorId, null);
+  assert.equal(a.teamId, null);
+  assert.equal((await checklists.create(id.site, id.manager, input)).replayed, true);
+  assert.ok(
+    (await notifications.list(await actor(id.safety), undefined, 0, 100)).items.some(
+      (n) => 'checklistId' in n.target && n.target.checklistId === a.id,
+    ),
+  );
+  await assert.rejects(checklists.get(id.site, a.id, id.outsider), failure('FORBIDDEN'));
+  const version = () => ({ commandId: randomUUID(), expectedVersion: a.version });
+  await assert.rejects(
+    checklists.mutate(id.site, a.id, id.reviewer, 'start', version()),
+    failure('FORBIDDEN'),
+  );
+  await assert.rejects(
+    checklists.mutate(id.site, a.id, id.manager, 'start', version()),
+    failure('FORBIDDEN'),
+  );
+  a = (await checklists.mutate(id.site, a.id, id.safety, 'start', version())).resource;
+  const submit = () => ({
+    ...version(),
+    results: [
+      { itemId: a.items[0]!.id, answer: 'FAIL', note: 'Barrier needs repair', fileIndexes: [0] },
+    ],
+  });
+  a = (await checklists.mutate(id.site, a.id, id.safety, 'submit', submit(), [file])).resource;
+  assert.ok(
+    (await notifications.list(await actor(id.manager), undefined, 0, 100)).items.some(
+      (n) => 'checklistId' in n.target && n.target.checklistId === a.id,
+    ),
+  );
+  const review = (decision: 'ACCEPTED' | 'RETURNED') => ({
+    ...version(),
+    submissionId: a.submissions.at(-1)!.id,
+    decision,
+    reason: 'Review findings',
+  });
+  await assert.rejects(
+    checklists.mutate(id.site, a.id, id.safety, 'review', review('ACCEPTED')),
+    failure('FORBIDDEN'),
+  );
+  a = (await checklists.mutate(id.site, a.id, id.manager, 'review', review('RETURNED'))).resource;
+  assert.equal(a.status, 'IN_PROGRESS');
+  a = (await checklists.mutate(id.site, a.id, id.safety, 'submit', submit(), [file])).resource;
+  a = (await checklists.mutate(id.site, a.id, id.manager, 'review', review('ACCEPTED'))).resource;
+  assert.equal(a.submissions.length, 2);
+  assert.equal(a.status, 'ACCEPTED');
+  const evidence = a.submissions[0]!.results[0]!.evidence[0]!;
+  assert.deepEqual((await checklists.evidence(id.site, a.id, evidence.id, id.safety)).bytes, pdf);
+  const finding = a.submissions.at(-1)!.results[0]!;
+  const incident = (
+    await workflow.createIncident(id.site, id.safety, {
+      commandId: randomUUID(),
+      sourceChecklistResultId: finding.id,
+      title: 'Repair barrier',
+      description: 'Accepted internal finding',
+      severity: 'LOW',
+      occurredAt: new Date(Date.now() - 10000).toISOString(),
+      alertIds: [],
+    })
+  ).resource;
+  assert.equal(incident.contractorId, null);
+  const confirmed = (
+    await workflow.incidentCommand(id.site, incident.id, id.safety, 'responsibility', {
+      commandId: randomUUID(),
+      expectedVersion: incident.version,
+      contractorId: id.contractor,
+      workerIds: [],
+      reason: 'Confirmed contractor separately',
+    })
+  ).resource;
+  assert.equal(confirmed.contractorId, id.contractor);
+  await assert.rejects(
+    source.query("UPDATE safety_checklist_assignment SET kind='CONTRACTOR' WHERE id=$1", [a.id]),
+  );
+  const cancelled = (
+    await checklists.create(id.site, id.manager, { ...input, commandId: randomUUID() })
+  ).resource;
+  assert.equal(
+    (
+      await checklists.mutate(id.site, cancelled.id, id.manager, 'cancel', {
+        commandId: randomUUID(),
+        expectedVersion: 1,
+        reason: 'No longer needed',
+      })
+    ).resource.status,
+    'CANCELLED',
+  );
+  const dualRole = randomUUID();
+  await source
+    .getRepository(UserRoleAssignmentEntity)
+    .save({ id: dualRole, userId: id.manager, role: UserRole.SAFETY_OFFICER, siteId: id.site });
+  try {
+    let self = (
+      await checklists.create(id.site, id.manager, {
+        ...input,
+        commandId: randomUUID(),
+        assignedTo: id.manager,
+      })
+    ).resource;
+    self = (
+      await checklists.mutate(id.site, self.id, id.manager, 'start', {
+        commandId: randomUUID(),
+        expectedVersion: self.version,
+      })
+    ).resource;
+    self = (
+      await checklists.mutate(id.site, self.id, id.manager, 'submit', {
+        commandId: randomUUID(),
+        expectedVersion: self.version,
+        results: [
+          { itemId: self.items[0]!.id, answer: 'FAIL', note: 'Needs repair', fileIndexes: [] },
+        ],
+      })
+    ).resource;
+    await assert.rejects(
+      checklists.mutate(id.site, self.id, id.manager, 'review', {
+        commandId: randomUUID(),
+        expectedVersion: self.version,
+        submissionId: self.submissions[0]!.id,
+        decision: 'ACCEPTED',
+        reason: 'Cannot self-review',
+      }),
+      failure('FORBIDDEN'),
+    );
+  } finally {
+    await source.getRepository(UserRoleAssignmentEntity).delete(dualRole);
+  }
+});

@@ -5,9 +5,6 @@ export type IncidentSeverity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 export type CorrectiveActionStatus =
   'ASSIGNED' | 'IN_PROGRESS' | 'SUBMITTED' | 'VERIFIED' | 'CLOSED';
 export type SubmissionStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
-export type SafetyTaskStatus = 'ASSIGNED' | 'IN_PROGRESS' | 'COMPLETED' | 'VERIFIED' | 'CANCELLED';
-export type SafetyTaskKind =
-  'ZONE_INSPECTION' | 'ALERT_VERIFICATION' | 'SAFETY_FOLLOW_UP' | 'SAFETY_PATROL';
 export interface VersionCommand {
   commandId: string;
   expectedVersion: number;
@@ -27,7 +24,7 @@ export interface CreateIncidentCommand {
   title: string;
   description: string;
   severity: IncidentSeverity;
-  occurredAt: string;
+  occurredAt?: string;
   zoneId?: string | null;
   alertIds: string[];
 }
@@ -65,13 +62,6 @@ export interface ReasonCommand extends VersionCommand {
   reason: string;
 }
 export interface ReopenIncidentCommand extends ReasonCommand, ActionInput {}
-export interface CreateSafetyTaskCommand extends ActionInput {
-  commandId: string;
-  kind: SafetyTaskKind;
-  zoneId?: string | null;
-  sourceAlertId?: string | null;
-  sourceIncidentId?: string | null;
-}
 export interface SafetyAssigneeResponse {
   id: string;
   displayName: string;
@@ -151,6 +141,7 @@ export interface IncidentResponse {
   updatedAt: string;
 }
 export interface IncidentDetailResponse extends IncidentResponse {
+  initialEvidence?: SafetyEvidenceResponse | null;
   sourceChecklist?: {
     assignmentId: string;
     description: string;
@@ -161,34 +152,6 @@ export interface IncidentDetailResponse extends IncidentResponse {
   workerIds: string[];
   alerts: import('./management-api.js').SafetyAlertResponse[];
   actions: CorrectiveActionResponse[];
-  audit: SafetyAuditResponse[];
-}
-export interface SafetyTaskResponse {
-  assignedToName?: string | null;
-  assignedByName?: string | null;
-  verifiedByName?: string | null;
-  zoneName?: string | null;
-  id: string;
-  siteId: string;
-  zoneId: string | null;
-  kind: SafetyTaskKind;
-  sourceAlertId: string | null;
-  sourceIncidentId: string | null;
-  assignedTo: string;
-  assignedBy: string;
-  description: string;
-  dueAt: string | null;
-  status: SafetyTaskStatus;
-  resultSummary: string | null;
-  resultEvidence: SafetyEvidenceResponse | null;
-  completedAt: string | null;
-  verifiedBy: string | null;
-  verifiedAt: string | null;
-  version: number;
-  createdAt: string;
-  updatedAt: string;
-}
-export interface SafetyTaskDetailResponse extends SafetyTaskResponse {
   audit: SafetyAuditResponse[];
 }
 export interface WorkflowMutationResponse<T> {

@@ -51,11 +51,12 @@ const safetyScope = `
 const checklistScope = `
  EXISTS (SELECT 1 FROM app_user u WHERE u.id=n.recipient_user_id AND u.is_active AND NOT u.must_change_password)
  AND EXISTS (SELECT 1 FROM user_role_assignment r WHERE r.user_id=n.recipient_user_id AND r.site_id=n.site_id AND r.role=n.recipient_role)
- AND EXISTS (SELECT 1 FROM safety_checklist_assignment a WHERE a.id=(n.content->>'checklistId')::uuid AND a.site_id=n.site_id AND a.contractor_id=n.contractor_id
-  AND (n.recipient_role='SAFETY_OFFICER' OR (n.recipient_role='CONTRACTOR_REPRESENTATIVE' AND a.assigned_to=n.recipient_user_id
+ AND EXISTS (SELECT 1 FROM safety_checklist_assignment a WHERE a.id=(n.content->>'checklistId')::uuid AND a.site_id=n.site_id AND a.contractor_id IS NOT DISTINCT FROM n.contractor_id
+  AND ((COALESCE(to_jsonb(a)->>'kind','CONTRACTOR')='INTERNAL' AND ((n.recipient_role='SITE_MANAGER' AND n.recipient_user_id<>a.assigned_to) OR (n.recipient_role='SAFETY_OFFICER' AND a.assigned_to=n.recipient_user_id)))
+   OR (COALESCE(to_jsonb(a)->>'kind','CONTRACTOR')='CONTRACTOR' AND (n.recipient_role='SAFETY_OFFICER' OR (n.recipient_role='CONTRACTOR_REPRESENTATIVE' AND a.assigned_to=n.recipient_user_id
    AND EXISTS(SELECT 1 FROM contractor_representative_assignment g WHERE g.user_id=n.recipient_user_id AND g.contractor_id=n.contractor_id AND g.site_id=n.site_id)
    AND EXISTS(SELECT 1 FROM contractor c WHERE c.id=n.contractor_id AND c.is_active)
-   AND EXISTS(SELECT 1 FROM contractor_site_participation p WHERE p.site_id=n.site_id AND p.contractor_id=n.contractor_id AND p.is_active AND p.valid_from<=CURRENT_TIMESTAMP AND (p.valid_until IS NULL OR p.valid_until>CURRENT_TIMESTAMP)))))`;
+   AND EXISTS(SELECT 1 FROM contractor_site_participation p WHERE p.site_id=n.site_id AND p.contractor_id=n.contractor_id AND p.is_active AND p.valid_from<=CURRENT_TIMESTAMP AND (p.valid_until IS NULL OR p.valid_until>CURRENT_TIMESTAMP)))))))`;
 
 const documentScope = `EXISTS(SELECT 1 FROM app_user u WHERE u.id=n.recipient_user_id AND u.is_active)
  AND EXISTS(SELECT 1 FROM user_role_assignment r WHERE r.user_id=n.recipient_user_id AND r.site_id=n.site_id AND r.role=n.recipient_role)
@@ -509,9 +510,10 @@ export class SchedulingNotificationService {
     input: {
       commandId: string;
       assignment: {
+        kind?: 'INTERNAL' | 'CONTRACTOR';
         id: string;
         siteId: string;
-        contractorId: string;
+        contractorId: string | null;
         assignedTo: string;
         description: string;
       };
@@ -519,11 +521,13 @@ export class SchedulingNotificationService {
     },
   ): Promise<void> {
     const a = input.assignment;
+    const reviewerRole = a.kind === 'INTERNAL' ? 'SITE_MANAGER' : 'SAFETY_OFFICER';
+    const assigneeRole = a.kind === 'INTERNAL' ? 'SAFETY_OFFICER' : 'CONTRACTOR_REPRESENTATIVE';
     const recipients =
       input.event === 'CHECKLIST_SUBMITTED'
         ? ((await manager.query(
-            "SELECT DISTINCT u.id FROM app_user u JOIN user_role_assignment r ON r.user_id=u.id WHERE r.site_id=$1 AND r.role='SAFETY_OFFICER' AND u.is_active AND NOT u.must_change_password AND u.id<>$2 ORDER BY u.id",
-            [a.siteId, a.assignedTo],
+            'SELECT DISTINCT u.id FROM app_user u JOIN user_role_assignment r ON r.user_id=u.id WHERE r.site_id=$1 AND r.role=$3 AND u.is_active AND NOT u.must_change_password AND u.id<>$2 ORDER BY u.id',
+            [a.siteId, a.assignedTo, reviewerRole],
           )) as { id: string }[])
         : [{ id: a.assignedTo }];
     const site = await manager.getRepository(SiteEntity).findOneByOrFail({ id: a.siteId });
@@ -542,7 +546,7 @@ export class SchedulingNotificationService {
           recipient.id,
           a.siteId,
           a.contractorId,
-          input.event === 'CHECKLIST_SUBMITTED' ? 'SAFETY_OFFICER' : 'CONTRACTOR_REPRESENTATIVE',
+          input.event === 'CHECKLIST_SUBMITTED' ? reviewerRole : assigneeRole,
           input.commandId,
           input.event,
           JSON.stringify({

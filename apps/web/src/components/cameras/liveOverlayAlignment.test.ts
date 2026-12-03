@@ -629,4 +629,194 @@ describe('resolveLiveOverlayAlignment (tight motion sync, static zone geometry, 
       }).status,
     ).toBe('UNAVAILABLE');
   });
+
+  it('preserves modelObjects only from the exact aligned candidate and withholds them on stale, foreign-camera, or mismatched-session frames', () => {
+    const rawImage = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
+    const rawFrame = makeRawFrame({
+      sequenceNumber: '100',
+      capturedAt: '2026-11-26T10:00:00.000Z',
+    });
+    const hookObjects = {
+      modelFamily: 'yolo11s' as const,
+      experimental: true as const,
+      scope: 'OBJECT_DETECTION_ONLY' as const,
+      artifactId: 'person-anchored-ppe',
+      artifactSha256: 'a'.repeat(64),
+      detections: [
+        {
+          classId: 11,
+          className: 'Mask' as const,
+          confidence: 0.78,
+          boundingBox: {
+            x1: 0.3,
+            y1: 0.2,
+            x2: 0.4,
+            y2: 0.3,
+            coordinateSpace: 'NORMALIZED_0_1' as const,
+          },
+        },
+        {
+          classId: 14,
+          className: 'Lanyard-Hook' as const,
+          confidence: 0.85,
+          boundingBox: {
+            x1: 0.5,
+            y1: 0.5,
+            x2: 0.6,
+            y2: 0.6,
+            coordinateSpace: 'NORMALIZED_0_1' as const,
+          },
+        },
+      ],
+    };
+    const exactCandidate = {
+      ...makePreview({
+        sequenceNumber: '100',
+        capturedAt: '2026-11-26T10:00:00.000Z',
+      }).frame,
+      modelObjects: hookObjects,
+    };
+    const aheadOverlay = {
+      ...makePreview({
+        sequenceNumber: '102',
+        capturedAt: '2026-11-26T10:00:00.200Z',
+      }).frame,
+      modelObjects: undefined,
+    };
+
+    const aligned = resolveLiveOverlayAlignment({
+      aiPaused: false,
+      observationMode: 'ppe',
+      expectedCameraExternalId: 'cam-north-01',
+      rawStatus: 'LIVE',
+      rawImage,
+      rawFrame,
+      preview: null,
+      overlayMetadata: aheadOverlay,
+      candidatePreviews: [exactCandidate, aheadOverlay],
+      previewStatus: 'LIVE',
+      previewSourceKind: 'LIVE',
+      previewErrorStatus: null,
+      previewIsLoading: false,
+    });
+    expect(aligned.status).toBe('ALIGNED_EXACT');
+    expect(aligned.overlay?.modelObjects).toEqual(hookObjects);
+
+    const stale = resolveLiveOverlayAlignment({
+      aiPaused: false,
+      observationMode: 'ppe',
+      expectedCameraExternalId: 'cam-north-01',
+      rawStatus: 'LIVE',
+      rawImage,
+      rawFrame: makeRawFrame({
+        sequenceNumber: '106',
+        capturedAt: '2026-11-26T10:00:00.700Z',
+      }),
+      preview: null,
+      overlayMetadata: exactCandidate,
+      candidatePreviews: [exactCandidate],
+      previewStatus: 'LIVE',
+      previewSourceKind: 'LIVE',
+      previewErrorStatus: null,
+      previewIsLoading: false,
+    });
+    expect(stale.status).toBe('STALE_TIME_ALIGNMENT');
+    expect(stale.overlay).toBeNull();
+
+    const foreignCamera = resolveLiveOverlayAlignment({
+      aiPaused: false,
+      observationMode: 'ppe',
+      expectedCameraExternalId: 'cam-north-01',
+      rawStatus: 'LIVE',
+      rawImage,
+      rawFrame,
+      preview: null,
+      overlayMetadata: { ...exactCandidate, cameraExternalId: 'cam-foreign-99' },
+      candidatePreviews: [],
+      previewStatus: 'LIVE',
+      previewSourceKind: 'LIVE',
+      previewErrorStatus: null,
+      previewIsLoading: false,
+    });
+    expect(foreignCamera.status).toBe('MISMATCH_CAMERA');
+    expect(foreignCamera.overlay).toBeNull();
+
+    const wrongSession = resolveLiveOverlayAlignment({
+      aiPaused: false,
+      observationMode: 'ppe',
+      expectedCameraExternalId: 'cam-north-01',
+      rawStatus: 'LIVE',
+      rawImage,
+      rawFrame,
+      preview: null,
+      overlayMetadata: { ...exactCandidate, sessionId: SESSION_B },
+      candidatePreviews: [],
+      previewStatus: 'LIVE',
+      previewSourceKind: 'LIVE',
+      previewErrorStatus: null,
+      previewIsLoading: false,
+    });
+    expect(wrongSession.status).toBe('MISMATCH_SESSION');
+    expect(wrongSession.overlay).toBeNull();
+  });
+
+  it('rejects approximate moving overlays (even <=250ms lag) when allowApproximate is false or forbidMovingOverlay is true while preserving static zone geometry', () => {
+    const rawImage = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
+    const rawFrame = makeRawFrame({
+      sequenceNumber: '105',
+      capturedAt: '2026-11-26T10:00:00.100Z',
+    });
+    const olderOverlay = makePreview({
+      sequenceNumber: '100',
+      capturedAt: '2026-11-26T10:00:00.000Z',
+    }).frame;
+
+    const exactOnly = resolveLiveOverlayAlignment({
+      aiPaused: false,
+      observationMode: 'ppe',
+      expectedCameraExternalId: 'cam-north-01',
+      rawStatus: 'LIVE',
+      rawImage,
+      rawFrame,
+      preview: null,
+      overlayMetadata: olderOverlay,
+      candidatePreviews: [olderOverlay],
+      previewStatus: 'LIVE',
+      previewSourceKind: 'LIVE',
+      previewErrorStatus: null,
+      previewIsLoading: false,
+      maxMovingLagMs: 0,
+      maxPreviewAheadMs: 0,
+      allowApproximate: false,
+    });
+    expect(exactOnly.status).toBe('STALE_TIME_ALIGNMENT');
+    expect(exactOnly.overlay).toBeNull();
+    expect(exactOnly.staticGeometry?.zonePolygons).toHaveLength(1);
+
+    const forbiddenMoving = resolveLiveOverlayAlignment({
+      aiPaused: false,
+      observationMode: 'ppe',
+      expectedCameraExternalId: 'cam-north-01',
+      rawStatus: 'LIVE',
+      rawImage,
+      rawFrame: makeRawFrame({
+        sequenceNumber: '100',
+        capturedAt: '2026-11-26T10:00:00.000Z',
+      }),
+      preview: null,
+      overlayMetadata: olderOverlay,
+      candidatePreviews: [],
+      previewStatus: 'LIVE',
+      previewSourceKind: 'LIVE',
+      previewErrorStatus: null,
+      previewIsLoading: false,
+      maxMovingLagMs: 0,
+      maxPreviewAheadMs: 0,
+      allowApproximate: false,
+      forbidMovingOverlay: true,
+    });
+    expect(forbiddenMoving.status).toBe('STALE_TIME_ALIGNMENT');
+    expect(forbiddenMoving.overlay).toBeNull();
+    expect(forbiddenMoving.staticGeometry?.zonePolygons).toHaveLength(1);
+  });
 });

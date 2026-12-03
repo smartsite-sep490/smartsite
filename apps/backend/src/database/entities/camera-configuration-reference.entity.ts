@@ -10,6 +10,17 @@ import { UserEntity } from './user.entity.js';
 @Check('chk_camera_view_revision', 'revision BETWEEN 1 AND 9007199254740991')
 @Check('chk_camera_view_source', "source_kind IN ('LIVE','REPLAY')")
 @Check('chk_camera_view_dimensions', 'width BETWEEN 64 AND 1280 AND height BETWEEN 64 AND 1280')
+@Check(
+  'chk_camera_view_source_dimensions',
+  `num_nonnulls(source_width,source_height)=0 OR (
+    num_nonnulls(source_width,source_height)=2
+    AND source_width BETWEEN 64 AND 8192
+    AND source_height BETWEEN 64 AND 8192
+    AND source_width::bigint * source_height::bigint <= 16777216
+    AND source_width >= width
+    AND source_height >= height
+  )`,
+)
 @Check('chk_camera_view_unconfirmed', "view_validity = 'UNCONFIRMED'")
 @Check(
   'chk_camera_view_times',
@@ -37,6 +48,25 @@ export class CameraViewRevisionEntity {
   width!: number;
   @Column({ type: 'integer' })
   height!: number;
+  // Immutable native capture dimensions are read/written only by scoped SQL authority paths.
+  @Column({
+    name: 'source_width',
+    type: 'integer',
+    nullable: true,
+    select: false,
+    insert: false,
+    update: false,
+  })
+  sourceWidth!: number | null;
+  @Column({
+    name: 'source_height',
+    type: 'integer',
+    nullable: true,
+    select: false,
+    insert: false,
+    update: false,
+  })
+  sourceHeight!: number | null;
   @Column({ name: 'view_validity', type: 'varchar', length: 16 })
   viewValidity!: 'UNCONFIRMED';
   @Column({ name: 'is_current', type: 'boolean' })
@@ -66,6 +96,17 @@ export class CameraViewRevisionEntity {
   'width BETWEEN 64 AND 1280 AND height BETWEEN 64 AND 1280',
 )
 @Check(
+  'chk_camera_reference_source_dimensions',
+  `num_nonnulls(source_width,source_height)=0 OR (
+    num_nonnulls(source_width,source_height)=2
+    AND source_width BETWEEN 64 AND 8192
+    AND source_height BETWEEN 64 AND 8192
+    AND source_width::bigint * source_height::bigint <= 16777216
+    AND source_width >= width
+    AND source_height >= height
+  )`,
+)
+@Check(
   'chk_camera_reference_times',
   "isfinite(captured_at) AND isfinite(issued_at) AND isfinite(expires_at) AND issued_at - captured_at BETWEEN INTERVAL '-1 second' AND INTERVAL '2 seconds' AND expires_at > issued_at AND expires_at <= LEAST(captured_at, issued_at) + INTERVAL '5 minutes'",
 )
@@ -86,6 +127,24 @@ export class CameraConfigurationReferenceEntity {
   width!: number;
   @Column({ type: 'integer' })
   height!: number;
+  @Column({
+    name: 'source_width',
+    type: 'integer',
+    nullable: true,
+    select: false,
+    insert: false,
+    update: false,
+  })
+  sourceWidth!: number | null;
+  @Column({
+    name: 'source_height',
+    type: 'integer',
+    nullable: true,
+    select: false,
+    insert: false,
+    update: false,
+  })
+  sourceHeight!: number | null;
   @Column({ name: 'image_sha256', type: 'char', length: 64 })
   imageSha256!: string;
   @Column({ name: 'configuration_version', type: 'bigint' })

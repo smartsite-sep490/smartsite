@@ -21,7 +21,6 @@ import {
   IncidentWorkerEntity,
   CorrectiveActionEntity,
   CorrectiveActionSubmissionEntity,
-  SafetyTaskEntity,
   SafetyEvidenceEntity,
   SafetyWorkflowAuditEntity,
 } from './safety-workflow.entity.js';
@@ -199,7 +198,6 @@ export const ENTITIES = [
   IncidentWorkerEntity,
   CorrectiveActionEntity,
   CorrectiveActionSubmissionEntity,
-  SafetyTaskEntity,
   SafetyEvidenceEntity,
   SafetyWorkflowAuditEntity,
   SiteEntity,

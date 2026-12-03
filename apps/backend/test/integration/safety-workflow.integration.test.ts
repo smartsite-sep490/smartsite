@@ -1,4 +1,6 @@
+import { RetireLegacySafetyTasks1796256000001 } from '../../src/database/migrations/1796256000001-RetireLegacySafetyTasks.js';
 import { SafetyChecklists1792195200000 } from '../../src/database/migrations/1792195200000-SafetyChecklists.js';
+import { SafetyIncidentChecklist1796256000000 } from '../../src/database/migrations/1796256000000-SafetyIncidentChecklist.js';
 import { SchedulingNotificationService } from '../../src/modules/workforce/notifications/scheduling-notification.service.js';
 import { observationIdentityFixture } from '../support/observation-identity-fixture.js';
 import { buildGroupingKey } from '../../src/modules/safety/alerts/alert-candidate-evaluator.js';
@@ -65,7 +67,7 @@ after(async () => {
   if (!dataSource.isInitialized) await dataSource.initialize();
   // Dedicated ephemeral test DB only: TRUNCATE bypasses append-only history for fixture cleanup.
   await dataSource.query(
-    'TRUNCATE safety_workflow_audit, safety_task, corrective_action_submission, corrective_action, safety_evidence, incident CASCADE',
+    'TRUNCATE safety_workflow_audit, corrective_action_submission, corrective_action, safety_evidence, incident CASCADE',
   );
   await dataSource.getRepository(SafetyAlertReviewEntity).delete({ siteId: In(fixtureSites) });
   await dataSource.getRepository(SafetyAlertEntity).delete({ siteId: In(fixtureSites) });
@@ -205,6 +207,147 @@ async function fixture() {
   };
   return { site, other, ids, service, alert, create, contractor, otherContractor };
 }
+test('creation snapshots earliest last detection, ignores supplied occurrence/zone and rejects future sources', async () => {
+  const f = await fixture();
+  const early = new Date(Date.now() - 3600000);
+  early.setUTCMilliseconds(321);
+  const later = new Date(early.getTime() + 12345);
+  await dataSource
+    .getRepository(SafetyAlertEntity)
+    .update(f.alert.id, { firstDetectedAt: early, lastDetectedAt: later });
+  const second = await dataSource.getRepository(SafetyAlertEntity).save({
+    ...f.alert,
+    id: randomUUID(),
+    groupingKey: randomUUID(),
+    firstDetectedAt: early,
+    lastDetectedAt: early,
+  });
+  const input = {
+    ...f.create,
+    occurredAt: undefined,
+    alertIds: [f.alert.id, second.id],
+    initialAction: { assignedTo: f.ids.security!, description: 'Secure area' },
+  };
+  const created = await f.service.createIncident(f.site, f.ids.safety!, input);
+  assert.equal(created.resource.occurredAt, early.toISOString());
+  await dataSource
+    .getRepository(SafetyAlertEntity)
+    .update(f.alert.id, { lastDetectedAt: new Date() });
+  assert.equal(
+    (await f.service.getIncident(f.site, created.resource.id, f.ids.safety!)).occurredAt,
+    early.toISOString(),
+  );
+  assert.equal((await f.service.createIncident(f.site, f.ids.safety!, input)).replayed, true);
+  const invalidAlert = await dataSource.getRepository(SafetyAlertEntity).save({
+    ...f.alert,
+    id: randomUUID(),
+    groupingKey: randomUUID(),
+    lastDetectedAt: new Date(Date.now() + 3600000),
+  });
+  await assert.rejects(
+    f.service.createIncident(f.site, f.ids.safety!, {
+      ...input,
+      commandId: randomUUID(),
+      alertIds: [invalidAlert.id],
+    }),
+    /Thời điểm xảy ra không được ở tương lai/,
+  );
+  await assert.rejects(
+    f.service.createIncident(f.site, f.ids.safety!, {
+      ...f.create,
+      commandId: randomUUID(),
+      occurredAt: new Date(Date.now() + 60000).toISOString(),
+    }),
+    /Thời điểm xảy ra không được ở tương lai/,
+  );
+});
+
+test('initial JPEG remains separate, scoped, replayable and cleaned up on failed creation', async () => {
+  const f = await fixture();
+  const root = await mkdtemp(join(tmpdir(), 'initial-incident-'));
+  const upload = new SafetyUploadService(
+    new StorageService(
+      new ConfigService(validateEnvironment({ NODE_ENV: 'test', STORAGE_LOCAL_ROOT: root })),
+    ),
+  );
+  const service = new SafetyWorkflowService(
+    dataSource,
+    new UsersService(dataSource, new SiteConfigurationService(dataSource)),
+    new ZoneConfigurationService(dataSource, new SiteConfigurationService(dataSource)),
+    upload,
+    new WorkforceConfigurationService(dataSource),
+  );
+  const buffer = Buffer.from([255, 216, 255, 224, 0, 2, 255, 217]);
+  const file = { buffer, size: buffer.length, mimetype: 'image/jpeg' };
+  try {
+    const created = await service.createIncident(f.site, f.ids.safety!, f.create, file);
+    assert.equal(created.resource.actions.length, 0);
+    const evidenceId = created.resource.initialEvidence!.id;
+    assert.deepEqual(
+      await service.evidence(f.site, created.resource.id, f.ids.safety!, evidenceId),
+      buffer,
+    );
+    await assert.rejects(service.evidence(f.other, created.resource.id, f.ids.safety!, evidenceId));
+    await assert.rejects(
+      service.evidence(f.site, created.resource.id, f.ids.security!, evidenceId),
+      failure('FORBIDDEN'),
+    );
+    assert.equal(
+      (await service.createIncident(f.site, f.ids.safety!, f.create, file)).replayed,
+      true,
+    );
+    const retryInput = { ...f.create, commandId: randomUUID() };
+    const retries = await Promise.all([
+      service.createIncident(f.site, f.ids.safety!, retryInput, file),
+      service.createIncident(f.site, f.ids.safety!, retryInput, file),
+    ]);
+    assert.deepEqual(retries.map((r) => r.replayed).sort(), [false, true]);
+    assert.equal(
+      retries[0]!.resource.initialEvidence!.id,
+      retries[1]!.resource.initialEvidence!.id,
+    );
+    const stored = await readdir(root, { recursive: true });
+    await assert.rejects(
+      service.createIncident(
+        f.site,
+        f.ids.safety!,
+        {
+          ...f.create,
+          commandId: randomUUID(),
+          occurredAt: new Date(Date.now() + 60000).toISOString(),
+        },
+        file,
+      ),
+    );
+    assert.deepEqual(await readdir(root, { recursive: true }), stored);
+    await assert.rejects(
+      service.createIncident(
+        f.site,
+        f.ids.safety!,
+        { ...f.create, commandId: randomUUID() },
+        { ...file, mimetype: 'image/png' },
+      ),
+      failure('UNSUPPORTED_MEDIA_TYPE'),
+    );
+    await assert.rejects(
+      service.createIncident(
+        f.site,
+        f.ids.safety!,
+        { ...f.create, commandId: randomUUID() },
+        { buffer: Buffer.alloc(1048577), size: 1048577, mimetype: 'image/jpeg' },
+      ),
+      failure('PAYLOAD_TOO_LARGE'),
+    );
+    const changed = Buffer.from(buffer);
+    changed[4] = 1;
+    await assert.rejects(
+      service.createIncident(f.site, f.ids.safety!, f.create, { ...file, buffer: changed }),
+      failure('CONFLICT'),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 test('MF08 incident end-to-end: scoping, immutable history, replay, rejection, closure and reopening', async () => {
   const f = await fixture(),
     { site, ids, service } = f;
@@ -789,109 +932,6 @@ test(
     await dataSource.getRepository(CameraEntity).delete(cameraId);
   },
 );
-
-test('MF08 SafetyTask remains separate, retains returned results and prevents self-verification', async () => {
-  const { site, ids, service } = await fixture();
-  const create = {
-    commandId: randomUUID(),
-    kind: 'SAFETY_PATROL' as const,
-    assignedTo: ids.safety!,
-    description: 'Inspect walkways',
-  };
-  let task = (await service.createTask(site, ids.manager!, create)).resource;
-  await assert.rejects(
-    service.createTask(site, ids.safety!, { ...create, commandId: randomUUID() }),
-    failure('FORBIDDEN'),
-  );
-  await assert.rejects(service.getTask(site, task.id, ids.security!), failure('FORBIDDEN'));
-  task = (
-    await service.taskCommand(site, task.id, ids.safety!, 'start', {
-      commandId: randomUUID(),
-      expectedVersion: 1,
-    })
-  ).resource;
-  task = (
-    await service.taskCommand(site, task.id, ids.safety!, 'submit', {
-      commandId: randomUUID(),
-      expectedVersion: 2,
-      resultDescription: 'Walkway checked',
-    })
-  ).resource;
-  task = (
-    await service.taskCommand(site, task.id, ids.manager!, 'return', {
-      commandId: randomUUID(),
-      expectedVersion: 3,
-      reason: 'Check again',
-    })
-  ).resource;
-  assert.equal(task.resultSummary, 'Walkway checked');
-  task = (
-    await service.taskCommand(site, task.id, ids.safety!, 'submit', {
-      commandId: randomUUID(),
-      expectedVersion: 4,
-      resultDescription: 'Walkway rechecked',
-    })
-  ).resource;
-  task = (
-    await service.taskCommand(site, task.id, ids.manager!, 'verify', {
-      commandId: randomUUID(),
-      expectedVersion: 5,
-      reason: 'Confirmed',
-    })
-  ).resource;
-  assert.equal(task.status, 'VERIFIED');
-  assert.equal(task.audit.filter((a) => a.action === 'submit').length, 2);
-  await assert.rejects(
-    service.taskCommand(site, task.id, ids.manager!, 'cancel', {
-      commandId: randomUUID(),
-      expectedVersion: 6,
-      reason: 'Cancel',
-    }),
-    failure('CONFLICT'),
-  );
-  let self = (
-    await service.createTask(site, ids.manager!, {
-      ...create,
-      commandId: randomUUID(),
-      assignedTo: ids.multi!,
-    })
-  ).resource;
-  self = (
-    await service.taskCommand(site, self.id, ids.multi!, 'start', {
-      commandId: randomUUID(),
-      expectedVersion: 1,
-    })
-  ).resource;
-  self = (
-    await service.taskCommand(site, self.id, ids.multi!, 'submit', {
-      commandId: randomUUID(),
-      expectedVersion: 2,
-      resultDescription: 'Done',
-    })
-  ).resource;
-  // Transfer the sole manager role before testing a manager's forbidden self-verification.
-  await dataSource.transaction(async (manager) => {
-    await manager.getRepository(UserRoleAssignmentEntity).delete({
-      userId: ids.manager!,
-      siteId: site,
-      role: UserRole.SITE_MANAGER,
-    });
-    await manager.getRepository(UserRoleAssignmentEntity).save({
-      id: randomUUID(),
-      userId: ids.multi!,
-      siteId: site,
-      role: UserRole.SITE_MANAGER,
-    });
-  });
-  await assert.rejects(
-    service.taskCommand(site, self.id, ids.multi!, 'verify', {
-      commandId: randomUUID(),
-      expectedVersion: 3,
-      reason: 'Self',
-    }),
-    failure('FORBIDDEN'),
-  );
-});
 test('MF08 row locks admit only one concurrent version and alert linking rolls back fully', async () => {
   const { site, ids, service, create, alert } = await fixture();
   const manual = { ...create, commandId: randomUUID(), alertIds: [] };
@@ -1162,6 +1202,20 @@ test('MF08 authenticated HTTP multipart, no-store, Site boundaries and file clea
         .countBy({ correctiveActionId: next.id }),
       0,
     );
+    const initial = new FormData();
+    initial.set('command', JSON.stringify({ ...f.create, commandId: randomUUID(), alertIds: [] }));
+    initial.set('file', new Blob([jpeg], { type: 'image/jpeg' }), 'initial.jpg');
+    const uploaded = await fetch(url + '/sites/' + site + '/incidents', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + tokens.safety },
+      body: initial,
+    });
+    assert.equal(uploaded.status, 201);
+    const uploadedBody = await uploaded.json();
+    assert.ok(uploadedBody.resource.initialEvidence.id);
+    const clock = await get('/sites/' + site + '/safety-server-time', tokens.safety!);
+    assert.equal(clock.status, 200);
+    assert.ok(Number.isFinite(Date.parse((await clock.json()).now)));
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });
@@ -1177,7 +1231,7 @@ test('MF08 migration reverses and re-applies inside an isolated PostgreSQL trans
     const migration = new Mf08SafetyWorkflow1791000000000();
     // Test-only rollback: fixtures are disposable and the outer transaction restores them.
     await runner.query(
-      'TRUNCATE incident_worker, safety_workflow_audit, safety_task, corrective_action_submission, corrective_action, safety_evidence, incident CASCADE',
+      'TRUNCATE incident_worker, safety_workflow_audit, corrective_action_submission, corrective_action, safety_evidence, incident CASCADE',
     );
     const handovers = new SafetyHandoverNotifications1791590400000();
     await runner.query('TRUNCATE safety_checklist_assignment CASCADE');
@@ -1185,6 +1239,8 @@ test('MF08 migration reverses and re-applies inside an isolated PostgreSQL trans
       "DELETE FROM user_notification WHERE request_type IN ('SAFETY','CHECKLIST','SCHEDULE','ATTENDANCE','SAFETY_ALERT')",
     );
     const checklists = new SafetyChecklists1792195200000();
+    await new RetireLegacySafetyTasks1796256000001().down(runner);
+    await new SafetyIncidentChecklist1796256000000().down(runner);
     await checklists.down(runner);
     await handovers.down(runner);
     const responsibility = new IncidentContractorResponsibility1791504000000();
@@ -1202,6 +1258,8 @@ test('MF08 migration reverses and re-applies inside an isolated PostgreSQL trans
     await responsibility.up(runner);
     await handovers.up(runner);
     await checklists.up(runner);
+    await new SafetyIncidentChecklist1796256000000().up(runner);
+    await new RetireLegacySafetyTasks1796256000001().up(runner);
     const coexist = await runner.query('SELECT name FROM migrations WHERE timestamp=1791504000000');
     assert.deepEqual(
       coexist.map((row: { name: string }) => row.name).sort(),
@@ -1630,7 +1688,7 @@ test('Incident source subjects use verified identity, reject mixed contractors a
   } finally {
     // Owned synthetic fixtures in the dedicated ephemeral test DB only.
     await dataSource.query(
-      'TRUNCATE safety_workflow_audit, safety_task, corrective_action_submission, corrective_action, safety_evidence, incident CASCADE',
+      'TRUNCATE safety_workflow_audit, corrective_action_submission, corrective_action, safety_evidence, incident CASCADE',
     );
     await dataSource.getRepository(UserRoleAssignmentEntity).delete({ userId: In(f.actorIds) });
     await dataSource.getRepository(ContractorSiteParticipationEntity).delete({ siteId: f.siteId });

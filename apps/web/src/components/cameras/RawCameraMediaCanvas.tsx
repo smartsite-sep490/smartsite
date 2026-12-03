@@ -4,6 +4,7 @@ import type { CameraMediaFrame, CameraPreviewFrame } from '@smartsite/contracts/
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import {
   paintDetectionOverlays,
+  paintModelObjectOverlays,
   paintZoneAnchors,
   paintZonePolygons,
 } from './canvasOverlayPainter';
@@ -16,6 +17,7 @@ import {
 import { formatPpeCompactLabel, type OverlayLabelLocale } from './overlayLayoutUtils';
 import { registerRawCameraMediaCanvasCatalog } from './raw-camera-media-canvas-catalog';
 import { registerScopedPreviewCanvasCatalog } from './scoped-preview-canvas-catalog';
+import { filterModelObjectDetections, formatModelObjectLabel } from './scopedRealtimePreview';
 
 registerRawCameraMediaCanvasCatalog();
 registerScopedPreviewCanvasCatalog();
@@ -36,6 +38,8 @@ export interface RawCameraMediaCanvasProps {
   alignedOverlay?: AlignedLiveOverlayPayload | null;
   overlayStatus?: LiveOverlayAlignmentReason;
   observationMode?: 'ppe' | 'zone';
+  showModelObjects?: boolean;
+  filterClasses?: readonly string[];
   width?: number;
   height?: number;
   className?: string;
@@ -62,6 +66,8 @@ export function RawCameraMediaCanvas({
   alignedOverlay = null,
   overlayStatus,
   observationMode,
+  showModelObjects = false,
+  filterClasses,
   width = 640,
   height = 480,
   className = 'w-full h-full object-contain',
@@ -171,6 +177,33 @@ export function RawCameraMediaCanvas({
     });
   }, [isOverlayRenderable, alignedOverlay, activeDetections, t, language]);
 
+  const accessibleModelObjects = useMemo(() => {
+    if (
+      !isOverlayRenderable ||
+      !alignedOverlay ||
+      alignedOverlay.mode !== 'ppe' ||
+      observationMode === 'zone' ||
+      !showModelObjects ||
+      !alignedOverlay.modelObjects
+    ) {
+      return [];
+    }
+    return filterModelObjectDetections(alignedOverlay.modelObjects, {
+      filterClasses,
+      supplementalPositiveOnly: true,
+    }).map(
+      (obj) =>
+        `${formatModelObjectLabel(obj, language, true)} (${Math.round(obj.confidence * 100)}%).`,
+    );
+  }, [
+    isOverlayRenderable,
+    alignedOverlay,
+    observationMode,
+    showModelObjects,
+    filterClasses,
+    language,
+  ]);
+
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -211,6 +244,15 @@ export function RawCameraMediaCanvas({
                 canvasHeight: targetHeight,
                 locale: language,
               });
+              if (observationMode !== 'zone' && showModelObjects && alignedOverlay.modelObjects) {
+                paintModelObjectOverlays(context, alignedOverlay.modelObjects, {
+                  canvasWidth: targetWidth,
+                  canvasHeight: targetHeight,
+                  locale: language,
+                  filterClasses,
+                  supplementalPositiveOnly: true,
+                });
+              }
             }
           }
         } finally {
@@ -220,7 +262,18 @@ export function RawCameraMediaCanvas({
     } else {
       context.clearRect(0, 0, canvas.width, canvas.height);
     }
-  }, [image, width, height, validatedPolygons, alignedOverlay, isOverlayRenderable, language]);
+  }, [
+    image,
+    width,
+    height,
+    validatedPolygons,
+    alignedOverlay,
+    isOverlayRenderable,
+    observationMode,
+    showModelObjects,
+    filterClasses,
+    language,
+  ]);
 
   const effectiveMode = alignedOverlay?.mode ?? observationMode;
   const showZoneLegend = effectiveMode === 'zone' && validatedPolygons.length > 0;
@@ -274,6 +327,9 @@ export function RawCameraMediaCanvas({
         <ul className="sr-only" aria-label={t('ppe.previewCanvas.currentFrameObservationsAria')}>
           {accessibleItems.map((summary, idx) => (
             <li key={`${idx}-${summary}`}>{summary}</li>
+          ))}
+          {accessibleModelObjects.map((summary, idx) => (
+            <li key={`model-obj-${idx}-${summary}`}>{summary}</li>
           ))}
         </ul>
       )}

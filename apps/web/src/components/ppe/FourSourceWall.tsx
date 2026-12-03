@@ -14,6 +14,8 @@ import { RawCameraMediaCanvas } from '../cameras/RawCameraMediaCanvas';
 import { LocalBrowserMediaPreview } from '../cameras/LocalBrowserMediaPreview';
 import { resolveLiveOverlayAlignment } from '../cameras/liveOverlayAlignment';
 import {
+  filterModelObjectDetections,
+  SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES,
   toScopedOverlayMetadataPreview,
   type ScopedDecodedPreview as DecodedPreview,
 } from '../cameras/scopedRealtimePreview';
@@ -162,15 +164,21 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     isLive: liveStreamRequested,
     overlayMetadataVersion: CAMERA_OVERLAY_METADATA_VERSION,
   });
+  const matchedPresentation = liveMedia.matchedPresentation ?? null;
+  const isPresentationLatched = Boolean(liveMedia.hasMatchedPresentation);
+  const fallbackLiveImage = isPresentationLatched ? null : liveMedia.image;
+  const fallbackLiveFrame = isPresentationLatched ? null : liveMedia.frame;
+  const presentationOverlayMetadata =
+    matchedPresentation?.overlayMetadata ?? liveMedia.overlayMetadata;
   const liveOverlayFrame = useMemo(
     () =>
-      liveMedia.overlayMetadata ? toScopedOverlayMetadataPreview(liveMedia.overlayMetadata) : null,
-    [liveMedia.overlayMetadata],
+      presentationOverlayMetadata
+        ? toScopedOverlayMetadataPreview(presentationOverlayMetadata)
+        : null,
+    [presentationOverlayMetadata],
   );
-  const liveOverlayCandidates = useMemo(
-    () => (liveMedia.overlayCandidates ?? []).map(toScopedOverlayMetadataPreview),
-    [liveMedia.overlayCandidates],
-  );
+  const presentationImage = matchedPresentation?.image ?? fallbackLiveImage;
+  const presentationFrame = matchedPresentation?.frame ?? fallbackLiveFrame;
   const zonesState = useCameraObservationZones({
     apiUrl,
     client,
@@ -196,11 +204,11 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
         observationMode: 'ppe',
         expectedCameraExternalId: camera.externalId,
         rawStatus: liveMedia.status,
-        rawImage: liveMedia.image,
-        rawFrame: liveMedia.frame,
+        rawImage: presentationImage,
+        rawFrame: presentationFrame,
         preview: null,
         overlayMetadata: liveOverlayFrame,
-        candidatePreviews: liveOverlayCandidates,
+        candidatePreviews: matchedPresentation && liveOverlayFrame ? [liveOverlayFrame] : [],
         previewSourceKind: liveOverlayFrame ? 'LIVE' : null,
         previewStatus: liveOverlayFrame
           ? 'LIVE'
@@ -213,25 +221,34 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
             : liveMedia.errorStatus
           : liveMedia.errorStatus,
         previewIsLoading: liveMedia.status === 'CONNECTING',
+        maxMovingLagMs: 0,
+        maxPreviewAheadMs: 0,
+        allowApproximate: false,
+        forbidMovingOverlay: !matchedPresentation,
         geometryRevisionStale: zonesState.errorStatus === 409,
       }),
     [
       isAiWorkPaused,
       camera.externalId,
       liveMedia.status,
-      liveMedia.image,
-      liveMedia.frame,
+      presentationImage,
+      presentationFrame,
       liveOverlayFrame,
-      liveOverlayCandidates,
+      matchedPresentation,
       liveAccessDenied,
       liveMedia.errorStatus,
       zonesState.errorStatus,
     ],
   );
-  const liveRawReady = Boolean(liveStreamRequested && liveMedia.image);
+  const exactLiveOverlayReady = Boolean(
+    liveStreamRequested && overlayAlignment.status === 'ALIGNED_EXACT',
+  );
+  const displayLiveImage = exactLiveOverlayReady ? presentationImage : fallbackLiveImage;
+  const displayLiveFrame = exactLiveOverlayReady ? presentationFrame : fallbackLiveFrame;
+  const liveRawReady = Boolean(liveStreamRequested && displayLiveImage);
   const liveHasAiMultiplexed = Boolean(
     liveRawReady &&
-    (overlayAlignment.overlay !== null ||
+    (exactLiveOverlayReady ||
       overlayAlignment.staticGeometry !== null ||
       overlayAlignment.status === 'STALE_TIME_ALIGNMENT' ||
       overlayAlignment.status === 'PREVIEW_AHEAD_OF_RAW'),
@@ -241,16 +258,16 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     localBrowserStream &&
     !liveAccessDenied &&
     !liveRateLimited &&
-    !liveHasAiMultiplexed,
+    !liveHasAiMultiplexed &&
+    !isPresentationLatched,
   );
-  const hasAlignedLiveOverlay = Boolean(
-    liveStreamRequested && !showLocalFallback && overlayAlignment.overlay !== null,
-  );
+  const hasAlignedLiveOverlay = Boolean(exactLiveOverlayReady && !showLocalFallback);
   const liveOverlayWithheldForLag = Boolean(
     liveStreamRequested &&
     !showLocalFallback &&
     liveRawReady &&
-    (overlayAlignment.status === 'STALE_TIME_ALIGNMENT' ||
+    ((overlayAlignment.status === 'STALE_TIME_ALIGNMENT' &&
+      (overlayAlignment.timeDeltaMs ?? 0) > 0) ||
       overlayAlignment.status === 'PREVIEW_AHEAD_OF_RAW'),
   );
   // Fall back to snapshot polling on the selected tile ONLY when /video-stream is genuinely
@@ -301,10 +318,11 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
   });
 
   const liveAlignedPreview = useMemo<DecodedPreview | null>(() => {
-    const matchedOverlay = overlayAlignment.overlay;
-    if (!hasAlignedLiveOverlay || !liveMedia.image || !matchedOverlay) return null;
+    const matchedOverlay =
+      overlayAlignment.status === 'ALIGNED_EXACT' ? overlayAlignment.overlay : null;
+    if (!hasAlignedLiveOverlay || !displayLiveImage || !matchedOverlay) return null;
     return {
-      image: liveMedia.image,
+      image: displayLiveImage,
       frame: {
         cameraExternalId: matchedOverlay.cameraExternalId,
         sessionId: matchedOverlay.sessionId,
@@ -312,26 +330,15 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
         capturedAt: matchedOverlay.capturedAt,
         width: matchedOverlay.width,
         height: matchedOverlay.height,
-        imageDataUrl: liveMedia.frame?.imageDataUrl ?? '',
+        imageDataUrl: displayLiveFrame?.imageDataUrl ?? '',
         zoneAnchor: matchedOverlay.zoneAnchor,
         zonePolygons: matchedOverlay.zonePolygons,
         detections: [...matchedOverlay.detections],
         zoneDetections: [...matchedOverlay.zoneDetections],
-        ...(liveOverlayFrame &&
-        liveOverlayFrame.sessionId === matchedOverlay.sessionId &&
-        liveOverlayFrame.sequenceNumber === matchedOverlay.sequenceNumber &&
-        liveOverlayFrame.modelObjects
-          ? { modelObjects: liveOverlayFrame.modelObjects }
-          : {}),
+        ...(matchedOverlay.modelObjects ? { modelObjects: matchedOverlay.modelObjects } : {}),
       },
     };
-  }, [
-    hasAlignedLiveOverlay,
-    liveMedia.image,
-    liveMedia.frame?.imageDataUrl,
-    overlayAlignment.overlay,
-    liveOverlayFrame,
-  ]);
+  }, [hasAlignedLiveOverlay, displayLiveImage, displayLiveFrame?.imageDataUrl, overlayAlignment]);
 
   const usingLiveTransport = Boolean(liveStreamRequested && !useSnapshotFallback);
   const {
@@ -349,7 +356,8 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     : usingLiveTransport
       ? showLocalFallback || liveRawReady
         ? 'LIVE'
-        : liveMedia.status === 'CONNECTING'
+        : liveMedia.status === 'CONNECTING' ||
+            (isPresentationLatched && !liveRawReady && liveMedia.status === 'LIVE')
           ? 'CONNECTING'
           : 'UNAVAILABLE'
       : rawStatus;
@@ -357,7 +365,9 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     ? null
     : usingLiveTransport
       ? hasAlignedLiveOverlay
-        ? (liveMedia.overlayMetadata?.sourceKind ?? 'LIVE')
+        ? (matchedPresentation?.overlayMetadata.sourceKind ??
+          liveMedia.overlayMetadata?.sourceKind ??
+          'LIVE')
         : null
       : rawSourceKind;
   const capturedAt = isAiWorkPaused
@@ -365,7 +375,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     : usingLiveTransport
       ? showLocalFallback
         ? (browserCapture?.controller.lastAcceptedAt ?? null)
-        : (overlayAlignment.overlay?.capturedAt ?? liveMedia.frame?.capturedAt ?? null)
+        : (overlayAlignment.overlay?.capturedAt ?? displayLiveFrame?.capturedAt ?? null)
       : rawCapturedAt;
   const errorStatus = usingLiveTransport ? liveMedia.errorStatus : snapshotErrorStatus;
   const retry = usingLiveTransport ? liveMedia.retry : snapshotRetry;
@@ -415,8 +425,12 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
   const isReplay = !usingLiveTransport && (status === 'REPLAY' || sourceKind === 'REPLAY');
   const isLiveUnaligned =
     usingLiveTransport && (showLocalFallback || (liveRawReady && !hasAlignedLiveOverlay));
+  const effectiveFilterClasses = filterClasses ?? SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES;
   const detectionsCount = preview?.frame.detections.length ?? 0;
-  const modelObjectsCount = preview?.frame.modelObjects?.detections.length ?? 0;
+  const modelObjectsCount = filterModelObjectDetections(preview?.frame.modelObjects, {
+    filterClasses: effectiveFilterClasses,
+    supplementalPositiveOnly: true,
+  }).length;
   const cameraActionName = camera.name ? `${camera.name} (${camera.code})` : camera.code;
   const parsedCapturedAt = capturedAt ? new Date(capturedAt) : null;
   const formattedCapturedAt =
@@ -436,15 +450,11 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     ? liveSourceUnavailable
       ? trMonitor('monitor.state.liveLocalNoAi')
       : trMonitor('monitor.state.liveLocalCamera')
-    : overlayAlignment.status === 'ALIGNED_EXACT'
+    : hasAlignedLiveOverlay
       ? trMonitor('monitor.state.liveSynced')
-      : overlayAlignment.status === 'ALIGNED_APPROXIMATE'
-        ? trMonitor('monitor.state.liveApprox', {
-            lagMs: Math.max(1, Math.round(overlayAlignment.timeDeltaMs)),
-          })
-        : liveOverlayWithheldForLag
-          ? trMonitor('monitor.state.liveOverlayPausedLag')
-          : trMonitor('monitor.state.livePendingAi');
+      : liveOverlayWithheldForLag
+        ? trMonitor('monitor.state.liveOverlayPausedLag')
+        : trMonitor('monitor.state.livePendingAi');
   const singleZoneDisplay =
     zonesState.zones.length === 1 ? formatSingleLinkedZoneChip(zonesState.zones[0]) : null;
   const linkedZoneSummary =
@@ -578,19 +588,22 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
           />
         ) : usingLiveTransport && liveRawReady ? (
           <RawCameraMediaCanvas
-            image={liveMedia.image}
-            frame={liveMedia.frame}
+            image={displayLiveImage}
+            frame={displayLiveFrame}
             staticGeometry={overlayAlignment.staticGeometry}
-            alignedOverlay={overlayAlignment.overlay}
+            alignedOverlay={hasAlignedLiveOverlay ? overlayAlignment.overlay : null}
             overlayStatus={overlayAlignment.status}
             observationMode="ppe"
+            showModelObjects={showModelObjects}
+            filterClasses={effectiveFilterClasses}
           />
         ) : !usingLiveTransport && preview ? (
           <RealtimePreviewCanvas
             preview={preview}
             mode="ppe"
             showModelObjects={showModelObjects}
-            filterClasses={filterClasses}
+            filterClasses={effectiveFilterClasses}
+            modelObjectMode="supplemental-positive"
             hideFrameDetailsOverlay
           />
         ) : status === 'CONNECTING' ? (

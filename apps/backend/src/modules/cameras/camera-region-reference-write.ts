@@ -3,10 +3,6 @@ import type { EntityManager } from 'typeorm';
 import { conflict, uuid } from '../../common/configuration/commands.js';
 import type { CameraEntity } from '../../database/entities/camera.entity.js';
 import { CameraStatus } from '../../database/entities/enums.js';
-import {
-  CameraConfigurationReferenceEntity,
-  CameraViewRevisionEntity,
-} from '../../database/entities/camera-configuration-reference.entity.js';
 
 export interface ReferenceRegionWrite {
   command: UpdateReferenceRegionPolygonCommand;
@@ -30,20 +26,56 @@ export async function resolveRegionReference(
   if (!manager.queryRunner?.isTransactionActive)
     throw new Error('Region reference requires a transaction');
   if (camera.status !== CameraStatus.ACTIVE) conflict('Camera is inactive');
-  const view = await manager
-    .getRepository(CameraViewRevisionEntity)
-    .createQueryBuilder('view')
-    .setLock('pessimistic_write')
-    .where('view.cameraId=:cameraId AND view.siteId=:siteId AND view.isCurrent=true', {
-      cameraId: camera.id,
-      siteId: camera.siteId,
-    })
-    .getOne();
-  const reference = await manager.getRepository(CameraConfigurationReferenceEntity).findOneBy({
-    id: binding.command.referenceId,
-    cameraId: camera.id,
-    siteId: camera.siteId,
-  });
+  const views = await manager.query<
+    Array<{
+      revision: string;
+      sessionId: string;
+      sourceKind: string;
+      width: number;
+      height: number;
+      sourceWidth: number | null;
+      sourceHeight: number | null;
+      retiredAt: Date | null;
+    }>
+  >(
+    `SELECT v.revision::text AS revision, v.session_id AS "sessionId",
+       v.source_kind AS "sourceKind", v.width, v.height,
+       (to_jsonb(v)->>'source_width')::integer AS "sourceWidth",
+       (to_jsonb(v)->>'source_height')::integer AS "sourceHeight",
+       v.retired_at AS "retiredAt"
+     FROM camera_view_revision v
+     WHERE v.camera_id=$1 AND v.site_id=$2 AND v.is_current=true
+     FOR UPDATE`,
+    [camera.id, camera.siteId],
+  );
+  const view = views[0];
+  const references = await manager.query<
+    Array<{
+      id: string;
+      viewRevision: string;
+      configurationVersion: string;
+      sessionId: string;
+      sourceKind: string;
+      width: number;
+      height: number;
+      sourceWidth: number | null;
+      sourceHeight: number | null;
+      issuedAt: Date;
+      expiresAt: Date;
+    }>
+  >(
+    `SELECT r.id, r.view_revision::text AS "viewRevision",
+       r.configuration_version::text AS "configurationVersion",
+       r.session_id AS "sessionId", r.source_kind AS "sourceKind",
+       r.width, r.height,
+       (to_jsonb(r)->>'source_width')::integer AS "sourceWidth",
+       (to_jsonb(r)->>'source_height')::integer AS "sourceHeight",
+       r.issued_at AS "issuedAt", r.expires_at AS "expiresAt"
+     FROM camera_configuration_reference r
+     WHERE r.id=$1 AND r.camera_id=$2 AND r.site_id=$3`,
+    [binding.command.referenceId, camera.id, camera.siteId],
+  );
+  const reference = references[0];
   const [{ now }] = await manager.query('SELECT clock_timestamp() AS now');
   if (
     !(now instanceof Date) ||
@@ -59,6 +91,10 @@ export async function resolveRegionReference(
     reference.sourceKind !== view.sourceKind ||
     reference.width !== view.width ||
     reference.height !== view.height ||
+    (reference.sourceWidth ?? null) !== (view.sourceWidth ?? null) ||
+    (reference.sourceHeight ?? null) !== (view.sourceHeight ?? null) ||
+    (reference.sourceWidth ?? reference.width) !== (view.sourceWidth ?? view.width) ||
+    (reference.sourceHeight ?? reference.height) !== (view.sourceHeight ?? view.height) ||
     reference.issuedAt > now ||
     reference.expiresAt <= now
   )

@@ -108,3 +108,12 @@ it('retains valid offset timestamps and does not mutate supplied reference', () 
   assert.deepEqual(parse(input), input);
   assert.deepEqual(parse(Object.freeze(input)), input);
 });
+
+it('accepts optional native sourceWidth/sourceHeight provenance and rejects invalid pairs', () => {
+  const withSource = { ...reference(), sourceWidth: 1920, sourceHeight: 1080 };
+  assert.deepEqual(parse(withSource), withSource);
+  assert.throws(() => parse({ ...reference(), sourceWidth: 1920 }));
+  assert.throws(() => parse({ ...reference(), sourceHeight: 1080 }));
+  assert.throws(() => parse({ ...reference(), sourceWidth: 1920, sourceHeight: 1920 }));
+  assert.throws(() => parse({ ...reference(), sourceWidth: 4097, sourceHeight: 4097 }));
+});

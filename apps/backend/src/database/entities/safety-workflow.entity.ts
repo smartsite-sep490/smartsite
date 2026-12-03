@@ -15,14 +15,11 @@ import { WorkerEntity } from './worker.entity.js';
 import { SiteEntity } from './site.entity.js';
 import { ZoneEntity } from './zone.entity.js';
 import { UserEntity } from './user.entity.js';
-import { SafetyAlertEntity } from './safety-alert.entity.js';
 import type {
   IncidentSeverity,
   IncidentStatus,
   CorrectiveActionStatus,
   SubmissionStatus,
-  SafetyTaskKind,
-  SafetyTaskStatus,
 } from '@smartsite/contracts';
 
 @Entity({ name: 'incident' })
@@ -47,7 +44,13 @@ import type {
   unique: true,
   where: 'source_checklist_result_id IS NOT NULL',
 })
+@ForeignKey(() => SafetyEvidenceEntity, ['initialEvidenceId', 'siteId'], ['id', 'siteId'], {
+  name: 'fk_incident_initial_evidence',
+  onDelete: 'RESTRICT',
+})
 export class IncidentEntity {
+  @Column({ name: 'initial_evidence_id', type: 'uuid', nullable: true })
+  initialEvidenceId!: string | null;
   @Column({ name: 'source_checklist_result_id', type: 'uuid', nullable: true })
   @ForeignKey(() => SafetyChecklistItemResultEntity, {
     name: 'fk_incident_checklist_result',
@@ -215,82 +218,6 @@ export class CorrectiveActionSubmissionEntity {
   reviewNote!: string | null;
 }
 
-@Entity({ name: 'safety_task' })
-@Check(
-  'safety_task_kind_check',
-  "kind IN ('ZONE_INSPECTION','ALERT_VERIFICATION','SAFETY_FOLLOW_UP','SAFETY_PATROL')",
-)
-@Check('safety_task_description_check', 'length(trim(description))>0')
-@Check(
-  'safety_task_status_check',
-  "status IN ('ASSIGNED','IN_PROGRESS','COMPLETED','VERIFIED','CANCELLED')",
-)
-@Check('safety_task_version_check', 'version>=1')
-@Check(
-  'chk_task_completed',
-  "status NOT IN ('COMPLETED','VERIFIED') OR (completed_at IS NOT NULL AND result_summary IS NOT NULL AND length(trim(result_summary))>0)",
-)
-@Check(
-  'chk_task_verification',
-  "(status='VERIFIED' AND verified_by IS NOT NULL AND verified_by<>assigned_to AND verified_at IS NOT NULL) OR (status<>'VERIFIED' AND verified_by IS NULL AND verified_at IS NULL)",
-)
-@Index('idx_task_site_order', { synchronize: false })
-@Index('idx_task_assignee', { synchronize: false })
-export class SafetyTaskEntity {
-  @PrimaryColumn({ type: 'uuid' }) id!: string;
-  @Column({ name: 'site_id', type: 'uuid' })
-  @ForeignKey(() => SiteEntity, { name: 'safety_task_site_id_fkey', onDelete: 'NO ACTION' })
-  siteId!: string;
-  @Column({ name: 'zone_id', type: 'uuid', nullable: true })
-  @ForeignKey(() => ZoneEntity, { name: 'safety_task_zone_id_fkey', onDelete: 'NO ACTION' })
-  zoneId!: string | null;
-  @Column({ name: 'kind', type: 'varchar', length: 32 })
-  kind!: SafetyTaskKind;
-  @Column({ name: 'source_alert_id', type: 'uuid', nullable: true })
-  @ForeignKey(() => SafetyAlertEntity, {
-    name: 'safety_task_source_alert_id_fkey',
-    onDelete: 'NO ACTION',
-  })
-  sourceAlertId!: string | null;
-  @Column({ name: 'source_incident_id', type: 'uuid', nullable: true })
-  @ForeignKey(() => IncidentEntity, {
-    name: 'safety_task_source_incident_id_fkey',
-    onDelete: 'NO ACTION',
-  })
-  sourceIncidentId!: string | null;
-  @Column({ name: 'assigned_to', type: 'uuid' })
-  @ForeignKey(() => UserEntity, { name: 'safety_task_assigned_to_fkey', onDelete: 'NO ACTION' })
-  assignedTo!: string;
-  @Column({ name: 'assigned_by', type: 'uuid' })
-  @ForeignKey(() => UserEntity, { name: 'safety_task_assigned_by_fkey', onDelete: 'NO ACTION' })
-  assignedBy!: string;
-  @Column({ name: 'description', type: 'text' })
-  description!: string;
-  @Column({ name: 'due_at', type: 'timestamptz', nullable: true })
-  dueAt!: Date | null;
-  @Column({ name: 'status', type: 'varchar', length: 16 })
-  status!: SafetyTaskStatus;
-  @Column({ name: 'result_summary', type: 'text', nullable: true })
-  resultSummary!: string | null;
-  @Column({ name: 'result_evidence_id', type: 'uuid', nullable: true })
-  @ForeignKey(() => SafetyEvidenceEntity, {
-    name: 'safety_task_result_evidence_id_fkey',
-    onDelete: 'NO ACTION',
-  })
-  resultEvidenceId!: string | null;
-  @Column({ name: 'completed_at', type: 'timestamptz', nullable: true })
-  completedAt!: Date | null;
-  @Column({ name: 'verified_by', type: 'uuid', nullable: true })
-  @ForeignKey(() => UserEntity, { name: 'safety_task_verified_by_fkey', onDelete: 'NO ACTION' })
-  verifiedBy!: string | null;
-  @Column({ name: 'verified_at', type: 'timestamptz', nullable: true })
-  verifiedAt!: Date | null;
-  @Column({ name: 'version', type: 'integer', default: 1 })
-  version!: number;
-  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' }) createdAt!: Date;
-  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' }) updatedAt!: Date;
-}
-
 @Entity({ name: 'safety_evidence' })
 @Check(
   'safety_evidence_media_type_check',
@@ -300,6 +227,7 @@ export class SafetyTaskEntity {
 @Check('safety_evidence_size_check', 'size BETWEEN 1 AND 5242880')
 @Check('safety_evidence_provider_check', "storage_provider IN ('LOCAL','R2')")
 @Unique('safety_evidence_provider_key_unique', ['storageProvider', 'storageKey'])
+@Index('uq_safety_evidence_site', ['id', 'siteId'], { unique: true })
 export class SafetyEvidenceEntity {
   @Column({ name: 'storage_provider', type: 'varchar', length: 8, default: 'LOCAL' })
   storageProvider!: 'LOCAL' | 'R2';

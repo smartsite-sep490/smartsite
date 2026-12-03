@@ -180,7 +180,7 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
     searchParams.get('siteId') ?? currentUser?.roleAssignments.find((r) => r.siteId)?.siteId;
   const safetyView = safetyViewFromSearch(
     searchParams,
-    roles.includes('SAFETY_OFFICER') ? 'Alerts' : 'Safety Tasks',
+    roles.includes('SAFETY_OFFICER') ? 'Alerts' : 'Checklists',
   );
   const operationsActive =
     activeTab === 'incidents' &&
@@ -344,7 +344,7 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
                             item.id === 'incidents'
                               ? navigate(
                                   safetyViewHref(
-                                    operationTabs[0]?.view ?? 'Safety Tasks',
+                                    operationTabs[0]?.view ?? 'Checklists',
                                     searchParams,
                                   ),
                                 )
