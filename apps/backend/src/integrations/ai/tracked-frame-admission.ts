@@ -210,7 +210,8 @@ export class TrackedFrameAdmission {
     const sourceKey = [key.cameraId, key.generationId, key.streamSessionId];
     const [header] = await manager.query<Array<{ sequence: string }>>(
       `SELECT tracking_source_sequence::text AS sequence FROM ai_observation_event
-      WHERE resolved_camera_id=$1 AND tracking_generation_id=$2 AND stream_session_id=$3 AND tracking_frame_id=$4 ORDER BY tracking_part_index LIMIT 1`,
+      WHERE resolved_camera_id=$1 AND tracking_generation_id=$2 AND stream_session_id=$3
+        AND tracking_scope_sha256 IS NOT NULL AND tracking_frame_id=$4 ORDER BY tracking_part_index LIMIT 1`,
       [...sourceKey, key.frameId],
     );
     if (!header) return { kind: 'NOT_FOUND' as const };
@@ -220,7 +221,9 @@ export class TrackedFrameAdmission {
       admission_context AS "admissionContext",tracking_scope_sha256 AS "scopeSha256",tracking_frame_state AS "frameState",
       tracking_part_index AS "partIndex",tracking_pending_until AS "pendingUntil",tracking_frame_result AS "frameResult",
       safety_route_mode AS "routeMode",safety_route_epoch AS "routeEpoch"
-      FROM ai_observation_event WHERE resolved_camera_id=$1 AND tracking_generation_id=$2 AND stream_session_id=$3 AND tracking_frame_id=$4
+      FROM ai_observation_event
+      WHERE resolved_camera_id=$1 AND tracking_generation_id=$2 AND stream_session_id=$3
+        AND tracking_scope_sha256 IS NOT NULL AND tracking_frame_id=$4
       ORDER BY tracking_part_index LIMIT 1025 FOR UPDATE`,
       [...sourceKey, key.frameId],
     );
