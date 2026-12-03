@@ -8,6 +8,7 @@ import { runtimeEnvironmentOptions } from './config/runtime-environment.js';
 import { HttpExceptionFilter } from './common/http/http-exception.filter.js';
 import { createLoggerParams } from './observability/logger.js';
 import { TrackedFrameRuntimeModule } from './integrations/ai/tracked-frame-runtime.module.js';
+import { TrackedFrameDeliveryController } from './integrations/ai/tracked-frame-delivery.controller.js';
 import { TrackedFrameEvidenceController } from './integrations/ai/tracked-frame-evidence.controller.js';
 import {
   TrackedFrameResultController,
@@ -32,6 +33,7 @@ function isAiEndpoint(context: ExecutionContext): boolean {
     context.getClass() === CameraBrowserFrameReaderController ||
     context.getClass() === TrackedFrameResultController ||
     context.getClass() === TrackedRawPartController ||
+    context.getClass() === TrackedFrameDeliveryController ||
     context.getClass() === TrackedFrameEvidenceController
   );
 }

@@ -30,7 +30,8 @@
     "./ppe-items": "./dist/ppe-items.js",
     "./safety-identification": "./dist/safety-identification-api.js",
     "./browser-camera-uplink": "./dist/browser-camera-uplink.js",
-    "./browser-worker-control": "./dist/browser-worker-control.js"
+    "./browser-worker-control": "./dist/browser-worker-control.js",
+    "./tracked-part-delivery": "./dist/tracked-part-delivery.js"
   },
   "types": "./dist/index.d.ts",
   "scripts": {
