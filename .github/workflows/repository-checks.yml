@@ -34,6 +34,8 @@ jobs:
           set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             git diff --check "$BASE_SHA...$HEAD_SHA"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            git diff --check "origin/main...$GITHUB_SHA"
           elif [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && [ -n "$BEFORE_SHA" ]; then
             git diff --check "$BEFORE_SHA" "$GITHUB_SHA"
           else
