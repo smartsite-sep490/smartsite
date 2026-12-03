@@ -10,7 +10,6 @@ import {
 import type { EntityManager } from 'typeorm';
 import { PublicHttpException } from '../../common/http/public-http-exception.js';
 import { parseNormalizedCapturedAt } from '../../common/parse-normalized-captured-at.js';
-import { CameraViewRevisionEntity } from '../../database/entities/camera-configuration-reference.entity.js';
 import { CameraEventAdmissionService } from '../../modules/cameras/camera-event-admission.service.js';
 
 /** Server-owned injection only. Synthetic test policy does not qualify a real producer/profile. */
@@ -172,15 +171,28 @@ export class TrackedPartAuthenticator {
             { eventId, payloadHash, bindingHash, routeEpoch: policy.routeEpoch },
             ...cameraScope,
           );
-    const view = await manager.getRepository(CameraViewRevisionEntity).findOneBy({
-      cameraId: admission.camera.id,
-      siteId: admission.camera.siteId,
-      revision: String(context.viewRevision),
-    });
+    const views = await manager.query<
+      Array<{
+        width: number;
+        height: number;
+        sourceWidth: number | null;
+        sourceHeight: number | null;
+      }>
+    >(
+      `SELECT v.width, v.height,
+         (to_jsonb(v)->>'source_width')::integer AS "sourceWidth",
+         (to_jsonb(v)->>'source_height')::integer AS "sourceHeight"
+       FROM camera_view_revision v
+       WHERE v.camera_id=$1 AND v.site_id=$2 AND v.revision=$3`,
+      [admission.camera.id, admission.camera.siteId, String(context.viewRevision)],
+    );
+    const view = views[0];
+    const expectedWidth = view ? (view.sourceWidth ?? view.width) : undefined;
+    const expectedHeight = view ? (view.sourceHeight ?? view.height) : undefined;
     if (
       !view ||
-      view.width !== event.frameDimensions.width ||
-      view.height !== event.frameDimensions.height
+      expectedWidth !== event.frameDimensions.width ||
+      expectedHeight !== event.frameDimensions.height
     )
       reject(409);
     // Receipt is deliberately absent here, but remains authenticated above and in original binding.
