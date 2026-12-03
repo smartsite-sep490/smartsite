@@ -7,6 +7,10 @@ import {
   type SourceHost,
 } from '@smartsite/api-client';
 import type { SourceConfigurationResumeCommand } from '@smartsite/contracts';
+import {
+  classifyCameraResumeError,
+  type CameraResumeKnownConflictKind,
+} from './camera-resume-conflict';
 
 export interface CameraSourceResumeControllerOptions {
   apiUrl: string;
@@ -40,6 +44,7 @@ export interface CameraSourceResumeController {
   refreshingCaps: boolean;
   refreshHosts: () => Promise<void>;
   onSourceApplied: () => void;
+  resumeKnownConflict: CameraResumeKnownConflictKind | null;
   canResume: boolean;
   triggerResume: () => void;
 }
@@ -73,6 +78,11 @@ export function useCameraSourceResumeController({
     scope: string;
     status: 'idle' | 'refreshing' | 'failed';
   }>({ scope: scopeKey, status: 'idle' });
+  const [knownConflictState, setKnownConflictState] = useState<{
+    scope: string;
+    hostId: string;
+    kind: CameraResumeKnownConflictKind;
+  } | null>(null);
 
   const revoked = revokedScope === scopeKey;
   const sourceBusy = sourceBusyState.scope === scopeKey ? sourceBusyState.busy : false;
@@ -128,6 +138,35 @@ export function useCameraSourceResumeController({
         : undefined;
   const resumeHostId = resumeHost?.id ?? '';
   const resumeCaps = resumeHost?.capabilities;
+  const resumeKnownConflict =
+    !isAccessRevoked &&
+    knownConflictState?.scope === scopeKey &&
+    knownConflictState.hostId === resumeHostId
+      ? knownConflictState.kind
+      : null;
+
+  const { refetch: refetchHosts } = hosts;
+
+  const refreshHosts = useCallback(async () => {
+    const seq = ++capsRefreshSeqRef.current;
+    refreshingCapsRef.current = true;
+    setCapsRefreshState({ scope: scopeKey, status: 'refreshing' });
+    try {
+      const next = await refetchHosts({ cancelRefetch: true });
+      if (capsRefreshSeqRef.current !== seq || activeScopeRef.current !== scopeKey) return;
+      if (next.isError) {
+        refreshingCapsRef.current = true;
+        setCapsRefreshState({ scope: scopeKey, status: 'failed' });
+        return;
+      }
+      refreshingCapsRef.current = false;
+      setCapsRefreshState({ scope: scopeKey, status: 'idle' });
+    } catch {
+      if (capsRefreshSeqRef.current !== seq || activeScopeRef.current !== scopeKey) return;
+      refreshingCapsRef.current = true;
+      setCapsRefreshState({ scope: scopeKey, status: 'failed' });
+    }
+  }, [scopeKey, refetchHosts]);
 
   const resuming = useMutation({
     mutationFn: async () => {
@@ -165,8 +204,12 @@ export function useCameraSourceResumeController({
       );
     },
     retry: false,
+    onMutate: () => {
+      setKnownConflictState(null);
+    },
     onSuccess: () => {
       if (activeScopeRef.current !== scopeKey) return;
+      setKnownConflictState(null);
       void hosts.refetch();
     },
     onError: (e) => {
@@ -174,21 +217,36 @@ export function useCameraSourceResumeController({
       if (e instanceof SourceSetupError && [401, 403].includes(e.status)) {
         resumeAbortRef.current?.abort();
         resumeCommand.current = undefined;
+        setKnownConflictState(null);
         setHostState({ scope: scopeKey, id: null });
         setRevokedScope(scopeKey);
         onUnauthorized();
+        return;
       }
+      const classified = classifyCameraResumeError(e);
+      if (classified.isKnownTerminal) {
+        resumeCommand.current = undefined;
+        setKnownConflictState({ scope: scopeKey, hostId: resumeHostId, kind: classified.kind });
+        void refreshHosts();
+        void cache.invalidateQueries({
+          predicate: (q) =>
+            (q.queryKey.includes(siteId) || q.queryKey.includes(cameraId)) &&
+            !q.queryKey.includes('camera-source-hosts'),
+        });
+        return;
+      }
+      setKnownConflictState(null);
     },
   });
 
   const { isPending: resumePending, reset: resetResume } = resuming;
-  const { refetch: refetchHosts } = hosts;
 
   useEffect(() => {
     if (hostAccessDenied && authFailureScopeRef.current !== scopeKey) {
       authFailureScopeRef.current = scopeKey;
       resumeAbortRef.current?.abort();
       resumeCommand.current = undefined;
+      setKnownConflictState(null);
       resetResume();
       onUnauthorized();
     }
@@ -215,6 +273,9 @@ export function useCameraSourceResumeController({
     ) {
       if (resumeScope.current.scope !== scopeKey) {
         resumeAbortRef.current?.abort();
+      }
+      if (resumeScope.current.scope !== scopeKey || resumeScope.current.hostId !== resumeHostId) {
+        setKnownConflictState(null);
       }
       resetResume();
       resumeCommand.current = undefined;
@@ -243,6 +304,7 @@ export function useCameraSourceResumeController({
 
   const selectHostId = useCallback(
     (nextHostId: string) => {
+      setKnownConflictState(null);
       setHostState({ scope: scopeKey, id: nextHostId });
     },
     [scopeKey],
@@ -251,6 +313,7 @@ export function useCameraSourceResumeController({
   const markRevoked = useCallback(() => {
     resumeAbortRef.current?.abort();
     resumeCommand.current = undefined;
+    setKnownConflictState(null);
     resetResume();
     setHostState({ scope: scopeKey, id: null });
     setRevokedScope(scopeKey);
@@ -264,30 +327,10 @@ export function useCameraSourceResumeController({
     [scopeKey],
   );
 
-  const refreshHosts = useCallback(async () => {
-    const seq = ++capsRefreshSeqRef.current;
-    refreshingCapsRef.current = true;
-    setCapsRefreshState({ scope: scopeKey, status: 'refreshing' });
-    try {
-      const next = await refetchHosts({ cancelRefetch: true });
-      if (capsRefreshSeqRef.current !== seq || activeScopeRef.current !== scopeKey) return;
-      if (next.isError) {
-        refreshingCapsRef.current = true;
-        setCapsRefreshState({ scope: scopeKey, status: 'failed' });
-        return;
-      }
-      refreshingCapsRef.current = false;
-      setCapsRefreshState({ scope: scopeKey, status: 'idle' });
-    } catch {
-      if (capsRefreshSeqRef.current !== seq || activeScopeRef.current !== scopeKey) return;
-      refreshingCapsRef.current = true;
-      setCapsRefreshState({ scope: scopeKey, status: 'failed' });
-    }
-  }, [scopeKey, refetchHosts]);
-
   const onSourceApplied = useCallback(() => {
     resumeAbortRef.current?.abort();
     resumeCommand.current = undefined;
+    setKnownConflictState(null);
     resetResume();
     resumeScope.current = { scope: scopeKey, hostId: resumeHostId, version: configVersion };
     void refreshHosts();
@@ -342,6 +385,7 @@ export function useCameraSourceResumeController({
     refreshingCaps,
     refreshHosts,
     onSourceApplied,
+    resumeKnownConflict,
     canResume,
     triggerResume,
   };

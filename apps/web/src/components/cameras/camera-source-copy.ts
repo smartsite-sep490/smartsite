@@ -3,9 +3,16 @@ const en = {
   'cameraSource.savedConfiguration': 'Saved monitoring configuration',
   'cameraSource.resume': 'Apply saved configuration',
   'cameraSource.resuming': 'Applying saved configuration…',
+  'cameraSource.resumeCurrentConfig': 'Apply current configuration',
   'cameraSource.retryResume': 'Retry the same request',
   'cameraSource.resumeError':
     'The result was not confirmed. Retry the same request to check its saved result; an uncertain or superseded operation requires reconciliation.',
+  'cameraSource.resumeKnownConflictStale':
+    'The saved camera configuration or active source owner changed before this request ran. Camera status and configuration have been refreshed — apply the current configuration to send a new request.',
+  'cameraSource.resumeKnownConflictPpeRequired':
+    'Camera PPE policy must be initialized and saved before applying this configuration. Camera status has been refreshed — complete PPE policy setup first, then apply the current configuration.',
+  'cameraSource.resumeKnownConflictBrowserUplink':
+    'An active browser camera stream is currently using this camera. Stop the browser stream first, then apply the current physical source configuration.',
   'cameraSource.resumeHelp':
     'Start a new monitoring session using the saved PPE and regions. This keeps the saved video source and view; edits in the connection form are not applied.',
   'cameraSource.resumeStarted':
@@ -211,9 +218,16 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.savedConfiguration': 'Cấu hình giám sát đã lưu',
   'cameraSource.resume': 'Áp dụng cấu hình đã lưu',
   'cameraSource.resuming': 'Đang áp dụng cấu hình đã lưu…',
+  'cameraSource.resumeCurrentConfig': 'Áp dụng cấu hình hiện tại',
   'cameraSource.retryResume': 'Thử lại cùng yêu cầu',
   'cameraSource.resumeError':
     'Chưa xác nhận được kết quả. Thử lại cùng yêu cầu để kiểm tra kết quả đã lưu; thao tác chưa rõ trạng thái hoặc đã bị thay thế cần được đối chiếu.',
+  'cameraSource.resumeKnownConflictStale':
+    'Cấu hình camera đã lưu hoặc phiên nguồn hiện tại đã thay đổi trước khi yêu cầu này chạy. Trạng thái và cấu hình camera đã được làm mới — hãy bấm áp dụng cấu hình hiện tại để gửi yêu cầu mới.',
+  'cameraSource.resumeKnownConflictPpeRequired':
+    'Cần khởi tạo và lưu chính sách PPE của camera trước khi áp dụng cấu hình này. Trạng thái camera đã được làm mới — hãy hoàn tất thiết lập chính sách PPE trước rồi áp dụng lại.',
+  'cameraSource.resumeKnownConflictBrowserUplink':
+    'Camera này đang phát luồng trực tiếp từ trình duyệt. Hãy dừng luồng trình duyệt trước rồi áp dụng cấu hình nguồn vật lý hiện tại.',
   'cameraSource.resumeHelp':
     'Bắt đầu phiên giám sát mới với PPE và vùng đã lưu. Giữ nguồn hình và góc nhìn hiện tại; không áp dụng các chỉnh sửa trong mẫu kết nối.',
   'cameraSource.resumeStarted':

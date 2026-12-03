@@ -3,6 +3,10 @@ import { useTranslation } from 'react-i18next';
 import { cameraSourceClient, type CameraSourceClient } from '@smartsite/api-client';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { CAMERA_FIELD_STYLES } from './camera-dialog-styles';
+import {
+  getCameraResumeButtonCopyKey,
+  getCameraResumeKnownConflictCopyKey,
+} from './camera-resume-conflict';
 import './camera-source-copy';
 import {
   useCameraApplicationStatus,
@@ -69,6 +73,7 @@ function CameraApplySavedBarView({
     revoked,
     sourceBusy,
     refreshingCaps,
+    resumeKnownConflict,
     triggerResume,
   } = controller;
 
@@ -90,7 +95,8 @@ function CameraApplySavedBarView({
     isWorkerLoadedCurrent &&
     !resuming.isPending &&
     !resuming.isSuccess &&
-    !resuming.isError
+    !resuming.isError &&
+    !resumeKnownConflict
   ) {
     return null;
   }
@@ -159,11 +165,11 @@ function CameraApplySavedBarView({
             onClick={triggerResume}
           >
             {t(
-              resuming.isPending
-                ? 'cameraSource.resuming'
-                : resuming.isError
-                  ? 'cameraSource.retryResume'
-                  : 'cameraSource.resume',
+              getCameraResumeButtonCopyKey({
+                isPending: resuming.isPending,
+                knownConflict: resumeKnownConflict,
+                isError: resuming.isError,
+              }),
             )}
           </button>
         </div>
@@ -173,7 +179,17 @@ function CameraApplySavedBarView({
           {t('cameraSource.resumeStarted')}
         </p>
       )}
-      {resuming.isError && (
+      {resumeKnownConflict && (
+        <p
+          role="alert"
+          data-testid="camera-resume-known-conflict"
+          data-conflict-kind={resumeKnownConflict}
+          className="mt-1 text-xs font-medium text-amber-950"
+        >
+          {t(getCameraResumeKnownConflictCopyKey(resumeKnownConflict))}
+        </p>
+      )}
+      {!resumeKnownConflict && resuming.isError && (
         <p role="alert" className="mt-1 text-xs font-medium text-rose-900">
           {t('cameraSource.resumeError')}
         </p>
