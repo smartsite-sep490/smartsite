@@ -246,6 +246,7 @@ export type {
 } from './camera-source-setup.js';
 export type { SourceActivationResult, SourcePreparationResult } from './camera-source-setup.js';
 export * from './browser-camera-uplink.js';
+export * from './tracked-part-delivery.js';
 
 export type {
   SubmitWorkerDocumentsCommand,

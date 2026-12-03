@@ -22,6 +22,12 @@ export interface TrackedFrameKey {
   streamSessionId: string;
   frameId: string;
 }
+export interface StoredTrackedPartReceipt {
+  readonly kind: 'RAW_STORED';
+  readonly eventId: string;
+  readonly payloadHash: string;
+  readonly bindingHash: string;
+}
 export type TrackedRecoveryScope = Omit<TrackedFrameKey, 'frameId'>;
 type Bound = Awaited<ReturnType<TrackedPartAuthenticator['authenticate']>>;
 type Ready = Extract<TrackedHeadPlan, { kind: 'READY' }>;
@@ -68,6 +74,7 @@ interface Payload {
   };
 }
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const sha256 = /^[a-f0-9]{64}$/;
 function unavailable(): never {
   throw new PublicHttpException(503, {
     code: 'AI_INGESTION_UNAVAILABLE',
@@ -115,6 +122,60 @@ export class TrackedFrameAdmission {
       await manager.query("SET LOCAL lock_timeout='1500ms'");
       await manager.query("SET LOCAL statement_timeout='1800ms'");
       return this.processInTransaction(manager, key, { secret, allowMissing: true });
+    });
+  }
+
+  /**
+   * Resolve the frame key exclusively from an authenticated persisted raw-part receipt and run
+   * bounded request admission under the standard camera -> frame lock order and repeated auth.
+   */
+  processStoredReceipt(source: DataSource, receipt: StoredTrackedPartReceipt, secret: string) {
+    if (
+      receipt.kind !== 'RAW_STORED' ||
+      !uuid.test(receipt.eventId) ||
+      !sha256.test(receipt.payloadHash) ||
+      !sha256.test(receipt.bindingHash)
+    )
+      throw new Error('Invalid stored raw-part receipt');
+    return source.transaction(async (manager) => {
+      await manager.query("SET LOCAL lock_timeout='1500ms'");
+      await manager.query("SET LOCAL statement_timeout='1800ms'");
+      // Read-only PK lookup before acquiring camera lock so the camera -> frame lock hierarchy holds.
+      const [row] = await manager.query<
+        Array<{
+          cameraId: string;
+          generationId: string;
+          streamSessionId: string;
+          frameId: string;
+          payloadHash: string;
+          bindingHash: string | null;
+          routeMode: string | null;
+        }>
+      >(
+        `SELECT resolved_camera_id AS "cameraId",tracking_generation_id AS "generationId",
+          stream_session_id AS "streamSessionId",tracking_frame_id AS "frameId",
+          payload_hash AS "payloadHash",admission_context->>'bindingHash' AS "bindingHash",
+          safety_route_mode AS "routeMode"
+        FROM ai_observation_event
+        WHERE event_id=$1 AND tracking_scope_sha256 IS NOT NULL`,
+        [receipt.eventId],
+      );
+      if (
+        !row ||
+        row.routeMode !== 'EPISODE_TRACKED' ||
+        row.payloadHash !== receipt.payloadHash ||
+        row.bindingHash !== receipt.bindingHash
+      )
+        unavailable();
+      const key: TrackedFrameKey = {
+        cameraId: row.cameraId.toLowerCase(),
+        generationId: row.generationId.toLowerCase(),
+        streamSessionId: row.streamSessionId.toLowerCase(),
+        frameId: row.frameId.toLowerCase(),
+      };
+      if (!Object.values(key).every((value) => uuid.test(value))) unavailable();
+      const outcome = await this.processInTransaction(manager, key, { secret, allowMissing: true });
+      return { key, outcome };
     });
   }
 
