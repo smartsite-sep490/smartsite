@@ -5,6 +5,17 @@ import type {
 } from '@smartsite/contracts/camera-preview';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, SmartSiteManagementClient } from '@smartsite/api-client';
+import { parseNonNegativeSequence } from './liveOverlayAlignment';
+import {
+  findNewestExactMatchedPresentation,
+  MAX_MATCHED_PRESENTATION_AGE_MS,
+  pruneDecodedRawFrames,
+  retainDecodedRawFrame,
+  type DecodedRawFrameEntry,
+  type MatchedCameraPresentation,
+} from './matchedCameraPresentation';
+
+export type { MatchedCameraPresentation } from './matchedCameraPresentation';
 
 const MAX_RETAINED_OVERLAY_CANDIDATES = 4;
 const EMPTY_OVERLAY_CANDIDATES: readonly CameraOverlayMetadataFrame[] = [];
@@ -32,6 +43,9 @@ export interface UseScopedCameraMediaResult {
   frame: CameraMediaFrame | null;
   overlayMetadata: CameraOverlayMetadataFrame | null;
   overlayCandidates: readonly CameraOverlayMetadataFrame[];
+  matchedPresentation?: MatchedCameraPresentation | null;
+  /** Once analysis starts, keep its presentation separate from newer raw pixels. */
+  hasMatchedPresentation?: boolean;
   status: ScopedMediaStatus;
   error: string | null;
   errorStatus: number | null;
@@ -131,6 +145,7 @@ export function useScopedCameraMedia({
   const controllerRef = useRef<AbortController | null>(null);
   const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const overlayTtlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const matchedTtlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // useLayoutEffect cleanup generation/AbortController: synchronously aborts in-flight requests
@@ -151,6 +166,10 @@ export function useScopedCameraMedia({
         clearTimeout(overlayTtlTimerRef.current);
         overlayTtlTimerRef.current = null;
       }
+      if (matchedTtlTimerRef.current) {
+        clearTimeout(matchedTtlTimerRef.current);
+        matchedTtlTimerRef.current = null;
+      }
       if (reconnectTimerRef.current) {
         clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
@@ -164,6 +183,8 @@ export function useScopedCameraMedia({
     frame: CameraMediaFrame | null;
     overlayMetadata: CameraOverlayMetadataFrame | null;
     overlayCandidates: readonly CameraOverlayMetadataFrame[];
+    matchedPresentation: MatchedCameraPresentation | null;
+    hasMatchedPresentation?: boolean;
     status: ScopedMediaStatus;
     error: string | null;
     errorStatus: number | null;
@@ -173,6 +194,7 @@ export function useScopedCameraMedia({
     frame: null,
     overlayMetadata: null,
     overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
+    matchedPresentation: null,
     status: isScopeReady && isDocumentVisible ? 'CONNECTING' : 'IDLE',
     error: null,
     errorStatus: null,
@@ -204,6 +226,10 @@ export function useScopedCameraMedia({
     if (overlayTtlTimerRef.current) {
       clearTimeout(overlayTtlTimerRef.current);
       overlayTtlTimerRef.current = null;
+    }
+    if (matchedTtlTimerRef.current) {
+      clearTimeout(matchedTtlTimerRef.current);
+      matchedTtlTimerRef.current = null;
     }
     if (reconnectTimerRef.current) {
       clearTimeout(reconnectTimerRef.current);
@@ -239,6 +265,7 @@ export function useScopedCameraMedia({
         frame: null,
         overlayMetadata: null,
         overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
+        matchedPresentation: null,
         status: policy.halted ? 'HALTED' : 'UNAVAILABLE',
         error: policy.error,
         errorStatus: policy.errorStatus,
@@ -264,6 +291,7 @@ export function useScopedCameraMedia({
       frame: null,
       overlayMetadata: null,
       overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
+      matchedPresentation: null,
       status: 'CONNECTING',
       error: null,
       errorStatus: null,
@@ -283,6 +311,9 @@ export function useScopedCameraMedia({
     let inFlightDecodeGeneration = 0;
     let retainedOverlaySessionId: string | null = null;
     let retainedOverlayCandidates: CameraOverlayMetadataFrame[] = [];
+    let retainedRawFrames: DecodedRawFrameEntry[] = [];
+    let lastMatched: { sessionId: string; sequence: bigint } | null = null;
+    let matchedSessionId: string | null = null;
 
     const clearOverlayState = () => {
       retainedOverlaySessionId = null;
@@ -291,6 +322,67 @@ export function useScopedCameraMedia({
         clearTimeout(overlayTtlTimerRef.current);
         overlayTtlTimerRef.current = null;
       }
+    };
+
+    const clearMatchedState = () => {
+      retainedRawFrames = [];
+      lastMatched = null;
+      if (matchedTtlTimerRef.current) {
+        clearTimeout(matchedTtlTimerRef.current);
+        matchedTtlTimerRef.current = null;
+      }
+    };
+
+    const scheduleMatchedTtl = (capturedMs: number, referenceTimeMs: number) => {
+      if (matchedTtlTimerRef.current) {
+        clearTimeout(matchedTtlTimerRef.current);
+        matchedTtlTimerRef.current = null;
+      }
+      const remainingMatchedTtlMs = Math.max(
+        0,
+        MAX_MATCHED_PRESENTATION_AGE_MS - (referenceTimeMs - capturedMs),
+      );
+      if (remainingMatchedTtlMs <= 0) {
+        setCommittedState((prev) => {
+          if (prev.scopeKey !== currentScopeKey || prev.matchedPresentation === null) return prev;
+          return { ...prev, matchedPresentation: null };
+        });
+        return;
+      }
+      matchedTtlTimerRef.current = setTimeout(() => {
+        if (generationRef.current !== streamGeneration || controller.signal.aborted) {
+          return;
+        }
+        matchedTtlTimerRef.current = null;
+        setCommittedState((prev) => {
+          if (prev.scopeKey !== currentScopeKey || prev.matchedPresentation === null) return prev;
+          return { ...prev, matchedPresentation: null };
+        });
+      }, remainingMatchedTtlMs);
+    };
+
+    const resolveExactMatchForSession = (
+      expectedSessionId: string,
+      currentTime: number,
+    ): MatchedCameraPresentation | undefined => {
+      const exactMatch = findNewestExactMatchedPresentation(
+        retainedRawFrames,
+        retainedOverlayCandidates,
+        {
+          expectedCameraExternalId: cameraExternalId,
+          nowMs: currentTime,
+          expectedSessionId,
+          previousMatched: lastMatched,
+        },
+      );
+      if (!exactMatch) return undefined;
+      matchedSessionId = exactMatch.presentation.frame.sessionId;
+      lastMatched = {
+        sessionId: exactMatch.presentation.frame.sessionId,
+        sequence: exactMatch.sequence,
+      };
+      scheduleMatchedTtl(exactMatch.capturedMs, currentTime);
+      return exactMatch.presentation;
     };
 
     const runDecodeLoop = async (initialFrame: CameraMediaFrame) => {
@@ -316,12 +408,14 @@ export function useScopedCameraMedia({
               break;
             }
             clearOverlayState();
+            clearMatchedState();
             setCommittedState({
               scopeKey: currentScopeKey,
               image: null,
               frame: null,
               overlayMetadata: null,
               overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
+              matchedPresentation: null,
               status: 'UNAVAILABLE',
               error:
                 decodeErr instanceof Error
@@ -377,22 +471,43 @@ export function useScopedCameraMedia({
           const sessionChanged =
             committedSessionId !== null && frameToProcess.sessionId !== committedSessionId;
           if (sessionChanged) {
-            clearOverlayState();
+            matchedSessionId = null;
+            if (retainedOverlaySessionId !== frameToProcess.sessionId) {
+              clearOverlayState();
+            }
+            clearMatchedState();
           }
           lastCommittedSeq = seq;
           committedSessionId = frameToProcess.sessionId;
+          retainedRawFrames = retainDecodedRawFrame(
+            retainedRawFrames,
+            { image: decodedImg, frame: frameToProcess },
+            { expectedCameraExternalId: cameraExternalId, nowMs: currentTime },
+          );
+          const remainingTtlMs = Math.max(0, 2000 - ageMs);
+          const matchedFromFrame =
+            remainingTtlMs > 0
+              ? resolveExactMatchForSession(frameToProcess.sessionId, currentTime)
+              : undefined;
 
           setCommittedState((prev) => {
             const keepOverlay =
               prev.scopeKey === currentScopeKey &&
               prev.overlayMetadata !== null &&
               prev.overlayMetadata.sessionId === frameToProcess.sessionId;
+            const keepMatched =
+              prev.scopeKey === currentScopeKey &&
+              prev.matchedPresentation !== null &&
+              prev.matchedPresentation.frame.sessionId === frameToProcess.sessionId;
             return {
               scopeKey: currentScopeKey,
               image: decodedImg,
               frame: frameToProcess,
               overlayMetadata: keepOverlay ? prev.overlayMetadata : null,
               overlayCandidates: keepOverlay ? prev.overlayCandidates : EMPTY_OVERLAY_CANDIDATES,
+              matchedPresentation:
+                matchedFromFrame ?? (keepMatched ? prev.matchedPresentation : null),
+              hasMatchedPresentation: matchedSessionId === frameToProcess.sessionId,
               status: 'LIVE',
               error: null,
               errorStatus: null,
@@ -400,7 +515,6 @@ export function useScopedCameraMedia({
           });
 
           // 6. TTL uses REMAINING capture lifetime, not flat 2000ms after decoding!
-          const remainingTtlMs = Math.max(0, 2000 - ageMs);
           if (stallTimerRef.current) {
             clearTimeout(stallTimerRef.current);
             stallTimerRef.current = null;
@@ -411,12 +525,14 @@ export function useScopedCameraMedia({
             inFlightDecodeGeneration++;
             pendingFrame = null;
             clearOverlayState();
+            clearMatchedState();
             setCommittedState({
               scopeKey: currentScopeKey,
               image: null,
               frame: null,
               overlayMetadata: null,
               overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
+              matchedPresentation: null,
               status: 'STALLED',
               error: null,
               errorStatus: null,
@@ -430,12 +546,14 @@ export function useScopedCameraMedia({
               inFlightDecodeGeneration++;
               pendingFrame = null;
               clearOverlayState();
+              clearMatchedState();
               setCommittedState({
                 scopeKey: currentScopeKey,
                 image: null,
                 frame: null,
                 overlayMetadata: null,
                 overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
+                matchedPresentation: null,
                 status: 'STALLED',
                 error: null,
                 errorStatus: null,
@@ -478,25 +596,45 @@ export function useScopedCameraMedia({
       const ageMs = currentTime - capturedTime;
       const futureMs = capturedTime - currentTime;
       if (ageMs >= 2000 || futureMs > 1000) return;
+      const incomingSequence = parseNonNegativeSequence(incomingOverlay.sequenceNumber);
+      if (incomingSequence === null) return;
 
       if (retainedOverlaySessionId !== incomingOverlay.sessionId) {
         retainedOverlaySessionId = incomingOverlay.sessionId;
         retainedOverlayCandidates = [incomingOverlay];
       } else {
-        const nextCandidates = [...retainedOverlayCandidates, incomingOverlay];
-        retainedOverlayCandidates =
-          nextCandidates.length > MAX_RETAINED_OVERLAY_CANDIDATES
-            ? nextCandidates.slice(nextCandidates.length - MAX_RETAINED_OVERLAY_CANDIDATES)
-            : nextCandidates;
+        if (
+          retainedOverlayCandidates.some(
+            (candidate) =>
+              candidate.sequenceNumber === incomingOverlay.sequenceNumber &&
+              candidate.capturedAt === incomingOverlay.capturedAt,
+          )
+        )
+          return;
+        retainedOverlayCandidates = [...retainedOverlayCandidates, incomingOverlay]
+          .sort((a, b) => {
+            const aSequence = BigInt(a.sequenceNumber);
+            const bSequence = BigInt(b.sequenceNumber);
+            return aSequence < bSequence ? -1 : aSequence > bSequence ? 1 : 0;
+          })
+          .slice(-MAX_RETAINED_OVERLAY_CANDIDATES);
       }
       const snapshotCandidates = [...retainedOverlayCandidates];
+      const newestOverlay = snapshotCandidates[snapshotCandidates.length - 1]!;
+      const activeSessionForMatch = committedSessionId ?? incomingOverlay.sessionId;
+      retainedRawFrames = pruneDecodedRawFrames(retainedRawFrames, {
+        expectedSessionId: activeSessionForMatch,
+        nowMs: currentTime,
+      });
+      const exactMatch = resolveExactMatchForSession(activeSessionForMatch, currentTime);
 
       setCommittedState((prev) => {
         if (prev.scopeKey !== currentScopeKey) return prev;
         return {
           ...prev,
-          overlayMetadata: incomingOverlay,
+          overlayMetadata: newestOverlay,
           overlayCandidates: snapshotCandidates,
+          ...(exactMatch ? { matchedPresentation: exactMatch, hasMatchedPresentation: true } : {}),
         };
       });
 
@@ -504,14 +642,19 @@ export function useScopedCameraMedia({
         clearTimeout(overlayTtlTimerRef.current);
         overlayTtlTimerRef.current = null;
       }
-      const remainingOverlayTtlMs = Math.max(0, 2000 - ageMs);
+      const remainingOverlayTtlMs = Math.max(
+        0,
+        2000 - (currentTime - Date.parse(newestOverlay.capturedAt)),
+      );
       overlayTtlTimerRef.current = setTimeout(() => {
         if (generationRef.current !== streamGeneration || controller.signal.aborted) {
           return;
         }
         clearOverlayState();
         setCommittedState((prev) => {
-          if (prev.scopeKey !== currentScopeKey || prev.overlayMetadata === null) return prev;
+          if (prev.scopeKey !== currentScopeKey || prev.overlayMetadata === null) {
+            return prev;
+          }
           return {
             ...prev,
             overlayMetadata: null,
@@ -538,6 +681,7 @@ export function useScopedCameraMedia({
         inFlightDecodeGeneration++;
         pendingFrame = null;
         clearOverlayState();
+        clearMatchedState();
         if (stallTimerRef.current) {
           clearTimeout(stallTimerRef.current);
           stallTimerRef.current = null;
@@ -548,6 +692,7 @@ export function useScopedCameraMedia({
           frame: null,
           overlayMetadata: null,
           overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
+          matchedPresentation: null,
           status: 'UNAVAILABLE',
           error: 'Video stream disconnected (EOF).',
           errorStatus: null,
@@ -566,6 +711,7 @@ export function useScopedCameraMedia({
         inFlightDecodeGeneration++;
         pendingFrame = null;
         clearOverlayState();
+        clearMatchedState();
         if (stallTimerRef.current) {
           clearTimeout(stallTimerRef.current);
           stallTimerRef.current = null;
@@ -583,6 +729,7 @@ export function useScopedCameraMedia({
               frame: null,
               overlayMetadata: null,
               overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
+              matchedPresentation: null,
               status: 'HALTED',
               error: err.message,
               errorStatus: err.status,
@@ -608,6 +755,7 @@ export function useScopedCameraMedia({
               frame: null,
               overlayMetadata: null,
               overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
+              matchedPresentation: null,
               status: 'UNAVAILABLE',
               error: err.message,
               errorStatus: 429,
@@ -627,6 +775,7 @@ export function useScopedCameraMedia({
             frame: null,
             overlayMetadata: null,
             overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
+            matchedPresentation: null,
             status: 'UNAVAILABLE',
             error: err.message,
             errorStatus: err.status ?? null,
@@ -646,6 +795,7 @@ export function useScopedCameraMedia({
           frame: null,
           overlayMetadata: null,
           overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
+          matchedPresentation: null,
           status: 'UNAVAILABLE',
           error: err instanceof Error ? err.message : 'Media stream connection error.',
           errorStatus: null,
@@ -666,6 +816,7 @@ export function useScopedCameraMedia({
       inFlightDecodeGeneration++;
       pendingFrame = null;
       clearOverlayState();
+      clearMatchedState();
       if (stallTimerRef.current) {
         clearTimeout(stallTimerRef.current);
         stallTimerRef.current = null;
@@ -702,6 +853,7 @@ export function useScopedCameraMedia({
   const activeOverlayCandidates = isScopeMatch
     ? committedState.overlayCandidates
     : EMPTY_OVERLAY_CANDIDATES;
+  const activeMatchedPresentation = isScopeMatch ? committedState.matchedPresentation : null;
   const activeError = isScopeMatch ? committedState.error : null;
   const activeErrorStatus = isScopeMatch ? committedState.errorStatus : null;
   const activeStatus: ScopedMediaStatus = isScopeMatch
@@ -715,6 +867,8 @@ export function useScopedCameraMedia({
     frame: activeFrame,
     overlayMetadata: activeOverlayMetadata,
     overlayCandidates: activeOverlayCandidates,
+    matchedPresentation: activeMatchedPresentation,
+    hasMatchedPresentation: isScopeMatch && committedState.hasMatchedPresentation === true,
     status: activeStatus,
     error: activeError,
     errorStatus: activeErrorStatus,

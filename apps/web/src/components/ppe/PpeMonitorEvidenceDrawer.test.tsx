@@ -316,7 +316,7 @@ describe('Monitor optional Evidence Drawer, Focus Escape/double-click, and raw-v
     );
   });
 
-  it('never labels raw live/recorded camera transport as AI frame connecting or AI detections, even while connecting or offline', () => {
+  it('never labels raw live camera transport as AI frame connecting or AI detections, even while connecting or offline, and omits Recorded mode', () => {
     const { container } = render(
       <FocusedCameraMedia
         apiUrl="http://127.0.0.1:3000"
@@ -337,14 +337,9 @@ describe('Monitor optional Evidence Drawer, Focus Escape/double-click, and raw-v
     );
     expect(screen.getByTestId('focused-people-state').textContent).not.toMatch(/AI frame/i);
     expect(screen.getByTestId('focused-raw-source-notice').textContent).toContain('no AI overlays');
-
-    // Recorded source video honestly states person count is unavailable on raw source video
-    fireEvent.click(screen.getByRole('button', { name: 'Recorded source video' }));
-    expect(screen.getByTestId('focused-people-state').textContent).toBe(
-      'Person count unavailable on raw source video',
-    );
-    expect(screen.getByTestId('focused-people-state').textContent).not.toMatch(/AI frame/i);
-    expect(screen.getByTestId('focused-raw-source-notice').textContent).toContain('no AI overlays');
+    expect(
+      screen.queryByRole('button', { name: /Recorded source video|Video đã ghi/i }),
+    ).toBeNull();
     expect(container.innerHTML).not.toContain('topsecret');
     expect(container.innerHTML).not.toContain('rtsp://');
   });

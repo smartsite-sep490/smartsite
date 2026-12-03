@@ -16,6 +16,8 @@ vi.mock('./FocusedCameraMedia', () => ({
   FocusedCameraMedia: (p: {
     camera: { id: string };
     aiPaused?: boolean;
+    showModelObjects?: boolean;
+    onToggleModelObjects?: () => void;
     onOpenEvidence?: () => void;
     onExitFocus?: () => void;
   }) => (
@@ -23,8 +25,18 @@ vi.mock('./FocusedCameraMedia', () => ({
       data-testid="focus"
       data-paused={String(Boolean(p.aiPaused))}
       data-has-evidence={String(Boolean(p.onOpenEvidence))}
+      data-show-model-objects={String(Boolean(p.showModelObjects))}
     >
       {p.camera.id}
+      {p.onToggleModelObjects && (
+        <button
+          data-testid="focused-supplemental-objects-toggle"
+          aria-pressed={Boolean(p.showModelObjects)}
+          onClick={p.onToggleModelObjects}
+        >
+          Toggle extra PPE
+        </button>
+      )}
       {p.onOpenEvidence && (
         <button data-testid="focused-evidence-btn" onClick={p.onOpenEvidence}>
           Evidence
@@ -40,6 +52,7 @@ vi.mock('./FourSourceWall', () => ({
   FourSourceWall: (p: {
     selectedCameraId: string;
     isAiWorkPaused: boolean;
+    showModelObjects?: boolean;
     onOpenEvidence?: (id: string) => void;
     onEnlargeCamera: (id: string) => void;
   }) => (
@@ -47,6 +60,7 @@ vi.mock('./FourSourceWall', () => ({
       data-testid="wall"
       data-paused={String(p.isAiWorkPaused)}
       data-has-evidence={String(Boolean(p.onOpenEvidence))}
+      data-show-model-objects={String(Boolean(p.showModelObjects))}
       onClick={() => p.onEnlargeCamera(p.selectedCameraId)}
     >
       {p.selectedCameraId}
@@ -385,6 +399,39 @@ it('moving from toolbar into Focus reaches the viewer and returning reaches the 
   );
   fireEvent.click(screen.getByTestId('focused-exit-to-grid'));
   await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('monitor-grid-btn')));
+});
+
+it('defaults supplemental PPE object overlays to ON and keeps toggle state synchronized between Focus and Grid without duplicating toggles', async () => {
+  const second = { ...camera, id: '55555555-5555-4555-8555-555555555555', name: 'Second' };
+  state.cameras.mockResolvedValue({ items: [camera, second], total: 2 });
+
+  render(<PpeMonitorWorkspace apiUrl="https://backend.example" session={session()} />, { wrapper });
+
+  // Grid mode: toolbar toggle present and default ON, wall receives showModelObjects=true
+  const wall = await screen.findByTestId('wall');
+  expect(wall.getAttribute('data-show-model-objects')).toBe('true');
+  const gridToggle = screen.getByTestId('monitor-supplemental-objects-toggle');
+  expect(gridToggle.getAttribute('aria-pressed')).toBe('true');
+
+  // Toggle OFF in Grid -> wall receives showModelObjects=false
+  fireEvent.click(gridToggle);
+  expect(gridToggle.getAttribute('aria-pressed')).toBe('false');
+  expect(screen.getByTestId('wall').getAttribute('data-show-model-objects')).toBe('false');
+
+  // Switch to Focus -> workspace toolbar toggle hides (no duplicate); FocusedCameraMedia keeps OFF state
+  fireEvent.click(screen.getByTestId('monitor-focus-btn'));
+  const focus = await screen.findByTestId('focus');
+  expect(screen.queryByTestId('monitor-supplemental-objects-toggle')).toBeNull();
+  expect(focus.getAttribute('data-show-model-objects')).toBe('false');
+
+  // Toggle back ON inside Focus -> switching back to Grid preserves ON state
+  fireEvent.click(screen.getByTestId('focused-supplemental-objects-toggle'));
+  expect(screen.getByTestId('focus').getAttribute('data-show-model-objects')).toBe('true');
+  fireEvent.click(screen.getByTestId('focused-exit-to-grid'));
+  expect(screen.getByTestId('wall').getAttribute('data-show-model-objects')).toBe('true');
+  expect(
+    screen.getByTestId('monitor-supplemental-objects-toggle').getAttribute('aria-pressed'),
+  ).toBe('true');
 });
 
 describe('linked camera setup recovery and distinct loading/error/auth boundaries', () => {

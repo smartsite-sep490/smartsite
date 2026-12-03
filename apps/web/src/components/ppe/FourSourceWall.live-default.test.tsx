@@ -14,6 +14,7 @@ import { FourSourceWall } from './FourSourceWall';
 const hooks = vi.hoisted(() => ({
   snapshot: vi.fn(),
   raw: vi.fn(),
+  snapshotCanvasProps: vi.fn(),
 }));
 
 vi.mock('../cameras/useScopedCameraPreview', () => ({
@@ -23,7 +24,10 @@ vi.mock('../cameras/useScopedCameraMedia', () => ({
   useScopedCameraMedia: hooks.raw,
 }));
 vi.mock('../cameras/ScopedRealtimePreviewCanvas', () => ({
-  ScopedRealtimePreviewCanvas: () => <div data-testid="snapshot-canvas" />,
+  ScopedRealtimePreviewCanvas: (props: Record<string, unknown>) => {
+    hooks.snapshotCanvasProps(props);
+    return <div data-testid="snapshot-canvas" />;
+  },
 }));
 
 const SITE_ID = '11111111-1111-4111-8111-111111111111';
@@ -186,6 +190,11 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
             frame: rawFrame,
             overlayMetadata: overlay,
             overlayCandidates: [overlay],
+            matchedPresentation: {
+              image: rawImage,
+              frame: rawFrame,
+              overlayMetadata: overlay,
+            },
             status: 'LIVE',
             errorStatus: null,
             retry: vi.fn(),
@@ -344,6 +353,11 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
       frame: rawFrame,
       overlayMetadata: overlay,
       overlayCandidates: [overlay],
+      matchedPresentation: {
+        image: rawImage,
+        frame: rawFrame,
+        overlayMetadata: overlay,
+      },
       status: 'LIVE',
       errorStatus: null,
       retry: vi.fn(),
@@ -567,6 +581,11 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
       frame: rawFrame,
       overlayMetadata: overlay,
       overlayCandidates: [overlay],
+      matchedPresentation: {
+        image: rawImage,
+        frame: rawFrame,
+        overlayMetadata: overlay,
+      },
       status: 'LIVE',
       errorStatus: null,
       retry: vi.fn(),
@@ -576,5 +595,340 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
     expect(screen.getByTestId('raw-camera-media-canvas').getAttribute('data-overlay-state')).toBe(
       'aligned_exact',
     );
+  });
+
+  it('draws supplemental positive PPE objects (IDs 5, 7, 9, 11, 13, 14) on selected Live tile and forwards supplemental-positive mode to background snapshot tile while keeping Person count strictly from tracked subjects', async () => {
+    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, 'vi');
+    await i18n.changeLanguage('vi');
+    hooks.snapshotCanvasProps.mockReset();
+    const context = mockCanvasContext();
+    const rawImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+    const rawFrame = {
+      cameraExternalId: CAM_1.externalId,
+      sessionId: SESSION_A,
+      sequenceNumber: '12',
+      capturedAt: '2026-11-22T16:10:00.000Z',
+      width: 640,
+      height: 480,
+    };
+    const modelObjects = {
+      modelFamily: 'yolo11s' as const,
+      experimental: true as const,
+      scope: 'OBJECT_DETECTION_ONLY' as const,
+      artifactId: 'person-anchored-ppe',
+      artifactSha256: 'c'.repeat(64),
+      detections: [
+        {
+          classId: 0,
+          className: 'Person' as const,
+          confidence: 0.94,
+          boundingBox: {
+            x1: 0.1,
+            y1: 0.1,
+            x2: 0.4,
+            y2: 0.8,
+            coordinateSpace: 'NORMALIZED_0_1' as const,
+          },
+        },
+        {
+          classId: 5,
+          className: 'Gloves' as const,
+          confidence: 0.81,
+          boundingBox: {
+            x1: 0.12,
+            y1: 0.5,
+            x2: 0.2,
+            y2: 0.6,
+            coordinateSpace: 'NORMALIZED_0_1' as const,
+          },
+        },
+        {
+          classId: 11,
+          className: 'Mask' as const,
+          confidence: 0.86,
+          boundingBox: {
+            x1: 0.2,
+            y1: 0.2,
+            x2: 0.28,
+            y2: 0.28,
+            coordinateSpace: 'NORMALIZED_0_1' as const,
+          },
+        },
+        {
+          classId: 12,
+          className: 'NO-Mask' as const,
+          confidence: 0.77,
+          boundingBox: {
+            x1: 0.21,
+            y1: 0.21,
+            x2: 0.29,
+            y2: 0.29,
+            coordinateSpace: 'NORMALIZED_0_1' as const,
+          },
+        },
+        {
+          classId: 13,
+          className: 'fullbody-Harness' as const,
+          confidence: 0.72,
+          boundingBox: {
+            x1: 0.15,
+            y1: 0.3,
+            x2: 0.35,
+            y2: 0.68,
+            coordinateSpace: 'NORMALIZED_0_1' as const,
+          },
+        },
+        {
+          classId: 14,
+          className: 'Lanyard-Hook' as const,
+          confidence: 0.9,
+          boundingBox: {
+            x1: 0.35,
+            y1: 0.45,
+            x2: 0.44,
+            y2: 0.56,
+            coordinateSpace: 'NORMALIZED_0_1' as const,
+          },
+        },
+      ],
+    };
+    const overlayWithExtraObjects: CameraOverlayMetadataFrame = {
+      ...sampleOverlay(),
+      detections: [],
+      modelObjects,
+    };
+
+    hooks.raw.mockImplementation((opts: { cameraId: string }) =>
+      opts.cameraId === CAM_1.id
+        ? {
+            image: rawImage,
+            frame: rawFrame,
+            overlayMetadata: overlayWithExtraObjects,
+            overlayCandidates: [overlayWithExtraObjects],
+            matchedPresentation: {
+              image: rawImage,
+              frame: rawFrame,
+              overlayMetadata: overlayWithExtraObjects,
+            },
+            status: 'LIVE',
+            errorStatus: null,
+            retry: vi.fn(),
+          }
+        : {
+            image: null,
+            frame: null,
+            overlayMetadata: null,
+            overlayCandidates: [],
+            status: 'IDLE',
+            errorStatus: null,
+            retry: vi.fn(),
+          },
+    );
+    hooks.snapshot.mockImplementation((opts: { cameraId: string }) =>
+      opts.cameraId === CAM_2.id
+        ? {
+            preview: {
+              image: rawImage,
+              frame: {
+                cameraExternalId: CAM_2.externalId,
+                sessionId: SESSION_A,
+                sequenceNumber: '12',
+                capturedAt: '2026-11-22T16:10:00.000Z',
+                width: 640,
+                height: 480,
+                imageDataUrl: 'data:image/jpeg;base64,/9j/2Q==',
+                zonePolygons: [],
+                detections: [],
+                zoneDetections: [],
+                modelObjects,
+              },
+            },
+            status: 'LIVE',
+            sourceKind: 'LIVE',
+            capturedAt: '2026-11-22T16:10:00.000Z',
+            errorStatus: null,
+            isPolling: false,
+            retry: vi.fn(),
+          }
+        : {
+            preview: null,
+            status: 'UNAVAILABLE',
+            sourceKind: null,
+            capturedAt: null,
+            errorStatus: null,
+            isPolling: false,
+            retry: vi.fn(),
+          },
+    );
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <FourSourceWall
+          apiUrl="http://127.0.0.1:3000"
+          client={client}
+          token="tok"
+          sessionScope="scope-1"
+          credentialId={1}
+          siteId={SITE_ID}
+          selectedCameraId={CAM_1.id}
+          onSelectCamera={vi.fn()}
+          cameras={[CAM_1, CAM_2]}
+          enabled
+          showModelObjects
+        />
+      </QueryClientProvider>,
+    );
+
+    // Live tile draws ONLY positive supplemental VI plain names (never Person or NO-Mask)
+    const drawnTexts = context.fillText.mock.calls.map((c) => String(c[0]));
+    expect(drawnTexts).toContain('Găng tay 81%');
+    expect(drawnTexts).toContain('Khẩu trang 86%');
+    expect(drawnTexts).toContain('Dây đai toàn thân 72%');
+    expect(drawnTexts).toContain('Móc dây an toàn 90%');
+    expect(drawnTexts.some((t) => t.includes('Person') || t.includes('NO-Mask'))).toBe(false);
+
+    // Person count strictly stays 0 (never counts supplemental PPE objects as people)
+    expect(screen.getByTestId(`wall-people-state-${CAM_1.id}`).textContent).not.toMatch(
+      /\b[1-9]\b/,
+    );
+    // Tile details labels supplemental PPE object count cleanly (4 positive objects, excluding Person & NO-Mask)
+    expect(screen.getByTestId(`wall-tile-details-${CAM_1.id}`).textContent).toContain(
+      '4 vật thể PPE',
+    );
+
+    // Background snapshot tile receives showModelObjects=true + explicit supplemental-positive mode & filterClasses
+    expect(hooks.snapshotCanvasProps).toHaveBeenCalledWith(
+      expect.objectContaining({
+        showModelObjects: true,
+        modelObjectMode: 'supplemental-positive',
+        filterClasses: ['Gloves', 'Boots', 'Goggles', 'Mask', 'fullbody-Harness', 'Lanyard-Hook'],
+      }),
+    );
+  });
+
+  it('uses matchedPresentation buffered pixels for delayed metadata in Grid and withholds moving overlays on unmatched raw without 250ms approximate fallback', () => {
+    const context = mockCanvasContext();
+    const olderImage12 = {
+      naturalWidth: 640,
+      naturalHeight: 480,
+      alt: 'grid-12',
+    } as HTMLImageElement;
+    const latestImage15 = {
+      naturalWidth: 640,
+      naturalHeight: 480,
+      alt: 'grid-15',
+    } as HTMLImageElement;
+    const frame12 = {
+      cameraExternalId: CAM_1.externalId,
+      sessionId: SESSION_A,
+      sequenceNumber: '12',
+      capturedAt: '2026-11-22T16:10:00.000Z',
+      width: 640,
+      height: 480,
+      imageDataUrl: 'data:image/jpeg;base64,GRID12',
+    };
+    const frame15 = {
+      cameraExternalId: CAM_1.externalId,
+      sessionId: SESSION_A,
+      sequenceNumber: '15',
+      capturedAt: '2026-11-22T16:10:00.100Z',
+      width: 640,
+      height: 480,
+      imageDataUrl: 'data:image/jpeg;base64,GRID15',
+    };
+    const meta12 = sampleOverlay();
+
+    hooks.raw.mockReturnValue({
+      image: latestImage15,
+      frame: frame15,
+      overlayMetadata: meta12,
+      overlayCandidates: [meta12],
+      matchedPresentation: {
+        image: olderImage12,
+        frame: frame12,
+        overlayMetadata: meta12,
+      },
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+
+    const renderWall = (siteName: string) => (
+      <QueryClientProvider client={queryClient}>
+        <FourSourceWall
+          apiUrl="http://127.0.0.1:3000"
+          client={client}
+          token="tok"
+          sessionScope="scope-1"
+          credentialId={1}
+          siteId={SITE_ID}
+          siteName={siteName}
+          selectedCameraId={CAM_1.id}
+          onSelectCamera={vi.fn()}
+          cameras={[CAM_1]}
+          enabled
+          showModelObjects
+        />
+      </QueryClientProvider>
+    );
+
+    const view = render(renderWall('Matched'));
+    const canvas = screen.getByTestId('raw-camera-media-canvas');
+    expect(canvas.getAttribute('data-media-sequence')).toBe('12');
+    expect(canvas.getAttribute('data-overlay-state')).toBe('aligned_exact');
+    expect(context.drawImage).toHaveBeenCalledWith(olderImage12, 0, 0, 640, 480);
+    expect(context.drawImage.mock.calls[0]?.[0]).toBe(olderImage12);
+    expect(context.drawImage).not.toHaveBeenCalledWith(latestImage15, 0, 0, 640, 480);
+    expect(context.strokeRect).toHaveBeenCalled();
+
+    // Unmatched raw (matchedPresentation: null, 100ms behind -> within old 250ms approx window):
+    // draws latestImage15 with static polygon only and ZERO moving overlays!
+    context.drawImage.mockClear();
+    context.stroke.mockClear();
+    context.strokeRect.mockClear();
+    context.fillText.mockClear();
+    hooks.raw.mockReturnValue({
+      image: latestImage15,
+      frame: frame15,
+      overlayMetadata: meta12,
+      overlayCandidates: [meta12],
+      matchedPresentation: null,
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(renderWall('Unmatched'));
+    const unmatchedCanvas = screen.getByTestId('raw-camera-media-canvas');
+    expect(unmatchedCanvas.getAttribute('data-media-sequence')).toBe('15');
+    expect(unmatchedCanvas.getAttribute('data-overlay-state')).toBe('stale_time_alignment');
+    expect(context.drawImage).toHaveBeenCalledWith(latestImage15, 0, 0, 640, 480);
+    expect(context.stroke).toHaveBeenCalledTimes(1);
+    expect(context.strokeRect).not.toHaveBeenCalled();
+    expect(context.fillText).not.toHaveBeenCalled();
+
+    // Latched session (hasMatchedPresentation: true) with expired matchedPresentation: null:
+    // MUST NOT draw latestImage15 raw pixels (no flicker / backward sequence jump!)
+    context.drawImage.mockClear();
+    context.strokeRect.mockClear();
+    context.fillText.mockClear();
+    hooks.raw.mockReturnValue({
+      image: latestImage15,
+      frame: frame15,
+      overlayMetadata: null,
+      overlayCandidates: [],
+      matchedPresentation: null,
+      hasMatchedPresentation: true,
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(renderWall('LatchedExpired'));
+    expect(context.drawImage).not.toHaveBeenCalled();
+    expect(context.strokeRect).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('raw-camera-media-canvas')).toBeNull();
+    expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
+    expect(screen.getByText('Connecting to live AI stream…')).toBeTruthy();
+    expect(screen.queryByText('Live stream unavailable')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 });
