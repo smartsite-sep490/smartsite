@@ -207,6 +207,37 @@ describe('purpose-specific camera configuration image', () => {
     };
     assert.deepEqual(parse(sourceParser, uhdSource), uhdSource);
 
+    // Portrait (sourceHeight > sourceWidth): 1080x1920 -> 720x1280 JPEG.
+    const jpeg720x1280 = Buffer.from([
+      255, 216, 255, 192, 0, 17, 8, 5, 0, 2, 208, 3, 1, 17, 0, 2, 17, 0, 3, 17, 0, 255, 217,
+    ]);
+    const portraitSource = () => ({
+      ...source(),
+      frame: {
+        ...source().frame,
+        width: 720,
+        height: 1280,
+        sourceWidth: 1080,
+        sourceHeight: 1920,
+        imageDataUrl: `data:image/jpeg;base64,${jpeg720x1280.toString('base64')}`,
+      },
+    });
+    assert.deepEqual(parse(sourceParser, portraitSource()), portraitSource());
+    const jpeg1080x1280 = Buffer.from([
+      255, 216, 255, 192, 0, 17, 8, 5, 0, 4, 56, 3, 1, 17, 0, 2, 17, 0, 3, 17, 0, 255, 217,
+    ]);
+    assert.throws(() =>
+      parse(sourceParser, {
+        ...portraitSource(),
+        frame: {
+          ...portraitSource().frame,
+          width: 1080,
+          height: 1280,
+          imageDataUrl: `data:image/jpeg;base64,${jpeg1080x1280.toString('base64')}`,
+        },
+      }),
+    );
+
     // Equal <=1280 explicit provenance is valid.
     const smallExplicit = {
       ...source(),

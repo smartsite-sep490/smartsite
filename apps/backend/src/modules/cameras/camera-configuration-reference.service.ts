@@ -102,6 +102,8 @@ export class CameraConfigurationReferenceService {
           view.sourceKind !== image.sourceKind ||
           view.width !== image.frame.width ||
           view.height !== image.frame.height ||
+          (view.sourceWidth ?? null) !== nextSourceWidth ||
+          (view.sourceHeight ?? null) !== nextSourceHeight ||
           (view.sourceWidth ?? view.width) !== nextExpectedWidth ||
           (view.sourceHeight ?? view.height) !== nextExpectedHeight
         ) {

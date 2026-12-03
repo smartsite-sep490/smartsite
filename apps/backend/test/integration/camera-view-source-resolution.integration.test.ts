@@ -11,6 +11,7 @@ import { recordCameraConfigurationBundle } from '../../src/modules/cameras/camer
 import type { CameraConfigurationImageService } from '../../src/modules/cameras/camera-configuration-image.service.js';
 import { CameraConfigurationReferenceService } from '../../src/modules/cameras/camera-configuration-reference.service.js';
 import { CameraEventAdmissionService } from '../../src/modules/cameras/camera-event-admission.service.js';
+import { resolveRegionReference } from '../../src/modules/cameras/camera-region-reference-write.js';
 import { provisionCameraWorkerGeneration } from '../../src/modules/cameras/camera-worker-generations.js';
 import { SiteConfigurationService } from '../../src/modules/sites/site-configuration.service.js';
 import { ZoneConfigurationService } from '../../src/modules/zones/zone-configuration.service.js';
@@ -110,11 +111,18 @@ test('CameraViewSourceDimensions migration and strict 1920x1080 tracked authenti
       },
     );
 
-    let emitHighRes = false;
+    let emitMode: 'legacy' | 'hd1920' | 'explicit1280' = 'legacy';
     const images = {
       async read(_token: string, requestedSite: string, requestedCamera: string) {
         const capturedAt = new Date();
         const isLegacy = requestedCamera === legacyCameraId;
+        const sourceDims = isLegacy
+          ? {}
+          : emitMode === 'hd1920'
+            ? { sourceWidth: 1920, sourceHeight: 1080 }
+            : emitMode === 'explicit1280'
+              ? { sourceWidth: 1280, sourceHeight: 720 }
+              : {};
         return {
           schemaVersion: 1,
           purpose: 'REGION_CONFIGURATION',
@@ -130,7 +138,7 @@ test('CameraViewSourceDimensions migration and strict 1920x1080 tracked authenti
             capturedAt: capturedAt.toISOString(),
             width: 1280,
             height: 720,
-            ...(!isLegacy && emitHighRes ? { sourceWidth: 1920, sourceHeight: 1080 } : {}),
+            ...sourceDims,
             imageSha256: 'a'.repeat(64),
             imageDataUrl: 'SYNTHETIC_IMAGE_ADAPTER_NO_CAMERA',
           },
@@ -145,26 +153,114 @@ test('CameraViewSourceDimensions migration and strict 1920x1080 tracked authenti
     const service = new CameraConfigurationReferenceService(db, images);
 
     await t.test(
-      'upgrading from legacy 1280x720 to 1920x1080 provenance rotates viewRevision and persists source dimensions',
+      'upgrading from legacy 1280x720 to 1920x1080 provenance rotates viewRevision, persists source dimensions, and validates resolveRegionReference',
       async () => {
         const legacyRef = await service.read('fixture-token', siteId, cameraId);
         assert.equal(legacyRef.reference.viewRevision, 1);
         assert.equal(legacyRef.reference.sourceWidth, undefined);
 
-        emitHighRes = true;
+        // Switching legacy (null/null) -> explicit equal (1280/720) in same session rotates view
+        // so resolveRegionReference() never rejects its own newly issued reference (P1-1).
+        emitMode = 'explicit1280';
+        const explicitRef = await service.read('fixture-token', siteId, cameraId);
+        assert.equal(explicitRef.reference.viewRevision, 2);
+        assert.equal(explicitRef.reference.sourceWidth, 1280);
+        assert.equal(explicitRef.reference.sourceHeight, 720);
+
+        const polygon = {
+          coordinates: [
+            [0.1, 0.1],
+            [0.9, 0.1],
+            [0.9, 0.9],
+            [0.1, 0.9],
+          ] as const,
+        };
+        const resolvedExplicit = await db.transaction(async (manager) => {
+          const camera = await manager.getRepository(CameraEntity).findOneByOrFail({
+            id: cameraId,
+            siteId,
+          });
+          return resolveRegionReference(
+            manager,
+            camera,
+            {
+              token: 'fixture-token',
+              command: {
+                referenceId: explicitRef.reference.referenceId,
+                viewRevision: 2,
+                expectedConfigurationVersion: 1,
+                confirmReferenceView: true,
+                polygon,
+              },
+            },
+            actorId,
+          );
+        });
+        assert.equal(resolvedExplicit.viewRevision, '2');
+
+        emitMode = 'hd1920';
         const hdRef = await service.read('fixture-token', siteId, cameraId);
-        assert.equal(hdRef.reference.viewRevision, 2);
+        assert.equal(hdRef.reference.viewRevision, 3);
         assert.equal(hdRef.reference.width, 1280);
         assert.equal(hdRef.reference.height, 720);
         assert.equal(hdRef.reference.sourceWidth, 1920);
         assert.equal(hdRef.reference.sourceHeight, 1080);
 
-        // Concurrent/subsequent read with identical 1920x1080 shares viewRevision 2.
+        // Concurrent/subsequent read with identical 1920x1080 shares viewRevision 3.
         const hdRef2 = await service.read('fixture-token', siteId, cameraId);
-        assert.equal(hdRef2.reference.viewRevision, 2);
+        assert.equal(hdRef2.reference.viewRevision, 3);
+
+        // resolveRegionReference accepts current v3 (1920x1080) and rejects stale v1/v2 with 409.
+        const resolvedHd = await db.transaction(async (manager) => {
+          const camera = await manager.getRepository(CameraEntity).findOneByOrFail({
+            id: cameraId,
+            siteId,
+          });
+          return resolveRegionReference(
+            manager,
+            camera,
+            {
+              token: 'fixture-token',
+              command: {
+                referenceId: hdRef.reference.referenceId,
+                viewRevision: 3,
+                expectedConfigurationVersion: 1,
+                confirmReferenceView: true,
+                polygon,
+              },
+            },
+            actorId,
+          );
+        });
+        assert.equal(resolvedHd.viewRevision, '3');
+
+        await assert.rejects(
+          db.transaction(async (manager) => {
+            const camera = await manager.getRepository(CameraEntity).findOneByOrFail({
+              id: cameraId,
+              siteId,
+            });
+            return resolveRegionReference(
+              manager,
+              camera,
+              {
+                token: 'fixture-token',
+                command: {
+                  referenceId: legacyRef.reference.referenceId,
+                  viewRevision: 1,
+                  expectedConfigurationVersion: 1,
+                  confirmReferenceView: true,
+                  polygon,
+                },
+              },
+              actorId,
+            );
+          }),
+          status(409),
+        );
 
         const [persisted] = await db.query(
-          'SELECT width, height, source_width, source_height FROM camera_view_revision WHERE camera_id=$1 AND revision=2',
+          'SELECT width, height, source_width, source_height FROM camera_view_revision WHERE camera_id=$1 AND revision=3',
           [cameraId],
         );
         assert.deepEqual(persisted, {
@@ -177,7 +273,7 @@ test('CameraViewSourceDimensions migration and strict 1920x1080 tracked authenti
         // Immutability trigger blocks mutating source_width/source_height on persisted views.
         await assert.rejects(
           db.query(
-            'UPDATE camera_view_revision SET source_width=2560 WHERE camera_id=$1 AND revision=2',
+            'UPDATE camera_view_revision SET source_width=2560 WHERE camera_id=$1 AND revision=3',
             [cameraId],
           ),
           /retirement only/,
@@ -227,7 +323,7 @@ test('CameraViewSourceDimensions migration and strict 1920x1080 tracked authenti
           streamSessionId: generation.streamSessionId,
           configurationVersion: 1,
           bundleSha256: hdBundle,
-          viewRevision: 2,
+          viewRevision: 3,
           outcome: 'LOADED',
         };
         const legacyAck = {
@@ -285,7 +381,7 @@ test('CameraViewSourceDimensions migration and strict 1920x1080 tracked authenti
           streamSessionId: generation.streamSessionId,
           configurationVersion: 1,
           bundleSha256: hdBundle,
-          viewRevision: 2,
+          viewRevision: 3,
           receiptCommandId: hdAck.commandId,
           sourceKind: 'LIVE',
         };
