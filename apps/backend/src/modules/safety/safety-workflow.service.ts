@@ -10,13 +10,12 @@ import { ObservationIdentityDecisionEntity } from '../../database/entities/obser
 import { buildGroupingKey } from './alerts/alert-candidate-evaluator.js';
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import { incidentOccurrence } from './incident-occurrence.js';
 import { DataSource, In, type EntityManager } from 'typeorm';
 import {
   computeCanonicalPayloadHash,
   type IncidentDetailResponse,
   type IncidentResponse,
-  type SafetyTaskDetailResponse,
-  type SafetyTaskResponse,
   type SafetyAuditResponse,
   type WorkflowMutationResponse,
   type SafetyEvidenceResponse,
@@ -35,7 +34,6 @@ import {
   IncidentWorkerEntity,
   CorrectiveActionEntity,
   CorrectiveActionSubmissionEntity,
-  SafetyTaskEntity,
   SafetyEvidenceEntity,
   SafetyWorkflowAuditEntity,
 } from '../../database/entities/safety-workflow.entity.js';
@@ -64,7 +62,6 @@ import {
   ReviewSubmissionDto,
   ReasonCommandDto,
   ReopenIncidentDto,
-  CreateSafetyTaskDto,
   WorkflowCommand,
 } from './safety-workflow.commands.js';
 
@@ -75,7 +72,6 @@ const has = (user: AuthenticatedUser, siteId: string | null, role: UserRole) =>
   user.roleAssignments.some((r) => r.role === role && r.siteId === siteId);
 const json = <T>(value: unknown): T => JSON.parse(JSON.stringify(value)) as T;
 const incidentStates = ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'CLOSED', 'REOPENED'];
-const taskStates = ['ASSIGNED', 'IN_PROGRESS', 'COMPLETED', 'VERIFIED', 'CANCELLED'];
 export type IncidentOperation =
   | 'link'
   | 'responsibility'
@@ -87,7 +83,6 @@ export type IncidentOperation =
   | 'review'
   | 'close'
   | 'reopen';
-export type TaskOperation = 'start' | 'submit' | 'verify' | 'return' | 'cancel';
 type EvidenceStage = { saved?: StoredObject; changes?: Record<string, unknown> };
 const required = (actor: AuthenticatedUser, site: string, role: UserRole) => {
   if (!has(actor, site, role)) denied();
@@ -125,12 +120,11 @@ export class SafetyWorkflowService {
   private fullIncident(actor: AuthenticatedUser, siteId: string) {
     return has(actor, siteId, UserRole.SAFETY_OFFICER) || has(actor, siteId, UserRole.SITE_MANAGER);
   }
-  private readTask(actor: AuthenticatedUser, task: SafetyTaskEntity) {
-    if (
-      !has(actor, task.siteId, UserRole.SITE_MANAGER) &&
-      !(has(actor, task.siteId, UserRole.SAFETY_OFFICER) && task.assignedTo === actor.id)
-    )
-      denied();
+  async serverTime(siteId: string, actorId: string) {
+    return this.db.transaction(async (manager) => {
+      this.readIncident(await this.actor(manager, actorId, siteId), siteId);
+      return { now: new Date().toISOString() };
+    });
   }
   private async incident(
     manager: EntityManager,
@@ -178,27 +172,6 @@ export class SafetyWorkflowService {
       }[]
     >;
   }
-  private async task(
-    manager: EntityManager,
-    siteId: string,
-    id: string,
-    lock: false | true | 'pessimistic_read' = false,
-  ) {
-    const value = await manager.getRepository(SafetyTaskEntity).findOne({
-      where: { id: uuid(id), siteId: uuid(siteId) },
-      ...(lock
-        ? {
-            lock: {
-              mode:
-                lock === 'pessimistic_read'
-                  ? ('pessimistic_read' as const)
-                  : ('pessimistic_write' as const),
-            },
-          }
-        : {}),
-    });
-    return value ?? missing();
-  }
   private version(current: number, expected: number) {
     if (current !== expected) conflict('Data changed. Reload before retrying.');
   }
@@ -243,7 +216,7 @@ export class SafetyWorkflowService {
   private async audits(
     manager: EntityManager,
     siteId: string,
-    resourceType: 'INCIDENT' | 'SAFETY_TASK',
+    resourceType: 'INCIDENT',
     resourceId: string,
   ) {
     return manager.getRepository(SafetyWorkflowAuditEntity).find({
@@ -283,7 +256,10 @@ export class SafetyWorkflowService {
           order: { submittedAt: 'ASC', id: 'ASC' },
         })
       : [];
-    const evidenceIds = submissions.flatMap((s) => (s.evidenceId ? [s.evidenceId] : []));
+    const evidenceIds = [
+      ...(incident.initialEvidenceId ? [incident.initialEvidenceId] : []),
+      ...submissions.flatMap((s) => (s.evidenceId ? [s.evidenceId] : [])),
+    ];
     const evidence = evidenceIds.length
       ? await manager
           .getRepository(SafetyEvidenceEntity)
@@ -328,6 +304,11 @@ export class SafetyWorkflowService {
       ...incident,
       ...labels,
       zoneName,
+      initialEvidence: incident.initialEvidenceId
+        ? this.evidenceResponse(
+            evidence.find((e) => e.id === incident.initialEvidenceId) ?? missing(),
+          )
+        : null,
       sourceChecklist,
       workerIds,
       reportedByName: names[incident.reportedBy] ?? null,
@@ -371,40 +352,11 @@ export class SafetyWorkflowService {
       audit: audit.map((a) => this.auditResponse(a, names, !full)),
     });
   }
-  private async taskDetail(
-    manager: EntityManager,
-    task: SafetyTaskEntity,
-    actor: AuthenticatedUser,
-  ): Promise<SafetyTaskDetailResponse> {
-    this.readTask(actor, task);
-    const { resultEvidenceId, ...safe } = task;
-    const audits = await this.audits(manager, task.siteId, 'SAFETY_TASK', task.id);
-    const names = await this.users.displayNames(manager, [
-      task.assignedTo,
-      task.assignedBy,
-      task.verifiedBy,
-      ...audits.map((a) => a.actorId),
-    ]);
-    const evidence = resultEvidenceId
-      ? await manager
-          .getRepository(SafetyEvidenceEntity)
-          .findOneBy({ id: resultEvidenceId, siteId: task.siteId })
-      : null;
-    return json({
-      ...safe,
-      assignedToName: names[task.assignedTo] ?? null,
-      assignedByName: names[task.assignedBy] ?? null,
-      verifiedByName: task.verifiedBy ? (names[task.verifiedBy] ?? null) : null,
-      zoneName: await this.zones.referenceName(task.siteId, task.zoneId),
-      resultEvidence: evidence ? this.evidenceResponse(evidence) : null,
-      audit: audits.map((a) => this.auditResponse(a, names)),
-    });
-  }
   /** One receipt and audit per command, committed atomically with the business change. */
-  private async execute<T extends IncidentDetailResponse | SafetyTaskDetailResponse>(
+  private async execute<T extends IncidentDetailResponse>(
     siteId: string,
     actorId: string,
-    resourceType: 'INCIDENT' | 'SAFETY_TASK',
+    resourceType: 'INCIDENT',
     resourceId: string | null,
     action: string,
     input: WorkflowCommand,
@@ -436,7 +388,8 @@ export class SafetyWorkflowService {
             conflict('Command ID already used with different input');
           return { resource: await this.replay<T>(manager, actor, receipt), replayed: true };
         }
-        await this.uploadTarget(manager, actor, siteId, resourceType, resourceId!, input);
+        if (!(action === 'create' && resourceId === null))
+          await this.uploadTarget(manager, actor, siteId, resourceId!, input);
         return null;
       });
       if (replay) return replay;
@@ -463,10 +416,7 @@ export class SafetyWorkflowService {
           ...json<Record<string, unknown>>(input),
           version: resource.version,
         };
-        if (
-          resourceType === 'INCIDENT' &&
-          ['create', 'link', 'responsibility', 'correct-responsibility'].includes(action)
-        ) {
+        if (['create', 'link', 'responsibility', 'correct-responsibility'].includes(action)) {
           const alerts = await manager
             .getRepository(SafetyAlertEntity)
             .findBy({ siteId, incidentId: resource.id });
@@ -505,73 +455,61 @@ export class SafetyWorkflowService {
       throw error;
     }
   }
-  private async replay<T extends IncidentDetailResponse | SafetyTaskDetailResponse>(
+  private async replay<T extends IncidentDetailResponse>(
     manager: EntityManager,
     actor: AuthenticatedUser,
     receipt: SafetyWorkflowAuditEntity,
   ): Promise<T> {
-    const snapshot =
-      receipt.resourceType === 'INCIDENT'
-        ? ({
-            contractorId: null,
-            responsibilityReason: null,
-            responsibilityConfirmedBy: null,
-            responsibilityConfirmedAt: null,
-            workerIds: [],
-            ...receipt.result,
-          } as unknown as T)
-        : (receipt.result as unknown as T);
-    if (receipt.resourceType === 'INCIDENT') {
-      const current = await this.incidentDetail(
-        manager,
-        await this.incident(manager, receipt.siteId, receipt.resourceId),
-        actor,
+    if (receipt.resourceType !== 'INCIDENT') conflict('Invalid incident command receipt');
+    const snapshot = {
+      contractorId: null,
+      responsibilityReason: null,
+      responsibilityConfirmedBy: null,
+      responsibilityConfirmedAt: null,
+      workerIds: [],
+      initialEvidence: null,
+      ...receipt.result,
+    } as unknown as T;
+    const current = await this.incidentDetail(
+      manager,
+      await this.incident(manager, receipt.siteId, receipt.resourceId),
+      actor,
+    );
+    if (!this.fullIncident(actor, receipt.siteId)) {
+      const saved = snapshot as IncidentDetailResponse;
+      const actions = saved.actions.filter(
+        (a) =>
+          current.actions.some((c) => c.id === a.id && c.assignedTo === actor.id) &&
+          a.assignedTo === actor.id,
       );
-      if (!this.fullIncident(actor, receipt.siteId)) {
-        const saved = snapshot as IncidentDetailResponse;
-        const actions = saved.actions.filter(
-          (a) =>
-            current.actions.some((c) => c.id === a.id && c.assignedTo === actor.id) &&
-            a.assignedTo === actor.id,
-        );
-        if (!actions.length) denied();
-        return {
-          ...saved,
-          actions,
-          audit: saved.audit.filter((a) => actions.some((c) => c.id === a.changes.actionId)),
-        } as T;
-      }
-    } else this.readTask(actor, await this.task(manager, receipt.siteId, receipt.resourceId));
+      if (!actions.length) denied();
+      return {
+        ...saved,
+        actions,
+        audit: saved.audit.filter((a) => actions.some((c) => c.id === a.changes.actionId)),
+      } as T;
+    }
     return snapshot;
   }
   private async uploadTarget(
     manager: EntityManager,
     actor: AuthenticatedUser,
     siteId: string,
-    type: 'INCIDENT' | 'SAFETY_TASK',
     id: string,
     input: WorkflowCommand,
   ) {
     const expected = (input as VersionCommandDto).expectedVersion;
-    if (type === 'INCIDENT') {
-      const incident = await this.incident(manager, siteId, id);
-      if (incident.status === 'CLOSED') conflict('Incident is closed');
-      await this.requireRepresentative(manager, incident, actor.id);
-      const action = await manager.getRepository(CorrectiveActionEntity).findOneBy({
-        id: (input as WorkflowCommand & { actionId: string }).actionId,
-        incidentId: id,
-        assignedTo: actor.id,
-      });
-      if (!action || action.supersededAt) denied();
-      this.version(action!.version, expected);
-      if (action!.status !== 'IN_PROGRESS') conflict('Action must be in progress');
-    } else {
-      const task = await this.task(manager, siteId, id);
-      this.readTask(actor, task);
-      if (task.assignedTo !== actor.id) denied();
-      this.version(task.version, expected);
-      if (task.status !== 'IN_PROGRESS') conflict('Task must be in progress');
-    }
+    const incident = await this.incident(manager, siteId, id);
+    if (incident.status === 'CLOSED') conflict('Incident is closed');
+    await this.requireRepresentative(manager, incident, actor.id);
+    const action = await manager.getRepository(CorrectiveActionEntity).findOneBy({
+      id: (input as WorkflowCommand & { actionId: string }).actionId,
+      incidentId: id,
+      assignedTo: actor.id,
+    });
+    if (!action || action.supersededAt) denied();
+    this.version(action!.version, expected);
+    if (action!.status !== 'IN_PROGRESS') conflict('Action must be in progress');
   }
   private async requireRepresentative(
     manager: EntityManager,
@@ -659,7 +597,10 @@ export class SafetyWorkflowService {
       "SELECT a.contractor_id AS contractor FROM safety_checklist_item_result r JOIN safety_checklist_submission s ON s.id=r.submission_id JOIN safety_checklist_assignment a ON a.id=s.assignment_id WHERE r.id=$1 AND a.site_id=$2 AND r.answer='FAIL' AND s.status='ACCEPTED'",
       [incident.sourceChecklistResultId, incident.siteId],
     )) as { contractor: string }[];
-    if (!source || (incident.contractorId && incident.contractorId !== source.contractor))
+    if (
+      !source ||
+      (source.contractor && incident.contractorId && incident.contractorId !== source.contractor)
+    )
       conflict('Incident responsibility must match its recorded checklist source');
   }
   private async validateLinkedSubjects(manager: EntityManager, incident: IncidentEntity) {
@@ -798,8 +739,10 @@ export class SafetyWorkflowService {
     incident.closedBy = actorId;
   }
 
-  async createIncident(siteId: string, actorId: string, input: unknown) {
+  async createIncident(siteId: string, actorId: string, input: unknown, file?: SafetyUpload) {
     const value = command(CreateIncidentDto, input);
+    if (file && value.alertIds.length)
+      invalid('Initial photo is only available without source alerts');
     if (value.zoneId) await this.zones.get(siteId, value.zoneId);
     return this.execute(
       siteId,
@@ -809,8 +752,18 @@ export class SafetyWorkflowService {
       'create',
       value,
       UserRole.SAFETY_OFFICER,
-      undefined,
+      file,
       async (manager, actor, stage) => {
+        const alerts = value.alertIds.length
+          ? await manager.getRepository(SafetyAlertEntity).find({
+              where: { id: In(value.alertIds), siteId },
+              order: { id: 'ASC' },
+              lock: { mode: 'pessimistic_write' },
+            })
+          : [];
+        if (alerts.length !== value.alertIds.length) missing();
+        const occurrence = incidentOccurrence(value.occurredAt, alerts);
+        let zoneId = alerts.length ? occurrence.zoneId : (value.zoneId ?? null);
         if (
           value.alertIds.length &&
           (!value.contractorId || !value.responsibilityReason || !value.initialAction)
@@ -829,16 +782,22 @@ export class SafetyWorkflowService {
             answer: string;
             status: string;
             siteId: string;
-            contractorId: string;
+            contractorId: string | null;
             zoneId: string;
           }[];
           if (!source || source.siteId !== siteId) missing();
           if (source.answer !== 'FAIL' || source.status !== 'ACCEPTED')
             conflict('Record a failed checklist result before creating an Incident');
-          if (value.contractorId && value.contractorId !== source.contractorId)
+          if (
+            source.contractorId &&
+            value.contractorId &&
+            value.contractorId !== source.contractorId
+          )
             conflict('Confirmed contractor does not match the checklist source');
           if (value.zoneId && value.zoneId !== source.zoneId)
             conflict('Incident Zone does not match the checklist source');
+          if (alerts.length) invalid('Choose either checklist or alert sources');
+          zoneId = source.zoneId;
           const existing = await manager
             .getRepository(IncidentEntity)
             .findOneBy({ sourceChecklistResultId: value.sourceChecklistResultId });
@@ -859,7 +818,8 @@ export class SafetyWorkflowService {
         const incident: IncidentEntity = await manager.getRepository(IncidentEntity).save({
           id: randomUUID(),
           siteId: uuid(siteId),
-          zoneId: value.zoneId ?? null,
+          zoneId,
+          initialEvidenceId: await this.saveEvidence(manager, siteId, actor.id, file, stage),
           contractorId: value.contractorId ?? null,
           responsibilityReason: value.responsibilityReason ?? null,
           responsibilityConfirmedBy: value.contractorId ? actor.id : null,
@@ -869,7 +829,7 @@ export class SafetyWorkflowService {
           description: value.description,
           severity: value.severity,
           status: 'OPEN',
-          occurredAt: new Date(value.occurredAt),
+          occurredAt: occurrence.occurredAt,
           reportedBy: actor.id,
           closedBy: null,
           closedAt: null,
@@ -1201,117 +1161,6 @@ export class SafetyWorkflowService {
       },
     );
   }
-  async createTask(siteId: string, actorId: string, input: unknown) {
-    const value = command(CreateSafetyTaskDto, input);
-    if (value.zoneId) await this.zones.get(siteId, value.zoneId);
-    return this.execute(
-      siteId,
-      actorId,
-      'SAFETY_TASK',
-      null,
-      'create',
-      value,
-      UserRole.SITE_MANAGER,
-      undefined,
-      async (manager, actor) => {
-        await this.users.requireSafetyAssignee(
-          manager,
-          value.assignedTo,
-          siteId,
-          UserRole.SAFETY_OFFICER,
-        );
-        if (
-          value.sourceAlertId &&
-          !(await manager
-            .getRepository(SafetyAlertEntity)
-            .existsBy({ id: value.sourceAlertId, siteId }))
-        )
-          missing();
-        if (value.sourceIncidentId) await this.incident(manager, siteId, value.sourceIncidentId);
-        const task = await manager.getRepository(SafetyTaskEntity).save({
-          id: randomUUID(),
-          siteId,
-          zoneId: value.zoneId ?? null,
-          kind: value.kind,
-          sourceAlertId: value.sourceAlertId ?? null,
-          sourceIncidentId: value.sourceIncidentId ?? null,
-          assignedTo: value.assignedTo,
-          assignedBy: actor.id,
-          description: value.description,
-          dueAt: value.dueAt ? new Date(value.dueAt) : null,
-          status: 'ASSIGNED',
-          resultSummary: null,
-          resultEvidenceId: null,
-          completedAt: null,
-          verifiedBy: null,
-          verifiedAt: null,
-          version: 1,
-        });
-        return this.taskDetail(manager, task, actor);
-      },
-    );
-  }
-  async taskCommand(
-    siteId: string,
-    id: string,
-    actorId: string,
-    operation: TaskOperation,
-    input: unknown,
-    file?: SafetyUpload,
-  ) {
-    const role =
-      operation === 'start' || operation === 'submit'
-        ? UserRole.SAFETY_OFFICER
-        : UserRole.SITE_MANAGER;
-    const value =
-      operation === 'submit'
-        ? command(SubmitResultDto, input)
-        : operation === 'start'
-          ? command(VersionCommandDto, input)
-          : command(ReasonCommandDto, input);
-    return this.execute(
-      siteId,
-      actorId,
-      'SAFETY_TASK',
-      uuid(id),
-      operation,
-      value,
-      role,
-      file,
-      async (manager, actor, stage) => {
-        const task = await this.task(manager, siteId, id, true);
-        if (role === UserRole.SAFETY_OFFICER && task.assignedTo !== actor.id) denied();
-        if (operation === 'verify' && task.assignedTo === actor.id) denied();
-        this.version(task.version, value.expectedVersion);
-        if (operation === 'start') {
-          if (task.status !== 'ASSIGNED') conflict('Task must be assigned');
-          task.status = 'IN_PROGRESS';
-        } else if (operation === 'submit') {
-          if (task.status !== 'IN_PROGRESS') conflict('Task must be in progress');
-          task.resultSummary = (value as SubmitResultDto).resultDescription;
-          task.resultEvidenceId = await this.saveEvidence(manager, siteId, actor.id, file, stage);
-          task.completedAt = new Date();
-          task.status = 'COMPLETED';
-        } else if (operation === 'cancel') {
-          if (task.status === 'VERIFIED' || task.status === 'CANCELLED')
-            conflict('Task cannot be cancelled');
-          task.status = 'CANCELLED';
-        } else {
-          if (task.status !== 'COMPLETED') conflict('Task must be completed');
-          if (operation === 'verify') {
-            task.status = 'VERIFIED';
-            task.verifiedBy = actor.id;
-            task.verifiedAt = new Date();
-          } else task.status = 'IN_PROGRESS';
-        }
-        task.version++;
-        await manager.getRepository(SafetyTaskEntity).save(task);
-        const result = await this.taskDetail(manager, task, actor);
-        stage.changes = { resultSummary: task.resultSummary, evidenceId: task.resultEvidenceId };
-        return result;
-      },
-    );
-  }
   async getIncident(siteId: string, id: string, actorId: string) {
     return this.db.transaction(async (manager) => {
       const actor = await this.actor(manager, actorId, siteId);
@@ -1319,16 +1168,6 @@ export class SafetyWorkflowService {
       return this.incidentDetail(
         manager,
         await this.incident(manager, siteId, id, 'pessimistic_read'),
-        actor,
-      );
-    });
-  }
-  async getTask(siteId: string, id: string, actorId: string) {
-    return this.db.transaction(async (manager) => {
-      const actor = await this.actor(manager, actorId, siteId);
-      return this.taskDetail(
-        manager,
-        await this.task(manager, siteId, id, 'pessimistic_read'),
         actor,
       );
     });
@@ -1390,43 +1229,6 @@ export class SafetyWorkflowService {
       };
     });
   }
-  async listTasks(
-    siteId: string,
-    actorId: string,
-    offset = 0,
-    limit = 20,
-    status?: string,
-    assignedTo?: string,
-  ) {
-    const pagination = page(offset, limit);
-    filterStatus(status, taskStates);
-    if (assignedTo) uuid(assignedTo);
-    return this.db.transaction(async (manager) => {
-      const actor = await this.actor(manager, actorId, siteId);
-      if (!has(actor, siteId, UserRole.SITE_MANAGER)) {
-        required(actor, siteId, UserRole.SAFETY_OFFICER);
-        assignedTo = actor.id;
-      }
-      const [tasks, total] = await manager.getRepository(SafetyTaskEntity).findAndCount({
-        where: {
-          siteId,
-          ...(status ? { status: status as SafetyTaskEntity['status'] } : {}),
-          ...(assignedTo ? { assignedTo } : {}),
-        },
-        order: { createdAt: 'DESC', id: 'DESC' },
-        skip: pagination.offset,
-        take: pagination.limit,
-      });
-      const items = await Promise.all(
-        tasks.map(async (task) => {
-          const { audit, ...safe } = await this.taskDetail(manager, task, actor);
-          void audit;
-          return safe;
-        }),
-      );
-      return { items: items as SafetyTaskResponse[], total };
-    });
-  }
   async assignees(
     siteId: string,
     actorId: string,
@@ -1473,36 +1275,21 @@ export class SafetyWorkflowService {
         : this.workforce.incidentContractors(manager, siteId, offset, limit);
     });
   }
-  async evidence(
-    siteId: string,
-    id: string,
-    actorId: string,
-    type: 'INCIDENT' | 'SAFETY_TASK',
-    evidenceId: string,
-  ) {
+  async evidence(siteId: string, id: string, actorId: string, evidenceId: string) {
     uuid(evidenceId);
     const reference = await this.db.transaction(async (manager) => {
       const actor = await this.actor(manager, actorId, siteId);
-      if (type === 'INCIDENT') {
-        const detail = await this.incidentDetail(
-          manager,
-          await this.incident(manager, siteId, id, 'pessimistic_read'),
-          actor,
-        );
-        if (!detail.actions.some((a) => a.submissions.some((s) => s.evidence?.id === evidenceId)))
-          missing();
-      } else {
-        const detail = await this.taskDetail(
-          manager,
-          await this.task(manager, siteId, id, 'pessimistic_read'),
-          actor,
-        );
-        if (
-          detail.resultEvidence?.id !== evidenceId &&
-          !detail.audit.some((a) => a.changes.evidenceId === evidenceId)
-        )
-          missing();
-      }
+      const detail = await this.incidentDetail(
+        manager,
+        await this.incident(manager, siteId, id, 'pessimistic_read'),
+        actor,
+      );
+      if (
+        detail.initialEvidence?.id !== evidenceId &&
+        !detail.actions.some((a) => a.submissions.some((s) => s.evidence?.id === evidenceId))
+      )
+        missing();
+
       const evidence = await manager
         .getRepository(SafetyEvidenceEntity)
         .findOneBy({ id: evidenceId, siteId });

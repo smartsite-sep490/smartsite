@@ -1,0 +1,145 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { SmartSiteManagementClient, type SafetyAlertDetailResponse } from '@smartsite/api-client';
+import { IncidentOccurrenceFields } from './IncidentCreationFields';
+import { useIncidentOccurrence } from './use-incident-occurrence';
+import { CommandForm } from './SafetyWorkflowUi';
+import type { WorkflowProps } from './safety-workflow';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+const alert = (id: string, lastDetectedAt: string, zoneId: string): SafetyAlertDetailResponse => ({
+  id,
+  siteId: 'site',
+  zoneId,
+  incidentId: null,
+  candidateWorkerId: null,
+  alertType: 'PPE_VIOLATION',
+  candidateSubtype: 'PPE_HARD_HAT_MISSING',
+  status: 'CONFIRMED',
+  firstDetectedAt: '2026-01-01T00:00:00Z',
+  lastDetectedAt,
+  detectionCount: 1,
+  revision: 1,
+  createdAt: '',
+  updatedAt: '',
+  detections: [],
+  detectionsTotal: 0,
+  reviews: [],
+  reviewsTotal: 0,
+});
+function mount(ids: string[] = [], invalidSource = false) {
+  const client = new SmartSiteManagementClient('http://local');
+  const serverNow = new Date(Date.now() - 86400000).toISOString();
+  vi.spyOn(client, 'safetyServerTime').mockResolvedValue({ now: serverNow });
+  vi.spyOn(client, 'listZones').mockResolvedValue({
+    items: [
+      {
+        id: 'zone-a',
+        siteId: 'site',
+        name: 'Storage',
+        code: 'Z',
+        type: 'STANDARD',
+        restrictionPolicy: 'NONE',
+        requiredPpe: [],
+        configurationLocked: false,
+        createdAt: '',
+      },
+    ],
+    total: 1,
+  });
+  const sources = vi
+    .spyOn(client, 'getSafetyAlert')
+    .mockImplementation(async (_token, _site, id) =>
+      alert(
+        id,
+        invalidSource
+          ? 'invalid'
+          : id === 'a'
+            ? '2026-01-02T03:04:05.678Z'
+            : '2026-01-02T04:05:06.789Z',
+        id === 'a' ? 'zone-a' : 'zone-b',
+      ),
+    );
+  const submit = vi.fn();
+  const p: WorkflowProps = {
+    client,
+    apiUrl: 'http://local',
+    siteId: 'site',
+    scope: 'safety',
+    token: 'token',
+    user: {
+      id: 'safety',
+      username: 'safety',
+      displayName: 'Safety',
+      isActive: true,
+      mustChangePassword: false,
+      roleAssignments: [{ role: 'SAFETY_OFFICER', siteId: 'site' }],
+    },
+  };
+  function Form() {
+    const source = useIncidentOccurrence(p, ids, true);
+    return (
+      <CommandForm
+        pending={false}
+        disabled={source.loading || !!source.error}
+        validate={source.validate}
+        label="Create"
+        onSubmit={submit}
+      >
+        <IncidentOccurrenceFields p={p} source={source} />
+      </CommandForm>
+    );
+  }
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <Form />
+    </QueryClientProvider>,
+  );
+  return { submit, sources, serverNow };
+}
+it('compares full manual instants against server time even when browser clock is ahead', async () => {
+  const { submit, serverNow } = mount();
+  const input = await screen.findByLabelText('Occurred at');
+  await screen.findByRole('option', { name: 'Storage' });
+  expect(input).toHaveProperty('type', 'datetime-local');
+  expect(screen.getByLabelText('Zone')).toHaveProperty('tagName', 'SELECT');
+  const local = (value: string) =>
+    new Date(Date.parse(value) - new Date(value).getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, -1);
+  fireEvent.change(input, {
+    target: { value: local(new Date(Date.parse(serverNow) + 3600000).toISOString()) },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  expect(await screen.findByText('The occurrence time cannot be in the future.')).toBeTruthy();
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.change(input, {
+    target: { value: local(new Date(Date.parse(serverNow) - 1000).toISOString()) },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  expect(submit).toHaveBeenCalledOnce();
+});
+it('resolves every selected source independently of alert pagination and shows multiple zones', async () => {
+  const { sources, submit } = mount(['a', 'b']);
+  await screen.findByText('Multiple zones');
+  expect(screen.queryByRole('textbox', { name: 'Occurred at' })).toBeNull();
+  expect(document.querySelector('input[name="occurredAt"]')).toBeNull();
+  expect(screen.getByText(/latest detection/)).toBeTruthy();
+  expect(sources).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+});
+it('fails closed without crashing when source metadata has an invalid timestamp', async () => {
+  const { submit } = mount(['a'], true);
+  await screen.findByText(/latest detection/);
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  expect(await screen.findByText('Source time is unavailable. Please retry.')).toBeTruthy();
+  expect(submit).not.toHaveBeenCalled();
+});

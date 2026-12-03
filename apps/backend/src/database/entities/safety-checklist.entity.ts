@@ -27,6 +27,10 @@ import { SafetyEvidenceEntity } from './safety-workflow.entity.js';
 )
 @Check('ck_checklist_version', 'version>0')
 @Check(
+  'ck_checklist_kind_scope',
+  "(kind='CONTRACTOR' AND contractor_id IS NOT NULL AND team_id IS NOT NULL) OR (kind='INTERNAL' AND contractor_id IS NULL AND team_id IS NULL)",
+)
+@Check(
   'ck_checklist_interval',
   '(starts_at IS NULL AND ends_at IS NULL) OR (starts_at IS NOT NULL AND ends_at IS NOT NULL AND ends_at>starts_at)',
 )
@@ -41,14 +45,15 @@ import { SafetyEvidenceEntity } from './safety-workflow.entity.js';
   { name: 'fk_checklist_team_scope', onDelete: 'RESTRICT' },
 )
 export class SafetyChecklistAssignmentEntity {
+  @Column({ type: 'varchar', length: 16, default: 'CONTRACTOR' }) kind!: 'INTERNAL' | 'CONTRACTOR';
   @PrimaryColumn({ type: 'uuid' }) id!: string;
   @Column({ name: 'site_id', type: 'uuid' })
   @ForeignKey(() => SiteEntity, { name: 'fk_checklist_site', onDelete: 'RESTRICT' })
   siteId!: string;
-  @Column({ name: 'contractor_id', type: 'uuid' })
+  @Column({ name: 'contractor_id', type: 'uuid', nullable: true })
   @ForeignKey(() => ContractorEntity, { name: 'fk_checklist_contractor', onDelete: 'RESTRICT' })
-  contractorId!: string;
-  @Column({ name: 'team_id', type: 'uuid' }) teamId!: string;
+  contractorId!: string | null;
+  @Column({ name: 'team_id', type: 'uuid', nullable: true }) teamId!: string | null;
   @Column({ name: 'zone_id', type: 'uuid' })
   @ForeignKey(() => ZoneEntity, { name: 'fk_checklist_zone', onDelete: 'RESTRICT' })
   zoneId!: string;

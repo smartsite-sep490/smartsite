@@ -38,7 +38,12 @@ export function apiFieldErrors(error: unknown): FieldErrors {
             REQUIRED_VALUE: 'required',
           } as Record<string, string>
         )[issue.code] ?? 'invalid';
-      return [name, tr('safetyForm.' + key)];
+      return [
+        name,
+        issue.code === 'FUTURE_OCCURRENCE'
+          ? tr('incidentCreate.futureTime')
+          : tr('safetyForm.' + key),
+      ];
     }),
   );
 }

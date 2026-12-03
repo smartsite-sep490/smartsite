@@ -26,6 +26,7 @@ import {
   SafetyWorkflowAuditEntity,
 } from '../../database/entities/safety-workflow.entity.js';
 import { ContractorTeamEntity } from '../../database/entities/contractor-team.entity.js';
+import { ZoneEntity } from '../../database/entities/zone.entity.js';
 import {
   command,
   uuid,
@@ -97,6 +98,8 @@ export class SafetyChecklistService {
     if (this.full(actor, a.siteId)) return;
     if (
       a.assignedTo !== actor.id ||
+      a.kind === 'INTERNAL' ||
+      !a.contractorId ||
       !has(actor, a.siteId, UserRole.CONTRACTOR_REPRESENTATIVE) ||
       !(await this.workforce.incidentRepresentativeAllowed(m, a.siteId, a.contractorId, actor.id))
     )
@@ -320,15 +323,20 @@ export class SafetyChecklistService {
     });
     const authorize = async (m: EntityManager) => {
       const actor = await this.users.safetyActor(m, actorId);
-      const role =
-        action === 'start' || action === 'submit'
-          ? UserRole.CONTRACTOR_REPRESENTATIVE
+      const a = id ? await this.assignment(m, siteId, id) : null;
+      const internal = (a?.kind ?? (input as CreateChecklistDto).kind) === 'INTERNAL';
+      const reporting = action === 'start' || action === 'submit';
+      const role = reporting
+        ? internal
+          ? UserRole.SAFETY_OFFICER
+          : UserRole.CONTRACTOR_REPRESENTATIVE
+        : internal
+          ? UserRole.SITE_MANAGER
           : UserRole.SAFETY_OFFICER;
       if (!has(actor, siteId, role)) denied();
-      if (id) {
-        const a = await this.assignment(m, siteId, id);
+      if (a) {
         await this.read(m, actor, a);
-        if (role === UserRole.CONTRACTOR_REPRESENTATIVE && a.assignedTo !== actor.id) denied();
+        if (reporting && a.assignedTo !== actor.id) denied();
       }
       return actor;
     };
@@ -464,18 +472,30 @@ export class SafetyChecklistService {
           { code: 'BLANK_VALUE', path: `/items/${index}/text`, message: 'Required value' },
         ]);
     return this.execute(siteId, actorId, null, 'create', value, [], async (m, actor) => {
-      const team = await m.getRepository(ContractorTeamEntity).findOne({
-        where: { id: value.teamId, siteId, isActive: true },
-        lock: { mode: 'pessimistic_read' },
-      });
-      if (!team) missing();
+      const internal = value.kind === 'INTERNAL';
+      if (internal && value.teamId) invalid('Internal checklists do not have a contractor team');
+      if (!internal && !value.teamId) invalid('Contractor team is required');
+      const zone = await m.getRepository(ZoneEntity).findOneBy({ id: value.zoneId, siteId });
+      if (!zone) {
+        if (internal) missing();
+        conflict('The team must have an applicable Zone grant on the inspection date');
+      }
+      const team = internal
+        ? null
+        : await m.getRepository(ContractorTeamEntity).findOne({
+            where: { id: value.teamId!, siteId, isActive: true },
+            lock: { mode: 'pessimistic_read' },
+          });
+      if (!internal && !team) missing();
       await this.users.requireSafetyAssignee(
         m,
         value.assignedTo,
         siteId,
-        UserRole.CONTRACTOR_REPRESENTATIVE,
+        internal ? UserRole.SAFETY_OFFICER : UserRole.CONTRACTOR_REPRESENTATIVE,
       );
       if (
+        !internal &&
+        team &&
         !(await this.workforce.incidentRepresentativeAllowed(
           m,
           siteId,
@@ -484,22 +504,24 @@ export class SafetyChecklistService {
         ))
       )
         denied();
-      const permissions = (await m.query(
-        `SELECT tp.id FROM team_zone_permission tp JOIN contractor_zone_permission cp ON cp.id=tp.contractor_zone_permission_id JOIN contractor_site_participation p ON p.id=cp.site_contractor_id JOIN zone z ON z.id=cp.zone_id WHERE tp.team_id=$1 AND z.id=$2 AND z.site_id=$3 AND p.site_id=$3 AND p.contractor_id=$4 AND p.is_active AND tp.revoked_at IS NULL AND cp.revoked_at IS NULL AND (
+      const permissions = internal
+        ? [zone]
+        : ((await m.query(
+            `SELECT tp.id FROM team_zone_permission tp JOIN contractor_zone_permission cp ON cp.id=tp.contractor_zone_permission_id JOIN contractor_site_participation p ON p.id=cp.site_contractor_id JOIN zone z ON z.id=cp.zone_id WHERE tp.team_id=$1 AND z.id=$2 AND z.site_id=$3 AND p.site_id=$3 AND p.contractor_id=$4 AND p.is_active AND tp.revoked_at IS NULL AND cp.revoked_at IS NULL AND (
           ($5::timestamptz IS NOT NULL AND tp.valid_from<=$5 AND tp.valid_until>=$6 AND cp.valid_from<=$5 AND cp.valid_until>=$6 AND p.valid_from<=$5 AND (p.valid_until IS NULL OR p.valid_until>=$6))
           OR ($5::timestamptz IS NULL AND GREATEST(tp.valid_from,cp.valid_from,p.valid_from,($7::date::timestamp AT TIME ZONE $8)) < LEAST(tp.valid_until,cp.valid_until,COALESCE(p.valid_until,'infinity'::timestamptz),(($7::date+1)::timestamp AT TIME ZONE $8)))
         ) FOR SHARE OF tp,cp,p,z`,
-        [
-          team.id,
-          value.zoneId,
-          siteId,
-          team.contractorId,
-          value.startsAt ?? null,
-          value.endsAt ?? null,
-          inspectionDate,
-          timezone,
-        ],
-      )) as unknown[];
+            [
+              team!.id,
+              value.zoneId,
+              siteId,
+              team!.contractorId,
+              value.startsAt ?? null,
+              value.endsAt ?? null,
+              inspectionDate,
+              timezone,
+            ],
+          )) as unknown[]);
       if (!permissions.length)
         conflict('The team must have an applicable Zone grant on the inspection date', [
           {
@@ -511,8 +533,9 @@ export class SafetyChecklistService {
       const a = await m.getRepository(SafetyChecklistAssignmentEntity).save({
         id: randomUUID(),
         siteId,
-        contractorId: team.contractorId,
-        teamId: team.id,
+        kind: internal ? 'INTERNAL' : 'CONTRACTOR',
+        contractorId: team?.contractorId ?? null,
+        teamId: team?.id ?? null,
         zoneId: value.zoneId,
         description: value.description.trim(),
         inspectionDate,

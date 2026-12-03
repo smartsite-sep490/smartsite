@@ -2,13 +2,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import {
-  SmartSiteManagementClient,
-  type ChecklistDetailResponse,
-  type SafetyTaskDetailResponse,
-} from '@smartsite/api-client';
+import { SmartSiteManagementClient, type ChecklistDetailResponse } from '@smartsite/api-client';
 import { SafetyChecklistsView } from './SafetyChecklistsView';
-import { SafetyTasksView } from './SafetyTasksView';
 import { translate as tr } from '../../i18n';
 
 afterEach(() => {
@@ -43,6 +38,25 @@ function mount(children: React.ReactNode) {
     </QueryClientProvider>,
   );
 }
+it.each(['SITE_MANAGER', 'SAFETY_OFFICER'] as const)(
+  '%s assigns safety work through checklists without a legacy-task entry point',
+  async (role) => {
+    const p = setup();
+    vi.spyOn(p.client, 'listSafetyChecklists').mockResolvedValue({ items: [], total: 0 });
+    mount(
+      <SafetyChecklistsView
+        {...p}
+        user={{ ...p.user, roleAssignments: [{ role, siteId: p.siteId }] }}
+        active
+        onDraftConsumed={() => {}}
+        onIncident={() => {}}
+      />,
+    );
+    await screen.findByRole('button', { name: tr('safety_workspace.new_checklist') });
+    expect(screen.queryByRole('link', { name: /Legacy tasks|Nhiệm vụ cũ/i })).toBeNull();
+    expect(document.querySelector('a[href*="tab=tasks"]')).toBeNull();
+  },
+);
 it('shows the contractor failed finding in the recorded report and separates criteria and history', async () => {
   const p = setup();
   const row: ChecklistDetailResponse = {
@@ -123,54 +137,5 @@ it('shows the contractor failed finding in the recorded report and separates cri
     screen
       .getByRole('tab', { name: tr('safetyUi.checklistReports') })
       .getAttribute('aria-selected'),
-  ).toBe('true');
-});
-it('resets the task detail tab when another task is selected', async () => {
-  const p = setup();
-  const task = (id: string): SafetyTaskDetailResponse => ({
-    id,
-    siteId: 'site',
-    kind: 'ZONE_INSPECTION',
-    description: id,
-    status: 'ASSIGNED',
-    assignedTo: 'safety',
-    assignedToName: 'Safety',
-    assignedBy: 'manager',
-    assignedByName: 'Manager',
-    dueAt: null,
-    zoneId: null,
-    zoneName: null,
-    sourceAlertId: null,
-    sourceIncidentId: null,
-    resultSummary: null,
-    resultEvidence: null,
-    completedAt: null,
-    verifiedBy: null,
-    verifiedAt: null,
-    version: 1,
-    createdAt: '2026-11-28T00:00:00Z',
-    updatedAt: '2026-11-28T00:00:00Z',
-    audit: [],
-  });
-  vi.spyOn(p.client, 'listSafetyTasks').mockResolvedValue({
-    items: [task('First inspection'), task('Second inspection')],
-    total: 2,
-  });
-  vi.spyOn(p.client, 'getSafetyTask').mockImplementation(async (_token, _site, id) => task(id));
-  mount(<SafetyTasksView {...p} />);
-  fireEvent.click(await screen.findByRole('button', { name: /First inspection/ }));
-  fireEvent.click(await screen.findByRole('tab', { name: tr('safetyUi.results') }));
-  expect(
-    within(screen.getByRole('tabpanel')).getByText(tr('safety_tasks_view.no_result_submitted_yet')),
-  ).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: /Second inspection/ }));
-  await screen.findByRole('heading', { name: 'Second inspection' });
-  expect(
-    screen.getByRole('tab', { name: tr('safetyUi.information') }).getAttribute('aria-selected'),
-  ).toBe('true');
-  fireEvent.click(screen.getByRole('button', { name: /First inspection/ }));
-  await screen.findByRole('heading', { name: 'First inspection' });
-  expect(
-    screen.getByRole('tab', { name: tr('safetyUi.information') }).getAttribute('aria-selected'),
   ).toBe('true');
 });

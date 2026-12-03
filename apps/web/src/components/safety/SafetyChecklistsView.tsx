@@ -39,6 +39,7 @@ import {
 import { CreateChecklistForm, ReportChecklistForm } from './ChecklistForms';
 import { ChecklistEvidence } from './ChecklistEvidence';
 import { localInput } from './safety-context';
+import { useIncidentOccurrence } from './use-incident-occurrence';
 const statuses = ['ASSIGNED', 'IN_PROGRESS', 'SUBMITTED', 'ACCEPTED', 'CANCELLED'];
 type Editor = {
   op: 'create' | 'submit' | 'record' | 'return' | 'cancel' | 'incident';
@@ -64,6 +65,7 @@ export function SafetyChecklistsView(
   const cache = useQueryClient();
 
   const safety = hasRole(p, 'SAFETY_OFFICER'),
+    manager = hasRole(p, 'SITE_MANAGER'),
     representative = hasRole(p, 'CONTRACTOR_REPRESENTATIVE');
   const [status, setStatus] = useState(''),
     [assignedTo, setAssignedTo] = useState(''),
@@ -212,6 +214,8 @@ export function SafetyChecklistsView(
       },
     });
   };
+  const canReport = current?.kind === 'INTERNAL' ? safety : representative;
+  const canReview = current?.kind === 'INTERNAL' ? manager : safety;
   const open = (next: Editor) => {
     mutation.reset();
     setRefreshed(false);
@@ -221,17 +225,17 @@ export function SafetyChecklistsView(
   const editorBlocked =
     !!editor &&
     (editor.op === 'submit'
-      ? !representative ||
+      ? !canReport ||
         !current ||
         current.assignedTo !== p.user.id ||
         current.status !== 'IN_PROGRESS'
       : editor.op === 'record' || editor.op === 'return'
-        ? !safety ||
+        ? !canReview ||
           !pending ||
           pending.id !== editor.submissionId ||
           pending.submittedBy === p.user.id
         : editor.op === 'cancel'
-          ? !safety || !current || !['ASSIGNED', 'IN_PROGRESS'].includes(current.status)
+          ? !canReview || !current || !['ASSIGNED', 'IN_PROGRESS'].includes(current.status)
           : false);
   const editorDisabled =
     editorBlocked ||
@@ -266,10 +270,10 @@ export function SafetyChecklistsView(
                 : tr('safety_workspace.safety_checklists')}
             </h2>
             <p className="mt-1 text-sm text-[var(--text-secondary)]">
-              {tr('safetyUi.safetyToContractor')}
+              {tr(manager ? 'safetyUi.managerToSafety' : 'safetyUi.safetyToContractor')}
             </p>
           </div>
-          {safety && (
+          {(safety || manager) && (
             <button
               className={primaryClass}
               onClick={() => {
@@ -362,8 +366,9 @@ export function SafetyChecklistsView(
               }}
             >
               <p className="text-xs font-semibold text-[var(--text-secondary)]">
-                {a.contractorName ?? tr('common.contractor_unavailable')} ·{' '}
-                {a.teamName ?? tr('safety_workspace.team_unavailable')}
+                {a.kind === 'INTERNAL'
+                  ? tr('checklistKind.internal')
+                  : `${a.contractorName ?? tr('common.contractor_unavailable')} · ${a.teamName ?? tr('safety_workspace.team_unavailable')}`}
               </p>
               <strong className="block break-words">{a.description}</strong>
               <StatusBadge
@@ -405,13 +410,15 @@ export function SafetyChecklistsView(
                   />
                 </div>
                 <p className="break-words text-sm text-[var(--text-secondary)]">
-                  {current.contractorName} · {current.teamName}
+                  {current.kind === 'INTERNAL'
+                    ? tr('checklistKind.internal')
+                    : `${current.contractorName} · ${current.teamName}`}
                 </p>
                 <p className="text-xs text-[var(--text-secondary)]">
                   {tr('safety_workspace.recorded_reports_do_not_grant_work_permission')}
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  {representative &&
+                  {canReport &&
                     current.assignedTo === p.user.id &&
                     current.status === 'ASSIGNED' && (
                       <button
@@ -422,7 +429,7 @@ export function SafetyChecklistsView(
                         {tr('safety_workspace.start_checklist')}
                       </button>
                     )}
-                  {representative &&
+                  {canReport &&
                     current.assignedTo === p.user.id &&
                     current.status === 'IN_PROGRESS' && (
                       <button
@@ -432,7 +439,7 @@ export function SafetyChecklistsView(
                         {tr('safety_workspace.report_checklist')}
                       </button>
                     )}
-                  {safety && pending && pending.submittedBy !== p.user.id && (
+                  {canReview && pending && pending.submittedBy !== p.user.id && (
                     <>
                       <button
                         className={primaryClass}
@@ -448,7 +455,7 @@ export function SafetyChecklistsView(
                       </button>
                     </>
                   )}
-                  {safety && ['ASSIGNED', 'IN_PROGRESS'].includes(current.status) && (
+                  {canReview && ['ASSIGNED', 'IN_PROGRESS'].includes(current.status) && (
                     <button
                       className={dangerClass}
                       onClick={() => open({ op: 'cancel', version: current.version })}
@@ -486,8 +493,12 @@ export function SafetyChecklistsView(
                       {' '}
                       <dl className="grid gap-3 text-sm sm:grid-cols-2">
                         {[
-                          [tr('common.contractor'), current.contractorName],
-                          [tr('labels.TEAM'), current.teamName],
+                          ...(current.kind === 'INTERNAL'
+                            ? [[tr('checklistKind.label'), tr('checklistKind.internal')]]
+                            : [
+                                [tr('common.contractor'), current.contractorName],
+                                [tr('labels.TEAM'), current.teamName],
+                              ]),
                           [tr('common.zone'), current.zoneName],
                           [tr('common.assigned_to'), current.assignedToName],
                         ].map(([name, value]) => (
@@ -691,6 +702,7 @@ export function SafetyChecklistsView(
             />
           ) : editor.op === 'incident' && current && editor.result && editor.submission ? (
             <IncidentFindingForm
+              p={p}
               current={current}
               result={editor.result}
               submission={editor.submission}
@@ -801,11 +813,21 @@ function ChecklistReport({
     <section
       className={cardClass + (submission.status === 'PENDING' ? ' border-[var(--accent)]' : '')}
     >
-      <p className="text-sm font-semibold">{tr('safetyUi.contractorReported')}</p>
+      <p className="text-sm font-semibold">
+        {tr(
+          current.kind === 'INTERNAL'
+            ? 'checklistKind.safetyReported'
+            : 'safetyUi.contractorReported',
+        )}
+      </p>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-bold">
           {submission.status === 'PENDING'
-            ? tr('safety_workspace.report_awaiting_safety')
+            ? tr(
+                current.kind === 'INTERNAL'
+                  ? 'checklistKind.awaitingManager'
+                  : 'safety_workspace.report_awaiting_safety',
+              )
             : tr('safety_workspace.handling_report')}
         </h3>
         <StatusBadge
@@ -887,12 +909,14 @@ function ChecklistReport({
   );
 }
 function IncidentFindingForm({
+  p,
   current,
   result,
   submission,
   pending,
   onSubmit,
 }: {
+  p: WorkflowProps;
   current: ChecklistDetailResponse;
   result: ChecklistResultResponse;
   submission: ChecklistSubmissionResponse;
@@ -901,11 +925,14 @@ function IncidentFindingForm({
 }) {
   useTranslation();
 
+  const occurrence = useIncidentOccurrence(p, [], true);
   const [confirmed, setConfirmed] = useState(false),
     item = current.items.find((i) => i.id === result.itemId);
   return (
     <CommandForm
       pending={pending}
+      disabled={occurrence.loading || !!occurrence.error}
+      validate={occurrence.validate}
       label={tr('common.create_incident')}
       onSubmit={(form) =>
         onSubmit({
@@ -926,6 +953,7 @@ function IncidentFindingForm({
         })
       }
     >
+      <RequestError error={occurrence.error} retry={() => void occurrence.clock.refetch()} />
       <p className="text-sm">
         {current.contractorName ?? tr('common.contractor_unavailable')} ·{' '}
         {current.teamName ?? tr('safety_workspace.team_unavailable')} ·{' '}
@@ -958,19 +986,24 @@ function IncidentFindingForm({
         name="occurredAt"
         label={tr('safety_workspace.occurred_at')}
         type="datetime-local"
+        step="any"
         required
         defaultValue={localInput(submission.submittedAt)}
       />
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={confirmed}
-          onChange={(e) => setConfirmed(e.target.checked)}
-        />
-        {tr('safety_workspace.i_have_verified_that_value1_is_responsible_for_this_finding', {
-          value1: current.contractorName ?? tr('safety_workspace.this_contractor'),
-        })}
-      </label>
+      {current.contractorId ? (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={confirmed}
+            onChange={(e) => setConfirmed(e.target.checked)}
+          />
+          {tr('safety_workspace.i_have_verified_that_value1_is_responsible_for_this_finding', {
+            value1: current.contractorName ?? tr('safety_workspace.this_contractor'),
+          })}
+        </label>
+      ) : (
+        <p className="text-sm">{tr('checklistKind.confirmResponsibility')}</p>
+      )}
       {confirmed && (
         <Field
           name="reason"

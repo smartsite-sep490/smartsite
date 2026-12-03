@@ -1,6 +1,32 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { SmartSiteManagementClient } from '../src/index';
 afterEach(() => vi.unstubAllGlobals());
+it('incident creation keeps JSON compatibility and wraps only multipart photo commands', async () => {
+  const fetch = vi.fn<(url: unknown, init: RequestInit) => Promise<Response>>(
+    async () =>
+      new Response(JSON.stringify({ resource: { id: 'incident' }, replayed: false }), {
+        headers: { 'content-type': 'application/json' },
+      }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const client = new SmartSiteManagementClient('https://api.example.test');
+  const input = {
+    commandId: 'command',
+    title: 'Loose cable',
+    description: 'Needs repair',
+    severity: 'LOW' as const,
+    occurredAt: '2026-12-03T01:02:03.456Z',
+    alertIds: [],
+  };
+  await client.createIncident('token', 'site', input);
+  expect(JSON.parse(String(fetch.mock.calls[0]![1].body))).toEqual(input);
+  const file = new File(['synthetic JPEG'], 'initial.jpg', { type: 'image/jpeg' });
+  await client.createIncident('token', 'site', input, undefined, file);
+  const form = fetch.mock.calls[1]![1].body as FormData;
+  expect(JSON.parse(String(form.get('command')))).toEqual(input);
+  expect(form.getAll('file')).toHaveLength(1);
+  expect(form.get('occurredAt')).toBeNull();
+});
 it('downloads checklist PNG/PDF while legacy evidence stays JPEG-only', async () => {
   const fetch = vi.fn(
     async () => new Response('synthetic', { headers: { 'content-type': 'application/pdf' } }),

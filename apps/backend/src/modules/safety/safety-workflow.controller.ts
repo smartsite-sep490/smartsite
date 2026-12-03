@@ -25,14 +25,12 @@ import {
   CorrectResponsibilityDto,
   ConfirmResponsibilityDto,
   TransferActionDto,
-  CreateIncidentDto,
   LinkAlertsDto,
   AssignActionDto,
   SubmitResultDto,
   ReviewSubmissionDto,
   ReasonCommandDto,
   ReopenIncidentDto,
-  CreateSafetyTaskDto,
   VersionCommandDto,
 } from './safety-workflow.commands.js';
 import type { AuthenticatedRequest } from '../auth/auth.service.js';
@@ -64,6 +62,12 @@ export class SafetyWorkflowController {
     private readonly alerts: SafetyAlertQueryService,
     private readonly cameraEvidence: SafetyAlertEvidenceService,
   ) {}
+  @Get('safety-server-time')
+  @ApiTags('Safety Lookups')
+  @Header('Cache-Control', 'private, no-store')
+  async serverTime(@Req() req: AuthenticatedRequest, @Param('siteId') siteId: string) {
+    return this.workflow.serverTime(siteId, req.user!.id);
+  }
   @Header('Cache-Control', 'private, no-store')
   @ApiTags('Safety Lookups')
   @Get('safety-assignees')
@@ -195,12 +199,45 @@ export class SafetyWorkflowController {
   @Header('Cache-Control', 'private, no-store')
   @ApiTags('Incidents')
   @Post('incidents')
+  @ApiConsumes('application/json', 'multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        command: {
+          type: 'string',
+          description: 'CreateIncidentCommand JSON; omit this wrapper for application/json',
+        },
+        file: {
+          type: 'string',
+          format: 'binary',
+          description: 'Optional initial JPEG, at most 1 MiB',
+        },
+      },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_SAFETY_UPLOAD, files: 1, fields: 1, fieldSize: 65536, parts: 2 },
+    }),
+  )
   createIncident(
     @Req() req: AuthenticatedRequest,
     @Param('siteId') siteId: string,
-    @Body() body: CreateIncidentDto,
+    @Body() body: Record<string, unknown>,
+    @UploadedFile() file?: SafetyUpload,
   ) {
-    return this.workflow.createIncident(siteId, req.user!.id, body);
+    let input: unknown = body;
+    if (String(req.headers['content-type'] ?? '').startsWith('multipart/form-data')) {
+      if (Object.keys(body).length !== 1 || typeof body.command !== 'string')
+        invalid('An incident command JSON field is required');
+      try {
+        input = JSON.parse(body.command);
+      } catch {
+        invalid('Invalid incident command JSON');
+      }
+    }
+    return this.workflow.createIncident(siteId, req.user!.id, input, file);
   }
   @Header('Cache-Control', 'private, no-store')
   @ApiTags('Incidents')
@@ -387,100 +424,6 @@ export class SafetyWorkflowController {
     });
   }
   @Header('Cache-Control', 'private, no-store')
-  @ApiTags('Safety Tasks')
-  @Get('safety-tasks')
-  tasks(
-    @Req() req: AuthenticatedRequest,
-    @Param('siteId') siteId: string,
-    @Query('offset') offset?: string,
-    @Query('limit') limit?: string,
-    @Query('status') status?: string,
-    @Query('assignedTo') assignedTo?: string,
-  ) {
-    const page = pagination(offset, limit);
-    return this.workflow.listTasks(
-      siteId,
-      req.user!.id,
-      page.offset,
-      page.limit,
-      status,
-      assignedTo,
-    );
-  }
-  @Header('Cache-Control', 'private, no-store')
-  @ApiTags('Safety Tasks')
-  @Post('safety-tasks')
-  createTask(
-    @Req() req: AuthenticatedRequest,
-    @Param('siteId') siteId: string,
-    @Body() body: CreateSafetyTaskDto,
-  ) {
-    return this.workflow.createTask(siteId, req.user!.id, body);
-  }
-  @Header('Cache-Control', 'private, no-store')
-  @ApiTags('Safety Tasks')
-  @Get('safety-tasks/:id')
-  task(@Req() req: AuthenticatedRequest, @Param('siteId') siteId: string, @Param('id') id: string) {
-    return this.workflow.getTask(siteId, id, req.user!.id);
-  }
-  @Header('Cache-Control', 'private, no-store')
-  @ApiTags('Safety Tasks')
-  @Post('safety-tasks/:id/submissions')
-  @ApiConsumes('multipart/form-data')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      required: ['commandId', 'expectedVersion', 'resultDescription'],
-      properties: {
-        commandId: { type: 'string', format: 'uuid' },
-        expectedVersion: { type: 'integer', minimum: 1 },
-        resultDescription: { type: 'string', minLength: 1, maxLength: 10000 },
-        file: { type: 'string', format: 'binary', description: 'Optional JPEG, at most 1 MiB' },
-      },
-    },
-  })
-  @ApiResponse({
-    status: 409,
-    description: 'Stale version, command collision or invalid transition; reload before retrying',
-  })
-  @ApiResponse({ status: 413, description: 'Image exceeds 1 MiB' })
-  @ApiResponse({ status: 415, description: 'JPEG MIME/signature required' })
-  @ApiResponse({ status: 503, description: 'Private storage unavailable' })
-  @UseInterceptors(
-    FileInterceptor('file', {
-      limits: { fileSize: MAX_SAFETY_UPLOAD, files: 1, fields: 3, fieldSize: 12000, parts: 4 },
-    }),
-  )
-  submitTask(
-    @Req() req: AuthenticatedRequest,
-    @Param('siteId') siteId: string,
-    @Param('id') id: string,
-    @Body() body: SubmitResultDto,
-    @UploadedFile() file?: SafetyUpload,
-  ) {
-    return this.workflow.taskCommand(siteId, id, req.user!.id, 'submit', body, file);
-  }
-  @Header('Cache-Control', 'private, no-store')
-  @ApiTags('Safety Tasks')
-  @Post('safety-tasks/:id/:operation')
-  taskCommand(
-    @Req() req: AuthenticatedRequest,
-    @Param('siteId') siteId: string,
-    @Param('id') id: string,
-    @Param('operation') operation: string,
-    @Body() body: unknown,
-  ) {
-    if (!['start', 'verify', 'return', 'cancel'].includes(operation))
-      return invalid('Invalid task command');
-    return this.workflow.taskCommand(
-      siteId,
-      id,
-      req.user!.id,
-      operation as 'start' | 'verify' | 'return' | 'cancel',
-      body,
-    );
-  }
-  @Header('Cache-Control', 'private, no-store')
   @ApiTags('Safety Evidence')
   @Get(':type/:id/evidence/:evidenceId')
   @Header('X-Content-Type-Options', 'nosniff')
@@ -491,14 +434,8 @@ export class SafetyWorkflowController {
     @Param('id') id: string,
     @Param('evidenceId') evidenceId: string,
   ) {
-    if (type !== 'incidents' && type !== 'safety-tasks') missing();
-    const bytes = await this.workflow.evidence(
-      siteId,
-      id,
-      req.user!.id,
-      type === 'incidents' ? 'INCIDENT' : 'SAFETY_TASK',
-      evidenceId,
-    );
+    if (type !== 'incidents') missing();
+    const bytes = await this.workflow.evidence(siteId, id, req.user!.id, evidenceId);
     return new StreamableFile(bytes, { type: 'image/jpeg', length: bytes.length });
   }
 }

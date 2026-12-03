@@ -1,3 +1,5 @@
+import { RetireLegacySafetyTasks1796256000001 } from './migrations/1796256000001-RetireLegacySafetyTasks.js';
+import { SafetyIncidentChecklist1796256000000 } from './migrations/1796256000000-SafetyIncidentChecklist.js';
 import { PhysicalSourceAssignment1795824000002 } from './migrations/1795824000002-PhysicalSourceAssignment.js';
 import { CameraBrowserReaderAssignment1795824000001 } from './migrations/1795824000001-CameraBrowserReaderAssignment.js';
 import { ChecklistInspectionTiming1795900000000 } from './migrations/1795900000000-ChecklistInspectionTiming.js';
@@ -102,6 +104,8 @@ import { MissingRollCallAbsence1795651200004 } from './migrations/1795651200004-
 
 // General application registration; reviewed MF06 profile migrations remain in their pinned profile.
 export const MIGRATIONS = [
+  RetireLegacySafetyTasks1796256000001,
+  SafetyIncidentChecklist1796256000000,
   ChecklistInspectionTiming1795900000000,
   PhysicalSourceAssignment1795824000002,
   CameraBrowserReaderAssignment1795824000001,
