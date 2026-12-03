@@ -40,6 +40,8 @@ import {
   NotContains,
 } from 'class-validator';
 import { DataSource, type EntityManager } from 'typeorm';
+import { databaseErrorCode } from '../../common/database-errors.js';
+import { PublicHttpException } from '../../common/http/public-http-exception.js';
 import {
   command,
   conflict,
@@ -381,9 +383,27 @@ export class CameraConfigurationService {
     credential: AssignedConfigurationCredential,
     hosts: readonly { id: string; siteIds: readonly string[] }[],
   ) {
-    return this.dataSource.transaction('REPEATABLE READ', async (manager) => {
-      await requireAssignedConfigurationAuthority(manager, credential, hosts);
-      return readCurrentCameraPolicyBundle(manager, credential.cameraId);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        return await this.dataSource.transaction('REPEATABLE READ', async (manager) => {
+          await requireAssignedConfigurationAuthority(manager, credential, hosts);
+          return readCurrentCameraPolicyBundle(manager, credential.cameraId);
+        });
+      } catch (error) {
+        if (error instanceof PublicHttpException || databaseErrorCode(error) !== '40001') {
+          throw error;
+        }
+        if (attempt === 3) {
+          throw new PublicHttpException(503, {
+            code: 'SERVICE_UNAVAILABLE',
+            message: 'Issued camera policy configuration is unavailable',
+          });
+        }
+      }
+    }
+    throw new PublicHttpException(503, {
+      code: 'SERVICE_UNAVAILABLE',
+      message: 'Issued camera policy configuration is unavailable',
     });
   }
   async acknowledgeConfigurationForCamera(
