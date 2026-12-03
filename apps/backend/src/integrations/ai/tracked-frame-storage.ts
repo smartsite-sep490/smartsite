@@ -158,6 +158,7 @@ export class TrackedFramePrototypeStore {
     const rows = await manager.query<StoredRow[]>(
       `SELECT ${columns} FROM ai_observation_event
       WHERE resolved_camera_id=$1 AND tracking_generation_id=$2 AND stream_session_id=$3
+        AND tracking_scope_sha256 IS NOT NULL
         AND (tracking_frame_id=$4 OR tracking_source_sequence=$5) ORDER BY tracking_part_index LIMIT 1025 FOR UPDATE`,
       [...sourceKey, part.frameId, part.sequenceNumber],
     );
