@@ -27,6 +27,28 @@ const policy = (wireVersion: string, recoveryOverrides?: Record<string, unknown>
     maxRecipients: 8,
   });
 
+test('request-driven recovery is explicit and cannot silently disable autonomous source-gap resume', () => {
+  assert.equal(trackedRuntimePolicyEnvironment.parse(policy('1.7.0')).recovery.mode, undefined);
+  assert.equal(
+    trackedRuntimePolicyEnvironment.parse(policy('1.7.0', { mode: 'REQUEST_DRIVEN' })).recovery
+      .mode,
+    'REQUEST_DRIVEN',
+  );
+  assert.equal(
+    trackedRuntimePolicyEnvironment.safeParse(policy('1.7.0', { mode: 'unknown' })).success,
+    false,
+  );
+  assert.equal(
+    trackedRuntimePolicyEnvironment.safeParse(
+      policy('1.7.0', {
+        mode: 'REQUEST_DRIVEN',
+        automaticResume: { hostId: 'local-ai', minPersistentMs: 2000, maxStarts: 3 },
+      }),
+    ).success,
+    false,
+  );
+});
+
 test('explicit v1.8 Mask runtime policy preserves older versions and rejects unknown versions', () => {
   assert.equal(trackedRuntimePolicyEnvironment.parse(policy('1.6.0')).profile.wireVersion, '1.6.0');
   const parsedV17 = trackedRuntimePolicyEnvironment.parse(policy('1.7.0'));

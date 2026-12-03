@@ -107,6 +107,17 @@ export class TrackedFrameAdmission {
     return source.transaction((manager) => this.processInTransaction(manager, key, { secret }));
   }
 
+  /** Existing admission, bounded for a producer command while request CPU is allocated. */
+  processRequest(source: DataSource, key: TrackedFrameKey, secret: string) {
+    if (!Object.values(key).every((value) => uuid.test(value)))
+      throw new Error('Invalid stored frame key');
+    return source.transaction(async (manager) => {
+      await manager.query("SET LOCAL lock_timeout='1500ms'");
+      await manager.query("SET LOCAL statement_timeout='1800ms'");
+      return this.processInTransaction(manager, key, { secret, allowMissing: true });
+    });
+  }
+
   /** Read the persisted seal for a live producer without advancing frame state. */
   async readSealed(source: DataSource, key: TrackedFrameKey, secret: string) {
     if (!Object.values(key).every((value) => uuid.test(value)))
@@ -141,11 +152,19 @@ export class TrackedFrameAdmission {
     return scope;
   }
 
-  async recoverCurrent(source: DataSource, cameraId: string, limit: number, signal?: AbortSignal) {
+  async recoverCurrent(
+    source: DataSource,
+    cameraId: string,
+    limit: number,
+    signal?: AbortSignal,
+    requestBound = false,
+  ) {
     if (!Number.isSafeInteger(limit) || limit < 1)
       throw new Error('Invalid tracked frame recovery scope');
     const scope = await this.readCurrentScope(source, cameraId);
-    return scope && !signal?.aborted ? this.recoverPending(source, scope, limit, signal) : [];
+    return scope && !signal?.aborted
+      ? this.recoverPending(source, scope, limit, signal, requestBound)
+      : [];
   }
 
   /** Server-owned batch for an issued generation/session, including after restart. */
@@ -154,6 +173,7 @@ export class TrackedFrameAdmission {
     scope: TrackedRecoveryScope,
     limit: number,
     signal?: AbortSignal,
+    requestBound = false,
   ) {
     const { cameraId, generationId, streamSessionId } = scope;
     const sourceKey = [cameraId, generationId, streamSessionId];
@@ -172,9 +192,13 @@ export class TrackedFrameAdmission {
       if (signal?.aborted) break;
       // Admission rechecks every candidate under its original camera/frame locks.
       const key = { cameraId, generationId, streamSessionId, frameId };
-      const result = await source.transaction((manager) =>
-        this.processInTransaction(manager, key, 'stored'),
-      );
+      const result = await source.transaction(async (manager) => {
+        if (requestBound) {
+          await manager.query("SET LOCAL lock_timeout='1500ms'");
+          await manager.query("SET LOCAL statement_timeout='1800ms'");
+        }
+        return this.processInTransaction(manager, key, 'stored');
+      });
       recovered.push(
         result.kind === 'PENDING_PREDECESSOR'
           ? { frameId, kind: result.kind, reason: result.reason }
@@ -197,14 +221,15 @@ export class TrackedFrameAdmission {
   private async processInTransaction(
     manager: EntityManager,
     key: TrackedFrameKey,
-    authentication: { secret: string; readOnly?: true } | 'stored',
+    authentication: { secret: string; readOnly?: true; allowMissing?: true } | 'stored',
   ) {
     const cameras = await manager.query('SELECT id FROM camera WHERE id=$1 FOR UPDATE', [
       key.cameraId,
     ]);
     const readOnly = authentication !== 'stored' && authentication.readOnly === true;
     if (!cameras.length) {
-      if (readOnly) return { kind: 'NOT_FOUND' as const };
+      if (readOnly || (authentication !== 'stored' && authentication.allowMissing))
+        return { kind: 'NOT_FOUND' as const };
       unavailable();
     }
     const sourceKey = [key.cameraId, key.generationId, key.streamSessionId];

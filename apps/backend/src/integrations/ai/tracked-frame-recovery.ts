@@ -30,6 +30,7 @@ function matchesSource(scope: TrackedRecoveryScope, current?: TrackedRecoverySco
 }
 
 interface TrackedRecoveryOptions {
+  mode?: 'TIMER' | 'REQUEST_DRIVEN';
   cameraIds: readonly string[];
   resolveCameraIds?: () => Promise<readonly string[]>;
   intervalMs: number;
@@ -45,6 +46,11 @@ export class TrackedFrameRecovery implements OnApplicationBootstrap, OnModuleDes
   private active?: Promise<void>;
   private timer?: ReturnType<typeof setTimeout>;
   private readonly shutdown = new AbortController();
+  private readonly requestProgress = new Map<string, Promise<void>>();
+
+  get isRequestDriven(): boolean {
+    return this.options.mode === 'REQUEST_DRIVEN';
+  }
 
   constructor(
     private readonly source: DataSource,
@@ -53,6 +59,8 @@ export class TrackedFrameRecovery implements OnApplicationBootstrap, OnModuleDes
   ) {
     const { cameraIds, intervalMs, maxFramesPerCamera, sourceGap } = options;
     if (
+      (options.mode !== undefined && !['TIMER', 'REQUEST_DRIVEN'].includes(options.mode)) ||
+      (options.mode === 'REQUEST_DRIVEN' && sourceGap !== undefined) ||
       !cameraIds.length ||
       cameraIds.some((id) => !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) ||
       !Number.isSafeInteger(intervalMs) ||
@@ -67,6 +75,7 @@ export class TrackedFrameRecovery implements OnApplicationBootstrap, OnModuleDes
     )
       throw new Error('Invalid tracked recovery options');
     this.options = {
+      mode: options.mode,
       cameraIds: [...new Set(cameraIds)],
       intervalMs,
       maxFramesPerCamera,
@@ -76,6 +85,7 @@ export class TrackedFrameRecovery implements OnApplicationBootstrap, OnModuleDes
   }
 
   onApplicationBootstrap() {
+    if (this.options.mode === 'REQUEST_DRIVEN') return;
     if (!this.active && !this.timer && !this.shutdown.signal.aborted) this.run();
   }
 
@@ -83,7 +93,44 @@ export class TrackedFrameRecovery implements OnApplicationBootstrap, OnModuleDes
     this.shutdown.abort();
     clearTimeout(this.timer);
     await this.active;
+    await Promise.allSettled(this.requestProgress.values());
     this.gapStates.clear();
+  }
+
+  /** Caller must first authenticate the current producer for this exact camera. */
+  progressCamera(scope: TrackedRecoveryScope): Promise<void> {
+    const { cameraId } = scope;
+    if (
+      this.options.mode !== 'REQUEST_DRIVEN' ||
+      !validRecoveryCameraScope([cameraId, scope.generationId, scope.streamSessionId])
+    )
+      throw new Error('Request-driven camera recovery is unavailable');
+    const key = [scope.cameraId, scope.generationId, scope.streamSessionId].join(':');
+    const existing = this.requestProgress.get(key);
+    if (existing) return existing;
+    const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(5000)]);
+    const work = (async () => {
+      if (signal.aborted) return;
+      await expireTrackedPending(
+        this.source,
+        [cameraId],
+        Math.min(this.options.maxFramesPerCamera, 2),
+        signal,
+        true,
+      );
+      if (signal.aborted) return;
+      await this.admission.recoverPending(
+        this.source,
+        scope,
+        Math.min(this.options.maxFramesPerCamera, 2),
+        signal,
+        true,
+      );
+    })().finally(() => {
+      this.requestProgress.delete(key);
+    });
+    this.requestProgress.set(key, work);
+    return work;
   }
 
   private run() {

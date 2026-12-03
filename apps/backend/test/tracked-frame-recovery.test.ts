@@ -13,6 +13,24 @@ const frames = [
   { frameId: 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee', sequence: '2' },
 ];
 
+test('request-driven recovery starts no detached database work', async () => {
+  let reads = 0;
+  const recovery = new TrackedFrameRecovery(
+    {
+      async query() {
+        reads++;
+        return [];
+      },
+    } as unknown as DataSource,
+    {} as TrackedFrameAdmission,
+    { cameraIds: [cameraId], intervalMs: 1, maxFramesPerCamera: 1, mode: 'REQUEST_DRIVEN' },
+  );
+  recovery.onApplicationBootstrap();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(reads, 0);
+  await recovery.onModuleDestroy();
+});
+
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {
