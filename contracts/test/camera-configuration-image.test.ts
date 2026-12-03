@@ -183,4 +183,59 @@ describe('purpose-specific camera configuration image', () => {
       }),
     );
   });
+
+  it('accepts optional native sourceWidth/sourceHeight provenance for downscaled high-res frames and rejects spoofed ratios', () => {
+    const jpeg1280x720 = Buffer.from([
+      255, 216, 255, 192, 0, 17, 8, 2, 208, 5, 0, 3, 1, 17, 0, 2, 17, 0, 3, 17, 0, 255, 217,
+    ]);
+    const hdSource = () => ({
+      ...source(),
+      frame: {
+        ...source().frame,
+        width: 1280,
+        height: 720,
+        sourceWidth: 1920,
+        sourceHeight: 1080,
+        imageDataUrl: `data:image/jpeg;base64,${jpeg1280x720.toString('base64')}`,
+      },
+    });
+    assert.deepEqual(parse(sourceParser, hdSource()), hdSource());
+
+    const uhdSource = {
+      ...hdSource(),
+      frame: { ...hdSource().frame, sourceWidth: 3840, sourceHeight: 2160 },
+    };
+    assert.deepEqual(parse(sourceParser, uhdSource), uhdSource);
+
+    // Equal <=1280 explicit provenance is valid.
+    const smallExplicit = {
+      ...source(),
+      frame: { ...source().frame, sourceWidth: 120, sourceHeight: 80 },
+    };
+    assert.deepEqual(parse(sourceParser, smallExplicit), smallExplicit);
+
+    for (const invalidDelta of [
+      { sourceWidth: 1920 }, // half-pair
+      { sourceHeight: 1080 }, // half-pair
+      { sourceWidth: 1920, sourceHeight: 1080, width: 1280, height: 1080 }, // wrong aspect
+      { sourceWidth: 1920, sourceHeight: 1080, width: 640, height: 360 }, // not max-1280 thumbnail
+      { sourceWidth: 640, sourceHeight: 480, width: 120, height: 80 }, // shrunk when <=1280
+      { sourceWidth: 4097, sourceHeight: 4097 }, // exceeds 16_777_216 px
+      { sourceWidth: 8193, sourceHeight: 1080 }, // exceeds 8192 side
+      { sourceWidth: 1920.5, sourceHeight: 1080 },
+      { sourceWidth: undefined, sourceHeight: undefined },
+    ]) {
+      const brokenFrame: Record<string, unknown> = {
+        ...hdSource().frame,
+        ...invalidDelta,
+      };
+      if (!('sourceWidth' in invalidDelta) && 'sourceHeight' in invalidDelta) {
+        delete brokenFrame.sourceWidth;
+      }
+      if (!('sourceHeight' in invalidDelta) && 'sourceWidth' in invalidDelta) {
+        delete brokenFrame.sourceHeight;
+      }
+      assert.throws(() => parse(sourceParser, { ...hdSource(), frame: brokenFrame }));
+    }
+  });
 });

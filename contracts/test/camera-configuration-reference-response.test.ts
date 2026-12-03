@@ -172,4 +172,41 @@ describe('camera configuration reference response contract', () => {
       );
     }
   });
+
+  it('requires image and reference native sourceWidth/sourceHeight provenance to match', () => {
+    const parse = requireParser();
+    const jpeg1280x720 = Buffer.from([
+      255, 216, 255, 192, 0, 17, 8, 2, 208, 5, 0, 3, 1, 17, 0, 2, 17, 0, 3, 17, 0, 255, 217,
+    ]);
+    const hdEnvelope = () => ({
+      image: {
+        ...validImage(),
+        frame: {
+          ...validImage().frame,
+          width: 1280,
+          height: 720,
+          sourceWidth: 1920,
+          sourceHeight: 1080,
+          imageDataUrl: `data:image/jpeg;base64,${jpeg1280x720.toString('base64')}`,
+        },
+      },
+      reference: {
+        ...validReference(),
+        width: 1280,
+        height: 720,
+        sourceWidth: 1920,
+        sourceHeight: 1080,
+      },
+      viewValidity: 'UNCONFIRMED' as const,
+    });
+    assert.deepEqual(parse(hdEnvelope()), hdEnvelope());
+    const missingRefSource = hdEnvelope();
+    delete (missingRefSource.reference as Record<string, unknown>).sourceWidth;
+    delete (missingRefSource.reference as Record<string, unknown>).sourceHeight;
+    assert.throws(() => parse(missingRefSource));
+    const mismatchedSource = hdEnvelope();
+    mismatchedSource.reference.sourceWidth = 3840;
+    mismatchedSource.reference.sourceHeight = 2160;
+    assert.throws(() => parse(mismatchedSource));
+  });
 });
