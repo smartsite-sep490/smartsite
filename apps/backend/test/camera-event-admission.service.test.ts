@@ -278,6 +278,33 @@ test('recheckStoredTracked preserves LIVE when original receipt aged past 60s bu
   assert.equal(ingress.classification, 'REVIEW_ONLY');
 });
 
+test('authenticated stored producer requires a fresh same-binding ACK and cannot promote stored review-only evidence', async () => {
+  const cases: Array<[string, (state: FixtureState) => void, 'LIVE' | 'REVIEW_ONLY']> = [
+    ['fresh same-binding acknowledgement', () => {}, 'LIVE'],
+    ['missing latest acknowledgement', (s) => (s.latestReceipt = null), 'REVIEW_ONLY'],
+    ['stale latest acknowledgement', (s) => (s.now = new Date(BASE_TIME + 95_001)), 'REVIEW_ONLY'],
+    ['different view', (s) => (s.latestReceipt!.viewRevision = '2'), 'REVIEW_ONLY'],
+    ['different bundle', (s) => (s.latestReceipt!.bundleSha256 = 'f'.repeat(64)), 'REVIEW_ONLY'],
+    ['rejected acknowledgement', (s) => (s.latestReceipt!.outcome = 'REJECTED'), 'REVIEW_ONLY'],
+    ['originally review-only', (s) => (s.storedClassification = 'REVIEW_ONLY'), 'REVIEW_ONLY'],
+  ];
+  for (const [name, mutate, expected] of cases) {
+    const f = createFixture();
+    mutate(f.state);
+    const result = await f.service.authenticateStoredTracked(
+      f.manager,
+      f.context,
+      SECRET,
+      f.witness,
+      CAMERA_EXTERNAL_ID,
+      [CAMERA_ID],
+      f.capturedAt,
+      1000,
+    );
+    assert.equal(result.classification, expected, name);
+  }
+});
+
 test('recheckStoredTracked refuses promotion of originally REVIEW_ONLY stored rows and enforces 60s freshness without TTL expansion', async () => {
   const originallyReview = createFixture({ storedClassification: 'REVIEW_ONLY' });
   const r1 = await originallyReview.service.recheckStoredTracked(

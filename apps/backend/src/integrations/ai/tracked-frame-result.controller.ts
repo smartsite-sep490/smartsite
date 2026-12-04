@@ -59,6 +59,11 @@ export class TrackedFrameResultController {
       if (result.kind === 'NOT_FOUND') missing();
       if (result.kind === 'PENDING_PARTS' || result.kind === 'PENDING_PREDECESSOR')
         await this.recovery.progressCamera(key);
+      if (result.kind === 'REVIEW_ONLY')
+        return {
+          kind: 'TRACKED_FRAME_CHECKED' as const,
+          frame: { status: 'REVIEW_ONLY' as const },
+        };
       return { kind: 'TRACKED_FRAME_CHECKED' as const };
     } catch (error) {
       if (error instanceof PublicHttpException && error.getStatus() === 401) missing();

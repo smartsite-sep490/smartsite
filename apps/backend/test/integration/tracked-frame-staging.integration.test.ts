@@ -401,6 +401,29 @@ test('prototype raw multipart staging remains separate from admitted frame/episo
           auth.recheckStored(m, liveEvent, oldContext, liveEvent.eventId),
         );
         assert.equal(recheckedLive.classification, 'LIVE');
+        const producerRechecked = await db.transaction((m) =>
+          auth.authenticateStored(m, liveEvent, oldContext, liveEvent.eventId, f.generation.secret),
+        );
+        assert.equal(producerRechecked.classification, 'LIVE');
+        await assert.rejects(
+          db.transaction((m) =>
+            auth.authenticateStored(m, liveEvent, oldContext, liveEvent.eventId, 'z'.repeat(43)),
+          ),
+          status(401),
+        );
+        const unstoredId = randomUUID();
+        await assert.rejects(
+          db.transaction((m) =>
+            auth.authenticateStored(
+              m,
+              { ...liveEvent, eventId: unstoredId },
+              oldContext,
+              unstoredId,
+              f.generation.secret,
+            ),
+          ),
+          status(401),
+        );
 
         // Ordinary ingress with aged receipt remains REVIEW_ONLY even with newer ACK.
         const ordinaryIngress = await db.transaction((m) =>
@@ -420,6 +443,20 @@ test('prototype raw multipart staging remains separate from admitted frame/episo
           auth.recheckStored(m, reviewEvent, oldContext, reviewEvent.eventId),
         );
         assert.equal(recheckedReview.classification, 'REVIEW_ONLY');
+        assert.equal(
+          (
+            await db.transaction((m) =>
+              auth.authenticateStored(
+                m,
+                reviewEvent,
+                oldContext,
+                reviewEvent.eventId,
+                f.generation.secret,
+              ),
+            )
+          ).classification,
+          'REVIEW_ONLY',
+        );
 
         // Revoked generation fails closed with 401.
         await revokeCameraWorkerGeneration(
@@ -430,6 +467,18 @@ test('prototype raw multipart staging remains separate from admitted frame/episo
         );
         await assert.rejects(
           db.transaction((m) => auth.recheckStored(m, liveEvent, oldContext, liveEvent.eventId)),
+          status(401),
+        );
+        await assert.rejects(
+          db.transaction((m) =>
+            auth.authenticateStored(
+              m,
+              liveEvent,
+              oldContext,
+              liveEvent.eventId,
+              f.generation.secret,
+            ),
+          ),
           status(401),
         );
       },
