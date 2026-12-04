@@ -11,6 +11,10 @@ import { Button } from '../ui';
 import { EpisodeEvidence } from './EpisodeEvidence';
 import { EpisodeRequestIdentificationLink } from './EpisodeRequestIdentificationLink';
 import { EpisodeWorkflowLinks } from './EpisodeWorkflowLinks';
+import {
+  buildMultiAlertIncidentHref,
+  eligibleConfirmedAlertIds,
+} from './tracked-episode-finding-link';
 
 type EpisodeInboxRow = SafetyEpisodeInboxPage['items'][number];
 
@@ -269,6 +273,8 @@ export function EpisodeLocalDetailSection({
   renderRevisionAction,
 }: EpisodeLocalDetailSectionProps) {
   const { t } = useTranslation();
+  const eligibleConfirmedIds = eligibleConfirmedAlertIds(episode.findings);
+  const createMultiIncidentHref = buildMultiAlertIncidentHref(episode.siteId, eligibleConfirmedIds);
 
   return (
     <>
@@ -312,6 +318,17 @@ export function EpisodeLocalDetailSection({
           );
         })}
       </ul>
+      {createMultiIncidentHref && (
+        <div className="flex justify-end">
+          <Link
+            to={createMultiIncidentHref}
+            data-testid="episode-local-create-incident-cta"
+            className="inline-flex items-center rounded-lg bg-[var(--action-primary)] px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--action-primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+          >
+            {t('episodes.createIncidentFromConfirmed', { count: eligibleConfirmedIds.length })}
+          </Link>
+        </div>
+      )}
       <EpisodeEvidence
         key={episode.id}
         apiUrl={apiUrl}

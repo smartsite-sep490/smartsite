@@ -252,6 +252,7 @@ export class SafetyEpisodeQueryService {
         status: alert.status,
         alertRevision: alert.revision,
         zoneId: alert.zoneId,
+        incidentId: alert.incidentId ?? null,
         evidenceRefs: refs,
       })),
       workflowLinks: snapshot.workflowLinks,

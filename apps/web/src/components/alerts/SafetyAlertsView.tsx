@@ -41,6 +41,7 @@ export interface SafetyAlertsViewProps {
   onSignOut?: () => void;
   initialSiteId?: string;
   initialAlertId?: string;
+  initialAlertIds?: readonly string[];
   initialIncidentId?: string;
   initialChecklistId?: string;
   initialActionId?: string;
@@ -186,6 +187,7 @@ export function SafetyAlertsView({
   onSignOut,
   initialSiteId,
   initialAlertId,
+  initialAlertIds,
   initialIncidentId,
   initialChecklistId,
   initialActionId,
@@ -202,7 +204,7 @@ export function SafetyAlertsView({
     view ??
       (initialDocumentWorkerId
         ? 'Documents'
-        : initialIncidentId
+        : initialIncidentId || (initialAlertIds && initialAlertIds.length > 0)
           ? 'Incidents'
           : initialChecklistId
             ? 'Checklists'
@@ -247,6 +249,24 @@ export function SafetyAlertsView({
     }
   }
   const [incidentSourceAlert, setIncidentSourceAlert] = useState('');
+  const [incidentSourceAlertIds, setIncidentSourceAlertIds] = useState<string[]>(() =>
+    initialAlertIds?.length ? [...initialAlertIds] : [],
+  );
+  const initialAlertIdsKey = (initialAlertIds ?? []).join(',');
+  const [previousInitialAlertIdsKey, setPreviousInitialAlertIdsKey] = useState(initialAlertIdsKey);
+  if (previousInitialAlertIdsKey !== initialAlertIdsKey) {
+    setPreviousInitialAlertIdsKey(initialAlertIdsKey);
+    const nextAlertIds = initialAlertIds?.length ? [...initialAlertIds] : [];
+    setIncidentSourceAlertIds(nextAlertIds);
+    if (nextAlertIds.length > 0) {
+      setCreatedIncidentId('');
+      setRelatedAlertFilter(undefined);
+      setRelatedChecklistFilter(undefined);
+      setIncidentReturn(undefined);
+      setIncidentSourceAlert('');
+      setWorkspaceTab('Incidents');
+    }
+  }
   const alertPanelId = useId();
   const [alertDetailTab, setAlertDetailTab] = useState('review');
   const alertDetailScroll = useRef<HTMLDivElement>(null);
@@ -361,6 +381,7 @@ export function SafetyAlertsView({
       setSession(result);
       setSessionScope(freshScope);
       setIncidentSourceAlert('');
+      setIncidentSourceAlertIds([]);
       setPassword('');
       // Do not retain LoginResponse in TanStack mutation data because it contains the access token.
     },
@@ -442,6 +463,7 @@ export function SafetyAlertsView({
       setRequestedAlertId(initialAlertId ?? '');
       setMobileAlertDetail(!!initialAlertId);
       setIncidentSourceAlert('');
+      setIncidentSourceAlertIds(initialAlertIds?.length ? [...initialAlertIds] : []);
     }
     setRequestedSiteId(initialSiteId ?? '');
   }
@@ -597,6 +619,7 @@ export function SafetyAlertsView({
     setSession(null);
     setSessionScope('');
     setIncidentSourceAlert('');
+    setIncidentSourceAlertIds([]);
     setRequestedSiteId('');
     setRequestedAlertId('');
     setOffset(0);
@@ -674,6 +697,7 @@ export function SafetyAlertsView({
             onSiteChange?.(event.target.value);
             setMobileAlertDetail(false);
             setIncidentSourceAlert('');
+            setIncidentSourceAlertIds([]);
             setRequestedAlertId('');
             setOffset(0);
             resetReviewDraft();
@@ -925,6 +949,7 @@ export function SafetyAlertsView({
               setIncidentReturn('Checklists');
               setCreatedIncidentId(id);
               setIncidentSourceAlert('');
+              setIncidentSourceAlertIds([]);
               setWorkspaceTab('Incidents');
             }}
           />
@@ -981,7 +1006,11 @@ export function SafetyAlertsView({
           siteId={selectedSiteId}
           user={session.user}
           initialAlertId={incidentSourceAlert}
-          onSourceConsumed={() => setIncidentSourceAlert('')}
+          initialAlertIds={incidentSourceAlertIds}
+          onSourceConsumed={() => {
+            setIncidentSourceAlert('');
+            setIncidentSourceAlertIds([]);
+          }}
         />
       )}
       {selectedSiteId && workspaceTab === 'Alerts' && canAlerts && (
@@ -1293,6 +1322,7 @@ export function SafetyAlertsView({
                       className="min-h-10 rounded-lg bg-[var(--action-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--action-primary-hover)]"
                       onClick={() => {
                         setIncidentReturn(relatedAlertFilter ? 'Overview' : undefined);
+                        setIncidentSourceAlertIds([]);
                         setIncidentSourceAlert(detail.data!.id);
                         setWorkspaceTab('Incidents');
                       }}

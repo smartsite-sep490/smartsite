@@ -10,7 +10,7 @@ export function safetyViewFromSearch(
   params: URLSearchParams,
   fallback: SafetyOperationsView = 'Alerts',
 ): SafetyOperationsView {
-  if (params.has('incidentId')) return 'Incidents';
+  if (params.has('incidentId') || params.has('alertIds')) return 'Incidents';
   if (params.has('checklistId')) return 'Checklists';
   if (params.has('alertId')) return 'Alerts';
   return safetyOperationTabs.find((item) => item.tab === params.get('tab'))?.view ?? fallback;

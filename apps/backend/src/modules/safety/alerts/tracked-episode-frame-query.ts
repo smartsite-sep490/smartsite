@@ -172,7 +172,7 @@ export class TrackedEpisodeFrameQuery {
       if (!segment) conflict('Tracked subject provenance is inconsistent');
       const findings = await manager.query(
         `SELECT a.id AS "alertId",a.alert_type AS "alertType",a.candidate_subtype AS "candidateSubtype",
-        a.status,a.revision AS "alertRevision",a.zone_id AS "zoneId",
+        a.status,a.revision AS "alertRevision",a.zone_id AS "zoneId",a.incident_id AS "incidentId",
         (SELECT count(*)::int FROM alert_detection_mapping m WHERE m.alert_id=a.id) AS "observationCount"
         FROM safety_alert a WHERE a.episode_id=$1 AND a.site_id=$2 ORDER BY a.id LIMIT 257`,
         [id, site],

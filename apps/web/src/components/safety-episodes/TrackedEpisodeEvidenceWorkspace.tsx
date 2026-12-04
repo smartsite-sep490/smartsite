@@ -23,7 +23,12 @@ import {
   type TrackedObservationHistoryStatus,
 } from './TrackedObservationHistory';
 import { TrackedObservationIdentityPanel } from './TrackedObservationIdentityPanel';
-import { buildFindingReviewHref } from './tracked-episode-finding-link';
+import {
+  buildFindingReviewHref,
+  buildLinkedIncidentHref,
+  buildMultiAlertIncidentHref,
+  eligibleConfirmedAlertIds,
+} from './tracked-episode-finding-link';
 import './tracked-episode-workspace-catalog';
 
 export type TrackedEpisodeEvidenceClient = Pick<
@@ -570,9 +575,21 @@ function TrackedEpisodeEvidenceWorkspaceInner({
     isFindingReviewEnabled && usableDetail
       ? usableDetail.findings.flatMap((finding) => {
           const href = buildFindingReviewHref(usableDetail.siteId, finding.alertId);
-          return href ? [{ finding, href, alertId: finding.alertId.trim() }] : [];
+          const linkedIncidentHref = finding.incidentId
+            ? buildLinkedIncidentHref(usableDetail.siteId, finding.incidentId)
+            : null;
+          return href
+            ? [{ finding, href, linkedIncidentHref, alertId: finding.alertId.trim() }]
+            : [];
         })
       : [];
+
+  const eligibleConfirmedIds =
+    isFindingReviewEnabled && usableDetail ? eligibleConfirmedAlertIds(usableDetail.findings) : [];
+  const createMultiIncidentHref =
+    usableDetail && eligibleConfirmedIds.length > 0
+      ? buildMultiAlertIncidentHref(usableDetail.siteId, eligibleConfirmedIds)
+      : null;
 
   return (
     <section
@@ -767,75 +784,136 @@ function TrackedEpisodeEvidenceWorkspaceInner({
               </div>
 
               {reviewableFindings.length > 0 && (
-                <ul
-                  aria-label={tSafety('trackedWorkspace.findingReviewsLabel')}
-                  data-testid="tracked-workspace-finding-reviews"
-                  className="divide-y divide-slate-200/80 rounded-xl border border-slate-200/90 bg-slate-50/40"
-                >
-                  {reviewableFindings.map(({ finding, href, alertId }) => {
-                    const findingLabel = tCommon('ppeNotifications.' + finding.candidateSubtype, {
-                      defaultValue: localizedLabel(finding.candidateSubtype),
-                    });
-                    const reviewActionLabel = tSafety('trackedWorkspace.reviewFindingAction');
-                    const linkClassName =
-                      'inline-flex items-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-1';
+                <div className="space-y-2">
+                  <ul
+                    aria-label={tSafety('trackedWorkspace.findingReviewsLabel')}
+                    data-testid="tracked-workspace-finding-reviews"
+                    className="divide-y divide-slate-200/80 rounded-xl border border-slate-200/90 bg-slate-50/40"
+                  >
+                    {reviewableFindings.map(({ finding, href, linkedIncidentHref, alertId }) => {
+                      const findingLabel = tCommon('ppeNotifications.' + finding.candidateSubtype, {
+                        defaultValue: localizedLabel(finding.candidateSubtype),
+                      });
+                      const reviewActionLabel = tSafety('trackedWorkspace.reviewFindingAction');
+                      const linkedActionLabel = tSafety(
+                        'trackedWorkspace.viewLinkedIncidentAction',
+                      );
+                      const linkClassName =
+                        'inline-flex items-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-1';
 
-                    return (
-                      <li
-                        key={alertId}
-                        data-testid={`tracked-workspace-finding-item-${alertId}`}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
-                      >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-slate-900">{findingLabel}</span>
-                          {finding.alertType === 'PPE_VIOLATION' && (
-                            <span className="text-slate-700">
-                              {tSafety(
-                                finding.zoneId === null
-                                  ? 'trackedWorkspace.cameraPpeScope'
-                                  : 'trackedWorkspace.zonePpeScope',
-                              )}
+                      return (
+                        <li
+                          key={alertId}
+                          data-testid={`tracked-workspace-finding-item-${alertId}`}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-slate-900">{findingLabel}</span>
+                            {finding.alertType === 'PPE_VIOLATION' && (
+                              <span className="text-slate-700">
+                                {tSafety(
+                                  finding.zoneId === null
+                                    ? 'trackedWorkspace.cameraPpeScope'
+                                    : 'trackedWorkspace.zonePpeScope',
+                                )}
+                              </span>
+                            )}
+                            <Badge
+                              variant={findingStatusBadgeVariant(finding.status)}
+                              className="text-xs! font-medium! normal-case! tracking-normal!"
+                              data-testid={`tracked-workspace-finding-status-${alertId}`}
+                            >
+                              {localizedLabel(finding.status)}
+                            </Badge>
+                            {linkedIncidentHref && (
+                              <Badge
+                                variant="info"
+                                className="text-xs! font-medium! normal-case! tracking-normal!"
+                                data-testid={`tracked-workspace-finding-linked-badge-${alertId}`}
+                              >
+                                {tSafety('trackedWorkspace.linkedToIncidentBadge')}
+                              </Badge>
+                            )}
+                            <span
+                              data-testid={`tracked-workspace-finding-revision-${alertId}`}
+                              className="font-mono text-slate-600 tabular-nums"
+                            >
+                              {tSafety('trackedWorkspace.findingAlertRevision', {
+                                revision: finding.alertRevision,
+                              })}
                             </span>
-                          )}
-                          <Badge
-                            variant={findingStatusBadgeVariant(finding.status)}
-                            className="text-xs! font-medium! normal-case! tracking-normal!"
-                            data-testid={`tracked-workspace-finding-status-${alertId}`}
-                          >
-                            {localizedLabel(finding.status)}
-                          </Badge>
-                          <span
-                            data-testid={`tracked-workspace-finding-revision-${alertId}`}
-                            className="font-mono text-slate-600 tabular-nums"
-                          >
-                            {tSafety('trackedWorkspace.findingAlertRevision', {
-                              revision: finding.alertRevision,
-                            })}
-                          </span>
-                        </div>
-                        {inRouterContext ? (
-                          <Link
-                            to={href}
-                            aria-label={`${reviewActionLabel}: ${findingLabel}`}
-                            data-testid={`tracked-workspace-review-finding-${alertId}`}
-                            className={linkClassName}
-                          >
-                            {reviewActionLabel}
-                          </Link>
-                        ) : (
-                          <a
-                            href={href}
-                            aria-label={`${reviewActionLabel}: ${findingLabel}`}
-                            data-testid={`tracked-workspace-review-finding-${alertId}`}
-                            className={linkClassName}
-                          >
-                            {reviewActionLabel}
-                          </a>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {linkedIncidentHref &&
+                              (inRouterContext ? (
+                                <Link
+                                  to={linkedIncidentHref}
+                                  aria-label={`${linkedActionLabel}: ${findingLabel}`}
+                                  data-testid={`tracked-workspace-linked-incident-${alertId}`}
+                                  className={linkClassName}
+                                >
+                                  {linkedActionLabel}
+                                </Link>
+                              ) : (
+                                <a
+                                  href={linkedIncidentHref}
+                                  aria-label={`${linkedActionLabel}: ${findingLabel}`}
+                                  data-testid={`tracked-workspace-linked-incident-${alertId}`}
+                                  className={linkClassName}
+                                >
+                                  {linkedActionLabel}
+                                </a>
+                              ))}
+                            {inRouterContext ? (
+                              <Link
+                                to={href}
+                                aria-label={`${reviewActionLabel}: ${findingLabel}`}
+                                data-testid={`tracked-workspace-review-finding-${alertId}`}
+                                className={linkClassName}
+                              >
+                                {reviewActionLabel}
+                              </Link>
+                            ) : (
+                              <a
+                                href={href}
+                                aria-label={`${reviewActionLabel}: ${findingLabel}`}
+                                data-testid={`tracked-workspace-review-finding-${alertId}`}
+                                className={linkClassName}
+                              >
+                                {reviewActionLabel}
+                              </a>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {createMultiIncidentHref && (
+                    <div className="flex justify-end">
+                      {inRouterContext ? (
+                        <Link
+                          to={createMultiIncidentHref}
+                          data-testid="tracked-workspace-create-incident-cta"
+                          className="inline-flex items-center rounded-lg bg-[var(--action-primary)] px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-[var(--action-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-1"
+                        >
+                          {tSafety('trackedWorkspace.createIncidentFromConfirmed', {
+                            count: eligibleConfirmedIds.length,
+                          })}
+                        </Link>
+                      ) : (
+                        <a
+                          href={createMultiIncidentHref}
+                          data-testid="tracked-workspace-create-incident-cta"
+                          className="inline-flex items-center rounded-lg bg-[var(--action-primary)] px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-[var(--action-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-1"
+                        >
+                          {tSafety('trackedWorkspace.createIncidentFromConfirmed', {
+                            count: eligibleConfirmedIds.length,
+                          })}
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
 
               {canRequestIdentification && usableDetail && (

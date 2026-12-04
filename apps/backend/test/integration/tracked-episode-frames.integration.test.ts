@@ -395,6 +395,39 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
       assert.equal(trackedBody.subject.kind, 'TRACKED');
       assert.equal(trackedBody.subject.segmentId, segmentId);
       assert.equal(trackedBody.findings.length, 2);
+      assert.ok(
+        trackedBody.findings.every(
+          (finding: { incidentId: string | null }) => finding.incidentId === null,
+        ),
+      );
+      const linkedIncidentId = randomUUID();
+      await db.query(
+        `INSERT INTO incident(id,site_id,title,description,severity,status,occurred_at,reported_by) VALUES($1,$2,'Synthetic tracked link','Synthetic detail test','LOW','OPEN',now(),$3)`,
+        [linkedIncidentId, f.siteId, actor],
+      );
+      await db.query('UPDATE safety_alert SET incident_id=$1 WHERE id=$2', [
+        linkedIncidentId,
+        source.alertId,
+      ]);
+      const trackedLinkedRes = await fetch(`${endpoint}/tracked`, { headers });
+      assert.equal(trackedLinkedRes.status, 200);
+      const trackedLinkedBody = await trackedLinkedRes.json();
+      assert.equal(
+        trackedLinkedBody.findings.find(
+          (finding: { alertId: string; incidentId: string | null }) =>
+            finding.alertId === source.alertId,
+        )?.incidentId,
+        linkedIncidentId,
+      );
+      assert.equal(
+        trackedLinkedBody.findings.find(
+          (finding: { alertId: string; incidentId: string | null }) =>
+            finding.alertId !== source.alertId,
+        )?.incidentId,
+        null,
+      );
+      await db.query('UPDATE safety_alert SET incident_id=NULL WHERE id=$1', [source.alertId]);
+      await db.query('DELETE FROM incident WHERE id=$1', [linkedIncidentId]);
       assert.equal(
         trackedBody.findings.reduce(
           (n: number, finding: { observationCount: number }) => n + finding.observationCount,

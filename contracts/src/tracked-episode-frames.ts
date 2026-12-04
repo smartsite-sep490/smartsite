@@ -40,6 +40,7 @@ export interface TrackedEpisodeDetail {
     status: SafetyAlertStatus;
     alertRevision: number;
     zoneId: string | null;
+    incidentId?: string | null;
     /** Original contributor mappings, not unique people, frames or notifications. */
     observationCount: number;
   }[];
@@ -415,15 +416,19 @@ export function parseTrackedEpisodeDetail(
     const findings: TrackedEpisodeDetail['findings'] = [],
       seen = new Set<string>();
     for (const row of rows) {
-      const f = objectFields(row, [
-        'alertId',
-        'alertType',
-        'candidateSubtype',
-        'status',
-        'alertRevision',
-        'zoneId',
-        'observationCount',
-      ]);
+      const f = objectFields(
+        row,
+        [
+          'alertId',
+          'alertType',
+          'candidateSubtype',
+          'status',
+          'alertRevision',
+          'zoneId',
+          'observationCount',
+        ],
+        ['incidentId'],
+      );
       if (
         !f ||
         !id(f.alertId) ||
@@ -436,6 +441,7 @@ export function parseTrackedEpisodeDetail(
         ) ||
         !safe(f.alertRevision, 2147483647) ||
         (f.zoneId !== null && !id(f.zoneId)) ||
+        (Object.hasOwn(f, 'incidentId') && f.incidentId !== null && !id(f.incidentId)) ||
         !safe(f.observationCount, 2147483647) ||
         f.observationCount < 1
       )
@@ -448,6 +454,7 @@ export function parseTrackedEpisodeDetail(
         status: f.status as SafetyAlertStatus,
         alertRevision: f.alertRevision,
         zoneId: f.zoneId as string | null,
+        incidentId: Object.hasOwn(f, 'incidentId') ? (f.incidentId as string | null) : null,
         observationCount: f.observationCount,
       });
     }

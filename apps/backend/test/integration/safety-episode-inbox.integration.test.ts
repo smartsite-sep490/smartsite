@@ -145,6 +145,9 @@ test('episode detail returns only exact-subject findings and hash-bound evidence
   ]);
   assert.equal(detail.identityDecision, null);
   assert.deepEqual(detail.workflowLinks, []);
+  assert.ok(
+    detail.findings.every((item: { incidentId: string | null }) => item.incidentId === null),
+  );
   for (const finding of detail.findings)
     assert.deepEqual(finding.evidenceRefs, [
       { eventId: event, personObservationIndex: 0, evidenceIndex: 0, sha256, available: true },
@@ -196,6 +199,9 @@ test('episode detail returns only exact-subject findings and hash-bound evidence
   assert.deepEqual(linked.workflowLinks, [
     { incidentId: incident, status: 'OPEN', actions: [{ actionId: action, status: 'ASSIGNED' }] },
   ]);
+  assert.ok(
+    linked.findings.every((item: { incidentId: string | null }) => item.incidentId === incident),
+  );
   await db.query(
     "INSERT INTO user_role_assignment(id,user_id,site_id,role) VALUES($1,$2,NULL,'ADMIN')",
     [randomUUID(), f.user],

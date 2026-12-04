@@ -585,19 +585,43 @@ export function BlobImage({ blob, alt }: { blob: Blob; alt: string }) {
     />
   );
 }
+function mergeInitialSelectedAlerts(
+  initialAlertId?: string,
+  initialAlertIds?: readonly string[],
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const id of [...(initialAlertIds ?? []), ...(initialAlertId ? [initialAlertId] : [])]) {
+    const trimmed = id.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
 export function ConfirmedAlerts({
   p,
   initialAlertId,
+  initialAlertIds,
   onSelectionChange,
 }: {
   p: WorkflowProps;
   initialAlertId?: string;
+  initialAlertIds?: readonly string[];
   onSelectionChange?: (ids: string[]) => void;
 }) {
   useTranslation();
 
   const [offset, setOffset] = useState(0),
-    [selected, setSelected] = useState<string[]>(initialAlertId ? [initialAlertId] : []);
+    [selected, setSelected] = useState<string[]>(() =>
+      mergeInitialSelectedAlerts(initialAlertId, initialAlertIds),
+    );
+  const [knownAlerts, setKnownAlerts] = useState<
+    Record<string, { candidateSubtype: string; lastDetectedAt: string }>
+  >({});
   useEffect(() => {
     onSelectionChange?.(selected);
   }, [selected, onSelectionChange]);
@@ -612,6 +636,29 @@ export function ConfirmedAlerts({
       ),
     retry: false,
   });
+  const [lastSyncedItems, setLastSyncedItems] = useState(query.data?.items);
+  if (query.data?.items && query.data.items !== lastSyncedItems) {
+    setLastSyncedItems(query.data.items);
+    const updates: Record<string, { candidateSubtype: string; lastDetectedAt: string }> = {};
+    let changed = false;
+    for (const alert of query.data.items) {
+      const existing = knownAlerts[alert.id];
+      if (
+        !existing ||
+        existing.candidateSubtype !== alert.candidateSubtype ||
+        existing.lastDetectedAt !== alert.lastDetectedAt
+      ) {
+        updates[alert.id] = {
+          candidateSubtype: alert.candidateSubtype,
+          lastDetectedAt: alert.lastDetectedAt,
+        };
+        changed = true;
+      }
+    }
+    if (changed) {
+      setKnownAlerts((prev) => ({ ...prev, ...updates }));
+    }
+  }
   const linkedIds =
     query.data?.items.filter((alert) => alert.incidentId).map((alert) => alert.id) ?? [];
   if (selected.some((id) => linkedIds.includes(id)))
@@ -622,16 +669,26 @@ export function ConfirmedAlerts({
       {selected.map((id) => (
         <input key={id} type="hidden" name="alertIds" value={id} />
       ))}
-      {selected.map((id, index) => (
-        <button
-          key={id}
-          className={buttonClass}
-          type="button"
-          onClick={() => setSelected(selected.filter((value) => value !== id))}
-        >
-          {tr('safety_workflow_ui.remove_selected_alert_value', { value1: index + 1 })}
-        </button>
-      ))}
+      {selected.map((id, index) => {
+        const meta = query.data?.items.find((alert) => alert.id === id) ?? knownAlerts[id];
+        const chipLabel = meta
+          ? tr('safety_workflow_ui.remove_selected_alert_detail', {
+              value1: `${tr('ppeNotifications.' + meta.candidateSubtype, {
+                defaultValue: label(meta.candidateSubtype),
+              })} · ${date(meta.lastDetectedAt)}`,
+            })
+          : tr('safety_workflow_ui.remove_selected_alert_value', { value1: index + 1 });
+        return (
+          <button
+            key={id}
+            className={buttonClass}
+            type="button"
+            onClick={() => setSelected(selected.filter((value) => value !== id))}
+          >
+            {chipLabel}
+          </button>
+        );
+      })}
       {query.isPending && <p>{tr('common.loading_confirmed_alerts')}</p>}
       <RequestError error={query.error} retry={() => void query.refetch()} />
       {query.data?.items
@@ -654,10 +711,12 @@ export function ConfirmedAlerts({
             />
             <span>
               {tr('safetyUi.sourceAlert', { number: offset + index + 1 })} ·{' '}
+              {label(alert.alertType)} ·{' '}
               {tr('ppeNotifications.' + alert.candidateSubtype, {
                 defaultValue: tr('labels.ALERTS'),
               })}{' '}
-              · {date(alert.lastDetectedAt)}
+              · {alert.zoneId ? tr('safetyUi.zoneRecorded') : tr('common.no_resolved_zone')} ·{' '}
+              {date(alert.lastDetectedAt)}
             </span>
           </label>
         ))}

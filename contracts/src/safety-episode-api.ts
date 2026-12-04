@@ -36,6 +36,7 @@ export interface SafetyEpisodeFinding {
   status: SafetyAlertStatus;
   alertRevision: number;
   zoneId: string | null;
+  incidentId?: string | null;
   evidenceRefs: SafetyEpisodeEvidenceRef[];
 }
 
