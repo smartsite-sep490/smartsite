@@ -320,8 +320,9 @@ export function RegionPolygonEditorFooter({
 
   return (
     <div
+      data-testid="polygon-editor-footer"
       data-tour-anchor="polygon-save-footer"
-      className="min-w-0 space-y-2 border-t border-slate-200/80 pt-2.5"
+      className="sticky bottom-0 z-10 min-w-0 space-y-2 rounded-b-xl border-t border-slate-200 bg-white px-2.5 py-2.5"
     >
       {saveReadinessHint && (
         <p

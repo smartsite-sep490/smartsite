@@ -61,7 +61,7 @@ const en = {
   'cameraSetup.metadataDisclosureLabel': 'Configuration & revision details',
   'cameraSetup.selectedHeading': 'Selected camera',
   'cameraSetup.selectedActiveNext':
-    'Next: connect a video source in Connect camera, open Edit observation regions → Get configuration image to draw boundaries, then set Camera PPE policy. Enabled in configuration does not mean connected or applied — check configuration status below.',
+    'Next: connect a video source in Connect camera, open Edit observation regions → Get configuration image to draw boundaries, then set Camera PPE policy. Once applied, this Zone camera serves both PPE Monitoring and Restricted Zone Monitoring. Enabled in configuration does not mean connected or applied — check configuration status below.',
   'cameraSetup.selectedInactiveNext':
     'Disabled in configuration — this camera will not run monitoring until enabled. Open Manage to enable it, then verify its source and reference image in Regions.',
   'cameraSetup.editSelectedRegions': 'Edit observation regions ({{code}})',
@@ -91,10 +91,10 @@ const vi: Record<keyof typeof en, string> = {
     'Lưu tên, mã và mã kết nối camera, sau đó mở Kết nối camera để kiểm tra nguồn hình thực tế. Không dán địa chỉ RTSP hay mật khẩu khi đăng ký; thao tác lưu chưa tự mở luồng hình.',
   'cameraSetup.stage3Title': 'Bước 3 · Kiểm tra ảnh tham chiếu',
   'cameraSetup.stage3Body':
-    'Mở Sửa vùng quan sát và nhấn Lấy ảnh cấu hình để xác nhận nguồn edge trả về khung hình tham chiếu (5 phút) trước khi vẽ vùng.',
-  'cameraSetup.stage4Title': 'Bước 4 · Vùng quan sát, PPE & Biên nhận worker',
+    'Mở Sửa vùng quan sát và nhấn Lấy ảnh cấu hình để xác nhận nguồn camera trả về khung hình tham chiếu (5 phút) trước khi vẽ vùng.',
+  'cameraSetup.stage4Title': 'Bước 4 · Vùng quan sát, PPE & Xác nhận áp dụng',
   'cameraSetup.stage4Body':
-    'Lưu ranh giới khu vực và quy tắc PPE. Trạng thái Đã lưu/Đang bật chỉ ghi nhận phiên bản cấu hình — kiểm tra tóm tắt worker bên dưới để xác nhận đã áp dụng.',
+    'Lưu ranh giới khu vực và quy tắc PPE. Trạng thái Đã lưu/Đang bật chỉ ghi nhận phiên bản cấu hình — xem trạng thái áp dụng bên dưới để biết camera đã nhận bản mới hay chưa.',
   'cameraSetup.catalogBreakdown': '{{active}} đang bật · {{inactive}} đang tắt',
   'cameraSetup.scopeReadOnlyReason':
     'Phạm vi xem danh mục: chỉ Quản lý công trường được phân công mới được đăng ký camera, đổi trạng thái hoặc sửa khu vực và vùng quan sát.',
@@ -102,19 +102,19 @@ const vi: Record<keyof typeof en, string> = {
     'Phạm vi Quản lý công trường: sửa trực tiếp khu vực, camera và vùng quan sát, đồng thời xem luồng giám sát của công trường được phân công. Xử lý hồ sơ an toàn và hộp thư cảnh báo thuộc quyền Cán bộ an toàn.',
   'cameraSetup.revisionLabel': 'Phiên bản cấu hình đã lưu',
   'cameraSetup.savedConfigVersionStatus':
-    'Phiên bản cấu hình đã lưu v{{version}}; chưa có trạng thái áp dụng của worker.',
+    'Phiên bản cấu hình đã lưu v{{version}}; chưa có trạng thái áp dụng từ máy xử lý camera.',
   'cameraSetup.savedMetadataOnlyActiveHint':
-    'Trạng thái đã lưu chỉ cho biết Đang bật trong cấu hình (chưa xác nhận worker đã áp dụng hay sẵn sàng). Mở Vùng quan sát để xem trạng thái ảnh tham chiếu hoặc Quản lý để xem chi tiết nguồn.',
+    'Trạng thái đã lưu chỉ cho biết Đang bật trong cấu hình (chưa xác nhận camera đã áp dụng hay sẵn sàng). Mở Vùng quan sát để xem trạng thái ảnh tham chiếu hoặc Quản lý để xem chi tiết nguồn.',
   'cameraSetup.savedMetadataOnlyInactiveHint':
     'Trạng thái đã lưu chỉ cho biết Đang tắt trong cấu hình. Mở Quản lý để xem chi tiết nguồn hoặc bật camera trước khi kiểm tra trạng thái ảnh tham chiếu vùng quan sát.',
   'cameraSetup.savedMetadataOnlyReadOnlyActiveHint':
-    'Trạng thái đã lưu chỉ cho biết Đang bật trong cấu hình (chưa xác nhận worker đã áp dụng hay sẵn sàng). Xem tóm tắt trạng thái camera khi khả dụng để kiểm tra biên nhận worker và độ hợp lệ của khung tham chiếu.',
+    'Trạng thái đã lưu chỉ cho biết Đang bật trong cấu hình (chưa xác nhận camera đã áp dụng hay sẵn sàng). Xem tóm tắt trạng thái camera khi khả dụng để kiểm tra xác nhận áp dụng và độ hợp lệ của khung tham chiếu.',
   'cameraSetup.savedMetadataOnlyReadOnlyInactiveHint':
-    'Trạng thái đã lưu chỉ cho biết Đang tắt trong cấu hình. Xem tóm tắt trạng thái camera khi khả dụng để kiểm tra biên nhận worker; việc bật camera thuộc quyền Quản lý công trường.',
+    'Trạng thái đã lưu chỉ cho biết Đang tắt trong cấu hình. Xem tóm tắt trạng thái camera khi khả dụng để kiểm tra xác nhận áp dụng; việc bật camera thuộc quyền Quản lý công trường.',
   'cameraSetup.revisionDistinctionDisclosure':
-    'Trạng thái danh mục (Đang bật/Đang tắt) và vN chỉ phản ánh cấu hình đã lưu, không đồng nghĩa worker đã áp dụng hay có video trực tiếp. Xem tóm tắt trạng thái ở camera đang chọn để kiểm tra biên nhận worker và mở Vùng quan sát để xem trạng thái ảnh tham chiếu.',
+    'Trạng thái danh mục (Đang bật/Đang tắt) và vN chỉ phản ánh cấu hình đã lưu, không đồng nghĩa camera đã áp dụng hay có video trực tiếp. Xem tóm tắt trạng thái ở camera đang chọn để kiểm tra xác nhận áp dụng và mở Vùng quan sát để xem trạng thái ảnh tham chiếu.',
   'cameraSetup.revisionDistinctionReadOnlyDisclosure':
-    'Trạng thái danh mục (Đang bật/Đang tắt) và vN chỉ phản ánh cấu hình đã lưu, không đồng nghĩa worker đã áp dụng hay có video trực tiếp. Xem tóm tắt trạng thái ở camera đang chọn để kiểm tra biên nhận worker và độ hợp lệ của khung tham chiếu.',
+    'Trạng thái danh mục (Đang bật/Đang tắt) và vN chỉ phản ánh cấu hình đã lưu, không đồng nghĩa camera đã áp dụng hay có video trực tiếp. Xem tóm tắt trạng thái ở camera đang chọn để kiểm tra xác nhận áp dụng và độ hợp lệ của khung tham chiếu.',
   'cameraSetup.sourceIdDisclosure':
     'Mã kết nối camera là mã định danh cố định đã lưu cho camera này (xem trong Quản lý; không phải URL RTSP hay thông tin đăng nhập). Lưu mã này không xác nhận nguồn hình đang chạy hay đã kết nối.',
   'cameraSetup.sourceIdReadOnlyDisclosure':
@@ -122,7 +122,7 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSetup.metadataDisclosureLabel': 'Chi tiết cấu hình & phiên bản',
   'cameraSetup.selectedHeading': 'Camera đang chọn',
   'cameraSetup.selectedActiveNext':
-    'Tiếp theo: nối nguồn hình tại Kết nối camera, mở Sửa vùng quan sát → Lấy ảnh cấu hình để vẽ ranh giới, sau đó đặt Chính sách PPE. Đang bật trong cấu hình không đồng nghĩa đã kết nối hay đã áp dụng — hãy xem trạng thái áp dụng bên dưới.',
+    'Tiếp theo: nối nguồn hình tại Kết nối camera, mở Sửa vùng quan sát → Lấy ảnh cấu hình để vẽ ranh giới, sau đó đặt Chính sách PPE. Khi đã áp dụng, camera khu vực này dùng chung cho cả Giám sát PPE và Giám sát khu vực hạn chế. Đang bật trong cấu hình không đồng nghĩa đã kết nối hay đã áp dụng — hãy xem trạng thái áp dụng bên dưới.',
   'cameraSetup.selectedInactiveNext':
     'Đang tắt trong cấu hình — camera này sẽ chưa chạy giám sát cho đến khi bật lại. Mở Quản lý để bật, rồi kiểm tra kết nối nguồn và ảnh cấu hình tại Vùng quan sát.',
   'cameraSetup.editSelectedRegions': 'Sửa vùng quan sát ({{code}})',

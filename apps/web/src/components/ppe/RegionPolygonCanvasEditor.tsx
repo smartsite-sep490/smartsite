@@ -496,7 +496,7 @@ export function RegionPolygonCanvasEditor({
       <div className="min-w-0" data-ppe-region-editor onKeyDown={handleEditorKeyDown}>
         <div
           data-testid="polygon-authoring-layout"
-          className="grid min-w-0 grid-cols-1 items-start gap-4 2xl:grid-cols-[minmax(0,1fr)_19rem]"
+          className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]"
         >
           <div data-testid="polygon-canvas-column" className="min-w-0 space-y-2.5">
             {canvasElement}

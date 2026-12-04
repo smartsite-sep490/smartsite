@@ -10,7 +10,10 @@ import { CameraStatus } from '../src/database/entities/enums.js';
 import { UserRole } from '../src/database/entities/user.entity.js';
 import type { AuthService, AuthenticatedUser } from '../src/modules/auth/auth.service.js';
 import type { CameraConfigurationService } from '../src/modules/cameras/camera-configuration.service.js';
-import { CameraPreviewService } from '../src/modules/cameras/camera-preview.service.js';
+import {
+  CameraPreviewService,
+  type CameraPreviewLogger,
+} from '../src/modules/cameras/camera-preview.service.js';
 
 const SITE_A = '11111111-1111-4111-8111-111111111111';
 const SITE_B = '22222222-2222-4222-8222-222222222222';
@@ -220,4 +223,124 @@ test('CameraPreviewService preserves optional canonical zoneAnchor and fails clo
     invalid.service.read('token', SITE_A, CAMERA_ID),
     (error: unknown) => error instanceof PublicHttpException && error.getStatus() === 503,
   );
+});
+
+test('CameraPreviewService logs safe non-sensitive reason codes on video-stream rejections without loosening 2000ms freshness guard', async () => {
+  const secretToken = 'super-secret-preview-token-never-log';
+  const upstreamOrigin = 'http://127.0.0.1:8002';
+
+  const runStreamCase = async (line: string) => {
+    const warnings: unknown[] = [];
+    const logger: CameraPreviewLogger = {
+      warn(message: unknown) {
+        warnings.push(message);
+      },
+    };
+    const config = {
+      get(key: keyof BackendEnvironment) {
+        if (key === 'SMARTSITE_AI_PREVIEW_SOURCES') return { 'camera-a': upstreamOrigin };
+        if (key === 'SMARTSITE_AI_SERVICE_TOKEN') return secretToken;
+        return undefined;
+      },
+    } as unknown as ConfigService<BackendEnvironment, true>;
+    const f = buildFixture();
+    const fetcher: typeof fetch = async () => {
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(`${line}\n`));
+          controller.close();
+        },
+      });
+      return new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'application/x-ndjson' },
+      });
+    };
+    const service = new CameraPreviewService(
+      config,
+      (f.service as unknown as { auth: AuthService }).auth,
+      (f.service as unknown as { cameras: CameraConfigurationService }).cameras,
+      fetcher,
+      undefined,
+      undefined,
+      logger,
+    );
+    await assert.rejects(
+      async () => {
+        const stream = service.video('token', SITE_A, CAMERA_ID);
+        while (!(await stream.next()).done) {
+          // drain
+        }
+      },
+      (error: unknown) => error instanceof PublicHttpException && error.getStatus() === 503,
+    );
+    const serialized = JSON.stringify(warnings);
+    assert.ok(!serialized.includes(secretToken), 'warning must never leak service token');
+    assert.ok(!serialized.includes(upstreamOrigin), 'warning must never leak upstream origin URL');
+    return warnings as Array<Record<string, unknown>>;
+  };
+
+  // 1) Stale frame (> 2000ms old) fails closed with 503 and logs FRESHNESS_STALE + safe ageMs
+  const staleCapturedAt = new Date(Date.now() - 2500).toISOString();
+  const staleWarnings = await runStreamCase(
+    JSON.stringify({
+      type: 'media-frame',
+      mediaVersion: 1,
+      cameraExternalId: 'camera-a',
+      sessionId: SESSION_ID,
+      sequenceNumber: '1',
+      capturedAt: staleCapturedAt,
+      width: 640,
+      height: 480,
+      imageDataUrl: 'data:image/jpeg;base64,AA==',
+    }),
+  );
+  assert.equal(staleWarnings.length, 1);
+  assert.equal(staleWarnings[0]?.event, 'camera_preview_stream_rejected');
+  assert.equal(staleWarnings[0]?.reason, 'FRESHNESS_STALE');
+  assert.equal(staleWarnings[0]?.siteId, SITE_A);
+  assert.equal(staleWarnings[0]?.cameraId, CAMERA_ID);
+  assert.equal(typeof staleWarnings[0]?.ageMs, 'number');
+  assert.ok((staleWarnings[0]?.ageMs as number) >= 2000);
+
+  // 2) Future-skewed frame (< -1000ms) fails closed with 503 and logs FRESHNESS_FUTURE
+  const futureCapturedAt = new Date(Date.now() + 2500).toISOString();
+  const futureWarnings = await runStreamCase(
+    JSON.stringify({
+      type: 'media-frame',
+      mediaVersion: 1,
+      cameraExternalId: 'camera-a',
+      sessionId: SESSION_ID,
+      sequenceNumber: '1',
+      capturedAt: futureCapturedAt,
+      width: 640,
+      height: 480,
+      imageDataUrl: 'data:image/jpeg;base64,AA==',
+    }),
+  );
+  assert.equal(futureWarnings.length, 1);
+  assert.equal(futureWarnings[0]?.reason, 'FRESHNESS_FUTURE');
+
+  // 3) Malformed JSON fails closed with 503 and logs PARSE_ERROR
+  const parseWarnings = await runStreamCase('{not-json');
+  assert.equal(parseWarnings.length, 1);
+  assert.equal(parseWarnings[0]?.reason, 'PARSE_ERROR');
+
+  // 4) Wrong cameraExternalId fails closed with 503 and logs CAMERA_EXTERNAL_ID_MISMATCH
+  const mismatchWarnings = await runStreamCase(
+    JSON.stringify({
+      type: 'media-frame',
+      mediaVersion: 1,
+      cameraExternalId: 'other-camera',
+      sessionId: SESSION_ID,
+      sequenceNumber: '1',
+      capturedAt: new Date().toISOString(),
+      width: 640,
+      height: 480,
+      imageDataUrl: 'data:image/jpeg;base64,AA==',
+    }),
+  );
+  assert.equal(mismatchWarnings.length, 1);
+  assert.equal(mismatchWarnings[0]?.reason, 'CAMERA_EXTERNAL_ID_MISMATCH');
 });

@@ -71,7 +71,7 @@ const en = {
 const vi: Record<keyof typeof en, string> = {
   'cameraSetup.revisionLabel': 'Phiên bản cấu hình đã lưu',
   'cameraSetup.savedConfigVersionStatus':
-    'Phiên bản cấu hình đã lưu v{{version}}; chưa có trạng thái áp dụng của worker.',
+    'Phiên bản cấu hình đã lưu v{{version}}; chưa có trạng thái áp dụng từ máy xử lý camera.',
   'cameraSetup.appStatus.refresh': 'Làm mới trạng thái',
   'cameraSetup.appStatus.details': 'Chi tiết kỹ thuật',
   'cameraSetup.appStatus.checking': 'Đang kiểm tra trạng thái áp dụng cấu hình…',

@@ -693,20 +693,6 @@ function ZonePpeCameraRegionDrawerContent(
                 </div>
               </div>
             )}
-            <RegionReferenceViewConsentCheckbox
-              checked={isReferenceViewConfirmed}
-              disabled={isConsentDisabled}
-              onCheckedChange={(nextChecked) => {
-                if (
-                  createRegionMutation.isPending ||
-                  isConfigurationReferenceExpiredAt(frozenReference, Date.now()) ||
-                  !isReferenceScopeValid
-                ) {
-                  return;
-                }
-                setConfirmedConsentKey(nextChecked ? currentConsentBindingKey : null);
-              }}
-            />
             {editingRegion && (
               <p className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-2 text-xs text-slate-600 break-words">
                 {t('regionSetup.drawer.editGeometryPpeNote')}
@@ -747,6 +733,20 @@ function ZonePpeCameraRegionDrawerContent(
                   </fieldset>
                 )
               ))}
+            <RegionReferenceViewConsentCheckbox
+              checked={isReferenceViewConfirmed}
+              disabled={isConsentDisabled}
+              onCheckedChange={(nextChecked) => {
+                if (
+                  createRegionMutation.isPending ||
+                  isConfigurationReferenceExpiredAt(frozenReference, Date.now()) ||
+                  !isReferenceScopeValid
+                ) {
+                  return;
+                }
+                setConfirmedConsentKey(nextChecked ? currentConsentBindingKey : null);
+              }}
+            />
           </div>
         }
         onChangePoints={handleDraftPointsChange}

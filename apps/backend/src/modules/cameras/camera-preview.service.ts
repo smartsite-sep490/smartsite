@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto';
-import { HttpStatus, Inject, Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
+import {
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+  type OnModuleDestroy,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { parseCameraPreviewResponse, type CameraPreviewResponse } from '@smartsite/contracts';
@@ -31,6 +38,27 @@ import {
 } from './camera-browser-uplink.service.js';
 
 export const CAMERA_PREVIEW_FETCH = Symbol('CAMERA_PREVIEW_FETCH');
+export const CAMERA_PREVIEW_LOGGER = Symbol('CAMERA_PREVIEW_LOGGER');
+export type CameraPreviewLogger = Pick<Logger, 'warn'>;
+
+type CameraPreviewStreamRejectReason =
+  | 'UPSTREAM_FETCH_ERROR'
+  | 'UPSTREAM_RESPONSE_INVALID'
+  | 'IDLE_TIMEOUT'
+  | 'READ_ERROR'
+  | 'TRAILING_PARTIAL_LINE'
+  | 'PAYLOAD_OVERSIZE'
+  | 'PARSE_ERROR'
+  | 'CAMERA_EXTERNAL_ID_MISMATCH'
+  | 'ASSIGNED_SESSION_MISMATCH'
+  | 'RETIRED_SESSION'
+  | 'RETIRED_SESSION_LIMIT'
+  | 'SEQUENCE_REGRESSION'
+  | 'METADATA_AHEAD_OF_MEDIA'
+  | 'FRESHNESS_INVALID'
+  | 'FRESHNESS_STALE'
+  | 'FRESHNESS_FUTURE';
+
 const unavailable = (): never => {
   throw new PublicHttpException(HttpStatus.SERVICE_UNAVAILABLE, {
     code: 'SERVICE_UNAVAILABLE',
@@ -132,6 +160,9 @@ export class CameraPreviewService implements OnModuleDestroy {
     private readonly browserUplink?: CameraBrowserUplinkService,
     @Optional()
     private readonly database?: DataSource,
+    @Optional()
+    @Inject(CAMERA_PREVIEW_LOGGER)
+    private readonly logger: CameraPreviewLogger = new Logger(CameraPreviewService.name),
   ) {}
 
   onModuleDestroy(): void {
@@ -216,8 +247,32 @@ export class CameraPreviewService implements OnModuleDestroy {
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
+    let idleTimedOut = false;
+    const abortOnIdle = () => {
+      idleTimedOut = true;
+      abort();
+    };
+    const rejectStream = (
+      reason: CameraPreviewStreamRejectReason,
+      extra?: {
+        packetType?: CameraMediaStreamPacket['type'];
+        ageMs?: number;
+        upstreamStatus?: number;
+      },
+    ): never => {
+      this.logger.warn({
+        event: 'camera_preview_stream_rejected',
+        reason,
+        siteId,
+        cameraId,
+        ...(extra?.packetType ? { packetType: extra.packetType } : {}),
+        ...(extra?.ageMs !== undefined ? { ageMs: extra.ageMs } : {}),
+        ...(extra?.upstreamStatus !== undefined ? { upstreamStatus: extra.upstreamStatus } : {}),
+      });
+      return unavailable();
+    };
     const deadline = setTimeout(abort, 600_000);
-    let idle = setTimeout(abort, 2000);
+    let idle = setTimeout(abortOnIdle, 2000);
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let abortRead: (() => void) | undefined;
     let pump: Promise<void> | undefined;
@@ -240,7 +295,9 @@ export class CameraPreviewService implements OnModuleDestroy {
           signal: controller.signal,
         });
       } catch {
-        return unavailable();
+        if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
+        if (signal?.aborted || this.shuttingDown) return unavailable();
+        return rejectStream('UPSTREAM_FETCH_ERROR');
       }
       clearTimeout(idle);
       if (
@@ -250,7 +307,7 @@ export class CameraPreviewService implements OnModuleDestroy {
         (assigned !== null && !hasMatchingWorkerGenerationHeader(response, assigned.generationId))
       ) {
         void response.body?.cancel().catch(() => {});
-        unavailable();
+        rejectStream('UPSTREAM_RESPONSE_INVALID', { upstreamStatus: response.status });
       }
       reader = response.body!.getReader();
       const aborted = new Promise<never>((_resolve, reject) => {
@@ -277,49 +334,56 @@ export class CameraPreviewService implements OnModuleDestroy {
       pump = (async () => {
         try {
           while (!controller.signal.aborted) {
-            idle = setTimeout(abort, 2000);
+            idle = setTimeout(abortOnIdle, 2000);
             let chunk: ReadableStreamReadResult<Uint8Array>;
             try {
               chunk = await Promise.race([reader.read(), aborted]);
             } catch {
-              return unavailable();
+              if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
+              if (signal?.aborted || this.shuttingDown) return unavailable();
+              return rejectStream('READ_ERROR');
             } finally {
               clearTimeout(idle);
             }
             if (chunk.done) {
-              if (pending.length !== 0) unavailable();
+              if (pending.length !== 0) rejectStream('TRAILING_PARTIAL_LINE');
               return;
             }
             if (
               chunk.value.byteLength > 1_048_576 ||
               pending.length + chunk.value.byteLength > 1_048_576
             )
-              unavailable();
+              rejectStream('PAYLOAD_OVERSIZE');
             pending = Buffer.concat([pending, chunk.value]);
             let end = pending.indexOf(10);
             while (end !== -1) {
-              if (end === 0 || end > MAX_CAMERA_MEDIA_FRAME_BYTES) unavailable();
+              if (end === 0 || end > MAX_CAMERA_MEDIA_FRAME_BYTES) rejectStream('PAYLOAD_OVERSIZE');
               let packet: CameraMediaStreamPacket;
               try {
                 packet = parseOptInCameraMediaStreamPayload(pending.subarray(0, end), {
                   overlayVersion,
                 });
               } catch {
-                return unavailable();
+                return rejectStream('PARSE_ERROR');
               }
               pending = pending.subarray(end + 1);
-              if (packet.cameraExternalId !== camera.externalId) unavailable();
+              if (packet.cameraExternalId !== camera.externalId)
+                rejectStream('CAMERA_EXTERNAL_ID_MISMATCH', { packetType: packet.type });
               const sessionKey = packet.sessionId.toLowerCase();
-              if (assigned !== null && sessionKey !== assigned.streamSessionId) unavailable();
+              if (assigned !== null && sessionKey !== assigned.streamSessionId)
+                rejectStream('ASSIGNED_SESSION_MISMATCH', { packetType: packet.type });
               const sequence = BigInt(packet.sequenceNumber);
               if (packet.type === 'media-frame') {
-                if (retiredSessions.has(sessionKey)) unavailable();
+                if (retiredSessions.has(sessionKey))
+                  rejectStream('RETIRED_SESSION', { packetType: packet.type });
                 if (sessionKey === mediaSession) {
-                  if (sequence <= mediaSequence) unavailable();
+                  if (sequence <= mediaSequence)
+                    rejectStream('SEQUENCE_REGRESSION', { packetType: packet.type });
                   mediaSequence = sequence;
                 } else {
                   if (mediaSession !== '') {
-                    if (retiredSessions.size >= 1024) unavailable();
+                    if (retiredSessions.size >= 1024)
+                      rejectStream('RETIRED_SESSION_LIMIT', { packetType: packet.type });
                     retiredSessions.add(mediaSession);
                   }
                   mediaSession = sessionKey;
@@ -337,20 +401,35 @@ export class CameraPreviewService implements OnModuleDestroy {
                   retiredSessions.has(sessionKey) ||
                   sequence > mediaSequence
                 ) {
-                  unavailable();
+                  rejectStream('METADATA_AHEAD_OF_MEDIA', { packetType: packet.type });
                 }
-                if (sessionKey === metadataSession && sequence <= metadataSequence) unavailable();
+                if (sessionKey === metadataSession && sequence <= metadataSequence)
+                  rejectStream('SEQUENCE_REGRESSION', { packetType: packet.type });
                 metadataSession = sessionKey;
                 metadataSequence = sequence;
               }
               const age = Date.now() - Date.parse(packet.capturedAt);
-              if (!Number.isFinite(age) || age >= 2000 || age < -1000) unavailable();
+              if (!Number.isFinite(age)) {
+                rejectStream('FRESHNESS_INVALID', { packetType: packet.type });
+              }
+              if (age >= 2000) {
+                rejectStream('FRESHNESS_STALE', {
+                  packetType: packet.type,
+                  ageMs: Math.round(age),
+                });
+              }
+              if (age < -1000) {
+                rejectStream('FRESHNESS_FUTURE', {
+                  packetType: packet.type,
+                  ageMs: Math.round(age),
+                });
+              }
               if (packet.type === 'media-frame') latestMedia = packet;
               else latestMetadata = packet;
               notify();
               end = pending.indexOf(10);
             }
-            if (pending.length > MAX_CAMERA_MEDIA_FRAME_BYTES) unavailable();
+            if (pending.length > MAX_CAMERA_MEDIA_FRAME_BYTES) rejectStream('PAYLOAD_OVERSIZE');
             pending = pending.length === 0 ? Buffer.alloc(0) : Buffer.from(pending);
           }
         } catch {
