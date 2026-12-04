@@ -163,6 +163,28 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     };
   }
 
+  it('pairs a 650ms-old analyzed frame without regressing live pixels and expires it at the existing 2s deadline', async () => {
+    const h = createHarness();
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      h.advanceClock(650);
+      h.callbacks.onFrame?.(makeMediaFrame('2', h.getNowMs()));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('1', BASE_MS));
+    });
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('2');
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('1');
+    expect(h.hook.result.current.matchedPresentation?.image).toBe(
+      decodedImagesByUrl.get('data:image/jpeg;base64,seq-1'),
+    );
+    act(() => h.advanceClock(1350));
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+  });
+
   it('pairs delayed metadata with its exact historical decoded pixels instead of newest raw frames', async () => {
     const h = createHarness();
 

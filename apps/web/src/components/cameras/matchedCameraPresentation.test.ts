@@ -70,11 +70,53 @@ function makeOverlay(
 }
 
 describe('matchedCameraPresentation helper', () => {
-  it('retains up to 16 frames within 500ms capture age and evicts oldest on count overflow', () => {
+  it.each([
+    [640, 360, 3840, 2160],
+    [640, 360, 1920, 1080],
+    [320, 240, 320, 240],
+    [360, 640, 2160, 3840],
+  ])(
+    'keeps exact %ix%i pixels for delayed metadata within the existing presentation lifetime',
+    (width, height, overlayWidth, overlayHeight) => {
+      const original = makeImage(width, height, 'original');
+      const frame = makeFrame('10', 0, { width, height });
+      let entries = retainDecodedRawFrame(
+        [],
+        { image: original, frame },
+        {
+          expectedCameraExternalId: 'cam-01',
+          nowMs: BASE_MS + 100,
+        },
+      );
+      entries = retainDecodedRawFrame(
+        entries,
+        {
+          image: makeImage(width, height, 'newer'),
+          frame: makeFrame('11', 600, { width, height }),
+        },
+        { expectedCameraExternalId: 'cam-01', nowMs: BASE_MS + 650 },
+      );
+      const overlays = [makeOverlay('10', 0, { width: overlayWidth, height: overlayHeight })];
+      const match = findNewestExactMatchedPresentation(entries, overlays, {
+        expectedCameraExternalId: 'cam-01',
+        nowMs: BASE_MS + 650,
+      });
+      expect(match?.presentation.image).toBe(original);
+      expect(match?.presentation.frame.sequenceNumber).toBe('10');
+      expect(
+        findNewestExactMatchedPresentation(entries, overlays, {
+          expectedCameraExternalId: 'cam-01',
+          nowMs: BASE_MS + 2000,
+        }),
+      ).toBeNull();
+    },
+  );
+
+  it('retains up to 16 fresh frames and evicts oldest on count overflow', () => {
     let entries: DecodedRawFrameEntry[] = [];
     const nowMs = BASE_MS + 400;
     for (let i = 1; i <= 20; i += 1) {
-      const offsetMs = i * 20; // 20ms..400ms (all <= 500ms old)
+      const offsetMs = i * 20;
       entries = retainDecodedRawFrame(
         entries,
         { image: makeImage(640, 360, `img-${i}`), frame: makeFrame(String(i), offsetMs) },
@@ -87,7 +129,7 @@ describe('matchedCameraPresentation helper', () => {
     expect(entries[entries.length - 1]?.frame.sequenceNumber).toBe('20');
   });
 
-  it('evicts entries older than 500ms and rejects entries outside the 20 MiB pixel byte budget', () => {
+  it('evicts expired entries and rejects entries outside the 20 MiB pixel byte budget', () => {
     let entries: DecodedRawFrameEntry[] = [];
     for (let i = 1; i <= 15; i += 1) {
       entries = retainDecodedRawFrame(
@@ -108,10 +150,10 @@ describe('matchedCameraPresentation helper', () => {
       MAX_RETAINED_PIXEL_BYTES,
     );
 
-    // Advance time so earlier entries exceed 500ms capture age
+    // Advance time so earlier entries exceed the bounded capture lifetime.
     const pruned = pruneDecodedRawFrames(entries, {
       expectedSessionId: SESSION_A,
-      nowMs: BASE_MS + MAX_RETAINED_FRAME_AGE_MS + 110, // age for i<=10 is >= 510ms
+      nowMs: BASE_MS + MAX_RETAINED_FRAME_AGE_MS + 110,
     });
     expect(pruned.every((entry) => Number(entry.frame.sequenceNumber) > 10)).toBe(true);
   });
