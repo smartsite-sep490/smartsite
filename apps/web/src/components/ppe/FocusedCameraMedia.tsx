@@ -1,10 +1,7 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import {
-  CAMERA_OVERLAY_METADATA_VERSION,
-  type SmartSiteManagementClient,
-} from '@smartsite/api-client';
+import { type SmartSiteManagementClient } from '@smartsite/api-client';
 import type { CameraResponse } from '@smartsite/contracts/management';
 import { formatClockTime } from '../cameras/monitoringUtils';
 import { useScopedCameraPreview } from '../cameras/useScopedCameraPreview';
@@ -203,7 +200,7 @@ export function FocusedCameraMedia({
     ...options,
     enabled: !aiPaused && mode === 'live',
     isLive: mode === 'live',
-    overlayMetadataVersion: CAMERA_OVERLAY_METADATA_VERSION,
+    overlayMetadataVersion: 2,
   });
   const current = mode === 'ai' ? snapshot : raw;
   const effectiveErrorStatus =
@@ -308,6 +305,18 @@ export function FocusedCameraMedia({
     const matchedOverlay =
       overlayAlignment.status === 'ALIGNED_EXACT' ? overlayAlignment.overlay : null;
     if (!hasVisibleAlignedLiveOverlay || !displayLiveImage || !matchedOverlay) return null;
+    if (matchedOverlay.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW') {
+      const tracked = raw.trackedPresentation;
+      if (!tracked) return null;
+      // Evidence keeps its original analyzed pixels; it is never painted over newer live video.
+      return {
+        image: tracked.image,
+        frame: {
+          ...toScopedOverlayMetadataPreview(tracked.overlayMetadata),
+          imageDataUrl: tracked.frame.imageDataUrl,
+        },
+      };
+    }
     return {
       image: displayLiveImage,
       frame: {
@@ -330,6 +339,7 @@ export function FocusedCameraMedia({
     displayLiveImage,
     displayLiveFrame?.imageDataUrl,
     overlayAlignment,
+    raw.trackedPresentation,
   ]);
 
   const aiStatus =
@@ -359,21 +369,25 @@ export function FocusedCameraMedia({
     ? mode === 'ai'
       ? (snapshot.capturedAt ?? snapshot.preview?.frame?.capturedAt ?? null)
       : hasVisibleAlignedLiveOverlay
-        ? (overlayAlignment.overlay?.capturedAt ?? displayLiveFrame?.capturedAt ?? null)
+        ? (liveAlignedPreview?.frame.capturedAt ?? null)
         : null
     : null;
+  const isPreliminaryPresentation =
+    overlayAlignment.overlay?.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW';
+  const hasTrackedLiveAnalysis =
+    hasVisibleAlignedLiveOverlay &&
+    (!isPreliminaryPresentation || Boolean(raw.trackedOverlayMetadata));
   const detectionsCount =
     mode === 'ai'
       ? (snapshot.preview?.frame?.detections?.length ?? 0)
-      : hasVisibleAlignedLiveOverlay
-        ? (overlayAlignment.overlay?.detections.length ?? 0)
+      : hasTrackedLiveAnalysis
+        ? ((raw.trackedOverlayMetadata ?? overlayAlignment.overlay)?.detections.length ?? 0)
         : 0;
   const isNonSnapshotMode = !aiPaused && mode !== 'ai';
   const isRawWithoutAi = !aiPaused && mode === 'live' && !hasVisibleAlignedLiveOverlay;
   const telemetry = resolveMonitorTelemetryState({
     isAiPaused: aiPaused,
-    hasActiveAiPreview:
-      (mode === 'ai' && Boolean(snapshot.preview)) || hasVisibleAlignedLiveOverlay,
+    hasActiveAiPreview: (mode === 'ai' && Boolean(snapshot.preview)) || hasTrackedLiveAnalysis,
     detectionsCount,
     status: pending ? 'CONNECTING' : aiStatus,
     errorStatus: effectiveErrorStatus,
@@ -634,7 +648,7 @@ export function FocusedCameraMedia({
             alignedOverlay={hasVisibleAlignedLiveOverlay ? overlayAlignment.overlay : null}
             overlayStatus={overlayAlignment.status}
             observationMode={observationMode}
-            showModelObjects={showSupplementalObjectsOverlay}
+            showModelObjects={effectiveShowModelObjects}
             filterClasses={
               observationMode === 'ppe' ? SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES : undefined
             }

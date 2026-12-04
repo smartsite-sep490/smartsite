@@ -151,13 +151,59 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('does not publish preliminary empty tracks as a zero-person analyzed snapshot', () => {
+  const image = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+  const metadata = {
+    ...sampleOverlayMetadata(),
+    overlayStage: 'PRELIMINARY_OBJECT_PREVIEW',
+    detections: [],
+    zoneDetections: [],
+  };
+  const frame = { ...metadata, width: 640, height: 480 };
+  hooks.raw.mockReturnValue({
+    image,
+    frame,
+    overlayMetadata: metadata,
+    matchedPresentation: { image, frame, overlayMetadata: metadata },
+    hasMatchedPresentation: true,
+    overlayCandidates: [metadata],
+    status: 'LIVE',
+    errorStatus: null,
+    retry: vi.fn(),
+  });
+  const update = vi.fn();
+  const { rerender } = render(<FocusedCameraMedia {...props} onAiSnapshotUpdate={update} />);
+  expect(update.mock.lastCall?.[0].preview).toBeNull();
+  expect(screen.getByTestId('focused-people-state').textContent).not.toContain('No person');
+  const trackedMetadata = sampleOverlayMetadata({
+    sequenceNumber: '11',
+    capturedAt: '2026-11-22T16:09:59.900Z',
+  });
+  const trackedImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+  const trackedPresentation = {
+    image: trackedImage,
+    frame: { ...frame, sequenceNumber: '11', capturedAt: trackedMetadata.capturedAt },
+    overlayMetadata: trackedMetadata,
+  };
+  hooks.raw.mockReturnValue({
+    ...hooks.raw.mock.results[0]?.value,
+    trackedPresentation,
+    trackedOverlayMetadata: trackedMetadata,
+  });
+  rerender(<FocusedCameraMedia {...props} onAiSnapshotUpdate={update} />);
+  expect(update.mock.lastCall?.[0].preview.image).toBe(trackedImage);
+  expect(update.mock.lastCall?.[0].preview.frame.sequenceNumber).toBe('11');
+  expect(update.mock.lastCall?.[0].capturedAt).toBe(trackedMetadata.capturedAt);
+  expect(rawCanvasMock.props.mock.lastCall?.[0].frame.sequenceNumber).toBe('12');
+});
+
 it('defaults to Live AI multiplexed stream without redundant GET /preview polling, keeps optional AI snapshot separate, and omits unused Recorded video mode', () => {
   render(<FocusedCameraMedia {...props} />);
   // Default view is Live AI multiplexed (raw video-stream + metadataVersion=1), NOT slow snapshot.
   expect(screen.queryByTestId('ai-overlay')).toBeNull();
   expect(screen.getByTestId('raw-media')).toBeTruthy();
   expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(true);
-  expect(hooks.raw.mock.lastCall?.[0].overlayMetadataVersion).toBe(1);
+  expect(hooks.raw.mock.lastCall?.[0].overlayMetadataVersion).toBe(2);
   expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(false);
   expect(
     screen.getByRole('button', { name: 'Live source video' }).getAttribute('aria-pressed'),
@@ -405,7 +451,7 @@ it('uses native local srcObject ONLY as a labeled fallback while waiting/no AI, 
 
   // Capturing browser STILL subscribes to Live AI multiplexed stream (metadataVersion=1).
   expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(true);
-  expect(hooks.raw.mock.lastCall?.[0].overlayMetadataVersion).toBe(1);
+  expect(hooks.raw.mock.lastCall?.[0].overlayMetadataVersion).toBe(2);
   expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(false);
   // While awaiting live AI, native srcObject renders as an explicitly labeled fallback with zero AI boxes on video.
   const localVideo = screen.getByTestId('local-browser-camera-video') as HTMLVideoElement;

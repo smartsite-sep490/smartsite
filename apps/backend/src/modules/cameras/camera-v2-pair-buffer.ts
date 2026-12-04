@@ -1,0 +1,173 @@
+import {
+  isAlignedMediaAndOverlayIdentity,
+  type CameraMediaFrame,
+  type CameraOverlayV2Frame,
+} from '@smartsite/contracts/camera-preview';
+
+export type CameraV2Emission =
+  | readonly [CameraMediaFrame]
+  | readonly [CameraOverlayV2Frame]
+  | readonly [CameraMediaFrame, CameraOverlayV2Frame];
+type Stage = CameraOverlayV2Frame['overlayStage'];
+type Identity = Pick<CameraMediaFrame, 'capturedAt' | 'width' | 'height'>;
+// Inputs have passed the canonical RFC3339 validator; retain its microsecond precision.
+const captureMicros = (timestamp: string): bigint => {
+  const fraction = /\.(\d{1,6})(?:Z|[+-]\d{2}:\d{2})$/.exec(timestamp)?.[1] ?? '';
+  return BigInt(Date.parse(timestamp)) * 1000n + BigInt(fraction.slice(3).padEnd(3, '0'));
+};
+const fresh = (frame: Identity, now: number) => {
+  const age = now - Date.parse(frame.capturedAt);
+  return Number.isFinite(age) && age >= -1000 && age < 2000;
+};
+const invalid = (): never => {
+  throw new Error('Invalid camera v2 stream identity');
+};
+// Match the Web canvas thumbnail alignment, including its one-pixel resize rounding bound.
+const dimensionsAligned = (raw: Identity, overlay: Identity): boolean => {
+  if (overlay.width <= 640 && overlay.height <= 640)
+    return raw.width === overlay.width && raw.height === overlay.height;
+  if (overlay.width >= overlay.height)
+    return raw.width === 640 && Math.abs(raw.height - (640 * overlay.height) / overlay.width) <= 1;
+  return raw.height === 640 && Math.abs(raw.width - (640 * overlay.width) / overlay.height) <= 1;
+};
+
+/** Receives canonically validated packets; keeps JPEGs bounded and stage ordering independent. */
+export class CameraV2PairBuffer {
+  private session = '';
+  private rawSequence = -1n;
+  private rawCaptured: bigint | undefined;
+  private deliveredSequence = -1n;
+  private readonly retired = new Set<string>();
+  private readonly raw = new Map<bigint, CameraMediaFrame>();
+  private readonly seen = new Map<bigint, Identity>();
+  private readonly delivered = new Set<bigint>();
+  private readonly latest = new Map<Stage, CameraOverlayV2Frame>();
+  private readonly frontiers = new Map<Stage, { sequence: bigint; captured: bigint }>();
+  private bytes = 0;
+
+  constructor(private readonly cameraExternalId: string) {}
+  get retainedFrameCount() {
+    return this.raw.size;
+  }
+  get retainedBytes() {
+    return this.bytes;
+  }
+
+  offer(packet: CameraMediaFrame | CameraOverlayV2Frame, now: number): void {
+    if (packet.cameraExternalId !== this.cameraExternalId || !fresh(packet, now)) invalid();
+    const sequence = BigInt(packet.sequenceNumber);
+    const captured = captureMicros(packet.capturedAt);
+    const session = packet.sessionId.toLowerCase();
+    if (packet.type === 'media-frame') {
+      if (this.retired.has(session)) invalid();
+      if (session !== this.session) {
+        if (this.session) {
+          if (this.retired.size >= 1024) invalid();
+          this.retired.add(this.session);
+        }
+        this.clear();
+        this.session = session;
+      }
+      if (
+        sequence <= this.rawSequence ||
+        (this.rawCaptured !== undefined && captured < this.rawCaptured)
+      )
+        invalid();
+      this.rawSequence = sequence;
+      this.rawCaptured = captured;
+      const frame = structuredClone(packet);
+      this.raw.set(sequence, frame);
+      this.bytes += Buffer.byteLength(frame.imageDataUrl);
+      this.seen.set(sequence, {
+        capturedAt: frame.capturedAt,
+        width: frame.width,
+        height: frame.height,
+      });
+      while (this.seen.size > 128) this.seen.delete(this.seen.keys().next().value!);
+      this.prune(now);
+      return;
+    }
+    if (session !== this.session || sequence > this.rawSequence) invalid();
+    const identity = this.seen.get(sequence);
+    if (
+      !identity ||
+      !isAlignedMediaAndOverlayIdentity(
+        {
+          ...identity,
+          cameraExternalId: this.cameraExternalId,
+          sessionId: this.session,
+          sequenceNumber: packet.sequenceNumber,
+        },
+        packet,
+      ) ||
+      !dimensionsAligned(identity, packet)
+    )
+      invalid();
+    const previous = this.frontiers.get(packet.overlayStage);
+    if (previous && (sequence <= previous.sequence || captured < previous.captured)) invalid();
+    this.frontiers.set(packet.overlayStage, { sequence, captured });
+    this.latest.set(packet.overlayStage, structuredClone(packet));
+  }
+
+  take(now: number): CameraV2Emission | undefined {
+    this.prune(now);
+    for (const stage of ['TRACKED_ANALYSIS', 'PRELIMINARY_OBJECT_PREVIEW'] as const) {
+      const metadata = this.latest.get(stage);
+      if (!metadata) continue;
+      this.latest.delete(stage);
+      const seq = BigInt(metadata.sequenceNumber);
+      if (!fresh(metadata, now)) continue;
+      if (
+        stage === 'PRELIMINARY_OBJECT_PREVIEW' &&
+        seq <= (this.frontiers.get('TRACKED_ANALYSIS')?.sequence ?? -1n)
+      )
+        continue;
+      const frame = this.raw.get(seq);
+      if (frame && seq > this.deliveredSequence) {
+        this.markDelivered(seq);
+        return [frame, metadata];
+      }
+      if (
+        seq <= this.deliveredSequence &&
+        (stage === 'TRACKED_ANALYSIS' || this.delivered.has(seq))
+      )
+        return [metadata];
+      // Establish a delivered raw frontier before forwarding a summary whose JPEG was evicted.
+      if (stage === 'TRACKED_ANALYSIS') this.latest.set(stage, metadata);
+    }
+    const frame = [...this.raw.values()].at(-1);
+    if (!frame) return undefined;
+    this.markDelivered(BigInt(frame.sequenceNumber));
+    return [frame];
+  }
+
+  clear(): void {
+    this.raw.clear();
+    this.seen.clear();
+    this.delivered.clear();
+    this.latest.clear();
+    this.frontiers.clear();
+    this.rawSequence = this.deliveredSequence = -1n;
+    this.rawCaptured = undefined;
+    this.bytes = 0;
+  }
+
+  private markDelivered(sequence: bigint): void {
+    this.deliveredSequence = sequence;
+    this.delivered.add(sequence);
+    while (this.delivered.size > 64) this.delivered.delete(this.delivered.values().next().value!);
+    for (const [seq, frame] of this.raw) {
+      if (seq <= sequence) this.remove(seq, frame);
+    }
+  }
+  private remove(sequence: bigint, frame: CameraMediaFrame): void {
+    this.raw.delete(sequence);
+    this.bytes -= Buffer.byteLength(frame.imageDataUrl);
+  }
+  private prune(now: number): void {
+    for (const [seq, frame] of this.raw) {
+      if (!fresh(frame, now) || this.raw.size > 16 || this.bytes > 2 * 1024 * 1024)
+        this.remove(seq, frame);
+    }
+  }
+}

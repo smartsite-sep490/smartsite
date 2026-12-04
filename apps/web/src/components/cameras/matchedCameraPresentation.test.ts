@@ -70,6 +70,52 @@ function makeOverlay(
 }
 
 describe('matchedCameraPresentation helper', () => {
+  it('upgrades preliminary boxes on the same exact pixels without replaying or regressing frames', () => {
+    const entries = retainDecodedRawFrame(
+      [],
+      {
+        image: makeImage(),
+        frame: makeFrame('5', 100),
+      },
+      { expectedCameraExternalId: 'cam-01', nowMs: BASE_MS + 150 },
+    );
+    const preliminary = {
+      ...makeOverlay('5', 100),
+      overlayStage: 'PRELIMINARY_OBJECT_PREVIEW' as const,
+    };
+    const tracked = { ...makeOverlay('5', 100), overlayStage: 'TRACKED_ANALYSIS' as const };
+    const options = {
+      expectedCameraExternalId: 'cam-01',
+      nowMs: BASE_MS + 150,
+      previousMatched: {
+        sessionId: SESSION_A,
+        sequence: 5n,
+        overlayStage: preliminary.overlayStage,
+      },
+    };
+    expect(
+      findNewestExactMatchedPresentation(entries, [tracked], options)?.presentation.overlayMetadata,
+    ).toBe(tracked);
+    expect(findNewestExactMatchedPresentation(entries, [preliminary], options)).toBeNull();
+    expect(
+      findNewestExactMatchedPresentation(entries, [tracked], {
+        ...options,
+        previousMatched: { ...options.previousMatched, sequence: 6n },
+      }),
+    ).toBeNull();
+    expect(
+      findNewestExactMatchedPresentation(entries, [preliminary, tracked], {
+        ...options,
+        previousMatched: { ...options.previousMatched, overlayStage: 'TRACKED_ANALYSIS' as const },
+      }),
+    ).toBeNull();
+    expect(
+      findNewestExactMatchedPresentation(entries, [tracked, preliminary], {
+        expectedCameraExternalId: 'cam-01',
+        nowMs: BASE_MS + 150,
+      })?.presentation.overlayMetadata,
+    ).toBe(tracked);
+  });
   it.each([
     [640, 360, 3840, 2160],
     [640, 360, 1920, 1080],

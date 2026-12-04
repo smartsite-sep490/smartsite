@@ -121,6 +121,64 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     vi.restoreAllMocks();
   });
 
+  it.each(['ppe', 'zone'] as const)(
+    'paints preliminary Person objects without track/violation labels in %s',
+    (mode) => {
+      const overlay = makeAlignedOverlay(mode);
+      const { rerender } = render(
+        <RawCameraMediaCanvas
+          image={{ naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement}
+          frame={{ ...overlay, width: 640, height: 360 }}
+          alignedOverlay={{
+            ...overlay,
+            overlayStage: 'PRELIMINARY_OBJECT_PREVIEW',
+            modelObjects: {
+              modelFamily: 'yolo11s',
+              experimental: true,
+              scope: 'OBJECT_DETECTION_ONLY',
+              artifactId: 'synthetic',
+              artifactSha256: 'a'.repeat(64),
+              detections: [
+                {
+                  classId: 0,
+                  className: 'Person',
+                  confidence: 0.9,
+                  boundingBox: {
+                    x1: 0.1,
+                    y1: 0.1,
+                    x2: 0.8,
+                    y2: 0.9,
+                    coordinateSpace: 'NORMALIZED_0_1',
+                  },
+                },
+              ],
+            },
+          }}
+          observationMode={mode}
+        />,
+      );
+      expect(ctx.fillText.mock.calls.some(([label]) => label === 'Person 90%')).toBe(true);
+      expect(
+        ctx.fillText.mock.calls.some(([label]) =>
+          /TRACK|MISSING|OUTSIDE|CONFIRMED/i.test(String(label)),
+        ),
+      ).toBe(false);
+      expect(screen.getByTestId('raw-camera-media-canvas').getAttribute('data-overlay-stage')).toBe(
+        'PRELIMINARY_OBJECT_PREVIEW',
+      );
+      expect(screen.queryByText(/Track #7/i)).toBeNull();
+      ctx.fillText.mockClear();
+      rerender(
+        <RawCameraMediaCanvas
+          image={{ naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement}
+          frame={{ ...overlay, cameraExternalId: 'other', width: 640, height: 360 }}
+          alignedOverlay={overlay}
+        />,
+      );
+      expect(ctx.fillText).not.toHaveBeenCalled();
+    },
+  );
+
   it('paints exact/approximate PPE boxes on smooth 640x360 video, then keeps static validated zone geometry when moving boxes drop for >250ms lag', () => {
     const frame1Image = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
     const frame2Image = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
