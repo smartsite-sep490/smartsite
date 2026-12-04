@@ -87,10 +87,13 @@ export class CameraPreviewController {
           : 'Camera stream accepts no query configuration',
       );
     }
-    let overlayVersion: CameraOverlayMetadataVersion | null = null;
+    let overlayVersion: CameraOverlayMetadataVersion | 2 | null = null;
     if (queryKeys.length === 1) {
       try {
-        overlayVersion = parseOptInOverlayMetadataVersion(request.query.metadataVersion);
+        overlayVersion =
+          request.query.metadataVersion === '2'
+            ? 2
+            : parseOptInOverlayMetadataVersion(request.query.metadataVersion);
       } catch {
         invalid('Unsupported camera stream query configuration');
       }
@@ -100,13 +103,21 @@ export class CameraPreviewController {
     const abort = () => controller.abort();
     request.on('aborted', abort);
     response.on('close', abort);
-    const stream = this.previews.video(
-      request.headers.authorization!.slice(7),
-      siteId,
-      cameraId,
-      controller.signal,
-      overlayVersion === null ? undefined : { overlayVersion },
-    );
+    const stream =
+      overlayVersion === 2
+        ? this.previews.videoV2Emissions(
+            request.headers.authorization!.slice(7),
+            siteId,
+            cameraId,
+            controller.signal,
+          )
+        : this.previews.video(
+            request.headers.authorization!.slice(7),
+            siteId,
+            cameraId,
+            controller.signal,
+            overlayVersion === null ? undefined : { overlayVersion },
+          );
     try {
       // Keep normal HTTP error handling until the first scoped, fresh frame is available.
       let next = await stream.next();
@@ -115,8 +126,9 @@ export class CameraPreviewController {
       response.setHeader('Cache-Control', 'no-store');
       response.setHeader('X-Accel-Buffering', 'no');
       while (!next.done && !controller.signal.aborted) {
-        // Allow one large JPEG to drain; never enqueue a second image behind it.
-        if (!response.write(JSON.stringify(next.value) + '\n')) {
+        // A v2 exact pair shares one authorization cycle and one write; never a second JPEG.
+        const packets = Array.isArray(next.value) ? next.value : [next.value];
+        if (!response.write(packets.map((packet) => JSON.stringify(packet)).join('\n') + '\n')) {
           const drained = await new Promise<boolean>((resolve) => {
             const done = (value: boolean) => {
               clearTimeout(timer);

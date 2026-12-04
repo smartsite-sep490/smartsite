@@ -3648,6 +3648,11 @@ export class SmartSiteManagementClient {
               if (!callerSignal?.aborted) options.onOverlayMetadata?.(overlay);
             }
           : undefined,
+        onOverlayV2Metadata: options?.onOverlayV2Metadata
+          ? (overlay) => {
+              if (!callerSignal?.aborted) options.onOverlayV2Metadata?.(overlay);
+            }
+          : undefined,
         signal: callerSignal,
       },
     );
