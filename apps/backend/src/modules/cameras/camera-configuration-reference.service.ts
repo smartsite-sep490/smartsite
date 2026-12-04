@@ -65,19 +65,47 @@ export class CameraConfigurationReferenceService {
         const [{ now }] = await manager.query('SELECT clock_timestamp() AS now');
         if (!(now instanceof Date) || !Number.isFinite(now.getTime())) unavailable();
         const views = manager.getRepository(CameraViewRevisionEntity);
-        let view = await views
-          .createQueryBuilder('view')
-          .setLock('pessimistic_write')
-          .where('view.cameraId=:cameraId AND view.isCurrent=true', { cameraId })
-          .getOne();
+        const existingViews = await manager.query<
+          Array<{
+            cameraId: string;
+            revision: string;
+            siteId: string;
+            sessionId: string;
+            sourceKind: 'LIVE' | 'REPLAY';
+            width: number;
+            height: number;
+            sourceWidth: number | null;
+            sourceHeight: number | null;
+            createdAt: Date;
+          }>
+        >(
+          `SELECT v.camera_id AS "cameraId", v.revision::text AS revision, v.site_id AS "siteId",
+             v.session_id AS "sessionId", v.source_kind AS "sourceKind", v.width, v.height,
+             (to_jsonb(v)->>'source_width')::integer AS "sourceWidth",
+             (to_jsonb(v)->>'source_height')::integer AS "sourceHeight",
+             v.created_at AS "createdAt"
+           FROM camera_view_revision v
+           WHERE v.camera_id=$1 AND v.is_current=true
+           FOR UPDATE`,
+          [cameraId],
+        );
+        let view = existingViews[0] ?? null;
         const sessionId = image.frame.sessionId.toLowerCase();
+        const nextSourceWidth = image.frame.sourceWidth ?? null;
+        const nextSourceHeight = image.frame.sourceHeight ?? null;
+        const nextExpectedWidth = nextSourceWidth ?? image.frame.width;
+        const nextExpectedHeight = nextSourceHeight ?? image.frame.height;
         if (
           !view ||
           view.siteId !== siteId ||
           view.sessionId !== sessionId ||
           view.sourceKind !== image.sourceKind ||
           view.width !== image.frame.width ||
-          view.height !== image.frame.height
+          view.height !== image.frame.height ||
+          (view.sourceWidth ?? null) !== nextSourceWidth ||
+          (view.sourceHeight ?? null) !== nextSourceHeight ||
+          (view.sourceWidth ?? view.width) !== nextExpectedWidth ||
+          (view.sourceHeight ?? view.height) !== nextExpectedHeight
         ) {
           if ((view?.revision ?? null) !== (observedView?.revision ?? null))
             conflict('Camera view changed while reading the image; retry with a fresh image');
@@ -99,20 +127,55 @@ export class CameraConfigurationReferenceService {
               { isCurrent: false, retiredAt: now },
             );
           }
-          view = views.create({
+          const nextRevision = String(previous + 1);
+          if (nextSourceWidth !== null && nextSourceHeight !== null) {
+            await manager.query(
+              `INSERT INTO camera_view_revision
+                 (camera_id,revision,site_id,session_id,source_kind,width,height,
+                  source_width,source_height,view_validity,is_current,created_at,retired_at)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'UNCONFIRMED',true,$10,NULL)`,
+              [
+                cameraId,
+                nextRevision,
+                siteId,
+                sessionId,
+                image.sourceKind,
+                image.frame.width,
+                image.frame.height,
+                nextSourceWidth,
+                nextSourceHeight,
+                now,
+              ],
+            );
+          } else {
+            await views.insert(
+              views.create({
+                cameraId,
+                revision: nextRevision,
+                siteId,
+                sessionId,
+                sourceKind: image.sourceKind,
+                width: image.frame.width,
+                height: image.frame.height,
+                viewValidity: 'UNCONFIRMED',
+                isCurrent: true,
+                createdAt: now,
+                retiredAt: null,
+              }),
+            );
+          }
+          view = {
             cameraId,
-            revision: String(previous + 1),
+            revision: nextRevision,
             siteId,
             sessionId,
             sourceKind: image.sourceKind,
             width: image.frame.width,
             height: image.frame.height,
-            viewValidity: 'UNCONFIRMED',
-            isCurrent: true,
+            sourceWidth: nextSourceWidth,
+            sourceHeight: nextSourceHeight,
             createdAt: now,
-            retiredAt: null,
-          });
-          await views.insert(view);
+          };
         }
         const value = parseCameraConfigurationImageReference({
           schemaVersion: '1.0.0',
@@ -125,28 +188,59 @@ export class CameraConfigurationReferenceService {
           imageSha256: image.frame.imageSha256,
           width: image.frame.width,
           height: image.frame.height,
+          ...(nextSourceWidth !== null && nextSourceHeight !== null
+            ? { sourceWidth: nextSourceWidth, sourceHeight: nextSourceHeight }
+            : {}),
           capturedAt: image.frame.capturedAt,
           issuedAt: now.toISOString(),
           expiresAt: image.referenceExpiresAt,
           configurationVersion: camera.configurationVersion,
           viewRevision: Number(view.revision),
         });
-        await manager.getRepository(CameraConfigurationReferenceEntity).insert({
-          id: value.referenceId,
-          cameraId,
-          siteId,
-          viewRevision: view.revision,
-          sessionId,
-          sourceKind: value.sourceKind,
-          width: value.width,
-          height: value.height,
-          imageSha256: value.imageSha256,
-          configurationVersion: String(value.configurationVersion),
-          capturedAt: new Date(value.capturedAt),
-          issuedAt: now,
-          expiresAt: new Date(value.expiresAt),
-          issuedByUserId: actorId,
-        });
+        if (value.sourceWidth !== undefined && value.sourceHeight !== undefined) {
+          await manager.query(
+            `INSERT INTO camera_configuration_reference
+               (id,camera_id,view_revision,site_id,session_id,source_kind,width,height,
+                source_width,source_height,image_sha256,configuration_version,
+                captured_at,issued_at,expires_at,issued_by_user_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+            [
+              value.referenceId,
+              cameraId,
+              view.revision,
+              siteId,
+              sessionId,
+              value.sourceKind,
+              value.width,
+              value.height,
+              value.sourceWidth,
+              value.sourceHeight,
+              value.imageSha256,
+              String(value.configurationVersion),
+              new Date(value.capturedAt),
+              now,
+              new Date(value.expiresAt),
+              actorId,
+            ],
+          );
+        } else {
+          await manager.getRepository(CameraConfigurationReferenceEntity).insert({
+            id: value.referenceId,
+            cameraId,
+            siteId,
+            viewRevision: view.revision,
+            sessionId,
+            sourceKind: value.sourceKind,
+            width: value.width,
+            height: value.height,
+            imageSha256: value.imageSha256,
+            configurationVersion: String(value.configurationVersion),
+            capturedAt: new Date(value.capturedAt),
+            issuedAt: now,
+            expiresAt: new Date(value.expiresAt),
+            issuedByUserId: actorId,
+          });
+        }
         if (signal?.aborted) unavailable();
         return value;
       });

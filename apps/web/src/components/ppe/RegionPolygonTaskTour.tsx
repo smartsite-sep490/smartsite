@@ -58,12 +58,12 @@ const POLYGON_TOUR_VI: Record<keyof typeof POLYGON_TOUR_EN, string> = {
   'regionPolygon.tour.controls.title': 'Tinh chỉnh Đỉnh & Khung nhìn',
   'regionPolygon.tour.controls.body':
     'Dùng Hoàn tác, Xóa điểm, Đặt lại, Thu phóng, Kéo khung hoặc ô tọa độ X/Y để chỉnh chính xác các góc. Nút chỉnh sửa sẽ khóa khi đang lưu.',
-  'regionPolygon.tour.save.create.title': 'Lưu Cấu hình vs Biên nhận Worker áp dụng',
+  'regionPolygon.tour.save.create.title': 'Lưu Cấu hình vs Xác nhận Áp dụng',
   'regionPolygon.tour.save.create.body':
-    'Kiểm tra dòng trạng thái sẵn sàng, tích ô xác nhận ảnh tham chiếu rồi nhấn Lưu vùng (hoặc Hủy vẽ / Esc). Thao tác lưu chỉ tạo phiên bản cấu hình camera mới (vN)—hãy kiểm tra biên nhận worker áp dụng trên màn Thiết lập Camera.',
-  'regionPolygon.tour.save.edit.title': 'Lưu Cấu hình vs Biên nhận Worker áp dụng',
+    'Kiểm tra dòng trạng thái sẵn sàng, tích ô xác nhận ảnh tham chiếu rồi nhấn Lưu vùng (hoặc Hủy vẽ / Esc). Thao tác lưu chỉ tạo phiên bản cấu hình camera mới (vN)—hãy kiểm tra trạng thái áp dụng trên màn Thiết lập Camera.',
+  'regionPolygon.tour.save.edit.title': 'Lưu Cấu hình vs Xác nhận Áp dụng',
   'regionPolygon.tour.save.edit.body':
-    'Tích lại ô xác nhận ảnh tham chiếu sau khi chỉnh đỉnh rồi nhấn Lưu vùng. Thao tác lưu chỉ cập nhật hình học trong cấu hình (vN)—hãy chỉnh PPE Kế thừa/Tùy chỉnh/Tắt và kiểm tra biên nhận worker áp dụng tại Thiết lập Camera.',
+    'Tích lại ô xác nhận ảnh tham chiếu sau khi chỉnh đỉnh rồi nhấn Lưu vùng. Thao tác lưu chỉ cập nhật hình học trong cấu hình (vN)—hãy chỉnh PPE Kế thừa/Tùy chỉnh/Tắt và kiểm tra trạng thái áp dụng tại Thiết lập Camera.',
 };
 
 function registerRegionPolygonTourCopy(): void {

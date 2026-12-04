@@ -74,9 +74,9 @@ const CAMERA_REGION_PANEL_EN = {
   'regionSetup.action.hintExpiredOrRevision':
     'Load a fresh configuration image for the current camera version before drawing or editing.',
   'regionSetup.feedback.saved':
-    'Saved region "{id}" (v{version}). Select this region for the AI worker and apply/restart it before monitoring uses it.',
+    'Saved observation region (v{version}). Apply the saved camera configuration before live PPE and Zone monitoring uses it.',
   'regionSetup.feedback.reloadHint':
-    'Saved in camera configuration v{configVersion} only (worker application ACK is tracked separately). Load a fresh reference image before saving further polygon edits.',
+    'Saved in camera configuration v{configVersion} only (live application is confirmed separately). Load a fresh reference image before saving further polygon edits.',
   'regionSetup.feedback.reloadReferenceBtn': 'Load fresh reference (v{configVersion})',
   'regionSetup.list.heading': 'Existing Regions for this Camera & Zone',
   'regionSetup.list.countSummary': '{linked} linked ({loaded} loaded of {total} on camera)',
@@ -105,7 +105,7 @@ const CAMERA_REGION_PANEL_EN = {
   'regionSetup.list.otherZonesHint':
     'Select Edit to switch to that Zone, load a fresh reference image if needed, and update the saved polygon.',
   'regionSetup.list.restrictedBadge': 'Restricted Zone',
-  'regionSetup.feedback.jumpToApplyBtn': 'Go to apply on worker',
+  'regionSetup.feedback.jumpToApplyBtn': 'Go to apply saved configuration',
   'regionSetup.list.retryingMore': 'Retrying more regions…',
   'regionSetup.list.retryNextPage': 'Retry loading more regions',
   'regionSetup.list.loadingMore': 'Loading more regions…',
@@ -151,9 +151,9 @@ const CAMERA_REGION_PANEL_VI: Record<keyof typeof CAMERA_REGION_PANEL_EN, string
   'regionSetup.action.hintExpiredOrRevision':
     'Hãy tải lại ảnh cấu hình mới theo phiên bản camera hiện tại trước khi vẽ hoặc sửa vùng quan sát.',
   'regionSetup.feedback.saved':
-    'Đã lưu vùng quan sát "{id}" (v{version}). Hãy chọn vùng này cho tiến trình AI và áp dụng/khởi động lại trước khi sử dụng trong giám sát.',
+    'Đã lưu vùng quan sát (v{version}). Hãy áp dụng cấu hình đã lưu để Giám sát PPE và Khu vực hạn chế sử dụng vùng mới này.',
   'regionSetup.feedback.reloadHint':
-    'Mới lưu vào cấu hình camera v{configVersion} (trạng thái worker áp dụng được xác nhận riêng). Hãy tải lại ảnh tham chiếu mới trước khi lưu thêm chỉnh sửa đa giác.',
+    'Mới lưu vào cấu hình camera v{configVersion} (trạng thái áp dụng trên camera được xác nhận riêng). Hãy tải lại ảnh tham chiếu mới trước khi lưu thêm chỉnh sửa đa giác.',
   'regionSetup.feedback.reloadReferenceBtn': 'Tải ảnh tham chiếu mới (v{configVersion})',
   'regionSetup.list.heading': 'Các vùng quan sát hiện có của Camera & Khu vực này',
   'regionSetup.list.countSummary': '{linked} đã liên kết (đã tải {loaded}/{total} trên camera)',
@@ -182,7 +182,7 @@ const CAMERA_REGION_PANEL_VI: Record<keyof typeof CAMERA_REGION_PANEL_EN, string
   'regionSetup.list.otherZonesHint':
     'Nhấn để tự chuyển sang Khu vực tương ứng, lấy ảnh tham chiếu mới nếu cần và sửa đa giác đã lưu.',
   'regionSetup.list.restrictedBadge': 'Khu vực hạn chế',
-  'regionSetup.feedback.jumpToApplyBtn': 'Đi tới áp dụng cho worker',
+  'regionSetup.feedback.jumpToApplyBtn': 'Đi tới áp dụng cấu hình',
   'regionSetup.list.retryingMore': 'Đang thử tải thêm vùng quan sát…',
   'regionSetup.list.retryNextPage': 'Thử tải thêm vùng quan sát',
   'regionSetup.list.loadingMore': 'Đang tải thêm vùng quan sát…',

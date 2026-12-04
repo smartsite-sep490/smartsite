@@ -79,6 +79,10 @@ const en = {
   'trackedWorkspace.cameraPpeScope': 'Camera PPE policy',
   'trackedWorkspace.zonePpeScope': 'Zone PPE policy',
   'trackedWorkspace.reviewFindingAction': 'Review finding',
+  'trackedWorkspace.createIncidentFromConfirmed':
+    'Create incident from confirmed findings ({{count}})',
+  'trackedWorkspace.viewLinkedIncidentAction': 'Open linked incident',
+  'trackedWorkspace.linkedToIncidentBadge': 'Linked to incident',
   'trackedWorkspace.findingAlertRevision': 'Alert rev #{{revision}}',
   'trackedWorkspace.showEpisodeTechnical': 'Show episode technical metadata',
   'trackedWorkspace.hideEpisodeTechnical': 'Hide episode technical metadata',
@@ -134,6 +138,10 @@ const vi: Record<keyof typeof en, string> = {
   'trackedWorkspace.cameraPpeScope': 'Quy định PPE của camera',
   'trackedWorkspace.zonePpeScope': 'Quy định PPE theo vùng',
   'trackedWorkspace.reviewFindingAction': 'Duyệt phát hiện',
+  'trackedWorkspace.createIncidentFromConfirmed':
+    'Tạo sự cố từ các phát hiện đã xác nhận ({{count}})',
+  'trackedWorkspace.viewLinkedIncidentAction': 'Mở sự cố đã liên kết',
+  'trackedWorkspace.linkedToIncidentBadge': 'Đã gắn sự cố',
   'trackedWorkspace.findingAlertRevision': 'Bản cảnh báo #{{revision}}',
   'trackedWorkspace.showEpisodeTechnical': 'Xem mã kỹ thuật của hồ sơ',
   'trackedWorkspace.hideEpisodeTechnical': 'Ẩn mã kỹ thuật của hồ sơ',

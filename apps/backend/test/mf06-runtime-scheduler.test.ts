@@ -14,6 +14,7 @@ import {
   MAIN_AUTHORITY_CUTOVER_RUNTIME_FILES,
 } from '../src/modules/zones/main-authority-cutover-release.js';
 import { Mf06AssessmentWorkerRuntime } from '../src/modules/safety/assessments/mf06-assessment-worker-runtime.service.js';
+import type { Mf06ReleaseAdmissionService } from '../src/modules/zones/mf06-release-admission.service.js';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -276,6 +277,81 @@ test('production database check failures never expose the underlying connection 
   try {
     await assert.rejects(runtime.onModuleInit(), { message: 'MF06_RUNTIME_DATABASE_UNVERIFIED' });
     assert.equal(db.count(), 1);
+  } finally {
+    await runtime.onModuleDestroy();
+  }
+});
+
+test('an incompatible candidate never claims jobs and resumes only after release admission succeeds', async () => {
+  const release = await syntheticRelease();
+  const db = idleDatabase();
+  let admitted = false;
+  let checks = 0;
+  const admission = {
+    async check() {
+      checks++;
+      return admitted
+        ? { ready: true as const }
+        : { ready: false as const, code: 'MF06_EPOCH_MANIFEST_MISMATCH' as const };
+    },
+  } as Mf06ReleaseAdmissionService;
+  const runtime = new Mf06AssessmentWorkerRuntime(db.db, release.config, admission);
+  try {
+    await runtime.onModuleInit();
+    await waitFor(() => checks > 0);
+    assert.equal(db.count(), 0, 'No-traffic candidates must not claim shared MF06 jobs');
+    admitted = true;
+    await waitFor(() => db.count() > 0 && db.active() === 0);
+    admitted = false;
+    const count = db.count();
+    await waitFor(() => checks >= 3);
+    assert.equal(db.count(), count, 'Revoked admission pauses future claims');
+  } finally {
+    await runtime.onModuleDestroy();
+  }
+});
+
+test('shutdown aborts a stalled admission probe without claiming jobs or waiting for its database', async () => {
+  const release = await syntheticRelease();
+  const db = idleDatabase();
+  let started = false;
+  let finish!: (result: { ready: true }) => void;
+  const admission = {
+    check: () => {
+      started = true;
+      return new Promise<{ ready: true }>((resolve) => {
+        finish = resolve;
+      });
+    },
+  } as Mf06ReleaseAdmissionService;
+  const runtime = new Mf06AssessmentWorkerRuntime(db.db, release.config, admission);
+  await runtime.onModuleInit();
+  await waitFor(() => started);
+  const outcome = await Promise.race([
+    runtime.onModuleDestroy().then(() => 'stopped'),
+    sleep(500).then(() => 'timeout'),
+  ]);
+  finish({ ready: true });
+  assert.equal(outcome, 'stopped');
+  assert.equal(db.count(), 0);
+});
+
+test('a throwing admission dependency pauses and retries instead of losing the scheduler', async () => {
+  const release = await syntheticRelease();
+  const db = idleDatabase();
+  let checks = 0;
+  const admission = {
+    async check() {
+      if (++checks === 1) throw new Error('Synthetic transient failure');
+      return { ready: true as const };
+    },
+  } as Mf06ReleaseAdmissionService;
+  const runtime = new Mf06AssessmentWorkerRuntime(db.db, release.config, admission);
+  try {
+    await runtime.onModuleInit();
+    await waitFor(() => checks > 0);
+    assert.equal(db.count(), 0);
+    await waitFor(() => db.count() > 0);
   } finally {
     await runtime.onModuleDestroy();
   }

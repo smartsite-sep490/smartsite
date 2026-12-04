@@ -100,31 +100,32 @@ const CAMERA_SETUP_TOUR_VI: Record<keyof typeof CAMERA_SETUP_TOUR_EN, string> = 
     'Mở Chính sách PPE camera (hoặc nhấn Cấu hình chính sách PPE trên camera đang chọn) để đặt mặc định camera và chọn quy tắc từng vùng: Dùng mặc định camera (Kế thừa), Tùy chỉnh (Ghi đè PPE bắt buộc) hoặc Tắt (kèm lý do), đồng thời xem PPE hiệu lực của từng vùng.',
   'cameraSetup.tour.ppePolicy.readOnly.title': 'Xem PPE Hiệu lực Từng vùng (Chỉ xem)',
   'cameraSetup.tour.ppePolicy.readOnly.body':
-    'Mở Chính sách PPE camera để xem mặc định camera và quy tắc từng vùng—Dùng mặc định camera (Kế thừa), Tùy chỉnh (Ghi đè) hoặc Tắt—cùng trạng thái đã lưu so với biên nhận worker áp dụng.',
+    'Mở Chính sách PPE camera để xem mặc định camera và quy tắc từng vùng—Dùng mặc định camera (Kế thừa), Tùy chỉnh (Ghi đè) hoặc Tắt—cùng trạng thái đã lưu so với trạng thái đã áp dụng trên camera.',
   'cameraSetup.tour.regions.active.title': 'Lấy Ảnh tham chiếu & Vẽ Vùng gọn',
   'cameraSetup.tour.regions.active.body':
-    'Mở Sửa vùng quan sát để lấy ảnh tham chiếu 5 phút hiện tại, vẽ một đa giác gọn không tự cắt (tối thiểu 3 đỉnh) bao sát khu vực làm việc, chọn chế độ PPE trên camera v2, tích ô xác nhận rồi nhấn Lưu vùng.',
+    'Mở Sửa vùng quan sát để lấy ảnh tham chiếu 5 phút hiện tại, vẽ một đa giác gọn không tự cắt (tối thiểu 3 đỉnh) bao sát khu vực làm việc, chọn chế độ PPE cho vùng, tích ô xác nhận rồi nhấn Lưu vùng.',
   'cameraSetup.tour.regions.inactive.title': 'Bật Camera Trước khi Lấy Ảnh tham chiếu',
   'cameraSetup.tour.regions.inactive.body':
     'Camera đang Tắt trong cấu hình đã lưu. Hãy mở Quản lý (Sửa cài đặt camera) để bật camera trước, sau đó mở Vùng quan sát để lấy ảnh tham chiếu 5 phút và vẽ/lưu đa giác vùng gọn.',
-  'cameraSetup.tour.save.manager.title': 'Phân biệt Đã lưu & Biên nhận Worker áp dụng',
+  'cameraSetup.tour.save.manager.title': 'Phân biệt Đã lưu & Đã áp dụng trên camera',
   'cameraSetup.tour.save.manager.body':
-    'Đối chiếu phiên bản cấu hình đã lưu (vN) với biên nhận worker tại đây và trên thanh trạng thái thiết lập. Lưu thông tin, chính sách PPE hay đa giác chỉ cập nhật cấu hình—worker đã áp dụng cần biên nhận mới khớp phiên bản.',
-  'cameraSetup.tour.save.readOnly.title': 'Phân biệt Đã lưu & Biên nhận Worker áp dụng',
+    'Đối chiếu phiên bản cấu hình đã lưu (vN) với trạng thái áp dụng tại đây và trên thanh trạng thái thiết lập. Lưu thông tin, chính sách PPE hay đa giác chỉ cập nhật cấu hình—trạng thái đã áp dụng cần xác nhận khớp phiên bản từ máy xử lý camera.',
+  'cameraSetup.tour.save.readOnly.title': 'Phân biệt Đã lưu & Đã áp dụng trên camera',
   'cameraSetup.tour.save.readOnly.body':
-    'Xem phiên bản cấu hình đã lưu (vN) cùng biên nhận áp dụng của worker. Cấu hình đã lưu không đồng nghĩa worker đã áp dụng hay có video trực tiếp.',
-  'cameraSetup.tour.checklist.empty.title': 'Tiến độ Thiết lập Đã lưu & Trạng thái Worker',
+    'Xem phiên bản cấu hình đã lưu (vN) cùng xác nhận áp dụng từ máy xử lý camera. Cấu hình đã lưu không đồng nghĩa camera đã áp dụng hay có video trực tiếp.',
+  'cameraSetup.tour.checklist.empty.title': 'Tiến độ Thiết lập Đã lưu & Trạng thái Áp dụng',
   'cameraSetup.tour.checklist.empty.body':
-    'Thanh trạng thái này chỉ phản ánh dữ liệu thực tế đã lưu—đăng ký nguồn cấp sẵn, xác nhận ảnh tham chiếu & lưu đa giác, và đối chiếu đã lưu với worker đã áp dụng. Xem hướng dẫn không đánh dấu hoàn tất thiết lập.',
+    'Thanh trạng thái này chỉ phản ánh dữ liệu thực tế đã lưu—đăng ký nguồn cấp sẵn, xác nhận ảnh tham chiếu & lưu đa giác, và đối chiếu đã lưu với bản đã áp dụng trên camera. Xem hướng dẫn không đánh dấu hoàn tất thiết lập.',
   'cameraSetup.checklist.heading': 'Trạng thái thiết lập đã lưu',
   'cameraSetup.checklist.overall.incomplete': 'Chưa hoàn tất thiết lập',
-  'cameraSetup.checklist.overall.savedOnly': 'Đã lưu cấu hình (v{{version}}) · Worker chưa áp dụng',
+  'cameraSetup.checklist.overall.savedOnly':
+    'Đã lưu cấu hình (v{{version}}) · Chưa áp dụng trên camera',
   'cameraSetup.checklist.overall.applied':
-    'Hoàn tất thiết lập · Đã lưu & worker đã áp dụng (v{{version}})',
+    'Hoàn tất thiết lập · Đã lưu & áp dụng trên camera (v{{version}})',
   'cameraSetup.checklist.step.scope': '1. Công trường & camera',
   'cameraSetup.checklist.step.source': '2. Nguồn đã cấp phát',
   'cameraSetup.checklist.step.polygon': '3. Ảnh tham chiếu & đa giác',
-  'cameraSetup.checklist.step.application': '4. Đã lưu vs worker áp dụng',
+  'cameraSetup.checklist.step.application': '4. Đã lưu vs đã áp dụng',
   'cameraSetup.checklist.scope.selected': 'Đã lưu · {{code}}',
   'cameraSetup.checklist.scope.noCamera': 'Đã chọn công trường · Chưa có camera',
   'cameraSetup.checklist.source.active': 'Đã lưu · Đang bật (v{{version}})',
@@ -138,12 +139,13 @@ const CAMERA_SETUP_TOUR_VI: Record<keyof typeof CAMERA_SETUP_TOUR_EN, string> = 
   'cameraSetup.checklist.polygon.unverified': 'Chưa kiểm tra được vùng đã lưu',
   'cameraSetup.checklist.polygon.needsConfirmation':
     'Xác nhận các vùng đang bật trên góc camera hiện tại',
-  'cameraSetup.checklist.app.applied': 'Worker đã áp dụng (v{{version}})',
-  'cameraSetup.checklist.app.pending': 'Chỉ mới lưu (v{{version}}) · Chờ worker',
-  'cameraSetup.checklist.app.checking': 'Đã lưu v{{version}} · Đang kiểm tra worker…',
-  'cameraSetup.checklist.app.stale': 'Đã lưu v{{version}} · Biên nhận worker cũ',
-  'cameraSetup.checklist.app.rejected': 'Đã lưu v{{version}} · Worker từ chối',
-  'cameraSetup.checklist.app.unavailable': 'Chỉ mới lưu (v{{version}}) · Chưa rõ worker',
+  'cameraSetup.checklist.app.applied': 'Đã áp dụng (v{{version}})',
+  'cameraSetup.checklist.app.pending': 'Chỉ mới lưu (v{{version}}) · Đang chờ áp dụng',
+  'cameraSetup.checklist.app.checking': 'Đã lưu v{{version}} · Đang kiểm tra áp dụng…',
+  'cameraSetup.checklist.app.stale': 'Đã lưu v{{version}} · Xác nhận áp dụng đã cũ',
+  'cameraSetup.checklist.app.rejected': 'Đã lưu v{{version}} · Không áp dụng được cấu hình',
+  'cameraSetup.checklist.app.unavailable':
+    'Chỉ mới lưu (v{{version}}) · Chưa rõ trạng thái áp dụng',
   'cameraSetup.checklist.app.none': 'Chưa có phiên bản đã lưu',
   'cameraSetup.checklist.retryRegions': 'Thử tải lại trạng thái vùng',
 };

@@ -2,6 +2,8 @@ import { FormField } from '../ui/FormField';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { translate as tr } from '../../i18n';
 import { useTranslation } from 'react-i18next';
+import { IncidentOccurrenceFields } from './IncidentCreationFields';
+import { useIncidentOccurrence } from './use-incident-occurrence';
 import {
   type WorkflowProps,
   type WithoutCommandId,
@@ -19,7 +21,7 @@ import {
   useWorkflowCommand,
   useWorkflowTarget,
 } from './safety-workflow';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@smartsite/api-client';
@@ -62,11 +64,29 @@ export interface IncidentViewProps extends WorkflowProps {
   onBack?: () => void;
   backLabel?: string;
   initialAlertId?: string;
+  initialAlertIds?: readonly string[];
   initialIncidentId?: string;
   onOpenChecklist?: (id: string) => void;
   initialActionId?: string;
   onSelect?: (incidentId: string) => void;
   onSourceConsumed?: () => void;
+}
+
+function resolveInitialCreateAlerts(
+  initialAlertId?: string,
+  initialAlertIds?: readonly string[],
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const id of [...(initialAlertIds ?? []), ...(initialAlertId ? [initialAlertId] : [])]) {
+    const trimmed = id.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
 }
 const statuses = ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'CLOSED', 'REOPENED'];
 type Command =
@@ -132,15 +152,21 @@ export function IncidentView(p: IncidentViewProps) {
   useTranslation();
   const cache = useQueryClient();
 
-  const [occurredDefault] = useState(() =>
-    new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16),
-  );
   const safety = hasRole(p, 'SAFETY_OFFICER'),
     representative = hasRole(p, 'CONTRACTOR_REPRESENTATIVE');
   const [resultFile, setResultFile] = useState<File>();
+  const [initialFile, setInitialFile] = useState<File>();
   const [handoverPending, setHandoverPending] = useState(false);
-  const [createAlertIds, setCreateAlertIds] = useState<string[]>(
-    p.initialAlertId ? [p.initialAlertId] : [],
+  const incomingCreateAlerts = resolveInitialCreateAlerts(p.initialAlertId, p.initialAlertIds);
+  const incomingCreateAlertsKey = incomingCreateAlerts.join(',');
+  const [createSeedAlerts, setCreateSeedAlerts] = useState<string[]>(incomingCreateAlerts);
+  const [createAlertIds, setCreateAlertIds] = useState<string[]>(incomingCreateAlerts);
+  const chooseAlerts = useCallback(
+    (selected: string[]) => {
+      setCreateAlertIds(selected);
+      if (selected.length) setInitialFile(undefined);
+    },
+    [setCreateAlertIds, setInitialFile],
   );
   const [selected, setSelected] = useState(p.initialIncidentId ?? ''),
     [status, setStatus] = useState(''),
@@ -148,9 +174,21 @@ export function IncidentView(p: IncidentViewProps) {
     [offset, setOffset] = useState(0),
     [mobileDetail, setMobileDetail] = useState(!!p.initialIncidentId),
     [editor, setEditor] = useState<Editor | undefined>(
-      p.initialAlertId ? { op: 'create' } : undefined,
+      incomingCreateAlerts.length > 0 ? { op: 'create' } : undefined,
     );
+  const [previousIncomingCreateAlertsKey, setPreviousIncomingCreateAlertsKey] =
+    useState(incomingCreateAlertsKey);
+  if (previousIncomingCreateAlertsKey !== incomingCreateAlertsKey) {
+    setPreviousIncomingCreateAlertsKey(incomingCreateAlertsKey);
+    if (incomingCreateAlerts.length > 0) {
+      setInitialFile(undefined);
+      setCreateSeedAlerts(incomingCreateAlerts);
+      setCreateAlertIds(incomingCreateAlerts);
+      setEditor({ op: 'create' });
+    }
+  }
   const [previousIncidentLink, setPreviousIncidentLink] = useState(p.initialIncidentId);
+  const occurrence = useIncidentOccurrence(p, createAlertIds, editor?.op === 'create');
   if (previousIncidentLink !== p.initialIncidentId) {
     setPreviousIncidentLink(p.initialIncidentId);
     if (p.initialIncidentId) {
@@ -163,6 +201,7 @@ export function IncidentView(p: IncidentViewProps) {
     setMobileDetail(true);
     setEditor(undefined);
     setResultFile(undefined);
+    setInitialFile(undefined);
     p.onSourceConsumed?.();
   });
   const list = useQuery({
@@ -200,6 +239,11 @@ export function IncidentView(p: IncidentViewProps) {
   const open = (next: Editor) => {
     mutation.reset();
     setResultFile(undefined);
+    if (next.op === 'create') {
+      setInitialFile(undefined);
+      setCreateSeedAlerts([]);
+      setCreateAlertIds([]);
+    }
     setEditor(next);
   };
   const command = (
@@ -316,7 +360,10 @@ export function IncidentView(p: IncidentViewProps) {
           )
         : false);
   const editorDisabled =
-    editorBlocked || (editor?.op !== 'create' && (detail.isFetching || detail.isError));
+    editorBlocked ||
+    (editor?.op === 'create'
+      ? occurrence.loading || !!occurrence.error
+      : detail.isFetching || detail.isError);
   const currentIncidentId = current?.id;
   useEffect(() => {
     if (linkedActionId && currentIncidentId) {
@@ -542,6 +589,20 @@ export function IncidentView(p: IncidentViewProps) {
                         value1: current.zoneName ?? tr('common.zone_unavailable'),
                       })}
                     </p>
+                  )}
+                  {!current.zoneId && new Set(current.alerts.map((a) => a.zoneId)).size > 1 && (
+                    <p>{tr('incidentCreate.multipleZones')}</p>
+                  )}
+                  {current.initialEvidence && (
+                    <section className="space-y-2">
+                      <h3 className="font-bold">{tr('incidentCreate.initialPhoto')}</h3>
+                      <Evidence
+                        p={p}
+                        type="incidents"
+                        id={current.id}
+                        evidenceId={current.initialEvidence.id}
+                      />
+                    </section>
                   )}
                   <section className="space-y-2 rounded-lg bg-[var(--surface-bone)] p-4">
                     <h3 className="font-bold">{tr('common.responsibility')}</h3>
@@ -813,6 +874,7 @@ export function IncidentView(p: IncidentViewProps) {
             />
           ) : (
             <CommandForm
+              validate={editor.op === 'create' ? occurrence.validate : undefined}
               pending={mutation.isPending}
               disabled={editorDisabled}
               label={
@@ -829,7 +891,9 @@ export function IncidentView(p: IncidentViewProps) {
                     title: text(form, 'title'),
                     description: text(form, 'description'),
                     severity: text(form, 'severity') as IncidentSeverity,
-                    occurredAt: new Date(text(form, 'occurredAt')).toISOString(),
+                    ...(createAlertIds.length
+                      ? {}
+                      : { occurredAt: new Date(text(form, 'occurredAt')).toISOString() }),
                     zoneId: text(form, 'zoneId') || null,
                     alertIds: ids(form, 'alertIds'),
                     ...(ids(form, 'alertIds').length
@@ -847,12 +911,14 @@ export function IncidentView(p: IncidentViewProps) {
                   };
                   mutation.mutate({
                     fingerprint: JSON.stringify(input),
+                    file: createAlertIds.length ? undefined : initialFile,
                     run: (commandId, signal) =>
                       p.client.createIncident(
                         p.token,
                         p.siteId,
                         { ...input, commandId },
                         { signal },
+                        createAlertIds.length ? undefined : initialFile,
                       ),
                   });
                   return;
@@ -939,23 +1005,19 @@ export function IncidentView(p: IncidentViewProps) {
                       ))}
                     </SmartNativeSelect>
                   </FormField>
-                  <Field
-                    name="occurredAt"
-                    label={tr('incident_view.occurred_at_local_time')}
-                    type="datetime-local"
-                    required
-                    defaultValue={occurredDefault}
-                  />
-                  <details className="text-sm">
-                    <summary className="cursor-pointer font-semibold">
-                      {tr('safetyForm.references')}
-                    </summary>
-                    <Field name="zoneId" label={tr('safetyForm.zone')} />
-                  </details>
+                  <IncidentOccurrenceFields p={p} source={occurrence} />
+                  {!createAlertIds.length && (
+                    <ResultFields
+                      key="initial-photo"
+                      includeResult={false}
+                      onFileChange={setInitialFile}
+                    />
+                  )}
                   <ConfirmedAlerts
+                    key={createSeedAlerts.join(',')}
                     p={p}
-                    initialAlertId={p.initialAlertId}
-                    onSelectionChange={setCreateAlertIds}
+                    initialAlertIds={createSeedAlerts}
+                    onSelectionChange={chooseAlerts}
                   />
                   {createAlertIds.length > 0 && <ResponsibilityFields p={p} handover creating />}
                   <p className="text-xs text-[var(--text-secondary)]">

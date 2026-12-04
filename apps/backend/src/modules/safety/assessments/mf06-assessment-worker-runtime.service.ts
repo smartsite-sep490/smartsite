@@ -9,6 +9,7 @@ import {
   type MainAuthorityCutoverReleaseConfig,
 } from '../../zones/main-authority-cutover-release.js';
 import { MainQualifiedAuthorityReader } from '../../zones/main-qualified-authority.reader.js';
+import { Mf06ReleaseAdmissionService } from '../../zones/mf06-release-admission.service.js';
 import { SafetyFaceCandidateReader } from '../../workforce/safety-face-candidate.reader.js';
 import { SafetyFaceProfileMetadataReader } from '../../workforce/safety-face-profile.reader.js';
 import { Mf06AssessmentStore } from './mf06-assessment-store.service.js';
@@ -81,6 +82,10 @@ export class Mf06AssessmentWorkerRuntime implements OnModuleInit, OnModuleDestro
   constructor(
     private readonly db: DataSource,
     private readonly config: ConfigService<BackendEnvironment, true>,
+    private readonly admission: Mf06ReleaseAdmissionService = new Mf06ReleaseAdmissionService(
+      db,
+      config,
+    ),
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -213,8 +218,9 @@ export class Mf06AssessmentWorkerRuntime implements OnModuleInit, OnModuleDestro
     const releaseConfig = this.releaseConfig;
     const worker = this.worker;
 
+    let verifiedRelease: Awaited<ReturnType<typeof verifyMainAuthorityCutoverRelease>>;
     try {
-      await this.verifyRelease(releaseConfig, this.nodeEnv);
+      verifiedRelease = await this.verifyRelease(releaseConfig, this.nodeEnv);
     } catch {
       if (this.stopping || this.loopAbort.signal.aborted) {
         return;
@@ -228,6 +234,28 @@ export class Mf06AssessmentWorkerRuntime implements OnModuleInit, OnModuleDestro
     }
 
     if (this.stopping || this.loopAbort.signal.aborted) {
+      return;
+    }
+
+    let admission: Awaited<ReturnType<Mf06ReleaseAdmissionService['check']>>;
+    try {
+      admission = await abortRace(
+        () => this.admission.check(verifiedRelease, this.loopAbort.signal),
+        this.loopAbort.signal,
+      );
+    } catch {
+      if (this.stopping || this.loopAbort.signal.aborted) return;
+      this.logger.warn({
+        event: 'mf06_worker_tick_paused',
+        reason: 'RELEASE_ADMISSION_UNAVAILABLE',
+      });
+      this.scheduleNext(PAUSE_RETRY_MS);
+      return;
+    }
+    if (this.stopping || this.loopAbort.signal.aborted) return;
+    if (!admission.ready) {
+      this.logger.warn({ event: 'mf06_worker_tick_paused', reason: admission.code });
+      this.scheduleNext(PAUSE_RETRY_MS);
       return;
     }
 

@@ -25,7 +25,7 @@ const en = {
   'zoneSetup.ppe.experimentalTag': '(Experimental)',
   'zoneSetup.ppe.experimentalNote': 'Technical capability · experimental',
   'zoneSetup.ppe.unsupportedSummary':
-    'Unsupported PPE types ({{unsupportedCount}} of {{totalCount}}): {{names}}',
+    'Compliance check not supported ({{unsupportedCount}} of {{totalCount}}): {{names}}',
   'zoneSetup.ppe.semantics.PRESENT_ONLY': 'Presence only',
   'zoneSetup.ppe.semantics.CONTRACT_PENDING': 'Not configurable yet',
   'zoneSetup.ppe.reason.NOT_IN_POLICY_CONTRACT':
@@ -138,7 +138,7 @@ const vi: Record<ZonePpeSetupCopyKey, string> = {
   'zoneSetup.ppe.experimentalTag': '(Thử nghiệm)',
   'zoneSetup.ppe.experimentalNote': 'Năng lực kỹ thuật · thử nghiệm',
   'zoneSetup.ppe.unsupportedSummary':
-    'Thiết bị chưa hỗ trợ ({{unsupportedCount}} / {{totalCount}}): {{names}}',
+    'Chưa hỗ trợ xác nhận tuân thủ ({{unsupportedCount}} / {{totalCount}}): {{names}}',
   'zoneSetup.ppe.semantics.PRESENT_ONLY': 'Chỉ ghi nhận trang bị',
   'zoneSetup.ppe.semantics.CONTRACT_PENDING': 'Chưa hỗ trợ cấu hình',
   'zoneSetup.ppe.reason.NOT_IN_POLICY_CONTRACT': 'Hiện chưa thể chọn làm yêu cầu giám sát tự động.',

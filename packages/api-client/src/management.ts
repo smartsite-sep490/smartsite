@@ -9,6 +9,7 @@ import type {
 } from '@smartsite/contracts';
 import { parseCameraObservationZones } from '@smartsite/contracts/camera-observation-zones';
 import {
+  EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER,
   parseTrackedEpisodeObservationQuery,
   parseTrackedEpisodeObservationPage,
   parseTrackedEpisodeDetail,
@@ -130,12 +131,9 @@ import type {
   IncidentWorkerResponse,
   IncidentResponse,
   IncidentDetailResponse,
-  SafetyTaskResponse,
-  SafetyTaskDetailResponse,
   SafetyAssigneeResponse,
   WorkflowMutationResponse,
   CreateIncidentCommand,
-  CreateSafetyTaskCommand,
   VersionCommand,
   ReasonCommand,
   LinkIncidentAlertsCommand,
@@ -1302,7 +1300,7 @@ export class SmartSiteManagementClient {
     body?: unknown,
     credentials?: RequestCredentials,
     options?: RequestOptions,
-    transport?: { cache: 'no-store'; redirect: 'error' },
+    transport?: { cache?: 'no-store'; redirect?: 'error'; accept?: string },
     maxResponseBytes?: number,
   ): Promise<T> {
     const sessionScopes = maxResponseBytes !== undefined ? captureSessionScopes(token) : [];
@@ -1310,6 +1308,7 @@ export class SmartSiteManagementClient {
       token,
       options ?? (this.session && path.startsWith('/auth/') ? { timeoutMs: 15_000 } : undefined),
     );
+    const { accept, ...fetchTransport } = transport ?? {};
     return this.runRequest(requestOptions, async (signal) => {
       const response = await this.fetchAuthenticated(
         path,
@@ -1317,12 +1316,12 @@ export class SmartSiteManagementClient {
         {
           method,
           headers: {
-            Accept: 'application/json',
+            Accept: accept ?? 'application/json',
             ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           ...(credentials ? { credentials } : {}),
-          ...(transport ?? {}),
+          ...fetchTransport,
         },
         signal,
         maxResponseBytes !== undefined,
@@ -1723,12 +1722,35 @@ export class SmartSiteManagementClient {
       options,
     );
   }
+  safetyServerTime(token: string, siteId: string, options?: RequestOptions) {
+    return this.request<{ now: string }>(
+      'GET',
+      `/sites/${pathId(siteId)}/safety-server-time`,
+      token,
+      undefined,
+      undefined,
+      options,
+    );
+  }
   createIncident(
     token: string,
     siteId: string,
     input: CreateIncidentCommand,
     options?: RequestOptions,
+    file?: UploadFile,
   ) {
+    if (file) {
+      const form = new FormData();
+      form.append('command', JSON.stringify(input));
+      appendFile(form, 'file', file);
+      return this.requestFormData<WorkflowMutationResponse<IncidentDetailResponse>>(
+        'POST',
+        `/sites/${pathId(siteId)}/incidents`,
+        token,
+        form,
+        options,
+      );
+    }
     return this.request<WorkflowMutationResponse<IncidentDetailResponse>>(
       'POST',
       `/sites/${pathId(siteId)}/incidents`,
@@ -1798,73 +1820,6 @@ export class SmartSiteManagementClient {
       options,
     );
   }
-  listSafetyTasks(
-    token: string,
-    siteId: string,
-    filters: PageOptions & { status?: string; assignedTo?: string } = {},
-    options?: RequestOptions,
-  ) {
-    return this.request<Page<SafetyTaskResponse>>(
-      'GET',
-      this.workflowListPath(`/sites/${pathId(siteId)}/safety-tasks`, filters),
-      token,
-      undefined,
-      undefined,
-      options,
-    );
-  }
-  getSafetyTask(token: string, siteId: string, id: string, options?: RequestOptions) {
-    return this.request<SafetyTaskDetailResponse>(
-      'GET',
-      `/sites/${pathId(siteId)}/safety-tasks/${pathId(id)}`,
-      token,
-      undefined,
-      undefined,
-      options,
-    );
-  }
-  createSafetyTask(
-    token: string,
-    siteId: string,
-    input: CreateSafetyTaskCommand,
-    options?: RequestOptions,
-  ) {
-    return this.request<WorkflowMutationResponse<SafetyTaskDetailResponse>>(
-      'POST',
-      `/sites/${pathId(siteId)}/safety-tasks`,
-      token,
-      input,
-      undefined,
-      options,
-    );
-  }
-  safetyTaskCommand(
-    token: string,
-    siteId: string,
-    id: string,
-    operation: 'start' | 'submit' | 'verify' | 'return' | 'cancel',
-    input: VersionCommand | SubmitSafetyResultCommand | ReasonCommand,
-    file?: UploadFile,
-    options?: RequestOptions,
-  ) {
-    const path = `/sites/${pathId(siteId)}/safety-tasks/${pathId(id)}/${operation === 'submit' ? 'submissions' : operation}`;
-    if (operation === 'submit')
-      return this.requestFormData<WorkflowMutationResponse<SafetyTaskDetailResponse>>(
-        'POST',
-        path,
-        token,
-        this.resultForm(input, file),
-        options,
-      );
-    return this.request<WorkflowMutationResponse<SafetyTaskDetailResponse>>(
-      'POST',
-      path,
-      token,
-      input,
-      undefined,
-      options,
-    );
-  }
   private resultForm(input: VersionCommand, file?: UploadFile) {
     const form = new FormData();
     for (const [name, value] of Object.entries(input)) form.append(name, String(value));
@@ -1874,7 +1829,7 @@ export class SmartSiteManagementClient {
   getWorkflowEvidence(
     token: string,
     siteId: string,
-    type: 'incidents' | 'safety-tasks',
+    type: 'incidents',
     id: string,
     evidenceId: string,
     options?: RequestOptions,
@@ -2182,13 +2137,20 @@ export class SmartSiteManagementClient {
       undefined,
       undefined,
       options,
-      { cache: 'no-store', redirect: 'error' },
+      {
+        cache: 'no-store',
+        redirect: 'error',
+        accept: EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER,
+      },
       131072,
     );
     const detail = parseTrackedEpisodeDetail(
       payload,
       siteId.toLowerCase(),
       episodeId.toLowerCase(),
+      {
+        includeFindingIncidentId: true,
+      },
     );
     if (!detail)
       throw new ApiError('invalid-response', 'Backend returned inconsistent tracked episode.');
@@ -2573,6 +2535,7 @@ export class SmartSiteManagementClient {
       undefined,
       undefined,
       requestOptions,
+      { accept: EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER },
     );
   }
 

@@ -21,7 +21,11 @@ export function localInput(value: string) {
     'T' +
     String(d.getHours()).padStart(2, '0') +
     ':' +
-    String(d.getMinutes()).padStart(2, '0')
+    String(d.getMinutes()).padStart(2, '0') +
+    ':' +
+    String(d.getSeconds()).padStart(2, '0') +
+    '.' +
+    String(d.getMilliseconds()).padStart(3, '0')
   );
 }
 export async function safetyContractors(p: WorkflowProps, signal: AbortSignal) {

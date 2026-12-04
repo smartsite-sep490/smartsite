@@ -58,7 +58,7 @@ const en = {
   readinessGuidanceNote:
     'Hard hat, vest: baseline; gloves, boots, goggles: experimental. Saved changes apply once camera confirms.',
   catalogUnsupportedSummary:
-    'Unsupported PPE types ({{unsupportedCount}} of {{totalCount}}): {{names}}',
+    'Compliance check not supported ({{unsupportedCount}} of {{totalCount}}): {{names}}',
   catalogSemanticsPresentOnly: 'Presence only',
   catalogSemanticsContractPending: 'Not configurable yet',
   'catalogReason.NOT_IN_POLICY_CONTRACT': 'Cannot be selected as a required monitoring rule yet.',
@@ -182,7 +182,7 @@ const vi: Record<keyof typeof en, string> = {
   resetDraft: 'Đặt lại bản nháp',
   saved: 'Đã lưu phiên bản {{revision}}. Xem riêng trạng thái áp dụng.',
   current: 'Phiên bản đã lưu {{revision}}',
-  absent: 'Phạm vi này chưa có chính sách PPE v2.',
+  absent: 'Phạm vi này chưa có chính sách PPE đã lưu.',
   initialize: 'Khởi tạo chính sách PPE',
   activation: 'Bật vùng với chính sách này',
   'item.HARD_HAT': 'Mũ bảo hộ',
@@ -199,7 +199,7 @@ const vi: Record<keyof typeof en, string> = {
   readinessGuidanceNote:
     'Mũ, áo: cơ bản; găng, giày, kính: thử nghiệm. Bản đã lưu chỉ áp dụng sau khi camera xác nhận.',
   catalogUnsupportedSummary:
-    'Thiết bị chưa hỗ trợ ({{unsupportedCount}} / {{totalCount}}): {{names}}',
+    'Chưa hỗ trợ xác nhận tuân thủ ({{unsupportedCount}} / {{totalCount}}): {{names}}',
   catalogSemanticsPresentOnly: 'Chỉ ghi nhận trang bị',
   catalogSemanticsContractPending: 'Chưa hỗ trợ cấu hình',
   'catalogReason.NOT_IN_POLICY_CONTRACT': 'Hiện chưa thể chọn làm yêu cầu giám sát tự động.',
@@ -218,7 +218,7 @@ const vi: Record<keyof typeof en, string> = {
   'modeBadge.UNCONFIGURED': 'Chưa cấu hình',
   cameraSummaryHeading: 'Chính sách mặc định của camera',
   cameraUninitializedNote:
-    'Chính sách PPE mặc định của camera (v2) chưa được khởi tạo. Chưa thể xác định PPE hiệu lực cho đến khi cấu hình.',
+    'Chính sách PPE mặc định của camera chưa được khởi tạo. Chưa thể xác định PPE hiệu lực cho đến khi cấu hình.',
   editCameraDefault: 'Sửa mặc định camera',
   regionsHeading: 'Các vùng quan sát trên camera ({{count}})',
   regionsEmpty: 'Chưa có vùng quan sát nào được gắn với camera này.',
@@ -229,7 +229,7 @@ const vi: Record<keyof typeof en, string> = {
   effectiveDisabledByCamera: 'Đã tắt kiểm tra PPE (theo mặc định camera)',
   effectiveReason: 'Lý do: {{reason}}',
   effectiveUnknownUninitialized:
-    'Chưa xác định PPE hiệu lực — vùng này chưa có chính sách PPE v2 đã lưu.',
+    'Chưa xác định PPE hiệu lực — vùng này chưa có chính sách PPE đã lưu.',
   effectiveUnknownCameraDefault: 'Chưa xác định PPE hiệu lực — mặc định camera chưa được khởi tạo.',
   effectiveLoading: 'Đang tải chính sách của vùng…',
   effectiveError: 'Không tải được chính sách đã lưu của vùng này.',
@@ -260,7 +260,7 @@ const vi: Record<keyof typeof en, string> = {
     'Chế độ chỉ đọc: Cần quyền Quản lý công trường để thay đổi chính sách PPE của camera hoặc vùng.',
   editorHeading: 'Chỉnh sửa phạm vi chính sách',
   savedConfigMeta: 'Cấu hình v{{configVersion}} · Phiên bản chính sách {{revision}}',
-  savedConfigOnlyMeta: 'Cấu hình đã lưu v{{configVersion}} · Chưa có chính sách v2',
+  savedConfigOnlyMeta: 'Cấu hình đã lưu v{{configVersion}} · Chưa lưu chính sách PPE',
   syncHeading: 'Trạng thái đã lưu so với đã áp dụng',
   syncSavedVersion: 'Cấu hình đã lưu: v{{version}}',
   syncSavedUnknown: 'Cấu hình đã lưu: chưa có',
@@ -278,7 +278,7 @@ const vi: Record<keyof typeof en, string> = {
   regionSyncInactive: 'Đã lưu v{{version}} · Vùng đang tắt',
   regionSyncNotApplied: 'Đã lưu v{{version}} · Chưa xác nhận áp dụng',
   regionSyncUnavailable: 'Đã lưu v{{version}} · Chưa có xác nhận áp dụng',
-  regionSyncUnconfigured: 'Chưa lưu bản v2',
+  regionSyncUnconfigured: 'Chưa cấu hình PPE',
 };
 
 export type CameraPpeCopyKey = `cameraPpe.${keyof typeof en}`;

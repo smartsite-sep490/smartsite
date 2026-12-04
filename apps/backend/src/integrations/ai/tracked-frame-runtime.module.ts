@@ -16,6 +16,8 @@ import { StorageModule } from '../storage/storage.module.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TrackedFrameEvidenceController } from './tracked-frame-evidence.controller.js';
 import { TrackedFrameEvidenceUpload } from './tracked-frame-evidence-upload.js';
+import { TrackedFrameDeliveryController } from './tracked-frame-delivery.controller.js';
+import { TrackedFrameDeliveryService } from './tracked-frame-delivery.service.js';
 import {
   TrackedFrameResultController,
   TrackedRawPartController,
@@ -196,10 +198,12 @@ export class TrackedFrameRuntimeModule {
       controllers: [
         TrackedRawPartController,
         TrackedFrameResultController,
+        TrackedFrameDeliveryController,
         TrackedFrameEvidenceController,
       ],
       providers: [
         ServiceAuthGuard,
+        TrackedFrameDeliveryService,
         {
           provide: TrackedPartAuthenticator,
           inject: [ConfigService],

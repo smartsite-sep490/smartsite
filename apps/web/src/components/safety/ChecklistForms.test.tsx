@@ -221,3 +221,69 @@ it('reporting shows progress and only requires explanations and evidence where a
   fireEvent.change(screen.getByLabelText('Result: Tools'), { target: { value: 'FAIL' } });
   expect((screen.getByLabelText('Notes: Tools') as HTMLTextAreaElement).required).toBe(true);
 });
+
+it('Manager assigns the shared criteria to Safety without contractor or team', async () => {
+  const client = new SmartSiteManagementClient('http://local');
+  const zone = {
+    id: 'zone',
+    siteId: 'site',
+    code: 'Z',
+    name: 'Storage',
+    type: 'STANDARD' as const,
+    restrictionPolicy: 'NONE' as const,
+    requiredPpe: [],
+    configurationLocked: false,
+    createdAt: '',
+  };
+  vi.spyOn(client, 'listZones').mockResolvedValue({ items: [zone], total: 1 });
+  const teams = vi.spyOn(client, 'getSafetyTeamOptions');
+  const assignees = vi
+    .spyOn(client, 'listSafetyAssignees')
+    .mockResolvedValue({ items: [{ id: 'safety', displayName: 'Safety A' }], total: 1 });
+  const submit = vi.fn();
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <CreateChecklistForm
+        client={client}
+        apiUrl="http://local"
+        token="token"
+        scope="manager"
+        siteId="site"
+        user={{
+          id: 'manager',
+          username: 'manager',
+          displayName: 'Manager',
+          isActive: true,
+          mustChangePassword: false,
+          roleAssignments: [{ role: 'SITE_MANAGER', siteId: 'site' }],
+        }}
+        pending={false}
+        onSubmit={submit}
+      />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole('option', { name: 'Safety A' });
+  await waitFor(() => expect(screen.getByLabelText('Zone')).toHaveProperty('value', 'zone'));
+  expect(screen.queryByLabelText('Team')).toBeNull();
+  expect(screen.queryByLabelText('Related shift')).toBeNull();
+  expect(teams).not.toHaveBeenCalled();
+  expect(assignees).toHaveBeenCalledWith(
+    'token',
+    'site',
+    'SAFETY_OFFICER',
+    expect.anything(),
+    expect.anything(),
+  );
+  fireEvent.change(screen.getByLabelText('Assignee'), { target: { value: 'safety' } });
+  fireEvent.change(screen.getByLabelText('Work description'), {
+    target: { value: 'Inspect storage' },
+  });
+  fireEvent.change(screen.getByLabelText('Report due'), { target: { value: '2027-01-01T10:00' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Assign checklist' }));
+  expect(submit).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: 'INTERNAL', assignedTo: 'safety', zoneId: 'zone' }),
+  );
+  expect(submit.mock.calls[0]![0].teamId).toBeUndefined();
+});

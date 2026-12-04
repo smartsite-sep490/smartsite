@@ -36,6 +36,7 @@ import {
 } from './components/safety/safety-operations-navigation';
 import { SafetyAlertsView } from './components/alerts/SafetyAlertsView';
 import { SafetyEpisodeWorkspace } from './components/safety-episodes/SafetyEpisodeWorkspace';
+import { parseInitialAlertIdsParam } from './components/safety-episodes/tracked-episode-finding-link';
 import { AccessControlView } from './components/access/AccessControlView';
 import { VisitorRegistrationView } from './components/access/visitor/VisitorRegistrationView';
 import {
@@ -149,7 +150,7 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
                 incidentLink,
                 currentUser.data!.roleAssignments.some((r) => r.role === 'SAFETY_OFFICER')
                   ? 'Alerts'
-                  : 'Safety Tasks',
+                  : 'Checklists',
               )
         }
         onViewChange={(next, siteId) =>
@@ -166,7 +167,15 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
         onSiteChange={(siteId) => {
           const next = new URLSearchParams(location.search);
           next.set('siteId', siteId);
-          for (const key of ['incidentId', 'actionId', 'alertId', 'checklistId', 'workerId'])
+          for (const key of [
+            'incidentId',
+            'actionId',
+            'alertId',
+            'alertIds',
+            'checklistId',
+            'taskId',
+            'workerId',
+          ])
             next.delete(key);
           navigate(location.pathname + '?' + next);
         }}
@@ -184,6 +193,10 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
             : undefined
         }
         initialAlertId={incidentLink.get('alertId') ?? alertsContext?.alertId}
+        initialAlertIds={(() => {
+          const parsed = parseInitialAlertIdsParam(incidentLink.get('alertIds'));
+          return parsed.length > 0 ? parsed : undefined;
+        })()}
         initialStatus={incidentLink.has('alertId') ? undefined : alertsContext?.status}
         initialType={incidentLink.has('alertId') ? undefined : alertsContext?.alertType}
       />

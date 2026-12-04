@@ -1,5 +1,6 @@
 import { Controller, Get, Header, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { acceptsEpisodeFindingIncidents } from '@smartsite/contracts/tracked-episode-frames';
 import { invalid } from '../../../common/configuration/commands.js';
 import type { AuthenticatedRequest } from '../../auth/auth.service.js';
 import { UserAuthGuard } from '../../auth/user-auth.guard.js';
@@ -14,6 +15,7 @@ export class SafetyEpisodesController {
 
   @Get(':id')
   @Header('Cache-Control', 'no-store')
+  @Header('Vary', 'Accept')
   get(
     @Req() request: AuthenticatedRequest,
     @Param('siteId') siteId: string,
@@ -21,7 +23,9 @@ export class SafetyEpisodesController {
     @Query() query: Record<string, unknown>,
   ) {
     if (Object.keys(query).length) invalid('Unexpected episode detail query');
-    return this.episodes.get(request, siteId, id);
+    return this.episodes.get(request, siteId, id, {
+      includeFindingIncidentId: acceptsEpisodeFindingIncidents(request.headers?.accept),
+    });
   }
 
   @Get()

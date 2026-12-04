@@ -319,5 +319,5 @@ it('shows Safety operation submenus with a selected route instead of duplicate t
   expect(nav.getByRole('link', { name: 'Incidents' }).getAttribute('aria-current')).toBe('page');
   expect(nav.getByRole('link', { name: 'Alerts' }).getAttribute('href')).toContain('tab=alerts');
   expect(nav.getByRole('link', { name: 'Checklists' })).toBeTruthy();
-  expect(nav.getByRole('link', { name: 'Safety tasks' })).toBeTruthy();
+  expect(nav.queryByRole('link', { name: 'Safety tasks' })).toBeNull();
 });

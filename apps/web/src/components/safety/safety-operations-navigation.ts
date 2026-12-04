@@ -1,18 +1,16 @@
-export type SafetyOperationsView =
-  'Overview' | 'Alerts' | 'Incidents' | 'Checklists' | 'Safety Tasks' | 'Documents';
+export type SafetyOperationsView = 'Overview' | 'Alerts' | 'Incidents' | 'Checklists' | 'Documents';
 
 export const safetyOperationTabs = [
   { view: 'Alerts', tab: 'alerts', label: 'labels.ALERTS' },
   { view: 'Incidents', tab: 'incidents', label: 'labels.INCIDENTS' },
   { view: 'Checklists', tab: 'checklists', label: 'labels.CHECKLISTS' },
-  { view: 'Safety Tasks', tab: 'tasks', label: 'labels.SAFETY_TASKS' },
 ] as const;
 
 export function safetyViewFromSearch(
   params: URLSearchParams,
   fallback: SafetyOperationsView = 'Alerts',
 ): SafetyOperationsView {
-  if (params.has('incidentId')) return 'Incidents';
+  if (params.has('incidentId') || params.has('alertIds')) return 'Incidents';
   if (params.has('checklistId')) return 'Checklists';
   if (params.has('alertId')) return 'Alerts';
   return safetyOperationTabs.find((item) => item.tab === params.get('tab'))?.view ?? fallback;

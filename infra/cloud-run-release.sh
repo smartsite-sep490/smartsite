@@ -34,35 +34,16 @@ check_current_trigger_build() {
   [[ "$latest" == "$BUILD_ID" ]] || { echo "$message" >&2; exit 1; }
 }
 
-read_template_manifest_pin() {
-  # No credentials are written to a file or printed: select only the existing public pin.
-  gcloud run services describe "$SERVICE" "${common[@]}" --format=json |
-    "$python_bin" -c 'import json,sys; s=json.load(sys.stdin); print(next((e.get("value","") for e in s["spec"]["template"]["spec"]["containers"][0].get("env") or [] if e["name"]=="MF06_CUTOVER_MANIFEST_SHA256"),""))'
-}
-
-assert_template_manifest_pin() {
-  local current_pin="$1"
-  local new_pin="$2"
-  if [[ "$current_pin" != "$new_pin" ]]; then
-    echo "The reviewed authority release changed. Complete the canonical migration/epoch rollout before automatic promotion. (template=${current_pin:-<unset>}, package=${new_pin})" >&2
-    exit 1
-  fi
-}
-
 case "${1:-}" in
   preflight)
     resolve_gcloud_python
     check_current_trigger_build 'false' 'Superseded Main build: skipped before Docker build and push'
-    current_pin="$(read_template_manifest_pin)"
-    new_pin="$("$python_bin" -c 'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' 'infra/releases/mf06-reviewed-manifest.json')"
-    assert_template_manifest_pin "$current_pin" "$new_pin"
+    # Build and verify the new image before qualifying its database release.
     ;;
   prepare)
     : "${IMAGE_TAG:?}"
     resolve_gcloud_python
-    current_pin="$(read_template_manifest_pin)"
     new_pin="$("$python_bin" -c 'import json; print(json.load(open("/workspace/.mf06-release-info.json"))["reviewedManifestSha256"])')"
-    assert_template_manifest_pin "$current_pin" "$new_pin"
     # The offline-verified image supplies identity; never inherit a stale commit/path.
     release_commit="$("$python_bin" -c 'import json; print(json.load(open("/workspace/.mf06-release-info.json"))["releaseCommit"])')"
     [[ "$new_pin" =~ ^[0-9a-f]{64}$ && "$release_commit" =~ ^[0-9a-f]{40}$ ]] || {
@@ -75,6 +56,7 @@ case "${1:-}" in
       --update-env-vars="MF06_CUTOVER_MANIFEST_PATH=/app/reviewed-manifest.json,MF06_CUTOVER_MANIFEST_SHA256=$new_pin,MF06_CUTOVER_RELEASE_ROOT=/app/reviewed-source,MF06_CUTOVER_RELEASE_COMMIT=$release_commit" \
       --revision-suffix="main-${GIT_SHA:0:7}-${BUILD_ID:0:8}" \
       --labels="smartsite-git-sha=$GIT_SHA" --no-traffic --tag=main-candidate
+    # MF06 admission pauses background claims until this exact release has a qualified epoch.
     # Inspect this revision, never the service's previously Ready revision.
     gcloud run revisions describe "$candidate" "${common[@]}" \
       --format='json(metadata.name,metadata.labels,status.conditions,status.imageDigest)' \

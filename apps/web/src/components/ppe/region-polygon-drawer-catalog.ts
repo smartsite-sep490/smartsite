@@ -17,6 +17,19 @@ const REGION_POLYGON_DRAWER_EN = {
   'regionSetup.error.409Edit':
     'Configuration version conflict: camera configuration was updated first. Your unsaved polygon draft is preserved — load and accept the latest camera image below, or reopen this region from the latest revision.',
   'regionSetup.error.409ReloadBtn': 'Load latest reference (v{version}) & keep draft',
+  'regionSetup.error.409ReloadFreshBtn': 'Load fresh reference image & keep draft',
+  'regionSetup.error.referenceInvalid':
+    'This camera reference image is no longer valid (expired or camera view changed). Your polygon draft is preserved — load and accept a fresh reference image below, then save again.',
+  'regionSetup.error.zonePolicyHistoryUnavailable':
+    'Could not save this region because the selected Zone policy history is unavailable on the server. Your polygon draft is preserved. Do not reload the camera image to retry — verify or repair the Zone configuration first, or choose another Zone before saving again.',
+  'regionSetup.error.ppePolicyConflict':
+    'Could not save this region because the camera PPE policy configuration changed or requires an explicit PPE policy choice. Your polygon draft is preserved — review the PPE policy settings and try saving again.',
+  'regionSetup.error.gateCameraUnsupported':
+    'Gate cameras cannot have observation regions. Your polygon draft is preserved, but this region cannot be saved to a gate camera.',
+  'regionSetup.error.maxActiveRegions':
+    'This camera already has the maximum number of active regions (64). Your polygon draft is preserved — deactivate an existing region before saving a new one.',
+  'regionSetup.error.409Generic':
+    'Could not save this observation region because of a server state conflict. Your polygon draft is preserved — check the Zone and camera configuration before trying again.',
   'regionSetup.error.saveDefault':
     'Failed to save observation region. Please verify your inputs and try again.',
 } as const;
@@ -36,6 +49,19 @@ const REGION_POLYGON_DRAWER_VI: Record<keyof typeof REGION_POLYGON_DRAWER_EN, st
   'regionSetup.error.409Edit':
     'Xung đột phiên bản cấu hình: camera vừa được cập nhật lên phiên bản mới. Bản nháp đa giác vẫn được giữ nguyên — hãy tải và chấp nhận ảnh tham chiếu mới nhất bên dưới, hoặc mở lại vùng từ phiên bản mới nhất.',
   'regionSetup.error.409ReloadBtn': 'Tải ảnh mới nhất (v{version}) & giữ bản nháp',
+  'regionSetup.error.409ReloadFreshBtn': 'Tải ảnh tham chiếu mới & giữ bản nháp',
+  'regionSetup.error.referenceInvalid':
+    'Ảnh tham chiếu camera này không còn hiệu lực (đã hết hạn hoặc khung hình camera vừa thay đổi). Bản nháp đa giác vẫn được giữ nguyên — hãy tải và chấp nhận ảnh tham chiếu mới bên dưới rồi lưu lại.',
+  'regionSetup.error.zonePolicyHistoryUnavailable':
+    'Không thể lưu vùng quan sát vì lịch sử chính sách của Khu vực (Zone) đang chọn hiện không khả dụng trên máy chủ. Bản nháp đa giác vẫn được giữ nguyên. Không cần tải lại ảnh camera để thử lại — vui lòng kiểm tra/khắc phục cấu hình Khu vực này trước hoặc chọn Khu vực khác rồi lưu lại.',
+  'regionSetup.error.ppePolicyConflict':
+    'Không thể lưu vùng quan sát vì cấu hình chính sách PPE của camera đã thay đổi hoặc yêu cầu chọn chính sách PPE rõ ràng. Bản nháp đa giác vẫn được giữ nguyên — vui lòng kiểm tra lại phần chính sách PPE rồi lưu lại.',
+  'regionSetup.error.gateCameraUnsupported':
+    'Camera cổng (Gate) không hỗ trợ tạo vùng quan sát. Bản nháp đa giác vẫn được giữ nguyên nhưng không thể lưu cho camera cổng.',
+  'regionSetup.error.maxActiveRegions':
+    'Camera này đã đạt số lượng vùng quan sát hoạt động tối đa (64). Bản nháp đa giác vẫn được giữ nguyên — vui lòng tắt bớt một vùng hiện có trước khi lưu vùng mới.',
+  'regionSetup.error.409Generic':
+    'Không thể lưu vùng quan sát do xung đột trạng thái trên máy chủ. Bản nháp đa giác vẫn được giữ nguyên — vui lòng kiểm tra lại cấu hình Khu vực và camera trước khi thử lại.',
   'regionSetup.error.saveDefault':
     'Không thể lưu vùng quan sát. Vui lòng kiểm tra dữ liệu và thử lại.',
 };

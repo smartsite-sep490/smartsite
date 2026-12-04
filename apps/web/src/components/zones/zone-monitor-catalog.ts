@@ -86,7 +86,7 @@ export const ZONE_MONITOR_VI: Record<ZoneMonitorKey, string> = {
   'zoneMonitor.inspectorRail.regionActive': 'Đang bật',
   'zoneMonitor.inspectorRail.regionInactive': 'Đang tắt',
   'zoneMonitor.inspectorRail.aiBoundaryNote':
-    'Ranh giới vùng được lưu trong cấu hình công trường và chỉ có hiệu lực trên camera sau khi edge worker xác nhận phiên bản đó. Quản lý công trường được phân công chỉnh sửa đa giác vùng tại Thiết lập camera.',
+    'Ranh giới vùng được lưu trong cấu hình công trường và chỉ có hiệu lực trên camera sau khi máy xử lý camera xác nhận phiên bản đó. Quản lý công trường được phân công chỉnh sửa đa giác vùng tại Thiết lập camera.',
   'zoneMonitor.inspectorRail.monitorStatus': 'Trạng thái giám sát',
   'zoneMonitor.inspectorRail.liveVideo': 'Hình ảnh trực tiếp',
   'zoneMonitor.region.zoneUnavailable': 'Chưa có tên khu vực',
@@ -110,16 +110,16 @@ export const ZONE_MONITOR_VI: Record<ZoneMonitorKey, string> = {
   'zoneMonitor.status.workerUnavailable': 'Chưa xác nhận được máy AI',
   'zoneMonitor.standalone.title': 'Cấu hình vùng camera công trường',
   'zoneMonitor.standalone.signInHint':
-    'Đăng nhập bằng tài khoản Quản lý công trường được phân công để tải vùng công trường và lưu thay đổi đa giác lên cấu hình Backend.',
+    'Đăng nhập bằng tài khoản Quản lý công trường được phân công để tải vùng công trường và lưu thay đổi đa giác vào cấu hình hệ thống.',
   'zoneMonitor.standalone.usernameLabel': 'Tên đăng nhập Quản lý công trường',
   'zoneMonitor.standalone.signInButton': 'Đăng nhập Quản lý công trường',
   'zoneMonitor.standalone.roleRequired':
     'Cần quyền Quản lý công trường được phân công cho một công trường.',
   'zoneMonitor.standalone.signInBeforeSave':
-    'Đăng nhập bằng tài khoản Quản lý công trường trước khi lưu lên Backend.',
+    'Đăng nhập bằng tài khoản Quản lý công trường trước khi lưu cấu hình.',
   'zoneMonitor.standalone.sessionActive': 'Phiên Quản lý công trường đang hoạt động',
   'zoneMonitor.standalone.sessionNote':
-    'Đã xác thực Quản lý công trường được phân công. Đa giác lưu tại đây chỉ cập nhật phiên bản cấu hình Backend; việc áp dụng trực tiếp cần xác nhận từ worker.',
+    'Đã xác thực Quản lý công trường được phân công. Đa giác lưu tại đây chỉ cập nhật phiên bản cấu hình hệ thống; việc áp dụng trực tiếp cần xác nhận từ máy xử lý camera.',
   'zoneMonitor.empty.loading': 'Đang tải danh sách công trường và camera…',
   'zoneMonitor.empty.sitesErrorTitle': 'Không tải được danh sách công trường được phân quyền.',
   'zoneMonitor.empty.camerasErrorTitle':

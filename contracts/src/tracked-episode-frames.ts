@@ -23,6 +23,45 @@ export interface TrackedObservationIdentityCard extends TrackedObservationIdenti
   worker: ObservationIdentityWorkerResponse | null;
 }
 
+export const EPISODE_FINDING_INCIDENTS_ACCEPT_MEDIA_TYPE =
+  'application/vnd.smartsite.episode-finding-incidents.v1+json';
+/** CORS-safelisted Accept header value (<= 128 bytes, no CORS-unsafe bytes) for rolling opt-in. */
+export const EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER = `${EPISODE_FINDING_INCIDENTS_ACCEPT_MEDIA_TYPE}, application/json`;
+
+export interface TrackedEpisodeDetailParseOptions {
+  /** Explicit opt-in preserves the strict 7-field response shape consumed by older clients. */
+  includeFindingIncidentId?: boolean;
+}
+
+export function acceptsEpisodeFindingIncidents(
+  acceptHeader: string | string[] | undefined,
+): boolean {
+  if (acceptHeader === undefined) return false;
+  const raw = Array.isArray(acceptHeader) ? acceptHeader.join(',') : acceptHeader;
+  if (raw.length > 2048) return false;
+  for (const part of raw.split(',')) {
+    const segments = part
+      .split(';')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (segments.length === 0) continue;
+    if (segments[0]!.toLowerCase() !== EPISODE_FINDING_INCIDENTS_ACCEPT_MEDIA_TYPE) continue;
+    let rejectedByQ = false;
+    for (const param of segments.slice(1)) {
+      const match = /^q\s*=\s*(.+)$/i.exec(param);
+      if (match) {
+        const q = Number(match[1]);
+        if (!Number.isFinite(q) || q <= 0) {
+          rejectedByQ = true;
+          break;
+        }
+      }
+    }
+    if (!rejectedByQ) return true;
+  }
+  return false;
+}
+
 /** TRACKED metadata only: identity and original media belong to each original observation. */
 export interface TrackedEpisodeDetail {
   episodeId: string;
@@ -40,6 +79,7 @@ export interface TrackedEpisodeDetail {
     status: SafetyAlertStatus;
     alertRevision: number;
     zoneId: string | null;
+    incidentId?: string | null;
     /** Original contributor mappings, not unique people, frames or notifications. */
     observationCount: number;
   }[];
@@ -380,8 +420,17 @@ export function parseTrackedEpisodeDetail(
   input: unknown,
   siteId: string,
   episodeId: string,
+  options?: TrackedEpisodeDetailParseOptions,
 ): TrackedEpisodeDetail | null {
   try {
+    if (
+      options !== undefined &&
+      options.includeFindingIncidentId !== undefined &&
+      typeof options.includeFindingIncidentId !== 'boolean'
+    ) {
+      return null;
+    }
+    const allowIncidentId = options?.includeFindingIncidentId === true;
     const p = objectFields(input, [
       'episodeId',
       'siteId',
@@ -415,15 +464,19 @@ export function parseTrackedEpisodeDetail(
     const findings: TrackedEpisodeDetail['findings'] = [],
       seen = new Set<string>();
     for (const row of rows) {
-      const f = objectFields(row, [
-        'alertId',
-        'alertType',
-        'candidateSubtype',
-        'status',
-        'alertRevision',
-        'zoneId',
-        'observationCount',
-      ]);
+      const f = objectFields(
+        row,
+        [
+          'alertId',
+          'alertType',
+          'candidateSubtype',
+          'status',
+          'alertRevision',
+          'zoneId',
+          'observationCount',
+        ],
+        allowIncidentId ? ['incidentId'] : [],
+      );
       if (
         !f ||
         !id(f.alertId) ||
@@ -436,6 +489,7 @@ export function parseTrackedEpisodeDetail(
         ) ||
         !safe(f.alertRevision, 2147483647) ||
         (f.zoneId !== null && !id(f.zoneId)) ||
+        (Object.hasOwn(f, 'incidentId') && f.incidentId !== null && !id(f.incidentId)) ||
         !safe(f.observationCount, 2147483647) ||
         f.observationCount < 1
       )
@@ -448,6 +502,7 @@ export function parseTrackedEpisodeDetail(
         status: f.status as SafetyAlertStatus,
         alertRevision: f.alertRevision,
         zoneId: f.zoneId as string | null,
+        ...(Object.hasOwn(f, 'incidentId') ? { incidentId: f.incidentId as string | null } : {}),
         observationCount: f.observationCount,
       });
     }

@@ -121,8 +121,12 @@ async function startApplication(
   let evidenceUploadCalls = 0;
   const dataSource = {
     isInitialized: !options.unavailable,
+    driver: { schema: 'public' },
+    options: {},
+    migrations: [{ name: 'SyntheticHttpMigration1234567890000' }],
     destroyed: false,
     async query(sql: string) {
+      if (sql.includes('AS "schemaCurrent"')) return [{ schemaCurrent: this.isInitialized }];
       assert.equal(sql, 'SELECT 1');
       if (this.isInitialized === false) {
         throw new Error('postgresql://app:private-password@private-host/db');

@@ -9,6 +9,9 @@ export interface CameraConfigurationImageFrame {
   capturedAt: string;
   width: number;
   height: number;
+  /** Native capture dimensions before bounded <=1280 authoring JPEG thumbnailing, when present. */
+  sourceWidth?: number;
+  sourceHeight?: number;
   imageDataUrl: string;
   /** SHA of the original JPEG bytes; the Backend must independently verify it. */
   imageSha256: string;
@@ -38,6 +41,8 @@ export interface CameraConfigurationImageReference {
   readonly imageSha256: string;
   readonly width: number;
   readonly height: number;
+  readonly sourceWidth?: number;
+  readonly sourceHeight?: number;
   readonly capturedAt: string;
   readonly issuedAt: string;
   readonly expiresAt: string;
@@ -85,6 +90,18 @@ function exact(value: Record<string, unknown>, keys: string[]): void {
     Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key)),
   );
 }
+function exactWithOptionalPair(
+  value: Record<string, unknown>,
+  required: string[],
+  firstOptional: string,
+  secondOptional: string,
+): boolean {
+  const hasFirst = Object.hasOwn(value, firstOptional);
+  const hasSecond = Object.hasOwn(value, secondOptional);
+  check(hasFirst === hasSecond);
+  exact(value, hasFirst ? [...required, firstOptional, secondOptional] : required);
+  return hasFirst;
+}
 function timestamp(value: unknown): number {
   check(
     text(value, 64) &&
@@ -110,6 +127,29 @@ function dimensions(width: unknown, height: unknown): void {
     check(
       Number.isInteger(dimension) && (dimension as number) >= 64 && (dimension as number) <= 1280,
     );
+}
+function sourceDimensions(
+  width: number,
+  height: number,
+  sourceWidth: unknown,
+  sourceHeight: unknown,
+): void {
+  for (const dimension of [sourceWidth, sourceHeight])
+    check(
+      Number.isInteger(dimension) && (dimension as number) >= 64 && (dimension as number) <= 8192,
+    );
+  const sw = sourceWidth as number;
+  const sh = sourceHeight as number;
+  check(sw * sh <= 16_777_216 && sw >= width && sh >= height);
+  if (sw <= 1280 && sh <= 1280) {
+    check(width === sw && height === sh);
+    return;
+  }
+  if (sw >= sh) {
+    check(width === 1280 && Math.abs(height - Math.round((sh * 1280) / sw)) <= 1);
+  } else {
+    check(height === 1280 && Math.abs(width - Math.round((sw * 1280) / sh)) <= 1);
+  }
 }
 
 /** Bounds the transport and checks JPEG marker dimensions, not full image decode. */
@@ -162,13 +202,26 @@ export function decodeConfigurationJpeg(
 
 function validateFrame(value: unknown): asserts value is CameraConfigurationImageFrame {
   check(object(value));
-  exact(value, frameKeys);
+  const hasSourceDimensions = exactWithOptionalPair(
+    value,
+    frameKeys,
+    'sourceWidth',
+    'sourceHeight',
+  );
   check(text(value.cameraExternalId, 128) && !/[\p{Cc}\p{Cs}]/u.test(value.cameraExternalId));
   check(text(value.sessionId, 36) && uuid.test(value.sessionId));
   check(text(value.sequenceNumber, 19) && /^(0|[1-9][0-9]{0,18})$/.test(value.sequenceNumber));
   check(BigInt(value.sequenceNumber) <= 9223372036854775807n);
   timestamp(value.capturedAt);
   dimensions(value.width, value.height);
+  if (hasSourceDimensions) {
+    sourceDimensions(
+      value.width as number,
+      value.height as number,
+      value.sourceWidth,
+      value.sourceHeight,
+    );
+  }
   check(text(value.imageSha256, 64) && /^[a-f0-9]{64}$/.test(value.imageSha256));
   decodeConfigurationJpeg(value as unknown as CameraConfigurationImageFrame);
 }
@@ -208,29 +261,42 @@ export function parseCameraConfigurationImageReference(
   value: unknown,
 ): CameraConfigurationImageReference {
   check(object(value));
-  exact(value, [
-    'schemaVersion',
-    'purpose',
-    'sourceKind',
-    'referenceId',
-    'siteId',
-    'cameraId',
-    'sessionId',
-    'imageSha256',
-    'width',
-    'height',
-    'capturedAt',
-    'issuedAt',
-    'expiresAt',
-    'configurationVersion',
-    'viewRevision',
-  ]);
+  const hasSourceDimensions = exactWithOptionalPair(
+    value,
+    [
+      'schemaVersion',
+      'purpose',
+      'sourceKind',
+      'referenceId',
+      'siteId',
+      'cameraId',
+      'sessionId',
+      'imageSha256',
+      'width',
+      'height',
+      'capturedAt',
+      'issuedAt',
+      'expiresAt',
+      'configurationVersion',
+      'viewRevision',
+    ],
+    'sourceWidth',
+    'sourceHeight',
+  );
   check(value.schemaVersion === '1.0.0' && value.purpose === 'REGION_CONFIGURATION');
   check(value.sourceKind === 'LIVE' || value.sourceKind === 'REPLAY');
   for (const key of ['referenceId', 'siteId', 'cameraId', 'sessionId'])
     check(text(value[key], 36) && uuid.test(value[key] as string));
   check(text(value.imageSha256, 64) && /^[a-f0-9]{64}$/.test(value.imageSha256));
   dimensions(value.width, value.height);
+  if (hasSourceDimensions) {
+    sourceDimensions(
+      value.width as number,
+      value.height as number,
+      value.sourceWidth,
+      value.sourceHeight,
+    );
+  }
   for (const key of ['configurationVersion', 'viewRevision'])
     check(Number.isSafeInteger(value[key]) && (value[key] as number) > 0);
   const captured = timestamp(value.capturedAt);
@@ -261,6 +327,8 @@ export function parseCameraConfigurationReferenceResponse(
       image.frame.imageSha256 === reference.imageSha256 &&
       image.frame.width === reference.width &&
       image.frame.height === reference.height &&
+      image.frame.sourceWidth === reference.sourceWidth &&
+      image.frame.sourceHeight === reference.sourceHeight &&
       image.configurationVersion === reference.configurationVersion &&
       timestamp(image.frame.capturedAt) === timestamp(reference.capturedAt) &&
       timestamp(image.referenceExpiresAt) === timestamp(reference.expiresAt),

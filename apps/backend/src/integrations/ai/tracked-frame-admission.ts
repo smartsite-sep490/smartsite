@@ -22,6 +22,12 @@ export interface TrackedFrameKey {
   streamSessionId: string;
   frameId: string;
 }
+export interface StoredTrackedPartReceipt {
+  readonly kind: 'RAW_STORED';
+  readonly eventId: string;
+  readonly payloadHash: string;
+  readonly bindingHash: string;
+}
 export type TrackedRecoveryScope = Omit<TrackedFrameKey, 'frameId'>;
 type Bound = Awaited<ReturnType<TrackedPartAuthenticator['authenticate']>>;
 type Ready = Extract<TrackedHeadPlan, { kind: 'READY' }>;
@@ -68,6 +74,7 @@ interface Payload {
   };
 }
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const sha256 = /^[a-f0-9]{64}$/;
 function unavailable(): never {
   throw new PublicHttpException(503, {
     code: 'AI_INGESTION_UNAVAILABLE',
@@ -107,6 +114,71 @@ export class TrackedFrameAdmission {
     return source.transaction((manager) => this.processInTransaction(manager, key, { secret }));
   }
 
+  /** Existing admission, bounded for a producer command while request CPU is allocated. */
+  processRequest(source: DataSource, key: TrackedFrameKey, secret: string) {
+    if (!Object.values(key).every((value) => uuid.test(value)))
+      throw new Error('Invalid stored frame key');
+    return source.transaction(async (manager) => {
+      await manager.query("SET LOCAL lock_timeout='1500ms'");
+      await manager.query("SET LOCAL statement_timeout='1800ms'");
+      return this.processInTransaction(manager, key, { secret, allowMissing: true });
+    });
+  }
+
+  /**
+   * Resolve the frame key exclusively from an authenticated persisted raw-part receipt and run
+   * bounded request admission under the standard camera -> frame lock order and repeated auth.
+   */
+  processStoredReceipt(source: DataSource, receipt: StoredTrackedPartReceipt, secret: string) {
+    if (
+      receipt.kind !== 'RAW_STORED' ||
+      !uuid.test(receipt.eventId) ||
+      !sha256.test(receipt.payloadHash) ||
+      !sha256.test(receipt.bindingHash)
+    )
+      throw new Error('Invalid stored raw-part receipt');
+    return source.transaction(async (manager) => {
+      await manager.query("SET LOCAL lock_timeout='1500ms'");
+      await manager.query("SET LOCAL statement_timeout='1800ms'");
+      // Read-only PK lookup before acquiring camera lock so the camera -> frame lock hierarchy holds.
+      const [row] = await manager.query<
+        Array<{
+          cameraId: string;
+          generationId: string;
+          streamSessionId: string;
+          frameId: string;
+          payloadHash: string;
+          bindingHash: string | null;
+          routeMode: string | null;
+        }>
+      >(
+        `SELECT resolved_camera_id AS "cameraId",tracking_generation_id AS "generationId",
+          stream_session_id AS "streamSessionId",tracking_frame_id AS "frameId",
+          payload_hash AS "payloadHash",admission_context->>'bindingHash' AS "bindingHash",
+          safety_route_mode AS "routeMode"
+        FROM ai_observation_event
+        WHERE event_id=$1 AND tracking_scope_sha256 IS NOT NULL`,
+        [receipt.eventId],
+      );
+      if (
+        !row ||
+        row.routeMode !== 'EPISODE_TRACKED' ||
+        row.payloadHash !== receipt.payloadHash ||
+        row.bindingHash !== receipt.bindingHash
+      )
+        unavailable();
+      const key: TrackedFrameKey = {
+        cameraId: row.cameraId.toLowerCase(),
+        generationId: row.generationId.toLowerCase(),
+        streamSessionId: row.streamSessionId.toLowerCase(),
+        frameId: row.frameId.toLowerCase(),
+      };
+      if (!Object.values(key).every((value) => uuid.test(value))) unavailable();
+      const outcome = await this.processInTransaction(manager, key, { secret, allowMissing: true });
+      return { key, outcome };
+    });
+  }
+
   /** Read the persisted seal for a live producer without advancing frame state. */
   async readSealed(source: DataSource, key: TrackedFrameKey, secret: string) {
     if (!Object.values(key).every((value) => uuid.test(value)))
@@ -141,11 +213,19 @@ export class TrackedFrameAdmission {
     return scope;
   }
 
-  async recoverCurrent(source: DataSource, cameraId: string, limit: number, signal?: AbortSignal) {
+  async recoverCurrent(
+    source: DataSource,
+    cameraId: string,
+    limit: number,
+    signal?: AbortSignal,
+    requestBound = false,
+  ) {
     if (!Number.isSafeInteger(limit) || limit < 1)
       throw new Error('Invalid tracked frame recovery scope');
     const scope = await this.readCurrentScope(source, cameraId);
-    return scope && !signal?.aborted ? this.recoverPending(source, scope, limit, signal) : [];
+    return scope && !signal?.aborted
+      ? this.recoverPending(source, scope, limit, signal, requestBound)
+      : [];
   }
 
   /** Server-owned batch for an issued generation/session, including after restart. */
@@ -154,6 +234,7 @@ export class TrackedFrameAdmission {
     scope: TrackedRecoveryScope,
     limit: number,
     signal?: AbortSignal,
+    requestBound = false,
   ) {
     const { cameraId, generationId, streamSessionId } = scope;
     const sourceKey = [cameraId, generationId, streamSessionId];
@@ -172,9 +253,13 @@ export class TrackedFrameAdmission {
       if (signal?.aborted) break;
       // Admission rechecks every candidate under its original camera/frame locks.
       const key = { cameraId, generationId, streamSessionId, frameId };
-      const result = await source.transaction((manager) =>
-        this.processInTransaction(manager, key, 'stored'),
-      );
+      const result = await source.transaction(async (manager) => {
+        if (requestBound) {
+          await manager.query("SET LOCAL lock_timeout='1500ms'");
+          await manager.query("SET LOCAL statement_timeout='1800ms'");
+        }
+        return this.processInTransaction(manager, key, 'stored');
+      });
       recovered.push(
         result.kind === 'PENDING_PREDECESSOR'
           ? { frameId, kind: result.kind, reason: result.reason }
@@ -197,20 +282,22 @@ export class TrackedFrameAdmission {
   private async processInTransaction(
     manager: EntityManager,
     key: TrackedFrameKey,
-    authentication: { secret: string; readOnly?: true } | 'stored',
+    authentication: { secret: string; readOnly?: true; allowMissing?: true } | 'stored',
   ) {
     const cameras = await manager.query('SELECT id FROM camera WHERE id=$1 FOR UPDATE', [
       key.cameraId,
     ]);
     const readOnly = authentication !== 'stored' && authentication.readOnly === true;
     if (!cameras.length) {
-      if (readOnly) return { kind: 'NOT_FOUND' as const };
+      if (readOnly || (authentication !== 'stored' && authentication.allowMissing))
+        return { kind: 'NOT_FOUND' as const };
       unavailable();
     }
     const sourceKey = [key.cameraId, key.generationId, key.streamSessionId];
     const [header] = await manager.query<Array<{ sequence: string }>>(
       `SELECT tracking_source_sequence::text AS sequence FROM ai_observation_event
-      WHERE resolved_camera_id=$1 AND tracking_generation_id=$2 AND stream_session_id=$3 AND tracking_frame_id=$4 ORDER BY tracking_part_index LIMIT 1`,
+      WHERE resolved_camera_id=$1 AND tracking_generation_id=$2 AND stream_session_id=$3
+        AND tracking_scope_sha256 IS NOT NULL AND tracking_frame_id=$4 ORDER BY tracking_part_index LIMIT 1`,
       [...sourceKey, key.frameId],
     );
     if (!header) return { kind: 'NOT_FOUND' as const };
@@ -220,7 +307,9 @@ export class TrackedFrameAdmission {
       admission_context AS "admissionContext",tracking_scope_sha256 AS "scopeSha256",tracking_frame_state AS "frameState",
       tracking_part_index AS "partIndex",tracking_pending_until AS "pendingUntil",tracking_frame_result AS "frameResult",
       safety_route_mode AS "routeMode",safety_route_epoch AS "routeEpoch"
-      FROM ai_observation_event WHERE resolved_camera_id=$1 AND tracking_generation_id=$2 AND stream_session_id=$3 AND tracking_frame_id=$4
+      FROM ai_observation_event
+      WHERE resolved_camera_id=$1 AND tracking_generation_id=$2 AND stream_session_id=$3
+        AND tracking_scope_sha256 IS NOT NULL AND tracking_frame_id=$4
       ORDER BY tracking_part_index LIMIT 1025 FOR UPDATE`,
       [...sourceKey, key.frameId],
     );

@@ -280,7 +280,7 @@ function ChecklistDetail({ id, onIncident }: { id: string; onIncident: (id: stri
       <ErrorNotice error={command.error} />
       <QueryState query={detail}>
         {(data) =>
-          data.contractorId !== scope.contractorId ? (
+          data.kind === 'INTERNAL' || data.contractorId !== scope.contractorId ? (
             <Hint>{tr('assignedWork.checklistScopeHint')}</Hint>
           ) : (
             <>
@@ -520,6 +520,20 @@ function IncidentDetail({ id, actionId }: { id: string; actionId?: string }) {
                 icon={<IconShield size={19} color={colors.primary} />}
               >
                 <Text style={workStyles.recordBody}>{data.description}</Text>
+                {data.initialEvidence && (
+                  <EvidenceButton
+                    mediaType={data.initialEvidence.mediaType}
+                    load={() =>
+                      client.getWorkflowEvidence(
+                        token,
+                        scope.siteId,
+                        'incidents',
+                        data.id,
+                        data.initialEvidence!.id,
+                      )
+                    }
+                  />
+                )}
                 <View style={workStyles.badges}>
                   <WorkStatus status={data.severity} />
                 </View>

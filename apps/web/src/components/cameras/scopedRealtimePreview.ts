@@ -3,9 +3,12 @@ import {
   type CameraOverlayMetadataFrame,
   type CameraPreviewDetection,
   type CameraPreviewFrame,
+  type CameraPreviewModelObjects,
 } from '@smartsite/contracts/camera-preview';
 import type { PpeItem } from '@smartsite/contracts/ppe-items';
 import type { VideoTestDetection } from './videoTestFixture';
+
+export type CameraPreviewModelObjectDetection = CameraPreviewModelObjects['detections'][number];
 
 export { EXPERIMENTAL_OBJECT_CLASSES } from '@smartsite/contracts/camera-preview';
 export const POSITIVE_PPE_OBJECT_CLASSES = [
@@ -26,6 +29,110 @@ export const NEGATIVE_PPE_OBJECT_CLASSES = [
   'NO-Goggles',
   'NO-Mask',
 ] as const;
+
+/**
+ * Supplemental positive PPE object classes shown on primary Focus/Grid object-only overlays.
+ * Strictly excludes Person/core classes (0..4) and negative classes (6, 8, 10, 12) so raw
+ * boxes never duplicate tracked Person boxes or imply violation/anchorage compliance.
+ */
+export const SUPPLEMENTAL_POSITIVE_OBJECT_CLASS_IDS = [5, 7, 9, 11, 13, 14] as const;
+export const SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES = [
+  'Gloves',
+  'Boots',
+  'Goggles',
+  'Mask',
+  'fullbody-Harness',
+  'Lanyard-Hook',
+] as const;
+
+const SUPPLEMENTAL_POSITIVE_CLASS_SET: ReadonlySet<string> = new Set(
+  SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES,
+);
+
+const SUPPLEMENTAL_POSITIVE_OBJECT_SPECS: Readonly<
+  Record<
+    number,
+    {
+      className: (typeof SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES)[number];
+      en: string;
+      vi: string;
+    }
+  >
+> = {
+  5: { className: 'Gloves', en: 'Gloves', vi: 'Găng tay' },
+  7: { className: 'Boots', en: 'Boots', vi: 'Giày bảo hộ' },
+  9: { className: 'Goggles', en: 'Goggles', vi: 'Kính bảo hộ' },
+  11: { className: 'Mask', en: 'Mask', vi: 'Khẩu trang' },
+  13: { className: 'fullbody-Harness', en: 'Full-body harness', vi: 'Dây đai toàn thân' },
+  14: { className: 'Lanyard-Hook', en: 'Lanyard hook', vi: 'Móc dây an toàn' },
+};
+
+export function isSupplementalPositiveModelObject(
+  obj: Pick<CameraPreviewModelObjectDetection, 'classId' | 'className'>,
+): boolean {
+  const spec = SUPPLEMENTAL_POSITIVE_OBJECT_SPECS[obj.classId];
+  return Boolean(spec && spec.className === obj.className);
+}
+
+/**
+ * True when filterClasses targets exclusively supplemental positive PPE object classes
+ * (IDs 5, 7, 9, 11, 13, 14), distinguishing primary Focus/Grid overlays from legacy debug filters.
+ */
+export function isSupplementalPositiveFilter(filterClasses?: readonly string[]): boolean {
+  return Boolean(
+    filterClasses &&
+    filterClasses.length > 0 &&
+    filterClasses.every((name) => SUPPLEMENTAL_POSITIVE_CLASS_SET.has(name)),
+  );
+}
+
+export function filterModelObjectDetections(
+  modelObjects: CameraPreviewModelObjects | null | undefined,
+  options?: {
+    filterClasses?: readonly string[];
+    supplementalPositiveOnly?: boolean;
+  },
+): readonly CameraPreviewModelObjectDetection[] {
+  const detections = modelObjects?.detections;
+  if (!detections?.length) return [];
+
+  const filterClasses = options?.filterClasses;
+  const hasFilter = Boolean(filterClasses && filterClasses.length > 0);
+  const supplementalOnly =
+    options?.supplementalPositiveOnly ?? isSupplementalPositiveFilter(filterClasses);
+
+  if (supplementalOnly) {
+    return detections.filter(
+      (obj) =>
+        isSupplementalPositiveModelObject(obj) &&
+        (!hasFilter || filterClasses!.includes(obj.className)),
+    );
+  }
+
+  return detections.filter((obj) => {
+    const isPositivePpe = (POSITIVE_PPE_OBJECT_CLASSES as readonly string[]).includes(
+      obj.className,
+    );
+    if (hasFilter && isPositivePpe && !filterClasses!.includes(obj.className)) {
+      return false;
+    }
+    return true;
+  });
+}
+
+export function formatModelObjectLabel(
+  obj: Pick<CameraPreviewModelObjectDetection, 'classId' | 'className'>,
+  locale: 'en' | 'vi',
+  supplementalPositiveOnly = true,
+): string {
+  if (supplementalPositiveOnly) {
+    const spec = SUPPLEMENTAL_POSITIVE_OBJECT_SPECS[obj.classId];
+    if (spec && spec.className === obj.className) {
+      return spec[locale];
+    }
+  }
+  return obj.className;
+}
 
 type WearerState = 'PRESENT' | 'MISSING' | 'UNKNOWN';
 export type ScopedPreviewDetection = Omit<

@@ -10,17 +10,23 @@ import type { BrowserCameraUplinkController } from '../cameras/useBrowserCameraU
 import { BrowserCaptureContext } from '../cameras/useSessionBrowserCameraUplink';
 import { FocusedCameraMedia } from './FocusedCameraMedia';
 
-const hooks = vi.hoisted(() => ({ snapshot: vi.fn(), raw: vi.fn(), recorded: vi.fn() }));
+const hooks = vi.hoisted(() => ({ snapshot: vi.fn(), raw: vi.fn() }));
 const rawCanvasMock = vi.hoisted(() => ({
   props: vi.fn(),
   useReal: false,
 }));
 
+const scopedCanvasMock = vi.hoisted(() => ({
+  props: vi.fn(),
+}));
+
 vi.mock('../cameras/useScopedCameraPreview', () => ({ useScopedCameraPreview: hooks.snapshot }));
 vi.mock('../cameras/useScopedCameraMedia', () => ({ useScopedCameraMedia: hooks.raw }));
-vi.mock('../cameras/useScopedRecordedVideo', () => ({ useScopedRecordedVideo: hooks.recorded }));
 vi.mock('../cameras/ScopedRealtimePreviewCanvas', () => ({
-  ScopedRealtimePreviewCanvas: () => <div data-testid="ai-overlay" />,
+  ScopedRealtimePreviewCanvas: (canvasProps: Record<string, unknown>) => {
+    scopedCanvasMock.props(canvasProps);
+    return <div data-testid="ai-overlay" />;
+  },
 }));
 vi.mock('../cameras/RawCameraMediaCanvas', async () => {
   const actual = await vi.importActual<typeof import('../cameras/RawCameraMediaCanvas')>(
@@ -138,12 +144,6 @@ beforeEach(() => {
     errorStatus: null,
     retry: vi.fn(),
   });
-  hooks.recorded.mockReset().mockReturnValue({
-    videoUrl: 'blob:recorded',
-    isLoading: false,
-    errorStatus: null,
-    retry: vi.fn(),
-  });
 });
 
 afterEach(() => {
@@ -151,7 +151,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('defaults to Live AI multiplexed stream without redundant GET /preview polling, and keeps optional AI snapshot and Recorded views separate', () => {
+it('defaults to Live AI multiplexed stream without redundant GET /preview polling, keeps optional AI snapshot separate, and omits unused Recorded video mode', () => {
   render(<FocusedCameraMedia {...props} />);
   // Default view is Live AI multiplexed (raw video-stream + metadataVersion=1), NOT slow snapshot.
   expect(screen.queryByTestId('ai-overlay')).toBeNull();
@@ -159,10 +159,11 @@ it('defaults to Live AI multiplexed stream without redundant GET /preview pollin
   expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(true);
   expect(hooks.raw.mock.lastCall?.[0].overlayMetadataVersion).toBe(1);
   expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(false);
-  expect(hooks.recorded.mock.lastCall?.[0].enabled).toBe(false);
   expect(
     screen.getByRole('button', { name: 'Live source video' }).getAttribute('aria-pressed'),
   ).toBe('true');
+  expect(screen.queryByRole('button', { name: /Recorded source video|Video đã ghi/i })).toBeNull();
+  expect(document.querySelector('video')).toBeNull();
 
   // Optional legacy AI snapshot inspection remains explicitly selectable.
   fireEvent.click(screen.getByRole('button', { name: 'AI snapshot' }));
@@ -170,23 +171,14 @@ it('defaults to Live AI multiplexed stream without redundant GET /preview pollin
   expect(screen.queryByTestId('raw-media')).toBeNull();
   expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(true);
   expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(false);
-  expect(hooks.recorded.mock.lastCall?.[0].enabled).toBe(false);
-
-  fireEvent.click(screen.getByRole('button', { name: 'Recorded source video' }));
-  expect(screen.queryByTestId('ai-overlay')).toBeNull();
-  expect(screen.queryByTestId('raw-media')).toBeNull();
-  expect(document.querySelector('video')?.getAttribute('src')).toBe('blob:recorded');
-  expect(document.querySelector('video')?.hasAttribute('controls')).toBe(true);
-  expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(false);
-  expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(false);
-  expect(hooks.recorded.mock.lastCall?.[0].enabled).toBe(true);
+  expect(document.querySelector('video')).toBeNull();
 });
 
 it('paused state disables every transport and shows single calm paused status without duplicate footer label', () => {
   render(<FocusedCameraMedia {...props} aiPaused />);
   expect(screen.getByTestId('focused-source-state').textContent).toBe('AI paused');
   expect(screen.getByTestId('focused-people-state').textContent).toBe('Person count unavailable');
-  fireEvent.click(screen.getByRole('button', { name: 'Recorded source video' }));
+  fireEvent.click(screen.getByRole('button', { name: 'AI snapshot' }));
   for (const hook of Object.values(hooks)) expect(hook.mock.lastCall?.[0].enabled).toBe(false);
   expect(document.querySelector('video')).toBeNull();
   expect(screen.queryByTestId('ai-overlay')).toBeNull();
@@ -251,6 +243,11 @@ it('paints exact aligned pixel-free overlays by default in Live mode, syncs live
     frame: rawFrame,
     overlayMetadata: aheadOverlay,
     overlayCandidates: [exactOverlay, aheadOverlay],
+    matchedPresentation: {
+      image: rawImage,
+      frame: rawFrame,
+      overlayMetadata: exactOverlay,
+    },
     status: 'LIVE',
     errorStatus: null,
     retry: vi.fn(),
@@ -428,6 +425,11 @@ it('uses native local srcObject ONLY as a labeled fallback while waiting/no AI, 
     frame: rawFrame,
     overlayMetadata: exactOverlay,
     overlayCandidates: [exactOverlay],
+    matchedPresentation: {
+      image: rawImage,
+      frame: rawFrame,
+      overlayMetadata: exactOverlay,
+    },
     status: 'LIVE',
     errorStatus: null,
     retry: vi.fn(),
@@ -536,4 +538,366 @@ it('uses native local srcObject ONLY as a labeled fallback while waiting/no AI, 
   );
   expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
   expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(true);
+});
+
+it('defaults supplemental PPE object toggle ON for both Live and AI snapshot, draws ONLY positive IDs 5/7/9/11/13/14, keeps Person count strictly from tracked subjects, blocks stale/foreign modelObjects, and stays off in Zone mode', () => {
+  rawCanvasMock.useReal = true;
+  scopedCanvasMock.props.mockReset();
+  const context = mockCanvasContext();
+  const rawImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+  const rawFrame = {
+    cameraExternalId: 'camera-source',
+    sessionId: SESSION_A,
+    sequenceNumber: '12',
+    capturedAt: '2026-11-22T16:10:00.000Z',
+    width: 640,
+    height: 480,
+  };
+  const modelObjects = {
+    modelFamily: 'yolo11s' as const,
+    experimental: true as const,
+    scope: 'OBJECT_DETECTION_ONLY' as const,
+    artifactId: 'person-anchored-ppe',
+    artifactSha256: 'd'.repeat(64),
+    detections: [
+      {
+        classId: 0,
+        className: 'Person' as const,
+        confidence: 0.95,
+        boundingBox: {
+          x1: 0.1,
+          y1: 0.1,
+          x2: 0.4,
+          y2: 0.8,
+          coordinateSpace: 'NORMALIZED_0_1' as const,
+        },
+      },
+      {
+        classId: 11,
+        className: 'Mask' as const,
+        confidence: 0.82,
+        boundingBox: {
+          x1: 0.2,
+          y1: 0.2,
+          x2: 0.3,
+          y2: 0.3,
+          coordinateSpace: 'NORMALIZED_0_1' as const,
+        },
+      },
+      {
+        classId: 12,
+        className: 'NO-Mask' as const,
+        confidence: 0.71,
+        boundingBox: {
+          x1: 0.2,
+          y1: 0.2,
+          x2: 0.3,
+          y2: 0.3,
+          coordinateSpace: 'NORMALIZED_0_1' as const,
+        },
+      },
+      {
+        classId: 13,
+        className: 'fullbody-Harness' as const,
+        confidence: 0.67,
+        boundingBox: {
+          x1: 0.15,
+          y1: 0.3,
+          x2: 0.35,
+          y2: 0.7,
+          coordinateSpace: 'NORMALIZED_0_1' as const,
+        },
+      },
+      {
+        classId: 14,
+        className: 'Lanyard-Hook' as const,
+        confidence: 0.88,
+        boundingBox: {
+          x1: 0.35,
+          y1: 0.5,
+          x2: 0.42,
+          y2: 0.6,
+          coordinateSpace: 'NORMALIZED_0_1' as const,
+        },
+      },
+    ],
+  };
+
+  // Zero tracked persons + 5 raw modelObjects -> Person count MUST stay 0 (never count PPE objects as people!)
+  const overlayNoPersonsWithExtraObjects = sampleOverlayMetadata({
+    detections: [],
+    modelObjects,
+  });
+  hooks.raw.mockReturnValue({
+    image: rawImage,
+    frame: rawFrame,
+    overlayMetadata: overlayNoPersonsWithExtraObjects,
+    overlayCandidates: [overlayNoPersonsWithExtraObjects],
+    matchedPresentation: {
+      image: rawImage,
+      frame: rawFrame,
+      overlayMetadata: overlayNoPersonsWithExtraObjects,
+    },
+    status: 'LIVE',
+    errorStatus: null,
+    retry: vi.fn(),
+  });
+  hooks.snapshot.mockReturnValue({
+    preview: {
+      image: rawImage,
+      frame: {
+        ...overlayNoPersonsWithExtraObjects,
+        imageDataUrl: 'data:image/jpeg;base64,/9j/2Q==',
+      },
+    },
+    status: 'LIVE',
+    sourceKind: 'LIVE',
+    isLoading: false,
+    errorStatus: null,
+    retry: vi.fn(),
+  });
+
+  const view = render(<FocusedCameraMedia {...props} />);
+  const toggle = screen.getByTestId('focused-supplemental-objects-toggle');
+  expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  expect(toggle.textContent).toContain('Show PPE objects');
+  expect(toggle.getAttribute('title')).toMatch(/observation only/i);
+
+  // Person count stays 0 despite 5 raw modelObjects (including raw Person/Mask/Harness/Hook)
+  expect(screen.getByTestId('focused-people-state').textContent).toContain('No Person detections');
+
+  // Live canvas paints ONLY positive Mask/Harness/Hook and excludes Person/NO-Mask
+  const liveTexts = context.fillText.mock.calls.map((c) => String(c[0]));
+  expect(liveTexts).toContain('Mask 82%');
+  expect(liveTexts).toContain('Full-body harness 67%');
+  expect(liveTexts).toContain('Lanyard hook 88%');
+  expect(liveTexts.some((t) => t.includes('Person'))).toBe(false);
+  expect(liveTexts.some((t) => t.includes('NO-Mask'))).toBe(false);
+
+  // Switching to AI snapshot passes showModelObjects=true + explicit supplemental-positive mode & filterClasses
+  fireEvent.click(screen.getByRole('button', { name: 'AI snapshot' }));
+  expect(scopedCanvasMock.props).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      showModelObjects: true,
+      modelObjectMode: 'supplemental-positive',
+      filterClasses: ['Gloves', 'Boots', 'Goggles', 'Mask', 'fullbody-Harness', 'Lanyard-Hook'],
+    }),
+  );
+
+  // Toggling OFF disables supplemental objects on AI snapshot and Live
+  fireEvent.click(screen.getByTestId('focused-supplemental-objects-toggle'));
+  expect(
+    screen.getByTestId('focused-supplemental-objects-toggle').getAttribute('aria-pressed'),
+  ).toBe('false');
+  expect(scopedCanvasMock.props).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      showModelObjects: false,
+      modelObjectMode: 'supplemental-positive',
+      filterClasses: ['Gloves', 'Boots', 'Goggles', 'Mask', 'fullbody-Harness', 'Lanyard-Hook'],
+    }),
+  );
+
+  context.fillText.mockClear();
+  context.strokeRect.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: 'Live source video' }));
+  expect(context.fillText).not.toHaveBeenCalled();
+  expect(context.strokeRect).not.toHaveBeenCalled();
+
+  // Re-enable toggle, then inject foreign-camera overlayMetadata -> MUST NOT draw modelObjects!
+  fireEvent.click(screen.getByTestId('focused-supplemental-objects-toggle'));
+  context.fillText.mockClear();
+  context.strokeRect.mockClear();
+  hooks.raw.mockReturnValue({
+    image: rawImage,
+    frame: rawFrame,
+    overlayMetadata: { ...overlayNoPersonsWithExtraObjects, cameraExternalId: 'foreign-cam-99' },
+    overlayCandidates: [],
+    status: 'LIVE',
+    errorStatus: null,
+    retry: vi.fn(),
+  });
+  view.rerender(<FocusedCameraMedia {...props} siteCode="FOREIGN-CHECK" />);
+  expect(context.fillText).not.toHaveBeenCalled();
+  expect(context.strokeRect).not.toHaveBeenCalled();
+
+  // Zone mode hides PPE supplemental object toggle and never forwards showModelObjects=true
+  view.rerender(<FocusedCameraMedia {...props} observationMode="zone" />);
+  expect(screen.queryByTestId('focused-supplemental-objects-toggle')).toBeNull();
+});
+
+it('paints delayed metadata onto its exact buffered frame pixels (PPE and Zone) instead of newer raw pixels, and withholds moving overlays on unmatched raw without 250ms approximate fallback', () => {
+  rawCanvasMock.useReal = true;
+  const context = mockCanvasContext();
+  const onAiSnapshotUpdate = vi.fn();
+  const olderImage12 = {
+    naturalWidth: 640,
+    naturalHeight: 480,
+    alt: 'frame-12',
+  } as HTMLImageElement;
+  const latestImage15 = {
+    naturalWidth: 640,
+    naturalHeight: 480,
+    alt: 'frame-15',
+  } as HTMLImageElement;
+  const frame12 = {
+    cameraExternalId: 'camera-source',
+    sessionId: SESSION_A,
+    sequenceNumber: '12',
+    capturedAt: '2026-11-22T16:10:00.000Z',
+    width: 640,
+    height: 480,
+    imageDataUrl: 'data:image/jpeg;base64,OLD12',
+  };
+  const frame15 = {
+    cameraExternalId: 'camera-source',
+    sessionId: SESSION_A,
+    sequenceNumber: '15',
+    capturedAt: '2026-11-22T16:10:00.100Z',
+    width: 640,
+    height: 480,
+    imageDataUrl: 'data:image/jpeg;base64,NEW15',
+  };
+  const meta12 = sampleOverlayMetadata({
+    sequenceNumber: '12',
+    capturedAt: '2026-11-22T16:10:00.000Z',
+    zoneDetections: [
+      {
+        trackId: 9,
+        label: 'Zone entry observed',
+        active: true,
+        confidence: 0.91,
+        regionId: 'region-1',
+        boundingBox: {
+          x1: 0.2,
+          y1: 0.2,
+          x2: 0.45,
+          y2: 0.75,
+          coordinateSpace: 'NORMALIZED_0_1',
+        },
+        ppeStatus: { HARD_HAT: 'UNKNOWN', SAFETY_VEST: 'UNKNOWN' },
+        alertState: 'UNKNOWN',
+        confirmedMissingItems: [],
+      },
+    ],
+  });
+
+  // 1) Delayed metadata seq=12 matched to buffered olderImage12 while raw has already advanced to seq=15
+  hooks.raw.mockReturnValue({
+    image: latestImage15,
+    frame: frame15,
+    overlayMetadata: meta12,
+    overlayCandidates: [meta12],
+    matchedPresentation: {
+      image: olderImage12,
+      frame: frame12,
+      overlayMetadata: meta12,
+    },
+    status: 'LIVE',
+    errorStatus: null,
+    retry: vi.fn(),
+  });
+
+  const view = render(<FocusedCameraMedia {...props} onAiSnapshotUpdate={onAiSnapshotUpdate} />);
+  const canvas = screen.getByTestId('raw-camera-media-canvas');
+  expect(canvas.getAttribute('data-overlay-state')).toBe('aligned_exact');
+  expect(canvas.getAttribute('data-media-sequence')).toBe('12');
+  expect(context.drawImage).toHaveBeenCalledWith(olderImage12, 0, 0, 640, 480);
+  expect(context.drawImage.mock.calls[0]?.[0]).toBe(olderImage12);
+  expect(context.drawImage).not.toHaveBeenCalledWith(latestImage15, 0, 0, 640, 480);
+  expect(context.strokeRect).toHaveBeenCalled();
+  expect(onAiSnapshotUpdate).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      preview: expect.objectContaining({
+        image: olderImage12,
+        frame: expect.objectContaining({ sequenceNumber: '12' }),
+      }),
+    }),
+    false,
+  );
+
+  // 1b) Zone mode also uses exact matchedPresentation pixels + exact zone entry box coords
+  context.drawImage.mockClear();
+  context.strokeRect.mockClear();
+  context.fillText.mockClear();
+  view.rerender(
+    <FocusedCameraMedia
+      {...props}
+      observationMode="zone"
+      onAiSnapshotUpdate={onAiSnapshotUpdate}
+    />,
+  );
+  expect(context.drawImage).toHaveBeenCalledWith(olderImage12, 0, 0, 640, 480);
+  expect(context.drawImage.mock.calls[0]?.[0]).toBe(olderImage12);
+  expect(context.strokeRect).toHaveBeenCalledWith(128, 96, 160, 264);
+  expect(
+    context.fillText.mock.calls.some((c) => String(c[0]).includes('Zone entry observed · #9')),
+  ).toBe(true);
+
+  // 2) Unmatched raw fallback (matchedPresentation: null, only 100ms behind -> within old 250ms window)
+  // MUST display latestImage15 with ZERO moving boxes (no approximate fallback), keeping static zone polygon!
+  context.drawImage.mockClear();
+  context.stroke.mockClear();
+  context.strokeRect.mockClear();
+  context.fillText.mockClear();
+  hooks.raw.mockReturnValue({
+    image: latestImage15,
+    frame: frame15,
+    overlayMetadata: meta12,
+    overlayCandidates: [meta12],
+    matchedPresentation: null,
+    status: 'LIVE',
+    errorStatus: null,
+    retry: vi.fn(),
+  });
+  view.rerender(
+    <FocusedCameraMedia
+      {...props}
+      observationMode="ppe"
+      siteCode="UNMATCHED-RAW"
+      onAiSnapshotUpdate={onAiSnapshotUpdate}
+    />,
+  );
+  const rawCanvas = screen.getByTestId('raw-camera-media-canvas');
+  expect(rawCanvas.getAttribute('data-media-sequence')).toBe('15');
+  expect(rawCanvas.getAttribute('data-overlay-state')).toBe('stale_time_alignment');
+  expect(context.drawImage).toHaveBeenCalledWith(latestImage15, 0, 0, 640, 480);
+  expect(context.stroke).toHaveBeenCalledTimes(1); // static validated zone polygon retained
+  expect(context.strokeRect).not.toHaveBeenCalled(); // ZERO moving boxes!
+  expect(context.fillText).not.toHaveBeenCalled();
+
+  // 3) Latched session (hasMatchedPresentation: true) where matched pair expired (matchedPresentation: null):
+  // MUST NOT fall back to drawing latestImage15 raw pixels (prevents raw/matched sequence regression flicker!)
+  context.drawImage.mockClear();
+  context.clearRect.mockClear();
+  context.stroke.mockClear();
+  context.strokeRect.mockClear();
+  context.fillText.mockClear();
+  hooks.raw.mockReturnValue({
+    image: latestImage15,
+    frame: frame15,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    matchedPresentation: null,
+    hasMatchedPresentation: true,
+    status: 'LIVE',
+    errorStatus: null,
+    retry: vi.fn(),
+  });
+  view.rerender(
+    <FocusedCameraMedia
+      {...props}
+      observationMode="ppe"
+      siteCode="LATCHED-EXPIRED"
+      onAiSnapshotUpdate={onAiSnapshotUpdate}
+    />,
+  );
+  expect(context.drawImage).not.toHaveBeenCalled();
+  expect(context.strokeRect).not.toHaveBeenCalled();
+  expect(context.fillText).not.toHaveBeenCalled();
+  expect(
+    screen.getByTestId('raw-camera-media-canvas').getAttribute('data-media-sequence'),
+  ).toBeNull();
+  expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
+  expect(screen.getByRole('status').textContent).toContain('Connecting');
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
 });

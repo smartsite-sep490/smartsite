@@ -18,7 +18,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import type { IncidentSeverity, SafetyTaskKind } from '@smartsite/contracts';
+import type { IncidentSeverity } from '@smartsite/contracts';
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const lower = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.toLowerCase() : value;
@@ -110,10 +110,15 @@ export class CreateIncidentDto extends WorkflowCommand {
   @ApiProperty({})
   @IsIn(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])
   severity!: IncidentSeverity;
+  @ValidateIf(
+    (input: CreateIncidentDto, value: unknown) => value !== undefined || !input.alertIds?.length,
+  )
   @IsISO8601({ strict: true, strictSeparator: true })
   @Matches(/T.*(?:Z|[+-]\d{2}:\d{2})$/)
-  @ApiProperty({})
-  occurredAt!: string;
+  @ApiPropertyOptional({
+    description: 'Required without source alerts; otherwise derived by the server',
+  })
+  occurredAt?: string;
   @ApiPropertyOptional({ format: 'uuid' })
   @ValidateIf(optional)
   @Transform(lower)
@@ -215,38 +220,4 @@ export class ReviewSubmissionDto extends ReasonCommandDto {
   @ApiProperty({})
   @IsIn(['APPROVED', 'REJECTED'])
   decision!: 'APPROVED' | 'REJECTED';
-}
-export class CreateSafetyTaskDto extends WorkflowCommand {
-  @ApiProperty({ format: 'uuid' })
-  @Transform(lower)
-  @IsUUID()
-  assignedTo!: string;
-  @ApiProperty({})
-  @Transform(trim)
-  @IsString()
-  @Length(1, 10000)
-  description!: string;
-  @ValidateIf(optional)
-  @IsISO8601({ strict: true, strictSeparator: true })
-  @Matches(/T.*(?:Z|[+-]\d{2}:\d{2})$/)
-  @ApiPropertyOptional({})
-  dueAt?: string | null;
-  @IsIn(['ZONE_INSPECTION', 'ALERT_VERIFICATION', 'SAFETY_FOLLOW_UP', 'SAFETY_PATROL'])
-  @ApiProperty({})
-  kind!: SafetyTaskKind;
-  @ApiPropertyOptional({ format: 'uuid' })
-  @ValidateIf(optional)
-  @Transform(lower)
-  @IsUUID()
-  zoneId?: string | null;
-  @ApiPropertyOptional({ format: 'uuid' })
-  @ValidateIf(optional)
-  @Transform(lower)
-  @IsUUID()
-  sourceAlertId?: string | null;
-  @ApiPropertyOptional({ format: 'uuid' })
-  @ValidateIf(optional)
-  @Transform(lower)
-  @IsUUID()
-  sourceIncidentId?: string | null;
 }
