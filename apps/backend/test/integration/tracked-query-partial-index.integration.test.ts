@@ -267,6 +267,8 @@ test('Q2/Q5/Q7 use partial tracking indexes with zero Seq Scan and 100% row-set 
     const part1 = {
       ...f.event(1, 2, '8015', targetFrameId),
       schemaVersion: '1.7.0',
+      // Both parts describe one capture, even if fixture construction crosses a clock tick.
+      capturedAt: part0.capturedAt,
     };
 
     const res0 = await store.store(proxy, part0, f.context, f.generation.secret);
