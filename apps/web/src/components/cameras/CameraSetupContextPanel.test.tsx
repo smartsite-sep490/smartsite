@@ -163,18 +163,20 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
 
     expect(
       screen.getByText(
-        'Trạng thái danh mục (Đang bật/Đang tắt) và vN chỉ phản ánh cấu hình đã lưu, không đồng nghĩa worker đã áp dụng hay có video trực tiếp. Xem tóm tắt trạng thái ở camera đang chọn để kiểm tra biên nhận worker và độ hợp lệ của khung tham chiếu.',
+        'Trạng thái danh mục (Đang bật/Đang tắt) và vN chỉ phản ánh cấu hình đã lưu, không đồng nghĩa camera đã áp dụng hay có video trực tiếp. Xem tóm tắt trạng thái ở camera đang chọn để kiểm tra xác nhận áp dụng và độ hợp lệ của khung tham chiếu.',
       ),
     ).toBeTruthy();
 
     const viSelectedRegion = screen.getByRole('region', { name: 'Camera đang chọn' });
     const viSavedSummary = within(viSelectedRegion).getByTestId('camera-saved-config-summary');
     expect(
-      screen.getAllByText('Phiên bản cấu hình đã lưu v1; chưa có trạng thái áp dụng của worker.'),
+      screen.getAllByText(
+        'Phiên bản cấu hình đã lưu v1; chưa có trạng thái áp dụng từ máy xử lý camera.',
+      ),
     ).toHaveLength(1);
     expect(
       within(viSavedSummary).getByText(
-        'Trạng thái đã lưu chỉ cho biết Đang tắt trong cấu hình. Xem tóm tắt trạng thái camera khi khả dụng để kiểm tra biên nhận worker; việc bật camera thuộc quyền Quản lý công trường.',
+        'Trạng thái đã lưu chỉ cho biết Đang tắt trong cấu hình. Xem tóm tắt trạng thái camera khi khả dụng để kiểm tra xác nhận áp dụng; việc bật camera thuộc quyền Quản lý công trường.',
       ),
     ).toBeTruthy();
     expect(viSavedSummary.textContent).not.toMatch(/Mở Quản lý|Mở Vùng quan sát/i);
