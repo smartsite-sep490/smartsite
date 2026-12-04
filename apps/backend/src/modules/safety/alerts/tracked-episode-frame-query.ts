@@ -159,7 +159,9 @@ export class TrackedEpisodeFrameQuery {
     request: AuthenticatedRequest,
     rawSite: string,
     rawEpisode: string,
+    options?: { includeFindingIncidentId?: boolean },
   ): Promise<TrackedEpisodeDetail> {
+    const includeFindingIncidentId = options?.includeFindingIncidentId === true;
     const site = uuid(rawSite).toLowerCase(),
       id = uuid(rawEpisode).toLowerCase();
     return this.db.transaction('REPEATABLE READ', async (manager) => {
@@ -170,12 +172,24 @@ export class TrackedEpisodeFrameQuery {
         [e.segmentId, e.scopeSha256, site, e.cameraId],
       );
       if (!segment) conflict('Tracked subject provenance is inconsistent');
-      const findings = await manager.query(
+      const rawFindings: Array<{
+        alertId: string;
+        alertType: string;
+        candidateSubtype: string;
+        status: string;
+        alertRevision: number;
+        zoneId: string | null;
+        incidentId: string | null;
+        observationCount: number;
+      }> = await manager.query(
         `SELECT a.id AS "alertId",a.alert_type AS "alertType",a.candidate_subtype AS "candidateSubtype",
         a.status,a.revision AS "alertRevision",a.zone_id AS "zoneId",a.incident_id AS "incidentId",
         (SELECT count(*)::int FROM alert_detection_mapping m WHERE m.alert_id=a.id) AS "observationCount"
         FROM safety_alert a WHERE a.episode_id=$1 AND a.site_id=$2 ORDER BY a.id LIMIT 257`,
         [id, site],
+      );
+      const findings = rawFindings.map(({ incidentId, ...rest }) =>
+        includeFindingIncidentId ? { ...rest, incidentId: incidentId ?? null } : rest,
       );
       const result = parseTrackedEpisodeDetail(
         {
@@ -191,6 +205,7 @@ export class TrackedEpisodeFrameQuery {
         },
         site,
         id,
+        { includeFindingIncidentId },
       );
       if (!result) conflict('Tracked episode metadata is inconsistent');
       return result;

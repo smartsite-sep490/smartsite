@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseTrackedEpisodeDetail } from '../src/tracked-episode-frames.js';
+import {
+  acceptsEpisodeFindingIncidents,
+  EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER,
+  EPISODE_FINDING_INCIDENTS_ACCEPT_MEDIA_TYPE,
+  parseTrackedEpisodeDetail,
+} from '../src/tracked-episode-frames.js';
 
 const SITE_ID = '11111111-1111-4111-8111-111111111111';
 const EPISODE_ID = '22222222-2222-4222-8222-222222222222';
@@ -28,56 +33,101 @@ function baseDetail(findings: unknown[]) {
   };
 }
 
-test('parseTrackedEpisodeDetail parses additive finding incidentId (null, lowercase UUID, legacy omitted) and rejects malformed values', () => {
-  const valid = parseTrackedEpisodeDetail(
-    baseDetail([
-      {
-        alertId: ALERT_1,
-        alertType: 'PPE_VIOLATION',
-        candidateSubtype: 'NO_HARDHAT',
-        status: 'CONFIRMED',
-        alertRevision: 2,
-        zoneId: null,
-        observationCount: 3,
-        incidentId: null,
-      },
-      {
-        alertId: ALERT_2,
-        alertType: 'PPE_VIOLATION',
-        candidateSubtype: 'NO_VEST',
-        status: 'CONFIRMED',
-        alertRevision: 3,
-        zoneId: null,
-        observationCount: 2,
-        incidentId: INCIDENT_ID,
-      },
-    ]),
-    SITE_ID,
-    EPISODE_ID,
+test('Accept opt-in header is CORS-safelisted and acceptsEpisodeFindingIncidents parses safely', () => {
+  // Fetch CORS-safelisted Accept header: <= 128 bytes and no CORS-unsafe request-header bytes.
+  assert.ok(EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER.length <= 128);
+  const corsUnsafeChars = new Set('"():<>?@[\\]{}');
+  for (const ch of EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER) {
+    const code = ch.charCodeAt(0);
+    assert.ok(code >= 0x20 && code !== 0x7f && !corsUnsafeChars.has(ch));
+  }
+  assert.equal(acceptsEpisodeFindingIncidents(undefined), false);
+  assert.equal(acceptsEpisodeFindingIncidents('application/json'), false);
+  assert.equal(acceptsEpisodeFindingIncidents('*/*'), false);
+  assert.equal(acceptsEpisodeFindingIncidents(EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER), true);
+  assert.equal(
+    acceptsEpisodeFindingIncidents(EPISODE_FINDING_INCIDENTS_ACCEPT_MEDIA_TYPE.toUpperCase()),
+    true,
   );
-  assert.ok(valid);
-  assert.equal(valid.findings[0]?.incidentId, null);
-  assert.equal(valid.findings[1]?.incidentId, INCIDENT_ID);
-
-  // Backward compatibility with pre-change 7-key findings without incidentId.
-  const legacy = parseTrackedEpisodeDetail(
-    baseDetail([
-      {
-        alertId: ALERT_1,
-        alertType: 'PPE_VIOLATION',
-        candidateSubtype: 'NO_HARDHAT',
-        status: 'PENDING_REVIEW',
-        alertRevision: 1,
-        zoneId: null,
-        observationCount: 1,
-      },
+  assert.equal(
+    acceptsEpisodeFindingIncidents([
+      'application/json',
+      `${EPISODE_FINDING_INCIDENTS_ACCEPT_MEDIA_TYPE};q=0.8`,
     ]),
-    SITE_ID,
-    EPISODE_ID,
+    true,
   );
-  assert.ok(legacy);
-  assert.equal(legacy.findings[0]?.incidentId, null);
+  assert.equal(
+    acceptsEpisodeFindingIncidents(
+      `${EPISODE_FINDING_INCIDENTS_ACCEPT_MEDIA_TYPE};q=0, application/json`,
+    ),
+    false,
+  );
+});
 
+test('parseTrackedEpisodeDetail enforces 4-way rolling compatibility (old/new consumer x old/new server)', () => {
+  const legacy7KeyPayload = baseDetail([
+    {
+      alertId: ALERT_1,
+      alertType: 'PPE_VIOLATION',
+      candidateSubtype: 'NO_HARDHAT',
+      status: 'CONFIRMED',
+      alertRevision: 2,
+      zoneId: null,
+      observationCount: 3,
+    },
+  ]);
+  const optIn8KeyPayload = baseDetail([
+    {
+      alertId: ALERT_1,
+      alertType: 'PPE_VIOLATION',
+      candidateSubtype: 'NO_HARDHAT',
+      status: 'CONFIRMED',
+      alertRevision: 2,
+      zoneId: null,
+      observationCount: 3,
+      incidentId: null,
+    },
+    {
+      alertId: ALERT_2,
+      alertType: 'PPE_VIOLATION',
+      candidateSubtype: 'NO_VEST',
+      status: 'CONFIRMED',
+      alertRevision: 3,
+      zoneId: null,
+      observationCount: 2,
+      incidentId: INCIDENT_ID,
+    },
+  ]);
+
+  // 1) Old strict consumer (default options, no opt-in) accepts legacy/default 7-key response
+  //    and strictly rejects unsolicited incidentId (no silent shape widening).
+  const oldOnDefault = parseTrackedEpisodeDetail(legacy7KeyPayload, SITE_ID, EPISODE_ID);
+  assert.ok(oldOnDefault);
+  assert.equal(Object.hasOwn(oldOnDefault.findings[0]!, 'incidentId'), false);
+  assert.equal(parseTrackedEpisodeDetail(optIn8KeyPayload, SITE_ID, EPISODE_ID), null);
+
+  // 2) New opt-in consumer accepts BOTH old 7-key server response (incidentId omitted, fail-closed)
+  //    AND new 8-key opt-in server response (incidentId preserved as null or lowercase UUID).
+  const newOnOld = parseTrackedEpisodeDetail(legacy7KeyPayload, SITE_ID, EPISODE_ID, {
+    includeFindingIncidentId: true,
+  });
+  assert.ok(newOnOld);
+  assert.equal(Object.hasOwn(newOnOld.findings[0]!, 'incidentId'), false);
+
+  const newOnNew = parseTrackedEpisodeDetail(optIn8KeyPayload, SITE_ID, EPISODE_ID, {
+    includeFindingIncidentId: true,
+  });
+  assert.ok(newOnNew);
+  assert.equal(newOnNew.findings[0]?.incidentId, null);
+  assert.equal(newOnNew.findings[1]?.incidentId, INCIDENT_ID);
+
+  // 3) Rejects malformed incidentId values and non-boolean option values even when opted in.
+  assert.equal(
+    parseTrackedEpisodeDetail(optIn8KeyPayload, SITE_ID, EPISODE_ID, {
+      includeFindingIncidentId: 'true' as unknown as boolean,
+    }),
+    null,
+  );
   for (const badIncidentId of [INCIDENT_ID.toUpperCase(), 'not-a-uuid', '', 123, {}, undefined]) {
     const parsed = parseTrackedEpisodeDetail(
       baseDetail([
@@ -94,6 +144,7 @@ test('parseTrackedEpisodeDetail parses additive finding incidentId (null, lowerc
       ]),
       SITE_ID,
       EPISODE_ID,
+      { includeFindingIncidentId: true },
     );
     assert.equal(parsed, null, `must reject incidentId=${String(badIncidentId)}`);
   }

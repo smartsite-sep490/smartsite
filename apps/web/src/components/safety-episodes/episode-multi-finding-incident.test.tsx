@@ -56,8 +56,10 @@ describe('episode -> multi-finding incident link helpers', () => {
 
     const eligible = eligibleConfirmedAlertIds([
       { alertId: ALERT_1, status: 'CONFIRMED', incidentId: null },
-      { alertId: ALERT_2, status: 'CONFIRMED', incidentId: undefined },
+      { alertId: ALERT_2, status: 'CONFIRMED', incidentId: null },
       { alertId: ALERT_3, status: 'PENDING_REVIEW', incidentId: null },
+      // Omitted incidentId (older Backend rolling window) fails closed and is excluded from CTA pre-selection.
+      { alertId: 'ffff6666-6666-4666-8666-666666666666', status: 'CONFIRMED' },
       { alertId: ALERT_LINKED, status: 'CONFIRMED', incidentId: INCIDENT_ID },
     ]);
     expect(eligible).toEqual([ALERT_1, ALERT_2]);

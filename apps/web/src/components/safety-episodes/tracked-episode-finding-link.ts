@@ -38,11 +38,8 @@ export function eligibleConfirmedAlertIds(findings: readonly EligibleFindingLike
   const result: string[] = [];
   for (const finding of findings) {
     if (finding.status !== 'CONFIRMED') continue;
-    if (
-      finding.incidentId !== null &&
-      finding.incidentId !== undefined &&
-      finding.incidentId.trim() !== ''
-    ) {
+    // Fail closed when incidentId is omitted (older Backend rollout window) or non-null (already linked).
+    if (finding.incidentId !== null) {
       continue;
     }
     const normalized = finding.alertId.trim();

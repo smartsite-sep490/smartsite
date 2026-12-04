@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { computeCanonicalPayloadHash } from '@smartsite/contracts';
+import { EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER } from '@smartsite/contracts/tracked-episode-frames';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -389,14 +390,23 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
       );
       const trackedDetail = await fetch(`${endpoint}/tracked`, { headers });
       assert.equal(trackedDetail.status, 200, await trackedDetail.clone().text());
+      assert.match(trackedDetail.headers.get('vary') ?? '', /\bAccept\b/i);
       const trackedBody = await trackedDetail.json();
       assert.equal(trackedBody.episodeId, episodeId);
       assert.equal(trackedBody.siteId, f.siteId);
       assert.equal(trackedBody.subject.kind, 'TRACKED');
       assert.equal(trackedBody.subject.segmentId, segmentId);
       assert.equal(trackedBody.findings.length, 2);
+      // Default request without opt-in Accept preserves exact 7-field response for old strict consumers.
       assert.ok(
-        trackedBody.findings.every(
+        trackedBody.findings.every((finding: object) => !Object.hasOwn(finding, 'incidentId')),
+      );
+      const optInHeaders = { ...headers, Accept: EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER };
+      const trackedOptInRes = await fetch(`${endpoint}/tracked`, { headers: optInHeaders });
+      assert.equal(trackedOptInRes.status, 200);
+      const trackedOptInBody = await trackedOptInRes.json();
+      assert.ok(
+        trackedOptInBody.findings.every(
           (finding: { incidentId: string | null }) => finding.incidentId === null,
         ),
       );
@@ -409,7 +419,16 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
         linkedIncidentId,
         source.alertId,
       ]);
-      const trackedLinkedRes = await fetch(`${endpoint}/tracked`, { headers });
+      // Even after linking, default Accept still omits incidentId so old strict clients never fail.
+      const trackedDefaultAfterLink = await (
+        await fetch(`${endpoint}/tracked`, { headers })
+      ).json();
+      assert.ok(
+        trackedDefaultAfterLink.findings.every(
+          (finding: object) => !Object.hasOwn(finding, 'incidentId'),
+        ),
+      );
+      const trackedLinkedRes = await fetch(`${endpoint}/tracked`, { headers: optInHeaders });
       assert.equal(trackedLinkedRes.status, 200);
       const trackedLinkedBody = await trackedLinkedRes.json();
       assert.equal(

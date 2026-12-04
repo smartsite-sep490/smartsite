@@ -12,6 +12,7 @@ import {
 import { ApiBearerAuth, ApiProduces, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import {
+  acceptsEpisodeFindingIncidents,
   parseTrackedEpisodeObservationQuery,
   parseTrackedEpisodeMediaQuery,
 } from '@smartsite/contracts/tracked-episode-frames';
@@ -29,6 +30,7 @@ export class TrackedEpisodeFramesController {
   constructor(private readonly frames: TrackedEpisodeFrameQuery) {}
   @Get('tracked')
   @Header('Cache-Control', 'no-store')
+  @Header('Vary', 'Accept')
   tracked(
     @Req() request: AuthenticatedRequest,
     @Param('siteId') siteId: string,
@@ -36,7 +38,9 @@ export class TrackedEpisodeFramesController {
     @Query() query: Record<string, unknown>,
   ) {
     if (Object.keys(query).length) invalid('Unexpected tracked detail query');
-    return this.frames.detail(request, siteId, id);
+    return this.frames.detail(request, siteId, id, {
+      includeFindingIncidentId: acceptsEpisodeFindingIncidents(request.headers?.accept),
+    });
   }
   @Get('observations')
   @Header('Cache-Control', 'no-store')

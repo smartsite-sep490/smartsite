@@ -1,6 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { SmartSiteManagementClient } from '../src/management';
-import { parseTrackedEpisodeObservationPage } from '@smartsite/contracts/tracked-episode-frames';
+import {
+  EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER,
+  parseTrackedEpisodeObservationPage,
+} from '@smartsite/contracts/tracked-episode-frames';
 const site = '11111111-1111-4111-8111-111111111111',
   episode = '22222222-2222-4222-8222-222222222222',
   alert = '33333333-3333-4333-8333-333333333333';
@@ -345,4 +348,83 @@ it('does not deliver an old response after the caller cancels an in-flight reque
   controller.abort();
   finish(Response.json(page()));
   await assertion;
+});
+
+it('getTrackedEpisode and getSafetyEpisode send opt-in Accept header and parse both legacy 7-key and new incidentId responses', async () => {
+  const camera = '44444444-4444-4444-8444-444444444444';
+  const segment = '55555555-5555-4555-8555-555555555555';
+  const incident = '66666666-6666-4666-8666-666666666666';
+  const trackedLegacy = {
+    episodeId: episode,
+    siteId: site,
+    cameraId: camera,
+    subject: { kind: 'TRACKED', segmentId: segment, scopeSha256: 'a'.repeat(64) },
+    firstObservedAt: '2026-12-04T00:00:00.000Z',
+    lastObservedAt: '2026-12-04T00:00:05.000Z',
+    contentRevision: 1,
+    collectionState: 'COLLECTING',
+    findings: [
+      {
+        alertId: alert,
+        alertType: 'PPE_VIOLATION',
+        candidateSubtype: 'NO_HARDHAT',
+        status: 'CONFIRMED',
+        alertRevision: 2,
+        zoneId: null,
+        observationCount: 1,
+      },
+    ],
+  };
+  const trackedOptIn = {
+    ...trackedLegacy,
+    findings: [{ ...trackedLegacy.findings[0], incidentId: incident }],
+  };
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(trackedLegacy))
+    .mockResolvedValueOnce(Response.json(trackedOptIn))
+    .mockResolvedValueOnce(
+      Response.json({
+        id: episode,
+        siteId: site,
+        cameraId: camera,
+        subject: { kind: 'EVENT_LOCAL', eventId: site, personObservationIndex: 0 },
+        configurationBundleId: null,
+        firstObservedAt: '2026-12-04T00:00:00.000Z',
+        lastObservedAt: '2026-12-04T00:00:05.000Z',
+        contentRevision: 1,
+        collectionState: 'SEALED',
+        findingCount: 1,
+        identityDecision: null,
+        findings: [
+          {
+            alertId: alert,
+            alertType: 'PPE_VIOLATION',
+            candidateSubtype: 'NO_HARDHAT',
+            status: 'CONFIRMED',
+            alertRevision: 2,
+            zoneId: null,
+            incidentId: null,
+            evidenceRefs: [],
+          },
+        ],
+        workflowLinks: [],
+      }),
+    );
+  vi.stubGlobal('fetch', fetcher);
+
+  const client = new SmartSiteManagementClient('https://example.test');
+  const fromOldServer = await client.getTrackedEpisode('token', site, episode);
+  expect(Object.hasOwn(fromOldServer.findings[0]!, 'incidentId')).toBe(false);
+
+  const fromNewServer = await client.getTrackedEpisode('token', site, episode);
+  expect(fromNewServer.findings[0]?.incidentId).toBe(incident);
+
+  const eventLocal = await client.getSafetyEpisode('token', site, episode);
+  expect(eventLocal.findings[0]?.incidentId).toBeNull();
+
+  for (const call of fetcher.mock.calls) {
+    const headers = (call[1]?.headers ?? {}) as Record<string, string>;
+    expect(headers.Accept).toBe(EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER);
+  }
 });

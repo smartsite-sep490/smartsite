@@ -91,7 +91,9 @@ export class SafetyEpisodeQueryService {
     request: AuthenticatedRequest,
     rawSiteId: string,
     rawId: string,
+    options?: { includeFindingIncidentId?: boolean },
   ): Promise<SafetyEpisode> {
+    const includeFindingIncidentId = options?.includeFindingIncidentId === true;
     const siteId = uuid(rawSiteId).toLowerCase(),
       id = uuid(rawId).toLowerCase();
     const snapshot = await this.db.transaction('REPEATABLE READ', async (manager) => {
@@ -252,7 +254,7 @@ export class SafetyEpisodeQueryService {
         status: alert.status,
         alertRevision: alert.revision,
         zoneId: alert.zoneId,
-        incidentId: alert.incidentId ?? null,
+        ...(includeFindingIncidentId ? { incidentId: alert.incidentId ?? null } : {}),
         evidenceRefs: refs,
       })),
       workflowLinks: snapshot.workflowLinks,
