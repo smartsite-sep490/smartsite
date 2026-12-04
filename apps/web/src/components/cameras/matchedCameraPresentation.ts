@@ -6,9 +6,10 @@ import { areLiveOverlayDimensionsAligned, parseNonNegativeSequence } from './liv
 
 /** Bounded raw decoded frame ring limits to prevent unbounded browser bitmap memory. */
 export const MAX_RETAINED_DECODED_FRAMES = 16;
-export const MAX_RETAINED_FRAME_AGE_MS = 500;
 export const MAX_RETAINED_PIXEL_BYTES = 20 * 1024 * 1024;
 export const MAX_MATCHED_PRESENTATION_AGE_MS = 2000;
+// Preserve original pixels for metadata arriving within the existing presentation lifetime.
+export const MAX_RETAINED_FRAME_AGE_MS = MAX_MATCHED_PRESENTATION_AGE_MS;
 export const MAX_FUTURE_CAPTURE_SKEW_MS = 1000;
 
 export interface MatchedCameraPresentation {

@@ -163,6 +163,28 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     };
   }
 
+  it('pairs a 650ms-old analyzed frame without regressing live pixels and expires it at the existing 2s deadline', async () => {
+    const h = createHarness();
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      h.advanceClock(650);
+      h.callbacks.onFrame?.(makeMediaFrame('2', h.getNowMs()));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('1', BASE_MS));
+    });
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('2');
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('1');
+    expect(h.hook.result.current.matchedPresentation?.image).toBe(
+      decodedImagesByUrl.get('data:image/jpeg;base64,seq-1'),
+    );
+    act(() => h.advanceClock(1350));
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+  });
+
   it('pairs delayed metadata with its exact historical decoded pixels instead of newest raw frames', async () => {
     const h = createHarness();
 
@@ -293,7 +315,7 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('3');
   });
 
-  it('refuses mismatches, enforces 500ms/16-frame retention limits without approximate fallback, expires matched pair at 2s while preserving raw LIVE stream, latch, and watermark', async () => {
+  it('refuses mismatches, enforces 16-frame retention without approximate fallback, and expires matched pairs at 2s while preserving raw LIVE stream, latch, and watermark', async () => {
     const h = createHarness();
 
     // Emit 17 fresh frames within 255ms -> seq 1 is evicted by 16-frame cap
@@ -328,7 +350,7 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('17');
     expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
 
-    // Advance +600ms (seq 16 evicted past 500ms ring) while feeding fresh raw seq 18 (<2s apart)
+    // A delayed older overlay cannot regress the matched watermark while fresh raw pixels advance.
     await act(async () => {
       h.advanceClock(600);
       h.callbacks.onFrame?.(makeMediaFrame('18', h.getNowMs()));
@@ -363,7 +385,7 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.matchedPresentation).toBeNull();
     expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
 
-    // Fresh seq 19 pair (< 500ms in ring) advances matchedPresentation cleanly after 2s expiry
+    // A fresh seq 19 pair advances matchedPresentation cleanly after 2s expiry.
     await act(async () => {
       h.callbacks.onFrame?.(makeMediaFrame('19', h.getNowMs()));
       await Promise.resolve();
