@@ -315,7 +315,23 @@ test('combined POST /tracked-parts/deliver seals in one round-trip, handles dupl
       },
     };
 
-    const res0 = await deliver(seq0Event);
+    const planningQueries: string[] = [];
+    const originalLogQuery = runtimeDb.logger.logQuery;
+    runtimeDb.logger.logQuery = function (query, ...args) {
+      if (
+        /SELECT 1 FROM ai_observation_event p WHERE p.resolved_camera_id|SELECT 1 FROM ai_subject_segment WHERE camera_id=.*state='ACTIVE'/.test(
+          query,
+        )
+      )
+        planningQueries.push(query);
+      originalLogQuery.call(this, query, ...args);
+    };
+    let res0: Response;
+    try {
+      res0 = await deliver(seq0Event);
+    } finally {
+      runtimeDb.logger.logQuery = originalLogQuery;
+    }
     assert.equal(res0.status, 200, await res0.clone().text());
     assert.equal(res0.headers.get('cache-control'), 'no-store');
     const body0 = parseTrackedPartDeliveryResponse(await res0.json());
@@ -325,6 +341,7 @@ test('combined POST /tracked-parts/deliver seals in one round-trip, handles dupl
     assert.equal(body0.frame.result.sequenceNumber, '0');
     assert.equal(body0.frame.result.subjects.length, 1);
     assert.equal(body0.frame.result.subjects[0]!.segmentId, seq0SegmentId);
+    assert.equal(planningQueries.length, 1, 'frame planning must use one database roundtrip');
 
     const get0 = await readResult(seq0Base.framePartition.frameId);
     assert.equal(get0.status, 200);
