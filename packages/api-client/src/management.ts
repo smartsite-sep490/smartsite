@@ -9,6 +9,7 @@ import type {
 } from '@smartsite/contracts';
 import { parseCameraObservationZones } from '@smartsite/contracts/camera-observation-zones';
 import {
+  EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER,
   parseTrackedEpisodeObservationQuery,
   parseTrackedEpisodeObservationPage,
   parseTrackedEpisodeDetail,
@@ -1299,7 +1300,7 @@ export class SmartSiteManagementClient {
     body?: unknown,
     credentials?: RequestCredentials,
     options?: RequestOptions,
-    transport?: { cache: 'no-store'; redirect: 'error' },
+    transport?: { cache?: 'no-store'; redirect?: 'error'; accept?: string },
     maxResponseBytes?: number,
   ): Promise<T> {
     const sessionScopes = maxResponseBytes !== undefined ? captureSessionScopes(token) : [];
@@ -1307,6 +1308,7 @@ export class SmartSiteManagementClient {
       token,
       options ?? (this.session && path.startsWith('/auth/') ? { timeoutMs: 15_000 } : undefined),
     );
+    const { accept, ...fetchTransport } = transport ?? {};
     return this.runRequest(requestOptions, async (signal) => {
       const response = await this.fetchAuthenticated(
         path,
@@ -1314,12 +1316,12 @@ export class SmartSiteManagementClient {
         {
           method,
           headers: {
-            Accept: 'application/json',
+            Accept: accept ?? 'application/json',
             ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           ...(credentials ? { credentials } : {}),
-          ...(transport ?? {}),
+          ...fetchTransport,
         },
         signal,
         maxResponseBytes !== undefined,
@@ -2135,13 +2137,20 @@ export class SmartSiteManagementClient {
       undefined,
       undefined,
       options,
-      { cache: 'no-store', redirect: 'error' },
+      {
+        cache: 'no-store',
+        redirect: 'error',
+        accept: EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER,
+      },
       131072,
     );
     const detail = parseTrackedEpisodeDetail(
       payload,
       siteId.toLowerCase(),
       episodeId.toLowerCase(),
+      {
+        includeFindingIncidentId: true,
+      },
     );
     if (!detail)
       throw new ApiError('invalid-response', 'Backend returned inconsistent tracked episode.');
@@ -2526,6 +2535,7 @@ export class SmartSiteManagementClient {
       undefined,
       undefined,
       requestOptions,
+      { accept: EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER },
     );
   }
 

@@ -64,11 +64,29 @@ export interface IncidentViewProps extends WorkflowProps {
   onBack?: () => void;
   backLabel?: string;
   initialAlertId?: string;
+  initialAlertIds?: readonly string[];
   initialIncidentId?: string;
   onOpenChecklist?: (id: string) => void;
   initialActionId?: string;
   onSelect?: (incidentId: string) => void;
   onSourceConsumed?: () => void;
+}
+
+function resolveInitialCreateAlerts(
+  initialAlertId?: string,
+  initialAlertIds?: readonly string[],
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const id of [...(initialAlertIds ?? []), ...(initialAlertId ? [initialAlertId] : [])]) {
+    const trimmed = id.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
 }
 const statuses = ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'CLOSED', 'REOPENED'];
 type Command =
@@ -139,9 +157,10 @@ export function IncidentView(p: IncidentViewProps) {
   const [resultFile, setResultFile] = useState<File>();
   const [initialFile, setInitialFile] = useState<File>();
   const [handoverPending, setHandoverPending] = useState(false);
-  const [createAlertIds, setCreateAlertIds] = useState<string[]>(
-    p.initialAlertId ? [p.initialAlertId] : [],
-  );
+  const incomingCreateAlerts = resolveInitialCreateAlerts(p.initialAlertId, p.initialAlertIds);
+  const incomingCreateAlertsKey = incomingCreateAlerts.join(',');
+  const [createSeedAlerts, setCreateSeedAlerts] = useState<string[]>(incomingCreateAlerts);
+  const [createAlertIds, setCreateAlertIds] = useState<string[]>(incomingCreateAlerts);
   const chooseAlerts = useCallback(
     (selected: string[]) => {
       setCreateAlertIds(selected);
@@ -155,8 +174,19 @@ export function IncidentView(p: IncidentViewProps) {
     [offset, setOffset] = useState(0),
     [mobileDetail, setMobileDetail] = useState(!!p.initialIncidentId),
     [editor, setEditor] = useState<Editor | undefined>(
-      p.initialAlertId ? { op: 'create' } : undefined,
+      incomingCreateAlerts.length > 0 ? { op: 'create' } : undefined,
     );
+  const [previousIncomingCreateAlertsKey, setPreviousIncomingCreateAlertsKey] =
+    useState(incomingCreateAlertsKey);
+  if (previousIncomingCreateAlertsKey !== incomingCreateAlertsKey) {
+    setPreviousIncomingCreateAlertsKey(incomingCreateAlertsKey);
+    if (incomingCreateAlerts.length > 0) {
+      setInitialFile(undefined);
+      setCreateSeedAlerts(incomingCreateAlerts);
+      setCreateAlertIds(incomingCreateAlerts);
+      setEditor({ op: 'create' });
+    }
+  }
   const [previousIncidentLink, setPreviousIncidentLink] = useState(p.initialIncidentId);
   const occurrence = useIncidentOccurrence(p, createAlertIds, editor?.op === 'create');
   if (previousIncidentLink !== p.initialIncidentId) {
@@ -211,6 +241,7 @@ export function IncidentView(p: IncidentViewProps) {
     setResultFile(undefined);
     if (next.op === 'create') {
       setInitialFile(undefined);
+      setCreateSeedAlerts([]);
       setCreateAlertIds([]);
     }
     setEditor(next);
@@ -983,8 +1014,9 @@ export function IncidentView(p: IncidentViewProps) {
                     />
                   )}
                   <ConfirmedAlerts
+                    key={createSeedAlerts.join(',')}
                     p={p}
-                    initialAlertId={p.initialAlertId}
+                    initialAlertIds={createSeedAlerts}
                     onSelectionChange={chooseAlerts}
                   />
                   {createAlertIds.length > 0 && <ResponsibilityFields p={p} handover creating />}

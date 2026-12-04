@@ -5,6 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { computeCanonicalPayloadHash } from '@smartsite/contracts';
+import { EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER } from '@smartsite/contracts/tracked-episode-frames';
 import { after, before, test } from 'node:test';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
@@ -145,6 +146,14 @@ test('episode detail returns only exact-subject findings and hash-bound evidence
   ]);
   assert.equal(detail.identityDecision, null);
   assert.deepEqual(detail.workflowLinks, []);
+  // Default request without opt-in Accept preserves exact legacy finding keys for older clients.
+  assert.ok(detail.findings.every((item: object) => !Object.hasOwn(item, 'incidentId')));
+  assert.match(response.headers.get('vary') ?? '', /\bAccept\b/i);
+  const optInHeaders = { ...headers, Accept: EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER };
+  const detailOptIn = await (await fetch(endpoint, { headers: optInHeaders })).json();
+  assert.ok(
+    detailOptIn.findings.every((item: { incidentId: string | null }) => item.incidentId === null),
+  );
   for (const finding of detail.findings)
     assert.deepEqual(finding.evidenceRefs, [
       { eventId: event, personObservationIndex: 0, evidenceIndex: 0, sha256, available: true },
@@ -196,6 +205,13 @@ test('episode detail returns only exact-subject findings and hash-bound evidence
   assert.deepEqual(linked.workflowLinks, [
     { incidentId: incident, status: 'OPEN', actions: [{ actionId: action, status: 'ASSIGNED' }] },
   ]);
+  assert.ok(linked.findings.every((item: object) => !Object.hasOwn(item, 'incidentId')));
+  const linkedOptIn = await (await fetch(endpoint, { headers: optInHeaders })).json();
+  assert.ok(
+    linkedOptIn.findings.every(
+      (item: { incidentId: string | null }) => item.incidentId === incident,
+    ),
+  );
   await db.query(
     "INSERT INTO user_role_assignment(id,user_id,site_id,role) VALUES($1,$2,NULL,'ADMIN')",
     [randomUUID(), f.user],

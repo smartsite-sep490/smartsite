@@ -36,6 +36,7 @@ import {
 } from './components/safety/safety-operations-navigation';
 import { SafetyAlertsView } from './components/alerts/SafetyAlertsView';
 import { SafetyEpisodeWorkspace } from './components/safety-episodes/SafetyEpisodeWorkspace';
+import { parseInitialAlertIdsParam } from './components/safety-episodes/tracked-episode-finding-link';
 import { AccessControlView } from './components/access/AccessControlView';
 import { VisitorRegistrationView } from './components/access/visitor/VisitorRegistrationView';
 import {
@@ -170,6 +171,7 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
             'incidentId',
             'actionId',
             'alertId',
+            'alertIds',
             'checklistId',
             'taskId',
             'workerId',
@@ -191,6 +193,10 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
             : undefined
         }
         initialAlertId={incidentLink.get('alertId') ?? alertsContext?.alertId}
+        initialAlertIds={(() => {
+          const parsed = parseInitialAlertIdsParam(incidentLink.get('alertIds'));
+          return parsed.length > 0 ? parsed : undefined;
+        })()}
         initialStatus={incidentLink.has('alertId') ? undefined : alertsContext?.status}
         initialType={incidentLink.has('alertId') ? undefined : alertsContext?.alertType}
       />
