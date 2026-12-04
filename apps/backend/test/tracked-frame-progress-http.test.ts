@@ -89,7 +89,19 @@ test('producer progress waits for admission and bounded recovery; GET remains re
     assert.deepEqual(calls, ['admission', 'recovery']);
     kind = 'SEALED';
     calls.length = 0;
-    assert.equal((await post()).status, 200);
+    const sealed = await post();
+    assert.equal(sealed.status, 200);
+    assert.deepEqual(await sealed.json(), { kind: 'TRACKED_FRAME_CHECKED' });
+    assert.deepEqual(calls, ['admission']);
+    kind = 'REVIEW_ONLY';
+    calls.length = 0;
+    const terminal = await post();
+    assert.equal(terminal.status, 200);
+    assert.equal(terminal.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await terminal.json(), {
+      kind: 'TRACKED_FRAME_CHECKED',
+      frame: { status: 'REVIEW_ONLY' },
+    });
     assert.deepEqual(calls, ['admission']);
     calls.length = 0;
     assert.equal((await fetch(base + '/result', { headers })).status, 404);

@@ -81,10 +81,34 @@ export class CameraEventAdmissionService {
     );
   }
 
+  /** Producer recheck requires both its secret and the immutable stored raw receipt. */
+  async authenticateStoredTracked(
+    manager: EntityManager,
+    context: WorkerEventDeliveryContext,
+    secret: string,
+    receipt: StoredTrackedReceipt,
+    cameraExternalId: string,
+    allowedCameraIds: readonly string[],
+    claimedCapture: Date,
+    clockToleranceMs: number,
+    bundleVersion?: '2.1.0',
+  ) {
+    return this.check(
+      manager,
+      context,
+      { secret, receipt },
+      cameraExternalId,
+      allowedCameraIds,
+      claimedCapture,
+      clockToleranceMs,
+      bundleVersion,
+    );
+  }
+
   private async check(
     manager: EntityManager,
     context: WorkerEventDeliveryContext,
-    authentication: { secret: string } | StoredTrackedReceipt,
+    authentication: { secret: string; receipt?: StoredTrackedReceipt } | StoredTrackedReceipt,
     cameraExternalId: string,
     allowedCameraIds: readonly string[],
     claimedCapture: Date | undefined,
@@ -122,18 +146,19 @@ export class CameraEventAdmissionService {
       generation.revokedAt
     )
       reject(401);
-    const storedReceipt =
-      'secret' in authentication
-        ? null
-        : await this.readStoredTrackedReceipt(manager, context, generation, authentication);
     const authenticated =
       'secret' in authentication
         ? timingSafeEqual(
             createHash('sha256').update(authentication.secret).digest(),
             Buffer.from(generation.credentialSha256, 'hex'),
           )
-        : storedReceipt !== null;
+        : true;
     if (!authenticated) reject(401);
+    const witness = 'secret' in authentication ? authentication.receipt : authentication;
+    const storedReceipt = witness
+      ? await this.readStoredTrackedReceipt(manager, context, generation, witness)
+      : null;
+    if (witness !== undefined && storedReceipt === null) reject(401);
     if (!staticScope) {
       if (context.sourceKind !== 'LIVE') reject(401);
       let hosts;
