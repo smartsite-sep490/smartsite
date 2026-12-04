@@ -1,9 +1,12 @@
-import { lazy, Suspense, useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import type { LoginResponse } from '@smartsite/api-client';
+import { lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { QueryClientContext, useQuery } from '@tanstack/react-query';
+import { ApiError, type LoginResponse } from '@smartsite/api-client';
 import { useTranslation } from 'react-i18next';
+import { useManagementClient } from '../../features/auth/auth-session';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import './tracked-episode-workspace-catalog';
+import { resolveSafetyIncidentsMode } from '../safety/safety-operations-navigation';
 import { Card } from '../ui';
 import { SafetyEpisodeInbox as Inbox } from './SafetyEpisodeInbox';
 import { FramePpeInbox } from '../../FramePpeInbox';
@@ -32,7 +35,228 @@ interface Props {
   onSignOut?: () => void;
 }
 
-/** Adds a recipient view without changing existing incident/task/review routing. */
+interface UnifiedInboxHeaderProps {
+  apiUrl: string;
+  session: Session;
+  credentialNonce: string;
+  sites: string[];
+  matchedOfficerSiteId?: string;
+  siteDenied: boolean;
+  mode: 'frames' | 'legacy';
+  frameTabHref: string;
+  legacyTabHref: string;
+  identificationAllowed: boolean;
+  identificationHref: string;
+  onUnauthorized?: () => void;
+}
+
+interface LegacyAlertCountResult {
+  total: number | null;
+  firstNonZeroSiteId?: string;
+}
+
+function useOptionalLegacyAlertCount({
+  apiUrl,
+  token,
+  scope,
+  siteIds,
+  selectedSiteId,
+  enabled,
+  onUnauthorized,
+}: {
+  apiUrl: string;
+  token: string;
+  scope: string;
+  siteIds: readonly string[];
+  selectedSiteId?: string;
+  enabled: boolean;
+  onUnauthorized?: () => void;
+}): LegacyAlertCountResult {
+  const client = useManagementClient(apiUrl);
+  const targetSites = selectedSiteId ? [selectedSiteId] : [...siteIds];
+  const canQuery =
+    enabled &&
+    Boolean(token) &&
+    targetSites.length > 0 &&
+    typeof client?.listSafetyAlerts === 'function';
+
+  const query = useQuery({
+    queryKey: ['unified-inbox-legacy-count', apiUrl, scope, selectedSiteId ?? 'ALL', targetSites],
+    queryFn: async ({ signal }): Promise<LegacyAlertCountResult> => {
+      const results = await Promise.all(
+        targetSites.map(async (siteId) => ({
+          siteId,
+          page: await client.listSafetyAlerts(token, siteId, { offset: 0, limit: 1 }, { signal }),
+        })),
+      );
+      if (results.some((item) => typeof item.page?.total !== 'number')) {
+        return { total: null };
+      }
+      let total = 0;
+      let firstNonZeroSiteId: string | undefined;
+      for (const item of results) {
+        const siteTotal = item.page.total;
+        total += siteTotal;
+        if (siteTotal > 0 && !firstNonZeroSiteId) {
+          firstNonZeroSiteId = item.siteId;
+        }
+      }
+      return { total, firstNonZeroSiteId };
+    },
+    enabled: canQuery,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+
+  const handledUnauthorizedErrorRef = useRef<unknown>(null);
+
+  useEffect(() => {
+    if (query.error instanceof ApiError && query.error.status === 401) {
+      if (handledUnauthorizedErrorRef.current === query.error) return;
+      handledUnauthorizedErrorRef.current = query.error;
+      onUnauthorized?.();
+      return;
+    }
+    handledUnauthorizedErrorRef.current = null;
+  }, [query.error, onUnauthorized]);
+
+  if (!canQuery || query.isError || !query.isSuccess) return { total: null };
+  return query.data ?? { total: null };
+}
+
+function UnifiedInboxBar({
+  mode,
+  frameTabHref,
+  legacyTabHref,
+  legacyAlertCount,
+  identificationAllowed,
+  identificationHref,
+}: {
+  mode: 'frames' | 'legacy';
+  frameTabHref: string;
+  legacyTabHref: string;
+  legacyAlertCount: number | null;
+  identificationAllowed: boolean;
+  identificationHref: string;
+}) {
+  const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
+  const segmentClass = (active: boolean) =>
+    active
+      ? 'inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#0F172A] px-3 text-xs font-semibold whitespace-nowrap text-white shadow-2xs transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:text-sm'
+      : 'inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-white hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:text-sm';
+
+  return (
+    <div
+      data-testid="safety-inbox-switcher-bar"
+      className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 sm:gap-3"
+    >
+      <nav
+        aria-label={tSafety('unifiedInbox.viewsAria')}
+        data-testid="safety-inbox-view-switch"
+        className="flex w-full min-w-0 flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-slate-200/90 bg-slate-100/80 p-1 sm:w-auto sm:flex-wrap sm:overflow-visible"
+      >
+        <Link
+          data-testid="safety-inbox-tab-frames"
+          aria-current={mode === 'frames' ? 'page' : undefined}
+          className={segmentClass(mode === 'frames')}
+          to={frameTabHref}
+        >
+          {tSafety('unifiedInbox.framesTab')}
+        </Link>
+        <Link
+          data-testid="safety-inbox-tab-legacy"
+          aria-current={mode === 'legacy' ? 'page' : undefined}
+          className={segmentClass(mode === 'legacy')}
+          to={legacyTabHref}
+        >
+          <span>{tSafety('unifiedInbox.legacyTab')}</span>
+          {typeof legacyAlertCount === 'number' && legacyAlertCount > 0 && (
+            <span
+              data-testid="safety-inbox-legacy-count"
+              aria-label={tSafety('unifiedInbox.legacyCountAria', { count: legacyAlertCount })}
+              className={`inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none ${
+                mode === 'legacy'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-amber-100 text-amber-900 border border-amber-300/80'
+              }`}
+            >
+              {legacyAlertCount}
+            </span>
+          )}
+        </Link>
+      </nav>
+      {identificationAllowed && (
+        <Link
+          className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:text-sm"
+          to={identificationHref}
+        >
+          {tSafety('episodes.identificationWorkspaceNav')}
+        </Link>
+      )}
+    </div>
+  );
+}
+
+function UnifiedInboxHeader({
+  apiUrl,
+  session,
+  credentialNonce,
+  sites,
+  matchedOfficerSiteId,
+  siteDenied,
+  mode,
+  frameTabHref,
+  legacyTabHref,
+  identificationAllowed,
+  identificationHref,
+  onUnauthorized,
+}: UnifiedInboxHeaderProps) {
+  const legacyAlertCount = useOptionalLegacyAlertCount({
+    apiUrl,
+    token: session.accessToken,
+    scope: credentialNonce,
+    siteIds: sites,
+    selectedSiteId: matchedOfficerSiteId,
+    enabled: !siteDenied,
+    onUnauthorized,
+  });
+
+  const fallbackLegacySiteId =
+    !matchedOfficerSiteId && !siteDenied
+      ? (legacyAlertCount.firstNonZeroSiteId ?? sites[0])
+      : undefined;
+  const effectiveLegacyTabHref = fallbackLegacySiteId
+    ? `/incidents?${new URLSearchParams({
+        tab: 'alerts',
+        inboxView: 'legacy',
+        siteId: fallbackLegacySiteId,
+      })}`
+    : legacyTabHref;
+
+  return (
+    <>
+      <UnifiedInboxBar
+        mode={mode}
+        frameTabHref={frameTabHref}
+        legacyTabHref={effectiveLegacyTabHref}
+        legacyAlertCount={legacyAlertCount.total}
+        identificationAllowed={identificationAllowed}
+        identificationHref={identificationHref}
+      />
+      {mode === 'frames' && (
+        <FramePpeInbox
+          apiUrl={apiUrl}
+          session={session}
+          legacyAlertCount={legacyAlertCount.total}
+          legacyAlertsHref={effectiveLegacyTabHref}
+        />
+      )}
+    </>
+  );
+}
+
+/** Coordinates unified Safety Inbox, person episode drill-down, C02 identification, and operational views. */
 export function SafetyEpisodeWorkspace({
   session,
   children,
@@ -41,7 +265,9 @@ export function SafetyEpisodeWorkspace({
 }: Props) {
   const { t } = useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
+  const hasQueryClient = Boolean(useContext(QueryClientContext));
   const roles = JSON.stringify(session?.user.roleAssignments ?? []);
   const [credential, setCredential] = useState(() => ({
     token: session?.accessToken,
@@ -62,6 +288,8 @@ export function SafetyEpisodeWorkspace({
     });
   }
 
+  const isDashboard = location.pathname === '/dashboard';
+
   const sites = uniqueCanonicalIds(
     session?.user.roleAssignments.flatMap((r) =>
       r.role === 'SAFETY_OFFICER' && r.siteId ? [r.siteId] : [],
@@ -72,18 +300,43 @@ export function SafetyEpisodeWorkspace({
       r.siteId && ['SAFETY_OFFICER', 'SITE_MANAGER'].includes(r.role) ? [r.siteId] : [],
     ) ?? [],
   );
+  const operationalSites = uniqueCanonicalIds(
+    session?.user.roleAssignments.flatMap((r) =>
+      r.siteId &&
+      ['SAFETY_OFFICER', 'SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE'].includes(r.role)
+        ? [r.siteId]
+        : [],
+    ) ?? [],
+  );
 
   const c02Enabled = isSafetyIdentificationRouteEnabled(enableIdentification);
-  const frameGrouped = params.get('tab') === 'ppe-frames';
-  const grouped = params.get('tab') === 'episodes' || frameGrouped;
-  const identification = c02Enabled && params.get('tab') === 'identification';
+  const allowed =
+    Boolean(session?.accessToken) &&
+    Boolean(session?.user.isActive) &&
+    !session?.user.mustChangePassword &&
+    sites.length > 0;
+  const identificationAllowed =
+    c02Enabled &&
+    Boolean(session?.accessToken) &&
+    Boolean(session?.user.isActive) &&
+    !session?.user.mustChangePassword &&
+    identificationSites.length > 0;
 
   const rawSiteParam = params.get('siteId');
   const matchedOfficerSiteId = matchCanonicalId(sites, rawSiteParam);
+  const officerSiteDenied = rawSiteParam !== null && !matchedOfficerSiteId;
   const matchedIdentificationSiteId = matchCanonicalId(identificationSites, rawSiteParam);
+  const matchedOperationalSiteId = matchCanonicalId(operationalSites, rawSiteParam);
+  const isNonOfficerOperationalSite =
+    rawSiteParam !== null && !matchedOfficerSiteId && Boolean(matchedOperationalSiteId);
   const scopedSite = Boolean(matchedOfficerSiteId);
   const identificationScopedSite = Boolean(matchedIdentificationSiteId);
   const siteId = matchedOfficerSiteId ?? matchedIdentificationSiteId;
+
+  const mode = resolveSafetyIncidentsMode(params, {
+    hasOfficerInboxAccess: allowed && !isNonOfficerOperationalSite,
+    identificationEnabled: c02Enabled,
+  });
 
   const originCameraId = sanitizeSafetyUuid(params.get('cameraId'))?.toLowerCase();
   const frameTarget = new URLSearchParams({ tab: 'ppe-frames' });
@@ -96,9 +349,9 @@ export function SafetyEpisodeWorkspace({
   const validInitialEpisodeId = sanitizeSafetyQueryId(params.get('episodeId'));
 
   const returnToFrame =
-    grouped && !frameGrouped && scopedSite && Boolean(validRecipientId) && Boolean(originFrameKey);
+    mode === 'episodes' && scopedSite && Boolean(validRecipientId) && Boolean(originFrameKey);
   const identificationReturnsToFrame =
-    identification &&
+    mode === 'identification' &&
     Boolean(matchedOfficerSiteId) &&
     !validOriginRecipientId &&
     Boolean(originFrameKey);
@@ -116,16 +369,22 @@ export function SafetyEpisodeWorkspace({
   const baseSafetyHref =
     baseSafetySearch.size > 0 ? `/incidents?${baseSafetySearch}` : '/incidents';
 
-  const target = new URLSearchParams();
-  if (matchedOfficerSiteId) target.set('siteId', matchedOfficerSiteId);
-  if (!grouped) target.set('tab', 'episodes');
-  const targetHref = target.size > 0 ? `/incidents?${target}` : '/incidents';
+  const frameTabSearch = new URLSearchParams({ tab: 'ppe-frames' });
+  if (matchedOfficerSiteId) frameTabSearch.set('siteId', matchedOfficerSiteId);
+  const frameTabHref = `/incidents?${frameTabSearch}`;
 
-  const episodeNavSearch = new URLSearchParams({ tab: 'episodes' });
-  if (matchedOfficerSiteId) episodeNavSearch.set('siteId', matchedOfficerSiteId);
-  let episodeNavHref = `/incidents?${episodeNavSearch}`;
-  let episodeNavLabel = t('episodes.title');
-  if (identification && matchedOfficerSiteId && validOriginRecipientId) {
+  const legacyTabSearch = new URLSearchParams({ tab: 'alerts', inboxView: 'legacy' });
+  const defaultLegacySiteId = !officerSiteDenied ? (matchedOfficerSiteId ?? sites[0]) : undefined;
+  if (defaultLegacySiteId) legacyTabSearch.set('siteId', defaultLegacySiteId);
+  const legacyTabHref = `/incidents?${legacyTabSearch}`;
+
+  const identificationTarget = new URLSearchParams({ tab: 'identification' });
+  if (matchedIdentificationSiteId) identificationTarget.set('siteId', matchedIdentificationSiteId);
+  const identificationHref = `/incidents?${identificationTarget}`;
+
+  let identificationBackHref = baseSafetyHref;
+  let identificationBackLabel = t('episodes.back');
+  if (mode === 'identification' && allowed && matchedOfficerSiteId && validOriginRecipientId) {
     const backSearch = new URLSearchParams({
       tab: 'episodes',
       siteId: matchedOfficerSiteId,
@@ -133,114 +392,141 @@ export function SafetyEpisodeWorkspace({
     });
     if (originFrameKey) backSearch.set('frameKey', originFrameKey);
     if (originCameraId) backSearch.set('cameraId', originCameraId);
-    episodeNavHref = `/incidents?${backSearch}`;
-    episodeNavLabel = tSafety('episodes.identificationBackToEpisode');
+    identificationBackHref = `/incidents?${backSearch}`;
+    identificationBackLabel = tSafety('episodes.identificationBackToEpisode');
+  } else if (identificationReturnsToFrame) {
+    identificationBackHref = `/incidents?${frameTarget}`;
+    identificationBackLabel = t('frameInbox.backToFrame');
   }
 
-  const isOperationsActive = !grouped && !identification;
-  const isFrameActive = frameGrouped;
-  const isEpisodeActive = grouped && !frameGrouped;
-  const isIdentificationActive = identification;
+  const secondaryLinkClass =
+    'inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:text-sm';
 
-  const navPillClass = (active: boolean) =>
-    active
-      ? 'inline-flex h-9 shrink-0 items-center justify-center rounded-lg bg-[#0F172A] px-2.5 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:px-3.5 sm:text-sm'
-      : 'inline-flex h-9 shrink-0 items-center justify-center rounded-lg px-2.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-200/70 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:px-3.5 sm:text-sm';
+  const showIdentificationDenied = !isDashboard && mode === 'identification' && !identificationAllowed;
+  const showOfficerDenied =
+    !isDashboard &&
+    (mode === 'frames' || mode === 'episodes') &&
+    (!allowed || isNonOfficerOperationalSite);
+  const isDenied = showIdentificationDenied || showOfficerDenied;
+  const showUnifiedInbox =
+    !isDashboard &&
+    !isDenied &&
+    allowed &&
+    !isNonOfficerOperationalSite &&
+    (mode === 'frames' || mode === 'legacy') &&
+    Boolean(session);
+  const showEpisodes = !isDashboard && !isDenied && mode === 'episodes' && Boolean(session);
+  const showIdentification =
+    !isDashboard && !isDenied && mode === 'identification' && Boolean(session);
+  const showManagerIdentificationShortcut =
+    !isDashboard &&
+    !isDenied &&
+    mode === 'operations' &&
+    (!allowed || isNonOfficerOperationalSite) &&
+    identificationAllowed &&
+    (!rawSiteParam || Boolean(matchedIdentificationSiteId));
+  const renderChildren =
+    isDashboard || (!isDenied && (mode === 'legacy' || mode === 'operations'));
 
-  const allowed =
-    Boolean(session?.accessToken) &&
-    Boolean(session?.user.isActive) &&
-    !session?.user.mustChangePassword &&
-    sites.length > 0;
-  const identificationAllowed =
-    c02Enabled &&
-    Boolean(session?.accessToken) &&
-    Boolean(session?.user.isActive) &&
-    !session?.user.mustChangePassword &&
-    identificationSites.length > 0;
-
-  const identificationTarget = new URLSearchParams({ tab: 'identification' });
-  if (matchedIdentificationSiteId) identificationTarget.set('siteId', matchedIdentificationSiteId);
-
-  if (identification && !identificationAllowed) {
-    return <Card role="alert">{t('episodes.denied')}</Card>;
-  }
-  if (grouped && !allowed) {
-    return (
+  let topSlot: ReactNode = null;
+  if (showIdentificationDenied) {
+    topSlot = <Card role="alert">{t('episodes.denied')}</Card>;
+  } else if (showOfficerDenied) {
+    topSlot = (
       <Card role="alert">
         <p>{t('episodes.denied')}</p>
-        <Link className="underline" to={targetHref}>
+        <Link className="underline" to={baseSafetyHref}>
           {t('episodes.back')}
         </Link>
       </Card>
     );
-  }
-
-  return (
-    <div className="w-full min-w-0 space-y-2.5 sm:space-y-4">
-      {(allowed || identificationAllowed) && (
+  } else if (showUnifiedInbox && session) {
+    topSlot = hasQueryClient ? (
+      <UnifiedInboxHeader
+        apiUrl={props.apiUrl}
+        session={session}
+        credentialNonce={credential.nonce}
+        sites={sites}
+        matchedOfficerSiteId={matchedOfficerSiteId}
+        siteDenied={officerSiteDenied}
+        mode={mode}
+        frameTabHref={frameTabHref}
+        legacyTabHref={legacyTabHref}
+        identificationAllowed={identificationAllowed}
+        identificationHref={identificationHref}
+        onUnauthorized={props.onSignOut}
+      />
+    ) : (
+      <>
+        <UnifiedInboxBar
+          mode={mode}
+          frameTabHref={frameTabHref}
+          legacyTabHref={legacyTabHref}
+          legacyAlertCount={null}
+          identificationAllowed={identificationAllowed}
+          identificationHref={identificationHref}
+        />
+        {mode === 'frames' && (
+          <FramePpeInbox
+            apiUrl={props.apiUrl}
+            session={session}
+            legacyAlertCount={null}
+            legacyAlertsHref={legacyTabHref}
+          />
+        )}
+      </>
+    );
+  } else if (showEpisodes && session) {
+    topSlot = (
+      <>
         <nav
           aria-label={t('episodes.views')}
-          data-testid="safety-workspace-mode-bar"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 sm:gap-3 sm:pb-3"
+          data-testid="safety-episode-drilldown-bar"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 sm:gap-3"
         >
-          <p className="hidden min-w-[min(100%,20rem)] flex-1 text-sm leading-snug text-slate-600 sm:block">
-            {identification
-              ? tSafety('episodes.identificationWorkspaceIntro')
-              : frameGrouped
-                ? t('frameInbox.intro')
-                : grouped
-                  ? t('episodes.intro')
-                  : t('episodes.entryHint')}
-          </p>
-          <div
-            data-testid="safety-workspace-mode-actions"
-            className="flex w-full min-w-0 flex-nowrap items-center gap-1 overflow-x-auto pb-0.5 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0"
-          >
-            <Link
-              aria-current={isOperationsActive ? 'page' : undefined}
-              className={navPillClass(isOperationsActive)}
-              to={baseSafetyHref}
-            >
-              {t('episodes.back')}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Link className={secondaryLinkClass} to={returnToFrameHref ?? frameTabHref}>
+              {returnToFrameHref
+                ? t('frameInbox.backToFrame')
+                : tSafety('unifiedInbox.backToInbox')}
             </Link>
-            {allowed && (
-              <Link
-                aria-current={isFrameActive ? 'page' : undefined}
-                className={navPillClass(isFrameActive)}
-                to={`/incidents?${frameTarget}`}
-              >
-                {t(
-                  returnToFrame || identificationReturnsToFrame
-                    ? 'frameInbox.backToFrame'
-                    : 'episodes.frameTitle',
-                )}
-              </Link>
-            )}
-            {allowed && (
-              <Link
-                aria-current={isEpisodeActive ? 'page' : undefined}
-                className={navPillClass(isEpisodeActive)}
-                to={episodeNavHref}
-              >
-                {episodeNavLabel}
-              </Link>
-            )}
-            {identificationAllowed && (
-              <Link
-                aria-current={isIdentificationActive ? 'page' : undefined}
-                className={navPillClass(isIdentificationActive)}
-                to={`/incidents?${identificationTarget}`}
-              >
-                {tSafety('episodes.identificationWorkspaceNav')}
-              </Link>
-            )}
+            <p className="hidden text-sm text-slate-600 sm:block">{t('episodes.intro')}</p>
           </div>
+          {identificationAllowed && (
+            <Link className={secondaryLinkClass} to={identificationHref}>
+              {tSafety('episodes.identificationWorkspaceNav')}
+            </Link>
+          )}
         </nav>
-      )}
-      {identification && identificationAllowed && session ? (
+        <Inbox
+          key={credential.nonce}
+          {...props}
+          session={session}
+          scope={credential.nonce}
+          sites={sites}
+          returnToFrameHref={returnToFrameHref}
+        />
+      </>
+    );
+  } else if (showIdentification && session) {
+    topSlot = (
+      <>
+        <nav
+          aria-label={t('episodes.views')}
+          data-testid="safety-identification-context-bar"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 sm:gap-3"
+        >
+          <Link className={secondaryLinkClass} to={identificationBackHref}>
+            {identificationBackLabel}
+          </Link>
+          <p className="hidden min-w-[min(100%,18rem)] flex-1 text-right text-sm text-slate-600 sm:block">
+            {tSafety('episodes.identificationWorkspaceIntro')}
+          </p>
+        </nav>
         <Suspense
-          fallback={<Card role="status">{tSafety('episodes.identificationWorkspaceLoading')}</Card>}
+          fallback={
+            <Card role="status">{tSafety('episodes.identificationWorkspaceLoading')}</Card>
+          }
         >
           <IdentificationWorkspace
             key={credential.nonce}
@@ -280,20 +566,22 @@ export function SafetyEpisodeWorkspace({
             }}
           />
         </Suspense>
-      ) : frameGrouped && allowed && session ? (
-        <FramePpeInbox apiUrl={props.apiUrl} session={session} />
-      ) : grouped && session ? (
-        <Inbox
-          key={credential.nonce}
-          {...props}
-          session={session}
-          scope={credential.nonce}
-          sites={sites}
-          returnToFrameHref={returnToFrameHref}
-        />
-      ) : (
-        children
-      )}
+      </>
+    );
+  } else if (showManagerIdentificationShortcut) {
+    topSlot = (
+      <div className="flex shrink-0 justify-end border-b border-slate-200 pb-2.5">
+        <Link className={secondaryLinkClass} to={identificationHref}>
+          {tSafety('episodes.identificationWorkspaceNav')}
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className={isDashboard ? 'w-full min-w-0' : 'w-full min-w-0 space-y-2.5 sm:space-y-4'}>
+      {topSlot}
+      {renderChildren ? children : null}
     </div>
   );
 }

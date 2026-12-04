@@ -101,7 +101,17 @@ export function FrameInboxSiteFilter({
 
   function applySiteFilter(nextSiteId: string) {
     const next = new URLSearchParams(params);
-    for (const key of ['siteId', 'cameraId', 'frameKey', 'recipientId', 'episodeId', 'requestId']) {
+    for (const key of [
+      'siteId',
+      'cameraId',
+      'frameKey',
+      'recipientId',
+      'episodeId',
+      'requestId',
+      'inboxView',
+      'alertId',
+      'alertIds',
+    ]) {
       next.delete(key);
     }
     if (nextSiteId) next.set('siteId', nextSiteId);
@@ -110,7 +120,16 @@ export function FrameInboxSiteFilter({
 
   function applyCameraFilter(nextCameraId: string) {
     const next = new URLSearchParams(params);
-    for (const key of ['cameraId', 'frameKey', 'recipientId', 'episodeId', 'requestId']) {
+    for (const key of [
+      'cameraId',
+      'frameKey',
+      'recipientId',
+      'episodeId',
+      'requestId',
+      'inboxView',
+      'alertId',
+      'alertIds',
+    ]) {
       next.delete(key);
     }
     if (nextCameraId) next.set('cameraId', nextCameraId);

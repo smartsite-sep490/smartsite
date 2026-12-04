@@ -33,9 +33,14 @@ import { resetWorkflowDetailScroll } from '../safety/safety-workflow';
 
 export interface SafetyAlertsViewProps {
   view?: SafetyOperationsView;
-  onViewChange?: (view: SafetyOperationsView, siteId: string) => void;
+  onViewChange?: (
+    view: SafetyOperationsView,
+    siteId: string,
+    options?: { legacyInbox?: boolean },
+  ) => void;
   onSiteChange?: (siteId: string) => void;
   onRecordSelect?: (kind: 'alertId' | 'incidentId', id: string, siteId: string) => void;
+  onAlertIdsConsumed?: (createdIncidentId?: string) => void;
   apiUrl: string;
   authenticatedSession?: Pick<LoginResponse, 'accessToken' | 'user'>;
   onSignOut?: () => void;
@@ -182,6 +187,7 @@ export function SafetyAlertsView({
   onViewChange,
   onSiteChange,
   onRecordSelect,
+  onAlertIdsConsumed,
   apiUrl,
   authenticatedSession,
   onSignOut,
@@ -429,26 +435,25 @@ export function SafetyAlertsView({
           (['SAFETY_OFFICER', 'SITE_MANAGER'].includes(role) ||
             (['Incidents', 'Checklists'].includes(workspaceTab) &&
               role === 'CONTRACTOR_REPRESENTATIVE'))
-            ? [siteId]
+            ? [siteId.toLowerCase()]
             : [],
         ) ?? [],
       ),
     [session, workspaceTab],
   );
   const visibleSites = useMemo(
-    () => sites.data?.items.filter((site) => siteIdsForCurrentTab.has(site.id)) ?? [],
+    () => sites.data?.items.filter((site) => siteIdsForCurrentTab.has(site.id.toLowerCase())) ?? [],
     [siteIdsForCurrentTab, sites.data?.items],
   );
 
+  const matchedRequestedSite = requestedSiteId
+    ? visibleSites.find((site) => site.id.toLowerCase() === requestedSiteId.toLowerCase())
+    : undefined;
   const alertSiteUnavailable =
-    !!requestedSiteId &&
-    sites.isSuccess &&
-    !visibleSites.some((site) => site.id === requestedSiteId);
+    !!requestedSiteId && sites.isSuccess && !matchedRequestedSite;
   const selectedSiteId = alertSiteUnavailable
     ? ''
-    : visibleSites.some((site) => site.id === requestedSiteId)
-      ? requestedSiteId
-      : (visibleSites[0]?.id ?? '');
+    : (matchedRequestedSite?.id ?? visibleSites[0]?.id ?? '');
 
   const [prevInitialSiteId, setPrevInitialSiteId] = useState(initialSiteId);
   if (prevInitialSiteId !== initialSiteId) {
@@ -469,19 +474,24 @@ export function SafetyAlertsView({
   }
 
   useEffect(() => {
-    if (view && view !== workspaceTab) onViewChange?.(workspaceTab, selectedSiteId);
-  }, [view, workspaceTab, onViewChange, selectedSiteId]);
+    if (view && view !== workspaceTab) {
+      onViewChange?.(workspaceTab, selectedSiteId, {
+        legacyInbox: workspaceTab === 'Alerts' && Boolean(relatedAlertFilter),
+      });
+    }
+  }, [view, workspaceTab, onViewChange, selectedSiteId, relatedAlertFilter]);
   const canReviewSafety =
     session?.user.roleAssignments.some(
-      (r) => r.role === 'SAFETY_OFFICER' && r.siteId === selectedSiteId,
+      (r) =>
+        r.role === 'SAFETY_OFFICER' && r.siteId?.toLowerCase() === selectedSiteId.toLowerCase(),
     ) ?? false;
   const canAlerts = session?.user.roleAssignments.some(
-    (r) => r.role === 'SAFETY_OFFICER' && r.siteId === selectedSiteId,
+    (r) => r.role === 'SAFETY_OFFICER' && r.siteId?.toLowerCase() === selectedSiteId.toLowerCase(),
   );
   const canOverview = session?.user.roleAssignments.some(
     (r) =>
       ['SAFETY_OFFICER', 'SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE'].includes(r.role) &&
-      r.siteId === selectedSiteId,
+      r.siteId?.toLowerCase() === selectedSiteId.toLowerCase(),
   );
   const alerts = useQuery({
     queryKey: [
@@ -892,7 +902,9 @@ export function SafetyAlertsView({
             active={workspaceTab === 'Overview'}
             canAlerts={!!canAlerts}
             canAssign={session.user.roleAssignments.some(
-              (r) => r.role === 'SAFETY_OFFICER' && r.siteId === selectedSiteId,
+              (r) =>
+                r.role === 'SAFETY_OFFICER' &&
+                r.siteId?.toLowerCase() === selectedSiteId.toLowerCase(),
             )}
             onAlerts={(filter) => {
               setRelatedAlertFilter(filter);
@@ -1007,9 +1019,11 @@ export function SafetyAlertsView({
           user={session.user}
           initialAlertId={incidentSourceAlert}
           initialAlertIds={incidentSourceAlertIds}
-          onSourceConsumed={() => {
+          onSourceConsumed={(createdId) => {
+            if (createdId) setCreatedIncidentId(createdId);
             setIncidentSourceAlert('');
             setIncidentSourceAlertIds([]);
+            onAlertIdsConsumed?.(createdId);
           }}
         />
       )}

@@ -721,9 +721,9 @@ describe('recipient episode workspace', () => {
       });
     render(view(session(), `/incidents?tab=episodes&recipientId=${recipientUuid}`));
     await screen.findByRole('link', { name: /Xem phát hiện.*mũ/i });
-    expect(screen.getByRole('link', { name: 'Xử lý an toàn' }).getAttribute('href')).not.toContain(
-      'recipientId',
-    );
+    expect(
+      screen.getByRole('link', { name: 'Quay lại hộp thư an toàn' }).getAttribute('href'),
+    ).not.toContain('recipientId');
     fireEvent.change(screen.getByLabelText('Hiển thị'), { target: { value: 'UNREAD' } });
     await waitFor(() =>
       expect(client.listSafetyEpisodeInbox).toHaveBeenLastCalledWith(
@@ -856,15 +856,15 @@ describe('frame Inbox entry', () => {
     ).toBe('true');
   });
 
-  it('opens the scoped frame Inbox from safety operations without a Bell notification', async () => {
+  it('opens the scoped frame Inbox from legacy alert detail without a Bell notification and without competing person-episode feed tabs', async () => {
     const { view } = setup();
     client.listSafetyFrameInbox.mockResolvedValue({ items: [], total: 0, unreadCount: 0 });
     render(view(session(), '/incidents?siteId=' + site + '&alertId=old-alert&tab=actions'));
     expect(screen.getByText('Legacy workflow')).toBeTruthy();
-    const frameLink = screen.getByRole('link', { name: 'Thông báo theo khung hình' });
+    const frameLink = screen.getByTestId('safety-inbox-tab-frames');
     const params = new URL(frameLink.getAttribute('href')!, 'http://example.test').searchParams;
     expect(Object.fromEntries(params)).toEqual({ tab: 'ppe-frames', siteId: site });
-    expect(screen.getByRole('link', { name: 'Hồ sơ theo người' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Hồ sơ theo người' })).toBeNull();
     fireEvent.click(frameLink);
     await screen.findByText('0 khung chưa đọc');
     expect(client.listSafetyFrameInbox.mock.calls[0]?.[1]).toMatchObject({ siteId: site });
@@ -939,16 +939,17 @@ describe('frame Inbox entry', () => {
     ).toBeTruthy();
     expect(screen.queryByText('One subject, separate findings.')).toBeNull();
 
-    // Navigate out to Safety workflow (/incidents) -> entryHint, then into Person episodes (tab=episodes) -> single-subject intro
-    fireEvent.click(screen.getByRole('link', { name: 'Safety workflow' }));
-    expect(await screen.findByText('Review related PPE findings together.')).toBeTruthy();
+    // Switch to Legacy/individual alerts inside unified Inbox, then drill into Person episodes (tab=episodes) -> single-subject intro
+    fireEvent.click(screen.getByTestId('safety-inbox-tab-legacy'));
+    expect(await screen.findByText('Legacy workflow')).toBeTruthy();
     expect(
       screen.queryByText(
         "Grouped by camera frame; review each flagged person's case and PPE findings separately.",
       ),
     ).toBeNull();
+    cleanup();
 
-    fireEvent.click(screen.getByRole('link', { name: 'Person episodes' }));
+    render(view(session(), `/incidents?tab=episodes&siteId=${site}`));
     expect(await screen.findByText('One subject, separate findings.')).toBeTruthy();
     expect(
       screen.queryByText(

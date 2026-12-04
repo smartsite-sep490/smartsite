@@ -167,7 +167,7 @@ export function ValidatedForm({
                 {children}
               </div>
               <div className="mt-4 flex shrink-0 flex-wrap gap-2 border-t border-[var(--border)] bg-white pt-4">
-                <button className={primaryClass} type="submit">
+                <button className={primaryClass} type="submit" disabled={pending || disabled}>
                   {pending ? tr('common.saving') : label}
                 </button>
                 {secondaryAction}

@@ -1,20 +1,35 @@
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { SafetyEpisode, SafetyEpisodeInboxPage } from '@smartsite/api-client';
 import { useTranslation } from 'react-i18next';
 import type { useManagementClient } from '../../features/auth/auth-session';
 import { uiLocale } from '../../i18n';
 import { localizedLabel } from '../../i18n/labels';
+import { SAFETY_NAMESPACE } from '../../i18n/runtime';
+import './tracked-episode-workspace-catalog';
 import { IconHardHat } from '../icons';
-import { Button } from '../ui';
+import { Badge, Button } from '../ui';
 import { EpisodeEvidence } from './EpisodeEvidence';
 import { EpisodeRequestIdentificationLink } from './EpisodeRequestIdentificationLink';
 import { EpisodeWorkflowLinks } from './EpisodeWorkflowLinks';
 import {
+  buildLinkedIncidentHref,
   buildMultiAlertIncidentHref,
+  classifyEpisodeFindingForIncident,
   eligibleConfirmedAlertIds,
+  resolveSelectedEligibleAlertIds,
+  type EpisodeFindingIneligibleReason,
 } from './tracked-episode-finding-link';
+
+const LOCAL_INELIGIBLE_REASON_KEY: Record<EpisodeFindingIneligibleReason, string> = {
+  ALREADY_LINKED: 'unifiedInbox.reasonAlreadyLinked',
+  PENDING_REVIEW: 'unifiedInbox.reasonPendingReview',
+  DISMISSED: 'unifiedInbox.reasonDismissed',
+  CLOSED: 'unifiedInbox.reasonClosed',
+  LINK_STATUS_UNAVAILABLE: 'unifiedInbox.reasonLinkUnavailable',
+  INVALID_STATUS: 'unifiedInbox.reasonInvalidStatus',
+};
 
 type EpisodeInboxRow = SafetyEpisodeInboxPage['items'][number];
 
@@ -273,8 +288,29 @@ export function EpisodeLocalDetailSection({
   renderRevisionAction,
 }: EpisodeLocalDetailSectionProps) {
   const { t } = useTranslation();
+  const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
+  const episodeScopeKey = `${scope}:${episode.siteId}:${episode.id}`;
+  const [selectionState, setSelectionState] = useState<{
+    scopeKey: string;
+    deselected: ReadonlySet<string>;
+  }>(() => ({ scopeKey: episodeScopeKey, deselected: new Set() }));
+  const deselectedIds =
+    selectionState.scopeKey === episodeScopeKey ? selectionState.deselected : new Set<string>();
+
   const eligibleConfirmedIds = eligibleConfirmedAlertIds(episode.findings);
-  const createMultiIncidentHref = buildMultiAlertIncidentHref(episode.siteId, eligibleConfirmedIds);
+  const selectedEligibleIds = resolveSelectedEligibleAlertIds(episode.findings, deselectedIds);
+  const createMultiIncidentHref =
+    selectedEligibleIds.length > 0
+      ? buildMultiAlertIncidentHref(episode.siteId, selectedEligibleIds)
+      : null;
+
+  const toggleFindingSelection = (alertId: string, checked: boolean) => {
+    const key = alertId.trim().toLowerCase();
+    const next = new Set(deselectedIds);
+    if (checked) next.delete(key);
+    else next.add(key);
+    setSelectionState({ scopeKey: episodeScopeKey, deselected: next });
+  };
 
   return (
     <>
@@ -295,38 +331,108 @@ export function EpisodeLocalDetailSection({
           const label = t('ppeNotifications.' + finding.candidateSubtype, {
             defaultValue: localizedLabel(finding.candidateSubtype),
           });
+          const eligibility = classifyEpisodeFindingForIncident(finding);
+          const isCheckedForIncident =
+            eligibility.eligible && !deselectedIds.has(finding.alertId.trim().toLowerCase());
+          const linkedIncidentHref = finding.incidentId
+            ? buildLinkedIncidentHref(episode.siteId, finding.incidentId)
+            : null;
+          const linkedActionLabel = tSafety('trackedWorkspace.viewLinkedIncidentAction');
           return (
             <li
               key={finding.alertId}
               className="flex flex-wrap items-center justify-between gap-3 py-3"
             >
-              <div>
-                <strong className="block text-sm">{label}</strong>
-                <span className="text-sm text-slate-600">{localizedLabel(finding.status)}</span>
+              <div className="flex items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  data-testid={`episode-finding-checkbox-${finding.alertId}`}
+                  aria-label={tSafety('unifiedInbox.selectFindingForIncident', { label })}
+                  checked={isCheckedForIncident}
+                  disabled={!eligibility.eligible}
+                  onChange={(event) =>
+                    toggleFindingSelection(finding.alertId, event.target.checked)
+                  }
+                  className="mt-1 h-4 w-4 shrink-0 rounded border-slate-400 accent-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+                />
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <strong className="text-sm text-slate-950">{label}</strong>
+                    {linkedIncidentHref && (
+                      <Badge
+                        variant="info"
+                        className="text-xs! font-medium! normal-case! tracking-normal!"
+                      >
+                        {tSafety('trackedWorkspace.linkedToIncidentBadge')}
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600">
+                    <span>{localizedLabel(finding.status)}</span>
+                    {!eligibility.eligible && (
+                      <span
+                        data-testid={`episode-finding-ineligible-reason-${finding.alertId}`}
+                        className="text-slate-500"
+                      >
+                        · {tSafety(LOCAL_INELIGIBLE_REASON_KEY[eligibility.reason])}
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
-              <Link
-                className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold"
-                aria-label={`${t('episodes.findingAction')}: ${label}`}
-                to={`/incidents?${new URLSearchParams({
-                  siteId: episode.siteId,
-                  alertId: finding.alertId,
-                })}`}
-              >
-                {t('episodes.findingAction')}
-              </Link>
+              <div className="flex flex-wrap items-center gap-2">
+                {linkedIncidentHref && (
+                  <Link
+                    to={linkedIncidentHref}
+                    aria-label={`${linkedActionLabel}: ${label}`}
+                    data-testid={`episode-local-linked-incident-${finding.alertId}`}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    {linkedActionLabel}
+                  </Link>
+                )}
+                <Link
+                  className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold"
+                  aria-label={`${t('episodes.findingAction')}: ${label}`}
+                  to={`/incidents?${new URLSearchParams({
+                    siteId: episode.siteId,
+                    alertId: finding.alertId,
+                  })}`}
+                >
+                  {t('episodes.findingAction')}
+                </Link>
+              </div>
             </li>
           );
         })}
       </ul>
-      {createMultiIncidentHref && (
-        <div className="flex justify-end">
-          <Link
-            to={createMultiIncidentHref}
-            data-testid="episode-local-create-incident-cta"
-            className="inline-flex items-center rounded-lg bg-[var(--action-primary)] px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--action-primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-          >
-            {t('episodes.createIncidentFromConfirmed', { count: eligibleConfirmedIds.length })}
-          </Link>
+      {eligibleConfirmedIds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {selectedEligibleIds.length === 0 && (
+            <p className="text-xs text-slate-600">
+              {tSafety('unifiedInbox.selectAtLeastOneFinding')}
+            </p>
+          )}
+          {createMultiIncidentHref ? (
+            <Link
+              to={createMultiIncidentHref}
+              data-testid="episode-local-create-incident-cta"
+              className="inline-flex items-center rounded-lg bg-[var(--action-primary)] px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--action-primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+            >
+              {tSafety('unifiedInbox.createIncidentFromSelected', {
+                count: selectedEligibleIds.length,
+              })}
+            </Link>
+          ) : (
+            <button
+              type="button"
+              disabled
+              data-testid="episode-local-create-incident-cta"
+              className="inline-flex cursor-not-allowed items-center rounded-lg bg-[var(--action-primary)] px-3 py-2 text-sm font-semibold text-white opacity-50"
+            >
+              {tSafety('unifiedInbox.createIncidentFromSelected', { count: 0 })}
+            </button>
+          )}
         </div>
       )}
       <EpisodeEvidence

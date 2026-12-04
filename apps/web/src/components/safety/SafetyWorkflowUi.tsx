@@ -7,6 +7,8 @@ import { attachToastHost } from '../ui/toast-manager';
 export { WorkflowCommandForm as CommandForm } from './WorkflowCommandForm';
 import { translate as tr } from '../../i18n';
 import { useTranslation } from 'react-i18next';
+import { SAFETY_NAMESPACE } from '../../i18n/runtime';
+import '../safety-episodes/tracked-episode-workspace-catalog';
 import {
   type WorkflowProps,
   fieldClass,
@@ -26,7 +28,7 @@ import {
   type PropsWithChildren,
 } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { type SafetyAuditResponse } from '@smartsite/api-client';
+import { type SafetyAlertResponse, type SafetyAuditResponse } from '@smartsite/api-client';
 export function Field({
   name,
   label: caption,
@@ -585,6 +587,8 @@ export function BlobImage({ blob, alt }: { blob: Blob; alt: string }) {
     />
   );
 }
+const normAlertId = (value: string) => value.trim().toLowerCase();
+
 function mergeInitialSelectedAlerts(
   initialAlertId?: string,
   initialAlertIds?: readonly string[],
@@ -594,7 +598,7 @@ function mergeInitialSelectedAlerts(
   for (const id of [...(initialAlertIds ?? []), ...(initialAlertId ? [initialAlertId] : [])]) {
     const trimmed = id.trim();
     if (!trimmed) continue;
-    const key = trimmed.toLowerCase();
+    const key = normAlertId(trimmed);
     if (seen.has(key)) continue;
     seen.add(key);
     result.push(trimmed);
@@ -606,25 +610,44 @@ export function ConfirmedAlerts({
   p,
   initialAlertId,
   initialAlertIds,
+  mode = 'create',
+  inspectedAlerts,
   onSelectionChange,
+  onAllSeededDroppedChange,
 }: {
   p: WorkflowProps;
   initialAlertId?: string;
   initialAlertIds?: readonly string[];
+  mode?: 'create' | 'link';
+  inspectedAlerts?: readonly Pick<
+    SafetyAlertResponse,
+    'id' | 'status' | 'incidentId' | 'candidateSubtype' | 'lastDetectedAt'
+  >[];
   onSelectionChange?: (ids: string[]) => void;
+  onAllSeededDroppedChange?: (allDropped: boolean) => void;
 }) {
   useTranslation();
+  const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
 
+  const [initialSeedNorms] = useState<ReadonlySet<string>>(
+    () => new Set(mergeInitialSelectedAlerts(initialAlertId, initialAlertIds).map(normAlertId)),
+  );
   const [offset, setOffset] = useState(0),
     [selected, setSelected] = useState<string[]>(() =>
       mergeInitialSelectedAlerts(initialAlertId, initialAlertIds),
     );
+  const [droppedLinkedIds, setDroppedLinkedIds] = useState<string[]>([]);
   const [knownAlerts, setKnownAlerts] = useState<
     Record<string, { candidateSubtype: string; lastDetectedAt: string }>
   >({});
   useEffect(() => {
     onSelectionChange?.(selected);
   }, [selected, onSelectionChange]);
+  const allSeededDropped =
+    initialSeedNorms.size > 0 && selected.length === 0 && droppedLinkedIds.length > 0;
+  useEffect(() => {
+    onAllSeededDroppedChange?.(allSeededDropped);
+  }, [allSeededDropped, onAllSeededDroppedChange]);
   const query = useQuery({
     queryKey: ['safety-workflow', p.apiUrl, p.scope, p.siteId, 'confirmed-alerts', offset],
     queryFn: ({ signal }) =>
@@ -636,19 +659,27 @@ export function ConfirmedAlerts({
       ),
     retry: false,
   });
-  const [lastSyncedItems, setLastSyncedItems] = useState(query.data?.items);
-  if (query.data?.items && query.data.items !== lastSyncedItems) {
-    setLastSyncedItems(query.data.items);
+  const combinedSourceItems = [
+    ...(query.data?.items ?? []),
+    ...(inspectedAlerts ?? []),
+  ];
+  const syncSignature = combinedSourceItems
+    .map((a) => `${normAlertId(a.id)}:${a.status}:${a.incidentId ?? ''}:${a.lastDetectedAt}`)
+    .join('|');
+  const [lastSyncedSig, setLastSyncedSig] = useState('');
+  if (syncSignature !== lastSyncedSig) {
+    setLastSyncedSig(syncSignature);
     const updates: Record<string, { candidateSubtype: string; lastDetectedAt: string }> = {};
     let changed = false;
-    for (const alert of query.data.items) {
-      const existing = knownAlerts[alert.id];
+    for (const alert of combinedSourceItems) {
+      const key = normAlertId(alert.id);
+      const existing = knownAlerts[key];
       if (
         !existing ||
         existing.candidateSubtype !== alert.candidateSubtype ||
         existing.lastDetectedAt !== alert.lastDetectedAt
       ) {
-        updates[alert.id] = {
+        updates[key] = {
           candidateSubtype: alert.candidateSubtype,
           lastDetectedAt: alert.lastDetectedAt,
         };
@@ -659,18 +690,49 @@ export function ConfirmedAlerts({
       setKnownAlerts((prev) => ({ ...prev, ...updates }));
     }
   }
-  const linkedIds =
-    query.data?.items.filter((alert) => alert.incidentId).map((alert) => alert.id) ?? [];
-  if (selected.some((id) => linkedIds.includes(id)))
-    setSelected(selected.filter((id) => !linkedIds.includes(id)));
+  const ineligibleNorms = new Set(
+    combinedSourceItems
+      .filter((alert) => Boolean(alert.incidentId) || alert.status !== 'CONFIRMED')
+      .map((alert) => normAlertId(alert.id)),
+  );
+  const newlyDroppedLinked = selected.filter((id) => ineligibleNorms.has(normAlertId(id)));
+  if (newlyDroppedLinked.length > 0) {
+    setSelected(selected.filter((id) => !ineligibleNorms.has(normAlertId(id))));
+    setDroppedLinkedIds((prev) => {
+      const seen = new Set(prev.map(normAlertId));
+      const merged = [...prev];
+      for (const id of newlyDroppedLinked) {
+        if (!seen.has(normAlertId(id))) {
+          seen.add(normAlertId(id));
+          merged.push(id);
+        }
+      }
+      return merged;
+    });
+  }
+  const selectedNorms = new Set(selected.map(normAlertId));
   return (
     <fieldset className="space-y-2">
       <legend className="mb-2 text-sm font-semibold">{tr('safetyForm.alerts')}</legend>
+      {droppedLinkedIds.length > 0 && (
+        <p
+          role="status"
+          data-testid="confirmed-alerts-dropped-linked-notice"
+          className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs font-medium text-amber-950"
+        >
+          {tSafety(
+            mode === 'link' ? 'unifiedInbox.droppedLinkedSelection' : 'unifiedInbox.droppedLinkedSeed',
+            { count: droppedLinkedIds.length },
+          )}
+        </p>
+      )}
       {selected.map((id) => (
         <input key={id} type="hidden" name="alertIds" value={id} />
       ))}
       {selected.map((id, index) => {
-        const meta = query.data?.items.find((alert) => alert.id === id) ?? knownAlerts[id];
+        const key = normAlertId(id);
+        const meta =
+          combinedSourceItems.find((alert) => normAlertId(alert.id) === key) ?? knownAlerts[key];
         const chipLabel = meta
           ? tr('safety_workflow_ui.remove_selected_alert_detail', {
               value1: `${tr('ppeNotifications.' + meta.candidateSubtype, {
@@ -683,7 +745,7 @@ export function ConfirmedAlerts({
             key={id}
             className={buttonClass}
             type="button"
-            onClick={() => setSelected(selected.filter((value) => value !== id))}
+            onClick={() => setSelected(selected.filter((value) => normAlertId(value) !== key))}
           >
             {chipLabel}
           </button>
@@ -700,14 +762,15 @@ export function ConfirmedAlerts({
           >
             <input
               type="checkbox"
-              checked={selected.includes(alert.id)}
-              onChange={(e) =>
+              checked={selectedNorms.has(normAlertId(alert.id))}
+              onChange={(e) => {
+                const alertKey = normAlertId(alert.id);
                 setSelected(
                   e.target.checked
-                    ? [...selected, alert.id]
-                    : selected.filter((id) => id !== alert.id),
-                )
-              }
+                    ? [...selected.filter((id) => normAlertId(id) !== alertKey), alert.id]
+                    : selected.filter((id) => normAlertId(id) !== alertKey),
+                );
+              }}
             />
             <span>
               {tr('safetyUi.sourceAlert', { number: offset + index + 1 })} ·{' '}

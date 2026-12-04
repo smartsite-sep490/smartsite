@@ -1,5 +1,5 @@
 import { translate as tr } from './i18n';
-import React, { lazy, Suspense, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -78,10 +78,16 @@ const CameraSetupRoute = lazy(() =>
 interface ProtectedRoutesProps {
   defaultAuthTab: string;
   alertsContext?: AlertsNavigationContext;
+  onClearAlertsContext: () => void;
   onNavigate: (tab: ActiveTab, context?: AlertsNavigationContext) => void;
 }
 
-function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: ProtectedRoutesProps) {
+function ProtectedRoutes({
+  defaultAuthTab,
+  alertsContext,
+  onClearAlertsContext,
+  onNavigate,
+}: ProtectedRoutesProps) {
   const { t } = useTranslation();
   const { accessToken, epoch, triggerSessionExpired } = useAuth();
   const currentUser = useCurrentUser(apiUrl);
@@ -133,6 +139,16 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
 
   const legacy = location.pathname === '/incidents' ? legacySafetyHref(incidentLink) : null;
   if (legacy) return <Navigate to={legacy} replace />;
+  const hasOfficerRoleAtSite = (targetSiteId?: string | null): boolean => {
+    const normalized = targetSiteId?.trim().toLowerCase();
+    const assignments = currentUser.data?.roleAssignments ?? [];
+    if (!normalized) {
+      return assignments.some((r) => r.role === 'SAFETY_OFFICER' && Boolean(r.siteId));
+    }
+    return assignments.some(
+      (r) => r.role === 'SAFETY_OFFICER' && r.siteId?.toLowerCase() === normalized,
+    );
+  };
   const safetyDashboard =
     currentUser.data!.roleAssignments.length > 0 &&
     currentUser.data!.roleAssignments.every((r) => r.role === 'SAFETY_OFFICER');
@@ -148,24 +164,31 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
             ? 'Overview'
             : safetyViewFromSearch(
                 incidentLink,
-                currentUser.data!.roleAssignments.some((r) => r.role === 'SAFETY_OFFICER')
-                  ? 'Alerts'
-                  : 'Checklists',
+                hasOfficerRoleAtSite(incidentLink.get('siteId')) ? 'Alerts' : 'Checklists',
               )
         }
-        onViewChange={(next, siteId) =>
-          navigate(safetyViewHref(next, new URLSearchParams({ siteId })))
-        }
+        onViewChange={(next, siteId, options) => {
+          const href = safetyViewHref(next, new URLSearchParams({ siteId }));
+          navigate(options?.legacyInbox ? `${href}&inboxView=legacy` : href);
+        }}
         onRecordSelect={(kind, id, siteId) => {
           const next = new URLSearchParams({
             siteId,
             tab: kind === 'incidentId' ? 'incidents' : 'alerts',
             [kind]: id,
           });
+          if (kind === 'alertId') next.set('inboxView', 'legacy');
           navigate('/incidents?' + next);
         }}
         onSiteChange={(siteId) => {
-          const next = new URLSearchParams(location.search);
+          onClearAlertsContext();
+          const current = new URLSearchParams(location.search);
+          const currentTab = current.get('tab');
+          const wasLegacyAlertView =
+            current.get('inboxView') === 'legacy' ||
+            Boolean(current.get('alertId')?.trim()) ||
+            currentTab === 'alerts';
+          const next = new URLSearchParams(current);
           next.set('siteId', siteId);
           for (const key of [
             'incidentId',
@@ -177,9 +200,42 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
             'workerId',
           ])
             next.delete(key);
+          if (wasLegacyAlertView && (!currentTab || currentTab === 'alerts')) {
+            if (hasOfficerRoleAtSite(siteId)) {
+              next.set('tab', 'alerts');
+              next.set('inboxView', 'legacy');
+            } else {
+              next.delete('tab');
+              next.delete('inboxView');
+            }
+          } else if (
+            currentTab &&
+            ['ppe-frames', 'episodes'].includes(currentTab) &&
+            !hasOfficerRoleAtSite(siteId)
+          ) {
+            next.delete('tab');
+            next.delete('inboxView');
+          }
           navigate(location.pathname + '?' + next);
         }}
-        key={profile.data!.id + JSON.stringify(alertsContext ?? {})}
+        onAlertIdsConsumed={(createdIncidentId) => {
+          const next = new URLSearchParams(location.search);
+          const hadAlertIds = next.has('alertIds');
+          next.delete('alertIds');
+          if (createdIncidentId) {
+            next.delete('inboxView');
+            next.delete('alertId');
+            next.set('tab', 'incidents');
+            next.set('incidentId', createdIncidentId);
+            if (!next.get('siteId') && alertsContext?.siteId) {
+              next.set('siteId', alertsContext.siteId);
+            }
+          } else if (!hadAlertIds) {
+            return;
+          }
+          navigate(`${location.pathname}${next.size > 0 ? `?${next}` : ''}`, { replace: true });
+        }}
+        key={profile.data!.id}
         authenticatedSession={{ accessToken, user: profile.data! }}
         onSignOut={() => logout.mutate()}
         apiUrl={apiUrl}
@@ -197,8 +253,8 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
           const parsed = parseInitialAlertIdsParam(incidentLink.get('alertIds'));
           return parsed.length > 0 ? parsed : undefined;
         })()}
-        initialStatus={incidentLink.has('alertId') ? undefined : alertsContext?.status}
-        initialType={incidentLink.has('alertId') ? undefined : alertsContext?.alertType}
+        initialStatus={incidentLink.get('alertId')?.trim() ? undefined : alertsContext?.status}
+        initialType={incidentLink.get('alertId')?.trim() ? undefined : alertsContext?.alertType}
       />
     </SafetyEpisodeWorkspace>
   );
@@ -367,6 +423,19 @@ export function App() {
 
   const defaultAuthTab = defaultWorkspace(currentUser?.roleAssignments ?? []);
   const [alertsContext, setAlertsContext] = useState<AlertsNavigationContext | undefined>();
+  const previousPathnameRef = useRef(location.pathname);
+
+  useEffect(() => {
+    const previousPathname = previousPathnameRef.current;
+    previousPathnameRef.current = location.pathname;
+    if (
+      previousPathname === '/incidents' &&
+      location.pathname !== '/incidents' &&
+      alertsContext !== undefined
+    ) {
+      setAlertsContext(undefined);
+    }
+  }, [location.pathname, alertsContext]);
 
   // Backend live health check
   useQuery({
@@ -375,11 +444,26 @@ export function App() {
   });
 
   const handleNavigate = (tab: ActiveTab, context?: AlertsNavigationContext) => {
-    if (tab === 'incidents') {
-      setAlertsContext(context);
+    if (tab !== 'incidents' || !context) {
+      setAlertsContext(undefined);
     }
     if (!context) {
       navigate(buildCameraTabTarget(location.pathname, location.search, tab));
+      return;
+    }
+    if (tab === 'incidents') {
+      setAlertsContext(context);
+      const next = new URLSearchParams();
+      if (context.siteId) next.set('siteId', context.siteId);
+      if (context.alertId) {
+        next.set('tab', 'alerts');
+        next.set('inboxView', 'legacy');
+        next.set('alertId', context.alertId);
+      } else if (context.alertType || context.status) {
+        next.set('tab', 'alerts');
+        next.set('inboxView', 'legacy');
+      }
+      navigate(next.size > 0 ? `/incidents?${next}` : '/incidents');
       return;
     }
     navigate(`/${tab}`);
@@ -491,6 +575,7 @@ export function App() {
             <ProtectedRoutes
               defaultAuthTab={defaultAuthTab}
               alertsContext={alertsContext}
+              onClearAlertsContext={() => setAlertsContext(undefined)}
               onNavigate={handleNavigate}
             />
           }

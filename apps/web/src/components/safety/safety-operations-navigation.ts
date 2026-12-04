@@ -1,4 +1,5 @@
 export type SafetyOperationsView = 'Overview' | 'Alerts' | 'Incidents' | 'Checklists' | 'Documents';
+export type SafetyInboxMode = 'frames' | 'legacy' | 'episodes' | 'identification' | 'operations';
 
 export const safetyOperationTabs = [
   { view: 'Alerts', tab: 'alerts', label: 'labels.ALERTS' },
@@ -6,13 +7,53 @@ export const safetyOperationTabs = [
   { view: 'Checklists', tab: 'checklists', label: 'labels.CHECKLISTS' },
 ] as const;
 
+const hasNonEmptyParam = (params: URLSearchParams, key: string): boolean =>
+  Boolean(params.get(key)?.trim());
+
+export function resolveSafetyIncidentsMode(
+  params: URLSearchParams,
+  options: {
+    hasOfficerInboxAccess: boolean;
+    identificationEnabled: boolean;
+  },
+): SafetyInboxMode {
+  const tab = params.get('tab');
+  if (options.identificationEnabled && tab === 'identification') {
+    return 'identification';
+  }
+  if (tab === 'episodes') {
+    return 'episodes';
+  }
+  if (tab === 'ppe-frames') {
+    return 'frames';
+  }
+  if (
+    tab === 'incidents' ||
+    tab === 'checklists' ||
+    hasNonEmptyParam(params, 'incidentId') ||
+    hasNonEmptyParam(params, 'alertIds') ||
+    hasNonEmptyParam(params, 'checklistId')
+  ) {
+    return 'operations';
+  }
+  if (hasNonEmptyParam(params, 'alertId') || params.get('inboxView') === 'legacy') {
+    return 'legacy';
+  }
+  if (options.hasOfficerInboxAccess) {
+    return 'frames';
+  }
+  return 'operations';
+}
+
 export function safetyViewFromSearch(
   params: URLSearchParams,
   fallback: SafetyOperationsView = 'Alerts',
 ): SafetyOperationsView {
-  if (params.has('incidentId') || params.has('alertIds')) return 'Incidents';
-  if (params.has('checklistId')) return 'Checklists';
-  if (params.has('alertId')) return 'Alerts';
+  if (hasNonEmptyParam(params, 'incidentId') || hasNonEmptyParam(params, 'alertIds')) {
+    return 'Incidents';
+  }
+  if (hasNonEmptyParam(params, 'checklistId')) return 'Checklists';
+  if (hasNonEmptyParam(params, 'alertId')) return 'Alerts';
   return safetyOperationTabs.find((item) => item.tab === params.get('tab'))?.view ?? fallback;
 }
 

@@ -1,9 +1,9 @@
 import { localizedLabel } from '../../i18n/labels';
 import { uiLocale } from '../../i18n';
 import { translate as tr } from '../../i18n';
-import { useEffect, useLayoutEffect, useRef, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { AccountResponse, SmartSiteManagementClient } from '@smartsite/api-client';
+import { ApiError, type AccountResponse, type SmartSiteManagementClient } from '@smartsite/api-client';
 import { notifyWorkflowFailure, notifyWorkflowSuccess } from './workflow-feedback';
 export type WithoutCommandId<T> = T extends { commandId: string } ? Omit<T, 'commandId'> : never;
 export interface WorkflowProps {
@@ -52,6 +52,7 @@ type CommandRun<Resource extends { id: string }> = {
   files?: File[];
   run: (commandId: string, signal: AbortSignal) => Promise<{ resource: Resource }>;
   onCommitted?: (resource: Resource) => void;
+  onConflict?: () => void;
   feedback?: boolean;
 };
 export function useWorkflowCommand<Resource extends { id: string } = { id: string }>(
@@ -60,26 +61,36 @@ export function useWorkflowCommand<Resource extends { id: string } = { id: strin
 ) {
   const cache = useQueryClient();
   const lifecycle = useRef<{ active: boolean; controller?: AbortController }>({ active: true });
+  const inFlight = useRef(false);
+  const activeCallId = useRef(0);
   const receipt = useRef<
     { fingerprint: string; file?: File; files?: File[]; commandId: string } | undefined
   >(undefined);
   useEffect(() => {
     const current = lifecycle.current;
+    const nextCallId = activeCallId.current + 1;
+    activeCallId.current = nextCallId;
     current.active = true;
     return () => {
       current.active = false;
+      activeCallId.current = nextCallId + 1;
+      inFlight.current = false;
       current.controller?.abort();
       for (const mutation of cache.getMutationCache().getAll())
         if (mutation.options.meta?.safetySession === p.scope)
           cache.getMutationCache().remove(mutation);
     };
   }, [cache, p.scope]);
-  return useMutation({
+  const mutation = useMutation({
     meta: { safetySession: p.scope },
     retry: false,
-    onError: (error) => {
-      if (lifecycle.current.active && !lifecycle.current.controller?.signal.aborted)
+    onError: (error, variables) => {
+      if (lifecycle.current.active && !lifecycle.current.controller?.signal.aborted) {
         notifyWorkflowFailure(error);
+        if (error instanceof ApiError && error.status === 409) {
+          variables.onConflict?.();
+        }
+      }
     },
     mutationFn: async ({
       fingerprint,
@@ -89,36 +100,72 @@ export function useWorkflowCommand<Resource extends { id: string } = { id: strin
       onCommitted,
       feedback = true,
     }: CommandRun<Resource>) => {
-      if (
-        !receipt.current ||
-        receipt.current.fingerprint !== fingerprint ||
-        receipt.current.file !== file ||
-        (receipt.current.files?.length ?? 0) !== (files?.length ?? 0) ||
-        (files ?? []).some((f, index) => f !== receipt.current?.files?.[index])
-      )
-        receipt.current = {
-          fingerprint,
-          file,
-          files: files ? [...files] : undefined,
-          commandId: crypto.randomUUID(),
-        };
-      const controller = new AbortController();
-      lifecycle.current.controller = controller;
-      const result = await run(receipt.current.commandId, controller.signal);
-      if (!lifecycle.current.active || controller.signal.aborted) return;
-      receipt.current = undefined;
-      if (onCommitted) onCommitted(result.resource);
-      else onSuccess?.(result.resource.id);
-      if (feedback) notifyWorkflowSuccess();
-      await Promise.all([
-        cache.invalidateQueries({ queryKey: ['safety-workflow', p.apiUrl, p.scope, p.siteId] }),
-        cache.invalidateQueries({ queryKey: ['notifications', p.apiUrl] }),
-        cache.invalidateQueries({ queryKey: ['safety-alerts', p.apiUrl, p.scope] }),
-        cache.invalidateQueries({ queryKey: ['safety-alert', p.apiUrl, p.scope] }),
-      ]);
-      // Do not duplicate server records or authentication credentials in mutation data.
+      const callId = activeCallId.current;
+      try {
+        if (
+          !receipt.current ||
+          receipt.current.fingerprint !== fingerprint ||
+          receipt.current.file !== file ||
+          (receipt.current.files?.length ?? 0) !== (files?.length ?? 0) ||
+          (files ?? []).some((f, index) => f !== receipt.current?.files?.[index])
+        )
+          receipt.current = {
+            fingerprint,
+            file,
+            files: files ? [...files] : undefined,
+            commandId: crypto.randomUUID(),
+          };
+        const controller = new AbortController();
+        lifecycle.current.controller = controller;
+        const result = await run(receipt.current.commandId, controller.signal);
+        if (!lifecycle.current.active || controller.signal.aborted) return;
+        receipt.current = undefined;
+        if (onCommitted) onCommitted(result.resource);
+        else onSuccess?.(result.resource.id);
+        if (feedback) notifyWorkflowSuccess();
+        await Promise.all([
+          cache.invalidateQueries({ queryKey: ['safety-workflow', p.apiUrl, p.scope, p.siteId] }),
+          cache.invalidateQueries({ queryKey: ['notifications', p.apiUrl] }),
+          cache.invalidateQueries({ queryKey: ['safety-alerts', p.apiUrl, p.scope] }),
+          cache.invalidateQueries({ queryKey: ['safety-alert', p.apiUrl, p.scope] }),
+        ]);
+        // Do not duplicate server records or authentication credentials in mutation data.
+      } finally {
+        if (activeCallId.current === callId) inFlight.current = false;
+      }
     },
   });
+  const { mutate: runMutation, reset: resetMutation } = mutation;
+  const reset = useCallback(() => {
+    activeCallId.current += 1;
+    inFlight.current = false;
+    lifecycle.current.controller?.abort();
+    resetMutation();
+  }, [resetMutation]);
+  const mutate = useCallback(
+    (
+      variables: CommandRun<Resource>,
+      options?: Parameters<typeof runMutation>[1],
+    ) => {
+      if (inFlight.current) return;
+      inFlight.current = true;
+      const callId = ++activeCallId.current;
+      try {
+        runMutation(variables, {
+          ...options,
+          onSettled: (data, error, vars, onMutateResult, context) => {
+            if (activeCallId.current === callId) inFlight.current = false;
+            options?.onSettled?.(data, error, vars, onMutateResult, context);
+          },
+        });
+      } catch (error) {
+        if (activeCallId.current === callId) inFlight.current = false;
+        throw error;
+      }
+    },
+    [runMutation],
+  );
+  return { ...mutation, mutate, reset };
 }
 
 export function useWorkflowTarget(key: string) {

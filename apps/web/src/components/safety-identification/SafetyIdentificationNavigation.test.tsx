@@ -265,7 +265,7 @@ describe('SafetyEpisodeWorkspace C02 navigation and isolation', () => {
     expect(screen.getByRole('alert')).toBeTruthy();
   });
 
-  it('preserves legacy incident children, Officer episode inbox toggle, and EN/VI navigation links', async () => {
+  it('preserves legacy alert deep links, removes competing person-episode top tab, and keeps C02 EN/VI navigation links coherent', async () => {
     const officer = makeSession([{ role: 'SAFETY_OFFICER', siteId: siteA }], {
       userId: 'officer-1',
     });
@@ -273,37 +273,38 @@ describe('SafetyEpisodeWorkspace C02 navigation and isolation', () => {
     renderWorkspace(officer, `/incidents?siteId=${siteA}&alertId=alert-99`);
 
     expect(screen.getByText('Legacy incident workflow')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Hồ sơ theo người' })).toBeNull();
 
-    const episodeLink = screen.getByRole('link', { name: 'Hồ sơ theo người' });
-    expect(episodeLink.getAttribute('href')).toContain(`siteId=${siteA}`);
-    expect(episodeLink.getAttribute('href')).toContain('tab=episodes');
-    expect(episodeLink.getAttribute('href')).not.toContain('alertId=');
+    const frameLink = screen.getByTestId('safety-inbox-tab-frames');
+    expect(frameLink.getAttribute('href')).toContain(`siteId=${siteA}`);
+    expect(frameLink.getAttribute('href')).toContain('tab=ppe-frames');
+    expect(frameLink.getAttribute('href')).not.toContain('alertId=');
 
     const identificationLink = screen.getByRole('link', { name: 'Yêu cầu xác minh' });
     expect(identificationLink.getAttribute('href')).toBe(
       `/incidents?tab=identification&siteId=${siteA}`,
     );
 
-    fireEvent.click(episodeLink);
-    expect(await screen.findByText('Mock Episode Inbox')).toBeTruthy();
-    expect(screen.queryByText('Legacy incident workflow')).toBeNull();
-    expect(inboxSpy.mock.calls.at(-1)?.[0]).toMatchObject({
-      sites: [siteA],
-    });
-
-    fireEvent.click(screen.getByRole('link', { name: 'Yêu cầu xác minh' }));
+    fireEvent.click(identificationLink);
     await screen.findByLabelText('Mock C02 draft');
-    expect(screen.queryByText('Mock Episode Inbox')).toBeNull();
+    expect(screen.queryByText('Legacy incident workflow')).toBeNull();
 
     await act(async () => {
       await i18n.changeLanguage('en');
     });
     expect(screen.getByText('Coordinate identification for safety cases.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Safety workflow' }).getAttribute('href')).toBe(
+      `/incidents?siteId=${siteA}`,
+    );
 
-    fireEvent.click(screen.getByRole('link', { name: 'Safety workflow' }));
-    expect(await screen.findByText('Legacy incident workflow')).toBeTruthy();
+    cleanup();
+    renderWorkspace(officer, `/incidents?tab=episodes&siteId=${siteA}`);
+    expect(await screen.findByText('Mock Episode Inbox')).toBeTruthy();
+    expect(inboxSpy.mock.calls.at(-1)?.[0]).toMatchObject({
+      sites: [siteA],
+    });
     expect(screen.getByRole('link', { name: 'Identification requests' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Person episodes' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Back to Safety Inbox' })).toBeTruthy();
   });
 
   it('routes the C02 top-bar Back link to the originating Officer episode with cameraId and frameKey, while sanitizing untrusted query params and protecting Site Manager scope', async () => {

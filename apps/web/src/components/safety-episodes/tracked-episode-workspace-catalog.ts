@@ -92,6 +92,39 @@ const en = {
   'trackedWorkspace.segmentId': 'Technical segment ID (not Worker ID)',
   'trackedWorkspace.scopeSha256': 'Scope SHA-256',
   'trackedWorkspace.nextPageFailed': 'Failed to load the next observation page.',
+  'unifiedInbox.viewsAria': 'Safety inbox views',
+  'unifiedInbox.framesTab': 'By camera frame',
+  'unifiedInbox.legacyTab': 'Individual & legacy alerts',
+  'unifiedInbox.legacyCountAria': '{{count}} individual or legacy alerts',
+  'unifiedInbox.backToInbox': 'Back to Safety Inbox',
+  'unifiedInbox.legacyEmptyTitle_one':
+    'No frame-grouped notifications yet — {{count}} individual/legacy alert is available in this inbox.',
+  'unifiedInbox.legacyEmptyTitle_other':
+    'No frame-grouped notifications yet — {{count}} individual/legacy alerts are available in this inbox.',
+  'unifiedInbox.legacyEmptyBody':
+    'Older or standalone alerts without verified frame linkage remain individual records and are never grouped synthetically.',
+  'unifiedInbox.openLegacyAlerts_one': 'View {{count}} legacy alert',
+  'unifiedInbox.openLegacyAlerts_other': 'View {{count}} legacy alerts',
+  'unifiedInbox.selectFindingForIncident': 'Include {{label}} in new incident',
+  'unifiedInbox.reasonAlreadyLinked': 'Already linked to an incident',
+  'unifiedInbox.reasonPendingReview': 'Confirm before creating an incident',
+  'unifiedInbox.reasonDismissed': 'Dismissed — excluded',
+  'unifiedInbox.reasonClosed': 'Closed — excluded',
+  'unifiedInbox.reasonLinkUnavailable': 'Incident link status unavailable',
+  'unifiedInbox.reasonInvalidStatus': 'Unavailable for incident creation',
+  'unifiedInbox.selectAtLeastOneFinding':
+    'Select at least one confirmed finding to create an incident.',
+  'unifiedInbox.createIncidentFromSelected': 'Create incident from selected findings ({{count}})',
+  'unifiedInbox.droppedLinkedSeed_one':
+    '{{count}} preselected finding was excluded because it is already linked to an incident.',
+  'unifiedInbox.droppedLinkedSeed_other':
+    '{{count}} preselected findings were excluded because they are already linked to an incident.',
+  'unifiedInbox.droppedLinkedSelection_one':
+    '{{count}} selected finding was excluded because it is no longer eligible (already linked, dismissed, or closed).',
+  'unifiedInbox.droppedLinkedSelection_other':
+    '{{count}} selected findings were excluded because they are no longer eligible (already linked, dismissed, or closed).',
+  'unifiedInbox.allSeededAlertsIneligible':
+    'All preselected findings are no longer eligible (already linked or closed). Select another confirmed alert below, or close and open New incident for a manual report.',
 };
 
 const vi: Record<keyof typeof en, string> = {
@@ -151,6 +184,39 @@ const vi: Record<keyof typeof en, string> = {
   'trackedWorkspace.segmentId': 'Mã phân đoạn kỹ thuật (không phải mã Công nhân)',
   'trackedWorkspace.scopeSha256': 'SHA-256 phạm vi',
   'trackedWorkspace.nextPageFailed': 'Không tải được trang ghi nhận tiếp theo. Vui lòng thử lại.',
+  'unifiedInbox.viewsAria': 'Chế độ xem hộp thư an toàn',
+  'unifiedInbox.framesTab': 'Theo khung hình',
+  'unifiedInbox.legacyTab': 'Cảnh báo đơn lẻ',
+  'unifiedInbox.legacyCountAria': '{{count}} cảnh báo đơn lẻ hoặc trước đây',
+  'unifiedInbox.backToInbox': 'Quay lại hộp thư an toàn',
+  'unifiedInbox.legacyEmptyTitle_one':
+    'Chưa có thông báo gom theo khung hình — hiện có {{count}} cảnh báo đơn lẻ/trước đây trong hộp thư này.',
+  'unifiedInbox.legacyEmptyTitle_other':
+    'Chưa có thông báo gom theo khung hình — hiện có {{count}} cảnh báo đơn lẻ/trước đây trong hộp thư này.',
+  'unifiedInbox.legacyEmptyBody':
+    'Các cảnh báo cũ hoặc bản ghi chưa có liên kết khung hình vẫn được giữ nguyên riêng lẻ, không gom giả theo thời gian hay diện mạo.',
+  'unifiedInbox.openLegacyAlerts_one': 'Xem {{count}} cảnh báo đơn lẻ',
+  'unifiedInbox.openLegacyAlerts_other': 'Xem {{count}} cảnh báo đơn lẻ',
+  'unifiedInbox.selectFindingForIncident': 'Chọn {{label}} để đưa vào sự cố mới',
+  'unifiedInbox.reasonAlreadyLinked': 'Đã gắn vào sự cố',
+  'unifiedInbox.reasonPendingReview': 'Cần xác nhận trước khi tạo sự cố',
+  'unifiedInbox.reasonDismissed': 'Đã bác bỏ — không tạo sự cố',
+  'unifiedInbox.reasonClosed': 'Đã đóng — không tạo sự cố',
+  'unifiedInbox.reasonLinkUnavailable': 'Chưa rõ trạng thái liên kết sự cố',
+  'unifiedInbox.reasonInvalidStatus': 'Không đủ điều kiện tạo sự cố',
+  'unifiedInbox.selectAtLeastOneFinding':
+    'Chọn ít nhất 1 phát hiện đã xác nhận để tạo sự cố.',
+  'unifiedInbox.createIncidentFromSelected': 'Tạo sự cố từ các phát hiện đã chọn ({{count}})',
+  'unifiedInbox.droppedLinkedSeed_one':
+    'Đã tự loại {{count}} phát hiện chọn sẵn vì đã được gắn vào sự cố khác.',
+  'unifiedInbox.droppedLinkedSeed_other':
+    'Đã tự loại {{count}} phát hiện chọn sẵn vì đã được gắn vào sự cố khác.',
+  'unifiedInbox.droppedLinkedSelection_one':
+    'Đã tự loại {{count}} phát hiện vừa chọn vì không còn đủ điều kiện (đã gắn sự cố, bác bỏ hoặc đóng).',
+  'unifiedInbox.droppedLinkedSelection_other':
+    'Đã tự loại {{count}} phát hiện vừa chọn vì không còn đủ điều kiện (đã gắn sự cố, bác bỏ hoặc đóng).',
+  'unifiedInbox.allSeededAlertsIneligible':
+    'Tất cả phát hiện chọn sẵn không còn đủ điều kiện (đã gắn sự cố hoặc đã đóng). Hãy chọn cảnh báo xác nhận khác bên dưới hoặc đóng để tạo sự cố thủ công.',
 };
 
 if (!hasRegisteredFeatureKey('trackedWorkspace.title')) {

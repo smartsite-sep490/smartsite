@@ -2,6 +2,8 @@ import { FormField } from '../ui/FormField';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { translate as tr } from '../../i18n';
 import { useTranslation } from 'react-i18next';
+import { SAFETY_NAMESPACE } from '../../i18n/runtime';
+import '../safety-episodes/tracked-episode-workspace-catalog';
 import { IncidentOccurrenceFields } from './IncidentCreationFields';
 import { useIncidentOccurrence } from './use-incident-occurrence';
 import {
@@ -69,7 +71,7 @@ export interface IncidentViewProps extends WorkflowProps {
   onOpenChecklist?: (id: string) => void;
   initialActionId?: string;
   onSelect?: (incidentId: string) => void;
-  onSourceConsumed?: () => void;
+  onSourceConsumed?: (createdIncidentId?: string) => void;
 }
 
 function resolveInitialCreateAlerts(
@@ -150,6 +152,7 @@ const titles = {
 };
 export function IncidentView(p: IncidentViewProps) {
   useTranslation();
+  const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const cache = useQueryClient();
 
   const safety = hasRole(p, 'SAFETY_OFFICER'),
@@ -157,6 +160,7 @@ export function IncidentView(p: IncidentViewProps) {
   const [resultFile, setResultFile] = useState<File>();
   const [initialFile, setInitialFile] = useState<File>();
   const [handoverPending, setHandoverPending] = useState(false);
+  const [allSeededAlertsDropped, setAllSeededAlertsDropped] = useState(false);
   const incomingCreateAlerts = resolveInitialCreateAlerts(p.initialAlertId, p.initialAlertIds);
   const incomingCreateAlertsKey = incomingCreateAlerts.join(',');
   const [createSeedAlerts, setCreateSeedAlerts] = useState<string[]>(incomingCreateAlerts);
@@ -182,6 +186,7 @@ export function IncidentView(p: IncidentViewProps) {
     setPreviousIncomingCreateAlertsKey(incomingCreateAlertsKey);
     if (incomingCreateAlerts.length > 0) {
       setInitialFile(undefined);
+      setAllSeededAlertsDropped(false);
       setCreateSeedAlerts(incomingCreateAlerts);
       setCreateAlertIds(incomingCreateAlerts);
       setEditor({ op: 'create' });
@@ -241,6 +246,7 @@ export function IncidentView(p: IncidentViewProps) {
     setResultFile(undefined);
     if (next.op === 'create') {
       setInitialFile(undefined);
+      setAllSeededAlertsDropped(false);
       setCreateSeedAlerts([]);
       setCreateAlertIds([]);
     }
@@ -260,6 +266,7 @@ export function IncidentView(p: IncidentViewProps) {
     input: WithoutCommandId<Command>,
     actionId?: string,
     file?: File,
+    onConflict?: () => void,
   ) => {
     if (!detail.data) return;
     const id = detail.data.id;
@@ -267,6 +274,7 @@ export function IncidentView(p: IncidentViewProps) {
     mutation.mutate({
       fingerprint: JSON.stringify({ id, op, input, actionId }),
       file,
+      ...(onConflict ? { onConflict } : {}),
       ...(op === 'start'
         ? {
             onCommitted: (resource: IncidentDetailResponse) => {
@@ -359,10 +367,15 @@ export function IncidentView(p: IncidentViewProps) {
               s.id === editor.submissionId && s.status === 'PENDING' && s.submittedBy !== p.user.id,
           )
         : false);
+  const blockedByDroppedSeed =
+    editor?.op === 'create' &&
+    createSeedAlerts.length > 0 &&
+    allSeededAlertsDropped &&
+    createAlertIds.length === 0;
   const editorDisabled =
     editorBlocked ||
     (editor?.op === 'create'
-      ? occurrence.loading || !!occurrence.error
+      ? occurrence.loading || !!occurrence.error || blockedByDroppedSeed
       : detail.isFetching || detail.isError);
   const currentIncidentId = current?.id;
   useEffect(() => {
@@ -848,6 +861,7 @@ export function IncidentView(p: IncidentViewProps) {
           onClose={() => {
             setEditor(undefined);
             setResultFile(undefined);
+            setAllSeededAlertsDropped(false);
             p.onSourceConsumed?.();
           }}
           error={
@@ -912,6 +926,23 @@ export function IncidentView(p: IncidentViewProps) {
                   mutation.mutate({
                     fingerprint: JSON.stringify(input),
                     file: createAlertIds.length ? undefined : initialFile,
+                    onCommitted: (resource: IncidentDetailResponse) => {
+                      setSelected(resource.id);
+                      setMobileDetail(true);
+                      setEditor(undefined);
+                      setResultFile(undefined);
+                      setInitialFile(undefined);
+                      setAllSeededAlertsDropped(false);
+                      p.onSourceConsumed?.(resource.id);
+                    },
+                    onConflict: () => {
+                      void cache.invalidateQueries({
+                        queryKey: ['safety-workflow', p.apiUrl, p.scope, p.siteId, 'confirmed-alerts'],
+                      });
+                      void cache.invalidateQueries({
+                        queryKey: ['safety-workflow', p.apiUrl, p.scope, p.siteId, 'occurrence-source'],
+                      });
+                    },
                     run: (commandId, signal) =>
                       p.client.createIncident(
                         p.token,
@@ -952,10 +983,21 @@ export function IncidentView(p: IncidentViewProps) {
                     action.id,
                   );
                 else if (editor.op === 'link')
-                  command('link', {
-                    expectedVersion: current.version,
-                    alertIds: ids(form, 'alertIds'),
-                  } as LinkIncidentAlertsCommand);
+                  command(
+                    'link',
+                    {
+                      expectedVersion: current.version,
+                      alertIds: ids(form, 'alertIds'),
+                    } as LinkIncidentAlertsCommand,
+                    undefined,
+                    undefined,
+                    () => {
+                      void cache.invalidateQueries({
+                        queryKey: ['safety-workflow', p.apiUrl, p.scope, p.siteId, 'confirmed-alerts'],
+                      });
+                      void detail.refetch();
+                    },
+                  );
                 else if (editor.op === 'assign' || editor.op === 'reopen')
                   command(editor.op, {
                     expectedVersion: current.version,
@@ -1016,9 +1058,21 @@ export function IncidentView(p: IncidentViewProps) {
                   <ConfirmedAlerts
                     key={createSeedAlerts.join(',')}
                     p={p}
+                    mode="create"
                     initialAlertIds={createSeedAlerts}
+                    inspectedAlerts={occurrence.alerts}
                     onSelectionChange={chooseAlerts}
+                    onAllSeededDroppedChange={setAllSeededAlertsDropped}
                   />
+                  {blockedByDroppedSeed && (
+                    <p
+                      role="alert"
+                      data-testid="incident-all-seeded-alerts-dropped"
+                      className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-900"
+                    >
+                      {tSafety('unifiedInbox.allSeededAlertsIneligible')}
+                    </p>
+                  )}
                   {createAlertIds.length > 0 && <ResponsibilityFields p={p} handover creating />}
                   <p className="text-xs text-[var(--text-secondary)]">
                     {tr(
@@ -1056,7 +1110,7 @@ export function IncidentView(p: IncidentViewProps) {
                   </p>
                 </>
               )}
-              {editor.op === 'link' && <ConfirmedAlerts p={p} />}
+              {editor.op === 'link' && <ConfirmedAlerts p={p} mode="link" />}
               {(editor.op === 'assign' || editor.op === 'reopen') && (
                 <>
                   {editor.op === 'reopen' && (

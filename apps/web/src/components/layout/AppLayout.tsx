@@ -25,10 +25,12 @@ import { workspaceTabs } from '../../features/auth/workspace-access';
 import { getWorkforceTabs } from '../workforce/utils/workforce-tabs';
 
 import {
+  resolveSafetyIncidentsMode,
   safetyOperationTabs,
   safetyViewFromSearch,
   safetyViewHref,
 } from '../safety/safety-operations-navigation';
+import { isSafetyIdentificationRouteEnabled } from '../safety-episodes/safetyUrlParams';
 
 const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
@@ -176,24 +178,52 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
     .flatMap((group) => group.items)
     .find((item) => item.id === activeTab);
   const searchParams = new URLSearchParams(location.search);
+  const rawSiteParam = searchParams.get('siteId');
   const selectedSiteId =
-    searchParams.get('siteId') ?? currentUser?.roleAssignments.find((r) => r.siteId)?.siteId;
+    rawSiteParam ?? currentUser?.roleAssignments.find((r) => r.siteId)?.siteId;
+  const assignments = currentUser?.roleAssignments ?? [];
+  const officerSiteKeys = new Set(
+    assignments
+      .filter((r) => r.role === 'SAFETY_OFFICER' && Boolean(r.siteId))
+      .map((r) => r.siteId!.toLowerCase()),
+  );
+  const operationalSiteKeys = new Set(
+    assignments
+      .filter(
+        (r) =>
+          Boolean(r.siteId) &&
+          ['SAFETY_OFFICER', 'SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE'].includes(r.role),
+      )
+      .map((r) => r.siteId!.toLowerCase()),
+  );
+  const rawSiteKey = rawSiteParam?.trim().toLowerCase();
+  const isNonOfficerOperationalSite =
+    Boolean(rawSiteKey) && !officerSiteKeys.has(rawSiteKey!) && operationalSiteKeys.has(rawSiteKey!);
+  const normalizedSelectedSiteKey = selectedSiteId?.trim().toLowerCase();
+  const scopedRoles = assignments
+    .filter((r) => (r.siteId ?? '').toLowerCase() === normalizedSelectedSiteKey)
+    .map((r) => r.role);
+  const hasOfficerInboxAccess =
+    Boolean(currentUser?.isActive) &&
+    !currentUser?.mustChangePassword &&
+    officerSiteKeys.size > 0 &&
+    !isNonOfficerOperationalSite;
+  const hasOfficerAlertView = rawSiteKey
+    ? scopedRoles.includes('SAFETY_OFFICER')
+    : officerSiteKeys.size > 0;
   const safetyView = safetyViewFromSearch(
     searchParams,
-    roles.includes('SAFETY_OFFICER') ? 'Alerts' : 'Checklists',
+    hasOfficerAlertView ? 'Alerts' : 'Checklists',
   );
-  const operationsActive =
-    activeTab === 'incidents' &&
-    !['ppe-frames', 'episodes', 'identification'].includes(searchParams.get('tab') ?? '');
-  const scopedRoles = (currentUser?.roleAssignments ?? [])
-    .filter((r) => r.siteId === selectedSiteId)
-    .map((r) => r.role);
+  const incidentsMode = resolveSafetyIncidentsMode(searchParams, {
+    hasOfficerInboxAccess,
+    identificationEnabled: isSafetyIdentificationRouteEnabled(),
+  });
+  const operationsActive = activeTab === 'incidents' && incidentsMode !== 'identification';
   const operationTabs = safetyOperationTabs.filter(
-    (item) => item.view !== 'Alerts' || scopedRoles.includes('SAFETY_OFFICER'),
+    (item) => item.view !== 'Alerts' || hasOfficerAlertView,
   );
-  const workforceRoles = (currentUser?.roleAssignments ?? [])
-    .filter((r) => r.siteId === selectedSiteId)
-    .map((r) => r.role);
+  const workforceRoles = scopedRoles;
   const workforceTabs = getWorkforceTabs(workforceRoles);
   const requestedWorkforceTab = searchParams.get('tab');
   const workforceTab =
@@ -260,7 +290,7 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
 
   const boundedWorkspace =
     (activeTab === 'incidents' &&
-      !['ppe-frames', 'episodes', 'identification'].includes(searchParams.get('tab') ?? '')) ||
+      (incidentsMode === 'legacy' || incidentsMode === 'operations')) ||
     activeTab === 'assigned-work';
   const naturalWorkspace =
     boundedWorkspace &&

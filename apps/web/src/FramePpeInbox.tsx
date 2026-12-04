@@ -27,6 +27,8 @@ import { SAFETY_NAMESPACE } from './i18n/runtime';
 interface Props {
   apiUrl: string;
   session: Pick<LoginResponse, 'accessToken' | 'user'>;
+  legacyAlertCount?: number | null;
+  legacyAlertsHref?: string;
 }
 
 interface ScopedProps {
@@ -38,9 +40,16 @@ interface ScopedProps {
   siteId?: string;
   cameraId?: string;
   frameKey?: string;
+  legacyAlertCount?: number | null;
+  legacyAlertsHref?: string;
 }
 
-export function FramePpeInbox({ apiUrl, session }: Props) {
+export function FramePpeInbox({
+  apiUrl,
+  session,
+  legacyAlertCount,
+  legacyAlertsHref,
+}: Props) {
   const { t } = useTranslation();
   const client = useManagementClient(apiUrl);
   const [params] = useSearchParams();
@@ -95,6 +104,8 @@ export function FramePpeInbox({ apiUrl, session }: Props) {
       siteId={matchedSiteId}
       cameraId={cameraId}
       frameKey={frameKey}
+      legacyAlertCount={legacyAlertCount}
+      legacyAlertsHref={legacyAlertsHref}
     />
   );
 }
@@ -108,6 +119,8 @@ function ScopedFramePpeInbox({
   siteId,
   cameraId,
   frameKey,
+  legacyAlertCount,
+  legacyAlertsHref,
 }: ScopedProps) {
   const { t } = useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
@@ -140,7 +153,7 @@ function ScopedFramePpeInbox({
       ),
     initialPageParam: 0,
     getNextPageParam: (last, _pages, offset) =>
-      last.items.length && offset + last.items.length < last.total
+      last?.items?.length && offset + last.items.length < last.total
         ? offset + last.items.length
         : undefined,
     retry: false,
@@ -305,6 +318,9 @@ function ScopedFramePpeInbox({
             </div>
           </div>
 
+          <p className="hidden text-sm leading-snug text-slate-600 sm:block">
+            {t('frameInbox.intro')}
+          </p>
           <p
             id={scopeNoteId}
             data-testid="frame-inbox-header-scope-note"
@@ -356,9 +372,37 @@ function ScopedFramePpeInbox({
           </div>
         )}
         {query.isSuccess && !frames.length && (
-          <p role="status" className="px-6 py-10 text-center text-sm text-slate-600">
-            {t('frameInbox.empty')}
-          </p>
+          !unreadOnly &&
+          !frameKey &&
+          !cameraId &&
+          typeof legacyAlertCount === 'number' &&
+          legacyAlertCount > 0 &&
+          legacyAlertsHref ? (
+            <div
+              data-testid="frame-inbox-legacy-callout"
+              className="mx-4 my-5 flex flex-col items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-4 sm:mx-5 sm:flex-row sm:items-center"
+            >
+              <div className="space-y-1">
+                <p role="status" className="text-sm font-semibold text-amber-950">
+                  {tSafety('unifiedInbox.legacyEmptyTitle', { count: legacyAlertCount })}
+                </p>
+                <p className="text-xs leading-relaxed text-amber-900/90">
+                  {tSafety('unifiedInbox.legacyEmptyBody')}
+                </p>
+              </div>
+              <Link
+                to={legacyAlertsHref}
+                data-testid="frame-inbox-open-legacy-cta"
+                className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg bg-[#0F172A] px-3.5 text-sm font-semibold whitespace-nowrap text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+              >
+                {tSafety('unifiedInbox.openLegacyAlerts', { count: legacyAlertCount })}
+              </Link>
+            </div>
+          ) : (
+            <p role="status" className="px-6 py-10 text-center text-sm text-slate-600">
+              {t('frameInbox.empty')}
+            </p>
+          )
         )}
 
         <div>

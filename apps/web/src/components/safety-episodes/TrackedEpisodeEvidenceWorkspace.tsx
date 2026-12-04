@@ -27,7 +27,10 @@ import {
   buildFindingReviewHref,
   buildLinkedIncidentHref,
   buildMultiAlertIncidentHref,
+  classifyEpisodeFindingForIncident,
   eligibleConfirmedAlertIds,
+  resolveSelectedEligibleAlertIds,
+  type EpisodeFindingIneligibleReason,
 } from './tracked-episode-finding-link';
 import './tracked-episode-workspace-catalog';
 
@@ -93,6 +96,15 @@ const buildMediaSelectionKey = (
   representation: TrackedEpisodeMediaRepresentation,
 ) =>
   `${source.alertId}:${source.eventId}:${source.personObservationIndex}:${source.evidenceIndex}:${representation}`;
+
+const INELIGIBLE_REASON_KEY: Record<EpisodeFindingIneligibleReason, string> = {
+  ALREADY_LINKED: 'unifiedInbox.reasonAlreadyLinked',
+  PENDING_REVIEW: 'unifiedInbox.reasonPendingReview',
+  DISMISSED: 'unifiedInbox.reasonDismissed',
+  CLOSED: 'unifiedInbox.reasonClosed',
+  LINK_STATUS_UNAVAILABLE: 'unifiedInbox.reasonLinkUnavailable',
+  INVALID_STATUS: 'unifiedInbox.reasonInvalidStatus',
+};
 
 const findingStatusBadgeVariant = (status: string): 'warning' | 'danger' | 'neutral' => {
   if (status === 'CONFIRMED') {
@@ -203,6 +215,9 @@ function TrackedEpisodeEvidenceWorkspaceInner({
   const inRouterContext = useInRouterContext();
 
   const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
+  const [deselectedAlertIds, setDeselectedAlertIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [selectedMedia, setSelectedMedia] = useState<SelectedMediaState | null>(null);
   const [isEpisodeTechOpen, setIsEpisodeTechOpen] = useState(false);
 
@@ -586,10 +601,24 @@ function TrackedEpisodeEvidenceWorkspaceInner({
 
   const eligibleConfirmedIds =
     isFindingReviewEnabled && usableDetail ? eligibleConfirmedAlertIds(usableDetail.findings) : [];
+  const selectedEligibleIds =
+    isFindingReviewEnabled && usableDetail
+      ? resolveSelectedEligibleAlertIds(usableDetail.findings, deselectedAlertIds)
+      : [];
   const createMultiIncidentHref =
-    usableDetail && eligibleConfirmedIds.length > 0
-      ? buildMultiAlertIncidentHref(usableDetail.siteId, eligibleConfirmedIds)
+    usableDetail && selectedEligibleIds.length > 0
+      ? buildMultiAlertIncidentHref(usableDetail.siteId, selectedEligibleIds)
       : null;
+
+  const toggleFindingSelection = (alertId: string, checked: boolean) => {
+    const key = alertId.trim().toLowerCase();
+    setDeselectedAlertIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
   return (
     <section
@@ -794,6 +823,10 @@ function TrackedEpisodeEvidenceWorkspaceInner({
                       const findingLabel = tCommon('ppeNotifications.' + finding.candidateSubtype, {
                         defaultValue: localizedLabel(finding.candidateSubtype),
                       });
+                      const eligibility = classifyEpisodeFindingForIncident(finding);
+                      const isCheckedForIncident =
+                        eligibility.eligible &&
+                        !deselectedAlertIds.has(alertId.toLowerCase());
                       const reviewActionLabel = tSafety('trackedWorkspace.reviewFindingAction');
                       const linkedActionLabel = tSafety(
                         'trackedWorkspace.viewLinkedIncidentAction',
@@ -808,6 +841,19 @@ function TrackedEpisodeEvidenceWorkspaceInner({
                           className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
                         >
                           <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="checkbox"
+                              data-testid={`episode-finding-checkbox-${alertId}`}
+                              aria-label={tSafety('unifiedInbox.selectFindingForIncident', {
+                                label: findingLabel,
+                              })}
+                              checked={isCheckedForIncident}
+                              disabled={!eligibility.eligible}
+                              onChange={(event) =>
+                                toggleFindingSelection(alertId, event.target.checked)
+                              }
+                              className="h-4 w-4 shrink-0 rounded border-slate-400 accent-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+                            />
                             <span className="font-semibold text-slate-900">{findingLabel}</span>
                             {finding.alertType === 'PPE_VIOLATION' && (
                               <span className="text-slate-700">
@@ -833,6 +879,14 @@ function TrackedEpisodeEvidenceWorkspaceInner({
                               >
                                 {tSafety('trackedWorkspace.linkedToIncidentBadge')}
                               </Badge>
+                            )}
+                            {!eligibility.eligible && (
+                              <span
+                                data-testid={`episode-finding-ineligible-reason-${alertId}`}
+                                className="text-slate-500"
+                              >
+                                {tSafety(INELIGIBLE_REASON_KEY[eligibility.reason])}
+                              </span>
                             )}
                             <span
                               data-testid={`tracked-workspace-finding-revision-${alertId}`}
@@ -888,28 +942,44 @@ function TrackedEpisodeEvidenceWorkspaceInner({
                       );
                     })}
                   </ul>
-                  {createMultiIncidentHref && (
-                    <div className="flex justify-end">
-                      {inRouterContext ? (
-                        <Link
-                          to={createMultiIncidentHref}
-                          data-testid="tracked-workspace-create-incident-cta"
-                          className="inline-flex items-center rounded-lg bg-[var(--action-primary)] px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-[var(--action-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-1"
-                        >
-                          {tSafety('trackedWorkspace.createIncidentFromConfirmed', {
-                            count: eligibleConfirmedIds.length,
-                          })}
-                        </Link>
+                  {eligibleConfirmedIds.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-end gap-3">
+                      {selectedEligibleIds.length === 0 && (
+                        <p className="text-xs text-slate-600">
+                          {tSafety('unifiedInbox.selectAtLeastOneFinding')}
+                        </p>
+                      )}
+                      {createMultiIncidentHref ? (
+                        inRouterContext ? (
+                          <Link
+                            to={createMultiIncidentHref}
+                            data-testid="tracked-workspace-create-incident-cta"
+                            className="inline-flex items-center rounded-lg bg-[var(--action-primary)] px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-[var(--action-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-1"
+                          >
+                            {tSafety('unifiedInbox.createIncidentFromSelected', {
+                              count: selectedEligibleIds.length,
+                            })}
+                          </Link>
+                        ) : (
+                          <a
+                            href={createMultiIncidentHref}
+                            data-testid="tracked-workspace-create-incident-cta"
+                            className="inline-flex items-center rounded-lg bg-[var(--action-primary)] px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-[var(--action-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-1"
+                          >
+                            {tSafety('unifiedInbox.createIncidentFromSelected', {
+                              count: selectedEligibleIds.length,
+                            })}
+                          </a>
+                        )
                       ) : (
-                        <a
-                          href={createMultiIncidentHref}
+                        <button
+                          type="button"
+                          disabled
                           data-testid="tracked-workspace-create-incident-cta"
-                          className="inline-flex items-center rounded-lg bg-[var(--action-primary)] px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-[var(--action-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-1"
+                          className="inline-flex cursor-not-allowed items-center rounded-lg bg-[var(--action-primary)] px-3 py-1.5 text-xs font-semibold text-white opacity-50"
                         >
-                          {tSafety('trackedWorkspace.createIncidentFromConfirmed', {
-                            count: eligibleConfirmedIds.length,
-                          })}
-                        </a>
+                          {tSafety('unifiedInbox.createIncidentFromSelected', { count: 0 })}
+                        </button>
                       )}
                     </div>
                   )}

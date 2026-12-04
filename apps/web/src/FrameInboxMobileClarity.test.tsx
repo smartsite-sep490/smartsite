@@ -186,12 +186,12 @@ describe('Grouped Frame Inbox mobile hierarchy, progressive disclosure, and cont
     const articles = await screen.findAllByRole('article');
     expect(articles).toHaveLength(2);
 
-    // 1. Mode bar uses single-row horizontal scroll on mobile instead of multi-row wrap, and keeps active aria-current
-    const modeActions = screen.getByTestId('safety-workspace-mode-actions');
-    expect(modeActions.className).toContain('flex-nowrap');
-    expect(modeActions.className).toContain('overflow-x-auto');
-    expect(modeActions.className).toContain('sm:flex-wrap');
-    const frameLink = within(modeActions).getByRole('link', { name: 'Frame notifications' });
+    // 1. Unified inbox switcher uses single-row horizontal scroll on mobile instead of multi-row wrap, and keeps active aria-current
+    const viewSwitch = screen.getByTestId('safety-inbox-view-switch');
+    expect(viewSwitch.className).toContain('flex-nowrap');
+    expect(viewSwitch.className).toContain('overflow-x-auto');
+    expect(viewSwitch.className).toContain('sm:flex-wrap');
+    const frameLink = within(viewSwitch).getByTestId('safety-inbox-tab-frames');
     expect(frameLink.getAttribute('aria-current')).toBe('page');
     expect(frameLink.className).toContain('shrink-0');
 
