@@ -18,6 +18,7 @@ export async function seedTrackedFrameFixture(
   db: DataSource,
   requiredPpe: readonly PpeItem[] = [],
   assignment?: PhysicalSourceAssignment,
+  nativeDimensions?: Readonly<{ width: number; height: number }>,
 ) {
   const siteId = randomUUID(),
     cameraId = randomUUID();
@@ -33,9 +34,14 @@ export async function seedTrackedFrameFixture(
     ? await bootstrapCameraWorkerGeneration(db, cameraId, [cameraId], 120000, undefined, assignment)
     : await provisionCameraWorkerGeneration(db, cameraId, [cameraId], 120000);
   await db.query(
-    `INSERT INTO camera_view_revision(camera_id,revision,site_id,session_id,source_kind,width,height,view_validity,is_current,created_at)
-    VALUES($1,1,$2,$3,'LIVE',120,80,'UNCONFIRMED',true,clock_timestamp())`,
-    [cameraId, siteId, generation.streamSessionId],
+    `INSERT INTO camera_view_revision(camera_id,revision,site_id,session_id,source_kind,width,height,view_validity,is_current,created_at${nativeDimensions ? ',source_width,source_height' : ''})
+    VALUES($1,1,$2,$3,'LIVE',120,80,'UNCONFIRMED',true,clock_timestamp()${nativeDimensions ? ',$4,$5' : ''})`,
+    [
+      cameraId,
+      siteId,
+      generation.streamSessionId,
+      ...(nativeDimensions ? [nativeDimensions.width, nativeDimensions.height] : []),
+    ],
   );
   const regions: Array<CameraRegionConfiguration['regions'][number]> = [];
   let ppeRegionId: string | null = null;
@@ -64,9 +70,17 @@ export async function seedTrackedFrameFixture(
     );
     await db.query(
       `WITH moment AS (SELECT clock_timestamp() AS at)
-      INSERT INTO camera_configuration_reference(id,camera_id,view_revision,site_id,session_id,source_kind,width,height,image_sha256,configuration_version,captured_at,issued_at,expires_at,issued_by_user_id)
-      SELECT $1,$2,1,$3,$4,'LIVE',120,80,$5,1,at,at,at+INTERVAL '1 minute',$6 FROM moment`,
-      [referenceId, cameraId, siteId, generation.streamSessionId, 'a'.repeat(64), userId],
+      INSERT INTO camera_configuration_reference(id,camera_id,view_revision,site_id,session_id,source_kind,width,height,image_sha256,configuration_version,captured_at,issued_at,expires_at,issued_by_user_id${nativeDimensions ? ',source_width,source_height' : ''})
+      SELECT $1,$2,1,$3,$4,'LIVE',120,80,$5,1,at,at,at+INTERVAL '1 minute',$6${nativeDimensions ? ',$7,$8' : ''} FROM moment`,
+      [
+        referenceId,
+        cameraId,
+        siteId,
+        generation.streamSessionId,
+        'a'.repeat(64),
+        userId,
+        ...(nativeDimensions ? [nativeDimensions.width, nativeDimensions.height] : []),
+      ],
     );
     for (const issuedRegionId of [regionId, randomUUID()]) {
       await db.query(
@@ -137,7 +151,7 @@ export async function seedTrackedFrameFixture(
     cameraExternalId: cameraId,
     streamSessionId: generation.streamSessionId,
     capturedAt: new Date().toISOString(),
-    frameDimensions: { width: 120, height: 80 },
+    frameDimensions: nativeDimensions ?? { width: 120, height: 80 },
     framePartition: { frameId, sequenceNumber, partIndex, partCount },
     observations: [],
     evidence: [],
