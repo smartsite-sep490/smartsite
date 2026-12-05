@@ -1,10 +1,15 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { IsIn, IsOptional, IsUUID, IsString, Length } from 'class-validator';
 import { DataSource, type EntityManager } from 'typeorm';
-import { parseSafetyEpisodeReadCommand } from '@smartsite/contracts/safety-episodes';
+import {
+  parseSafetyEpisodeReadCommand,
+  safetyInboxAlertStatuses,
+} from '@smartsite/contracts/safety-episodes';
 import type { SafetyEpisodeInboxPage, SafetyEpisodeReadResponse } from '@smartsite/contracts';
 import type {
   SafetyEpisodeInboxSummary,
+  SafetyEpisodeInboxOptions,
+  SafetyAlertInboxPage,
   SafetyFrameInboxPage,
 } from '@smartsite/contracts/safety-episodes';
 import {
@@ -23,6 +28,11 @@ class ExactFrameInboxFilter {
   @IsOptional() @IsUUID() siteId?: string;
   @IsOptional() @IsUUID() cameraId?: string;
   @IsOptional() @IsIn(['ALL', 'UNREAD']) readStatus?: 'ALL' | 'UNREAD';
+  @IsOptional()
+  @IsIn(safetyInboxAlertStatuses)
+  alertStatus?: SafetyEpisodeInboxOptions['alertStatus'];
+  @IsOptional() @IsIn(['PPE_VIOLATION', 'RESTRICTED_ZONE_INTRUSION']) alertType?: string;
+  @IsOptional() @IsIn(['true']) includeUngrouped?: 'true';
   @IsOptional() @IsString() @Length(1, 200) frameKey?: string;
 }
 
@@ -30,6 +40,9 @@ class InboxFilter {
   @IsOptional() @IsUUID() siteId?: string;
   @IsOptional() @IsUUID() recipientId?: string;
   @IsOptional() @IsIn(['ALL', 'UNREAD']) readStatus?: 'ALL' | 'UNREAD';
+  @IsOptional()
+  @IsIn(safetyInboxAlertStatuses)
+  alertStatus?: SafetyEpisodeInboxOptions['alertStatus'];
 }
 interface InboxRow {
   id: string;
@@ -121,7 +134,7 @@ export class SafetyEpisodeInboxService {
     query: Record<string, unknown> = {},
   ): Promise<SafetyEpisodeInboxPage> {
     const { offset, limit, ...filter } = query;
-    for (const key of ['siteId', 'recipientId', 'readStatus'] as const)
+    for (const key of ['siteId', 'recipientId', 'readStatus', 'alertStatus'] as const)
       if (query[key] !== undefined && typeof query[key] !== 'string') invalid();
     if (
       (offset !== undefined && typeof offset !== 'string') ||
@@ -136,10 +149,18 @@ export class SafetyEpisodeInboxService {
       const actor = await this.scope(manager, request),
         schema = this.schema();
       if (siteId !== null && !actor.siteIds.includes(siteId)) this.forbidden();
-      const params = [actor.userId, actor.siteIds, siteId, unreadOnly, options.recipientId ?? null];
+      const params = [
+        actor.userId,
+        actor.siteIds,
+        siteId,
+        unreadOnly,
+        options.recipientId ?? null,
+        options.alertStatus ?? null,
+      ];
       const eligible = `r.recipient_user_id=$1 AND r.site_id=ANY($2::uuid[]) AND ($3::uuid IS NULL OR r.site_id=$3)
         AND ($5::uuid IS NULL OR r.id=$5)
-        AND EXISTS(SELECT 1 FROM ${schema}.safety_alert a WHERE a.episode_id=e.id AND a.site_id=e.site_id)`;
+        AND EXISTS(SELECT 1 FROM ${schema}.safety_alert a WHERE a.episode_id=e.id AND a.site_id=e.site_id
+          AND ($6::text IS NULL OR a.status::text=$6))`;
       const [counts]: { total: number; unread_count: number }[] = await manager.query(
         `SELECT
         count(*) FILTER(WHERE NOT $4::boolean OR r.seen_revision<e.content_revision)::int AS total,
@@ -156,7 +177,7 @@ export class SafetyEpisodeInboxService {
           'segmentId',to_jsonb(e)->>'tracking_segment_id','scopeSha256',to_jsonb(e)->>'tracking_scope_sha256') AS subject_metadata
         FROM ${schema}.safety_episode_recipient r JOIN ${schema}.safety_episode e ON e.id=r.episode_id AND e.site_id=r.site_id
         WHERE ${eligible} AND (NOT $4::boolean OR r.seen_revision<e.content_revision)
-        ORDER BY r.first_delivered_at DESC,r.id DESC OFFSET $6 LIMIT $7`,
+        ORDER BY r.first_delivered_at DESC,r.id DESC OFFSET $7 LIMIT $8`,
         [...params, page.offset, page.limit],
       );
       return {
@@ -185,12 +206,28 @@ export class SafetyEpisodeInboxService {
     });
   }
 
+  listFrames(
+    request: AuthenticatedRequest,
+    query: Record<string, unknown> & { includeUngrouped: 'true' },
+  ): Promise<SafetyAlertInboxPage>;
+  listFrames(
+    request: AuthenticatedRequest,
+    query?: Record<string, unknown>,
+  ): Promise<SafetyFrameInboxPage>;
   async listFrames(
     request: AuthenticatedRequest,
     query: Record<string, unknown> = {},
-  ): Promise<SafetyFrameInboxPage> {
+  ): Promise<SafetyAlertInboxPage> {
     const { offset, limit, ...filter } = query;
-    for (const key of ['siteId', 'cameraId', 'frameKey', 'readStatus'] as const)
+    for (const key of [
+      'siteId',
+      'cameraId',
+      'frameKey',
+      'readStatus',
+      'alertStatus',
+      'alertType',
+      'includeUngrouped',
+    ] as const)
       if (query[key] !== undefined && typeof query[key] !== 'string') invalid();
     if (
       (offset !== undefined && typeof offset !== 'string') ||
@@ -208,7 +245,7 @@ export class SafetyEpisodeInboxService {
       if (siteId !== null && !actor.siteIds.includes(siteId)) this.forbidden();
       // Episode anchors identify where a case first arose. Tracked partitions share
       // the frame ID within a generation scope. Older events retain their event ID.
-      const [result]: SafetyFrameInboxPage[] = await manager.query(
+      const [result]: SafetyAlertInboxPage[] = await manager.query(
         `WITH recipient_cases AS (
           SELECT r.id AS recipient_id, e.id AS episode_id, e.site_id, e.camera_id,
             CASE WHEN to_jsonb(o)->>'tracking_scope_sha256' IS NOT NULL
@@ -219,6 +256,10 @@ export class SafetyEpisodeInboxService {
             GREATEST(r.first_delivered_at, (SELECT max(a.created_at) FROM ${schema}.safety_alert a
               WHERE a.episode_id=e.id AND a.site_id=e.site_id)) AS latest_delivery_at,
             r.seen_revision < e.content_revision AS unread,
+            (SELECT count(*)::int FROM ${schema}.safety_alert a
+             WHERE a.episode_id=e.id AND a.site_id=e.site_id
+               AND ($10::text IS NULL OR a.status::text=$10)
+               AND ($12::text IS NULL OR a.alert_type::text=$12)) AS matched_alert_count,
             (SELECT count(*)::int FROM ${schema}.safety_alert a
              WHERE a.episode_id=e.id AND a.site_id=e.site_id AND a.alert_type='PPE_VIOLATION') AS finding_count,
             EXISTS(SELECT 1 FROM ${schema}.safety_alert a
@@ -236,6 +277,17 @@ export class SafetyEpisodeInboxService {
                AND $8::boolean
                AND media.value->>'kind'='FRAME'
              ORDER BY a.id, media.ordinality LIMIT 1) AS source,
+            (SELECT jsonb_build_object('alertId', a.id, 'eventId', e.event_id,
+                'evidenceIndex', media.ordinality - 1)
+             FROM ${schema}.safety_alert a
+             JOIN ${schema}.alert_detection_mapping m ON m.alert_id=a.id
+             CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(o.raw_payload->'evidence')='array'
+               THEN o.raw_payload->'evidence' ELSE '[]'::jsonb END) WITH ORDINALITY media
+             WHERE $11::boolean AND coalesce(to_jsonb(e)->>'subject_kind','EVENT_LOCAL')='EVENT_LOCAL'
+               AND a.episode_id=e.id AND a.site_id=e.site_id AND m.event_id=e.event_id
+               AND m.person_observation_index=e.person_observation_index
+               AND media.value->>'kind'='FRAME' AND media.ordinality<=256
+             ORDER BY media.ordinality, a.id LIMIT 1) AS frame_evidence,
             coalesce((SELECT jsonb_agg(jsonb_build_object(
               'requestId', q.request_id, 'zoneId', q.zone_id,
               'status', CASE WHEN a.provenance='SYNTHETIC_TEST' THEN 'UNAVAILABLE'
@@ -278,25 +330,45 @@ export class SafetyEpisodeInboxService {
           SELECT site_id, camera_id, frame_key, min(captured_at) AS captured_at,
             max(latest_delivery_at) AS delivered_at, bool_or(unread) AS unread,
             sum(finding_count)::int AS finding_count,
+            sum(matched_alert_count)::int AS matched_alert_count,
             jsonb_agg(jsonb_build_object('recipientId', recipient_id, 'episodeId', episode_id,
               'findingCount', finding_count, 'unread', unread, 'contentRevision', content_revision, 'zoneEntries', zone_entries, 'source', source)
+              || CASE WHEN $11::boolean AND has_zone_finding THEN '{"hasZoneFinding":true}'::jsonb ELSE '{}'::jsonb END
+              || CASE WHEN frame_evidence IS NOT NULL THEN jsonb_build_object('frameEvidence', frame_evidence) ELSE '{}'::jsonb END
               ORDER BY person_index, recipient_id) AS cases
           FROM recipient_cases WHERE finding_count > 0 OR has_zone_finding
           GROUP BY site_id, camera_id, frame_key
-          HAVING $7::text IS NULL OR frame_key=$7
+          HAVING ($7::text IS NULL OR frame_key=$7) AND sum(matched_alert_count)>0
+        ), queue AS (
+          SELECT site_id, camera_id, frame_key AS row_key, delivered_at, unread,
+            jsonb_build_object('siteId', site_id, 'cameraId', camera_id, 'frameKey', frame_key,
+              'siteName', (SELECT name FROM ${schema}.site WHERE id=frames.site_id),
+              'cameraName', (SELECT name FROM ${schema}.camera WHERE id=frames.camera_id),
+              'capturedAt', captured_at, 'unread', unread, 'findingCount', finding_count,
+              'cases', cases) || CASE WHEN $11::boolean
+                THEN jsonb_build_object('matchedAlertCount', matched_alert_count)
+                ELSE '{}'::jsonb END AS item
+          FROM frames
+          UNION ALL
+          SELECT a.site_id, NULL::uuid, 'alert:' || a.id::text, a.last_detected_at, false,
+            jsonb_build_object('alertId', a.id, 'siteId', a.site_id, 'siteName', s.name,
+              'status', a.status, 'alertType', a.alert_type, 'candidateSubtype', a.candidate_subtype,
+              'lastDetectedAt', a.last_detected_at)
+          FROM ${schema}.safety_alert a JOIN ${schema}.site s ON s.id=a.site_id
+          WHERE $11::boolean AND $7::text IS NULL AND $9::uuid IS NULL
+            AND a.site_id=ANY($2::uuid[]) AND ($3::uuid IS NULL OR a.site_id=$3)
+            AND ($10::text IS NULL OR a.status::text=$10)
+            AND ($12::text IS NULL OR a.alert_type::text=$12)
+            AND NOT EXISTS (SELECT 1 FROM recipient_cases r
+              WHERE r.site_id=a.site_id AND r.episode_id=a.episode_id)
         ), visible AS (
-          SELECT * FROM frames WHERE NOT $4::boolean OR unread
-          ORDER BY delivered_at DESC, site_id, camera_id, frame_key OFFSET $5 LIMIT $6
+          SELECT * FROM queue WHERE NOT $4::boolean OR unread
+          ORDER BY delivered_at DESC, site_id, camera_id, row_key OFFSET $5 LIMIT $6
         )
         SELECT
-          (SELECT count(*)::int FROM frames WHERE NOT $4::boolean OR unread) AS total,
+          (SELECT count(*)::int FROM queue WHERE NOT $4::boolean OR unread) AS total,
           (SELECT count(*)::int FROM frames WHERE unread) AS "unreadCount",
-          coalesce((SELECT jsonb_agg(jsonb_build_object(
-            'siteId', site_id, 'cameraId', camera_id, 'frameKey', frame_key,
-            'siteName', (SELECT name FROM ${schema}.site WHERE id=visible.site_id),
-            'cameraName', (SELECT name FROM ${schema}.camera WHERE id=visible.camera_id),
-            'capturedAt', captured_at, 'unread', unread, 'findingCount', finding_count,
-            'cases', cases) ORDER BY delivered_at DESC, site_id, camera_id, frame_key)
+          coalesce((SELECT jsonb_agg(item ORDER BY delivered_at DESC, site_id, camera_id, row_key)
           FROM visible), '[]'::jsonb) AS items`,
         [
           actor.userId,
@@ -308,6 +380,9 @@ export class SafetyEpisodeInboxService {
           options.frameKey ?? null,
           this.trackedEvidenceEnabled(),
           cameraId,
+          options.alertStatus ?? null,
+          options.includeUngrouped === 'true',
+          options.alertType ?? null,
         ],
       );
       if (!result) throw new Error('SAFETY_FRAME_INBOX_UNAVAILABLE');

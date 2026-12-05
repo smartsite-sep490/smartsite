@@ -35,17 +35,6 @@ export function sanitizeSameAppIncidentsHref(value: string | null | undefined): 
 }
 
 /**
- * Avoids a permanent hardcoded false switch: C02 route entry stays wired by default while
- * Backend PR #223 SAFETY_IDENTIFICATION_ENABLED governs live availability via scoped read responses.
- */
-export function isSafetyIdentificationRouteEnabled(override?: boolean): boolean {
-  if (typeof override === 'boolean') {
-    return override;
-  }
-  return import.meta.env.VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION !== 'false';
-}
-
-/**
  * Exact-observation identity card (/identity-card) stays disabled by default until the composed
  * Backend slice (PR #247 / 5af9e8f2) is deployed; never enable solely because the branch exists.
  */

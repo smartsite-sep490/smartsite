@@ -64,7 +64,10 @@ import {
 } from './camera-configuration-response';
 import {
   parseSafetyEpisodeReadCommand,
+  parseSafetyAlertInboxPage,
   parseSafetyFrameInboxPage,
+  safetyInboxAlertStatuses,
+  type SafetyAlertInboxPage,
   type SafetyFrameInboxOptions,
   type SafetyFrameInboxPage,
 } from '@smartsite/contracts/safety-episodes';
@@ -76,6 +79,8 @@ import type {
   SafetyEpisodeInboxOptions,
   SafetyEpisodeReadCommand,
   SafetyEpisodeReadResponse,
+  SafetyEpisodeReviewCommand,
+  SafetyEpisodeReviewResponse,
 } from '@smartsite/contracts';
 import type {
   CreateContractorRepresentativeCommand,
@@ -2539,13 +2544,32 @@ export class SmartSiteManagementClient {
     );
   }
 
+  reviewSafetyEpisode(
+    token: string,
+    siteId: string,
+    episodeId: string,
+    input: SafetyEpisodeReviewCommand,
+  ) {
+    return this.request<SafetyEpisodeReviewResponse>(
+      'POST',
+      `/sites/${pathId(siteId)}/safety-episodes/${pathId(episodeId)}/reviews`,
+      token,
+      input,
+    );
+  }
+
   async listSafetyEpisodeInbox(
     token: string,
     options: SafetyEpisodeInboxOptions = {},
     requestOptions?: RequestOptions,
   ): Promise<SafetyEpisodeInboxPage> {
     const query = new URLSearchParams();
-    for (const key of ['offset', 'limit', 'siteId', 'readStatus'] as const)
+    if (
+      options.alertStatus !== undefined &&
+      !safetyInboxAlertStatuses.includes(options.alertStatus)
+    )
+      throw new TypeError('Invalid episode inbox alert status');
+    for (const key of ['offset', 'limit', 'siteId', 'readStatus', 'alertStatus'] as const)
       if (options[key] !== undefined) query.set(key, String(options[key]));
     const recipientId = options.recipientId;
     if (
@@ -2581,12 +2605,32 @@ export class SmartSiteManagementClient {
     return page;
   }
 
+  listSafetyFrameInbox(
+    token: string,
+    options: SafetyFrameInboxOptions & { includeUngrouped: true },
+    requestOptions?: RequestOptions,
+  ): Promise<SafetyAlertInboxPage>;
+  listSafetyFrameInbox(
+    token: string,
+    options?: SafetyFrameInboxOptions,
+    requestOptions?: RequestOptions,
+  ): Promise<SafetyFrameInboxPage>;
   async listSafetyFrameInbox(
     token: string,
-    options: SafetyFrameInboxOptions = {},
+    options: SafetyFrameInboxOptions & { includeUngrouped?: true } = {},
     requestOptions?: RequestOptions,
-  ): Promise<SafetyFrameInboxPage> {
-    const keys = ['offset', 'limit', 'siteId', 'cameraId', 'readStatus', 'frameKey'] as const;
+  ): Promise<SafetyAlertInboxPage> {
+    const keys = [
+      'offset',
+      'limit',
+      'siteId',
+      'cameraId',
+      'readStatus',
+      'frameKey',
+      'alertStatus',
+      'alertType',
+      'includeUngrouped',
+    ] as const;
     if (
       !options ||
       typeof options !== 'object' ||
@@ -2600,6 +2644,11 @@ export class SmartSiteManagementClient {
       (options.limit !== undefined &&
         (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 100)) ||
       (options.readStatus !== undefined && !['ALL', 'UNREAD'].includes(options.readStatus)) ||
+      (options.alertStatus !== undefined &&
+        !safetyInboxAlertStatuses.includes(options.alertStatus)) ||
+      (options.alertType !== undefined &&
+        !['PPE_VIOLATION', 'RESTRICTED_ZONE_INTRUSION'].includes(options.alertType)) ||
+      (options.includeUngrouped !== undefined && options.includeUngrouped !== true) ||
       (options.frameKey !== undefined &&
         (typeof options.frameKey !== 'string' ||
           !options.frameKey.trim() ||
@@ -2626,18 +2675,26 @@ export class SmartSiteManagementClient {
       undefined,
       requestOptions,
     );
-    const page = parseSafetyFrameInboxPage(response);
+    const page = options.includeUngrouped
+      ? parseSafetyAlertInboxPage(response)
+      : parseSafetyFrameInboxPage(response);
     if (
       !page ||
       page.items.length > (options.limit ?? 20) ||
       page.items.some(
-        (frame) =>
-          (siteId !== undefined && frame.siteId !== siteId) ||
-          (cameraId !== undefined && frame.cameraId !== cameraId) ||
-          (options.frameKey !== undefined && frame.frameKey !== options.frameKey),
+        (item) =>
+          (siteId !== undefined && item.siteId !== siteId) ||
+          ('frameKey' in item
+            ? (cameraId !== undefined && item.cameraId !== cameraId) ||
+              (options.frameKey !== undefined && item.frameKey !== options.frameKey) ||
+              (options.readStatus === 'UNREAD' && !item.unread)
+            : cameraId !== undefined ||
+              options.frameKey !== undefined ||
+              options.readStatus === 'UNREAD' ||
+              (options.alertStatus !== undefined && item.status !== options.alertStatus) ||
+              (options.alertType !== undefined && item.alertType !== options.alertType)),
       ) ||
-      (options.readStatus === 'UNREAD' &&
-        (page.total !== page.unreadCount || page.items.some((frame) => !frame.unread)))
+      (options.readStatus === 'UNREAD' && page.total !== page.unreadCount)
     )
       throw new ApiError('invalid-response', 'Backend returned inconsistent frame inbox.');
     return page;

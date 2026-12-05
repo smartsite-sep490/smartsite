@@ -28,11 +28,28 @@ export function useIncidentOccurrence(p: WorkflowProps, alertIds: string[], enab
   });
   const now = () =>
     clock.data ? Date.parse(clock.data.now) + performance.now() - clock.data.received : NaN;
-  const alerts = sources.flatMap((q) => (q.data ? [q.data] : []));
-  const loading = clock.isPending || sources.some((q) => q.isPending);
+  const alerts = sources.flatMap((q, index) =>
+    q.data &&
+    q.data.id.toLowerCase() === alertIds[index]?.toLowerCase() &&
+    q.data.siteId.toLowerCase() === p.siteId.toLowerCase()
+      ? [q.data]
+      : [],
+  );
+  const loading = clock.isPending || sources.some((q) => q.isPending || q.isFetching);
   const error = clock.error ?? sources.find((q) => q.error)?.error;
+  const sourcesUnavailable = sources.some((query, index) => {
+    const alert = query.data;
+    return Boolean(
+      alert &&
+      (alert.id.toLowerCase() !== alertIds[index]?.toLowerCase() ||
+        alert.siteId.toLowerCase() !== p.siteId.toLowerCase() ||
+        alert.status !== 'CONFIRMED' ||
+        alert.incidentId),
+    );
+  });
   const validate = (form: FormData): FieldErrors => {
     if (!enabled) return {};
+    if (sourcesUnavailable) return { alertIds: tr('incidentCreate.sourcesChanged') };
     const values = alertIds.length
       ? alerts.map((a) => Date.parse(a.lastDetectedAt))
       : [Date.parse(String(form.get('occurredAt') ?? ''))];
@@ -48,5 +65,5 @@ export function useIncidentOccurrence(p: WorkflowProps, alertIds: string[], enab
       ? { occurredAt: tr('incidentCreate.futureTime') }
       : {};
   };
-  return { clock, sources, alerts, loading, error, validate, now };
+  return { clock, sources, alertIds, alerts, loading, error, sourcesUnavailable, validate, now };
 }

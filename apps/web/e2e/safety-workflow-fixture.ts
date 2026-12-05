@@ -184,6 +184,8 @@ export function createSafetyFixture() {
         });
       if (path === '/health') return response({ status: 'ok' });
       if (path === '/sites') return response({ items: [site], total: 1 });
+      if (path === '/me/safety-episode-inbox' || path === '/me/safety-episode-inbox/frames')
+        return response({ items: [], total: 0, unreadCount: 0 });
       if (path.endsWith('/safety-assignees'))
         return response({
           items: [{ id: repId, displayName: 'Đại diện nhà thầu kiểm thử' }],

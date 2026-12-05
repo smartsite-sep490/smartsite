@@ -188,8 +188,7 @@ beforeEach(async () => {
           ],
         };
       }
-      // Person 2 episode detail includes BOTH a PPE_VIOLATION and a RESTRICTED_ZONE_INTRUSION;
-      // FrameInboxSubjectRow must show PPE_VIOLATION ONLY under PPE findings!
+      // Person 2 has a PPE finding and a separate reviewable Zone alert.
       return {
         findings: [
           {
@@ -257,20 +256,25 @@ describe('Grouped Frame Inbox subject/PPE/Zone separation, evidence binding, 401
     // Whole-frame evidence is explicitly labeled Whole frame
     expect((await screen.findByTestId('frame-whole-frame-badge')).textContent).toBe('Whole frame');
 
-    // Person 2 PPE findings list excludes RESTRICTED_ZONE_INTRUSION so PPE count (1) matches PPE pills (1)
-    const row2 = await screen.findByTestId('frame-subject-row-2');
-    const ppeList2 = await within(row2).findByTestId('frame-subject-findings-2');
-    expect(within(ppeList2).getAllByRole('listitem')).toHaveLength(1);
-    expect(ppeList2.textContent).toContain('Possible missing safety vest');
-    expect(ppeList2.textContent).not.toContain('Unauthorized presence');
+    // Person 2 shows both reviewable findings with the PPE-only count of one.
+    fireEvent.click(screen.getByRole('button', { name: 'Person 2' }));
+    let row2 = await screen.findByTestId('frame-subject-row-2');
+    const findingList = await within(row2).findByTestId('frame-subject-findings-2');
+    expect(within(row2).getByTestId('frame-subject-ppe-count-2').textContent).toContain('1 PPE');
+    expect(within(findingList).getAllByRole('listitem')).toHaveLength(2);
+    expect(findingList.textContent).toContain('Possible missing safety vest');
+    expect(findingList.textContent).toContain('Unauthorized presence');
 
     // Person 3 has 0 PPE findings and UNAVAILABLE zone check, no fabricated crowd denominator (10)
+    fireEvent.click(screen.getByRole('button', { name: 'Person 3' }));
     const row3 = await screen.findByTestId('frame-subject-row-3');
     expect(row3.textContent).toContain('No PPE findings in this frame');
     expect(row3.querySelector('[data-zone-status="UNAVAILABLE"]')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/of 10\b|\/ 10\b/);
 
     // Viewing Person 2 crop requests SUBJECT strictly for Person 2's episodeId and personObservationIndex=1
+    fireEvent.click(screen.getByRole('button', { name: 'Person 2' }));
+    row2 = await screen.findByTestId('frame-subject-row-2');
     api.readTrackedEpisodeMedia.mockClear();
     fireEvent.click(within(row2).getByRole('button', { name: 'Show evidence for person 2' }));
     expect((await within(row2).findByTestId('subject-person-crop-badge-2')).textContent).toContain(

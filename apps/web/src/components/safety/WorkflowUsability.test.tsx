@@ -118,9 +118,12 @@ async function fillHandover() {
   });
   await within(dialog).findByRole('option', { name: 'Representative' });
   fireEvent.change(within(dialog).getByLabelText('Assignee'), { target: { value: repId } });
-  fireEvent.change(within(dialog).getByLabelText('Verification reason'), {
-    target: { value: 'Verified with contractor representative' },
-  });
+  fireEvent.change(
+    within(dialog).getByLabelText('Basis for confirming contractor responsibility'),
+    {
+      target: { value: 'Verified with contractor representative' },
+    },
+  );
   fireEvent.change(within(dialog).getByLabelText('Handling request'), {
     target: { value: 'Repair the barrier' },
   });
@@ -165,9 +168,12 @@ it('allows confirming responsibility without entering a handover', async () => {
   fireEvent.change(within(dialog).getByLabelText('Responsible contractor'), {
     target: { value: 'contractor-a' },
   });
-  fireEvent.change(within(dialog).getByLabelText('Verification reason'), {
-    target: { value: 'Confirmed owner' },
-  });
+  fireEvent.change(
+    within(dialog).getByLabelText('Basis for confirming contractor responsibility'),
+    {
+      target: { value: 'Confirmed owner' },
+    },
+  );
   const only = within(dialog).getByRole('button', { name: 'Only confirm responsibility' });
   fireEvent(
     only.closest('form')!,

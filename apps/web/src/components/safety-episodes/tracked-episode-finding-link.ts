@@ -1,10 +1,59 @@
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MAX_MULTI_ALERT_IDS = 100;
+export const MAX_MULTI_ALERT_IDS = 100;
 
 export interface EligibleFindingLike {
   alertId: string;
   status: string;
   incidentId?: string | null;
+}
+
+export type EpisodeFindingIneligibleReason =
+  | 'ALREADY_LINKED'
+  | 'PENDING_REVIEW'
+  | 'DISMISSED'
+  | 'CLOSED'
+  | 'LINK_STATUS_UNAVAILABLE'
+  | 'INVALID_STATUS';
+
+export type EpisodeFindingIncidentEligibility =
+  { eligible: true; alertId: string } | { eligible: false; reason: EpisodeFindingIneligibleReason };
+
+export function classifyEpisodeFindingForIncident(
+  finding: EligibleFindingLike,
+): EpisodeFindingIncidentEligibility {
+  const normalizedAlertId = finding.alertId.trim();
+  if (!normalizedAlertId) {
+    return { eligible: false, reason: 'INVALID_STATUS' };
+  }
+  if (finding.status === 'PENDING_REVIEW') {
+    return { eligible: false, reason: 'PENDING_REVIEW' };
+  }
+  if (finding.status === 'DISMISSED') {
+    return { eligible: false, reason: 'DISMISSED' };
+  }
+  if (finding.status === 'CLOSED') {
+    return { eligible: false, reason: 'CLOSED' };
+  }
+  if (finding.status !== 'CONFIRMED') {
+    return { eligible: false, reason: 'INVALID_STATUS' };
+  }
+  if (typeof finding.incidentId === 'string' && finding.incidentId.trim().length > 0) {
+    return { eligible: false, reason: 'ALREADY_LINKED' };
+  }
+  // Fail closed when incidentId is omitted (older Backend rollout window) or non-null.
+  if (finding.incidentId !== null) {
+    return { eligible: false, reason: 'LINK_STATUS_UNAVAILABLE' };
+  }
+  return { eligible: true, alertId: normalizedAlertId };
+}
+
+export function resolveSelectedEligibleAlertIds(
+  findings: readonly EligibleFindingLike[],
+  deselectedLowercaseIds: ReadonlySet<string>,
+): string[] {
+  return eligibleConfirmedAlertIds(findings).filter(
+    (id) => !deselectedLowercaseIds.has(id.toLowerCase()),
+  );
 }
 
 export function buildFindingReviewHref(siteId: string, alertId: string): string | null {

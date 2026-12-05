@@ -78,8 +78,15 @@ export function FramePhoto({
       frameKey,
       entry.episodeId,
       entry.source,
+      entry.frameEvidence,
     ],
     queryFn: async ({ signal }) => {
+      if (!entry.source && entry.frameEvidence) {
+        const { alertId, eventId, evidenceIndex } = entry.frameEvidence;
+        return client.getSafetyAlertEvidence(token, siteId, alertId, eventId, evidenceIndex, {
+          signal,
+        });
+      }
       if (!entry.source) throw new Error('Missing source');
       const { sha256, ...source } = entry.source;
       const response = await client.readTrackedEpisodeMedia(
@@ -94,13 +101,13 @@ export function FramePhoto({
       if (response?.representation && response.representation !== 'FRAME') {
         throw new Error('Mismatched media representation');
       }
-      return response;
+      return response.blob;
     },
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
   });
-  const activeBlob = photo.isError ? undefined : photo.data?.blob;
+  const activeBlob = photo.isError ? undefined : photo.data;
   const objectUrl = useBlobObjectUrl(activeBlob);
   const decodeFailed = Boolean(objectUrl && failedUrl === objectUrl);
   const unavailableKey = isMediaForbidden(photo.error)

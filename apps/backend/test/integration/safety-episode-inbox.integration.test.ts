@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { computeCanonicalPayloadHash } from '@smartsite/contracts';
+import { computeCanonicalPayloadHash, type SafetyAlertInboxPage } from '@smartsite/contracts';
 import { EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER } from '@smartsite/contracts/tracked-episode-frames';
 import { after, before, test } from 'node:test';
 import { ConfigService } from '@nestjs/config';
@@ -61,6 +61,130 @@ before(async () => {
   auth = module.get(AuthService);
   inbox = module.get(SafetyEpisodeInboxService);
   url = `${await app.getUrl()}/api/v1/me/safety-episode-inbox`;
+});
+
+test('one alerts queue paginates frame groups and ungrouped alerts without duplicating findings', async () => {
+  const f = await fixture();
+  const looseId = randomUUID();
+  const secondPpe = randomUUID();
+  await db.query(
+    `INSERT INTO safety_alert(id,site_id,alert_type,candidate_subtype,grouping_key,first_detected_at,last_detected_at)
+     VALUES($1::uuid,$2,'PPE_VIOLATION','PPE_HARD_HAT_MISSING',$1::text,now(),now())`,
+    [looseId, f.sites[0]],
+  );
+  await db.query(
+    `INSERT INTO safety_alert(id,site_id,episode_id,alert_type,candidate_subtype,grouping_key,first_detected_at,last_detected_at)
+     VALUES($1::uuid,$2,$3,'PPE_VIOLATION','PPE_SAFETY_VEST_MISSING',$1::text,now(),now())`,
+    [secondPpe, f.sites[0], f.episodes[0]],
+  );
+  const headers = { Authorization: `Bearer ${f.session.accessToken}` };
+  const path = `${url}/frames?includeUngrouped=true&siteId=${f.sites[0]}&limit=1&alertStatus=PENDING_REVIEW`;
+  const pages = [];
+  for (const offset of [0, 1]) {
+    const response = await fetch(`${path}&offset=${offset}`, { headers });
+    assert.equal(response.status, 200);
+    pages.push(await response.json());
+  }
+  assert.deepEqual(
+    pages.map((page) => page.total),
+    [2, 2],
+  );
+  const items = pages.flatMap((page) => page.items);
+  assert.equal(items.filter((item) => item.frameKey).length, 1);
+  assert.equal(items.find((item) => item.frameKey).matchedAlertCount, 2);
+  assert.deepEqual(
+    items.filter((item) => item.alertId).map((item) => item.alertId),
+    [looseId],
+  );
+  const unread = await fetch(`${path}&readStatus=UNREAD`, { headers });
+  assert.equal(unread.status, 200);
+  const unreadPage = await unread.json();
+  assert.equal(unreadPage.total, 1);
+  await db.query("UPDATE safety_alert SET status='CONFIRMED' WHERE id=$1", [secondPpe]);
+  const remaining = await (await fetch(`${path}&readStatus=UNREAD`, { headers })).json();
+  assert.equal(remaining.items[0].matchedAlertCount, 1);
+  await db.query("UPDATE safety_alert SET status='CONFIRMED' WHERE episode_id=$1", [f.episodes[0]]);
+  const standalone = await (await fetch(path, { headers })).json();
+  assert.equal(standalone.total, 1);
+  assert.equal(standalone.items[0].alertId, looseId);
+});
+
+test('one case review saves mixed decisions atomically and safely replays the request', async () => {
+  const f = await fixture();
+  const episodeId = f.episodes[0]!;
+  const [first]: { id: string }[] = await db.query(
+    'SELECT id FROM safety_alert WHERE episode_id=$1',
+    [episodeId],
+  );
+  const secondId = randomUUID();
+  await db.query(
+    `INSERT INTO safety_alert(id,site_id,episode_id,alert_type,candidate_subtype,grouping_key,first_detected_at,last_detected_at)
+     VALUES($1::uuid,$2,$3,'PPE_VIOLATION','PPE_SAFETY_VEST_MISSING',$1::text,now(),now())`,
+    [secondId, f.sites[0], episodeId],
+  );
+  const endpoint = `${url.split('/me/')[0]}/sites/${f.sites[0]}/safety-episodes/${episodeId}/reviews`;
+  const decisions = [
+    { alertId: first!.id, commandId: randomUUID(), expectedRevision: 0, targetStatus: 'CONFIRMED' },
+    { alertId: secondId, commandId: randomUUID(), expectedRevision: 0, targetStatus: 'DISMISSED' },
+  ].sort((left, right) => right.alertId.localeCompare(left.alertId));
+  const send = (items: unknown = decisions, path = endpoint) =>
+    fetch(path, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${f.session.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ reason: 'Verified in the same frame', decisions: items }),
+    });
+  const reviews = async () =>
+    (await db.query(
+      'SELECT alert_id,to_status FROM safety_alert_review WHERE alert_id=ANY($1) ORDER BY alert_id',
+      [[first!.id, secondId]],
+    )) as { alert_id: string; to_status: string }[];
+  assert.equal(
+    (await send([{ ...decisions[0]!, expectedRevision: 1 }, decisions[1]!])).status,
+    409,
+  );
+  assert.deepEqual(await reviews(), []);
+  const before: { status: string }[] = await db.query(
+    'SELECT status FROM safety_alert WHERE episode_id=$1',
+    [episodeId],
+  );
+  assert.deepEqual(
+    before.map(({ status }) => status),
+    ['PENDING_REVIEW', 'PENDING_REVIEW'],
+  );
+  assert.equal((await send([decisions[0]!, decisions[0]!])).status, 400);
+  assert.equal((await send([[]])).status, 400);
+  assert.equal(
+    (await send([decisions[0]!, { ...decisions[1]!, alertId: randomUUID() }])).status,
+    404,
+  );
+  const inaccessible = randomUUID();
+  assert.equal((await send(decisions, endpoint.replace(f.sites[0]!, inaccessible))).status, 403);
+  const saved = await send();
+  assert.equal(saved.status, 201);
+  const body = await saved.json();
+  assert.deepEqual(
+    body.findings,
+    decisions.map(({ alertId, targetStatus }) => ({
+      alertId,
+      status: targetStatus,
+      alertRevision: 1,
+      incidentId: null,
+    })),
+  );
+  const replay = await send(decisions, endpoint.replace(f.sites[0]!, f.sites[0]!.toUpperCase()));
+  assert.equal(replay.status, 201);
+  assert.deepEqual(await replay.json(), body);
+  assert.equal((await reviews()).length, 2);
+  const inboxResponse = await fetch(
+    `${url}/frames?siteId=${f.sites[0]}&alertStatus=PENDING_REVIEW`,
+    {
+      headers: { Authorization: `Bearer ${f.session.accessToken}` },
+    },
+  );
+  assert.equal((await inboxResponse.json()).total, 0);
 });
 
 test('episode detail returns only exact-subject findings and hash-bound evidence', async () => {
@@ -159,6 +283,24 @@ test('episode detail returns only exact-subject findings and hash-bound evidence
       { eventId: event, personObservationIndex: 0, evidenceIndex: 0, sha256, available: true },
     ]);
   assert.ok(!JSON.stringify(detail).includes('local://'));
+  await db.query(
+    'INSERT INTO safety_episode_recipient(id,episode_id,site_id,recipient_user_id) VALUES($1,$2,$3,$4)',
+    [randomUUID(), episode, f.sites[0], f.user],
+  );
+  const frameResponse = await fetch(`${url}/frames?includeUngrouped=true&siteId=${f.sites[0]}`, {
+    headers,
+  });
+  assert.equal(frameResponse.status, 200);
+  const inbox: SafetyAlertInboxPage = await frameResponse.json();
+  const frame = inbox.items.find(
+    (item) => 'frameKey' in item && item.frameKey === `event:${event}`,
+  );
+  assert.ok(frame && 'frameKey' in frame);
+  assert.deepEqual(frame.cases[0]?.frameEvidence, {
+    alertId: [...alerts].sort()[0],
+    eventId: event,
+    evidenceIndex: 0,
+  });
   const incident = randomUUID(),
     action = randomUUID(),
     resolution = randomUUID(),
@@ -422,6 +564,15 @@ test('frame inbox groups three flagged people among ten and six PPE findings, wi
   ).json();
   assert.equal(sitePage.total, 2);
   assert.equal(sitePage.items[0].cameraId, otherCamera);
+  await db.query("UPDATE safety_alert SET status='CONFIRMED' WHERE episode_id=$1", [f.episodes[0]]);
+  const matchingResponse = await fetch(
+    `${endpoint}?siteId=${f.sites[0]}&limit=1&alertStatus=CONFIRMED`,
+    { headers },
+  );
+  assert.equal(matchingResponse.status, 200);
+  const matchingPage = await matchingResponse.json();
+  assert.equal(matchingPage.total, 1);
+  assert.deepEqual(matchingPage.items[0].cases, frame.cases);
   const cameraPage = await (
     await fetch(`${endpoint}?siteId=${f.sites[0]}&cameraId=${anchor.camera_id}&limit=1`, {
       headers,
@@ -500,6 +651,29 @@ test('list/count/filter/read remain scoped to the current recipient and current 
   await assert.rejects(inbox.list(f.request(), { siteId: f.sites[0] }), status(403));
   await assert.rejects(inbox.read(f.request(), f.recipients[0]!, { seenRevision: 1 }), status(404));
   assert.equal((await inbox.list(f.request())).total, 1);
+});
+
+test('both inboxes filter alerts before pagination independently of read acknowledgement', async () => {
+  const f = await fixture();
+  await db.query("UPDATE safety_alert SET status='CONFIRMED' WHERE episode_id=$1", [f.episodes[0]]);
+  await inbox.read(f.request(), f.recipients[1]!, { seenRevision: 1 });
+  const filters = { alertStatus: 'PENDING_REVIEW', limit: '1' };
+  const people = await inbox.list(f.request(), filters);
+  const frames = await inbox.listFrames(f.request(), filters);
+  assert.equal(people.total, 1);
+  assert.equal(frames.total, 1);
+  assert.equal(people.items[0]?.episode.id, f.episodes[1]);
+  assert.equal(frames.items[0]?.cases[0]?.episodeId, f.episodes[1]);
+  assert.equal(people.items[0]?.unread, false);
+  assert.equal(frames.items[0]?.unread, false);
+  assert.equal((await inbox.listFrames(f.request(), { ...filters, offset: '1' })).items.length, 0);
+  assert.equal((await inbox.list(f.request(), { ...filters, offset: '1' })).items.length, 0);
+  assert.equal(
+    (await inbox.list(f.request(), { alertStatus: 'CONFIRMED' })).items[0]?.episode.id,
+    f.episodes[0],
+  );
+  await assert.rejects(inbox.list(f.request(), { alertStatus: 'UNREAD' }), status(400));
+  await assert.rejects(inbox.listFrames(f.request(), { alertStatus: 'UNREAD' }), status(400));
 });
 
 test('read preserves a newer unread revision, cannot move backwards and rejects future revisions', async () => {

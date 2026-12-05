@@ -1,4 +1,3 @@
-import { isSafetyIdentificationRouteEnabled } from '../safety-episodes/safetyUrlParams';
 import { registerSafetyTaskTourCatalog } from './safety-task-tour-catalog';
 
 registerSafetyTaskTourCatalog();
@@ -128,19 +127,17 @@ export const FRAME_INBOX_TOUR_STEPS: readonly SafetyTourStepSpec[] = [
     'frame-inbox-subject-status',
     'tour.frameInbox.subjectStatus',
   ),
-  stepSpec('frame-inbox-open-case', 'frame-inbox-open-case', 'tour.frameInbox.caseHandoff'),
+  stepSpec('frame-inbox-open-case', 'frame-inbox-open-case', 'tour.frameInbox.caseReview'),
 ];
 
 export interface FrameInboxTourStepOptions {
   hasFrames: boolean;
   hasExpandedSubject?: boolean;
-  enableIdentification?: boolean;
 }
 
 export function buildFrameInboxTourSteps(
   options: FrameInboxTourStepOptions,
 ): readonly SafetyTourStepSpec[] {
-  const c02Enabled = isSafetyIdentificationRouteEnabled(options.enableIdentification);
   return FRAME_INBOX_TOUR_STEPS.map((step) => {
     if (step.id === 'frame-inbox-card-summary') {
       return { ...step, isAllowed: () => options.hasFrames };
@@ -150,11 +147,8 @@ export function buildFrameInboxTourSteps(
       step.id === 'frame-inbox-subject-status' ||
       step.id === 'frame-inbox-open-case'
     ) {
-      const prefix =
-        step.id === 'frame-inbox-open-case' && !c02Enabled ? 'tour.frameInbox.caseReview' : null;
       return {
         ...step,
-        ...(prefix ? { titleKey: `${prefix}.title`, bodyKey: `${prefix}.body` } : {}),
         isAllowed: () => options.hasFrames && (options.hasExpandedSubject ?? true),
       };
     }

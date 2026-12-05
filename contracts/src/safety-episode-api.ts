@@ -40,6 +40,24 @@ export interface SafetyEpisodeFinding {
   evidenceRefs: SafetyEpisodeEvidenceRef[];
 }
 
+export const MAX_SAFETY_EPISODE_REVIEW_DECISIONS = 256;
+
+export interface SafetyEpisodeReviewCommand {
+  reason: string;
+  decisions: {
+    alertId: string;
+    commandId: string;
+    expectedRevision: number;
+    targetStatus: 'CONFIRMED' | 'DISMISSED';
+  }[];
+}
+
+export interface SafetyEpisodeReviewResponse {
+  findings: (Pick<SafetyEpisodeFinding, 'alertId' | 'status' | 'alertRevision'> & {
+    incidentId: string | null;
+  })[];
+}
+
 export interface SafetyEpisode extends SafetyEpisodeSummary {
   /** Exact-observation human decision, including CLEAR; technical candidates are not identity. */
   identityDecision: ObservationIdentityDecisionResponse | null;
@@ -59,12 +77,21 @@ export interface SafetyEpisodeListOptions {
 }
 export type SafetyEpisodePage = Page<SafetyEpisodeSummary>;
 
+export const safetyInboxAlertStatuses = [
+  'PENDING_REVIEW',
+  'NEEDS_MORE_EVIDENCE',
+  'CONFIRMED',
+  'DISMISSED',
+  'CLOSED',
+] as const satisfies readonly SafetyAlertStatus[];
+
 export interface SafetyEpisodeInboxOptions {
   offset?: number;
   limit?: number;
   siteId?: string;
   recipientId?: string;
   readStatus?: 'ALL' | 'UNREAD';
+  alertStatus?: SafetyAlertStatus;
 }
 
 export interface SafetyEpisodeInboxItem {
@@ -103,6 +130,8 @@ export interface SafetyFrameInboxPage {
     cameraName: string;
     capturedAt: string;
     unread: boolean;
+    /** Number of alerts matching the current review filters in the mixed queue. */
+    matchedAlertCount?: number;
     /** PPE findings only; Zone assessments are presented separately in cases[].zoneEntries. */
     findingCount: number;
     cases: Array<{
@@ -110,9 +139,11 @@ export interface SafetyFrameInboxPage {
       episodeId: string;
       /** PPE findings only, unlike the all-finding count in an episode detail. */
       findingCount: number;
+      hasZoneFinding?: boolean;
       unread: boolean;
       contentRevision: number;
       source: (TrackedEpisodeMediaSource & { sha256: string }) | null;
+      frameEvidence?: { alertId: string; eventId: string; evidenceIndex: number };
       zoneEntries: Array<{
         requestId: string;
         zoneId: string;
@@ -127,7 +158,58 @@ export interface SafetyFrameInboxPage {
 export type SafetyFrameInboxOptions = Omit<SafetyEpisodeInboxOptions, 'recipientId'> & {
   frameKey?: string;
   cameraId?: string;
+  alertType?: SafetyAlertType;
 };
+
+export interface SafetyUngroupedAlert {
+  alertId: string;
+  siteId: string;
+  siteName: string;
+  status: SafetyAlertStatus;
+  alertType: SafetyAlertType;
+  candidateSubtype: string;
+  lastDetectedAt: string;
+}
+
+export interface SafetyAlertInboxPage extends Omit<SafetyFrameInboxPage, 'items'> {
+  items: Array<SafetyFrameInboxPage['items'][number] | SafetyUngroupedAlert>;
+}
+
+export function parseSafetyAlertInboxPage(value: unknown): SafetyAlertInboxPage | null {
+  if (!value || typeof value !== 'object' || !('items' in value) || !Array.isArray(value.items))
+    return null;
+  const page = value as SafetyAlertInboxPage;
+  const frames = [];
+  const alertIds = new Set<string>();
+  for (const item of page.items) {
+    if (!item || typeof item !== 'object') return null;
+    if ('frameKey' in item) {
+      if ('alertId' in item) return null;
+      frames.push(item);
+    } else {
+      const isId = (id: unknown) =>
+        typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
+      if (
+        !isId(item.alertId) ||
+        !isId(item.siteId) ||
+        alertIds.has(item.alertId) ||
+        typeof item.siteName !== 'string' ||
+        !item.siteName.trim() ||
+        !safetyInboxAlertStatuses.includes(item.status) ||
+        !['PPE_VIOLATION', 'RESTRICTED_ZONE_INTRUSION'].includes(item.alertType) ||
+        typeof item.candidateSubtype !== 'string' ||
+        !item.candidateSubtype.trim() ||
+        typeof item.lastDetectedAt !== 'string' ||
+        !Number.isFinite(Date.parse(item.lastDetectedAt))
+      )
+        return null;
+      alertIds.add(item.alertId);
+    }
+  }
+  return page.items.length <= page.total && parseSafetyFrameInboxPage({ ...page, items: frames })
+    ? page
+    : null;
+}
 
 export function parseSafetyFrameInboxPage(value: unknown): SafetyFrameInboxPage | null {
   const object = (v: unknown): v is Record<string, unknown> =>
@@ -159,6 +241,7 @@ export function parseSafetyFrameInboxPage(value: unknown): SafetyFrameInboxPage 
         !text(frame.capturedAt) ||
         !Number.isFinite(Date.parse(frame.capturedAt)) ||
         typeof frame.unread !== 'boolean' ||
+        (frame.matchedAlertCount !== undefined && !integer(frame.matchedAlertCount, 1)) ||
         !integer(frame.findingCount) ||
         !Array.isArray(frame.cases) ||
         !frame.cases.length
@@ -179,6 +262,7 @@ export function parseSafetyFrameInboxPage(value: unknown): SafetyFrameInboxPage 
           recipients.has(entry.recipientId) ||
           episodes.has(entry.episodeId) ||
           !integer(entry.findingCount) ||
+          (entry.hasZoneFinding !== undefined && typeof entry.hasZoneFinding !== 'boolean') ||
           !integer(entry.contentRevision, 1) ||
           typeof entry.unread !== 'boolean' ||
           !Array.isArray(entry.zoneEntries)
@@ -198,6 +282,15 @@ export function parseSafetyFrameInboxPage(value: unknown): SafetyFrameInboxPage 
           )
             return null;
         }
+        if (
+          entry.frameEvidence !== undefined &&
+          (!object(entry.frameEvidence) ||
+            !id(entry.frameEvidence.alertId) ||
+            !id(entry.frameEvidence.eventId) ||
+            !integer(entry.frameEvidence.evidenceIndex) ||
+            entry.frameEvidence.evidenceIndex >= 256)
+        )
+          return null;
         const requests = new Set<string>();
         for (const zone of entry.zoneEntries) {
           if (

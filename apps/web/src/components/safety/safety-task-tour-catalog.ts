@@ -84,9 +84,6 @@ const SAFETY_TASK_TOUR_EN = {
   'tour.frameInbox.caseReview.title': 'Open Case & Return to Frame',
   'tour.frameInbox.caseReview.body':
     'Open a person’s case to inspect full episode evidence and findings, then use Back to this frame to return with your Site and Camera filters preserved.',
-  'tour.frameInbox.caseHandoff.title': 'Open Case, Request Identification & Return',
-  'tour.frameInbox.caseHandoff.body':
-    'Open a person’s case to inspect full episode evidence (and request Site Manager identification when enabled), then use Back to this frame to return with your Site and Camera filters preserved.',
 } as const;
 
 const SAFETY_TASK_TOUR_VI: Record<keyof typeof SAFETY_TASK_TOUR_EN, string> = {
@@ -170,9 +167,6 @@ const SAFETY_TASK_TOUR_VI: Record<keyof typeof SAFETY_TASK_TOUR_EN, string> = {
   'tour.frameInbox.caseReview.title': 'Mở Hồ sơ & Quay lại Khung hình',
   'tour.frameInbox.caseReview.body':
     'Mở hồ sơ của từng người để xem toàn bộ bằng chứng và phát hiện ca việc, rồi dùng liên kết Quay lại khung hình này để trở về mà vẫn giữ nguyên bộ lọc Công trường và Camera.',
-  'tour.frameInbox.caseHandoff.title': 'Mở Hồ sơ, Yêu cầu Xác minh & Quay lại',
-  'tour.frameInbox.caseHandoff.body':
-    'Mở hồ sơ của từng người để xem toàn bộ bằng chứng ca việc (và gửi yêu cầu Quản lý công trường xác minh danh tính khi tính năng được bật), rồi dùng liên kết Quay lại khung hình này để trở về mà vẫn giữ nguyên bộ lọc Công trường và Camera.',
 };
 
 export type SafetyTaskTourCatalogKey = keyof typeof SAFETY_TASK_TOUR_EN;
