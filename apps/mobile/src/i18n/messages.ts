@@ -63,6 +63,10 @@ export function notificationTitle(
 ): string {
   if (item.processingStatus && ['MISSING_ATTENDANCE', 'MISSING_CHECKOUT'].includes(item.event))
     return translate('notifications.workflowMissingTitle');
+  if (item.event.startsWith('CHECKLIST_')) {
+    const labelKey = `labels.${item.event}`;
+    if (i18n.exists(labelKey)) return translate(labelKey);
+  }
   const key = `notifications.${item.event}`;
   if (
     i18n.exists(key) &&
