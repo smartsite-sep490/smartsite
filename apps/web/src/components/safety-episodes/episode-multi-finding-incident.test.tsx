@@ -275,7 +275,6 @@ describe('Episode screens multi-finding Incident CTA (AC1, AC2, AC4)', () => {
             token="tok"
             scope="scope"
             episode={episode}
-            originRecipientId=""
             renderRevisionAction={() => null}
           />
         </MemoryRouter>
@@ -288,8 +287,8 @@ describe('Episode screens multi-finding Incident CTA (AC1, AC2, AC4)', () => {
   });
 });
 
-describe('ConfirmedAlerts multi-select prefill, stale exclusion, and descriptive labels (AC2-AC5)', () => {
-  it('prefills initialAlertIds, drops already-linked alerts, allows toggling another alert, and shows subtype in chip', async () => {
+describe('Incident sources and existing-incident alert selection', () => {
+  it('excludes linked alerts and labels the alerts selected for an existing incident', async () => {
     const items: SafetyAlertResponse[] = [
       {
         id: ALERT_1,
@@ -356,7 +355,6 @@ describe('ConfirmedAlerts multi-select prefill, stale exclusion, and descriptive
         incidentId: INCIDENT_ID,
       },
     ];
-    const onSelectionChange = vi.fn();
     const p: WorkflowProps = {
       apiUrl: 'https://api.example.test',
       scope: 'scope',
@@ -382,20 +380,13 @@ describe('ConfirmedAlerts multi-select prefill, stale exclusion, and descriptive
 
     const { container } = render(
       <QueryClientProvider client={createQueryClient()}>
-        <ConfirmedAlerts
-          p={p}
-          initialAlertIds={[ALERT_1, ALERT_2, ALERT_LINKED]}
-          onSelectionChange={onSelectionChange}
-        />
+        <ConfirmedAlerts p={p} />
       </QueryClientProvider>,
     );
 
-    await waitFor(() => {
-      const hidden = Array.from(
-        container.querySelectorAll<HTMLInputElement>('input[type="hidden"][name="alertIds"]'),
-      ).map((el) => el.value);
-      expect(hidden).toEqual([ALERT_1, ALERT_2]);
-    });
+    const available = await screen.findAllByRole<HTMLInputElement>('checkbox');
+    fireEvent.click(available[0]!);
+    fireEvent.click(available[1]!);
 
     // User can also select ALERT_3 (3rd unlinked checkbox) to combine multiple episodes/findings.
     const checkboxes = screen.getAllByRole<HTMLInputElement>('checkbox');
@@ -408,7 +399,11 @@ describe('ConfirmedAlerts multi-select prefill, stale exclusion, and descriptive
     expect(removeButtons.some((btn) => /hardhat/i.test(btn.textContent ?? ''))).toBe(true);
     expect(removeButtons.some((btn) => /vest/i.test(btn.textContent ?? ''))).toBe(true);
     fireEvent.click(checkboxes[2]!);
-    expect(onSelectionChange).toHaveBeenLastCalledWith([ALERT_1, ALERT_2, ALERT_3]);
+    expect(
+      Array.from(container.querySelectorAll<HTMLInputElement>('input[name="alertIds"]')).map(
+        (input) => input.value,
+      ),
+    ).toEqual([ALERT_1, ALERT_2, ALERT_3]);
   });
 
   it('AC2 & AC5: IncidentView opens Create dialog pre-selected for initialAlertIds and preserves legacy initialAlertId', async () => {

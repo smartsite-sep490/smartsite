@@ -30,7 +30,6 @@ import {
   safetyViewFromSearch,
   safetyViewHref,
 } from '../safety/safety-operations-navigation';
-import { isSafetyIdentificationRouteEnabled } from '../safety-episodes/safetyUrlParams';
 
 const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
@@ -218,9 +217,8 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
   );
   const incidentsMode = resolveSafetyIncidentsMode(searchParams, {
     hasOfficerInboxAccess,
-    identificationEnabled: isSafetyIdentificationRouteEnabled(),
   });
-  const operationsActive = activeTab === 'incidents' && incidentsMode !== 'identification';
+  const operationsActive = activeTab === 'incidents';
   const operationTabs = safetyOperationTabs.filter(
     (item) => item.view !== 'Alerts' || hasOfficerAlertView,
   );

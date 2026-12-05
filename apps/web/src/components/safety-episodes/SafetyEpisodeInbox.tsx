@@ -474,12 +474,6 @@ export function SafetyEpisodeInbox({
                     </span>
                     <span>{tSafety('episodes.emptyGuideStep2')}</span>
                   </li>
-                  <li className="flex items-start gap-2.5">
-                    <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-700 tabular-nums">
-                      3
-                    </span>
-                    <span>{tSafety('episodes.emptyGuideStep3')}</span>
-                  </li>
                 </ol>
               </div>
             )}
@@ -494,7 +488,6 @@ export function SafetyEpisodeInbox({
                 apiUrl={apiUrl}
                 siteId={selected.episode.siteId}
                 episodeId={selected.episode.id}
-                originRecipientId={selected.id}
                 returnToFrameHref={
                   recipientId && sameSafetyId(selected.id, recipientId)
                     ? safeReturnToFrameHref
@@ -521,7 +514,6 @@ export function SafetyEpisodeInbox({
                 token={session.accessToken}
                 scope={scope}
                 episode={visibleLocalEpisode}
-                originRecipientId={selected.id}
                 renderRevisionAction={() =>
                   revisionAction(
                     selected.id,

@@ -34,13 +34,6 @@ export function sanitizeSameAppIncidentsHref(value: string | null | undefined): 
   return SAFE_SAME_APP_INCIDENTS_HREF_RE.test(trimmed) ? trimmed : undefined;
 }
 
-export function isSafetyIdentificationRouteEnabled(override?: boolean): boolean {
-  if (typeof override === 'boolean') {
-    return override;
-  }
-  return import.meta.env.VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION === 'true';
-}
-
 /**
  * Exact-observation identity card (/identity-card) stays disabled by default until the composed
  * Backend slice (PR #247 / 5af9e8f2) is deployed; never enable solely because the branch exists.

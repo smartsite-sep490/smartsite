@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next';
 import { ApiError, type LoginResponse } from '@smartsite/api-client';
 import { IconChevronDown } from './components/icons';
 import {
-  isSafetyIdentificationRouteEnabled,
   matchCanonicalId,
   sameSafetyId,
   sanitizeSafetyFrameKey,
@@ -227,14 +226,10 @@ function ScopedFramePpeInbox({
     : siteItems;
   const unreadCount = query.data?.pages.at(-1)?.unreadCount ?? 0;
   const hasFrames = siteFrames.length > 0;
-  const c02Enabled = isSafetyIdentificationRouteEnabled();
   const isTourReady =
     !revoked && !query.isPending && (!query.isError || query.isFetchNextPageError);
   const tourScopeKey = `${scope}:${siteId ?? 'all'}:${cameraId ?? 'all'}:${frameKey ?? 'all'}:${unreadOnly ? 'unread' : 'all'}`;
-  const tourSteps = useMemo(
-    () => buildFrameInboxTourSteps({ hasFrames, enableIdentification: c02Enabled }),
-    [hasFrames, c02Enabled],
-  );
+  const tourSteps = useMemo(() => buildFrameInboxTourSteps({ hasFrames }), [hasFrames]);
   const allFramesParams = new URLSearchParams({
     tab: 'ppe-frames',
     ...(siteId ? { siteId } : {}),

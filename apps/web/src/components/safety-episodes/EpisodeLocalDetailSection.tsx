@@ -11,7 +11,6 @@ import './tracked-episode-workspace-catalog';
 import { IconHardHat } from '../icons';
 import { Badge, Button } from '../ui';
 import { EpisodeEvidence } from './EpisodeEvidence';
-import { EpisodeRequestIdentificationLink } from './EpisodeRequestIdentificationLink';
 import { EpisodeWorkflowLinks } from './EpisodeWorkflowLinks';
 import { SafetyInboxContext } from './safety-inbox-context';
 import {
@@ -275,7 +274,6 @@ export interface EpisodeLocalDetailSectionProps {
   episode: SafetyEpisode & {
     subject: Extract<SafetyEpisode['subject'], { kind: 'EVENT_LOCAL' }>;
   };
-  originRecipientId: string;
   renderRevisionAction: () => ReactNode;
 }
 
@@ -285,7 +283,6 @@ export function EpisodeLocalDetailSection({
   token,
   scope,
   episode,
-  originRecipientId,
   renderRevisionAction,
 }: EpisodeLocalDetailSectionProps) {
   const { t } = useTranslation();
@@ -449,14 +446,6 @@ export function EpisodeLocalDetailSection({
         episode={episode}
       />
       <EpisodeWorkflowLinks episode={episode} />
-      <EpisodeRequestIdentificationLink
-        siteId={episode.siteId}
-        episodeId={episode.id}
-        originRecipientId={originRecipientId}
-        client={client}
-        token={token}
-        scope={scope}
-      />
       <details className="text-sm text-slate-600">
         <summary className="cursor-pointer">{t('episodes.technical')}</summary>
         <dl className="mt-2 grid gap-2 break-all">

@@ -43,23 +43,12 @@ const en = {
   'frameInbox.subjectFindingsError': 'Could not load PPE findings for this person.',
   'frameInbox.markCaseRead': 'Mark case as read',
   'frameInbox.caseReviewHint': 'Open case to review saved evidence and findings',
-  'frameInbox.caseIdentificationHint':
-    'Open case to review saved evidence and findings (or request Site Manager identification when enabled)',
   ...ZONE_REASON_EN,
-  'episodes.requestIdentificationAction': 'Request identification',
-  'episodes.identificationUnavailableHint':
-    'Identification workflow is not yet enabled for this site.',
-  'episodes.identificationWorkspaceIntro': 'Coordinate identification for safety cases.',
-  'episodes.identificationWorkspaceNav': 'Identification requests',
-  'episodes.identificationWorkspaceLoading': 'Loading identification requests…',
-  'episodes.identificationBackToEpisode': 'Back to episode record',
   'episodes.emptyGuideHint':
     'Evidence photos stay closed until you pick a case so personal media is only opened on demand.',
   'episodes.emptyGuideStep1': 'Inspect verified JPEG evidence on demand for the selected subject.',
   'episodes.emptyGuideStep2':
     'Review each PPE or restricted-zone finding independently — marking read never resolves a violation.',
-  'episodes.emptyGuideStep3':
-    'Request Site Manager identification when a subject remains unknown and requires follow-up.',
   'trackedWorkspace.title': 'Tracked episode evidence',
   'trackedWorkspace.subtitle':
     'Original observation mappings and verified JPEG media for this tracked episode. Technical segment metadata never implies a Worker or team identity.',
@@ -135,16 +124,10 @@ const en = {
   'unifiedInbox.selectAtLeastOneFinding':
     'Select at least one confirmed finding to create an incident.',
   'unifiedInbox.createIncidentFromSelected': 'Create incident from selected findings ({{count}})',
-  'unifiedInbox.droppedLinkedSeed_one':
-    '{{count}} preselected finding was excluded because it is already linked to an incident.',
-  'unifiedInbox.droppedLinkedSeed_other':
-    '{{count}} preselected findings were excluded because they are already linked to an incident.',
   'unifiedInbox.droppedLinkedSelection_one':
     '{{count}} selected finding was excluded because it is no longer eligible (already linked, dismissed, or closed).',
   'unifiedInbox.droppedLinkedSelection_other':
     '{{count}} selected findings were excluded because they are no longer eligible (already linked, dismissed, or closed).',
-  'unifiedInbox.allSeededAlertsIneligible':
-    'All preselected findings are no longer eligible (already linked or closed). Select another confirmed alert below, or close and open New incident for a manual report.',
 };
 
 const vi: Record<keyof typeof en, string> = {
@@ -154,24 +137,13 @@ const vi: Record<keyof typeof en, string> = {
   'frameInbox.subjectFindingsError': 'Không tải được phát hiện PPE của người này.',
   'frameInbox.markCaseRead': 'Đánh dấu ca đã đọc',
   'frameInbox.caseReviewHint': 'Mở hồ sơ để xem bằng chứng và phát hiện đã lưu',
-  'frameInbox.caseIdentificationHint':
-    'Mở hồ sơ để xem bằng chứng và phát hiện đã lưu (hoặc gửi yêu cầu Quản lý xác minh khi tính năng bật)',
   ...ZONE_REASON_VI,
-  'episodes.requestIdentificationAction': 'Yêu cầu xác minh người',
-  'episodes.identificationUnavailableHint':
-    'Luồng xác minh danh tính hiện chưa được kích hoạt tại công trường này.',
-  'episodes.identificationWorkspaceIntro': 'Phối hợp xác minh người trong hồ sơ an toàn.',
-  'episodes.identificationWorkspaceNav': 'Yêu cầu xác minh',
-  'episodes.identificationWorkspaceLoading': 'Đang tải yêu cầu xác minh…',
-  'episodes.identificationBackToEpisode': 'Quay lại hồ sơ người',
   'episodes.emptyGuideHint':
     'Ảnh bằng chứng không tự mở sẵn — chỉ tải khi bạn chọn một hồ sơ cụ thể bên trái.',
   'episodes.emptyGuideStep1':
     'Mở xem ảnh JPEG gốc có kiểm tra mã băm cho từng lượt ghi nhận của chủ thể.',
   'episodes.emptyGuideStep2':
     'Duyệt riêng từng phát hiện PPE hoặc vùng hạn chế — đánh dấu đã đọc không đồng nghĩa đã xử lý.',
-  'episodes.emptyGuideStep3':
-    'Gửi yêu cầu xác minh danh tính tới Quản lý công trường khi cần đối chiếu nhân sự.',
   'trackedWorkspace.title': 'Bằng chứng hồ sơ theo dõi liên tiếp',
   'trackedWorkspace.subtitle':
     'Chuỗi hình ảnh JPEG gốc và các lần ghi nhận của cùng một lượt theo dõi camera. Mã phân đoạn kỹ thuật chỉ phục vụ gom nhóm hình ảnh, không xác định danh tính công nhân hay tổ đội.',
@@ -246,16 +218,10 @@ const vi: Record<keyof typeof en, string> = {
   'unifiedInbox.reasonInvalidStatus': 'Không đủ điều kiện tạo sự cố',
   'unifiedInbox.selectAtLeastOneFinding': 'Chọn ít nhất 1 phát hiện đã xác nhận để tạo sự cố.',
   'unifiedInbox.createIncidentFromSelected': 'Tạo sự cố từ các phát hiện đã chọn ({{count}})',
-  'unifiedInbox.droppedLinkedSeed_one':
-    'Đã tự loại {{count}} phát hiện chọn sẵn vì đã được gắn vào sự cố khác.',
-  'unifiedInbox.droppedLinkedSeed_other':
-    'Đã tự loại {{count}} phát hiện chọn sẵn vì đã được gắn vào sự cố khác.',
   'unifiedInbox.droppedLinkedSelection_one':
     'Đã tự loại {{count}} phát hiện vừa chọn vì không còn đủ điều kiện (đã gắn sự cố, bác bỏ hoặc đóng).',
   'unifiedInbox.droppedLinkedSelection_other':
     'Đã tự loại {{count}} phát hiện vừa chọn vì không còn đủ điều kiện (đã gắn sự cố, bác bỏ hoặc đóng).',
-  'unifiedInbox.allSeededAlertsIneligible':
-    'Tất cả phát hiện chọn sẵn không còn đủ điều kiện (đã gắn sự cố hoặc đã đóng). Hãy chọn cảnh báo xác nhận khác bên dưới hoặc đóng để tạo sự cố thủ công.',
 };
 
 if (!hasRegisteredFeatureKey('trackedWorkspace.title')) {

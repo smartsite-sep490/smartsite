@@ -11,7 +11,6 @@ import {
   IconClock,
   IconHardHat,
 } from './components/icons';
-import { isSafetyIdentificationRouteEnabled } from './components/safety-episodes/safetyUrlParams';
 import type { useManagementClient } from './features/auth/auth-session';
 import './frame-inbox-catalog';
 import { uiLocale } from './i18n';
@@ -74,7 +73,6 @@ export function FrameInboxCards({
   const [openFrame, setOpenFrame] = useState<FrameInboxItem>();
   const [openPersonCropIds, setOpenPersonCropIds] = useState<Record<string, boolean>>({});
   const [selectedFrameKeys, setSelectedFrameKeys] = useState<Record<string, boolean>>({});
-  const c02Enabled = isSafetyIdentificationRouteEnabled();
   const inbox = useContext(SafetyInboxContext);
   const frames = items.filter((item) => 'frameKey' in item);
   const inlineReview = inbox?.mode === 'frames' && !inbox.activeAlertId;
@@ -715,11 +713,7 @@ export function FrameInboxCards({
                           </div>
                           {!inlineReview && (
                             <p className="text-xs sm:text-[13px] leading-relaxed text-slate-600">
-                              {tSafety(
-                                c02Enabled
-                                  ? 'frameInbox.caseIdentificationHint'
-                                  : 'frameInbox.caseReviewHint',
-                              )}
+                              {tSafety('frameInbox.caseReviewHint')}
                             </p>
                           )}
                         </div>

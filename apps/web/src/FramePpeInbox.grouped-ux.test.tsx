@@ -531,8 +531,7 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
     );
   });
 
-  it('shows check-scope headcount note, neutral Identity: Unconfirmed pill, Manager C02 handoff cue, and human camera name on episode queue cards', async () => {
-    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
+  it('shows check-scope headcount note, neutral Identity: Unconfirmed pill, person review cue, and human camera name on episode queue cards', async () => {
     const gateFrame = makeThreeSubjectFrame();
     const person1 = gateFrame.cases[0]!;
     api.listSafetyFrameInbox.mockResolvedValue({
@@ -584,7 +583,7 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
         'Identity: Unconfirmed',
       );
       expect(screen.getByTestId(`frame-subject-handoff-hint-${n}`).textContent).toContain(
-        'request Site Manager identification when enabled',
+        'Open case to review saved evidence and findings',
       );
     }
 
@@ -713,7 +712,6 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
   });
 
   it('walks through all five rendered Frame Inbox tour anchors in EN/VI with keyboard Escape, Skip, Reset, and Done persistence', async () => {
-    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
     const frame = makeThreeSubjectFrame();
     frame.cases[0]!.zoneEntries = [
       {
@@ -811,12 +809,12 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
       await i18n.changeLanguage('en');
     });
 
-    // Step 5: Open case, request Site Manager identification when enabled, and return via Back to this frame
+    // Step 5: Open case, Open case to review saved evidence and findings, and return via Back to this frame
     fireEvent.click(screen.getByTestId('safety-task-tour-next'));
     tour = screen.getByTestId('safety-task-tour');
     expect(tour.getAttribute('data-tour-step')).toBe('frame-inbox-open-case');
     expect(tour.textContent).toContain('Step 5 of 5');
-    expect(tour.textContent).toMatch(/Site Manager identification when enabled/i);
+    expect(tour.textContent).toMatch(/full episode evidence and findings/i);
     expect(tour.textContent).toMatch(/Back to this frame/i);
 
     // Skip -> persists SKIPPED, shows Replay + Reset; Reset clears progress & restores invitation

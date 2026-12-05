@@ -282,7 +282,7 @@ it('Evidence switches the displayed object URL when the Blob changes', async () 
   expect(revoke).toHaveBeenCalledWith('blob:second');
   vi.unstubAllGlobals();
 });
-it('Confirmed alert picker removes an already linked navigation selection', async () => {
+it('Existing-incident alert picker excludes already linked alerts', async () => {
   const p = {
     ...props,
     user: { ...props.user, roleAssignments: [{ role: 'SAFETY_OFFICER' as const, siteId: 'site' }] },
@@ -316,7 +316,7 @@ it('Confirmed alert picker removes an already linked navigation selection', asyn
         chosen = new FormData(e.currentTarget).getAll('alertIds').map(String);
       }}
     >
-      <ConfirmedAlerts p={p} initialAlertId="linked" />
+      <ConfirmedAlerts p={p} />
       <button>Submit selection</button>
     </form>,
   );
@@ -692,7 +692,7 @@ it('Safety must confirm responsibility before assignment and unknown Worker rema
   fireEvent.change(await screen.findByLabelText('Responsible contractor'), {
     target: { value: 'contractor' },
   });
-  fireEvent.change(screen.getByLabelText('Verification reason'), {
+  fireEvent.change(screen.getByLabelText('Basis for confirming contractor responsibility'), {
     target: { value: 'Safety verified contractor; Worker unknown' },
   });
   const only = within(screen.getByRole('dialog')).getByRole('button', {
@@ -907,6 +907,13 @@ it('creates an alert Incident and its first scoped handover in one request', asy
     .mockRejectedValue(new ApiError('network', 'Response lost'));
   mount(<IncidentView {...props} user={user} initialAlertId="alert-a" />);
   const dialog = screen.getByRole('dialog');
+  await within(dialog).findByRole('option', { name: 'Contractor A' });
+  expect(props.client.listSafetyAlerts).not.toHaveBeenCalled();
+  // The list toolbar loads its assignee filter; the create form must not add a query.
+  expect(assignees).toHaveBeenCalledTimes(1);
+  expect(assignees.mock.calls[0]?.[3]).not.toHaveProperty('contractorId');
+  expect(within(dialog).getByLabelText('Assignee')).toHaveProperty('disabled', true);
+  expect(within(dialog).queryByRole('checkbox')).toBeNull();
   fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'PPE violation' } });
   fireEvent.change(within(dialog).getByLabelText('Description'), {
     target: { value: 'Missing hard hat' },
@@ -923,9 +930,12 @@ it('creates an alert Incident and its first scoped handover in one request', asy
   expect((within(dialog).getByLabelText('Assignee') as HTMLSelectElement).value).toBe('');
   await within(dialog).findByRole('option', { name: 'Representative A' });
   fireEvent.change(within(dialog).getByLabelText('Assignee'), { target: { value: 'rep' } });
-  fireEvent.change(within(dialog).getByLabelText('Verification reason'), {
-    target: { value: 'Contractor confirmed on site' },
-  });
+  fireEvent.change(
+    within(dialog).getByLabelText('Basis for confirming contractor responsibility'),
+    {
+      target: { value: 'Contractor confirmed on site' },
+    },
+  );
   fireEvent.change(within(dialog).getByLabelText('Handling request'), {
     target: { value: 'Provide proper PPE' },
   });

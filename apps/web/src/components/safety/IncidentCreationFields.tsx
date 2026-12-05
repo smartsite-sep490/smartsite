@@ -29,6 +29,14 @@ export function IncidentOccurrenceFields({
   const validSourceTimes = sourceTimes.length > 0 && sourceTimes.every(Number.isFinite);
   return (
     <>
+      {source.alertIds.map((id) => (
+        <input key={id} type="hidden" name="alertIds" value={id} />
+      ))}
+      {source.sourcesUnavailable && (
+        <p role="alert" data-testid="incident-sources-changed" className="text-sm text-rose-800">
+          {tr('incidentCreate.sourcesChanged')}
+        </p>
+      )}
       <RequestError
         error={source.error}
         retry={() => {

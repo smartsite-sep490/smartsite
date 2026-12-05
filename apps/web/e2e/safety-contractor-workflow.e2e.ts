@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { createSafetyFixture, siteId } from './safety-workflow-fixture';
+import { createSafetyFixture, siteId, contractorId, repId } from './safety-workflow-fixture';
 
 for (const width of [1366, 390])
   test(`field validation and operation toast in the incident dialog at ${width}`, async ({
@@ -446,6 +446,12 @@ for (const width of [1366, 390]) {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await install(page, fixture, 'vi');
+    await page.route('**/safety-server-time', (route) =>
+      route.fulfill({
+        json: { now: '2026-12-05T12:00:00Z' },
+        headers: { 'access-control-allow-origin': 'http://127.0.0.1:5181' },
+      }),
+    );
     const cors = { 'access-control-allow-origin': 'http://127.0.0.1:5181' };
     await page.route('**/me/safety-episode-inbox/frames?**', async (route) => {
       if (route.request().method() !== 'GET') return route.fallback();
@@ -597,7 +603,40 @@ for (const width of [1366, 390]) {
     await expect(page).toHaveURL(
       (url) => url.searchParams.get('alertIds') === (mixed ? alert.id : `${alert.id},${vest.id}`),
     );
-    await expect(page.locator('dialog[open]')).toBeVisible();
+    const dialog = page.locator('dialog[open]');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('region', { name: 'Các phát hiện đã chọn' })).toHaveCount(0);
+    await expect(dialog.getByRole('img')).toHaveCount(0);
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+    await expect(dialog.getByLabel('Người được giao', { exact: true })).toBeDisabled();
+    expect(fixture.requests.some(({ path }) => path.endsWith('/safety-alerts'))).toBe(false);
+    await page.screenshot({ path: info.outputPath(`selected-source-form-${width}.png`) });
+    await dialog.getByLabel('Tiêu đề', { exact: true }).fill('Xử lý thiếu bảo hộ trong cùng ca');
+    await dialog.getByLabel('Mô tả', { exact: true }).fill('Đã đối chiếu ảnh của nhóm cảnh báo.');
+    await dialog
+      .getByLabel('Nhà thầu chịu trách nhiệm', { exact: true })
+      .selectOption(contractorId);
+    await dialog
+      .getByLabel('Căn cứ xác nhận nhà thầu chịu trách nhiệm', { exact: true })
+      .fill('Đại diện xác nhận người thuộc đội nhà thầu.');
+    await dialog.getByLabel('Người được giao', { exact: true }).selectOption(repId);
+    await dialog
+      .getByLabel('Yêu cầu xử lý', { exact: true })
+      .fill('Bổ sung đầy đủ bảo hộ trước khi tiếp tục.');
+    await dialog.getByRole('button', { name: 'Tạo sự cố', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    const created = fixture.requests.filter(
+      (r) => r.method === 'POST' && r.path.endsWith('/incidents'),
+    );
+    expect(created).toHaveLength(1);
+    expect(created[0]!.body).toMatchObject({
+      alertIds: mixed ? [alert.id] : [alert.id, vest.id],
+      contractorId,
+      initialAction: { assignedTo: repId },
+    });
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.get('incidentId') === fixture.incidents[0]!.id,
+    );
 
     await page.goto(`/incidents?siteId=${siteId}&tab=identification`);
     await expect(heading).toBeVisible();
@@ -650,7 +689,7 @@ test('manual incident selection updates the URL and Back restores the linked han
 });
 
 for (const width of [1366, 390])
-  test('long incident form keeps its submit visible at ' + width, async ({ page }, info) => {
+  test('incident form keeps its submit visible at ' + width, async ({ page }, info) => {
     const fixture = createSafetyFixture();
     await install(page, fixture);
     await page.setViewportSize({ width, height: width === 390 ? 844 : 768 });
@@ -668,13 +707,10 @@ for (const width of [1366, 390])
       }),
     ).toBe(true);
     const fields = dialog.locator('fieldset > div > div').first();
-    expect(await fields.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     await dialog
       .getByRole('textbox', { name: 'Title', exact: true })
       .fill('Keep this synthetic draft');
-    await dialog
-      .getByRole('textbox', { name: 'Occurred at (local time)', exact: true })
-      .fill('2026-11-22T08:00');
+    await dialog.getByLabel('Occurred at', { exact: true }).fill('2026-11-22T08:00');
     await fields.evaluate((el) => el.scrollTo(0, el.scrollHeight));
     await expect(submit).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -768,7 +804,7 @@ test('Safety confirms responsibility alone without filling assignment fields', a
     .getByRole('option', { name: 'Nhà thầu kiểm thử Đông Phú', exact: true })
     .click();
   await dialog
-    .getByLabel('Verification reason', { exact: true })
+    .getByLabel('Basis for confirming contractor responsibility', { exact: true })
     .fill('Confirmed with site representative');
   await dialog.getByRole('button', { name: 'Only confirm responsibility', exact: true }).click();
   await expect(dialog).not.toBeVisible();
@@ -813,7 +849,7 @@ test('Safety keeps a partial handover open and retries assignment only', async (
     .getByRole('option', { name: 'Nhà thầu kiểm thử Đông Phú', exact: true })
     .click();
   await dialog
-    .getByLabel('Verification reason', { exact: true })
+    .getByLabel('Basis for confirming contractor responsibility', { exact: true })
     .fill('Verified responsibility with representative');
   await dialog.locator('[data-value="Choose a contractor representative"]').click();
   await page

@@ -311,55 +311,47 @@ describe('Unified Safety Inbox route resolution & pure eligibility rules', () =>
     expect(
       resolveSafetyIncidentsMode(new URLSearchParams(''), {
         hasOfficerInboxAccess: true,
-        identificationEnabled: true,
       }),
     ).toBe('frames');
     expect(
       resolveSafetyIncidentsMode(new URLSearchParams('tab=alerts'), {
         hasOfficerInboxAccess: true,
-        identificationEnabled: true,
       }),
     ).toBe('frames');
     expect(
       resolveSafetyIncidentsMode(new URLSearchParams(`siteId=${SITE_RIVERSIDE}`), {
         hasOfficerInboxAccess: true,
-        identificationEnabled: true,
       }),
     ).toBe('frames');
     expect(
       resolveSafetyIncidentsMode(
         new URLSearchParams(`siteId=${SITE_RIVERSIDE}&alertId=${ALERT_HAT}&tab=alerts`),
-        { hasOfficerInboxAccess: true, identificationEnabled: true },
+        { hasOfficerInboxAccess: true },
       ),
     ).toBe('frames');
     expect(
       resolveSafetyIncidentsMode(new URLSearchParams('tab=alerts&inboxView=legacy'), {
         hasOfficerInboxAccess: true,
-        identificationEnabled: true,
       }),
     ).toBe('frames');
     expect(
       resolveSafetyIncidentsMode(new URLSearchParams('tab=episodes'), {
         hasOfficerInboxAccess: true,
-        identificationEnabled: true,
       }),
     ).toBe('episodes');
     expect(
       resolveSafetyIncidentsMode(new URLSearchParams(`tab=incidents&alertIds=${ALERT_HAT}`), {
         hasOfficerInboxAccess: true,
-        identificationEnabled: true,
       }),
     ).toBe('operations');
     expect(
       resolveSafetyIncidentsMode(new URLSearchParams('tab=checklists'), {
         hasOfficerInboxAccess: true,
-        identificationEnabled: true,
       }),
     ).toBe('operations');
     expect(
       resolveSafetyIncidentsMode(new URLSearchParams(''), {
         hasOfficerInboxAccess: false,
-        identificationEnabled: true,
       }),
     ).toBe('operations');
   });
@@ -932,8 +924,7 @@ describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy de
     expect(screen.queryByTestId('safety-inbox-switcher-bar')).toBeNull();
   });
 
-  it('keeps Site Manager scoped out of officer inbox while retaining Checklists and C02 identification access', async () => {
-    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
+  it('keeps Site Manager scoped out of officer inbox while retaining Checklists and removing identification requests', async () => {
     const manager = makeManagerSession();
     renderUnifiedShell(`/incidents?siteId=${SITE_RIVERSIDE}`, manager);
 
@@ -942,7 +933,7 @@ describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy de
     });
     expect(mockClient.listSafetyFrameInbox).not.toHaveBeenCalled();
     expect(screen.queryByTestId('safety-inbox-switcher-bar')).toBeNull();
-    expect(screen.getByRole('link', { name: 'Yêu cầu xác minh' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Yêu cầu xác minh' })).toBeNull();
   });
 
   it('denies a foreign siteId cleanly without leaking frames or legacy alert counts across sites', async () => {
@@ -1357,7 +1348,6 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
             token={authState.accessToken}
             scope="scope-local"
             episode={localEpisode}
-            originRecipientId=""
             renderRevisionAction={() => null}
           />
         </MemoryRouter>
@@ -1380,14 +1370,15 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
   it('submits ONE createIncident request with both helmet+vest alertIds, blocks duplicate submit, and handles 409 conflict by refreshing stale alerts', async () => {
     const hatAlert = makeAlert(ALERT_HAT, 'NO_HARDHAT', 'CONFIRMED', null);
     const vestAlert = makeAlert(ALERT_VEST, 'NO_VEST', 'CONFIRMED', null);
-    let vestLinkedNow = false;
-    mockClient.listSafetyAlerts.mockImplementation(async () => ({
-      items: [
-        hatAlert,
-        vestLinkedNow ? { ...vestAlert, incidentId: INCIDENT_EXISTING } : vestAlert,
-      ],
-      total: 2,
-    }));
+    mockClient.getSafetyAlert.mockImplementation(
+      async (_token: string, _site: string, id: string) => ({
+        ...(id === ALERT_HAT ? hatAlert : vestAlert),
+        detections: [],
+        detectionsTotal: 0,
+        reviews: [],
+        reviewsTotal: 0,
+      }),
+    );
 
     let resolveFirstSubmit!: (value: unknown) => void;
     let attempt = 0;
@@ -1484,26 +1475,26 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
       alertIds: [ALERT_HAT, ALERT_VEST],
     });
 
-    // Simulate server 409 conflict because ALERT_VEST was linked concurrently -> refreshes confirmed alerts and drops ALERT_VEST!
-    vestLinkedNow = true;
+    mockClient.getSafetyAlert.mockImplementation(
+      async (_token: string, _site: string, id: string) => ({
+        ...(id === ALERT_HAT ? hatAlert : { ...vestAlert, incidentId: INCIDENT_EXISTING }),
+        detections: [],
+        detectionsTotal: 0,
+        reviews: [],
+        reviewsTotal: 0,
+      }),
+    );
     await act(async () => {
       resolveFirstSubmit(new ApiError('http', 'Alert already linked to another incident', 409));
     });
-
-    await waitFor(() => {
-      const hidden = Array.from(
-        container.querySelectorAll<HTMLInputElement>('input[type="hidden"][name="alertIds"]'),
-      ).map((el) => el.value);
-      expect(hidden).toEqual([ALERT_HAT]);
-    });
-    expect(await screen.findByTestId('confirmed-alerts-dropped-linked-notice')).toBeTruthy();
-
-    // Retry submit now succeeds with the remaining eligible alertId only
+    expect(await screen.findByTestId('incident-sources-changed')).toBeTruthy();
+    expect(
+      Array.from(form.querySelectorAll<HTMLInputElement>('input[name="alertIds"]')).map(
+        (el) => el.value,
+      ),
+    ).toEqual([ALERT_HAT, ALERT_VEST]);
     fireEvent.submit(form);
-    await waitFor(() => expect(mockClient.createIncident).toHaveBeenCalledTimes(2));
-    expect(mockClient.createIncident.mock.calls[1]?.[2]).toMatchObject({
-      alertIds: [ALERT_HAT],
-    });
+    expect(mockClient.createIncident).toHaveBeenCalledTimes(1);
   });
 
   it('creates an incident from a confirmed alert opened through an old deep link', async () => {
@@ -1618,7 +1609,7 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
     });
   });
 
-  it('strips alertIds from URL when seeded dialog closes, and drops off-page dismissed/linked seed on 409 blocking silent manual fallback (P1-4, P2-3)', async () => {
+  it('strips alertIds from URL when seeded dialog closes, and blocks changed sources on 409 without altering the selected group (P1-4, P2-3)', async () => {
     const hatAlert = makeAlert(ALERT_HAT, 'NO_HARDHAT', 'CONFIRMED', null);
     const vestAlert = makeAlert(ALERT_VEST, 'NO_VEST', 'CONFIRMED', null);
     mockClient.listSafetyAlerts.mockResolvedValue({ items: [], total: 0 });
@@ -1678,7 +1669,7 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
       rejectFirst(new ApiError('http', 'Conflict', 409));
     });
 
-    expect(await screen.findByTestId('incident-all-seeded-alerts-dropped')).toBeTruthy();
+    expect(await screen.findByTestId('incident-sources-changed')).toBeTruthy();
     const submitBtn = within(form).getByRole('button', { name: 'Tạo sự cố' }) as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(true);
     fireEvent.submit(form);
@@ -1775,7 +1766,6 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
     expect(
       resolveSafetyIncidentsMode(new URLSearchParams('alertId='), {
         hasOfficerInboxAccess: true,
-        identificationEnabled: true,
       }),
     ).toBe('frames');
 

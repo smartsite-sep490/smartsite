@@ -2,7 +2,6 @@ import { FormField } from '../ui/FormField';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { translate as tr } from '../../i18n';
 import { useTranslation } from 'react-i18next';
-import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import '../safety-episodes/tracked-episode-workspace-catalog';
 import { IncidentOccurrenceFields } from './IncidentCreationFields';
 import { useIncidentOccurrence } from './use-incident-occurrence';
@@ -23,7 +22,7 @@ import {
   useWorkflowCommand,
   useWorkflowTarget,
 } from './safety-workflow';
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@smartsite/api-client';
@@ -152,7 +151,6 @@ const titles = {
 };
 export function IncidentView(p: IncidentViewProps) {
   useTranslation();
-  const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const cache = useQueryClient();
 
   const safety = hasRole(p, 'SAFETY_OFFICER'),
@@ -160,18 +158,9 @@ export function IncidentView(p: IncidentViewProps) {
   const [resultFile, setResultFile] = useState<File>();
   const [initialFile, setInitialFile] = useState<File>();
   const [handoverPending, setHandoverPending] = useState(false);
-  const [allSeededAlertsDropped, setAllSeededAlertsDropped] = useState(false);
   const incomingCreateAlerts = resolveInitialCreateAlerts(p.initialAlertId, p.initialAlertIds);
   const incomingCreateAlertsKey = incomingCreateAlerts.join(',');
-  const [createSeedAlerts, setCreateSeedAlerts] = useState<string[]>(incomingCreateAlerts);
   const [createAlertIds, setCreateAlertIds] = useState<string[]>(incomingCreateAlerts);
-  const chooseAlerts = useCallback(
-    (selected: string[]) => {
-      setCreateAlertIds(selected);
-      if (selected.length) setInitialFile(undefined);
-    },
-    [setCreateAlertIds, setInitialFile],
-  );
   const [selected, setSelected] = useState(p.initialIncidentId ?? ''),
     [status, setStatus] = useState(''),
     [assignedTo, setAssignedTo] = useState(''),
@@ -186,8 +175,6 @@ export function IncidentView(p: IncidentViewProps) {
     setPreviousIncomingCreateAlertsKey(incomingCreateAlertsKey);
     if (incomingCreateAlerts.length > 0) {
       setInitialFile(undefined);
-      setAllSeededAlertsDropped(false);
-      setCreateSeedAlerts(incomingCreateAlerts);
       setCreateAlertIds(incomingCreateAlerts);
       setEditor({ op: 'create' });
     }
@@ -246,8 +233,6 @@ export function IncidentView(p: IncidentViewProps) {
     setResultFile(undefined);
     if (next.op === 'create') {
       setInitialFile(undefined);
-      setAllSeededAlertsDropped(false);
-      setCreateSeedAlerts([]);
       setCreateAlertIds([]);
     }
     setEditor(next);
@@ -367,15 +352,10 @@ export function IncidentView(p: IncidentViewProps) {
               s.id === editor.submissionId && s.status === 'PENDING' && s.submittedBy !== p.user.id,
           )
         : false);
-  const blockedByDroppedSeed =
-    editor?.op === 'create' &&
-    createSeedAlerts.length > 0 &&
-    allSeededAlertsDropped &&
-    createAlertIds.length === 0;
   const editorDisabled =
     editorBlocked ||
     (editor?.op === 'create'
-      ? occurrence.loading || !!occurrence.error || blockedByDroppedSeed
+      ? occurrence.loading || !!occurrence.error || occurrence.sourcesUnavailable
       : detail.isFetching || detail.isError);
   const currentIncidentId = current?.id;
   useEffect(() => {
@@ -861,7 +841,6 @@ export function IncidentView(p: IncidentViewProps) {
           onClose={() => {
             setEditor(undefined);
             setResultFile(undefined);
-            setAllSeededAlertsDropped(false);
             p.onSourceConsumed?.();
           }}
           error={
@@ -909,8 +888,8 @@ export function IncidentView(p: IncidentViewProps) {
                       ? {}
                       : { occurredAt: new Date(text(form, 'occurredAt')).toISOString() }),
                     zoneId: text(form, 'zoneId') || null,
-                    alertIds: ids(form, 'alertIds'),
-                    ...(ids(form, 'alertIds').length
+                    alertIds: createAlertIds,
+                    ...(createAlertIds.length
                       ? {
                           contractorId: text(form, 'contractorId'),
                           workerIds: ids(form, 'workerIds'),
@@ -932,15 +911,17 @@ export function IncidentView(p: IncidentViewProps) {
                       setEditor(undefined);
                       setResultFile(undefined);
                       setInitialFile(undefined);
-                      setAllSeededAlertsDropped(false);
                       p.onSourceConsumed?.(resource.id);
                     },
                     onConflict: () => {
                       void cache.invalidateQueries({
-                        queryKey: ['safety-workflow', p.apiUrl, p.scope, p.siteId, 'confirmed-alerts'],
-                      });
-                      void cache.invalidateQueries({
-                        queryKey: ['safety-workflow', p.apiUrl, p.scope, p.siteId, 'occurrence-source'],
+                        queryKey: [
+                          'safety-workflow',
+                          p.apiUrl,
+                          p.scope,
+                          p.siteId,
+                          'occurrence-source',
+                        ],
                       });
                     },
                     run: (commandId, signal) =>
@@ -993,7 +974,13 @@ export function IncidentView(p: IncidentViewProps) {
                     undefined,
                     () => {
                       void cache.invalidateQueries({
-                        queryKey: ['safety-workflow', p.apiUrl, p.scope, p.siteId, 'confirmed-alerts'],
+                        queryKey: [
+                          'safety-workflow',
+                          p.apiUrl,
+                          p.scope,
+                          p.siteId,
+                          'confirmed-alerts',
+                        ],
                       });
                       void detail.refetch();
                     },
@@ -1055,30 +1042,7 @@ export function IncidentView(p: IncidentViewProps) {
                       onFileChange={setInitialFile}
                     />
                   )}
-                  <ConfirmedAlerts
-                    key={createSeedAlerts.join(',')}
-                    p={p}
-                    mode="create"
-                    initialAlertIds={createSeedAlerts}
-                    inspectedAlerts={occurrence.alerts}
-                    onSelectionChange={chooseAlerts}
-                    onAllSeededDroppedChange={setAllSeededAlertsDropped}
-                  />
-                  {blockedByDroppedSeed && (
-                    <p
-                      role="alert"
-                      data-testid="incident-all-seeded-alerts-dropped"
-                      className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-900"
-                    >
-                      {tSafety('unifiedInbox.allSeededAlertsIneligible')}
-                    </p>
-                  )}
                   {createAlertIds.length > 0 && <ResponsibilityFields p={p} handover creating />}
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    {tr(
-                      'incident_view.select_no_alerts_for_a_manual_incident_source_evidence_and_review_history_stay_int',
-                    )}
-                  </p>
                 </>
               )}
               {(editor.op === 'responsibility' || editor.op === 'correct-responsibility') &&
@@ -1110,7 +1074,7 @@ export function IncidentView(p: IncidentViewProps) {
                   </p>
                 </>
               )}
-              {editor.op === 'link' && <ConfirmedAlerts p={p} mode="link" />}
+              {editor.op === 'link' && <ConfirmedAlerts p={p} />}
               {(editor.op === 'assign' || editor.op === 'reopen') && (
                 <>
                   {editor.op === 'reopen' && (
@@ -1812,8 +1776,9 @@ function ResponsibilityFields({
           label={
             handover && !creating
               ? tr('common.correction_reason')
-              : tr('common.verification_reason')
+              : tr('incidentCreate.responsibilityReason')
           }
+          hint={tr('incidentCreate.responsibilityHint')}
           type="textarea"
           required
           maxLength={2000}
@@ -1826,6 +1791,7 @@ function ResponsibilityFields({
             p={p}
             role="CONTRACTOR_REPRESENTATIVE"
             contractorId={contractorId || undefined}
+            disabled={!contractorId}
           />
           <Field
             name={creating ? 'actionDescription' : 'description'}
@@ -1843,11 +1809,6 @@ function ResponsibilityFields({
           )}
         </fieldset>
       )}
-      <p className="text-sm">
-        {tr(
-          'incident_view.explain_how_you_confirmed_the_contractor_and_any_worker_identity_do_not_infer_the',
-        )}
-      </p>
     </>
   );
 }

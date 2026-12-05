@@ -19,7 +19,6 @@ import {
   photo,
 } from './safety-workflow';
 import {
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -28,7 +27,7 @@ import {
   type PropsWithChildren,
 } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { type SafetyAlertResponse, type SafetyAuditResponse } from '@smartsite/api-client';
+import { type SafetyAuditResponse } from '@smartsite/api-client';
 export function Field({
   name,
   label: caption,
@@ -38,6 +37,7 @@ export function Field({
   maxLength = 10000,
   max,
   step,
+  hint,
 }: {
   name: string;
   label: string;
@@ -47,11 +47,12 @@ export function Field({
   maxLength?: number;
   max?: string;
   step?: string;
+  hint?: string;
 }) {
   useTranslation();
 
   return (
-    <FormField name={name} label={caption} required={required}>
+    <FormField name={name} label={caption} required={required} hint={hint}>
       {type === 'textarea' ? (
         <textarea
           className={fieldClass + ' min-h-28 resize-y'}
@@ -268,6 +269,7 @@ export function Assignee({
   onChange,
   contractorId,
   autoSelectSingle = false,
+  disabled = false,
 }: {
   p: WorkflowProps;
   role: 'SAFETY_OFFICER' | 'CONTRACTOR_REPRESENTATIVE';
@@ -275,6 +277,7 @@ export function Assignee({
   onChange?: (value: string) => void;
   contractorId?: string;
   autoSelectSingle?: boolean;
+  disabled?: boolean;
 }) {
   useTranslation();
 
@@ -299,6 +302,7 @@ export function Assignee({
         { offset, limit: 20, ...(contractorId ? { contractorId } : {}) },
         { signal },
       ),
+    enabled: !disabled,
     retry: false,
   });
   const selected = onChange
@@ -319,6 +323,7 @@ export function Assignee({
           className={fieldClass}
           name={onChange ? 'assigneeFilter' : 'assignedTo'}
           required={!onChange}
+          disabled={disabled}
           value={selected}
           onChange={(e) => {
             const id = e.target.value;
@@ -330,11 +335,13 @@ export function Assignee({
           }}
         >
           <option value="">
-            {onChange
-              ? tr('common.all_assignees')
-              : role === 'CONTRACTOR_REPRESENTATIVE'
-                ? tr('safety_workflow_ui.choose_a_contractor_representative')
-                : tr('safety_workflow_ui.choose_an_active_officer')}
+            {disabled
+              ? tr('incidentCreate.chooseContractorFirst')
+              : onChange
+                ? tr('common.all_assignees')
+                : role === 'CONTRACTOR_REPRESENTATIVE'
+                  ? tr('safety_workflow_ui.choose_a_contractor_representative')
+                  : tr('safety_workflow_ui.choose_an_active_officer')}
           </option>
           {selected && !query.data?.items.some((u) => u.id === selected) && (
             <option value={selected}>
@@ -348,7 +355,7 @@ export function Assignee({
           ))}
         </SmartNativeSelect>
       </FormField>
-      {query.isPending && (
+      {!disabled && query.isPending && (
         <p className="mt-2 text-xs text-[var(--text-secondary)]">
           {tr('common.loading_assignees')}
         </p>
@@ -589,65 +596,15 @@ export function BlobImage({ blob, alt }: { blob: Blob; alt: string }) {
 }
 const normAlertId = (value: string) => value.trim().toLowerCase();
 
-function mergeInitialSelectedAlerts(
-  initialAlertId?: string,
-  initialAlertIds?: readonly string[],
-): string[] {
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const id of [...(initialAlertIds ?? []), ...(initialAlertId ? [initialAlertId] : [])]) {
-    const trimmed = id.trim();
-    if (!trimmed) continue;
-    const key = normAlertId(trimmed);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(trimmed);
-  }
-  return result;
-}
-
-export function ConfirmedAlerts({
-  p,
-  initialAlertId,
-  initialAlertIds,
-  mode = 'create',
-  inspectedAlerts,
-  onSelectionChange,
-  onAllSeededDroppedChange,
-}: {
-  p: WorkflowProps;
-  initialAlertId?: string;
-  initialAlertIds?: readonly string[];
-  mode?: 'create' | 'link';
-  inspectedAlerts?: readonly Pick<
-    SafetyAlertResponse,
-    'id' | 'status' | 'incidentId' | 'candidateSubtype' | 'lastDetectedAt'
-  >[];
-  onSelectionChange?: (ids: string[]) => void;
-  onAllSeededDroppedChange?: (allDropped: boolean) => void;
-}) {
+export function ConfirmedAlerts({ p }: { p: WorkflowProps }) {
   useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
-
-  const [initialSeedNorms] = useState<ReadonlySet<string>>(
-    () => new Set(mergeInitialSelectedAlerts(initialAlertId, initialAlertIds).map(normAlertId)),
-  );
-  const [offset, setOffset] = useState(0),
-    [selected, setSelected] = useState<string[]>(() =>
-      mergeInitialSelectedAlerts(initialAlertId, initialAlertIds),
-    );
+  const [offset, setOffset] = useState(0);
+  const [selected, setSelected] = useState<string[]>([]);
   const [droppedLinkedIds, setDroppedLinkedIds] = useState<string[]>([]);
   const [knownAlerts, setKnownAlerts] = useState<
     Record<string, { candidateSubtype: string; lastDetectedAt: string }>
   >({});
-  useEffect(() => {
-    onSelectionChange?.(selected);
-  }, [selected, onSelectionChange]);
-  const allSeededDropped =
-    initialSeedNorms.size > 0 && selected.length === 0 && droppedLinkedIds.length > 0;
-  useEffect(() => {
-    onAllSeededDroppedChange?.(allSeededDropped);
-  }, [allSeededDropped, onAllSeededDroppedChange]);
   const query = useQuery({
     queryKey: ['safety-workflow', p.apiUrl, p.scope, p.siteId, 'confirmed-alerts', offset],
     queryFn: ({ signal }) =>
@@ -659,10 +616,7 @@ export function ConfirmedAlerts({
       ),
     retry: false,
   });
-  const combinedSourceItems = [
-    ...(query.data?.items ?? []),
-    ...(inspectedAlerts ?? []),
-  ];
+  const combinedSourceItems = query.data?.items ?? [];
   const syncSignature = combinedSourceItems
     .map((a) => `${normAlertId(a.id)}:${a.status}:${a.incidentId ?? ''}:${a.lastDetectedAt}`)
     .join('|');
@@ -720,10 +674,7 @@ export function ConfirmedAlerts({
           data-testid="confirmed-alerts-dropped-linked-notice"
           className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs font-medium text-amber-950"
         >
-          {tSafety(
-            mode === 'link' ? 'unifiedInbox.droppedLinkedSelection' : 'unifiedInbox.droppedLinkedSeed',
-            { count: droppedLinkedIds.length },
-          )}
+          {tSafety('unifiedInbox.droppedLinkedSelection', { count: droppedLinkedIds.length })}
         </p>
       )}
       {selected.map((id) => (
@@ -785,9 +736,7 @@ export function ConfirmedAlerts({
         ))}
       {query.data && !query.data.items.some((a) => !a.incidentId) && (
         <p className="text-sm text-[var(--text-secondary)]">
-          {tr(
-            'safety_workflow_ui.no_unlinked_confirmed_alert_on_this_page_you_can_create_a_manual_incident',
-          )}
+          {tr('incidentCreate.noLinkableAlerts')}
         </p>
       )}
       {query.data && query.data.total > 20 && (

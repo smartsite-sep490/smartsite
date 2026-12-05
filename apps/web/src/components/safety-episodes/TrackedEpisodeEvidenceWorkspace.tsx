@@ -15,9 +15,7 @@ import { localizedLabel } from '../../i18n/labels';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { IconAlertCircle, IconClock, IconLoader, IconRefresh } from '../icons';
 import { Badge, Button } from '../ui';
-import { EpisodeRequestIdentificationLink } from './EpisodeRequestIdentificationLink';
 import { SafetyInboxContext } from './safety-inbox-context';
-import { isSafetyIdentificationRouteEnabled } from './safetyUrlParams';
 import { TrackedEvidenceViewer, type TrackedEvidenceViewerStatus } from './TrackedEvidenceViewer';
 import {
   TrackedObservationHistory,
@@ -43,7 +41,6 @@ export type TrackedEpisodeEvidenceClient = Pick<
   | 'getTrackedObservationIdentity'
 > & {
   getTrackedObservationIdentityCard?: SmartSiteManagementClient['getTrackedObservationIdentityCard'];
-  listSafetyIdentificationRequests?: SmartSiteManagementClient['listSafetyIdentificationRequests'];
 };
 
 export interface TrackedEpisodeEvidenceWorkspaceProps {
@@ -53,7 +50,6 @@ export interface TrackedEpisodeEvidenceWorkspaceProps {
   apiUrl: string;
   siteId: string;
   episodeId: string;
-  originRecipientId?: string;
   returnToFrameHref?: string;
   canReviewFindings?: boolean;
   enableIdentityCard?: boolean;
@@ -200,7 +196,6 @@ function TrackedEpisodeEvidenceWorkspaceInner({
   apiUrl,
   siteId,
   episodeId,
-  originRecipientId,
   returnToFrameHref,
   canReviewFindings = false,
   enableIdentityCard,
@@ -224,7 +219,6 @@ function TrackedEpisodeEvidenceWorkspaceInner({
 
   const normalizedSiteId = siteId.trim();
   const normalizedEpisodeId = episodeId.trim();
-  const normalizedOriginRecipientId = originRecipientId?.trim() ?? '';
 
   const hasValidScope = Boolean(
     token.trim() && sessionScope.trim() && normalizedSiteId && normalizedEpisodeId,
@@ -581,11 +575,6 @@ function TrackedEpisodeEvidenceWorkspaceInner({
     ) : undefined;
 
   const episodeTechPanelId = `${instanceId}-episode-tech`;
-
-  const canRequestIdentification =
-    isSafetyIdentificationRouteEnabled() &&
-    Boolean(normalizedOriginRecipientId) &&
-    !isHistoryBaseError;
 
   const inbox = useContext(SafetyInboxContext);
   const reviewableFindings =
@@ -987,19 +976,6 @@ function TrackedEpisodeEvidenceWorkspaceInner({
                       )}
                     </div>
                   )}
-                </div>
-              )}
-
-              {canRequestIdentification && usableDetail && (
-                <div data-testid="tracked-workspace-identification-actions">
-                  <EpisodeRequestIdentificationLink
-                    siteId={usableDetail.siteId}
-                    episodeId={usableDetail.episodeId}
-                    originRecipientId={normalizedOriginRecipientId}
-                    client={client}
-                    token={token}
-                    scope={sessionScope}
-                  />
                 </div>
               )}
             </>

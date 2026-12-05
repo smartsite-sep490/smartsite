@@ -481,7 +481,6 @@ describe('recipient episode workspace', () => {
     );
   });
   it('opens a tracked recipient and acknowledges only the displayed detail revision', async () => {
-    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
     const { query, view } = setup();
     const subject = {
       kind: 'TRACKED',
@@ -535,17 +534,7 @@ describe('recipient episode workspace', () => {
       ),
     );
 
-    const identification = await screen.findByRole('link', { name: 'Yêu cầu xác minh người' });
-    expect(identification.getAttribute('href')).toBe(
-      '/incidents?' +
-        new URLSearchParams({
-          tab: 'identification',
-          siteId: site,
-          episodeId: episode.id,
-          originRecipientId: recipientUuid,
-          frameKey: 'event:source-frame',
-        }),
-    );
+    expect(screen.queryByRole('link', { name: 'Yêu cầu xác minh người' })).toBeNull();
     const markRead = await screen.findByRole('button', { name: 'Đánh dấu bản đang xem đã đọc' });
     expect(client.getTrackedEpisode).toHaveBeenCalledWith(
       'synthetic-session-A',
@@ -573,99 +562,6 @@ describe('recipient episode workspace', () => {
     });
     expect(await screen.findByTestId('tracked-workspace-detail-forbidden')).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Yêu cầu xác minh người' })).toBeNull();
-  });
-
-  it('forwards validated cameraId and frameKey to C02 identification and drops untrusted query parameters', async () => {
-    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
-    const { view } = setup();
-    const subject = {
-      kind: 'TRACKED' as const,
-      segmentId: '66666666-6666-4666-8666-666666666666',
-      scopeSha256: 'a'.repeat(64),
-    };
-    client.listSafetyEpisodeInbox.mockResolvedValue({
-      items: [
-        {
-          id: recipientUuid,
-          episode: { ...episode, subject, contentRevision: 8 },
-          seenRevision: 6,
-          unread: true,
-          firstDeliveredAt: episode.firstObservedAt,
-          updatedAt: episode.lastObservedAt,
-        },
-      ],
-      total: 1,
-      unreadCount: 1,
-    });
-    client.getTrackedEpisode.mockResolvedValue({
-      ...episode,
-      episodeId: episode.id,
-      subject,
-      contentRevision: 7,
-      findings: [],
-    });
-    client.listTrackedEpisodeObservations.mockResolvedValue({
-      episodeId: episode.id,
-      contentRevision: 7,
-      throughSequence: '1',
-      offset: 0,
-      limit: 20,
-      total: 0,
-      hasMore: false,
-      items: [],
-    });
-
-    const validUrl =
-      '/incidents?' +
-      new URLSearchParams({
-        tab: 'episodes',
-        siteId: site,
-        cameraId: episode.cameraId,
-        frameKey: 'event:source-frame',
-        recipientId: recipientUuid,
-      });
-    render(view(session(), validUrl));
-
-    const validIdentification = await screen.findByRole('link', { name: 'Yêu cầu xác minh người' });
-    expect(
-      Object.fromEntries(
-        new URL(validIdentification.getAttribute('href')!, 'http://example.test').searchParams,
-      ),
-    ).toEqual({
-      tab: 'identification',
-      siteId: site,
-      episodeId: episode.id,
-      originRecipientId: recipientUuid,
-      frameKey: 'event:source-frame',
-      cameraId: episode.cameraId,
-    });
-    cleanup();
-
-    const untrustedUrl =
-      '/incidents?' +
-      new URLSearchParams({
-        tab: 'episodes',
-        siteId: site,
-        cameraId: '//evil.example/hijack',
-        frameKey: 'javascript:alert(1)',
-        recipientId: recipientUuid,
-      });
-    render(view(session(), untrustedUrl));
-
-    const sanitizedIdentification = await screen.findByRole('link', {
-      name: 'Yêu cầu xác minh người',
-    });
-    expect(
-      Object.fromEntries(
-        new URL(sanitizedIdentification.getAttribute('href')!, 'http://example.test').searchParams,
-      ),
-    ).toEqual({
-      tab: 'identification',
-      siteId: site,
-      episodeId: episode.id,
-      originRecipientId: recipientUuid,
-    });
-    expect(screen.queryByRole('link', { name: 'Quay lại khung đang xem' })).toBeNull();
   });
 
   it('blocks exact recipientId lookup when the returned episode belongs to an ungranted Site', async () => {
@@ -737,7 +633,6 @@ describe('recipient episode workspace', () => {
   });
 
   it('supports mixed-case canonical site IDs across Episode Inbox and rejects malformed recipientId query params before calling API', async () => {
-    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
     const { view } = setup();
     const upperSite = 'SITE-ALPHA-01';
     const upperAuth = session('synthetic-upper');
@@ -771,12 +666,10 @@ describe('recipient episode workspace', () => {
     expect(rowButton.textContent).toContain('Công trường Alpha Hoa');
     fireEvent.click(rowButton);
     expect(await screen.findByRole('link', { name: /Xem phát hiện.*mũ/i })).toBeTruthy();
-    expect(
-      screen.getByRole('link', { name: 'Yêu cầu xác minh người' }).getAttribute('href'),
-    ).toContain(`siteId=${upperSite}`);
+    expect(screen.queryByRole('link', { name: 'Yêu cầu xác minh người' })).toBeNull();
     cleanup();
 
-    // Non-UUID originRecipientId on Episode Inbox row must hide Request identification (fail closed)
+    // A row with an opaque recipient ID still opens its scoped episode.
     client.listSafetyEpisodeInbox.mockResolvedValueOnce({
       items: [
         {

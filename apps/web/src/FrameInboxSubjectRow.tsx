@@ -13,7 +13,6 @@ import {
   IconHardHat,
 } from './components/icons';
 import {
-  isSafetyIdentificationRouteEnabled,
   sanitizeSafetyFrameKey,
   sanitizeSafetyQueryId,
   sanitizeSafetyUuid,
@@ -160,7 +159,6 @@ export function FrameInboxSubjectRow({
   const safeRecipientId = sanitizeSafetyQueryId(entry.recipientId);
   const safeFrameKey = sanitizeSafetyFrameKey(frameKey);
   const safeCameraId = sanitizeSafetyUuid(cameraId)?.toLowerCase();
-  const c02Enabled = isSafetyIdentificationRouteEnabled();
   const caseParams = new URLSearchParams({ tab: 'episodes' });
   if (safeSiteId) caseParams.set('siteId', safeSiteId);
   if (safeRecipientId) caseParams.set('recipientId', safeRecipientId);
@@ -435,7 +433,7 @@ export function FrameInboxSubjectRow({
           data-testid={`frame-subject-handoff-hint-${personNumber}`}
           className="sr-only"
         >
-          {tSafety(c02Enabled ? 'frameInbox.caseIdentificationHint' : 'frameInbox.caseReviewHint')}
+          {tSafety('frameInbox.caseReviewHint')}
         </span>
       </div>
 

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type ContextType, type ReactNode } from 'react';
+import { useState, type ContextType, type ReactNode } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import type { LoginResponse } from '@smartsite/api-client';
 import { safetyInboxAlertStatuses } from '@smartsite/contracts/safety-episodes';
@@ -13,7 +13,6 @@ import { FramePpeInbox } from '../../FramePpeInbox';
 import { SafetyInboxContext, type InboxAlertStatus } from './safety-inbox-context';
 import { MAX_MULTI_ALERT_IDS } from './tracked-episode-finding-link';
 import {
-  isSafetyIdentificationRouteEnabled,
   matchCanonicalId,
   sanitizeSafetyFrameKey,
   sanitizeSafetyQueryId,
@@ -21,29 +20,17 @@ import {
   uniqueCanonicalIds,
 } from './safetyUrlParams';
 
-const IdentificationWorkspace = lazy(() =>
-  import('../safety-identification/SafetyIdentificationWorkspace').then((module) => ({
-    default: module.SafetyIdentificationWorkspace,
-  })),
-);
-
 type Session = Pick<LoginResponse, 'accessToken' | 'user'>;
 
 interface Props {
   apiUrl: string;
   session: Session | null;
   children: ReactNode;
-  enableIdentification?: boolean;
   onSignOut?: () => void;
 }
 
-/** Coordinates unified Safety Inbox, person episode drill-down, C02 identification, and operational views. */
-export function SafetyEpisodeWorkspace({
-  session,
-  children,
-  enableIdentification,
-  ...props
-}: Props) {
+/** Coordinates the Safety Inbox, person detail, and operational views. */
+export function SafetyEpisodeWorkspace({ session, children, ...props }: Props) {
   const { t } = useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const location = useLocation();
@@ -75,11 +62,6 @@ export function SafetyEpisodeWorkspace({
       r.role === 'SAFETY_OFFICER' && r.siteId ? [r.siteId] : [],
     ) ?? [],
   );
-  const identificationSites = uniqueCanonicalIds(
-    session?.user.roleAssignments.flatMap((r) =>
-      r.siteId && ['SAFETY_OFFICER', 'SITE_MANAGER'].includes(r.role) ? [r.siteId] : [],
-    ) ?? [],
-  );
   const operationalSites = uniqueCanonicalIds(
     session?.user.roleAssignments.flatMap((r) =>
       r.siteId && ['SAFETY_OFFICER', 'SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE'].includes(r.role)
@@ -88,32 +70,20 @@ export function SafetyEpisodeWorkspace({
     ) ?? [],
   );
 
-  const c02Enabled = isSafetyIdentificationRouteEnabled(enableIdentification);
   const allowed =
     Boolean(session?.accessToken) &&
     Boolean(session?.user.isActive) &&
     !session?.user.mustChangePassword &&
     sites.length > 0;
-  const identificationAllowed =
-    c02Enabled &&
-    Boolean(session?.accessToken) &&
-    Boolean(session?.user.isActive) &&
-    !session?.user.mustChangePassword &&
-    identificationSites.length > 0;
-
   const rawSiteParam = params.get('siteId');
   const matchedOfficerSiteId = matchCanonicalId(sites, rawSiteParam);
-  const matchedIdentificationSiteId = matchCanonicalId(identificationSites, rawSiteParam);
   const matchedOperationalSiteId = matchCanonicalId(operationalSites, rawSiteParam);
   const isNonOfficerOperationalSite =
     rawSiteParam !== null && !matchedOfficerSiteId && Boolean(matchedOperationalSiteId);
   const scopedSite = Boolean(matchedOfficerSiteId);
-  const identificationScopedSite = Boolean(matchedIdentificationSiteId);
-  const siteId = matchedOfficerSiteId ?? matchedIdentificationSiteId;
 
   const mode = resolveSafetyIncidentsMode(params, {
     hasOfficerInboxAccess: allowed && !isNonOfficerOperationalSite,
-    identificationEnabled: c02Enabled,
   });
 
   const originCameraId = sanitizeSafetyUuid(params.get('cameraId'))?.toLowerCase();
@@ -123,8 +93,6 @@ export function SafetyEpisodeWorkspace({
 
   const originFrameKey = sanitizeSafetyFrameKey(params.get('frameKey'));
   const validRecipientId = sanitizeSafetyQueryId(params.get('recipientId'));
-  const validOriginRecipientId = sanitizeSafetyUuid(params.get('originRecipientId'));
-  const validInitialEpisodeId = sanitizeSafetyQueryId(params.get('episodeId'));
   const rawStatus = params.get('alertStatus');
   const rawAlertType = params.get('alertType');
   const alertType =
@@ -161,12 +129,7 @@ export function SafetyEpisodeWorkspace({
 
   const returnToFrame =
     mode === 'episodes' && scopedSite && Boolean(validRecipientId) && Boolean(originFrameKey);
-  const identificationReturnsToFrame =
-    mode === 'identification' &&
-    Boolean(matchedOfficerSiteId) &&
-    !validOriginRecipientId &&
-    Boolean(originFrameKey);
-  if ((returnToFrame || identificationReturnsToFrame) && originFrameKey) {
+  if (returnToFrame && originFrameKey) {
     frameTarget.set('frameKey', originFrameKey);
   }
   if (rawStatus) frameTarget.set('alertStatus', alertStatus);
@@ -176,8 +139,6 @@ export function SafetyEpisodeWorkspace({
   const baseSafetySearch = new URLSearchParams();
   if (matchedOfficerSiteId) {
     baseSafetySearch.set('siteId', matchedOfficerSiteId);
-  } else if (matchedIdentificationSiteId) {
-    baseSafetySearch.set('siteId', matchedIdentificationSiteId);
   }
   const baseSafetyHref =
     baseSafetySearch.size > 0 ? `/incidents?${baseSafetySearch}` : '/incidents';
@@ -188,37 +149,14 @@ export function SafetyEpisodeWorkspace({
   if (alertType) frameTabSearch.set('alertType', alertType);
   const frameTabHref = `/incidents?${frameTabSearch}`;
 
-  const identificationTarget = new URLSearchParams({ tab: 'identification' });
-  if (matchedIdentificationSiteId) identificationTarget.set('siteId', matchedIdentificationSiteId);
-  const identificationHref = `/incidents?${identificationTarget}`;
-
-  let identificationBackHref = baseSafetyHref;
-  let identificationBackLabel = t('episodes.back');
-  if (mode === 'identification' && allowed && matchedOfficerSiteId && validOriginRecipientId) {
-    const backSearch = new URLSearchParams({
-      tab: 'episodes',
-      siteId: matchedOfficerSiteId,
-      recipientId: validOriginRecipientId,
-    });
-    if (originFrameKey) backSearch.set('frameKey', originFrameKey);
-    if (originCameraId) backSearch.set('cameraId', originCameraId);
-    identificationBackHref = `/incidents?${backSearch}`;
-    identificationBackLabel = tSafety('episodes.identificationBackToEpisode');
-  } else if (identificationReturnsToFrame) {
-    identificationBackHref = `/incidents?${frameTarget}`;
-    identificationBackLabel = t('frameInbox.backToFrame');
-  }
-
   const secondaryLinkClass =
     'inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:text-sm';
 
-  const showIdentificationDenied =
-    !isDashboard && mode === 'identification' && !identificationAllowed;
   const showOfficerDenied =
     !isDashboard &&
     (mode === 'frames' || mode === 'episodes') &&
     (!allowed || isNonOfficerOperationalSite);
-  const isDenied = showIdentificationDenied || showOfficerDenied;
+  const isDenied = showOfficerDenied;
   const showUnifiedInbox =
     !isDashboard &&
     !isDenied &&
@@ -227,21 +165,10 @@ export function SafetyEpisodeWorkspace({
     inboxMode &&
     Boolean(session);
   const showEpisodes = !isDashboard && !isDenied && mode === 'episodes' && Boolean(session);
-  const showIdentification =
-    !isDashboard && !isDenied && mode === 'identification' && Boolean(session);
-  const showManagerIdentificationShortcut =
-    !isDashboard &&
-    !isDenied &&
-    mode === 'operations' &&
-    (!allowed || isNonOfficerOperationalSite) &&
-    identificationAllowed &&
-    (!rawSiteParam || Boolean(matchedIdentificationSiteId));
   const renderChildren = isDashboard || (!isDenied && (mode === 'legacy' || mode === 'operations'));
 
   let topSlot: ReactNode = null;
-  if (showIdentificationDenied) {
-    topSlot = <Card role="alert">{t('episodes.denied')}</Card>;
-  } else if (showOfficerDenied) {
+  if (showOfficerDenied) {
     topSlot = (
       <Card role="alert">
         <p>{t('episodes.denied')}</p>
@@ -281,72 +208,6 @@ export function SafetyEpisodeWorkspace({
           returnToFrameHref={returnToFrameHref}
         />
       </>
-    );
-  } else if (showIdentification && session) {
-    topSlot = (
-      <>
-        <nav
-          aria-label={t('episodes.views')}
-          data-testid="safety-identification-context-bar"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 sm:gap-3"
-        >
-          <Link className={secondaryLinkClass} to={identificationBackHref}>
-            {identificationBackLabel}
-          </Link>
-          <p className="hidden min-w-[min(100%,18rem)] flex-1 text-right text-sm text-slate-600 sm:block">
-            {tSafety('episodes.identificationWorkspaceIntro')}
-          </p>
-        </nav>
-        <Suspense
-          fallback={<Card role="status">{tSafety('episodes.identificationWorkspaceLoading')}</Card>}
-        >
-          <IdentificationWorkspace
-            key={credential.nonce}
-            {...props}
-            session={session}
-            initialSiteId={identificationScopedSite ? siteId : undefined}
-            initialEpisodeId={validInitialEpisodeId}
-            originRecipientId={scopedSite ? validOriginRecipientId : undefined}
-            originFrameKey={scopedSite ? originFrameKey : undefined}
-            originCameraId={scopedSite ? originCameraId : undefined}
-            onClearOrigin={() => {
-              if (
-                !params.has('episodeId') &&
-                !params.has('originRecipientId') &&
-                !params.has('frameKey') &&
-                !params.has('cameraId')
-              ) {
-                return;
-              }
-              const next = new URLSearchParams(params);
-              next.delete('episodeId');
-              next.delete('originRecipientId');
-              next.delete('frameKey');
-              next.delete('cameraId');
-              setParams(next, { replace: true });
-            }}
-            onActiveSiteChange={(nextSiteId) => {
-              const matchedNextSite = matchCanonicalId(identificationSites, nextSiteId);
-              if (!matchedNextSite) return;
-              const next = new URLSearchParams(params);
-              next.set('siteId', matchedNextSite);
-              next.delete('episodeId');
-              next.delete('originRecipientId');
-              next.delete('frameKey');
-              next.delete('cameraId');
-              setParams(next, { replace: true });
-            }}
-          />
-        </Suspense>
-      </>
-    );
-  } else if (showManagerIdentificationShortcut) {
-    topSlot = (
-      <div className="flex shrink-0 justify-end border-b border-slate-200 pb-2.5">
-        <Link className={secondaryLinkClass} to={identificationHref}>
-          {tSafety('episodes.identificationWorkspaceNav')}
-        </Link>
-      </div>
     );
   }
 

@@ -4,7 +4,7 @@ This workflow lets a Site Safety Officer ask the current assigned Site Manager t
 
 The endpoints are disabled by default (`SAFETY_IDENTIFICATION_ENABLED=false`). Enabling requires an explicitly reviewed `DATABASE_SCHEMA` and `SMARTSITE_DB_MIGRATION_PROFILE=tracked-v16-identification`. This profile extends the reviewed tracked-v16 profile with the two approved C02 tables (`safety_identification_request`, `safety_identification_action`, migration `1795046400009`). It does not install unrelated MF06 permission-history migrations. Automatic migrations and synchronization remain disabled. Source integration does not authorize modifying an operational website database.
 
-Web builds hide the identification workflow by default. Set `VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION=true` at build time for a Web deployment that uses the enabled Backend workflow.
+The Web identification-request workflow has been removed. Its former feature flag no longer enables Web screens. Backend endpoints and historical request data remain available independently; observation identity review is a separate workflow.
 
 When enabled, startup checks the selected/current schema, recorded C02 migration, both tables and required Site-binding FKs, history/context triggers and active-subject unique index. An unprepared schema or disabled history protection prevents startup with `C02 database profile is unavailable`; verify the approved migration target before enabling. The disabled workflow performs no C02 readiness query. These checks report startup readiness, not protection against privileged database changes after startup; every request still checks current authorization.
 

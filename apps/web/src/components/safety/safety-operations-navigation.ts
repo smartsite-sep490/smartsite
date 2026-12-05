@@ -1,5 +1,5 @@
 export type SafetyOperationsView = 'Overview' | 'Alerts' | 'Incidents' | 'Checklists' | 'Documents';
-export type SafetyInboxMode = 'frames' | 'legacy' | 'episodes' | 'identification' | 'operations';
+export type SafetyInboxMode = 'frames' | 'legacy' | 'episodes' | 'operations';
 
 export const safetyOperationTabs = [
   { view: 'Alerts', tab: 'alerts', label: 'labels.ALERTS' },
@@ -14,13 +14,9 @@ export function resolveSafetyIncidentsMode(
   params: URLSearchParams,
   options: {
     hasOfficerInboxAccess: boolean;
-    identificationEnabled: boolean;
   },
 ): SafetyInboxMode {
   const tab = params.get('tab');
-  if (options.identificationEnabled && tab === 'identification') {
-    return 'identification';
-  }
   if (tab === 'episodes') {
     return 'episodes';
   }
