@@ -114,6 +114,27 @@ test('lock session detects a disconnected or replaced physical connection withou
   await session.close();
 });
 
+test('a stable SQL backend PID may differ from the proxy handshake process ID', async () => {
+  const db = fakeDatabase('postgresql://fake:fake@ep-demo.neon.tech/db');
+  const client = Object.assign(new EventEmitter(), { processID: -1526245633 });
+  let pid = 40874;
+  const runner = {
+    databaseConnection: client,
+    isReleased: false,
+    connect: async () => client,
+    query: async () => [{ pid }],
+    release: async () => {},
+  };
+  db.database.createQueryRunner = () => runner as never;
+  const session = await openCameraSessionConnection(db.database);
+  assert.equal(await session.isAlive(), true);
+  pid++;
+  assert.equal(await session.isAlive(), false);
+  pid--;
+  assert.equal(await session.isAlive(), false);
+  await session.close();
+});
+
 test('connection end/error is contained and invalidates the session before another query', async () => {
   for (const event of ['end', 'error']) {
     const db = fakeDatabase('postgresql://fake:fake@127.0.0.1:5433/test');
@@ -137,8 +158,38 @@ test('connection end/error is contained and invalidates the session before anoth
     const session = await openCameraSessionConnection(db.database);
     client.emit(event, new Error('synthetic disconnect'));
     assert.equal(await session.isAlive(), false);
-    assert.equal(queries, 0);
+    assert.equal(queries, 1, 'only the initial SQL session identity query ran');
     await session.close();
     assert.equal(discarded, true);
+  }
+});
+
+test('initial SQL identity rejects invalid PID, lost connection and client replacement', async () => {
+  for (const mode of ['missing', 'zero', 'fraction', 'end', 'replace'] as const) {
+    const db = fakeDatabase('postgresql://fake:fake@ep-demo.neon.tech/db');
+    const client = Object.assign(new EventEmitter(), { processID: -1 });
+    let released = false;
+    const runner = {
+      databaseConnection: client,
+      isReleased: false,
+      connect: async () => client,
+      query: async () => {
+        if (mode === 'end') client.emit('end');
+        if (mode === 'replace')
+          runner.databaseConnection = Object.assign(new EventEmitter(), { processID: -1 });
+        return [
+          {
+            pid:
+              mode === 'missing' ? undefined : mode === 'zero' ? 0 : mode === 'fraction' ? 1.5 : 42,
+          },
+        ];
+      },
+      release: async () => {
+        released = true;
+      },
+    };
+    db.database.createQueryRunner = () => runner as never;
+    await assert.rejects(openCameraSessionConnection(db.database), /session identity unavailable/);
+    assert.equal(released, true);
   }
 });
