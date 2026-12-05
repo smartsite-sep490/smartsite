@@ -1,5 +1,5 @@
 import { ContractorHome } from '../contractor/contractor-home';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
@@ -50,6 +50,14 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
   const scheduleThroughDate = addCalendarDays(today, 30);
   const [showQrModal, setShowQrModal] = useState(false);
   const [showRequestModal, setShowRequestModal] = useState(false);
+  const [now, setNow] = useState(0);
+
+  useEffect(() => {
+    const updateNow = () => setNow(Date.now());
+    updateNow();
+    const interval = setInterval(updateNow, 30_000);
+    return () => clearInterval(interval);
+  }, []);
 
   // Queries for Worker
   const team = useQuery({
@@ -130,7 +138,6 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
       // Skip invalid shift dates rather than showing a past or unrelated shift.
     }
   }
-  const now = Date.now();
   const currentAssignment =
     assignedShifts.find(
       ({ startsAt, endsAt }) => startsAt <= now && now < endsAt,

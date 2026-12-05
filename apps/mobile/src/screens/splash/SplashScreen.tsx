@@ -25,7 +25,9 @@ export function SplashScreen({ onFinish, ready = true }: SplashScreenProps) {
   const [minTimeElapsed, setMinTimeElapsed] = useState(false);
   const exitedRef = React.useRef(false);
   const readyRef = React.useRef(ready);
-  readyRef.current = ready;
+  useEffect(() => {
+    readyRef.current = ready;
+  }, [ready]);
 
   // Animation drivers using useState to satisfy React 19 render-ref rules
   const [logoScale] = useState(() => new Animated.Value(0.5));
