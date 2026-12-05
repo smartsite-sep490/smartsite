@@ -186,7 +186,7 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
     const client: BrowserCameraUplinkClient = {
       status: vi.fn(
         () =>
-          new Promise((resolve) => {
+          new Promise<BrowserCameraUplinkStatusResponse>((resolve) => {
             resolveStatus = resolve;
           }),
       ),
