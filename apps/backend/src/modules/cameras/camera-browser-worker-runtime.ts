@@ -39,6 +39,7 @@ import {
   type ValidatedBrowserSourceHost,
 } from './camera-browser-worker-dispatch.js';
 import { revokeCameraWorkerGeneration } from './camera-worker-generations.js';
+import { readIssuedCameraPolicyBundle } from './camera-policy-bundle-reader.js';
 
 const DEFAULT_DEV_SERVICE_TOKEN = 'smartsite_local_dev_service_token_only';
 const DEFAULT_LOCK_CONTENTION_COOLDOWN_MS = 10_000;
@@ -82,6 +83,7 @@ export interface CameraBrowserWorkerRuntimeOptions {
   readonly fetcher?: typeof fetch;
   readonly createHost?: BrowserWorkerHostFactory;
   readonly createSupervisor?: BrowserWorkerSupervisorFactory;
+  readonly isConfigurationReady?: (cameraId: string) => Promise<boolean>;
   readonly revokeGeneration?: typeof revokeCameraWorkerGeneration;
   readonly logger?: Pick<Logger, 'warn' | 'error'>;
 }
@@ -123,6 +125,7 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
   private readonly clock: () => number;
   private readonly createHost: BrowserWorkerHostFactory;
   private readonly createSupervisor: BrowserWorkerSupervisorFactory;
+  private readonly isConfigurationReady: (cameraId: string) => Promise<boolean>;
   private readonly revokeGeneration: typeof revokeCameraWorkerGeneration;
 
   private readonly owners = new Map<string, ActiveDispatchOwner>();
@@ -156,6 +159,16 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
       options?.createHost ??
       ((origin, token) => new BrowserWorkerHost(origin, token, options?.fetcher));
     this.createSupervisor = options?.createSupervisor ?? createBrowserWorkerSupervisor;
+    this.isConfigurationReady =
+      options?.isConfigurationReady ??
+      (async (cameraId) => {
+        try {
+          await readIssuedCameraPolicyBundle(this.database, cameraId);
+          return true;
+        } catch {
+          return false;
+        }
+      });
     this.revokeGeneration = options?.revokeGeneration ?? revokeCameraWorkerGeneration;
   }
 
@@ -531,6 +544,14 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
     }
 
     const previousWorker = owner.activeWorker;
+    if (
+      (!previousWorker || previousWorker.isExited()) &&
+      !(await this.isConfigurationReady(owner.cameraId))
+    ) {
+      this.recordCooldown(owner.cameraId, this.lockContentionCooldownMs);
+      await this.closeOwner(owner);
+      return;
+    }
     let shouldReleaseCleanOwner = false;
     try {
       const outcome = await owner.supervisor.reconcile();
@@ -611,6 +632,12 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
     const cameraId = candidate.cameraId.toLowerCase();
     const siteHosts = hostsForSite(runtimeConfig.hosts, siteId);
     if (siteHosts.length === 0) return;
+    // The browser worker requests policy v2 during boot. Do not repeatedly issue
+    // generations while the Manager is still drawing regions/choosing PPE.
+    if (!(await this.isConfigurationReady(cameraId))) {
+      this.recordCooldown(cameraId, this.lockContentionCooldownMs);
+      return;
+    }
 
     let lock: BrowserDispatchLock | null;
     try {

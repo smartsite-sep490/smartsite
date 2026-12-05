@@ -714,6 +714,7 @@ test('CameraBrowserWorkerRuntime supports wildcard all-sites discovery, keeps re
     database,
     {} as CameraBrowserUplinkService,
     {
+      isConfigurationReady: async () => true,
       clock: () => NOW_MS,
       createHost,
       createSupervisor,

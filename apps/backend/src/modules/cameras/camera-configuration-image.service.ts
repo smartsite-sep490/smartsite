@@ -109,6 +109,23 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
     try {
       const camera = await this.camera(siteId, cameraId);
       await this.authorize(token, siteId);
+      if (this.reads.has(cameraId) || this.reads.size >= 4) {
+        throw new PublicHttpException(HttpStatus.TOO_MANY_REQUESTS, {
+          code: 'RATE_LIMIT_EXCEEDED',
+          message: 'Camera configuration image read limit reached',
+        });
+      }
+      this.reads.set(cameraId, controller);
+      acquired = true;
+      signal?.addEventListener('abort', abort, { once: true });
+      if (signal?.aborted) abort();
+      if (controller.signal.aborted) return unavailable();
+      // A browser capture owns its raw pixels independently of AI readiness. Initial
+      // region configuration must not depend on a worker that needs that configuration.
+      // readFreshFrame verifies the active scoped capture owner and excludes physical owners.
+      const browserFrame = this.browserUplink?.isEnabled()
+        ? await this.browserUplink.readFreshFrame(siteId, cameraId)
+        : null;
       const resolved = await resolveCameraUpstreamSource(
         this.config,
         this.database,
@@ -116,35 +133,18 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
         cameraId,
         camera.externalId,
       );
-      if (resolved.kind === 'NONE' && this.browserUplink?.isEnabled()) {
-        if (this.reads.has(cameraId) || this.reads.size >= 4) {
-          throw new PublicHttpException(HttpStatus.TOO_MANY_REQUESTS, {
-            code: 'RATE_LIMIT_EXCEEDED',
-            message: 'Camera configuration image read limit reached',
-          });
-        }
-        this.reads.set(cameraId, controller);
-        acquired = true;
-        signal?.addEventListener('abort', abort, { once: true });
-        if (signal?.aborted) abort();
-        const fresh = await this.browserUplink.readFreshFrame(siteId, cameraId);
+      if (browserFrame) {
+        const fresh = browserFrame;
         if (!fresh || controller.signal.aborted) return unavailable();
         await this.authorize(token, siteId);
         const current = await this.camera(siteId, cameraId);
         await this.authorize(token, siteId);
-        if (
-          controller.signal.aborted ||
-          current.externalId !== camera.externalId ||
-          (
-            await resolveCameraUpstreamSource(
-              this.config,
-              this.database,
-              siteId,
-              cameraId,
-              current.externalId,
-            )
-          ).kind !== 'NONE'
-        )
+        const currentFrame = await this.browserUplink!.readFreshFrame(siteId, cameraId, {
+          leaseId: fresh.leaseId,
+          afterSequence: fresh.sequence - 1,
+        });
+        await this.authorize(token, siteId);
+        if (controller.signal.aborted || current.externalId !== camera.externalId || !currentFrame)
           return unavailable();
         if (current.configurationVersion !== camera.configurationVersion) conflict();
         const now = this.clock();
@@ -178,16 +178,6 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
       const origin = resolved.kind === 'STATIC' ? resolved.origin : resolved.assignment.origin;
       const serviceToken = this.config.get('SMARTSITE_AI_SERVICE_TOKEN', { infer: true });
       if (!serviceToken) unavailable();
-      if (this.reads.has(cameraId) || this.reads.size >= 4) {
-        throw new PublicHttpException(HttpStatus.TOO_MANY_REQUESTS, {
-          code: 'RATE_LIMIT_EXCEEDED',
-          message: 'Camera configuration image read limit reached',
-        });
-      }
-      this.reads.set(cameraId, controller);
-      acquired = true;
-      signal?.addEventListener('abort', abort, { once: true });
-      if (signal?.aborted) abort();
       deadline = setTimeout(abort, 2000);
       const url = new URL('/v1/realtime/configuration-image', origin);
       url.searchParams.set('cameraExternalId', camera.externalId);
