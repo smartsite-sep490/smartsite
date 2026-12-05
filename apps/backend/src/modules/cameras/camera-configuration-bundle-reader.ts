@@ -51,6 +51,12 @@ export async function readIssuedCameraBundleInTransaction(
     if (camera.type === 'GATE') conflict('Gate Cameras have no monitoring configuration');
     if (camera.status !== CameraStatus.ACTIVE)
       conflict('Issued camera configuration is unavailable');
+    const [adopted] = await manager.query(
+      `SELECT EXISTS(SELECT 1 FROM camera_configuration_bundle h WHERE camera_id=$1
+        AND to_jsonb(h)->>'schema_version' IN ('2.0.0','2.1.0')) AS present`,
+      [cameraId],
+    );
+    if (adopted.present) conflict('Camera requires policy configuration bundle v2');
     const header = await manager.getRepository(CameraConfigurationBundleEntity).findOneBy({
       cameraId,
       siteId: camera.siteId,

@@ -270,6 +270,22 @@ import {
   type RegionPpePolicyChangeCommand,
 } from '@smartsite/contracts/camera-ppe-policy-command';
 
+import {
+  parseInitializeCameraPpePolicyCommandV21,
+  parseCameraPpePolicyChangeCommandV21,
+  parseRegionPpePolicyChangeCommandV21,
+  type InitializeCameraPpePolicyCommandV21,
+  type CameraPpePolicyChangeCommandV21,
+  type RegionPpePolicyChangeCommandV21,
+} from '@smartsite/contracts/camera-ppe-policy-command-v21';
+import {
+  parseCameraPpePolicyV21,
+  parseRegionPpePolicyV21,
+  type RegionPpePolicyV21,
+} from '@smartsite/contracts/camera-ppe-policy-v21';
+export interface SavedPpePolicyV21 extends Omit<SavedPpePolicy, 'policy'> {
+  policy: RegionPpePolicyV21 | null;
+}
 export interface SavedPpePolicy {
   cameraId: string;
   regionId: string | null;
@@ -4147,13 +4163,92 @@ export class SmartSiteManagementClient {
     );
   }
 
+  initializePpePolicyV21(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    input: InitializeCameraPpePolicyCommandV21,
+    options?: RequestOptions,
+  ) {
+    return this.writePpePolicy(
+      token,
+      siteId,
+      cameraId,
+      'POST',
+      '/v21/initialize',
+      parseInitializeCameraPpePolicyCommandV21(input),
+      options,
+    );
+  }
+
+  updateCameraPpePolicyV21(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    input: CameraPpePolicyChangeCommandV21,
+    options?: RequestOptions,
+  ) {
+    return this.writePpePolicy(
+      token,
+      siteId,
+      cameraId,
+      'PATCH',
+      '/v21',
+      parseCameraPpePolicyChangeCommandV21(input),
+      options,
+    );
+  }
+
+  updateRegionPpePolicyV21(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    regionId: string,
+    input: RegionPpePolicyChangeCommandV21,
+    options?: RequestOptions,
+  ) {
+    return this.writePpePolicy(
+      token,
+      siteId,
+      cameraId,
+      'PATCH',
+      `/v21/regions/${pathId(regionId)}`,
+      parseRegionPpePolicyChangeCommandV21(input),
+      options,
+    );
+  }
+
+  activateRegionWithPpePolicyV21(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    regionId: string,
+    input: RegionPpePolicyChangeCommandV21,
+    options?: RequestOptions,
+  ) {
+    return this.writePpePolicy(
+      token,
+      siteId,
+      cameraId,
+      'POST',
+      `/v21/regions/${pathId(regionId)}/activate`,
+      parseRegionPpePolicyChangeCommandV21(input),
+      options,
+    );
+  }
+
   private async writePpePolicy(
     token: string,
     siteId: string,
     cameraId: string,
     method: 'POST' | 'PATCH',
     suffix: string,
-    command: RegionPpePolicyChangeCommand | InitializeCameraPpePolicyCommand | null,
+    command:
+      | RegionPpePolicyChangeCommand
+      | InitializeCameraPpePolicyCommand
+      | RegionPpePolicyChangeCommandV21
+      | InitializeCameraPpePolicyCommandV21
+      | null,
     options?: RequestOptions,
   ): Promise<PpePolicySaveReceipt> {
     if (!command || command.expectedConfigurationVersion >= Number.MAX_SAFE_INTEGER) {
@@ -4215,6 +4310,47 @@ export class SmartSiteManagementClient {
       regionId === null
         ? parseCameraPpePolicy(result?.policy)
         : parseRegionPpePolicy(result?.policy);
+    if (
+      !result ||
+      result.cameraId !== cameraId.toLowerCase() ||
+      result.regionId !== (regionId?.toLowerCase() ?? null) ||
+      !Number.isSafeInteger(result.configurationVersion) ||
+      result.configurationVersion < 1 ||
+      (result.policy === null
+        ? result.savedRevision !== null
+        : !policy ||
+          result.savedRevision === null ||
+          !Number.isSafeInteger(result.savedRevision) ||
+          result.savedRevision < 1 ||
+          result.savedRevision > result.configurationVersion)
+    ) {
+      throw new ApiError('invalid-response', 'Backend returned invalid saved PPE policy.');
+    }
+    return { ...result, policy };
+  }
+
+  async readSavedPpePolicyV21(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    regionId: string | null = null,
+    requestOptions?: RequestOptions,
+  ): Promise<SavedPpePolicyV21> {
+    const suffix = regionId === null ? '' : `/regions/${pathId(regionId)}`;
+    const result = await this.request<SavedPpePolicyV21 | null>(
+      'GET',
+      `/sites/${pathId(siteId)}/cameras/${pathId(cameraId)}/ppe-policy/v21${suffix}`,
+      token,
+      undefined,
+      undefined,
+      requestOptions,
+      { cache: 'no-store', redirect: 'error' },
+      65536,
+    );
+    const policy =
+      regionId === null
+        ? parseCameraPpePolicyV21(result?.policy)
+        : parseRegionPpePolicyV21(result?.policy);
     if (
       !result ||
       result.cameraId !== cameraId.toLowerCase() ||

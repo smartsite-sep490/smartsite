@@ -60,8 +60,8 @@ import { AuthService } from '../auth/auth.service.js';
 import { recordCameraConfigurationBundle } from './camera-configuration-bundles.js';
 import { readIssuedCameraConfigurationBundle } from './camera-configuration-bundle-reader.js';
 import {
-  readCurrentCameraPolicyBundle,
   readIssuedCameraPolicyBundle,
+  readNegotiatedCameraPolicyBundle,
 } from './camera-policy-bundle-reader.js';
 import { recordCameraConfigurationAcknowledgement } from './camera-configuration-acknowledgement.js';
 import { requireSiteManager, siteManagerCommandAuthorization } from '../auth/site-manager.guard.js';
@@ -363,7 +363,7 @@ export class CameraConfigurationService {
       // A counter gap during view revalidation must not reopen legacy delivery.
       const [adopted] = await manager.query(
         `SELECT EXISTS (SELECT 1 FROM camera_configuration_bundle h
-          WHERE h.camera_id=$1 AND h.site_id=$2 AND to_jsonb(h)->>'schema_version'='2.0.0'
+          WHERE h.camera_id=$1 AND h.site_id=$2 AND to_jsonb(h)->>'schema_version' IN ('2.0.0','2.1.0')
         ) AS present`,
         [camera.id, camera.siteId],
       );
@@ -387,7 +387,7 @@ export class CameraConfigurationService {
       try {
         return await this.dataSource.transaction('REPEATABLE READ', async (manager) => {
           await requireAssignedConfigurationAuthority(manager, credential, hosts);
-          return readCurrentCameraPolicyBundle(manager, credential.cameraId);
+          return readNegotiatedCameraPolicyBundle(manager, credential.cameraId);
         });
       } catch (error) {
         if (error instanceof PublicHttpException || databaseErrorCode(error) !== '40001') {
@@ -616,7 +616,7 @@ export class CameraConfigurationService {
         );
         const [adopted] = await manager.query(
           `SELECT EXISTS(SELECT 1 FROM camera_configuration_bundle h
-          WHERE camera_id=$1 AND to_jsonb(h)->>'schema_version'='2.0.0') AS present`,
+          WHERE camera_id=$1 AND to_jsonb(h)->>'schema_version' IN ('2.0.0','2.1.0')) AS present`,
           [camera.id],
         );
         if (adopted.present && !ppePolicy)
@@ -652,7 +652,7 @@ export class CameraConfigurationService {
           ppePolicy ? new Map([[region.id, ppePolicy]]) : undefined,
         );
         // Verify issuance after recording the bundle so a retired empty-region view can rebind without hiding unissuable edits.
-        if (adopted.present) await readCurrentCameraPolicyBundle(manager, camera.id);
+        if (adopted.present) await readNegotiatedCameraPolicyBundle(manager, camera.id);
         return regionMutationResult(region, camera.configurationVersion, provenance);
       },
       siteManagerCommandAuthorization(siteId, context?.actorUserId),
@@ -774,9 +774,9 @@ export class CameraConfigurationService {
           const [policy] = await manager.query(
             `SELECT
             EXISTS(SELECT 1 FROM camera_configuration_bundle h WHERE camera_id=$1
-              AND to_jsonb(h)->>'schema_version'='2.0.0') AS adopted,
+              AND to_jsonb(h)->>'schema_version' IN ('2.0.0','2.1.0')) AS adopted,
             EXISTS(SELECT 1 FROM camera_configuration_bundle_region b JOIN camera_configuration_bundle h USING(camera_id,configuration_version)
-              WHERE b.camera_id=$1 AND b.region_id=$2 AND to_jsonb(h)->>'schema_version'='2.0.0') AS bound`,
+              WHERE b.camera_id=$1 AND b.region_id=$2 AND to_jsonb(h)->>'schema_version' IN ('2.0.0','2.1.0')) AS bound`,
             [cameraId, region.id],
           );
           if (policy.adopted && !policy.bound)

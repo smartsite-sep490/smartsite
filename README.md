@@ -131,6 +131,45 @@ and public RUNNING results are unchanged. The paired AI producer/operator profil
 must be deployed separately; consumer support alone does not enable first-camera
 setup. See [source bootstrap contract](contracts/camera-source-bootstrap.md).
 
+## Explicit Mask policy management (source only)
+
+The scoped management API has separate v2.1 routes under
+`/api/v1/sites/:siteId/cameras/:cameraId/ppe-policy/v21`: GET/PATCH the camera
+policy, POST `/initialize`, GET/PATCH `/regions/:regionId`, and POST
+`/regions/:regionId/activate`. Writes require the active Site Manager assigned
+to that exact Site, a replay command ID and the expected configuration version.
+Existing read guards allow the scoped Safety Officer to inspect saved policies.
+
+Initialization explicitly adopts or upgrades to v2.1 and requires choices for
+all active Regions. v2.1 supports the existing five required items plus MASK;
+HARNESS and HOOK remain unsupported requirements. The existing endpoints remain
+five-item strict, cannot downgrade v2.1, and retain their old replay hashes.
+Replaying a previous receipt never writes a downgraded revision. Geometry and
+configuration mutations retain the issued schema and exact retained policies.
+Saved policy is not proof of worker application or camera inference.
+
+The existing worker `/configuration-bundle/v2` route returns the camera's
+current issued schema (2.0 or 2.1), retaining service allowlists and assigned
+worker authority checks. Old geometry delivery remains closed after adoption,
+including during configuration counter gaps. Worker consumers must support the
+returned schema before adopting v2.1.
+
+The new explicit `tracked-v18-identification-ppe-mask` database migration
+profile adds the guarded Mask storage migration to the v1.7 PPE storage profile.
+It requires an explicit schema; no default profile changes or automatic migrations
+occur. Startup checks its recorded migration and validated storage guard. This is
+a storage/management profile: it does not install the separate MF06 authority
+journal migrations and cannot replace a qualified operational authority release.
+Existing authority installations and history are untouched.
+
+This contribution is limited to source and isolated PostgreSQL verification.
+The shared client exposes versioned methods. No authoritative per-camera Mask UI
+capability/picker is enabled. The existing grouped frame inbox supplies the Safety bell: multi-PPE findings
+share one frame notification and one subject case, with replay deduplication.
+The legacy flat `user_notification` feed does not support Mask. Paired AI deployment, model qualification, runtime activation and production
+rollout remain unverified. Only explicit Missing evidence may become an alert;
+unknown or absent evidence is not Missing.
+
 ## Architecture
 
 ```text

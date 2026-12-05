@@ -91,6 +91,13 @@ export async function preserveCameraPolicyBundle(
     if (newPolicies.size) conflict('Initialize camera PPE policies first');
     return false;
   }
+  const [downgrade] = await tx.query(
+    `SELECT EXISTS(SELECT 1 FROM camera_configuration_bundle WHERE camera_id=$1
+      AND schema_version='2.1.0' AND configuration_version < $2) AS present`,
+    [base.cameraId, latest.configuration_version],
+  );
+  if (downgrade.present && latest.policy_schema !== '2.1.0')
+    conflict('Camera policy lineage cannot downgrade');
   const cache = new Map<string, IssuedPolicyBundle>();
   const retained = async (header: typeof latest) => {
     if (

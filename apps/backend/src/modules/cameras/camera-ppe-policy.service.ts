@@ -14,6 +14,16 @@ import {
   type CameraRegionConfiguration,
 } from '@smartsite/contracts';
 import {
+  parseInitializeCameraPpePolicyCommandV21,
+  parseCameraPpePolicyChangeCommandV21,
+  parseRegionPpePolicyChangeCommandV21,
+  type InitializeCameraPpePolicyCommandV21,
+  type CameraPpePolicyChangeCommandV21,
+  type RegionPpePolicyChangeCommandV21,
+} from '@smartsite/contracts/camera-ppe-policy-command-v21';
+import { parseCameraPolicyConfigurationBundleV21Payload } from '@smartsite/contracts/camera-policy-configuration-bundle-v21';
+type PolicyVersion = '2.0.0' | '2.1.0';
+import {
   conflict,
   invalid,
   knownUnique,
@@ -36,10 +46,21 @@ import {
 } from './camera-policy-bundle-reader.js';
 
 type Change =
-  | { kind: 'INITIALIZE'; input: InitializeCameraPpePolicyCommand }
-  | { kind: 'CAMERA'; input: CameraPpePolicyChangeCommand }
-  | { kind: 'ACTIVATE_REGION'; regionId: string; input: RegionPpePolicyChangeCommand }
-  | { kind: 'REGION'; regionId: string; input: RegionPpePolicyChangeCommand };
+  | {
+      kind: 'INITIALIZE';
+      input: InitializeCameraPpePolicyCommand | InitializeCameraPpePolicyCommandV21;
+    }
+  | { kind: 'CAMERA'; input: CameraPpePolicyChangeCommand | CameraPpePolicyChangeCommandV21 }
+  | {
+      kind: 'ACTIVATE_REGION';
+      regionId: string;
+      input: RegionPpePolicyChangeCommand | RegionPpePolicyChangeCommandV21;
+    }
+  | {
+      kind: 'REGION';
+      regionId: string;
+      input: RegionPpePolicyChangeCommand | RegionPpePolicyChangeCommandV21;
+    };
 
 /** Authenticated management writes create immutable PPE policy revisions. */
 @Injectable()
@@ -54,20 +75,28 @@ export class CameraPpePolicyService {
     cameraId: string,
     input: unknown,
     context: MainConfigurationCommandContext,
+    version: PolicyVersion = '2.0.0',
   ) {
-    const parsed = parseInitializeCameraPpePolicyCommand(input);
+    const parsed =
+      version === '2.1.0'
+        ? parseInitializeCameraPpePolicyCommandV21(input)
+        : parseInitializeCameraPpePolicyCommand(input);
     if (!parsed) invalid('Invalid initial PPE policies');
-    return this.apply(siteId, cameraId, { kind: 'INITIALIZE', input: parsed }, context);
+    return this.apply(siteId, cameraId, { kind: 'INITIALIZE', input: parsed }, context, version);
   }
   setCameraPolicy(
     siteId: string,
     cameraId: string,
     input: unknown,
     context: MainConfigurationCommandContext,
+    version: PolicyVersion = '2.0.0',
   ) {
-    const parsed = parseCameraPpePolicyChangeCommand(input);
+    const parsed =
+      version === '2.1.0'
+        ? parseCameraPpePolicyChangeCommandV21(input)
+        : parseCameraPpePolicyChangeCommand(input);
     if (!parsed) invalid('Invalid camera PPE policy');
-    return this.apply(siteId, cameraId, { kind: 'CAMERA', input: parsed }, context);
+    return this.apply(siteId, cameraId, { kind: 'CAMERA', input: parsed }, context, version);
   }
   setRegionPolicy(
     siteId: string,
@@ -75,14 +104,19 @@ export class CameraPpePolicyService {
     regionId: string,
     input: unknown,
     context: MainConfigurationCommandContext,
+    version: PolicyVersion = '2.0.0',
   ) {
-    const parsed = parseRegionPpePolicyChangeCommand(input);
+    const parsed =
+      version === '2.1.0'
+        ? parseRegionPpePolicyChangeCommandV21(input)
+        : parseRegionPpePolicyChangeCommand(input);
     if (!parsed) invalid('Invalid Region PPE policy');
     return this.apply(
       siteId,
       cameraId,
       { kind: 'REGION', regionId: uuid(regionId).toLowerCase(), input: parsed },
       context,
+      version,
     );
   }
 
@@ -93,14 +127,19 @@ export class CameraPpePolicyService {
     regionId: string,
     input: unknown,
     context: MainConfigurationCommandContext,
+    version: PolicyVersion = '2.0.0',
   ) {
-    const parsed = parseRegionPpePolicyChangeCommand(input);
+    const parsed =
+      version === '2.1.0'
+        ? parseRegionPpePolicyChangeCommandV21(input)
+        : parseRegionPpePolicyChangeCommand(input);
     if (!parsed) invalid('Invalid Region PPE policy');
     return this.apply(
       siteId,
       cameraId,
       { kind: 'ACTIVATE_REGION', regionId: uuid(regionId).toLowerCase(), input: parsed },
       context,
+      version,
     );
   }
 
@@ -109,18 +148,23 @@ export class CameraPpePolicyService {
     cameraId: string,
     change: Change,
     context: MainConfigurationCommandContext,
+    version: PolicyVersion = '2.0.0',
   ) {
     if (!context || typeof context.reauthorize !== 'function') throw new UnauthorizedException();
     siteId = uuid(siteId).toLowerCase();
     cameraId = uuid(cameraId).toLowerCase();
     const actorUserId = uuid(context.actorUserId).toLowerCase();
-    const requestHash = computeCanonicalPayloadHash({ siteId, cameraId, actorUserId, change });
+    const requestHash = computeCanonicalPayloadHash(
+      version === '2.1.0'
+        ? { siteId, cameraId, actorUserId, version, change }
+        : { siteId, cameraId, actorUserId, change },
+    );
     try {
       return await executeMainConfigurationCommand(
         this.source,
         { ...context, actorUserId },
         'CAMERA_PPE_POLICY_UPDATE',
-        { siteId, cameraId, change },
+        version === '2.1.0' ? { siteId, cameraId, version, change } : { siteId, cameraId, change },
         async (tx) => {
           const camera = await tx
             .getRepository(CameraEntity)
@@ -130,7 +174,12 @@ export class CameraPpePolicyService {
           const [storage] = await tx.query(
             `SELECT EXISTS (SELECT 1 FROM pg_attribute
               WHERE attrelid = to_regclass('camera_configuration_bundle')
-              AND attname = 'schema_version' AND NOT attisdropped) AS ready`,
+              AND attname = 'schema_version' AND NOT attisdropped)
+              AND ($1::text <> '2.1.0' OR EXISTS(SELECT 1 FROM pg_constraint
+                WHERE conrelid=to_regclass('camera_configuration_bundle')
+                AND conname='chk_camera_bundle_schema_version' AND convalidated
+                AND pg_get_constraintdef(oid) LIKE '%2.1.0%')) AS ready`,
+            [version],
           );
           if (!storage.ready) {
             throw new PublicHttpException(503, {
@@ -150,14 +199,18 @@ export class CameraPpePolicyService {
               previous.command_request_sha256 !== requestHash
             )
               conflict('PPE command ID was already used');
-            const retained = await readStoredCameraPolicyBundle(tx, {
-              cameraId,
-              siteId,
-              cameraExternalId: previous.camera_external_id,
-              configurationVersion: Number(previous.configuration_version),
-              viewRevision: Number(previous.view_revision),
-              bundleSha256: previous.bundle_sha256,
-            });
+            const retained = await readStoredCameraPolicyBundle(
+              tx,
+              {
+                cameraId,
+                siteId,
+                cameraExternalId: previous.camera_external_id,
+                configurationVersion: Number(previous.configuration_version),
+                viewRevision: Number(previous.view_revision),
+                bundleSha256: previous.bundle_sha256,
+              },
+              version,
+            );
             if (!retained) conflict('PPE command result is unavailable');
             return {
               commandId: change.input.commandId,
@@ -172,25 +225,40 @@ export class CameraPpePolicyService {
             conflict('Configuration version changed');
           if (camera.configurationVersion >= Number.MAX_SAFE_INTEGER)
             conflict('Configuration version exhausted');
+          const [lineage] = await tx.query(
+            `SELECT schema_version, configuration_version,
+             EXISTS(SELECT 1 FROM camera_configuration_bundle older WHERE older.camera_id=h.camera_id
+               AND older.schema_version IN ('2.0.0','2.1.0') AND older.configuration_version < h.configuration_version) AS had_policy,
+             EXISTS(SELECT 1 FROM camera_configuration_bundle older WHERE older.camera_id=h.camera_id
+               AND older.schema_version='2.1.0') AS had_mask
+             FROM camera_configuration_bundle h WHERE camera_id=$1
+             ORDER BY configuration_version DESC LIMIT 1`,
+            [cameraId],
+          );
+          const previousVersion = lineage?.schema_version;
+          if (lineage && Number(lineage.configuration_version) > camera.configurationVersion)
+            conflict('Camera policy lineage is invalid');
+          if (
+            (lineage?.had_policy && previousVersion === '1.0.0') ||
+            (lineage?.had_mask && previousVersion !== '2.1.0')
+          )
+            conflict('Camera policy lineage cannot downgrade');
+          if (previousVersion === '2.1.0' && version !== '2.1.0')
+            conflict('Camera policy version cannot downgrade');
+          if (previousVersion && !['1.0.0', '2.0.0', '2.1.0'].includes(previousVersion))
+            conflict('Camera policy lineage is invalid');
           let cameraPolicy;
           let regionPolicies;
           let activatedRegion: CameraObservationRegionEntity | undefined;
           if (change.kind === 'INITIALIZE') {
-            const [used] = await tx.query(
-              "SELECT EXISTS(SELECT 1 FROM camera_configuration_bundle WHERE camera_id=$1 AND schema_version='2.0.0') AS present",
-              [cameraId],
-            );
-            if (used.present) conflict('Camera PPE policies are already initialized');
+            if (previousVersion === version)
+              conflict('Camera PPE policies are already initialized');
             cameraPolicy = change.input.policy;
             regionPolicies = new Map(
               change.input.regionPolicies.map((binding) => [binding.regionId, binding.policy]),
             );
           } else {
-            const [adopted] = await tx.query(
-              "SELECT EXISTS(SELECT 1 FROM camera_configuration_bundle WHERE camera_id=$1 AND schema_version='2.0.0') AS present",
-              [cameraId],
-            );
-            if (!adopted.present) conflict('Initialize camera PPE policies first');
+            if (previousVersion !== version) conflict('Initialize camera PPE policy version first');
             // An explicit camera-policy save can rebind a freshly reviewed source view.
             // The bundle builder below still rejects every stale/unconfirmed active polygon.
             const retained =
@@ -199,23 +267,33 @@ export class CameraPpePolicyService {
                     const [header] = await tx.query(
                       `SELECT configuration_version,view_revision,bundle_sha256 FROM camera_configuration_bundle
                      WHERE camera_id=$1 AND site_id=$2 AND camera_external_id=$3
-                       AND configuration_version <= $4 AND schema_version='2.0.0'
+                       AND configuration_version <= $4 AND schema_version=$5
                      ORDER BY configuration_version DESC LIMIT 1`,
-                      [camera.id, camera.siteId, camera.externalId, camera.configurationVersion],
+                      [
+                        camera.id,
+                        camera.siteId,
+                        camera.externalId,
+                        camera.configurationVersion,
+                        version,
+                      ],
                     );
                     if (!header) conflict('Saved camera PPE policy is unavailable');
-                    const saved = await readStoredCameraPolicyBundle(tx, {
-                      cameraId,
-                      siteId,
-                      cameraExternalId: camera.externalId,
-                      configurationVersion: Number(header.configuration_version),
-                      viewRevision: Number(header.view_revision),
-                      bundleSha256: header.bundle_sha256,
-                    });
+                    const saved = await readStoredCameraPolicyBundle(
+                      tx,
+                      {
+                        cameraId,
+                        siteId,
+                        cameraExternalId: camera.externalId,
+                        configurationVersion: Number(header.configuration_version),
+                        viewRevision: Number(header.view_revision),
+                        bundleSha256: header.bundle_sha256,
+                      },
+                      version,
+                    );
                     if (!saved) conflict('Saved camera PPE policy is unavailable');
                     return saved;
                   })()
-                : await readCurrentCameraPolicyBundle(tx, cameraId);
+                : await readCurrentCameraPolicyBundle(tx, cameraId, version);
             cameraPolicy =
               change.kind === 'CAMERA' ? change.input.policy : retained.cameraPpePolicy;
             regionPolicies = new Map(
@@ -264,7 +342,7 @@ export class CameraPpePolicyService {
           const base = await buildCameraConfigurationBundle(tx, camera, geometry, this.zones);
           if (!base) conflict('Camera view and every active Region must be confirmed');
           const content = {
-            schemaVersion: '2.0.0',
+            schemaVersion: version,
             cameraId,
             cameraExternalId: base.cameraExternalId,
             configurationVersion: base.configurationVersion,
@@ -282,9 +360,11 @@ export class CameraPpePolicyService {
             })),
           };
           const hash = computeCanonicalPayloadHash(content);
-          const parsed = parseCameraPolicyConfigurationBundlePayload(
-            JSON.stringify({ ...content, bundleSha256: hash }),
-          );
+          const payload = JSON.stringify({ ...content, bundleSha256: hash });
+          const parsed =
+            version === '2.1.0'
+              ? parseCameraPolicyConfigurationBundleV21Payload(payload)
+              : parseCameraPolicyConfigurationBundlePayload(payload);
           if (!parsed.isValid || !parsed.value) conflict('Camera policy bundle is invalid');
           const bundle = parsed.value;
           await insertCameraPolicyBundle(tx, siteId, bundle, {

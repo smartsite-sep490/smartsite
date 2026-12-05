@@ -5,40 +5,18 @@ import {
   type CameraConfigurationBundle,
   type CameraConfigurationBundleRegion,
 } from './camera-configuration-bundle.js';
-import {
-  parseRegionPpePolicy,
-  resolvePpePolicyAtLocationForItems,
-  type CameraPpePolicy,
-  type RegionPpePolicy,
-} from './camera-ppe-policy.js';
+import { parseRegionPpePolicy } from './camera-ppe-policy.js';
 import { computeCanonicalPayloadHash } from './hashing/canonical-hash.js';
 import { MAX_CAMERA_REGION_PAYLOAD_BYTES } from './validation/camera-region-configuration-validator.js';
 import { hasDuplicateJsonKeys } from './duplicate-json-keys.js';
 import type { ValidationIssue, ValidationResult } from './validation/schema-validator.js';
 
-/** Explicit new-version policy vocabulary; never widens the existing five-item defaults. */
-export const CAMERA_POLICY_PPE_ITEMS_V21 = Object.freeze([
-  'HARD_HAT',
-  'SAFETY_VEST',
-  'GLOVES',
-  'BOOTS',
-  'GOGGLES',
-  'MASK',
-] as const);
-export type CameraPolicyPpeItemV21 = (typeof CAMERA_POLICY_PPE_ITEMS_V21)[number];
-export type CameraPpePolicyV21 = CameraPpePolicy<CameraPolicyPpeItemV21>;
-export type RegionPpePolicyV21 = RegionPpePolicy<CameraPolicyPpeItemV21>;
-
-export function resolvePpePolicyV21AtLocation(
-  cameraPolicy: CameraPpePolicyV21,
-  containingPolicies: readonly RegionPpePolicyV21[],
-) {
-  return resolvePpePolicyAtLocationForItems(
-    cameraPolicy,
-    containingPolicies,
-    CAMERA_POLICY_PPE_ITEMS_V21,
-  );
-}
+import {
+  CAMERA_POLICY_PPE_ITEMS_V21,
+  type CameraPpePolicyV21,
+  type RegionPpePolicyV21,
+} from './camera-ppe-policy-v21.js';
+export * from './camera-ppe-policy-v21.js';
 
 export interface CameraPolicyConfigurationBundleRegionV21 extends Omit<
   CameraConfigurationBundleRegion,

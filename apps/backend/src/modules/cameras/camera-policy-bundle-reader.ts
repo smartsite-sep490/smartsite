@@ -38,6 +38,11 @@ export function readStoredCameraPolicyBundle(
   key: HistoricalIssuedCameraBundleKey,
   wireVersion: '2.1.0',
 ): Promise<CameraPolicyConfigurationBundleV21 | undefined>;
+export function readStoredCameraPolicyBundle(
+  manager: EntityManager,
+  key: HistoricalIssuedCameraBundleKey,
+  wireVersion: '2.0.0' | '2.1.0',
+): Promise<CameraPolicyConfigurationBundle | CameraPolicyConfigurationBundleV21 | undefined>;
 export async function readStoredCameraPolicyBundle(
   manager: EntityManager,
   key: HistoricalIssuedCameraBundleKey,
@@ -139,7 +144,7 @@ export async function readStoredCameraPolicyBundle(
 export async function readIssuedCameraPolicyBundle(source: DataSource, cameraId: string) {
   try {
     return await source.transaction('REPEATABLE READ', (manager) =>
-      readCurrentCameraPolicyBundle(manager, cameraId),
+      readNegotiatedCameraPolicyBundle(manager, cameraId),
     );
   } catch (error) {
     if (error instanceof PublicHttpException) throw error;
@@ -158,6 +163,11 @@ export function readCurrentCameraPolicyBundle(
   cameraId: string,
   wireVersion: '2.1.0',
 ): Promise<CameraPolicyConfigurationBundleV21>;
+export function readCurrentCameraPolicyBundle(
+  manager: EntityManager,
+  cameraId: string,
+  wireVersion: '2.0.0' | '2.1.0',
+): Promise<CameraPolicyConfigurationBundle | CameraPolicyConfigurationBundleV21>;
 export async function readCurrentCameraPolicyBundle(
   manager: EntityManager,
   cameraId: string,
@@ -219,4 +229,21 @@ export async function readCurrentCameraPolicyBundle(
   )
     unavailable();
   return bundle;
+}
+
+/** Caller retains service/assignment authorization; only persisted current schema selects the decoder. */
+export async function readNegotiatedCameraPolicyBundle(manager: EntityManager, cameraId: string) {
+  requireTransaction(manager);
+  const [header] = await manager.query(
+    `SELECT to_jsonb(h)->>'schema_version' AS version,
+       EXISTS(SELECT 1 FROM camera_configuration_bundle older WHERE older.camera_id=h.camera_id
+         AND to_jsonb(older)->>'schema_version'='2.1.0') AS had_mask FROM camera_configuration_bundle h
+     JOIN camera c ON c.id=h.camera_id AND c.configuration_version=h.configuration_version
+     WHERE c.id=$1`,
+    [uuid(cameraId).toLowerCase()],
+  );
+  if (header?.had_mask && header.version !== '2.1.0') unavailable();
+  return header?.version === '2.1.0'
+    ? readCurrentCameraPolicyBundle(manager, cameraId, '2.1.0')
+    : readCurrentCameraPolicyBundle(manager, cameraId);
 }
