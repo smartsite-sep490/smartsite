@@ -14,6 +14,7 @@ import { ZonesModule } from '../zones/zones.module.js';
 import { CameraConfigurationService } from './camera-configuration.service.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { CamerasController } from './cameras.controller.js';
+import { CameraPpePolicyV21Controller } from './camera-ppe-policy-v21.controller.js';
 import { CameraPpePolicyController } from './camera-ppe-policy.controller.js';
 import { CameraPpePolicyService } from './camera-ppe-policy.service.js';
 import { CameraPpePolicyRuntime } from './camera-ppe-policy-runtime.js';
@@ -37,6 +38,7 @@ import { CameraApplicationStatusService } from './camera-application-status.serv
     CameraApplicationStatusController,
     CamerasController,
     CameraPpePolicyController,
+    CameraPpePolicyV21Controller,
     CameraConfigurationImageController,
     CameraConfigurationReferenceController,
   ],

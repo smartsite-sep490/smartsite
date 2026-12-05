@@ -37,7 +37,7 @@ function exact(value: Record<string, unknown>, keys: readonly string[]): boolean
 }
 
 /** Returns detached, canonically ordered values; invalid/legacy input never means DISABLED. */
-function parseRegionPolicy<Item extends string>(
+export function parseRegionPpePolicyForItems<Item extends string>(
   value: unknown,
   allowedItems: readonly Item[],
 ): RegionPpePolicy<Item> | null {
@@ -63,7 +63,7 @@ function parseRegionPolicy<Item extends string>(
 }
 
 export function parseRegionPpePolicy(value: unknown): RegionPpePolicy | null {
-  return parseRegionPolicy(value, PPE_ITEMS);
+  return parseRegionPpePolicyForItems(value, PPE_ITEMS);
 }
 
 export function parseCameraPpePolicy(value: unknown): CameraPpePolicy | null {
@@ -103,7 +103,7 @@ export function resolvePpePolicyAtLocationForItems<Item extends string>(
   containingPolicies: readonly RegionPpePolicy<Item>[],
   allowedItems: readonly Item[],
 ): ResolvedLocationPpePolicy<Item> {
-  const camera = parseRegionPolicy(cameraPolicy, allowedItems);
+  const camera = parseRegionPpePolicyForItems(cameraPolicy, allowedItems);
   if (
     !camera ||
     camera.mode === 'INHERIT' ||
@@ -117,7 +117,7 @@ export function resolvePpePolicyAtLocationForItems<Item extends string>(
   } else {
     // for..of also visits array holes, which must not silently omit a binding.
     for (const [index, input] of containingPolicies.entries()) {
-      const policy = parseRegionPolicy(input, allowedItems);
+      const policy = parseRegionPpePolicyForItems(input, allowedItems);
       if (!policy) throw new Error('Invalid location PPE policy');
       contributions.push(
         policy.mode === 'INHERIT'

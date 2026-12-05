@@ -3,6 +3,53 @@ import test from 'node:test';
 import { MIGRATIONS } from '../src/database/migrations.js';
 import { buildTypeOrmOptions } from '../src/database/typeorm.options.js';
 import { buildMigrationOptions } from '../src/database/typeorm.migration-profile.js';
+import * as profiles from '../src/database/migration-profile-names.js';
+
+test('combined Mask authority profile extends only the full authority inventory', () => {
+  const config = { DATABASE_URL: 'postgresql://unit:unit@localhost/unit' };
+  const select = (profile: string) =>
+    buildMigrationOptions(config, { profile, schema: 'authority_fixture' });
+  const authority = select('tracked-v17-identification-ppe-authority');
+  const combined = select('tracked-v18-identification-ppe-mask-authority');
+  const storage = select('tracked-v18-identification-ppe-mask');
+  assert.ok(
+    Array.isArray(authority.migrations) &&
+      Array.isArray(combined.migrations) &&
+      Array.isArray(storage.migrations),
+  );
+  const names = (migrations: typeof combined.migrations) =>
+    (migrations as { name: string }[]).map((m) => m.name);
+  assert.deepEqual(names(combined.migrations), [
+    ...names(authority.migrations),
+    'MaskPolicyStorage1795046400017',
+  ]);
+  assert.equal(new Set(names(combined.migrations)).size, names(combined.migrations).length);
+  assert.equal(
+    names(storage.migrations).some((name) => name.startsWith('InstallAuthority')),
+    false,
+  );
+  assert.equal(combined.synchronize, false);
+  assert.equal(combined.migrationsRun, false);
+  assert.throws(
+    () =>
+      buildMigrationOptions(config, { profile: 'tracked-v18-identification-ppe-mask-authority' }),
+    /Explicit tracked schema/,
+  );
+  const predicate = Reflect.get(profiles, 'includesAuthorityProfile');
+  assert.equal(typeof predicate, 'function');
+  for (const profile of [
+    ...profiles.TRACKED_MIGRATION_PROFILES,
+    undefined,
+    'legacy',
+    'tracked-v18-identification-ppe-mask-authority-extra',
+  ]) {
+    assert.equal(
+      predicate(profile),
+      profile === 'tracked-v17-identification-ppe-authority' ||
+        profile === 'tracked-v18-identification-ppe-mask-authority',
+    );
+  }
+});
 
 test('registers general migrations exactly once and preserves the authority profile safety boundary', () => {
   const config = { DATABASE_URL: 'postgresql://unit:unit@localhost/unit' };

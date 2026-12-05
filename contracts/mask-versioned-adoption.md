@@ -53,6 +53,22 @@ Synthetic examples pin these canonical SHA-256 values:
 | v1.8 Mask event                         | `c3df004996d6f2d70003393e9bea7efd323e2baedb93a097fe9bd79d41527ae1` |
 | v2.1 bundle body (without bundleSha256) | `05f703a6aa84ff9c181b66cd41e5aa9445c80db1d18b73a177614b10f42359a9` |
 
+## Management source continuation (2026-12-05)
+
+The source now provides strict `camera-ppe-policy-command-v21` parsers and
+versioned management API/client methods under `ppe-policy/v21`. These commands
+adopt or upgrade explicitly, bind replay content to the endpoint schema, and
+preserve legacy five-item parsing/hashes. Existing retained readers/writers keep
+schema lineage; the authorized worker v2 route selects the currently issued
+schema. The explicit storage-only `tracked-v18-identification-ppe-mask` profile
+registers the guarded Mask migration without changing old/default profiles.
+
+This supersedes the earlier foundation-only statements about these specific
+source paths. The existing grouped frame inbox is the canonical Safety bell notification
+path; legacy flat Mask notification mapping/storage remains unsupported. UI
+capability activation, paired AI deployment, model qualification and runtime
+rollout remain unverified. No canonical schema/example bytes change in this management slice.
+
 ## Required staged adoption
 
 1. Merge the reviewed canonical artifacts here; vendor identical bytes from the

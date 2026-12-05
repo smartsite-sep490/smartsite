@@ -19,6 +19,7 @@ let root: ReactTestRenderer;
 let schedules: WorkerScheduleResponse[];
 
 beforeEach(() => {
+  vi.setSystemTime(new Date('2026-11-22T17:00:00+07:00'));
   const client = new SmartSiteManagementClient('https://api.example.test');
   schedules = [];
   vi.spyOn(client, 'listWorkerSchedules').mockImplementation(async () => ({
@@ -83,6 +84,7 @@ afterEach(async () => {
   if (root) await act(async () => root.unmount());
   cache.clear();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 const assignment = (patch: Partial<WorkerScheduleResponse> = {}): WorkerScheduleResponse => ({
   id: 'schedule-a',
