@@ -62,6 +62,9 @@ apps/web/public/assets/*-ai.timeline.json
 
 # Machine-specific files
 .vscode/
+!.vscode/
+.vscode/*
+!.vscode/tasks.json
 .idea/
 .DS_Store
 Thumbs.db
