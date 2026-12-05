@@ -48,16 +48,33 @@ for (const variant of [
   'zone-uppercase',
   'zone-uppercase-v17',
   'zone-uppercase-v18',
+  'zone-native-source-v17',
+  'zone-native-source-v18',
+  'zone-native-portrait-v17',
+  'zone-native-4k-v18',
   'zone-retrospective-v17',
   'zone-unissued',
   'zone-disabled',
 ] as const)
   test(`registered tracked worker HTTP intake preserves ${variant} handling`, async () => {
-    const wire18 = variant === 'zone-uppercase-v18';
+    const nativeSource = variant.startsWith('zone-native-');
+    const nativeDimensions =
+      variant === 'zone-native-portrait-v17'
+        ? { width: 240, height: 400 }
+        : variant === 'zone-native-4k-v18'
+          ? { width: 3840, height: 2160 }
+          : nativeSource
+            ? { width: 240, height: 160 }
+            : undefined;
+    const wire18 = variant.endsWith('-v18');
     const wire17 = variant.endsWith('-v17') || wire18;
     const retrospective = variant === 'zone-retrospective-v17';
     const uppercaseZone =
-      variant === 'zone-uppercase' || variant === 'zone-uppercase-v17' || wire18 || retrospective;
+      variant === 'zone-uppercase' ||
+      variant === 'zone-uppercase-v17' ||
+      wire18 ||
+      retrospective ||
+      nativeSource;
     const zoneSubjectIndex = retrospective ? 3 : 0;
     const migrationProfile = retrospective
       ? 'tracked-v17-identification-ppe-authority'
@@ -107,6 +124,8 @@ for (const variant of [
       const fixture = await seedTrackedFrameFixture(
         db,
         variant === 'camera-v17' ? [] : ['HARD_HAT', 'SAFETY_VEST'],
+        undefined,
+        nativeDimensions,
       );
       if (retrospective) {
         const authority = new DataSource(
@@ -337,15 +356,24 @@ for (const variant of [
       }
       const base = fixture.event();
       if (variant === 'request-v17') base.framePartition.sequenceNumber = '1';
+      const pixelScaleX = (nativeDimensions?.width ?? 120) / 120;
+      const pixelScaleY = (nativeDimensions?.height ?? 80) / 80;
+      const rectangleWidth = Math.round(12 * pixelScaleX);
+      const rectangleHeight = Math.round(20 * pixelScaleY);
       const rectangles = Array.from({ length: 10 }, (_, i) => ({
         input: Buffer.from(
-          `<svg width="12" height="20"><rect width="12" height="20" fill="${i === 1 ? '#00ff00' : '#ff0000'}"/></svg>`,
+          `<svg width="${rectangleWidth}" height="${rectangleHeight}"><rect width="${rectangleWidth}" height="${rectangleHeight}" fill="${i === 1 ? '#00ff00' : '#ff0000'}"/></svg>`,
         ),
-        left: 15 + 18 * (i % 5),
-        top: i < 5 ? 10 : 44,
+        left: Math.round((15 + 18 * (i % 5)) * pixelScaleX),
+        top: Math.round((i < 5 ? 10 : 44) * pixelScaleY),
       }));
       const bytes = await sharp({
-        create: { width: 120, height: 80, channels: 3, background: '#456789' },
+        create: {
+          width: nativeDimensions?.width ?? 120,
+          height: nativeDimensions?.height ?? 80,
+          channels: 3,
+          background: '#456789',
+        },
       })
         .composite(withC02 ? rectangles : [])
         .jpeg()
@@ -557,6 +585,32 @@ for (const variant of [
           storage.saveAiFrame = originalSave;
         }
         return;
+      }
+      if (nativeSource) {
+        const wrongSizeEvent = {
+          ...event,
+          eventId: randomUUID(),
+          frameDimensions: { width: 120, height: 80 },
+        };
+        const wrongSize = await fetch(prefix + '/tracked-parts', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            schemaVersion: '1.0.0',
+            event: wrongSizeEvent,
+            context: fixture.context,
+          }),
+        });
+        assert.equal(wrongSize.status, 409, await wrongSize.clone().text());
+        assert.equal(
+          (
+            await db.query(
+              'SELECT count(*)::int AS n FROM ai_observation_event WHERE event_id=$1',
+              [wrongSizeEvent.eventId],
+            )
+          )[0].n,
+          0,
+        );
       }
       let expiredFrameId: string | undefined;
       if (variant === 'request-v17') {
@@ -922,7 +976,10 @@ for (const variant of [
         assert.equal(preview.headers.get('x-smartsite-frame-sha256'), digest);
         const crop = Buffer.from(await preview.arrayBuffer());
         const { data, info } = await sharp(crop).raw().toBuffer({ resolveWithObject: true });
-        assert.ok(info.width < 120 && info.height < 80);
+        assert.ok(
+          info.width < (nativeDimensions?.width ?? 120) &&
+            info.height < (nativeDimensions?.height ?? 80),
+        );
         const center =
           (Math.floor(info.height / 2) * info.width + Math.floor(info.width / 2)) * info.channels;
         assert.ok(

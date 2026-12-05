@@ -1,7 +1,7 @@
 import type {
   CameraMediaFrame,
   CameraOverlayMetadataFrame,
-  CameraOverlayMetadataVersion,
+  CameraOverlayV2Frame,
 } from '@smartsite/contracts/camera-preview';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, SmartSiteManagementClient } from '@smartsite/api-client';
@@ -13,6 +13,7 @@ import {
   retainDecodedRawFrame,
   type DecodedRawFrameEntry,
   type MatchedCameraPresentation,
+  type CameraPresentationOverlay,
 } from './matchedCameraPresentation';
 
 export type { MatchedCameraPresentation } from './matchedCameraPresentation';
@@ -34,14 +35,16 @@ export interface UseScopedCameraMediaOptions {
   isLive?: boolean;
   enabled?: boolean;
   /** Explicit opt-in pixel-free overlay metadata version (`1`) on the same raw stream. */
-  overlayMetadataVersion?: CameraOverlayMetadataVersion;
+  overlayMetadataVersion?: 1 | 2;
   now?: () => number;
 }
 
 export interface UseScopedCameraMediaResult {
   image: HTMLImageElement | null;
   frame: CameraMediaFrame | null;
-  overlayMetadata: CameraOverlayMetadataFrame | null;
+  overlayMetadata: CameraPresentationOverlay | null;
+  trackedOverlayMetadata?: CameraPresentationOverlay | null;
+  trackedPresentation?: MatchedCameraPresentation | null;
   overlayCandidates: readonly CameraOverlayMetadataFrame[];
   matchedPresentation?: MatchedCameraPresentation | null;
   /** Once analysis starts, keep its presentation separate from newer raw pixels. */
@@ -140,12 +143,14 @@ export function useScopedCameraMedia({
     error: string | null;
     errorStatus: number | null;
   } | null>(null);
+  const legacyMetadataScopeRef = useRef<typeof accessScope | null>(null);
 
   const generationRef = useRef<number>(0);
   const controllerRef = useRef<AbortController | null>(null);
   const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const overlayTtlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const matchedTtlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const trackedTtlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // useLayoutEffect cleanup generation/AbortController: synchronously aborts in-flight requests
@@ -170,6 +175,10 @@ export function useScopedCameraMedia({
         clearTimeout(matchedTtlTimerRef.current);
         matchedTtlTimerRef.current = null;
       }
+      if (trackedTtlTimerRef.current) {
+        clearTimeout(trackedTtlTimerRef.current);
+        trackedTtlTimerRef.current = null;
+      }
       if (reconnectTimerRef.current) {
         clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
@@ -181,7 +190,9 @@ export function useScopedCameraMedia({
     scopeKey: typeof currentScopeKey;
     image: HTMLImageElement | null;
     frame: CameraMediaFrame | null;
-    overlayMetadata: CameraOverlayMetadataFrame | null;
+    overlayMetadata: CameraPresentationOverlay | null;
+    trackedOverlayMetadata?: CameraPresentationOverlay | null;
+    trackedPresentation?: MatchedCameraPresentation | null;
     overlayCandidates: readonly CameraOverlayMetadataFrame[];
     matchedPresentation: MatchedCameraPresentation | null;
     hasMatchedPresentation?: boolean;
@@ -208,9 +219,21 @@ export function useScopedCameraMedia({
     if (policy?.scope === accessScope && (policy.halted || Date.now() < policy.retryAt)) return;
     if (
       committedState.scopeKey === currentScopeKey &&
+      committedState.status === 'UNAVAILABLE' &&
+      policy?.error &&
+      controllerRef.current &&
+      !controllerRef.current.signal.aborted
+    )
+      return;
+    if (
+      committedState.scopeKey === currentScopeKey &&
       (committedState.status === 'CONNECTING' || committedState.status === 'LIVE')
     )
       return;
+    if (policy?.scope === accessScope) {
+      policy.error = null;
+      policy.errorStatus = null;
+    }
     setRetryTrigger((c) => c + 1);
   }, [isScopeReady, accessScope, committedState, currentScopeKey]);
 
@@ -292,13 +315,42 @@ export function useScopedCameraMedia({
       overlayMetadata: null,
       overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
       matchedPresentation: null,
-      status: 'CONNECTING',
-      error: null,
-      errorStatus: null,
+      status: policy.error && policy.errorStatus !== 429 ? 'UNAVAILABLE' : 'CONNECTING',
+      error: policy.errorStatus !== 429 ? policy.error : null,
+      errorStatus: policy.errorStatus !== 429 ? policy.errorStatus : null,
     });
 
     const controller = new AbortController();
     controllerRef.current = controller;
+    let firstFrameTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearFirstFrameDeadline = () => {
+      clearTimeout(firstFrameTimer);
+      firstFrameTimer = undefined;
+    };
+    const armFirstFrameDeadline = () => {
+      if (firstFrameTimer !== undefined) return;
+      firstFrameTimer = setTimeout(() => {
+        firstFrameTimer = undefined;
+        if (generationRef.current !== streamGeneration || controller.signal.aborted) return;
+        inFlightDecodeGeneration++;
+        pendingFrame = null;
+        clearOverlayState();
+        clearMatchedState();
+        controller.abort();
+        if (controllerRef.current === controller) controllerRef.current = null;
+        setCommittedState({
+          scopeKey: currentScopeKey,
+          image: null,
+          frame: null,
+          overlayMetadata: null,
+          overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
+          matchedPresentation: null,
+          status: 'UNAVAILABLE',
+          error: 'Camera connection did not supply a fresh video frame.',
+          errorStatus: null,
+        });
+      }, 10000);
+    };
 
     // Decoding state machine:
     // - At most ONE decoding job is active at any time.
@@ -310,12 +362,22 @@ export function useScopedCameraMedia({
     let committedSessionId: string | null = null;
     let inFlightDecodeGeneration = 0;
     let retainedOverlaySessionId: string | null = null;
-    let retainedOverlayCandidates: CameraOverlayMetadataFrame[] = [];
+    let retainedOverlayCandidates: CameraPresentationOverlay[] = [];
     let retainedRawFrames: DecodedRawFrameEntry[] = [];
-    let lastMatched: { sessionId: string; sequence: bigint } | null = null;
+    let receivedSessionId: string | null = null;
+    let trackedFrontier = -1n;
+    let lastMatched: {
+      sessionId: string;
+      sequence: bigint;
+      overlayStage?: CameraPresentationOverlay['overlayStage'];
+    } | null = null;
     let matchedSessionId: string | null = null;
 
     const clearOverlayState = () => {
+      if (trackedTtlTimerRef.current) {
+        clearTimeout(trackedTtlTimerRef.current);
+        trackedTtlTimerRef.current = null;
+      }
       retainedOverlaySessionId = null;
       retainedOverlayCandidates = [];
       if (overlayTtlTimerRef.current) {
@@ -380,6 +442,7 @@ export function useScopedCameraMedia({
       lastMatched = {
         sessionId: exactMatch.presentation.frame.sessionId,
         sequence: exactMatch.sequence,
+        overlayStage: exactMatch.presentation.overlayMetadata.overlayStage,
       };
       scheduleMatchedTtl(exactMatch.capturedMs, currentTime);
       return exactMatch.presentation;
@@ -504,6 +567,23 @@ export function useScopedCameraMedia({
               image: decodedImg,
               frame: frameToProcess,
               overlayMetadata: keepOverlay ? prev.overlayMetadata : null,
+              trackedOverlayMetadata:
+                prev.scopeKey === currentScopeKey &&
+                prev.trackedOverlayMetadata?.sessionId === frameToProcess.sessionId
+                  ? prev.trackedOverlayMetadata
+                  : null,
+              trackedPresentation:
+                prev.scopeKey === currentScopeKey && prev.trackedOverlayMetadata
+                  ? (findNewestExactMatchedPresentation(
+                      retainedRawFrames,
+                      [prev.trackedOverlayMetadata],
+                      {
+                        expectedCameraExternalId: cameraExternalId,
+                        expectedSessionId: frameToProcess.sessionId,
+                        nowMs: currentTime,
+                      },
+                    )?.presentation ?? null)
+                  : null,
               overlayCandidates: keepOverlay ? prev.overlayCandidates : EMPTY_OVERLAY_CANDIDATES,
               matchedPresentation:
                 matchedFromFrame ?? (keepMatched ? prev.matchedPresentation : null),
@@ -514,6 +594,9 @@ export function useScopedCameraMedia({
             };
           });
 
+          policy.error = null;
+          policy.errorStatus = null;
+          clearFirstFrameDeadline();
           // 6. TTL uses REMAINING capture lifetime, not flat 2000ms after decoding!
           if (stallTimerRef.current) {
             clearTimeout(stallTimerRef.current);
@@ -575,6 +658,34 @@ export function useScopedCameraMedia({
       if (generationRef.current !== streamGeneration || controller.signal.aborted) {
         return;
       }
+      if (
+        overlayMetadataVersion === 2 &&
+        receivedSessionId !== null &&
+        receivedSessionId !== incomingFrame.sessionId
+      ) {
+        armFirstFrameDeadline();
+        trackedFrontier = -1n;
+        if (stallTimerRef.current) {
+          clearTimeout(stallTimerRef.current);
+          stallTimerRef.current = null;
+        }
+        inFlightDecodeGeneration++;
+        clearOverlayState();
+        clearMatchedState();
+        matchedSessionId = null;
+        setCommittedState((prev) => ({
+          ...prev,
+          image: null,
+          frame: null,
+          overlayMetadata: null,
+          overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
+          matchedPresentation: null,
+          trackedOverlayMetadata: null,
+          trackedPresentation: null,
+          hasMatchedPresentation: false,
+        }));
+      }
+      receivedSessionId = incomingFrame.sessionId;
       if (isDecoding) {
         // Retain ONLY newest pending frame, dropping older queued ones
         pendingFrame = incomingFrame;
@@ -583,7 +694,7 @@ export function useScopedCameraMedia({
       }
     };
 
-    const onOverlayMetadata = (incomingOverlay: CameraOverlayMetadataFrame) => {
+    const onOverlayMetadata = (incomingOverlay: CameraPresentationOverlay) => {
       if (generationRef.current !== streamGeneration || controller.signal.aborted) {
         return;
       }
@@ -607,11 +718,20 @@ export function useScopedCameraMedia({
           retainedOverlayCandidates.some(
             (candidate) =>
               candidate.sequenceNumber === incomingOverlay.sequenceNumber &&
-              candidate.capturedAt === incomingOverlay.capturedAt,
+              candidate.capturedAt === incomingOverlay.capturedAt &&
+              (candidate.overlayStage === incomingOverlay.overlayStage ||
+                candidate.overlayStage === 'TRACKED_ANALYSIS'),
           )
         )
           return;
-        retainedOverlayCandidates = [...retainedOverlayCandidates, incomingOverlay]
+        retainedOverlayCandidates = [
+          ...retainedOverlayCandidates.filter(
+            (candidate) =>
+              candidate.sequenceNumber !== incomingOverlay.sequenceNumber ||
+              candidate.capturedAt !== incomingOverlay.capturedAt,
+          ),
+          incomingOverlay,
+        ]
           .sort((a, b) => {
             const aSequence = BigInt(a.sequenceNumber);
             const bSequence = BigInt(b.sequenceNumber);
@@ -664,13 +784,71 @@ export function useScopedCameraMedia({
       }, remainingOverlayTtlMs);
     };
 
+    const onOverlayV2Metadata = (packet: CameraOverlayV2Frame) => {
+      if (
+        generationRef.current !== streamGeneration ||
+        controller.signal.aborted ||
+        packet.cameraExternalId !== cameraExternalId ||
+        packet.sessionId !== receivedSessionId
+      )
+        return;
+      const currentTime = now ? now() : Date.now();
+      const age = currentTime - Date.parse(packet.capturedAt);
+      if (!Number.isFinite(age) || age >= 2000 || age < -1000) return;
+      // Renderer projection only; preliminary packets never enter the v1 wire parser.
+      const overlay: CameraPresentationOverlay = {
+        ...packet,
+        overlayVersion: 1,
+        detections: packet.overlayStage === 'TRACKED_ANALYSIS' ? packet.detections : [],
+        zoneDetections: packet.overlayStage === 'TRACKED_ANALYSIS' ? packet.zoneDetections : [],
+      };
+      if (packet.overlayStage === 'TRACKED_ANALYSIS') {
+        if (BigInt(packet.sequenceNumber) <= trackedFrontier) return;
+        trackedFrontier = BigInt(packet.sequenceNumber);
+        setCommittedState((prev) => {
+          const previous = prev.trackedOverlayMetadata;
+          if (
+            prev.scopeKey !== currentScopeKey ||
+            (previous?.sessionId === packet.sessionId &&
+              BigInt(previous.sequenceNumber) >= BigInt(packet.sequenceNumber))
+          )
+            return prev;
+          const trackedPresentation =
+            findNewestExactMatchedPresentation(retainedRawFrames, [overlay], {
+              expectedCameraExternalId: cameraExternalId,
+              expectedSessionId: packet.sessionId,
+              nowMs: currentTime,
+            })?.presentation ?? null;
+          return { ...prev, trackedOverlayMetadata: overlay, trackedPresentation };
+        });
+        if (trackedTtlTimerRef.current) clearTimeout(trackedTtlTimerRef.current);
+        trackedTtlTimerRef.current = setTimeout(() => {
+          if (generationRef.current !== streamGeneration || controller.signal.aborted) return;
+          setCommittedState((prev) =>
+            prev.scopeKey === currentScopeKey && prev.trackedOverlayMetadata === overlay
+              ? { ...prev, trackedOverlayMetadata: null, trackedPresentation: null }
+              : prev,
+          );
+        }, 2000 - age);
+      }
+      onOverlayMetadata(overlay);
+    };
+
+    const requestedMetadataVersion =
+      overlayMetadataVersion === 2 && legacyMetadataScopeRef.current === accessScope
+        ? 1
+        : overlayMetadataVersion;
+    armFirstFrameDeadline();
     managementClient
       .streamCameraVideo(token, siteId, cameraId, onFrame, {
         signal: controller.signal,
         expectedCameraExternalId: cameraExternalId,
         now,
-        ...(overlayMetadataVersion !== undefined
-          ? { overlayMetadataVersion, onOverlayMetadata }
+        ...(requestedMetadataVersion !== undefined
+          ? {
+              overlayMetadataVersion: requestedMetadataVersion,
+              ...(requestedMetadataVersion === 2 ? { onOverlayV2Metadata } : { onOverlayMetadata }),
+            }
           : {}),
       })
       .then(() => {
@@ -678,6 +856,10 @@ export function useScopedCameraMedia({
         if (generationRef.current !== streamGeneration || controller.signal.aborted) {
           return;
         }
+        clearFirstFrameDeadline();
+        if (controllerRef.current === controller) controllerRef.current = null;
+        policy.error = 'Video stream disconnected (EOF).';
+        policy.errorStatus = null;
         inFlightDecodeGeneration++;
         pendingFrame = null;
         clearOverlayState();
@@ -708,6 +890,8 @@ export function useScopedCameraMedia({
         if (generationRef.current !== streamGeneration || controller.signal.aborted) {
           return;
         }
+        clearFirstFrameDeadline();
+        if (controllerRef.current === controller) controllerRef.current = null;
         inFlightDecodeGeneration++;
         pendingFrame = null;
         clearOverlayState();
@@ -718,6 +902,13 @@ export function useScopedCameraMedia({
         }
 
         if (err instanceof ApiError) {
+          if (
+            requestedMetadataVersion === 2 &&
+            err.status === 400 &&
+            err.message === 'Unsupported camera stream query configuration'
+          ) {
+            legacyMetadataScopeRef.current = accessScope;
+          }
           if (err.status === 401 || err.status === 403) {
             // Permanent HALT on 401/403
             policy.halted = true;
@@ -769,6 +960,8 @@ export function useScopedCameraMedia({
           }
 
           // 503 or other HTTP error
+          policy.error = err.message;
+          policy.errorStatus = err.status ?? null;
           setCommittedState({
             scopeKey: currentScopeKey,
             image: null,
@@ -789,6 +982,8 @@ export function useScopedCameraMedia({
         }
 
         // Network or stream cancellation
+        policy.error = err instanceof Error ? err.message : 'Media stream connection error.';
+        policy.errorStatus = null;
         setCommittedState({
           scopeKey: currentScopeKey,
           image: null,
@@ -809,6 +1004,7 @@ export function useScopedCameraMedia({
 
     return () => {
       generation.current++;
+      clearFirstFrameDeadline();
       controller.abort();
       if (controllerRef.current === controller) {
         controllerRef.current = null;
@@ -866,6 +1062,8 @@ export function useScopedCameraMedia({
     image: activeImage,
     frame: activeFrame,
     overlayMetadata: activeOverlayMetadata,
+    trackedOverlayMetadata: isScopeMatch ? (committedState.trackedOverlayMetadata ?? null) : null,
+    trackedPresentation: isScopeMatch ? (committedState.trackedPresentation ?? null) : null,
     overlayCandidates: activeOverlayCandidates,
     matchedPresentation: activeMatchedPresentation,
     hasMatchedPresentation: isScopeMatch && committedState.hasMatchedPresentation === true,

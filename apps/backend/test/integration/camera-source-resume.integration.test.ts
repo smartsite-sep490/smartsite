@@ -3,6 +3,7 @@ import type { PhysicalSourceAssignment } from '../../src/modules/cameras/camera-
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 import {
   computeCanonicalPayloadHash,
   type CameraPolicyConfigurationBundle,
@@ -52,11 +53,21 @@ test('source resume coordinates an accepted configuration without replacing sour
         | 'lost'
         | 'legacy404'
         | 'gate'
+        | 'ownerMismatch'
         | 'scope404' = 'success',
       assignment?: PhysicalSourceAssignment,
       allowCamera = true,
+      prepareRunning = false,
+      generationLeaseMs = 120000,
+      knownRunning = false,
     ) {
-      const f = await seedTrackedFrameFixture(db, ['HARD_HAT'], assignment);
+      const f = await seedTrackedFrameFixture(
+        db,
+        ['HARD_HAT'],
+        assignment,
+        undefined,
+        generationLeaseMs,
+      );
       await issueV2PolicyFixture(db, f);
       let permitted = true;
       const calls: string[] = [];
@@ -133,6 +144,25 @@ test('source resume coordinates an accepted configuration without replacing sour
           });
         const body = JSON.parse(String(init?.body));
         if (path.endsWith('/resume-status')) {
+          if (knownRunning)
+            return Response.json({
+              schemaVersion: '1.0.0',
+              state: 'RUNNING',
+              commandId: body.commandId,
+              sourceRevision: 4,
+              sourceKind: 'LIVE',
+              generationBinding: {
+                ...activeBinding,
+                workerGenerationId: randomUUID(),
+                streamSessionId: randomUUID(),
+              },
+              newGenerationBinding: activeBinding,
+              configuration: {
+                configurationVersion: f.context.configurationVersion,
+                viewRevision: 1,
+                bundleSha256: f.context.bundleSha256,
+              },
+            });
           if (mode === 'legacy404') return Response.json({ detail: 'Not Found' }, { status: 404 });
           if (mode === 'scope404')
             return Response.json({ code: 'SOURCE_SCOPE_NOT_FOUND' }, { status: 404 });
@@ -158,11 +188,12 @@ test('source resume coordinates an accepted configuration without replacing sour
             ]);
           return Response.json({
             schemaVersion: '1.0.0',
-            state: 'PREPARED',
+            state: prepareRunning ? 'RUNNING' : 'PREPARED',
             commandId: body.commandId,
             sourceRevision: 4,
             sourceKind: 'LIVE',
-            currentGenerationId: activeBinding.workerGenerationId,
+            currentGenerationId:
+              mode === 'ownerMismatch' ? randomUUID() : activeBinding.workerGenerationId,
           });
         }
         assert.ok(path.endsWith('/commit-resume'));
@@ -205,6 +236,85 @@ test('source resume coordinates an accepted configuration without replacing sour
         service: new CameraSourceService(config, auth, cameras, fetcher, db),
       };
     }
+    await t.test(
+      'expired current owner is renewed after stopped proof without replacing view',
+      async () => {
+        const f = await setup('success', undefined, true, false, 5000);
+        await setTimeout(5000);
+        const before = await db.query(
+          'SELECT to_jsonb(v) AS view FROM camera_view_revision v WHERE camera_id=$1',
+          [f.cameraId],
+        );
+        const result = await f.service.resume(
+          'synthetic-user-token',
+          f.siteId,
+          f.cameraId,
+          'edge',
+          f.command,
+        );
+        assert.equal(result.state, 'STARTED');
+        assert.notEqual(result.currentGenerationId, f.generation.workerGenerationId);
+        assert.deepEqual(
+          await db.query(
+            'SELECT to_jsonb(v) AS view FROM camera_view_revision v WHERE camera_id=$1',
+            [f.cameraId],
+          ),
+          before,
+        );
+        const [owner] = await db.query(
+          'SELECT expires_at>clock_timestamp() AS valid FROM camera_worker_generation WHERE id=$1 AND is_current',
+          [result.currentGenerationId],
+        );
+        assert.equal(owner.valid, true);
+        assert.equal(f.calls.filter((p) => p === 'commit-resume').length, 1);
+      },
+    );
+    await t.test(
+      'expired owner reported RUNNING cannot be reused or renewed without stopped proof',
+      async () => {
+        const f = await setup('success', undefined, true, true, 5000);
+        await setTimeout(5000);
+        await assert.rejects(
+          f.service.resume('synthetic-user-token', f.siteId, f.cameraId, 'edge', f.command),
+          (e) => e instanceof PublicHttpException && e.getStatus() === 409,
+        );
+        assert.ok(!f.calls.includes('commit-resume'));
+        const [count] = await db.query(
+          'SELECT count(*) AS count FROM camera_worker_generation WHERE camera_id=$1',
+          [f.cameraId],
+        );
+        assert.equal(count.count, '1');
+      },
+    );
+    await t.test('known RUNNING retry cannot report an expired owner as started', async () => {
+      const f = await setup('success', undefined, true, false, 5000, true);
+      await setTimeout(5000);
+      await assert.rejects(
+        f.service.resume('synthetic-user-token', f.siteId, f.cameraId, 'edge', f.command),
+        (e) => e instanceof PublicHttpException && e.getStatus() === 409,
+      );
+      assert.deepEqual(f.calls, ['capabilities', 'resume-status']);
+      const [count] = await db.query(
+        'SELECT count(*) AS count FROM camera_worker_generation WHERE camera_id=$1',
+        [f.cameraId],
+      );
+      assert.equal(count.count, '1');
+    });
+    for (const terminal of ['revoked', 'superseded'] as const)
+      await t.test(terminal + ' owner is not eligible for manual resume', async () => {
+        const f = await setup();
+        await db.query(
+          terminal === 'revoked'
+            ? 'UPDATE camera_worker_generation SET revoked_at=clock_timestamp(),is_current=false WHERE id=$1'
+            : 'UPDATE camera_worker_generation SET superseded_at=clock_timestamp(),is_current=false WHERE id=$1',
+          [f.generation.workerGenerationId],
+        );
+        await assert.rejects(
+          f.service.resume('synthetic-user-token', f.siteId, f.cameraId, 'edge', f.command),
+          (e) => e instanceof PublicHttpException && e.getStatus() === 409,
+        );
+        assert.ok(!f.calls.includes('prepare-resume'));
+      });
     await t.test(
       'new owner is committed, existing region geometry/view survive and response has no credential',
       async () => {
@@ -376,6 +486,7 @@ test('source resume coordinates an accepted configuration without replacing sour
       ['changed', 409],
       ['legacy404', 503],
       ['scope404', 503],
+      ['ownerMismatch', 503],
     ] as const)
       await t.test(mode + ' fails before remote commit without a new owner', async () => {
         const f = await setup(mode);

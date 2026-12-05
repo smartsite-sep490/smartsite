@@ -236,7 +236,7 @@ describe('SmartSiteManagementClient.streamCameraVideo opt-in media metadata', ()
     const fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
 
-    for (const badVersion of [0, 2, -1, 1.5, NaN, '1', null, true, {}]) {
+    for (const badVersion of [0, 3, -1, 1.5, NaN, '1', null, true, {}]) {
       await expect(
         client.streamCameraVideo('token', 'site-1', 'cam-1', () => {}, {
           overlayMetadataVersion: badVersion as never,

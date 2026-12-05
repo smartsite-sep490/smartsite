@@ -1,12 +1,12 @@
 import {
   parseCameraPreviewFrame,
-  type CameraOverlayMetadataFrame,
   type CameraPreviewDetection,
   type CameraPreviewFrame,
   type CameraPreviewModelObjects,
 } from '@smartsite/contracts/camera-preview';
 import type { PpeItem } from '@smartsite/contracts/ppe-items';
 import type { VideoTestDetection } from './videoTestFixture';
+import type { CameraPresentationOverlay } from './matchedCameraPresentation';
 
 export type CameraPreviewModelObjectDetection = CameraPreviewModelObjects['detections'][number];
 
@@ -74,6 +74,24 @@ export function isSupplementalPositiveModelObject(
   return Boolean(spec && spec.className === obj.className);
 }
 
+export function filterPreliminaryModelObjects(
+  modelObjects: CameraPreviewModelObjects,
+  showSupplemental: boolean,
+  filterClasses?: readonly string[],
+): CameraPreviewModelObjects {
+  const core: Readonly<Record<number, string>> = { 0: 'Person', 1: 'Hardhat', 3: 'Safety Vest' };
+  return {
+    ...modelObjects,
+    detections: modelObjects.detections.filter(
+      (obj) =>
+        core[obj.classId] === obj.className ||
+        (showSupplemental &&
+          isSupplementalPositiveModelObject(obj) &&
+          (!filterClasses?.length || filterClasses.includes(obj.className))),
+    ),
+  };
+}
+
 /**
  * True when filterClasses targets exclusively supplemental positive PPE object classes
  * (IDs 5, 7, 9, 11, 13, 14), distinguishing primary Focus/Grid overlays from legacy debug filters.
@@ -125,6 +143,14 @@ export function formatModelObjectLabel(
   locale: 'en' | 'vi',
   supplementalPositiveOnly = true,
 ): string {
+  if (!supplementalPositiveOnly) {
+    const core = {
+      0: { className: 'Person', en: 'Person', vi: 'Người' },
+      1: { className: 'Hardhat', en: 'Hardhat', vi: 'Mũ bảo hộ' },
+      3: { className: 'Safety Vest', en: 'Safety Vest', vi: 'Áo phản quang' },
+    }[obj.classId];
+    if (core?.className === obj.className) return core[locale];
+  }
   if (supplementalPositiveOnly) {
     const spec = SUPPLEMENTAL_POSITIVE_OBJECT_SPECS[obj.classId];
     if (spec && spec.className === obj.className) {
@@ -187,7 +213,7 @@ export function parseScopedRealtimePreview(value: unknown): ScopedRealtimePrevie
 
 /** Pixel-free overlay-metadata v1 projection matching ScopedRealtimePreview display detections. */
 export type ScopedOverlayMetadataPreview = Omit<
-  CameraOverlayMetadataFrame,
+  CameraPresentationOverlay,
   'type' | 'overlayVersion' | 'sourceKind' | 'detections' | 'zoneDetections'
 > & {
   detections: ScopedPreviewDetection[];
@@ -195,9 +221,10 @@ export type ScopedOverlayMetadataPreview = Omit<
 };
 
 export function toScopedOverlayMetadataPreview(
-  frame: CameraOverlayMetadataFrame,
+  frame: CameraPresentationOverlay,
 ): ScopedOverlayMetadataPreview {
   return {
+    ...(frame.overlayStage ? { overlayStage: frame.overlayStage } : {}),
     cameraExternalId: frame.cameraExternalId,
     sessionId: frame.sessionId,
     sequenceNumber: frame.sequenceNumber,

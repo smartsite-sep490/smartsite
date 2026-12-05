@@ -134,6 +134,7 @@ describe('useScopedCameraMedia', () => {
     expect(result.current.status).toBe('CONNECTING');
     expect(capturedCallback).toBeDefined();
 
+    await act(async () => vi.advanceTimersByTimeAsync(9000));
     const fakeFrame = createFakeMediaFrame({ sequenceNumber: '10' });
     await act(async () => {
       capturedCallback!(fakeFrame);
@@ -144,6 +145,91 @@ describe('useScopedCameraMedia', () => {
     expect(result.current.frame).toEqual(fakeFrame);
     expect(result.current.image).not.toBeNull();
     expect(result.current.error).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(result.current.status).toBe('LIVE');
+  });
+
+  it('clears an unavailable retry error on a fresh frame and still permits recovery after that frame stalls', async () => {
+    let receive: ((frame: CameraMediaFrame) => void) | undefined;
+    const signals: AbortSignal[] = [];
+    const stream = vi
+      .spyOn(mockClient, 'streamCameraVideo')
+      .mockRejectedValueOnce(new ApiError('http', 'Camera unavailable', 503))
+      .mockImplementation(async (_token, _site, _camera, onFrame, options) => {
+        receive = onFrame;
+        signals.push(options!.signal!);
+        return new Promise(() => {});
+      });
+    const { result } = renderHook(() =>
+      useScopedCameraMedia({
+        client: mockClient,
+        token: 'test-token',
+        sessionScope: 'test-session',
+        siteId: siteA,
+        cameraId: cameraA,
+        cameraExternalId: 'CAM-01',
+        isLive: true,
+      }),
+    );
+    await act(async () => {});
+    expect(result.current.status).toBe('UNAVAILABLE');
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    await act(async () => {
+      receive!(createFakeMediaFrame());
+    });
+    expect(result.current.status).toBe('LIVE');
+    expect(result.current.error).toBeNull();
+    expect(result.current.errorStatus).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(2001));
+    expect(result.current.status).toBe('STALLED');
+    act(() => result.current.retry());
+    expect(stream).toHaveBeenCalledTimes(3);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(result.current.status).toBe('CONNECTING');
+  });
+
+  it('never revives a frame whose decode finishes after the connection deadline', async () => {
+    let finishDecode: () => void = () => {};
+    class PendingImage {
+      src = '';
+      naturalWidth = 640;
+      naturalHeight = 480;
+      decode() {
+        return new Promise<void>((resolve) => {
+          finishDecode = resolve;
+        });
+      }
+    }
+    globalThis.Image = PendingImage as unknown as typeof Image;
+    let receive: ((frame: CameraMediaFrame) => void) | undefined;
+    vi.spyOn(mockClient, 'streamCameraVideo').mockImplementation(
+      async (_token, _site, _camera, onFrame) => {
+        receive = onFrame;
+        return new Promise(() => {});
+      },
+    );
+    const { result } = renderHook(() =>
+      useScopedCameraMedia({
+        client: mockClient,
+        token: 'test-token',
+        sessionScope: 'test-session',
+        siteId: siteA,
+        cameraId: cameraA,
+        cameraExternalId: 'CAM-01',
+        isLive: true,
+      }),
+    );
+    await act(async () => {
+      receive!(createFakeMediaFrame());
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(result.current.status).toBe('UNAVAILABLE');
+    await act(async () => {
+      finishDecode();
+    });
+    expect(result.current.status).toBe('UNAVAILABLE');
+    expect(result.current.image).toBeNull();
+    expect(result.current.frame).toBeNull();
   });
 
   it('rejects frame and sets UNAVAILABLE when decoded image dimensions mismatch metadata', async () => {

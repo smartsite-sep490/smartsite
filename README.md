@@ -63,6 +63,11 @@ are retired. Settings are encrypted on the host. Failure leaves an explicit
 reconciliation state; browser disconnect cannot undo a committed transition.
 No generation secret is returned to the browser. Apply does not claim inference
 or business alert readiness; a fresh view and PPE configuration are still required.
+Configuration-only resume can renew an expired current physical-camera owner for
+the scoped Site Manager after the trusted host confirms that exact owner stopped.
+It preserves the accepted source, view and PPE bundle; expired running credentials
+are never reused. A restored database whose owner differs from the host journal
+requires reconciliation and cannot be repaired by retrying resume.
 Browser webcam upload defaults to off. Apply `CameraBrowserUplinkFrame1795824000000`
 before enabling `BROWSER_CAMERA_UPLINK_ENABLED=true` on the Backend. The latest
 authorized frame is temporary and clears on stop. Preview through this endpoint
@@ -78,7 +83,12 @@ This disables the tracked recovery timer. After all raw parts and required
 evidence have been stored, the producer sends a bodyless authenticated
 `POST /api/v1/integrations/ai/cameras/:cameraId/generations/:generationId/sessions/:streamSessionId/tracked-frames/:frameId/process`.
 It must still obtain and validate the existing GET result seal before advancing
-tracking. The command uses the existing admission, scope and idempotency checks;
+tracking. A terminal review-only frame returns
+`{ "kind": "TRACKED_FRAME_CHECKED", "frame": { "status": "REVIEW_ONLY" } }`.
+Paired producers must stop awaiting a seal and request source recovery on that
+marker; it never permits tracking or confirmed alerts to advance. Older producers
+can ignore this additive field; nonterminal responses retain the existing shape.
+The command uses the existing admission, scope and idempotency checks;
 it cannot accept policy, identity or configuration input. Pending work is retried
 by later bounded producer commands, not by detached background work. Deploy the
 Backend first and then the opted-in producer. This mode cannot be combined with

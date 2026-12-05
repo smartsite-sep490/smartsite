@@ -409,27 +409,22 @@ export class TrackedFrameAdmission {
           [ids],
         )
       : [];
-    const [watermark] = await manager.query<Array<{ sequence: string }>>(
-      `SELECT tracking_source_sequence::text AS sequence FROM ai_observation_event
-      WHERE resolved_camera_id=$1 AND tracking_generation_id=$2 AND stream_session_id=$3 AND tracking_part_index=0 AND tracking_frame_state='SEALED'
-      ORDER BY tracking_source_sequence DESC,event_id DESC LIMIT 1`,
-      sourceKey,
-    );
     const pendingSql = `SELECT 1 FROM ai_observation_event p WHERE p.resolved_camera_id=$1
       AND p.tracking_frame_state IN ('PART_STAGED','PENDING_PARTS','PENDING_PREDECESSOR')
       AND NOT EXISTS(SELECT 1 FROM ai_observation_event c WHERE c.resolved_camera_id=p.resolved_camera_id AND c.tracking_generation_id=p.tracking_generation_id
         AND c.stream_session_id=p.stream_session_id AND c.tracking_frame_id=p.tracking_frame_id AND c.tracking_part_index=0 AND c.tracking_frame_state IN ('SEALED','REVIEW_ONLY'))`;
-    const earlier = await manager.query(
-      `${pendingSql} AND p.tracking_generation_id=$2 AND p.stream_session_id=$3 AND p.tracking_source_sequence<$4 LIMIT 1`,
-      [...sourceKey, frame.sequenceNumber],
-    );
-    const otherPending = await manager.query(
-      `${pendingSql} AND p.tracking_scope_sha256<>$2 LIMIT 1`,
-      [key.cameraId, scope.scopeSha256],
-    );
-    const otherHeads = await manager.query(
-      "SELECT 1 FROM ai_subject_segment WHERE camera_id=$1 AND state='ACTIVE' AND scope_sha256<>$2 LIMIT 1",
-      [key.cameraId, scope.scopeSha256],
+    // Keep the planning reads in one statement snapshot after the camera/segment locks.
+    const [planning] = await manager.query<
+      Array<{ watermark: string | null; earlierPending: boolean; scopeTransitionPending: boolean }>
+    >(
+      `SELECT
+      (SELECT tracking_source_sequence::text AS sequence FROM ai_observation_event
+        WHERE resolved_camera_id=$1 AND tracking_generation_id=$2 AND stream_session_id=$3 AND tracking_part_index=0 AND tracking_frame_state='SEALED'
+        ORDER BY ai_observation_event.tracking_source_sequence DESC,event_id DESC LIMIT 1) AS watermark,
+      EXISTS(${pendingSql} AND p.tracking_generation_id=$2 AND p.stream_session_id=$3 AND p.tracking_source_sequence<$4) AS "earlierPending",
+      (EXISTS(${pendingSql} AND p.tracking_scope_sha256<>$5)
+        OR EXISTS(SELECT 1 FROM ai_subject_segment WHERE camera_id=$1 AND state='ACTIVE' AND scope_sha256<>$5)) AS "scopeTransitionPending"`,
+      [...sourceKey, frame.sequenceNumber, scope.scopeSha256],
     );
     const predecessors = await this.readPredecessors(manager, frame);
     const plan = planTrackedHeads(
@@ -442,9 +437,9 @@ export class TrackedFrameAdmission {
           capturedAtNs: head.rawCapturedAt === null ? null : instant(head.rawCapturedAt),
         })),
         predecessors,
-        watermark: watermark?.sequence,
-        earlierPending: earlier.length > 0,
-        scopeTransitionPending: otherPending.length > 0 || otherHeads.length > 0,
+        watermark: planning!.watermark ?? undefined,
+        earlierPending: planning!.earlierPending,
+        scopeTransitionPending: planning!.scopeTransitionPending,
       },
       this.policy,
     );

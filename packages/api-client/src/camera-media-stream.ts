@@ -4,10 +4,12 @@ import {
   MAX_CAMERA_OVERLAY_METADATA_BYTES,
   parseOptInCameraMediaStreamPayload,
   parseOptInOverlayMetadataVersion,
+  parseCameraOverlayV2Payload,
   type CameraMediaFrame,
   type CameraMediaStreamPacket,
   type CameraOverlayMetadataFrame,
   type CameraOverlayMetadataVersion,
+  type CameraOverlayV2Frame,
 } from '@smartsite/contracts/camera-preview';
 import { ApiError } from './errors';
 
@@ -23,12 +25,14 @@ export interface CameraVideoStreamOptions {
   expectedCameraExternalId?: string;
   now?: () => number;
   /**
-   * Explicit opt-in overlay metadata version (`1`).
+   * Explicit opt-in overlay metadata version (`1` or `2`).
    * Omit (`undefined`) to preserve legacy raw-only `media-frame` behavior.
    */
-  overlayMetadataVersion?: CameraOverlayMetadataVersion;
+  overlayMetadataVersion?: CameraOverlayMetadataVersion | 2;
   /** Separate callback for validated pixel-free `overlay-metadata` packets when opted in. */
   onOverlayMetadata?: (frame: CameraOverlayMetadataFrame) => void;
+  /** Explicit v2 callback; preliminary objects never enter the legacy tracked callback. */
+  onOverlayV2Metadata?: (frame: CameraOverlayV2Frame) => void;
 }
 
 export interface CameraMediaStreamValidationState {
@@ -39,6 +43,10 @@ export interface CameraMediaStreamValidationState {
   lastOverlaySequenceNumber?: bigint;
   lastOverlayCapturedAtMicros?: bigint | null;
   rawFrameCapturedAtBySequence?: Map<bigint, bigint>;
+  overlayV2Frontiers?: Map<
+    CameraOverlayV2Frame['overlayStage'],
+    { sequence: bigint; captured: bigint }
+  >;
 }
 
 export function createCameraMediaStreamValidationState(): CameraMediaStreamValidationState {
@@ -55,22 +63,31 @@ export function createCameraMediaStreamValidationState(): CameraMediaStreamValid
 
 /** Validates explicit opt-in stream options fail-closed before issuing any HTTP request. */
 export function resolveStreamOverlayMetadataVersion(
-  options?: Pick<CameraVideoStreamOptions, 'overlayMetadataVersion' | 'onOverlayMetadata'>,
-): CameraOverlayMetadataVersion | null {
+  options?: Pick<
+    CameraVideoStreamOptions,
+    'overlayMetadataVersion' | 'onOverlayMetadata' | 'onOverlayV2Metadata'
+  >,
+): CameraOverlayMetadataVersion | 2 | null {
   if (options?.onOverlayMetadata !== undefined && typeof options.onOverlayMetadata !== 'function') {
     throw new TypeError('onOverlayMetadata must be a function when specified.');
   }
   const version = options?.overlayMetadataVersion;
+  if (
+    options?.onOverlayV2Metadata !== undefined &&
+    typeof options.onOverlayV2Metadata !== 'function'
+  )
+    throw new TypeError('onOverlayV2Metadata must be a function when specified.');
   if (version === undefined) {
     return null;
   }
   if (typeof version !== 'number') {
-    throw new RangeError('overlayMetadataVersion must be 1 when specified.');
+    throw new RangeError('overlayMetadataVersion must be 1 or 2 when specified.');
   }
   try {
+    if (version === 2) return 2;
     return parseOptInOverlayMetadataVersion(version);
   } catch {
-    throw new RangeError('overlayMetadataVersion must be 1 when specified.');
+    throw new RangeError('overlayMetadataVersion must be 1 or 2 when specified.');
   }
 }
 
@@ -182,6 +199,7 @@ export function validateCameraMediaFrameEnvelope(
     state.lastOverlaySequenceNumber = -1n;
     state.lastOverlayCapturedAtMicros = null;
     state.rawFrameCapturedAtBySequence = new Map();
+    state.overlayV2Frontiers = new Map();
   }
 
   state.expectedCameraExternalId = cameraExternalId;
@@ -203,14 +221,16 @@ export function validateCameraMediaFrameEnvelope(
  * 2. Rejects overlay sequences ahead of latest raw frame, duplicate, or regressing in-session.
  * 3. Rejects stale/future timestamps, timestamps ahead of raw, or mismatched capturedAt for retained raw sequence.
  */
-export function validateCameraOverlayMetadataEnvelope(
-  metadata: CameraOverlayMetadataFrame,
+export function validateCameraOverlayMetadataEnvelope<
+  T extends CameraOverlayMetadataFrame | CameraOverlayV2Frame,
+>(
+  metadata: T,
   state: CameraMediaStreamValidationState,
   options?: {
     expectedCameraExternalId?: string;
     now?: () => number;
   },
-): CameraOverlayMetadataFrame {
+): T {
   const { epochMicros, cameraExternalId } = validateCommonScopeAndFreshness(
     metadata,
     state,
@@ -238,7 +258,20 @@ export function validateCameraOverlayMetadataEnvelope(
       `Overlay metadata sequence ${seq} is ahead of raw video stream (${state.lastSequenceNumber}).`,
     );
   }
-  const lastOverlaySeq = state.lastOverlaySequenceNumber ?? -1n;
+  const stage = metadata.overlayVersion === 2 ? metadata.overlayStage : undefined;
+  const previousStage = stage ? state.overlayV2Frontiers?.get(stage) : undefined;
+  if (
+    stage === 'PRELIMINARY_OBJECT_PREVIEW' &&
+    seq <= (state.overlayV2Frontiers?.get('TRACKED_ANALYSIS')?.sequence ?? -1n)
+  ) {
+    throw new ApiError(
+      'invalid-response',
+      'Preliminary metadata cannot downgrade tracked analysis.',
+    );
+  }
+  const lastOverlaySeq = stage
+    ? (previousStage?.sequence ?? -1n)
+    : (state.lastOverlaySequenceNumber ?? -1n);
   if (seq <= lastOverlaySeq) {
     throw new ApiError(
       'invalid-response',
@@ -252,10 +285,8 @@ export function validateCameraOverlayMetadataEnvelope(
       'Overlay metadata capturedAt is ahead of raw video stream.',
     );
   }
-  if (
-    state.lastOverlayCapturedAtMicros != null &&
-    epochMicros < state.lastOverlayCapturedAtMicros
-  ) {
+  const previousCaptured = stage ? previousStage?.captured : state.lastOverlayCapturedAtMicros;
+  if (previousCaptured != null && epochMicros < previousCaptured) {
     throw new ApiError(
       'invalid-response',
       'Overlay metadata capturedAt regressed behind previous overlay frame.',
@@ -288,8 +319,13 @@ export function validateCameraOverlayMetadataEnvelope(
   }
 
   state.expectedCameraExternalId = cameraExternalId;
-  state.lastOverlaySequenceNumber = seq;
-  state.lastOverlayCapturedAtMicros = epochMicros;
+  if (stage) {
+    state.overlayV2Frontiers ??= new Map();
+    state.overlayV2Frontiers.set(stage, { sequence: seq, captured: epochMicros });
+  } else {
+    state.lastOverlaySequenceNumber = seq;
+    state.lastOverlayCapturedAtMicros = epochMicros;
+  }
   return metadata;
 }
 
@@ -322,6 +358,7 @@ export async function processCameraMediaNdjsonStream(
   const reader = bodyStream.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   const validationState = createCameraMediaStreamValidationState();
+  const retiredV2Sessions = new Set<string>();
 
   let lineChunks: Uint8Array[] = [];
   let currentLineBytes = 0;
@@ -363,9 +400,18 @@ export async function processCameraMediaNdjsonStream(
 
     if (isAsciiHorizontalWhitespace(lineBytes)) return;
 
-    let packet: CameraMediaStreamPacket;
+    let packet: CameraMediaStreamPacket | CameraOverlayV2Frame;
     try {
-      packet = parseOptInCameraMediaStreamPayload(lineBytes, parseOptions);
+      if (optedInVersion === 2) {
+        const shape: unknown = JSON.parse(decoder.decode(lineBytes));
+        packet =
+          shape !== null &&
+          typeof shape === 'object' &&
+          'type' in shape &&
+          shape.type === 'media-frame'
+            ? parseOptInCameraMediaStreamPayload(lineBytes)
+            : parseCameraOverlayV2Payload(lineBytes);
+      } else packet = parseOptInCameraMediaStreamPayload(lineBytes, parseOptions);
     } catch (err) {
       let decoded: string;
       try {
@@ -392,11 +438,31 @@ export async function processCameraMediaNdjsonStream(
         now: options?.now,
       });
       if (!options?.signal?.aborted) {
-        options?.onOverlayMetadata?.(validatedOverlay);
+        if (validatedOverlay.overlayVersion === 2) options?.onOverlayV2Metadata?.(validatedOverlay);
+        else options?.onOverlayMetadata?.(validatedOverlay);
       }
       return;
     }
 
+    if (optedInVersion === 2) {
+      const incomingSession = packet.sessionId.toLowerCase();
+      const currentSession = validationState.currentSessionId?.toLowerCase();
+      if (retiredV2Sessions.has(incomingSession)) {
+        throw new ApiError('invalid-response', 'Retired camera stream session cannot resume.');
+      }
+      if (currentSession && incomingSession !== currentSession) {
+        if (retiredV2Sessions.size >= 1024)
+          throw new ApiError('invalid-response', 'Camera stream session limit exceeded.');
+        retiredV2Sessions.add(currentSession);
+      } else if (
+        currentSession &&
+        validationState.lastCapturedAtMicros != null &&
+        parseTimestampEpoch(packet.capturedAt, 'Camera media frame').epochMicros <
+          validationState.lastCapturedAtMicros
+      ) {
+        throw new ApiError('invalid-response', 'Camera media capture time regressed.');
+      }
+    }
     const validatedFrame = validateCameraMediaFrameEnvelope(packet, validationState, {
       expectedCameraExternalId: options?.expectedCameraExternalId,
       now: options?.now,

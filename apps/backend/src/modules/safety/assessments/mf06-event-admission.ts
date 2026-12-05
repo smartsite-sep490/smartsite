@@ -14,7 +14,6 @@ import type { ZoneEntryAssessmentRequestEntity } from '../../../database/entitie
 import { readHistoricalIssuedCameraBundleInTransaction } from '../../cameras/camera-configuration-bundle-reader.js';
 import { readStoredCameraPolicyBundle } from '../../cameras/camera-policy-bundle-reader.js';
 import { CameraConfigurationApplicationReceiptEntity } from '../../../database/entities/camera-worker-generation.entity.js';
-import { CameraViewRevisionEntity } from '../../../database/entities/camera-configuration-reference.entity.js';
 import { selectZoneEntrySubject } from '../identity/observation-identity-subject.js';
 import type { ZoneEntrySubjectSelection } from '../identity/observation-identity.types.js';
 import { inspectTrackedFrameParts } from '../../../integrations/ai/tracked-frame-parts.js';
@@ -121,15 +120,33 @@ export async function loadMf06EventAdmission(
       raw.schemaVersion === '1.8.0'
         ? await readStoredCameraPolicyBundle(manager, bundleKey, '2.1.0')
         : await readHistoricalIssuedCameraBundleInTransaction(manager, bundleKey);
-    const view = await manager.getRepository(CameraViewRevisionEntity).findOneBy({
-      cameraId: context.cameraId,
-      siteId,
-      revision: String(context.viewRevision),
-    });
+    // Native dimensions are deliberately select:false on the ORM entity. Use the
+    // same explicit projection as tracked intake; legacy rows without them retain
+    // their exact view dimensions rather than accepting arbitrary frame sizes.
+    const [view] = await manager.query<
+      Array<{
+        sourceKind: string;
+        width: number;
+        height: number;
+        sourceWidth: number | null;
+        sourceHeight: number | null;
+      }>
+    >(
+      `SELECT v.source_kind AS "sourceKind",v.width,v.height,
+         (to_jsonb(v)->>'source_width')::integer AS "sourceWidth",
+         (to_jsonb(v)->>'source_height')::integer AS "sourceHeight"
+       FROM camera_view_revision v
+       WHERE v.camera_id=$1 AND v.site_id=$2 AND v.revision=$3`,
+      [context.cameraId, siteId, String(context.viewRevision)],
+    );
     if (!bundle || !view || view.sourceKind !== context.sourceKind) return undefined;
     if (isMf06TrackedWireVersion(raw.schemaVersion)) {
       const dimensions = raw.frameDimensions as { width: number; height: number };
-      if (view.width !== dimensions.width || view.height !== dimensions.height) return undefined;
+      if (
+        (view.sourceWidth ?? view.width) !== dimensions.width ||
+        (view.sourceHeight ?? view.height) !== dimensions.height
+      )
+        return undefined;
     }
     return { admission, bundle };
   } catch (error) {

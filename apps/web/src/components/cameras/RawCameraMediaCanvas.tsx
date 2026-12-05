@@ -17,7 +17,11 @@ import {
 import { formatPpeCompactLabel, type OverlayLabelLocale } from './overlayLayoutUtils';
 import { registerRawCameraMediaCanvasCatalog } from './raw-camera-media-canvas-catalog';
 import { registerScopedPreviewCanvasCatalog } from './scoped-preview-canvas-catalog';
-import { filterModelObjectDetections, formatModelObjectLabel } from './scopedRealtimePreview';
+import {
+  filterModelObjectDetections,
+  filterPreliminaryModelObjects,
+  formatModelObjectLabel,
+} from './scopedRealtimePreview';
 
 registerRawCameraMediaCanvasCatalog();
 registerScopedPreviewCanvasCatalog();
@@ -94,6 +98,10 @@ export function RawCameraMediaCanvas({
     frameMatchesBitmap &&
     alignedOverlay.cameraExternalId === frame.cameraExternalId &&
     alignedOverlay.sessionId === frame.sessionId &&
+    (alignedOverlay.overlayStage !== 'PRELIMINARY_OBJECT_PREVIEW' ||
+      (alignedOverlay.syncPrecision === 'EXACT' &&
+        alignedOverlay.sequenceNumber === frame.sequenceNumber &&
+        alignedOverlay.capturedAt === frame.capturedAt)) &&
     areLiveOverlayDimensionsAligned(
       resolvedTargetWidth,
       resolvedTargetHeight,
@@ -158,7 +166,12 @@ export function RawCameraMediaCanvas({
     (isStaticGeometryRenderable || isOverlayRenderable) && validatedPolygons.length > 0;
 
   const activeDetections = useMemo(() => {
-    if (!isOverlayRenderable || !alignedOverlay) return [];
+    if (
+      !isOverlayRenderable ||
+      !alignedOverlay ||
+      alignedOverlay.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW'
+    )
+      return [];
     return alignedOverlay.mode === 'ppe'
       ? alignedOverlay.detections
       : alignedOverlay.zoneDetections;
@@ -177,23 +190,34 @@ export function RawCameraMediaCanvas({
     });
   }, [isOverlayRenderable, alignedOverlay, activeDetections, t, language]);
 
+  const isPreliminaryOverlay = alignedOverlay?.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW';
+  const preliminaryObjects = useMemo(
+    () =>
+      isPreliminaryOverlay && alignedOverlay?.modelObjects
+        ? filterPreliminaryModelObjects(
+            alignedOverlay.modelObjects,
+            showModelObjects,
+            filterClasses,
+          )
+        : null,
+    [isPreliminaryOverlay, alignedOverlay, showModelObjects, filterClasses],
+  );
   const accessibleModelObjects = useMemo(() => {
     if (
       !isOverlayRenderable ||
       !alignedOverlay ||
-      alignedOverlay.mode !== 'ppe' ||
-      observationMode === 'zone' ||
-      !showModelObjects ||
+      (!isPreliminaryOverlay &&
+        (alignedOverlay.mode !== 'ppe' || observationMode === 'zone' || !showModelObjects)) ||
       !alignedOverlay.modelObjects
     ) {
       return [];
     }
-    return filterModelObjectDetections(alignedOverlay.modelObjects, {
-      filterClasses,
-      supplementalPositiveOnly: true,
+    return filterModelObjectDetections(preliminaryObjects ?? alignedOverlay.modelObjects, {
+      filterClasses: isPreliminaryOverlay ? undefined : filterClasses,
+      supplementalPositiveOnly: !isPreliminaryOverlay,
     }).map(
       (obj) =>
-        `${formatModelObjectLabel(obj, language, true)} (${Math.round(obj.confidence * 100)}%).`,
+        `${formatModelObjectLabel(obj, language, !isPreliminaryOverlay)} (${Math.round(obj.confidence * 100)}%).`,
     );
   }, [
     isOverlayRenderable,
@@ -202,6 +226,8 @@ export function RawCameraMediaCanvas({
     showModelObjects,
     filterClasses,
     language,
+    preliminaryObjects,
+    isPreliminaryOverlay,
   ]);
 
   useLayoutEffect(() => {
@@ -225,7 +251,14 @@ export function RawCameraMediaCanvas({
             paintZonePolygons(context, validatedPolygons, targetWidth, targetHeight, '#38bdf8');
           }
           if (isOverlayRenderable && alignedOverlay) {
-            if (alignedOverlay.mode === 'zone') {
+            if (isPreliminaryOverlay) {
+              paintModelObjectOverlays(context, preliminaryObjects, {
+                canvasWidth: targetWidth,
+                canvasHeight: targetHeight,
+                locale: language,
+                supplementalPositiveOnly: false,
+              });
+            } else if (alignedOverlay.mode === 'zone') {
               paintZoneAnchors(
                 context,
                 alignedOverlay.detections,
@@ -273,11 +306,14 @@ export function RawCameraMediaCanvas({
     showModelObjects,
     filterClasses,
     language,
+    preliminaryObjects,
+    isPreliminaryOverlay,
   ]);
 
   const effectiveMode = alignedOverlay?.mode ?? observationMode;
   const showZoneLegend = effectiveMode === 'zone' && validatedPolygons.length > 0;
-  const showZoneAnchorHelp = isOverlayRenderable && alignedOverlay?.mode === 'zone';
+  const showZoneAnchorHelp =
+    isOverlayRenderable && !isPreliminaryOverlay && alignedOverlay?.mode === 'zone';
 
   const baseAriaLabel = isOverlayRenderable
     ? t('ppe.rawCanvas.alignedAriaLabel')
@@ -310,6 +346,7 @@ export function RawCameraMediaCanvas({
             : baseAriaLabel
         }
         data-media-camera={frame?.cameraExternalId ?? undefined}
+        data-overlay-stage={isOverlayRenderable ? alignedOverlay?.overlayStage : undefined}
         data-media-session={frame?.sessionId ?? undefined}
         data-media-sequence={frame?.sequenceNumber ?? undefined}
         data-media-captured-at={frame?.capturedAt ?? undefined}
