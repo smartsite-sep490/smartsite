@@ -1,7 +1,7 @@
 import { useManagementClient } from '../../../features/auth/auth-session';
 import { translate as tr } from '../../../i18n';
 import { useTranslation } from 'react-i18next';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { teamText } from '../../team-attendance/team-attendance-copy';
 import { AttendanceResolutionNotice } from './AttendanceResolutionNotice';
 import { useQuery } from '@tanstack/react-query';
@@ -39,6 +39,13 @@ export function WorkerAttendanceSummary({
 
   const [isExpanded, setIsExpanded] = useState(false);
   const [pickedShift, setPickedShift] = useState({ scope: '', id: '' });
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    const updateNow = () => setNow(Date.now());
+    updateNow();
+    const interval = window.setInterval(updateNow, 30_000);
+    return () => window.clearInterval(interval);
+  }, []);
   const client = useManagementClient(apiUrl);
   const scope = [apiUrl, sessionScope, siteId];
   const context = useQuery({
@@ -101,7 +108,6 @@ export function WorkerAttendanceSummary({
       Date.parse(b.startsAt ?? `${b.workDate}T00:00:00Z`) -
       Date.parse(a.startsAt ?? `${a.workDate}T00:00:00Z`),
   );
-  const now = Date.now();
   const preferredShift =
     todayShifts.find(
       (d) => d.startsAt && d.endsAt && Date.parse(d.startsAt) <= now && now < Date.parse(d.endsAt),
