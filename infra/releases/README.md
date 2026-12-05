@@ -219,3 +219,20 @@ regression covers a mixed Mask PPE and Zone frame, grouped Officer inbox and
 retry behavior. This does not make the public policy writer issue v2.1 bundles
 or qualify a Mask detector. Keep the existing runtime profile until paired
 model/configuration readiness and the canonical operational rollout are verified.
+
+## Grouped Safety inbox reader proposal
+
+The proposed inventory references immutable source commit
+`5cadd4f3b03856a42ad4e628408303799b700350`. Only the
+`SafetyEpisodeInboxService` source/runtime pair changes: `list` and `listFrames`
+filter the review queue before pagination while retaining Site authorization and
+full detail context. The `read` writer AST body is identical to the previous
+pinned source; its row refreshes only the enclosing file digest and explanation.
+All other 107 source/runtime pairs, writer body digests, `sourceRegistryHash` and
+`sourceIndexSha256` remain unchanged.
+
+The local build reproduces the updated runtime hash and the other 107 runtime
+pins. Packaging must verify every source/runtime pin before accepting this
+proposal. Independent Linux CI reproduction and human release review remain
+required before merge or operational use. This change does not grant operational
+approval, activate an epoch, deploy a release or change Cloud Run settings.
