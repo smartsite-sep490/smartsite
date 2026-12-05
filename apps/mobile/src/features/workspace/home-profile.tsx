@@ -242,8 +242,12 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
           )}
         </View>
 
-        <Text numberOfLines={2} style={homeStyles.shiftHours}>
-          {upcomingShiftDate ? `${upcomingShiftDate} · ` : ''}
+        {upcomingShiftDate && (
+          <Text numberOfLines={1} style={homeStyles.shiftDate}>
+            {upcomingShiftDate}
+          </Text>
+        )}
+        <Text numberOfLines={1} style={homeStyles.shiftHours}>
           {!workerId || todaySchedules.isPending || shifts.isPending
             ? t('common.loading')
             : todaySchedules.isError || shifts.isError
@@ -1288,6 +1292,12 @@ const homeStyles = StyleSheet.create({
     fontSize: 14.5,
     fontWeight: '700',
     color: '#475569',
+  },
+  shiftDate: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#64748B',
+    marginBottom: 2,
   },
   shiftNameBadge: {
     fontSize: 13,
