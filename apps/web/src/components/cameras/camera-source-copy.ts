@@ -1,6 +1,7 @@
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 const en = {
   'cameraSource.savedConfiguration': 'Saved monitoring configuration',
+  'cameraSource.completeSetupFirst': 'Complete monitoring areas and PPE policy before applying.',
   'cameraSource.resume': 'Apply saved configuration',
   'cameraSource.resuming': 'Applying saved configuration…',
   'cameraSource.resumeCurrentConfig': 'Apply current configuration',
@@ -216,6 +217,7 @@ const en = {
 const vi: Record<keyof typeof en, string> = {
   'cameraSource.endpointExample': 'rtsp://192.168.1.50:554/stream1',
   'cameraSource.savedConfiguration': 'Cấu hình giám sát đã lưu',
+  'cameraSource.completeSetupFirst': 'Hoàn tất vùng giám sát và PPE trước khi áp dụng.',
   'cameraSource.resume': 'Áp dụng cấu hình đã lưu',
   'cameraSource.resuming': 'Đang áp dụng cấu hình đã lưu…',
   'cameraSource.resumeCurrentConfig': 'Áp dụng cấu hình hiện tại',

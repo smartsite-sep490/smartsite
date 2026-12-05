@@ -65,6 +65,65 @@ describe('Camera resume known 409 conflict vs uncertain error recovery', () => {
     vi.restoreAllMocks();
   });
 
+  it.each(['en', 'vi'])(
+    'guides unfinished setup instead of offering a failing Apply action (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const resume = vi.fn<NonNullable<CameraSourceClient['resume']>>();
+      let unfinished = true;
+      const now = new Date().toISOString();
+      render(
+        <QueryClientProvider client={cache}>
+          <CameraApplySavedBar
+            apiUrl="http://localhost"
+            token="test-token"
+            siteId={SITE_ID}
+            camera={{ id: CAM_ID, siteId: SITE_ID, name: 'Test camera', configurationVersion: 5 }}
+            setupKey={['unfinished-setup']}
+            canWrite
+            onUnauthorized={vi.fn()}
+            client={{ hosts: async () => [makeHost()], probe: vi.fn(), resume }}
+            statusContext={{
+              setupKey: ['unfinished-setup'],
+              token: 'test-token',
+              siteId: SITE_ID,
+              enabled: true,
+              onUnauthorized: vi.fn(),
+              client: {
+                getCameraApplicationStatus: async () =>
+                  ({
+                    siteId: SITE_ID,
+                    cameraId: CAM_ID,
+                    desiredRevision: 5,
+                    reportedRevision: null,
+                    applicationState: 'PENDING',
+                    viewValidity: 'UNCONFIRMED',
+                    reasonCode: unfinished
+                      ? 'CONFIGURATION_NOT_ISSUED'
+                      : 'DESIRED_CONFIGURATION_PENDING',
+                    lastReceiptAt: null,
+                    observedAt: now,
+                  }) satisfies CameraApplicationStatus,
+              },
+            }}
+          />
+        </QueryClientProvider>,
+      );
+      const guidance = await screen.findByTestId('camera-setup-incomplete-guidance');
+      expect(guidance.textContent).toMatch(
+        language === 'vi' ? /Hoàn tất vùng giám sát và PPE/ : /Complete monitoring areas and PPE/,
+      );
+      expect(guidance.textContent).not.toMatch(/CONFIGURATION_NOT_ISSUED|worker|generation/i);
+      expect(screen.queryByTestId('camera-sticky-apply-btn')).toBeNull();
+      expect(resume).not.toHaveBeenCalled();
+      unfinished = false;
+      await cache.invalidateQueries();
+      expect(await screen.findByTestId('camera-sticky-apply-btn')).toBeTruthy();
+      expect(resume).not.toHaveBeenCalled();
+    },
+  );
+
   it('refreshes hosts/queries, clears old commandId, and shows Apply current configuration in CameraSourceSetupPanel on known 409 "Accepted camera configuration or source owner changed" (EN/VI)', async () => {
     const user = userEvent.setup();
     const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
