@@ -10,6 +10,10 @@ const policySchema = z
       wireVersion: z.enum(['1.6.0', '1.7.0', '1.8.0']),
       routeEpoch: lowerUuid,
       profileSha256: z.string().regex(/^[0-9a-f]{64}$/),
+      additionalProfiles: z
+        .strictObject({ '1.8.0': z.string().regex(/^[0-9a-f]{64}$/) })
+        .readonly()
+        .optional(),
       allowedCameraIds: z
         .array(lowerUuid)
         .min(1)
@@ -52,7 +56,13 @@ const policySchema = z
     }),
     maxRecipients: positiveInteger.max(4096),
   })
-  .superRefine(({ recovery, pending }, context) => {
+  .superRefine(({ profile, recovery, pending }, context) => {
+    if (profile.additionalProfiles && profile.wireVersion !== '1.7.0') {
+      context.addIssue({
+        code: 'custom',
+        message: 'additional Mask profile requires the v1.7 default',
+      });
+    }
     if (recovery.mode === 'REQUEST_DRIVEN' && recovery.automaticResume) {
       context.addIssue({
         code: 'custom',

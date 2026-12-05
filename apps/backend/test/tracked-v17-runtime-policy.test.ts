@@ -73,6 +73,36 @@ test('explicit v1.8 Mask runtime policy preserves older versions and rejects unk
   );
 });
 
+test('an additional trusted Mask profile preserves the v1.7 default and rejects mismatched maps', () => {
+  const input = JSON.parse(policy('1.7.0'));
+  input.profile.additionalProfiles = { '1.8.0': 'b'.repeat(64) };
+  const result = trackedRuntimePolicyEnvironment.safeParse(JSON.stringify(input));
+  assert.equal(result.success, true);
+  if (result.success) {
+    assert.equal(result.data.profile.wireVersion, '1.7.0');
+    assert.equal(result.data.profile.profileSha256, 'a'.repeat(64));
+    assert.deepEqual((result.data.profile as { additionalProfiles?: unknown }).additionalProfiles, {
+      '1.8.0': 'b'.repeat(64),
+    });
+    assert.equal(
+      Object.isFrozen((result.data.profile as { additionalProfiles?: unknown }).additionalProfiles),
+      true,
+    );
+  }
+  for (const additionalProfiles of [
+    {},
+    { '1.8.0': 'BAD' },
+    { '1.8.0': 'b'.repeat(64), extra: true },
+    { '1.7.0': 'b'.repeat(64) },
+  ]) {
+    input.profile.additionalProfiles = additionalProfiles;
+    assert.equal(trackedRuntimePolicyEnvironment.safeParse(JSON.stringify(input)).success, false);
+  }
+  input.profile.additionalProfiles = { '1.8.0': 'b'.repeat(64) };
+  input.profile.wireVersion = '1.8.0';
+  assert.equal(trackedRuntimePolicyEnvironment.safeParse(JSON.stringify(input)).success, false);
+});
+
 test('recovery.automaticResume parses bounded config and rejects invalid bounds or unknown fields', () => {
   const validAutomaticResume = {
     hostId: 'local-ai',
