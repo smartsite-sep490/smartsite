@@ -236,3 +236,13 @@ pins. Packaging must verify every source/runtime pin before accepting this
 proposal. Independent Linux CI reproduction and human release review remain
 required before merge or operational use. This change does not grant operational
 approval, activate an epoch, deploy a release or change Cloud Run settings.
+
+### Combined with current Main
+
+The combined proposal references source commit `7831fcfb69bc8af857e3347ccee9018af63ad436`.
+It retains Main `0a35c964` camera admission pins and its `check` writer row
+alongside the Safety inbox reader pins and unchanged `read` body. All 108
+source/runtime pairs match the combined local build; registry/index hashes and
+unrelated writer rows are preserved. Linux CI verification and human operational
+review remain required before release. No deployment or epoch activation is part
+of this merge.
