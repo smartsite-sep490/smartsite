@@ -115,9 +115,7 @@ export function WorkerAttendanceSummary({
     todayShifts
       .filter((d) => d.startsAt && Date.parse(d.startsAt) > now)
       .sort((a, b) => Date.parse(a.startsAt!) - Date.parse(b.startsAt!))[0] ??
-    (!todayShifts.some((d) => d.startsAt && d.endsAt)
-      ? todayShifts.find((d) => !d.startsAt || !d.endsAt)
-      : undefined);
+    todayShifts[0];
   const selectedShift =
     pickedShift.scope === selectionScope && todayShifts.some((d) => d.id === pickedShift.id)
       ? pickedShift.id
