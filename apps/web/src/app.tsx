@@ -104,16 +104,6 @@ function AccountWelcomeScreen() {
           <div className="welcome-progress-fill h-full w-2/5 rounded-full bg-[#F66B17]" />
         </div>
       </div>
-      <style>{`
-        @keyframes welcome-progress {
-          0% { transform: translateX(-110%); }
-          100% { transform: translateX(260%); }
-        }
-        .welcome-progress-fill { animation: welcome-progress 1.4s ease-in-out infinite; }
-        @media (prefers-reduced-motion: reduce) {
-          .welcome-progress-fill { animation: none; }
-        }
-      `}</style>
     </main>
   );
 }

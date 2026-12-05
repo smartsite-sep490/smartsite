@@ -1,6 +1,15 @@
 @import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800;900&display=swap');
 @import 'tailwindcss';
 
+@keyframes welcome-progress {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+.welcome-progress-fill { animation: welcome-progress 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .welcome-progress-fill { animation: none; }
+}
+
 /*
  * SmartSite Design Tokens — Modern High-Contrast Construction Operations
  *
