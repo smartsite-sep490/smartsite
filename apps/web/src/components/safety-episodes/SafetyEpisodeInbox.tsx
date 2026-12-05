@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, type LoginResponse } from '@smartsite/api-client';
@@ -19,6 +19,7 @@ import {
   uniqueCanonicalIds,
 } from './safetyUrlParams';
 import { TrackedEpisodeEvidenceWorkspace } from './TrackedEpisodeEvidenceWorkspace';
+import { SafetyInboxContext } from './safety-inbox-context';
 
 const size = 20;
 const hardDenial = (error: unknown) =>
@@ -52,6 +53,8 @@ export function SafetyEpisodeInbox({
   const { t } = useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const [params, setParams] = useSearchParams();
+  const workspace = useContext(SafetyInboxContext);
+  const alertStatus = workspace?.status === 'ALL' ? undefined : workspace?.status;
   const canonicalSites = uniqueCanonicalIds(sites);
   const allowedSiteMap = new Map(canonicalSites.map((id) => [id.toLowerCase(), id] as const));
 
@@ -130,10 +133,16 @@ export function SafetyEpisodeInbox({
   const inboxQueryOptions = (offset: number) =>
     recipientId
       ? { recipientId, limit: 1 }
-      : { offset, limit: size, readStatus, ...(siteId ? { siteId } : {}) };
+      : {
+          offset,
+          limit: size,
+          readStatus,
+          ...(siteId ? { siteId } : {}),
+          ...(alertStatus ? { alertStatus } : {}),
+        };
 
   const inbox = useInfiniteQuery({
-    queryKey: [...prefix, 'inbox', siteId, readStatus, recipientId],
+    queryKey: [...prefix, 'inbox', siteId, readStatus, recipientId, alertStatus],
     initialPageParam: 0,
     queryFn: ({ pageParam, signal }) =>
       request(() =>
@@ -152,7 +161,7 @@ export function SafetyEpisodeInbox({
   });
 
   const updates = useQuery({
-    queryKey: [...prefix, 'updates', siteId, readStatus, recipientId],
+    queryKey: [...prefix, 'updates', siteId, readStatus, recipientId, alertStatus],
     queryFn: ({ signal }) =>
       request(() =>
         client.listSafetyEpisodeInbox(session.accessToken, inboxQueryOptions(0), { signal }),
@@ -324,6 +333,7 @@ export function SafetyEpisodeInbox({
     if (key === 'siteId') {
       next.delete('cameraId');
       next.delete('frameKey');
+      next.delete('alertId');
     }
     if (value) next.set(key, value);
     else next.delete(key);
@@ -407,7 +417,13 @@ export function SafetyEpisodeInbox({
         </Card>
       )}
       {rows.length > 0 && (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)]">
+        <div
+          className={
+            workspace?.activeAlertId
+              ? 'grid items-start gap-4'
+              : 'grid items-start gap-4 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)]'
+          }
+        >
           <EpisodeQueueList
             rows={rows}
             selectedId={selected?.id}

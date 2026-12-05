@@ -363,7 +363,7 @@ test('canonical Safety navigation survives reload, Back, legacy links and collap
   await page.goto('/dashboard');
   await expect(page.getByRole('heading', { name: 'Safety overview', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Safety Operations', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Alerts', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Safety alerts', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Incidents', exact: true }).click();
   await expect(page).toHaveURL(/tab=incidents/);
   await page.reload();
@@ -372,7 +372,7 @@ test('canonical Safety navigation survives reload, Back, legacy links and collap
     'page',
   );
   await page.goBack();
-  await expect(page.getByRole('heading', { name: 'Alerts', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Safety alerts', exact: true })).toBeVisible();
   await page.goForward();
   await expect(page.getByRole('heading', { name: 'Incidents', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
@@ -390,16 +390,20 @@ test('alerts show context without photos and use natural detail scrolling', asyn
 }, info) => {
   const fixture = createSafetyFixture();
   await install(page, fixture, 'vi');
-  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.setViewportSize({ width: 1366, height: 640 });
   await page.goto(`/incidents?alertId=${fixture.alerts[0]!.id}&siteId=${siteId}`);
   await expect(page.getByRole('tab', { name: 'Xem xét', exact: true })).toBeVisible();
   await expect(page.getByText(/Khu vực: Sảnh tầng 1.*Camera: Camera sảnh/)).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Ngữ cảnh công việc' })).toHaveCount(1);
-  await expect(page.getByRole('button', { name: /hướng dẫn/i })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Thông tin tại thời điểm cảnh báo' })).toHaveCount(
+    1,
+  );
+  await expect(
+    page
+      .getByRole('complementary', { name: 'Chi tiết cảnh báo' })
+      .getByRole('button', { name: /hướng dẫn/i }),
+  ).toHaveCount(0);
   const detail = page.locator('.workflow-detail-content');
   await expect(detail).toHaveCSS('overflow-y', 'visible');
-  const list = page.locator('.workflow-list-items');
-  expect(await list.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
   const box = (await detail.boundingBox())!;
   await page.mouse.move(box.x + 40, box.y + 100);
   await page.mouse.wheel(0, 500);
@@ -416,11 +420,200 @@ test('alerts show context without photos and use natural detail scrolling', asyn
   await page.screenshot({ path: info.outputPath('alerts-desktop.png'), fullPage: true });
 });
 
+for (const width of [1366, 390]) {
+  test(`one Safety queue opens frame evidence and creates an incident at ${width}`, async ({
+    page,
+  }, info) => {
+    const fixture = createSafetyFixture();
+    const alert = fixture.alerts[0]!;
+    alert.status = 'PENDING_REVIEW';
+    const ungrouped = fixture.alerts[1]!;
+    const vest = fixture.alerts[2]!;
+    vest.status = 'PENDING_REVIEW';
+    vest.candidateSubtype = 'PPE_SAFETY_VEST_MISSING';
+    const caseAlerts = [alert, vest];
+    const mixed = width === 390;
+    const episodeId = '44444444-4444-4444-8444-444444444444';
+    const detection = alert.detections[0]!;
+    detection.evidence = [{ index: 0, kind: 'FRAME', available: true }];
+    alert.detections.unshift({
+      ...detection,
+      eventId: '33333333-3333-4333-8333-000000000002',
+      capturedAt: '2026-11-22T01:28:00Z',
+      evidence: [],
+    });
+    alert.detectionsTotal = alert.detections.length;
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await install(page, fixture, 'vi');
+    const cors = { 'access-control-allow-origin': 'http://127.0.0.1:5181' };
+    await page.route('**/me/safety-episode-inbox/frames?**', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('includeUngrouped') !== 'true') return route.fallback();
+      const status = params.get('alertStatus');
+      const items = [];
+      const matchedCount = caseAlerts.filter(
+        (finding) => !status || status === finding.status,
+      ).length;
+      if (matchedCount)
+        items.push({
+          siteId,
+          siteName: 'Công trường kiểm thử SmartSite',
+          cameraId: '22222222-2222-4222-8222-222222222222',
+          cameraName: 'Camera sảnh',
+          frameKey: `event:${detection.eventId}`,
+          capturedAt: detection.capturedAt,
+          findingCount: 2,
+          matchedAlertCount: matchedCount,
+          unread: true,
+          cases: [
+            {
+              recipientId: '55555555-5555-4555-8555-555555555555',
+              episodeId,
+              unread: true,
+              contentRevision: 1,
+              findingCount: 2,
+              zoneEntries: [],
+              source: null,
+              frameEvidence: { alertId: alert.id, eventId: detection.eventId, evidenceIndex: 0 },
+            },
+          ],
+        });
+      if (!status || status === ungrouped.status)
+        items.push({
+          ...ungrouped,
+          alertId: ungrouped.id,
+          siteName: 'Công trường kiểm thử SmartSite',
+        });
+      await route.fulfill({
+        json: {
+          items,
+          total: items.length,
+          unreadCount: Number(items.some((item) => 'unread' in item)),
+        },
+        headers: cors,
+      });
+    });
+    await page.route(`**/safety-episodes/${episodeId}`, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      await route.fulfill({
+        json: {
+          findings: caseAlerts.map((finding) => ({
+            ...finding,
+            alertId: finding.id,
+            alertRevision: finding.revision,
+            incidentId: null,
+          })),
+        },
+        headers: cors,
+      });
+    });
+    ungrouped.status = 'PENDING_REVIEW';
+    const alertApi = `**/safety-alerts/${alert.id}`;
+    await page.route(`${alertApi}/detections/${detection.eventId}/evidence/0`, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      await route.fulfill({
+        contentType: 'image/jpeg',
+        body: Buffer.from(
+          '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAIAAwDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5/ooooA//2Q==',
+          'base64',
+        ),
+        headers: { 'access-control-allow-origin': 'http://127.0.0.1:5181' },
+      });
+    });
+    let reviewCalls = 0;
+    await page.route(`**/safety-episodes/${episodeId}/reviews`, async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      reviewCalls += 1;
+      const vestStatus = mixed ? 'DISMISSED' : 'CONFIRMED';
+      expect(route.request().postDataJSON()).toMatchObject({
+        decisions: [
+          { alertId: alert.id, expectedRevision: alert.revision, targetStatus: 'CONFIRMED' },
+          { alertId: vest.id, expectedRevision: vest.revision, targetStatus: vestStatus },
+        ],
+      });
+      caseAlerts.forEach((finding) => {
+        finding.status = finding === vest ? vestStatus : 'CONFIRMED';
+        finding.revision += 1;
+      });
+      await route.fulfill({
+        json: {
+          findings: caseAlerts.map((finding) => ({
+            alertId: finding.id,
+            status: finding.status,
+            alertRevision: finding.revision,
+            incidentId: null,
+          })),
+        },
+        headers: cors,
+      });
+    });
+    await page.setViewportSize({ width, height: 840 });
+    await page.goto(`/incidents?siteId=${siteId}`);
+    const heading = page.getByRole('heading', { name: 'Cảnh báo an toàn', exact: true });
+    await expect(page).toHaveTitle(/SmartSite/);
+    await expect(heading).toBeVisible();
+    await expect(page.getByLabel('Trạng thái xác minh')).toHaveValue('PENDING_REVIEW');
+    await expect(page.getByRole('link', { name: 'Yêu cầu xác minh', exact: true })).toHaveCount(0);
+    await expect(page.getByTestId('ungrouped-safety-alert')).toHaveCount(1);
+    const frame = page.getByTestId('frame-triage-columns');
+    await expect(frame).toHaveCount(1);
+    await frame.click();
+    const expanded = page.getByTestId('frame-expanded-workspace');
+    const frameImage = expanded.locator('img');
+    await expect
+      .poll(() => frameImage.evaluate((element: HTMLImageElement) => element.naturalWidth))
+      .toBeGreaterThan(0);
+    await expect(expanded.getByRole('link', { name: /Duyệt phát hiện:/ })).toHaveCount(0);
+    const create = expanded.getByRole('link', {
+      name: `Tạo sự cố từ ${mixed ? 1 : 2} cảnh báo`,
+      exact: true,
+    });
+    await expect(create).toHaveCount(0);
+    if (mixed) {
+      await expanded.getByRole('button', { name: 'Xác minh từng mục', exact: true }).click();
+      await expanded.getByRole('combobox').nth(0).selectOption('CONFIRMED');
+      await expanded.getByRole('combobox').nth(1).selectOption('DISMISSED');
+    } else {
+      await expanded.getByRole('button', { name: 'Xác nhận 2 phát hiện', exact: true }).click();
+    }
+    await expanded.getByLabel('Lý do quyết định').fill('Đã đối chiếu các phát hiện với ảnh.');
+    await expanded.getByRole('button', { name: 'Lưu xác minh', exact: true }).click();
+    await expect(create).toBeVisible();
+    await expect(frame).toHaveCount(0);
+    expect(reviewCalls).toBe(1);
+    await expect(page.getByTestId('ungrouped-safety-alert')).toHaveCount(1);
+    await expect(frameImage).toBeVisible();
+    await create.scrollIntoViewIfNeeded();
+    await expect(create).toBeInViewport();
+    await expect(page.locator('vite-error-overlay')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Tất cả vi phạm', exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: info.outputPath(`shared-alert-review-${width}.png`) });
+
+    await create.click();
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.get('alertIds') === (mixed ? alert.id : `${alert.id},${vest.id}`),
+    );
+    await expect(page.locator('dialog[open]')).toBeVisible();
+
+    await page.goto(`/incidents?siteId=${siteId}&tab=identification`);
+    await expect(heading).toBeVisible();
+    expect(
+      fixture.requests.some(({ path }) => path.includes('/safety-identification-requests')),
+    ).toBe(false);
+  });
+}
+
 test('source-free alerts keep partial and missing context visible', async ({ page }) => {
   const fixture = createSafetyFixture();
   await install(page, fixture);
   await page.setViewportSize({ width: 1366, height: 768 });
-  await page.goto(`/incidents?alertId=${fixture.alerts[1]!.id}&siteId=${siteId}`);
+  const detailPath = `/incidents?alertId=${fixture.alerts[1]!.id}&siteId=${siteId}`;
+  await page.goto(`${detailPath}&inboxView=context&alertStatus=ALL`);
+  await expect(page).toHaveURL(detailPath);
   await expect(page.getByText(/Zone: Sảnh tầng 1.*Camera: No information yet/)).toBeVisible();
   await expect(page.getByText(/No source observation is linked/)).toBeVisible();
   await page.getByRole('tab', { name: 'Evidence', exact: true }).click();

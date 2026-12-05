@@ -14,8 +14,8 @@ import { translate as tr } from '../../i18n';
 import { useTranslation } from 'react-i18next';
 import { StatusBadge, WorkflowDetailTabs, WorkflowSplit } from '../safety/SafetyWorkflowUi';
 import { IncidentView } from '../safety/IncidentView';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useInRouterContext } from 'react-router-dom';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -30,13 +30,20 @@ import { SafetyAlertReviewForm } from './SafetyAlertReviewForm';
 import { notifyWorkflowSuccess, notifyWorkflowFailure } from '../safety/workflow-feedback';
 import { SafetyAlertEvidencePanel } from './SafetyAlertEvidencePanel';
 import { resetWorkflowDetailScroll } from '../safety/safety-workflow';
+import { SafetyInboxContext } from '../safety-episodes/safety-inbox-context';
+import { refreshSafetyInbox } from '../safety-episodes/refresh-safety-inbox';
+import {
+  buildMultiAlertIncidentHref,
+  MAX_MULTI_ALERT_IDS,
+} from '../safety-episodes/tracked-episode-finding-link';
+import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 
 export interface SafetyAlertsViewProps {
   view?: SafetyOperationsView;
   onViewChange?: (
     view: SafetyOperationsView,
     siteId: string,
-    options?: { legacyInbox?: boolean },
+    options?: { relatedAlertFilter?: RelatedAlertFilter },
   ) => void;
   onSiteChange?: (siteId: string) => void;
   onRecordSelect?: (kind: 'alertId' | 'incidentId', id: string, siteId: string) => void;
@@ -46,6 +53,7 @@ export interface SafetyAlertsViewProps {
   onSignOut?: () => void;
   initialSiteId?: string;
   initialAlertId?: string;
+  initialRelatedAlertFilter?: RelatedAlertFilter;
   initialAlertIds?: readonly string[];
   initialIncidentId?: string;
   initialChecklistId?: string;
@@ -193,6 +201,7 @@ export function SafetyAlertsView({
   onSignOut,
   initialSiteId,
   initialAlertId,
+  initialRelatedAlertFilter,
   initialAlertIds,
   initialIncidentId,
   initialChecklistId,
@@ -201,6 +210,9 @@ export function SafetyAlertsView({
   initialStatus,
   initialType,
 }: SafetyAlertsViewProps) {
+  const inbox = useContext(SafetyInboxContext);
+  const detailOnly = Boolean(inbox?.detailOnly);
+  const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   useTranslation();
 
   const client = useManagementClient(apiUrl);
@@ -225,7 +237,13 @@ export function SafetyAlertsView({
     setPreviousView(view);
     if (view) setWorkspaceTab(view);
   }
-  const [relatedAlertFilter, setRelatedAlertFilter] = useState<RelatedAlertFilter>();
+  const [relatedAlertFilter, setRelatedAlertFilter] = useState(initialRelatedAlertFilter);
+  const [previousRelatedAlertFilter, setPreviousRelatedAlertFilter] =
+    useState(initialRelatedAlertFilter);
+  if (previousRelatedAlertFilter !== initialRelatedAlertFilter) {
+    setPreviousRelatedAlertFilter(initialRelatedAlertFilter);
+    setRelatedAlertFilter(initialRelatedAlertFilter);
+  }
   const [relatedChecklistFilter, setRelatedChecklistFilter] =
     useState<import('../safety/safety-context').RelatedChecklistFilter>();
   const [requestedChecklistId, setRequestedChecklistId] = useState(initialChecklistId ?? '');
@@ -289,6 +307,11 @@ export function SafetyAlertsView({
   const [type, setType] = useState<'ALL' | SafetyAlertType>(initialType ?? 'ALL');
   const [offset, setOffset] = useState(0);
   const [reviewReason, setReviewReason] = useState('');
+  const [previousInboxStatus, setPreviousInboxStatus] = useState(inbox?.status);
+  if (previousInboxStatus !== inbox?.status) {
+    setPreviousInboxStatus(inbox?.status);
+    setOffset(0);
+  }
   const activeSession = useRef<{ token: string; userId: string; sessionScope: string } | null>(
     null,
   );
@@ -312,10 +335,11 @@ export function SafetyAlertsView({
   if (prevInitialAlertId !== initialAlertId) {
     setPrevInitialAlertId(initialAlertId);
     setRequestedAlertId(initialAlertId ?? '');
+    setReviewReason('');
     if (initialAlertId) {
       setWorkspaceTab('Alerts');
-      setReviewReason('');
-      setRelatedAlertFilter(undefined);
+      setAlertDetailTab('review');
+      setRelatedAlertFilter(initialRelatedAlertFilter);
       setMobileAlertDetail(true);
     }
   }
@@ -424,7 +448,7 @@ export function SafetyAlertsView({
     queryKey: ['sites', apiUrl, sessionScope],
     queryFn: ({ signal }) =>
       loadAllPages((options) => client.listSites(token, options, { signal }), signal),
-    enabled: token.length > 0,
+    enabled: token.length > 0 && !detailOnly,
   });
 
   const siteIdsForCurrentTab = useMemo(
@@ -449,11 +473,12 @@ export function SafetyAlertsView({
   const matchedRequestedSite = requestedSiteId
     ? visibleSites.find((site) => site.id.toLowerCase() === requestedSiteId.toLowerCase())
     : undefined;
-  const alertSiteUnavailable =
-    !!requestedSiteId && sites.isSuccess && !matchedRequestedSite;
-  const selectedSiteId = alertSiteUnavailable
-    ? ''
-    : (matchedRequestedSite?.id ?? visibleSites[0]?.id ?? '');
+  const alertSiteUnavailable = !!requestedSiteId && sites.isSuccess && !matchedRequestedSite;
+  const selectedSiteId = detailOnly
+    ? (inbox?.activeSiteId ?? requestedSiteId)
+    : alertSiteUnavailable
+      ? ''
+      : (matchedRequestedSite?.id ?? visibleSites[0]?.id ?? '');
 
   const [prevInitialSiteId, setPrevInitialSiteId] = useState(initialSiteId);
   if (prevInitialSiteId !== initialSiteId) {
@@ -466,6 +491,7 @@ export function SafetyAlertsView({
       setRequestedChecklistId(initialChecklistId ?? '');
       setCreatedIncidentId('');
       setRequestedAlertId(initialAlertId ?? '');
+      setReviewReason('');
       setMobileAlertDetail(!!initialAlertId);
       setIncidentSourceAlert('');
       setIncidentSourceAlertIds(initialAlertIds?.length ? [...initialAlertIds] : []);
@@ -476,7 +502,7 @@ export function SafetyAlertsView({
   useEffect(() => {
     if (view && view !== workspaceTab) {
       onViewChange?.(workspaceTab, selectedSiteId, {
-        legacyInbox: workspaceTab === 'Alerts' && Boolean(relatedAlertFilter),
+        relatedAlertFilter: workspaceTab === 'Alerts' ? relatedAlertFilter : undefined,
       });
     }
   }, [view, workspaceTab, onViewChange, selectedSiteId, relatedAlertFilter]);
@@ -493,13 +519,14 @@ export function SafetyAlertsView({
       ['SAFETY_OFFICER', 'SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE'].includes(r.role) &&
       r.siteId?.toLowerCase() === selectedSiteId.toLowerCase(),
   );
+  const queueStatus = inbox?.status ?? status;
   const alerts = useQuery({
     queryKey: [
       'safety-alerts',
       apiUrl,
       sessionScope,
       selectedSiteId,
-      status,
+      queueStatus,
       type,
       offset,
       relatedAlertFilter,
@@ -511,17 +538,31 @@ export function SafetyAlertsView({
         {
           offset,
           limit: alertPageSize,
-          ...(status === 'ALL' ? {} : { status }),
+          ...(queueStatus === 'ALL' ? {} : { status: queueStatus }),
           ...(type === 'ALL' ? {} : { type }),
           ...(relatedAlertFilter ?? {}),
         },
         { signal },
       ),
     enabled:
-      token.length > 0 && selectedSiteId.length > 0 && !!canAlerts && workspaceTab === 'Alerts',
+      token.length > 0 &&
+      selectedSiteId.length > 0 &&
+      !!canAlerts &&
+      workspaceTab === 'Alerts' &&
+      !detailOnly,
   });
+  if (alerts.data && offset > 0 && offset >= alerts.data.total) {
+    setOffset(Math.max(0, Math.floor((alerts.data.total - 1) / alertPageSize) * alertPageSize));
+  }
 
-  const selectedAlertId = requestedAlertId || alerts.data?.items[0]?.id || '';
+  const selectedAlertId = detailOnly
+    ? (inbox?.activeAlertId ?? '')
+    : requestedAlertId || (inbox ? '' : (alerts.data?.items[0]?.id ?? ''));
+  const currentReviewRecord = useRef('');
+  const reviewRecord = JSON.stringify([sessionScope, selectedSiteId, selectedAlertId]);
+  useEffect(() => {
+    currentReviewRecord.current = reviewRecord;
+  }, [reviewRecord]);
 
   const detail = useQuery({
     queryKey: ['safety-alert', apiUrl, sessionScope, selectedSiteId, selectedAlertId],
@@ -565,42 +606,118 @@ export function SafetyAlertsView({
   const hasSelectedAlertSummary = Boolean(
     hasAlertQueueFilter && detail.data && !detailAccessDenied,
   );
+  const detections = detail.data?.detections ?? [];
+  const previewDetection =
+    detections.find((item) => item.evidence?.some((e) => e.available)) ?? detections[0];
+  const visibleDetections =
+    alertDetailTab === 'evidence' ? detections : previewDetection ? [previewDetection] : [];
   const canCreateIncidentFromAlert = Boolean(
     hasSelectedAlertSummary &&
     canReviewSafety &&
     detail.data?.status === 'CONFIRMED' &&
     !detail.data?.incidentId,
   );
+  const selectedForIncident = inbox?.selectedAlertIds ?? [];
+  const incidentHref =
+    inbox &&
+    buildMultiAlertIncidentHref(
+      selectedSiteId,
+      selectedForIncident.length
+        ? selectedForIncident
+        : canCreateIncidentFromAlert && detailOnly
+          ? [selectedAlertId]
+          : [],
+    );
+  const inFlightReviews = useRef(new Set<string>());
   const review = useMutation({
-    mutationFn: async (targetStatus: SafetyAlertReviewTargetStatus) => {
-      if (!detail.data || detailAccessDenied)
-        throw new Error(tr('safety_alerts_view.load_an_alert_before_submitting_a_review'));
-      return client.reviewSafetyAlert(token, selectedSiteId, detail.data.id, {
+    mutationFn: async (input: {
+      targetStatus: SafetyAlertReviewTargetStatus;
+      siteId: string;
+      alertId: string;
+      expectedRevision: number;
+      reason: string;
+      record: string;
+      sessionScope: string;
+      inboxScope?: string;
+    }) => {
+      return client.reviewSafetyAlert(token, input.siteId, input.alertId, {
         commandId: crypto.randomUUID(),
-        expectedRevision: detail.data.revision,
-        targetStatus,
-        reason: reviewReason,
+        expectedRevision: input.expectedRevision,
+        targetStatus: input.targetStatus,
+        reason: input.reason,
       });
     },
-    onSuccess: async (result) => {
-      if (activeSession.current?.sessionScope !== sessionScope) return;
-      setRequestedAlertId(result.alert.id);
-      setReviewReason('');
+    onSuccess: async (result, input) => {
+      if (activeSession.current?.sessionScope !== input.sessionScope) return;
+      if (currentReviewRecord.current === input.record) {
+        if (!input.inboxScope) setRequestedAlertId(result.alert.id);
+        setReviewReason('');
+      }
+      queryClient.setQueryData<typeof detail.data>(
+        ['safety-alert', apiUrl, input.sessionScope, input.siteId, input.alertId],
+        (current) =>
+          current && current.revision <= result.alert.revision
+            ? { ...current, ...result.alert }
+            : current,
+      );
       notifyWorkflowSuccess();
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['safety-alerts', apiUrl, sessionScope] }),
-        queryClient.invalidateQueries({ queryKey: ['safety-alert', apiUrl, sessionScope] }),
-        queryClient.invalidateQueries({ queryKey: ['safety-workflow', apiUrl, sessionScope] }),
+        queryClient.invalidateQueries({
+          queryKey: ['safety-alerts', apiUrl, input.sessionScope, input.siteId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ['safety-alert', apiUrl, input.sessionScope, input.siteId, input.alertId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ['safety-workflow', apiUrl, input.sessionScope, input.siteId],
+        }),
+        refreshSafetyInbox(queryClient, input.inboxScope),
       ]);
     },
-    onError: async (error) => {
-      if (activeSession.current?.sessionScope !== sessionScope) return;
+    onError: async (error, input) => {
+      if (activeSession.current?.sessionScope !== input.sessionScope) return;
       notifyWorkflowFailure(error);
       if (error instanceof ApiError && error.status === 409) {
-        await Promise.all([alerts.refetch(), detail.refetch()]);
+        if (currentReviewRecord.current === input.record) setReviewReason('');
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: ['safety-alerts', apiUrl, input.sessionScope, input.siteId],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: ['safety-alert', apiUrl, input.sessionScope, input.siteId, input.alertId],
+          }),
+          refreshSafetyInbox(queryClient, input.inboxScope),
+        ]);
       }
     },
   });
+  const submitReview = (status: SafetyAlertReviewTargetStatus) => {
+    if (
+      inFlightReviews.current.has(reviewRecord) ||
+      !canReviewSafety ||
+      !detail.data ||
+      detail.isError ||
+      detail.isFetching ||
+      reviewReason.trim().length < 5 ||
+      detail.data.status !== 'PENDING_REVIEW'
+    )
+      return;
+    inFlightReviews.current.add(reviewRecord);
+    void review
+      .mutateAsync({
+        targetStatus: status,
+        siteId: selectedSiteId,
+        alertId: detail.data.id,
+        expectedRevision: detail.data.revision,
+        reason: reviewReason,
+        record: reviewRecord,
+        sessionScope,
+        inboxScope: inbox?.scope,
+      })
+      .catch(() => {})
+      .finally(() => inFlightReviews.current.delete(reviewRecord));
+  };
+  const reviewError = review.variables?.record === reviewRecord ? review.error : undefined;
 
   const resetReviewDraft = () => {
     review.reset();
@@ -690,6 +807,8 @@ export function SafetyAlertsView({
     );
   }
 
+  if (detailOnly && !selectedAlertId) return null;
+
   const contextControls = (
     <div className="flex min-w-0 flex-wrap items-center gap-3">
       <label className="flex min-w-0 w-full sm:w-auto flex-wrap sm:flex-nowrap items-center gap-2.5 text-sm font-semibold text-slate-700">
@@ -743,11 +862,13 @@ export function SafetyAlertsView({
     <div
       data-testid="safety-operations-fullwidth-root"
       className={
-        view ? 'safety-operations-screen' : 'w-full min-w-0 space-y-3.5 pb-10 text-slate-900'
+        view && !detailOnly
+          ? 'safety-operations-screen'
+          : 'w-full min-w-0 space-y-3.5 text-slate-900'
       }
     >
       {alertSiteUnavailable && <p role="alert">{tr('ppeNotifications.targetUnavailable')}</p>}
-      {view !== 'Incidents' && (
+      {view !== 'Incidents' && !detailOnly && (
         <div
           className={
             view
@@ -756,7 +877,9 @@ export function SafetyAlertsView({
           }
         >
           <header className="flex flex-col gap-3 px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between min-w-0">
-            {view === 'Alerts' && <h1 className="text-xl font-bold">{tr('labels.ALERTS')}</h1>}
+            {view === 'Alerts' && !inbox && (
+              <h1 className="text-xl font-bold">{tr('labels.ALERTS')}</h1>
+            )}
             {!view && (
               <div className="min-w-0">
                 <h1 className="text-2xl sm:text-[26px] font-bold tracking-tight text-slate-950">
@@ -812,35 +935,37 @@ export function SafetyAlertsView({
         data-tour-anchor="alerts-queue-filter"
         className={
           'grid gap-3 sm:gap-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs grid-cols-1 sm:grid-cols-2 min-w-0 ' +
-          (workspaceTab === 'Alerts' && canAlerts
+          (workspaceTab === 'Alerts' && canAlerts && !detailOnly
             ? mobileAlertDetail
               ? 'hidden lg:grid'
               : ''
             : 'hidden')
         }
       >
-        {workspaceTab === 'Alerts' && canAlerts && (
+        {workspaceTab === 'Alerts' && canAlerts && !detailOnly && (
           <>
-            <label className="min-w-0 text-xs font-bold uppercase tracking-wider text-[#6B6B6B]">
-              {tr('common.status')}
-              <SmartNativeSelect
-                value={status}
-                onChange={(event) => {
-                  setStatus(event.target.value as 'ALL' | SafetyAlertStatus);
-                  setRequestedAlertId('');
-                  setOffset(0);
-                  resetReviewDraft();
-                }}
-                className="mt-1.5 w-full min-w-0 truncate rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-sm font-semibold text-[#2F3437]"
-              >
-                <option value="ALL">{tr('common.all_statuses_8ee573')}</option>
-                {statusOptions.map((value) => (
-                  <option key={value} value={value}>
-                    {formatLabel(value)}
-                  </option>
-                ))}
-              </SmartNativeSelect>
-            </label>
+            {!inbox && (
+              <label className="min-w-0 text-xs font-bold uppercase tracking-wider text-[#6B6B6B]">
+                {tr('common.status')}
+                <SmartNativeSelect
+                  value={status}
+                  onChange={(event) => {
+                    setStatus(event.target.value as 'ALL' | SafetyAlertStatus);
+                    setRequestedAlertId('');
+                    setOffset(0);
+                    resetReviewDraft();
+                  }}
+                  className="mt-1.5 w-full min-w-0 truncate rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-sm font-semibold text-[#2F3437]"
+                >
+                  <option value="ALL">{tr('common.all_statuses_8ee573')}</option>
+                  {statusOptions.map((value) => (
+                    <option key={value} value={value}>
+                      {formatLabel(value)}
+                    </option>
+                  ))}
+                </SmartNativeSelect>
+              </label>
+            )}
             <label className="min-w-0 text-xs font-bold uppercase tracking-wider text-[#6B6B6B] sm:col-span-2 lg:col-span-1">
               {tr('common.alert_type')}
               <SmartNativeSelect
@@ -865,15 +990,15 @@ export function SafetyAlertsView({
         )}
       </section>
 
-      {sites.isPending && (
+      {!detailOnly && sites.isPending && (
         <p className="rounded-lg bg-white p-5 text-sm">{tr('common.loading_sites_c334d0')}</p>
       )}
-      {sites.error && (
+      {!detailOnly && sites.error && (
         <p role="alert" className="rounded-lg bg-[#FDEBEC] p-5 text-sm text-[#9F2F2D]">
           {errorMessage(sites.error)}
         </p>
       )}
-      {sites.data && visibleSites.length === 0 && (
+      {!detailOnly && sites.data && visibleSites.length === 0 && (
         <p className="rounded-lg bg-white p-5 text-sm text-[#6B6B6B]">
           {tr('safety_alerts_view.no_site_with_safety_workflow_access_is_assigned_to_this_account')}
         </p>
@@ -889,7 +1014,7 @@ export function SafetyAlertsView({
           initialWorkerId={initialDocumentWorkerId}
         />
       )}
-      {selectedSiteId && canOverview && (
+      {!detailOnly && selectedSiteId && canOverview && (
         <section hidden={workspaceTab !== 'Overview'}>
           <SafetyOverviewView
             key={'overview' + sessionScope + selectedSiteId}
@@ -932,7 +1057,7 @@ export function SafetyAlertsView({
           />
         </section>
       )}
-      {selectedSiteId && (
+      {!detailOnly && selectedSiteId && (
         <section hidden={workspaceTab !== 'Checklists'}>
           <SafetyChecklistsView
             key={JSON.stringify([
@@ -984,6 +1109,7 @@ export function SafetyAlertsView({
               onClick={() => {
                 setRelatedAlertFilter(undefined);
                 setOffset(0);
+                onViewChange?.('Alerts', selectedSiteId);
               }}
             >
               {tr('safety_workspace.clear_context_filter')}
@@ -1028,111 +1154,122 @@ export function SafetyAlertsView({
         />
       )}
       {selectedSiteId && workspaceTab === 'Alerts' && canAlerts && (
-        <WorkflowSplit className="workflow-split grid items-start gap-5 lg:grid-cols-[minmax(240px,0.65fr)_minmax(0,1.35fr)] min-w-0">
-          <section
-            aria-label={tr('common.alert_list')}
-            className={'workflow-list-pane min-w-0 ' + (mobileAlertDetail ? 'hidden lg:flex' : '')}
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-bold text-[#111111]">{tr('common.alert_queue')}</h2>
-                {alerts.data && (
-                  <p className="text-xs text-[#6B6B6B]">
-                    {alerts.data.total === 0
-                      ? tr('common.0_alerts')
-                      : tr('common.value_value_of_value', {
-                          value1: offset + 1,
-                          value2: Math.min(offset + alerts.data.items.length, alerts.data.total),
-                          value3: alerts.data.total,
-                        })}
+        <WorkflowSplit
+          className={
+            detailOnly
+              ? 'min-w-0'
+              : 'workflow-split grid items-start gap-5 lg:grid-cols-[minmax(240px,0.65fr)_minmax(0,1.35fr)] min-w-0'
+          }
+        >
+          {!detailOnly && (
+            <section
+              aria-label={tr('common.alert_list')}
+              className={
+                'workflow-list-pane min-w-0 ' + (mobileAlertDetail ? 'hidden lg:flex' : '')
+              }
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-[#111111]">{tr('common.alert_queue')}</h2>
+                  {alerts.data && (
+                    <p className="text-xs text-[#6B6B6B]">
+                      {alerts.data.total === 0
+                        ? tr('common.0_alerts')
+                        : tr('common.value_value_of_value', {
+                            value1: offset + 1,
+                            value2: Math.min(offset + alerts.data.items.length, alerts.data.total),
+                            value3: alerts.data.total,
+                          })}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void alerts.refetch();
+                    if (selectedAlertId) void detail.refetch();
+                  }}
+                  className="text-sm font-semibold text-[#F66B17] hover:text-[#D94E07] cursor-pointer"
+                >
+                  {tr('common.refresh')}
+                </button>
+              </div>
+              <div className="workflow-list-items space-y-3">
+                {alerts.isPending && (
+                  <p className="rounded-lg bg-white p-5 text-sm">{tr('common.loading_alerts')}</p>
+                )}
+                {alerts.error && (
+                  <p role="alert" className="rounded-lg bg-[#FDEBEC] p-5 text-sm text-[#9F2F2D]">
+                    {errorMessage(alerts.error)}
                   </p>
                 )}
+                {alerts.data?.items.length === 0 && (
+                  <p className="rounded-lg border border-dashed border-[#EAEAEA] bg-white p-8 text-center text-sm text-[#6B6B6B]">
+                    {tr('safety_alerts_view.no_alerts_match_the_selected_site_and_filters')}
+                  </p>
+                )}
+                {alerts.data?.items.map((alert) => (
+                  <AlertRow
+                    key={alert.id}
+                    alert={alert}
+                    selected={selectedAlertId === alert.id}
+                    onSelect={() => {
+                      if (alert.id !== selectedAlertId) resetReviewDraft();
+                      setRequestedAlertId(alert.id);
+                      onRecordSelect?.('alertId', alert.id, selectedSiteId);
+                      setAlertDetailTab('review');
+                      resetWorkflowDetailScroll(alertDetailScroll.current);
+                      setMobileAlertDetail(true);
+                    }}
+                  />
+                ))}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  void alerts.refetch();
-                  if (selectedAlertId) void detail.refetch();
-                }}
-                className="text-sm font-semibold text-[#F66B17] hover:text-[#D94E07] cursor-pointer"
-              >
-                {tr('common.refresh')}
-              </button>
-            </div>
-            <div className="workflow-list-items space-y-3">
-              {alerts.isPending && (
-                <p className="rounded-lg bg-white p-5 text-sm">{tr('common.loading_alerts')}</p>
+              {alerts.data && alerts.data.total > alertPageSize && (
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={offset === 0 || alerts.isFetching}
+                    onClick={() => {
+                      resetReviewDraft();
+                      setRequestedAlertId('');
+                      setMobileAlertDetail(false);
+                      setOffset((value) => Math.max(0, value - alertPageSize));
+                    }}
+                    className="rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-xs font-bold text-[#2F3437] hover:bg-[#F7F6F3] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {tr('common.previous')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      offset + alerts.data.items.length >= alerts.data.total || alerts.isFetching
+                    }
+                    onClick={() => {
+                      resetReviewDraft();
+                      setRequestedAlertId('');
+                      setMobileAlertDetail(false);
+                      setOffset((value) => value + alertPageSize);
+                    }}
+                    className="rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-xs font-bold text-[#2F3437] hover:bg-[#F7F6F3] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {tr('common.next')}
+                  </button>
+                </div>
               )}
-              {alerts.error && (
-                <p role="alert" className="rounded-lg bg-[#FDEBEC] p-5 text-sm text-[#9F2F2D]">
-                  {errorMessage(alerts.error)}
-                </p>
-              )}
-              {alerts.data?.items.length === 0 && (
-                <p className="rounded-lg border border-dashed border-[#EAEAEA] bg-white p-8 text-center text-sm text-[#6B6B6B]">
-                  {tr('safety_alerts_view.no_alerts_match_the_selected_site_and_filters')}
-                </p>
-              )}
-              {alerts.data?.items.map((alert) => (
-                <AlertRow
-                  key={alert.id}
-                  alert={alert}
-                  selected={selectedAlertId === alert.id}
-                  onSelect={() => {
-                    if (alert.id !== selectedAlertId) resetReviewDraft();
-                    setRequestedAlertId(alert.id);
-                    onRecordSelect?.('alertId', alert.id, selectedSiteId);
-                    setAlertDetailTab('review');
-                    resetWorkflowDetailScroll(alertDetailScroll.current);
-                    setMobileAlertDetail(true);
-                  }}
-                />
-              ))}
-            </div>
-            {alerts.data && alerts.data.total > alertPageSize && (
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  disabled={offset === 0 || alerts.isFetching}
-                  onClick={() => {
-                    resetReviewDraft();
-                    setRequestedAlertId('');
-                    setMobileAlertDetail(false);
-                    setOffset((value) => Math.max(0, value - alertPageSize));
-                  }}
-                  className="rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-xs font-bold text-[#2F3437] hover:bg-[#F7F6F3] disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {tr('common.previous')}
-                </button>
-                <button
-                  type="button"
-                  disabled={
-                    offset + alerts.data.items.length >= alerts.data.total || alerts.isFetching
-                  }
-                  onClick={() => {
-                    resetReviewDraft();
-                    setRequestedAlertId('');
-                    setMobileAlertDetail(false);
-                    setOffset((value) => value + alertPageSize);
-                  }}
-                  className="rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-xs font-bold text-[#2F3437] hover:bg-[#F7F6F3] disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {tr('common.next')}
-                </button>
-              </div>
-            )}
-          </section>
+            </section>
+          )}
 
           <aside
             aria-label={tr('common.alert_detail')}
             className={
-              'workflow-detail-pane min-w-0 ' + (!mobileAlertDetail ? 'hidden lg:flex' : '')
+              'workflow-detail-pane min-w-0 ' +
+              (!detailOnly && !mobileAlertDetail ? 'hidden lg:flex' : '')
             }
           >
             <button
               type="button"
-              className="mb-4 min-h-10 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold lg:hidden"
-              onClick={() => setMobileAlertDetail(false)}
+              className={`mb-4 min-h-10 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold ${detailOnly ? 'self-start' : 'lg:hidden'}`}
+              onClick={() => (detailOnly ? inbox?.closeDetail() : setMobileAlertDetail(false))}
             >
               {tr('common.back_to_alerts')}
             </button>
@@ -1162,6 +1299,51 @@ export function SafetyAlertsView({
                   { value: 'history', label: tr('safetyUi.history') },
                 ]}
               />
+              {hasSelectedAlertSummary && (incidentHref || canCreateIncidentFromAlert) && (
+                <div className="flex flex-wrap items-center gap-3 border-t border-[var(--border)] px-3 py-2 sm:px-5">
+                  {inbox && canCreateIncidentFromAlert && (
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={selectedForIncident.includes(selectedAlertId)}
+                        disabled={
+                          selectedForIncident.length >= MAX_MULTI_ALERT_IDS &&
+                          !selectedForIncident.includes(selectedAlertId)
+                        }
+                        onChange={() => inbox.toggleAlert(selectedAlertId)}
+                      />
+                      {tSafety('unifiedInbox.pickForIncident')}
+                    </label>
+                  )}
+                  {incidentHref ? (
+                    <Link
+                      data-tour-anchor="alerts-followup"
+                      className="inline-flex min-h-10 items-center rounded-lg bg-[var(--action-primary)] px-4 text-sm font-semibold text-white"
+                      to={incidentHref}
+                    >
+                      {selectedForIncident.length > 0
+                        ? tSafety('unifiedInbox.createIncidentFromSelected', {
+                            count: selectedForIncident.length,
+                          })
+                        : tr('safety_alerts_view.create_incident_from_alert')}
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      data-tour-anchor="alerts-followup"
+                      className="min-h-10 rounded-lg bg-[var(--action-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--action-primary-hover)]"
+                      onClick={() => {
+                        setIncidentReturn(relatedAlertFilter ? 'Overview' : undefined);
+                        setIncidentSourceAlertIds([]);
+                        setIncidentSourceAlert(selectedAlertId);
+                        setWorkspaceTab('Incidents');
+                      }}
+                    >
+                      {tr('safety_alerts_view.create_incident_from_alert')}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
             <div
               className="workflow-detail-content"
@@ -1190,6 +1372,47 @@ export function SafetyAlertsView({
                     data-tour-anchor="alerts-case-summary"
                     className="space-y-5 min-w-0"
                   >
+                    <div>
+                      <h3 className="text-sm font-bold text-[#2F3437]">
+                        {tr('common.evidence_amp_sources')}
+                      </h3>
+                      <div className="mt-2 space-y-2">
+                        {visibleDetections.map((detection) => (
+                          <div
+                            key={`${detail.data.id}:${detection.eventId}`}
+                            className="rounded-md bg-[#F7F6F3] p-3 text-xs min-w-0"
+                          >
+                            <div className="flex justify-between gap-3">
+                              <span className="font-mono font-semibold text-[#2F3437]">
+                                {detection.cameraExternalId}
+                              </span>
+                              <span className="font-bold text-[#346538]">
+                                {formatLabel(detection.processingStatus)}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[#6B6B6B]">
+                              {formatDate(detection.capturedAt)}
+                            </p>
+                            <SafetyAlertEvidencePanel
+                              client={client}
+                              apiUrl={apiUrl}
+                              sessionScope={sessionScope}
+                              token={token}
+                              siteId={selectedSiteId}
+                              alertId={detail.data.id}
+                              detection={detection}
+                              canReviewIdentity={canReviewSafety}
+                              autoPreview={detection === previewDetection}
+                            />
+                          </div>
+                        ))}
+                        {detections.length === 0 && (
+                          <p className="rounded-md bg-[#F7F6F3] p-3 text-sm text-[#6B6B6B]">
+                            {tr('safety_alerts_view.no_source_observation_is_linked_to_this_alert')}
+                          </p>
+                        )}
+                      </div>
+                    </div>
                     <dl
                       hidden={alertDetailTab !== 'review'}
                       className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 text-sm min-w-0"
@@ -1237,50 +1460,6 @@ export function SafetyAlertsView({
                       alertId={detail.data.id}
                       revision={detail.data.revision}
                     />
-                    <div>
-                      <h3 className="text-sm font-bold text-[#2F3437]">
-                        {tr('common.evidence_amp_sources')}
-                      </h3>
-                      <div
-                        className={`mt-2 space-y-2 ${canReviewSafety ? '' : 'max-h-80 overflow-auto'}`}
-                      >
-                        {detail.data.detections
-                          .filter((_, index) => alertDetailTab === 'evidence' || index === 0)
-                          .map((detection) => (
-                            <div
-                              key={`${detail.data.id}:${detection.eventId}`}
-                              className="rounded-md bg-[#F7F6F3] p-3 text-xs min-w-0"
-                            >
-                              <div className="flex justify-between gap-3">
-                                <span className="font-mono font-semibold text-[#2F3437]">
-                                  {detection.cameraExternalId}
-                                </span>
-                                <span className="font-bold text-[#346538]">
-                                  {formatLabel(detection.processingStatus)}
-                                </span>
-                              </div>
-                              <p className="mt-1 text-[#6B6B6B]">
-                                {formatDate(detection.capturedAt)}
-                              </p>
-                              <SafetyAlertEvidencePanel
-                                client={client}
-                                apiUrl={apiUrl}
-                                sessionScope={sessionScope}
-                                token={token}
-                                siteId={selectedSiteId}
-                                alertId={detail.data.id}
-                                detection={detection}
-                                canReviewIdentity={canReviewSafety}
-                              />
-                            </div>
-                          ))}
-                        {detail.data.detections.length === 0 && (
-                          <p className="rounded-md bg-[#F7F6F3] p-3 text-sm text-[#6B6B6B]">
-                            {tr('safety_alerts_view.no_source_observation_is_linked_to_this_alert')}
-                          </p>
-                        )}
-                      </div>
-                    </div>
                   </div>
                   <section hidden={alertDetailTab !== 'history'} className="min-w-0">
                     <h3 className="text-sm font-bold text-[#2F3437]">
@@ -1322,27 +1501,20 @@ export function SafetyAlertsView({
                       reason={reviewReason}
                       onReasonChange={(value) => {
                         setReviewReason(value);
-                        if (review.isError) review.reset();
+                        if (reviewError) review.reset();
                       }}
-                      pending={review.isPending}
-                      error={review.error}
-                      onSubmit={(status) => review.mutate(status)}
+                      pending={
+                        detail.isFetching ||
+                        (review.isPending && review.variables?.record === reviewRecord)
+                      }
+                      error={reviewError}
+                      onSubmit={submitReview}
                     />
                   )}
-                  {canCreateIncidentFromAlert && (
-                    <button
-                      type="button"
-                      data-tour-anchor="alerts-followup"
-                      className="min-h-10 rounded-lg bg-[var(--action-primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--action-primary-hover)]"
-                      onClick={() => {
-                        setIncidentReturn(relatedAlertFilter ? 'Overview' : undefined);
-                        setIncidentSourceAlertIds([]);
-                        setIncidentSourceAlert(detail.data!.id);
-                        setWorkspaceTab('Incidents');
-                      }}
-                    >
-                      {tr('safety_alerts_view.create_incident_from_alert')}
-                    </button>
+                  {inbox && reviewError instanceof ApiError && reviewError.status === 409 && (
+                    <p role="status" className="text-sm">
+                      {tSafety('unifiedInbox.reviewConflict')}
+                    </p>
                   )}
                 </div>
               </footer>

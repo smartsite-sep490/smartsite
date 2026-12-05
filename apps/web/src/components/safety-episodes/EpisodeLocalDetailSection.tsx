@@ -1,5 +1,5 @@
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
-import { useState, type ReactNode } from 'react';
+import { useContext, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { SafetyEpisode, SafetyEpisodeInboxPage } from '@smartsite/api-client';
 import { useTranslation } from 'react-i18next';
@@ -13,6 +13,7 @@ import { Badge, Button } from '../ui';
 import { EpisodeEvidence } from './EpisodeEvidence';
 import { EpisodeRequestIdentificationLink } from './EpisodeRequestIdentificationLink';
 import { EpisodeWorkflowLinks } from './EpisodeWorkflowLinks';
+import { SafetyInboxContext } from './safety-inbox-context';
 import {
   buildLinkedIncidentHref,
   buildMultiAlertIncidentHref,
@@ -290,6 +291,7 @@ export function EpisodeLocalDetailSection({
   const { t } = useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const episodeScopeKey = `${scope}:${episode.siteId}:${episode.id}`;
+  const inbox = useContext(SafetyInboxContext);
   const [selectionState, setSelectionState] = useState<{
     scopeKey: string;
     deselected: ReadonlySet<string>;
@@ -394,10 +396,13 @@ export function EpisodeLocalDetailSection({
                 <Link
                   className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold"
                   aria-label={`${t('episodes.findingAction')}: ${label}`}
-                  to={`/incidents?${new URLSearchParams({
-                    siteId: episode.siteId,
-                    alertId: finding.alertId,
-                  })}`}
+                  to={
+                    inbox?.findingHref(episode.siteId, finding.alertId) ??
+                    `/incidents?${new URLSearchParams({
+                      siteId: episode.siteId,
+                      alertId: finding.alertId,
+                    })}`
+                  }
                 >
                   {t('episodes.findingAction')}
                 </Link>

@@ -146,11 +146,11 @@ describe('Safety Operations & Frame Inbox full-width workspace, grouped segmente
     cleanup();
   });
 
-  it('renders unified inbox switcher without competing top-level feed tabs, expands SafetyAlertsView to full width in legacy view, and hides duplicate Sign-out in authenticated shell mode', async () => {
+  it('keeps the scoped Overview drill-down full width and hides duplicate sign-out', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={['/incidents?tab=alerts&inboxView=legacy']}>
+        <MemoryRouter initialEntries={['/incidents?tab=alerts&inboxView=context']}>
           <SafetyEpisodeWorkspace apiUrl="http://api.invalid" session={officerSession}>
             <SafetyAlertsView
               apiUrl="http://api.invalid"
@@ -162,9 +162,7 @@ describe('Safety Operations & Frame Inbox full-width workspace, grouped segmente
       </QueryClientProvider>,
     );
 
-    const switcherBar = await screen.findByTestId('safety-inbox-switcher-bar');
-    const viewSwitch = within(switcherBar).getByTestId('safety-inbox-view-switch');
-    expect(within(viewSwitch).getAllByRole('link')).toHaveLength(2);
+    expect(screen.queryByTestId('safety-inbox-view-switch')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Hồ sơ theo người' })).toBeNull();
 
     const operationsRoot = await screen.findByTestId('safety-operations-fullwidth-root');
@@ -236,7 +234,7 @@ describe('Safety Operations & Frame Inbox full-width workspace, grouped segmente
     );
   });
 
-  it('defaults /incidents to grouped Frame Inbox with aria-current="page" on the active inbox view, switches cleanly to legacy alerts, and supports selective/page-scoped batch Mark-Read', async () => {
+  it('supports selective batch Mark-Read from the unified queue', async () => {
     const pageFrames = [
       makeFrameItem(1, '2026-11-19T10:40:10.000Z', { contentRevision: 4 }),
       makeFrameItem(2, '2026-11-19T10:40:05.000Z', { contentRevision: 2 }),
@@ -265,13 +263,8 @@ describe('Safety Operations & Frame Inbox full-width workspace, grouped segmente
       </QueryClientProvider>,
     );
 
-    const viewSwitch = within(
-      await screen.findByTestId('safety-inbox-switcher-bar'),
-    ).getByTestId('safety-inbox-view-switch');
-    const frameLink = within(viewSwitch).getByTestId('safety-inbox-tab-frames');
-    const legacyLink = within(viewSwitch).getByTestId('safety-inbox-tab-legacy');
-    expect(frameLink.getAttribute('aria-current')).toBe('page');
-    expect(legacyLink.getAttribute('aria-current')).toBeNull();
+    expect(await screen.findByRole('heading', { name: 'Cảnh báo an toàn' })).toBeTruthy();
+    expect(screen.queryByTestId('safety-inbox-view-switch')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Hồ sơ theo người' })).toBeNull();
 
     await waitFor(() => {
@@ -307,15 +300,7 @@ describe('Safety Operations & Frame Inbox full-width workspace, grouped segmente
       { seenRevision: 2 },
     );
 
-    // Switch to Legacy alerts inside the same unified Inbox -> dead 0-0 pager must not render when Overview has 0 teams
-    fireEvent.click(legacyLink);
-    expect(
-      screen.getByTestId('safety-inbox-tab-legacy').getAttribute('aria-current'),
-    ).toBe('page');
-    expect(
-      screen.getByTestId('safety-inbox-tab-frames').getAttribute('aria-current'),
-    ).toBeNull();
-    await screen.findByText(/Chưa có tổ đội nào được xếp lịch/i);
+    expect(mockClient.listSafetyAlerts).not.toHaveBeenCalled();
     expect(screen.queryByText(/0–0 trên 0|0-0 trên 0/)).toBeNull();
   });
 });

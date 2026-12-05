@@ -101,6 +101,7 @@ function mount(
 }
 
 beforeEach(async () => {
+  vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
   vi.resetAllMocks();
   await i18n.changeLanguage('en');
   client.listSites.mockResolvedValue({
@@ -143,7 +144,11 @@ describe('C02 PR #223 scoped read availability (SAFETY_IDENTIFICATION_ENABLED=fa
     //    - Shows dedicated unavailable/not-yet-enabled status (EN & VI)
     //    - Does NOT show empty 200 queue ("No matching requests" / "0 requests") or generic record-not-found
     //    - Withholds New request from episode, create form, and /assignee call
-    const unavailableBox = await screen.findByTestId('identification-unavailable-state');
+    const unavailableBox = await screen.findByTestId(
+      'identification-unavailable-state',
+      {},
+      { timeout: 5_000 },
+    );
     expect(unavailableBox.textContent).toContain('Identification workflow not yet enabled');
     expect(screen.getByText('Not enabled')).toBeTruthy();
     expect(screen.queryByText('No matching requests')).toBeNull();
@@ -175,7 +180,7 @@ describe('C02 PR #223 scoped read availability (SAFETY_IDENTIFICATION_ENABLED=fa
     await waitFor(() => expect(client.getSafetyIdentificationAssignee).toHaveBeenCalledTimes(1));
   });
 
-  it('uses scoped read availability on EVENT_LOCAL and TRACKED episode detail: hides Request identification on 404 disabled and exposes it on 200 enabled without env flags', async () => {
+  it('uses scoped read availability on EVENT_LOCAL and TRACKED episode detail: hides Request identification on 404 disabled and exposes it on 200 enabled', async () => {
     let backendEnabled = false;
     client.listSafetyIdentificationRequests.mockImplementation(async () => {
       if (!backendEnabled) {

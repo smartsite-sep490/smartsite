@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, type SmartSiteManagementClient } from '@smartsite/api-client';
 import type {
@@ -16,6 +16,7 @@ import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { IconAlertCircle, IconClock, IconLoader, IconRefresh } from '../icons';
 import { Badge, Button } from '../ui';
 import { EpisodeRequestIdentificationLink } from './EpisodeRequestIdentificationLink';
+import { SafetyInboxContext } from './safety-inbox-context';
 import { isSafetyIdentificationRouteEnabled } from './safetyUrlParams';
 import { TrackedEvidenceViewer, type TrackedEvidenceViewerStatus } from './TrackedEvidenceViewer';
 import {
@@ -586,10 +587,14 @@ function TrackedEpisodeEvidenceWorkspaceInner({
     Boolean(normalizedOriginRecipientId) &&
     !isHistoryBaseError;
 
+  const inbox = useContext(SafetyInboxContext);
   const reviewableFindings =
     isFindingReviewEnabled && usableDetail
       ? usableDetail.findings.flatMap((finding) => {
-          const href = buildFindingReviewHref(usableDetail.siteId, finding.alertId);
+          const originalHref = buildFindingReviewHref(usableDetail.siteId, finding.alertId);
+          const href =
+            originalHref &&
+            (inbox?.findingHref(usableDetail.siteId, finding.alertId) ?? originalHref);
           const linkedIncidentHref = finding.incidentId
             ? buildLinkedIncidentHref(usableDetail.siteId, finding.incidentId)
             : null;
@@ -825,8 +830,7 @@ function TrackedEpisodeEvidenceWorkspaceInner({
                       });
                       const eligibility = classifyEpisodeFindingForIncident(finding);
                       const isCheckedForIncident =
-                        eligibility.eligible &&
-                        !deselectedAlertIds.has(alertId.toLowerCase());
+                        eligibility.eligible && !deselectedAlertIds.has(alertId.toLowerCase());
                       const reviewActionLabel = tSafety('trackedWorkspace.reviewFindingAction');
                       const linkedActionLabel = tSafety(
                         'trackedWorkspace.viewLinkedIncidentAction',

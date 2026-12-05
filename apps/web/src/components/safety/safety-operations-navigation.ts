@@ -36,7 +36,8 @@ export function resolveSafetyIncidentsMode(
   ) {
     return 'operations';
   }
-  if (hasNonEmptyParam(params, 'alertId') || params.get('inboxView') === 'legacy') {
+  // Keep the scoped Overview drill-down available. Old alert URLs open the same queue.
+  if (options.hasOfficerInboxAccess && params.get('inboxView') === 'context') {
     return 'legacy';
   }
   if (options.hasOfficerInboxAccess) {

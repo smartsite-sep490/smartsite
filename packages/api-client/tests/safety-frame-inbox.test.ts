@@ -57,6 +57,7 @@ it('forwards scoped Camera filtering and pagination to the server, retaining one
     offset: 0,
     limit: 1,
     readStatus: 'UNREAD',
+    alertStatus: 'PENDING_REVIEW',
   });
   const url = new URL(String(fetcher.mock.calls[0]?.[0]));
   expect(url.pathname).toBe('/api/v1/me/safety-episode-inbox/frames');
@@ -67,12 +68,38 @@ it('forwards scoped Camera filtering and pagination to the server, retaining one
     offset: '0',
     limit: '1',
     readStatus: 'UNREAD',
+    alertStatus: 'PENDING_REVIEW',
   });
   expect(fetcher.mock.calls[0]?.[1]?.headers).toMatchObject({
     Authorization: 'Bearer synthetic-token',
   });
   expect(result.items[0]?.cases).toHaveLength(3);
   expect(result.items[0]?.findingCount).toBe(6);
+});
+
+it('opts into the combined queue, keeps server order, and rejects an ungrouped row from another Site', async () => {
+  const alert = {
+    alertId: id(4),
+    siteId,
+    siteName: 'Synthetic Site',
+    status: 'PENDING_REVIEW',
+    alertType: 'PPE_VIOLATION',
+    candidateSubtype: 'PPE_HARD_HAT_MISSING',
+    lastDetectedAt: '2026-11-16T00:00:00Z',
+  };
+  const frame = { ...page().items[0], matchedAlertCount: 2 };
+  const fetcher = reply({ total: 2, unreadCount: 1, items: [alert, frame] });
+  const options = { siteId, includeUngrouped: true, alertStatus: 'PENDING_REVIEW' } as const;
+  const response = await client().listSafetyFrameInbox('synthetic-token', options);
+  expect(response.items).toEqual([alert, frame]);
+  expect(new URL(String(fetcher.mock.calls[0]?.[0])).searchParams.get('includeUngrouped')).toBe(
+    'true',
+  );
+
+  reply({ total: 1, unreadCount: 0, items: [{ ...alert, siteId: id(99) }] });
+  await expect(client().listSafetyFrameInbox('synthetic-token', options)).rejects.toMatchObject({
+    code: 'invalid-response',
+  });
 });
 
 it.each(['siteId', 'cameraId', 'frameKey'] as const)(

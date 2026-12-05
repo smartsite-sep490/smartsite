@@ -15,12 +15,14 @@ import i18n from './i18n';
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
 it.runIf(process.env.SMARTSITE_C02_OWNED_FIXTURE === '1')(
   'creates, returns and closes a request over actual scoped HTTP',
   async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
     const endpoint = process.env.VITE_API_URL ?? '';
     expect(endpoint).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     const siteId = process.env.SMARTSITE_C02_SITE!;

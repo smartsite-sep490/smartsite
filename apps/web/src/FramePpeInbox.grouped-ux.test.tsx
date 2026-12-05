@@ -211,6 +211,7 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
     expect(screen.getAllByRole('article')).toHaveLength(1);
 
     for (const n of [1, 2, 3]) {
+      fireEvent.click(screen.getByRole('button', { name: `Person ${n}` }));
       const row = await screen.findByTestId(`frame-subject-row-${n}`);
       const list = await within(row).findByTestId(`frame-subject-findings-${n}`);
       expect(within(list).getByText('Possible missing hard hat')).toBeTruthy();
@@ -282,7 +283,13 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
       ],
     });
 
-    mountWorkspace(`/incidents?${new URLSearchParams({ tab: 'ppe-frames', siteId: SITE_A })}`);
+    const initialParams = new URLSearchParams({
+      tab: 'ppe-frames',
+      siteId: SITE_A,
+      alertStatus: 'PENDING_REVIEW',
+      alertType: 'PPE_VIOLATION',
+    });
+    mountWorkspace(`/incidents?${initialParams}`);
 
     const initialArticles = await screen.findAllByRole('article');
     expect(initialArticles).toHaveLength(2);
@@ -333,6 +340,8 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
       tab: 'ppe-frames',
       siteId: SITE_A,
       cameraId: CAM_GATE,
+      alertStatus: 'PENDING_REVIEW',
+      alertType: 'PPE_VIOLATION',
     });
   });
 
@@ -479,6 +488,7 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
     expect(pendingChip?.textContent).toContain('Pending assessment');
     expect(pendingChip?.textContent).toContain('Awaiting authorization check');
 
+    fireEvent.click(screen.getByRole('button', { name: 'Person 2' }));
     const row2 = await screen.findByTestId('frame-subject-row-2');
     const deniedChip = row2.querySelector('[data-zone-status="DENIED"]');
     expect(deniedChip).toBeTruthy();
@@ -522,6 +532,7 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
   });
 
   it('shows check-scope headcount note, neutral Identity: Unconfirmed pill, Manager C02 handoff cue, and human camera name on episode queue cards', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
     const gateFrame = makeThreeSubjectFrame();
     const person1 = gateFrame.cases[0]!;
     api.listSafetyFrameInbox.mockResolvedValue({
@@ -568,6 +579,7 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
     expect(scopeNote).toContain('Counts reflect people with recorded checks in this frame only');
     expect(scopeNote).toMatch(/flagged cases, not current live person count/i);
     for (const n of [1, 2, 3]) {
+      fireEvent.click(screen.getByRole('button', { name: `Person ${n}` }));
       expect(screen.getByTestId(`frame-subject-identity-${n}`).textContent).toBe(
         'Identity: Unconfirmed',
       );
@@ -576,6 +588,7 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
       );
     }
 
+    fireEvent.click(screen.getByRole('button', { name: 'Person 1' }));
     await act(async () => {
       await i18n.changeLanguage('vi');
     });
@@ -657,12 +670,18 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
     expect(row1.textContent).toContain('Entry prohibited by zone policy');
     expect(row1.textContent).toContain('No active zone authorization recorded');
 
+    fireEvent.click(screen.getByRole('button', { name: 'Person 2' }));
     const row2 = await screen.findByTestId('frame-subject-row-2');
     const errorBox = await within(row2).findByTestId('frame-subject-findings-error-2');
     expect(errorBox.textContent).toContain('Could not load PPE findings for this person.');
     expect(within(errorBox).getByRole('button', { name: 'Retry' })).toBeTruthy();
+    failPerson2 = false;
+    fireEvent.click(within(errorBox).getByRole('button', { name: 'Retry' }));
+    expect(await within(row2).findByTestId('frame-subject-findings-2')).toBeTruthy();
+    expect(within(row2).queryByTestId('frame-subject-findings-error-2')).toBeNull();
 
     // Person 3 received 403 -> shows unavailable/denied message WITHOUT a Retry button
+    fireEvent.click(screen.getByRole('button', { name: 'Person 3' }));
     const row3 = await screen.findByTestId('frame-subject-row-3');
     const forbiddenBox = await within(row3).findByTestId('frame-subject-findings-error-3');
     expect(forbiddenBox.textContent).toContain('Access denied or inbox unavailable.');
@@ -680,21 +699,21 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
     await act(async () => {
       await i18n.changeLanguage('vi');
     });
-    expect(row1.textContent).toContain('Khu vực cấm vào theo chính sách vùng');
-    expect(row1.textContent).toContain('Không có quyền vào vùng hạn chế tại thời điểm ghi nhận');
     expect(row3.textContent).toContain('Chưa xác minh được danh tính (chưa kết luận vi phạm)');
     expect(row3.textContent).toContain('Dịch vụ kiểm tra phân quyền tạm thời không khả dụng');
+    fireEvent.click(screen.getByRole('button', { name: 'Người 1' }));
+    const firstPersonInVietnamese = await screen.findByTestId('frame-subject-row-1');
+    expect(firstPersonInVietnamese.textContent).toContain('Khu vực cấm vào theo chính sách vùng');
+    expect(firstPersonInVietnamese.textContent).toContain(
+      'Không có quyền vào vùng hạn chế tại thời điểm ghi nhận',
+    );
     await act(async () => {
       await i18n.changeLanguage('en');
     });
-
-    failPerson2 = false;
-    fireEvent.click(within(errorBox).getByRole('button', { name: 'Retry' }));
-    expect(await within(row2).findByTestId('frame-subject-findings-2')).toBeTruthy();
-    expect(within(row2).queryByTestId('frame-subject-findings-error-2')).toBeNull();
   });
 
   it('walks through all five rendered Frame Inbox tour anchors in EN/VI with keyboard Escape, Skip, Reset, and Done persistence', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
     const frame = makeThreeSubjectFrame();
     frame.cases[0]!.zoneEntries = [
       {

@@ -481,6 +481,7 @@ describe('recipient episode workspace', () => {
     );
   });
   it('opens a tracked recipient and acknowledges only the displayed detail revision', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
     const { query, view } = setup();
     const subject = {
       kind: 'TRACKED',
@@ -575,6 +576,7 @@ describe('recipient episode workspace', () => {
   });
 
   it('forwards validated cameraId and frameKey to C02 identification and drops untrusted query parameters', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
     const { view } = setup();
     const subject = {
       kind: 'TRACKED' as const,
@@ -728,13 +730,14 @@ describe('recipient episode workspace', () => {
     await waitFor(() =>
       expect(client.listSafetyEpisodeInbox).toHaveBeenLastCalledWith(
         'synthetic-session-A',
-        { offset: 0, limit: 20, readStatus: 'UNREAD' },
+        { offset: 0, limit: 20, readStatus: 'UNREAD', alertStatus: 'PENDING_REVIEW' },
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
   });
 
   it('supports mixed-case canonical site IDs across Episode Inbox and rejects malformed recipientId query params before calling API', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
     const { view } = setup();
     const upperSite = 'SITE-ALPHA-01';
     const upperAuth = session('synthetic-upper');
@@ -844,7 +847,7 @@ describe('frame Inbox entry', () => {
     const back = screen.getByRole('link', { name: 'Quay lại khung đang xem' });
     expect(
       Object.fromEntries(new URL(back.getAttribute('href')!, 'http://example.test').searchParams),
-    ).toEqual({ tab: 'ppe-frames', siteId: site, frameKey });
+    ).toEqual({ tab: 'ppe-frames', siteId: site, frameKey, alertStatus: 'ALL' });
     fireEvent.click(back);
     await screen.findByRole('link', { name: 'Mở hồ sơ người 1' });
     expect(client.listSafetyFrameInbox.mock.calls.at(-1)?.[1]).toMatchObject({
@@ -856,16 +859,12 @@ describe('frame Inbox entry', () => {
     ).toBe('true');
   });
 
-  it('opens the scoped frame Inbox from legacy alert detail without a Bell notification and without competing person-episode feed tabs', async () => {
+  it('opens the scoped frame Inbox from an old alert link and keeps its selected alert', async () => {
     const { view } = setup();
     client.listSafetyFrameInbox.mockResolvedValue({ items: [], total: 0, unreadCount: 0 });
     render(view(session(), '/incidents?siteId=' + site + '&alertId=old-alert&tab=actions'));
     expect(screen.getByText('Legacy workflow')).toBeTruthy();
-    const frameLink = screen.getByTestId('safety-inbox-tab-frames');
-    const params = new URL(frameLink.getAttribute('href')!, 'http://example.test').searchParams;
-    expect(Object.fromEntries(params)).toEqual({ tab: 'ppe-frames', siteId: site });
-    expect(screen.queryByRole('link', { name: 'Hồ sơ theo người' })).toBeNull();
-    fireEvent.click(frameLink);
+    expect(screen.queryByTestId('safety-inbox-view-switch')).toBeNull();
     await screen.findByText('0 khung chưa đọc');
     expect(client.listSafetyFrameInbox.mock.calls[0]?.[1]).toMatchObject({ siteId: site });
     expect(client.listSafetyEpisodeInbox).not.toHaveBeenCalled();
@@ -920,7 +919,7 @@ describe('frame Inbox entry', () => {
     expect(await screen.findByRole('region', { name: 'Cảnh báo theo khung hình' })).toBeTruthy();
     expect(
       screen.getByText(
-        'Gom theo từng khung hình camera; xem xét và xử lý riêng hồ sơ, phát hiện PPE của từng người.',
+        'Mở khung hình để xem bằng chứng và xác minh vi phạm. Cảnh báo chưa có nhóm khung hình xuất hiện thành dòng riêng.',
       ),
     ).toBeTruthy();
     expect(screen.queryByText('Một chủ thể, từng phát hiện riêng.')).toBeNull();
@@ -934,26 +933,18 @@ describe('frame Inbox entry', () => {
     });
     expect(
       screen.getByText(
-        "Grouped by camera frame; review each flagged person's case and PPE findings separately.",
+        'Review violations grouped by camera frame and individual alerts without a frame group.',
       ),
     ).toBeTruthy();
     expect(screen.queryByText('One subject, separate findings.')).toBeNull();
 
-    // Switch to Legacy/individual alerts inside unified Inbox, then drill into Person episodes (tab=episodes) -> single-subject intro
-    fireEvent.click(screen.getByTestId('safety-inbox-tab-legacy'));
-    expect(await screen.findByText('Legacy workflow')).toBeTruthy();
-    expect(
-      screen.queryByText(
-        "Grouped by camera frame; review each flagged person's case and PPE findings separately.",
-      ),
-    ).toBeNull();
     cleanup();
 
     render(view(session(), `/incidents?tab=episodes&siteId=${site}`));
     expect(await screen.findByText('One subject, separate findings.')).toBeTruthy();
     expect(
       screen.queryByText(
-        "Grouped by camera frame; review each flagged person's case and PPE findings separately.",
+        'Review violations grouped by camera frame and individual alerts without a frame group.',
       ),
     ).toBeNull();
 
@@ -963,7 +954,7 @@ describe('frame Inbox entry', () => {
     expect(screen.getByText('Một chủ thể, từng phát hiện riêng.')).toBeTruthy();
     expect(
       screen.queryByText(
-        'Gom theo từng khung hình camera; xem xét và xử lý riêng hồ sơ, phát hiện PPE của từng người.',
+        'Mở khung hình để xem bằng chứng và xác minh vi phạm. Cảnh báo chưa có nhóm khung hình xuất hiện thành dòng riêng.',
       ),
     ).toBeNull();
   });

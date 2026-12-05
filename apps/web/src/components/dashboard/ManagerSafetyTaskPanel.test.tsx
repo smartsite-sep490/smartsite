@@ -135,6 +135,7 @@ function renderPanelWithRouter(props: {
 }
 
 beforeEach(async () => {
+  vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
   await i18n.changeLanguage('en');
   sessionState.accessToken = 'manager-token-1';
   sessionState.user = {
@@ -150,6 +151,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   cleanup();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   await i18n.changeLanguage('en');
 });
@@ -265,17 +267,15 @@ describe('ManagerSafetyTaskPanel', () => {
       SmartSiteManagementClient.prototype,
       'listSafetyIdentificationRequests',
     );
-    const disabledRender = renderPanelWithRouter({
-      siteId: 'site-a',
-      enableIdentification: false,
-    });
-    await screen.findByText(/Identification workspace is unavailable/i);
-    expect(c02Spy).not.toHaveBeenCalled();
-    expect(screen.queryByRole('link', { name: /Open identification queue/i })).toBeNull();
-    // Inactive configured camera note is also truthful
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', undefined);
+    const disabledRender = renderPanelWithRouter({ siteId: 'site-a' });
     await screen.findByText(/Registered cameras on this site are currently inactive/i);
+    expect(c02Spy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('heading', { name: 'Pending identification requests' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Open identification queue/i })).toBeNull();
     disabledRender.queryClient.clear();
     cleanup();
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
 
     // 2. 404 -> Plain unavailable notice (no HTTP 404 code, does NOT claim server disabled, no retry, not 0)
     c02Spy.mockRejectedValueOnce(new ApiError('http', 'Not Found', 404));

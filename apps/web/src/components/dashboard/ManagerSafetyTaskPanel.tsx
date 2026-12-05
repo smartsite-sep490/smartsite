@@ -314,150 +314,145 @@ function ScopedManagerSafetyTaskPanel({
         <h2 id={headingId} className="text-base font-black text-[#041D2E] break-words">
           {copy.panelTitle}
         </h2>
-        <p className="text-xs text-slate-600 break-words">{copy.panelSubtitle(siteName)}</p>
+        <p className="text-xs text-slate-600 break-words">
+          {copy.panelSubtitle(siteName, routeEnabled)}
+        </p>
       </div>
 
-      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+      <div className={`grid min-w-0 gap-4 ${routeEnabled ? 'lg:grid-cols-2' : ''}`}>
         {/* Card 1: Pending C02 Identification Requests */}
-        <div className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-4">
-          <div className="min-w-0 space-y-2.5">
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-[#041D2E] break-words">{copy.c02Heading}</h3>
-              {routeEnabled && c02Query.isSuccess && c02Page && (
-                <span
-                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                    c02Page.total > 0
-                      ? 'bg-amber-100 text-amber-900'
-                      : 'bg-emerald-100 text-emerald-900'
-                  }`}
+        {routeEnabled && (
+          <div className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-4">
+            <div className="min-w-0 space-y-2.5">
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-[#041D2E] break-words">{copy.c02Heading}</h3>
+                {c02Query.isSuccess && c02Page && (
+                  <span
+                    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                      c02Page.total > 0
+                        ? 'bg-amber-100 text-amber-900'
+                        : 'bg-emerald-100 text-emerald-900'
+                    }`}
+                  >
+                    {c02Page.total > 0 ? copy.c02OpenCountBadge(c02Page.total) : copy.c02EmptyBadge}
+                  </span>
+                )}
+              </div>
+
+              {c02Query.isPending ? (
+                <p role="status" aria-live="polite" className="text-xs text-slate-500 break-words">
+                  {copy.c02Loading}
+                </p>
+              ) : c02ErrorKind === 'feature-unavailable' ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="min-w-0 space-y-1 text-xs text-slate-600"
                 >
-                  {c02Page.total > 0 ? copy.c02OpenCountBadge(c02Page.total) : copy.c02EmptyBadge}
-                </span>
+                  <p className="font-semibold text-slate-800 break-words">
+                    {copy.c02FeatureUnavailableTitle}
+                  </p>
+                  <p className="break-words">{copy.c02FeatureUnavailableBody}</p>
+                </div>
+              ) : c02ErrorKind === 'temporarily-unavailable' ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="min-w-0 space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950"
+                >
+                  <p className="font-semibold break-words">{copy.c02TemporarilyUnavailableTitle}</p>
+                  <p className="break-words">{copy.c02TemporarilyUnavailableBody}</p>
+                </div>
+              ) : c02ErrorKind === 'unauthorized' ? (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="text-xs font-semibold text-amber-900 break-words"
+                >
+                  {copy.c02UnauthorizedBody}
+                </p>
+              ) : c02ErrorKind === 'forbidden' ? (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="text-xs font-semibold text-red-700 break-words"
+                >
+                  {copy.c02ForbiddenBody}
+                </p>
+              ) : c02ErrorKind === 'retriable-error' ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="min-w-0 space-y-1 rounded-lg border border-red-200 bg-red-50/80 p-3 text-xs text-red-900"
+                >
+                  <p className="font-semibold break-words">{copy.c02ErrorTitle}</p>
+                  <p className="break-words">{userErrorMessage(c02Query.error)}</p>
+                </div>
+              ) : !c02Page || c02Page.total === 0 ? (
+                <p className="text-xs text-slate-600 break-words">{copy.c02EmptyBody}</p>
+              ) : (
+                <div className="min-w-0 space-y-2">
+                  {c02Page.total > c02Page.items.length && (
+                    <p className="text-xs text-slate-600 break-words">
+                      {copy.c02ShowingSubset(c02Page.items.length, c02Page.total)}
+                    </p>
+                  )}
+                  <ul className="min-w-0 space-y-2">
+                    {c02Page.items.map((request) => {
+                      const formattedDue = formatTaskDueTimestamp(request.dueAt, language);
+                      const subjectLabel =
+                        request.subject.kind === 'TRACKED'
+                          ? copy.c02SubjectTracked
+                          : copy.c02SubjectSingle;
+                      return (
+                        <li
+                          key={request.id}
+                          className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs space-y-1"
+                        >
+                          <p className="font-semibold text-[#041D2E] break-words">
+                            {request.reason}
+                          </p>
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
+                            <span>{subjectLabel}</span>
+                            {formattedDue && <span>· {copy.c02DueLabel(formattedDue)}</span>}
+                          </div>
+                          <details className="text-[11px] text-slate-500">
+                            <summary className="cursor-pointer font-medium">
+                              {copy.c02TechnicalDetails}
+                            </summary>
+                            <p className="mt-1 font-mono break-all">{request.id}</p>
+                          </details>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
               )}
             </div>
 
-            {!routeEnabled ? (
-              <div
-                role="status"
-                aria-live="polite"
-                className="min-w-0 space-y-1 text-xs text-slate-600"
-              >
-                <p className="font-semibold text-slate-800 break-words">
-                  {copy.c02RouteDisabledTitle}
-                </p>
-                <p className="break-words">{copy.c02RouteDisabledBody}</p>
-              </div>
-            ) : c02Query.isPending ? (
-              <p role="status" aria-live="polite" className="text-xs text-slate-500 break-words">
-                {copy.c02Loading}
-              </p>
-            ) : c02ErrorKind === 'feature-unavailable' ? (
-              <div
-                role="status"
-                aria-live="polite"
-                className="min-w-0 space-y-1 text-xs text-slate-600"
-              >
-                <p className="font-semibold text-slate-800 break-words">
-                  {copy.c02FeatureUnavailableTitle}
-                </p>
-                <p className="break-words">{copy.c02FeatureUnavailableBody}</p>
-              </div>
-            ) : c02ErrorKind === 'temporarily-unavailable' ? (
-              <div
-                role="status"
-                aria-live="polite"
-                className="min-w-0 space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950"
-              >
-                <p className="font-semibold break-words">{copy.c02TemporarilyUnavailableTitle}</p>
-                <p className="break-words">{copy.c02TemporarilyUnavailableBody}</p>
-              </div>
-            ) : c02ErrorKind === 'unauthorized' ? (
-              <p
-                role="status"
-                aria-live="polite"
-                className="text-xs font-semibold text-amber-900 break-words"
-              >
-                {copy.c02UnauthorizedBody}
-              </p>
-            ) : c02ErrorKind === 'forbidden' ? (
-              <p
-                role="status"
-                aria-live="polite"
-                className="text-xs font-semibold text-red-700 break-words"
-              >
-                {copy.c02ForbiddenBody}
-              </p>
-            ) : c02ErrorKind === 'retriable-error' ? (
-              <div
-                role="status"
-                aria-live="polite"
-                className="min-w-0 space-y-1 rounded-lg border border-red-200 bg-red-50/80 p-3 text-xs text-red-900"
-              >
-                <p className="font-semibold break-words">{copy.c02ErrorTitle}</p>
-                <p className="break-words">{userErrorMessage(c02Query.error)}</p>
-              </div>
-            ) : !c02Page || c02Page.total === 0 ? (
-              <p className="text-xs text-slate-600 break-words">{copy.c02EmptyBody}</p>
-            ) : (
-              <div className="min-w-0 space-y-2">
-                {c02Page.total > c02Page.items.length && (
-                  <p className="text-xs text-slate-600 break-words">
-                    {copy.c02ShowingSubset(c02Page.items.length, c02Page.total)}
-                  </p>
-                )}
-                <ul className="min-w-0 space-y-2">
-                  {c02Page.items.map((request) => {
-                    const formattedDue = formatTaskDueTimestamp(request.dueAt, language);
-                    const subjectLabel =
-                      request.subject.kind === 'TRACKED'
-                        ? copy.c02SubjectTracked
-                        : copy.c02SubjectSingle;
-                    return (
-                      <li
-                        key={request.id}
-                        className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs space-y-1"
-                      >
-                        <p className="font-semibold text-[#041D2E] break-words">{request.reason}</p>
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
-                          <span>{subjectLabel}</span>
-                          {formattedDue && <span>· {copy.c02DueLabel(formattedDue)}</span>}
-                        </div>
-                        <details className="text-[11px] text-slate-500">
-                          <summary className="cursor-pointer font-medium">
-                            {copy.c02TechnicalDetails}
-                          </summary>
-                          <p className="mt-1 font-mono break-all">{request.id}</p>
-                        </details>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            )}
-          </div>
-
-          <div className="flex min-w-0 flex-wrap items-center gap-2 pt-1">
-            {(c02ErrorKind === 'temporarily-unavailable' || c02ErrorKind === 'retriable-error') && (
-              <button
-                type="button"
-                className={ACTION_SECONDARY_CLASS}
-                disabled={c02Query.isFetching}
-                onClick={() => void c02Query.refetch()}
-              >
-                {copy.c02RetryAction}
-              </button>
-            )}
-            {routeEnabled &&
-              queueHref &&
-              c02ErrorKind !== 'feature-unavailable' &&
-              c02ErrorKind !== 'unauthorized' &&
-              c02ErrorKind !== 'forbidden' && (
-                <ScopedActionLink href={queueHref} className={ACTION_PRIMARY_CLASS}>
-                  {copy.c02OpenQueueAction}
-                </ScopedActionLink>
+            <div className="flex min-w-0 flex-wrap items-center gap-2 pt-1">
+              {(c02ErrorKind === 'temporarily-unavailable' ||
+                c02ErrorKind === 'retriable-error') && (
+                <button
+                  type="button"
+                  className={ACTION_SECONDARY_CLASS}
+                  disabled={c02Query.isFetching}
+                  onClick={() => void c02Query.refetch()}
+                >
+                  {copy.c02RetryAction}
+                </button>
               )}
+              {queueHref &&
+                c02ErrorKind !== 'feature-unavailable' &&
+                c02ErrorKind !== 'unauthorized' &&
+                c02ErrorKind !== 'forbidden' && (
+                  <ScopedActionLink href={queueHref} className={ACTION_PRIMARY_CLASS}>
+                    {copy.c02OpenQueueAction}
+                  </ScopedActionLink>
+                )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Card 2: Camera & Zone Setup */}
         <div className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-4">

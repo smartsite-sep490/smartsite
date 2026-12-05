@@ -35,6 +35,7 @@ import {
   safetyViewHref,
 } from './components/safety/safety-operations-navigation';
 import { SafetyAlertsView } from './components/alerts/SafetyAlertsView';
+import type { RelatedAlertFilter } from './components/safety/safety-context';
 import { SafetyEpisodeWorkspace } from './components/safety-episodes/SafetyEpisodeWorkspace';
 import { parseInitialAlertIdsParam } from './components/safety-episodes/tracked-episode-finding-link';
 import { AccessControlView } from './components/access/AccessControlView';
@@ -139,6 +140,17 @@ function ProtectedRoutes({
 
   const legacy = location.pathname === '/incidents' ? legacySafetyHref(incidentLink) : null;
   if (legacy) return <Navigate to={legacy} replace />;
+  const hasRelatedAlertsContext =
+    location.pathname === '/incidents' && incidentLink.get('inboxView') === 'context';
+  const relatedAlertFilter = hasRelatedAlertsContext
+    ? (location.state as { relatedAlertFilter?: RelatedAlertFilter } | null)?.relatedAlertFilter
+    : undefined;
+  if (hasRelatedAlertsContext && !relatedAlertFilter) {
+    const next = new URLSearchParams(incidentLink);
+    next.delete('inboxView');
+    next.delete('alertStatus');
+    return <Navigate to={`/incidents?${next}`} replace />;
+  }
   const hasOfficerRoleAtSite = (targetSiteId?: string | null): boolean => {
     const normalized = targetSiteId?.trim().toLowerCase();
     const assignments = currentUser.data?.roleAssignments ?? [];
@@ -169,7 +181,13 @@ function ProtectedRoutes({
         }
         onViewChange={(next, siteId, options) => {
           const href = safetyViewHref(next, new URLSearchParams({ siteId }));
-          navigate(options?.legacyInbox ? `${href}&inboxView=legacy` : href);
+          if (options?.relatedAlertFilter) {
+            navigate(`${href}&inboxView=context&alertStatus=ALL`, {
+              state: { relatedAlertFilter: options.relatedAlertFilter },
+            });
+          } else {
+            navigate(href);
+          }
         }}
         onRecordSelect={(kind, id, siteId) => {
           const next = new URLSearchParams({
@@ -177,8 +195,14 @@ function ProtectedRoutes({
             tab: kind === 'incidentId' ? 'incidents' : 'alerts',
             [kind]: id,
           });
-          if (kind === 'alertId') next.set('inboxView', 'legacy');
-          navigate('/incidents?' + next);
+          if (kind === 'alertId') {
+            if (incidentLink.get('inboxView') === 'context') next.set('inboxView', 'context');
+            const alertStatus = incidentLink.get('alertStatus');
+            if (alertStatus) next.set('alertStatus', alertStatus);
+          }
+          navigate('/incidents?' + next, {
+            state: kind === 'alertId' && relatedAlertFilter ? { relatedAlertFilter } : null,
+          });
         }}
         onSiteChange={(siteId) => {
           onClearAlertsContext();
@@ -201,9 +225,9 @@ function ProtectedRoutes({
           ])
             next.delete(key);
           if (wasLegacyAlertView && (!currentTab || currentTab === 'alerts')) {
+            next.delete('inboxView');
             if (hasOfficerRoleAtSite(siteId)) {
               next.set('tab', 'alerts');
-              next.set('inboxView', 'legacy');
             } else {
               next.delete('tab');
               next.delete('inboxView');
@@ -249,6 +273,7 @@ function ProtectedRoutes({
             : undefined
         }
         initialAlertId={incidentLink.get('alertId') ?? alertsContext?.alertId}
+        initialRelatedAlertFilter={relatedAlertFilter}
         initialAlertIds={(() => {
           const parsed = parseInitialAlertIdsParam(incidentLink.get('alertIds'));
           return parsed.length > 0 ? parsed : undefined;
@@ -457,11 +482,11 @@ export function App() {
       if (context.siteId) next.set('siteId', context.siteId);
       if (context.alertId) {
         next.set('tab', 'alerts');
-        next.set('inboxView', 'legacy');
         next.set('alertId', context.alertId);
       } else if (context.alertType || context.status) {
         next.set('tab', 'alerts');
-        next.set('inboxView', 'legacy');
+        if (context.alertType) next.set('alertType', context.alertType);
+        if (context.status) next.set('alertStatus', context.status);
       }
       navigate(next.size > 0 ? `/incidents?${next}` : '/incidents');
       return;

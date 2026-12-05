@@ -1,5 +1,5 @@
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MAX_MULTI_ALERT_IDS = 100;
+export const MAX_MULTI_ALERT_IDS = 100;
 
 export interface EligibleFindingLike {
   alertId: string;
@@ -16,8 +16,7 @@ export type EpisodeFindingIneligibleReason =
   | 'INVALID_STATUS';
 
 export type EpisodeFindingIncidentEligibility =
-  | { eligible: true; alertId: string }
-  | { eligible: false; reason: EpisodeFindingIneligibleReason };
+  { eligible: true; alertId: string } | { eligible: false; reason: EpisodeFindingIneligibleReason };
 
 export function classifyEpisodeFindingForIncident(
   finding: EligibleFindingLike,

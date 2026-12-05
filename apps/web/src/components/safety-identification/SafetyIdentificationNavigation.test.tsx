@@ -58,6 +58,10 @@ vi.mock('../safety-episodes/SafetyEpisodeInbox', () => ({
   },
 }));
 
+vi.mock('../../FramePpeInbox', () => ({
+  FramePpeInbox: () => <div>Mock alerts queue</div>,
+}));
+
 const siteA = '11111111-1111-4111-8111-111111111111';
 const siteB = '22222222-2222-4222-8222-222222222222';
 const episodeA = '33333333-3333-4333-8333-333333333333';
@@ -95,12 +99,14 @@ function renderWorkspace(session: Session | null, initialEntry = '/incidents') {
 }
 
 beforeEach(async () => {
+  vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
   vi.clearAllMocks();
   await i18n.changeLanguage('vi');
 });
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
 });
 
 describe('SafetyEpisodeWorkspace C02 navigation and isolation', () => {
@@ -112,6 +118,7 @@ describe('SafetyEpisodeWorkspace C02 navigation and isolation', () => {
     renderWorkspace(manager, `/incidents?siteId=${siteA}`);
 
     expect(screen.getByText('Legacy incident workflow')).toBeTruthy();
+    expect(screen.queryByText('Mock alerts queue')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Hồ sơ theo người' })).toBeNull();
 
     const c02Link = screen.getByRole('link', { name: 'Yêu cầu xác minh' });
@@ -273,19 +280,15 @@ describe('SafetyEpisodeWorkspace C02 navigation and isolation', () => {
     renderWorkspace(officer, `/incidents?siteId=${siteA}&alertId=alert-99`);
 
     expect(screen.getByText('Legacy incident workflow')).toBeTruthy();
+    expect(screen.getByText('Mock alerts queue')).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Hồ sơ theo người' })).toBeNull();
 
-    const frameLink = screen.getByTestId('safety-inbox-tab-frames');
-    expect(frameLink.getAttribute('href')).toContain(`siteId=${siteA}`);
-    expect(frameLink.getAttribute('href')).toContain('tab=ppe-frames');
-    expect(frameLink.getAttribute('href')).not.toContain('alertId=');
+    expect(screen.queryByTestId('safety-inbox-view-switch')).toBeNull();
 
-    const identificationLink = screen.getByRole('link', { name: 'Yêu cầu xác minh' });
-    expect(identificationLink.getAttribute('href')).toBe(
-      `/incidents?tab=identification&siteId=${siteA}`,
-    );
+    expect(screen.queryByRole('link', { name: 'Yêu cầu xác minh' })).toBeNull();
 
-    fireEvent.click(identificationLink);
+    cleanup();
+    renderWorkspace(officer, `/incidents?tab=identification&siteId=${siteA}`);
     await screen.findByLabelText('Mock C02 draft');
     expect(screen.queryByText('Legacy incident workflow')).toBeNull();
 
@@ -303,7 +306,7 @@ describe('SafetyEpisodeWorkspace C02 navigation and isolation', () => {
     expect(inboxSpy.mock.calls.at(-1)?.[0]).toMatchObject({
       sites: [siteA],
     });
-    expect(screen.getByRole('link', { name: 'Identification requests' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Identification requests' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Back to Safety Inbox' })).toBeTruthy();
   });
 

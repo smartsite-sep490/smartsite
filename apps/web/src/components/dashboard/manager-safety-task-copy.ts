@@ -12,7 +12,7 @@ export type CameraCheckErrorKind = 'unauthorized' | 'forbidden' | 'retriable-err
 
 export interface ManagerSafetyTaskCopy {
   panelTitle: string;
-  panelSubtitle: (siteName?: string) => string;
+  panelSubtitle: (siteName: string | undefined, identificationEnabled: boolean) => string;
   c02Heading: string;
   c02Loading: string;
   c02OpenCountBadge: (total: number) => string;
@@ -24,8 +24,6 @@ export interface ManagerSafetyTaskCopy {
   c02SubjectSingle: string;
   c02TechnicalDetails: string;
   c02OpenQueueAction: string;
-  c02RouteDisabledTitle: string;
-  c02RouteDisabledBody: string;
   c02FeatureUnavailableTitle: string;
   c02FeatureUnavailableBody: string;
   c02TemporarilyUnavailableTitle: string;
@@ -52,10 +50,8 @@ export interface ManagerSafetyTaskCopy {
 
 const COPY_EN: ManagerSafetyTaskCopy = {
   panelTitle: 'Site operational tasks',
-  panelSubtitle: (siteName) =>
-    siteName
-      ? `Scoped safety follow-up and camera setup for ${siteName}.`
-      : 'Scoped safety follow-up and camera setup for the selected site.',
+  panelSubtitle: (siteName, identificationEnabled) =>
+    `${identificationEnabled ? 'Scoped safety follow-up and camera setup' : 'Camera and zone setup'} for ${siteName ?? 'the selected site'}.`,
   c02Heading: 'Pending identification requests',
   c02Loading: 'Loading open identification requests...',
   c02OpenCountBadge: (total) => (total === 1 ? '1 open request' : `${total} open requests`),
@@ -69,8 +65,6 @@ const COPY_EN: ManagerSafetyTaskCopy = {
   c02SubjectSingle: 'Single observation',
   c02TechnicalDetails: 'Technical reference',
   c02OpenQueueAction: 'Open identification queue',
-  c02RouteDisabledTitle: 'Identification workspace is unavailable',
-  c02RouteDisabledBody: 'Identification follow-up is not available from this screen right now.',
   c02FeatureUnavailableTitle: 'Identification requests are unavailable right now',
   c02FeatureUnavailableBody:
     'Open identification requests cannot be shown for this site right now. Contact an administrator if you expect pending requests here.',
@@ -105,10 +99,8 @@ const COPY_EN: ManagerSafetyTaskCopy = {
 
 const COPY_VI: ManagerSafetyTaskCopy = {
   panelTitle: 'Tác vụ vận hành công trường',
-  panelSubtitle: (siteName) =>
-    siteName
-      ? `Xử lý xác minh an toàn và thiết lập camera theo phạm vi ${siteName}.`
-      : 'Xử lý xác minh an toàn và thiết lập camera cho công trường đang chọn.',
+  panelSubtitle: (siteName, identificationEnabled) =>
+    `${identificationEnabled ? 'Xử lý xác minh an toàn và thiết lập camera' : 'Thiết lập camera và khu vực'} cho ${siteName ?? 'công trường đang chọn'}.`,
   c02Heading: 'Yêu cầu xác minh chờ phản hồi',
   c02Loading: 'Đang tải yêu cầu xác minh đang mở...',
   c02OpenCountBadge: (total) => `${total} yêu cầu đang mở`,
@@ -122,8 +114,6 @@ const COPY_VI: ManagerSafetyTaskCopy = {
   c02SubjectSingle: 'Quan sát đơn',
   c02TechnicalDetails: 'Mã tham chiếu kỹ thuật',
   c02OpenQueueAction: 'Mở hàng đợi xác minh',
-  c02RouteDisabledTitle: 'Mục xác minh hiện không khả dụng',
-  c02RouteDisabledBody: 'Chức năng xử lý yêu cầu xác minh hiện chưa mở trên màn hình này.',
   c02FeatureUnavailableTitle: 'Yêu cầu xác minh hiện không khả dụng',
   c02FeatureUnavailableBody:
     'Hiện chưa thể hiển thị yêu cầu xác minh cho công trường này. Vui lòng liên hệ quản trị viên nếu bạn đang chờ xử lý yêu cầu.',

@@ -179,8 +179,7 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
     .find((item) => item.id === activeTab);
   const searchParams = new URLSearchParams(location.search);
   const rawSiteParam = searchParams.get('siteId');
-  const selectedSiteId =
-    rawSiteParam ?? currentUser?.roleAssignments.find((r) => r.siteId)?.siteId;
+  const selectedSiteId = rawSiteParam ?? currentUser?.roleAssignments.find((r) => r.siteId)?.siteId;
   const assignments = currentUser?.roleAssignments ?? [];
   const officerSiteKeys = new Set(
     assignments
@@ -198,7 +197,9 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
   );
   const rawSiteKey = rawSiteParam?.trim().toLowerCase();
   const isNonOfficerOperationalSite =
-    Boolean(rawSiteKey) && !officerSiteKeys.has(rawSiteKey!) && operationalSiteKeys.has(rawSiteKey!);
+    Boolean(rawSiteKey) &&
+    !officerSiteKeys.has(rawSiteKey!) &&
+    operationalSiteKeys.has(rawSiteKey!);
   const normalizedSelectedSiteKey = selectedSiteId?.trim().toLowerCase();
   const scopedRoles = assignments
     .filter((r) => (r.siteId ?? '').toLowerCase() === normalizedSelectedSiteKey)
@@ -289,14 +290,14 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
             : (currentItem?.icon ?? IconDashboard);
 
   const boundedWorkspace =
-    (activeTab === 'incidents' &&
-      (incidentsMode === 'legacy' || incidentsMode === 'operations')) ||
+    (activeTab === 'incidents' && (incidentsMode === 'legacy' || incidentsMode === 'operations')) ||
     activeTab === 'assigned-work';
   const naturalWorkspace =
-    boundedWorkspace &&
-    (activeTab === 'assigned-work'
-      ? searchParams.get('tab') !== 'checklists'
-      : ['Alerts', 'Incidents'].includes(safetyView));
+    (activeTab === 'incidents' && incidentsMode === 'frames' && !!searchParams.get('alertId')) ||
+    (boundedWorkspace &&
+      (activeTab === 'assigned-work'
+        ? searchParams.get('tab') !== 'checklists'
+        : ['Alerts', 'Incidents'].includes(safetyView)));
   return (
     <div
       className={

@@ -77,6 +77,7 @@ const mockClient = vi.hoisted(() => ({
   listSafetyAlerts: vi.fn(),
   getSafetyAlert: vi.fn(),
   reviewSafetyAlert: vi.fn(),
+  reviewSafetyEpisode: vi.fn(),
   listIncidents: vi.fn(),
   getIncident: vi.fn(),
   createIncident: vi.fn(),
@@ -301,6 +302,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -329,13 +331,13 @@ describe('Unified Safety Inbox route resolution & pure eligibility rules', () =>
         new URLSearchParams(`siteId=${SITE_RIVERSIDE}&alertId=${ALERT_HAT}&tab=alerts`),
         { hasOfficerInboxAccess: true, identificationEnabled: true },
       ),
-    ).toBe('legacy');
+    ).toBe('frames');
     expect(
       resolveSafetyIncidentsMode(new URLSearchParams('tab=alerts&inboxView=legacy'), {
         hasOfficerInboxAccess: true,
         identificationEnabled: true,
       }),
-    ).toBe('legacy');
+    ).toBe('frames');
     expect(
       resolveSafetyIncidentsMode(new URLSearchParams('tab=episodes'), {
         hasOfficerInboxAccess: true,
@@ -400,171 +402,175 @@ describe('Unified Safety Inbox route resolution & pure eligibility rules', () =>
 
 function renderUnifiedShell(
   initialEntry: string,
-    session = makeOfficerSession(),
-    options?: {
-      onSignOut?: () => void;
-    },
-  ) {
-    authState.user = session.user;
-    const queryClient = createQueryClient();
+  session = makeOfficerSession(),
+  options?: {
+    onSignOut?: () => void;
+  },
+) {
+  authState.user = session.user;
+  const queryClient = createQueryClient();
 
-    function UnifiedShellHost() {
-      const loc = useLocation();
-      const nav = useNavigate();
-      const [alertsContext, setAlertsContext] = React.useState<{
-        alertType?: 'PPE_VIOLATION' | 'RESTRICTED_ZONE_INTRUSION';
-        siteId?: string;
-        alertId?: string;
-      }>();
-      const previousPathnameRef = React.useRef(loc.pathname);
+  function UnifiedShellHost() {
+    const loc = useLocation();
+    const nav = useNavigate();
+    const [alertsContext, setAlertsContext] = React.useState<{
+      alertType?: 'PPE_VIOLATION' | 'RESTRICTED_ZONE_INTRUSION';
+      siteId?: string;
+      alertId?: string;
+    }>();
+    const previousPathnameRef = React.useRef(loc.pathname);
 
-      React.useEffect(() => {
-        const previousPathname = previousPathnameRef.current;
-        previousPathnameRef.current = loc.pathname;
-        if (
-          previousPathname === '/incidents' &&
-          loc.pathname !== '/incidents' &&
-          alertsContext !== undefined
-        ) {
-          setAlertsContext(undefined);
-        }
-      }, [loc.pathname, alertsContext]);
+    React.useEffect(() => {
+      const previousPathname = previousPathnameRef.current;
+      previousPathnameRef.current = loc.pathname;
+      if (
+        previousPathname === '/incidents' &&
+        loc.pathname !== '/incidents' &&
+        alertsContext !== undefined
+      ) {
+        setAlertsContext(undefined);
+      }
+    }, [loc.pathname, alertsContext]);
 
-      const params = new URLSearchParams(loc.search);
-      const alertIds = parseInitialAlertIdsParam(params.get('alertIds'));
-      const hasOfficerAtSite = (targetSiteId?: string | null) => {
-        const key = targetSiteId?.trim().toLowerCase();
-        if (!key) {
-          return session.user.roleAssignments.some(
-            (r) => r.role === 'SAFETY_OFFICER' && Boolean(r.siteId),
-          );
-        }
+    const params = new URLSearchParams(loc.search);
+    const alertIds = parseInitialAlertIdsParam(params.get('alertIds'));
+    const hasOfficerAtSite = (targetSiteId?: string | null) => {
+      const key = targetSiteId?.trim().toLowerCase();
+      if (!key) {
         return session.user.roleAssignments.some(
-          (r) => r.role === 'SAFETY_OFFICER' && r.siteId?.toLowerCase() === key,
+          (r) => r.role === 'SAFETY_OFFICER' && Boolean(r.siteId),
         );
-      };
+      }
+      return session.user.roleAssignments.some(
+        (r) => r.role === 'SAFETY_OFFICER' && r.siteId?.toLowerCase() === key,
+      );
+    };
 
-      const renderWorkspace = (pathname: '/incidents' | '/dashboard') => (
-        <SafetyEpisodeWorkspace
+    const renderWorkspace = (pathname: '/incidents' | '/dashboard') => (
+      <SafetyEpisodeWorkspace
+        apiUrl="http://api.test"
+        session={session}
+        onSignOut={options?.onSignOut}
+      >
+        <SafetyAlertsView
+          key={session.user.id}
           apiUrl="http://api.test"
-          session={session}
-          onSignOut={options?.onSignOut}
-        >
-          <SafetyAlertsView
-            key={session.user.id}
-            apiUrl="http://api.test"
-            authenticatedSession={session}
-            view={
-              pathname === '/dashboard'
-                ? 'Overview'
-                : safetyViewFromSearch(
-                    params,
-                    hasOfficerAtSite(params.get('siteId')) ? 'Alerts' : 'Checklists',
-                  )
+          authenticatedSession={session}
+          view={
+            pathname === '/dashboard'
+              ? 'Overview'
+              : safetyViewFromSearch(
+                  params,
+                  hasOfficerAtSite(params.get('siteId')) ? 'Alerts' : 'Checklists',
+                )
+          }
+          onViewChange={(next, siteId, viewOpts) => {
+            const href = safetyViewHref(next, new URLSearchParams({ siteId }));
+            nav(viewOpts?.relatedAlertFilter ? `${href}&inboxView=context&alertStatus=ALL` : href);
+          }}
+          onRecordSelect={(kind, id, siteId) => {
+            const next = new URLSearchParams({
+              siteId,
+              tab: kind === 'incidentId' ? 'incidents' : 'alerts',
+              [kind]: id,
+            });
+            if (kind === 'alertId') {
+              if (params.get('inboxView') === 'context') next.set('inboxView', 'context');
+              const alertStatus = params.get('alertStatus');
+              if (alertStatus) next.set('alertStatus', alertStatus);
             }
-            onViewChange={(next, siteId, viewOpts) => {
-              const href = safetyViewHref(next, new URLSearchParams({ siteId }));
-              nav(viewOpts?.legacyInbox ? `${href}&inboxView=legacy` : href);
-            }}
-            onRecordSelect={(kind, id, siteId) => {
-              const next = new URLSearchParams({
-                siteId,
-                tab: kind === 'incidentId' ? 'incidents' : 'alerts',
-                [kind]: id,
-              });
-              if (kind === 'alertId') next.set('inboxView', 'legacy');
-              nav('/incidents?' + next);
-            }}
-            onSiteChange={(siteId) => {
-              setAlertsContext(undefined);
-              const current = new URLSearchParams(loc.search);
-              const currentTab = current.get('tab');
-              const wasLegacyAlertView =
-                current.get('inboxView') === 'legacy' ||
-                Boolean(current.get('alertId')?.trim()) ||
-                currentTab === 'alerts';
-              const next = new URLSearchParams(current);
-              next.set('siteId', siteId);
-              for (const k of [
-                'incidentId',
-                'actionId',
-                'alertId',
-                'alertIds',
-                'checklistId',
-                'taskId',
-                'workerId',
-              ]) {
-                next.delete(k);
-              }
-              if (wasLegacyAlertView && (!currentTab || currentTab === 'alerts')) {
-                if (hasOfficerAtSite(siteId)) {
-                  next.set('tab', 'alerts');
-                  next.set('inboxView', 'legacy');
-                } else {
-                  next.delete('tab');
-                  next.delete('inboxView');
-                }
-              }
-              nav(loc.pathname + '?' + next);
-            }}
-            onAlertIdsConsumed={(createdIncidentId) => {
-              const next = new URLSearchParams(loc.search);
-              const hadAlertIds = next.has('alertIds');
-              next.delete('alertIds');
-              if (createdIncidentId) {
+            nav('/incidents?' + next);
+          }}
+          onSiteChange={(siteId) => {
+            setAlertsContext(undefined);
+            const current = new URLSearchParams(loc.search);
+            const currentTab = current.get('tab');
+            const wasLegacyAlertView =
+              current.get('inboxView') === 'legacy' ||
+              Boolean(current.get('alertId')?.trim()) ||
+              currentTab === 'alerts';
+            const next = new URLSearchParams(current);
+            next.set('siteId', siteId);
+            for (const k of [
+              'incidentId',
+              'actionId',
+              'alertId',
+              'alertIds',
+              'checklistId',
+              'taskId',
+              'workerId',
+            ]) {
+              next.delete(k);
+            }
+            if (wasLegacyAlertView && (!currentTab || currentTab === 'alerts')) {
+              next.delete('inboxView');
+              if (hasOfficerAtSite(siteId)) {
+                next.set('tab', 'alerts');
+              } else {
+                next.delete('tab');
                 next.delete('inboxView');
-                next.delete('alertId');
-                next.set('tab', 'incidents');
-                next.set('incidentId', createdIncidentId);
-              } else if (!hadAlertIds) {
-                return;
               }
-              nav(`${loc.pathname}${next.size > 0 ? `?${next}` : ''}`, { replace: true });
-            }}
-            initialSiteId={params.get('siteId') ?? alertsContext?.siteId ?? undefined}
-            initialAlertId={params.get('alertId') ?? alertsContext?.alertId ?? undefined}
-            initialAlertIds={alertIds.length > 0 ? alertIds : undefined}
-            initialIncidentId={params.get('incidentId') ?? undefined}
-            initialChecklistId={params.get('checklistId') ?? undefined}
-            initialType={params.get('alertId')?.trim() ? undefined : alertsContext?.alertType}
-          />
-        </SafetyEpisodeWorkspace>
-      );
+            }
+            nav(loc.pathname + '?' + next);
+          }}
+          onAlertIdsConsumed={(createdIncidentId) => {
+            const next = new URLSearchParams(loc.search);
+            const hadAlertIds = next.has('alertIds');
+            next.delete('alertIds');
+            if (createdIncidentId) {
+              next.delete('inboxView');
+              next.delete('alertId');
+              next.set('tab', 'incidents');
+              next.set('incidentId', createdIncidentId);
+            } else if (!hadAlertIds) {
+              return;
+            }
+            nav(`${loc.pathname}${next.size > 0 ? `?${next}` : ''}`, { replace: true });
+          }}
+          initialSiteId={params.get('siteId') ?? alertsContext?.siteId ?? undefined}
+          initialAlertId={params.get('alertId') ?? alertsContext?.alertId ?? undefined}
+          initialAlertIds={alertIds.length > 0 ? alertIds : undefined}
+          initialIncidentId={params.get('incidentId') ?? undefined}
+          initialChecklistId={params.get('checklistId') ?? undefined}
+          initialType={params.get('alertId')?.trim() ? undefined : alertsContext?.alertType}
+        />
+      </SafetyEpisodeWorkspace>
+    );
 
-      return (
-        <AppLayout>
-          <LocationProbe />
-          <Routes>
-            <Route path="/dashboard" element={renderWorkspace('/dashboard')} />
-            <Route path="/incidents" element={renderWorkspace('/incidents')} />
-            <Route
-              path="/zones"
-              element={
-                <button
-                  type="button"
-                  data-testid="zone-nav-trigger"
-                  onClick={() => {
-                    const ctx = {
-                      alertType: 'RESTRICTED_ZONE_INTRUSION' as const,
-                      siteId: SITE_RIVERSIDE,
-                    };
-                    setAlertsContext(ctx);
-                    const next = new URLSearchParams({
-                      siteId: ctx.siteId,
-                      tab: 'alerts',
-                      inboxView: 'legacy',
-                    });
-                    nav('/incidents?' + next);
-                  }}
-                >
-                  Open zone alerts
-                </button>
-              }
-            />
-          </Routes>
-        </AppLayout>
-      );
-    }
+    return (
+      <AppLayout>
+        <LocationProbe />
+        <Routes>
+          <Route path="/dashboard" element={renderWorkspace('/dashboard')} />
+          <Route path="/incidents" element={renderWorkspace('/incidents')} />
+          <Route
+            path="/zones"
+            element={
+              <button
+                type="button"
+                data-testid="zone-nav-trigger"
+                onClick={() => {
+                  const ctx = {
+                    alertType: 'RESTRICTED_ZONE_INTRUSION' as const,
+                    siteId: SITE_RIVERSIDE,
+                  };
+                  setAlertsContext(ctx);
+                  const next = new URLSearchParams({
+                    siteId: ctx.siteId,
+                    tab: 'alerts',
+                    alertType: ctx.alertType,
+                  });
+                  nav('/incidents?' + next);
+                }}
+              >
+                Open zone alerts
+              </button>
+            }
+          />
+        </Routes>
+      </AppLayout>
+    );
+  }
 
   return render(
     <QueryClientProvider client={queryClient}>
@@ -576,17 +582,291 @@ function renderUnifiedShell(
 }
 
 describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy deep links (AC1, AC6, AC7, AC8)', () => {
-  it('defaults /incidents to unified grouped Inbox, removes competing top-level feed tabs, and surfaces 5 Riverside legacy alerts when grouped frames are empty', async () => {
+  it('opens one pending queue with grouped and ungrouped alerts requested together', async () => {
+    renderUnifiedShell('/incidents');
+    await screen.findByRole('heading', { name: 'Cảnh báo an toàn' });
+    await waitFor(() =>
+      expect(mockClient.listSafetyFrameInbox).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ alertStatus: 'PENDING_REVIEW', includeUngrouped: true }),
+        expect.anything(),
+      ),
+    );
+    expect(screen.queryByTestId('safety-inbox-view-switch')).toBeNull();
+    expect(mockClient.listSafetyAlerts).not.toHaveBeenCalled();
+  });
+
+  it('reviews two findings from one frame, updates the pending count, and creates one linked incident', async () => {
+    const alerts = new Map([
+      [ALERT_HAT, makeAlert(ALERT_HAT, 'NO_HARDHAT', 'PENDING_REVIEW')],
+      [ALERT_VEST, makeAlert(ALERT_VEST, 'NO_VEST', 'PENDING_REVIEW')],
+    ]);
+    const frame = makeTwoPersonFrame();
+    frame.cases = frame.cases.slice(0, 1);
+    frame.findingCount = 2;
+    let episodeRevision = frame.cases[0]!.contentRevision;
+    mockClient.listSafetyFrameInbox.mockImplementation(async (_token, options) => {
+      const matchedAlertCount = [...alerts.values()].filter(
+        ({ status }) => !options.alertStatus || status === options.alertStatus,
+      ).length;
+      const visible = matchedAlertCount > 0;
+      return {
+        items: visible ? [{ ...frame, matchedAlertCount }] : [],
+        total: Number(visible),
+        unreadCount: Number(visible),
+      };
+    });
+    mockClient.getTrackedEpisode.mockImplementation(async () => ({
+      contentRevision: episodeRevision,
+      findings: [...alerts.values()].map((alert) => ({
+        ...alert,
+        alertId: alert.id,
+        alertRevision: alert.revision,
+      })),
+    }));
+    mockClient.listSafetyAlerts.mockImplementation(async (_token, _site, options) => {
+      const items = [...alerts.values()].filter(
+        ({ status }) => !options?.status || status === options.status,
+      );
+      return { items, total: items.length };
+    });
+    mockClient.getSafetyAlert.mockImplementation(async (_token, _site, id) => ({
+      ...alerts.get(id),
+      detections: [],
+      detectionsTotal: 0,
+      reviews: [],
+      reviewsTotal: 0,
+    }));
+    mockClient.reviewSafetyEpisode.mockImplementation(async (_token, _site, _episode, command) => ({
+      findings: command.decisions.map(
+        (decision: {
+          alertId: string;
+          expectedRevision: number;
+          targetStatus: 'CONFIRMED' | 'DISMISSED';
+        }) => {
+          const alert = alerts.get(decision.alertId)!;
+          expect(decision.expectedRevision).toBe(alert.revision);
+          const updated = { ...alert, status: decision.targetStatus, revision: alert.revision + 1 };
+          alerts.set(alert.id, updated);
+          episodeRevision += 1;
+          return {
+            alertId: alert.id,
+            status: updated.status,
+            alertRevision: updated.revision,
+            incidentId: null,
+          };
+        },
+      ),
+    }));
+    mockClient.readSafetyEpisodeInbox.mockImplementation(async (_token, id, command) => ({
+      id,
+      contentRevision: episodeRevision,
+      seenRevision: command.seenRevision,
+      unread: command.seenRevision < episodeRevision,
+    }));
+
+    renderUnifiedShell(`/incidents?siteId=${SITE_RIVERSIDE}`);
+    fireEvent.click(await screen.findByTestId('frame-triage-columns'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận 2 phát hiện' }));
+    fireEvent.change(await screen.findByLabelText(/Lý do quyết định/), {
+      target: { value: 'Đã kiểm tra bằng chứng' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu xác minh' }));
+    expect(screen.queryByRole('link', { name: /Duyệt phát hiện:/ })).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('frame-triage-columns')).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByTestId('frame-subject-revision-1').textContent).toContain(
+        `#${episodeRevision}`,
+      ),
+    );
+    const markRead = screen.getByTestId<HTMLButtonElement>('frame-subject-mark-read-1');
+    await waitFor(() => expect(markRead.disabled).toBe(false));
+    fireEvent.click(markRead);
+    await waitFor(() => expect(screen.queryByTestId('frame-subject-mark-read-1')).toBeNull());
+    expect(mockClient.readSafetyEpisodeInbox).toHaveBeenCalledWith(
+      expect.anything(),
+      RECIPIENT_P1,
+      { seenRevision: episodeRevision },
+    );
+    fireEvent.click(await screen.findByRole('link', { name: 'Tạo sự cố từ 2 cảnh báo' }));
+    const form = await screen.findByRole('dialog', { name: 'Sự cố mới' });
+    await waitFor(() =>
+      expect(
+        Array.from(
+          form.querySelectorAll<HTMLInputElement>('input[name="alertIds"]'),
+          ({ value }) => value,
+        ),
+      ).toEqual([ALERT_HAT, ALERT_VEST]),
+    );
+    const incident = await mockClient.getIncident();
+    mockClient.createIncident.mockResolvedValue({ resource: incident });
+    fireEvent.change(form.querySelector('input[name="title"]')!, {
+      target: { value: 'Thiếu mũ và áo phản quang' },
+    });
+    fireEvent.change(form.querySelector('textarea[name="description"]')!, {
+      target: { value: 'Hai vi phạm được xác nhận từ cùng khung hình' },
+    });
+    const contractor = form.querySelector<HTMLSelectElement>('select[name="contractorId"]')!;
+    await within(contractor).findByRole('option', { name: 'Nhà thầu An Bình' });
+    fireEvent.change(contractor, { target: { value: CONTRACTOR_1 } });
+    const assignee = form.querySelector<HTMLSelectElement>('select[name="assignedTo"]')!;
+    await within(assignee).findByRole('option', { name: 'Đại diện nhà thầu A' });
+    fireEvent.change(assignee, { target: { value: REP_1 } });
+    fireEvent.change(form.querySelector('textarea[name="reason"]')!, {
+      target: { value: 'Đối chiếu hiện trường' },
+    });
+    fireEvent.change(form.querySelector('textarea[name="actionDescription"]')!, {
+      target: { value: 'Bổ sung mũ và áo bảo hộ' },
+    });
+    fireEvent.submit(form.querySelector('form')!);
+    await waitFor(() => {
+      expect(mockClient.createIncident).toHaveBeenCalledTimes(1);
+      expect(mockClient.createIncident.mock.calls[0]?.[2]).toMatchObject({
+        alertIds: [ALERT_HAT, ALERT_VEST],
+      });
+      expect(screen.getByTestId('location-probe').textContent).toContain(
+        `incidentId=${incident.id}`,
+      );
+    });
+    expect(mockClient.reviewSafetyEpisode).toHaveBeenCalledTimes(1);
+    expect(mockClient.reviewSafetyAlert).not.toHaveBeenCalled();
+  });
+
+  it('reuses commands after a lost response and refreshes a conflicting case before another review', async () => {
+    const frame = makeTwoPersonFrame();
+    frame.cases = frame.cases.slice(0, 1);
+    mockClient.listSafetyFrameInbox.mockResolvedValue({ items: [frame], total: 1, unreadCount: 1 });
+    let findings = [
+      {
+        alertId: ALERT_HAT,
+        candidateSubtype: 'NO_HARDHAT',
+        status: 'PENDING_REVIEW',
+        alertRevision: 1,
+        incidentId: null,
+      },
+      {
+        alertId: ALERT_VEST,
+        candidateSubtype: 'NO_VEST',
+        status: 'PENDING_REVIEW',
+        alertRevision: 1,
+        incidentId: null,
+      },
+    ];
+    mockClient.getTrackedEpisode.mockImplementation(async () => ({ findings }));
+    let rejectReview!: (error: Error) => void;
+    mockClient.reviewSafetyEpisode
+      .mockRejectedValueOnce(new Error('Connection lost'))
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectReview = reject;
+          }),
+      )
+      .mockResolvedValue({ findings: [] });
+
+    renderUnifiedShell(`/incidents?siteId=${SITE_RIVERSIDE}`);
+    fireEvent.click(await screen.findByTestId('frame-triage-columns'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận 2 phát hiện' }));
+    fireEvent.change(screen.getByLabelText('Lý do quyết định'), {
+      target: { value: 'Đã kiểm tra hiện trường' },
+    });
+    const save = screen.getByRole('button', { name: 'Lưu xác minh' });
+    fireEvent.click(save);
+    await screen.findByText(/Chưa lưu được xác minh/);
+    await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(save);
+    fireEvent.click(save);
+    await waitFor(() => expect(mockClient.reviewSafetyEpisode).toHaveBeenCalledTimes(2));
+    expect(mockClient.reviewSafetyEpisode.mock.calls[1]?.[3]).toEqual(
+      mockClient.reviewSafetyEpisode.mock.calls[0]?.[3],
+    );
+
+    findings = [
+      { ...findings[0]!, status: 'CONFIRMED', alertRevision: 2 },
+      { ...findings[1]!, alertRevision: 2 },
+    ];
+    await act(async () => rejectReview(new ApiError('http', 'Revision conflict', 409)));
+    await screen.findByText(/Phát hiện đã thay đổi/);
+    expect(screen.queryByLabelText('Lý do quyết định')).toBeNull();
+    const confirmRemaining = await screen.findByRole('button', { name: 'Xác nhận 1 phát hiện' });
+    await waitFor(() => expect(confirmRemaining.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(confirmRemaining);
+    fireEvent.change(screen.getByLabelText('Lý do quyết định'), {
+      target: { value: 'Đã kiểm tra trạng thái mới' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu xác minh' }));
+    await waitFor(() =>
+      expect(mockClient.reviewSafetyEpisode.mock.calls[2]?.[3]).toMatchObject({
+        reason: 'Đã kiểm tra trạng thái mới',
+        decisions: [{ alertId: ALERT_VEST, expectedRevision: 2, targetStatus: 'CONFIRMED' }],
+      }),
+    );
+  });
+
+  it('blocks a duplicate decision and reloads a revised alert before accepting a new reason', async () => {
+    let alert = makeAlert(ALERT_HAT, 'NO_HARDHAT', 'PENDING_REVIEW');
+    mockClient.getSafetyAlert.mockImplementation(async () => ({
+      ...alert,
+      detections: [],
+      detectionsTotal: 0,
+      reviews: [],
+      reviewsTotal: 0,
+    }));
+    let rejectReview!: (error: Error) => void;
+    mockClient.reviewSafetyAlert.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectReview = reject;
+        }),
+    );
+    mockClient.reviewSafetyAlert.mockImplementation(async (_token, _site, _id, command) => {
+      alert = { ...alert, revision: alert.revision + 1, status: command.targetStatus };
+      return { alert };
+    });
+
+    renderUnifiedShell(`/incidents?tab=ppe-frames&siteId=${SITE_RIVERSIDE}&alertId=${ALERT_HAT}`);
+    const reason = await screen.findByLabelText<HTMLTextAreaElement>(/Lý do quyết định/);
+    fireEvent.change(reason, { target: { value: 'Đã kiểm tra hiện trường' } });
+    const confirm = screen.getByRole('button', { name: 'Xác nhận vi phạm' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(mockClient.reviewSafetyAlert).toHaveBeenCalledTimes(1));
+    alert = { ...alert, revision: alert.revision + 1 };
+    const refreshedRevision = alert.revision;
+    await act(async () => rejectReview(new ApiError('http', 'Revision conflict', 409)));
+    expect(await screen.findByText(/Cảnh báo đã thay đổi/)).toBeTruthy();
+    expect(reason.value).toBe('');
+    fireEvent.change(reason, { target: { value: 'Đã kiểm tra bằng chứng mới' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ cảnh báo' }));
+    await waitFor(() => {
+      expect(mockClient.reviewSafetyAlert.mock.calls[1]?.[3]).toMatchObject({
+        expectedRevision: refreshedRevision,
+        targetStatus: 'DISMISSED',
+      });
+    });
+  });
+
+  it('lists frame groups and ungrouped alerts together under the active sidebar item', async () => {
     const legacyAlerts = [1, 2, 3, 4, 5].map((n) =>
       makeAlert(
         `00000000-0000-4000-8000-00000000000${n}`,
         n % 2 === 0 ? 'NO_VEST' : 'NO_HARDHAT',
-        n === 5 ? 'DISMISSED' : 'CONFIRMED',
+        'PENDING_REVIEW',
         n === 5 ? null : INCIDENT_EXISTING,
       ),
     );
-    mockClient.listSafetyFrameInbox.mockResolvedValue({ items: [], total: 0, unreadCount: 0 });
-    mockClient.listSafetyAlerts.mockResolvedValue({ items: legacyAlerts, total: 5 });
+    mockClient.listSafetyFrameInbox.mockResolvedValue({
+      items: [
+        makeTwoPersonFrame(),
+        ...legacyAlerts.map((alert) => ({
+          ...alert,
+          alertId: alert.id,
+          siteName: 'Riverside',
+        })),
+      ],
+      total: 6,
+      unreadCount: 1,
+    });
 
     renderUnifiedShell('/incidents');
 
@@ -605,44 +885,42 @@ describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy de
       sidebarNav.getByRole('link', { name: 'Phiếu kiểm tra' }).getAttribute('aria-current'),
     ).toBeNull();
 
-    // Riverside's 5 legacy alerts are immediately discoverable inside the same Inbox (never hidden!)
-    const legacyCallout = await screen.findByTestId('frame-inbox-legacy-callout');
-    expect(legacyCallout.textContent).toContain('5');
-    const openLegacyCta = screen.getByTestId('frame-inbox-open-legacy-cta');
-    fireEvent.click(openLegacyCta);
-
-    // Switches cleanly into the in-inbox Legacy Alerts view while keeping sidebar Cảnh báo active
-    expect(await screen.findByRole('region', { name: 'Danh sách cảnh báo' })).toBeTruthy();
-    expect(sidebarNav.getByRole('link', { name: 'Cảnh báo' }).getAttribute('aria-current')).toBe(
-      'page',
-    );
-    expect(screen.getByTestId('location-probe').textContent).toContain('inboxView=legacy');
+    expect(mockClient.listSafetyAlerts).not.toHaveBeenCalled();
+    expect(await screen.findAllByTestId('ungrouped-safety-alert')).toHaveLength(5);
+    expect(screen.getAllByTestId('frame-triage-columns')).toHaveLength(1);
   });
 
-  it('opens an older legacy alert deep link (/incidents?siteId=...&alertId=...&tab=alerts) directly to that exact record without redirecting away', async () => {
-    const targetAlert = makeAlert(ALERT_HAT, 'NO_HARDHAT', 'PENDING_REVIEW', null);
-    mockClient.listSafetyAlerts.mockResolvedValue({ items: [targetAlert], total: 1 });
-    mockClient.getSafetyAlert.mockResolvedValue({
-      ...targetAlert,
-      detections: [],
-      detectionsTotal: 0,
-      reviews: [],
-      reviewsTotal: 0,
-    });
+  it.each([`siteId=${SITE_RIVERSIDE}&`, ''])(
+    'opens an older alert deep link with site scope %s',
+    async (siteParam) => {
+      const targetAlert = makeAlert(ALERT_HAT, 'NO_HARDHAT', 'PENDING_REVIEW', null);
+      mockClient.listSafetyAlerts.mockResolvedValue({ items: [targetAlert], total: 1 });
+      mockClient.getSafetyAlert.mockResolvedValue({
+        ...targetAlert,
+        detections: [],
+        detectionsTotal: 0,
+        reviews: [],
+        reviewsTotal: 0,
+      });
 
-    renderUnifiedShell(`/incidents?siteId=${SITE_RIVERSIDE}&alertId=${ALERT_HAT}&tab=alerts`);
-
-    await waitFor(() => {
-      expect(mockClient.getSafetyAlert).toHaveBeenCalledWith(
-        authState.accessToken,
-        SITE_RIVERSIDE,
-        ALERT_HAT,
-        expect.any(Object),
+      renderUnifiedShell(
+        `/incidents?${siteParam}alertId=${ALERT_HAT}&tab=alerts`,
+        makeOfficerSession([SITE_RIVERSIDE, SITE_OTHER]),
       );
-    });
-    expect(screen.getByTestId('location-probe').textContent).toContain(`alertId=${ALERT_HAT}`);
-    expect(screen.queryByRole('region', { name: 'Cảnh báo theo khung hình' })).toBeNull();
-  });
+
+      await waitFor(() => {
+        expect(mockClient.getSafetyAlert).toHaveBeenCalledWith(
+          authState.accessToken,
+          SITE_RIVERSIDE,
+          ALERT_HAT,
+          expect.any(Object),
+        );
+      });
+      expect(screen.getByTestId('location-probe').textContent).toContain(`alertId=${ALERT_HAT}`);
+      expect(screen.getByRole('region', { name: 'Cảnh báo theo khung hình' })).toBeTruthy();
+      expect(mockClient.listSafetyAlerts).not.toHaveBeenCalled();
+    },
+  );
 
   it('preserves /dashboard Overview for Safety Officer and never hijacks it into Frame Inbox', async () => {
     renderUnifiedShell('/dashboard');
@@ -655,6 +933,7 @@ describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy de
   });
 
   it('keeps Site Manager scoped out of officer inbox while retaining Checklists and C02 identification access', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_C02_IDENTIFICATION', 'true');
     const manager = makeManagerSession();
     renderUnifiedShell(`/incidents?siteId=${SITE_RIVERSIDE}`, manager);
 
@@ -786,9 +1065,7 @@ describe('Multi-person frame expansion, mark-read != confirm, site/camera filter
     const session = makeOfficerSession([SITE_RIVERSIDE, SITE_OTHER]);
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter
-          initialEntries={[`/incidents?siteId=${SITE_RIVERSIDE}&cameraId=${CAM_A}`]}
-        >
+        <MemoryRouter initialEntries={[`/incidents?siteId=${SITE_RIVERSIDE}&cameraId=${CAM_A}`]}>
           <LocationProbe />
           <SafetyEpisodeWorkspace apiUrl="http://api.test" session={session}>
             <div>Legacy view</div>
@@ -797,16 +1074,31 @@ describe('Multi-person frame expansion, mark-read != confirm, site/camera filter
       </QueryClientProvider>,
     );
 
-    // Expand multi-person frame -> both Person 1 and Person 2 render independently
+    // Show one person at a time and fetch the second person's findings on selection.
     const expandBtn = await screen.findByTestId('frame-triage-columns');
     fireEvent.click(expandBtn);
-    const p1Row = await screen.findByTestId('frame-subject-row-1');
+    const firstPerson = await screen.findByTestId('frame-subject-row-1');
+    expect(within(firstPerson).getByTestId('frame-subject-ppe-count-1').textContent).toContain('2');
+    expect(screen.queryByTestId('frame-subject-row-2')).toBeNull();
+    expect(mockClient.getTrackedEpisode).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      EPISODE_P2,
+      expect.anything(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Người 2' }));
     const p2Row = await screen.findByTestId('frame-subject-row-2');
-    expect(within(p1Row).getByTestId('frame-subject-ppe-count-1').textContent).toContain('2');
     expect(within(p2Row).getByTestId('frame-subject-ppe-count-2').textContent).toContain('1');
+    expect(screen.queryByTestId('frame-subject-row-1')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Người 1' }));
+    const p1Row = await screen.findByTestId('frame-subject-row-1');
 
     // Mark Person 1 read -> calls readSafetyEpisodeInbox only and NEVER confirms alerts
-    fireEvent.click(within(p1Row).getByTestId('frame-subject-mark-read-1'));
+    const markPersonRead = within(p1Row).getByTestId<HTMLButtonElement>(
+      'frame-subject-mark-read-1',
+    );
+    await waitFor(() => expect(markPersonRead.disabled).toBe(false));
+    fireEvent.click(markPersonRead);
     await waitFor(() => {
       expect(mockClient.readSafetyEpisodeInbox).toHaveBeenCalledWith(
         authState.accessToken,
@@ -815,17 +1107,21 @@ describe('Multi-person frame expansion, mark-read != confirm, site/camera filter
       );
     });
     expect(mockClient.reviewSafetyAlert).not.toHaveBeenCalled();
+    expect(mockClient.reviewSafetyEpisode).not.toHaveBeenCalled();
 
     // Open Person 1 case -> person drill-down exposes back-to-frame link preserving cameraId & frameKey
     fireEvent.click(within(p1Row).getByRole('link', { name: 'Mở hồ sơ người 1' }));
     const backLink = await screen.findByRole('link', { name: 'Quay lại khung đang xem' });
     expect(
-      Object.fromEntries(new URL(backLink.getAttribute('href')!, 'http://example.test').searchParams),
+      Object.fromEntries(
+        new URL(backLink.getAttribute('href')!, 'http://example.test').searchParams,
+      ),
     ).toEqual({
       tab: 'ppe-frames',
       siteId: SITE_RIVERSIDE,
       cameraId: CAM_A,
       frameKey: FRAME_KEY,
+      alertStatus: 'PENDING_REVIEW',
     });
 
     // Browser history back from person episode detail preserves siteId & cameraId frame context
@@ -974,7 +1270,9 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
       const box = screen.getByTestId(`episode-finding-checkbox-${id}`) as HTMLInputElement;
       expect(box.disabled).toBe(true);
       expect(box.checked).toBe(false);
-      expect(screen.getByTestId(`episode-finding-ineligible-reason-${id}`).textContent?.trim()).not.toBe('');
+      expect(
+        screen.getByTestId(`episode-finding-ineligible-reason-${id}`).textContent?.trim(),
+      ).not.toBe('');
     }
 
     // Both helmet + vest arrive preselected together in the primary Create Incident CTA
@@ -1208,7 +1506,7 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
     });
   });
 
-  it('keeps SafetyAlertsView mounted from legacy Alerts to Create Incident without losing incidentSourceAlert (P0-1)', async () => {
+  it('creates an incident from a confirmed alert opened through an old deep link', async () => {
     const confirmedAlert = makeAlert(ALERT_HAT, 'NO_HARDHAT', 'CONFIRMED', null);
     mockClient.listSafetyAlerts.mockResolvedValue({ items: [confirmedAlert], total: 1 });
     mockClient.getSafetyAlert.mockResolvedValue({
@@ -1219,9 +1517,11 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
       reviewsTotal: 0,
     });
 
-    renderUnifiedShell(`/incidents?siteId=${SITE_RIVERSIDE}&alertId=${ALERT_HAT}&tab=alerts&inboxView=legacy`);
+    renderUnifiedShell(
+      `/incidents?siteId=${SITE_RIVERSIDE}&alertId=${ALERT_HAT}&tab=alerts&inboxView=legacy`,
+    );
 
-    const createBtn = await screen.findByRole('button', { name: 'Tạo sự cố từ cảnh báo' });
+    const createBtn = await screen.findByRole('link', { name: 'Tạo sự cố từ cảnh báo' });
     fireEvent.click(createBtn);
 
     const dialog = await screen.findByRole('dialog', { name: 'Sự cố mới' });
@@ -1261,15 +1561,27 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
     cleanup();
     renderUnifiedShell(`/incidents?tab=ppe-frames&siteId=${SITE_OTHER}`, dualRole);
     const deniedAlert = await screen.findByRole('alert');
-    expect(deniedAlert.textContent).toContain('Hộp thư này dành cho cán bộ an toàn được phân công.');
+    expect(deniedAlert.textContent).toContain(
+      'Hộp thư này dành cho cán bộ an toàn được phân công.',
+    );
     expect(screen.queryByTestId('safety-inbox-switcher-bar')).toBeNull();
     expect(mockClient.listSafetyFrameInbox).not.toHaveBeenCalled();
   });
 
-  it('preserves inboxView=legacy when selecting an alert row and switching sites in Legacy Alerts, and lands filtered context on Legacy Alerts (P1-1, P1-3)', async () => {
-    const hatAlert = makeAlert(ALERT_HAT, 'NO_HARDHAT', 'CONFIRMED', null);
+  it('carries dashboard alert type into the same queue and clears the open alert on site change', async () => {
+    const hatAlert = {
+      ...makeAlert(ALERT_HAT, 'ZONE_ENTRY_PROHIBITED', 'PENDING_REVIEW', null),
+      alertType: 'RESTRICTED_ZONE_INTRUSION' as const,
+    };
     const session = makeOfficerSession([SITE_RIVERSIDE, SITE_OTHER]);
-    mockClient.listSafetyAlerts.mockResolvedValue({ items: [hatAlert], total: 1 });
+    mockClient.listSafetyFrameInbox.mockImplementation(async (_token, options) => ({
+      items:
+        options.siteId === SITE_RIVERSIDE
+          ? [{ ...hatAlert, alertId: ALERT_HAT, siteName: 'Riverside' }]
+          : [],
+      total: Number(options.siteId === SITE_RIVERSIDE),
+      unreadCount: 0,
+    }));
     mockClient.getSafetyAlert.mockResolvedValue({
       ...hatAlert,
       detections: [],
@@ -1282,25 +1594,26 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
     fireEvent.click(screen.getByTestId('zone-nav-trigger'));
 
     await waitFor(() => {
-      expect(mockClient.listSafetyAlerts).toHaveBeenCalledWith(
+      expect(mockClient.listSafetyFrameInbox).toHaveBeenCalledWith(
         authState.accessToken,
-        SITE_RIVERSIDE,
-        expect.objectContaining({ type: 'RESTRICTED_ZONE_INTRUSION' }),
+        expect.objectContaining({ siteId: SITE_RIVERSIDE, alertType: 'RESTRICTED_ZONE_INTRUSION' }),
         expect.any(Object),
       );
     });
 
-    const row = await screen.findByRole('button', { name: /Chưa xác định khu vực/i });
+    const row = within(await screen.findByTestId('ungrouped-safety-alert')).getByRole('link');
     fireEvent.click(row);
-    expect(screen.getByTestId('location-probe').textContent).toContain('inboxView=legacy');
+    expect(screen.getByTestId('location-probe').textContent).toContain(
+      'alertType=RESTRICTED_ZONE_INTRUSION',
+    );
     expect(screen.getByTestId('location-probe').textContent).toContain(`alertId=${ALERT_HAT}`);
 
-    const siteSelect = screen.getByRole('combobox', { name: 'Công trường' });
+    const siteSelect = screen.getByRole('combobox', { name: /Công trường/i });
     fireEvent.change(siteSelect, { target: { value: SITE_OTHER } });
     await waitFor(() => {
       const loc = screen.getByTestId('location-probe').textContent ?? '';
       expect(loc).toContain(`siteId=${SITE_OTHER}`);
-      expect(loc).toContain('inboxView=legacy');
+      expect(loc).not.toContain('inboxView=legacy');
       expect(loc).not.toContain('alertId=');
     });
   });
@@ -1334,14 +1647,26 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
 
     const dialog = await screen.findByRole('dialog', { name: 'Sự cố mới' });
     await within(dialog).findByRole('option', { name: 'Nhà thầu An Bình' });
-    fireEvent.change(dialog.querySelector('input[name="title"]')!, { target: { value: 'Kiểm tra 409' } });
-    fireEvent.change(dialog.querySelector('textarea[name="description"]')!, { target: { value: 'Mô tả' } });
-    fireEvent.change(dialog.querySelector('select[name="contractorId"]')!, { target: { value: CONTRACTOR_1 } });
+    fireEvent.change(dialog.querySelector('input[name="title"]')!, {
+      target: { value: 'Kiểm tra 409' },
+    });
+    fireEvent.change(dialog.querySelector('textarea[name="description"]')!, {
+      target: { value: 'Mô tả' },
+    });
+    fireEvent.change(dialog.querySelector('select[name="contractorId"]')!, {
+      target: { value: CONTRACTOR_1 },
+    });
     const assignedSelect = dialog.querySelector('select[name="assignedTo"]')!;
-    await within(assignedSelect as HTMLElement).findByRole('option', { name: 'Đại diện nhà thầu A' });
+    await within(assignedSelect as HTMLElement).findByRole('option', {
+      name: 'Đại diện nhà thầu A',
+    });
     fireEvent.change(assignedSelect, { target: { value: REP_1 } });
-    fireEvent.change(dialog.querySelector('textarea[name="reason"]')!, { target: { value: 'Lý do' } });
-    fireEvent.change(dialog.querySelector('textarea[name="actionDescription"]')!, { target: { value: 'Khắc phục' } });
+    fireEvent.change(dialog.querySelector('textarea[name="reason"]')!, {
+      target: { value: 'Lý do' },
+    });
+    fireEvent.change(dialog.querySelector('textarea[name="actionDescription"]')!, {
+      target: { value: 'Khắc phục' },
+    });
 
     const form = dialog.querySelector('form')!;
     fireEvent.submit(form);
@@ -1446,7 +1771,7 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
     await waitFor(() => expect(calls).toBe(3));
   });
 
-  it('fails closed on 401/403 in legacy alert count and points empty-frame CTA to site with legacy alerts + ignores empty ?alertId= (P1-5, P2-3)', async () => {
+  it('preserves the scoped site in an empty queue and ignores an empty alertId', async () => {
     expect(
       resolveSafetyIncidentsMode(new URLSearchParams('alertId='), {
         hasOfficerInboxAccess: true,
@@ -1456,21 +1781,14 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
 
     const session = makeOfficerSession([SITE_RIVERSIDE, SITE_OTHER]);
     mockClient.listSafetyFrameInbox.mockResolvedValue({ items: [], total: 0, unreadCount: 0 });
-    mockClient.listSafetyAlerts.mockImplementation(async (_t: string, site: string) => ({
-      items: site === SITE_OTHER ? [makeAlert(ALERT_HAT, 'NO_HARDHAT', 'CONFIRMED', null)] : [],
-      total: site === SITE_OTHER ? 3 : 0,
-    }));
-
-    renderUnifiedShell('/incidents', session);
-    const cta = await screen.findByTestId('frame-inbox-open-legacy-cta');
-    expect(cta.getAttribute('href')).toContain(`siteId=${SITE_OTHER}`);
-
-    cleanup();
-    const onSignOut = vi.fn();
-    mockClient.listSafetyAlerts.mockRejectedValue(new ApiError('http', 'Unauthorized', 401));
-    renderUnifiedShell('/incidents', session, { onSignOut });
-    await waitFor(() => expect(onSignOut).toHaveBeenCalledTimes(1));
-    expect(screen.queryByTestId('safety-inbox-legacy-count')).toBeNull();
+    renderUnifiedShell(`/incidents?siteId=${SITE_OTHER}`, session);
+    await screen.findByText('Không có thông báo phù hợp.');
+    expect(mockClient.listSafetyFrameInbox).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ siteId: SITE_OTHER }),
+      expect.anything(),
+    );
+    expect(mockClient.listSafetyAlerts).not.toHaveBeenCalled();
   });
 
   it('hides Officer unified inbox switcher when SITE_MANAGER or dual-role non-officer site opens inboxView=legacy (NEW-P1)', async () => {
@@ -1546,7 +1864,9 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
       target: { value: CONTRACTOR_1 },
     });
     const assignedSelect = dialog.querySelector('select[name="assignedTo"]')!;
-    await within(assignedSelect as HTMLElement).findByRole('option', { name: 'Đại diện nhà thầu A' });
+    await within(assignedSelect as HTMLElement).findByRole('option', {
+      name: 'Đại diện nhà thầu A',
+    });
     fireEvent.change(assignedSelect, { target: { value: REP_1 } });
     fireEvent.change(dialog.querySelector('textarea[name="reason"]')!, {
       target: { value: 'Đối chiếu hiện trường' },
@@ -1569,15 +1889,14 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
 
   it('invokes onSignOut at most once per 401 error even when parent re-renders with new inline callback (NEW-P2-2)', async () => {
     const session = makeOfficerSession([SITE_RIVERSIDE]);
-    mockClient.listSafetyFrameInbox.mockResolvedValue({ items: [], total: 0, unreadCount: 0 });
-    mockClient.listSafetyAlerts.mockRejectedValue(new ApiError('http', 'Unauthorized', 401));
+    mockClient.listSafetyEpisodeInbox.mockRejectedValue(new ApiError('http', 'Unauthorized', 401));
     let signOutCount = 0;
     const queryClient = createQueryClient();
 
     function Host({ tick }: { tick: number }) {
       return (
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={['/incidents']}>
+          <MemoryRouter initialEntries={['/incidents?tab=episodes']}>
             <SafetyEpisodeWorkspace
               apiUrl="http://api.test"
               session={session}
@@ -1641,10 +1960,8 @@ describe('Grouped person detail multi-finding preselection, deselection, exclusi
     expect(
       sidebarNav1.getByRole('link', { name: 'Phiếu kiểm tra' }).getAttribute('aria-current'),
     ).toBeNull();
-    const legacyTab1 = screen.getByTestId('safety-inbox-tab-legacy');
-    expect(legacyTab1.getAttribute('href')).toContain(`siteId=${SITE_RIVERSIDE}`);
-    fireEvent.click(legacyTab1);
-    expect(await screen.findByRole('region', { name: 'Danh sách cảnh báo' })).toBeTruthy();
+    expect(screen.queryByTestId('safety-inbox-tab-legacy')).toBeNull();
+    expect(mockClient.listSafetyAlerts).not.toHaveBeenCalled();
 
     cleanup();
     renderUnifiedShell('/incidents', officerFirstSession);

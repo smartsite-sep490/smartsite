@@ -1,15 +1,17 @@
-import { lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ContextType, type ReactNode } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { QueryClientContext, useQuery } from '@tanstack/react-query';
-import { ApiError, type LoginResponse } from '@smartsite/api-client';
+import type { LoginResponse } from '@smartsite/api-client';
+import { safetyInboxAlertStatuses } from '@smartsite/contracts/safety-episodes';
 import { useTranslation } from 'react-i18next';
-import { useManagementClient } from '../../features/auth/auth-session';
+import { localizedLabel } from '../../i18n/labels';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import './tracked-episode-workspace-catalog';
 import { resolveSafetyIncidentsMode } from '../safety/safety-operations-navigation';
 import { Card } from '../ui';
 import { SafetyEpisodeInbox as Inbox } from './SafetyEpisodeInbox';
 import { FramePpeInbox } from '../../FramePpeInbox';
+import { SafetyInboxContext, type InboxAlertStatus } from './safety-inbox-context';
+import { MAX_MULTI_ALERT_IDS } from './tracked-episode-finding-link';
 import {
   isSafetyIdentificationRouteEnabled,
   matchCanonicalId,
@@ -35,227 +37,6 @@ interface Props {
   onSignOut?: () => void;
 }
 
-interface UnifiedInboxHeaderProps {
-  apiUrl: string;
-  session: Session;
-  credentialNonce: string;
-  sites: string[];
-  matchedOfficerSiteId?: string;
-  siteDenied: boolean;
-  mode: 'frames' | 'legacy';
-  frameTabHref: string;
-  legacyTabHref: string;
-  identificationAllowed: boolean;
-  identificationHref: string;
-  onUnauthorized?: () => void;
-}
-
-interface LegacyAlertCountResult {
-  total: number | null;
-  firstNonZeroSiteId?: string;
-}
-
-function useOptionalLegacyAlertCount({
-  apiUrl,
-  token,
-  scope,
-  siteIds,
-  selectedSiteId,
-  enabled,
-  onUnauthorized,
-}: {
-  apiUrl: string;
-  token: string;
-  scope: string;
-  siteIds: readonly string[];
-  selectedSiteId?: string;
-  enabled: boolean;
-  onUnauthorized?: () => void;
-}): LegacyAlertCountResult {
-  const client = useManagementClient(apiUrl);
-  const targetSites = selectedSiteId ? [selectedSiteId] : [...siteIds];
-  const canQuery =
-    enabled &&
-    Boolean(token) &&
-    targetSites.length > 0 &&
-    typeof client?.listSafetyAlerts === 'function';
-
-  const query = useQuery({
-    queryKey: ['unified-inbox-legacy-count', apiUrl, scope, selectedSiteId ?? 'ALL', targetSites],
-    queryFn: async ({ signal }): Promise<LegacyAlertCountResult> => {
-      const results = await Promise.all(
-        targetSites.map(async (siteId) => ({
-          siteId,
-          page: await client.listSafetyAlerts(token, siteId, { offset: 0, limit: 1 }, { signal }),
-        })),
-      );
-      if (results.some((item) => typeof item.page?.total !== 'number')) {
-        return { total: null };
-      }
-      let total = 0;
-      let firstNonZeroSiteId: string | undefined;
-      for (const item of results) {
-        const siteTotal = item.page.total;
-        total += siteTotal;
-        if (siteTotal > 0 && !firstNonZeroSiteId) {
-          firstNonZeroSiteId = item.siteId;
-        }
-      }
-      return { total, firstNonZeroSiteId };
-    },
-    enabled: canQuery,
-    retry: false,
-    gcTime: 0,
-    refetchOnWindowFocus: false,
-  });
-
-  const handledUnauthorizedErrorRef = useRef<unknown>(null);
-
-  useEffect(() => {
-    if (query.error instanceof ApiError && query.error.status === 401) {
-      if (handledUnauthorizedErrorRef.current === query.error) return;
-      handledUnauthorizedErrorRef.current = query.error;
-      onUnauthorized?.();
-      return;
-    }
-    handledUnauthorizedErrorRef.current = null;
-  }, [query.error, onUnauthorized]);
-
-  if (!canQuery || query.isError || !query.isSuccess) return { total: null };
-  return query.data ?? { total: null };
-}
-
-function UnifiedInboxBar({
-  mode,
-  frameTabHref,
-  legacyTabHref,
-  legacyAlertCount,
-  identificationAllowed,
-  identificationHref,
-}: {
-  mode: 'frames' | 'legacy';
-  frameTabHref: string;
-  legacyTabHref: string;
-  legacyAlertCount: number | null;
-  identificationAllowed: boolean;
-  identificationHref: string;
-}) {
-  const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
-  const segmentClass = (active: boolean) =>
-    active
-      ? 'inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#0F172A] px-3 text-xs font-semibold whitespace-nowrap text-white shadow-2xs transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:text-sm'
-      : 'inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-white hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:text-sm';
-
-  return (
-    <div
-      data-testid="safety-inbox-switcher-bar"
-      className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 sm:gap-3"
-    >
-      <nav
-        aria-label={tSafety('unifiedInbox.viewsAria')}
-        data-testid="safety-inbox-view-switch"
-        className="flex w-full min-w-0 flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-slate-200/90 bg-slate-100/80 p-1 sm:w-auto sm:flex-wrap sm:overflow-visible"
-      >
-        <Link
-          data-testid="safety-inbox-tab-frames"
-          aria-current={mode === 'frames' ? 'page' : undefined}
-          className={segmentClass(mode === 'frames')}
-          to={frameTabHref}
-        >
-          {tSafety('unifiedInbox.framesTab')}
-        </Link>
-        <Link
-          data-testid="safety-inbox-tab-legacy"
-          aria-current={mode === 'legacy' ? 'page' : undefined}
-          className={segmentClass(mode === 'legacy')}
-          to={legacyTabHref}
-        >
-          <span>{tSafety('unifiedInbox.legacyTab')}</span>
-          {typeof legacyAlertCount === 'number' && legacyAlertCount > 0 && (
-            <span
-              data-testid="safety-inbox-legacy-count"
-              aria-label={tSafety('unifiedInbox.legacyCountAria', { count: legacyAlertCount })}
-              className={`inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums leading-none ${
-                mode === 'legacy'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-amber-100 text-amber-900 border border-amber-300/80'
-              }`}
-            >
-              {legacyAlertCount}
-            </span>
-          )}
-        </Link>
-      </nav>
-      {identificationAllowed && (
-        <Link
-          className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:text-sm"
-          to={identificationHref}
-        >
-          {tSafety('episodes.identificationWorkspaceNav')}
-        </Link>
-      )}
-    </div>
-  );
-}
-
-function UnifiedInboxHeader({
-  apiUrl,
-  session,
-  credentialNonce,
-  sites,
-  matchedOfficerSiteId,
-  siteDenied,
-  mode,
-  frameTabHref,
-  legacyTabHref,
-  identificationAllowed,
-  identificationHref,
-  onUnauthorized,
-}: UnifiedInboxHeaderProps) {
-  const legacyAlertCount = useOptionalLegacyAlertCount({
-    apiUrl,
-    token: session.accessToken,
-    scope: credentialNonce,
-    siteIds: sites,
-    selectedSiteId: matchedOfficerSiteId,
-    enabled: !siteDenied,
-    onUnauthorized,
-  });
-
-  const fallbackLegacySiteId =
-    !matchedOfficerSiteId && !siteDenied
-      ? (legacyAlertCount.firstNonZeroSiteId ?? sites[0])
-      : undefined;
-  const effectiveLegacyTabHref = fallbackLegacySiteId
-    ? `/incidents?${new URLSearchParams({
-        tab: 'alerts',
-        inboxView: 'legacy',
-        siteId: fallbackLegacySiteId,
-      })}`
-    : legacyTabHref;
-
-  return (
-    <>
-      <UnifiedInboxBar
-        mode={mode}
-        frameTabHref={frameTabHref}
-        legacyTabHref={effectiveLegacyTabHref}
-        legacyAlertCount={legacyAlertCount.total}
-        identificationAllowed={identificationAllowed}
-        identificationHref={identificationHref}
-      />
-      {mode === 'frames' && (
-        <FramePpeInbox
-          apiUrl={apiUrl}
-          session={session}
-          legacyAlertCount={legacyAlertCount.total}
-          legacyAlertsHref={effectiveLegacyTabHref}
-        />
-      )}
-    </>
-  );
-}
-
 /** Coordinates unified Safety Inbox, person episode drill-down, C02 identification, and operational views. */
 export function SafetyEpisodeWorkspace({
   session,
@@ -267,7 +48,6 @@ export function SafetyEpisodeWorkspace({
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const location = useLocation();
   const [params, setParams] = useSearchParams();
-  const hasQueryClient = Boolean(useContext(QueryClientContext));
   const roles = JSON.stringify(session?.user.roleAssignments ?? []);
   const [credential, setCredential] = useState(() => ({
     token: session?.accessToken,
@@ -302,8 +82,7 @@ export function SafetyEpisodeWorkspace({
   );
   const operationalSites = uniqueCanonicalIds(
     session?.user.roleAssignments.flatMap((r) =>
-      r.siteId &&
-      ['SAFETY_OFFICER', 'SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE'].includes(r.role)
+      r.siteId && ['SAFETY_OFFICER', 'SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE'].includes(r.role)
         ? [r.siteId]
         : [],
     ) ?? [],
@@ -324,7 +103,6 @@ export function SafetyEpisodeWorkspace({
 
   const rawSiteParam = params.get('siteId');
   const matchedOfficerSiteId = matchCanonicalId(sites, rawSiteParam);
-  const officerSiteDenied = rawSiteParam !== null && !matchedOfficerSiteId;
   const matchedIdentificationSiteId = matchCanonicalId(identificationSites, rawSiteParam);
   const matchedOperationalSiteId = matchCanonicalId(operationalSites, rawSiteParam);
   const isNonOfficerOperationalSite =
@@ -347,6 +125,39 @@ export function SafetyEpisodeWorkspace({
   const validRecipientId = sanitizeSafetyQueryId(params.get('recipientId'));
   const validOriginRecipientId = sanitizeSafetyUuid(params.get('originRecipientId'));
   const validInitialEpisodeId = sanitizeSafetyQueryId(params.get('episodeId'));
+  const rawStatus = params.get('alertStatus');
+  const rawAlertType = params.get('alertType');
+  const alertType =
+    rawAlertType === 'PPE_VIOLATION' || rawAlertType === 'RESTRICTED_ZONE_INTRUSION'
+      ? rawAlertType
+      : undefined;
+  const alertStatus: InboxAlertStatus =
+    rawStatus === 'ALL' || safetyInboxAlertStatuses.some((status) => status === rawStatus)
+      ? (rawStatus as InboxAlertStatus)
+      : mode === 'frames' && originFrameKey
+        ? 'ALL'
+        : 'PENDING_REVIEW';
+  const alertId = sanitizeSafetyQueryId(params.get('alertId'));
+  const alertSiteId = matchedOfficerSiteId ?? (rawSiteParam === null ? sites[0] : undefined);
+  const inboxMode = mode === 'frames' || mode === 'legacy' || mode === 'episodes';
+  const selectionScope = JSON.stringify([
+    credential.nonce,
+    matchedOfficerSiteId,
+    rawSiteParam,
+    inboxMode,
+  ]);
+  const [selection, setSelection] = useState({ scope: selectionScope, ids: [] as string[] });
+  if (selection.scope !== selectionScope) setSelection({ scope: selectionScope, ids: [] });
+  function toggleAlert(id: string) {
+    setSelection(({ ids }) => ({
+      scope: selectionScope,
+      ids: ids.includes(id)
+        ? ids.filter((selected) => selected !== id)
+        : ids.length < MAX_MULTI_ALERT_IDS
+          ? [...ids, id]
+          : ids,
+    }));
+  }
 
   const returnToFrame =
     mode === 'episodes' && scopedSite && Boolean(validRecipientId) && Boolean(originFrameKey);
@@ -358,6 +169,8 @@ export function SafetyEpisodeWorkspace({
   if ((returnToFrame || identificationReturnsToFrame) && originFrameKey) {
     frameTarget.set('frameKey', originFrameKey);
   }
+  if (rawStatus) frameTarget.set('alertStatus', alertStatus);
+  if (alertType) frameTarget.set('alertType', alertType);
   const returnToFrameHref = returnToFrame ? `/incidents?${frameTarget}` : undefined;
 
   const baseSafetySearch = new URLSearchParams();
@@ -371,12 +184,9 @@ export function SafetyEpisodeWorkspace({
 
   const frameTabSearch = new URLSearchParams({ tab: 'ppe-frames' });
   if (matchedOfficerSiteId) frameTabSearch.set('siteId', matchedOfficerSiteId);
+  if (rawStatus || alertStatus === 'ALL') frameTabSearch.set('alertStatus', alertStatus);
+  if (alertType) frameTabSearch.set('alertType', alertType);
   const frameTabHref = `/incidents?${frameTabSearch}`;
-
-  const legacyTabSearch = new URLSearchParams({ tab: 'alerts', inboxView: 'legacy' });
-  const defaultLegacySiteId = !officerSiteDenied ? (matchedOfficerSiteId ?? sites[0]) : undefined;
-  if (defaultLegacySiteId) legacyTabSearch.set('siteId', defaultLegacySiteId);
-  const legacyTabHref = `/incidents?${legacyTabSearch}`;
 
   const identificationTarget = new URLSearchParams({ tab: 'identification' });
   if (matchedIdentificationSiteId) identificationTarget.set('siteId', matchedIdentificationSiteId);
@@ -402,7 +212,8 @@ export function SafetyEpisodeWorkspace({
   const secondaryLinkClass =
     'inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:text-sm';
 
-  const showIdentificationDenied = !isDashboard && mode === 'identification' && !identificationAllowed;
+  const showIdentificationDenied =
+    !isDashboard && mode === 'identification' && !identificationAllowed;
   const showOfficerDenied =
     !isDashboard &&
     (mode === 'frames' || mode === 'episodes') &&
@@ -413,7 +224,7 @@ export function SafetyEpisodeWorkspace({
     !isDenied &&
     allowed &&
     !isNonOfficerOperationalSite &&
-    (mode === 'frames' || mode === 'legacy') &&
+    inboxMode &&
     Boolean(session);
   const showEpisodes = !isDashboard && !isDenied && mode === 'episodes' && Boolean(session);
   const showIdentification =
@@ -425,8 +236,7 @@ export function SafetyEpisodeWorkspace({
     (!allowed || isNonOfficerOperationalSite) &&
     identificationAllowed &&
     (!rawSiteParam || Boolean(matchedIdentificationSiteId));
-  const renderChildren =
-    isDashboard || (!isDenied && (mode === 'legacy' || mode === 'operations'));
+  const renderChildren = isDashboard || (!isDenied && (mode === 'legacy' || mode === 'operations'));
 
   let topSlot: ReactNode = null;
   if (showIdentificationDenied) {
@@ -441,42 +251,11 @@ export function SafetyEpisodeWorkspace({
       </Card>
     );
   } else if (showUnifiedInbox && session) {
-    topSlot = hasQueryClient ? (
-      <UnifiedInboxHeader
-        apiUrl={props.apiUrl}
-        session={session}
-        credentialNonce={credential.nonce}
-        sites={sites}
-        matchedOfficerSiteId={matchedOfficerSiteId}
-        siteDenied={officerSiteDenied}
-        mode={mode}
-        frameTabHref={frameTabHref}
-        legacyTabHref={legacyTabHref}
-        identificationAllowed={identificationAllowed}
-        identificationHref={identificationHref}
-        onUnauthorized={props.onSignOut}
-      />
-    ) : (
-      <>
-        <UnifiedInboxBar
-          mode={mode}
-          frameTabHref={frameTabHref}
-          legacyTabHref={legacyTabHref}
-          legacyAlertCount={null}
-          identificationAllowed={identificationAllowed}
-          identificationHref={identificationHref}
-        />
-        {mode === 'frames' && (
-          <FramePpeInbox
-            apiUrl={props.apiUrl}
-            session={session}
-            legacyAlertCount={null}
-            legacyAlertsHref={legacyTabHref}
-          />
-        )}
-      </>
-    );
-  } else if (showEpisodes && session) {
+    if (mode === 'frames') {
+      topSlot = <FramePpeInbox apiUrl={props.apiUrl} session={session} />;
+    }
+  }
+  if (showEpisodes && session) {
     topSlot = (
       <>
         <nav
@@ -492,11 +271,6 @@ export function SafetyEpisodeWorkspace({
             </Link>
             <p className="hidden text-sm text-slate-600 sm:block">{t('episodes.intro')}</p>
           </div>
-          {identificationAllowed && (
-            <Link className={secondaryLinkClass} to={identificationHref}>
-              {tSafety('episodes.identificationWorkspaceNav')}
-            </Link>
-          )}
         </nav>
         <Inbox
           key={credential.nonce}
@@ -524,9 +298,7 @@ export function SafetyEpisodeWorkspace({
           </p>
         </nav>
         <Suspense
-          fallback={
-            <Card role="status">{tSafety('episodes.identificationWorkspaceLoading')}</Card>
-          }
+          fallback={<Card role="status">{tSafety('episodes.identificationWorkspaceLoading')}</Card>}
         >
           <IdentificationWorkspace
             key={credential.nonce}
@@ -578,10 +350,77 @@ export function SafetyEpisodeWorkspace({
     );
   }
 
+  const inbox: ContextType<typeof SafetyInboxContext> =
+    showUnifiedInbox && inboxMode
+      ? {
+          scope: credential.nonce,
+          mode,
+          status: alertStatus,
+          alertType,
+          detailOnly: mode !== 'legacy',
+          activeSiteId: alertSiteId,
+          activeAlertId: alertSiteId ? alertId : undefined,
+          selectedAlertIds: selection.scope === selectionScope ? selection.ids : [],
+          toggleAlert,
+          findingHref: (targetSiteId, targetAlertId) => {
+            const next = new URLSearchParams(params);
+            next.set('tab', mode === 'frames' ? 'ppe-frames' : 'episodes');
+            next.set('siteId', targetSiteId);
+            next.set('alertId', targetAlertId);
+            next.set('alertStatus', alertStatus);
+            next.delete('inboxView');
+            return `/incidents?${next}`;
+          },
+          closeDetail: () => {
+            const next = new URLSearchParams(params);
+            next.delete('alertId');
+            setParams(next);
+          },
+        }
+      : null;
+  const groupedDetail = Boolean(inbox?.detailOnly && alertId && alertSiteId);
   return (
-    <div className={isDashboard ? 'w-full min-w-0' : 'w-full min-w-0 space-y-2.5 sm:space-y-4'}>
-      {topSlot}
-      {renderChildren ? children : null}
-    </div>
+    <SafetyInboxContext.Provider value={inbox}>
+      <div className={isDashboard ? 'w-full min-w-0' : 'w-full min-w-0 space-y-2.5 sm:space-y-4'}>
+        {inbox && mode !== 'legacy' && (
+          <div className="flex flex-wrap items-end justify-between gap-2 px-1">
+            <h1 className="text-xl font-bold">{tSafety('unifiedInbox.title')}</h1>
+            <label className="flex items-center gap-2 text-sm">
+              {tSafety('unifiedInbox.statusFilter')}
+              <select
+                value={alertStatus}
+                className="rounded-md border px-2 py-1.5"
+                onChange={(event) => {
+                  const next = new URLSearchParams(params);
+                  next.set('alertStatus', event.target.value);
+                  setParams(next);
+                }}
+              >
+                <option value="ALL">{t('common.all_statuses_8ee573')}</option>
+                {safetyInboxAlertStatuses.map((status) => (
+                  <option key={status} value={status}>
+                    {status === 'PENDING_REVIEW'
+                      ? tSafety('unifiedInbox.pendingReview')
+                      : localizedLabel(status)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+        <div
+          className={
+            groupedDetail
+              ? 'grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]'
+              : 'contents'
+          }
+        >
+          <div className={groupedDetail ? 'min-w-0 space-y-2.5' : 'contents'}>{topSlot}</div>
+          <div className={groupedDetail ? 'min-w-0 max-xl:order-first' : 'contents'}>
+            {inbox || renderChildren ? children : null}
+          </div>
+        </div>
+      </div>
+    </SafetyInboxContext.Provider>
   );
 }

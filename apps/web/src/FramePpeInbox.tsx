@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useContext, useId, useMemo, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -23,12 +23,11 @@ import './frame-inbox-catalog';
 import { FrameInboxCards } from './FrameInboxCards';
 import { FrameInboxSiteFilter, type FrameCameraOption } from './FrameInboxSiteFilter';
 import { SAFETY_NAMESPACE } from './i18n/runtime';
+import { SafetyInboxContext } from './components/safety-episodes/safety-inbox-context';
 
 interface Props {
   apiUrl: string;
   session: Pick<LoginResponse, 'accessToken' | 'user'>;
-  legacyAlertCount?: number | null;
-  legacyAlertsHref?: string;
 }
 
 interface ScopedProps {
@@ -40,18 +39,12 @@ interface ScopedProps {
   siteId?: string;
   cameraId?: string;
   frameKey?: string;
-  legacyAlertCount?: number | null;
-  legacyAlertsHref?: string;
 }
 
-export function FramePpeInbox({
-  apiUrl,
-  session,
-  legacyAlertCount,
-  legacyAlertsHref,
-}: Props) {
+export function FramePpeInbox({ apiUrl, session }: Props) {
   const { t } = useTranslation();
   const client = useManagementClient(apiUrl);
+  const inbox = useContext(SafetyInboxContext);
   const [params] = useSearchParams();
   const rawSiteParam = params.get('siteId');
   const siteIds = uniqueCanonicalIds(
@@ -99,13 +92,11 @@ export function FramePpeInbox({
       client={client}
       token={scope.token}
       userId={session.user.id}
-      scope={scope.nonce}
+      scope={inbox?.scope ?? scope.nonce}
       siteIds={siteIds}
       siteId={matchedSiteId}
       cameraId={cameraId}
       frameKey={frameKey}
-      legacyAlertCount={legacyAlertCount}
-      legacyAlertsHref={legacyAlertsHref}
     />
   );
 }
@@ -119,10 +110,13 @@ function ScopedFramePpeInbox({
   siteId,
   cameraId,
   frameKey,
-  legacyAlertCount,
-  legacyAlertsHref,
 }: ScopedProps) {
   const { t } = useTranslation();
+  const inbox = useContext(SafetyInboxContext);
+  const [params] = useSearchParams();
+  const alertStatus = inbox?.status === 'ALL' ? undefined : inbox?.status;
+  const alertType = inbox?.alertType;
+  const isUnified = inbox?.mode === 'frames';
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const scopeNoteId = useId();
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -137,14 +131,26 @@ function ScopedFramePpeInbox({
   }
 
   const query = useInfiniteQuery({
-    queryKey: ['frame-ppe-inbox', scope, siteId, cameraId, frameKey, unreadOnly],
+    queryKey: [
+      'frame-ppe-inbox',
+      scope,
+      siteId,
+      cameraId,
+      frameKey,
+      unreadOnly,
+      alertStatus,
+      alertType,
+    ],
     queryFn: ({ pageParam, signal }) =>
       client.listSafetyFrameInbox(
         token,
         {
           offset: pageParam,
           limit: 20,
+          includeUngrouped: true,
           readStatus: unreadOnly ? 'UNREAD' : 'ALL',
+          ...(alertStatus ? { alertStatus } : {}),
+          ...(alertType ? { alertType } : {}),
           siteId,
           cameraId,
           frameKey,
@@ -169,15 +175,16 @@ function ScopedFramePpeInbox({
     query.error instanceof ApiError && [401, 403, 404].includes(query.error.status ?? 0);
   const visible = !revoked && (!query.isError || query.isFetchNextPageError);
   const allowedSiteSet = new Set(siteIds.map((id) => id.toLowerCase()));
-  const siteFrames = visible
+  const siteItems = visible
     ? (query.data?.pages
         .flatMap((page) => page.items)
         .filter(
-          (frame) =>
-            allowedSiteSet.has(frame.siteId.toLowerCase()) &&
-            (siteId === undefined || sameSafetyId(frame.siteId, siteId)),
+          (item) =>
+            allowedSiteSet.has(item.siteId.toLowerCase()) &&
+            (siteId === undefined || sameSafetyId(item.siteId, siteId)),
         ) ?? [])
     : [];
+  const siteFrames = siteItems.filter((item) => 'frameKey' in item);
 
   const cameraCatalogKey = JSON.stringify([scope, siteId ?? '']);
   const [knownCameraCatalog, setKnownCameraCatalog] = useState<{
@@ -215,11 +222,11 @@ function ScopedFramePpeInbox({
     });
   }
 
-  const frames = cameraId
+  const items = cameraId
     ? siteFrames.filter((frame) => sameSafetyId(frame.cameraId, cameraId))
-    : siteFrames;
+    : siteItems;
   const unreadCount = query.data?.pages.at(-1)?.unreadCount ?? 0;
-  const hasFrames = frames.length > 0;
+  const hasFrames = siteFrames.length > 0;
   const c02Enabled = isSafetyIdentificationRouteEnabled();
   const isTourReady =
     !revoked && !query.isPending && (!query.isError || query.isFetchNextPageError);
@@ -232,6 +239,8 @@ function ScopedFramePpeInbox({
     tab: 'ppe-frames',
     ...(siteId ? { siteId } : {}),
     ...(cameraId ? { cameraId } : {}),
+    ...(inbox && params.has('alertStatus') ? { alertStatus: inbox.status } : {}),
+    ...(alertType ? { alertType } : {}),
   });
 
   return (
@@ -246,9 +255,11 @@ function ScopedFramePpeInbox({
               data-testid="frame-inbox-title-row"
               className="flex min-w-[min(100%,20rem)] flex-1 flex-wrap items-center gap-x-2 gap-y-1.5 sm:gap-3"
             >
-              <h1 className="text-2xl sm:text-[1.75rem] font-bold tracking-tight text-slate-950">
-                {t('frameInbox.title')}
-              </h1>
+              {!isUnified && (
+                <h1 className="text-2xl sm:text-[1.75rem] font-bold tracking-tight text-slate-950">
+                  {t('frameInbox.title')}
+                </h1>
+              )}
               {visible && query.data && (
                 <div
                   className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap tabular-nums sm:gap-2 sm:px-3 sm:py-1 sm:text-sm ${
@@ -319,7 +330,7 @@ function ScopedFramePpeInbox({
           </div>
 
           <p className="hidden text-sm leading-snug text-slate-600 sm:block">
-            {t('frameInbox.intro')}
+            {isUnified ? tSafety('unifiedInbox.queueIntro') : t('frameInbox.intro')}
           </p>
           <p
             id={scopeNoteId}
@@ -371,49 +382,29 @@ function ScopedFramePpeInbox({
             </div>
           </div>
         )}
-        {query.isSuccess && !frames.length && (
-          !unreadOnly &&
-          !frameKey &&
-          !cameraId &&
-          typeof legacyAlertCount === 'number' &&
-          legacyAlertCount > 0 &&
-          legacyAlertsHref ? (
-            <div
-              data-testid="frame-inbox-legacy-callout"
-              className="mx-4 my-5 flex flex-col items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-4 sm:mx-5 sm:flex-row sm:items-center"
-            >
-              <div className="space-y-1">
-                <p role="status" className="text-sm font-semibold text-amber-950">
-                  {tSafety('unifiedInbox.legacyEmptyTitle', { count: legacyAlertCount })}
-                </p>
-                <p className="text-xs leading-relaxed text-amber-900/90">
-                  {tSafety('unifiedInbox.legacyEmptyBody')}
-                </p>
-              </div>
-              <Link
-                to={legacyAlertsHref}
-                data-testid="frame-inbox-open-legacy-cta"
-                className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg bg-[#0F172A] px-3.5 text-sm font-semibold whitespace-nowrap text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-              >
-                {tSafety('unifiedInbox.openLegacyAlerts', { count: legacyAlertCount })}
-              </Link>
-            </div>
-          ) : (
-            <p role="status" className="px-6 py-10 text-center text-sm text-slate-600">
-              {t('frameInbox.empty')}
-            </p>
-          )
+        {query.isSuccess && !items.length && (
+          <p role="status" className="px-6 py-10 text-center text-sm text-slate-600">
+            {t('frameInbox.empty')}
+          </p>
         )}
-
         <div>
           <FrameInboxCards
-            key={JSON.stringify([siteId, cameraId, frameKey, unreadOnly])}
+            key={JSON.stringify([
+              siteId,
+              cameraId,
+              frameKey,
+              unreadOnly,
+              alertStatus,
+              alertType,
+              revoked,
+            ])}
             client={client}
             token={token}
             scope={scope}
-            frames={frames}
+            items={items}
             cameraId={cameraId}
             frameKey={frameKey}
+            canDisplayCases={visible}
             onRefetch={() => query.refetch()}
           />
         </div>
