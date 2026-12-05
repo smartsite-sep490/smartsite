@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource, type EntityManager } from 'typeorm';
 import type { BackendEnvironment } from '../../../config/environment.js';
+import { includesAuthorityProfile } from '../../../database/migration-profile-names.js';
 import type { AiObservationEventEntity } from '../../../database/entities/ai-observation-event.entity.js';
 import { EventProcessingStatus } from '../../../database/entities/enums.js';
 import { PublicHttpException } from '../../../common/http/public-http-exception.js';
@@ -93,8 +94,7 @@ export class Mf06IngestionEnqueueService {
   private requireRetrospectiveProfile() {
     if (
       this.config.get('MF06_ENQUEUE_ENABLED', { infer: true }) !== true ||
-      this.config.get('SMARTSITE_DB_MIGRATION_PROFILE', { infer: true }) !==
-        'tracked-v17-identification-ppe-authority'
+      !includesAuthorityProfile(this.config.get('SMARTSITE_DB_MIGRATION_PROFILE', { infer: true }))
     )
       throw this.unavailable();
   }

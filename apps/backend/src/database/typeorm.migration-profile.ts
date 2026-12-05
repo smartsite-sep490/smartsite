@@ -9,6 +9,7 @@ import { TrackedCameraPpeWire1795046400011 } from './migrations/1795046400011-Tr
 import { CameraPpePolicyStorage1795046400010 } from './migrations/1795046400010-CameraPpePolicyStorage.js';
 import {
   includesMaskPolicyProfile,
+  includesAuthorityProfile,
   includesIdentificationProfile,
   includesCameraPpeWireV17,
   includesCameraPpeProfile,
@@ -64,8 +65,7 @@ export function buildMigrationOptions(
         : []),
       ...(includesCameraPpeProfile(profile) ? [CameraPpePolicyStorage1795046400010] : []),
       ...(includesCameraPpeWireV17(profile) ? [TrackedCameraPpeWire1795046400011] : []),
-      ...(includesMaskPolicyProfile(profile) ? [MaskPolicyStorage1795046400017] : []),
-      ...(profile === 'tracked-v17-identification-ppe-authority'
+      ...(includesAuthorityProfile(profile)
         ? [
             InstallAuthorityJournal1795046400012,
             InstallAuthorityCutover1795046400013,
@@ -74,6 +74,7 @@ export function buildMigrationOptions(
             Mf06RetrospectiveResult1795046400016,
           ]
         : []),
+      ...(includesMaskPolicyProfile(profile) ? [MaskPolicyStorage1795046400017] : []),
     ],
   };
 }

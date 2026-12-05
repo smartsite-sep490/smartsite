@@ -162,6 +162,15 @@ a storage/management profile: it does not install the separate MF06 authority
 journal migrations and cannot replace a qualified operational authority release.
 Existing authority installations and history are untouched.
 
+The separate opt-in `tracked-v18-identification-ppe-mask-authority` profile extends
+the complete `tracked-v17-identification-ppe-authority` inventory with the existing
+guarded Mask migration. It retains authority journal, cutover, exact event-time
+and retrospective storage; only these two complete authority profiles permit
+retrospective enqueue. The storage-only Mask profile remains distinct. Selecting
+the combined profile does not qualify a release or activate an epoch. See the
+[combined profile boundary](docs/architecture/mask-authority-profile.md) for
+capture preservation and pending release/rollover requirements.
+
 This contribution is limited to source and isolated PostgreSQL verification.
 The shared client exposes versioned methods. No authoritative per-camera Mask UI
 capability/picker is enabled. The existing grouped frame inbox supplies the Safety bell: multi-PPE findings
