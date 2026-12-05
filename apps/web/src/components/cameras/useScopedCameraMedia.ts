@@ -310,6 +310,35 @@ export function useScopedCameraMedia({
 
     const controller = new AbortController();
     controllerRef.current = controller;
+    let firstFrameTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearFirstFrameDeadline = () => {
+      clearTimeout(firstFrameTimer);
+      firstFrameTimer = undefined;
+    };
+    const armFirstFrameDeadline = () => {
+      if (firstFrameTimer !== undefined) return;
+      firstFrameTimer = setTimeout(() => {
+        firstFrameTimer = undefined;
+        if (generationRef.current !== streamGeneration || controller.signal.aborted) return;
+        inFlightDecodeGeneration++;
+        pendingFrame = null;
+        clearOverlayState();
+        clearMatchedState();
+        controller.abort();
+        if (controllerRef.current === controller) controllerRef.current = null;
+        setCommittedState({
+          scopeKey: currentScopeKey,
+          image: null,
+          frame: null,
+          overlayMetadata: null,
+          overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
+          matchedPresentation: null,
+          status: 'UNAVAILABLE',
+          error: 'Camera connection did not supply a fresh video frame.',
+          errorStatus: null,
+        });
+      }, 10000);
+    };
 
     // Decoding state machine:
     // - At most ONE decoding job is active at any time.
@@ -553,6 +582,7 @@ export function useScopedCameraMedia({
             };
           });
 
+          clearFirstFrameDeadline();
           // 6. TTL uses REMAINING capture lifetime, not flat 2000ms after decoding!
           if (stallTimerRef.current) {
             clearTimeout(stallTimerRef.current);
@@ -619,6 +649,7 @@ export function useScopedCameraMedia({
         receivedSessionId !== null &&
         receivedSessionId !== incomingFrame.sessionId
       ) {
+        armFirstFrameDeadline();
         trackedFrontier = -1n;
         if (stallTimerRef.current) {
           clearTimeout(stallTimerRef.current);
@@ -793,6 +824,7 @@ export function useScopedCameraMedia({
       overlayMetadataVersion === 2 && legacyMetadataScopeRef.current === accessScope
         ? 1
         : overlayMetadataVersion;
+    armFirstFrameDeadline();
     managementClient
       .streamCameraVideo(token, siteId, cameraId, onFrame, {
         signal: controller.signal,
@@ -810,6 +842,7 @@ export function useScopedCameraMedia({
         if (generationRef.current !== streamGeneration || controller.signal.aborted) {
           return;
         }
+        clearFirstFrameDeadline();
         inFlightDecodeGeneration++;
         pendingFrame = null;
         clearOverlayState();
@@ -840,6 +873,7 @@ export function useScopedCameraMedia({
         if (generationRef.current !== streamGeneration || controller.signal.aborted) {
           return;
         }
+        clearFirstFrameDeadline();
         inFlightDecodeGeneration++;
         pendingFrame = null;
         clearOverlayState();
@@ -948,6 +982,7 @@ export function useScopedCameraMedia({
 
     return () => {
       generation.current++;
+      clearFirstFrameDeadline();
       controller.abort();
       if (controllerRef.current === controller) {
         controllerRef.current = null;
