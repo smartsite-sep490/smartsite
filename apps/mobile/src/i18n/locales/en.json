@@ -815,6 +815,7 @@
     "workflowStatus_PENDING_REVIEW": "Awaiting review",
     "workflowStatus_NEEDS_RESUBMISSION": "Resubmission required",
     "workflowStatus_RESOLVED": "Resolved",
+    "workflowResolvedToast": "Processed successfully",
     "workflowMissing_WORKER_ACTION_REQUIRED": "You have missing attendance for {{date}}. Please submit a correction.",
     "workflowMissing_WORKER_WAITING_WORKER": "You has missing attendance for {{date}}. Waiting for the Worker to submit a correction.",
     "workflowMissing_WORKER_PENDING_REVIEW": "Your attendance correction for {{date}} is awaiting review.",

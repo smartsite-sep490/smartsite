@@ -815,6 +815,7 @@
     "workflowStatus_PENDING_REVIEW": "Chờ duyệt",
     "workflowStatus_NEEDS_RESUBMISSION": "Cần bổ sung lại",
     "workflowStatus_RESOLVED": "Đã xử lý",
+    "workflowResolvedToast": "Đã xử lý thành công",
     "workflowMissing_WORKER_ACTION_REQUIRED": "Bạn thiếu lượt vào/ra ca ngày {{date}}. Vui lòng gửi đơn bổ sung.",
     "workflowMissing_WORKER_WAITING_WORKER": "Bạn thiếu lượt vào/ra ca ngày {{date}}. Đang chờ công nhân gửi đơn bổ sung.",
     "workflowMissing_WORKER_PENDING_REVIEW": "Đơn bổ sung chấm công ca ngày {{date}} của bạn đang chờ duyệt.",
