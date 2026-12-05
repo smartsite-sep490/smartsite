@@ -768,6 +768,40 @@ export function IconDocument({ size = 20, color = colors.primary }: IconProps) {
   );
 }
 
+export function IconClipboard({ size = 20, color = colors.primary }: IconProps) {
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          width: size * 0.68,
+          height: size * 0.78,
+          borderWidth: 1.7,
+          borderColor: color,
+          borderRadius: 3,
+          alignItems: 'center',
+          paddingTop: size * 0.2,
+          gap: size * 0.1,
+        }}
+      >
+        <View
+          style={{
+            position: 'absolute',
+            top: -size * 0.1,
+            width: size * 0.34,
+            height: size * 0.22,
+            borderWidth: 1.5,
+            borderColor: color,
+            borderRadius: 3,
+            backgroundColor: '#EFF6FF',
+          }}
+        />
+        <View style={{ width: size * 0.36, height: 1.4, backgroundColor: color }} />
+        <View style={{ width: size * 0.36, height: 1.4, backgroundColor: color }} />
+      </View>
+    </View>
+  );
+}
+
 /**
  * Search Icon
  */
