@@ -25,6 +25,8 @@ function browserFixture() {
     revoked: false,
     holdRead: undefined as Promise<void> | undefined,
     onRead: undefined as (() => void) | undefined,
+    advanceFrame: false,
+    now: baseNowMs,
   };
   const frame = {
     leaseId: otherId,
@@ -61,6 +63,10 @@ function browserFixture() {
       await state.holdRead;
       if (reads > 1 && state.stopped) return null;
       if (assigned && state.replaced) return null;
+      if (assigned && state.advanceFrame) {
+        state.now = baseNowMs + 1800;
+        return { ...frame, sequence: 8, capturedAt: new Date(baseNowMs + 1400).toISOString() };
+      }
       return frame;
     },
   } as unknown as CameraBrowserUplinkService;
@@ -77,7 +83,7 @@ function browserFixture() {
     async () => {
       throw Error('AI must not be needed to draw a region');
     },
-    () => baseNowMs,
+    () => state.now ?? baseNowMs,
     uplink,
     database,
   );
@@ -91,6 +97,14 @@ test('a fresh browser capture supplies configuration before its AI generation ca
   assert.equal(image.frame.sequenceNumber, '7');
   assert.equal(image.configurationVersion, 4);
   assert.equal(image.sourceKind, 'LIVE');
+});
+
+test('a newer verified same-lease frame replaces the image that aged during authorization', async () => {
+  const f = browserFixture();
+  f.state.advanceFrame = true;
+  const image = await f.service.read('scoped-manager', siteId, cameraId);
+  assert.equal(image.frame.sequenceNumber, '8');
+  assert.equal(image.frame.capturedAt, new Date(baseNowMs + 1400).toISOString());
 });
 
 test('a stopped or replaced browser capture cannot release an earlier configuration image', async () => {

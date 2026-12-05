@@ -134,19 +134,21 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
         camera.externalId,
       );
       if (browserFrame) {
-        const fresh = browserFrame;
-        if (!fresh || controller.signal.aborted) return unavailable();
+        if (controller.signal.aborted) return unavailable();
         await this.authorize(token, siteId);
         const current = await this.camera(siteId, cameraId);
         await this.authorize(token, siteId);
         const currentFrame = await this.browserUplink!.readFreshFrame(siteId, cameraId, {
-          leaseId: fresh.leaseId,
-          afterSequence: fresh.sequence - 1,
+          leaseId: browserFrame.leaseId,
+          afterSequence: browserFrame.sequence - 1,
         });
         await this.authorize(token, siteId);
         if (controller.signal.aborted || current.externalId !== camera.externalId || !currentFrame)
           return unavailable();
         if (current.configurationVersion !== camera.configurationVersion) conflict();
+        // Authorization may span another upload. Return the verified latest pixels
+        // from this same capture rather than expiring the older initial snapshot.
+        const fresh = currentFrame;
         const now = this.clock();
         const captured = Date.parse(fresh.capturedAt);
         if (!Number.isFinite(now) || now - captured >= 2000 || captured - now > 1000)
