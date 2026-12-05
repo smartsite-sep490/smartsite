@@ -4,13 +4,20 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { useTranslation } from 'react-i18next';
 import {
   ApiError,
-  type SavedPpePolicy,
+  type SavedPpePolicyV21 as SavedPpePolicy,
   type SmartSiteManagementClient,
 } from '@smartsite/api-client';
 import { parseCameraObservationZones } from '@smartsite/contracts/camera-observation-zones';
-import { parseCameraPpePolicy } from '@smartsite/contracts/camera-ppe-policy';
+import {
+  parseCameraPpePolicyV21 as parseCameraPpePolicy,
+  type CameraPolicyPpeItemV21 as PpeItem,
+} from '@smartsite/contracts/camera-ppe-policy-v21';
+import {
+  parseCameraPpePolicy as parseLegacyCameraPolicy,
+  parseRegionPpePolicy as parseLegacyRegionPolicy,
+} from '@smartsite/contracts/camera-ppe-policy';
 import type { CameraResponse } from '@smartsite/contracts/management';
-import { PPE_FAMILY_CATALOG, type PpeItem } from '@smartsite/contracts/ppe-items';
+import { PPE_FAMILY_CATALOG } from '@smartsite/contracts/ppe-items';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { CAMERA_BUTTON_STYLES, CAMERA_FIELD_STYLES } from './camera-dialog-styles';
 import {
@@ -55,7 +62,18 @@ type Client = Pick<
   | 'updateRegionPpePolicy'
   | 'activateRegionWithPpePolicy'
 > &
-  Partial<Pick<SmartSiteManagementClient, 'listZones' | 'getCameraObservationZones'>>;
+  Partial<
+    Pick<
+      SmartSiteManagementClient,
+      | 'listZones'
+      | 'getCameraObservationZones'
+      | 'readSavedPpePolicyV21'
+      | 'initializePpePolicyV21'
+      | 'updateCameraPpePolicyV21'
+      | 'updateRegionPpePolicyV21'
+      | 'activateRegionWithPpePolicyV21'
+    >
+  >;
 
 export interface CameraPpeContext {
   client: Client;
@@ -95,6 +113,7 @@ export function PolicyFields({
   label,
   readOnly = false,
   scopeKey,
+  allowMask = false,
 }: {
   value: PpePolicyDraft;
   onChange: (draft: PpePolicyDraft) => void;
@@ -102,7 +121,14 @@ export function PolicyFields({
   label: string;
   readOnly?: boolean;
   scopeKey?: string;
+  allowMask?: boolean;
 }) {
+  const selectableCatalog: readonly { item: PpeItem }[] = allowMask
+    ? [...SELECTABLE_PPE_CATALOG, { item: 'MASK' }]
+    : SELECTABLE_PPE_CATALOG;
+  const nonSelectableCatalog = NON_SELECTABLE_PPE_CATALOG.filter(
+    (entry) => !allowMask || entry.item !== 'MASK',
+  );
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const fieldId = useId();
   const readinessGuidanceId = `${fieldId}-readiness-guidance`;
@@ -196,7 +222,7 @@ export function PolicyFields({
             aria-describedby={explicitGroupDescribedBy}
             className="flex flex-wrap gap-1.5 min-w-0"
           >
-            {SELECTABLE_PPE_CATALOG.map(({ item }) => {
+            {selectableCatalog.map(({ item }) => {
               const isCore = isCoreBaselinePpeItem(item);
               const itemBadgeId = `${fieldId}-badge-${item.toLowerCase()}`;
               const itemDescribedBy = [
@@ -268,7 +294,7 @@ export function PolicyFields({
               {t('cameraPpe.validationExplicitEmpty')}
             </p>
           )}
-          {NON_SELECTABLE_PPE_CATALOG.length > 0 && (
+          {nonSelectableCatalog.length > 0 && (
             <details
               data-testid="ppe-catalog-not-selectable"
               className="group min-w-0 rounded-lg border border-dashed border-slate-300 bg-slate-50/70 px-3 py-2 text-xs text-slate-600"
@@ -276,11 +302,11 @@ export function PolicyFields({
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium text-slate-700 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
                 <span className="min-w-0 break-words">
                   {t('cameraPpe.catalogUnsupportedSummary', {
-                    unsupportedCount: NON_SELECTABLE_PPE_CATALOG.length,
+                    unsupportedCount: nonSelectableCatalog.length,
                     totalCount: PPE_FAMILY_CATALOG.length,
-                    names: NON_SELECTABLE_PPE_CATALOG.map((entry) =>
-                      t(PPE_FAMILY_LABEL_KEY[entry.item]),
-                    ).join(', '),
+                    names: nonSelectableCatalog
+                      .map((entry) => t(PPE_FAMILY_LABEL_KEY[entry.item]))
+                      .join(', '),
                   })}
                 </span>
                 <span
@@ -292,7 +318,7 @@ export function PolicyFields({
               </summary>
               <div className="mt-2 space-y-2 border-t border-slate-200/80 pt-2">
                 <ul className="space-y-1.5">
-                  {NON_SELECTABLE_PPE_CATALOG.map((entry) => (
+                  {nonSelectableCatalog.map((entry) => (
                     <li
                       key={entry.item}
                       data-ppe-family={entry.item}
@@ -324,8 +350,8 @@ export function PolicyFields({
                 >
                   {t('cameraPpe.catalogBoundaryNote', {
                     totalCount: PPE_FAMILY_CATALOG.length,
-                    selectableCount: SELECTABLE_PPE_CATALOG.length,
-                    unsupportedCount: NON_SELECTABLE_PPE_CATALOG.length,
+                    selectableCount: selectableCatalog.length,
+                    unsupportedCount: nonSelectableCatalog.length,
                   })}
                 </p>
               </div>
@@ -481,6 +507,13 @@ function PolicyEditor({
     [context.setupKey, cameraId],
   );
   const args = [token, siteId, cameraId] as const;
+  const expanded = Boolean(
+    client.readSavedPpePolicyV21 &&
+    client.initializePpePolicyV21 &&
+    client.updateCameraPpePolicyV21 &&
+    client.updateRegionPpePolicyV21 &&
+    client.activateRegionWithPpePolicyV21,
+  );
   const [regionId, setRegionId] = useState('');
   const [draft, setDraft] = useState<PpePolicyDraft>();
   const [bindings, setBindings] = useState<Record<string, PpePolicyDraft>>({});
@@ -497,7 +530,13 @@ function PolicyEditor({
 
   const camera = useQuery({
     queryKey: [...key, 'camera'],
-    queryFn: ({ signal }) => client.readSavedPpePolicy(...args, null, { signal }),
+    queryFn: async ({ signal }) => {
+      if (expanded) {
+        const saved = await client.readSavedPpePolicyV21!(...args, null, { signal });
+        if (saved.policy !== null) return { ...saved, expanded: true };
+      }
+      return { ...(await client.readSavedPpePolicy(...args, null, { signal })), expanded: false };
+    },
     enabled: !isScopeDenied,
     retry: false,
   });
@@ -668,10 +707,12 @@ function PolicyEditor({
   );
   const regionPolicyQueries = useQueries({
     queries: regionRows.map((row) => ({
-      queryKey: [...key, 'region', row.id],
+      queryKey: [...key, 'region', row.id, camera.data?.expanded ? '2.1.0' : '2.0.0'],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        client.readSavedPpePolicy(...args, row.id, { signal }),
-      enabled: Boolean(!isScopeDenied && regions.data),
+        camera.data?.expanded
+          ? client.readSavedPpePolicyV21!(...args, row.id, { signal })
+          : client.readSavedPpePolicy(...args, row.id, { signal }),
+      enabled: Boolean(!isScopeDenied && regions.data && (!expanded || camera.data)),
       retry: false,
     })),
   });
@@ -723,6 +764,21 @@ function PolicyEditor({
     policy: parsePolicyDraft(bindings[row.id] ?? empty),
   }));
 
+  const requestsMask = (candidate: ReturnType<typeof parsePolicyDraft> | undefined) =>
+    candidate?.mode === 'EXPLICIT' && candidate.requiredPpe.includes('MASK');
+  const needsMask =
+    requestsMask(policy) || (initial && choices.some((choice) => requestsMask(choice.policy)));
+  const upgrading =
+    expanded &&
+    needsMask &&
+    !camera.data?.expanded &&
+    !initial &&
+    (!regionId || selected?.isActive);
+  const upgradeBindings = active.map((row) => ({
+    regionId: row.id,
+    policy: row.id === regionId ? policy : regionQueryById.get(row.id)?.data?.policy,
+  }));
+
   const submit = ({
     commandId,
     expectedConfigurationVersion,
@@ -732,18 +788,49 @@ function PolicyEditor({
   }) => {
     if (!saved || !policy) throw new Error('Invalid policy');
     const input = { commandId, expectedConfigurationVersion, policy };
+    if (expanded && ((initial && needsMask) || upgrading)) {
+      const cameraPolicy = regionId
+        ? parseSavedCameraPolicy(camera.data)
+        : parseCameraPpePolicy(policy);
+      const retained = initial ? choices : upgradeBindings;
+      if (!cameraPolicy || retained.some((choice) => !choice.policy))
+        throw new Error('PPE policies are unavailable');
+      return client.initializePpePolicyV21!(...args, {
+        commandId,
+        expectedConfigurationVersion,
+        policy: cameraPolicy,
+        regionPolicies: retained.flatMap((choice) =>
+          choice.policy ? [{ regionId: choice.regionId, policy: choice.policy }] : [],
+        ),
+      });
+    }
+    if (camera.data?.expanded) {
+      if (regionId)
+        return selected?.isActive
+          ? client.updateRegionPpePolicyV21!(...args, regionId, input)
+          : client.activateRegionWithPpePolicyV21!(...args, regionId, input);
+      if (policy.mode === 'INHERIT') throw new Error('Invalid camera policy');
+      return client.updateCameraPpePolicyV21!(...args, { ...input, policy });
+    }
+    const legacyPolicy = parseLegacyRegionPolicy(policy);
+    if (!legacyPolicy) throw new Error('Invalid legacy policy');
+    const legacyInput = { ...input, policy: legacyPolicy };
     if (regionId) {
       return selected?.isActive
-        ? client.updateRegionPpePolicy(...args, regionId, input)
-        : client.activateRegionWithPpePolicy(...args, regionId, input);
+        ? client.updateRegionPpePolicy(...args, regionId, legacyInput)
+        : client.activateRegionWithPpePolicy(...args, regionId, legacyInput);
     }
     if (policy.mode === 'INHERIT') throw new Error('Invalid camera policy');
-    const cameraInput = { ...input, policy };
+    const legacyCameraPolicy = parseLegacyCameraPolicy(policy);
+    if (!legacyCameraPolicy) throw new Error('Invalid camera policy');
+    const cameraInput = { ...input, policy: legacyCameraPolicy };
     return initial
       ? client.initializePpePolicy(...args, {
           ...cameraInput,
           regionPolicies: choices.flatMap((choice) =>
-            choice.policy ? [{ regionId: choice.regionId, policy: choice.policy }] : [],
+            choice.policy && parseLegacyRegionPolicy(choice.policy)
+              ? [{ regionId: choice.regionId, policy: parseLegacyRegionPolicy(choice.policy)! }]
+              : [],
           ),
         })
       : client.updateCameraPpePolicy(...args, cameraInput);
@@ -1154,6 +1241,10 @@ function PolicyEditor({
                   }
                   value={value}
                   onChange={changeDraft}
+                  allowMask={
+                    expanded &&
+                    (!regionId || Boolean(selected?.isActive) || Boolean(camera.data?.expanded))
+                  }
                   allowInherit={Boolean(regionId)}
                   readOnly={!canWrite}
                 />
@@ -1178,6 +1269,7 @@ function PolicyEditor({
                       <div key={row.id} className="grid gap-2">
                         <PolicyFields
                           label={formatScopedRegionLabel(row, regionIndexById.get(row.id) ?? 1)}
+                          allowMask={expanded}
                           allowInherit
                           value={draftEntry}
                           onChange={(next) => {
@@ -1197,6 +1289,7 @@ function PolicyEditor({
                       disabled={
                         !policy ||
                         (initial && choices.some((choice) => !choice.policy)) ||
+                        (upgrading && upgradeBindings.some((choice) => !choice.policy)) ||
                         (Boolean(regionId) && !selected)
                       }
                       onClick={() => {
