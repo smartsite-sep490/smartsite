@@ -1351,6 +1351,52 @@ test('PostgreSQL 5433 source-ownership mutual exclusion: physical binding reject
       createHash('sha256').update(makeJpeg(0x55)).digest('hex'),
     );
 
+    // A retained lease can outlive the latest JPEG's strict freshness window.
+    // Deliver the next normal upload after the real status query observes that gap.
+    await db.query(
+      "UPDATE camera_browser_uplink_frame SET captured_at=clock_timestamp()-interval '3 seconds' WHERE camera_id=$1",
+      [camBrowser],
+    );
+    const arrivingCapture = {
+      isEnabled: () => uplink.isEnabled(),
+      readFreshFrame: uplink.readFreshFrame.bind(uplink),
+      status: async () => {
+        const current = await uplink.status('tok', siteId, camBrowser);
+        await uplink.uploadFrame(
+          'tok',
+          siteId,
+          camBrowser,
+          {
+            contentType: 'image/jpeg',
+            leaseId: lease.leaseId,
+            sequence: '2',
+            capturedAt: new Date().toISOString(),
+            width: '640',
+            height: '480',
+          },
+          makeJpeg(0x56),
+        );
+        return current;
+      },
+    } as unknown as CameraBrowserUplinkService;
+    const awaitedImage = new CameraConfigurationImageService(
+      config,
+      auth,
+      cameraConfig,
+      async () => {
+        throw new Error('Initial browser configuration must not require AI');
+      },
+      Date.now,
+      arrivingCapture,
+      db,
+    );
+    const nextImage = await awaitedImage.read('tok', siteId, camBrowser);
+    assert.equal(nextImage.frame.sequenceNumber, '2');
+    assert.equal(
+      nextImage.frame.imageSha256,
+      createHash('sha256').update(makeJpeg(0x56)).digest('hex'),
+    );
+
     let remoteCalls = 0;
     const blockedFetcher = (async () => {
       remoteCalls++;
