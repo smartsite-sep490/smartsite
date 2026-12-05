@@ -540,7 +540,7 @@ describe('source-specific camera setup', () => {
 
       await i18n.changeLanguage('vi');
       await waitFor(() => {
-        expect(screen.getByRole('radio', { name: /Camera USB đã kết nối/i })).toBeTruthy();
+        expect(screen.getByRole('radio', { name: /Camera USB tại công trường/i })).toBeTruthy();
         expect(screen.getByRole('status').textContent).toMatch(/webcam0/i);
         expect(screen.getByRole('status').textContent).toMatch(/không phải máy bạn đang xem/i);
       });
@@ -583,7 +583,9 @@ describe('source-specific camera setup', () => {
       await user.click(unavailTestBtn);
       expect(probe).not.toHaveBeenCalled();
       await user.click(
-        screen.getByRole('radio', { name: /USB camera connected at site|Camera USB đã kết nối/i }),
+        screen.getByRole('radio', {
+          name: /USB camera connected at site|Camera USB tại công trường/i,
+        }),
       );
 
       // Refreshing to a mix of 1 usable + 1 unavailable sibling auto-binds the usable host in primary flow and allows inspecting the unavailable sibling inside Connection details
@@ -1782,6 +1784,17 @@ describe('source-specific camera setup', () => {
 
       const view = render(renderCam('cam-tapo-1', 'CameraTapoDemo'));
       await screen.findByTestId('browser-uplink-start-btn');
+      expect(
+        within(screen.getByTestId('camera-source-group-live')).getByRole('radio', {
+          name: /This browser camera/i,
+        }),
+      ).toBeTruthy();
+      expect(
+        within(screen.getByTestId('camera-source-group-secondary')).queryByRole('radio', {
+          name: /This browser camera/i,
+        }),
+      ).toBeNull();
+      expect(browserUplinkClient.start).not.toHaveBeenCalled();
 
       // 1) No host configured (empty) -> RTSP shows prerequisite gate AND all 3 RTSP fields with disabled Test button
       await user.click(screen.getByRole('radio', { name: /IP camera \/ RTSP/i }));

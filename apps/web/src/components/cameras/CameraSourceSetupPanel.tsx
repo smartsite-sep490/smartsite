@@ -677,6 +677,7 @@ function SourceWorkspace({
     option: CameraSourceKind | 'BROWSER',
     secondary = false,
     badgeKey?:
+      | 'cameraSource.statusChecking'
       | 'cameraSource.badgeUnavailable'
       | 'cameraSource.badgeBrowserReady'
       | 'cameraSource.badgeReplay',
@@ -729,9 +730,11 @@ function SourceWorkspace({
           </span>
           <span className="block text-xs leading-snug text-slate-600">
             {t(
-              option === 'BROWSER' && browserUplinkSupported
-                ? 'cameraSource.BROWSERReadyHelp'
-                : `cameraSource.${option}Help`,
+              option === 'BROWSER' && browserUplinkStatus.isPending
+                ? 'cameraSource.loading'
+                : option === 'BROWSER' && browserUplinkSupported
+                  ? 'cameraSource.BROWSERReadyHelp'
+                  : `cameraSource.${option}Help`,
             )}
           </span>
         </span>
@@ -1113,8 +1116,17 @@ function SourceWorkspace({
                   {t('cameraSource.groupLive')}
                 </p>
                 <div className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {renderSourceOption('WEBCAM')}
+                  {renderSourceOption(
+                    'BROWSER',
+                    !browserUplinkSupported,
+                    browserUplinkStatus.isPending
+                      ? 'cameraSource.statusChecking'
+                      : browserUplinkSupported
+                        ? 'cameraSource.badgeBrowserReady'
+                        : 'cameraSource.badgeUnavailable',
+                  )}
                   {renderSourceOption('RTSP')}
+                  {renderSourceOption('WEBCAM')}
                 </div>
               </div>
               <div data-testid="camera-source-group-secondary" className="space-y-1">
@@ -1122,13 +1134,6 @@ function SourceWorkspace({
                   {t('cameraSource.groupSecondary')}
                 </p>
                 <div className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {renderSourceOption(
-                    'BROWSER',
-                    !browserUplinkSupported,
-                    browserUplinkSupported
-                      ? 'cameraSource.badgeBrowserReady'
-                      : 'cameraSource.badgeUnavailable',
-                  )}
                   {renderSourceOption('VIDEO', true, 'cameraSource.badgeReplay')}
                 </div>
               </div>

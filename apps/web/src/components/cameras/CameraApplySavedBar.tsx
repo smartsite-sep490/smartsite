@@ -60,6 +60,9 @@ function CameraApplySavedBarView({
   const hostSelectId = useId();
   const appStatus = useCameraApplicationStatus(camera, statusContext);
   const isWorkerLoadedCurrent = appStatus.effectiveState === 'LOADED';
+  const needsSetup = Boolean(
+    appStatus.verifiedPayload && appStatus.effectiveReasonCode === 'CONFIGURATION_NOT_ISSUED',
+  );
 
   const {
     hosts,
@@ -157,21 +160,31 @@ function CameraApplySavedBarView({
               </div>
             </details>
           )}
-          <button
-            type="button"
-            data-testid="camera-sticky-apply-btn"
-            className="inline-flex min-h-8 items-center justify-center rounded-lg border border-teal-700/30 bg-white px-3 py-1 text-xs font-semibold text-teal-900 transition-colors hover:border-teal-700/60 hover:bg-teal-50/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-            disabled={!supportsResumeOnSelected || blocked || resuming.isSuccess}
-            onClick={triggerResume}
-          >
-            {t(
-              getCameraResumeButtonCopyKey({
-                isPending: resuming.isPending,
-                knownConflict: resumeKnownConflict,
-                isError: resuming.isError,
-              }),
-            )}
-          </button>
+          {needsSetup ? (
+            <p
+              role="status"
+              data-testid="camera-setup-incomplete-guidance"
+              className="max-w-sm text-xs font-medium text-amber-900"
+            >
+              {t('cameraSource.completeSetupFirst')}
+            </p>
+          ) : (
+            <button
+              type="button"
+              data-testid="camera-sticky-apply-btn"
+              className="inline-flex min-h-8 items-center justify-center rounded-lg border border-teal-700/30 bg-white px-3 py-1 text-xs font-semibold text-teal-900 transition-colors hover:border-teal-700/60 hover:bg-teal-50/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+              disabled={!supportsResumeOnSelected || blocked || resuming.isSuccess}
+              onClick={triggerResume}
+            >
+              {t(
+                getCameraResumeButtonCopyKey({
+                  isPending: resuming.isPending,
+                  knownConflict: resumeKnownConflict,
+                  isError: resuming.isError,
+                }),
+              )}
+            </button>
+          )}
         </div>
       </div>
       {resuming.isSuccess && (
