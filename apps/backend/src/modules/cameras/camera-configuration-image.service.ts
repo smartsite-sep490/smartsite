@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { HttpStatus, Inject, Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource, type EntityManager } from 'typeorm';
@@ -123,9 +124,21 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
       // A browser capture owns its raw pixels independently of AI readiness. Initial
       // region configuration must not depend on a worker that needs that configuration.
       // readFreshFrame verifies the active scoped capture owner and excludes physical owners.
-      const browserFrame = this.browserUplink?.isEnabled()
+      let browserFrame = this.browserUplink?.isEnabled()
         ? await this.browserUplink.readFreshFrame(siteId, cameraId)
         : null;
+      if (!browserFrame && this.browserUplink?.isEnabled()) {
+        const capture = await this.browserUplink.status(token, siteId, cameraId);
+        if (capture.supported && capture.state === 'ACTIVE') {
+          // HTTP fallback uploads may straddle the strict freshness window.
+          // Briefly await new pixels; never extend the age of the previous image.
+          for (let attempt = 0; attempt < 4 && !browserFrame; attempt++) {
+            await delay(200, undefined, { signal: controller.signal });
+            await this.authorize(token, siteId);
+            browserFrame = await this.browserUplink.readFreshFrame(siteId, cameraId);
+          }
+        }
+      }
       const resolved = await resolveCameraUpstreamSource(
         this.config,
         this.database,
