@@ -71,6 +71,30 @@ export async function readCameraApplicationStatus(
       };
       if (camera.status !== CameraStatus.ACTIVE) return set('STALE', 'CAMERA_INACTIVE');
       if (futureReceipt) return set('STALE', 'APPLICATION_RECEIPT_CLOCK_SKEW');
+      let bundle;
+      // Setup must issue a configuration before automatic worker enrollment can succeed.
+      // A missing/retired worker must not hide the user's remaining setup step.
+      if (view) {
+        try {
+          const [issued] = await manager.query(
+            `SELECT to_jsonb(h)->>'schema_version' AS version FROM camera_configuration_bundle h
+           WHERE camera_id=$1 AND site_id=$2 AND configuration_version=$3`,
+            [cameraId, siteId, camera.configurationVersion],
+          );
+          bundle =
+            issued?.version === '2.1.0'
+              ? await readCurrentCameraPolicyBundle(manager, cameraId, '2.1.0')
+              : issued?.version === '2.0.0'
+                ? await readCurrentCameraPolicyBundle(manager, cameraId)
+                : await readIssuedCameraBundleInTransaction(manager, cameraId);
+        } catch (error) {
+          if (error instanceof PublicHttpException && error.getStatus() === 409) {
+            viewValidity = 'NEEDS_REVALIDATION';
+            return set('PENDING', 'CONFIGURATION_NOT_ISSUED');
+          }
+          throw error;
+        }
+      }
       if (!generation) return set('UNCONFIRMED', 'NO_WORKER_GENERATION');
       if (
         !generation.isCurrent ||
@@ -81,26 +105,7 @@ export async function readCameraApplicationStatus(
       )
         return set('STALE', 'WORKER_GENERATION_STALE');
       if (!view) return set('STALE', 'VIEW_UNAVAILABLE');
-      let bundle;
-      try {
-        const [issued] = await manager.query(
-          `SELECT to_jsonb(h)->>'schema_version' AS version FROM camera_configuration_bundle h
-           WHERE camera_id=$1 AND site_id=$2 AND configuration_version=$3`,
-          [cameraId, siteId, camera.configurationVersion],
-        );
-        bundle =
-          issued?.version === '2.1.0'
-            ? await readCurrentCameraPolicyBundle(manager, cameraId, '2.1.0')
-            : issued?.version === '2.0.0'
-              ? await readCurrentCameraPolicyBundle(manager, cameraId)
-              : await readIssuedCameraBundleInTransaction(manager, cameraId);
-      } catch (error) {
-        if (error instanceof PublicHttpException && error.getStatus() === 409) {
-          viewValidity = 'NEEDS_REVALIDATION';
-          return set('PENDING', 'CONFIGURATION_NOT_ISSUED');
-        }
-        throw error;
-      }
+      if (!bundle) throw new Error('Camera configuration is unavailable');
       if (!receipt) return set('UNCONFIRMED', 'NO_APPLICATION_RECEIPT');
       if (
         receipt.streamSessionId !== generation.streamSessionId ||
