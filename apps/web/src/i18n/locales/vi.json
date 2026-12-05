@@ -588,6 +588,7 @@
   "auth.changePassword.signOut": "Đăng xuất và quay lại đăng nhập",
   "auth.changePassword.unauthorized": "Mật khẩu hiện tại không đúng hoặc phiên đăng nhập đã hết hạn. Vui lòng thử lại hoặc đăng xuất và đăng nhập lại.",
   "auth.loadingAccount": "Đang tải thông tin tài khoản…",
+  "auth.preparingWorkspace": "Đang chuẩn bị không gian làm việc của bạn…",
   "auth.loadAccountError": "Không thể tải thông tin tài khoản.",
   "auth.restoreError": "Không thể khôi phục phiên đăng nhập.",
   "auth.restoreErrorDesc": "Máy chủ có thể tạm thời không khả dụng hoặc đang nhận quá nhiều yêu cầu. Vui lòng đợi một lúc rồi thử lại.",

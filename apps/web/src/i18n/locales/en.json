@@ -588,6 +588,7 @@
   "auth.changePassword.signOut": "Sign out and return to login",
   "auth.changePassword.unauthorized": "Your current password is incorrect or your session has expired. Try again or sign out and sign in again.",
   "auth.loadingAccount": "Loading your account…",
+  "auth.preparingWorkspace": "Preparing your workspace…",
   "auth.loadAccountError": "Could not load your account.",
   "auth.restoreError": "Could not restore your session.",
   "auth.restoreErrorDesc": "The server may be temporarily unavailable or receiving too many requests. Wait a moment, then try again.",
