@@ -16,9 +16,10 @@ import {
   validAssignments,
   validTemporaryPassword,
 } from './account-utils';
-import { IconAlertTriangle } from '../../components/icons';
+import { IconAlertTriangle, IconPlus } from '../../components/icons';
 import { Button } from '../../components/ui/Button';
 import { Dialog } from '../../components/ui/Dialog';
+import { toast } from '../../components/ui/toast-manager';
 
 export type AccountEditorAction =
   { mode: 'create' } | { mode: 'roles' | 'password' | 'status'; account: AccountResponse };
@@ -53,6 +54,7 @@ export function AccountEditor({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [validation, setValidation] = useState<string | null>(null);
+  const [pendingRemoveIndex, setPendingRemoveIndex] = useState<number | null>(null);
   const [assignments, setAssignments] = useState<ProvisionableRoleAssignment[]>(
     () =>
       account?.roleAssignments.map(({ role, siteId }) => ({ role, siteId })) ?? [
@@ -63,7 +65,10 @@ export function AccountEditor({
     account?.id === actorId && (action.mode === 'roles' || action.mode === 'password');
   const mutation = useMutation({
     gcTime: 0,
-    mutationFn: async () => {
+    mutationFn: async (input?: {
+      assignments: ProvisionableRoleAssignment[];
+      removed: boolean;
+    }) => {
       if (action.mode === 'create')
         return client.createUser(token, {
           username: username.trim().toLowerCase(),
@@ -72,14 +77,40 @@ export function AccountEditor({
           roleAssignments: assignments,
         });
       if (action.mode === 'roles')
-        return client.replaceUserRoleAssignments(token, action.account.id, assignments);
+        return client.replaceUserRoleAssignments(
+          token,
+          action.account.id,
+          input?.assignments ?? assignments,
+        );
       if (action.mode === 'password')
         return client.resetUserPassword(token, action.account.id, password);
       return client.setUserActive(token, action.account.id, !action.account.isActive);
     },
-    onSuccess: () => {
+    onSuccess: (_result, input) => {
+      const successKey =
+        action.mode === 'create'
+          ? 'accounts.created'
+          : action.mode === 'roles'
+            ? input?.removed
+              ? 'accounts.roleRemoved'
+              : 'accounts.rolesUpdated'
+            : action.mode === 'password'
+              ? 'accounts.passwordReset'
+              : action.account.isActive
+                ? 'accounts.disabled'
+                : 'accounts.enabled';
+      toast.add({ title: t(successKey), type: 'success', timeout: 5000 });
       setPassword('');
       onSaved(selfSessionRevoked);
+    },
+    onError: (error) => {
+      setPendingRemoveIndex(null);
+      toast.add({
+        title: t(accountErrorKey(error)),
+        type: 'error',
+        timeout: 8000,
+        priority: 'high',
+      });
     },
   });
 
@@ -115,7 +146,7 @@ export function AccountEditor({
     <Dialog
       open
       title={title}
-      maxWidth="xl"
+      maxWidth={editingRoles ? '4xl' : 'xl'}
       description={account ? `${account.displayName} · ${account.username}` : undefined}
       onClose={() => {
         if (!mutation.isPending) onClose();
@@ -206,18 +237,16 @@ export function AccountEditor({
 
           {/* Roles Editor */}
           {editingRoles && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                <div>
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
-                    {t('accounts.roles')}
-                  </h3>
-                  <p className="text-[11px] text-slate-500 mt-0.5">{t('accounts.scopeHint')}</p>
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="min-w-0 flex-1 basis-64">
+                  <h3 className="text-sm font-bold text-slate-900">{t('accounts.roles')}</h3>
                 </div>
                 <Button
                   variant="outline"
                   type="button"
-                  className="min-h-10"
+                  className="min-h-10 shrink-0 whitespace-nowrap"
+                  leftIcon={<IconPlus className="h-4 w-4" />}
                   onClick={() =>
                     setAssignments((rows) => [
                       ...rows,
@@ -229,13 +258,13 @@ export function AccountEditor({
                 </Button>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 {assignments.map((assignment, index) => (
                   <div
                     key={index}
-                    className="grid grid-cols-1 items-end gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 md:grid-cols-[1fr_1fr_auto]"
+                    className="grid grid-cols-1 gap-x-5 gap-y-4 rounded-2xl border border-slate-200 bg-slate-50/50 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:p-5"
                   >
-                    <label className="space-y-1 text-xs font-bold text-slate-700">
+                    <label className="min-w-0 space-y-2 text-xs font-semibold text-slate-600">
                       <span>{t('accounts.roleNumber', { number: index + 1 })}</span>
                       <SmartNativeSelect
                         aria-label={t('accounts.roleNumber', { number: index + 1 })}
@@ -267,7 +296,7 @@ export function AccountEditor({
                         ))}
                       </SmartNativeSelect>
                     </label>
-                    <label className="space-y-1 text-xs font-bold text-slate-700">
+                    <label className="min-w-0 space-y-2 text-xs font-semibold text-slate-600">
                       <span>{t('accounts.siteNumber', { number: index + 1 })}</span>
                       <SmartNativeSelect
                         aria-label={t('accounts.siteNumber', { number: index + 1 })}
@@ -305,13 +334,14 @@ export function AccountEditor({
                         ))}
                       </SmartNativeSelect>
                     </label>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200/70 pt-3 sm:col-span-2">
                       {(assignment.role === 'SAFETY_OFFICER' ||
                         assignment.role === 'SECURITY_OFFICER') && (
                         <Button
-                          variant="outline"
+                          variant="ghost"
                           type="button"
-                          className="min-h-10"
+                          className="min-h-10 whitespace-nowrap"
+                          leftIcon={<IconPlus className="h-3.5 w-3.5" />}
                           aria-label={t('accounts.addSiteForRole', { number: index + 1 })}
                           onClick={() =>
                             setAssignments((rows) => [
@@ -324,12 +354,12 @@ export function AccountEditor({
                         </Button>
                       )}
                       <Button
-                        variant="outline"
+                        variant="destructive"
                         type="button"
-                        className="min-h-10"
+                        className="min-h-10 whitespace-nowrap"
                         disabled={assignments.length === 1}
                         aria-label={t('accounts.removeRoleNumber', { number: index + 1 })}
-                        onClick={() => setAssignments((rows) => rows.filter((_, i) => i !== index))}
+                        onClick={() => setPendingRemoveIndex(index)}
                       >
                         {t('accounts.removeRole')}
                       </Button>
@@ -337,13 +367,6 @@ export function AccountEditor({
                   </div>
                 ))}
               </div>
-
-              <p className="text-xs text-slate-600">{t('accounts.representativeHint')}</p>
-              {action.mode === 'roles' && (
-                <p className="text-xs text-amber-800 bg-amber-50 p-2.5 rounded-lg border border-amber-200">
-                  {t('accounts.rolesHint')}
-                </p>
-              )}
             </div>
           )}
 
@@ -398,6 +421,73 @@ export function AccountEditor({
           </div>
         </fieldset>
       </form>
+      {pendingRemoveIndex !== null &&
+        (() => {
+          const target = assignments[pendingRemoveIndex];
+          if (!target) return null;
+          const matchedSite = sites.find((site) => site.id === target.siteId);
+          const siteLabel =
+            target.role === 'ADMIN'
+              ? t('accounts.global')
+              : matchedSite
+                ? `${matchedSite.name} (${matchedSite.code})`
+                : target.siteId || t('accounts.selectSite');
+          return (
+            <Dialog
+              open
+              maxWidth="sm"
+              title={t('accounts.confirmRemoveRoleTitle')}
+              onClose={() => {
+                if (!mutation.isPending) setPendingRemoveIndex(null);
+              }}
+            >
+              <div className="space-y-4">
+                <p className="text-xs leading-relaxed text-slate-600">
+                  {t('accounts.confirmRemoveRoleBody', {
+                    role: t(`accounts.role.${target.role}`),
+                    site: siteLabel,
+                  })}
+                </p>
+                <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-3">
+                  <Button
+                    variant="outline"
+                    type="button"
+                    className="min-h-10"
+                    disabled={mutation.isPending}
+                    onClick={() => setPendingRemoveIndex(null)}
+                  >
+                    {t('accounts.cancel')}
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    type="button"
+                    className="min-h-10"
+                    disabled={mutation.isPending || !sitesReady}
+                    isLoading={mutation.isPending}
+                    onClick={() => {
+                      if (mutation.isPending) return;
+                      const remaining = assignments.filter((_, i) => i !== pendingRemoveIndex);
+                      if (action.mode === 'create') {
+                        setAssignments(remaining);
+                        setPendingRemoveIndex(null);
+                        return;
+                      }
+                      if (!validAssignments(remaining)) {
+                        setValidation('accounts.invalidRoles');
+                        setPendingRemoveIndex(null);
+                        return;
+                      }
+                      setValidation(null);
+                      mutation.mutate({ assignments: remaining, removed: true });
+                    }}
+                  >
+                    {t('accounts.confirmRemoveRole')}
+                  </Button>
+                </div>
+              </div>
+            </Dialog>
+          );
+        })()}
     </Dialog>
   );
 }

@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  parseCameraOverlayV2Frame,
+  type CameraMediaFrame,
+  type CameraOverlayV2Frame,
+} from '@smartsite/contracts/camera-preview';
+import * as bufferApi from '../src/modules/cameras/camera-v2-pair-buffer.js';
+
+const now = Date.parse('2026-12-05T00:00:00Z');
+const session = '11111111-1111-4111-8111-111111111111';
+const raw = (seq: number): CameraMediaFrame => ({
+  type: 'media-frame',
+  mediaVersion: 1,
+  cameraExternalId: 'cam-1',
+  sessionId: session,
+  sequenceNumber: String(seq),
+  capturedAt: new Date(now + seq).toISOString(),
+  width: 640,
+  height: 360,
+  imageDataUrl: 'data:image/jpeg;base64,/9j/2Q==',
+});
+const tracked = (seq: number): CameraOverlayV2Frame => ({
+  type: 'overlay-metadata',
+  overlayVersion: 2,
+  overlayStage: 'TRACKED_ANALYSIS',
+  sourceKind: 'LIVE',
+  cameraExternalId: 'cam-1',
+  sessionId: session,
+  sequenceNumber: String(seq),
+  capturedAt: raw(seq).capturedAt,
+  width: 1280,
+  height: 720,
+  zonePolygons: [],
+  detections: [],
+  zoneDetections: [],
+});
+const preview = (seq: number): CameraOverlayV2Frame => {
+  const base: Record<string, unknown> = { ...tracked(seq) };
+  delete base.detections;
+  delete base.zoneDetections;
+  return parseCameraOverlayV2Frame({
+    ...base,
+    overlayStage: 'PRELIMINARY_OBJECT_PREVIEW',
+    modelObjects: {
+      modelFamily: 'yolo11s',
+      experimental: true,
+      scope: 'OBJECT_DETECTION_ONLY',
+      artifactId: 'fake',
+      artifactSha256: 'a'.repeat(64),
+      detections: [],
+    },
+  });
+};
+
+test('v2 emits an exact retained pair and preserves late tracked summary without raw regression', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(raw(1), now + 10);
+  buffer.offer(raw(5), now + 10);
+  buffer.offer(preview(5), now + 10);
+  assert.deepEqual(buffer.take(now + 10), [raw(5), preview(5)]);
+  buffer.offer(tracked(1), now + 10);
+  assert.deepEqual(buffer.take(now + 10), [tracked(1)]);
+  buffer.offer(tracked(5), now + 10);
+  assert.deepEqual(buffer.take(now + 10), [tracked(5)]);
+  assert.equal(buffer.take(now + 10), undefined);
+});
+
+test('v2 rejects wrong raw identity/aspect, same-stage replay and retired sessions', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(raw(1), now + 10);
+  assert.throws(() => buffer.offer({ ...tracked(1), capturedAt: raw(2).capturedAt }, now + 10));
+  assert.throws(() => buffer.offer({ ...tracked(1), width: 640, height: 480 }, now + 10));
+  assert.throws(() => buffer.offer({ ...tracked(1), width: 640, height: 361 }, now + 10));
+  assert.throws(() => buffer.offer({ ...tracked(1), cameraExternalId: 'other' }, now + 10));
+  buffer.offer(tracked(1), now + 10);
+  assert.throws(() => buffer.offer(tracked(1), now + 10));
+  buffer.offer({ ...raw(2), sessionId: '22222222-2222-4222-8222-222222222222' }, now + 10);
+  assert.throws(() => buffer.offer(raw(3), now + 10));
+  assert.throws(() => buffer.offer(tracked(1), now + 10));
+});
+
+test('v2 bounds retained JPEGs and never emits a stale pair', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let seq = 1; seq <= 100; seq += 1) buffer.offer(raw(seq), now + 100);
+  assert.ok(buffer.retainedFrameCount <= 16);
+  assert.ok(buffer.retainedBytes <= 2 * 1024 * 1024);
+  buffer.offer(tracked(100), now + 100);
+  assert.equal(buffer.take(now + 2200), undefined);
+});
+
+test('v2 never lets old preliminary replace a tracked same-frame result', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(raw(1), now + 10);
+  buffer.offer(tracked(1), now + 10);
+  assert.deepEqual(buffer.take(now + 10), [raw(1), tracked(1)]);
+  buffer.offer(preview(1), now + 10);
+  assert.equal(buffer.take(now + 10), undefined);
+});
+
+test('v2 preserves microsecond identity and rejects per-stage capture-time regression', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  const first = { ...raw(1), capturedAt: '2026-12-05T00:00:00.001999Z' };
+  buffer.offer(first, now + 10);
+  assert.throws(() =>
+    buffer.offer({ ...tracked(1), capturedAt: '2026-12-05T00:00:00.001998Z' }, now + 10),
+  );
+  buffer.offer({ ...tracked(1), capturedAt: first.capturedAt }, now + 10);
+  assert.throws(() =>
+    buffer.offer({ ...raw(2), capturedAt: '2026-12-05T00:00:00.001998Z' }, now + 10),
+  );
+});
+
+test('v2 byte bound applies before count bound and caller mutation cannot change retained identity', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  const first = raw(1);
+  buffer.offer(first, now + 100);
+  first.capturedAt = raw(99).capturedAt;
+  buffer.offer(tracked(1), now + 100);
+  assert.equal(buffer.take(now + 100)?.[0]?.capturedAt, raw(1).capturedAt);
+  for (let seq = 2; seq <= 30; seq += 1) {
+    buffer.offer(
+      { ...raw(seq), imageDataUrl: 'data:image/jpeg;base64,' + 'A'.repeat(160000) },
+      now + 100,
+    );
+  }
+  assert.ok(buffer.retainedFrameCount < 16);
+  assert.ok(buffer.retainedBytes <= 2 * 1024 * 1024);
+});
+
+test('v2 sends a newer raw before an evicted tracked summary at startup and after session replacement', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (const sessionId of [session, '22222222-2222-4222-8222-222222222222']) {
+    for (let seq = 1; seq <= 25; seq += 1) buffer.offer({ ...raw(seq), sessionId }, now + 100);
+    const summary = { ...tracked(1), sessionId };
+    buffer.offer(summary, now + 100);
+    assert.deepEqual(buffer.take(now + 100), [{ ...raw(25), sessionId }]);
+    assert.deepEqual(buffer.take(now + 100), [summary]);
+    assert.equal(buffer.take(now + 100), undefined);
+  }
+});

@@ -10,6 +10,7 @@ import type {
 } from './scopedRealtimePreview';
 import type { ScopedMediaStatus } from './useScopedCameraMedia';
 import type { ScopedPreviewStatus } from './useScopedCameraPreview';
+import type { CameraPresentationOverlay } from './matchedCameraPresentation';
 
 /**
  * Tight maximum lag allowed for moving person / PPE / zone-event boxes over live video.
@@ -78,9 +79,10 @@ export type LiveOverlayCandidateFrame = Pick<
   | 'detections'
   | 'zoneDetections'
   | 'modelObjects'
->;
+> & { overlayStage?: CameraPresentationOverlay['overlayStage'] };
 
 export interface AlignedLiveOverlayPayload {
+  overlayStage?: CameraPresentationOverlay['overlayStage'];
   mode: 'ppe' | 'zone';
   syncPrecision: LiveOverlaySyncPrecision;
   cameraExternalId: string;
@@ -268,6 +270,7 @@ function toAlignedPayload(
 ): AlignedLiveOverlayPayload {
   return {
     mode,
+    ...(candidate.overlayStage ? { overlayStage: candidate.overlayStage } : {}),
     syncPrecision,
     cameraExternalId: candidate.cameraExternalId,
     sessionId: candidate.sessionId,

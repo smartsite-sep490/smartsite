@@ -1,5 +1,41 @@
 import { expect, it } from 'vitest';
-import { parseScopedRealtimePreview } from './scopedRealtimePreview';
+import { filterPreliminaryModelObjects, parseScopedRealtimePreview } from './scopedRealtimePreview';
+import type { CameraPreviewModelObjects } from '@smartsite/contracts/camera-preview';
+
+it('honors supplemental visibility and filters without hiding Person or admitting negative preview verdicts', () => {
+  const model: CameraPreviewModelObjects = {
+    modelFamily: 'yolo11s',
+    experimental: true,
+    scope: 'OBJECT_DETECTION_ONLY',
+    artifactId: 'synthetic',
+    artifactSha256: 'a'.repeat(64),
+    detections: (
+      [
+        { classId: 0, className: 'Person' },
+        { classId: 5, className: 'Gloves' },
+        { classId: 7, className: 'Boots' },
+        { classId: 6, className: 'NO-Gloves' },
+      ] as const
+    ).map((item) => ({
+      ...item,
+      confidence: 0.9,
+      boundingBox: {
+        x1: 0.1,
+        y1: 0.1,
+        x2: 0.8,
+        y2: 0.9,
+        coordinateSpace: 'NORMALIZED_0_1',
+      },
+    })),
+  };
+  expect(filterPreliminaryModelObjects(model, false).detections.map((x) => x.classId)).toEqual([0]);
+  expect(
+    filterPreliminaryModelObjects(model, true, ['Gloves']).detections.map((x) => x.classId),
+  ).toEqual([0, 5]);
+  expect(filterPreliminaryModelObjects(model, true).detections.map((x) => x.classId)).toEqual([
+    0, 5, 7,
+  ]);
+});
 
 const frame = () => ({
   type: 'frame',

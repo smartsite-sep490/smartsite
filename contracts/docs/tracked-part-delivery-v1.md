@@ -7,7 +7,7 @@ This additive transport contract defines the response returned by `POST /api/v1/
 - Collapses the three serialized producer calls (`POST /tracked-parts`, `POST .../process`, and `GET .../result`) into one explicit authenticated request so live tracked frames do not accumulate multi-roundtrip WAN wait time between frame capture and head admission.
 - Leaves all existing routes unchanged:
   - `POST /api/v1/integrations/ai/tracked-parts` remains raw-only and returns `{ kind: 'RAW_STORED', eventId, payloadHash, bindingHash }`.
-  - `POST /api/v1/integrations/ai/cameras/:cameraId/generations/:generationId/sessions/:streamSessionId/tracked-frames/:frameId/process` remains unchanged.
+  - `POST /api/v1/integrations/ai/cameras/:cameraId/generations/:generationId/sessions/:streamSessionId/tracked-frames/:frameId/process` retains its route and request. Terminal review-only responses add `frame: { status: 'REVIEW_ONLY' }` alongside `kind: 'TRACKED_FRAME_CHECKED'`; paired producers stop awaiting a seal and request source recovery. Nonterminal responses retain their existing shape. This marker is not an admitted-frame result.
   - `GET /api/v1/integrations/ai/cameras/:cameraId/generations/:generationId/sessions/:streamSessionId/tracked-frames/:frameId/result` remains read-only and returns `ADMITTED_TRACKED_FRAME` or `404`.
   - `POST /api/v1/integrations/ai/tracked-parts/evidence` remains unchanged.
 - In `TIMER` recovery mode, `POST /api/v1/integrations/ai/tracked-parts/deliver` fails closed with `404`.

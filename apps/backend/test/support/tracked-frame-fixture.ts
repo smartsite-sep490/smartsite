@@ -19,6 +19,7 @@ export async function seedTrackedFrameFixture(
   requiredPpe: readonly PpeItem[] = [],
   assignment?: PhysicalSourceAssignment,
   nativeDimensions?: Readonly<{ width: number; height: number }>,
+  generationLeaseMs = 120000,
 ) {
   const siteId = randomUUID(),
     cameraId = randomUUID();
@@ -31,8 +32,15 @@ export async function seedTrackedFrameFixture(
     [cameraId, siteId],
   );
   const generation = assignment
-    ? await bootstrapCameraWorkerGeneration(db, cameraId, [cameraId], 120000, undefined, assignment)
-    : await provisionCameraWorkerGeneration(db, cameraId, [cameraId], 120000);
+    ? await bootstrapCameraWorkerGeneration(
+        db,
+        cameraId,
+        [cameraId],
+        generationLeaseMs,
+        undefined,
+        assignment,
+      )
+    : await provisionCameraWorkerGeneration(db, cameraId, [cameraId], generationLeaseMs);
   await db.query(
     `INSERT INTO camera_view_revision(camera_id,revision,site_id,session_id,source_kind,width,height,view_validity,is_current,created_at${nativeDimensions ? ',source_width,source_height' : ''})
     VALUES($1,1,$2,$3,'LIVE',120,80,'UNCONFIRMED',true,clock_timestamp()${nativeDimensions ? ',$4,$5' : ''})`,

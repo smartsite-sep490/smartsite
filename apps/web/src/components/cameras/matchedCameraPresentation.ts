@@ -12,10 +12,15 @@ export const MAX_MATCHED_PRESENTATION_AGE_MS = 2000;
 export const MAX_RETAINED_FRAME_AGE_MS = MAX_MATCHED_PRESENTATION_AGE_MS;
 export const MAX_FUTURE_CAPTURE_SKEW_MS = 1000;
 
+/** Renderer-only shape; v2 is validated separately before adapting its display fields. */
+export type CameraPresentationOverlay = CameraOverlayMetadataFrame & {
+  overlayStage?: 'PRELIMINARY_OBJECT_PREVIEW' | 'TRACKED_ANALYSIS';
+};
+
 export interface MatchedCameraPresentation {
   image: HTMLImageElement;
   frame: CameraMediaFrame;
-  overlayMetadata: CameraOverlayMetadataFrame;
+  overlayMetadata: CameraPresentationOverlay;
 }
 
 export interface DecodedRawFrameEntry {
@@ -257,12 +262,16 @@ export function isExactCameraPresentationMatch(
  */
 export function findNewestExactMatchedPresentation(
   rawEntries: readonly DecodedRawFrameEntry[],
-  overlays: readonly CameraOverlayMetadataFrame[],
+  overlays: readonly CameraPresentationOverlay[],
   options: {
     expectedCameraExternalId: string;
     nowMs: number;
     expectedSessionId?: string | null;
-    previousMatched?: { sessionId: string; sequence: bigint } | null;
+    previousMatched?: {
+      sessionId: string;
+      sequence: bigint;
+      overlayStage?: CameraPresentationOverlay['overlayStage'];
+    } | null;
   },
 ): ExactMatchSelection | null {
   if (!rawEntries.length || !overlays.length || !options.expectedCameraExternalId) {
@@ -283,11 +292,24 @@ export function findNewestExactMatchedPresentation(
     if (
       options.previousMatched &&
       overlay.sessionId === options.previousMatched.sessionId &&
-      seq <= options.previousMatched.sequence
+      (seq < options.previousMatched.sequence ||
+        (seq === options.previousMatched.sequence &&
+          !(
+            options.previousMatched.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW' &&
+            overlay.overlayStage === 'TRACKED_ANALYSIS'
+          )))
     ) {
       continue;
     }
-    if (best && seq <= best.sequence) {
+    if (
+      best &&
+      (seq < best.sequence ||
+        (seq === best.sequence &&
+          !(
+            best.presentation.overlayMetadata.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW' &&
+            overlay.overlayStage === 'TRACKED_ANALYSIS'
+          )))
+    ) {
       continue;
     }
 

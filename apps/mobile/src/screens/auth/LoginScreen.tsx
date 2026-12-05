@@ -15,8 +15,15 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import * as Clipboard from 'expo-clipboard';
 import { colors } from '../../theme/colors';
-import { SmartSiteLogo, IconUser, IconLock, IconEye } from '../../components/common/Icons';
+import {
+  SmartSiteLogo,
+  IconUser,
+  IconLock,
+  IconEye,
+  IconClipboard,
+} from '../../components/common/Icons';
 import constructionHeroImage from '../../assets/construction_login_hero.jpg';
 import { ErrorNotice } from '../../features/shared/ui';
 import { useTranslation, setLanguage, uiLanguage } from '../../i18n';
@@ -94,6 +101,17 @@ export function LoginScreen({ onLogin, pending, error, expired, notice }: LoginS
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
+
+  const pastePassword = async () => {
+    try {
+      const clipboard = await Clipboard.getStringAsync();
+      if (!clipboard) return;
+      setPassword(clipboard);
+      passwordInput.current?.focus();
+    } catch {
+      // Native clipboard access can be unavailable on restricted devices.
+    }
+  };
 
   const handleLogin = () => {
     if (pending || !username.trim() || !password) return;
@@ -244,6 +262,17 @@ export function LoginScreen({ onLogin, pending, error, expired, notice }: LoginS
             <Pressable hitSlop={12} onPress={() => setShowPassword(!showPassword)}>
               <IconEye size={20} color="#94A3B8" />
             </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('auth.pastePassword')}
+              accessibilityState={{ disabled: pending }}
+              disabled={pending}
+              hitSlop={8}
+              onPress={() => void pastePassword()}
+              style={styles.pasteButton}
+            >
+              <IconClipboard size={17} color={colors.primary} />
+            </Pressable>
           </View>
 
           {/* Forgot Password Link */}
@@ -387,6 +416,14 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: '#0F1E36',
     height: '100%',
+  },
+  pasteButton: {
+    width: 34,
+    height: 36,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 10,
+    backgroundColor: '#EFF6FF',
   },
   forgotBtn: {
     alignSelf: 'flex-end',

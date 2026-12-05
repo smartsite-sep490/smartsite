@@ -24,6 +24,7 @@ vi.mock('react-native', async () => ({
   },
 }));
 vi.mock('expo-status-bar', () => ({ StatusBar: () => null }));
+vi.mock('expo-clipboard', () => ({ getStringAsync: vi.fn(async () => '') }));
 let root: ReactTestRenderer;
 afterEach(async () => {
   if (root) await act(async () => root.unmount());

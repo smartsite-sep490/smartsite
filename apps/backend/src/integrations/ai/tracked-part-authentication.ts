@@ -162,15 +162,19 @@ export class TrackedPartAuthenticator {
     ] as const;
     if (authentication.storedEventId !== undefined && authentication.storedEventId !== eventId)
       reject(503);
+    const witness = { eventId, payloadHash, bindingHash, routeEpoch: policy.routeEpoch };
     const admission =
       'secret' in authentication
-        ? await this.admission.admit(manager, context, authentication.secret, ...cameraScope)
-        : await this.admission.recheckStoredTracked(
-            manager,
-            context,
-            { eventId, payloadHash, bindingHash, routeEpoch: policy.routeEpoch },
-            ...cameraScope,
-          );
+        ? authentication.storedEventId === undefined
+          ? await this.admission.admit(manager, context, authentication.secret, ...cameraScope)
+          : await this.admission.authenticateStoredTracked(
+              manager,
+              context,
+              authentication.secret,
+              witness,
+              ...cameraScope,
+            )
+        : await this.admission.recheckStoredTracked(manager, context, witness, ...cameraScope);
     const views = await manager.query<
       Array<{
         width: number;

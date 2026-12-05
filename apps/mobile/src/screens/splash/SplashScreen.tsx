@@ -24,6 +24,10 @@ export function SplashScreen({ onFinish, ready = true }: SplashScreenProps) {
   useTranslation();
   const [minTimeElapsed, setMinTimeElapsed] = useState(false);
   const exitedRef = React.useRef(false);
+  const readyRef = React.useRef(ready);
+  useEffect(() => {
+    readyRef.current = ready;
+  }, [ready]);
 
   // Animation drivers using useState to satisfy React 19 render-ref rules
   const [logoScale] = useState(() => new Animated.Value(0.5));
@@ -36,7 +40,7 @@ export function SplashScreen({ onFinish, ready = true }: SplashScreenProps) {
   const [screenFade] = useState(() => new Animated.Value(1));
 
   const exitSplash = React.useCallback(() => {
-    if (exitedRef.current) return;
+    if (!readyRef.current || exitedRef.current) return;
     exitedRef.current = true;
     Animated.timing(screenFade, {
       toValue: 0,
@@ -148,7 +152,7 @@ export function SplashScreen({ onFinish, ready = true }: SplashScreenProps) {
   });
 
   return (
-    <Pressable style={styles.touchArea} onPress={exitSplash}>
+    <Pressable style={styles.touchArea} onPress={exitSplash} disabled={!ready}>
       <Animated.View style={[styles.container, { opacity: screenFade }]}>
         <StatusBar style="light" />
 

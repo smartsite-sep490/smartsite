@@ -42,6 +42,7 @@ export async function openCameraSessionConnection(
   let closed = false;
   let lost = false;
   let client: SessionClient | undefined;
+  let backendPid: number | undefined;
   const markLost = () => {
     lost = true;
   };
@@ -75,18 +76,14 @@ export async function openCameraSessionConnection(
       runner.isReleased ||
       !client ||
       postgres.databaseConnection !== client ||
-      !Number.isInteger(client.processID)
+      !Number.isInteger(backendPid)
     ) {
       lost = true;
       return false;
     }
     try {
       const [row] = await runner.query('SELECT pg_backend_pid() AS pid');
-      if (
-        row?.pid !== client.processID ||
-        postgres.databaseConnection !== client ||
-        runner.isReleased
-      )
+      if (row?.pid !== backendPid || postgres.databaseConnection !== client || runner.isReleased)
         lost = true;
     } catch {
       lost = true;
@@ -99,6 +96,20 @@ export async function openCameraSessionConnection(
     if (client?.on) {
       client.on('error', markLost);
       client.on('end', markLost);
+    }
+    if (client) {
+      // Neon can expose a proxy PID in BackendKeyData; compare SQL session identity to itself.
+      const [row] = await runner.query('SELECT pg_backend_pid() AS pid');
+      if (
+        !Number.isInteger(row?.pid) ||
+        row.pid <= 0 ||
+        lost ||
+        runner.isReleased ||
+        (runner as QueryRunner & { databaseConnection?: SessionClient }).databaseConnection !==
+          client
+      )
+        throw new Error('Camera lock session identity unavailable');
+      backendPid = row.pid;
     }
     return { runner, close, isAlive };
   } catch (error) {

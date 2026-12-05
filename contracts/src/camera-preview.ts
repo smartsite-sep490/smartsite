@@ -603,6 +603,103 @@ export function parseCameraOverlayMetadataPayload(
   return parseCameraOverlayMetadataFrame(data);
 }
 
+/** Explicit v2 adoption: preliminary objects never carry tracked or business verdicts. */
+export type CameraOverlayV2Frame =
+  | (Omit<CameraOverlayMetadataFrame, 'overlayVersion'> & {
+      overlayVersion: 2;
+      overlayStage: 'TRACKED_ANALYSIS';
+    })
+  | (Omit<
+      CameraOverlayMetadataFrame,
+      'overlayVersion' | 'detections' | 'zoneDetections' | 'modelObjects'
+    > & {
+      overlayVersion: 2;
+      overlayStage: 'PRELIMINARY_OBJECT_PREVIEW';
+      modelObjects: CameraPreviewModelObjects;
+    });
+
+const PRELIMINARY_OBJECT_CLASS_IDS = new Set([0, 1, 3, 5, 7, 9, 11, 13, 14]);
+
+function cloneOverlayV2Json(value: unknown, depth = 0): unknown {
+  check(depth <= 16);
+  if (value === null || typeof value !== 'object') {
+    validatePlainJsonValue(value);
+    return value;
+  }
+  const array = Array.isArray(value);
+  const proto: unknown = Object.getPrototypeOf(value);
+  check(array ? proto === Array.prototype : proto === Object.prototype || proto === null);
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  const ownKeys = Reflect.ownKeys(descriptors);
+  if (array) {
+    const length: unknown = descriptors.length?.value;
+    check(typeof length === 'number' && Number.isSafeInteger(length) && length >= 0);
+    check(length <= MAX_CAMERA_OVERLAY_MODEL_OBJECTS && ownKeys.length === length + 1);
+    return Array.from({ length }, (_, index) => {
+      const descriptor = descriptors[String(index)];
+      check(descriptor !== undefined && Object.hasOwn(descriptor, 'value'));
+      check(descriptor.enumerable === true);
+      return cloneOverlayV2Json(descriptor.value, depth + 1);
+    });
+  }
+  check(ownKeys.length <= 64);
+  const entries: [string, unknown][] = [];
+  for (const key of ownKeys) {
+    check(typeof key === 'string');
+    const descriptor = descriptors[key]!;
+    check(Object.hasOwn(descriptor, 'value'));
+    check(descriptor.enumerable === true);
+    entries.push([key, cloneOverlayV2Json(descriptor.value, depth + 1)]);
+  }
+  return Object.fromEntries(entries);
+}
+
+/** Separate from v1 negotiation: existing consumers cannot accidentally enable preliminary packets. */
+export function parseCameraOverlayV2Frame(input: unknown): CameraOverlayV2Frame {
+  const value = cloneOverlayV2Json(input);
+  check(object(value));
+  validatePlainJsonValue(value);
+  check(value.overlayVersion === 2);
+  check(
+    value.overlayStage === 'TRACKED_ANALYSIS' ||
+      value.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW',
+  );
+  const preliminary = value.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW';
+  const requiredKeys = OVERLAY_METADATA_REQUIRED_KEYS.filter(
+    (key) => !preliminary || (key !== 'detections' && key !== 'zoneDetections'),
+  );
+  const allowedKeys = new Set<string>([
+    ...requiredKeys,
+    'overlayStage',
+    'zoneAnchor',
+    'modelObjects',
+  ]);
+  for (const key of Reflect.ownKeys(value)) check(typeof key === 'string' && allowedKeys.has(key));
+  for (const key of requiredKeys) check(Object.hasOwn(value, key));
+  if (preliminary) check(Object.hasOwn(value, 'modelObjects'));
+  const envelope = { ...value };
+  delete envelope.overlayStage;
+  // Reuse all v1 size, identity, geometry and nested detection guards without widening v1.
+  const validated = parseCameraOverlayMetadataFrame({
+    ...envelope,
+    overlayVersion: 1,
+    ...(preliminary ? { detections: [], zoneDetections: [] } : {}),
+  });
+  if (preliminary) {
+    check(validated.modelObjects !== undefined);
+    for (const item of validated.modelObjects.detections) {
+      check(PRELIMINARY_OBJECT_CLASS_IDS.has(item.classId));
+    }
+  }
+  check(utf8Encoder.encode(JSON.stringify(value)).byteLength <= MAX_CAMERA_OVERLAY_METADATA_BYTES);
+  return structuredClone(value) as CameraOverlayV2Frame;
+}
+
+export function parseCameraOverlayV2Payload(payload: string | Uint8Array): CameraOverlayV2Frame {
+  const { data } = parseCameraJsonPayload(payload, MAX_CAMERA_OVERLAY_METADATA_BYTES);
+  return parseCameraOverlayV2Frame(data);
+}
+
 function resolveOptInStreamOptions(
   options?: OptInCameraMediaStreamOptions,
 ): CameraOverlayMetadataVersion | null {

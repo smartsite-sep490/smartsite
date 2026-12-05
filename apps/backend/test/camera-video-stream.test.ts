@@ -39,6 +39,91 @@ const BROWSER_LEASE = '55555555-5555-4555-8555-555555555551';
 const ARTIFACT_SHA = 'e'.repeat(64);
 const encoder = new TextEncoder();
 
+test('v2 HTTP negotiation emits exact raw and tracked metadata and retains scope checks', async () => {
+  const h = createHarness();
+  const raw = mediaFrame();
+  const overlay = {
+    ...overlayFrame({ capturedAt: raw.capturedAt }),
+    overlayVersion: 2,
+    overlayStage: 'TRACKED_ANALYSIS',
+  };
+  h.state.handler = () =>
+    ndjsonResponse([JSON.stringify(raw) + '\n' + JSON.stringify(overlay) + '\n']);
+  const app = await h.startHttpServer();
+  try {
+    const response = await fetch(
+      `${app.baseUrl}/api/v1/sites/${SITE_A}/cameras/${CAM_1}/video-stream?metadataVersion=2`,
+      {
+        headers: { Authorization: 'Bearer token' },
+      },
+    );
+    assert.equal(response.status, 200);
+    const lines = (await response.text())
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(lines, [raw, overlay]);
+    assert.match(h.state.fetchCalls[0]!.url, /metadataVersion=2/);
+    assert.equal(
+      h.state.authCalls,
+      3,
+      'one initial scope check and one rechecked cycle for the exact pair',
+    );
+    const denied = await fetch(
+      `${app.baseUrl}/api/v1/sites/${SITE_B}/cameras/${CAM_1}/video-stream?metadataVersion=2`,
+      {
+        headers: { Authorization: 'Bearer token' },
+      },
+    );
+    assert.equal(denied.status, 403);
+  } finally {
+    await app.close();
+  }
+});
+
+test('v2 discards a late summary expiring during authorization and continues fresh raw', async () => {
+  const h = createHarness();
+  const originalNow = Date.now;
+  let now = originalNow();
+  Date.now = () => now;
+  const first = mediaFrame({ capturedAt: new Date(now - 1900).toISOString() });
+  const newer = mediaFrame({ sequenceNumber: '20', capturedAt: new Date(now).toISOString() });
+  let upstream!: ReadableStreamDefaultController<Uint8Array>;
+  h.state.handler = () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          upstream = controller;
+          controller.enqueue(encoder.encode(JSON.stringify(first) + '\n'));
+        },
+      }),
+      { headers: { 'Content-Type': 'application/x-ndjson' } },
+    );
+  const stream = h.service.videoV2Emissions('token', SITE_A, CAM_1);
+  try {
+    assert.deepEqual((await stream.next()).value, [first]);
+    h.state.onAuthCheck = (count) => {
+      if (count === 4) now += 150;
+    };
+    upstream.enqueue(
+      encoder.encode(
+        JSON.stringify(newer) +
+          '\n' +
+          JSON.stringify({
+            ...overlayFrame({ capturedAt: first.capturedAt }),
+            overlayVersion: 2,
+            overlayStage: 'TRACKED_ANALYSIS',
+          }) +
+          '\n',
+      ),
+    );
+    assert.deepEqual((await stream.next()).value, [newer]);
+  } finally {
+    await stream.return(undefined);
+    Date.now = originalNow;
+  }
+});
+
 const VALID_BROWSER_JPEG = Buffer.from([
   255, 216, 255, 192, 0, 17, 8, 0, 80, 0, 120, 3, 1, 17, 0, 2, 17, 0, 3, 17, 0, 255, 217,
 ]);
@@ -419,7 +504,7 @@ test('controller preserves legacy query validation, negotiates explicit metadata
       '?overlayVersion=1',
       '?metadataVersion=',
       '?metadataVersion=0',
-      '?metadataVersion=2',
+      '?metadataVersion=3',
       '?metadataVersion=01',
       '?metadataVersion=1.0',
       '?metadataVersion=null',
@@ -1021,7 +1106,7 @@ test('browser-uplink fallback streams raw media-frame only under metadataVersion
   const app = await h.startHttpServer();
   try {
     const badRes = await fetch(
-      `${app.baseUrl}/api/v1/sites/${SITE_A}/cameras/${CAM_BROWSER}/video-stream?metadataVersion=2`,
+      `${app.baseUrl}/api/v1/sites/${SITE_A}/cameras/${CAM_BROWSER}/video-stream?metadataVersion=3`,
       { headers: { Authorization: 'Bearer token-1' } },
     );
     assert.equal(badRes.status, 400);

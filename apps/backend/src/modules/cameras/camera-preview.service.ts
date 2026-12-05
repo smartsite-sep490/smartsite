@@ -15,9 +15,11 @@ import {
   parseCameraMediaFrame,
   parseOptInCameraMediaStreamPayload,
   parseOptInOverlayMetadataVersion,
+  parseCameraOverlayV2Payload,
   type CameraMediaFrame,
   type CameraMediaStreamPacket,
   type CameraOverlayMetadataVersion,
+  type CameraOverlayV2Frame,
   type OptInCameraMediaStreamOptions,
 } from '@smartsite/contracts/camera-preview';
 import type { BackendEnvironment } from '../../config/environment.js';
@@ -32,6 +34,7 @@ import {
 } from './camera-assigned-preview-source.js';
 import { assertCameraMonitoringSiteAccess } from './camera-monitoring-access.js';
 import { CameraConfigurationService } from './camera-configuration.service.js';
+import { CameraV2PairBuffer } from './camera-v2-pair-buffer.js';
 import {
   CameraBrowserUplinkService,
   type FreshBrowserUplinkFrame,
@@ -40,6 +43,8 @@ import {
 export const CAMERA_PREVIEW_FETCH = Symbol('CAMERA_PREVIEW_FETCH');
 export const CAMERA_PREVIEW_LOGGER = Symbol('CAMERA_PREVIEW_LOGGER');
 export type CameraPreviewLogger = Pick<Logger, 'warn'>;
+type StreamPacket = CameraMediaStreamPacket | CameraOverlayV2Frame;
+type StreamEmission = readonly StreamPacket[];
 
 type CameraPreviewStreamRejectReason =
   | 'UPSTREAM_FETCH_ERROR'
@@ -206,6 +211,32 @@ export class CameraPreviewService implements OnModuleDestroy {
     options?: OptInCameraMediaStreamOptions,
   ): AsyncGenerator<CameraMediaStreamPacket> {
     const overlayVersion = parseStreamOptions(options);
+    for await (const emission of this.videoEmissions(
+      token,
+      requestedSite,
+      requestedCamera,
+      signal,
+      overlayVersion,
+    )) {
+      for (const packet of emission) {
+        if (packet.type === 'media-frame') yield packet;
+        else if (packet.overlayVersion === 1) yield packet;
+        else unavailable();
+      }
+    }
+  }
+
+  videoV2Emissions(token: string, siteId: string, cameraId: string, signal?: AbortSignal) {
+    return this.videoEmissions(token, siteId, cameraId, signal, 2);
+  }
+
+  private async *videoEmissions(
+    token: string,
+    requestedSite: string,
+    requestedCamera: string,
+    signal: AbortSignal | undefined,
+    overlayVersion: CameraOverlayMetadataVersion | 2 | null,
+  ): AsyncGenerator<StreamEmission> {
     const siteId = uuid(requestedSite).toLowerCase();
     const cameraId = uuid(requestedCamera).toLowerCase();
     await this.authorize(token, siteId);
@@ -219,7 +250,14 @@ export class CameraPreviewService implements OnModuleDestroy {
     );
     if (resolved.kind === 'NONE') {
       if (this.browserUplink?.isEnabled()) {
-        yield* this.videoFromBrowserUplink(token, siteId, cameraId, camera.externalId, signal);
+        for await (const frame of this.videoFromBrowserUplink(
+          token,
+          siteId,
+          cameraId,
+          camera.externalId,
+          signal,
+        ))
+          yield [frame];
         return;
       }
       unavailable();
@@ -307,6 +345,8 @@ export class CameraPreviewService implements OnModuleDestroy {
         (assigned !== null && !hasMatchingWorkerGenerationHeader(response, assigned.generationId))
       ) {
         void response.body?.cancel().catch(() => {});
+        if (overlayVersion === 2 && response.status === 400)
+          invalid('Unsupported camera stream query configuration');
         rejectStream('UPSTREAM_RESPONSE_INVALID', { upstreamStatus: response.status });
       }
       reader = response.body!.getReader();
@@ -320,6 +360,7 @@ export class CameraPreviewService implements OnModuleDestroy {
       let mediaSequence = -1n;
       let metadataSession = '';
       let metadataSequence = -1n;
+      const v2 = overlayVersion === 2 ? new CameraV2PairBuffer(camera.externalId) : undefined;
       const retiredSessions = new Set<string>();
       // Drain independently of database/HTTP waits: live video must not queue old images.
       let latestMedia: CameraMediaStreamPacket | undefined;
@@ -358,11 +399,21 @@ export class CameraPreviewService implements OnModuleDestroy {
             let end = pending.indexOf(10);
             while (end !== -1) {
               if (end === 0 || end > MAX_CAMERA_MEDIA_FRAME_BYTES) rejectStream('PAYLOAD_OVERSIZE');
-              let packet: CameraMediaStreamPacket;
+              let packet: StreamPacket;
               try {
-                packet = parseOptInCameraMediaStreamPayload(pending.subarray(0, end), {
-                  overlayVersion,
-                });
+                const line = pending.subarray(0, end);
+                if (overlayVersion === 2) {
+                  const shape: unknown = JSON.parse(line.toString('utf8'));
+                  packet =
+                    shape !== null &&
+                    typeof shape === 'object' &&
+                    'type' in shape &&
+                    shape.type === 'media-frame'
+                      ? parseOptInCameraMediaStreamPayload(line)
+                      : parseCameraOverlayV2Payload(line);
+                } else {
+                  packet = parseOptInCameraMediaStreamPayload(line, { overlayVersion });
+                }
               } catch {
                 return rejectStream('PARSE_ERROR');
               }
@@ -372,6 +423,17 @@ export class CameraPreviewService implements OnModuleDestroy {
               const sessionKey = packet.sessionId.toLowerCase();
               if (assigned !== null && sessionKey !== assigned.streamSessionId)
                 rejectStream('ASSIGNED_SESSION_MISMATCH', { packetType: packet.type });
+              if (v2) {
+                try {
+                  v2.offer(packet as CameraMediaFrame | CameraOverlayV2Frame, Date.now());
+                } catch {
+                  rejectStream('PARSE_ERROR', { packetType: packet.type });
+                }
+                if (packet.type === 'media-frame') mediaSession = sessionKey;
+                notify();
+                end = pending.indexOf(10);
+                continue;
+              }
               const sequence = BigInt(packet.sequenceNumber);
               if (packet.type === 'media-frame') {
                 if (retiredSessions.has(sessionKey))
@@ -425,7 +487,7 @@ export class CameraPreviewService implements OnModuleDestroy {
                 });
               }
               if (packet.type === 'media-frame') latestMedia = packet;
-              else latestMetadata = packet;
+              else if (packet.overlayVersion === 1) latestMetadata = packet;
               notify();
               end = pending.indexOf(10);
             }
@@ -465,8 +527,10 @@ export class CameraPreviewService implements OnModuleDestroy {
           BigInt(latestMetadata.sequenceNumber) <= deliveredSequence
             ? latestMetadata
             : matchingMetadata;
+        const v2Emission = v2?.take(Date.now());
         const packet =
-          readyMetadata && (consecutiveMedia >= 2 || !latestMedia) ? readyMetadata : latestMedia;
+          v2Emission?.[0] ??
+          (readyMetadata && (consecutiveMedia >= 2 || !latestMedia) ? readyMetadata : latestMedia);
         if (!packet) {
           if (finished) return;
           try {
@@ -496,6 +560,7 @@ export class CameraPreviewService implements OnModuleDestroy {
             : undefined;
         // Metadata is eligible only after matching raw pixels were actually delivered.
         if (
+          !v2 &&
           packet.type !== 'media-frame' &&
           (packet.sessionId.toLowerCase() !== deliveredSession ||
             BigInt(packet.sequenceNumber) > deliveredSequence)
@@ -527,13 +592,26 @@ export class CameraPreviewService implements OnModuleDestroy {
           sourceCurrent.status === 'rejected' ||
           !sourceCurrent.value ||
           !Number.isFinite(age) ||
-          age >= 2000 ||
           age < -1000 ||
           controller.signal.aborted
         )
           unavailable();
         if (failed) unavailable();
         if (packet.sessionId.toLowerCase() !== mediaSession) continue;
+        if (age >= 2000) {
+          if (
+            v2Emission?.length === 1 &&
+            packet.type === 'overlay-metadata' &&
+            v2 &&
+            v2.retainedFrameCount > 0
+          )
+            continue;
+          unavailable();
+        }
+        if (v2Emission) {
+          yield v2Emission;
+          continue;
+        }
         if (packet.type === 'media-frame') {
           deliveredSession = packet.sessionId.toLowerCase();
           deliveredSequence = BigInt(packet.sequenceNumber);
@@ -542,7 +620,7 @@ export class CameraPreviewService implements OnModuleDestroy {
         } else {
           consecutiveMedia = 0;
         }
-        yield packet;
+        yield [packet];
       }
     } finally {
       clearTimeout(idle);

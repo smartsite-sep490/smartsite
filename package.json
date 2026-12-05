@@ -12,7 +12,7 @@
     "dev:api": "pnpm --filter @smartsite/backend dev",
     "dev:db": "docker compose -f infra/compose.yaml up -d postgres --wait --wait-timeout 60",
     "dev:mobile": "pnpm --filter @smartsite/mobile exec node --dns-result-order=ipv4first ./node_modules/expo/bin/cli start --dev-client --localhost --port 8081 --max-workers 2",
-    "dev:mobile:go": "pnpm --filter @smartsite/mobile exec node --dns-result-order=ipv4first ./node_modules/expo/bin/cli start --go --lan --port 8081 --max-workers 2 -c",
+    "dev:mobile:go": "pnpm --filter @smartsite/mobile exec node --dns-result-order=ipv4first ./node_modules/expo/bin/cli start --go --lan --port 8081 --max-workers 2",
     "dev:mobile:tunnel": "pnpm --filter @smartsite/mobile exec node --dns-result-order=ipv4first ./node_modules/expo/bin/cli start --go --tunnel --max-workers 2",
     "dev:mobile:lan": "pnpm --filter @smartsite/mobile dev",
     "build": "turbo run build",

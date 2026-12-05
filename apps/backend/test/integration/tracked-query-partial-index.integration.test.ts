@@ -160,9 +160,10 @@ test('Q2/Q5/Q7 use partial tracking indexes with zero Seq Scan and 100% row-set 
     );
     assert.ok(template);
 
-    // 2) Populate 8,000 valid tracked rows in chunks of 1,000 (crossing PG's Seq Scan planner cliff)
+    // Keep the 8,000-row planner corpus while bounding fixture writes by the normal query timeout.
     //    plus 500 legacy non-tracked rows (tracking_scope_sha256 IS NULL) from an earlier non-tracked session on the same camera
-    for (let offset = 0; offset < 8000; offset += 1000) {
+    const fixtureBatchSize = 250;
+    for (let offset = 0; offset < 8000; offset += fixtureBatchSize) {
       await db.query(
         `INSERT INTO ai_observation_event(
            event_id, payload_hash, camera_external_id, resolved_camera_id, stream_session_id,
@@ -226,7 +227,7 @@ test('Q2/Q5/Q7 use partial tracking indexes with zero Seq Scan and 100% row-set 
           template.pendingUntil,
           routeEpoch,
           offset + 1,
-          offset + 1000,
+          offset + fixtureBatchSize,
         ],
       );
     }
@@ -266,6 +267,8 @@ test('Q2/Q5/Q7 use partial tracking indexes with zero Seq Scan and 100% row-set 
     const part1 = {
       ...f.event(1, 2, '8015', targetFrameId),
       schemaVersion: '1.7.0',
+      // Both parts describe one capture, even if fixture construction crosses a clock tick.
+      capturedAt: part0.capturedAt,
     };
 
     const res0 = await store.store(proxy, part0, f.context, f.generation.secret);
@@ -299,7 +302,7 @@ test('Q2/Q5/Q7 use partial tracking indexes with zero Seq Scan and 100% row-set 
       },
       f.generation.secret,
     );
-    assert.equal(sealedTarget.kind, 'SEALED');
+    assert.equal(sealedTarget.kind, 'SEALED', JSON.stringify(sealedTarget));
 
     const readBack = await admission.readSealed(
       proxy,

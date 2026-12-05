@@ -6,9 +6,10 @@ import type {
   ConfirmAttendanceZoneHoursCommand,
 } from '@smartsite/contracts';
 import { useManagementClient } from '../../../features/auth/auth-session';
-import { uiLocale } from '../../../i18n';
+import { uiLocale, translate as tr } from '../../../i18n';
 import { userErrorMessage } from '../../../i18n/messages';
 import { Button } from '../../ui';
+import { notifyWorkflowFailure, notifyWorkflowSuccess } from '../../ui/form-feedback';
 import { attendanceHours } from './attendance-display';
 import { teamText } from '../../team-attendance/team-attendance-copy';
 import {
@@ -52,6 +53,7 @@ export function ZoneAttendanceReviewCard({
     onSuccess: async () => {
       setReason('');
       setSnapshot(null);
+      notifyWorkflowSuccess(tr('attendance_review.zone_hours_confirmed'));
       await Promise.all([
         ...[
           'attendance-day-detail',
@@ -67,6 +69,7 @@ export function ZoneAttendanceReviewCard({
         cache.invalidateQueries({ queryKey: ['notifications'] }),
       ]);
     },
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
 
   const info = detail.zoneAttendanceReview;
