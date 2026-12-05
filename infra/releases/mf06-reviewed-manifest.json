@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "35b2f2c06fe1b547642e807881c58ffb6861bc2a",
+  "releaseCommit": "23899957533806e779042f655c87a7d17275398c",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -88,6 +88,10 @@
     {
       "path": "apps/backend/src/config/mf06-worker-environment.ts",
       "sha256": "867d897b4ec56dc2c723e3aa3be9142bdcf51a777c502f82423b306eb0aa3015"
+    },
+    {
+      "path": "apps/backend/src/config/tracked-runtime-environment.ts",
+      "sha256": "7b21509f4edf40a378b206312cfa227414f30630e0422c409cc07a5172c14817"
     },
     {
       "path": "apps/backend/src/database/database.module.ts",
@@ -402,6 +406,10 @@
       "sha256": "d46719a0023ad490536edb0537afc26400cfbfb80fe83f66b8c22f89377004e1"
     },
     {
+      "path": "apps/backend/src/integrations/ai/tracked-frame-runtime.module.ts",
+      "sha256": "63539e6dad8ec56a7c706b196bdc3d20705422acd98477bb63898c31e8bfa1a2"
+    },
+    {
       "path": "apps/backend/src/integrations/ai/tracked-frame-storage.ts",
       "sha256": "cc5b11570996877d93452b34014d3ca4ab56be1e720157d0fad4dce9debe5cc7"
     },
@@ -411,7 +419,7 @@
     },
     {
       "path": "apps/backend/src/integrations/ai/tracked-part-authentication.ts",
-      "sha256": "243d46ffca332b169ec0ea1d05f07d83a249e8112055187c8f7e553fe2d2daca"
+      "sha256": "80943c1b9e8874b934dde08c22008a41829a0049a398a97619fef58f82eb5719"
     },
     {
       "path": "apps/backend/src/integrations/storage/storage.service.ts",
@@ -1744,6 +1752,10 @@
       "sha256": "31403ca1a90856cf9440f3f4f75d51f907d58b94dfdba318fbb0073618040744"
     },
     {
+      "path": "config/tracked-runtime-environment.js",
+      "sha256": "400b01b3e8b31940bbe64f87de7fd931bb9bb111a46345c9851c5a09e09b09c1"
+    },
+    {
       "path": "database/database.module.js",
       "sha256": "4cc0d850012028cc93c75402fce71d4f3078bfd63005d5dc20b26e764810aa1a"
     },
@@ -2056,6 +2068,10 @@
       "sha256": "1f61c464d447346a6dc7dea01ef4e5266051dbd607b7c6e80a3c35407c4cbaaf"
     },
     {
+      "path": "integrations/ai/tracked-frame-runtime.module.js",
+      "sha256": "a98cb587b299d628cdd5af77eb372260b8689ceb8a9dfe608f21f7e4cad4ae01"
+    },
+    {
       "path": "integrations/ai/tracked-frame-storage.js",
       "sha256": "821af9f4d58379ef77ba889d43f69db688758017e71d723a5b5c0f61b3685305"
     },
@@ -2065,7 +2081,7 @@
     },
     {
       "path": "integrations/ai/tracked-part-authentication.js",
-      "sha256": "3179dcd4b43baa228ea7a894d18369c8c9a29e388e5c438f3cb5889643415bd6"
+      "sha256": "d652c03999b92565b0d620b949fdca5c25b03beb8b60590e24ef2b2123f00794"
     },
     {
       "path": "integrations/storage/storage.service.js",
@@ -2802,7 +2818,7 @@
   ],
   "writerReview": {
     "protocol": "PINNED_AUTHORITY_SOURCE_REVIEW_RECONCILIATION_V1",
-    "sourceIndexSha256": "edf66e649412e5d1386a2e0c734abdcacaf01c6c3019d6428481c0d474dfd9a2",
+    "sourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",
     "methods": 175,
     "files": 55,
     "exactQuotesAndSourcePinsVerified": true,
@@ -4561,7 +4577,7 @@
       }
     ],
     "operationalAcceptance": false,
-    "reviewBasis": "Source-package review at immutable35b2f2c06fe1b547642e807881c58ffb6861bc2a: independent semantic GO for frozen v2 inventory, root reconciliation of175methods55files(102inherited/3changed/70new), exact excerpts/body/source pins, and root independent Linux compile reproduction of284Backend runtime pins plus77actual contracts runtime/schema/package pins. This qualifies the concrete source package for CI and integration under the user instruction to manage qualified PRs; it does not attest human review of the new artifact, activate a database epoch, adopt a camera configuration, enable Mask inference, or approve production model accuracy. Existing user approvals are not copied. Canonical isolated migration/epoch rehearsal and explicit operational release review remain required before adoption.",
+    "reviewBasis": "Source-package candidate 23899957533806e779042f655c87a7d17275398c: preserves all175 exact reviewed authority method/file pins and sourceRegistryHash. Updates only the non-writer tracked authentication dependency and adds strict runtime-policy configuration/module dependencies. Root reviewed the coordinated implementation;7focused unit and5real PostgreSQL mixed-profile/fence/grouped-inbox cases pass. Linux reproduction and canonical target release remain separate; no inherited human artifact approval or epoch/camera/model activation. Source-package inventory reviewed and qualified for CI/integration under the existing task authorization. Exact Linux CI is mandatory before integration; runtime/target epoch activation is not granted by this inventory flag.",
     "contractRuntimePins": [
       {
         "path": "contracts/dist/access-flow-api.js",
@@ -4873,15 +4889,14 @@
       }
     ],
     "releaseReview": {
+      "sourceCommit": "23899957533806e779042f655c87a7d17275398c",
       "reviewer": "root",
-      "independentSourceReviewer": "ai_ci_detect_ahead_test",
-      "sourceCommit": "35b2f2c06fe1b547642e807881c58ffb6861bc2a",
-      "linuxRuntimeReproduced": true,
-      "contractLoadedRuntimeCompared": true,
-      "sourcePackageQualified": true,
+      "sourcePackageReviewed": true,
+      "linuxRuntimeReproduced": false,
       "humanArtifactApprovalRecorded": false,
       "epochActivationApproved": false,
-      "cameraActivationApproved": false
+      "cameraActivationApproved": false,
+      "sourcePackageQualified": true
     }
   }
 }

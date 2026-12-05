@@ -184,7 +184,10 @@ class TrackedDatabaseFence implements OnModuleInit {
 export class TrackedFrameRuntimeModule {
   static register(options?: TrackedFrameRuntimeOptions): DynamicModule {
     if (options === undefined) return { module: TrackedFrameRuntimeModule };
-    const wireVersion = options.profile?.wireVersion;
+    const wireVersion =
+      options.profile?.additionalProfiles?.['1.8.0'] !== undefined
+        ? '1.8.0'
+        : options.profile?.wireVersion;
     if (
       !wireVersion ||
       (wireVersion !== '1.5.0' && !Object.hasOwn(trackedConstraintPins, wireVersion))

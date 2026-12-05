@@ -19,6 +19,8 @@ export interface TrackedPartProfilePolicy {
   readonly allowedCameraIds: readonly string[];
   readonly clockToleranceMs: number;
   readonly wireVersion?: keyof typeof trackedValidators;
+  /** Explicit server opt-in only; shares the default route epoch, clock and Camera scope. */
+  readonly additionalProfiles?: Readonly<{ '1.8.0': string }>;
 }
 interface EventIdentity {
   schemaVersion: keyof typeof trackedValidators;
@@ -75,18 +77,29 @@ export class TrackedPartAuthenticator {
     policy?: TrackedPartProfilePolicy,
   ) {
     if (policy) {
+      const additional = policy.additionalProfiles;
       if (
         !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(policy.routeEpoch) ||
         !/^[a-f0-9]{64}$/.test(policy.profileSha256) ||
         !policy.allowedCameraIds.length ||
         !Number.isSafeInteger(policy.clockToleranceMs) ||
         policy.clockToleranceMs < 0 ||
-        (policy.wireVersion !== undefined && !Object.hasOwn(trackedValidators, policy.wireVersion))
+        (policy.wireVersion !== undefined &&
+          !Object.hasOwn(trackedValidators, policy.wireVersion)) ||
+        (additional !== undefined &&
+          (policy.wireVersion !== '1.7.0' ||
+            !additional ||
+            typeof additional !== 'object' ||
+            ![Object.prototype, null].includes(Object.getPrototypeOf(additional)) ||
+            Reflect.ownKeys(additional).length !== 1 ||
+            !Object.hasOwn(additional, '1.8.0') ||
+            !/^[a-f0-9]{64}$/.test(additional['1.8.0'])))
       )
         throw new Error('Invalid server tracking profile policy');
       this.policy = Object.freeze({
         ...policy,
         allowedCameraIds: Object.freeze([...policy.allowedCameraIds]),
+        ...(additional ? { additionalProfiles: Object.freeze({ ...additional }) } : {}),
       });
     }
   }
@@ -136,17 +149,32 @@ export class TrackedPartAuthenticator {
       reject(400);
     }
     const context = parseWorkerEventDeliveryContext(rawContext);
-    const incomingValidator = trackedValidators[this.policy.wireVersion ?? '1.5.0'];
-    const valid =
-      authentication.storedEventId === undefined
-        ? incomingValidator(payload).isValid
-        : isStoredTrackedPayloadValid(payload);
-    if (!context || !valid) reject(400);
+    const version = (payload as { schemaVersion?: unknown } | null)?.schemaVersion;
+    if (typeof version !== 'string' || !Object.hasOwn(trackedValidators, version)) reject(400);
+    const validator = trackedValidators[version as keyof typeof trackedValidators];
+    if (!context || !validator(payload).isValid) reject(400);
     const event = payload as EventIdentity;
     const isMaskWire = event.schemaVersion === '1.8.0';
-    if (isMaskWire !== (this.policy.wireVersion === '1.8.0')) reject(400);
+    const defaultVersion = this.policy.wireVersion ?? '1.5.0';
+    let profileSha256: string;
+    if (isMaskWire) {
+      const configured =
+        defaultVersion === '1.8.0'
+          ? this.policy.profileSha256
+          : this.policy.additionalProfiles?.['1.8.0'];
+      if (!configured) reject(400);
+      profileSha256 = configured;
+    } else {
+      // Existing stored non-Mask recovery keeps its original default-profile semantics.
+      if (
+        defaultVersion === '1.8.0' ||
+        (authentication.storedEventId === undefined && event.schemaVersion !== defaultVersion)
+      )
+        reject(400);
+      profileSha256 = this.policy.profileSha256;
+    }
     if (event.streamSessionId.toLowerCase() !== context.streamSessionId.toLowerCase()) reject(400);
-    if (event.continuity.profileSha256 !== this.policy.profileSha256) reject(503);
+    if (event.continuity.profileSha256 !== profileSha256) reject(503);
     const capturedAt = parseNormalizedCapturedAt(event.capturedAt);
     if (!capturedAt) reject(400);
     const payloadHash = computeCanonicalPayloadHash(payload);
@@ -208,7 +236,7 @@ export class TrackedPartAuthenticator {
       configurationVersion: context.configurationVersion,
       viewRevision: context.viewRevision,
       bundleSha256: context.bundleSha256,
-      profileSha256: this.policy.profileSha256,
+      profileSha256,
       sourceKind: context.sourceKind,
     });
     return Object.freeze({
