@@ -243,6 +243,10 @@ function createAssignedRoutingHarness() {
         !sql.includes('JOIN camera_worker_generation')
       ) {
         if (!state.browserFrameActive) return [];
+        // Mirror readFreshFrame's NOT EXISTS physical-owner guard. Raw browser
+        // pixels cannot exist as a fallback for a retained physical assignment.
+        if (state.dbQueryThrows) throw new Error('simulated browser frame query failure');
+        if (sql.includes('NOT EXISTS') && state.generationRow) return [];
         const [camId, sId] = [String(params[0] ?? ''), String(params[1] ?? '')];
         if (camId !== state.camera.id || sId !== state.camera.siteId) return [];
         return [

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, BackHandler } from 'react-native';
+import { View, Text, Image, ActivityIndicator, BackHandler } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -30,6 +30,7 @@ import { MobileLayoutProvider } from './features/shared/mobile-layout';
 import { MobilePushProvider } from './features/workspace/mobile-push';
 import { LogoutConfirmation } from './features/auth/logout-confirmation';
 import { RequestFeedbackProvider } from './features/shared/request-feedback';
+import smartsiteAppIcon from './assets/smartsite-app-icon-white.png';
 
 export type UserRole = 'worker' | 'contractor';
 export type MobileRoute =
@@ -225,6 +226,58 @@ function WorkspaceApp({ onScopeChange }: { onScopeChange: () => void }) {
   );
 }
 
+function AccountWelcomeScreen() {
+  const { t } = useTranslation();
+
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#041D2E' }}>
+      <StatusBar style="light" />
+      <View
+        accessibilityLiveRegion="polite"
+        style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28 }}
+      >
+        <View
+          style={{
+            width: 92,
+            height: 92,
+            borderRadius: 26,
+            padding: 8,
+            backgroundColor: '#FFFFFF',
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginBottom: 24,
+            shadowColor: '#F66B17',
+            shadowOffset: { width: 0, height: 10 },
+            shadowOpacity: 0.3,
+            shadowRadius: 22,
+            elevation: 10,
+          }}
+        >
+          <Image source={smartsiteAppIcon} style={{ width: 76, height: 76 }} resizeMode="contain" />
+        </View>
+        <Text style={{ color: '#FFFFFF', fontSize: 30, fontWeight: '900', letterSpacing: -0.5 }}>
+          Smart<Text style={{ color: '#F66B17' }}>Site</Text>
+        </Text>
+        <Text
+          accessibilityRole="header"
+          style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '700', marginTop: 30 }}
+        >
+          {t('scope.welcomeTitle')}
+        </Text>
+        <Text style={{ color: '#CBD5E1', fontSize: 14, marginTop: 10, textAlign: 'center' }}>
+          {t('scope.preparingWorkspace')}
+        </Text>
+        <ActivityIndicator
+          accessibilityLabel={t('scope.preparingWorkspace')}
+          color="#F66B17"
+          size="small"
+          style={{ marginTop: 28 }}
+        />
+      </View>
+    </SafeAreaView>
+  );
+}
+
 function ScopePicker() {
   const { t } = useTranslation();
   const auth = useAuth(),
@@ -268,11 +321,7 @@ function ScopePicker() {
     );
 
   if (profile.isPending || sites.isPending || (isRep && scopes.isPending))
-    return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: palette.bg }}>
-        <Page title={t('scope.loadingScopes')} />
-      </SafeAreaView>
-    );
+    return <AccountWelcomeScreen />;
 
   const user = profile.data;
   if (!user) return null;
@@ -381,7 +430,13 @@ function AuthenticatedApp() {
       session.login(username, password),
   });
 
-  if (splash) return <SplashScreen onFinish={() => setSplash(false)} ready={!restore.isPending} />;
+  if (splash)
+    return (
+      <SplashScreen
+        onFinish={() => setSplash(false)}
+        ready={!API_URL || !restore.isPending}
+      />
+    );
 
   if (!API_URL)
     return (

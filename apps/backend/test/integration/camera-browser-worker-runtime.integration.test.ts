@@ -194,8 +194,11 @@ test('PostgreSQL 5433 CameraBrowserWorkerRuntime dispatches newly registered cam
       },
     } as unknown as Logger;
 
-    const makeRuntime = (runtimeTag: string) =>
+    // Ownership scenarios use an explicit readiness port; the unconfigured case below
+    // exercises the real canonical policy reader against PostgreSQL.
+    const makeRuntime = (runtimeTag: string, canonicalReadiness = false) =>
       new CameraBrowserWorkerRuntime(config, db, uplink, {
+        ...(canonicalReadiness ? {} : { isConfigurationReady: async () => true }),
         clock: () => currentNowMs,
         createHost: (origin, token) =>
           new BrowserWorkerHost(origin, token, (async (url, init) => {
@@ -321,6 +324,21 @@ test('PostgreSQL 5433 CameraBrowserWorkerRuntime dispatches newly registered cam
        VALUES($1,$2,$3,$4,$5,'tab-phys','ACTIVE',1,640,480,100,clock_timestamp(),clock_timestamp() + interval '15 seconds',clock_timestamp())`,
       [camPhysical, siteA, randomUUID(), mgrUser, mgrSess],
     );
+
+    // Raw webcam registration alone must not repeatedly issue workers before its
+    // current geometry/PPE bundle exists (the deployed bootstrap failure).
+    const unconfiguredRuntime = makeRuntime('unconfigured', true);
+    for (let i = 0; i < 3; i++) {
+      await unconfiguredRuntime.tick();
+      await unconfiguredRuntime.waitForIdle();
+    }
+    assert.equal(unconfiguredRuntime.activeCount(), 0);
+    assert.equal(remoteCalls.length, 0);
+    assert.equal(
+      (await db.query('SELECT id FROM camera_worker_generation WHERE camera_id=$1', [cam1])).length,
+      0,
+    );
+    await unconfiguredRuntime.onModuleDestroy();
 
     // 2. Runtime A uses real createBrowserWorkerSupervisor on newly registered cam1 without AI_CONFIGURATION_CAMERA_IDS
     assert.equal(await runtimeA.tick(), true);

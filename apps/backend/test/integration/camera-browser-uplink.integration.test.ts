@@ -1313,6 +1313,44 @@ test('PostgreSQL 5433 source-ownership mutual exclusion: physical binding reject
     const refBundle = await configRef.read('tok', siteId, camBrowser);
     assert.equal(refBundle.reference.sessionId, lease.leaseId);
 
+    // Real ownership resolution must not route initial region configuration to a
+    // browser AI generation that cannot boot until this configuration is saved.
+    const readerSecret = randomBytes(32).toString('base64url');
+    assert.equal(
+      await uplink.claimBrowserFrameReader(
+        siteId,
+        camBrowser,
+        lease.leaseId,
+        readerSecret,
+        false,
+        'edge',
+      ),
+      true,
+    );
+    await bootstrapBrowserWorkerGeneration(db, camBrowser, [camBrowser], 60_000, {
+      siteId,
+      leaseId: lease.leaseId,
+      readerSecret,
+      hostId: 'edge',
+    });
+    const assignedConfigImage = new CameraConfigurationImageService(
+      config,
+      auth,
+      cameraConfig,
+      async () => {
+        throw new Error('Unconfigured AI must not supply the first configuration image');
+      },
+      Date.now,
+      uplink,
+      db,
+    );
+    const assignedImage = await assignedConfigImage.read('tok', siteId, camBrowser);
+    assert.equal(assignedImage.frame.sessionId, lease.leaseId);
+    assert.equal(
+      assignedImage.frame.imageSha256,
+      createHash('sha256').update(makeJpeg(0x55)).digest('hex'),
+    );
+
     let remoteCalls = 0;
     const blockedFetcher = (async () => {
       remoteCalls++;

@@ -1,5 +1,5 @@
 import { WorkerQrPanel } from './worker-qr-panel';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import type { UserNotificationResponse } from '@smartsite/api-client';
@@ -194,12 +194,38 @@ export function NotificationsScreen({
   const [filter, setFilter] = useState<'ALL' | 'UNREAD'>('ALL');
   const [selected, setSelected] = useState<UserNotificationResponse | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [resolvedToast, setResolvedToast] = useState(0);
+  const previousStatuses = useRef(new Map<string, string>());
+  const hasStatusSnapshot = useRef(false);
   const command = useCommand();
   const query = useQuery({
     queryKey: [...queryKey, 'notifications', offset, filter],
     queryFn: () => client.listNotifications(token, { offset, limit: size, readStatus: filter }),
     refetchInterval: 30000,
   });
+  useEffect(() => {
+    const items = query.data?.items;
+    if (!items) return;
+    const statuses = previousStatuses.current;
+    if (
+      hasStatusSnapshot.current &&
+      items.some(
+        (item) =>
+          item.processingStatus === 'RESOLVED' &&
+          statuses.has(item.id) &&
+          statuses.get(item.id) !== 'RESOLVED',
+      )
+    )
+      setResolvedToast((count) => count + 1);
+    for (const item of items)
+      if (item.processingStatus) statuses.set(item.id, item.processingStatus);
+    hasStatusSnapshot.current = true;
+  }, [query.data]);
+  useEffect(() => {
+    if (!resolvedToast) return;
+    const timer = setTimeout(() => setResolvedToast(0), 4000);
+    return () => clearTimeout(timer);
+  }, [resolvedToast]);
   const target = selected ? notificationTarget(selected, scope.siteId, scope.role) : null;
   const open = (row: UserNotificationResponse) => {
     setSelected(row);
@@ -242,6 +268,12 @@ export function NotificationsScreen({
           <IconChevronDown size={15} color={colors.textMuted} />
         </Pressable>
       </View>
+      {!!resolvedToast && (
+        <View accessibilityLiveRegion="polite" style={styles.resolvedToast}>
+          <IconCheck size={18} color={colors.successText} />
+          <Text style={styles.resolvedToastText}>{t('notifications.workflowResolvedToast')}</Text>
+        </View>
+      )}
       {!selected && !actionsOpen && <ErrorNotice error={command.error} />}
       <QueryState query={query}>
         {(data) => (
@@ -374,6 +406,24 @@ export function NotificationsScreen({
   );
 }
 const styles = StyleSheet.create({
+  resolvedToast: {
+    position: 'absolute',
+    top: 8,
+    left: 12,
+    right: 12,
+    zIndex: 20,
+    minHeight: 48,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.successText,
+    backgroundColor: colors.successBg,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    elevation: 5,
+  },
+  resolvedToastText: { color: colors.successText, fontSize: 14, fontWeight: '700' },
   toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   count: { flex: 1, color: colors.textMuted, fontSize: 12, lineHeight: 19 },
   moreAction: {

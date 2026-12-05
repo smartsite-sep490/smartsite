@@ -1,9 +1,14 @@
 import { ContractorHome } from '../contractor/contractor-home';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
-import { ApiError } from '@smartsite/api-client';
+import {
+  ApiError,
+  scheduledShiftWindow,
+  type ShiftResponse,
+  type WorkerScheduleResponse,
+} from '@smartsite/api-client';
 import { useAuth } from '../auth/auth-context';
 import { useWorkspace } from './workspace-context';
 import { ownWorkerComplianceOptions } from './own-worker-compliance';
@@ -33,7 +38,8 @@ import {
   IconFaceScan,
 } from '../../components/common/Icons';
 import { colors } from '../../theme/colors';
-import { useTranslation, setLanguage } from '../../i18n';
+import { useTranslation, setLanguage, uiLocale } from '../../i18n';
+import { addCalendarDays } from '../scheduling/schedule-calendar';
 import type { NavigationTarget } from '../../SmartSiteMobileApp';
 
 export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) => void }) {
@@ -41,8 +47,17 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
   const { scope, client, token, user, queryKey, workerId } = useWorkspace();
   const contractor = scope.role === 'contractor';
   const today = localDate();
+  const scheduleThroughDate = addCalendarDays(today, 30);
   const [showQrModal, setShowQrModal] = useState(false);
   const [showRequestModal, setShowRequestModal] = useState(false);
+  const [now, setNow] = useState(0);
+
+  useEffect(() => {
+    const updateNow = () => setNow(Date.now());
+    updateNow();
+    const interval = setInterval(updateNow, 30_000);
+    return () => clearInterval(interval);
+  }, []);
 
   // Queries for Worker
   const team = useQuery({
@@ -51,15 +66,19 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
     enabled: !contractor,
   });
   const todaySchedules = useQuery({
-    queryKey: [...queryKey, 'today-schedules', today, workerId],
-    queryFn: () =>
-      client.listWorkerSchedules(token, scope.siteId, {
-        fromDate: today,
-        toDate: today,
-        workerId,
-        limit: 5,
-        status: 'ACTIVE',
-      }),
+    queryKey: [...queryKey, 'today-schedules', today, scheduleThroughDate, workerId],
+    queryFn: ({ signal }) =>
+      allPages(
+        (page) =>
+          client.listWorkerSchedules(token, scope.siteId, {
+            ...page,
+            fromDate: today,
+            toDate: scheduleThroughDate,
+            workerId,
+            status: 'ACTIVE',
+          }),
+        signal,
+      ),
     enabled: !contractor && !!workerId,
   });
   const shifts = useQuery({
@@ -82,24 +101,91 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
   if (contractor) return <ContractorHome navigate={navigate} />;
 
   // Worker Experience
-  const currentSchedule = todaySchedules.data?.items.find(
-    (schedule) =>
-      schedule.workerId === workerId &&
-      schedule.siteId === scope.siteId &&
-      schedule.workDate === today &&
-      schedule.isActive,
+  const shiftById = new Map(shifts.data?.map((shift) => [shift.id, shift]));
+  const assignedShifts: Array<{
+    schedule: WorkerScheduleResponse;
+    shift: ShiftResponse;
+    startsAt: number;
+    endsAt: number;
+  }> = [];
+  for (const schedule of todaySchedules.data ?? []) {
+    if (
+      schedule.workerId !== workerId ||
+      schedule.siteId !== scope.siteId ||
+      !schedule.isActive
+    )
+      continue;
+    const shift = shiftById.get(schedule.shiftId);
+    if (!shift) continue;
+    try {
+      const window = scheduledShiftWindow(
+        {
+          startsAt: new Date(shift.startsAt),
+          endsAt: new Date(shift.endsAt),
+          timezone: shift.timezone,
+          breakStartsAt: shift.breakStartsAt ? new Date(shift.breakStartsAt) : null,
+          breakEndsAt: shift.breakEndsAt ? new Date(shift.breakEndsAt) : null,
+        },
+        schedule.workDate,
+      );
+      assignedShifts.push({
+        schedule,
+        shift,
+        startsAt: +window.startsAt,
+        endsAt: +window.endsAt,
+      });
+    } catch {
+      // Skip invalid shift dates rather than showing a past or unrelated shift.
+    }
+  }
+  const currentAssignment =
+    assignedShifts.find(
+      ({ startsAt, endsAt }) => startsAt <= now && now < endsAt,
+    ) ??
+    assignedShifts
+      .filter(({ startsAt }) => startsAt > now)
+      .sort((a, b) => a.startsAt - b.startsAt)[0];
+  const currentSchedule = currentAssignment?.schedule;
+  const matchingShift = currentAssignment?.shift;
+  const isCurrentShift = Boolean(
+    matchingShift &&
+      currentAssignment &&
+      currentAssignment.startsAt <= now &&
+      now < currentAssignment.endsAt,
   );
-  const matchingShift = currentSchedule
-    ? shifts.data?.find((s) => s.id === currentSchedule.shiftId)
-    : undefined;
+  const upcomingShiftDate =
+    currentSchedule && currentSchedule.workDate !== today
+      ? new Intl.DateTimeFormat(uiLocale(), {
+          timeZone: 'UTC',
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+        }).format(new Date(`${currentSchedule.workDate}T00:00:00.000Z`))
+      : undefined;
   const todayAttendance = attendanceDays.data?.items.find(
     (day) => day.workerId === workerId && day.workDate === today,
   );
+  const attendanceKnown = !!todayAttendance;
   const insideNow = todayAttendance?.presence === 'INSIDE';
-  const exitCount = todayAttendance?.exitCount ?? 0;
-  const workedTime = minutes(
-    todayAttendance?.confirmedMinutes ?? todayAttendance?.provisionalMinutes ?? 0,
-  );
+  const attendanceIsLoading = !!workerId && attendanceDays.isPending;
+  const attendanceIsUnavailable = !!workerId && attendanceDays.isError && !todayAttendance;
+  const attendanceStatus = attendanceIsLoading
+    ? t('common.loading')
+    : attendanceIsUnavailable
+      ? t('workerHome.attendanceUnavailable')
+      : todayAttendance
+        ? insideNow
+          ? t('workerHome.onSite')
+          : t('workerHome.outsideSite')
+        : t('workerHome.attendanceNotRecorded');
+  const exitCount = todayAttendance ? (todayAttendance.exitCount ?? 0) : null;
+  const workedTime = todayAttendance
+    ? minutes(todayAttendance.confirmedMinutes ?? todayAttendance.provisionalMinutes ?? 0)
+    : '—';
+  const hoursAreEstimated =
+    !!todayAttendance &&
+    todayAttendance.confirmedMinutes == null &&
+    todayAttendance.provisionalMinutes != null;
 
   return (
     <ScrollView
@@ -132,14 +218,22 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={t(
-          currentSchedule ? 'workerHome.todayShift' : 'workerHome.viewSchedule',
+          currentSchedule
+            ? isCurrentShift
+              ? 'workerHome.todayShift'
+              : 'workerHome.upcomingShift'
+            : 'workerHome.viewSchedule',
         )}
         style={({ pressed }) => [homeStyles.shiftCard, pressed && { opacity: 0.95 }]}
         onPress={() => navigate({ route: 'schedule' })}
       >
         <View style={homeStyles.shiftHeaderRow}>
           <Text numberOfLines={1} style={homeStyles.shiftCardTitle}>
-            {t('workerHome.todayShift')}
+            {t(
+              currentSchedule && !isCurrentShift
+                ? 'workerHome.upcomingShift'
+                : 'workerHome.todayShift',
+            )}
           </Text>
           {matchingShift?.name && (
             <Text numberOfLines={2} ellipsizeMode="tail" style={homeStyles.shiftNameBadge}>
@@ -149,9 +243,10 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
         </View>
 
         <Text numberOfLines={2} style={homeStyles.shiftHours}>
-          {!workerId || todaySchedules.isPending
+          {upcomingShiftDate ? `${upcomingShiftDate} · ` : ''}
+          {!workerId || todaySchedules.isPending || shifts.isPending
             ? t('common.loading')
-            : todaySchedules.isError
+            : todaySchedules.isError || shifts.isError
               ? t('workerHome.scheduleUnavailable')
               : !currentSchedule
                 ? t('workerHome.noShiftToday')
@@ -172,17 +267,32 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
         {/* Dynamic Status badge */}
         {currentSchedule && (
           <View
-            style={[homeStyles.statusBadge, { backgroundColor: insideNow ? '#EDFAF2' : '#EFF6FF' }]}
+            style={[
+              homeStyles.statusBadge,
+              { backgroundColor: !attendanceKnown ? '#F1F5F9' : insideNow ? '#EDFAF2' : '#EFF6FF' },
+            ]}
           >
             <View
-              style={[homeStyles.statusDot, { backgroundColor: insideNow ? '#10B981' : '#3B82F6' }]}
+              style={[
+                homeStyles.statusDot,
+                {
+                  backgroundColor: !attendanceKnown
+                    ? '#94A3B8'
+                    : insideNow
+                      ? '#10B981'
+                      : '#3B82F6',
+                },
+              ]}
             />
             <Text
               numberOfLines={1}
               ellipsizeMode="tail"
-              style={[homeStyles.statusText, { color: insideNow ? '#065F46' : '#1E40AF' }]}
+              style={[
+                homeStyles.statusText,
+                { color: !attendanceKnown ? '#64748B' : insideNow ? '#065F46' : '#1E40AF' },
+              ]}
             >
-              {insideNow ? t('workerHome.onSite') : t('workerHome.notInShift')}
+              {attendanceStatus}
             </Text>
           </View>
         )}
@@ -201,6 +311,17 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
         )}
       </Pressable>
 
+      {attendanceDays.isError && (
+        <View style={{ gap: 8 }}>
+          <ErrorNotice error={attendanceDays.error} />
+          <Button
+            secondary
+            label={t('common.retry')}
+            onPress={() => void attendanceDays.refetch()}
+          />
+        </View>
+      )}
+
       {/* 2-Column Stats Grid */}
       <View style={homeStyles.statsGridRow}>
         {/* Card 1: Giờ làm */}
@@ -216,11 +337,13 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
           <Text numberOfLines={1} style={homeStyles.statValue}>
             {workedTime}
           </Text>
-          <View style={homeStyles.temporaryBadge}>
-            <Text numberOfLines={1} style={homeStyles.temporaryBadgeText}>
-              {t('workerHome.estimatedBadge')}
-            </Text>
-          </View>
+          {hoursAreEstimated && (
+            <View style={homeStyles.temporaryBadge}>
+              <Text numberOfLines={1} style={homeStyles.temporaryBadgeText}>
+                {t('workerHome.estimatedBadge')}
+              </Text>
+            </View>
+          )}
         </Pressable>
 
         {/* Card 2: Lượt ra/vào cổng */}
@@ -234,11 +357,13 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
             {t('workerHome.gateExits')}
           </Text>
           <Text numberOfLines={1} style={homeStyles.statValue}>
-            {exitCount}
+            {exitCount ?? '—'}
           </Text>
-          <Text numberOfLines={1} style={homeStyles.statHint}>
-            {exitCount > 0 ? t('attendance.sessions') : t('common.noData')}
-          </Text>
+          {exitCount !== null && (
+            <Text numberOfLines={1} style={homeStyles.statHint}>
+              {t('workerHome.exitUnit')}
+            </Text>
+          )}
         </Pressable>
       </View>
 

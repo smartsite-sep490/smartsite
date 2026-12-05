@@ -1,4 +1,3 @@
-import { translate as tr } from './i18n';
 import React, { lazy, Suspense, useState } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -69,6 +68,46 @@ interface AlertsNavigationContext {
   status?: SafetyAlertStatus;
 }
 
+function AccountWelcomeScreen() {
+  const { t } = useTranslation();
+
+  return (
+    <main
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      className="relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-[#041D2E] px-6 text-center text-white"
+    >
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute left-1/2 top-1/2 -z-10 h-80 w-80 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#F66B17]/15 blur-[100px]"
+      />
+      <div className="flex w-full max-w-sm flex-col items-center">
+        <div className="mb-7 flex h-20 w-20 items-center justify-center rounded-[1.65rem] border border-white/15 bg-white p-2 shadow-[0_16px_55px_rgba(246,107,23,0.22)]">
+          <img
+            src="/smartsite-app-icon-white.png"
+            alt=""
+            className="h-full w-full object-contain"
+          />
+        </div>
+        <p className="text-3xl font-black tracking-tight">
+          Smart<span className="text-[#F66B17]">Site</span>
+        </p>
+        <h1 className="mt-8 text-xl font-bold">{t('auth.welcomeBack')}</h1>
+        <p className="mt-2 text-sm leading-6 text-slate-300">
+          {t('auth.preparingWorkspace')}
+        </p>
+        <div
+          aria-hidden="true"
+          className="mt-8 h-1 w-40 overflow-hidden rounded-full bg-white/10"
+        >
+          <div className="welcome-progress-fill h-full w-2/5 rounded-full bg-[#F66B17]" />
+        </div>
+      </div>
+    </main>
+  );
+}
+
 const CameraSetupRoute = lazy(() =>
   import('./components/cameras/CameraSetupRoute').then(({ CameraSetupRoute }) => ({
     default: CameraSetupRoute,
@@ -96,11 +135,7 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
   }
 
   if (currentUser.isPending) {
-    return (
-      <main className="min-h-screen flex items-center justify-center" role="status">
-        {t('auth.loadingAccount')}
-      </main>
-    );
+    return <AccountWelcomeScreen />;
   }
   if (currentUser.isError) {
     return (
@@ -386,15 +421,7 @@ export function App() {
   };
 
   if (isRestoringSession || (accessToken && !currentUser && !currentUserQuery.isError)) {
-    return (
-      <div
-        role="status"
-        aria-label={tr('common.loading_account_permissions')}
-        className="min-h-screen bg-[#041D2E] flex items-center justify-center"
-      >
-        <div className="w-8 h-8 rounded-full border-2 border-[#F66B17] border-t-transparent animate-spin" />
-      </div>
-    );
+    return <AccountWelcomeScreen />;
   }
 
   if (!accessToken && sessionRestore.isError) {

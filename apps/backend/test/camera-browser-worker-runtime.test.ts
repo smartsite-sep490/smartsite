@@ -66,6 +66,7 @@ function createRuntimeHarness() {
       { id: 'host-a2', label: 'Host A2', siteIds: [SITE_A], origin: 'https://host-a2.example' },
     ]) as string | undefined,
     candidates: [] as MockCandidate[],
+    configurationReady: true,
     authorizedLeases: new Map<string, { cameraExternalId: string; leaseId: string }>(),
     ownerGenerations: new Map<string, MockOwnerGeneration[]>(),
     lockAcquirable: new Map<string, boolean>(),
@@ -400,6 +401,7 @@ function createRuntimeHarness() {
   } as unknown as Logger;
 
   const runtime = new CameraBrowserWorkerRuntime(config, database, capture, {
+    isConfigurationReady: async () => state.configurationReady,
     clock: () => state.nowMs,
     createHost,
     createSupervisor,
@@ -412,6 +414,61 @@ function createRuntimeHarness() {
 
   return { state, runtime };
 }
+
+test('unissued configuration does not mint repeated browser workers and setup completion permits dispatch', async () => {
+  const { state, runtime } = createRuntimeHarness();
+  state.configurationReady = false;
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  for (let i = 0; i < 4; i++) {
+    await runtime.tick();
+    await runtime.waitForIdle();
+    state.nowMs += 2000;
+  }
+  assert.equal(state.supervisorCalls.length, 0);
+  assert.equal(state.hostCalls.length, 0);
+  assert.equal(state.heldLocks.size, 0);
+  state.configurationReady = true;
+  state.nowMs += 10_000;
+  await runtime.tick();
+  await runtime.waitForIdle();
+  assert.equal(state.supervisorCalls.length, 1);
+  await runtime.onModuleDestroy();
+});
+
+test('configuration loss keeps a running worker, but an exited worker retires before waiting for setup', async () => {
+  const { state, runtime } = createRuntimeHarness();
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  await runtime.tick();
+  await runtime.waitForIdle();
+  state.configurationReady = false;
+  await runtime.tick();
+  await runtime.waitForIdle();
+  assert.equal(runtime.activeCount(), 1);
+  assert.equal(state.hostCalls.filter((call) => call.action === 'stop').length, 0);
+  state.hostStateReplies.set(CAM_1, 'STOPPED');
+  await runtime.tick();
+  await runtime.waitForIdle();
+  assert.equal(runtime.activeCount(), 0);
+  assert.equal(state.heldLocks.size, 0);
+  assert.equal(state.hostCalls.filter((call) => call.action === 'start').length, 1);
+  const stopped = state.events.findIndex((event) => event.startsWith('host:stop:'));
+  const revoked = state.events.findIndex((event) => event.startsWith('revoke:'));
+  assert.ok(stopped >= 0 && revoked > stopped);
+  state.configurationReady = true;
+  state.hostStateReplies.clear();
+  state.nowMs += 10_000;
+  await runtime.tick();
+  await runtime.waitForIdle();
+  assert.equal(runtime.activeCount(), 1);
+  assert.equal(state.hostCalls.filter((call) => call.action === 'start').length, 2);
+  await runtime.onModuleDestroy();
+});
 
 test('disabled flags, invalid token, empty/SSRF hosts perform zero DB queries and schedule no timer', async () => {
   const invalidMutations: Array<(s: ReturnType<typeof createRuntimeHarness>['state']) => void> = [
@@ -1213,6 +1270,7 @@ test('pre-issuance findLease/claimReader DB failures do not permanently fence an
     } as unknown as DataSource,
     {} as CameraBrowserUplinkService,
     {
+      isConfigurationReady: async () => true,
       clock: () => state.nowMs,
       createHost: (origin, token) => ({
         async start(input) {
@@ -1374,6 +1432,7 @@ test('lock.release errors never invent UNRESOLVED_ISSUANCE, lock denial enters c
 
   // Test 1: lock.release throws on startError -> no false UNRESOLVED_ISSUANCE; no-lock acquire applies contention cooldown.
   const runtime = new CameraBrowserWorkerRuntime(envConfig, db, {} as CameraBrowserUplinkService, {
+    isConfigurationReady: async () => true,
     clock: () => state.nowMs,
     lockContentionCooldownMs: 10_000,
     createHost: () => ({

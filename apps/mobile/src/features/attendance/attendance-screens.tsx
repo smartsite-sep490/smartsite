@@ -5,7 +5,7 @@ import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useWorkspace } from '../workspace/workspace-context';
 import { allPages, displayTime, localDate, minutes, validDates } from '../shared/data';
-import { Body, Button, CompactTabs, Disclosure, Hint, Page, Pager, QueryState } from '../shared/ui';
+import { Body, Button, Disclosure, Hint, Page, Pager, QueryState } from '../shared/ui';
 import type { AttendanceDaysResponse } from '@smartsite/api-client';
 import { useScopedWorkers } from '../workspace/use-scoped-workers';
 import { AttendanceReport } from './attendance-report';
@@ -23,7 +23,6 @@ import { DateRangeFilter } from '../shared/date-range-filter';
 import { colors } from '../../theme/colors';
 import { MonthYearPicker } from '../shared/month-year-picker';
 import { TimeRequestModal } from './time-request-modal';
-import { WorkerTimeRequests } from './worker-time-requests';
 import { WorkerTodayCard } from './worker-today-card';
 import { WorkerAttendanceDay, WorkerAttendanceSummary } from './worker-attendance-board';
 import { AttendanceDetail } from './attendance-day-detail';
@@ -48,7 +47,6 @@ export function AttendanceScreen({
     [requestOpen, setRequestOpen] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [showMonths, setShowMonths] = useState(false);
-  const [activeView, setActiveView] = useState('BOARD');
   const [requestKind, setRequestKind] = useState<'LEAVE' | 'OVERTIME'>('LEAVE');
   const [submitted, setSubmitted] = useState(false);
   const pageSize = scope.role === 'worker' ? 8 : 20;
@@ -183,74 +181,51 @@ export function AttendanceScreen({
         </Pressable>
       </View>
 
-      {scope.role === 'worker' && (
-        <CompactTabs
-          value={activeView}
-          options={[
-            { value: 'BOARD', label: t('attendanceUi.board') },
-            { value: 'REQUESTS', label: t('attendanceUi.myRequests') },
-          ]}
-          onChange={(view) => {
-            setActiveView(view);
-            setSubmitted(false);
-          }}
-        />
-      )}
       {submitted && (
         <Text accessibilityLiveRegion="polite" style={attStyles.successNotice}>
           {t('attendanceUi.sent')}
         </Text>
       )}
-      {scope.role === 'worker' && activeView === 'REQUESTS' ? (
-        <WorkerTimeRequests
-          onCreate={(kind) => {
-            setRequestKind(kind);
-            setSubmitted(false);
-            setRequestOpen(true);
-          }}
-        />
-      ) : (
+      {scope.role === 'worker' && (
         <>
-          {scope.role === 'worker' && (
-            <>
-              <WorkerTodayCard dayId={days.data?.todayDayId} onDay={setDayId} />
-              <MissingAttendance fromDate={range.fromDate} toDate={range.toDate} />
-              {days.data?.canRequest && (
-                <View style={attStyles.quickActions}>
-                  {(['LEAVE', 'OVERTIME'] as const).map((kind) => (
-                    <Pressable
-                      key={kind}
-                      accessibilityRole="button"
-                      accessibilityLabel={t(
-                        kind === 'LEAVE'
-                          ? 'attendanceUi.leaveAction'
-                          : 'attendanceUi.overtimeAction',
-                      )}
-                      style={({ pressed }) => [attStyles.quickAction, pressed && attStyles.pressed]}
-                      onPress={() => {
-                        setRequestKind(kind);
-                        setSubmitted(false);
-                        setRequestOpen(true);
-                      }}
-                    >
-                      {kind === 'LEAVE' ? (
-                        <IconCalendar size={18} color={colors.primary} />
-                      ) : (
-                        <IconClock size={18} color={colors.primary} />
-                      )}
-                      <Text style={attStyles.quickTitle}>
-                        {t(
-                          kind === 'LEAVE'
-                            ? 'attendanceUi.leaveAction'
-                            : 'attendanceUi.overtimeAction',
-                        )}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              )}
-            </>
+          <WorkerTodayCard dayId={days.data?.todayDayId} onDay={setDayId} />
+          <MissingAttendance fromDate={range.fromDate} toDate={range.toDate} />
+          {days.data?.canRequest && (
+            <View style={attStyles.quickActions}>
+              {(['LEAVE', 'OVERTIME'] as const).map((kind) => (
+                <Pressable
+                  key={kind}
+                  accessibilityRole="button"
+                  accessibilityLabel={t(
+                    kind === 'LEAVE'
+                      ? 'attendanceUi.leaveAction'
+                      : 'attendanceUi.overtimeAction',
+                  )}
+                  style={({ pressed }) => [attStyles.quickAction, pressed && attStyles.pressed]}
+                  onPress={() => {
+                    setRequestKind(kind);
+                    setSubmitted(false);
+                    setRequestOpen(true);
+                  }}
+                >
+                  {kind === 'LEAVE' ? (
+                    <IconCalendar size={18} color={colors.primary} />
+                  ) : (
+                    <IconClock size={18} color={colors.primary} />
+                  )}
+                  <Text style={attStyles.quickTitle}>
+                    {t(
+                      kind === 'LEAVE'
+                        ? 'attendanceUi.leaveAction'
+                        : 'attendanceUi.overtimeAction',
+                    )}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
           )}
+        </>
+      )}
           <View style={attStyles.periodRow}>
             <Pressable
               accessibilityRole="button"
@@ -576,8 +551,6 @@ export function AttendanceScreen({
               )}
             </QueryState>
           </Disclosure>
-        </>
-      )}
 
       {/* Slide-up Modal: Gửi yêu cầu nghỉ / tăng ca */}
       <TimeRequestModal
@@ -586,7 +559,6 @@ export function AttendanceScreen({
         onClose={() => setRequestOpen(false)}
         onSubmitted={() => {
           setSubmitted(true);
-          setActiveView('REQUESTS');
         }}
       />
       <MonthYearPicker

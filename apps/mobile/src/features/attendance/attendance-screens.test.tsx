@@ -6,6 +6,7 @@ import { SmartSiteManagementClient, type AttendanceDayResponse } from '@smartsit
 import { AttendanceScreen } from './attendance-screens';
 import type { useWorkspace } from '../workspace/workspace-context';
 import { localDate, minutes } from '../shared/data';
+import { translate as tr } from '../../i18n';
 
 vi.mock('../workspace/workspace-context', () => ({ useWorkspace: () => workspace }));
 vi.mock('./attendance-report', () => ({
@@ -236,21 +237,17 @@ it('keeps additional worker history reachable when the range spans multiple page
   expect(buttons(`${today} Shift 1`)).toHaveLength(1);
 });
 
-it('separates requests from the board and opens the overtime form with its type already selected', async () => {
+it('keeps request creation in Attendance and submitted requests in their own tab', async () => {
   await mount();
   expect(workspace.client.attendanceTimeRequests).not.toHaveBeenCalled();
-  await click('Yêu cầu của tôi');
-  expect(workspace.client.attendanceTimeRequests).toHaveBeenCalledWith('token', 'site', {
-    kind: 'LEAVE',
-    workerId: 'own-worker',
-    offset: 0,
-    limit: 8,
-  });
-  expect(buttons(`${today} Morning shift`)).toHaveLength(0);
-  await click('Bảng công');
-  await click('Tăng ca');
-  expect(buttons('Tăng ca ngoài giờ')[0]!.props.accessibilityState.checked).toBe(true);
-  expect(JSON.stringify(root.toJSON())).toContain('Chọn ca ở trên để điền sẵn khung thời gian.');
+  expect(buttons(tr('attendanceUi.myRequests'))).toHaveLength(0);
+  await click(tr('attendanceUi.overtimeAction'));
+  expect(buttons(tr('attendance.overtimeOutsideShift'))[0]!.props.accessibilityState.checked).toBe(
+    true,
+  );
+  expect(JSON.stringify(root.toJSON())).toContain(
+    'Chọn ca ở trên để điền sẵn khung thời gian.',
+  );
 });
 
 it.each([0, 100])(
