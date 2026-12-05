@@ -6,10 +6,47 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import type { NativeUploadFile } from '@smartsite/api-client';
-import { Card, ErrorNotice, Hint } from './ui';
-import { IconCamera, IconDocument, IconTrash, IconEye } from '../../components/common/Icons';
+import { Button, Card, ErrorNotice, Hint } from './ui';
+import {
+  IconCamera,
+  IconDocument,
+  IconTrash,
+  IconEye,
+  IconImage,
+} from '../../components/common/Icons';
 import { useTranslation } from '../../i18n';
 import { colors } from '../../theme/colors';
+import { RequestSheet } from './request-sheet';
+
+function FileRemovalConfirmation({
+  fileName,
+  onCancel,
+  onConfirm,
+}: {
+  fileName: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <RequestSheet
+      visible
+      variant="compact"
+      title={t('uploads.removeConfirmTitle')}
+      subtitle={fileName}
+      icon={<IconTrash size={23} color={colors.danger} />}
+      onClose={onCancel}
+      footer={
+        <View style={{ gap: 10 }}>
+          <Button label={t('uploads.removeConfirmAction')} onPress={onConfirm} />
+          <Button secondary label={t('common.cancel')} onPress={onCancel} />
+        </View>
+      }
+    >
+      <Hint>{t('uploads.removeConfirmMessage', { name: fileName })}</Hint>
+    </RequestSheet>
+  );
+}
 
 function uploadFile(uri: string, name: string, type: string): NativeUploadFile {
   const source = new File(uri);
@@ -131,6 +168,7 @@ export function SingleDocumentAttachment({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [expanded, setExpanded] = useState(false);
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
   const current = useRef<NativeUploadFile | undefined>(file);
   const mounted = useRef(false);
   useEffect(() => {
@@ -188,7 +226,7 @@ export function SingleDocumentAttachment({
     ...(!identity ? [{ key: 'file' as const, text: t('uploads.chooseAttachment') }] : []),
   ] as const;
   return (
-    <View style={uploadStyles.compactAttachment}>
+    <View style={identity ? uploadStyles.identityAttachment : uploadStyles.compactAttachment}>
       <View style={uploadStyles.fileItemHeader}>
         <View style={uploadStyles.compactCopy}>
           <Text style={uploadStyles.compactTitle}>{label}</Text>
@@ -219,19 +257,24 @@ export function SingleDocumentAttachment({
           accessibilityLabel={label}
         />
       )}
-      {!file && savedPreview}
+      {!file && savedPreview && (
+        <View style={identity ? uploadStyles.identityOriginal : undefined}>{savedPreview}</View>
+      )}
       {(identity || expanded) && (
-        <View style={uploadStyles.compactActions}>
+        <View style={identity ? uploadStyles.identityActions : uploadStyles.compactActions}>
           {actions.map(({ key, text }) => (
             <Pressable
               key={key}
               accessibilityRole="button"
               accessibilityLabel={`${text}: ${label}`}
               disabled={disabled || pending}
-              style={uploadStyles.compactButton}
+              style={identity ? uploadStyles.identityAction : uploadStyles.compactButton}
               onPress={() => void add(key)}
             >
-              <Text style={uploadStyles.compactAction}>{text}</Text>
+              {identity && (key === 'camera' ? <IconCamera size={17} /> : <IconImage size={17} />)}
+              <Text style={identity ? uploadStyles.identityActionText : uploadStyles.compactAction}>
+                {text}
+              </Text>
             </Pressable>
           ))}
           {!!file && (
@@ -240,7 +283,7 @@ export function SingleDocumentAttachment({
               accessibilityLabel={t('uploads.removeFile', { name: file.name })}
               disabled={disabled || pending}
               style={uploadStyles.compactButton}
-              onPress={() => onChange(undefined)}
+              onPress={() => setConfirmRemoval(true)}
             >
               <Text style={uploadStyles.compactAction}>{t('common.cancel')}</Text>
             </Pressable>
@@ -249,6 +292,16 @@ export function SingleDocumentAttachment({
       )}
       {pending && <Hint>{t('onboarding.preparingFile')}</Hint>}
       <ErrorNotice error={error} />
+      {file && confirmRemoval && (
+        <FileRemovalConfirmation
+          fileName={file.name}
+          onCancel={() => setConfirmRemoval(false)}
+          onConfirm={() => {
+            setConfirmRemoval(false);
+            onChange(undefined);
+          }}
+        />
+      )}
     </View>
   );
 }
@@ -269,6 +322,7 @@ export function Attachments({
   useTranslation();
   const [error, setError] = useState<unknown>(null),
     [pending, setPending] = useState(false);
+  const [pendingRemoval, setPendingRemoval] = useState<NativeUploadFile | null>(null);
   const add = async (source: 'camera' | 'file') => {
     if (disabled || pending) return;
     setPending(true);
@@ -299,7 +353,7 @@ export function Attachments({
               accessibilityRole="button"
               accessibilityLabel={tr('uploads.removeFile', { name: file.name })}
               disabled={disabled || pending}
-              onPress={() => onChange(files.filter((_, i) => i !== index))}
+              onPress={() => setPendingRemoval(file)}
               hitSlop={8}
               style={({ pressed }) => [uploadStyles.removeFileBtn, pressed && { opacity: 0.6 }]}
             >
@@ -315,6 +369,17 @@ export function Attachments({
           )}
         </Card>
       ))}
+      {pendingRemoval && (
+        <FileRemovalConfirmation
+          fileName={pendingRemoval.name}
+          onCancel={() => setPendingRemoval(null)}
+          onConfirm={() => {
+            removeCached(pendingRemoval);
+            onChange(files.filter((file) => file !== pendingRemoval));
+            setPendingRemoval(null);
+          }}
+        />
+      )}
       <ErrorNotice error={error} />
       {files.length < maxFiles && (
         <View style={uploadStyles.actionsRow}>
@@ -453,6 +518,38 @@ export function EvidenceButton({
 
 const uploadStyles = StyleSheet.create({
   compactAttachment: { gap: 8 },
+  identityAttachment: {
+    gap: 10,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    backgroundColor: colors.surface,
+  },
+  identityOriginal: { marginTop: -2 },
+  identityActions: { flexDirection: 'row', gap: 8 },
+  identityAction: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 9,
+    backgroundColor: colors.surfaceSubtle,
+  },
+  identityActionText: {
+    flexShrink: 1,
+    textAlign: 'center',
+    color: colors.primaryHover,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '700',
+  },
   compactCopy: { flex: 1, minWidth: 0, gap: 4 },
   compactTitle: { color: colors.textPrimary, fontSize: 13, fontWeight: '700' },
   compactName: { color: colors.textMuted, fontSize: 12 },
