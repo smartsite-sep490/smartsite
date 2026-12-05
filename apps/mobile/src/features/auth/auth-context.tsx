@@ -10,11 +10,17 @@ import {
 import { AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
+import Constants from 'expo-constants';
 import { useQuery, useQueryClient, focusManager } from '@tanstack/react-query';
 import { SmartSiteManagementClient } from '@smartsite/api-client';
 import { MobileSession } from './mobile-session';
+import { resolveMobileApiUrl } from './mobile-api-url';
 
-export const API_URL = process.env.EXPO_PUBLIC_API_URL?.trim() ?? '';
+export const API_URL = resolveMobileApiUrl({
+  configuredUrl: process.env.EXPO_PUBLIC_API_URL,
+  development: typeof __DEV__ !== 'undefined' && __DEV__,
+  hostUri: Constants.expoConfig?.hostUri,
+});
 const credentialKey = Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, API_URL).then(
   (hash) => `smartsite.mobile.refresh.${hash}`,
 );

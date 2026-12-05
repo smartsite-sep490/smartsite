@@ -92,7 +92,15 @@ Use Node 24 LTS and the root-pinned pnpm version. From the repository root:
 pnpm install --frozen-lockfile
 ```
 
-Copy `apps/mobile/.env.example` to `apps/mobile/.env.local`, then set `EXPO_PUBLIC_API_URL` for the target device:
+Copy `apps/mobile/.env.example` to `apps/mobile/.env.local`. During development,
+`EXPO_PUBLIC_API_URL=auto` (also the default when unset) uses the Expo manifest's
+current local host on port 3000. When switching Wi-Fi or hotspots, reconnect Expo
+to the current development server and reload the app; no IP edit is needed.
+Restart Metro once after changing the environment setting. An explicit URL takes
+priority over automatic discovery. Release builds and Expo tunnels require an
+explicit reachable backend URL; automatic discovery never selects a public host.
+
+Explicit URL examples for other setups:
 
 | Target                            | API URL                                     |
 | --------------------------------- | ------------------------------------------- |

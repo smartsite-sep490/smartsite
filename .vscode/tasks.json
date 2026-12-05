@@ -1,0 +1,57 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "SmartSite: backend local",
+      "type": "shell",
+      "command": "pnpm.cmd",
+      "args": ["dev:api"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "PATH": "${workspaceFolder}\\..\\.task-tools\\node24;${env:PATH}"
+        }
+      },
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "smartsite-backend",
+        "pattern": [{ "regexp": ".*" }],
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "Nest application successfully started|Starting Nest application",
+          "endsPattern": "SmartSite API listening on port 3000"
+        }
+      },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": false }
+    },
+    {
+      "label": "SmartSite: mobile Expo Go",
+      "type": "shell",
+      "command": "pnpm.cmd",
+      "args": ["dev:mobile:go"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "PATH": "${workspaceFolder}\\..\\.task-tools\\node24;${env:PATH}"
+        }
+      },
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "smartsite-mobile",
+        "pattern": [{ "regexp": ".*" }],
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "Starting project|Starting Metro Bundler",
+          "endsPattern": "Waiting on http://localhost:8081"
+        }
+      },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": false }
+    },
+    {
+      "label": "SmartSite: run mobile + backend",
+      "dependsOn": ["SmartSite: backend local", "SmartSite: mobile Expo Go"],
+      "dependsOrder": "parallel",
+      "problemMatcher": []
+    }
+  ]
+}
