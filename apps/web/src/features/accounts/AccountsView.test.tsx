@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError, SmartSiteManagementClient, type AccountResponse } from '@smartsite/api-client';
 import { AccountsView } from './AccountsView';
 import i18n from '../../i18n';
+import { toast } from '../../components/ui/toast-manager';
 
 const admin: AccountResponse = {
   id: 'admin',
@@ -71,6 +72,7 @@ afterEach(() => {
 });
 
 it('keeps an existing representative site immutable and supports explicit revocation', async () => {
+  const notify = vi.spyOn(toast, 'add');
   const representative: AccountResponse = {
     ...manager,
     id: 'rep',
@@ -100,12 +102,57 @@ it('keeps an existing representative site immutable and supports explicit revoca
   expect((screen.getByLabelText('Role 1') as HTMLSelectElement).disabled).toBe(true);
   expect((screen.getByLabelText('Site 1') as HTMLSelectElement).disabled).toBe(true);
   await user.click(screen.getByRole('button', { name: 'Remove role 1' }));
-  await user.click(screen.getByRole('button', { name: 'Confirm' }));
+  await user.click(
+    within(screen.getByRole('dialog', { name: 'Remove role?' })).getByRole('button', {
+      name: 'Cancel',
+    }),
+  );
+  expect(screen.getByLabelText('Role 1')).toBeDefined();
+  expect(replace).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Remove role 1' }));
+  await user.click(
+    within(screen.getByRole('dialog', { name: 'Remove role?' })).getByRole('button', {
+      name: 'Confirm remove',
+    }),
+  );
   await waitFor(() =>
     expect(replace).toHaveBeenCalledWith('synthetic-token', 'rep', [
       { role: 'WORKER', siteId: 'beta' },
     ]),
   );
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(notify).toHaveBeenCalledWith({
+    title: i18n.t('accounts.roleRemoved'),
+    type: 'success',
+    timeout: 5000,
+  });
+});
+
+it('keeps roles available and shows an error when immediate removal fails', async () => {
+  const notify = vi.spyOn(toast, 'add');
+  const replace = vi
+    .spyOn(SmartSiteManagementClient.prototype, 'replaceUserRoleAssignments')
+    .mockRejectedValue(new ApiError('http', 'Conflict', 409));
+  mount();
+  const user = userEvent.setup();
+  await user.click(
+    within(await screen.findByRole('group', { name: 'Actions for manager.test' })).getByRole(
+      'button',
+      { name: 'Edit roles' },
+    ),
+  );
+  expect(screen.queryByText(i18n.t('accounts.representativeHint'))).toBeNull();
+  expect(screen.queryByText(i18n.t('accounts.rolesHint'))).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Remove role 1' }));
+  await user.click(screen.getByRole('button', { name: 'Confirm remove' }));
+  await waitFor(() =>
+    expect(screen.getByRole('alert').textContent).toBe(i18n.t('accounts.errorConflict')),
+  );
+  expect(replace).toHaveBeenCalledOnce();
+  expect(screen.getByLabelText('Role 1')).toBeTruthy();
+  expect(screen.getByLabelText('Role 2')).toBeTruthy();
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+  expect(notify).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
 });
 
 it.each([
@@ -150,6 +197,7 @@ it('filters role and site as one assignment and searches across all loaded pages
 });
 
 it('creates an account with site roles and a global Admin assignment', async () => {
+  const notify = vi.spyOn(toast, 'add');
   const create = vi
     .spyOn(SmartSiteManagementClient.prototype, 'createUser')
     .mockResolvedValue(manager);
@@ -176,7 +224,14 @@ it('creates an account with site roles and a global Admin assignment', async () 
       ],
     }),
   );
-  await screen.findByText('Account updated successfully.');
+  await waitFor(() =>
+    expect(notify).toHaveBeenCalledWith({
+      title: i18n.t('accounts.created'),
+      type: 'success',
+      timeout: 5000,
+    }),
+  );
+  expect(screen.queryByText('Account updated successfully.')).toBeNull();
 });
 
 it('rejects duplicate roles and preserves assignments when editing another site', async () => {
@@ -197,6 +252,13 @@ it('rejects duplicate roles and preserves assignments when editing another site'
   expect(replace).not.toHaveBeenCalled();
   expect(screen.getByRole('alert').textContent).toContain('duplicate');
   await user.click(screen.getByRole('button', { name: 'Remove role 3' }));
+  await user.click(screen.getByRole('button', { name: 'Confirm remove' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await user.click(
+    within(screen.getByRole('group', { name: 'Actions for manager.test' })).getByRole('button', {
+      name: 'Edit roles',
+    }),
+  );
   await user.selectOptions(screen.getByLabelText('Site 1'), 'beta');
   await user.click(screen.getByRole('button', { name: 'Confirm' }));
   await waitFor(() =>

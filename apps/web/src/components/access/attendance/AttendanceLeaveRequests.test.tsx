@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AttendanceDaysView } from './AttendanceDaysView';
 import i18n from '../../../i18n';
+import { toast } from '../../ui/toast-manager';
 
 const api = vi.hoisted(() => ({
   attendanceDays: vi.fn(),
@@ -114,6 +115,7 @@ function submit() {
 }
 
 it('sends explicit planned leave, offers only eligible shifts and retains the same ID on a failed retry', async () => {
+  const notify = vi.spyOn(toast, 'add');
   api.requestAttendanceTime.mockRejectedValueOnce(new Error('offline'));
   mount();
   await leave();
@@ -147,6 +149,11 @@ it('sends explicit planned leave, offers only eligible shifts and retains the sa
   await waitFor(() => expect(api.requestAttendanceTime).toHaveBeenCalledTimes(2));
   expect(api.requestAttendanceTime.mock.calls[1]![2].requestId).toBe(input.requestId);
   await screen.findByRole('region', { name: 'Submitted request' });
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+    title: i18n.t('attendance_days_view.leave_request_sent'), type: 'success',
+  }));
+  notify.mockRestore();
   expect((screen.getByLabelText('Queue type') as HTMLSelectElement).value).toBe('LEAVE');
   expect((screen.getByLabelText('Request status') as HTMLSelectElement).value).toBe('');
   await waitFor(() =>

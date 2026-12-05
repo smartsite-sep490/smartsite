@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AttendanceView } from './AttendanceView';
+import { toast } from '../../ui/toast-manager';
 
 const api = vi.hoisted(() => ({
   attendanceOverview: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock('./WorkerAttendanceSummary', () => ({ WorkerAttendanceSummary: () => nul
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 const session = {
   id: 'session-1',
@@ -58,6 +60,19 @@ function mount() {
     </QueryClientProvider>,
   );
 }
+it.each([false, true])('shows approved corrections in green for reviewer=%s', async (reviewer) => {
+  api.attendanceOverview.mockResolvedValue({
+    canRequestCorrection: !reviewer,
+    canReviewCorrection: reviewer,
+    sessions: [session],
+    corrections: [{ ...pending, status: 'APPROVED' }],
+  });
+  mount();
+  const approved = await screen.findByText('Approved');
+  expect(approved.className).toContain('bg-emerald-50');
+  expect(approved.className).toContain('text-emerald-700');
+});
+
 it('labels missing checkout sessions in the correction selector without marking matched sessions', async () => {
   api.attendanceOverview.mockResolvedValue({
     canRequestCorrection: true,
@@ -82,6 +97,7 @@ it('labels missing checkout sessions in the correction selector without marking 
   expect((screen.getByLabelText('Proposed out hour') as HTMLSelectElement).value).toBe('');
 });
 it('uses minute-only 24-hour controls and preserves seconds on the untouched recorded entry', async () => {
+  const notify = vi.spyOn(toast, 'add');
   const recordedIn = '2030-10-08T01:00:37.456Z';
   api.attendanceOverview.mockResolvedValue({
     canRequestCorrection: true,
@@ -101,6 +117,15 @@ it('uses minute-only 24-hour controls and preserves seconds on the untouched rec
   fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Forgot checkout' } });
   fireEvent.click(screen.getByRole('button', { name: 'Send to Contractor Representative' }));
   await waitFor(() => expect(api.requestAttendanceCorrection).toHaveBeenCalled());
+  await waitFor(() =>
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Correction requested.',
+        type: 'success',
+      }),
+    ),
+  );
+  expect(screen.queryByText('Correction requested.')).toBeNull();
   const payload = api.requestAttendanceCorrection.mock.calls.at(-1)![3];
   expect(payload.proposedInAt).toBe(recordedIn);
   const out = new Date(payload.proposedOutAt);

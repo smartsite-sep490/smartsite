@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { toast } from '../../ui/toast-manager';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SmartSiteManagementClient, type ShiftChangeRequestResponse } from '@smartsite/api-client';
@@ -63,6 +65,11 @@ it.each(['list', 'notification', 'history', 'missing-date'])(
     vi.spyOn(SmartSiteManagementClient.prototype, 'getShiftChangeRequest').mockResolvedValue(
       change,
     );
+    const notify = vi.spyOn(toast, 'add');
+    vi.spyOn(SmartSiteManagementClient.prototype, 'approveShiftChangeRequest').mockResolvedValue({
+      ...change,
+      status: 'APPLIED',
+    });
     queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queries}>
@@ -87,6 +94,19 @@ it.each(['list', 'notification', 'history', 'missing-date'])(
       expect(await screen.findByText('Rejected')).toBeTruthy();
     } else {
       expect(screen.getByRole('button', { name: 'Approve Change' })).toBeTruthy();
+      if (view === 'list') {
+        await userEvent.setup().click(screen.getByRole('button', { name: 'Approve Change' }));
+        await waitFor(() =>
+          expect(notify).toHaveBeenCalledWith(
+            expect.objectContaining({
+              type: 'success',
+            }),
+          ),
+        );
+        const notification = notify.mock.calls[0]![0];
+        expect(screen.queryByText(String(notification.title))).toBeNull();
+        expect(screen.queryByText(String(notification.description))).toBeNull();
+      }
     }
   },
 );

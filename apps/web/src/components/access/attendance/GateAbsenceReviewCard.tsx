@@ -6,9 +6,10 @@ import type {
   ConfirmAttendanceAbsenceCommand,
 } from '@smartsite/contracts';
 import { useManagementClient } from '../../../features/auth/auth-session';
-import { uiLocale } from '../../../i18n';
+import { uiLocale, translate as tr } from '../../../i18n';
 import { userErrorMessage } from '../../../i18n/messages';
 import { Button } from '../../ui';
+import { notifyWorkflowFailure, notifyWorkflowSuccess } from '../../ui/form-feedback';
 import { teamText } from '../../team-attendance/team-attendance-copy';
 import {
   IconCheckCircle2,
@@ -49,6 +50,7 @@ export function GateAbsenceReviewCard({
     onSuccess: async () => {
       setReason('');
       setSnapshot(null);
+      notifyWorkflowSuccess(tr('attendance_review.absence_confirmed'));
       await Promise.all([
         ...[
           'attendance-day-detail',
@@ -64,6 +66,7 @@ export function GateAbsenceReviewCard({
         cache.invalidateQueries({ queryKey: ['notifications'] }),
       ]);
     },
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
 
   const info = detail.gateAbsenceReview;
