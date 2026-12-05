@@ -351,6 +351,30 @@ test('PostgreSQL 5433 wildcard host serves brand-new Site & camera end-to-end wi
       JPEG,
     );
 
+    // A new Site becomes eligible after setup issues its current policy, using
+    // the real canonical readiness reader rather than bypassing it in this test.
+    await db.query(
+      `INSERT INTO camera_view_revision(camera_id,revision,site_id,session_id,source_kind,width,height,view_validity,is_current,created_at)
+       VALUES($1,1,$2,$3,'LIVE',640,480,'UNCONFIRMED',true,clock_timestamp())`,
+      [camNewBrowser, siteNew, started.leaseId],
+    );
+    const browserBundleContent: Omit<CameraPolicyConfigurationBundle, 'bundleSha256'> = {
+      schemaVersion: '2.0.0',
+      cameraId: camNewBrowser,
+      cameraExternalId: 'cam-new-browser',
+      configurationVersion: 1,
+      viewRevision: 1,
+      issuedAt: new Date().toISOString(),
+      cameraPpePolicy: { mode: 'EXPLICIT', requiredPpe: ['HARD_HAT'] },
+      regions: [],
+    };
+    await db.transaction(async (tx) => {
+      await insertCameraPolicyBundle(tx, siteNew, {
+        ...browserBundleContent,
+        bundleSha256: computeCanonicalPayloadHash(browserBundleContent),
+      });
+    });
+
     const remoteCredentials = new Map<
       string,
       {
