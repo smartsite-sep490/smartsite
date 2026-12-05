@@ -219,9 +219,21 @@ export function useScopedCameraMedia({
     if (policy?.scope === accessScope && (policy.halted || Date.now() < policy.retryAt)) return;
     if (
       committedState.scopeKey === currentScopeKey &&
+      committedState.status === 'UNAVAILABLE' &&
+      policy?.error &&
+      controllerRef.current &&
+      !controllerRef.current.signal.aborted
+    )
+      return;
+    if (
+      committedState.scopeKey === currentScopeKey &&
       (committedState.status === 'CONNECTING' || committedState.status === 'LIVE')
     )
       return;
+    if (policy?.scope === accessScope) {
+      policy.error = null;
+      policy.errorStatus = null;
+    }
     setRetryTrigger((c) => c + 1);
   }, [isScopeReady, accessScope, committedState, currentScopeKey]);
 
@@ -303,9 +315,9 @@ export function useScopedCameraMedia({
       overlayMetadata: null,
       overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
       matchedPresentation: null,
-      status: 'CONNECTING',
-      error: null,
-      errorStatus: null,
+      status: policy.error && policy.errorStatus !== 429 ? 'UNAVAILABLE' : 'CONNECTING',
+      error: policy.errorStatus !== 429 ? policy.error : null,
+      errorStatus: policy.errorStatus !== 429 ? policy.errorStatus : null,
     });
 
     const controller = new AbortController();
@@ -582,6 +594,8 @@ export function useScopedCameraMedia({
             };
           });
 
+          policy.error = null;
+          policy.errorStatus = null;
           clearFirstFrameDeadline();
           // 6. TTL uses REMAINING capture lifetime, not flat 2000ms after decoding!
           if (stallTimerRef.current) {
@@ -843,6 +857,9 @@ export function useScopedCameraMedia({
           return;
         }
         clearFirstFrameDeadline();
+        if (controllerRef.current === controller) controllerRef.current = null;
+        policy.error = 'Video stream disconnected (EOF).';
+        policy.errorStatus = null;
         inFlightDecodeGeneration++;
         pendingFrame = null;
         clearOverlayState();
@@ -874,6 +891,7 @@ export function useScopedCameraMedia({
           return;
         }
         clearFirstFrameDeadline();
+        if (controllerRef.current === controller) controllerRef.current = null;
         inFlightDecodeGeneration++;
         pendingFrame = null;
         clearOverlayState();
@@ -942,6 +960,8 @@ export function useScopedCameraMedia({
           }
 
           // 503 or other HTTP error
+          policy.error = err.message;
+          policy.errorStatus = err.status ?? null;
           setCommittedState({
             scopeKey: currentScopeKey,
             image: null,
@@ -962,6 +982,8 @@ export function useScopedCameraMedia({
         }
 
         // Network or stream cancellation
+        policy.error = err instanceof Error ? err.message : 'Media stream connection error.';
+        policy.errorStatus = null;
         setCommittedState({
           scopeKey: currentScopeKey,
           image: null,

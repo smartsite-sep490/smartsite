@@ -123,6 +123,23 @@ describe('raw camera retry boundaries', () => {
     expect(stream).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps an unavailable camera visible during background reconnect instead of flashing Connecting', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockRejectedValueOnce(new ApiError('http', 'Camera source is unavailable', 503))
+      .mockImplementation(() => new Promise(() => {}));
+    const { result } = renderHook(() => useScopedCameraMedia({ ...scope, client }));
+    await act(async () => {});
+    expect(result.current.status).toBe('UNAVAILABLE');
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(stream).toHaveBeenCalledTimes(2);
+    expect(result.current.status).toBe('UNAVAILABLE');
+    expect(result.current.errorStatus).toBe(503);
+    act(() => result.current.retry());
+    expect(stream).toHaveBeenCalledTimes(2);
+  });
+
   it('leaves Connecting when the stream never supplies a first frame and permits one explicit retry', async () => {
     const client = new SmartSiteManagementClient('http://localhost:3000');
     const signals: AbortSignal[] = [];
