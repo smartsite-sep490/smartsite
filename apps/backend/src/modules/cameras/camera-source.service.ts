@@ -617,9 +617,11 @@ export class CameraSourceService {
              JOIN camera_view_revision v ON v.camera_id=c.id AND v.site_id=c.site_id AND v.is_current AND v.source_kind='LIVE'
              JOIN camera_configuration_bundle b ON b.camera_id=c.id AND b.site_id=c.site_id AND b.configuration_version=c.configuration_version AND b.view_revision=v.revision
              WHERE c.id=$1 AND c.site_id=$2 AND c.status='ACTIVE'
-               AND g.expires_at>clock_timestamp() AND g.issued_at<=clock_timestamp()
+               AND ($3::boolean OR g.expires_at>clock_timestamp()) AND g.issued_at<=clock_timestamp()
                AND to_jsonb(g)->>'browser_reader_sha256' IS NULL`,
-            [cameraId, siteId],
+            // A scoped Manager can renew expired metadata after trusted stopped proof.
+            // Autonomous recovery still requires a currently valid owner.
+            [cameraId, siteId, expectedSource === undefined],
           );
           const row = rows[0];
           if (
@@ -690,6 +692,16 @@ export class CameraSourceService {
         )
           conflict('Physical source host changed');
       };
+      const requireRunningOwner = async () => {
+        const rows = await database.query(
+          `SELECT 1 FROM camera_worker_generation g
+           WHERE g.camera_id=$1 AND g.site_id=$2 AND g.id=$3 AND g.stream_session_id=$4
+             AND g.is_current AND g.revoked_at IS NULL AND g.superseded_at IS NULL
+             AND g.issued_at<=clock_timestamp() AND g.expires_at>clock_timestamp()`,
+          [cameraId, siteId, expected.generation_id, expected.stream_session_id],
+        );
+        if (rows.length !== 1) conflict('Camera source must stop before expired owner renewal');
+      };
       const known = await this.call(
         host!.origin,
         path + '/resume-status',
@@ -724,6 +736,7 @@ export class CameraSourceService {
               message: 'Configuration resume owner changed',
             });
           await reauthorize();
+          await requireRunningOwner();
           return {
             state: 'STARTED',
             commandId: status.commandId,
@@ -748,8 +761,8 @@ export class CameraSourceService {
         );
       const running = await resumeAcceptedCameraSource(command.data, expected.generation_id, {
         authorize: reauthorize,
-        prepare: () =>
-          remote('/prepare-resume', {
+        prepare: async () => {
+          const prepared = await remote('/prepare-resume', {
             commandId: command.data.commandId,
             expectedRevision: command.data.expectedRevision,
             generationBinding: {
@@ -758,7 +771,10 @@ export class CameraSourceService {
               streamSessionId: expected.stream_session_id,
             },
             configuration,
-          }),
+          });
+          if (prepared.state === 'RUNNING') await requireRunningOwner();
+          return prepared;
+        },
         issue: async (owner, id) => {
           const currentHost = this.hosts(siteId).find((h) => h.id === hostId);
           if (!currentHost || currentHost.origin !== host.origin)
