@@ -10,6 +10,7 @@ import {
   type ShiftSwapRequestResponse,
 } from '@smartsite/api-client';
 import { WorkforceView } from '../components/WorkforceView';
+import { toast } from '../../ui/toast-manager';
 
 let user: Pick<AccountResponse, 'id' | 'roleAssignments' | 'mustChangePassword'>;
 vi.mock('../../../features/auth/auth-session', async (importOriginal) => ({
@@ -158,6 +159,7 @@ describe('notification request navigation', () => {
   });
 
   it('does not announce approval when the Backend reports a conflicted swap', async () => {
+    const notify = vi.spyOn(toast, 'add');
     user = {
       id: 'rep-1',
       mustChangePassword: false,
@@ -169,7 +171,16 @@ describe('notification request navigation', () => {
     });
     mount('review', 'pending', { ...request, status: 'PENDING_MANAGER' });
     fireEvent.click(await screen.findByRole('button', { name: 'Approve Swap' }, { timeout: 5000 }));
-    expect(await screen.findByText('Shift Swap Could Not Be Applied')).toBeTruthy();
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Shift Swap Could Not Be Applied',
+          type: 'error',
+        }),
+      ),
+    );
+    expect(notify).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
+    expect(screen.queryByText('Shift Swap Could Not Be Applied')).toBeNull();
     expect(screen.queryByText('Shift Swap Approved')).toBeNull();
   });
 

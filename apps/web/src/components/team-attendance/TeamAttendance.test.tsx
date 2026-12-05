@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within, waitFor } from '@testing-library/react';
+import { Toaster } from '../ui/Toaster';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -173,6 +174,7 @@ function mountLeader() {
 function mountAttendance() {
   const view = (sessionScope: string) => (
     <QueryClientProvider client={cache}>
+      <Toaster />
       <TeamAttendanceDialog
         key={sessionScope}
         {...props}
@@ -406,7 +408,13 @@ it('submits only explicitly selected members with membership/version checks and 
   const member = await screen.findByRole('group', { name: 'Worker A' });
   await user.click(within(member).getByRole('button', { name: 'Present' }));
   await user.click(screen.getByRole('button', { name: 'Save attendance' }));
-  await screen.findByText(/Zone attendance saved/);
+  const message = await screen.findByText(/Zone attendance saved/);
+  expect(message.closest('.app-toast')?.getAttribute('data-type')).toBe('success');
+  expect(
+    within(screen.getByRole('dialog', { name: 'Zone attendance' })).queryByText(
+      /Zone attendance saved/,
+    ),
+  ).toBeNull();
   expect(SmartSiteManagementClient.prototype.submitTeamAttendance).toHaveBeenCalledWith(
     props.token,
     props.siteId,
@@ -442,7 +450,8 @@ it('retains a stable request ID for retrying the same failed attendance command'
     }),
   );
   await user.click(screen.getByRole('button', { name: 'Save attendance' }));
-  await screen.findByRole('alert');
+  await within(screen.getByRole('dialog', { name: 'Zone attendance' })).findByRole('alert');
+  await waitFor(() => expect(document.querySelector('.app-toast[data-type="error"]')).toBeTruthy());
   await user.click(screen.getByRole('button', { name: 'Save attendance' }));
   await screen.findByText(/Zone attendance saved/);
   const calls = vi.mocked(SmartSiteManagementClient.prototype.submitTeamAttendance).mock.calls;

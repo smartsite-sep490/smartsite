@@ -140,6 +140,35 @@ it('keeps the Admin site page free of gate and contractor queries and supports r
   await user.type(field, 'New Alpha');
   await user.click(screen.getByRole('button', { name: 'Confirm' }));
   await waitFor(() => expect(rename).toHaveBeenCalledWith('admin-token', 'site-a', 'New Alpha'));
+  expect(
+    (await screen.findByText('Site renamed successfully.'))
+      .closest('.app-toast')
+      ?.getAttribute('data-type'),
+  ).toBe('success');
+  cache.clear();
+});
+
+it('shows a specific success toast after creating a site', async () => {
+  vi.spyOn(SmartSiteManagementClient.prototype, 'listUsers').mockResolvedValue({
+    items: [],
+    total: 0,
+  });
+  const create = vi.spyOn(SmartSiteManagementClient.prototype, 'createSite').mockResolvedValue({
+    id: 'site-new',
+    code: 'NEW',
+    name: 'New Site',
+    createdAt: '',
+  });
+  const { user, cache } = setup();
+  await user.click(await screen.findByRole('button', { name: 'New Site' }));
+  await user.type(screen.getByLabelText(/Site Name/), 'New Site');
+  await user.click(screen.getByRole('button', { name: 'Create Site' }));
+  expect(
+    (await screen.findByText('Site created successfully.'))
+      .closest('.app-toast')
+      ?.getAttribute('data-type'),
+  ).toBe('success');
+  expect(create).toHaveBeenCalled();
   cache.clear();
 });
 

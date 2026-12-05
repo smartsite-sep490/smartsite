@@ -17,7 +17,8 @@ import { AttendanceSummaryCards } from './AttendanceSummaryCards';
 import { AttendanceWorkersTable } from './AttendanceWorkersTable';
 import { AttendanceExport } from './AttendanceExport';
 import { WorkerAttendanceDetailPanel } from './WorkerAttendanceDetailPanel';
-import { SmartDatePicker, SmartTimePicker, Tabs } from '../../ui';
+import { Badge, SmartDatePicker, SmartTimePicker, Tabs } from '../../ui';
+import { notifyWorkflowFailure, notifyWorkflowSuccess } from '../../ui/form-feedback';
 import { IconSearch, IconRefresh, IconCalendar, IconClock } from '../../icons';
 import type { AttendanceReportStatus } from '@smartsite/contracts';
 
@@ -386,8 +387,10 @@ export function AttendanceView({
     },
     onSuccess: () => {
       request.current = null;
+      notifyWorkflowSuccess(tr('common.correction_requested'));
       return invalidateAll();
     },
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
 
   const review = useMutation({
@@ -396,11 +399,19 @@ export function AttendanceView({
         approve: input.approve,
         ...(!input.approve ? { reviewNote: reviewNote.trim() } : {}),
       }),
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       setRejectingId(null);
       setReviewNote('');
+      notifyWorkflowSuccess(
+        tr(
+          variables.approve
+            ? 'attendance_review.correction_approved'
+            : 'attendance_review.correction_rejected',
+        ),
+      );
       return invalidateAll();
     },
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
 
   if (!hasReportsApi && !isWorker && overview.isPending)
@@ -643,11 +654,6 @@ export function AttendanceView({
               {userErrorMessage(correction.error)}
             </p>
           )}
-          {correction.isSuccess && (
-            <p role="status" className="text-xs text-emerald-700 font-semibold">
-              {tr('common.correction_requested')}
-            </p>
-          )}
         </div>
       )}
 
@@ -703,9 +709,9 @@ export function AttendanceView({
             >
               <div className="flex items-center justify-between">
                 <span className="font-bold text-[#071A2B]">{c.workerName}</span>
-                <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[10px] font-bold text-slate-600 uppercase">
+                <Badge variant={c.status === 'APPROVED' ? 'success' : 'neutral'}>
                   {localizedLabel(c.status)}
-                </span>
+                </Badge>
               </div>
               <p className="text-slate-600">{c.reason}</p>
               {data.canReviewCorrection && (

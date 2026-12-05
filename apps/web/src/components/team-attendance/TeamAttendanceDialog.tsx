@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { notifyWorkflowFailure, notifyWorkflowSuccess } from '../ui/form-feedback';
 import type {
   ShiftResponse,
   SubmitTeamAttendanceCommand,
@@ -70,6 +71,7 @@ export function TeamAttendanceDialog({
     mutationFn: (input: SubmitTeamAttendanceCommand) =>
       client.submitTeamAttendance(token, siteId, schedule.id, input),
     onSuccess: async () => {
+      notifyWorkflowSuccess(teamText('teamWeb.saved'));
       setDrafts({});
       setReason('');
       setContext(null);
@@ -92,6 +94,7 @@ export function TeamAttendanceDialog({
         }),
       ]);
     },
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
   const ready =
     !!data?.canManage &&
@@ -316,11 +319,6 @@ export function TeamAttendanceDialog({
                 {save.isError && (
                   <p role="alert" className="text-sm text-rose-700">
                     {userErrorMessage(save.error)}
-                  </p>
-                )}
-                {save.isSuccess && (
-                  <p role="status" className="text-sm text-emerald-700">
-                    {teamText('teamWeb.saved')}
                   </p>
                 )}
                 <div className="flex justify-end">

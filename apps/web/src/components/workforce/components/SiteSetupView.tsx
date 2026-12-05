@@ -256,7 +256,7 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
     mutationFn: (input: { code: string; name: string }) => client.createSite(accessToken!, input),
     onSuccess: (newSite) => {
       setSiteError(null);
-      notifyWorkflowSuccess();
+      notifyWorkflowSuccess(tr('admin_sites.created'));
       setSiteName('');
       setSiteCode('');
       setShowCreateSiteModal(false);
@@ -273,7 +273,7 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
       client.renameSite(accessToken!, input.id, input.name.trim()),
     onSuccess: () => {
       setRenameSite(null);
-      notifyWorkflowSuccess();
+      notifyWorkflowSuccess(tr('admin_sites.renamed'));
       void queryClient.invalidateQueries({ queryKey: [...setupKey, 'sites'] });
       void queryClient.invalidateQueries({ queryKey: ['account-management', apiUrl] });
     },
@@ -626,15 +626,6 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
         {isAdmin && (
           <div className="flex min-w-0 items-center gap-3">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">
-                  {tr('common.administration')}
-                </span>
-                <span className="text-slate-300">•</span>
-                <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">
-                  {tr('common.workspace_setup')}
-                </span>
-              </div>
               <h1 className="text-xl font-bold tracking-tight text-[#041D2E]">
                 {tr('common.site_setup')}
               </h1>

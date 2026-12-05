@@ -1,7 +1,7 @@
 import { SmartNativeSelect } from '../../ui/SmartNativeSelect';
+import { toast } from '../../ui/toast-manager';
 import { useManagementClient } from '../../../features/auth/auth-session';
 import { localizedLabel } from '../../../i18n/labels';
-import { localizeMessage } from '../../../i18n/messages';
 import { translate as tr } from '../../../i18n';
 import { useTranslation } from 'react-i18next';
 import React, { useState } from 'react';
@@ -64,11 +64,6 @@ export function WorkforceManagerReviewTab({
     null,
   );
   const [rejectReason, setRejectReason] = useState('');
-  const [actionFeedback, setActionFeedback] = useState<{
-    type: 'success' | 'error';
-    title: string;
-    message: string;
-  } | null>(null);
 
   const [historyPage, setHistoryPage] = useState(0);
   const [historyPageSize, setHistoryPageSize] = useState(10);
@@ -126,14 +121,16 @@ export function WorkforceManagerReviewTab({
       : tr('common.shift_value', { value1: id.slice(0, 6) });
   };
 
-  const actionError = (error: unknown) =>
-    setActionFeedback({
+  const actionError = (error: unknown) => {
+    const message = schedulingError(error);
+    toast.add({
+      title: tr('common.action_failed'),
+      description: message,
       type: 'error',
-      get title() {
-        return tr('common.action_failed');
-      },
-      message: schedulingError(error),
+      timeout: 8000,
+      priority: 'high',
     });
+  };
 
   // Mutations
   const approveChange = useMutation({
@@ -144,32 +141,26 @@ export function WorkforceManagerReviewTab({
       void queryClient.invalidateQueries({ queryKey: ['notification-request', apiUrl, siteId] });
       queryClient.invalidateQueries({ queryKey: ['shift-requests', apiUrl, siteId] });
       queryClient.invalidateQueries({ queryKey: ['worker-schedules', siteId] });
-      setActionFeedback(
+      toast.add(
         result.status === 'APPLIED'
           ? {
+              title: tr('common.shift_change_approved'),
+              description: tr(
+                'workforce_manager_review_tab.shift_change_request_has_been_approved_the_worker_schedule_is_now_updated',
+              ),
               type: 'success',
-              get title() {
-                return tr('common.shift_change_approved');
-              },
-              get message() {
-                return tr(
-                  'workforce_manager_review_tab.shift_change_request_has_been_approved_the_worker_schedule_is_now_updated',
-                );
-              },
+              timeout: 5000,
             }
           : {
+              title: tr('workforce_manager_review_tab.shift_change_could_not_be_applied'),
+              description: tr(
+                'workforce_manager_review_tab.the_schedule_changed_before_approval_review_the_current_schedule_and_submit_a_new',
+              ),
               type: 'error',
-              get title() {
-                return tr('workforce_manager_review_tab.shift_change_could_not_be_applied');
-              },
-              get message() {
-                return tr(
-                  'workforce_manager_review_tab.the_schedule_changed_before_approval_review_the_current_schedule_and_submit_a_new',
-                );
-              },
+              timeout: 8000,
+              priority: 'high',
             },
       );
-      setTimeout(() => setActionFeedback(null), 5000);
     },
   });
 
@@ -183,16 +174,12 @@ export function WorkforceManagerReviewTab({
       queryClient.invalidateQueries({ queryKey: ['shift-requests', apiUrl, siteId] });
       setRejectTarget(null);
       setRejectReason('');
-      setActionFeedback({
+      toast.add({
+        title: tr('common.shift_change_rejected'),
+        description: tr('workforce_manager_review_tab.the_shift_change_request_has_been_declined'),
         type: 'success',
-        get title() {
-          return tr('common.shift_change_rejected');
-        },
-        get message() {
-          return tr('workforce_manager_review_tab.the_shift_change_request_has_been_declined');
-        },
+        timeout: 5000,
       });
-      setTimeout(() => setActionFeedback(null), 5000);
     },
   });
 
@@ -204,32 +191,26 @@ export function WorkforceManagerReviewTab({
       void queryClient.invalidateQueries({ queryKey: ['notification-request', apiUrl, siteId] });
       queryClient.invalidateQueries({ queryKey: ['shift-requests', apiUrl, siteId] });
       queryClient.invalidateQueries({ queryKey: ['worker-schedules', siteId] });
-      setActionFeedback(
+      toast.add(
         result.status === 'APPLIED'
           ? {
+              title: tr('common.shift_swap_approved'),
+              description: tr(
+                'workforce_manager_review_tab.shift_swap_request_approved_schedules_for_both_workers_have_been_updated',
+              ),
               type: 'success',
-              get title() {
-                return tr('common.shift_swap_approved');
-              },
-              get message() {
-                return tr(
-                  'workforce_manager_review_tab.shift_swap_request_approved_schedules_for_both_workers_have_been_updated',
-                );
-              },
+              timeout: 5000,
             }
           : {
+              title: tr('workforce_manager_review_tab.shift_swap_could_not_be_applied'),
+              description: tr(
+                'workforce_manager_review_tab.the_schedule_changed_before_approval_review_the_current_schedule_and_submit_a_new',
+              ),
               type: 'error',
-              get title() {
-                return tr('workforce_manager_review_tab.shift_swap_could_not_be_applied');
-              },
-              get message() {
-                return tr(
-                  'workforce_manager_review_tab.the_schedule_changed_before_approval_review_the_current_schedule_and_submit_a_new',
-                );
-              },
+              timeout: 8000,
+              priority: 'high',
             },
       );
-      setTimeout(() => setActionFeedback(null), 5000);
     },
   });
 
@@ -243,16 +224,12 @@ export function WorkforceManagerReviewTab({
       queryClient.invalidateQueries({ queryKey: ['shift-requests', apiUrl, siteId] });
       setRejectTarget(null);
       setRejectReason('');
-      setActionFeedback({
+      toast.add({
+        title: tr('common.shift_swap_rejected'),
+        description: tr('workforce_manager_review_tab.the_shift_swap_request_has_been_declined'),
         type: 'success',
-        get title() {
-          return tr('common.shift_swap_rejected');
-        },
-        get message() {
-          return tr('workforce_manager_review_tab.the_shift_swap_request_has_been_declined');
-        },
+        timeout: 5000,
       });
-      setTimeout(() => setActionFeedback(null), 5000);
     },
   });
 
@@ -418,50 +395,6 @@ export function WorkforceManagerReviewTab({
           </div>
         </div>
       </div>
-
-      {/* ── HIGH-END FLOATING TOAST FEEDBACK ─────────────────────────────── */}
-      {actionFeedback && (
-        <div className="fixed top-5 right-5 z-50 pointer-events-auto max-w-sm sm:max-w-md w-[calc(100vw-2.5rem)] animate-in slide-in-from-top-4 fade-in duration-300">
-          <div className="relative overflow-hidden rounded-2xl bg-[#071A2B]/95 backdrop-blur-xl border border-white/15 p-4 shadow-[0_20px_50px_rgba(0,0,0,0.35),0_0_0_1px_rgba(16,185,129,0.25)] text-white">
-            <div className="flex items-start gap-3.5">
-              <div
-                className={`w-9 h-9 rounded-xl text-white flex items-center justify-center shrink-0 ${
-                  actionFeedback.type === 'success'
-                    ? 'bg-emerald-500 shadow-sm'
-                    : 'bg-rose-500 shadow-sm'
-                }`}
-              >
-                {actionFeedback.type === 'success' ? (
-                  <IconCheck className="w-5 h-5 text-white" />
-                ) : (
-                  <IconAlertCircle className="w-5 h-5 text-white" />
-                )}
-              </div>
-              <div className="flex-1 min-w-0 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-400">
-                    {localizeMessage(actionFeedback.title)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setActionFeedback(null)}
-                    className="text-slate-400 hover:text-white rounded-lg p-1 transition-colors cursor-pointer"
-                    aria-label={tr('common.dismiss_notification')}
-                  >
-                    <IconX className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <p className="text-xs font-semibold text-slate-100 leading-snug">
-                  {localizeMessage(actionFeedback.message)}
-                </p>
-              </div>
-            </div>
-            <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-white/10 overflow-hidden">
-              <div className="h-full bg-emerald-400 animate-[pulse_2s_ease-in-out_infinite]" />
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Pending Reviews Notice Banner */}
       {totalPending > 0 && subTab === 'pending' && (

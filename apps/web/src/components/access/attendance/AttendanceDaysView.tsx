@@ -18,6 +18,7 @@ import {
   formatWorkDate,
 } from './attendance-display';
 import { SmartDatePicker, SmartSelect, type SmartSelectOption } from '../../ui';
+import { notifyWorkflowFailure, notifyWorkflowSuccess } from '../../ui/form-feedback';
 import { requestTimeInstant, requestWallTime } from './attendance-request-time';
 import { useAttendanceRequestEligibility } from './useAttendanceRequestEligibility';
 import {
@@ -439,6 +440,13 @@ export function AttendanceDaysView({
       return { ...result, kind: input.kind };
     },
     onSuccess: async (result) => {
+      notifyWorkflowSuccess(
+        tr(
+          result.kind === 'OVERTIME'
+            ? 'attendance_days_view.overtime_request_sent'
+            : 'attendance_days_view.leave_request_sent',
+        ),
+      );
       setSubmittedRequest({ id: result.id, kind: result.kind });
       setRequestKind(result.kind);
       setRequestStatus('');
@@ -447,6 +455,7 @@ export function AttendanceDaysView({
       setReason('');
       await invalidate();
     },
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
 
   const review = useMutation({
@@ -463,11 +472,19 @@ export function AttendanceDaysView({
         approve,
         ...(!approve ? { reviewNote: reason?.trim() ?? '' } : {}),
       }),
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
       setRejectingRequest('');
       setRejectionReason('');
+      notifyWorkflowSuccess(
+        tr(
+          variables.approve
+            ? 'attendance_review.time_request_approved'
+            : 'attendance_review.time_request_rejected',
+        ),
+      );
       await invalidate();
     },
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
 
   const confirm = useMutation({
@@ -476,7 +493,11 @@ export function AttendanceDaysView({
         expectedVersion: detail.data?.day?.version ?? day.version,
         reviewNote: reviewNote.trim(),
       }),
-    onSuccess: invalidate,
+    onSuccess: async () => {
+      notifyWorkflowSuccess(tr('attendance_review.hours_confirmed'));
+      await invalidate();
+    },
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
 
   const ignoreDuplicate = useMutation({
@@ -485,7 +506,11 @@ export function AttendanceDaysView({
         expectedSessionVersion: session.version,
         reason: reviewNote.trim(),
       }),
-    onSuccess: invalidate,
+    onSuccess: async () => {
+      notifyWorkflowSuccess(tr('attendance_review.duplicate_ignored'));
+      await invalidate();
+    },
+    onError: (error) => notifyWorkflowFailure(error, true),
   });
 
   const handleRefresh = () =>
@@ -915,9 +940,7 @@ export function AttendanceDaysView({
                       ? new Date(activeDay.startsAt).toLocaleString(uiLocale())
                       : '—'}
                     {' → '}
-                    {activeDay.endsAt
-                      ? new Date(activeDay.endsAt).toLocaleString(uiLocale())
-                      : '—'}
+                    {activeDay.endsAt ? new Date(activeDay.endsAt).toLocaleString(uiLocale()) : '—'}
                   </p>
                   {activeDay.breakStartsAt && activeDay.breakEndsAt && (
                     <p className="text-xs text-slate-500">
@@ -1753,11 +1776,6 @@ export function AttendanceDaysView({
                           <IconChevronRight className="w-3 h-3 text-white group-hover:translate-x-0.5 transition-transform" />
                         </div>
                       </button>
-                      {request.isSuccess && (
-                        <span className="flex items-center gap-1.5 text-xs text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200/60 px-3 py-1.5 rounded-xl">
-                          <IconCheck className="w-3.5 h-3.5" /> {tr('common.request_submitted')}
-                        </span>
-                      )}
                     </div>
                     {request.error && (
                       <p role="alert" className="text-xs text-red-600 font-semibold">

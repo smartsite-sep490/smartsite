@@ -59,7 +59,6 @@ export function AccountsView({ apiUrl }: { apiUrl: string }) {
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(0);
   const [editor, setEditor] = useState<AccountEditorAction | null>(null);
-  const [saved, setSaved] = useState(false);
 
   const allAccounts = useMemo(() => users.data?.items ?? [], [users.data]);
 
@@ -99,7 +98,6 @@ export function AccountsView({ apiUrl }: { apiUrl: string }) {
 
   function open(action: AccountEditorAction) {
     setEditor(action);
-    setSaved(false);
   }
 
   function refresh() {
@@ -262,27 +260,6 @@ export function AccountsView({ apiUrl }: { apiUrl: string }) {
         </div>
       </header>
 
-      {/* Global Status Notifications */}
-      {saved && (
-        <div
-          role="status"
-          className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs font-semibold text-emerald-800"
-        >
-          <div className="flex items-center gap-2">
-            <IconCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{t('accounts.saved')}</span>
-          </div>
-          <button
-            type="button"
-            aria-label={t('common.close')}
-            onClick={() => setSaved(false)}
-            className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-emerald-700 hover:bg-emerald-100"
-          >
-            <IconX className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
       {sites.isError && (
         <div
           role="alert"
@@ -315,7 +292,6 @@ export function AccountsView({ apiUrl }: { apiUrl: string }) {
               logout.mutate();
               return;
             }
-            setSaved(true);
             void cache.invalidateQueries({ queryKey: key });
             void cache.invalidateQueries({ queryKey: ['site-setup', apiUrl] });
             void cache.invalidateQueries({ queryKey: ['access-control', apiUrl] });
@@ -571,17 +547,17 @@ export function AccountsView({ apiUrl }: { apiUrl: string }) {
                       </td>
 
                       {/* Actions Column */}
-                      <td className="min-w-56 py-3.5 px-4 text-right">
+                      <td className="py-3.5 px-4 text-right align-top">
                         <div
                           role="group"
                           aria-label={t('accounts.actionsFor', { username: account.username })}
-                          className="inline-flex flex-wrap items-center justify-end gap-1.5"
+                          className="ml-auto flex w-40 flex-col gap-1.5 lg:w-auto lg:flex-row lg:flex-nowrap lg:items-center lg:justify-end"
                         >
                           <Button
                             variant="outline"
                             leftIcon={<IconShield className="h-3.5 w-3.5" />}
                             type="button"
-                            className="min-h-10"
+                            className="min-h-10 w-full justify-center whitespace-nowrap lg:w-auto"
                             disabled={!sites.isSuccess || Boolean(editor)}
                             onClick={() => open({ mode: 'roles', account })}
                           >
@@ -592,7 +568,7 @@ export function AccountsView({ apiUrl }: { apiUrl: string }) {
                             variant="outline"
                             leftIcon={<IconKey className="h-3.5 w-3.5" />}
                             type="button"
-                            className="min-h-10"
+                            className="min-h-10 w-full justify-center whitespace-nowrap lg:w-auto"
                             disabled={Boolean(editor)}
                             onClick={() => open({ mode: 'password', account })}
                           >
@@ -602,7 +578,7 @@ export function AccountsView({ apiUrl }: { apiUrl: string }) {
                           <Button
                             variant={account.isActive ? 'destructive' : 'outline'}
                             type="button"
-                            className="min-h-10"
+                            className="min-h-10 w-full justify-center whitespace-nowrap lg:w-auto"
                             disabled={account.id === currentUser!.id || Boolean(editor)}
                             title={
                               account.id === currentUser!.id
