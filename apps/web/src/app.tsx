@@ -1,4 +1,3 @@
-import { translate as tr } from './i18n';
 import React, { lazy, Suspense, useState } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
