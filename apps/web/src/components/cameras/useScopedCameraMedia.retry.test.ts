@@ -122,4 +122,70 @@ describe('raw camera retry boundaries', () => {
     act(() => result.current.retry());
     expect(stream).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps an unavailable camera visible during background reconnect instead of flashing Connecting', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockRejectedValueOnce(new ApiError('http', 'Camera source is unavailable', 503))
+      .mockImplementation(() => new Promise(() => {}));
+    const { result } = renderHook(() => useScopedCameraMedia({ ...scope, client }));
+    await act(async () => {});
+    expect(result.current.status).toBe('UNAVAILABLE');
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(stream).toHaveBeenCalledTimes(2);
+    expect(result.current.status).toBe('UNAVAILABLE');
+    expect(result.current.errorStatus).toBe(503);
+    act(() => result.current.retry());
+    expect(stream).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves Connecting when the stream never supplies a first frame and permits one explicit retry', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    const signals: AbortSignal[] = [];
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockImplementation((_token, _site, _camera, _onFrame, options) => {
+        signals.push(options!.signal!);
+        return new Promise(() => {});
+      });
+    const { result } = renderHook(() => useScopedCameraMedia({ ...scope, client }));
+    await act(async () => vi.advanceTimersByTimeAsync(9999));
+    expect(result.current.status).toBe('CONNECTING');
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(result.current.status).toBe('UNAVAILABLE');
+    expect(signals[0]?.aborted).toBe(true);
+    expect(result.current.image).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(30000));
+    expect(stream).toHaveBeenCalledTimes(1);
+    act(() => result.current.retry());
+    expect(result.current.status).toBe('CONNECTING');
+    expect(stream).toHaveBeenCalledTimes(2);
+    act(() => result.current.retry());
+    expect(stream).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not let a previous camera connection deadline terminate a replacement camera', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    const signals: AbortSignal[] = [];
+    vi.spyOn(client, 'streamCameraVideo').mockImplementation(
+      (_token, _site, _camera, _onFrame, options) => {
+        signals.push(options!.signal!);
+        return new Promise(() => {});
+      },
+    );
+    const { result, rerender } = renderHook(
+      ({ cameraId }) => useScopedCameraMedia({ ...scope, client, cameraId }),
+      { initialProps: { cameraId: 'camera-a' } },
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(9000));
+    rerender({ cameraId: 'camera-b' });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(result.current.status).toBe('CONNECTING');
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+    await act(async () => vi.advanceTimersByTimeAsync(9000));
+    expect(result.current.status).toBe('UNAVAILABLE');
+    expect(signals[1]?.aborted).toBe(true);
+  });
 });

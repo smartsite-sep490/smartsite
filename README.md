@@ -63,6 +63,11 @@ are retired. Settings are encrypted on the host. Failure leaves an explicit
 reconciliation state; browser disconnect cannot undo a committed transition.
 No generation secret is returned to the browser. Apply does not claim inference
 or business alert readiness; a fresh view and PPE configuration are still required.
+Configuration-only resume can renew an expired current physical-camera owner for
+the scoped Site Manager after the trusted host confirms that exact owner stopped.
+It preserves the accepted source, view and PPE bundle; expired running credentials
+are never reused. A restored database whose owner differs from the host journal
+requires reconciliation and cannot be repaired by retrying resume.
 Browser webcam upload defaults to off. Apply `CameraBrowserUplinkFrame1795824000000`
 before enabling `BROWSER_CAMERA_UPLINK_ENABLED=true` on the Backend. The latest
 authorized frame is temporary and clears on stop. Preview through this endpoint
