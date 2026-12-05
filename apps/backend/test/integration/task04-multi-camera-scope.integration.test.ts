@@ -28,6 +28,7 @@ import { configureApplication } from '../../src/configure-app.js';
 import { AuthService } from '../../src/modules/auth/auth.service.js';
 import { hashPassword } from '../../src/modules/auth/password.js';
 import { CameraBrowserUplinkService } from '../../src/modules/cameras/camera-browser-uplink.service.js';
+import { CameraBrowserWorkerRuntime } from '../../src/modules/cameras/camera-browser-worker-runtime.js';
 import { recordCameraConfigurationAcknowledgement } from '../../src/modules/cameras/camera-configuration-acknowledgement.js';
 import { recordCameraConfigurationBundle } from '../../src/modules/cameras/camera-configuration-bundles.js';
 import {
@@ -755,6 +756,9 @@ test('Real PostgreSQL 5433 multi-camera scope (two browser camera IDs + one RTSP
       .useValue(config)
       .overrideProvider(PARAMS_PROVIDER_TOKEN)
       .useValue(createLoggerParams(config, { write: () => undefined }))
+      // This routing fixture owns its generations; dispatch has separate lifecycle tests.
+      .overrideProvider(CameraBrowserWorkerRuntime)
+      .useValue({})
       .compile();
     app = mod.createNestApplication<NestExpressApplication>({
       bufferLogs: true,
