@@ -1148,26 +1148,32 @@ it('P2-1 & P2-2: normal stop refreshes once on 401 before retrying POST /stop, a
     },
   });
 
-  let triggerRemoteClose: ((err: BrowserCameraContinuousStreamError) => void) | undefined;
-  const fakeWsSession: BrowserCameraContinuousStreamSession = {
-    ready: {
-      type: 'ready',
-      v: 1,
-      leaseId: 'lease-p2',
-      targetIntervalMs: 500,
-      maxInFlight: 1,
-      maxFrameBytes: 100000,
-    },
-    closed: false,
-    closeError: null,
-    sendFrame: vi.fn().mockResolvedValue({
-      type: 'ack',
-      v: 1,
-      sequence: 1,
-      receivedAt: new Date().toISOString(),
-      recommendedIntervalMs: 500,
-    }),
-    close: vi.fn(),
+  const remoteCloseHandlers: Array<(err: BrowserCameraContinuousStreamError) => void> = [];
+  const openedWsTokens: string[] = [];
+  const wsCloseSpies: Array<ReturnType<typeof vi.fn>> = [];
+  const makeFakeWsSession = (): BrowserCameraContinuousStreamSession => {
+    const closeSpy = vi.fn();
+    wsCloseSpies.push(closeSpy);
+    return {
+      ready: {
+        type: 'ready',
+        v: 1,
+        leaseId: 'lease-p2',
+        targetIntervalMs: 500,
+        maxInFlight: 1,
+        maxFrameBytes: 100000,
+      },
+      closed: false,
+      closeError: null,
+      sendFrame: vi.fn().mockResolvedValue({
+        type: 'ack',
+        v: 1,
+        sequence: 1,
+        receivedAt: new Date().toISOString(),
+        recommendedIntervalMs: 500,
+      }),
+      close: closeSpy,
+    };
   };
 
   const refreshAccessToken = vi.fn().mockResolvedValue('tok-stop-refreshed');
@@ -1193,9 +1199,10 @@ it('P2-1 & P2-2: normal stop refreshes once on 401 before retrying POST /stop, a
     })),
     openContinuousStream: vi
       .fn()
-      .mockImplementation(async (_api, _tok, _site, _cam, _lease, _sig, onClose) => {
-        triggerRemoteClose = onClose;
-        return fakeWsSession;
+      .mockImplementation(async (_api, tok, _site, _cam, _lease, _sig, onClose) => {
+        openedWsTokens.push(tok);
+        if (onClose) remoteCloseHandlers.push(onClose);
+        return makeFakeWsSession();
       }),
     stop: vi.fn().mockImplementation(async (_api, tok) => {
       stopAttempts += 1;
@@ -1211,13 +1218,14 @@ it('P2-1 & P2-2: normal stop refreshes once on 401 before retrying POST /stop, a
     jpegBytes: new Uint8Array([255, 216, 255]),
   });
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onRevoked = vi.fn();
   const renderP2 = (token: string) => (
     <QueryClientProvider client={query}>
       <BrowserCameraCaptureProvider
         apiUrl="https://api.test"
         token={token}
         authorizedSiteIds={['site']}
-        onRevoked={vi.fn()}
+        onRevoked={onRevoked}
         refreshAccessToken={refreshAccessToken}
       >
         <CameraSourceSetupPanel
@@ -1245,15 +1253,23 @@ it('P2-1 & P2-2: normal stop refreshes once on 401 before retrying POST /stop, a
   );
   fireEvent.click(screen.getByTestId('browser-uplink-start-btn'));
   await waitFor(() => expect(client.openContinuousStream).toHaveBeenCalledTimes(1));
+  expect(openedWsTokens).toEqual(['tok-1']);
 
-  // Rotate token tok-1 -> tok-2, then old WSS socket closes with UNAUTHORIZED
+  // Rotate token tok-1 -> tok-2: proactively closes old WS and reconnects on the same lease with tok-2
   view.rerender(renderP2('tok-2'));
+  await waitFor(() => expect(client.openContinuousStream).toHaveBeenCalledTimes(2));
+  expect(openedWsTokens).toEqual(['tok-1', 'tok-2']);
+  expect(wsCloseSpies[0]).toHaveBeenCalledTimes(1);
+  expect(client.start).toHaveBeenCalledTimes(1);
+
+  // Stale UNAUTHORIZED or REVOKED from old tok-1 WS must NOT trigger refreshAccessToken or revoke active tok-2 WS
   act(() => {
-    triggerRemoteClose?.(new BrowserCameraContinuousStreamError('UNAUTHORIZED', 'JWT expired'));
+    remoteCloseHandlers[0]?.(new BrowserCameraContinuousStreamError('UNAUTHORIZED', 'JWT expired'));
+    remoteCloseHandlers[0]?.(new BrowserCameraContinuousStreamError('REVOKED', 'old JWT expired'));
   });
-  await waitFor(() => expect(client.uploadFrame).toHaveBeenCalled());
-  // Because WSS opened with tok-1 and current token is already tok-2, NO redundant refreshAccessToken call!
   expect(refreshAccessToken).not.toHaveBeenCalled();
+  expect(onRevoked).not.toHaveBeenCalled();
+  expect(wsCloseSpies[1]).not.toHaveBeenCalled();
 
   // Normal Stop hits 401 with tok-2 -> refreshes ONCE and retries POST /stop with tok-stop-refreshed
   fireEvent.click(screen.getByRole('button', { name: 'Stop browser camera' }));
