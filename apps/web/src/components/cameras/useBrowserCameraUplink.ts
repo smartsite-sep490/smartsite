@@ -124,6 +124,7 @@ export function useBrowserCameraUplink({
   const upgradeProbeAbortRef = useRef<AbortController | null>(null);
   const upgradeProbeTokenRef = useRef<string | null>(null);
   const wssSessionAbortRef = useRef<AbortController | null>(null);
+  const continuousTransportEpochRef = useRef(0);
   const rotateContinuousTransportTokenRef = useRef<((nextToken: string) => void) | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const generationRef = useRef(0);
@@ -201,6 +202,7 @@ export function useBrowserCameraUplink({
   }, [supported, canWrite, cameraInactive]);
   const clearTimerAndAbort = useCallback(() => {
     httpFallbackEpochRef.current += 1;
+    continuousTransportEpochRef.current += 1;
     httpFallbackActiveRef.current = false;
     rotateContinuousTransportTokenRef.current = null;
     if (timerRef.current !== null) {
@@ -944,8 +946,23 @@ export function useBrowserCameraUplink({
             return;
           }
           if (err.code === 'UNAUTHORIZED') {
-            const refreshed = await tryRefreshTokenOnce(options.attemptToken ?? tokenRef.current);
-            if (generation !== generationRef.current || !eligibleRef.current) return;
+            const attemptToken = options.attemptToken ?? tokenRef.current;
+            if (options.activeSession) {
+              if (continuousStreamRef.current === options.activeSession) {
+                continuousStreamRef.current = null;
+                continuousStreamTokenRef.current = null;
+              }
+              options.activeSession.close();
+            }
+            const transportEpoch = continuousTransportEpochRef.current;
+            const refreshed = await tryRefreshTokenOnce(attemptToken);
+            if (
+              generation !== generationRef.current ||
+              leaseRef.current?.leaseId !== started.leaseId ||
+              !eligibleRef.current
+            ) {
+              return;
+            }
             if (refreshed.outcome === 'cancelled') {
               cancelCaptureSilently();
               return;
@@ -954,18 +971,22 @@ export function useBrowserCameraUplink({
               revokeCapture();
               return;
             }
-            if (options.activeSession) {
-              if (continuousStreamRef.current === options.activeSession) {
-                continuousStreamRef.current = null;
-                continuousStreamTokenRef.current = null;
-              }
-              options.activeSession.close();
+            if (
+              transportEpoch !== continuousTransportEpochRef.current ||
+              continuousStreamRef.current !== null ||
+              upgradeProbeAbortRef.current !== null
+            ) {
+              return;
             }
             if (!httpFallbackActiveRef.current) {
               startHttpFallback();
             }
             if (refreshed.outcome === 'refreshed') {
-              scheduleUpgradeRetry(0);
+              if (refreshed.token !== attemptToken) {
+                void openContinuousSession(refreshed.token, 0);
+              } else {
+                scheduleUpgradeRetry(0);
+              }
             }
             return;
           }
@@ -1048,6 +1069,7 @@ export function useBrowserCameraUplink({
           return;
         }
         httpFallbackEpochRef.current += 1;
+        continuousTransportEpochRef.current += 1;
         httpFallbackActiveRef.current = false;
         if (timerRef.current !== null) {
           clearTimeout(timerRef.current);
@@ -1286,6 +1308,7 @@ export function useBrowserCameraUplink({
           return;
         }
         const probeController = new AbortController();
+        continuousTransportEpochRef.current += 1;
         upgradeProbeAbortRef.current = probeController;
         upgradeProbeTokenRef.current = probeToken;
         let openedSession: BrowserCameraContinuousStreamSession | null = null;
@@ -1539,6 +1562,7 @@ export function useBrowserCameraUplink({
         leaseRef.current !== null || streamRef.current !== null || startingRef.current;
       generationRef.current += 1;
       httpFallbackEpochRef.current += 1;
+      continuousTransportEpochRef.current += 1;
       httpFallbackActiveRef.current = false;
       rotateContinuousTransportTokenRef.current = null;
       startingRef.current = false;
