@@ -1,6 +1,10 @@
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { cameraSourceClient, type CameraSourceClient } from '@smartsite/api-client';
+import {
+  cameraSourceClient,
+  type BrowserCameraUplinkClient,
+  type CameraSourceClient,
+} from '@smartsite/api-client';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { CAMERA_FIELD_STYLES } from './camera-dialog-styles';
 import {
@@ -27,6 +31,7 @@ export interface CameraApplySavedBarProps {
   statusContext?: CameraApplicationStatusContext;
   onUnauthorized: () => void;
   client?: CameraSourceClient;
+  browserUplinkClient?: BrowserCameraUplinkClient;
   controller?: CameraSourceResumeController;
   alwaysShowWhenSupported?: boolean;
 }
@@ -42,6 +47,7 @@ export function CameraApplySavedBar(props: CameraApplySavedBarProps) {
     enabled: !props.controller && props.canWrite,
     onUnauthorized: props.onUnauthorized,
     client: props.client ?? cameraSourceClient,
+    browserUplinkClient: props.browserUplinkClient,
   });
   const controller = props.controller ?? internalController;
 
@@ -67,6 +73,7 @@ function CameraApplySavedBarView({
   const {
     hosts,
     hostAccessDenied,
+    browserUplinkAccessDenied,
     resumableHosts,
     resumeHostId,
     resumeHost,
@@ -77,10 +84,122 @@ function CameraApplySavedBarView({
     sourceBusy,
     refreshingCaps,
     resumeKnownConflict,
+    selectedSourceKind,
+    browserUplinkSupported,
+    isBrowserMode,
+    isBrowserStreamActive,
+    isBrowserStopping,
+    checkingBrowserAck,
+    checkBrowserAck,
     triggerResume,
   } = controller;
 
-  if (!canWrite || revoked || hostAccessDenied || !client.resume) {
+  if (!canWrite || revoked || hostAccessDenied || browserUplinkAccessDenied) {
+    return null;
+  }
+
+  if (isBrowserMode) {
+    const showBrowserApplyBar =
+      isBrowserStreamActive ||
+      isBrowserStopping ||
+      (selectedSourceKind === 'BROWSER' && browserUplinkSupported);
+    if (!showBrowserApplyBar) {
+      return null;
+    }
+    if (!alwaysShowWhenSupported && isWorkerLoadedCurrent && !isBrowserStopping) {
+      return null;
+    }
+
+    return (
+      <div
+        id="camera-sticky-apply-bar"
+        data-testid="camera-sticky-apply-bar"
+        data-apply-mode="browser"
+        className="min-w-0 rounded-lg border border-slate-200 border-l-[3px] border-l-teal-700 bg-slate-50/90 px-2.5 py-1.5 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="font-semibold text-slate-950">
+              {t('cameraSource.savedConfiguration')}
+            </span>
+            <span className="font-mono font-semibold tabular-nums text-slate-600">
+              v{camera.configurationVersion}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {needsSetup ? (
+              <p
+                role="status"
+                data-testid="camera-setup-incomplete-guidance"
+                className="max-w-sm text-xs font-medium text-amber-900"
+              >
+                {t('cameraSource.completeSetupFirst')}
+              </p>
+            ) : isBrowserStopping ? (
+              <p
+                role="status"
+                data-testid="camera-browser-stopping-status"
+                className="text-xs font-medium text-slate-700"
+              >
+                {t('cameraSource.browserStoppingNote')}
+              </p>
+            ) : isBrowserStreamActive ? (
+              <button
+                type="button"
+                data-testid="camera-sticky-browser-ack-btn"
+                className="inline-flex min-h-8 items-center justify-center rounded-lg border border-teal-700/30 bg-white px-3 py-1 text-xs font-semibold text-teal-900 transition-colors hover:border-teal-700/60 hover:bg-teal-50/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                disabled={appStatus.query.isFetching || revoked}
+                onClick={checkBrowserAck}
+              >
+                {t(
+                  appStatus.query.isFetching
+                    ? 'cameraSource.browserCheckingStatus'
+                    : 'cameraSource.browserCheckStatus',
+                )}
+              </button>
+            ) : (
+              <p
+                data-testid="camera-browser-start-guidance"
+                className="max-w-md text-xs font-medium text-slate-700"
+              >
+                {t('cameraSource.browserStartToApplyNote')}
+              </p>
+            )}
+          </div>
+        </div>
+        {!needsSetup && !isBrowserStopping && isBrowserStreamActive && (
+          <>
+            {isWorkerLoadedCurrent ? (
+              <p
+                role="status"
+                data-testid="camera-browser-config-confirmed"
+                className="mt-1 text-xs font-medium text-emerald-900"
+              >
+                {t('cameraSource.browserConfigConfirmed')}
+              </p>
+            ) : (
+              <>
+                <p className="mt-1 text-xs text-slate-700">
+                  {t('cameraSource.browserAutoApplyNote')}
+                </p>
+                {checkingBrowserAck && (
+                  <p
+                    role="status"
+                    data-testid="camera-browser-ack-status"
+                    className="mt-1 text-xs font-medium text-teal-900"
+                  >
+                    {t('cameraSource.browserAckCheckingNote')}
+                  </p>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
+    );
+  }
+
+  if (!client.resume) {
     return null;
   }
 

@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
+import { browserCameraUplinkClient } from '@smartsite/api-client';
 import type { CameraResponse } from '@smartsite/contracts/management';
 import type { SharedSession } from '../../types/shared-session';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
@@ -354,6 +355,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     onUnauthorized: () => {
       if (site) handleStatusUnauthorized(site.id);
     },
+    browserUplinkClient: browserCameraUplinkClient,
   });
   const currentTaskScopeKey = `${site?.id ?? ''}:${catalogSelectedCamera?.id ?? ''}:${requestedAction ?? ''}:${matchedRequestedCamera?.id ?? ''}`;
   const activeTask: CameraWorkspaceTask | null =

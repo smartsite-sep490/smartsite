@@ -1,5 +1,20 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import {
+  ApiError,
+  browserCameraUplinkClient,
+  BrowserCameraUplinkError,
+} from '@smartsite/api-client';
+import { useAuth } from '../../features/auth/auth-session';
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import {
@@ -11,6 +26,8 @@ import {
   sameBrowserCaptureCamera,
   type BrowserCaptureTarget,
 } from './useSessionBrowserCameraUplink';
+
+const BROWSER_UPLINK_STATUS_POLL_INTERVAL_MS = 2_000;
 
 registerFeatureCatalog({
   en: {
@@ -32,31 +49,197 @@ export function BrowserCameraCaptureProvider({
   token,
   authorizedSiteIds,
   onRevoked,
+  refreshAccessToken,
   children,
 }: {
   apiUrl: string;
   token: string;
   authorizedSiteIds: readonly string[];
   onRevoked: () => void;
+  refreshAccessToken?: (failedToken: string) => Promise<string>;
   children: ReactNode;
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
+  const queryClient = useQueryClient();
+  const auth = useAuth();
   const [target, setTarget] = useState<BrowserCaptureTarget | null>(null);
   const busyRef = useRef(false);
+  const latestTokenRef = useRef(token);
+  const pendingSharedRefreshRef = useRef<{
+    failedToken: string;
+    promise: Promise<string>;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    latestTokenRef.current = token;
+  }, [token]);
+
+  const authManager = auth.manager;
+  const authEpoch = auth.epoch;
+
+  const effectiveRefreshAccessToken = useMemo(() => {
+    const baseRefresh =
+      refreshAccessToken ??
+      (authManager
+        ? (failedToken: string) => authManager.adapter(authEpoch).refreshAccessToken(failedToken)
+        : undefined);
+    if (!baseRefresh) return undefined;
+    return async (failedToken: string): Promise<string> => {
+      const current = latestTokenRef.current;
+      if (current.trim() && current !== failedToken) {
+        return current;
+      }
+      if (pendingSharedRefreshRef.current?.failedToken === failedToken) {
+        return pendingSharedRefreshRef.current.promise;
+      }
+      const promise = (async () => {
+        const nextToken = await baseRefresh(failedToken);
+        if (nextToken.trim()) {
+          latestTokenRef.current = nextToken;
+        }
+        return nextToken;
+      })();
+      pendingSharedRefreshRef.current = { failedToken, promise };
+      try {
+        return await promise;
+      } finally {
+        if (pendingSharedRefreshRef.current?.promise === promise) {
+          pendingSharedRefreshRef.current = null;
+        }
+      }
+    };
+  }, [authEpoch, authManager, refreshAccessToken]);
+
+  const isTargetAuthorized = Boolean(target?.canWrite && authorizedSiteIds.includes(target.siteId));
   const controller = useBrowserCameraUplink({
     apiUrl,
     token,
     siteId: target?.siteId ?? '',
     cameraId: target?.cameraId ?? '',
     supported: target?.supported ?? false,
-    canWrite: Boolean(target?.canWrite && authorizedSiteIds.includes(target.siteId)),
+    canWrite: isTargetAuthorized,
     cameraInactive: target?.cameraInactive ?? true,
     onRevoked,
+    refreshAccessToken: effectiveRefreshAccessToken,
     client: target?.client,
     frameEncoder: target?.frameEncoder,
   });
   const busy = ['starting', 'uploading', 'stopping'].includes(controller.phase);
-  const { phase, framesUploaded, stop, videoRef } = controller;
+  const { phase, framesUploaded, stop, revoke, videoRef } = controller;
+  const revokeRef = useRef(revoke);
+  useLayoutEffect(() => {
+    revokeRef.current = revoke;
+  }, [revoke]);
+
+  const statusPollingEnabled = Boolean(
+    target &&
+    phase === 'uploading' &&
+    framesUploaded >= 1 &&
+    Boolean(token.trim()) &&
+    target.supported &&
+    isTargetAuthorized &&
+    !target.cameraInactive,
+  );
+  const statusClient = target?.client ?? browserCameraUplinkClient;
+  const statusPollSiteId = target?.siteId ?? '';
+  const statusPollCameraId = target?.cameraId ?? '';
+  const statusPollQueryKey = useMemo(
+    () =>
+      [
+        'browser-capture-provider',
+        'camera-browser-uplink-status-progress',
+        apiUrl,
+        statusPollSiteId,
+        statusPollCameraId,
+      ] as const,
+    [apiUrl, statusPollCameraId, statusPollSiteId],
+  );
+
+  useEffect(() => {
+    if (!statusPollingEnabled) return;
+    return () => {
+      void queryClient.cancelQueries({ queryKey: statusPollQueryKey });
+    };
+  }, [queryClient, statusPollQueryKey, statusPollingEnabled]);
+
+  useQuery({
+    queryKey: statusPollQueryKey,
+    enabled: statusPollingEnabled,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchIntervalInBackground: true,
+    refetchInterval: (query) =>
+      statusPollingEnabled && query.state.fetchStatus !== 'fetching'
+        ? BROWSER_UPLINK_STATUS_POLL_INTERVAL_MS
+        : false,
+    queryFn: async ({ signal }) => {
+      const attemptToken = latestTokenRef.current;
+      try {
+        return await statusClient.status(
+          apiUrl,
+          attemptToken,
+          statusPollSiteId,
+          statusPollCameraId,
+          signal,
+        );
+      } catch (err) {
+        if (signal.aborted) throw err;
+        if (err instanceof BrowserCameraUplinkError && err.status === 403) {
+          revokeRef.current?.();
+          throw err;
+        }
+        if (err instanceof BrowserCameraUplinkError && err.status === 401) {
+          if (!effectiveRefreshAccessToken) {
+            revokeRef.current?.();
+            throw err;
+          }
+          let refreshedToken: string;
+          try {
+            refreshedToken = await effectiveRefreshAccessToken(attemptToken);
+          } catch (refreshErr) {
+            const isTransient =
+              refreshErr instanceof ApiError &&
+              (refreshErr.code === 'network' ||
+                refreshErr.code === 'timeout' ||
+                (refreshErr.code === 'http' &&
+                  refreshErr.status !== undefined &&
+                  refreshErr.status >= 500));
+            if (!isTransient) {
+              revokeRef.current?.();
+            }
+            throw refreshErr;
+          }
+          if (signal.aborted) throw err;
+          if (!refreshedToken.trim()) {
+            revokeRef.current?.();
+            throw err;
+          }
+          try {
+            return await statusClient.status(
+              apiUrl,
+              refreshedToken,
+              statusPollSiteId,
+              statusPollCameraId,
+              signal,
+            );
+          } catch (retryErr) {
+            if (
+              !signal.aborted &&
+              retryErr instanceof BrowserCameraUplinkError &&
+              (retryErr.status === 401 || retryErr.status === 403)
+            ) {
+              revokeRef.current?.();
+            }
+            throw retryErr;
+          }
+        }
+        throw err;
+      }
+    },
+  });
+
   const register = useCallback(
     (next: BrowserCaptureTarget) => {
       setTarget((current) => {

@@ -18,6 +18,17 @@ const en = {
     'Start a new monitoring session using the saved PPE and regions. This keeps the saved video source and view; edits in the connection form are not applied.',
   'cameraSource.resumeStarted':
     'Check configuration status and live frames in the camera panel. A started session alone does not confirm monitoring is ready.',
+  'cameraSource.browserAutoApplyNote':
+    'Saved settings apply automatically to the active browser stream once loaded. Uploading video alone does not confirm the configuration is applied.',
+  'cameraSource.browserStartToApplyNote':
+    'Start streaming from this browser so saved settings can apply automatically, then check configuration status below.',
+  'cameraSource.browserStoppingNote': 'Stopping the browser stream before switching source…',
+  'cameraSource.browserCheckStatus': 'Check configuration status',
+  'cameraSource.browserCheckingStatus': 'Checking configuration status…',
+  'cameraSource.browserAckCheckingNote':
+    'Checking for a newer configuration confirmation below. Uploading browser frames alone does not confirm the saved settings are applied.',
+  'cameraSource.browserConfigConfirmed':
+    'Saved configuration confirmation received for this camera.',
   'cameraSource.title': 'Connect camera',
   'cameraSource.stepFlowHint': 'Choose source · Test · Connect',
   'cameraSource.groupLive': 'Live video sources',
@@ -234,6 +245,17 @@ const vi: Record<keyof typeof en, string> = {
     'Bắt đầu phiên giám sát mới với PPE và vùng đã lưu. Giữ nguồn hình và góc nhìn hiện tại; không áp dụng các chỉnh sửa trong mẫu kết nối.',
   'cameraSource.resumeStarted':
     'Kiểm tra trạng thái cấu hình và ảnh trực tiếp tại bảng camera. Phiên đã bắt đầu chưa có nghĩa giám sát đã sẵn sàng.',
+  'cameraSource.browserAutoApplyNote':
+    'Cấu hình đã lưu tự áp dụng cho luồng trình duyệt đang phát khi hệ thống xử lý tải xong. Đang gửi hình chưa tự chứng minh cấu hình đã được áp dụng.',
+  'cameraSource.browserStartToApplyNote':
+    'Hãy bắt đầu phát từ trình duyệt này để cấu hình đã lưu tự áp dụng, sau đó kiểm tra trạng thái cấu hình bên dưới.',
+  'cameraSource.browserStoppingNote': 'Đang dừng luồng trình duyệt trước khi chuyển nguồn…',
+  'cameraSource.browserCheckStatus': 'Kiểm tra trạng thái cấu hình',
+  'cameraSource.browserCheckingStatus': 'Đang kiểm tra trạng thái cấu hình…',
+  'cameraSource.browserAckCheckingNote':
+    'Đang kiểm tra xác nhận áp dụng cấu hình mới ở bên dưới. Việc đang gửi khung hình từ trình duyệt chưa tự chứng minh cấu hình đã được áp dụng.',
+  'cameraSource.browserConfigConfirmed':
+    'Đã nhận xác nhận áp dụng cho phiên bản cấu hình hiện tại của camera này.',
   'cameraSource.title': 'Kết nối camera',
   'cameraSource.stepFlowHint': 'Chọn nguồn · Kiểm tra · Kết nối',
   'cameraSource.groupLive': 'Nguồn hình trực tiếp',
