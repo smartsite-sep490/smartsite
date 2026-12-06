@@ -105,6 +105,7 @@ function createRuntimeHarness(sessionGenerations = false) {
     hostStateReplies: new Map<string, 'RUNNING' | 'STOPPED' | 'ERROR'>(),
     warnings: [] as unknown[],
     queryHook: undefined as undefined | ((sql: string) => Promise<void>),
+    missingFreshFrame: new Set<string>(),
   };
 
   const genCounterByCamera = new Map<string, number>();
@@ -156,6 +157,7 @@ function createRuntimeHarness(sessionGenerations = false) {
     if (sql.includes('FROM camera_browser_uplink_frame f') && sql.includes('f.camera_id = $1')) {
       assert.equal(sql.includes('jpeg_bytes'), false, 'Auth check query must not read jpeg_bytes');
       const cameraId = String(params[0]);
+      if (sql.includes('f.sequence > 0') && state.missingFreshFrame.has(cameraId)) return [];
       const authLease = state.authorizedLeases.get(cameraId);
       return authLease ? [authLease] : [];
     }
@@ -426,6 +428,148 @@ function createRuntimeHarness(sessionGenerations = false) {
 
   return { state, runtime };
 }
+
+test('authenticated camera progress starts and settles a worker without background timers', async () => {
+  const { state, runtime } = createRuntimeHarness();
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+    { siteId: SITE_B, cameraId: CAM_2, cameraExternalId: 'cam-2', leaseId: LEASE_2 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  state.authorizedLeases.set(CAM_2, { cameraExternalId: 'cam-2', leaseId: LEASE_2 });
+  await runtime.progressCamera(SITE_A, CAM_1);
+  assert.deepEqual(
+    state.supervisorCalls.map((call) => call.cameraId),
+    [CAM_1],
+  );
+  assert.equal(runtime.activeCount(), 1);
+  await runtime.progressCamera(SITE_B, CAM_1);
+  assert.equal(state.hostCalls.filter((call) => call.action === 'stop').length, 0);
+  await runtime.onModuleDestroy();
+});
+
+test('concurrent request progress joins the same unfinished camera lifecycle', async () => {
+  const { state, runtime } = createRuntimeHarness();
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  let releaseStart!: () => void;
+  let started!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
+  state.hostStartHook = async () => {
+    started();
+    await gate;
+  };
+  let firstDone = false;
+  let secondDone = false;
+  const first = runtime.progressCamera(SITE_A, CAM_1).then(() => {
+    firstDone = true;
+  });
+  await entered;
+  const second = runtime.progressCamera(SITE_A, CAM_1).then(() => {
+    secondDone = true;
+  });
+  await Promise.resolve();
+  assert.equal(firstDone, false);
+  assert.equal(secondDone, false);
+  releaseStart();
+  await Promise.all([first, second]);
+  assert.equal(state.hostCalls.filter((call) => call.action === 'start').length, 1);
+  assert.equal(runtime.activeCount(), 1);
+  await runtime.onModuleDestroy();
+});
+
+test('request progress refuses an unconfigured, disabled, unauthorized or static source', async () => {
+  for (const condition of ['unconfigured', 'disabled', 'unauthorized', 'static'] as const) {
+    const { state, runtime } = createRuntimeHarness();
+    state.candidates = [
+      { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+    ];
+    state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+    if (condition === 'unconfigured') state.configurationReady = false;
+    if (condition === 'disabled') state.uplinkEnabled = false;
+    if (condition === 'unauthorized') state.authorizedLeases.clear();
+    if (condition === 'static') state.previewSources['cam-1'] = 'https://preview.example';
+    await runtime.progressCamera(SITE_A, CAM_1);
+    assert.equal(state.supervisorCalls.length, 0, condition);
+    assert.equal(state.heldLocks.size, 0, condition);
+    await runtime.onModuleDestroy();
+  }
+});
+
+test('request progress preserves host capacity and never starts after shutdown', async () => {
+  const { state, runtime } = createRuntimeHarness();
+  const cameras = [CAM_1, CAM_2, CAM_3, CAM_4, CAM_5];
+  state.candidates = cameras.map((cameraId, index) => ({
+    siteId: SITE_A,
+    cameraId,
+    cameraExternalId: `cam-${index}`,
+    leaseId: LEASE_1,
+  }));
+  for (const candidate of state.candidates) {
+    state.authorizedLeases.set(candidate.cameraId, {
+      cameraExternalId: candidate.cameraExternalId,
+      leaseId: candidate.leaseId,
+    });
+  }
+  await Promise.all(cameras.map((cameraId) => runtime.progressCamera(SITE_A, cameraId)));
+  assert.equal(runtime.activeCount(), 4);
+  assert.equal(state.supervisorCalls.length, 4);
+  await runtime.onModuleDestroy();
+  await runtime.progressCamera(SITE_A, CAM_5);
+  assert.equal(state.supervisorCalls.length, 4);
+  assert.equal(state.heldLocks.size, 0);
+});
+
+test('request progress does not acquire a dispatch lock for a missing or stale first frame', async () => {
+  const { state, runtime } = createRuntimeHarness();
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  state.missingFreshFrame.add(CAM_1);
+  await runtime.progressCamera(SITE_A, CAM_1);
+  assert.equal(state.lockAcquireAttempts.length, 0);
+  assert.equal(state.supervisorCalls.length, 0);
+  await runtime.onModuleDestroy();
+});
+
+test('an explicit stop drains a pending start and releases its owner without another status poll', async () => {
+  const { state, runtime } = createRuntimeHarness();
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  let finish!: () => void;
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  state.hostStartHook = async () => {
+    entered();
+    await gate;
+  };
+  const progress = runtime.progressCamera(SITE_A, CAM_1);
+  await started;
+  state.authorizedLeases.clear();
+  state.candidates = [];
+  const stopping = runtime.settleStoppedCamera(SITE_A, CAM_1);
+  finish();
+  await Promise.all([progress, stopping]);
+  assert.equal(runtime.activeCount(), 0);
+  assert.equal(state.heldLocks.size, 0);
+  assert.equal(state.hostCalls.filter((call) => call.action === 'stop').length, 1);
+  await runtime.onModuleDestroy();
+});
 
 test('browser session lifetime is an explicit paired-runtime opt-in, not the two-minute restart budget', async () => {
   for (const enabled of [false, true]) {

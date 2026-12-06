@@ -196,11 +196,19 @@ export async function findAuthorizedActiveBrowserCapture(
   siteId: string,
   cameraId: string,
   now: Date,
+  requireFreshFrame = false,
 ): Promise<{ cameraExternalId: string; leaseId: string } | null> {
   const [row] = await database.query<Array<{ cameraExternalId: string; leaseId: string }>>(
     `SELECT c.external_id AS "cameraExternalId",
             f.lease_id AS "leaseId"
      ${CURRENT_BROWSER_CAPTURE_SQL}
+       ${
+         requireFreshFrame
+           ? `AND f.sequence > 0 AND f.byte_length > 0 AND f.width > 0 AND f.height > 0
+       AND f.captured_at > $3::timestamptz - INTERVAL '${BROWSER_CAMERA_UPLINK_MAX_PAST_AGE_MS} milliseconds'
+       AND f.captured_at <= $3::timestamptz + INTERVAL '${BROWSER_CAMERA_UPLINK_MAX_FUTURE_SKEW_MS} milliseconds'`
+           : ''
+       }
        AND NOT EXISTS (
          SELECT 1
          FROM camera_worker_generation g
