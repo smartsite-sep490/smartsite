@@ -38,7 +38,10 @@ import {
   type RemoteOwnedWorker,
   type ValidatedBrowserSourceHost,
 } from './camera-browser-worker-dispatch.js';
-import { revokeCameraWorkerGeneration } from './camera-worker-generations.js';
+import {
+  BROWSER_SESSION_GENERATION_MAX_MS,
+  revokeCameraWorkerGeneration,
+} from './camera-worker-generations.js';
 import { readIssuedCameraPolicyBundle } from './camera-policy-bundle-reader.js';
 
 const DEFAULT_DEV_SERVICE_TOKEN = 'smartsite_local_dev_service_token_only';
@@ -147,7 +150,12 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
   ) {
     this.logger = options?.logger ?? new Logger(CameraBrowserWorkerRuntime.name);
     this.intervalMs = options?.intervalMs ?? BROWSER_DISPATCH_INTERVAL_MS;
-    this.generationTtlMs = options?.generationTtlMs ?? BROWSER_DISPATCH_GENERATION_TTL_MS;
+    this.generationTtlMs =
+      options?.generationTtlMs ??
+      (config.get('SMARTSITE_AI_BROWSER_SESSION_GENERATIONS_ENABLED', { infer: true }) === true
+        ? // Preserve the legacy 120s-request/300s-host clock headroom across machines.
+          BROWSER_SESSION_GENERATION_MAX_MS - 180_000
+        : BROWSER_DISPATCH_GENERATION_TTL_MS);
     this.maxActiveCameras = options?.maxActiveCameras ?? BROWSER_DISPATCH_MAX_ACTIVE_CAMERAS;
     this.metadataLimit = options?.metadataLimit ?? BROWSER_DISPATCH_METADATA_LIMIT;
     this.maxStatusFailures = options?.maxStatusFailures ?? BROWSER_DISPATCH_MAX_STATUS_FAILURES;

@@ -11,6 +11,8 @@ import {
   hasActiveBrowserUplinkLease,
 } from './camera-source-ownership.js';
 
+export const BROWSER_SESSION_GENERATION_MAX_MS = 8 * 60 * 60 * 1000;
+
 /** Audit binding only; the trusted caller must validate host, Site and tested receipt. */
 export interface PhysicalSourceAssignment {
   readonly hostId: string;
@@ -539,10 +541,15 @@ async function issueGeneration(
     }
     if (!transition) await requireOrdinaryIssuance(manager, camera);
     const now = await databaseTime(manager);
+    let expiresAt = new Date(now.getTime() + leaseMs);
     if (browserGrant) {
       if (camera.siteId !== browserGrant.siteId) missing();
-      const [claim] = await manager.query<Array<{ leaseId: string }>>(
-        `SELECT f.lease_id AS "leaseId" ${CURRENT_BROWSER_CAPTURE_SQL}
+      const [claim] = await manager.query<Array<{ leaseId: string; ownerExpiresAt: Date }>>(
+        `SELECT f.lease_id AS "leaseId",
+           (SELECT s.expires_at FROM auth_session s
+            WHERE s.id=f.owner_auth_session_id AND s.user_id=f.owner_user_id
+              AND s.revoked_at IS NULL AND s.expires_at>$3) AS "ownerExpiresAt"
+         ${CURRENT_BROWSER_CAPTURE_SQL}
          AND f.lease_id = $4 AND f.reader_secret_sha256 = $5 AND f.reader_expires_at > $3
          AND (NOT $6::boolean OR f.reader_after_sequence > 0)
          FOR UPDATE OF f`,
@@ -556,6 +563,19 @@ async function issueGeneration(
         ],
       );
       if (!claim) conflict('Browser reader grant is not current');
+      if (
+        !(claim.ownerExpiresAt instanceof Date) ||
+        !Number.isFinite(claim.ownerExpiresAt.getTime())
+      )
+        conflict('Browser owner session deadline is unavailable');
+      expiresAt = new Date(
+        Math.min(
+          expiresAt.getTime(),
+          now.getTime() + BROWSER_SESSION_GENERATION_MAX_MS,
+          claim.ownerExpiresAt.getTime(),
+        ),
+      );
+      if (expiresAt.getTime() - now.getTime() < 1000) conflict('Browser owner session is expiring');
     }
     const generations = manager.getRepository(CameraWorkerGenerationEntity);
     const secret = randomBytes(32).toString('base64url');
@@ -567,7 +587,7 @@ async function issueGeneration(
       credentialSha256: createHash('sha256').update(secret).digest('hex'),
       isCurrent: true,
       issuedAt: now,
-      expiresAt: new Date(now.getTime() + leaseMs),
+      expiresAt,
       supersededAt: null,
       revokedAt: null,
     });

@@ -51,6 +51,19 @@ the stream. Stop that capture before starting a different Site/camera. Signing
 out, losing Site Manager scope, changing the session token or closing the page
 stops local capture; token refresh requires an explicit restart. Uploading frames
 does not by itself establish AI analysis readiness.
+
+For a reviewed paired AI runtime, setting
+`SMARTSITE_AI_BROWSER_SESSION_GENERATIONS_ENABLED=true` gives a browser capture
+one execution generation for up to seven hours and 57 minutes, capped by the owning login
+session's expiry. The default remains the legacy two-minute generation budget.
+The AI control profile must explicitly support the same bounded lifetime using
+`browserWorkerGenerationMaxLifetimeSeconds=28800` before enabling this flag.
+The three-minute difference preserves clock headroom between the database and AI host.
+Reader and capture leases still expire independently; logout, revoked scope or
+loss of capture stops processing. This does not renew an expired generation or
+extend login permission. It avoids periodic generation changes splitting an
+otherwise continuous tracked person into new cases.
+
 Successful host connection tests show a real image but do not persist source changes or start AI:
 `applySupported=false` on a test-only host. An operator-configured source driver
 and `SMARTSITE_AI_SOURCE_APPLY_ENABLED=true` enable receipt-bound LIVE source

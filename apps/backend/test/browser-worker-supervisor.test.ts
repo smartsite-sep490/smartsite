@@ -18,6 +18,49 @@ function createOwnershipUncertainError(): Error {
   return error;
 }
 
+test('real supervisor preserves a session generation beyond 120 seconds and replaces expired legacy owners', async (t) => {
+  let now = Date.parse('2026-12-06T00:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  for (const ttl of [120_000, 28_620_000]) {
+    const starts: string[] = [];
+    const retired: string[] = [];
+    const previous: Array<string | undefined> = [];
+    let issued = 0;
+    const supervisor = new BrowserWorkerSupervisor(
+      {
+        findLease: async () => 'same-capture',
+        claimReader: async () => true,
+        issue: async (leaseId, _secret, previousGenerationId) => {
+          previous.push(previousGenerationId);
+          return {
+            workerGenerationId: `generation-${++issued}`,
+            streamSessionId: leaseId,
+            secret: 'synthetic-event-credential',
+            expiresAt: new Date(now + ttl).toISOString(),
+          };
+        },
+        retire: async (generationId) => {
+          retired.push(generationId);
+        },
+        launch: async (_reader, generation) => {
+          starts.push(generation.workerGenerationId);
+          return { exited: new Promise(() => {}), stop: async () => {} };
+        },
+      },
+      Infinity,
+      undefined,
+      () => now,
+    );
+    await supervisor.reconcile();
+    now += 121_000;
+    await supervisor.reconcile();
+    assert.equal(starts.length, ttl === 120_000 ? 2 : 1);
+    assert.deepEqual(previous, ttl === 120_000 ? [undefined, 'generation-1'] : [undefined]);
+    assert.deepEqual(retired, ttl === 120_000 ? ['generation-1'] : []);
+    await supervisor.close();
+  }
+});
+
 test('supervisor renews the reader and stops the old child before issuing for another lease', async () => {
   const calls: string[] = [];
   let lease: string | null = null;
@@ -438,7 +481,7 @@ test('initialRetiredGenerationId is used and consumed once on first issue attemp
           if (sql.includes('to_regclass')) return [{ installed: false }];
           if (sql.includes('SELECT clock_timestamp() AS now')) return [{ now: new Date() }];
           if (sql.includes('FROM camera_browser_uplink_frame')) {
-            return [{ leaseId: currentLease }];
+            return [{ leaseId: currentLease, ownerExpiresAt: new Date(Date.now() + 86_400_000) }];
           }
           if (sql.includes('INSERT INTO camera_worker_generation')) {
             generationRecord = {
@@ -780,7 +823,8 @@ test('createBrowserWorkerSupervisor validates and propagates optional hostId to 
             }
             if (sql.includes('to_regclass')) return [{ installed: false }];
             if (sql.includes('SELECT clock_timestamp() AS now')) return [{ now: new Date() }];
-            if (sql.includes('FROM camera_browser_uplink_frame')) return [{ leaseId }];
+            if (sql.includes('FROM camera_browser_uplink_frame'))
+              return [{ leaseId, ownerExpiresAt: new Date(Date.now() + 86_400_000) }];
             if (sql.includes('INSERT INTO camera_worker_generation')) {
               insertedParams.push(params ?? []);
               return [];

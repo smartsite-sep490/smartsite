@@ -325,6 +325,10 @@ export const backendEnvironmentSchema = z
       .enum(['false', 'true'])
       .default('false')
       .transform((v) => v === 'true'),
+    SMARTSITE_AI_BROWSER_SESSION_GENERATIONS_ENABLED: z
+      .enum(['false', 'true'])
+      .default('false')
+      .transform((v) => v === 'true'),
     STORAGE_PROVIDER: z.enum(['LOCAL', 'R2']).default('LOCAL'),
     STORAGE_LOCAL_ROOT: z
       .string()
