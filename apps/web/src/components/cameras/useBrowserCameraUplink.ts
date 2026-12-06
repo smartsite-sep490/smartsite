@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  ApiError,
   browserCameraUplinkClient,
   BrowserCameraContinuousStreamError,
   BrowserCameraUplinkError,
@@ -57,6 +58,7 @@ export interface UseBrowserCameraUplinkOptions {
   canWrite: boolean;
   cameraInactive: boolean;
   onRevoked: () => void;
+  refreshAccessToken?: (failedToken: string) => Promise<string>;
   client?: BrowserCameraUplinkClient;
   frameEncoder?: BrowserCameraFrameEncoder;
 }
@@ -78,6 +80,7 @@ export interface BrowserCameraUplinkController {
   intervalMs: number;
   start: () => Promise<void>;
   stop: (reason?: BrowserCameraUplinkStopReason, keepalive?: boolean) => Promise<void>;
+  revoke?: () => void;
 }
 
 const defaultFrameEncoder: BrowserCameraFrameEncoder = (video, limits) =>
@@ -98,6 +101,7 @@ export function useBrowserCameraUplink({
   canWrite,
   cameraInactive,
   onRevoked,
+  refreshAccessToken,
   client = browserCameraUplinkClient,
   frameEncoder = defaultFrameEncoder,
 }: UseBrowserCameraUplinkOptions): BrowserCameraUplinkController {
@@ -121,8 +125,43 @@ export function useBrowserCameraUplink({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const pendingStopRef = useRef<Promise<void> | null>(null);
-  const eligibleRef = useRef(supported && canWrite && !cameraInactive);
+  const hasToken = Boolean(token.trim());
+  const eligibleRef = useRef(supported && canWrite && !cameraInactive && hasToken);
+  const mountedRef = useRef(true);
   const scopeResetNeededRef = useRef(false);
+  const tokenRef = useRef(token);
+  const lastNonEmptyTokenRef = useRef(token);
+  const onRevokedRef = useRef(onRevoked);
+  const refreshAccessTokenRef = useRef(refreshAccessToken);
+  const pendingTokenRefreshRef = useRef<{
+    failedToken: string;
+    promise: Promise<
+      | { outcome: 'refreshed'; token: string }
+      | { outcome: 'transient' }
+      | { outcome: 'cancelled' }
+      | { outcome: 'revoke' }
+    >;
+  } | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      pendingTokenRefreshRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (tokenRef.current !== token) {
+      pendingTokenRefreshRef.current = null;
+    }
+    tokenRef.current = token;
+    if (token.trim()) {
+      lastNonEmptyTokenRef.current = token;
+    }
+    onRevokedRef.current = onRevoked;
+    refreshAccessTokenRef.current = refreshAccessToken;
+  }, [onRevoked, refreshAccessToken, token]);
 
   const [phase, setPhase] = useState<BrowserCameraUplinkPhase>('idle');
   const [transportMode, setTransportMode] = useState<'idle' | 'wss' | 'http-fallback'>('idle');
@@ -196,26 +235,168 @@ export function useBrowserCameraUplink({
     releaseBrowserCameraStream(currentStream, targetVideo);
   }, []);
 
+  const tryRefreshTokenOnce = useCallback(
+    async (
+      failedToken: string,
+      options?: { allowWhenIneligible?: boolean },
+    ): Promise<
+      | { outcome: 'refreshed'; token: string }
+      | { outcome: 'transient' }
+      | { outcome: 'cancelled' }
+      | { outcome: 'revoke' }
+    > => {
+      const allowWhenIneligible = options?.allowWhenIneligible === true;
+      const isStillActiveSession = () =>
+        mountedRef.current &&
+        Boolean(tokenRef.current.trim()) &&
+        (allowWhenIneligible || eligibleRef.current);
+
+      if (!isStillActiveSession()) {
+        return { outcome: 'cancelled' };
+      }
+      const latest = tokenRef.current;
+      if (latest.trim() && latest !== failedToken) {
+        return { outcome: 'refreshed', token: latest };
+      }
+      const refreshFn = refreshAccessTokenRef.current;
+      if (!refreshFn) {
+        return { outcome: 'revoke' };
+      }
+      if (pendingTokenRefreshRef.current?.failedToken === failedToken) {
+        return pendingTokenRefreshRef.current.promise;
+      }
+      const promise = (async (): Promise<
+        | { outcome: 'refreshed'; token: string }
+        | { outcome: 'transient' }
+        | { outcome: 'cancelled' }
+        | { outcome: 'revoke' }
+      > => {
+        try {
+          const nextToken = await refreshFn(failedToken);
+          if (!isStillActiveSession()) {
+            return { outcome: 'cancelled' };
+          }
+          if (tokenRef.current !== failedToken) {
+            return { outcome: 'refreshed', token: tokenRef.current };
+          }
+          if (!nextToken || !nextToken.trim()) {
+            return { outcome: 'revoke' };
+          }
+          tokenRef.current = nextToken;
+          lastNonEmptyTokenRef.current = nextToken;
+          return { outcome: 'refreshed', token: nextToken };
+        } catch (refreshErr) {
+          if (
+            !isStillActiveSession() ||
+            (refreshErr instanceof ApiError && refreshErr.code === 'cancelled')
+          ) {
+            return { outcome: 'cancelled' };
+          }
+          if (tokenRef.current !== failedToken) {
+            return { outcome: 'refreshed', token: tokenRef.current };
+          }
+          if (
+            refreshErr instanceof ApiError &&
+            (refreshErr.code === 'network' ||
+              refreshErr.code === 'timeout' ||
+              (refreshErr.code === 'http' &&
+                refreshErr.status !== undefined &&
+                refreshErr.status >= 500))
+          ) {
+            return { outcome: 'transient' };
+          }
+          return { outcome: 'revoke' };
+        }
+      })();
+      pendingTokenRefreshRef.current = { failedToken, promise };
+      try {
+        return await promise;
+      } finally {
+        if (pendingTokenRefreshRef.current?.promise === promise) {
+          pendingTokenRefreshRef.current = null;
+        }
+      }
+    },
+    [],
+  );
+
   const stopLeaseBestEffort = useCallback(
     async (leaseId: string, reason: BrowserCameraUplinkStopReason, keepalive: boolean) => {
-      const stopPromise = client
-        .stop(apiUrl, token, siteId, cameraId, { leaseId, reason }, { keepalive })
-        .then(
-          () => undefined,
-          () => undefined, // Teardown is best-effort; backend lease TTL bounds orphaned state.
-        )
-        .finally(() => {
-          if (pendingStopRef.current === stopPromise) {
-            pendingStopRef.current = null;
+      const stopToken = tokenRef.current.trim() ? tokenRef.current : lastNonEmptyTokenRef.current;
+      const stopPromise = (async () => {
+        try {
+          await client.stop(
+            apiUrl,
+            stopToken,
+            siteId,
+            cameraId,
+            { leaseId, reason },
+            { keepalive },
+          );
+        } catch (stopErr) {
+          if (
+            !keepalive &&
+            reason !== 'AUTH_REVOKED' &&
+            stopErr instanceof BrowserCameraUplinkError &&
+            stopErr.status === 401 &&
+            mountedRef.current &&
+            tokenRef.current.trim()
+          ) {
+            const refreshed = await tryRefreshTokenOnce(stopToken, { allowWhenIneligible: true });
+            if (refreshed.outcome === 'refreshed' && mountedRef.current) {
+              try {
+                await client.stop(
+                  apiUrl,
+                  refreshed.token,
+                  siteId,
+                  cameraId,
+                  { leaseId, reason },
+                  { keepalive: false },
+                );
+              } catch {
+                // Teardown is best-effort; backend lease TTL bounds orphaned state.
+              }
+            }
           }
-        });
+          // Teardown is best-effort; backend lease TTL bounds orphaned state.
+        }
+      })();
       if (!keepalive) {
         pendingStopRef.current = stopPromise;
       }
-      await stopPromise;
+      try {
+        await stopPromise;
+      } finally {
+        if (pendingStopRef.current === stopPromise) {
+          pendingStopRef.current = null;
+        }
+      }
     },
-    [apiUrl, cameraId, client, siteId, token],
+    [apiUrl, cameraId, client, siteId, tryRefreshTokenOnce],
   );
+
+  const cancelCaptureSilently = useCallback(() => {
+    generationRef.current += 1;
+    startingRef.current = false;
+    clearTimerAndAbort();
+    releaseLocalMedia();
+    leaseRef.current = null;
+    setTransportMode('idle');
+    setPhase('stopped');
+    setIssue(null);
+  }, [clearTimerAndAbort, releaseLocalMedia]);
+
+  const revokeCapture = useCallback(() => {
+    generationRef.current += 1;
+    startingRef.current = false;
+    clearTimerAndAbort();
+    releaseLocalMedia();
+    leaseRef.current = null;
+    setTransportMode('idle');
+    setPhase('revoked');
+    setIssue(null);
+    onRevokedRef.current();
+  }, [clearTimerAndAbort, releaseLocalMedia]);
 
   const teardownAndNotifyStop = useCallback(
     async (
@@ -317,21 +498,65 @@ export function useBrowserCameraUplink({
 
         const nextSeq = sequenceRef.current + 1;
         sequenceRef.current = nextSeq;
-        const receipt = await client.uploadFrame(
-          apiUrl,
-          token,
-          siteId,
-          cameraId,
-          {
-            leaseId: lease.leaseId,
-            sequence: nextSeq,
-            capturedAt: new Date().toISOString(),
-            width: encoded.width,
-            height: encoded.height,
-            jpegBytes: encoded.jpegBytes,
-          },
-          controller.signal,
-        );
+        const framePayload = {
+          leaseId: lease.leaseId,
+          sequence: nextSeq,
+          capturedAt: new Date().toISOString(),
+          width: encoded.width,
+          height: encoded.height,
+          jpegBytes: encoded.jpegBytes,
+        };
+        const attemptToken = tokenRef.current;
+        let receipt;
+        try {
+          receipt = await client.uploadFrame(
+            apiUrl,
+            attemptToken,
+            siteId,
+            cameraId,
+            framePayload,
+            controller.signal,
+          );
+        } catch (firstErr) {
+          if (
+            generation !== generationRef.current ||
+            controller.signal.aborted ||
+            !eligibleRef.current
+          ) {
+            return;
+          }
+          if (firstErr instanceof BrowserCameraUplinkError && firstErr.status === 401) {
+            const refreshed = await tryRefreshTokenOnce(attemptToken);
+            if (
+              generation !== generationRef.current ||
+              controller.signal.aborted ||
+              !eligibleRef.current
+            ) {
+              return;
+            }
+            if (refreshed.outcome === 'refreshed') {
+              receipt = await client.uploadFrame(
+                apiUrl,
+                refreshed.token,
+                siteId,
+                cameraId,
+                framePayload,
+                controller.signal,
+              );
+            } else if (refreshed.outcome === 'cancelled') {
+              cancelCaptureSilently();
+              return;
+            } else if (refreshed.outcome === 'transient') {
+              setIssue('UPLOAD_FAILED');
+              return;
+            } else {
+              revokeCapture();
+              return;
+            }
+          } else {
+            throw firstErr;
+          }
+        }
         if (
           generation !== generationRef.current ||
           controller.signal.aborted ||
@@ -361,15 +586,7 @@ export function useBrowserCameraUplink({
         }
         if (err instanceof BrowserCameraUplinkError) {
           if (err.status === 401 || err.status === 403) {
-            generationRef.current += 1;
-            startingRef.current = false;
-            clearTimerAndAbort();
-            releaseLocalMedia();
-            leaseRef.current = null;
-            setTransportMode('idle');
-            setPhase('revoked');
-            setIssue(null);
-            onRevoked();
+            revokeCapture();
             return;
           }
           if (err.status === 409 || err.code === 'LEASE_HELD') {
@@ -396,19 +613,18 @@ export function useBrowserCameraUplink({
     [
       apiUrl,
       cameraId,
-      clearTimerAndAbort,
+      cancelCaptureSilently,
       client,
       frameEncoder,
-      onRevoked,
-      releaseLocalMedia,
+      revokeCapture,
       siteId,
       teardownAndNotifyStop,
-      token,
+      tryRefreshTokenOnce,
     ],
   );
 
   const start = useCallback(async () => {
-    if (!supported || !canWrite || cameraInactive) return;
+    if (!supported || !canWrite || cameraInactive || !tokenRef.current.trim()) return;
 
     // Claim generation ownership synchronously before awaiting stop or media acquisition.
     const generation = ++generationRef.current;
@@ -507,18 +723,66 @@ export function useBrowserCameraUplink({
 
       const controller = new AbortController();
       abortRef.current = controller;
-      const started = await client.start(
-        apiUrl,
-        token,
-        siteId,
-        cameraId,
-        {
-          clientSessionId: sessionIdRef.current,
-          ...(matchedLabel ? { deviceLabel: matchedLabel } : {}),
-          targetIntervalMs: BROWSER_CAMERA_UPLINK_DEFAULT_INTERVAL_MS,
-        },
-        controller.signal,
-      );
+      const startCommand = {
+        clientSessionId: sessionIdRef.current,
+        ...(matchedLabel ? { deviceLabel: matchedLabel } : {}),
+        targetIntervalMs: BROWSER_CAMERA_UPLINK_DEFAULT_INTERVAL_MS,
+      };
+      const startAttemptToken = tokenRef.current;
+      let started: BrowserCameraUplinkStartResponse;
+      try {
+        started = await client.start(
+          apiUrl,
+          startAttemptToken,
+          siteId,
+          cameraId,
+          startCommand,
+          controller.signal,
+        );
+      } catch (startErr) {
+        if (
+          generation !== generationRef.current ||
+          controller.signal.aborted ||
+          !eligibleRef.current
+        ) {
+          if (generation === generationRef.current) {
+            cancelCaptureSilently();
+          }
+          return;
+        }
+        if (startErr instanceof BrowserCameraUplinkError && startErr.status === 401) {
+          const refreshed = await tryRefreshTokenOnce(startAttemptToken);
+          if (
+            generation !== generationRef.current ||
+            controller.signal.aborted ||
+            !eligibleRef.current
+          ) {
+            if (generation === generationRef.current) {
+              cancelCaptureSilently();
+            }
+            return;
+          }
+          if (refreshed.outcome === 'refreshed') {
+            started = await client.start(
+              apiUrl,
+              refreshed.token,
+              siteId,
+              cameraId,
+              startCommand,
+              controller.signal,
+            );
+          } else if (refreshed.outcome === 'cancelled') {
+            cancelCaptureSilently();
+            return;
+          } else if (refreshed.outcome === 'transient') {
+            throw new BrowserCameraUplinkError(503, 'HTTP_ERROR');
+          } else {
+            throw startErr;
+          }
+        } else {
+          throw startErr;
+        }
+      }
       if (abortRef.current === controller) {
         abortRef.current = null;
       }
@@ -627,6 +891,7 @@ export function useBrowserCameraUplink({
         options: {
           retryAttempt?: number;
           activeSession?: BrowserCameraContinuousStreamSession;
+          attemptToken?: string;
         } = {},
       ) => {
         if (generation !== generationRef.current) return;
@@ -634,16 +899,31 @@ export function useBrowserCameraUplink({
           return;
         }
         if (err instanceof BrowserCameraContinuousStreamError) {
-          if (err.code === 'UNAUTHORIZED' || err.code === 'FORBIDDEN' || err.code === 'REVOKED') {
-            generationRef.current += 1;
-            startingRef.current = false;
-            clearTimerAndAbort();
-            releaseLocalMedia();
-            leaseRef.current = null;
-            setTransportMode('idle');
-            setPhase('revoked');
-            setIssue(null);
-            onRevoked();
+          if (err.code === 'FORBIDDEN' || err.code === 'REVOKED') {
+            revokeCapture();
+            return;
+          }
+          if (err.code === 'UNAUTHORIZED') {
+            const refreshed = await tryRefreshTokenOnce(options.attemptToken ?? tokenRef.current);
+            if (generation !== generationRef.current || !eligibleRef.current) return;
+            if (refreshed.outcome === 'cancelled') {
+              cancelCaptureSilently();
+              return;
+            }
+            if (refreshed.outcome === 'revoke') {
+              revokeCapture();
+              return;
+            }
+            if (options.activeSession) {
+              options.activeSession.close();
+              if (continuousStreamRef.current === options.activeSession) {
+                continuousStreamRef.current = null;
+              }
+            }
+            startHttpFallback();
+            if (refreshed.outcome === 'refreshed') {
+              scheduleUpgradeRetry(0);
+            }
             return;
           }
           if (err.code === 'LEASE_HELD') {
@@ -679,6 +959,7 @@ export function useBrowserCameraUplink({
 
       const makeRemoteCloseHandler = (
         getSession: () => BrowserCameraContinuousStreamSession | null,
+        attemptToken: string,
       ) => {
         return (closeErr: BrowserCameraContinuousStreamError) => {
           const activeSession = getSession();
@@ -696,11 +977,15 @@ export function useBrowserCameraUplink({
           void handleContinuousStreamFailure(closeErr, {
             retryAttempt: 0,
             activeSession: activeSession ?? undefined,
+            attemptToken,
           });
         };
       };
 
-      const startContinuousWssLoop = (session: BrowserCameraContinuousStreamSession) => {
+      const startContinuousWssLoop = (
+        session: BrowserCameraContinuousStreamSession,
+        attemptToken: string,
+      ) => {
         if (
           generation !== generationRef.current ||
           leaseRef.current?.leaseId !== started.leaseId ||
@@ -793,6 +1078,7 @@ export function useBrowserCameraUplink({
           await handleContinuousStreamFailure(wssErr, {
             retryAttempt: 0,
             activeSession: session,
+            attemptToken,
           });
         };
 
@@ -960,15 +1246,16 @@ export function useBrowserCameraUplink({
           upgradeProbeAbortRef.current?.abort();
           upgradeProbeAbortRef.current = probeController;
           let upgradedSession: BrowserCameraContinuousStreamSession | null = null;
+          const probeToken = tokenRef.current;
           void client
             .openContinuousStream(
               apiUrl,
-              token,
+              probeToken,
               siteId,
               cameraId,
               started.leaseId,
               probeController.signal,
-              makeRemoteCloseHandler(() => upgradedSession),
+              makeRemoteCloseHandler(() => upgradedSession, probeToken),
             )
             .then(
               (session) => {
@@ -985,14 +1272,17 @@ export function useBrowserCameraUplink({
                   session.close();
                   return;
                 }
-                startContinuousWssLoop(session);
+                startContinuousWssLoop(session, probeToken);
               },
               (probeErr) => {
                 if (upgradeProbeAbortRef.current === probeController) {
                   upgradeProbeAbortRef.current = null;
                 }
                 if (generation !== generationRef.current || probeController.signal.aborted) return;
-                void handleContinuousStreamFailure(probeErr, { retryAttempt: attempt + 1 });
+                void handleContinuousStreamFailure(probeErr, {
+                  retryAttempt: attempt + 1,
+                  attemptToken: probeToken,
+                });
               },
             );
         }, delayMs);
@@ -1001,16 +1291,17 @@ export function useBrowserCameraUplink({
       if (typeof client.openContinuousStream === 'function') {
         const wsConnectController = new AbortController();
         abortRef.current = wsConnectController;
+        const initialWsToken = tokenRef.current;
         let initialSession: BrowserCameraContinuousStreamSession | null = null;
         try {
           const session = await client.openContinuousStream(
             apiUrl,
-            token,
+            initialWsToken,
             siteId,
             cameraId,
             started.leaseId,
             wsConnectController.signal,
-            makeRemoteCloseHandler(() => initialSession),
+            makeRemoteCloseHandler(() => initialSession, initialWsToken),
           );
           initialSession = session;
           if (abortRef.current === wsConnectController) {
@@ -1024,7 +1315,7 @@ export function useBrowserCameraUplink({
             session.close();
             return;
           }
-          startContinuousWssLoop(session);
+          startContinuousWssLoop(session, initialWsToken);
         } catch (wsErr) {
           if (abortRef.current === wsConnectController) {
             abortRef.current = null;
@@ -1032,7 +1323,10 @@ export function useBrowserCameraUplink({
           if (generation !== generationRef.current || wsConnectController.signal.aborted) {
             return;
           }
-          await handleContinuousStreamFailure(wsErr, { retryAttempt: 0 });
+          await handleContinuousStreamFailure(wsErr, {
+            retryAttempt: 0,
+            attemptToken: initialWsToken,
+          });
         }
       } else {
         startHttpFallback();
@@ -1065,7 +1359,7 @@ export function useBrowserCameraUplink({
         if (err.status === 401 || err.status === 403) {
           setPhase('revoked');
           setIssue(null);
-          onRevoked();
+          onRevokedRef.current();
           return;
         }
         if (err.status === 409 || err.code === 'LEASE_HELD') {
@@ -1088,23 +1382,24 @@ export function useBrowserCameraUplink({
     cameraId,
     cameraInactive,
     canWrite,
+    cancelCaptureSilently,
     clearTimerAndAbort,
     client,
     frameEncoder,
-    onRevoked,
     pushSingleFrame,
     releaseLocalMedia,
+    revokeCapture,
     selectedDeviceId,
     siteId,
     stopLeaseBestEffort,
     supported,
     teardownAndNotifyStop,
-    token,
+    tryRefreshTokenOnce,
   ]);
 
-  // Immediately stop capture, timer, and lease if capability, write access, or camera active state drops mid-stream.
+  // Immediately stop capture, timer, and lease if capability, write access, token presence, or camera active state drops mid-stream.
   useEffect(() => {
-    const eligible = supported && canWrite && !cameraInactive;
+    const eligible = supported && canWrite && !cameraInactive && hasToken;
     eligibleRef.current = eligible;
     if (eligible) return;
     const isActive =
@@ -1114,9 +1409,10 @@ export function useBrowserCameraUplink({
       phase === 'starting' ||
       phase === 'uploading';
     if (!isActive) return;
-    const reason: BrowserCameraUplinkStopReason = !canWrite ? 'AUTH_REVOKED' : 'SOURCE_SWITCHED';
+    const reason: BrowserCameraUplinkStopReason =
+      !canWrite || !hasToken ? 'AUTH_REVOKED' : 'SOURCE_SWITCHED';
     void teardownAndNotifyStop(reason, false, 'stopped', null);
-  }, [supported, canWrite, cameraInactive, phase, teardownAndNotifyStop]);
+  }, [supported, canWrite, cameraInactive, hasToken, phase, teardownAndNotifyStop]);
 
   // Reliable unload cleanup using Fetch keepalive:true + Authorization header (sendBeacon cannot carry Bearer auth).
   useEffect(() => {
@@ -1147,6 +1443,7 @@ export function useBrowserCameraUplink({
     }
     const videoEl = videoRef.current;
     return () => {
+      pendingTokenRefreshRef.current = null;
       const wasActive =
         leaseRef.current !== null || streamRef.current !== null || startingRef.current;
       generationRef.current += 1;
@@ -1196,10 +1493,13 @@ export function useBrowserCameraUplink({
         scopeResetNeededRef.current = true;
       }
       if (activeLease) {
+        const cleanupToken = tokenRef.current.trim()
+          ? tokenRef.current
+          : lastNonEmptyTokenRef.current;
         void client
           .stop(
             apiUrl,
-            token,
+            cleanupToken,
             siteId,
             cameraId,
             { leaseId: activeLease.leaseId, reason: 'SOURCE_SWITCHED' },
@@ -1208,7 +1508,7 @@ export function useBrowserCameraUplink({
           .catch(() => {});
       }
     };
-  }, [apiUrl, cameraId, client, siteId, token]);
+  }, [apiUrl, cameraId, client, siteId]);
 
   const selectDeviceId = useCallback(
     (nextId: string) => {
@@ -1220,15 +1520,16 @@ export function useBrowserCameraUplink({
     [stop],
   );
 
-  const effectivePhase: BrowserCameraUplinkPhase = !canWrite
-    ? phase === 'uploading' || phase === 'starting' || phase === 'revoked'
-      ? 'revoked'
-      : phase
-    : (!supported || cameraInactive) && (phase === 'uploading' || phase === 'starting')
-      ? 'stopped'
-      : phase;
+  const effectivePhase: BrowserCameraUplinkPhase =
+    !canWrite || !hasToken
+      ? phase === 'uploading' || phase === 'starting' || phase === 'revoked'
+        ? 'revoked'
+        : phase
+      : (!supported || cameraInactive) && (phase === 'uploading' || phase === 'starting')
+        ? 'stopped'
+        : phase;
   const effectiveIssue: BrowserCameraUplinkIssue =
-    !canWrite || !supported || cameraInactive ? null : issue;
+    !canWrite || !hasToken || !supported || cameraInactive ? null : issue;
 
   return {
     stream,
@@ -1245,6 +1546,7 @@ export function useBrowserCameraUplink({
     intervalMs,
     start,
     stop,
+    revoke: revokeCapture,
   };
 }
 

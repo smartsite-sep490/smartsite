@@ -141,6 +141,13 @@ function SourceWorkspace({
     refreshHosts,
     onSourceApplied,
     resumeKnownConflict,
+    selectedSourceKind: controllerSelectedSourceKind,
+    isBrowserMode,
+    isBrowserStreamActive,
+    isBrowserStopping,
+    checkingBrowserAck,
+    syncBrowserState,
+    checkBrowserAck,
     triggerResume,
   } = controller;
 
@@ -198,20 +205,28 @@ function SourceWorkspace({
     hasUsableHost ||
     browserUplinkSupported ||
     (!hosts.isPending && !hosts.isError && !revoked && canWrite);
+  const isBrowserCaptureActiveOrStopping =
+    browserUplink.phase === 'starting' ||
+    browserUplink.phase === 'uploading' ||
+    browserUplink.phase === 'stopping' ||
+    scopedBrowserUplinkStatus?.state === 'ACTIVE';
   const defaultKind: CameraSourceKind | 'BROWSER' =
-    !hasUsableHost && !hosts.isPending && browserUplinkSupported
+    browserUplinkSupported &&
+    (isBrowserCaptureActiveOrStopping || controllerSelectedSourceKind === 'BROWSER')
       ? 'BROWSER'
-      : hasUsableHost
-        ? availableHosts.some((entry) => entry.capabilities?.sourceKinds.includes('WEBCAM'))
-          ? 'WEBCAM'
-          : availableHosts.some((entry) => entry.capabilities?.sourceKinds.includes('RTSP'))
-            ? 'RTSP'
-            : browserUplinkSupported
-              ? 'BROWSER'
-              : availableHosts.some((entry) => entry.capabilities?.sourceKinds.includes('VIDEO'))
-                ? 'VIDEO'
-                : 'WEBCAM'
-        : kind;
+      : !hasUsableHost && !hosts.isPending && browserUplinkSupported
+        ? 'BROWSER'
+        : hasUsableHost
+          ? availableHosts.some((entry) => entry.capabilities?.sourceKinds.includes('WEBCAM'))
+            ? 'WEBCAM'
+            : availableHosts.some((entry) => entry.capabilities?.sourceKinds.includes('RTSP'))
+              ? 'RTSP'
+              : browserUplinkSupported
+                ? 'BROWSER'
+                : availableHosts.some((entry) => entry.capabilities?.sourceKinds.includes('VIDEO'))
+                  ? 'VIDEO'
+                  : 'WEBCAM'
+          : kind;
   const effectiveKind: CameraSourceKind | 'BROWSER' = userSelectedKind ? kind : defaultKind;
 
   const localSource = effectiveKind === 'WEBCAM' || effectiveKind === 'VIDEO';
@@ -299,7 +314,9 @@ function SourceWorkspace({
       onSourceApplied();
       void cache.invalidateQueries({
         predicate: (q) =>
-          q.queryKey.includes(siteId) && !q.queryKey.includes('camera-source-hosts'),
+          q.queryKey.includes(siteId) &&
+          !q.queryKey.includes('camera-source-hosts') &&
+          !q.queryKey.includes('camera-browser-uplink-status-progress'),
       });
     },
     onError: (e) => {
@@ -318,6 +335,23 @@ function SourceWorkspace({
       setSourceBusy(false);
     };
   }, [pending, applying.isPending, setSourceBusy]);
+
+  const browserUplinkServerActive = scopedBrowserUplinkStatus?.state === 'ACTIVE';
+
+  useEffect(() => {
+    syncBrowserState({
+      selectedSourceKind: effectiveKind,
+      browserPhase: browserUplink.phase,
+      browserUplinkSupported,
+      browserUplinkServerActive,
+    });
+  }, [
+    browserUplink.phase,
+    browserUplinkServerActive,
+    browserUplinkSupported,
+    effectiveKind,
+    syncBrowserState,
+  ]);
 
   const displayedPassword = resuming.isSuccess || revoked ? '' : password;
 
@@ -343,6 +377,7 @@ function SourceWorkspace({
     if (
       browserUplinkAccessDenied &&
       !hostAccessDenied &&
+      !controller.browserUplinkAccessDenied &&
       !revoked &&
       !uplinkAuthFailureNotifiedRef.current
     ) {
@@ -353,7 +388,14 @@ function SourceWorkspace({
       setPassword('');
       onUnauthorized();
     }
-  }, [browserUplinkAccessDenied, hostAccessDenied, markRevoked, onUnauthorized, revoked]);
+  }, [
+    browserUplinkAccessDenied,
+    controller.browserUplinkAccessDenied,
+    hostAccessDenied,
+    markRevoked,
+    onUnauthorized,
+    revoked,
+  ]);
 
   const supported =
     effectiveKind !== 'BROWSER' &&
@@ -701,7 +743,14 @@ function SourceWorkspace({
           onChange={() =>
             change(() => {
               if (effectiveKind === 'BROWSER' && option !== 'BROWSER') {
-                void browserUplink.stop('SOURCE_SWITCHED', false);
+                const shouldRefreshStatus = browserUplinkServerActive;
+                void browserUplink.stop('SOURCE_SWITCHED', false).finally(() => {
+                  if (shouldRefreshStatus) {
+                    void cache.invalidateQueries({
+                      queryKey: [...setupKey, 'camera-browser-uplink-status', siteId, camera.id],
+                    });
+                  }
+                });
               }
               setUserSelectedKind(true);
               setKind(option);
@@ -1412,11 +1461,72 @@ function SourceWorkspace({
             {t(error)}
           </p>
         )}
-        {(hasUsableHost ||
-          resuming.isPending ||
-          resuming.isSuccess ||
-          resuming.isError ||
-          Boolean(resumeKnownConflict)) &&
+        {isBrowserMode &&
+          !isCameraInactive &&
+          !externalController &&
+          canWrite &&
+          camera.configurationVersion !== undefined &&
+          (isBrowserStreamActive ||
+            isBrowserStopping ||
+            (effectiveKind === 'BROWSER' && browserUplinkSupported)) && (
+            <aside
+              id="camera-source-resume-section"
+              data-testid="camera-source-browser-config-card"
+              className="space-y-3 rounded-xl border border-slate-200 border-l-[3px] border-l-teal-700 bg-slate-50/50 p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-950">
+                  {t('cameraSource.savedConfiguration')}
+                </h3>
+                <span className="font-mono text-xs font-semibold tabular-nums text-slate-600">
+                  {t('cameraSource.stage3Value', { version: camera.configurationVersion })}
+                </span>
+              </div>
+              {isBrowserStopping ? (
+                <p
+                  role="status"
+                  data-testid="camera-browser-stopping-status"
+                  className="text-sm leading-relaxed text-slate-700"
+                >
+                  {t('cameraSource.browserStoppingNote')}
+                </p>
+              ) : isBrowserStreamActive ? (
+                <>
+                  <p className="text-sm leading-relaxed text-slate-700">
+                    {t('cameraSource.browserAutoApplyNote')}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="camera-source-browser-ack-btn"
+                    className={CAMERA_BUTTON_STYLES.secondary}
+                    disabled={blocked || pending || revoked}
+                    onClick={checkBrowserAck}
+                  >
+                    {t('cameraSource.browserCheckStatus')}
+                  </button>
+                  {checkingBrowserAck && (
+                    <p
+                      role="status"
+                      data-testid="camera-browser-ack-status"
+                      className="text-sm font-medium text-teal-900"
+                    >
+                      {t('cameraSource.browserAckCheckingNote')}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="text-sm leading-relaxed text-slate-700">
+                  {t('cameraSource.browserStartToApplyNote')}
+                </p>
+              )}
+            </aside>
+          )}
+        {!isBrowserMode &&
+          (hasUsableHost ||
+            resuming.isPending ||
+            resuming.isSuccess ||
+            resuming.isError ||
+            Boolean(resumeKnownConflict)) &&
           !isCameraInactive &&
           !externalController &&
           resumeHost?.available &&

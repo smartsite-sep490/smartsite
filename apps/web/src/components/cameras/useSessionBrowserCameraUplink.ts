@@ -11,6 +11,7 @@ export const BrowserCaptureContext = createContext<{
   controller: BrowserCameraUplinkController;
   register: (target: BrowserCaptureTarget) => void;
   busy: boolean;
+  statusPollingActive?: boolean;
 } | null>(null);
 export const sameBrowserCaptureCamera = (
   a: BrowserCaptureTarget | null,
