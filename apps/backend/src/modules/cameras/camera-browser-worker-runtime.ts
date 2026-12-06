@@ -153,7 +153,8 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
     this.generationTtlMs =
       options?.generationTtlMs ??
       (config.get('SMARTSITE_AI_BROWSER_SESSION_GENERATIONS_ENABLED', { infer: true }) === true
-        ? BROWSER_SESSION_GENERATION_MAX_MS
+        ? // Preserve the legacy 120s-request/300s-host clock headroom across machines.
+          BROWSER_SESSION_GENERATION_MAX_MS - 180_000
         : BROWSER_DISPATCH_GENERATION_TTL_MS);
     this.maxActiveCameras = options?.maxActiveCameras ?? BROWSER_DISPATCH_MAX_ACTIVE_CAMERAS;
     this.metadataLimit = options?.metadataLimit ?? BROWSER_DISPATCH_METADATA_LIMIT;

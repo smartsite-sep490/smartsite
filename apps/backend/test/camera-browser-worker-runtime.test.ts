@@ -279,6 +279,7 @@ function createRuntimeHarness(sessionGenerations = false) {
     let active:
       | {
           generationId: string;
+          generationExpiresAt: number;
           reader: { leaseId: string; readerSecret: string };
           worker: OwnedWorker;
           exited: boolean;
@@ -323,7 +324,11 @@ function createRuntimeHarness(sessionGenerations = false) {
           (await cap.findAssignableBrowserLease(cameraConfig.siteId, cameraConfig.cameraId))
             ?.leaseId ?? null;
         if (active) {
-          if (!active.exited && lease === active.reader.leaseId) {
+          if (
+            !active.exited &&
+            state.nowMs < active.generationExpiresAt &&
+            lease === active.reader.leaseId
+          ) {
             if (
               await cap.claimBrowserFrameReader(
                 cameraConfig.siteId,
@@ -369,7 +374,13 @@ function createRuntimeHarness(sessionGenerations = false) {
         const reader = { leaseId: lease, readerSecret: secret };
         try {
           const worker = await launch(reader, generation);
-          const entry = { generationId: genId, reader, worker, exited: false };
+          const entry = {
+            generationId: genId,
+            generationExpiresAt: Date.parse(generation.expiresAt),
+            reader,
+            worker,
+            exited: false,
+          };
           active = entry;
           void worker.exited.then(
             () => {
@@ -425,12 +436,15 @@ test('browser session lifetime is an explicit paired-runtime opt-in, not the two
     state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
     await runtime.tick();
     await runtime.waitForIdle();
-    assert.equal(state.supervisorCalls[0]?.leaseMs, enabled ? 28_800_000 : 120_000);
+    // The host ceiling is eight hours; preserve the existing three-minute clock margin.
+    assert.equal(state.supervisorCalls[0]?.leaseMs, enabled ? 28_620_000 : 120_000);
     state.nowMs += 121_000;
     await runtime.tick();
     await runtime.waitForIdle();
-    if (enabled)
-      assert.equal(state.hostCalls.filter((entry) => entry.action === 'start').length, 1);
+    assert.equal(
+      state.hostCalls.filter((entry) => entry.action === 'start').length,
+      enabled ? 1 : 2,
+    );
     await runtime.onModuleDestroy();
   }
 });

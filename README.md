@@ -54,10 +54,11 @@ does not by itself establish AI analysis readiness.
 
 For a reviewed paired AI runtime, setting
 `SMARTSITE_AI_BROWSER_SESSION_GENERATIONS_ENABLED=true` gives a browser capture
-one execution generation for up to eight hours, capped by the owning login
+one execution generation for up to seven hours and 57 minutes, capped by the owning login
 session's expiry. The default remains the legacy two-minute generation budget.
 The AI control profile must explicitly support the same bounded lifetime using
 `browserWorkerGenerationMaxLifetimeSeconds=28800` before enabling this flag.
+The three-minute difference preserves clock headroom between the database and AI host.
 Reader and capture leases still expire independently; logout, revoked scope or
 loss of capture stops processing. This does not renew an expired generation or
 extend login permission. It avoids periodic generation changes splitting an
