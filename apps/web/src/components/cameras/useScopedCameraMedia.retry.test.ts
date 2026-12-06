@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { CameraMediaFrame } from '@smartsite/contracts/camera-preview';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { ApiError, SmartSiteManagementClient } from '@smartsite/api-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,14 +11,27 @@ function visibility(hidden: boolean) {
 }
 
 describe('raw camera retry boundaries', () => {
+  const originalImage = globalThis.Image;
+
   beforeEach(() => {
     vi.useFakeTimers();
     visibility(false);
+
+    class FakeImage {
+      src = '';
+      naturalWidth = 640;
+      naturalHeight = 480;
+      decode() {
+        return Promise.resolve();
+      }
+    }
+    globalThis.Image = FakeImage as unknown as typeof Image;
   });
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
+    globalThis.Image = originalImage;
     visibility(false);
   });
 
@@ -29,6 +43,19 @@ describe('raw camera retry boundaries', () => {
     cameraExternalId: 'CAM-A',
     isLive: true,
   };
+
+  const createFreshFrame = (overrides?: Partial<CameraMediaFrame>): CameraMediaFrame => ({
+    type: 'media-frame',
+    mediaVersion: 1,
+    cameraExternalId: scope.cameraExternalId,
+    sessionId: '00000000-0000-4000-8000-000000000001',
+    sequenceNumber: '1',
+    capturedAt: new Date().toISOString(),
+    width: 640,
+    height: 480,
+    imageDataUrl: 'data:image/jpeg;base64,/9j/2Q==',
+    ...overrides,
+  });
 
   it.each([401, 403])(
     'retains a %i denial through manual retry, visibility and enable changes',
@@ -187,5 +214,260 @@ describe('raw camera retry boundaries', () => {
     await act(async () => vi.advanceTimersByTimeAsync(9000));
     expect(result.current.status).toBe('UNAVAILABLE');
     expect(signals[1]?.aborted).toBe(true);
+  });
+
+  it('backs off boundedly on repeated 429 without Retry-After, blocks manual/visibility bypass, does not reset on empty EOF, and resets after a valid frame', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    let attempt9OnFrame: ((frame: CameraMediaFrame) => void) | undefined;
+    let resolveAttempt9: (() => void) | undefined;
+    let callCount = 0;
+
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockImplementation((_token, _siteId, _cameraId, onFrame) => {
+        callCount++;
+        if (callCount <= 6 || callCount === 8 || callCount === 10) {
+          return Promise.reject(new ApiError('http', 'Viewer cap reached', 429));
+        }
+        if (callCount === 7) {
+          return Promise.resolve();
+        }
+        if (callCount === 9) {
+          attempt9OnFrame = onFrame;
+          return new Promise<void>((resolve) => {
+            resolveAttempt9 = resolve;
+          });
+        }
+        return new Promise(() => {});
+      });
+
+    const { result } = renderHook(() => useScopedCameraMedia({ ...scope, client }));
+    await act(async () => {});
+    expect(stream).toHaveBeenCalledTimes(1);
+    expect(result.current.errorStatus).toBe(429);
+
+    // 1st headerless 429 -> 2000ms
+    await act(async () => vi.advanceTimersByTimeAsync(1999));
+    expect(stream).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(2);
+
+    // 2nd headerless 429 -> 4000ms (manual retry + hidden/visible toggle must not bypass or duplicate)
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    act(() => result.current.retry());
+    visibility(true);
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    visibility(false);
+    await act(async () => vi.advanceTimersByTimeAsync(1999));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(3);
+
+    // 3rd -> 8000ms, 4th -> 15000ms, 5th -> 30000ms, 6th -> 30000ms cap
+    for (const [expectedCallsBefore, expectedDelayMs] of [
+      [3, 8000],
+      [4, 15000],
+      [5, 30000],
+      [6, 30000],
+    ] as const) {
+      await act(async () => vi.advanceTimersByTimeAsync(expectedDelayMs - 1));
+      expect(stream).toHaveBeenCalledTimes(expectedCallsBefore);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(stream).toHaveBeenCalledTimes(expectedCallsBefore + 1);
+    }
+
+    // Attempt 7 returned empty 200 EOF (no valid frame) -> 1000ms EOF reconnect -> Attempt 8 rejects with headerless 429
+    await act(async () => vi.advanceTimersByTimeAsync(999));
+    expect(stream).toHaveBeenCalledTimes(7);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(8);
+
+    // Backoff must remain at 30000ms cap (NOT reset by empty EOF)
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(stream).toHaveBeenCalledTimes(8);
+    await act(async () => vi.advanceTimersByTimeAsync(27999));
+    expect(stream).toHaveBeenCalledTimes(8);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(9);
+
+    // Attempt 9 commits a valid frame -> LIVE -> resets 429 backoff
+    await act(async () => {
+      attempt9OnFrame!(createFreshFrame());
+    });
+    expect(result.current.status).toBe('LIVE');
+
+    await act(async () => {
+      resolveAttempt9!();
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(stream).toHaveBeenCalledTimes(10);
+
+    // Attempt 10 headerless 429 -> starts back at 2000ms
+    await act(async () => vi.advanceTimersByTimeAsync(1999));
+    expect(stream).toHaveBeenCalledTimes(10);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(11);
+  });
+
+  it('preserves explicit Retry-After on 429 even after headerless 429 failures', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockRejectedValueOnce(new ApiError('http', 'Viewer cap reached', 429))
+      .mockRejectedValueOnce(new ApiError('http', 'Rate limited', 429, undefined, 1))
+      .mockRejectedValueOnce(new ApiError('http', 'Rate limited', 429, undefined, 7))
+      .mockImplementation(() => new Promise(() => {}));
+
+    renderHook(() => useScopedCameraMedia({ ...scope, client }));
+    await act(async () => {});
+    expect(stream).toHaveBeenCalledTimes(1);
+
+    // Headerless 429 -> 2000ms
+    await act(async () => vi.advanceTimersByTimeAsync(1999));
+    expect(stream).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(2);
+
+    // Explicit Retry-After=1 -> 1000ms (must NOT be forced to 4000ms)
+    await act(async () => vi.advanceTimersByTimeAsync(999));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(3);
+
+    // Explicit Retry-After=7 -> 7000ms
+    await act(async () => vi.advanceTimersByTimeAsync(6999));
+    expect(stream).toHaveBeenCalledTimes(3);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(4);
+  });
+
+  it('applies separate bounded backoff on repeated 503 before a valid frame, preserves cooldown across visibility, isolates from 429, and resets on valid frame', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    let attempt7OnFrame: ((frame: CameraMediaFrame) => void) | undefined;
+    let resolveAttempt7: (() => void) | undefined;
+    let callCount = 0;
+
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockImplementation((_token, _siteId, _cameraId, onFrame) => {
+        callCount++;
+        if (callCount <= 5 || callCount === 8) {
+          return Promise.reject(new ApiError('http', 'Camera unavailable', 503));
+        }
+        if (callCount === 6) {
+          return Promise.reject(new ApiError('http', 'Viewer cap reached', 429));
+        }
+        if (callCount === 7) {
+          attempt7OnFrame = onFrame;
+          return new Promise<void>((resolve) => {
+            resolveAttempt7 = resolve;
+          });
+        }
+        return new Promise(() => {});
+      });
+
+    const { result } = renderHook(() => useScopedCameraMedia({ ...scope, client }));
+    await act(async () => {});
+    expect(stream).toHaveBeenCalledTimes(1);
+    expect(result.current.errorStatus).toBe(503);
+
+    // 1st 503 -> 2000ms
+    await act(async () => vi.advanceTimersByTimeAsync(1999));
+    expect(stream).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(2);
+
+    // 2nd 503 -> 4000ms; hidden/visible toggle preserves remaining cooldown without burst
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    visibility(true);
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    visibility(false);
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(1999));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(3);
+
+    // 3rd -> 8000ms, 4th -> 15000ms, 5th -> 15000ms cap
+    for (const [expectedCallsBefore, expectedDelayMs] of [
+      [3, 8000],
+      [4, 15000],
+      [5, 15000],
+    ] as const) {
+      await act(async () => vi.advanceTimersByTimeAsync(expectedDelayMs - 1));
+      expect(stream).toHaveBeenCalledTimes(expectedCallsBefore);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(stream).toHaveBeenCalledTimes(expectedCallsBefore + 1);
+    }
+
+    // Attempt 6 is headerless 429 -> must start its own backoff at 2000ms (isolated from 503 counter)
+    await act(async () => vi.advanceTimersByTimeAsync(1999));
+    expect(stream).toHaveBeenCalledTimes(6);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(7);
+
+    // Attempt 7 delivers a valid frame -> LIVE -> resets 503 backoff
+    await act(async () => {
+      attempt7OnFrame!(createFreshFrame());
+    });
+    expect(result.current.status).toBe('LIVE');
+
+    await act(async () => {
+      resolveAttempt7!();
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(stream).toHaveBeenCalledTimes(8);
+
+    // Attempt 8 is 503 -> must restart at 2000ms (NOT 15000ms)
+    await act(async () => vi.advanceTimersByTimeAsync(1999));
+    expect(stream).toHaveBeenCalledTimes(8);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(9);
+  });
+
+  it('cancels pending 503 backoff timer on manual retry and resets 503 backoff on scope change', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    let callCount = 0;
+
+    const stream = vi.spyOn(client, 'streamCameraVideo').mockImplementation(() => {
+      callCount++;
+      if (callCount <= 3 || callCount === 5) {
+        return Promise.reject(new ApiError('http', 'Camera unavailable', 503));
+      }
+      return new Promise(() => {});
+    });
+
+    const { result, rerender } = renderHook(
+      ({ cameraId }) => useScopedCameraMedia({ ...scope, client, cameraId }),
+      { initialProps: { cameraId: 'camera-a' } },
+    );
+
+    await act(async () => {});
+    expect(stream).toHaveBeenCalledTimes(1);
+
+    // 1st 503 -> 2000ms, 2nd 503 -> 4000ms, 3rd 503 -> schedules 8000ms
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(stream).toHaveBeenCalledTimes(3);
+
+    // Manual retry at +1000ms cancels the 8000ms timer and starts attempt 4 immediately
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    act(() => result.current.retry());
+    expect(stream).toHaveBeenCalledTimes(4);
+
+    // Past old remaining 7000ms deadline (before 10000ms first-frame timeout): zero duplicate timer fires
+    await act(async () => vi.advanceTimersByTimeAsync(7500));
+    expect(stream).toHaveBeenCalledTimes(4);
+
+    // Scope change resets 503 backoff counter back to step 1 (2000ms)
+    rerender({ cameraId: 'camera-b' });
+    await act(async () => {});
+    expect(stream).toHaveBeenCalledTimes(5);
+
+    await act(async () => vi.advanceTimersByTimeAsync(1999));
+    expect(stream).toHaveBeenCalledTimes(5);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(6);
   });
 });

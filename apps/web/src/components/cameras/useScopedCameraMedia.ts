@@ -20,6 +20,13 @@ export type { MatchedCameraPresentation } from './matchedCameraPresentation';
 
 const MAX_RETAINED_OVERLAY_CANDIDATES = 4;
 const EMPTY_OVERLAY_CANDIDATES: readonly CameraOverlayMetadataFrame[] = [];
+const MISSING_RETRY_AFTER_429_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000] as const;
+const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
+
+function getBoundedBackoffMs(schedule: readonly number[], failureCount: number): number {
+  const index = Math.min(Math.max(0, failureCount - 1), schedule.length - 1);
+  return schedule[index] ?? schedule[schedule.length - 1] ?? 2000;
+}
 
 export type ScopedMediaStatus =
   'IDLE' | 'CONNECTING' | 'LIVE' | 'STALLED' | 'UNAVAILABLE' | 'HALTED';
@@ -81,7 +88,7 @@ async function decodeMediaImage(frame: CameraMediaFrame): Promise<HTMLImageEleme
  * - CapturedAt age is rechecked after decode; stale frames (>2s old) are discarded.
  * - 2s media TTL uses remaining capture lifetime (not flat 2s after decode) and invalidates in-flight decoding.
  * - Graceful stream EOF cleans up and schedules bounded reconnection (same as network failure).
- * - 401/403: permanent HALT; 429: respects Retry-After (min 1000ms); 503/network: bounded retry.
+ * - 401/403: permanent HALT; 429: respects explicit Retry-After (min 1000ms) or bounded backoff when missing; 503: separate bounded backoff until a valid frame commits; other HTTP/network: bounded retry.
  * - No pixels or credentials stored in TanStack Query keys or query cache.
  */
 export function useScopedCameraMedia({
@@ -140,6 +147,9 @@ export function useScopedCameraMedia({
     scope: typeof accessScope;
     halted: boolean;
     retryAt: number;
+    strictRetryAt: number;
+    missingRetryAfter429Attempts: number;
+    repeated503Attempts: number;
     error: string | null;
     errorStatus: number | null;
   } | null>(null);
@@ -216,7 +226,8 @@ export function useScopedCameraMedia({
   const retry = useCallback(() => {
     if (!isScopeReady || document.hidden) return;
     const policy = retryPolicyRef.current;
-    if (policy?.scope === accessScope && (policy.halted || Date.now() < policy.retryAt)) return;
+    if (policy?.scope === accessScope && (policy.halted || Date.now() < policy.strictRetryAt))
+      return;
     if (
       committedState.scopeKey === currentScopeKey &&
       committedState.status === 'UNAVAILABLE' &&
@@ -231,6 +242,7 @@ export function useScopedCameraMedia({
     )
       return;
     if (policy?.scope === accessScope) {
+      policy.retryAt = 0;
       policy.error = null;
       policy.errorStatus = null;
     }
@@ -264,10 +276,29 @@ export function useScopedCameraMedia({
         scope: accessScope,
         halted: false,
         retryAt: 0,
+        strictRetryAt: 0,
+        missingRetryAfter429Attempts: 0,
+        repeated503Attempts: 0,
         error: null,
         errorStatus: null,
       };
     }
+
+    const scheduleReconnect = (delayMs: number) => {
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      reconnectTimerRef.current = setTimeout(
+        () => {
+          reconnectTimerRef.current = null;
+          if (generationRef.current === streamGeneration && !document.hidden) {
+            setRetryTrigger((c) => c + 1);
+          }
+        },
+        Math.max(0, delayMs),
+      );
+    };
 
     if (
       !isScopeReady ||
@@ -294,11 +325,7 @@ export function useScopedCameraMedia({
         errorStatus: policy.errorStatus,
       });
       if (!policy.halted) {
-        reconnectTimerRef.current = setTimeout(() => {
-          if (generationRef.current === streamGeneration && !document.hidden) {
-            setRetryTrigger((c) => c + 1);
-          }
-        }, policy.retryAt - Date.now());
+        scheduleReconnect(policy.retryAt - Date.now());
       }
       return () => {
         if (reconnectTimerRef.current) {
@@ -630,6 +657,10 @@ export function useScopedCameraMedia({
             };
           });
 
+          policy.retryAt = 0;
+          policy.strictRetryAt = 0;
+          policy.missingRetryAfter429Attempts = 0;
+          policy.repeated503Attempts = 0;
           policy.error = null;
           policy.errorStatus = null;
           clearFirstFrameDeadline();
@@ -928,11 +959,7 @@ export function useScopedCameraMedia({
           errorStatus: null,
         });
         // Bounded reconnect for graceful EOF (same as failure)
-        reconnectTimerRef.current = setTimeout(() => {
-          if (generationRef.current === streamGeneration && !document.hidden) {
-            setRetryTrigger((c) => c + 1);
-          }
-        }, 1000);
+        scheduleReconnect(1000);
       })
       .catch((err: unknown) => {
         if (generationRef.current !== streamGeneration || controller.signal.aborted) {
@@ -985,8 +1012,23 @@ export function useScopedCameraMedia({
           }
 
           if (err.status === 429) {
-            const retryDelayMs = Math.max(1000, (err.retryAfterSeconds ?? 1) * 1000);
-            policy.retryAt = Date.now() + retryDelayMs;
+            const hasExplicitRetryAfter =
+              typeof err.retryAfterSeconds === 'number' &&
+              Number.isFinite(err.retryAfterSeconds) &&
+              err.retryAfterSeconds >= 0;
+            let retryDelayMs: number;
+            if (hasExplicitRetryAfter) {
+              retryDelayMs = Math.max(1000, err.retryAfterSeconds! * 1000);
+            } else {
+              policy.missingRetryAfter429Attempts += 1;
+              retryDelayMs = getBoundedBackoffMs(
+                MISSING_RETRY_AFTER_429_BACKOFF_MS,
+                policy.missingRetryAfter429Attempts,
+              );
+            }
+            const nextRetryAt = Date.now() + retryDelayMs;
+            policy.retryAt = nextRetryAt;
+            policy.strictRetryAt = nextRetryAt;
             policy.error = err.message;
             policy.errorStatus = 429;
             setCommittedState({
@@ -1000,15 +1042,19 @@ export function useScopedCameraMedia({
               error: err.message,
               errorStatus: 429,
             });
-            reconnectTimerRef.current = setTimeout(() => {
-              if (generationRef.current === streamGeneration && !document.hidden) {
-                setRetryTrigger((c) => c + 1);
-              }
-            }, retryDelayMs);
+            scheduleReconnect(retryDelayMs);
             return;
           }
 
-          // 503 or other HTTP error
+          // 503 (separate bounded backoff) or other HTTP error
+          const is503 = err.status === 503;
+          let retryDelayMs = 2000;
+          if (is503) {
+            policy.repeated503Attempts += 1;
+            retryDelayMs = getBoundedBackoffMs(REPEATED_503_BACKOFF_MS, policy.repeated503Attempts);
+            policy.retryAt = Date.now() + retryDelayMs;
+            policy.strictRetryAt = 0;
+          }
           policy.error = err.message;
           policy.errorStatus = err.status ?? null;
           setCommittedState({
@@ -1022,11 +1068,7 @@ export function useScopedCameraMedia({
             error: err.message,
             errorStatus: err.status ?? null,
           });
-          reconnectTimerRef.current = setTimeout(() => {
-            if (generationRef.current === streamGeneration && !document.hidden) {
-              setRetryTrigger((c) => c + 1);
-            }
-          }, 2000);
+          scheduleReconnect(retryDelayMs);
           return;
         }
 
@@ -1044,11 +1086,7 @@ export function useScopedCameraMedia({
           error: err instanceof Error ? err.message : 'Media stream connection error.',
           errorStatus: null,
         });
-        reconnectTimerRef.current = setTimeout(() => {
-          if (generationRef.current === streamGeneration && !document.hidden) {
-            setRetryTrigger((c) => c + 1);
-          }
-        }, 2000);
+        scheduleReconnect(2000);
       });
 
     return () => {
