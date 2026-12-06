@@ -334,6 +334,7 @@ export function useScopedCameraMedia({
         if (generationRef.current !== streamGeneration || controller.signal.aborted) return;
         inFlightDecodeGeneration++;
         pendingFrame = null;
+        pendingTrackedFrame = null;
         clearOverlayState();
         clearMatchedState();
         controller.abort();
@@ -354,10 +355,12 @@ export function useScopedCameraMedia({
 
     // Decoding state machine:
     // - At most ONE decoding job is active at any time.
-    // - Holds at most ONE pending frame (the newest received); older unstarted frames are dropped.
+    // - Holds at most ONE newest pending raw frame, plus at most ONE bounded tracked raw frame
+    //   when exact TRACKED_ANALYSIS metadata arrived before a newer raw frame overwrote pendingFrame.
     // - inFlightDecodeGeneration is incremented on TTL expiry or scope change to invalidate in-flight decoding.
     let isDecoding = false;
     let pendingFrame: CameraMediaFrame | null = null;
+    let pendingTrackedFrame: CameraMediaFrame | null = null;
     let lastCommittedSeq = -1n;
     let committedSessionId: string | null = null;
     let inFlightDecodeGeneration = 0;
@@ -374,6 +377,7 @@ export function useScopedCameraMedia({
     let matchedSessionId: string | null = null;
 
     const clearOverlayState = () => {
+      pendingTrackedFrame = null;
       if (trackedTtlTimerRef.current) {
         clearTimeout(trackedTtlTimerRef.current);
         trackedTtlTimerRef.current = null;
@@ -448,6 +452,42 @@ export function useScopedCameraMedia({
       return exactMatch.presentation;
     };
 
+    const isExactPendingRawMatch = (
+      frame: CameraMediaFrame | null,
+      overlay: CameraOverlayV2Frame,
+    ): frame is CameraMediaFrame =>
+      frame !== null &&
+      frame.cameraExternalId === overlay.cameraExternalId &&
+      frame.sessionId === overlay.sessionId &&
+      frame.sequenceNumber === overlay.sequenceNumber &&
+      frame.capturedAt === overlay.capturedAt;
+
+    const takeNextPendingFrame = (): CameraMediaFrame | null => {
+      if (pendingTrackedFrame !== null) {
+        const trackedCandidate = pendingTrackedFrame;
+        pendingTrackedFrame = null;
+        if (pendingFrame === trackedCandidate) {
+          pendingFrame = null;
+        }
+        const currentTime = now ? now() : Date.now();
+        const capturedTime = Date.parse(trackedCandidate.capturedAt);
+        const ageMs = currentTime - capturedTime;
+        const futureMs = capturedTime - currentTime;
+        if (
+          trackedCandidate.cameraExternalId === cameraExternalId &&
+          trackedCandidate.sessionId === receivedSessionId &&
+          Number.isFinite(capturedTime) &&
+          ageMs < 2000 &&
+          futureMs <= 1000
+        ) {
+          return trackedCandidate;
+        }
+      }
+      const next = pendingFrame;
+      pendingFrame = null;
+      return next;
+    };
+
     const runDecodeLoop = async (initialFrame: CameraMediaFrame) => {
       isDecoding = true;
       let nextToDecode: CameraMediaFrame | null = initialFrame;
@@ -497,8 +537,7 @@ export function useScopedCameraMedia({
           // 2. In-flight TTL invalidation check
           if (thisDecodeGen !== inFlightDecodeGeneration) {
             // Invalidate in-flight decoding when TTL expired or superseded
-            nextToDecode = pendingFrame;
-            pendingFrame = null;
+            nextToDecode = takeNextPendingFrame();
             continue;
           }
 
@@ -507,8 +546,7 @@ export function useScopedCameraMedia({
           if (frameToProcess.sessionId === committedSessionId) {
             if (seq <= lastCommittedSeq) {
               // Older slow decode must NEVER overwrite newer frame!
-              nextToDecode = pendingFrame;
-              pendingFrame = null;
+              nextToDecode = takeNextPendingFrame();
               continue;
             }
           }
@@ -517,16 +555,14 @@ export function useScopedCameraMedia({
           const currentTime = now ? now() : Date.now();
           const capturedTime = Date.parse(frameToProcess.capturedAt);
           if (!Number.isFinite(capturedTime)) {
-            nextToDecode = pendingFrame;
-            pendingFrame = null;
+            nextToDecode = takeNextPendingFrame();
             continue;
           }
           const ageMs = currentTime - capturedTime;
           const futureMs = capturedTime - currentTime;
           if (ageMs >= 2000 || futureMs > 1000) {
             // Frame became stale during decoding!
-            nextToDecode = pendingFrame;
-            pendingFrame = null;
+            nextToDecode = takeNextPendingFrame();
             continue;
           }
 
@@ -607,6 +643,7 @@ export function useScopedCameraMedia({
             // Frame already reached 2s age threshold
             inFlightDecodeGeneration++;
             pendingFrame = null;
+            pendingTrackedFrame = null;
             clearOverlayState();
             clearMatchedState();
             setCommittedState({
@@ -628,6 +665,7 @@ export function useScopedCameraMedia({
               // TTL invalidates any in-flight decoding and queued pending frames
               inFlightDecodeGeneration++;
               pendingFrame = null;
+              pendingTrackedFrame = null;
               clearOverlayState();
               clearMatchedState();
               setCommittedState({
@@ -644,13 +682,13 @@ export function useScopedCameraMedia({
             }, remainingTtlMs);
           }
 
-          // Check if a newer frame arrived while decoding
-          nextToDecode = pendingFrame;
-          pendingFrame = null;
+          // Check if a retained tracked frame or newer frame arrived while decoding
+          nextToDecode = takeNextPendingFrame();
         }
       } finally {
         isDecoding = false;
         pendingFrame = null;
+        pendingTrackedFrame = null;
       }
     };
 
@@ -684,6 +722,12 @@ export function useScopedCameraMedia({
           trackedPresentation: null,
           hasMatchedPresentation: false,
         }));
+      }
+      if (
+        pendingTrackedFrame !== null &&
+        pendingTrackedFrame.sessionId !== incomingFrame.sessionId
+      ) {
+        pendingTrackedFrame = null;
       }
       receivedSessionId = incomingFrame.sessionId;
       if (isDecoding) {
@@ -805,6 +849,9 @@ export function useScopedCameraMedia({
       if (packet.overlayStage === 'TRACKED_ANALYSIS') {
         if (BigInt(packet.sequenceNumber) <= trackedFrontier) return;
         trackedFrontier = BigInt(packet.sequenceNumber);
+        if (isDecoding && isExactPendingRawMatch(pendingFrame, packet)) {
+          pendingTrackedFrame = pendingFrame;
+        }
         setCommittedState((prev) => {
           const previous = prev.trackedOverlayMetadata;
           if (
@@ -862,6 +909,7 @@ export function useScopedCameraMedia({
         policy.errorStatus = null;
         inFlightDecodeGeneration++;
         pendingFrame = null;
+        pendingTrackedFrame = null;
         clearOverlayState();
         clearMatchedState();
         if (stallTimerRef.current) {
@@ -894,6 +942,7 @@ export function useScopedCameraMedia({
         if (controllerRef.current === controller) controllerRef.current = null;
         inFlightDecodeGeneration++;
         pendingFrame = null;
+        pendingTrackedFrame = null;
         clearOverlayState();
         clearMatchedState();
         if (stallTimerRef.current) {
@@ -1011,6 +1060,7 @@ export function useScopedCameraMedia({
       }
       inFlightDecodeGeneration++;
       pendingFrame = null;
+      pendingTrackedFrame = null;
       clearOverlayState();
       clearMatchedState();
       if (stallTimerRef.current) {
