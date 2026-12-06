@@ -18,6 +18,7 @@ interface BrowserReader {
 
 interface BrowserWorkerPorts {
   findLease(): Promise<string | null>;
+  findRenewableLease?(leaseId: string, secret: string): Promise<string | null>;
   claimReader(leaseId: string, secret: string, skipCurrentFrame?: boolean): Promise<boolean>;
   issue(leaseId: string, secret: string, previousGenerationId?: string): Promise<Generation>;
   retire(generationId: string, reader: BrowserReader): Promise<void>;
@@ -67,43 +68,92 @@ export class BrowserWorkerSupervisor {
     const active = this.active;
     if (active) {
       const generationCurrent = Date.now() < active.generationExpiresAt && !active.exited;
-      try {
-        lease = await this.ports.findLease();
-      } catch {
-        if (generationCurrent && this.monotonicNow() < active.grantDeadline) {
-          return;
+      if (this.ports.findRenewableLease) {
+        if (generationCurrent) {
+          let renewableLease: string | null;
+          try {
+            renewableLease = await this.ports.findRenewableLease(
+              active.reader.leaseId,
+              active.reader.readerSecret,
+            );
+          } catch {
+            if (this.monotonicNow() < active.grantDeadline) {
+              return;
+            }
+            await this.close();
+            this.stoppedOwner = {
+              leaseId: active.reader.leaseId,
+              generationId: active.generationId,
+            };
+            return;
+          }
+          if (renewableLease === active.reader.leaseId) {
+            const nextGrantDeadline = this.monotonicNow() + BROWSER_READER_TTL_MS;
+            let renewed: boolean;
+            try {
+              renewed = await this.ports.claimReader(renewableLease, active.reader.readerSecret);
+            } catch {
+              if (this.monotonicNow() < active.grantDeadline) {
+                return;
+              }
+              await this.close();
+              this.stoppedOwner = {
+                leaseId: active.reader.leaseId,
+                generationId: active.generationId,
+              };
+              return;
+            }
+            if (renewed) {
+              active.grantDeadline = nextGrantDeadline;
+              return;
+            }
+          }
         }
         await this.close();
         this.stoppedOwner = { leaseId: active.reader.leaseId, generationId: active.generationId };
-        return;
-      }
-      if (generationCurrent && lease === active.reader.leaseId) {
-        const nextGrantDeadline = this.monotonicNow() + BROWSER_READER_TTL_MS;
-        let renewed: boolean;
+        lease = await this.ports.findLease();
+      } else {
         try {
-          renewed = await this.ports.claimReader(lease, active.reader.readerSecret);
+          lease = await this.ports.findLease();
         } catch {
-          if (this.monotonicNow() < active.grantDeadline) {
+          if (generationCurrent && this.monotonicNow() < active.grantDeadline) {
             return;
           }
           await this.close();
           this.stoppedOwner = { leaseId: active.reader.leaseId, generationId: active.generationId };
           return;
         }
-        if (renewed) {
-          active.grantDeadline = nextGrantDeadline;
+        if (generationCurrent && lease === active.reader.leaseId) {
+          const nextGrantDeadline = this.monotonicNow() + BROWSER_READER_TTL_MS;
+          let renewed: boolean;
+          try {
+            renewed = await this.ports.claimReader(lease, active.reader.readerSecret);
+          } catch {
+            if (this.monotonicNow() < active.grantDeadline) {
+              return;
+            }
+            await this.close();
+            this.stoppedOwner = {
+              leaseId: active.reader.leaseId,
+              generationId: active.generationId,
+            };
+            return;
+          }
+          if (renewed) {
+            active.grantDeadline = nextGrantDeadline;
+            return;
+          }
+        } else if (
+          generationCurrent &&
+          lease === null &&
+          this.monotonicNow() < active.grantDeadline
+        ) {
+          // The frame may simply be late. The original grant cannot live beyond its deadline.
           return;
         }
-      } else if (
-        generationCurrent &&
-        lease === null &&
-        this.monotonicNow() < active.grantDeadline
-      ) {
-        // The frame may simply be late. The original grant cannot live beyond its deadline.
-        return;
+        await this.close();
+        this.stoppedOwner = { leaseId: active.reader.leaseId, generationId: active.generationId };
       }
-      await this.close();
-      this.stoppedOwner = { leaseId: active.reader.leaseId, generationId: active.generationId };
     } else {
       lease = await this.ports.findLease();
     }
@@ -218,7 +268,8 @@ export function createBrowserWorkerSupervisor(
   capture: Pick<
     CameraBrowserUplinkService,
     'findAssignableBrowserLease' | 'claimBrowserFrameReader' | 'releaseBrowserFrameReader'
-  >,
+  > &
+    Partial<Pick<CameraBrowserUplinkService, 'findRenewableBrowserLease'>>,
   database: DataSource,
   launch: BrowserWorkerPorts['launch'],
 ): BrowserWorkerSupervisor {
@@ -233,6 +284,13 @@ export function createBrowserWorkerSupervisor(
     {
       findLease: async () =>
         (await capture.findAssignableBrowserLease(siteId, cameraId, hostId))?.leaseId ?? null,
+      ...(capture.findRenewableBrowserLease
+        ? {
+            findRenewableLease: async (leaseId: string, secret: string) =>
+              (await capture.findRenewableBrowserLease!(siteId, cameraId, leaseId, secret, hostId))
+                ?.leaseId ?? null,
+          }
+        : {}),
       claimReader: (leaseId, secret, skipCurrentFrame) =>
         capture.claimBrowserFrameReader(
           siteId,

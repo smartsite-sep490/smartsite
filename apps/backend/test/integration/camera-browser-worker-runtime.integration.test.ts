@@ -1227,15 +1227,15 @@ test('PostgreSQL 5433 CameraBrowserWorkerRuntime preserves active generation acr
       assert.ok(gen1?.id);
       assert.equal(gen1.revoked_at, null);
 
-      // Simulate heartbeat-boundary race: findAssignableBrowserLease observes 1900ms (<2s),
+      // Simulate heartbeat-boundary race: renewal lookup observes 1900ms (<2s),
       // then RTT advances clock by 101ms so claimBrowserFrameReader runs at 2001ms (>2s).
       currentNowMs = t0 + 1_900;
       let afterFindHook: (() => Promise<void>) | null = async () => {
         currentNowMs = t0 + 2_001;
       };
-      const originalFind = uplink.findAssignableBrowserLease.bind(uplink);
-      uplink.findAssignableBrowserLease = async (...args) => {
-        const result = await originalFind(...args);
+      const originalFindRenewable = uplink.findRenewableBrowserLease.bind(uplink);
+      uplink.findRenewableBrowserLease = async (...args) => {
+        const result = await originalFindRenewable(...args);
         if (afterFindHook) {
           const hook = afterFindHook;
           afterFindHook = null;
@@ -1298,6 +1298,392 @@ test('PostgreSQL 5433 CameraBrowserWorkerRuntime preserves active generation acr
       )) as Array<{ is_current: boolean; revoked_at: Date | null }>;
       assert.equal(genRevoked?.is_current, false);
       assert.ok(genRevoked?.revoked_at);
+    } finally {
+      await runtime.onModuleDestroy();
+    }
+  } finally {
+    await owned.dispose();
+  }
+});
+
+test('PostgreSQL 5433 CameraBrowserWorkerRuntime renews valid active owner across repeated >2s frame-age polls past grantDeadline while stopping immediately on revoke/expiry/lease-or-camera-change and blocking stale reads', async (t) => {
+  const owned = createIsolatedTestDatabase();
+  const db = owned.dataSource;
+
+  try {
+    await owned.initialize();
+
+    const siteA = randomUUID();
+    const cam1 = randomUUID();
+    const cam2 = randomUUID();
+    const mgrUser = randomUUID();
+    const mgrSess = randomUUID();
+
+    await db.query("INSERT INTO site(id,code,name) VALUES($1,$1::uuid::text,'Deadline Site A')", [
+      siteA,
+    ]);
+    await db.query(
+      `INSERT INTO camera(type,status,id,site_id,external_id,code,name)
+       VALUES('ZONE','ACTIVE',$1,$3,'pg-deadline-cam1','pg-deadline-cam1','Deadline Cam 1'),
+             ('ZONE','ACTIVE',$2,$3,'pg-deadline-cam2','pg-deadline-cam2','Deadline Cam 2')`,
+      [cam1, cam2, siteA],
+    );
+
+    let currentNowMs = Date.now();
+    t.mock.method(Date, 'now', () => currentNowMs);
+    t.mock.method(performance, 'now', () => currentNowMs);
+
+    await db.query(
+      "INSERT INTO app_user(id,username,display_name,password_hash) VALUES($1::uuid,$1::text,'Deadline Mgr','hash')",
+      [mgrUser],
+    );
+    await db.query(
+      "INSERT INTO user_role_assignment(id,user_id,site_id,role) VALUES($1,$2,$3,'SITE_MANAGER')",
+      [randomUUID(), mgrUser, siteA],
+    );
+    await db.query(
+      `INSERT INTO auth_session(id,user_id,client_type,refresh_token_hash,last_refreshed_at,revoked_at,expires_at)
+       VALUES($1,$2,'WEB',repeat('c',64),$3,NULL,$4)`,
+      [mgrSess, mgrUser, new Date(currentNowMs), new Date(currentNowMs + 86_400_000)],
+    );
+
+    const auth = {
+      authenticate: async () => ({
+        sessionId: mgrSess,
+        clientType: 'WEB' as const,
+        user: {
+          id: mgrUser,
+          username: 'deadline-mgr',
+          displayName: 'Deadline Mgr',
+          isActive: true,
+          mustChangePassword: false,
+          roleAssignments: [{ role: UserRole.SITE_MANAGER, siteId: siteA }],
+        },
+      }),
+    } as unknown as AuthService;
+
+    const config = new ConfigService<BackendEnvironment, true>({
+      NODE_ENV: 'development',
+      BROWSER_CAMERA_UPLINK_ENABLED: true,
+      SMARTSITE_AI_SOURCE_APPLY_ENABLED: true,
+      SMARTSITE_AI_SERVICE_TOKEN: SERVICE_TOKEN,
+      AI_CONFIGURATION_CAMERA_IDS: [] as string[],
+      SMARTSITE_AI_PREVIEW_SOURCES: {},
+      SMARTSITE_AI_SOURCE_HOSTS: JSON.stringify([
+        { id: 'host-a1', label: 'Host A1', siteIds: [siteA], origin: 'http://127.0.0.1:63131' },
+      ]),
+    } as unknown as BackendEnvironment);
+
+    const sites = new SiteConfigurationService(db);
+    const zones = new ZoneConfigurationService(db, sites);
+    const cameraConfig = new CameraConfigurationService(db, zones, sites);
+    const uplink = new CameraBrowserUplinkService(
+      config,
+      auth,
+      cameraConfig,
+      db,
+      () => currentNowMs,
+    );
+
+    const remoteActions: Array<{
+      action: string;
+      cameraId: string;
+      generationId: string;
+      readerSecret?: string;
+    }> = [];
+    const runtime = new CameraBrowserWorkerRuntime(config, db, uplink, {
+      isConfigurationReady: async () => true,
+      clock: () => currentNowMs,
+      createHost: (origin, token) =>
+        new BrowserWorkerHost(origin, token, (async (url, init) => {
+          const parts = new URL(String(url)).pathname.split('/');
+          const cameraId = parts[4]!;
+          const generationId = parts[5]!;
+          const action = parts[6]!;
+          let readerSecret: string | undefined;
+          if (action === 'start') {
+            const body = JSON.parse(String(init?.body)) as {
+              reader: { readerSecret: string };
+            };
+            readerSecret = body.reader.readerSecret;
+          }
+          remoteActions.push({
+            action,
+            cameraId,
+            generationId,
+            ...(readerSecret ? { readerSecret } : {}),
+          });
+          if (action === 'stop') return Response.json({ state: 'STOPPED', generationId });
+          return Response.json({ state: 'RUNNING', generationId });
+        }) as typeof fetch),
+      logger: { warn: () => undefined, error: () => undefined } as unknown as Logger,
+    });
+
+    try {
+      // 1. Initial start requires a fresh (<2s) frame and issues gen1 with 10s reader TTL / grantDeadline.
+      const t0 = currentNowMs;
+      const lease1 = await uplink.start('tok-mgr', siteA, cam1, {
+        clientSessionId: 'tab-deadline',
+      });
+      await uplink.uploadFrame(
+        'tok-mgr',
+        siteA,
+        cam1,
+        {
+          contentType: 'image/jpeg',
+          leaseId: lease1.leaseId,
+          sequence: '1',
+          capturedAt: new Date(t0).toISOString(),
+          width: '640',
+          height: '480',
+        },
+        JPEG,
+      );
+
+      await runtime.progressCamera(siteA, cam1);
+      assert.equal(runtime.activeCount(), 1);
+      const start1 = remoteActions.find((a) => a.action === 'start' && a.cameraId === cam1);
+      assert.ok(start1?.readerSecret);
+      const gen1Id = start1.generationId;
+
+      // 2. Repeated polls where findAssignableBrowserLease returns null (>2s metadata age, mirroring 23:32 trace)
+      // while the capture lease remains active and valid — continuing past the original 10s grantDeadline!
+      for (const offsetMs of [3_000, 6_000, 9_000, 11_000]) {
+        currentNowMs = t0 + offsetMs;
+        const staleCapturedAt = new Date(currentNowMs - 2_583);
+        await db.query(
+          'UPDATE camera_browser_uplink_frame SET captured_at = $2, lease_expires_at = $3, updated_at = $4 WHERE camera_id = $1',
+          [cam1, staleCapturedAt, new Date(currentNowMs + 8_500), new Date(currentNowMs)],
+        );
+
+        assert.equal(
+          await uplink.findAssignableBrowserLease(siteA, cam1, 'host-a1'),
+          null,
+          `initial assignable lookup must remain null at +${offsetMs}ms with 2583ms metadata age`,
+        );
+        // Frame reads and forward gate MUST still reject >2s frames.
+        assert.equal(
+          await uplink.readClaimedBrowserFrame(siteA, cam1, lease1.leaseId, 0, start1.readerSecret),
+          null,
+        );
+        assert.equal(await uplink.readFreshFrame(siteA, cam1), null);
+        assert.deepEqual(await uplink.pollFreshFrame(siteA, cam1), { status: 'UNAVAILABLE' });
+        assert.equal(
+          isFreshBrowserUplinkTimestamp(staleCapturedAt.toISOString(), currentNowMs),
+          false,
+        );
+
+        await runtime.progressCamera(siteA, cam1);
+        assert.equal(
+          runtime.activeCount(),
+          1,
+          `active generation must survive repeated >2s metadata poll at +${offsetMs}ms (including past 10s grantDeadline)`,
+        );
+        assert.equal(
+          remoteActions.filter((a) => a.action === 'stop' && a.generationId === gen1Id).length,
+          0,
+          `AI worker must not be stopped at +${offsetMs}ms while lease/auth/reader remain valid`,
+        );
+        const [readerRow] = (await db.query(
+          'SELECT reader_expires_at FROM camera_browser_uplink_frame WHERE camera_id = $1',
+          [cam1],
+        )) as Array<{ reader_expires_at: Date | null }>;
+        assert.equal(
+          readerRow?.reader_expires_at?.getTime(),
+          currentNowMs + 10_000,
+          `reader_expires_at must be renewed to exact +10s TTL at +${offsetMs}ms`,
+        );
+      }
+
+      const [gen1Row] = (await db.query(
+        'SELECT is_current, revoked_at FROM camera_worker_generation WHERE id = $1',
+        [gen1Id],
+      )) as Array<{ is_current: boolean; revoked_at: Date | null }>;
+      assert.equal(gen1Row?.is_current, true);
+      assert.equal(gen1Row?.revoked_at, null);
+
+      // 3a. Expired lease MUST stop & revoke immediately even within reader TTL.
+      currentNowMs += 1_000;
+      await db.query(
+        'UPDATE camera_browser_uplink_frame SET lease_expires_at = $2 WHERE camera_id = $1',
+        [cam1, new Date(currentNowMs)],
+      );
+      await runtime.progressCamera(siteA, cam1);
+      assert.equal(runtime.activeCount(), 0, 'expired lease must tear down owner immediately');
+      const [gen1AfterExpiry] = (await db.query(
+        'SELECT is_current, revoked_at FROM camera_worker_generation WHERE id = $1',
+        [gen1Id],
+      )) as Array<{ is_current: boolean; revoked_at: Date | null }>;
+      assert.equal(gen1AfterExpiry?.is_current, false);
+      assert.ok(gen1AfterExpiry?.revoked_at);
+
+      // 3b. Initial dispatch without an active owner MUST NOT start on stale >2s frame even if lease is unexpired.
+      await db.query(
+        'UPDATE camera_browser_uplink_frame SET lease_expires_at = $2, captured_at = $3 WHERE camera_id = $1',
+        [cam1, new Date(currentNowMs + 8_500), new Date(currentNowMs - 2_583)],
+      );
+      await runtime.progressCamera(siteA, cam1);
+      assert.equal(
+        runtime.activeCount(),
+        0,
+        'initial lookup must still refuse to start a new owner on >2s metadata',
+      );
+
+      // 3c. Revoked auth session MUST stop & revoke immediately during >2s frame-age window (no grace delay).
+      await uplink.uploadFrame(
+        'tok-mgr',
+        siteA,
+        cam1,
+        {
+          contentType: 'image/jpeg',
+          leaseId: lease1.leaseId,
+          sequence: '2',
+          capturedAt: new Date(currentNowMs).toISOString(),
+          width: '640',
+          height: '480',
+        },
+        JPEG,
+      );
+      await runtime.progressCamera(siteA, cam1);
+      assert.equal(runtime.activeCount(), 1);
+      const gen2Id = remoteActions
+        .filter((a) => a.action === 'start' && a.cameraId === cam1)
+        .at(-1)!.generationId;
+      assert.notEqual(gen2Id, gen1Id);
+
+      currentNowMs += 2_583;
+      await db.query('UPDATE auth_session SET revoked_at = $2 WHERE id = $1', [
+        mgrSess,
+        new Date(currentNowMs),
+      ]);
+      await runtime.progressCamera(siteA, cam1);
+      assert.equal(runtime.activeCount(), 0, 'revoked session must stop owner immediately');
+      const [gen2AfterRevoke] = (await db.query(
+        'SELECT is_current, revoked_at FROM camera_worker_generation WHERE id = $1',
+        [gen2Id],
+      )) as Array<{ is_current: boolean; revoked_at: Date | null }>;
+      assert.equal(gen2AfterRevoke?.is_current, false);
+      assert.ok(gen2AfterRevoke?.revoked_at);
+
+      // 3d. Camera status change (INACTIVE) and lease swap to stale replacement MUST stop old owner immediately
+      // and never issue on a stale replacement lease or another camera's stale capture.
+      await db.query('UPDATE auth_session SET revoked_at = NULL WHERE id = $1', [mgrSess]);
+      await uplink.uploadFrame(
+        'tok-mgr',
+        siteA,
+        cam1,
+        {
+          contentType: 'image/jpeg',
+          leaseId: lease1.leaseId,
+          sequence: '3',
+          capturedAt: new Date(currentNowMs).toISOString(),
+          width: '640',
+          height: '480',
+        },
+        JPEG,
+      );
+      await runtime.progressCamera(siteA, cam1);
+      assert.equal(runtime.activeCount(), 1);
+      const gen3Id = remoteActions
+        .filter((a) => a.action === 'start' && a.cameraId === cam1)
+        .at(-1)!.generationId;
+
+      currentNowMs += 2_583;
+      await db.query("UPDATE camera SET status = 'INACTIVE' WHERE id = $1", [cam1]);
+      await runtime.progressCamera(siteA, cam1);
+      assert.equal(runtime.activeCount(), 0, 'deactivated camera must stop owner immediately');
+      const [gen3AfterDeactivate] = (await db.query(
+        'SELECT is_current, revoked_at FROM camera_worker_generation WHERE id = $1',
+        [gen3Id],
+      )) as Array<{ is_current: boolean; revoked_at: Date | null }>;
+      assert.equal(gen3AfterDeactivate?.is_current, false);
+      assert.ok(gen3AfterDeactivate?.revoked_at);
+
+      // Lease switch on cam1 to a replacement lease whose frame is >2s stale: stops old gen4, does NOT issue gen5.
+      await db.query("UPDATE camera SET status = 'ACTIVE' WHERE id = $1", [cam1]);
+      await uplink.uploadFrame(
+        'tok-mgr',
+        siteA,
+        cam1,
+        {
+          contentType: 'image/jpeg',
+          leaseId: lease1.leaseId,
+          sequence: '4',
+          capturedAt: new Date(currentNowMs).toISOString(),
+          width: '640',
+          height: '480',
+        },
+        JPEG,
+      );
+      await runtime.progressCamera(siteA, cam1);
+      assert.equal(runtime.activeCount(), 1);
+      const gen4Id = remoteActions
+        .filter((a) => a.action === 'start' && a.cameraId === cam1)
+        .at(-1)!.generationId;
+
+      currentNowMs += 2_583;
+      const staleReplacementLeaseId = randomUUID();
+      await db.query(
+        `UPDATE camera_browser_uplink_frame
+         SET lease_id = $2, reader_secret_sha256 = NULL, reader_expires_at = NULL,
+             reader_after_sequence = 0, captured_at = $3, lease_expires_at = $4
+         WHERE camera_id = $1`,
+        [
+          cam1,
+          staleReplacementLeaseId,
+          new Date(currentNowMs - 2_583),
+          new Date(currentNowMs + 8_500),
+        ],
+      );
+      await runtime.progressCamera(siteA, cam1);
+      assert.equal(
+        runtime.activeCount(),
+        0,
+        'lease switch to stale replacement must retire old generation and refuse new issuance',
+      );
+      const [gen4AfterSwitch] = (await db.query(
+        'SELECT is_current, revoked_at FROM camera_worker_generation WHERE id = $1',
+        [gen4Id],
+      )) as Array<{ is_current: boolean; revoked_at: Date | null }>;
+      assert.equal(gen4AfterSwitch?.is_current, false);
+      assert.ok(gen4AfterSwitch?.revoked_at);
+
+      // Switching to another camera (cam2): stale >2s capture does NOT start; fresh <2s capture starts cleanly on cam2.
+      const leaseCam2 = await uplink.start('tok-mgr', siteA, cam2, { clientSessionId: 'tab-cam2' });
+      await uplink.uploadFrame(
+        'tok-mgr',
+        siteA,
+        cam2,
+        {
+          contentType: 'image/jpeg',
+          leaseId: leaseCam2.leaseId,
+          sequence: '1',
+          capturedAt: new Date(currentNowMs).toISOString(),
+          width: '640',
+          height: '480',
+        },
+        JPEG,
+      );
+      currentNowMs += 2_583;
+      await runtime.progressCamera(siteA, cam2);
+      assert.equal(runtime.activeCount(), 0, 'cam2 stale >2s capture must not start initial owner');
+
+      await uplink.uploadFrame(
+        'tok-mgr',
+        siteA,
+        cam2,
+        {
+          contentType: 'image/jpeg',
+          leaseId: leaseCam2.leaseId,
+          sequence: '2',
+          capturedAt: new Date(currentNowMs).toISOString(),
+          width: '640',
+          height: '480',
+        },
+        JPEG,
+      );
+      await runtime.progressCamera(siteA, cam2);
+      assert.equal(runtime.activeCount(), 1, 'cam2 fresh capture starts its own scoped owner');
     } finally {
       await runtime.onModuleDestroy();
     }

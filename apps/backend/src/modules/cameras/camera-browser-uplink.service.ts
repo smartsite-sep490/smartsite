@@ -814,6 +814,48 @@ export class CameraBrowserUplinkService implements OnModuleDestroy {
     return candidate && !this.hasStaticPreviewSource(candidate.cameraExternalId) ? candidate : null;
   }
 
+  /**
+   * Resolve the currently owned renewable capture lease for an active reader without re-requiring
+   * <2s frame metadata age. Enforces the same scope, authority, lease TTL, non-physical, and
+   * non-static guards plus an active matching reader secret digest and unexpired reader TTL.
+   */
+  async findRenewableBrowserLease(
+    siteId: string,
+    cameraId: string,
+    leaseId: string,
+    secret: string,
+    hostId?: string,
+  ) {
+    if (
+      !READER_SECRET_PATTERN.test(secret) ||
+      !UUID_PATTERN.test(siteId) ||
+      !UUID_PATTERN.test(cameraId) ||
+      !UUID_PATTERN.test(leaseId)
+    ) {
+      return null;
+    }
+    if (!this.hasReaderCapabilityScope(siteId, cameraId, hostId)) return null;
+
+    const digest = createHash('sha256').update(secret).digest('hex');
+    const [candidate] = await this.database.query<
+      Array<{
+        siteId: string;
+        cameraId: string;
+        cameraExternalId: string;
+        leaseId: string;
+      }>
+    >(
+      `SELECT f.site_id AS "siteId", f.camera_id AS "cameraId",
+              c.external_id AS "cameraExternalId", f.lease_id AS "leaseId"
+       ${RENEWABLE_BROWSER_CAPTURE_SQL}
+         AND f.lease_id = $4
+         AND f.reader_secret_sha256 = $5
+         AND f.reader_expires_at > $3`,
+      [cameraId, siteId, new Date(this.clock()), leaseId, digest],
+    );
+    return candidate && !this.hasStaticPreviewSource(candidate.cameraExternalId) ? candidate : null;
+  }
+
   /** Grant one trusted supervisor a renewable, lease-bound frame read capability. */
   async claimBrowserFrameReader(
     siteId: string,
