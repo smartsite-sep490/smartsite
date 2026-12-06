@@ -154,7 +154,17 @@ test('continuous metadata heartbeats retain the assigned supervisor without expo
     assert.equal(await capture.findAssignableBrowserLease(site, camera, hostId), null);
     assert.equal(
       await capture.claimBrowserFrameReader(site, camera, lease, readerSecret, false, hostId),
+      true,
+      'an existing reader can renew while the authorized capture lease is still active',
+    );
+    assert.equal(
+      await capture.claimBrowserFrameReader(site, camera, lease, 'x'.repeat(43), false, hostId),
       false,
+    );
+    assert.equal(
+      await capture.readClaimedBrowserFrame(site, camera, lease, 0, readerSecret),
+      null,
+      'reader renewal does not authorize an expired frame',
     );
     await heartbeat(6);
     await db.query('UPDATE auth_session SET revoked_at=clock_timestamp() WHERE id=$1', [session]);
