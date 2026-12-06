@@ -64,11 +64,15 @@ export function BrowserCameraCaptureProvider({
   const auth = useAuth();
   const [target, setTarget] = useState<BrowserCaptureTarget | null>(null);
   const busyRef = useRef(false);
+  const mountedRef = useRef(true);
   const latestTokenRef = useRef(token);
-  const pendingSharedRefreshRef = useRef<{
-    failedToken: string;
-    promise: Promise<string>;
-  } | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useLayoutEffect(() => {
     latestTokenRef.current = token;
@@ -85,28 +89,16 @@ export function BrowserCameraCaptureProvider({
         : undefined);
     if (!baseRefresh) return undefined;
     return async (failedToken: string): Promise<string> => {
-      const current = latestTokenRef.current;
-      if (current.trim() && current !== failedToken) {
-        return current;
+      const nextToken = await baseRefresh(failedToken);
+      if (
+        mountedRef.current &&
+        nextToken.trim() &&
+        latestTokenRef.current.trim() &&
+        latestTokenRef.current === failedToken
+      ) {
+        latestTokenRef.current = nextToken;
       }
-      if (pendingSharedRefreshRef.current?.failedToken === failedToken) {
-        return pendingSharedRefreshRef.current.promise;
-      }
-      const promise = (async () => {
-        const nextToken = await baseRefresh(failedToken);
-        if (nextToken.trim()) {
-          latestTokenRef.current = nextToken;
-        }
-        return nextToken;
-      })();
-      pendingSharedRefreshRef.current = { failedToken, promise };
-      try {
-        return await promise;
-      } finally {
-        if (pendingSharedRefreshRef.current?.promise === promise) {
-          pendingSharedRefreshRef.current = null;
-        }
-      }
+      return nextToken;
     };
   }, [authEpoch, authManager, refreshAccessToken]);
 
@@ -185,20 +177,31 @@ export function BrowserCameraCaptureProvider({
           signal,
         );
       } catch (err) {
-        if (signal.aborted) throw err;
+        if (signal.aborted || !mountedRef.current) throw err;
         if (err instanceof BrowserCameraUplinkError && err.status === 403) {
-          revokeRef.current?.();
+          if (latestTokenRef.current === attemptToken) {
+            revokeRef.current?.();
+          }
           throw err;
         }
         if (err instanceof BrowserCameraUplinkError && err.status === 401) {
           if (!effectiveRefreshAccessToken) {
-            revokeRef.current?.();
+            if (latestTokenRef.current === attemptToken) {
+              revokeRef.current?.();
+            }
             throw err;
           }
           let refreshedToken: string;
           try {
             refreshedToken = await effectiveRefreshAccessToken(attemptToken);
           } catch (refreshErr) {
+            if (
+              signal.aborted ||
+              !mountedRef.current ||
+              (refreshErr instanceof ApiError && refreshErr.code === 'cancelled')
+            ) {
+              throw refreshErr;
+            }
             const isTransient =
               refreshErr instanceof ApiError &&
               (refreshErr.code === 'network' ||
@@ -206,20 +209,24 @@ export function BrowserCameraCaptureProvider({
                 (refreshErr.code === 'http' &&
                   refreshErr.status !== undefined &&
                   refreshErr.status >= 500));
-            if (!isTransient) {
+            if (!isTransient && latestTokenRef.current === attemptToken) {
               revokeRef.current?.();
             }
             throw refreshErr;
           }
-          if (signal.aborted) throw err;
-          if (!refreshedToken.trim()) {
-            revokeRef.current?.();
+          if (signal.aborted || !mountedRef.current || !latestTokenRef.current.trim()) throw err;
+          const retryToken =
+            latestTokenRef.current !== attemptToken ? latestTokenRef.current : refreshedToken;
+          if (!retryToken.trim()) {
+            if (latestTokenRef.current === attemptToken) {
+              revokeRef.current?.();
+            }
             throw err;
           }
           try {
             return await statusClient.status(
               apiUrl,
-              refreshedToken,
+              retryToken,
               statusPollSiteId,
               statusPollCameraId,
               signal,
@@ -227,6 +234,8 @@ export function BrowserCameraCaptureProvider({
           } catch (retryErr) {
             if (
               !signal.aborted &&
+              mountedRef.current &&
+              latestTokenRef.current === retryToken &&
               retryErr instanceof BrowserCameraUplinkError &&
               (retryErr.status === 401 || retryErr.status === 403)
             ) {
@@ -276,7 +285,13 @@ export function BrowserCameraCaptureProvider({
   };
   return (
     <BrowserCaptureContext.Provider
-      value={{ target, controller: sharedController, register, busy }}
+      value={{
+        target,
+        controller: sharedController,
+        register,
+        busy,
+        statusPollingActive: statusPollingEnabled,
+      }}
     >
       <video
         ref={videoRef}

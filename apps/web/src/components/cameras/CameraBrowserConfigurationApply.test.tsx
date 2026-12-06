@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -739,5 +739,178 @@ describe('Browser camera configuration apply lifecycle (no physical resume on br
     await user.click(otherTabCheckBtn);
     expect(await screen.findByTestId('camera-sticky-apply-btn')).toBeTruthy();
     expect(resume).not.toHaveBeenCalled();
+  });
+
+  it('P1-3: checkBrowserAck uses cancelRefetch:false so slow 3-8s application-status is never aborted every 2s, avoids duplicate status poll when provider already polls, and excludes progress query from broad site invalidation', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    try {
+      installFakeMediaDevices();
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const sourceClient: CameraSourceClient = {
+        hosts: vi.fn().mockResolvedValue([makePhysicalHost()]),
+        probe: vi.fn(),
+        resume: vi.fn(),
+      };
+
+      const statusSignals: AbortSignal[] = [];
+      let statusPhase: 'init' | 'slow-progress' = 'init';
+      const pendingStatusResolvers: Array<(v: BrowserCameraUplinkStatusResponse) => void> = [];
+      const uplinkClient: BrowserCameraUplinkClient = {
+        status: vi.fn().mockImplementation(async (_api, _tok, _site, _cam, signal) => {
+          statusSignals.push(signal);
+          if (statusPhase === 'init') return makeBrowserStatus('IDLE');
+          return new Promise<BrowserCameraUplinkStatusResponse>((resolve, reject) => {
+            signal.addEventListener('abort', () =>
+              reject(new DOMException('Aborted', 'AbortError')),
+            );
+            pendingStatusResolvers.push(resolve);
+          });
+        }),
+        start: vi.fn().mockResolvedValue(makeStartResponse()),
+        uploadFrame: vi.fn().mockResolvedValue({
+          schemaVersion: '1.0.0',
+          leaseId: LEASE_ID,
+          sequence: 1,
+          acceptedAt: new Date().toISOString(),
+          leaseExpiresAt: new Date(Date.now() + 30_000).toISOString(),
+          width: 640,
+          height: 480,
+          byteLength: SAMPLE_JPEG.byteLength,
+        }),
+        stop: vi.fn().mockResolvedValue({
+          schemaVersion: '1.0.0',
+          leaseId: LEASE_ID,
+          state: 'STOPPED',
+          stoppedAt: new Date().toISOString(),
+        }),
+      };
+
+      const appStatusSignals: AbortSignal[] = [];
+      let appStatusPhase: 'init' | 'slow-ack' = 'init';
+      const getCameraApplicationStatus = vi.fn(
+        async (_tok, _site, _cam, opts?: { signal?: AbortSignal }) => {
+          if (opts?.signal) appStatusSignals.push(opts.signal);
+          if (appStatusPhase === 'init') return makeApplicationStatus();
+          return new Promise<CameraApplicationStatus>((_resolve, reject) => {
+            opts?.signal?.addEventListener('abort', () =>
+              reject(new DOMException('Aborted', 'AbortError')),
+            );
+          });
+        },
+      );
+
+      function SlowAckHarness() {
+        const camera = {
+          id: CAM_ID,
+          siteId: SITE_ID,
+          name: 'SAMPLE-M01-1206',
+          configurationVersion: 7,
+          status: 'ACTIVE' as const,
+        };
+        const controller = useCameraSourceResumeController({
+          apiUrl: API_URL,
+          token: 'test-token',
+          siteId: SITE_ID,
+          camera,
+          setupKey: ['p1-3-slow-ack'],
+          canWrite: true,
+          enabled: true,
+          onUnauthorized: vi.fn(),
+          client: sourceClient,
+          browserUplinkClient: uplinkClient,
+        });
+        return (
+          <div>
+            <CameraApplySavedBar
+              apiUrl={API_URL}
+              token="test-token"
+              siteId={SITE_ID}
+              camera={camera}
+              setupKey={['p1-3-slow-ack']}
+              canWrite
+              controller={controller}
+              alwaysShowWhenSupported
+              statusContext={{
+                setupKey: ['p1-3-slow-ack'],
+                token: 'test-token',
+                siteId: SITE_ID,
+                enabled: true,
+                onUnauthorized: vi.fn(),
+                client: { getCameraApplicationStatus },
+              }}
+              onUnauthorized={vi.fn()}
+              client={sourceClient}
+            />
+            <CameraSourceSetupPanel
+              embedded
+              apiUrl={API_URL}
+              token="test-token"
+              siteId={SITE_ID}
+              camera={camera}
+              setupKey={['p1-3-slow-ack']}
+              canWrite
+              resumeController={controller}
+              onUnauthorized={vi.fn()}
+              client={sourceClient}
+              browserUplinkClient={uplinkClient}
+              browserUplinkFrameEncoder={fakeEncoder}
+            />
+          </div>
+        );
+      }
+
+      const view = render(
+        <QueryClientProvider client={queryClient}>
+          <BrowserCameraCaptureProvider
+            apiUrl={API_URL}
+            token="test-token"
+            authorizedSiteIds={[SITE_ID]}
+            onRevoked={vi.fn()}
+          >
+            <SlowAckHarness />
+          </BrowserCameraCaptureProvider>
+        </QueryClientProvider>,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      const initialStatusCalls = (uplinkClient.status as ReturnType<typeof vi.fn>).mock.calls
+        .length;
+
+      // Switch to slow cold-start mode and start browser streaming
+      statusPhase = 'slow-progress';
+      appStatusPhase = 'slow-ack';
+      fireEvent.click(screen.getByRole('radio', { name: /This browser camera/i }));
+      fireEvent.click(screen.getByTestId('browser-uplink-start-btn'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      // Exactly ONE slow progress status poll started by BrowserCameraCaptureProvider
+      expect(uplinkClient.status).toHaveBeenCalledTimes(initialStatusCalls + 1);
+      const progressSignal = statusSignals[statusSignals.length - 1];
+      expect(progressSignal?.aborted).toBe(false);
+
+      // Click Check configuration status while both status & application-status take >5s
+      fireEvent.click(screen.getByTestId('camera-sticky-browser-ack-btn'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      const slowAckSignal = appStatusSignals[appStatusSignals.length - 1];
+      expect(slowAckSignal?.aborted).toBe(false);
+
+      // Advance 5s (passing two 2s checkBrowserAck ticks):
+      // 1) Slow application-status MUST NOT be aborted every 2s (cancelRefetch: false)
+      // 2) Provider's slow status poll MUST NOT be aborted or duplicated by camera-browser-uplink-status
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(slowAckSignal?.aborted).toBe(false);
+      expect(progressSignal?.aborted).toBe(false);
+      expect(uplinkClient.status).toHaveBeenCalledTimes(initialStatusCalls + 1);
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

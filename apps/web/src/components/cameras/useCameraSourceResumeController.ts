@@ -205,6 +205,9 @@ export function useCameraSourceResumeController({
   const sharedBrowserPhase: BrowserCameraUplinkPhase | null = matchesSharedBrowserCapture
     ? sharedBrowserCapture!.controller.phase
     : null;
+  const providerOwnsStatusPoll = Boolean(
+    matchesSharedBrowserCapture && sharedBrowserCapture?.statusPollingActive,
+  );
 
   const scopedBrowser = browserState.scope === scopeKey ? browserState : null;
   const selectedSourceKind = isAccessRevoked ? null : (scopedBrowser?.selectedSourceKind ?? null);
@@ -359,7 +362,8 @@ export function useCameraSourceResumeController({
         void cache.invalidateQueries({
           predicate: (q) =>
             (q.queryKey.includes(siteId) || q.queryKey.includes(cameraId)) &&
-            !q.queryKey.includes('camera-source-hosts'),
+            !q.queryKey.includes('camera-source-hosts') &&
+            !q.queryKey.includes('camera-browser-uplink-status-progress'),
         });
         return;
       }
@@ -440,12 +444,15 @@ export function useCameraSourceResumeController({
     if (!resuming.isSuccess || !siteId || !cameraId) return;
     // Only application receipts: refetching a reference image could retire the view.
     const refresh = () =>
-      void cache.invalidateQueries({
-        predicate: (q) =>
-          q.queryKey.includes('application-status') &&
-          q.queryKey.includes(siteId) &&
-          q.queryKey.includes(cameraId),
-      });
+      void cache.invalidateQueries(
+        {
+          predicate: (q) =>
+            q.queryKey.includes('application-status') &&
+            q.queryKey.includes(siteId) &&
+            q.queryKey.includes(cameraId),
+        },
+        { cancelRefetch: false },
+      );
     refresh();
     const timer = setInterval(refresh, 2000);
     const deadline = setTimeout(() => clearInterval(timer), 30000);
@@ -459,20 +466,30 @@ export function useCameraSourceResumeController({
 
   useEffect(() => {
     if (!checkingBrowserAck || browserAckSeq === 0 || !siteId || !cameraId) return;
-    // Only application receipts and browser uplink status: refetching a reference image could retire the view.
+    // Only application receipts (and browser uplink status only when Provider is not already polling):
+    // refetching a reference image could retire the view, and cancelRefetch:false avoids aborting slow 3-8s requests.
     const refresh = () => {
-      void cache.invalidateQueries({
-        predicate: (q) =>
-          q.queryKey.includes('application-status') &&
-          q.queryKey.includes(siteId) &&
-          q.queryKey.includes(cameraId),
-      });
-      void cache.invalidateQueries({
-        predicate: (q) =>
-          q.queryKey.includes('camera-browser-uplink-status') &&
-          q.queryKey.includes(siteId) &&
-          q.queryKey.includes(cameraId),
-      });
+      void cache.invalidateQueries(
+        {
+          predicate: (q) =>
+            q.queryKey.includes('application-status') &&
+            q.queryKey.includes(siteId) &&
+            q.queryKey.includes(cameraId),
+        },
+        { cancelRefetch: false },
+      );
+      if (!providerOwnsStatusPoll) {
+        void cache.invalidateQueries(
+          {
+            predicate: (q) =>
+              q.queryKey.includes('camera-browser-uplink-status') &&
+              !q.queryKey.includes('camera-browser-uplink-status-progress') &&
+              q.queryKey.includes(siteId) &&
+              q.queryKey.includes(cameraId),
+          },
+          { cancelRefetch: false },
+        );
+      }
     };
     const hasFreshLoadedReceipt = () => {
       const queries = cache.getQueriesData<{
@@ -510,7 +527,15 @@ export function useCameraSourceResumeController({
       clearInterval(timer);
       clearTimeout(deadline);
     };
-  }, [browserAckSeq, cache, cameraId, checkingBrowserAck, configVersion, siteId]);
+  }, [
+    browserAckSeq,
+    cache,
+    cameraId,
+    checkingBrowserAck,
+    configVersion,
+    providerOwnsStatusPoll,
+    siteId,
+  ]);
 
   const selectHostId = useCallback(
     (nextHostId: string) => {

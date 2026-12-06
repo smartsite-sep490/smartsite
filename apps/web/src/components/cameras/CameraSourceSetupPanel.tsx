@@ -314,7 +314,9 @@ function SourceWorkspace({
       onSourceApplied();
       void cache.invalidateQueries({
         predicate: (q) =>
-          q.queryKey.includes(siteId) && !q.queryKey.includes('camera-source-hosts'),
+          q.queryKey.includes(siteId) &&
+          !q.queryKey.includes('camera-source-hosts') &&
+          !q.queryKey.includes('camera-browser-uplink-status-progress'),
       });
     },
     onError: (e) => {
