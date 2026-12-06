@@ -42,13 +42,15 @@ import {
 export const CAMERA_BROWSER_UPLINK_CLOCK = Symbol('CAMERA_BROWSER_UPLINK_CLOCK');
 
 const READER_SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Continuous capture persists fresh frame metadata, while pixels stay on the assigned AI host.
-// Assignment and renewal require that live metadata, but do not require a stored JPEG.
-const ASSIGNABLE_BROWSER_CAPTURE_SQL = `
+// Continuous capture persists frame metadata while pixels stay on the assigned AI host.
+// Active-reader renewal requires valid lease/auth/scope/non-physical authority without re-running
+// the <2s frame freshness gate; initial assignment and pixel reads still require <2s freshness.
+const RENEWABLE_BROWSER_CAPTURE_SQL = `
   ${CURRENT_BROWSER_CAPTURE_SQL}
     AND f.sequence > 0 AND f.byte_length > 0 AND f.width > 0 AND f.height > 0
-    AND f.captured_at > $3::timestamptz - INTERVAL '${BROWSER_CAMERA_UPLINK_MAX_PAST_AGE_MS} milliseconds'
+    AND f.captured_at IS NOT NULL
     AND f.captured_at <= $3::timestamptz + INTERVAL '${BROWSER_CAMERA_UPLINK_MAX_FUTURE_SKEW_MS} milliseconds'
     AND NOT EXISTS (
       SELECT 1 FROM camera_worker_generation g
@@ -56,6 +58,10 @@ const ASSIGNABLE_BROWSER_CAPTURE_SQL = `
         AND (g.is_current = true OR g.superseded_at IS NULL)
         AND ${PHYSICAL_GENERATION_SQL}
     )`;
+
+const ASSIGNABLE_BROWSER_CAPTURE_SQL = `
+  ${RENEWABLE_BROWSER_CAPTURE_SQL}
+    AND f.captured_at > $3::timestamptz - INTERVAL '${BROWSER_CAMERA_UPLINK_MAX_PAST_AGE_MS} milliseconds'`;
 
 // Pixel readers must never return old fallback pixels for a metadata-only heartbeat.
 const READABLE_BROWSER_FRAME_SQL = `${ASSIGNABLE_BROWSER_CAPTURE_SQL}
@@ -207,6 +213,19 @@ export class CameraBrowserUplinkService implements OnModuleDestroy {
   private hasStaticPreviewSource(externalId: string): boolean {
     const sources = this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true });
     return Boolean(sources && Object.hasOwn(sources, externalId));
+  }
+
+  private staticPreviewExternalIds(): string[] {
+    const sources = this.config.get('SMARTSITE_AI_PREVIEW_SOURCES', { infer: true });
+    return sources ? Object.keys(sources) : [];
+  }
+
+  private hasReaderCapabilityScope(siteId: string, cameraId: string, hostId?: string): boolean {
+    if (!this.isEnabled()) return false;
+    if (hostId !== undefined) {
+      return this.hasConfiguredSiteHost(siteId, hostId);
+    }
+    return this.isStaticAllowedCamera(cameraId);
   }
 
   private configuredHosts(): readonly { id: string; siteIds: readonly string[] }[] {
@@ -777,12 +796,7 @@ export class CameraBrowserUplinkService implements OnModuleDestroy {
    * not grant authority or expose the capture owner's identity or frame bytes.
    */
   async findAssignableBrowserLease(siteId: string, cameraId: string, hostId?: string) {
-    if (!this.isEnabled()) return null;
-    if (hostId !== undefined) {
-      if (!this.hasConfiguredSiteHost(siteId, hostId)) return null;
-    } else if (!this.isStaticAllowedCamera(cameraId)) {
-      return null;
-    }
+    if (!this.hasReaderCapabilityScope(siteId, cameraId, hostId)) return null;
 
     const [candidate] = await this.database.query<
       Array<{
@@ -809,11 +823,18 @@ export class CameraBrowserUplinkService implements OnModuleDestroy {
     skipCurrentFrame = false,
     hostId?: string,
   ) {
-    if (!READER_SECRET_PATTERN.test(secret)) return false;
-    const candidate = await this.findAssignableBrowserLease(siteId, cameraId, hostId);
-    if (candidate?.leaseId !== leaseId) return false;
+    if (
+      !READER_SECRET_PATTERN.test(secret) ||
+      !UUID_PATTERN.test(siteId) ||
+      !UUID_PATTERN.test(cameraId) ||
+      !UUID_PATTERN.test(leaseId)
+    ) {
+      return false;
+    }
+    if (!this.hasReaderCapabilityScope(siteId, cameraId, hostId)) return false;
     const nowMs = this.clock();
     const digest = createHash('sha256').update(secret).digest('hex');
+    const staticPreviewExternalIds = this.staticPreviewExternalIds();
     const result = returnedRows<{ lease_id: string }>(
       await this.database.query(
         `UPDATE camera_browser_uplink_frame AS target
@@ -827,8 +848,13 @@ export class CameraBrowserUplinkService implements OnModuleDestroy {
            AND (target.reader_expires_at IS NULL OR target.reader_expires_at <= $3
                 OR target.reader_secret_sha256 = $5)
            AND EXISTS (
-             SELECT 1 ${ASSIGNABLE_BROWSER_CAPTURE_SQL}
+             SELECT 1 ${RENEWABLE_BROWSER_CAPTURE_SQL}
              AND f.lease_id = $4
+             AND NOT (c.external_id = ANY($8::text[]))
+             AND (
+               (target.reader_secret_sha256 = $5 AND target.reader_expires_at > $3)
+               OR f.captured_at > $3::timestamptz - INTERVAL '${BROWSER_CAMERA_UPLINK_MAX_PAST_AGE_MS} milliseconds'
+             )
            )
          RETURNING target.lease_id`,
         [
@@ -839,6 +865,7 @@ export class CameraBrowserUplinkService implements OnModuleDestroy {
           digest,
           new Date(nowMs + BROWSER_READER_TTL_MS),
           skipCurrentFrame,
+          staticPreviewExternalIds,
         ],
       ),
     );
