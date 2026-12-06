@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "361aa3a78c7d27f3fdcca2031d38faaaaa5b812b",
+  "releaseCommit": "296c8704b60fc6854e64f9d5b83d2954e9f09b8c",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -511,7 +511,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-browser-uplink.controller.ts",
-      "sha256": "4eb43daa214855f365d88f4d3b88152465b85a3b6214a7d6774398e9493d986f"
+      "sha256": "dea31ac0f31b7506433ad81f844dd8d3e5b2ea92aa8d7b20ac5ac173e6553e01"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-browser-uplink.service.ts",
@@ -519,11 +519,11 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-browser-worker-dispatch.ts",
-      "sha256": "39eb07c10e91657f331e5d26440d9f9dc4e3d1b5a98e83976afb0803f5c174e4"
+      "sha256": "036a9a1301f3ad315a3a17d18b5ef7566155b49d7ab75f444d486601108771c5"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-browser-worker-runtime.ts",
-      "sha256": "c45228e401502375eba160b5a0d1c2114994e24aabc552ed99a46a8edd80b54e"
+      "sha256": "4a41e48478ec6dca4fa91e00ded086c4d3c30bf442d930b45a5bc1027afece7a"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-configuration-acknowledgement.ts",
@@ -2173,7 +2173,7 @@
     },
     {
       "path": "modules/cameras/camera-browser-uplink.controller.js",
-      "sha256": "f6e5e58acd0905f3186386d3e3dd3471f3ee4a31e20106c637651f1e51775a1e"
+      "sha256": "d0510d07afa46581fda1913c68ef9a85e11d6d6f2056d3b4667c6cab4de8b0c9"
     },
     {
       "path": "modules/cameras/camera-browser-uplink.service.js",
@@ -2181,11 +2181,11 @@
     },
     {
       "path": "modules/cameras/camera-browser-worker-dispatch.js",
-      "sha256": "9ce2d67bdd3d154c369cc7815834b6c461ee71cc63fe61d22a34f33dfbcb04bf"
+      "sha256": "6b378e2259373e4b7ca6c2ccd4e83f3d30592d6bf87019caa19cb946743311ad"
     },
     {
       "path": "modules/cameras/camera-browser-worker-runtime.js",
-      "sha256": "42ebb34b1a6f8ed5338607986b20dd3421e998a8e16765539ae029b94d2527f5"
+      "sha256": "41e734251785e348320e8c556d4f5883602005da0f1042c0265cbea1eafbc569"
     },
     {
       "path": "modules/cameras/camera-configuration-acknowledgement.js",
@@ -4577,7 +4577,7 @@
       }
     ],
     "operationalAcceptance": false,
-    "reviewBasis": "Source-package candidate 23899957533806e779042f655c87a7d17275398c: preserves all175 exact reviewed authority method/file pins and sourceRegistryHash. Updates only the non-writer tracked authentication dependency and adds strict runtime-policy configuration/module dependencies. Root reviewed the coordinated implementation;7focused unit and5real PostgreSQL mixed-profile/fence/grouped-inbox cases pass. Linux reproduction and canonical target release remain separate; no inherited human artifact approval or epoch/camera/model activation. Source-package inventory reviewed and qualified for CI/integration under the existing task authorization. Exact Linux CI is mandatory before integration; runtime/target epoch activation is not granted by this inventory flag. Browser capture session generation dependency change at 361aa3a78c7d27f3fdcca2031d38faaaaa5b812b: three source/compiled-runtime pairs updated after independent Agy Hydrogen review, clock-headroom correction, real supervisor regression and PostgreSQL owner-session expiry checks. Existing175 writer bodies/classifications/source-index and registry are unchanged. New opt-in remains disabled by default. Source-package review does not authorize epoch rollover, runtime activation, model or business-policy changes.",
+    "reviewBasis": "Source-package candidate 23899957533806e779042f655c87a7d17275398c: preserves all175 exact reviewed authority method/file pins and sourceRegistryHash. Updates only the non-writer tracked authentication dependency and adds strict runtime-policy configuration/module dependencies. Root reviewed the coordinated implementation;7focused unit and5real PostgreSQL mixed-profile/fence/grouped-inbox cases pass. Linux reproduction and canonical target release remain separate; no inherited human artifact approval or epoch/camera/model activation. Source-package inventory reviewed and qualified for CI/integration under the existing task authorization. Exact Linux CI is mandatory before integration; runtime/target epoch activation is not granted by this inventory flag. Browser capture session generation dependency change at 361aa3a78c7d27f3fdcca2031d38faaaaa5b812b: three source/compiled-runtime pairs updated after independent Agy Hydrogen review, clock-headroom correction, real supervisor regression and PostgreSQL owner-session expiry checks. Existing175 writer bodies/classifications/source-index and registry are unchanged. New opt-in remains disabled by default. Source-package review does not authorize epoch rollover, runtime activation, model or business-policy changes. Browser worker request-progress dependency update at 296c8704b60fc6854e64f9d5b83d2954e9f09b8c: three source/compiled-runtime pairs reviewed independently; scoped status and stop await lifecycle completion, initial dispatch retains frame freshness, frame uploads remain independent. Existing writer methods/classifications/source index and registry are unchanged. Focused tests and PostgreSQL ownership/reader cases pass; no schema or business policy changes. This source qualification does not activate the candidate epoch or deploy runtime.",
     "contractRuntimePins": [
       {
         "path": "contracts/dist/access-flow-api.js",
@@ -4889,11 +4889,11 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "361aa3a78c7d27f3fdcca2031d38faaaaa5b812b",
-      "reviewer": "root; independent Agy Hydrogen",
+      "sourceCommit": "296c8704b60fc6854e64f9d5b83d2954e9f09b8c",
+      "reviewer": "root; independent Agy p5",
       "sourcePackageReviewed": true,
       "sourcePackageQualified": true,
-      "reviewEvidenceSha256": "f1abc73276e7dd7eff8c6a8b54f852e9ee61f2cd615386c82e9d2c32518f2b0e",
+      "reviewEvidenceSha256": "6b83a2b7dde2db4a8b8ea98cfa56567e804d80632d8cb5a02e70636bc6d0c739",
       "linuxRuntimeReproduced": false,
       "humanArtifactApprovalRecorded": false,
       "epochActivationApproved": false,
