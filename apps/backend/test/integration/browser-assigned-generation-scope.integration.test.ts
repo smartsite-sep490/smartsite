@@ -36,7 +36,7 @@ async function expectHttpStatus(promise: Promise<unknown>, status: number, label
 
 async function seedBrowserCameraScenario(
   db: DataSource,
-  options: { hostId?: string; leaseMs?: number } = {},
+  options: { hostId?: string; leaseMs?: number; authSessionMs?: number } = {},
 ) {
   const siteId = randomUUID();
   const foreignSiteId = randomUUID();
@@ -65,8 +65,8 @@ async function seedBrowserCameraScenario(
     [randomUUID(), userId, siteId],
   );
   await db.query(
-    "INSERT INTO auth_session(id,user_id,client_type,refresh_token_hash,last_refreshed_at,expires_at) VALUES($1,$2,'WEB',repeat('0',64),clock_timestamp(),clock_timestamp() + interval '1 day')",
-    [authSessionId, userId],
+    "INSERT INTO auth_session(id,user_id,client_type,refresh_token_hash,last_refreshed_at,expires_at) VALUES($1,$2,'WEB',repeat('0',64),clock_timestamp(),clock_timestamp() + $3 * interval '1 millisecond')",
+    [authSessionId, userId, options.authSessionMs ?? 86_400_000],
   );
   await db.query(
     `INSERT INTO camera_view_revision(camera_id,revision,site_id,session_id,source_kind,width,height,view_validity,is_current,created_at)
@@ -126,6 +126,43 @@ async function seedBrowserCameraScenario(
     generation,
   };
 }
+
+test('browser execution generation is bounded by actual owner session and eight-hour hard cap', async () => {
+  const owned = createIsolatedTestDatabase();
+  try {
+    await owned.initialize();
+    await owned.dataSource.transaction((tx) =>
+      new CameraPpePolicyStorage1795046400010().up(tx.queryRunner!),
+    );
+    for (const [authSessionMs, leaseMs, expectedBudget] of [
+      [86_400_000, 86_400_000, 28_800_000],
+      [300_000, 28_800_000, 300_000],
+      [86_400_000, 120_000, 120_000],
+    ] as const) {
+      const scenario = await seedBrowserCameraScenario(owned.dataSource, {
+        authSessionMs,
+        leaseMs,
+      });
+      const [row] = await owned.dataSource.query(
+        'SELECT g.issued_at,g.expires_at,s.expires_at AS owner_expires_at FROM camera_worker_generation g JOIN auth_session s ON s.id=$2 WHERE g.id=$1',
+        [scenario.generation.workerGenerationId, scenario.authSessionId],
+      );
+      const duration = row.expires_at.getTime() - row.issued_at.getTime();
+      assert.ok(duration <= expectedBudget, `generation exceeds ${expectedBudget}ms budget`);
+      assert.ok(duration >= expectedBudget - 10_000);
+      assert.ok(row.expires_at.getTime() <= row.owner_expires_at.getTime());
+      if (authSessionMs === 300_000)
+        assert.equal(row.expires_at.getTime(), row.owner_expires_at.getTime());
+    }
+    await expectHttpStatus(
+      seedBrowserCameraScenario(owned.dataSource, { authSessionMs: -1, leaseMs: 28_800_000 }),
+      409,
+      'expired authentication session cannot issue a long generation',
+    );
+  } finally {
+    await owned.dispose();
+  }
+});
 
 test('CameraBrowserReaderAssignment1795824000001 adds immutable optional browser_host_id with safe down/up before use', async () => {
   const owned = createIsolatedTestDatabase();

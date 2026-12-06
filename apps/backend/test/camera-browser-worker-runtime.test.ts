@@ -52,7 +52,7 @@ interface MockOwnerGeneration {
   physicalHostId: string | null;
 }
 
-function createRuntimeHarness() {
+function createRuntimeHarness(sessionGenerations = false) {
   const nowMs = Date.parse('2026-11-30T11:00:00.000Z');
   const state = {
     nowMs,
@@ -113,6 +113,7 @@ function createRuntimeHarness() {
     get(key: keyof BackendEnvironment) {
       if (key === 'NODE_ENV') return state.nodeEnv;
       if (key === 'BROWSER_CAMERA_UPLINK_ENABLED') return state.uplinkEnabled;
+      if (key === 'SMARTSITE_AI_BROWSER_SESSION_GENERATIONS_ENABLED') return sessionGenerations;
       if (key === 'SMARTSITE_AI_SOURCE_APPLY_ENABLED') return state.sourceApplyEnabled;
       if (key === 'SMARTSITE_AI_SERVICE_TOKEN') return state.serviceToken;
       if (key === 'SMARTSITE_AI_PREVIEW_SOURCES') return state.previewSources;
@@ -414,6 +415,25 @@ function createRuntimeHarness() {
 
   return { state, runtime };
 }
+
+test('browser session lifetime is an explicit paired-runtime opt-in, not the two-minute restart budget', async () => {
+  for (const enabled of [false, true]) {
+    const { state, runtime } = createRuntimeHarness(enabled);
+    state.candidates = [
+      { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+    ];
+    state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+    await runtime.tick();
+    await runtime.waitForIdle();
+    assert.equal(state.supervisorCalls[0]?.leaseMs, enabled ? 28_800_000 : 120_000);
+    state.nowMs += 121_000;
+    await runtime.tick();
+    await runtime.waitForIdle();
+    if (enabled)
+      assert.equal(state.hostCalls.filter((entry) => entry.action === 'start').length, 1);
+    await runtime.onModuleDestroy();
+  }
+});
 
 test('unissued configuration does not mint repeated browser workers and setup completion permits dispatch', async () => {
   const { state, runtime } = createRuntimeHarness();

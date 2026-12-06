@@ -438,7 +438,7 @@ test('initialRetiredGenerationId is used and consumed once on first issue attemp
           if (sql.includes('to_regclass')) return [{ installed: false }];
           if (sql.includes('SELECT clock_timestamp() AS now')) return [{ now: new Date() }];
           if (sql.includes('FROM camera_browser_uplink_frame')) {
-            return [{ leaseId: currentLease }];
+            return [{ leaseId: currentLease, ownerExpiresAt: new Date(Date.now() + 86_400_000) }];
           }
           if (sql.includes('INSERT INTO camera_worker_generation')) {
             generationRecord = {
@@ -780,7 +780,8 @@ test('createBrowserWorkerSupervisor validates and propagates optional hostId to 
             }
             if (sql.includes('to_regclass')) return [{ installed: false }];
             if (sql.includes('SELECT clock_timestamp() AS now')) return [{ now: new Date() }];
-            if (sql.includes('FROM camera_browser_uplink_frame')) return [{ leaseId }];
+            if (sql.includes('FROM camera_browser_uplink_frame'))
+              return [{ leaseId, ownerExpiresAt: new Date(Date.now() + 86_400_000) }];
             if (sql.includes('INSERT INTO camera_worker_generation')) {
               insertedParams.push(params ?? []);
               return [];

@@ -6,6 +6,18 @@ import { runtimeEnvironmentOptions } from '../src/config/runtime-environment.js'
 import path from 'node:path';
 import fs from 'node:fs';
 
+test('browser session generation lifetime stays off until paired runtime is explicitly enabled', () => {
+  assert.equal(validateEnvironment({}).SMARTSITE_AI_BROWSER_SESSION_GENERATIONS_ENABLED, false);
+  assert.equal(
+    validateEnvironment({ SMARTSITE_AI_BROWSER_SESSION_GENERATIONS_ENABLED: 'true' })
+      .SMARTSITE_AI_BROWSER_SESSION_GENERATIONS_ENABLED,
+    true,
+  );
+  assert.throws(() =>
+    validateEnvironment({ SMARTSITE_AI_BROWSER_SESSION_GENERATIONS_ENABLED: 'yes' }),
+  );
+});
+
 test('accepts an optional server OpenAI key and rejects whitespace inside it', () => {
   assert.partialDeepStrictEqual(validateEnvironment({ OPENAI_API_KEY: '  sk-synthetic-key  ' }), {
     OPENAI_API_KEY: 'sk-synthetic-key',
