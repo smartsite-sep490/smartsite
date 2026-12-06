@@ -1262,9 +1262,11 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
               ? 'FORBIDDEN'
               : err instanceof Error && err.message === 'ACK_TIMEOUT'
                 ? 'CONTINUOUS_INGEST_UNAVAILABLE'
-                : isUnauthorizedAuthError(err)
-                  ? 'REVOKED'
-                  : 'UNAVAILABLE';
+                : err instanceof UnauthorizedException
+                  ? 'UNAUTHORIZED'
+                  : isUnauthorizedAuthError(err)
+                    ? 'REVOKED'
+                    : 'UNAVAILABLE';
           failAndClose(code, 'Continuous ingest frame verification failed');
         }
       } finally {

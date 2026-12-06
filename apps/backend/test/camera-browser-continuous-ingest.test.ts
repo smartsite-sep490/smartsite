@@ -10,6 +10,7 @@ import {
   encodeContinuousBrowserFrame,
   parseBrowserContinuousServerMessage,
 } from '@smartsite/contracts/browser-camera-uplink';
+import { UnauthorizedException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import sharp from 'sharp';
 import type { DataSource } from 'typeorm';
@@ -148,6 +149,7 @@ async function createTestRig(options?: {
     leaseRenewUpdates: 0,
     failLeaseQuery: false,
     failAuthTransient: false,
+    acceptedToken: 'valid-user-token',
     advanceClockOnAuthMs: 0,
     closeAiOnConnectOnce: false,
     authDelayMs: 0,
@@ -184,7 +186,7 @@ async function createTestRig(options?: {
       if (state.failAuthTransient) {
         throw new Error('ECONNRESET database pool unavailable');
       }
-      if (state.revoked || tok !== 'valid-user-token') {
+      if (state.revoked || tok !== state.acceptedToken) {
         throw new Error('Unauthorized');
       }
       return {
@@ -349,6 +351,56 @@ test('relays 1-in-flight binary JPEG frames directly to assigned AI host with ZE
     assert.equal(rig.state.jpegWriteQueries, 0);
     assert.equal(rig.state.leaseRenewUpdates, initialRenews + 1);
     client.close();
+  } finally {
+    await rig.close();
+  }
+});
+
+test('requests fresh credentials after a 401 on an established websocket without forwarding the rejected frame', async () => {
+  const rig = await createTestRig();
+  try {
+    const ws = new WebSocket(rig.backendWsUrl);
+    await new Promise<void>((resolve) => ws.once('open', resolve));
+    ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+    assert.equal(parseBrowserContinuousServerMessage(await nextMessage(ws)).type, 'ready');
+
+    rig.state.authHook = () => {
+      throw new UnauthorizedException();
+    };
+    const jpeg = await makeRealJpeg(320, 240);
+    const frame = encodeContinuousBrowserFrame(
+      {
+        v: 1,
+        leaseId: LEASE_ID,
+        sequence: 1,
+        capturedAt: new Date(rig.state.nowMs).toISOString(),
+        width: 320,
+        height: 240,
+        contentType: 'image/jpeg',
+      },
+      jpeg,
+    );
+    const closed = new Promise<void>((resolve) => ws.once('close', () => resolve()));
+    ws.send(frame);
+    const error = parseBrowserContinuousServerMessage(await nextMessage(ws));
+    await closed;
+    assert.equal(error.type, 'error');
+    assert.equal(error.code, 'UNAUTHORIZED');
+    assert.deepEqual(rig.aiReceivedSeqs, []);
+
+    rig.state.authHook = null;
+    rig.state.acceptedToken = 'refreshed-user-token';
+    const replacement = new WebSocket(rig.backendWsUrl);
+    await new Promise<void>((resolve) => replacement.once('open', resolve));
+    replacement.send(JSON.stringify({ type: 'auth', v: 1, token: 'refreshed-user-token' }));
+    assert.equal(
+      parseBrowserContinuousServerMessage(await nextMessage(replacement)).type,
+      'ready',
+    );
+    replacement.send(frame);
+    assert.equal(parseBrowserContinuousServerMessage(await nextMessage(replacement)).type, 'ack');
+    assert.deepEqual(rig.aiReceivedSeqs, [1]);
+    replacement.close();
   } finally {
     await rig.close();
   }
