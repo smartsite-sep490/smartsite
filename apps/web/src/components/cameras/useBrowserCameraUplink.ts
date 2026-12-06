@@ -89,6 +89,8 @@ const defaultFrameEncoder: BrowserCameraFrameEncoder = (video, limits) =>
 const CONTINUOUS_UPGRADE_INITIAL_DELAY_MS = 5_000;
 const CONTINUOUS_UPGRADE_MAX_DELAY_MS = 30_000;
 const CONTINUOUS_UPGRADE_MAX_BACKOFF_EXPONENT = 3;
+const CONTINUOUS_BOOTSTRAP_PROBE_DELAY_MS = 5_000;
+const CONTINUOUS_BOOTSTRAP_MAX_PROBES = 6;
 
 function nowMonotonicMs(): number {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -828,6 +830,8 @@ export function useBrowserCameraUplink({
       }
 
       leaseRef.current = started;
+      let hasConnectedWssForLease = false;
+      let bootstrapProbesUsed = 0;
       sequenceRef.current = 0;
       startingRef.current = false;
       const effectiveInterval = Math.max(
@@ -1093,6 +1097,7 @@ export function useBrowserCameraUplink({
         wssSessionAbortRef.current = sessionController;
 
         continuousStreamRef.current = session;
+        hasConnectedWssForLease = true;
         continuousStreamTokenRef.current = attemptToken;
         setTransportMode('wss');
         const maxInFlight = Math.min(
@@ -1377,14 +1382,25 @@ export function useBrowserCameraUplink({
         if (continuousUpgradeTimerRef.current !== null) {
           clearTimeout(continuousUpgradeTimerRef.current);
         }
-        const delayMs = Math.min(
-          CONTINUOUS_UPGRADE_MAX_DELAY_MS,
-          CONTINUOUS_UPGRADE_INITIAL_DELAY_MS *
-            2 ** Math.min(attempt, CONTINUOUS_UPGRADE_MAX_BACKOFF_EXPONENT),
-        );
+        const useBootstrapProbe =
+          !hasConnectedWssForLease && bootstrapProbesUsed < CONTINUOUS_BOOTSTRAP_MAX_PROBES;
+        let delayMs: number;
+        let nextAttempt: number;
+        if (useBootstrapProbe) {
+          bootstrapProbesUsed += 1;
+          delayMs = CONTINUOUS_BOOTSTRAP_PROBE_DELAY_MS;
+          nextAttempt = bootstrapProbesUsed < CONTINUOUS_BOOTSTRAP_MAX_PROBES ? 0 : 1;
+        } else {
+          delayMs = Math.min(
+            CONTINUOUS_UPGRADE_MAX_DELAY_MS,
+            CONTINUOUS_UPGRADE_INITIAL_DELAY_MS *
+              2 ** Math.min(attempt, CONTINUOUS_UPGRADE_MAX_BACKOFF_EXPONENT),
+          );
+          nextAttempt = attempt + 1;
+        }
         continuousUpgradeTimerRef.current = setTimeout(() => {
           continuousUpgradeTimerRef.current = null;
-          void openContinuousSession(tokenRef.current, attempt + 1);
+          void openContinuousSession(tokenRef.current, nextAttempt);
         }, delayMs);
       };
 
