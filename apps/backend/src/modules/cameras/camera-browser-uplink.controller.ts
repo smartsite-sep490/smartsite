@@ -18,6 +18,7 @@ import { PublicHttpException } from '../../common/http/public-http-exception.js'
 import { SiteConfigurationGuard } from '../auth/site-configuration.guard.js';
 import { UserAuthGuard } from '../auth/user-auth.guard.js';
 import { CameraBrowserUplinkService } from './camera-browser-uplink.service.js';
+import { CameraBrowserWorkerRuntime } from './camera-browser-worker-runtime.js';
 
 function singleHeader(request: Request, name: string): string | undefined {
   const value = request.headers[name];
@@ -142,11 +143,14 @@ export async function readBoundedJpegBody(request: Request, maxBytes: number): P
 @UseGuards(UserAuthGuard, SiteConfigurationGuard)
 @Controller('sites/:siteId/cameras/:cameraId/browser-uplink')
 export class CameraBrowserUplinkController {
-  constructor(private readonly uplinks: CameraBrowserUplinkService) {}
+  constructor(
+    private readonly uplinks: CameraBrowserUplinkService,
+    private readonly workers: CameraBrowserWorkerRuntime,
+  ) {}
 
   @Get('status')
   @Header('Cache-Control', 'no-store')
-  status(
+  async status(
     @Req() request: Request,
     @Param('siteId') siteId: string,
     @Param('cameraId') cameraId: string,
@@ -154,7 +158,13 @@ export class CameraBrowserUplinkController {
     if (Object.keys(request.query).length !== 0) {
       invalid('Browser uplink status accepts no query parameters');
     }
-    return this.uplinks.status(request.headers.authorization!.slice(7), siteId, cameraId);
+    const status = await this.uplinks.status(
+      request.headers.authorization!.slice(7),
+      siteId,
+      cameraId,
+    );
+    await this.workers.progressCamera(siteId, cameraId);
+    return status;
   }
 
   @Post('start')
@@ -212,7 +222,7 @@ export class CameraBrowserUplinkController {
   @Post('stop')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
-  stop(
+  async stop(
     @Req() request: Request,
     @Param('siteId') siteId: string,
     @Param('cameraId') cameraId: string,
@@ -221,6 +231,13 @@ export class CameraBrowserUplinkController {
     if (Object.keys(request.query).length !== 0) {
       invalid('Browser uplink stop accepts no query parameters');
     }
-    return this.uplinks.stop(request.headers.authorization!.slice(7), siteId, cameraId, input);
+    const receipt = await this.uplinks.stop(
+      request.headers.authorization!.slice(7),
+      siteId,
+      cameraId,
+      input,
+    );
+    await this.workers.settleStoppedCamera(siteId, cameraId);
+    return receipt;
   }
 }

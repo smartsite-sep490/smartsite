@@ -146,12 +146,24 @@ a connection that supports session state for camera operations.
 
 ### Background execution on Cloud Run
 
-The Backend dispatcher runs between HTTP requests. A Cloud Run rollout must
-provide CPU for background work and keep an instance available, rather than rely
-on request-only CPU allocation and scale-to-zero. Review instance-based billing
-and minimum instances with the deployment owner before activation; these affect
-cost and are not changed by this source PR. Minimum instances alone do not select
-the billing/CPU allocation mode. Instances may still restart, so the same
-stop/recovery and durable generation fences remain required. See Google's
+Browser worker progress can run inside the capturing Manager's authenticated
+`GET browser-uplink/status` request. The caller must poll that endpoint separately
+while uploading; frame uploads never await worker startup or renewal. Status
+authorizes the Site/camera before advancing only that camera, coalesces concurrent
+work and awaits the lifecycle task before responding. New dispatch requires a
+fresh uploaded frame and an issued configuration. `POST browser-uplink/stop`
+also awaits owner reconciliation, including a start already in flight.
+
+This paired client/server path supports request-based CPU allocation without
+depending solely on background timers. Keep the current dispatcher deployment
+at one instance: its owner map and reader-renewal tasks are process-local. An
+older client that does not poll status still depends on background CPU. Closing
+a browser without delivering its stop request also leaves cleanup dependent on
+subsequent requests, background execution or instance shutdown; expiry and
+durable ownership fences continue to deny unsafe reuse. This does not convert
+other background jobs into request-driven work or prove live camera throughput.
+
+Review billing, instance limits and other background jobs with the deployment
+owner before changing infrastructure. See Google's
 [billing settings](https://docs.cloud.google.com/run/docs/configuring/billing-settings)
 and [minimum instances](https://docs.cloud.google.com/run/docs/configuring/min-instances).

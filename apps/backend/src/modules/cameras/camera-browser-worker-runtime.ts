@@ -368,6 +368,68 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
     return run;
   }
 
+  /** Keep this camera's lifecycle inside an authenticated request on request-based hosts. */
+  async progressCamera(siteId: string, cameraId: string): Promise<void> {
+    if (this.shuttingDown) return;
+    siteId = siteId.toLowerCase();
+    cameraId = cameraId.toLowerCase();
+    const owner = this.owners.get(cameraId);
+    if (owner && owner.siteId !== siteId) return;
+    const pending = this.cameraTasks.get(cameraId);
+    if (pending) {
+      await pending;
+      return;
+    }
+    const runtimeConfig = this.resolveRuntimeConfig();
+    if (owner) {
+      this.scheduleCameraTask(cameraId, () => this.reconcileOwned(owner, runtimeConfig));
+    } else {
+      if (
+        !runtimeConfig ||
+        this.occupiedSlots() >= this.maxActiveCameras ||
+        this.startingCameras.has(cameraId) ||
+        (this.retryCooldownUntil.get(cameraId) ?? 0) > this.clock() ||
+        hostsForSite(runtimeConfig.hosts, siteId).length === 0
+      )
+        return;
+      this.startingCameras.add(cameraId);
+      this.scheduleCameraTask(cameraId, async () => {
+        try {
+          const capture = await findAuthorizedActiveBrowserCapture(
+            this.database,
+            siteId,
+            cameraId,
+            new Date(this.clock()),
+            true,
+          );
+          if (!capture || Object.hasOwn(runtimeConfig.previewSources, capture.cameraExternalId))
+            return;
+          await this.startCandidateCamera({ siteId, cameraId, ...capture }, runtimeConfig);
+        } catch {
+          this.recordFailureCooldown(cameraId);
+          this.logger.warn({ event: 'browser_dispatch_request_progress_failed', siteId, cameraId });
+        } finally {
+          this.startingCameras.delete(cameraId);
+        }
+      });
+    }
+    // Await the task itself, not only discovery; returning earlier loses CPU after the response.
+    await this.cameraTasks.get(cameraId);
+  }
+
+  /** A committed uplink stop must also settle the owner before its last request ends. */
+  async settleStoppedCamera(siteId: string, cameraId: string): Promise<void> {
+    siteId = siteId.toLowerCase();
+    cameraId = cameraId.toLowerCase();
+    await this.cameraTasks.get(cameraId);
+    const owner = this.owners.get(cameraId);
+    if (!owner || owner.siteId !== siteId) return;
+    this.scheduleCameraTask(cameraId, () =>
+      this.reconcileOwned(owner, this.resolveRuntimeConfig()),
+    );
+    await this.cameraTasks.get(cameraId);
+  }
+
   private async closeOwner(owner: ActiveDispatchOwner): Promise<boolean> {
     if (owner.fenceReason === 'UNRESOLVED_ISSUANCE' || !owner.activeWorker) {
       // Never treat a supervisor.close() no-op as proof when no active worker handle exists.

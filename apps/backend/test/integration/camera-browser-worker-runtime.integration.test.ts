@@ -13,6 +13,7 @@ import {
   BrowserWorkerOwnershipUncertainError,
 } from '../../src/modules/cameras/browser-worker-host.js';
 import { CameraBrowserUplinkService } from '../../src/modules/cameras/camera-browser-uplink.service.js';
+import { findAuthorizedActiveBrowserCapture } from '../../src/modules/cameras/camera-browser-worker-dispatch.js';
 import { CameraBrowserWorkerRuntime } from '../../src/modules/cameras/camera-browser-worker-runtime.js';
 import { CameraConfigurationService } from '../../src/modules/cameras/camera-configuration.service.js';
 import {
@@ -257,6 +258,10 @@ test('PostgreSQL 5433 CameraBrowserWorkerRuntime dispatches newly registered cam
     envState.SMARTSITE_AI_SOURCE_APPLY_ENABLED = true;
 
     const lease1 = await uplink.start('tok-mgr', siteA, cam1, { clientSessionId: 'tab-1' });
+    assert.ok(await findAuthorizedActiveBrowserCapture(db, siteA, cam1, new Date()));
+    assert.equal(await findAuthorizedActiveBrowserCapture(db, siteA, cam1, new Date(), true), null);
+    await runtimeA.progressCamera(siteA, cam1);
+    assert.equal(remoteCalls.length, 0, 'No first frame must not recover or launch an owner');
     await uplink.uploadFrame(
       'tok-mgr',
       siteA,
@@ -340,9 +345,8 @@ test('PostgreSQL 5433 CameraBrowserWorkerRuntime dispatches newly registered cam
     );
     await unconfiguredRuntime.onModuleDestroy();
 
-    // 2. Runtime A uses real createBrowserWorkerSupervisor on newly registered cam1 without AI_CONFIGURATION_CAMERA_IDS
-    assert.equal(await runtimeA.tick(), true);
-    await runtimeA.waitForIdle();
+    // 2. An authenticated request drives this camera without any background timer tick.
+    await runtimeA.progressCamera(siteA, cam1);
     assert.equal(runtimeA.activeCount(), 1);
     const [genRow1] = (await db.query(
       `SELECT id, to_jsonb(g)->>'browser_host_id' AS "hostId", revoked_at
