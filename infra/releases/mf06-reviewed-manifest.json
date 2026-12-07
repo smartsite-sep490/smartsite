@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "009b3138972b17c3540b144bf27668ac6a25527e",
+  "releaseCommit": "2f3c21cb7e7c4eb3f2e291908daa2328d99dc02d",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -92,6 +92,10 @@
     {
       "path": "apps/backend/src/config/tracked-runtime-environment.ts",
       "sha256": "7b21509f4edf40a378b206312cfa227414f30630e0422c409cc07a5172c14817"
+    },
+    {
+      "path": "apps/backend/src/configure-app.ts",
+      "sha256": "b61422f2f340389ec6bb4120416bd792ae1625ed89379d8f85e9ebfa70978ff3"
     },
     {
       "path": "apps/backend/src/database/database.module.ts",
@@ -503,7 +507,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-browser-continuous-ingest.service.ts",
-      "sha256": "a5a87027a4b2fbacbd168a7e0fa310a80fc2cf366c04056e529a8b48e03629e3"
+      "sha256": "0b122b6297632cf2ebcb1d4cd0631b5da2bce7db8dfda5f8923fa7a1722d7bee"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-browser-frame-reader.controller.ts",
@@ -602,6 +606,10 @@
       "sha256": "271247e2bb7cd28f04339bb0c40b500a5cf38e0f44bd118fb514b413cde6a687"
     },
     {
+      "path": "apps/backend/src/modules/cameras/camera-preview-websocket.gateway.ts",
+      "sha256": "84de3e4e5766cce75c0e5e7bfacb751ba9d45cb1d010942804ef23cd4334ed4b"
+    },
+    {
       "path": "apps/backend/src/modules/cameras/camera-preview.controller.ts",
       "sha256": "d71bcaafece7530ad8f260547156120525496b2455af5f865d654ae8410b3772"
     },
@@ -655,7 +663,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/cameras.module.ts",
-      "sha256": "841d99c90520ee905483c835ed812af8ae08d68ae4379c63d6be6f9bf525482a"
+      "sha256": "86f0192f515fd243b8ad4965abc8889ae499c9278c8ad6ad38b2006a660c74a0"
     },
     {
       "path": "apps/backend/src/modules/gates/gate-registry.ts",
@@ -1218,6 +1226,10 @@
       "sha256": "4a99769628be337777fc708568929bd0b7981695a8f898151b15288b5183c5cf"
     },
     {
+      "path": "contracts/dist/camera-preview-websocket.js",
+      "sha256": "38b49c1ce11142515c7ac786c1a4fb4c3c327cb96409fad4d9f5618b0fdabc76"
+    },
+    {
       "path": "contracts/dist/camera-preview.js",
       "sha256": "c72d52fa3d56d41f0deddf10c3a8cbeb5fa654a3e573f58ca3a7c6e333ec3373"
     },
@@ -1247,7 +1259,7 @@
     },
     {
       "path": "contracts/dist/index.js",
-      "sha256": "29f3ea22475768107a0503bc8846b6b50e003d57e5d70445899936b0d266f601"
+      "sha256": "f389f2eb92a69ec5cb5da99bdf2f2673c0b8bf6e6c8dc31bf5a8c8af25367811"
     },
     {
       "path": "contracts/dist/leave-notice.js",
@@ -1351,7 +1363,7 @@
     },
     {
       "path": "contracts/package.json",
-      "sha256": "ef57e62443f06fda95bc461638739cb0c403a7a0502ce74a8b086a25fd2afc37"
+      "sha256": "bda871251635133cd3b92d2cb56c2030a3b193ee5f53c7dd99960e2ad0170316"
     },
     {
       "path": "contracts/schemas/v1.1/source-activation-state.json",
@@ -1526,6 +1538,10 @@
       "sha256": "ef41a8a822b54a4d3f10e6d025bfe6eda60c9adbb896f9319ffdbaa54af794e0"
     },
     {
+      "path": "contracts/src/camera-preview-websocket.ts",
+      "sha256": "b6b1241462d3a0d5bf424a352536fd0fafd0bc4e12c37e4fd2eb726188b82051"
+    },
+    {
       "path": "contracts/src/camera-preview.ts",
       "sha256": "e0bb95a6e61dec810115b3450cb5202f268b09cb1f7f4f635797f690f3ead2c0"
     },
@@ -1555,7 +1571,7 @@
     },
     {
       "path": "contracts/src/index.ts",
-      "sha256": "0abf58f044953cb412ca87b0c6024e2bf49ef914952d945a2ae0d2fef81587bd"
+      "sha256": "edd6b3af8467bb29b3383c65f8d34bee00b938381110007ea54fd17fa4289d4c"
     },
     {
       "path": "contracts/src/leave-notice.ts",
@@ -1754,6 +1770,10 @@
     {
       "path": "config/tracked-runtime-environment.js",
       "sha256": "400b01b3e8b31940bbe64f87de7fd931bb9bb111a46345c9851c5a09e09b09c1"
+    },
+    {
+      "path": "configure-app.js",
+      "sha256": "7354ead62235c31c6b4f77676b7df16cc0aab149b9888f6443b46f9967d0fd51"
     },
     {
       "path": "database/database.module.js",
@@ -2165,7 +2185,7 @@
     },
     {
       "path": "modules/cameras/camera-browser-continuous-ingest.service.js",
-      "sha256": "b69648d9e1508f494668148d4915a579b8858b0a772ad85ec6142c87d3776a17"
+      "sha256": "e0137f22b21c2d3f51d0f3c5d8fa3c446e0ed0ca5f47e5c4831eaf7fedd74c08"
     },
     {
       "path": "modules/cameras/camera-browser-frame-reader.controller.js",
@@ -2264,6 +2284,10 @@
       "sha256": "7d7ccd088fa6043736aefd1fc20b543a673446836235bf2039b763bb7b9398a4"
     },
     {
+      "path": "modules/cameras/camera-preview-websocket.gateway.js",
+      "sha256": "afc5d37813dc4af2b76060e48bd1a1b80723315a4400aa92af0a9f225b6910bf"
+    },
+    {
       "path": "modules/cameras/camera-preview.controller.js",
       "sha256": "0bb7403f0bfc4f806addd6aab76aba84983d32de3edfca7dd05b29929674969b"
     },
@@ -2317,7 +2341,7 @@
     },
     {
       "path": "modules/cameras/cameras.module.js",
-      "sha256": "fd50af348c2c78b02da0f068e80720b526a7d39c4b08b7970314d8f0b11265d2"
+      "sha256": "aca9cca09d8cbcbfab444e74d5f347d37673c4774a221c2509d9a228a269712b"
     },
     {
       "path": "modules/gates/gate-registry.js",
@@ -3548,12 +3572,12 @@
       {
         "file": "modules/cameras/cameras.module.ts",
         "method": "<module>",
-        "fileSha256": "841d99c90520ee905483c835ed812af8ae08d68ae4379c63d6be6f9bf525482a",
-        "methodBodySha256": "e82a7a3f852e4afbe4d90372e727491e7e48db6bb208cb113c8aa826a3ba8c65",
+        "fileSha256": "86f0192f515fd243b8ad4965abc8889ae499c9278c8ad6ad38b2006a660c74a0",
+        "methodBodySha256": "27c0057f0afb018d1ad176e550aef1ca6af617979c4edc74b3850d33bdb789b7",
         "classification": "OUTSIDE_MASK",
         "rationale": "PROPOSED: retained/current policy reader or lifecycle/module dependency; verify exact scope, immutable hash/schema/geometry lineage, fail-closed behavior and all writer delegates. Proposed classification: OUTSIDE_MASK",
-        "callerAndOwner": "Candidate 35b2f2c06fe1b547642e807881c58ffb6861bc2a; owning cameras module or explicit migration/MF06 capability owner. Known chain: versioned/legacy controller -> strict policy wrapper -> apply -> insert; canonical Camera config command -> record bundle -> preserve -> insert; retrospective service gate -> retained-subject enqueue. Review source-index supplemental rows and MASK-RELEASE-PACKAGING-AUDIT-20261205.md.",
-        "sourceReviewProvenance": "INDEPENDENTLY_REVIEWED_NEW_DEPENDENCY_OR_DELEGATE"
+        "callerAndOwner": "Preview WebSocket source2f3c21cb: read-only gateway provider registration only; unchanged authority writers/classifications. Independently reviewed by Agy Hydrogen and Neon; owner approved paired source1f928e59/inventory13pin and conditional operational transfer on2026-12-07. Evidence: WS-PREVIEW-OWNER-APPROVAL-20261207.md. Source qualification does not itself activate an epoch or a camera.",
+        "sourceReviewProvenance": "INDEPENDENTLY_REVIEWED_DEPENDENCY_DELTA"
       },
       {
         "file": "modules/safety/alerts/durable-grouping.service.ts",
@@ -4577,7 +4601,7 @@
       }
     ],
     "operationalAcceptance": false,
-    "reviewBasis": "Source-package candidate 23899957533806e779042f655c87a7d17275398c: preserves all175 exact reviewed authority method/file pins and sourceRegistryHash. Updates only the non-writer tracked authentication dependency and adds strict runtime-policy configuration/module dependencies. Root reviewed the coordinated implementation;7focused unit and5real PostgreSQL mixed-profile/fence/grouped-inbox cases pass. Linux reproduction and canonical target release remain separate; no inherited human artifact approval or epoch/camera/model activation. Source-package inventory reviewed and qualified for CI/integration under the existing task authorization. Exact Linux CI is mandatory before integration; runtime/target epoch activation is not granted by this inventory flag. Browser capture session generation dependency change at 361aa3a78c7d27f3fdcca2031d38faaaaa5b812b: three source/compiled-runtime pairs updated after independent Agy Hydrogen review, clock-headroom correction, real supervisor regression and PostgreSQL owner-session expiry checks. Existing175 writer bodies/classifications/source-index and registry are unchanged. New opt-in remains disabled by default. Source-package review does not authorize epoch rollover, runtime activation, model or business-policy changes. Browser worker request-progress dependency update at 296c8704b60fc6854e64f9d5b83d2954e9f09b8c: three source/compiled-runtime pairs reviewed independently; scoped status and stop await lifecycle completion, initial dispatch retains frame freshness, frame uploads remain independent. Existing writer methods/classifications/source index and registry are unchanged. Focused tests and PostgreSQL ownership/reader cases pass; no schema or business policy changes. This source qualification does not activate the candidate epoch or deploy runtime. Webcam continuity source 009b3138972b17c3540b144bf27668ac6a25527e: owner explicitly approved fourteen source/runtime pin updates and integration after CI via PR468-OWNER-SOURCE-APPROVAL-20261207.md. Independent Agy review, frozen checks and Linux compilation reproduced the source/runtime delta. All 175 writer method bodies/classifications and source registry remain unchanged. Source-package qualification only; no epoch activation, runtime/camera promotion, Face, model, DB or permission changes authorized.",
+    "reviewBasis": "Source-package candidate 23899957533806e779042f655c87a7d17275398c: preserves all175 exact reviewed authority method/file pins and sourceRegistryHash. Updates only the non-writer tracked authentication dependency and adds strict runtime-policy configuration/module dependencies. Root reviewed the coordinated implementation;7focused unit and5real PostgreSQL mixed-profile/fence/grouped-inbox cases pass. Linux reproduction and canonical target release remain separate; no inherited human artifact approval or epoch/camera/model activation. Source-package inventory reviewed and qualified for CI/integration under the existing task authorization. Exact Linux CI is mandatory before integration; runtime/target epoch activation is not granted by this inventory flag. Browser capture session generation dependency change at 361aa3a78c7d27f3fdcca2031d38faaaaa5b812b: three source/compiled-runtime pairs updated after independent Agy Hydrogen review, clock-headroom correction, real supervisor regression and PostgreSQL owner-session expiry checks. Existing175 writer bodies/classifications/source-index and registry are unchanged. New opt-in remains disabled by default. Source-package review does not authorize epoch rollover, runtime activation, model or business-policy changes. Browser worker request-progress dependency update at 296c8704b60fc6854e64f9d5b83d2954e9f09b8c: three source/compiled-runtime pairs reviewed independently; scoped status and stop await lifecycle completion, initial dispatch retains frame freshness, frame uploads remain independent. Existing writer methods/classifications/source index and registry are unchanged. Focused tests and PostgreSQL ownership/reader cases pass; no schema or business policy changes. This source qualification does not activate the candidate epoch or deploy runtime. Webcam continuity source 009b3138972b17c3540b144bf27668ac6a25527e: owner explicitly approved fourteen source/runtime pin updates and integration after CI via PR468-OWNER-SOURCE-APPROVAL-20261207.md. Independent Agy review, frozen checks and Linux compilation reproduced the source/runtime delta. All 175 writer method bodies/classifications and source registry remain unchanged. Source-package qualification only; no epoch activation, runtime/camera promotion, Face, model, DB or permission changes authorized. Preview WebSocket proposal at 2f3c21cb7e7c4eb3f2e291908daa2328d99dc02d; only the OUTSIDE_MASK CamerasModule registration may change its normalized module digest. Other inventoried bodies must match exactly. The historical source-index hash remains anchored; sourceIndexDelta records the exact supplemental module change. Bootstrap configure-app source/runtime is additionally pinned because it owns upgrade routing. No operational approval is inherited. Owner approved exact paired WebSocket source1f928e59 / Backend2f3c21cb and13pin inventory after independent reviews and Linux reproduction on2026-12-07. Source-package qualification only; actual CI-green integration and canonical epoch/runtime transfer remain guarded operational steps under the separate recorded conditional owner approval. No new business writer, model, Face, policy, migration or entitlement.",
     "contractRuntimePins": [
       {
         "path": "contracts/dist/access-flow-api.js",
@@ -4644,6 +4668,10 @@
         "sha256": "4a99769628be337777fc708568929bd0b7981695a8f898151b15288b5183c5cf"
       },
       {
+        "path": "contracts/dist/camera-preview-websocket.js",
+        "sha256": "38b49c1ce11142515c7ac786c1a4fb4c3c327cb96409fad4d9f5618b0fdabc76"
+      },
+      {
         "path": "contracts/dist/camera-preview.js",
         "sha256": "c72d52fa3d56d41f0deddf10c3a8cbeb5fa654a3e573f58ca3a7c6e333ec3373"
       },
@@ -4673,7 +4701,7 @@
       },
       {
         "path": "contracts/dist/index.js",
-        "sha256": "29f3ea22475768107a0503bc8846b6b50e003d57e5d70445899936b0d266f601"
+        "sha256": "f389f2eb92a69ec5cb5da99bdf2f2673c0b8bf6e6c8dc31bf5a8c8af25367811"
       },
       {
         "path": "contracts/dist/leave-notice.js",
@@ -4777,7 +4805,7 @@
       },
       {
         "path": "contracts/package.json",
-        "sha256": "ef57e62443f06fda95bc461638739cb0c403a7a0502ce74a8b086a25fd2afc37"
+        "sha256": "bda871251635133cd3b92d2cb56c2030a3b193ee5f53c7dd99960e2ad0170316"
       },
       {
         "path": "contracts/schemas/v1.1/source-activation-state.json",
@@ -4889,15 +4917,32 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "009b3138972b17c3540b144bf27668ac6a25527e",
-      "reviewer": "root; independent Agy Neon and Hydrogen; project owner source approval",
+      "sourceCommit": "2f3c21cb7e7c4eb3f2e291908daa2328d99dc02d",
+      "reviewer": "root; independent Agy Neon and Hydrogen; project owner paired source and conditional release approval",
       "sourcePackageReviewed": true,
       "sourcePackageQualified": true,
-      "reviewEvidenceSha256": "92be190376cf7580711f696ba39f4826cd453d3f53c0ba1ff24b68a023d55981",
+      "reviewEvidenceSha256": "71da07e287224c5f51a2bcefb82115ece4ff7dd5b1a36ed2c1001039ebb2119c",
       "linuxRuntimeReproduced": true,
       "humanArtifactApprovalRecorded": true,
       "epochActivationApproved": false,
       "cameraActivationApproved": false
+    },
+    "sourceIndexDelta": {
+      "baselineSourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",
+      "sourceCommit": "2f3c21cb7e7c4eb3f2e291908daa2328d99dc02d",
+      "rows": [
+        {
+          "file": "modules/cameras/cameras.module.ts",
+          "method": "<module>",
+          "classification": "OUTSIDE_MASK",
+          "before": "e82a7a3f852e4afbe4d90372e727491e7e48db6bb208cb113c8aa826a3ba8c65",
+          "after": "27c0057f0afb018d1ad176e550aef1ca6af617979c4edc74b3850d33bdb789b7",
+          "beforeFile": "841d99c90520ee905483c835ed812af8ae08d68ae4379c63d6be6f9bf525482a",
+          "afterFile": "86f0192f515fd243b8ad4965abc8889ae499c9278c8ad6ad38b2006a660c74a0"
+        }
+      ],
+      "sha256": "86c1d0e2fcccee44aeea986101c10c399e07b3d6622ae0aa7ceebee5a7768954",
+      "classificationsUnchanged": true
     }
   }
 }

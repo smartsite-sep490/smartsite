@@ -241,9 +241,23 @@ export {
   processCameraMediaNdjsonStream,
 } from './camera-media-stream';
 export type {
+  CameraVideoStreamTransport,
+  CameraPreviewWebSocketLike,
+  CameraPreviewWebSocketFactory,
   CameraVideoStreamOptions,
   CameraMediaStreamValidationState,
 } from './camera-media-stream';
+export {
+  MAX_CAMERA_PREVIEW_WS_QUEUE_BYTES,
+  buildCameraPreviewWebSocketUrl,
+  openCameraPreviewWebSocketStream,
+  streamCameraVideoViaWebSocket,
+} from './camera-preview-websocket-stream';
+export type {
+  OpenCameraPreviewWebSocketStreamOptions,
+  OpenedCameraPreviewWebSocketStream,
+  StreamCameraVideoViaWebSocketOptions,
+} from './camera-preview-websocket-stream';
 
 export { isShiftStarted } from '@smartsite/contracts/management';
 export type {

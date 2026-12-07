@@ -76,7 +76,9 @@ async function decodeMediaImage(frame: CameraMediaFrame): Promise<HTMLImageEleme
 }
 
 /**
- * Hook for consuming authenticated raw NDJSON camera media stream for a single selected LIVE camera.
+ * Hook for consuming authenticated live camera media streams for a single selected LIVE camera.
+ * Opt-in overlay streams (v1/v2) use native WebSocket transport (`transport: 'websocket'`) with
+ * no automatic HTTP fallback; legacy raw-only callers preserve the default HTTP NDJSON stream.
  *
  * Strict constraints & protections:
  * - Only enabled for ONE selected LIVE camera (requires cameraExternalId for readiness).
@@ -924,6 +926,7 @@ export function useScopedCameraMedia({
         now,
         ...(requestedMetadataVersion !== undefined
           ? {
+              transport: 'websocket' as const,
               overlayMetadataVersion: requestedMetadataVersion,
               ...(requestedMetadataVersion === 2 ? { onOverlayV2Metadata } : { onOverlayMetadata }),
             }

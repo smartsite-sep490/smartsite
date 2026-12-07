@@ -8,6 +8,7 @@ import { CameraBrowserContinuousIngestService } from './camera-browser-continuou
 import { CameraBrowserWorkerRuntime } from './camera-browser-worker-runtime.js';
 import { CameraPreviewController } from './camera-preview.controller.js';
 import { CameraPreviewService } from './camera-preview.service.js';
+import { CameraPreviewWebSocketGateway } from './camera-preview-websocket.gateway.js';
 import { DatabaseModule } from '../../database/database.module.js';
 import { SitesModule } from '../sites/sites.module.js';
 import { ZonesModule } from '../zones/zones.module.js';
@@ -49,6 +50,7 @@ import { CameraApplicationStatusService } from './camera-application-status.serv
     CameraBrowserWorkerRuntime,
     CameraPpePolicyRuntime,
     CameraPreviewService,
+    CameraPreviewWebSocketGateway,
     CameraApplicationStatusService,
     { provide: CAMERA_CONFIGURATION_IMAGE_FETCH, useFactory: () => globalThis.fetch },
     CameraConfigurationService,

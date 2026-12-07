@@ -223,6 +223,7 @@ export * from './camera-policy-configuration-bundle.js';
 export * from './camera-policy-configuration-bundle-v21.js';
 
 export * from './camera-preview.js';
+export * from './camera-preview-websocket.js';
 export * from './camera-observation-zones.js';
 
 export * from './gates-api.js';
