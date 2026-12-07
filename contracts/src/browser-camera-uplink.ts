@@ -492,6 +492,10 @@ export const BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS = 33;
 export const BROWSER_CAMERA_CONTINUOUS_TARGET_INTERVAL_MS = 33;
 export const BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT = 3;
 export const BROWSER_CAMERA_CONTINUOUS_LEASE_RENEW_INTERVAL_MS = 1_200;
+export const BROWSER_CAMERA_CONTINUOUS_REAUTH_SUBPROTOCOL =
+  'smartsite.browser-camera.reauth.v1' as const;
+/** Minimum shared cooldown between in-band reauthentication handoffs per continuous socket. */
+export const BROWSER_CAMERA_CONTINUOUS_REAUTH_MIN_INTERVAL_MS = 1_000;
 
 export const BROWSER_CAMERA_CONTINUOUS_ERROR_CODES = [
   'UNAUTHORIZED',
@@ -531,6 +535,13 @@ export interface BrowserCameraContinuousAuthMessage {
   token: string;
 }
 
+export interface BrowserCameraContinuousReauthMessage {
+  type: 'reauth';
+  v: typeof BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION;
+  requestId: string;
+  token: string;
+}
+
 export type BrowserCameraContinuousServerMessage =
   | {
       type: 'ready';
@@ -539,6 +550,7 @@ export type BrowserCameraContinuousServerMessage =
       maxFrameBytes: number;
       targetIntervalMs: number;
       maxInFlight?: number;
+      supportsReauth?: true;
     }
   | {
       type: 'ack';
@@ -546,6 +558,11 @@ export type BrowserCameraContinuousServerMessage =
       sequence: number;
       receivedAt: string;
       recommendedIntervalMs: number;
+    }
+  | {
+      type: 'reauth_ack';
+      v: typeof BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION;
+      requestId: string;
     }
   | {
       type: 'error';
@@ -795,6 +812,14 @@ export function decodeContinuousBrowserFrame(payload: Uint8Array): DecodedContin
   return { header, jpegBytes };
 }
 
+function parseContinuousAuthToken(value: unknown, label: string): string {
+  check(
+    typeof value === 'string' && value.length >= 1 && value.length <= 4_096 && !/\s/.test(value),
+    `${label} token is invalid`,
+  );
+  return value;
+}
+
 export function parseBrowserContinuousAuthMessage(
   raw: string | Uint8Array,
 ): BrowserCameraContinuousAuthMessage {
@@ -809,17 +834,32 @@ export function parseBrowserContinuousAuthMessage(
     obj.v === BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
     'Unsupported continuous browser auth message version',
   );
-  check(
-    typeof obj.token === 'string' &&
-      obj.token.length >= 1 &&
-      obj.token.length <= 4_096 &&
-      !/\s/.test(obj.token),
-    'Continuous browser auth token is invalid',
-  );
   return {
     type: 'auth',
     v: BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
-    token: obj.token,
+    token: parseContinuousAuthToken(obj.token, 'Continuous browser auth'),
+  };
+}
+
+export function parseBrowserContinuousReauthMessage(
+  raw: string | Uint8Array,
+): BrowserCameraContinuousReauthMessage {
+  const obj = decodeStrictJsonObject(
+    raw,
+    BROWSER_CAMERA_CONTINUOUS_MAX_CONTROL_BYTES,
+    'Continuous browser reauth message',
+  );
+  assertOnlyKeys(obj, ['type', 'v', 'requestId', 'token'], 'Continuous browser reauth message');
+  check(obj.type === 'reauth', 'Continuous browser reauth message type must be reauth');
+  check(
+    obj.v === BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+    'Unsupported continuous browser reauth message version',
+  );
+  return {
+    type: 'reauth',
+    v: BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+    requestId: parseUuid(obj.requestId, 'requestId'),
+    token: parseContinuousAuthToken(obj.token, 'Continuous browser reauth'),
   };
 }
 
@@ -838,7 +878,15 @@ export function parseBrowserContinuousServerMessage(
   if (obj.type === 'ready') {
     assertOnlyKeys(
       obj,
-      ['type', 'v', 'leaseId', 'maxFrameBytes', 'targetIntervalMs', 'maxInFlight'],
+      [
+        'type',
+        'v',
+        'leaseId',
+        'maxFrameBytes',
+        'targetIntervalMs',
+        'maxInFlight',
+        'supportsReauth',
+      ],
       'Continuous browser ready message',
     );
     const result: Extract<BrowserCameraContinuousServerMessage, { type: 'ready' }> = {
@@ -866,6 +914,10 @@ export function parseBrowserContinuousServerMessage(
         'maxInFlight',
       );
     }
+    if (obj.supportsReauth !== undefined) {
+      check(obj.supportsReauth === true, 'supportsReauth must be true when present');
+      result.supportsReauth = true;
+    }
     return result;
   }
   if (obj.type === 'ack') {
@@ -885,6 +937,14 @@ export function parseBrowserContinuousServerMessage(
         BROWSER_CAMERA_UPLINK_MAX_INTERVAL_MS,
         'recommendedIntervalMs',
       ),
+    };
+  }
+  if (obj.type === 'reauth_ack') {
+    assertOnlyKeys(obj, ['type', 'v', 'requestId'], 'Continuous browser reauth_ack message');
+    return {
+      type: 'reauth_ack',
+      v: BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+      requestId: parseUuid(obj.requestId, 'requestId'),
     };
   }
   if (obj.type === 'error') {

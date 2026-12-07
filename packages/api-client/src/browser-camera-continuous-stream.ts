@@ -1,7 +1,9 @@
 import {
   BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
   BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT,
+  BROWSER_CAMERA_CONTINUOUS_REAUTH_SUBPROTOCOL,
   encodeContinuousBrowserFrame,
+  parseBrowserContinuousReauthMessage,
   parseBrowserContinuousServerMessage,
   type BrowserCameraContinuousErrorCode,
   type BrowserCameraContinuousServerMessage,
@@ -15,6 +17,10 @@ export type BrowserCameraContinuousReadyMessage = Extract<
 export type BrowserCameraContinuousAckMessage = Extract<
   BrowserCameraContinuousServerMessage,
   { type: 'ack' }
+>;
+export type BrowserCameraContinuousReauthAckMessage = Extract<
+  BrowserCameraContinuousServerMessage,
+  { type: 'reauth_ack' }
 >;
 
 export type BrowserCameraContinuousStreamErrorCode =
@@ -45,6 +51,7 @@ export interface BrowserCameraContinuousWebSocketLike {
 
 export type BrowserCameraContinuousWebSocketFactory = (
   url: string,
+  subprotocol?: string,
 ) => BrowserCameraContinuousWebSocketLike;
 
 export interface OpenBrowserCameraContinuousStreamOptions {
@@ -68,6 +75,7 @@ export interface BrowserCameraContinuousStreamSession {
     frame: Omit<BrowserCameraUplinkFrameUpload, 'leaseId'>,
     signal?: AbortSignal,
   ): Promise<BrowserCameraContinuousAckMessage>;
+  reauth?(token: string, signal?: AbortSignal): Promise<void>;
   close(): void;
 }
 
@@ -119,14 +127,19 @@ export function buildBrowserCameraContinuousStreamUrl(
   return parsed.href;
 }
 
-function defaultWebSocketFactory(url: string): BrowserCameraContinuousWebSocketLike {
+function defaultWebSocketFactory(
+  url: string,
+  subprotocol?: string,
+): BrowserCameraContinuousWebSocketLike {
   if (typeof WebSocket !== 'function') {
     throw new BrowserCameraContinuousStreamError(
       'UNSUPPORTED',
       'WebSocket is unavailable in this runtime',
     );
   }
-  return new WebSocket(url) as unknown as BrowserCameraContinuousWebSocketLike;
+  return (subprotocol !== undefined
+    ? new WebSocket(url, subprotocol)
+    : new WebSocket(url)) as unknown as BrowserCameraContinuousWebSocketLike;
 }
 
 /** Server control frames MUST be UTF-8 text frames per canonical contract. */
@@ -155,7 +168,7 @@ export async function openBrowserCameraContinuousStream({
   const wsUrl = buildBrowserCameraContinuousStreamUrl(apiUrl, siteId, cameraId, leaseId);
   let socket: BrowserCameraContinuousWebSocketLike;
   try {
-    socket = webSocketFactory(wsUrl);
+    socket = webSocketFactory(wsUrl, BROWSER_CAMERA_CONTINUOUS_REAUTH_SUBPROTOCOL);
   } catch (err) {
     if (err instanceof BrowserCameraContinuousStreamError) throw err;
     throw new BrowserCameraContinuousStreamError(
@@ -174,7 +187,20 @@ export async function openBrowserCameraContinuousStream({
     cleanup: () => void;
   }> = [];
 
+  let pendingReauth: {
+    requestId: string;
+    resolve: () => void;
+    reject: (err: BrowserCameraContinuousStreamError) => void;
+    cleanup: () => void;
+  } | null = null;
+
   const failPending = (err: BrowserCameraContinuousStreamError) => {
+    if (pendingReauth) {
+      const activeReauth = pendingReauth;
+      pendingReauth = null;
+      activeReauth.cleanup();
+      activeReauth.reject(err);
+    }
     if (pendingAcks.length === 0) return;
     const queued = pendingAcks.splice(0, pendingAcks.length);
     for (const active of queued) {
@@ -266,6 +292,26 @@ export async function openBrowserCameraContinuousStream({
       pendingAcks.shift();
       head.cleanup();
       head.resolve(parsed);
+      return;
+    }
+    if (parsed.type === 'reauth_ack') {
+      if (
+        !pendingReauth ||
+        parsed.requestId.toLowerCase() !== pendingReauth.requestId.toLowerCase()
+      ) {
+        closeSocket(
+          new BrowserCameraContinuousStreamError(
+            'INVALID_RESPONSE',
+            'Unexpected or mismatched continuous ingest reauthentication ack',
+          ),
+          true,
+        );
+        return;
+      }
+      const activeReauth = pendingReauth;
+      pendingReauth = null;
+      activeReauth.cleanup();
+      activeReauth.resolve();
     }
   };
 
@@ -516,6 +562,109 @@ export async function openBrowserCameraContinuousStream({
             new BrowserCameraContinuousStreamError(
               'NETWORK_ERROR',
               'Failed to send continuous ingest frame',
+            ),
+            true,
+          );
+        }
+      });
+    },
+    reauth(nextToken, reauthSignal) {
+      if (isClosed || socket.readyState !== WS_OPEN) {
+        return Promise.reject(
+          lastCloseError ??
+            new BrowserCameraContinuousStreamError('CLOSED', 'Continuous ingest stream is closed'),
+        );
+      }
+      if (ready.supportsReauth !== true) {
+        return Promise.reject(
+          new BrowserCameraContinuousStreamError(
+            'UNSUPPORTED',
+            'Continuous ingest server does not support in-band reauthentication',
+          ),
+        );
+      }
+      if (pendingReauth !== null) {
+        return Promise.reject(
+          new BrowserCameraContinuousStreamError(
+            'RATE_LIMITED',
+            'A continuous ingest reauthentication is already in flight',
+          ),
+        );
+      }
+      if (reauthSignal?.aborted) {
+        return Promise.reject(
+          new BrowserCameraContinuousStreamError(
+            'CLOSED',
+            'Continuous ingest reauthentication aborted',
+          ),
+        );
+      }
+      if (typeof globalThis.crypto?.randomUUID !== 'function') {
+        return Promise.reject(
+          new BrowserCameraContinuousStreamError(
+            'UNSUPPORTED',
+            'crypto.randomUUID is unavailable for continuous ingest reauthentication',
+          ),
+        );
+      }
+
+      const requestId = globalThis.crypto.randomUUID();
+      const encoded = JSON.stringify({
+        type: 'reauth',
+        v: BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+        requestId,
+        token: nextToken,
+      });
+      try {
+        parseBrowserContinuousReauthMessage(encoded);
+      } catch {
+        return Promise.reject(
+          new BrowserCameraContinuousStreamError(
+            'UNAUTHORIZED',
+            'Continuous ingest reauthentication token is invalid',
+          ),
+        );
+      }
+
+      return new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          closeSocket(
+            new BrowserCameraContinuousStreamError(
+              'CONTINUOUS_INGEST_UNAVAILABLE',
+              'Timed out waiting for continuous ingest reauthentication ack',
+            ),
+            true,
+          );
+        }, handshakeTimeoutMs);
+
+        const onReauthAbort = () => {
+          closeSocket(
+            new BrowserCameraContinuousStreamError(
+              'CLOSED',
+              'Continuous ingest reauthentication aborted',
+            ),
+            false,
+          );
+        };
+        reauthSignal?.addEventListener('abort', onReauthAbort, { once: true });
+
+        pendingReauth = {
+          requestId,
+          resolve,
+          reject,
+          cleanup: () => {
+            clearTimeout(timer);
+            reauthSignal?.removeEventListener('abort', onReauthAbort);
+          },
+        };
+
+        try {
+          socket.send(encoded);
+        } catch {
+          closeSocket(
+            new BrowserCameraContinuousStreamError(
+              'NETWORK_ERROR',
+              'Failed to send continuous ingest reauthentication message',
             ),
             true,
           );

@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { decodeContinuousBrowserFrame } from '@smartsite/contracts/browser-camera-uplink';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  BROWSER_CAMERA_CONTINUOUS_REAUTH_SUBPROTOCOL,
+  decodeContinuousBrowserFrame,
+} from '@smartsite/contracts/browser-camera-uplink';
 import {
   BrowserCameraContinuousStreamError,
   buildBrowserCameraContinuousStreamUrl,
@@ -456,5 +459,356 @@ describe('browserCameraContinuousStream', () => {
     await expect(o1).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
     await expect(o2).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
     expect(oooSession.closed).toBe(true);
+  });
+
+  describe('in-band session reauthentication', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function openSession(options?: {
+      supportsReauth?: boolean;
+      maxInFlight?: number;
+      handshakeTimeoutMs?: number;
+      onClose?: (err: BrowserCameraContinuousStreamError) => void;
+    }) {
+      let socket: FakeWebSocket | null = null;
+      const openPromise = openBrowserCameraContinuousStream({
+        apiUrl: 'https://api.smartsite.test',
+        token: 'initial-jwt',
+        siteId: SITE_ID,
+        cameraId: CAMERA_ID,
+        leaseId: LEASE_ID,
+        handshakeTimeoutMs: options?.handshakeTimeoutMs,
+        onClose: options?.onClose,
+        webSocketFactory: (url) => {
+          socket = new FakeWebSocket(url);
+          return socket;
+        },
+      });
+      socket!.emit('open');
+      socket!.emit('message', {
+        data: JSON.stringify({
+          type: 'ready',
+          v: 1,
+          leaseId: LEASE_ID,
+          maxFrameBytes: 130_000,
+          targetIntervalMs: 33,
+          ...(options?.maxInFlight !== undefined ? { maxInFlight: options.maxInFlight } : {}),
+          ...(options?.supportsReauth ? { supportsReauth: true } : {}),
+        }),
+      });
+      const session = await openPromise;
+      return { session, socket: socket! };
+    }
+
+    it('sends correlated UUID reauth and preserves pending frame ACK queue regardless of ACK ordering', async () => {
+      const { session, socket } = await openSession({ supportsReauth: true, maxInFlight: 3 });
+
+      const f1 = session.sendFrame({
+        sequence: 1,
+        capturedAt: '2026-12-07T11:00:00.000Z',
+        width: 320,
+        height: 240,
+        jpegBytes: SAMPLE_JPEG,
+      });
+
+      expect(typeof session.reauth).toBe('function');
+      const r1 = session.reauth!('rotated-jwt-1');
+      const f2 = session.sendFrame({
+        sequence: 2,
+        capturedAt: '2026-12-07T11:00:00.033Z',
+        width: 320,
+        height: 240,
+        jpegBytes: SAMPLE_JPEG,
+      });
+
+      const reauthFrame = JSON.parse(socket.sent[2] as string) as {
+        type: string;
+        v: number;
+        requestId: string;
+        token: string;
+      };
+      expect(reauthFrame.type).toBe('reauth');
+      expect(reauthFrame.v).toBe(1);
+      expect(reauthFrame.token).toBe('rotated-jwt-1');
+      expect(reauthFrame.requestId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+      );
+
+      // Reauth ACK arrives BEFORE pending binary frame ACKs -> both queues resolve cleanly
+      socket.emit('message', {
+        data: JSON.stringify({ type: 'reauth_ack', v: 1, requestId: reauthFrame.requestId }),
+      });
+      await expect(r1).resolves.toBeUndefined();
+
+      socket.emit('message', {
+        data: JSON.stringify({
+          type: 'ack',
+          v: 1,
+          sequence: 1,
+          receivedAt: '2026-12-07T11:00:00.050Z',
+          recommendedIntervalMs: 33,
+        }),
+      });
+      socket.emit('message', {
+        data: JSON.stringify({
+          type: 'ack',
+          v: 1,
+          sequence: 2,
+          receivedAt: '2026-12-07T11:00:00.060Z',
+          recommendedIntervalMs: 33,
+        }),
+      });
+      expect((await f1).sequence).toBe(1);
+      expect((await f2).sequence).toBe(2);
+
+      // Second sequential reauth uses a fresh requestId; binary frame ACK arrives BEFORE reauth_ack
+      const f3 = session.sendFrame({
+        sequence: 3,
+        capturedAt: '2026-12-07T11:00:00.066Z',
+        width: 320,
+        height: 240,
+        jpegBytes: SAMPLE_JPEG,
+      });
+      const r2 = session.reauth!('rotated-jwt-2');
+      const reauthFrame2 = JSON.parse(socket.sent[5] as string) as { requestId: string };
+      expect(reauthFrame2.requestId).not.toBe(reauthFrame.requestId);
+
+      socket.emit('message', {
+        data: JSON.stringify({
+          type: 'ack',
+          v: 1,
+          sequence: 3,
+          receivedAt: '2026-12-07T11:00:00.090Z',
+          recommendedIntervalMs: 33,
+        }),
+      });
+      socket.emit('message', {
+        data: JSON.stringify({ type: 'reauth_ack', v: 1, requestId: reauthFrame2.requestId }),
+      });
+      expect((await f3).sequence).toBe(3);
+      await expect(r2).resolves.toBeUndefined();
+      expect(session.closed).toBe(false);
+    });
+
+    it('rejects overlapping reauth safely and keeps unsupported legacy servers untouched', async () => {
+      const { session, socket } = await openSession({ supportsReauth: true });
+
+      const first = session.reauth!('jwt-one');
+      await expect(session.reauth!('jwt-two')).rejects.toMatchObject({ code: 'RATE_LIMITED' });
+      expect(socket.sent).toHaveLength(2); // initial auth + 1 reauth only
+      expect(session.closed).toBe(false);
+
+      const firstReq = JSON.parse(socket.sent[1] as string) as { requestId: string };
+      socket.emit('message', {
+        data: JSON.stringify({ type: 'reauth_ack', v: 1, requestId: firstReq.requestId }),
+      });
+      await expect(first).resolves.toBeUndefined();
+
+      // Legacy server without supportsReauth -> rejects UNSUPPORTED and sends nothing on wire
+      const legacy = await openSession({ supportsReauth: false });
+      await expect(legacy.session.reauth!('jwt-legacy')).rejects.toMatchObject({
+        code: 'UNSUPPORTED',
+      });
+      expect(legacy.socket.sent).toHaveLength(1);
+      expect(legacy.session.closed).toBe(false);
+
+      const framePromise = legacy.session.sendFrame({
+        sequence: 1,
+        capturedAt: '2026-12-07T11:00:00.000Z',
+        width: 320,
+        height: 240,
+        jpegBytes: SAMPLE_JPEG,
+      });
+      legacy.socket.emit('message', {
+        data: JSON.stringify({
+          type: 'ack',
+          v: 1,
+          sequence: 1,
+          receivedAt: '2026-12-07T11:00:00.020Z',
+          recommendedIntervalMs: 33,
+        }),
+      });
+      expect((await framePromise).sequence).toBe(1);
+    });
+
+    it('fails closed on mismatched or unsolicited reauth_ack and invalid tokens', async () => {
+      const closedErrors: BrowserCameraContinuousStreamError[] = [];
+      const { session, socket } = await openSession({
+        supportsReauth: true,
+        onClose: (err) => closedErrors.push(err),
+      });
+
+      // Invalid token fails cleanly before sending without closing the socket
+      await expect(session.reauth!('bad token')).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+      expect(socket.sent).toHaveLength(1);
+      expect(session.closed).toBe(false);
+
+      // Mismatched reauth_ack requestId fails closed and rejects pending frame
+      const pendingFrame = session.sendFrame({
+        sequence: 1,
+        capturedAt: '2026-12-07T11:00:00.000Z',
+        width: 320,
+        height: 240,
+        jpegBytes: SAMPLE_JPEG,
+      });
+      const pendingReauth = session.reauth!('valid-jwt');
+      socket.emit('message', {
+        data: JSON.stringify({
+          type: 'reauth_ack',
+          v: 1,
+          requestId: '99999999-9999-4999-8999-999999999999',
+        }),
+      });
+      await expect(pendingReauth).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+      await expect(pendingFrame).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+      expect(session.closed).toBe(true);
+      expect(closedErrors[0]?.code).toBe('INVALID_RESPONSE');
+
+      // Unsolicited reauth_ack when no reauth is pending also fails closed
+      const unsolicitedErrors: BrowserCameraContinuousStreamError[] = [];
+      const unsolicited = await openSession({
+        supportsReauth: true,
+        onClose: (err) => unsolicitedErrors.push(err),
+      });
+      unsolicited.socket.emit('message', {
+        data: JSON.stringify({
+          type: 'reauth_ack',
+          v: 1,
+          requestId: '99999999-9999-4999-8999-999999999999',
+        }),
+      });
+      expect(unsolicited.session.closed).toBe(true);
+      expect(unsolicitedErrors[0]?.code).toBe('INVALID_RESPONSE');
+    });
+
+    it('closes on reauth timeout/abort/server error so late ACKs cannot validate another attempt', async () => {
+      vi.useFakeTimers();
+
+      const timeoutClosed: BrowserCameraContinuousStreamError[] = [];
+      const timed = await openSession({
+        supportsReauth: true,
+        handshakeTimeoutMs: 500,
+        onClose: (err) => timeoutClosed.push(err),
+      });
+      const pendingFrame = timed.session.sendFrame({
+        sequence: 1,
+        capturedAt: '2026-12-07T11:00:00.000Z',
+        width: 320,
+        height: 240,
+        jpegBytes: SAMPLE_JPEG,
+      });
+      const timedReauth = timed.session.reauth!('rotated-timeout');
+      const sentReq = JSON.parse(timed.socket.sent[2] as string) as { requestId: string };
+
+      const reauthRejection = expect(timedReauth).rejects.toMatchObject({
+        code: 'CONTINUOUS_INGEST_UNAVAILABLE',
+      });
+      const frameRejection = expect(pendingFrame).rejects.toMatchObject({
+        code: 'CONTINUOUS_INGEST_UNAVAILABLE',
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      await reauthRejection;
+      await frameRejection;
+      expect(timed.session.closed).toBe(true);
+      expect(timeoutClosed[0]?.code).toBe('CONTINUOUS_INGEST_UNAVAILABLE');
+
+      // Late reauth_ack after timeout is ignored cleanly
+      timed.socket.emit('message', {
+        data: JSON.stringify({ type: 'reauth_ack', v: 1, requestId: sentReq.requestId }),
+      });
+
+      // Pre-aborted AbortSignal does not close socket; post-send abort closes socket
+      const aborted = await openSession({ supportsReauth: true });
+      const preController = new AbortController();
+      preController.abort();
+      await expect(aborted.session.reauth!('jwt-pre', preController.signal)).rejects.toMatchObject({
+        code: 'CLOSED',
+      });
+      expect(aborted.socket.sent).toHaveLength(1);
+      expect(aborted.session.closed).toBe(false);
+
+      const postController = new AbortController();
+      const postPromise = aborted.session.reauth!('jwt-post', postController.signal);
+      postController.abort();
+      await expect(postPromise).rejects.toMatchObject({ code: 'CLOSED' });
+      expect(aborted.session.closed).toBe(true);
+
+      // Server error / close mid-reauth propagates exact error code
+      const serverErr = await openSession({ supportsReauth: true });
+      const rErr = serverErr.session.reauth!('jwt-revoked');
+      serverErr.socket.emit('message', {
+        data: JSON.stringify({ type: 'error', v: 1, code: 'UNAUTHORIZED', message: 'expired' }),
+      });
+      await expect(rErr).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+      expect(serverErr.session.closed).toBe(true);
+    });
+
+    it('requests public WS reauth subprotocol via factory without altering auth/URL and keeps old-server ready usable', async () => {
+      let seenUrl: string | null = null;
+      let seenSubprotocol: string | undefined;
+      let socket: FakeWebSocket | null = null;
+      const openPromise = openBrowserCameraContinuousStream({
+        apiUrl: 'https://api.smartsite.test',
+        token: 'secret-legacy-jwt',
+        siteId: SITE_ID,
+        cameraId: CAMERA_ID,
+        leaseId: LEASE_ID,
+        webSocketFactory: (url, subprotocol) => {
+          seenUrl = url;
+          seenSubprotocol = subprotocol;
+          socket = new FakeWebSocket(url);
+          return socket;
+        },
+      });
+
+      expect(seenSubprotocol).toBe(BROWSER_CAMERA_CONTINUOUS_REAUTH_SUBPROTOCOL);
+      expect(seenSubprotocol).toBe('smartsite.browser-camera.reauth.v1');
+      expect(seenUrl).not.toBeNull();
+      expect(seenUrl!).not.toContain('?');
+      expect(seenUrl!).not.toContain('#');
+      expect(seenUrl!).not.toContain('secret-legacy-jwt');
+
+      socket!.emit('open');
+      expect(socket!.sent).toEqual([
+        JSON.stringify({ type: 'auth', v: 1, token: 'secret-legacy-jwt' }),
+      ]);
+      expect(Object.keys(JSON.parse(socket!.sent[0] as string))).toEqual(['type', 'v', 'token']);
+
+      // Old server ignores subprotocol / replies with legacy ready omitting supportsReauth
+      socket!.emit('message', {
+        data: JSON.stringify({
+          type: 'ready',
+          v: 1,
+          leaseId: LEASE_ID,
+          maxFrameBytes: 130_000,
+          targetIntervalMs: 33,
+        }),
+      });
+      const session = await openPromise;
+      expect(session.ready.supportsReauth).toBeUndefined();
+      await expect(session.reauth!('rotated-jwt')).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+      expect(socket!.sent).toHaveLength(1);
+      expect(session.closed).toBe(false);
+
+      const framePromise = session.sendFrame({
+        sequence: 1,
+        capturedAt: '2026-12-07T11:10:00.000Z',
+        width: 320,
+        height: 240,
+        jpegBytes: SAMPLE_JPEG,
+      });
+      socket!.emit('message', {
+        data: JSON.stringify({
+          type: 'ack',
+          v: 1,
+          sequence: 1,
+          receivedAt: '2026-12-07T11:10:00.020Z',
+          recommendedIntervalMs: 33,
+        }),
+      });
+      expect((await framePromise).sequence).toBe(1);
+    });
   });
 });

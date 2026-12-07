@@ -10,6 +10,7 @@ import {
 import {
   BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT,
   BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
+  BROWSER_CAMERA_CONTINUOUS_REAUTH_MIN_INTERVAL_MS,
   BROWSER_CAMERA_UPLINK_DEFAULT_INTERVAL_MS,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_FRAME_BYTES,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_HEIGHT,
@@ -48,6 +49,15 @@ export type BrowserCameraFrameEncoder = (
   video: HTMLVideoElement,
   limits: { maxWidth: number; maxHeight: number; maxBytes: number },
 ) => Promise<EncodedBrowserFrame>;
+
+function getSessionReauth(
+  session: BrowserCameraContinuousStreamSession,
+): ((token: string, signal?: AbortSignal) => Promise<void>) | null {
+  if (session.ready.supportsReauth !== true || typeof session.reauth !== 'function') {
+    return null;
+  }
+  return session.reauth.bind(session);
+}
 
 export interface UseBrowserCameraUplinkOptions {
   apiUrl: string;
@@ -128,6 +138,12 @@ export function useBrowserCameraUplink({
   const wssSessionAbortRef = useRef<AbortController | null>(null);
   const continuousTransportEpochRef = useRef(0);
   const rotateContinuousTransportTokenRef = useRef<((nextToken: string) => void) | null>(null);
+  const reauthInFlightRef = useRef(false);
+  const reauthAttemptTokenRef = useRef<string | null>(null);
+  const reauthQueuedTokenRef = useRef<string | null>(null);
+  const reauthAbortRef = useRef<AbortController | null>(null);
+  const reauthCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastReauthCompletedMsRef = useRef<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const generationRef = useRef(0);
   const startingRef = useRef(false);
@@ -202,11 +218,35 @@ export function useBrowserCameraUplink({
       mediaDevices?.removeEventListener?.('devicechange', refreshDevices);
     };
   }, [supported, canWrite, cameraInactive]);
+  const setQueuedReauthToken = (next: string | null) => {
+    reauthQueuedTokenRef.current = next;
+  };
+
+  const clearInBandReauth = useCallback(() => {
+    if (reauthCooldownTimerRef.current !== null) {
+      clearTimeout(reauthCooldownTimerRef.current);
+      reauthCooldownTimerRef.current = null;
+    }
+    reauthAbortRef.current?.abort();
+    reauthAbortRef.current = null;
+    reauthInFlightRef.current = false;
+    reauthAttemptTokenRef.current = null;
+    reauthQueuedTokenRef.current = null;
+    lastReauthCompletedMsRef.current = null;
+  }, []);
+
+  const consumeQueuedReauthToken = (): string | null => {
+    const queued = reauthQueuedTokenRef.current;
+    reauthQueuedTokenRef.current = null;
+    return queued;
+  };
+
   const clearTimerAndAbort = useCallback(() => {
     httpFallbackEpochRef.current += 1;
     continuousTransportEpochRef.current += 1;
     httpFallbackActiveRef.current = false;
     rotateContinuousTransportTokenRef.current = null;
+    clearInBandReauth();
     if (timerRef.current !== null) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
@@ -233,7 +273,7 @@ export function useBrowserCameraUplink({
     abortRef.current?.abort();
     abortRef.current = null;
     inFlightRef.current = false;
-  }, []);
+  }, [clearInBandReauth]);
 
   const releaseLocalMedia = useCallback(() => {
     const currentStream = streamRef.current;
@@ -856,6 +896,7 @@ export function useBrowserCameraUplink({
         }
         wssSessionAbortRef.current?.abort();
         wssSessionAbortRef.current = null;
+        clearInBandReauth();
         if (continuousStreamRef.current) {
           const oldStream = continuousStreamRef.current;
           continuousStreamRef.current = null;
@@ -920,6 +961,7 @@ export function useBrowserCameraUplink({
         }
         if (err instanceof BrowserCameraContinuousStreamError) {
           if (err.code === 'FORBIDDEN' || err.code === 'REVOKED') {
+            clearInBandReauth();
             const latestToken = tokenRef.current;
             const isStaleTokenClose =
               options.attemptToken !== undefined &&
@@ -950,6 +992,7 @@ export function useBrowserCameraUplink({
             return;
           }
           if (err.code === 'UNAUTHORIZED') {
+            clearInBandReauth();
             const attemptToken = options.attemptToken ?? tokenRef.current;
             if (options.activeSession) {
               if (continuousStreamRef.current === options.activeSession) {
@@ -1012,6 +1055,7 @@ export function useBrowserCameraUplink({
         }
         if (options.activeSession) {
           if (continuousStreamRef.current === options.activeSession) {
+            clearInBandReauth();
             continuousStreamRef.current = null;
             continuousStreamTokenRef.current = null;
           }
@@ -1025,11 +1069,32 @@ export function useBrowserCameraUplink({
           (err instanceof BrowserCameraContinuousStreamError
             ? err.code === 'CONTINUOUS_INGEST_UNAVAILABLE' ||
               err.code === 'NETWORK_ERROR' ||
-              err.code === 'UNAVAILABLE'
+              err.code === 'UNAVAILABLE' ||
+              err.code === 'RATE_LIMITED'
             : true)
         ) {
           scheduleUpgradeRetry(options.retryAttempt);
         }
+      };
+
+      const resolveActiveAttemptToken = (
+        activeSession: BrowserCameraContinuousStreamSession | null,
+        fallbackToken: string,
+        closeCode: BrowserCameraContinuousStreamError['code'],
+      ) => {
+        if (activeSession !== null && continuousStreamRef.current === activeSession) {
+          if (
+            (closeCode === 'REVOKED' || closeCode === 'FORBIDDEN') &&
+            reauthInFlightRef.current &&
+            reauthAttemptTokenRef.current
+          ) {
+            return reauthAttemptTokenRef.current;
+          }
+          if (continuousStreamTokenRef.current) {
+            return continuousStreamTokenRef.current;
+          }
+        }
+        return fallbackToken;
       };
 
       const makeRemoteCloseHandler = (
@@ -1048,6 +1113,14 @@ export function useBrowserCameraUplink({
           ) {
             return;
           }
+          const effectiveAttemptToken = resolveActiveAttemptToken(
+            activeSession,
+            attemptToken,
+            closeErr.code,
+          );
+          if (activeSession !== null && continuousStreamRef.current === activeSession) {
+            clearInBandReauth();
+          }
           if (continuousLoopTimerRef.current !== null) {
             clearTimeout(continuousLoopTimerRef.current);
             continuousLoopTimerRef.current = null;
@@ -1055,7 +1128,7 @@ export function useBrowserCameraUplink({
           void handleContinuousStreamFailure(closeErr, {
             retryAttempt: 0,
             activeSession: activeSession ?? undefined,
-            attemptToken,
+            attemptToken: effectiveAttemptToken,
           });
         };
       };
@@ -1095,6 +1168,7 @@ export function useBrowserCameraUplink({
         wssSessionAbortRef.current?.abort();
         const sessionController = new AbortController();
         wssSessionAbortRef.current = sessionController;
+        clearInBandReauth();
 
         continuousStreamRef.current = session;
         hasConnectedWssForLease = true;
@@ -1158,10 +1232,14 @@ export function useBrowserCameraUplink({
             wssSessionAbortRef.current = null;
           }
           sessionController.abort();
+          const closeCode =
+            wssErr instanceof BrowserCameraContinuousStreamError ? wssErr.code : 'UNAVAILABLE';
+          const effectiveAttemptToken = resolveActiveAttemptToken(session, attemptToken, closeCode);
+          clearInBandReauth();
           await handleContinuousStreamFailure(wssErr, {
             retryAttempt: 0,
             activeSession: session,
-            attemptToken,
+            attemptToken: effectiveAttemptToken,
           });
         };
 
@@ -1343,6 +1421,11 @@ export function useBrowserCameraUplink({
           }
           const latestToken = tokenRef.current;
           if (latestToken.trim() && latestToken !== probeToken) {
+            if (getSessionReauth(session) !== null) {
+              startContinuousWssLoop(session, probeToken);
+              void runInBandReauth(session, latestToken);
+              return;
+            }
             session.close();
             void openContinuousSession(latestToken, 0);
             return;
@@ -1404,6 +1487,149 @@ export function useBrowserCameraUplink({
         }, delayMs);
       };
 
+      const runInBandReauth = async (
+        session: BrowserCameraContinuousStreamSession,
+        targetToken: string,
+      ): Promise<void> => {
+        if (
+          generation !== generationRef.current ||
+          leaseRef.current?.leaseId !== started.leaseId ||
+          !eligibleRef.current ||
+          continuousStreamRef.current !== session ||
+          session.closed ||
+          !targetToken.trim()
+        ) {
+          return;
+        }
+        const reauthFn = getSessionReauth(session);
+        if (!reauthFn) return;
+
+        if (!reauthInFlightRef.current && continuousStreamTokenRef.current === targetToken) {
+          if (reauthCooldownTimerRef.current !== null) {
+            clearTimeout(reauthCooldownTimerRef.current);
+            reauthCooldownTimerRef.current = null;
+          }
+          setQueuedReauthToken(null);
+          return;
+        }
+        if (reauthInFlightRef.current) {
+          if (reauthAttemptTokenRef.current === targetToken) {
+            setQueuedReauthToken(null);
+          } else {
+            setQueuedReauthToken(targetToken);
+          }
+          return;
+        }
+
+        if (lastReauthCompletedMsRef.current !== null) {
+          const elapsedMs = nowMonotonicMs() - lastReauthCompletedMsRef.current;
+          const remainingMs =
+            elapsedMs < 0
+              ? BROWSER_CAMERA_CONTINUOUS_REAUTH_MIN_INTERVAL_MS
+              : Math.max(0, BROWSER_CAMERA_CONTINUOUS_REAUTH_MIN_INTERVAL_MS - elapsedMs);
+          if (remainingMs > 0) {
+            setQueuedReauthToken(targetToken);
+            if (reauthCooldownTimerRef.current === null) {
+              const scheduledTransportEpoch = continuousTransportEpochRef.current;
+              reauthCooldownTimerRef.current = setTimeout(() => {
+                reauthCooldownTimerRef.current = null;
+                const queued = consumeQueuedReauthToken();
+                if (
+                  generation !== generationRef.current ||
+                  leaseRef.current?.leaseId !== started.leaseId ||
+                  !eligibleRef.current ||
+                  continuousStreamRef.current !== session ||
+                  continuousTransportEpochRef.current !== scheduledTransportEpoch ||
+                  session.closed ||
+                  reauthInFlightRef.current
+                ) {
+                  return;
+                }
+                const latestProp = tokenRef.current;
+                const nextToken = latestProp.trim() ? latestProp : queued;
+                if (
+                  nextToken &&
+                  nextToken.trim() &&
+                  nextToken !== continuousStreamTokenRef.current
+                ) {
+                  void runInBandReauth(session, nextToken);
+                }
+              }, Math.ceil(remainingMs));
+            }
+            return;
+          }
+        }
+
+        if (reauthCooldownTimerRef.current !== null) {
+          clearTimeout(reauthCooldownTimerRef.current);
+          reauthCooldownTimerRef.current = null;
+        }
+
+        const sessionTransportEpoch = continuousTransportEpochRef.current;
+        const controller = new AbortController();
+        reauthInFlightRef.current = true;
+        reauthAttemptTokenRef.current = targetToken;
+        setQueuedReauthToken(null);
+        reauthAbortRef.current = controller;
+
+        const isCurrentReauthAttempt = () =>
+          reauthAbortRef.current === controller &&
+          generation === generationRef.current &&
+          !controller.signal.aborted &&
+          leaseRef.current?.leaseId === started.leaseId &&
+          eligibleRef.current &&
+          continuousStreamRef.current === session &&
+          continuousTransportEpochRef.current === sessionTransportEpoch;
+
+        try {
+          await reauthFn(targetToken, controller.signal);
+          if (!isCurrentReauthAttempt()) {
+            return;
+          }
+          reauthAbortRef.current = null;
+          reauthInFlightRef.current = false;
+          reauthAttemptTokenRef.current = null;
+          if (session.closed) {
+            setQueuedReauthToken(null);
+            return;
+          }
+          // Adopt rotated token and anchor the 1000ms cooldown strictly after matching ACK on the active socket/scope.
+          continuousStreamTokenRef.current = targetToken;
+          lastReauthCompletedMsRef.current = nowMonotonicMs();
+
+          const queued = consumeQueuedReauthToken();
+          const latestProp = tokenRef.current;
+          const nextToken =
+            latestProp.trim() && latestProp !== targetToken
+              ? latestProp
+              : queued && queued.trim() && queued !== targetToken
+                ? queued
+                : null;
+          if (nextToken && nextToken !== continuousStreamTokenRef.current) {
+            void runInBandReauth(session, nextToken);
+          }
+        } catch (reauthErr) {
+          if (!isCurrentReauthAttempt()) {
+            return;
+          }
+          reauthAbortRef.current = null;
+          reauthInFlightRef.current = false;
+          reauthAttemptTokenRef.current = null;
+          setQueuedReauthToken(null);
+          if (continuousLoopTimerRef.current !== null) {
+            clearTimeout(continuousLoopTimerRef.current);
+            continuousLoopTimerRef.current = null;
+          }
+          wssSessionAbortRef.current?.abort();
+          wssSessionAbortRef.current = null;
+          await handleContinuousStreamFailure(reauthErr, {
+            retryAttempt: 0,
+            activeSession: session,
+            attemptToken: targetToken,
+          });
+        }
+      };
+
       rotateContinuousTransportTokenRef.current = (nextToken: string) => {
         if (
           typeof client.openContinuousStream !== 'function' ||
@@ -1414,8 +1640,17 @@ export function useBrowserCameraUplink({
         ) {
           return;
         }
-        if (continuousStreamRef.current !== null) {
-          if (continuousStreamTokenRef.current === nextToken) {
+        const activeSession = continuousStreamRef.current;
+        if (activeSession !== null) {
+          if (
+            !reauthInFlightRef.current &&
+            reauthCooldownTimerRef.current === null &&
+            continuousStreamTokenRef.current === nextToken
+          ) {
+            return;
+          }
+          if (getSessionReauth(activeSession) !== null) {
+            void runInBandReauth(activeSession, nextToken);
             return;
           }
           if (continuousUpgradeTimerRef.current !== null) {
@@ -1516,6 +1751,7 @@ export function useBrowserCameraUplink({
     siteId,
     stopLeaseBestEffort,
     supported,
+    clearInBandReauth,
     teardownAndNotifyStop,
     tryRefreshTokenOnce,
   ]);
@@ -1581,6 +1817,16 @@ export function useBrowserCameraUplink({
       continuousTransportEpochRef.current += 1;
       httpFallbackActiveRef.current = false;
       rotateContinuousTransportTokenRef.current = null;
+      if (reauthCooldownTimerRef.current !== null) {
+        clearTimeout(reauthCooldownTimerRef.current);
+        reauthCooldownTimerRef.current = null;
+      }
+      reauthAbortRef.current?.abort();
+      reauthAbortRef.current = null;
+      reauthInFlightRef.current = false;
+      reauthAttemptTokenRef.current = null;
+      reauthQueuedTokenRef.current = null;
+      lastReauthCompletedMsRef.current = null;
       startingRef.current = false;
       if (timerRef.current !== null) {
         clearTimeout(timerRef.current);

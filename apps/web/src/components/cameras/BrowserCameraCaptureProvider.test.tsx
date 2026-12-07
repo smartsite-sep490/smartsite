@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useSyncExternalStore } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Link, Route, Routes } from 'react-router-dom';
@@ -20,6 +21,8 @@ const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDe
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
+  sessionStorage.clear();
   vi.restoreAllMocks();
   if (originalMediaDevices) Object.defineProperty(navigator, 'mediaDevices', originalMediaDevices);
   else Reflect.deleteProperty(navigator, 'mediaDevices');
@@ -1278,4 +1281,441 @@ it('P2-1 & P2-2: normal stop refreshes once on 401 before retrying POST /stop, a
   expect(refreshAccessToken).toHaveBeenCalledWith('tok-2');
   expect(client.stop.mock.calls[1]?.[1]).toBe('tok-stop-refreshed');
   view.unmount();
+});
+
+async function setupProactiveProviderHarness(opts: {
+  initialToken: string;
+  initialExpiresAtIso?: string;
+  refreshMock?: ReturnType<typeof vi.fn>;
+  reauthSpy?: NonNullable<BrowserCameraContinuousStreamSession['reauth']>;
+  useWebSession?: boolean;
+  setupKey: string;
+}) {
+  await i18n.changeLanguage('en');
+  let track = {
+    stop: vi.fn(),
+    getSettings: () => ({ deviceId: 'usb' }),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  };
+  let stream = { getTracks: () => [track], getVideoTracks: () => [track] };
+  const resetMedia = () => {
+    track = {
+      stop: vi.fn(),
+      getSettings: () => ({ deviceId: 'usb' }),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+    stream = { getTracks: () => [track], getVideoTracks: () => [track] };
+    return track;
+  };
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: {
+      getUserMedia: vi.fn().mockImplementation(async () => stream),
+      enumerateDevices: vi
+        .fn()
+        .mockResolvedValue([{ kind: 'videoinput', deviceId: 'usb', label: 'USB camera' }]),
+    },
+  });
+
+  const user = {
+    id: 'user-proactive',
+    username: 'manager',
+    displayName: 'Site Manager',
+    email: 'manager@test.local',
+    isActive: true,
+    mustChangePassword: false,
+    roleAssignments: [{ id: 'ra-1', role: 'SITE_MANAGER' as const, siteId: 'site' }],
+  };
+  const makeLogin = (accessToken: string, expiresAtIso: string) => ({
+    accessToken,
+    tokenType: 'Bearer' as const,
+    accessTokenExpiresAt: expiresAtIso,
+    refreshTokenExpiresAt: '2026-12-30T00:00:00.000Z',
+    user,
+  });
+
+  const refreshMock = opts.refreshMock ?? vi.fn();
+  const webSession =
+    opts.useWebSession !== false
+      ? new WebSession('https://api.test', {
+          refresh: refreshMock,
+        } as unknown as SmartSiteManagementClient)
+      : undefined;
+  if (webSession && opts.initialExpiresAtIso) {
+    webSession.accept(makeLogin(opts.initialToken, opts.initialExpiresAtIso));
+  }
+
+  const wsCloseSpy = vi.fn();
+  let wsClosed = false;
+  const wsSession: BrowserCameraContinuousStreamSession = {
+    ready: {
+      type: 'ready',
+      v: 1,
+      leaseId: 'lease-proactive',
+      targetIntervalMs: 500,
+      maxInFlight: 1,
+      maxFrameBytes: 100_000,
+      supportsReauth: true,
+    },
+    get closed() {
+      return wsClosed;
+    },
+    closeError: null,
+    sendFrame: vi.fn(async (frame) => ({
+      type: 'ack' as const,
+      v: 1 as const,
+      sequence: frame.sequence,
+      receivedAt: new Date(Date.now()).toISOString(),
+      recommendedIntervalMs: 500,
+    })),
+    ...(opts.reauthSpy ? { reauth: opts.reauthSpy } : {}),
+    close: vi.fn(() => {
+      wsClosed = true;
+      wsCloseSpy();
+    }),
+  };
+  const client = {
+    status: vi.fn().mockResolvedValue({
+      schemaVersion: '1.0.0',
+      supported: true,
+      siteId: 'site',
+      cameraId: 'camera',
+      state: 'ACTIVE',
+    }),
+    start: vi.fn().mockResolvedValue({
+      leaseId: 'lease-proactive',
+      recommendedIntervalMs: 500,
+      maxWidth: 640,
+      maxHeight: 480,
+      maxFrameBytes: 100_000,
+    }),
+    uploadFrame: vi.fn().mockImplementation(async (_api, _tok, _site, _cam, frame) => ({
+      sequence: frame.sequence,
+      acceptedAt: new Date(Date.now()).toISOString(),
+    })),
+    openContinuousStream: opts.reauthSpy ? vi.fn().mockResolvedValue(wsSession) : undefined,
+    stop: vi.fn().mockResolvedValue({ state: 'STOPPED' }),
+  };
+  const encoder = vi.fn().mockResolvedValue({
+    width: 640,
+    height: 480,
+    jpegBytes: new Uint8Array([255, 216, 255]),
+  });
+  const onRevoked = vi.fn();
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const staticSnap = {
+    token: opts.initialToken,
+    response: null,
+    epoch: 0,
+    expired: false,
+    logoutUnconfirmed: false,
+    passwordChanged: false,
+  };
+  const noopSubscribe = () => () => {};
+  const getStaticSnap = () => staticSnap;
+
+  function Shell({ authorizedSiteIds = ['site'] }: { authorizedSiteIds?: string[] }) {
+    const snap = useSyncExternalStore(
+      webSession ? webSession.subscribe : noopSubscribe,
+      webSession ? webSession.getSnapshot : getStaticSnap,
+    );
+    return (
+      <QueryClientProvider client={query}>
+        <AuthContext.Provider
+          value={{
+            manager: webSession,
+            epoch: snap.epoch,
+            accessToken: snap.token,
+            setAccessToken: (t) => webSession?.setAccessToken(t),
+            isSessionExpired: snap.expired,
+            triggerSessionExpired: onRevoked,
+            dismissSessionExpired: () => webSession?.dismissExpired(),
+          }}
+        >
+          <BrowserCameraCaptureProvider
+            apiUrl="https://api.test"
+            token={snap.token ?? ''}
+            authorizedSiteIds={authorizedSiteIds}
+            onRevoked={onRevoked}
+            {...(!webSession
+              ? { refreshAccessToken: refreshMock as (tok: string) => Promise<string> }
+              : {})}
+          >
+            <CameraSourceSetupPanel
+              apiUrl="https://api.test"
+              token={snap.token ?? ''}
+              siteId="site"
+              camera={{ id: 'camera', name: 'Gate', status: 'ACTIVE' }}
+              setupKey={[opts.setupKey]}
+              canWrite
+              onUnauthorized={vi.fn()}
+              client={{ hosts: vi.fn().mockResolvedValue([]), probe: vi.fn() }}
+              browserUplinkClient={client}
+              browserUplinkFrameEncoder={encoder}
+            />
+          </BrowserCameraCaptureProvider>
+        </AuthContext.Provider>
+      </QueryClientProvider>
+    );
+  }
+
+  const view = render(<Shell />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  return {
+    view,
+    Shell,
+    webSession,
+    makeLogin,
+    client,
+    wsCloseSpy,
+    onRevoked,
+    getTrack: () => track,
+    resetMedia: () => {
+      wsClosed = false;
+      return resetMedia();
+    },
+    startUploading: async () => {
+      const radio = screen.queryByRole('radio', { name: /this browser camera/i });
+      if (radio) fireEvent.click(radio);
+      fireEvent.click(screen.getByTestId('browser-uplink-start-btn'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+    },
+  };
+}
+
+it('schedules proactive refresh 60s before server accessTokenExpiresAt ONLY while capture is uploading, renews capable WSS in-band, and cancels timers on stop/scope-loss/epoch-change/unmount', async () => {
+  vi.useFakeTimers({ now: Date.parse('2026-12-07T12:00:00.000Z'), shouldAdvanceTime: false });
+  try {
+    const refreshMock = vi.fn();
+    const reauthSpy = vi
+      .fn<NonNullable<BrowserCameraContinuousStreamSession['reauth']>>()
+      .mockResolvedValue(undefined);
+    const h = await setupProactiveProviderHarness({
+      initialToken: 'tok-1',
+      initialExpiresAtIso: '2026-12-07T12:15:00.000Z',
+      refreshMock,
+      reauthSpy,
+      setupKey: 'proactive-main',
+    });
+    refreshMock
+      .mockResolvedValueOnce(h.makeLogin('tok-2', '2026-12-07T12:29:00.000Z'))
+      .mockResolvedValueOnce(h.makeLogin('tok-3', '2026-12-07T12:44:00.000Z'));
+
+    // Idle state: advancing 16m MUST NOT trigger any background refresh
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16 * 60_000);
+    });
+    expect(refreshMock).not.toHaveBeenCalled();
+
+    // Start active upload on fresh 15m TTL
+    vi.setSystemTime(Date.parse('2026-12-07T12:00:00.000Z'));
+    act(() => {
+      h.webSession!.accept(h.makeLogin('tok-1', '2026-12-07T12:15:00.000Z'));
+    });
+    await h.startUploading();
+    expect(h.client.openContinuousStream).toHaveBeenCalledTimes(1);
+
+    // T-61s: not yet; cross T-60s (12:14:00Z): fires once -> tok-2 -> in-band reauth on same socket & lease
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(13 * 60_000 + 58_000);
+    });
+    expect(refreshMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(h.webSession!.getSnapshot().token).toBe('tok-2');
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+    expect(reauthSpy).toHaveBeenCalledTimes(1);
+    expect(reauthSpy.mock.calls[0]?.[0]).toBe('tok-2');
+    expect(h.wsCloseSpy).not.toHaveBeenCalled();
+    expect(h.client.openContinuousStream).toHaveBeenCalledTimes(1);
+    expect(h.client.uploadFrame).not.toHaveBeenCalled();
+
+    // Second cycle (expiresAt 12:29:00Z -> fires at 12:28:00Z)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(14 * 60_000);
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(2);
+    expect(reauthSpy).toHaveBeenCalledTimes(2);
+    expect(reauthSpy.mock.calls[1]?.[0]).toBe('tok-3');
+
+    // Cancel #1: Stop button cancels timer
+    fireEvent.click(screen.getByRole('button', { name: 'Stop browser camera' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(2);
+
+    // Cancel #2: Site scope revocation cancels timer
+    h.resetMedia();
+    vi.setSystemTime(Date.parse('2026-12-07T12:45:00.000Z'));
+    act(() => {
+      h.webSession!.accept(h.makeLogin('tok-scope', '2026-12-07T13:00:00.000Z'));
+    });
+    await h.startUploading();
+    h.view.rerender(<h.Shell authorizedSiteIds={[]} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(2);
+
+    // Cancel #3: Account/epoch switch cancels timer
+    h.view.rerender(<h.Shell authorizedSiteIds={['site']} />);
+    h.resetMedia();
+    vi.setSystemTime(Date.parse('2026-12-07T13:00:00.000Z'));
+    act(() => {
+      h.webSession!.accept(h.makeLogin('tok-acct', '2026-12-07T13:15:00.000Z'));
+    });
+    await h.startUploading();
+    act(() => {
+      h.webSession!.signOutLocally();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(2);
+
+    // Cancel #4: Unmount cancels timer
+    h.resetMedia();
+    vi.setSystemTime(Date.parse('2026-12-07T13:15:00.000Z'));
+    act(() => {
+      h.webSession!.accept(h.makeLogin('tok-unmount', '2026-12-07T13:30:00.000Z'));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    await h.startUploading();
+    h.view.unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('bounds transient proactive refresh retries while old credential remains valid, revokes fail-closed on proactive 401/403, and falls back when accessTokenExpiresAt is unavailable', async () => {
+  vi.useFakeTimers({ now: Date.parse('2026-12-07T14:00:00.000Z'), shouldAdvanceTime: false });
+  try {
+    // (a) Transient 503 + network retries at +5s, +10s recover before expiry without revoking
+    {
+      const refreshMock = vi.fn();
+      const reauthSpy = vi
+        .fn<NonNullable<BrowserCameraContinuousStreamSession['reauth']>>()
+        .mockResolvedValue(undefined);
+      const h = await setupProactiveProviderHarness({
+        initialToken: 'tok-1',
+        initialExpiresAtIso: '2026-12-07T14:15:00.000Z',
+        refreshMock,
+        reauthSpy,
+        setupKey: 'retry-recover',
+      });
+      refreshMock
+        .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
+        .mockRejectedValueOnce(new ApiError('network', 'Offline'))
+        .mockResolvedValueOnce(h.makeLogin('tok-recovered', '2026-12-07T14:30:00.000Z'));
+      await h.startUploading();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(14 * 60_000);
+      });
+      expect(refreshMock).toHaveBeenCalledTimes(1);
+      expect(h.onRevoked).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(refreshMock).toHaveBeenCalledTimes(2);
+      expect(h.onRevoked).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(h.webSession!.getSnapshot().token).toBe('tok-recovered');
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(refreshMock).toHaveBeenCalledTimes(3);
+      expect(reauthSpy).toHaveBeenCalledWith('tok-recovered', expect.any(AbortSignal));
+      expect(h.onRevoked).not.toHaveBeenCalled();
+      expect(h.getTrack().stop).not.toHaveBeenCalled();
+      h.view.unmount();
+    }
+
+    // (b) Terminal 401/403 from proactive refresh fails closed via onRevoked
+    for (const status of [401, 403] as const) {
+      vi.setSystemTime(Date.parse('2026-12-07T15:00:00.000Z'));
+      const refreshMock = vi.fn().mockRejectedValue(new ApiError('http', 'Revoked', status));
+      const h = await setupProactiveProviderHarness({
+        initialToken: 'tok-term',
+        initialExpiresAtIso: '2026-12-07T15:15:00.000Z',
+        refreshMock,
+        setupKey: `term-${status}`,
+      });
+      await h.startUploading();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(14 * 60_000);
+      });
+      expect(refreshMock).toHaveBeenCalledTimes(1);
+      expect(h.onRevoked).toHaveBeenCalledTimes(1);
+      expect(h.getTrack().stop).toHaveBeenCalledTimes(1);
+      h.view.unmount();
+    }
+
+    // (c) Persistent 503 retries are bounded (1 + 3 retries = 4 total) without premature revoke
+    {
+      vi.setSystemTime(Date.parse('2026-12-07T16:00:00.000Z'));
+      const refreshMock = vi.fn().mockRejectedValue(new ApiError('http', 'Persistent 503', 503));
+      const h = await setupProactiveProviderHarness({
+        initialToken: 'tok-bound',
+        initialExpiresAtIso: '2026-12-07T16:15:00.000Z',
+        refreshMock,
+        setupKey: 'bounded-503',
+      });
+      await h.startUploading();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20 * 60_000);
+      });
+      expect(refreshMock).toHaveBeenCalledTimes(4);
+      expect(h.onRevoked).not.toHaveBeenCalled();
+      h.view.unmount();
+    }
+
+    // (d) Missing accessTokenExpiresAt runs 0 proactive timers (reactive recovery retained)
+    {
+      vi.setSystemTime(Date.parse('2026-12-07T17:00:00.000Z'));
+      const propRefresh = vi.fn().mockResolvedValue('tok-unused');
+      const h = await setupProactiveProviderHarness({
+        initialToken: 'tok-raw',
+        useWebSession: false,
+        refreshMock: propRefresh,
+        setupKey: 'no-expiry',
+      });
+      await h.startUploading();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20 * 60_000);
+      });
+      expect(propRefresh).not.toHaveBeenCalled();
+      h.view.unmount();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });
