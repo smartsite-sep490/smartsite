@@ -49,8 +49,16 @@ Capture continues in the same authenticated tab while moving from setup to regio
 PPE or Zone monitoring. The ongoing capture bar identifies its camera and stops
 the stream. Stop that capture before starting a different Site/camera. Signing
 out, losing Site Manager scope, changing the session token or closing the page
-stops local capture; token refresh requires an explicit restart. Uploading frames
+stops local capture; ordinary token refresh retains the capture lease while
+revalidating the owner session. Uploading frames
 does not by itself establish AI analysis readiness.
+
+PPE/Zone live viewing uses an authenticated WebSocket preview transport so leaving
+the page closes its viewer on Cloud Run. Browser credentials are sent in the first
+bounded message, never the URL. Existing Site role, camera scope, freshness and
+viewer limits still apply. The HTTP NDJSON endpoint remains available for older
+clients. A live view requires an active source; opening another viewer does not
+start a different computer's webcam or grant camera permission automatically.
 
 For a reviewed paired AI runtime, setting
 `SMARTSITE_AI_BROWSER_SESSION_GENERATIONS_ENABLED=true` gives a browser capture

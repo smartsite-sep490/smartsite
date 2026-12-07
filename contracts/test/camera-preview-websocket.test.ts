@@ -57,6 +57,20 @@ test('preview WebSocket rejects malformed, duplicate and oversized control text'
   }
 });
 
+test('preview WebSocket enforces the control byte boundary on otherwise valid messages', () => {
+  const valid = [
+    [
+      parseCameraPreviewWebSocketAuthentication,
+      '{"type":"authenticate","accessToken":"token","metadataVersion":1}',
+    ],
+    [parseCameraPreviewWebSocketControl, '{"type":"ready","metadataVersion":1}'],
+  ] as const;
+  for (const [parse, raw] of valid) {
+    assert.doesNotThrow(() => parse(raw.padEnd(8192)));
+    assert.throws(() => parse(raw.padEnd(8193)), TypeError);
+  }
+});
+
 test('preview WebSocket ready and error controls have exact safe shapes', () => {
   for (const metadataVersion of [1, 2]) {
     const ready = { type: 'ready', metadataVersion };
