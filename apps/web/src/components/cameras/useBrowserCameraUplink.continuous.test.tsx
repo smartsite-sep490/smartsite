@@ -12,6 +12,7 @@ import {
 } from '@smartsite/api-client';
 import {
   BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
+  BROWSER_CAMERA_CONTINUOUS_REAUTH_MIN_INTERVAL_MS,
   BROWSER_CAMERA_CONTINUOUS_TARGET_INTERVAL_MS,
   decodeContinuousBrowserFrame,
 } from '@smartsite/contracts/browser-camera-uplink';
@@ -2898,6 +2899,653 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       expect(client.start).toHaveBeenCalledTimes(1);
       expect(maxConcurrentProbes).toBe(1);
       unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  function makeReauthSession(opts: {
+    supportsReauth?: true;
+    reauth?: BrowserCameraContinuousStreamSession['reauth'];
+    sentSeqs?: number[];
+  }) {
+    let closed = false;
+    const sentSeqs = opts.sentSeqs ?? [];
+    const closeSpy = vi.fn(() => {
+      closed = true;
+    });
+    const session: BrowserCameraContinuousStreamSession = {
+      ready: {
+        type: 'ready',
+        v: 1,
+        leaseId: LEASE_ID,
+        maxFrameBytes: 130_000,
+        targetIntervalMs: 67,
+        ...(opts.supportsReauth ? { supportsReauth: true as const } : {}),
+      },
+      get closed() {
+        return closed;
+      },
+      closeError: null,
+      sendFrame: vi.fn(async (frame) => {
+        sentSeqs.push(frame.sequence);
+        return {
+          type: 'ack' as const,
+          v: 1 as const,
+          sequence: frame.sequence,
+          receivedAt: new Date(Date.now()).toISOString(),
+          recommendedIntervalMs: 67,
+        };
+      }),
+      ...(opts.reauth ? { reauth: opts.reauth } : {}),
+      close: closeSpy,
+    };
+    return {
+      session,
+      closeSpy,
+      sentSeqs,
+      markClosed: () => {
+        closed = true;
+      },
+    };
+  }
+
+  function mountReauthUplinkHook(
+    client: BrowserCameraUplinkClient,
+    onRevoked = vi.fn(),
+    refreshAccessToken?: (failedToken: string) => Promise<string>,
+  ) {
+    const hook = renderHook(
+      (props: { token: string }) =>
+        useBrowserCameraUplink({
+          apiUrl: 'https://api.smartsite.test',
+          token: props.token,
+          siteId: SITE_ID,
+          cameraId: CAMERA_ID,
+          supported: true,
+          canWrite: true,
+          cameraInactive: false,
+          onRevoked,
+          ...(refreshAccessToken ? { refreshAccessToken } : {}),
+          client,
+          frameEncoder: vi.fn().mockResolvedValue({
+            width: 320,
+            height: 240,
+            jpegBytes: SAMPLE_JPEG,
+          }),
+        }),
+      { initialProps: { token: 'tok-1' } },
+    );
+    hook.result.current.videoRef.current = document.createElement('video');
+    return hook;
+  }
+
+  it('renews token in-band via session.reauth on capable socket without close/HTTP-fallback/lease-change, adopts only after matching ACK, and serializes/coalesces overlaps', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-07T12:00:00.000Z') });
+    try {
+      const { track } = installFakeWebcam();
+      let onRemoteClose: ((err: BrowserCameraContinuousStreamError) => void) | undefined;
+      const reauthRequests: Array<{
+        token: string;
+        signal: AbortSignal | undefined;
+        resolve: () => void;
+      }> = [];
+      const rec = makeReauthSession({
+        supportsReauth: true,
+        reauth: vi.fn((nextToken, signal) => {
+          return new Promise<void>((resolve) => {
+            reauthRequests.push({ token: nextToken, signal, resolve });
+          });
+        }),
+      });
+      const onRevoked = vi.fn();
+      const refreshAccessToken = vi.fn().mockResolvedValue('tok-unused-refresh');
+      const client: BrowserCameraUplinkClient = {
+        status: vi.fn(),
+        start: vi.fn().mockResolvedValue(makeLeaseStart()),
+        uploadFrame: vi.fn(),
+        stop: vi.fn().mockResolvedValue(undefined),
+        openContinuousStream: vi.fn(async (_api, _tok, _site, _cam, _lease, _sig, onClose) => {
+          onRemoteClose = onClose;
+          return rec.session;
+        }),
+      };
+
+      const { result, rerender, unmount } = mountReauthUplinkHook(
+        client,
+        onRevoked,
+        refreshAccessToken,
+      );
+      await act(async () => {
+        await result.current.start();
+        await vi.advanceTimersByTimeAsync(150);
+      });
+      const seqBefore = rec.sentSeqs[rec.sentSeqs.length - 1]!;
+
+      // Rotate tok-1 -> tok-2 on capable socket: sends reauth, keeps socket/lease/stream active
+      rerender({ token: 'tok-2' });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(reauthRequests).toHaveLength(1);
+      expect(reauthRequests[0]!.token).toBe('tok-2');
+      expect(reauthRequests[0]!.signal).toBeInstanceOf(AbortSignal);
+      expect(rec.closeSpy).not.toHaveBeenCalled();
+      expect(client.openContinuousStream).toHaveBeenCalledTimes(1);
+      expect(client.uploadFrame).not.toHaveBeenCalled();
+
+      // Frames keep streaming while reauth is in flight; overlapping tok-3 -> tok-4 serialize & coalesce
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(150);
+      });
+      const seqDuringReauth = rec.sentSeqs[rec.sentSeqs.length - 1]!;
+      expect(seqDuringReauth).toBeGreaterThan(seqBefore);
+
+      rerender({ token: 'tok-2' });
+      rerender({ token: 'tok-3' });
+      rerender({ token: 'tok-4' });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(reauthRequests.map((r) => r.token)).toEqual(['tok-2']);
+
+      // Complete tok-2 ACK at t+150ms (< 1000ms cooldown): must NOT issue 2nd reauth yet; frames continue on ACKed tok-2
+      await act(async () => {
+        reauthRequests[0]!.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(reauthRequests.map((r) => r.token)).toEqual(['tok-2']);
+
+      // Newer rotation during cooldown wait overwrites older queued candidate tok-4 -> tok-5.
+      // Cooldown must anchor to reauth_ack completion (t+150ms), so 999ms after ACK must NOT send yet.
+      rerender({ token: 'tok-5' });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(BROWSER_CAMERA_CONTINUOUS_REAUTH_MIN_INTERVAL_MS - 1);
+      });
+      expect(reauthRequests.map((r) => r.token)).toEqual(['tok-2']);
+      const seqDuringCooldown = rec.sentSeqs[rec.sentSeqs.length - 1]!;
+      expect(seqDuringCooldown).toBeGreaterThan(seqDuringReauth);
+      expect(rec.closeSpy).not.toHaveBeenCalled();
+      expect(client.openContinuousStream).toHaveBeenCalledTimes(1);
+      expect(client.uploadFrame).not.toHaveBeenCalled();
+
+      // Exact cooldown deadline after ACK (+1ms => ACK + 1000ms): sends ONLY newest 'tok-5'
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(reauthRequests.map((r) => r.token)).toEqual(['tok-2', 'tok-5']);
+      await act(async () => {
+        reauthRequests[1]!.resolve();
+        await vi.advanceTimersByTimeAsync(150);
+      });
+      expect(rec.sentSeqs[rec.sentSeqs.length - 1]!).toBeGreaterThan(seqDuringCooldown);
+      expect(rec.closeSpy).not.toHaveBeenCalled();
+      expect(client.openContinuousStream).toHaveBeenCalledTimes(1);
+      expect(client.uploadFrame).not.toHaveBeenCalled();
+      expect(client.start).toHaveBeenCalledTimes(1);
+
+      // Post-ACK adoption check: subsequent REVOKED matches adopted tok-5 and fails closed
+      await act(async () => {
+        rec.markClosed();
+        onRemoteClose!(new BrowserCameraContinuousStreamError('REVOKED', 'session revoked'));
+        await Promise.resolve();
+      });
+      expect(onRevoked).toHaveBeenCalledTimes(1);
+      expect(track.stop).toHaveBeenCalledTimes(1);
+      expect(refreshAccessToken).not.toHaveBeenCalled();
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('handles in-band reauth revocation, stale abort/stop races, non-terminal reauth failure fallback, and legacy server compatibility', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-07T12:10:00.000Z') });
+    try {
+      // (a) Terminal REVOKED / FORBIDDEN from session.reauth fails closed immediately with 0 fallback
+      for (const terminalCode of ['REVOKED', 'FORBIDDEN'] as const) {
+        const { track } = installFakeWebcam();
+        const rec = makeReauthSession({
+          supportsReauth: true,
+          reauth: vi
+            .fn()
+            .mockRejectedValueOnce(new BrowserCameraContinuousStreamError(terminalCode, 'denied')),
+        });
+        const onRevoked = vi.fn();
+        const client: BrowserCameraUplinkClient = {
+          status: vi.fn(),
+          start: vi.fn().mockResolvedValue(makeLeaseStart()),
+          uploadFrame: vi.fn(),
+          stop: vi.fn().mockResolvedValue(undefined),
+          openContinuousStream: vi.fn().mockResolvedValue(rec.session),
+        };
+        const hook = mountReauthUplinkHook(client, onRevoked);
+        await act(async () => {
+          await hook.result.current.start();
+          await vi.advanceTimersByTimeAsync(80);
+        });
+        hook.rerender({ token: 'tok-2' });
+        await act(async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(onRevoked).toHaveBeenCalledTimes(1);
+        expect(track.stop).toHaveBeenCalledTimes(1);
+        expect(client.uploadFrame).not.toHaveBeenCalled();
+        expect(client.openContinuousStream).toHaveBeenCalledTimes(1);
+        expect(hook.result.current.phase).toBe('revoked');
+        hook.unmount();
+      }
+
+      // (b) Stop while reauth is in flight aborts signal and ignores late rejection
+      {
+        installFakeWebcam();
+        let capturedSignal: AbortSignal | undefined;
+        let rejectPending!: (err: Error) => void;
+        const rec = makeReauthSession({
+          supportsReauth: true,
+          reauth: vi.fn((_tok, signal) => {
+            capturedSignal = signal;
+            return new Promise<void>((_resolve, reject) => {
+              rejectPending = reject;
+            });
+          }),
+        });
+        const onRevoked = vi.fn();
+        const client: BrowserCameraUplinkClient = {
+          status: vi.fn(),
+          start: vi.fn().mockResolvedValue(makeLeaseStart()),
+          uploadFrame: vi.fn(),
+          stop: vi.fn().mockResolvedValue(undefined),
+          openContinuousStream: vi.fn().mockResolvedValue(rec.session),
+        };
+        const hook = mountReauthUplinkHook(client, onRevoked);
+        await act(async () => {
+          await hook.result.current.start();
+          await vi.advanceTimersByTimeAsync(80);
+        });
+        hook.rerender({ token: 'tok-2' });
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(capturedSignal?.aborted).toBe(false);
+        await act(async () => {
+          await hook.result.current.stop('USER_STOPPED');
+        });
+        expect(capturedSignal?.aborted).toBe(true);
+        await act(async () => {
+          rejectPending(new BrowserCameraContinuousStreamError('REVOKED', 'late stale reject'));
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(onRevoked).not.toHaveBeenCalled();
+        expect(hook.result.current.phase).toBe('stopped');
+        hook.unmount();
+      }
+
+      // (c) Non-terminal reauth failure falls back to HTTP + WSS reconnect without revoking
+      {
+        const { track } = installFakeWebcam();
+        const s1 = makeReauthSession({
+          supportsReauth: true,
+          reauth: vi
+            .fn()
+            .mockRejectedValueOnce(
+              new BrowserCameraContinuousStreamError('CONTINUOUS_INGEST_UNAVAILABLE', 'timeout'),
+            ),
+        });
+        const s2 = makeReauthSession({ supportsReauth: true });
+        const openTokens: string[] = [];
+        const httpTokens: string[] = [];
+        const onRevoked = vi.fn();
+        const client: BrowserCameraUplinkClient = {
+          status: vi.fn(),
+          start: vi.fn().mockResolvedValue(makeLeaseStart()),
+          uploadFrame: vi.fn(async (_api, tok, _site, _cam, frame) => {
+            httpTokens.push(tok);
+            return {
+              schemaVersion: '1.0.0' as const,
+              leaseId: LEASE_ID,
+              sequence: frame.sequence,
+              acceptedAt: new Date(Date.now()).toISOString(),
+              leaseExpiresAt: new Date(Date.now() + 10_000).toISOString(),
+              width: frame.width,
+              height: frame.height,
+              byteLength: frame.jpegBytes.byteLength,
+              recommendedIntervalMs: 667,
+            };
+          }),
+          stop: vi.fn().mockResolvedValue(undefined),
+          openContinuousStream: vi.fn(async (_api, tok) => {
+            openTokens.push(tok);
+            return openTokens.length === 1 ? s1.session : s2.session;
+          }),
+        };
+        const hook = mountReauthUplinkHook(client, onRevoked);
+        await act(async () => {
+          await hook.result.current.start();
+          await vi.advanceTimersByTimeAsync(80);
+        });
+        hook.rerender({ token: 'tok-2' });
+        await act(async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+          await vi.advanceTimersByTimeAsync(5_100);
+        });
+        expect(onRevoked).not.toHaveBeenCalled();
+        expect(track.stop).not.toHaveBeenCalled();
+        expect(client.start).toHaveBeenCalledTimes(1);
+        expect(httpTokens).toContain('tok-2');
+        expect(openTokens).toEqual(['tok-1', 'tok-2']);
+        expect(hook.result.current.transportMode).toBe('wss');
+        hook.unmount();
+      }
+
+      // (d) Legacy server (ready without supportsReauth, even if reauth method exists) uses reconnect fallback and never calls reauth
+      {
+        installFakeWebcam();
+        const legacyReauthSpy = vi.fn();
+        const s1 = makeReauthSession({ reauth: legacyReauthSpy });
+        const s2 = makeReauthSession({});
+        const openTokens: string[] = [];
+        const client: BrowserCameraUplinkClient = {
+          status: vi.fn(),
+          start: vi.fn().mockResolvedValue(makeLeaseStart()),
+          uploadFrame: vi.fn(async (_api, _tok, _site, _cam, frame) => ({
+            schemaVersion: '1.0.0' as const,
+            leaseId: LEASE_ID,
+            sequence: frame.sequence,
+            acceptedAt: new Date(Date.now()).toISOString(),
+            leaseExpiresAt: new Date(Date.now() + 10_000).toISOString(),
+            width: frame.width,
+            height: frame.height,
+            byteLength: frame.jpegBytes.byteLength,
+            recommendedIntervalMs: 667,
+          })),
+          stop: vi.fn().mockResolvedValue(undefined),
+          openContinuousStream: vi.fn(async (_api, tok) => {
+            openTokens.push(tok);
+            return openTokens.length === 1 ? s1.session : s2.session;
+          }),
+        };
+        const hook = mountReauthUplinkHook(client);
+        await act(async () => {
+          await hook.result.current.start();
+          await vi.advanceTimersByTimeAsync(80);
+        });
+        hook.rerender({ token: 'tok-2' });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(80);
+        });
+        expect(legacyReauthSpy).not.toHaveBeenCalled();
+        expect(s1.closeSpy).toHaveBeenCalledTimes(1);
+        expect(openTokens).toEqual(['tok-1', 'tok-2']);
+        expect(client.start).toHaveBeenCalledTimes(1);
+        hook.unmount();
+      }
+
+      // (e) Stop during cooldown wait cancels pending queued follow-up timer
+      {
+        installFakeWebcam();
+        const reauthTokens: string[] = [];
+        let resolveFirst!: () => void;
+        const rec = makeReauthSession({
+          supportsReauth: true,
+          reauth: vi.fn((nextToken) => {
+            reauthTokens.push(nextToken);
+            if (reauthTokens.length === 1) {
+              return new Promise<void>((resolve) => {
+                resolveFirst = resolve;
+              });
+            }
+            return Promise.resolve();
+          }),
+        });
+        const onRevoked = vi.fn();
+        const client: BrowserCameraUplinkClient = {
+          status: vi.fn(),
+          start: vi.fn().mockResolvedValue(makeLeaseStart()),
+          uploadFrame: vi.fn(),
+          stop: vi.fn().mockResolvedValue(undefined),
+          openContinuousStream: vi.fn().mockResolvedValue(rec.session),
+        };
+        const hook = mountReauthUplinkHook(client, onRevoked);
+        await act(async () => {
+          await hook.result.current.start();
+          await vi.advanceTimersByTimeAsync(80);
+        });
+        hook.rerender({ token: 'tok-2' });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(150);
+        });
+        hook.rerender({ token: 'tok-3' });
+        await act(async () => {
+          resolveFirst();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(reauthTokens).toEqual(['tok-2']);
+        await act(async () => {
+          await hook.result.current.stop('USER_STOPPED');
+          await vi.advanceTimersByTimeAsync(BROWSER_CAMERA_CONTINUOUS_REAUTH_MIN_INTERVAL_MS + 500);
+        });
+        expect(reauthTokens).toEqual(['tok-2']);
+        expect(onRevoked).not.toHaveBeenCalled();
+        hook.unmount();
+      }
+
+      // (f) WSS RATE_LIMITED close falls back to HTTP and schedules bounded WSS upgrade (no immediate bypass)
+      {
+        installFakeWebcam();
+        let onRemoteClose1: ((err: BrowserCameraContinuousStreamError) => void) | undefined;
+        const s1 = makeReauthSession({ supportsReauth: true });
+        const s2 = makeReauthSession({ supportsReauth: true });
+        const openTokens: string[] = [];
+        const onRevoked = vi.fn();
+        const client: BrowserCameraUplinkClient = {
+          status: vi.fn(),
+          start: vi.fn().mockResolvedValue(makeLeaseStart()),
+          uploadFrame: vi.fn(async (_api, _tok, _site, _cam, frame) => ({
+            schemaVersion: '1.0.0' as const,
+            leaseId: LEASE_ID,
+            sequence: frame.sequence,
+            acceptedAt: new Date(Date.now()).toISOString(),
+            leaseExpiresAt: new Date(Date.now() + 10_000).toISOString(),
+            width: frame.width,
+            height: frame.height,
+            byteLength: frame.jpegBytes.byteLength,
+            recommendedIntervalMs: 667,
+          })),
+          stop: vi.fn().mockResolvedValue(undefined),
+          openContinuousStream: vi.fn(async (_api, tok, _site, _cam, _lease, _sig, onClose) => {
+            openTokens.push(tok);
+            if (openTokens.length === 1) {
+              onRemoteClose1 = onClose;
+              return s1.session;
+            }
+            return s2.session;
+          }),
+        };
+        const hook = mountReauthUplinkHook(client, onRevoked);
+        await act(async () => {
+          await hook.result.current.start();
+          await vi.advanceTimersByTimeAsync(80);
+        });
+        await act(async () => {
+          s1.markClosed();
+          onRemoteClose1!(new BrowserCameraContinuousStreamError('RATE_LIMITED', 'too frequent'));
+          await Promise.resolve();
+        });
+        expect(hook.result.current.transportMode).toBe('http-fallback');
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(4_999);
+        });
+        expect(openTokens).toEqual(['tok-1']);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1);
+        });
+        expect(openTokens).toEqual(['tok-1', 'tok-1']);
+        expect(hook.result.current.transportMode).toBe('wss');
+        expect(client.start).toHaveBeenCalledTimes(1);
+        expect(onRevoked).not.toHaveBeenCalled();
+        hook.unmount();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores stale aborted session1 reauth settlement even when session2 has an in-flight reauth for the same token string and a queued follow-up', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-07T12:20:00.000Z') });
+    try {
+      for (const staleOutcome of ['resolve', 'reject'] as const) {
+        installFakeWebcam();
+        let onRemoteClose1: ((err: BrowserCameraContinuousStreamError) => void) | undefined;
+        let signal1: AbortSignal | undefined;
+        let resolveS1!: () => void;
+        let rejectS1!: (err: Error) => void;
+        const s1 = makeReauthSession({
+          supportsReauth: true,
+          reauth: vi.fn((_tok, signal) => {
+            signal1 = signal;
+            return new Promise<void>((resolve, reject) => {
+              resolveS1 = resolve;
+              rejectS1 = reject;
+            });
+          }),
+        });
+        const s2ReauthRequests: Array<{
+          token: string;
+          signal: AbortSignal | undefined;
+          resolve: () => void;
+        }> = [];
+        const s2 = makeReauthSession({
+          supportsReauth: true,
+          reauth: vi.fn((nextToken, signal) => {
+            return new Promise<void>((resolve) => {
+              s2ReauthRequests.push({ token: nextToken, signal, resolve });
+            });
+          }),
+        });
+
+        let openCount = 0;
+        const onRevoked = vi.fn();
+        const client: BrowserCameraUplinkClient = {
+          status: vi.fn(),
+          start: vi.fn().mockResolvedValue(makeLeaseStart()),
+          uploadFrame: vi.fn(async (_api, _tok, _site, _cam, frame) => ({
+            schemaVersion: '1.0.0' as const,
+            leaseId: LEASE_ID,
+            sequence: frame.sequence,
+            acceptedAt: new Date(Date.now()).toISOString(),
+            leaseExpiresAt: new Date(Date.now() + 10_000).toISOString(),
+            width: frame.width,
+            height: frame.height,
+            byteLength: frame.jpegBytes.byteLength,
+            recommendedIntervalMs: 667,
+          })),
+          stop: vi.fn().mockResolvedValue(undefined),
+          openContinuousStream: vi.fn(async (_api, _tok, _site, _cam, _lease, _sig, onClose) => {
+            openCount += 1;
+            if (openCount === 1) {
+              onRemoteClose1 = onClose;
+              return s1.session;
+            }
+            return s2.session;
+          }),
+        };
+
+        const hook = mountReauthUplinkHook(client, onRevoked);
+        await act(async () => {
+          await hook.result.current.start();
+          await vi.advanceTimersByTimeAsync(80);
+        });
+
+        // session1 starts in-flight reauth for 'tok-2', then drops before ACK.
+        hook.rerender({ token: 'tok-2' });
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(signal1?.aborted).toBe(false);
+
+        await act(async () => {
+          s1.markClosed();
+          onRemoteClose1!(
+            new BrowserCameraContinuousStreamError('CONTINUOUS_INGEST_UNAVAILABLE', 'drop'),
+          );
+          await Promise.resolve();
+        });
+        expect(signal1?.aborted).toBe(true);
+        expect(hook.result.current.transportMode).toBe('http-fallback');
+
+        // Rotate to 'tok-1b' before upgrade reconnect so session2 opens with 'tok-1b'.
+        hook.rerender({ token: 'tok-1b' });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5_000);
+        });
+        expect(openCount).toBe(2);
+        expect(hook.result.current.transportMode).toBe('wss');
+
+        // session2 starts its own in-flight reauth('tok-2'), and 'tok-3' is queued behind it.
+        hook.rerender({ token: 'tok-2' });
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(s2ReauthRequests.map((r) => r.token)).toEqual(['tok-2']);
+        expect(s2ReauthRequests[0]!.signal?.aborted).toBe(false);
+
+        hook.rerender({ token: 'tok-3' });
+        await act(async () => {
+          await Promise.resolve();
+        });
+
+        // Stale session1 reauth('tok-2') finally settles while session2 reauth('tok-2') is pending.
+        await act(async () => {
+          if (staleOutcome === 'resolve') {
+            resolveS1();
+          } else {
+            rejectS1(new BrowserCameraContinuousStreamError('REVOKED', 'stale session1'));
+          }
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(onRevoked).not.toHaveBeenCalled();
+        expect(s2.closeSpy).not.toHaveBeenCalled();
+        expect(s2ReauthRequests[0]!.signal?.aborted).toBe(false);
+
+        // Newer rotation while session2 'tok-2' is still pending must stay serialized (no concurrent 2nd reauth).
+        hook.rerender({ token: 'tok-4' });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(150);
+        });
+        expect(s2ReauthRequests.map((r) => r.token)).toEqual(['tok-2']);
+
+        // Resolve session2 'tok-2' ACK -> latest queued 'tok-4' fires ONLY after ACK + 1000ms cooldown.
+        await act(async () => {
+          s2ReauthRequests[0]!.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(BROWSER_CAMERA_CONTINUOUS_REAUTH_MIN_INTERVAL_MS - 1);
+        });
+        expect(s2ReauthRequests.map((r) => r.token)).toEqual(['tok-2']);
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1);
+        });
+        expect(s2ReauthRequests.map((r) => r.token)).toEqual(['tok-2', 'tok-4']);
+
+        await act(async () => {
+          s2ReauthRequests[1]!.resolve();
+          await Promise.resolve();
+        });
+        expect(onRevoked).not.toHaveBeenCalled();
+        expect(s2.closeSpy).not.toHaveBeenCalled();
+        expect(client.start).toHaveBeenCalledTimes(1);
+        hook.unmount();
+      }
     } finally {
       vi.useRealTimers();
     }

@@ -28,6 +28,18 @@ import {
 } from './useSessionBrowserCameraUplink';
 
 const BROWSER_UPLINK_STATUS_POLL_INTERVAL_MS = 2_000;
+const PROACTIVE_REFRESH_LEAD_MS = 60_000;
+const PROACTIVE_REFRESH_MAX_TIMER_DELAY_MS = 2_000_000_000;
+const PROACTIVE_REFRESH_TRANSIENT_RETRY_DELAYS_MS = [5_000, 10_000, 20_000] as const;
+
+function isTransientRefreshError(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.code === 'network' ||
+      error.code === 'timeout' ||
+      (error.code === 'http' && error.status !== undefined && error.status >= 500))
+  );
+}
 
 registerFeatureCatalog({
   en: {
@@ -132,6 +144,110 @@ export function BrowserCameraCaptureProvider({
     isTargetAuthorized &&
     !target.cameraInactive,
   );
+
+  const authSnapshot = authManager?.getSnapshot();
+  const serverAccessTokenExpiresAt =
+    authSnapshot &&
+    authSnapshot.token === token &&
+    (authEpoch === undefined || authSnapshot.epoch === authEpoch)
+      ? (authSnapshot.response?.accessTokenExpiresAt ?? null)
+      : null;
+
+  const proactiveRefreshEnabled = Boolean(
+    target &&
+    phase === 'uploading' &&
+    Boolean(token.trim()) &&
+    target.supported &&
+    isTargetAuthorized &&
+    !target.cameraInactive &&
+    Boolean(serverAccessTokenExpiresAt),
+  );
+
+  useEffect(() => {
+    if (!proactiveRefreshEnabled || !effectiveRefreshAccessToken || !serverAccessTokenExpiresAt) {
+      return;
+    }
+    const expiresAtMs = Date.parse(serverAccessTokenExpiresAt);
+    if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
+      return;
+    }
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let transientAttempt = 0;
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const isStillValidContext = () => {
+      if (cancelled || !mountedRef.current) return false;
+      if (!latestTokenRef.current.trim() || latestTokenRef.current !== token) return false;
+      if (authManager) {
+        const current = authManager.getSnapshot();
+        if (current.token !== token) return false;
+        if (authEpoch !== undefined && current.epoch !== authEpoch) return false;
+      }
+      return true;
+    };
+
+    const runProactiveRefresh = async () => {
+      if (!isStillValidContext() || Date.now() >= expiresAtMs) return;
+      try {
+        await effectiveRefreshAccessToken(token);
+      } catch (refreshErr) {
+        if (!isStillValidContext()) return;
+        if (refreshErr instanceof ApiError && refreshErr.code === 'cancelled') return;
+        if (isTransientRefreshError(refreshErr)) {
+          const retryDelayMs = PROACTIVE_REFRESH_TRANSIENT_RETRY_DELAYS_MS[transientAttempt];
+          if (retryDelayMs !== undefined && Date.now() + retryDelayMs < expiresAtMs) {
+            transientAttempt += 1;
+            clearTimer();
+            timer = setTimeout(() => {
+              timer = null;
+              void runProactiveRefresh();
+            }, retryDelayMs);
+          }
+          return;
+        }
+        revokeRef.current?.();
+      }
+    };
+
+    const targetTriggerMs = expiresAtMs - PROACTIVE_REFRESH_LEAD_MS;
+    const armTriggerTimer = () => {
+      if (!isStillValidContext()) return;
+      const remainingMs = targetTriggerMs - Date.now();
+      clearTimer();
+      if (remainingMs <= 0) {
+        void runProactiveRefresh();
+        return;
+      }
+      const nextHopMs = Math.min(remainingMs, PROACTIVE_REFRESH_MAX_TIMER_DELAY_MS);
+      timer = setTimeout(() => {
+        timer = null;
+        armTriggerTimer();
+      }, nextHopMs);
+    };
+
+    armTriggerTimer();
+    return () => {
+      cancelled = true;
+      clearTimer();
+    };
+  }, [
+    authEpoch,
+    authManager,
+    effectiveRefreshAccessToken,
+    proactiveRefreshEnabled,
+    serverAccessTokenExpiresAt,
+    token,
+    target?.siteId,
+    target?.cameraId,
+  ]);
   const statusClient = target?.client ?? browserCameraUplinkClient;
   const statusPollSiteId = target?.siteId ?? '';
   const statusPollCameraId = target?.cameraId ?? '';
@@ -202,14 +318,7 @@ export function BrowserCameraCaptureProvider({
             ) {
               throw refreshErr;
             }
-            const isTransient =
-              refreshErr instanceof ApiError &&
-              (refreshErr.code === 'network' ||
-                refreshErr.code === 'timeout' ||
-                (refreshErr.code === 'http' &&
-                  refreshErr.status !== undefined &&
-                  refreshErr.status >= 500));
-            if (!isTransient && latestTokenRef.current === attemptToken) {
+            if (!isTransientRefreshError(refreshErr) && latestTokenRef.current === attemptToken) {
               revokeRef.current?.();
             }
             throw refreshErr;
