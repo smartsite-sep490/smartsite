@@ -639,7 +639,7 @@ export function FocusedCameraMedia({
         className={
           present
             ? 'relative aspect-video w-full lg:aspect-auto lg:h-[clamp(15rem,calc(100dvh-28rem),34rem)] [[data-monitor-fullscreen=true]_&]:lg:h-[clamp(22rem,calc(100dvh-10rem),52rem)] bg-[#070A10] text-white overflow-hidden'
-            : 'relative flex min-h-[13rem] w-full items-center justify-center lg:h-[clamp(15rem,calc(100dvh-28rem),34rem)] [[data-monitor-fullscreen=true]_&]:lg:h-[clamp(22rem,calc(100dvh-10rem),52rem)] bg-[#070A10] text-white'
+            : 'relative flex min-h-[13rem] sm:min-h-[15rem] w-full items-center justify-center [[data-monitor-fullscreen=true]_&]:min-h-[18rem] bg-[#070A10] text-white overflow-hidden'
         }
       >
         {!aiPaused && mode === 'ai' && snapshot.preview && (
@@ -661,23 +661,31 @@ export function FocusedCameraMedia({
           />
         )}
         {!aiPaused && mode === 'live' && !showLocalFallback && (
-          <RawCameraMediaCanvas
-            image={displayLiveImage}
-            frame={displayLiveFrame}
-            staticGeometry={overlayAlignment.staticGeometry}
-            alignedOverlay={hasVisibleAlignedLiveOverlay ? overlayAlignment.overlay : null}
-            overlayStatus={overlayAlignment.status}
-            observationMode={observationMode}
-            showModelObjects={effectiveShowModelObjects}
-            filterClasses={
-              observationMode === 'ppe' ? SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES : undefined
+          <div
+            data-testid="focused-live-media-layer"
+            aria-hidden={!present || undefined}
+            className={
+              present ? 'h-full w-full' : 'pointer-events-none absolute inset-0 overflow-hidden'
             }
-          />
+          >
+            <RawCameraMediaCanvas
+              image={displayLiveImage}
+              frame={displayLiveFrame}
+              staticGeometry={overlayAlignment.staticGeometry}
+              alignedOverlay={hasVisibleAlignedLiveOverlay ? overlayAlignment.overlay : null}
+              overlayStatus={overlayAlignment.status}
+              observationMode={observationMode}
+              showModelObjects={effectiveShowModelObjects}
+              filterClasses={
+                observationMode === 'ppe' ? SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES : undefined
+              }
+            />
+          </div>
         )}
         {!present && (
           <div
             role="status"
-            className="flex w-full min-w-0 flex-col items-center justify-center gap-3 px-4 py-5 sm:p-6 text-center"
+            className="relative z-10 flex w-full min-w-0 flex-col items-center justify-center gap-3 px-4 py-6 sm:px-6 sm:py-8 text-center"
           >
             <p className="min-w-0 max-w-md text-sm font-medium text-slate-200 leading-relaxed break-words [overflow-wrap:anywhere]">
               {aiPaused
@@ -695,7 +703,7 @@ export function FocusedCameraMedia({
               <button
                 type="button"
                 disabled={retryDisabled}
-                className="inline-flex min-h-10 min-w-0 max-w-full items-center rounded-lg border border-white/30 bg-white px-4 py-2 text-sm font-semibold text-slate-950 whitespace-normal break-words [overflow-wrap:anywhere] hover:bg-slate-100 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-10 min-w-0 max-w-full items-center rounded-lg border border-white/30 bg-white px-4 py-2 text-sm font-semibold text-slate-950 whitespace-normal break-words [overflow-wrap:anywhere] hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                 onClick={current.retry}
               >
                 {t('focus.retry')}
