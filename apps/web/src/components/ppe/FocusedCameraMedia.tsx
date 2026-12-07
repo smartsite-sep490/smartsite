@@ -448,11 +448,21 @@ export function FocusedCameraMedia({
       ? formatClockTime(parsedCaptured)
       : null;
 
+  const waitingForFreshLiveFrame =
+    !denied &&
+    mode === 'live' &&
+    effectiveErrorStatus !== 429 &&
+    (raw.status === 'STALLED' ||
+      raw.error === 'Camera connection did not supply a fresh video frame.');
   const unavailableMessageKey = denied
     ? 'focus.unavailableDenied'
     : mode === 'ai'
       ? 'focus.unavailableAi'
-      : 'focus.unavailableSource';
+      : waitingForFreshLiveFrame
+        ? 'focus.waitingFreshSource'
+        : 'focus.unavailableSource';
+  const retryDisabled =
+    effectiveErrorStatus === 429 || (mode === 'ai' && Boolean(snapshot.isPolling));
 
   const cameraActionName = camera.name
     ? camera.code && camera.code !== camera.name
@@ -477,15 +487,25 @@ export function FocusedCameraMedia({
         ? trMonitor('monitor.state.liveOverlayPausedLag')
         : trMonitor('monitor.state.livePendingAi');
 
-  const liveHintText = showLocalFallback
-    ? trMonitor('monitor.liveHint.local')
-    : hasVisibleAlignedLiveOverlay
-      ? trMonitor('monitor.liveHint.synced')
-      : liveOverlayWithheldForLag
-        ? trMonitor('monitor.liveHint.lag')
-        : present
-          ? trMonitor('monitor.liveHint.pending')
-          : trMonitor('monitor.liveHint.connecting');
+  const liveHintText = aiPaused
+    ? null
+    : showLocalFallback
+      ? trMonitor('monitor.liveHint.local')
+      : hasVisibleAlignedLiveOverlay
+        ? trMonitor('monitor.liveHint.synced')
+        : liveOverlayWithheldForLag
+          ? trMonitor('monitor.liveHint.lag')
+          : present
+            ? trMonitor('monitor.liveHint.pending')
+            : pending
+              ? trMonitor('monitor.liveHint.connecting')
+              : denied
+                ? trMonitor('monitor.state.accessRestrictedHint')
+                : effectiveErrorStatus === 429
+                  ? tWall('ppe.viewport.snapshotCooldown429')
+                  : waitingForFreshLiveFrame
+                    ? trMonitor('monitor.liveHint.waitingFresh')
+                    : trMonitor('monitor.liveHint.unavailable');
 
   return (
     <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#0B0F17] text-white shadow-2xs">
@@ -666,10 +686,16 @@ export function FocusedCameraMedia({
                   ? t('focus.loading')
                   : trMonitor(unavailableMessageKey)}
             </p>
+            {!aiPaused && !pending && !denied && effectiveErrorStatus === 429 && (
+              <p className="min-w-0 max-w-md text-xs text-slate-300 leading-relaxed break-words [overflow-wrap:anywhere]">
+                {tWall('ppe.viewport.snapshotCooldown429')}
+              </p>
+            )}
             {!aiPaused && !pending && !denied && (
               <button
                 type="button"
-                className="inline-flex min-h-10 min-w-0 max-w-full items-center rounded-lg border border-white/30 bg-white px-4 py-2 text-sm font-semibold text-slate-950 whitespace-normal break-words [overflow-wrap:anywhere] hover:bg-slate-100 cursor-pointer"
+                disabled={retryDisabled}
+                className="inline-flex min-h-10 min-w-0 max-w-full items-center rounded-lg border border-white/30 bg-white px-4 py-2 text-sm font-semibold text-slate-950 whitespace-normal break-words [overflow-wrap:anywhere] hover:bg-slate-100 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                 onClick={current.retry}
               >
                 {t('focus.retry')}
@@ -719,7 +745,7 @@ export function FocusedCameraMedia({
                         ? trMonitor('monitor.people.connecting')
                         : trMonitor('monitor.people.unavailable')}
             </span>
-            {mode !== 'ai' && (
+            {mode !== 'ai' && liveHintText && (
               <span
                 data-testid="focused-raw-source-notice"
                 className="min-w-0 max-w-full text-xs leading-relaxed text-slate-300 whitespace-normal break-words [overflow-wrap:anywhere]"

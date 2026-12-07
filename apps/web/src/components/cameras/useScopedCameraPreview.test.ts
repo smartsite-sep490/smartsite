@@ -1602,4 +1602,216 @@ describe('useScopedCameraPreview', () => {
     expect(resolveSafeCadence(1000)).toBe(1000);
     expect(resolveSafeCadence(2000)).toBe(1000);
   });
+
+  it('keeps UNAVAILABLE instead of flashing CONNECTING during background refetches after a snapshot expires, and transitions to LIVE once a fresh frame arrives', async () => {
+    vi.useFakeTimers();
+    try {
+      let currentTime = 1700000000000;
+      const resp1 = createFakeResponse(
+        siteA,
+        cameraA,
+        'CAM-01',
+        'LIVE',
+        // Slight positive clock skew (+2s, within 30s bound): snapshot still expires at 5s from receipt
+        // while query.isError remains false during the next background poll.
+        new Date(currentTime + 2000).toISOString(),
+        '1',
+      );
+      let resolveBackgroundPoll: ((value: CameraPreviewResponse) => void) | undefined;
+      let calls = 0;
+      vi.spyOn(mockClient, 'getCameraPreview').mockImplementation(() => {
+        calls += 1;
+        if (calls <= 5) return Promise.resolve(resp1);
+        return new Promise<CameraPreviewResponse>((resolve) => {
+          resolveBackgroundPoll = resolve;
+        });
+      });
+
+      const { result } = renderHook(
+        () =>
+          useScopedCameraPreview({
+            client: mockClient,
+            token: 'token-abc',
+            sessionScope: 'user-1',
+            siteId: siteA,
+            cameraId: cameraA,
+            now: () => currentTime,
+          }),
+        { wrapper: createWrapper() },
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(result.current.status).toBe('LIVE');
+
+      // Advance past 5s receipt TTL while server repeats the same buffered sequence -> preview expires,
+      // query.isError stays false, and call 6 starts in flight in the background.
+      for (let step = 0; step < 6; step += 1) {
+        currentTime += 1000;
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1000);
+        });
+      }
+      expect(resolveBackgroundPoll).toBeTypeOf('function');
+      expect(result.current.error).toBeNull();
+      expect(result.current.isPolling).toBe(true);
+      expect(result.current.preview).toBeNull();
+      expect(result.current.status).toBe('UNAVAILABLE');
+
+      // Fresh frame resolves -> upgrades directly to LIVE.
+      const freshResp = createFakeResponse(
+        siteA,
+        cameraA,
+        'CAM-01',
+        'LIVE',
+        new Date(currentTime).toISOString(),
+        '2',
+      );
+      await act(async () => {
+        resolveBackgroundPoll!(freshResp);
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(result.current.status).toBe('LIVE');
+      expect(result.current.preview?.frame.sequenceNumber).toBe('2');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps UNAVAILABLE during background refetches after a settled no-image response and resets to CONNECTING on a new camera selection', async () => {
+    vi.useFakeTimers();
+    try {
+      const baseTime = 1700000000000;
+      let nowCalls = 0;
+      const edgeFrame = createFakeResponse(
+        siteA,
+        cameraA,
+        'CAM-01',
+        'LIVE',
+        new Date(baseTime - 4995).toISOString(),
+        '1',
+      );
+      let callsForA = 0;
+      vi.spyOn(mockClient, 'getCameraPreview').mockImplementation(async (_token, _site, camId) => {
+        if (camId === cameraA) {
+          callsForA += 1;
+          if (callsForA === 1) return edgeFrame;
+          return new Promise<CameraPreviewResponse>(() => {});
+        }
+        return new Promise<CameraPreviewResponse>(() => {});
+      });
+
+      const { result, rerender } = renderHook(
+        ({ camId }) =>
+          useScopedCameraPreview({
+            client: mockClient,
+            token: 'token-abc',
+            sessionScope: 'user-1',
+            siteId: siteA,
+            cameraId: camId,
+            // 1st call (queryFn freshness check) sees 4995ms <= 5000ms (query settles success),
+            // 2nd call (decode effect remainingLife) sees 5015ms (no active image decoded).
+            now: () => {
+              nowCalls += 1;
+              return nowCalls === 1 ? baseTime : baseTime + 20;
+            },
+          }),
+        { initialProps: { camId: cameraA }, wrapper: createWrapper() },
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(callsForA).toBe(1);
+      expect(result.current.error).toBeNull();
+      expect(result.current.preview).toBeNull();
+      expect(result.current.status).toBe('UNAVAILABLE');
+
+      // Background poll starts in flight for camera A -> must stay UNAVAILABLE (no CONNECTING flash).
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1100);
+      });
+      expect(callsForA).toBe(2);
+      expect(result.current.isPolling).toBe(true);
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.status).toBe('UNAVAILABLE');
+
+      // Switching to a new camera scope resets cleanly to initial CONNECTING.
+      rerender({ camId: cameraB });
+      expect(result.current.status).toBe('CONNECTING');
+      expect(result.current.preview).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('retains UNAVAILABLE and 503 error cause during background refetches instead of flashing CONNECTING, and recovers to LIVE on a fresh frame', async () => {
+    vi.useFakeTimers();
+    try {
+      const currentTime = 1700000000000;
+      let resolveRetry!: (value: CameraPreviewResponse) => void;
+      let calls = 0;
+      vi.spyOn(mockClient, 'getCameraPreview').mockImplementation(() => {
+        calls += 1;
+        if (calls === 1) {
+          return Promise.reject(new ApiError('http', 'Service Unavailable', 503));
+        }
+        return new Promise<CameraPreviewResponse>((resolve) => {
+          resolveRetry = resolve;
+        });
+      });
+
+      const { result } = renderHook(
+        () =>
+          useScopedCameraPreview({
+            client: mockClient,
+            token: 'token-abc',
+            sessionScope: 'user-1',
+            siteId: siteA,
+            cameraId: cameraA,
+            now: () => currentTime,
+          }),
+        { wrapper: createWrapper() },
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(calls).toBe(1);
+      expect(result.current.status).toBe('UNAVAILABLE');
+      expect(result.current.errorStatus).toBe(503);
+
+      // Background poll starts in flight after 503 -> must keep UNAVAILABLE & errorStatus=503 (never flash CONNECTING).
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1100);
+      });
+      expect(calls).toBe(2);
+      expect(result.current.isPolling).toBe(true);
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.status).toBe('UNAVAILABLE');
+      expect(result.current.errorStatus).toBe(503);
+      expect(result.current.error).toContain('503');
+
+      // Fresh frame resolves -> clears retained error and becomes LIVE.
+      await act(async () => {
+        resolveRetry(
+          createFakeResponse(
+            siteA,
+            cameraA,
+            'CAM-01',
+            'LIVE',
+            new Date(currentTime).toISOString(),
+            '1',
+          ),
+        );
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(result.current.status).toBe('LIVE');
+      expect(result.current.errorStatus).toBeNull();
+      expect(result.current.error).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

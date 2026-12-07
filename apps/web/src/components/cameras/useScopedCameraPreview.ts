@@ -114,6 +114,7 @@ export function useScopedCameraPreview({
 
   const [decodedState, setDecodedState] = useState<ScopedDecodedState | null>(null);
   const [decodeError, setDecodeError] = useState<string | null>(null);
+  const [settledError, setSettledError] = useState<unknown>(null);
   const [decodeAttempt, setDecodeAttempt] = useState(0);
   const decodedRef = useRef<ScopedDecodedState | null>(null);
 
@@ -176,10 +177,12 @@ export function useScopedCameraPreview({
     [apiUrl, credentialId, sessionScope, siteId, cameraId, injectedClientId],
   );
   const [stateScope, setStateScope] = useState(queryKey);
-  if (stateScope !== queryKey) {
+  const scopeMatches = stateScope === queryKey;
+  if (!scopeMatches) {
     setStateScope(queryKey);
     setDecodedState(null);
     setDecodeError(null);
+    setSettledError(null);
   }
 
   const query = useQuery({
@@ -271,7 +274,15 @@ export function useScopedCameraPreview({
     retry: false, // Completion scheduler is the sole owner of automatic retries.
   });
   if (query.isError && decodedState !== null) setDecodedState(null);
+  if (scopeMatches && query.isError && settledError !== query.error) {
+    setSettledError(query.error);
+  } else if (scopeMatches && query.isSuccess && settledError !== null) {
+    setSettledError(null);
+  }
   const { isFetching, error: queryError, refetch, dataUpdatedAt, errorUpdateCount } = query;
+  const hasSettled = dataUpdatedAt > 0 || errorUpdateCount > 0;
+  const effectiveQueryError =
+    queryError ?? (scopeMatches && !query.isSuccess && isFetching ? settledError : null);
 
   useEffect(() => {
     if (
@@ -514,54 +525,60 @@ export function useScopedCameraPreview({
 
   const errorMessage = useMemo(() => {
     if (decodeError) return decodeError;
-    if (query.error) {
-      if (query.error instanceof ApiError) {
-        if (query.error.status === 401 || query.error.status === 403) {
+    if (effectiveQueryError) {
+      if (effectiveQueryError instanceof ApiError) {
+        if (effectiveQueryError.status === 401 || effectiveQueryError.status === 403) {
           return 'Phiên làm việc hết hạn hoặc không có quyền xem camera này.';
         }
-        if (query.error.status === 429) {
+        if (effectiveQueryError.status === 429) {
           return 'Giới hạn tần suất yêu cầu (429). Đang chờ giảm tải...';
         }
-        if (query.error.status === 503) {
+        if (effectiveQueryError.status === 503) {
           return 'Nguồn camera hiện không khả dụng (503).';
         }
-        return query.error.message;
+        return effectiveQueryError.message;
       }
-      return (query.error as Error).message;
+      return (effectiveQueryError as Error).message;
     }
     return null;
-  }, [decodeError, query.error]);
+  }, [decodeError, effectiveQueryError]);
 
   const errorStatus: number | null = useMemo(() => {
     if (!isScopeReady) return null;
-    if (query.error) {
-      if (query.error instanceof ApiError) {
-        return query.error.status ?? null;
+    if (effectiveQueryError) {
+      if (effectiveQueryError instanceof ApiError) {
+        return effectiveQueryError.status ?? null;
       }
-      if (typeof query.error === 'object' && query.error !== null && 'status' in query.error) {
-        const st = (query.error as { status: unknown }).status;
+      if (
+        typeof effectiveQueryError === 'object' &&
+        effectiveQueryError !== null &&
+        'status' in effectiveQueryError
+      ) {
+        const st = (effectiveQueryError as { status: unknown }).status;
         if (typeof st === 'number') return st;
       }
     }
     return null;
-  }, [isScopeReady, query.error]);
+  }, [isScopeReady, effectiveQueryError]);
+
+  const isInitialLoading = !hasSettled && query.isLoading && !activePreview;
 
   const status: ScopedPreviewStatus = useMemo(() => {
     if (!isScopeReady) return 'UNAVAILABLE';
-    if (errorMessage || query.isError) return 'UNAVAILABLE';
+    if (errorMessage || query.isError || effectiveQueryError) return 'UNAVAILABLE';
     if (activePreview && activeSourceKind) {
       return activeSourceKind;
     }
-    if (query.isLoading || query.isFetching) return 'CONNECTING';
+    if (isInitialLoading) return 'CONNECTING';
     return 'UNAVAILABLE';
   }, [
     isScopeReady,
     errorMessage,
     query.isError,
+    effectiveQueryError,
     activePreview,
     activeSourceKind,
-    query.isLoading,
-    query.isFetching,
+    isInitialLoading,
   ]);
 
   return {
@@ -570,7 +587,7 @@ export function useScopedCameraPreview({
     status,
     error: errorMessage,
     errorStatus,
-    isLoading: query.isLoading && !activePreview,
+    isLoading: isInitialLoading,
     isPolling: query.isFetching,
     cameraExternalId: activeCameraExternalId,
     capturedAt: activeCapturedAt,

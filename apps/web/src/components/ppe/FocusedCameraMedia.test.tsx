@@ -947,3 +947,88 @@ it('paints delayed metadata onto its exact buffered frame pixels (PPE and Zone) 
   expect(screen.getByRole('status').textContent).toContain('Connecting');
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
 });
+
+it('shows truthful waiting/unavailable/429/403 hints instead of Connecting when live media has no active frame', () => {
+  // 1) 503 unavailable: telemetry hint must NOT claim "Connecting to live AI stream"
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'UNAVAILABLE',
+    error: 'Camera source is unavailable',
+    errorStatus: 503,
+    retry: vi.fn(),
+  });
+  const view = render(<FocusedCameraMedia {...props} />);
+  expect(screen.getByTestId('focused-raw-source-notice').textContent).not.toMatch(/Connecting/i);
+  expect(screen.getByTestId('focused-raw-source-notice').textContent).toContain('no AI overlays');
+  expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(false);
+
+  // 2) Startup no-image timeout / STALLED: clearly states waiting for a fresh frame, never Connecting
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'UNAVAILABLE',
+    error: 'Camera connection did not supply a fresh video frame.',
+    errorStatus: null,
+    retry: vi.fn(),
+  });
+  view.rerender(<FocusedCameraMedia {...props} siteCode="SITE-TIMEOUT" />);
+  expect(screen.getByRole('status').textContent).toMatch(/Waiting for a fresh camera image/i);
+  expect(screen.getByTestId('focused-raw-source-notice').textContent).not.toMatch(/Connecting/i);
+  expect(screen.getByTestId('focused-raw-source-notice').textContent).toContain('no AI overlays');
+
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'STALLED',
+    error: null,
+    errorStatus: null,
+    retry: vi.fn(),
+  });
+  view.rerender(<FocusedCameraMedia {...props} siteCode="SITE-STALLED" />);
+  expect(screen.getByRole('status').textContent).toMatch(/Waiting for a fresh camera image/i);
+  expect(screen.getByTestId('focused-raw-source-notice').textContent).not.toMatch(/Connecting/i);
+
+  // 3) 429 rate-limited: shows cooldown guidance and disables Retry button
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'UNAVAILABLE',
+    error: 'Rate limited',
+    errorStatus: 429,
+    retry: vi.fn(),
+  });
+  view.rerender(<FocusedCameraMedia {...props} siteCode="SITE-429" />);
+  expect(screen.getByRole('status').textContent).toContain(
+    'Automatic retry resumes after server cooldown.',
+  );
+  expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByTestId('focused-raw-source-notice').textContent).not.toMatch(/Connecting/i);
+
+  // 4) 403 halted: access restricted hint (never Connecting) and no Retry button
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'HALTED',
+    error: 'Forbidden',
+    errorStatus: 403,
+    retry: vi.fn(),
+  });
+  view.rerender(<FocusedCameraMedia {...props} siteCode="SITE-403" />);
+  expect(screen.getByTestId('focused-raw-source-notice').textContent).not.toMatch(/Connecting/i);
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+
+  // 5) AI paused: never shows Connecting notice
+  view.rerender(<FocusedCameraMedia {...props} aiPaused siteCode="SITE-PAUSED" />);
+  expect(screen.queryByTestId('focused-raw-source-notice')).toBeNull();
+});

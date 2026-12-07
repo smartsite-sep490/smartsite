@@ -344,9 +344,9 @@ export function useScopedCameraMedia({
       overlayMetadata: null,
       overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
       matchedPresentation: null,
-      status: policy.error && policy.errorStatus !== 429 ? 'UNAVAILABLE' : 'CONNECTING',
-      error: policy.errorStatus !== 429 ? policy.error : null,
-      errorStatus: policy.errorStatus !== 429 ? policy.errorStatus : null,
+      status: policy.error ? 'UNAVAILABLE' : 'CONNECTING',
+      error: policy.error,
+      errorStatus: policy.errorStatus,
     });
 
     const controller = new AbortController();
@@ -361,6 +361,9 @@ export function useScopedCameraMedia({
       firstFrameTimer = setTimeout(() => {
         firstFrameTimer = undefined;
         if (generationRef.current !== streamGeneration || controller.signal.aborted) return;
+        const timeoutError = 'Camera connection did not supply a fresh video frame.';
+        policy.error = timeoutError;
+        policy.errorStatus = null;
         inFlightDecodeGeneration++;
         pendingFrame = null;
         pendingTrackedFrame = null;
@@ -376,7 +379,7 @@ export function useScopedCameraMedia({
           overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
           matchedPresentation: null,
           status: 'UNAVAILABLE',
-          error: 'Camera connection did not supply a fresh video frame.',
+          error: timeoutError,
           errorStatus: null,
         });
       }, 10000);
@@ -539,8 +542,24 @@ export function useScopedCameraMedia({
             if (generationRef.current !== streamGeneration || controller.signal.aborted) {
               break;
             }
+            const decodeError =
+              decodeErr instanceof Error
+                ? decodeErr.message
+                : 'Failed to decode raw media frame image.';
+            policy.error = decodeError;
+            policy.errorStatus = null;
+            clearFirstFrameDeadline();
+            if (stallTimerRef.current) {
+              clearTimeout(stallTimerRef.current);
+              stallTimerRef.current = null;
+            }
+            inFlightDecodeGeneration++;
+            pendingFrame = null;
+            pendingTrackedFrame = null;
             clearOverlayState();
             clearMatchedState();
+            controller.abort();
+            if (controllerRef.current === controller) controllerRef.current = null;
             setCommittedState({
               scopeKey: currentScopeKey,
               image: null,
@@ -549,10 +568,7 @@ export function useScopedCameraMedia({
               overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
               matchedPresentation: null,
               status: 'UNAVAILABLE',
-              error:
-                decodeErr instanceof Error
-                  ? decodeErr.message
-                  : 'Failed to decode raw media frame image.',
+              error: decodeError,
               errorStatus: null,
             });
             break;
@@ -1132,8 +1148,16 @@ export function useScopedCameraMedia({
   ]);
 
   // Synchronous scope guard: if current scope does not match committed state,
-  // return null immediately (zero render flash of old camera images or overlays before effect runs)
+  // return null immediately (zero render flash of old camera images or overlays before effect runs).
+  // Retain prior outage/halt state across same-scope visibility/enable resumes so unavailable
+  // sources do not flash CONNECTING before useEffect settles.
   const isScopeMatch = committedState.scopeKey === currentScopeKey;
+  const retainSameScopeOutage =
+    !isScopeMatch &&
+    isScopeReady &&
+    isDocumentVisible &&
+    committedState.scopeKey.accessScope === accessScope &&
+    (committedState.status === 'HALTED' || committedState.status === 'UNAVAILABLE');
   const activeImage = isScopeMatch ? committedState.image : null;
   const activeFrame = isScopeMatch ? committedState.frame : null;
   const activeOverlayMetadata = isScopeMatch ? committedState.overlayMetadata : null;
@@ -1141,13 +1165,16 @@ export function useScopedCameraMedia({
     ? committedState.overlayCandidates
     : EMPTY_OVERLAY_CANDIDATES;
   const activeMatchedPresentation = isScopeMatch ? committedState.matchedPresentation : null;
-  const activeError = isScopeMatch ? committedState.error : null;
-  const activeErrorStatus = isScopeMatch ? committedState.errorStatus : null;
+  const activeError = isScopeMatch || retainSameScopeOutage ? committedState.error : null;
+  const activeErrorStatus =
+    isScopeMatch || retainSameScopeOutage ? committedState.errorStatus : null;
   const activeStatus: ScopedMediaStatus = isScopeMatch
     ? committedState.status
-    : isScopeReady && isDocumentVisible
-      ? 'CONNECTING'
-      : 'IDLE';
+    : retainSameScopeOutage
+      ? committedState.status
+      : isScopeReady && isDocumentVisible
+        ? 'CONNECTING'
+        : 'IDLE';
 
   return {
     image: activeImage,
