@@ -19,11 +19,31 @@ const MAX_RETAINED_RAW_IDENTITIES = 64;
 const RFC3339_TIMESTAMP =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-](\d{2}):(\d{2}))$/;
 
+export type CameraVideoStreamTransport = 'http' | 'websocket';
+
+export interface CameraPreviewWebSocketLike {
+  readonly readyState: number;
+  binaryType: string;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(type: string, listener: (event: unknown) => void): void;
+  removeEventListener(type: string, listener: (event: unknown) => void): void;
+}
+
+export type CameraPreviewWebSocketFactory = (url: string) => CameraPreviewWebSocketLike;
+
 export interface CameraVideoStreamOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
   expectedCameraExternalId?: string;
   now?: () => number;
+  /**
+   * Transport selection for live camera streams.
+   * Defaults to `'http'` for backward compatibility.
+   */
+  transport?: CameraVideoStreamTransport;
+  /** Optional native WebSocket factory injection for deterministic unit tests. */
+  webSocketFactory?: CameraPreviewWebSocketFactory;
   /**
    * Explicit opt-in overlay metadata version (`1` or `2`).
    * Omit (`undefined`) to preserve legacy raw-only `media-frame` behavior.

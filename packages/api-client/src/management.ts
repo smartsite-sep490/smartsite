@@ -3580,7 +3580,28 @@ export class SmartSiteManagementClient {
         'timeoutMs must be a finite positive integer no greater than 2147483647.',
       );
     }
+    const transport = options?.transport ?? 'http';
+    if (transport !== 'http' && transport !== 'websocket') {
+      throw new RangeError("transport must be 'http' or 'websocket' when specified.");
+    }
     const overlayVersion = resolveStreamOverlayMetadataVersion(options);
+    if (transport === 'websocket') {
+      if (overlayVersion === null) {
+        throw new RangeError(
+          'WebSocket camera video stream requires overlayMetadataVersion 1 or 2.',
+        );
+      }
+      const initialToken = token && this.session ? this.session.getAccessToken(token) : token;
+      buildCameraPreviewWebSocketUrl(this.baseUrl, siteId, cameraId);
+      buildCameraPreviewWebSocketAuthenticationPayload(initialToken, overlayVersion);
+      return this.runRequest(this.requestOptions(token, { signal: options?.signal }), (signal) =>
+        this.streamCameraVideoWebSocketRequest(token, siteId, cameraId, onFrame, {
+          ...options,
+          overlayMetadataVersion: overlayVersion,
+          signal,
+        }),
+      );
+    }
     return this.runRequest(this.requestOptions(token, { signal: options?.signal }), (signal) =>
       this.streamCameraVideoRequest(token, siteId, cameraId, onFrame, {
         ...options,
@@ -3588,6 +3609,114 @@ export class SmartSiteManagementClient {
         signal,
       }),
     );
+  }
+
+  private async streamCameraVideoWebSocketRequest(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    onFrame: (frame: CameraMediaFrame) => void,
+    options: CameraVideoStreamOptions & { overlayMetadataVersion: 1 | 2 },
+  ): Promise<void> {
+    const sessionScopes = captureSessionScopes(token);
+    const session = token ? this.session : undefined;
+    let currentToken = session ? session.getAccessToken(token) : token;
+    const metadataVersion = options.overlayMetadataVersion;
+    const callerSignal = options.signal;
+
+    const openWithToken = (accessToken: string) =>
+      openCameraPreviewWebSocketStream({
+        apiUrl: this.baseUrl,
+        token: accessToken,
+        siteId,
+        cameraId,
+        metadataVersion,
+        signal: callerSignal,
+        timeoutMs: options.timeoutMs,
+        webSocketFactory: options.webSocketFactory,
+      });
+
+    let refreshedOnce = false;
+    while (true) {
+      let opened: Awaited<ReturnType<typeof openCameraPreviewWebSocketStream>> | null = null;
+      try {
+        opened = await openWithToken(currentToken);
+        if (session) session.getAccessToken(token);
+        await processCameraMediaNdjsonStream(
+          opened.stream,
+          (frame) => {
+            if (!callerSignal?.aborted) onFrame(frame);
+          },
+          {
+            ...options,
+            overlayMetadataVersion: opened.ready.metadataVersion,
+            onOverlayMetadata: options.onOverlayMetadata
+              ? (overlay) => {
+                  if (!callerSignal?.aborted) options.onOverlayMetadata?.(overlay);
+                }
+              : undefined,
+            onOverlayV2Metadata: options.onOverlayV2Metadata
+              ? (overlay) => {
+                  if (!callerSignal?.aborted) options.onOverlayV2Metadata?.(overlay);
+                }
+              : undefined,
+            signal: callerSignal,
+          },
+        );
+        if (callerSignal?.aborted) {
+          throw new ApiError('cancelled', 'Camera video stream request cancelled.');
+        }
+        return;
+      } catch (error) {
+        opened?.close();
+        opened = null;
+        if (callerSignal?.aborted) {
+          throw new ApiError('cancelled', 'Camera video stream request cancelled.');
+        }
+        if (!(error instanceof ApiError && error.code === 'http' && error.status === 401)) {
+          throw error;
+        }
+        if (!session) {
+          if (sessionScopes.length > 0) dispatchSessionExpired(sessionScopes);
+          throw error;
+        }
+        if (refreshedOnce) {
+          session.onUnauthorized(currentToken);
+          throw error;
+        }
+        refreshedOnce = true;
+        const failedToken = currentToken;
+        try {
+          currentToken = await this.readBody(
+            () => session.refreshAccessToken(failedToken),
+            callerSignal,
+          );
+        } catch (refreshError) {
+          if (
+            refreshError instanceof ApiError &&
+            (refreshError.status === 401 || refreshError.status === 403)
+          ) {
+            session.onUnauthorized(failedToken);
+          }
+          throw refreshError;
+        }
+        session.getAccessToken(token);
+        try {
+          buildCameraPreviewWebSocketAuthenticationPayload(currentToken, metadataVersion);
+        } catch {
+          throw new ApiError(
+            'invalid-response',
+            'Refreshed access token is invalid for WebSocket camera video stream.',
+          );
+        }
+        if (callerSignal?.aborted) {
+          throw new ApiError('cancelled', 'Camera video stream request cancelled.');
+        }
+        continue;
+      } finally {
+        opened?.close();
+      }
+    }
   }
 
   private async streamCameraVideoRequest(
@@ -4980,6 +5109,11 @@ import {
   resolveStreamOverlayMetadataVersion,
   type CameraVideoStreamOptions,
 } from './camera-media-stream';
+import {
+  buildCameraPreviewWebSocketAuthenticationPayload,
+  buildCameraPreviewWebSocketUrl,
+  openCameraPreviewWebSocketStream,
+} from './camera-preview-websocket-stream';
 import {
   parseCameraPreviewResponse,
   type CameraMediaFrame,
