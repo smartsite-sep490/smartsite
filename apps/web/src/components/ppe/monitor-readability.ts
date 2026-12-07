@@ -56,6 +56,10 @@ export const MONITOR_READABILITY_EN = {
     'Native browser camera fallback only (no AI boxes on native video). Switches automatically to Live AI once matched frames arrive.',
   'monitor.liveHint.connecting':
     'Connecting to live AI stream; no AI overlays until aligned live frames arrive.',
+  'monitor.liveHint.waitingFresh':
+    'Waiting for a fresh frame from the camera source; no AI overlays until aligned live frames arrive.',
+  'monitor.liveHint.unavailable':
+    'No fresh live frame is available; no AI overlays until aligned live frames arrive. Retry or check Camera Setup.',
   'monitor.liveHint.synced': 'Image and AI results use the same captured frame.',
   'monitor.liveHint.lag':
     'Live video stays smooth; moving boxes resume when AI catches up. Open AI snapshot for the latest analyzed frame.',
@@ -70,6 +74,8 @@ export const MONITOR_READABILITY_EN = {
   'monitor.tech.configVersion': 'Saved config: v{version}',
   'focus.unavailableAi': 'AI snapshot is currently unavailable (camera feed or AI worker offline).',
   'focus.unavailableSource': 'Camera source video is currently unavailable.',
+  'focus.waitingFreshSource':
+    'Waiting for a fresh camera image. Retry or check Camera Setup if streaming has not started.',
   'focus.unavailableDenied': 'Access to this camera source is restricted or unavailable.',
   'focus.backToGrid': 'Back to camera grid',
   'monitor.drawer.title': 'Camera observation & evidence',
@@ -150,6 +156,10 @@ export const MONITOR_READABILITY_VI: Record<MonitorReadabilityKey, string> = {
     'Chỉ là luồng dự phòng từ trình duyệt (không vẽ khung AI lên video gốc). Sẽ tự chuyển sang Video trực tiếp kèm AI khi có khung khớp.',
   'monitor.liveHint.connecting':
     'Đang kết nối luồng trực tiếp kèm AI; chưa hiển thị lớp phủ AI cho đến khi nhận được khung khớp.',
+  'monitor.liveHint.waitingFresh':
+    'Đang chờ khung hình mới từ nguồn camera; chưa hiển thị lớp phủ AI cho đến khi nhận được khung khớp.',
+  'monitor.liveHint.unavailable':
+    'Chưa có khung hình trực tiếp mới; chưa hiển thị lớp phủ AI cho đến khi nhận được khung khớp. Hãy thử lại hoặc kiểm tra Thiết lập Camera.',
   'monitor.liveHint.synced': 'Hình ảnh và kết quả AI được đồng bộ theo cùng khung hình.',
   'monitor.liveHint.lag':
     'Video vẫn phát mượt; khung di chuyển sẽ hiện lại khi AI bắt kịp. Mở Ảnh phân tích AI để xem khung mới nhất.',
@@ -165,6 +175,8 @@ export const MONITOR_READABILITY_VI: Record<MonitorReadabilityKey, string> = {
   'focus.unavailableAi':
     'Ảnh phân tích AI hiện không khả dụng (nguồn camera hoặc worker AI đang gián đoạn).',
   'focus.unavailableSource': 'Video nguồn camera hiện không khả dụng.',
+  'focus.waitingFreshSource':
+    'Đang chờ hình ảnh mới từ camera. Hãy thử lại hoặc kiểm tra Thiết lập Camera nếu nguồn chưa phát.',
   'focus.unavailableDenied': 'Quyền truy cập nguồn camera này bị hạn chế hoặc không khả dụng.',
   'focus.backToGrid': 'Quay lại lưới camera',
   'monitor.drawer.title': 'Quan sát camera & bằng chứng',

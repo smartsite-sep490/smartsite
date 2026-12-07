@@ -84,12 +84,16 @@ describe('raw camera retry boundaries', () => {
     },
   );
 
-  it('preserves Retry-After through manual retry and hidden/shown changes', async () => {
+  it('preserves Retry-After through manual retry and hidden/shown changes and retains UNAVAILABLE until a fresh frame arrives', async () => {
     const client = new SmartSiteManagementClient('http://localhost:3000');
+    let attempt2OnFrame: ((frame: CameraMediaFrame) => void) | undefined;
     const stream = vi
       .spyOn(client, 'streamCameraVideo')
       .mockRejectedValueOnce(new ApiError('http', 'Rate limited', 429, undefined, 10))
-      .mockImplementation(() => new Promise(() => {}));
+      .mockImplementation((_token, _site, _camera, onFrame) => {
+        attempt2OnFrame = onFrame;
+        return new Promise(() => {});
+      });
     const { result } = renderHook(() => useScopedCameraMedia({ ...scope, client }));
     await act(async () => {});
     act(() => result.current.retry());
@@ -102,7 +106,16 @@ describe('raw camera retry boundaries', () => {
     expect(stream).toHaveBeenCalledTimes(1);
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(stream).toHaveBeenCalledTimes(2);
-    expect(result.current.status).toBe('CONNECTING');
+    expect(result.current.status).toBe('UNAVAILABLE');
+    expect(result.current.errorStatus).toBe(429);
+    expect(result.current.error).toContain('Rate limited');
+
+    await act(async () => {
+      attempt2OnFrame!(createFreshFrame());
+    });
+    expect(result.current.status).toBe('LIVE');
+    expect(result.current.errorStatus).toBeNull();
+    expect(result.current.error).toBeNull();
   });
 
   it('resumes once after a deadline elapsed while hidden', async () => {
@@ -469,5 +482,151 @@ describe('raw camera retry boundaries', () => {
     expect(stream).toHaveBeenCalledTimes(5);
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(stream).toHaveBeenCalledTimes(6);
+  });
+
+  it('retains UNAVAILABLE and startup no-image cause across visibility resume after first-frame deadline, while explicit retry or new camera resets to CONNECTING', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    vi.spyOn(client, 'streamCameraVideo').mockImplementation(() => new Promise(() => {}));
+
+    const renderedStatuses: string[] = [];
+    const { result, rerender } = renderHook(
+      ({ cameraId }) => {
+        const media = useScopedCameraMedia({ ...scope, client, cameraId });
+        renderedStatuses.push(media.status);
+        return media;
+      },
+      { initialProps: { cameraId: 'camera-a' } },
+    );
+
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(result.current.status).toBe('UNAVAILABLE');
+    expect(result.current.error).toContain('fresh video frame');
+
+    visibility(true);
+    renderedStatuses.length = 0;
+    visibility(false);
+
+    expect(renderedStatuses).not.toContain('CONNECTING');
+    expect(result.current.status).toBe('UNAVAILABLE');
+    expect(result.current.error).toContain('fresh video frame');
+
+    // Explicit manual retry resets to CONNECTING on the same camera once deadline expired.
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(result.current.status).toBe('UNAVAILABLE');
+    act(() => result.current.retry());
+    expect(result.current.status).toBe('CONNECTING');
+    expect(result.current.error).toBeNull();
+
+    // Switching to another camera also resets cleanly to CONNECTING.
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(result.current.status).toBe('UNAVAILABLE');
+    rerender({ cameraId: 'camera-b' });
+    expect(result.current.status).toBe('CONNECTING');
+    expect(result.current.error).toBeNull();
+  });
+
+  it.each([
+    ['503 unavailable', () => Promise.reject(new ApiError('http', 'Source unavailable', 503)), 'UNAVAILABLE', 503],
+    ['EOF disconnect', () => Promise.resolve(), 'UNAVAILABLE', null],
+    ['403 halted', () => Promise.reject(new ApiError('http', 'Access denied', 403)), 'HALTED', 403],
+  ] as const)(
+    'never flashes CONNECTING on synchronous visibility resume after %s on the same scope',
+    async (_label, firstAttempt, expectedStatus, expectedErrorStatus) => {
+      const client = new SmartSiteManagementClient('http://localhost:3000');
+      let calls = 0;
+      vi.spyOn(client, 'streamCameraVideo').mockImplementation(() => {
+        calls += 1;
+        if (calls === 1) return firstAttempt();
+        return new Promise(() => {});
+      });
+
+      const renderedStatuses: string[] = [];
+      const { result } = renderHook(() => {
+        const media = useScopedCameraMedia({ ...scope, client });
+        renderedStatuses.push(media.status);
+        return media;
+      });
+
+      await act(async () => {});
+      expect(result.current.status).toBe(expectedStatus);
+      expect(result.current.errorStatus).toBe(expectedErrorStatus);
+
+      visibility(true);
+      renderedStatuses.length = 0;
+      visibility(false);
+
+      expect(renderedStatuses).not.toContain('CONNECTING');
+      expect(result.current.status).toBe(expectedStatus);
+      expect(result.current.errorStatus).toBe(expectedErrorStatus);
+      expect(result.current.image).toBeNull();
+    },
+  );
+
+  it('recovers via manual retry after a post-LIVE decode failure and prevents an armed 2s stall timer from overwriting UNAVAILABLE', async () => {
+    let failNextDecode = false;
+    class ControlledDecodeImage {
+      src = '';
+      naturalWidth = 640;
+      naturalHeight = 480;
+      decode() {
+        if (failNextDecode) {
+          return Promise.reject(new Error('Corrupted JPEG payload'));
+        }
+        return Promise.resolve();
+      }
+    }
+    globalThis.Image = ControlledDecodeImage as unknown as typeof Image;
+
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    const handlers: Array<(frame: CameraMediaFrame) => void> = [];
+    const signals: AbortSignal[] = [];
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockImplementation((_token, _site, _camera, onFrame, options) => {
+        handlers.push(onFrame);
+        signals.push(options!.signal!);
+        return new Promise(() => {});
+      });
+
+    const { result } = renderHook(() => useScopedCameraMedia({ ...scope, client }));
+
+    // 1. Initial valid frame commits LIVE and arms the 2s stall timer.
+    await act(async () => {
+      handlers[0]!(createFreshFrame({ sequenceNumber: '1' }));
+    });
+    expect(result.current.status).toBe('LIVE');
+    expect(result.current.image).not.toBeNull();
+
+    // 2. 500ms later (while stall timer still has 1500ms left), next frame fails decode.
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    failNextDecode = true;
+    await act(async () => {
+      handlers[0]!(createFreshFrame({ sequenceNumber: '2' }));
+    });
+    expect(result.current.status).toBe('UNAVAILABLE');
+    expect(result.current.error).toContain('Corrupted JPEG payload');
+    expect(result.current.image).toBeNull();
+    expect(result.current.frame).toBeNull();
+    expect(signals[0]?.aborted).toBe(true);
+
+    // 3. Advancing past the prior 2s stall deadline must NOT overwrite UNAVAILABLE with STALLED.
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(result.current.status).toBe('UNAVAILABLE');
+    expect(result.current.error).toContain('Corrupted JPEG payload');
+    expect(stream).toHaveBeenCalledTimes(1);
+
+    // 4. Explicit manual retry starts a new stream and recovers to LIVE on fresh frame.
+    failNextDecode = false;
+    act(() => result.current.retry());
+    expect(stream).toHaveBeenCalledTimes(2);
+    expect(result.current.status).toBe('CONNECTING');
+    expect(result.current.error).toBeNull();
+
+    await act(async () => {
+      handlers[1]!(createFreshFrame({ sequenceNumber: '3' }));
+    });
+    expect(result.current.status).toBe('LIVE');
+    expect(result.current.image).not.toBeNull();
+    expect(result.current.frame?.sequenceNumber).toBe('3');
   });
 });
