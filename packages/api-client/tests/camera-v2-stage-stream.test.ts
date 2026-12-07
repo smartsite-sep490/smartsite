@@ -1,5 +1,10 @@
 import { expect, it, vi } from 'vitest';
-import { processCameraMediaNdjsonStream } from '../src/camera-media-stream';
+import {
+  createCameraMediaStreamValidationState,
+  processCameraMediaNdjsonStream,
+  validateCameraMediaFrameEnvelope,
+  validateCameraOverlayMetadataEnvelope,
+} from '../src/camera-media-stream';
 import type { CameraMediaFrame, CameraOverlayV2Frame } from '@smartsite/contracts/camera-preview';
 
 const at = Date.parse('2026-12-05T00:00:00Z');
@@ -150,4 +155,113 @@ it('rejects v2 retired raw sessions, backwards capture time and preliminary down
         now: () => at + 100,
       }),
     ).rejects.toThrow();
+});
+
+it('drops expired v2 packets without advancing stage frontiers or retiring the active session', async () => {
+  const nextSession = '22222222-2222-4222-8222-222222222222';
+  const t26 = at + 121;
+  const t27 = at + 793;
+  const t28 = at + 825;
+  const t29 = at + 2500;
+  const rawTs = (seq: number, ts: number, sessionId = session): CameraMediaFrame => ({
+    ...raw(seq),
+    sessionId,
+    capturedAt: new Date(ts).toISOString(),
+  });
+  const trackedTs = (seq: number, ts: number, sessionId = session): CameraOverlayV2Frame => ({
+    ...tracked(seq),
+    sessionId,
+    capturedAt: new Date(ts).toISOString(),
+  });
+
+  // 1. Standalone v2 overlay validator still throws stale and leaves overlayV2Frontiers untouched.
+  const state = createCameraMediaStreamValidationState();
+  const r27 = rawTs(27, t27);
+  const r28 = rawTs(28, t28);
+  const t26Expired = trackedTs(26, t26);
+  validateCameraMediaFrameEnvelope(r27, state, { now: () => t27 + 1698 });
+  validateCameraMediaFrameEnvelope(r28, state, { now: () => t28 + 1988 });
+  expect(() =>
+    validateCameraOverlayMetadataEnvelope(t26Expired, state, { now: () => t26 + 2709 }),
+  ).toThrowError(/stale/);
+  expect(state.overlayV2Frontiers?.size ?? 0).toBe(0);
+
+  // 2. Startup paired expired [expiredRaw(A, 1), expiredOverlay(A, 1), freshRaw(A, 2), freshOverlay(A, 2)]
+  const startupExpiredRaw = rawTs(1, t26, session);
+  const startupExpiredTracked = trackedTs(1, t26, session);
+  const startupFreshRaw = rawTs(2, t29, session);
+  const startupFreshTracked = trackedTs(2, t29, session);
+  const startupFrames: CameraMediaFrame[] = [];
+  const startupOverlays: CameraOverlayV2Frame[] = [];
+  await processCameraMediaNdjsonStream(
+    body([startupExpiredRaw, startupExpiredTracked, startupFreshRaw, startupFreshTracked]),
+    (frame) => startupFrames.push(frame),
+    {
+      overlayMetadataVersion: 2,
+      onOverlayV2Metadata: (overlay) => startupOverlays.push(overlay),
+      now: () => t29 + 400,
+    },
+  );
+  expect(startupFrames.map((f) => [f.sessionId, f.sequenceNumber])).toEqual([[session, '2']]);
+  expect(startupOverlays.map((o) => [o.sessionId, o.overlayStage, o.sequenceNumber])).toEqual([
+    [session, 'TRACKED_ANALYSIS', '2'],
+  ]);
+
+  // 3. Stream consumer drops late tracked(26, age=2709ms) and dropped new-session paired
+  // [expiredRaw(S2, 1), expiredOverlay(S2, 1)] without retiring active session S1 or advancing
+  // frontiers, then delivers fresh S1 raw(29) + tracked(29).
+  const expiredOtherSessionRaw = rawTs(1, t26, nextSession);
+  const expiredOtherSessionTracked = trackedTs(1, t26, nextSession);
+  const r29 = rawTs(29, t29);
+  const t29Overlay = trackedTs(29, t29);
+  const streamClocks = [
+    t27 + 1698,
+    t28 + 1988,
+    t26 + 2709,
+    t26 + 2750,
+    t26 + 2760,
+    t29 + 400,
+    t29 + 400,
+  ];
+  let idx = 0;
+  const deliveredFrames: CameraMediaFrame[] = [];
+  const deliveredOverlays: CameraOverlayV2Frame[] = [];
+
+  await processCameraMediaNdjsonStream(
+    body([
+      r27,
+      r28,
+      t26Expired,
+      expiredOtherSessionRaw,
+      expiredOtherSessionTracked,
+      r29,
+      t29Overlay,
+    ]),
+    (frame) => deliveredFrames.push(frame),
+    {
+      overlayMetadataVersion: 2,
+      onOverlayV2Metadata: (overlay) => deliveredOverlays.push(overlay),
+      now: () => streamClocks[Math.min(idx++, streamClocks.length - 1)]!,
+    },
+  );
+  expect(deliveredFrames.map((f) => [f.sessionId, f.sequenceNumber])).toEqual([
+    [session, '27'],
+    [session, '28'],
+    [session, '29'],
+  ]);
+  expect(deliveredOverlays.map((o) => [o.sessionId, o.overlayStage, o.sequenceNumber])).toEqual([
+    [session, 'TRACKED_ANALYSIS', '29'],
+  ]);
+
+  // 4. Once a FRESH packet switches to S2, S1 IS retired and a fresh S1 replay rejects.
+  const freshS1 = rawTs(27, t29 - 100, session);
+  const freshS2 = rawTs(1, t29, nextSession);
+  const freshRetiredS1 = rawTs(30, t29 + 50, session);
+  await expect(
+    processCameraMediaNdjsonStream(body([freshS1, freshS2, freshRetiredS1]), vi.fn(), {
+      overlayMetadataVersion: 2,
+      onOverlayV2Metadata: vi.fn(),
+      now: () => t29 + 400,
+    }),
+  ).rejects.toThrowError(/Retired camera stream session/);
 });

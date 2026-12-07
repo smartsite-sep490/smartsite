@@ -440,6 +440,105 @@ describe('camera preview WebSocket authentication, v1/v2 binding, and lifecycle'
     expect(socket!.closeCalls.length).toBeGreaterThanOrEqual(1);
   });
 
+  it('keeps the WebSocket open across late expired overlay and initial expired raw packets then delivers fresh packets', async () => {
+    const client = new SmartSiteManagementClient('https://api.smartsite.test');
+    let socket: FakeWebSocket | null = null;
+    const frames: CameraMediaFrame[] = [];
+    const overlays: CameraOverlayMetadataFrame[] = [];
+    const t25 = BASE_NOW_MS - 2036;
+    const t26 = BASE_NOW_MS - 1900;
+    const t27 = BASE_NOW_MS - 1200;
+    const t28 = BASE_NOW_MS - 1168;
+    const t29 = BASE_NOW_MS + 450;
+    const clocks = [
+      BASE_NOW_MS, // raw 25: age 2036ms (stale)
+      BASE_NOW_MS, // overlay 25: age 2036ms (paired expired startup overlay, stale)
+      t27 + 1698, // raw 27: age 1698ms (fresh)
+      t28 + 1988, // raw 28: age 1988ms (fresh)
+      t26 + 2709, // overlay 26: age 2709ms (stale)
+      t29 + 400, // raw 29: age 400ms (fresh)
+      t29 + 400, // overlay 29: age 400ms (fresh)
+    ];
+    let clockIdx = 0;
+
+    const pending = client.streamCameraVideo(
+      'jwt-v1-token',
+      SITE_ID,
+      CAMERA_ID,
+      (frame) => frames.push(frame),
+      {
+        transport: 'websocket',
+        overlayMetadataVersion: 1,
+        expectedCameraExternalId: 'zone-cam-01',
+        onOverlayMetadata: (overlay) => overlays.push(overlay),
+        now: () => clocks[Math.min(clockIdx++, clocks.length - 1)]!,
+        webSocketFactory: (url) => {
+          socket = new FakeWebSocket(url);
+          return socket;
+        },
+      },
+    );
+
+    socket!.emit('open');
+    socket!.emit('message', { data: JSON.stringify({ type: 'ready', metadataVersion: 1 }) });
+    await Promise.resolve();
+
+    // Initial paired expired raw(25)+overlay(25) (2036ms) dropped -> fresh raw(27, 1698ms) & raw(28, 1988ms) ->
+    // late expired overlay(26, 2709ms) dropped -> fresh raw(29, 400ms) + overlay(29, 400ms) delivered.
+    socket!.emit('message', {
+      data: JSON.stringify(
+        makeMediaFrame({
+          sequenceNumber: '25',
+          capturedAt: new Date(t25).toISOString(),
+        }),
+      ),
+    });
+    socket!.emit('message', {
+      data: JSON.stringify(
+        makeOverlayV1({
+          sequenceNumber: '25',
+          capturedAt: new Date(t25).toISOString(),
+        }),
+      ),
+    });
+    socket!.emit('message', {
+      data: JSON.stringify(
+        makeMediaFrame({
+          sequenceNumber: '27',
+          capturedAt: new Date(t27).toISOString(),
+        }),
+      ),
+    });
+    socket!.emit('message', {
+      data: JSON.stringify(
+        makeMediaFrame({
+          sequenceNumber: '28',
+          capturedAt: new Date(t28).toISOString(),
+        }),
+      ),
+    });
+    socket!.emit('message', {
+      data: JSON.stringify(
+        makeOverlayV1({ sequenceNumber: '26', capturedAt: new Date(t26).toISOString() }),
+      ),
+    });
+    const fresh29At = new Date(t29).toISOString();
+    socket!.emit('message', {
+      data: JSON.stringify(makeMediaFrame({ sequenceNumber: '29', capturedAt: fresh29At })),
+    });
+    socket!.emit('message', {
+      data: JSON.stringify(makeOverlayV1({ sequenceNumber: '29', capturedAt: fresh29At })),
+    });
+    await Promise.resolve();
+    expect(socket!.closeCalls).toEqual([]);
+
+    socket!.emit('close', { code: 1000 });
+    await pending;
+
+    expect(frames.map((f) => f.sequenceNumber)).toEqual(['27', '28', '29']);
+    expect(overlays.map((o) => o.sequenceNumber)).toEqual(['29']);
+  });
+
   it('closes socket immediately on AbortSignal before ready, AbortSignal after ready, and direct reader.cancel()', async () => {
     const client = new SmartSiteManagementClient('https://api.smartsite.test');
 
