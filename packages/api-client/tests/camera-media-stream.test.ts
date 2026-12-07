@@ -406,4 +406,306 @@ describe('SmartSiteManagementClient.streamCameraVideo HTTP transport', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  function trackAbortListeners() {
+    const active = new Map<EventTarget, Set<EventListenerOrEventListenerObject>>();
+    const addSpy = vi.spyOn(AbortSignal.prototype, 'addEventListener');
+    const removeSpy = vi.spyOn(AbortSignal.prototype, 'removeEventListener');
+    const origAdd = addSpy.getMockImplementation();
+    const origRemove = removeSpy.getMockImplementation();
+
+    const originalAddFn = Object.getOwnPropertyDescriptor(
+      EventTarget.prototype,
+      'addEventListener',
+    )!.value as EventTarget['addEventListener'];
+    const originalRemoveFn = Object.getOwnPropertyDescriptor(
+      EventTarget.prototype,
+      'removeEventListener',
+    )!.value as EventTarget['removeEventListener'];
+
+    addSpy.mockImplementation(function (
+      this: AbortSignal,
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: boolean | AddEventListenerOptions,
+    ) {
+      if (type === 'abort' && listener) {
+        let set = active.get(this);
+        if (!set) {
+          set = new Set();
+          active.set(this, set);
+        }
+        set.add(listener);
+      }
+      return (origAdd ?? originalAddFn).call(this, type, listener, options);
+    });
+
+    removeSpy.mockImplementation(function (
+      this: AbortSignal,
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: boolean | EventListenerOptions,
+    ) {
+      if (type === 'abort' && listener) {
+        const set = active.get(this);
+        set?.delete(listener);
+        if (set && set.size === 0) active.delete(this);
+      }
+      return (origRemove ?? originalRemoveFn).call(this, type, listener, options);
+    });
+
+    return {
+      danglingCount: () => {
+        let total = 0;
+        for (const set of active.values()) total += set.size;
+        return total;
+      },
+      restore: () => {
+        addSpy.mockRestore();
+        removeSpy.mockRestore();
+      },
+    };
+  }
+
+  it('aborts fetch transport and releases stalled body when caller aborts after 200 headers without timing out healthy streams', async () => {
+    vi.useFakeTimers();
+    const tracker = trackAbortListeners();
+    const originalFetch = globalThis.fetch;
+    try {
+      const client = new SmartSiteManagementClient('http://localhost:3000');
+      const caller = new AbortController();
+      const onFrame = vi.fn();
+      let fetchSignal: AbortSignal | undefined;
+      let bodyCancelled = false;
+
+      const stalledBody = new ReadableStream<Uint8Array>({
+        cancel() {
+          bodyCancelled = true;
+        },
+      });
+      globalThis.fetch = vi.fn(async (_url, init) => {
+        fetchSignal = init?.signal ?? undefined;
+        return new Response(stalledBody, {
+          status: 200,
+          headers: { 'Content-Type': 'application/x-ndjson' },
+        });
+      }) as unknown as typeof fetch;
+
+      const pending = client.streamCameraVideo('token', 'site-1', 'cam-1', onFrame, {
+        signal: caller.signal,
+        timeoutMs: 25,
+      });
+
+      await vi.advanceTimersByTimeAsync(100);
+      expect(fetchSignal).toBeDefined();
+      expect(fetchSignal?.aborted).toBe(false);
+      expect(bodyCancelled).toBe(false);
+
+      caller.abort();
+      await expect(pending).rejects.toMatchObject({ code: 'cancelled' });
+      expect(fetchSignal?.aborted).toBe(true);
+      expect(bodyCancelled).toBe(true);
+      expect(onFrame).not.toHaveBeenCalled();
+      expect(tracker.danglingCount()).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+      tracker.restore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('aborts fetch transport and releases open body immediately when parser rejects a stale frame', async () => {
+    const tracker = trackAbortListeners();
+    const originalFetch = globalThis.fetch;
+    try {
+      const client = new SmartSiteManagementClient('http://localhost:3000');
+      const caller = new AbortController();
+      const staleFrame = createValidFrame({
+        sequenceNumber: '1',
+        capturedAt: new Date(Date.now() - 3000).toISOString(),
+      });
+      const encoded = new TextEncoder().encode(`${JSON.stringify(staleFrame)}\n`);
+      let fetchSignal: AbortSignal | undefined;
+      let bodyCancelled = false;
+      let emitted = false;
+
+      const openBody = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (!emitted) {
+            emitted = true;
+            controller.enqueue(encoded);
+          }
+          // Leave stream intentionally open from server side (proxy keeping connection open)
+        },
+        cancel() {
+          bodyCancelled = true;
+        },
+      });
+
+      globalThis.fetch = vi.fn(async (_url, init) => {
+        fetchSignal = init?.signal ?? undefined;
+        return new Response(openBody, {
+          status: 200,
+          headers: { 'Content-Type': 'application/x-ndjson' },
+        });
+      }) as unknown as typeof fetch;
+
+      await expect(
+        client.streamCameraVideo('token', 'site-1', 'cam-1', () => {}, {
+          signal: caller.signal,
+        }),
+      ).rejects.toMatchObject({ code: 'invalid-response' });
+
+      expect(caller.signal.aborted).toBe(false);
+      expect(fetchSignal?.aborted).toBe(true);
+      expect(bodyCancelled).toBe(true);
+      expect(tracker.danglingCount()).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+      tracker.restore();
+    }
+  });
+
+  it('aborts fetch transport after graceful EOF and cleans up abort listeners', async () => {
+    const tracker = trackAbortListeners();
+    const originalFetch = globalThis.fetch;
+    try {
+      const client = new SmartSiteManagementClient('http://localhost:3000');
+      const caller = new AbortController();
+      const frame = createValidFrame({ sequenceNumber: '1' });
+      const ndjson = new TextEncoder().encode(`${JSON.stringify(frame)}\n`);
+      let fetchSignal: AbortSignal | undefined;
+
+      globalThis.fetch = vi.fn(async (_url, init) => {
+        fetchSignal = init?.signal ?? undefined;
+        return new Response(createStreamFromChunks([ndjson]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/x-ndjson' },
+        });
+      }) as unknown as typeof fetch;
+
+      const frames: CameraMediaFrame[] = [];
+      await client.streamCameraVideo(
+        'token',
+        'site-1',
+        'cam-1',
+        (f) => frames.push(f),
+        { signal: caller.signal },
+      );
+
+      expect(frames).toHaveLength(1);
+      expect(fetchSignal?.aborted).toBe(true);
+      expect(caller.signal.aborted).toBe(false);
+      expect(tracker.danglingCount()).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+      tracker.restore();
+    }
+  });
+
+  it('preserves streamed 401/429 Retry-After error reading before aborting transport, and aborts + cancels bad content-type body', async () => {
+    const tracker = trackAbortListeners();
+    const originalFetch = globalThis.fetch;
+    try {
+      const client = new SmartSiteManagementClient('http://localhost:3000');
+      const caller = new AbortController();
+
+      // 1. Streamed 429 JSON error with Retry-After must finish reading body before transport abort
+      let abortedDuring429Read = false;
+      let fetchSignal429: AbortSignal | undefined;
+      globalThis.fetch = vi.fn(async (_url, init) => {
+        fetchSignal429 = init?.signal ?? undefined;
+        const payload = new TextEncoder().encode(
+          JSON.stringify({
+            success: false,
+            statusCode: 429,
+            code: 'RATE_LIMIT_EXCEEDED',
+            message: 'Camera stream viewer limit reached',
+            requestId: 'req-429',
+            timestamp: '2026-12-07T00:00:00.000Z',
+            path: '/api/v1/sites/site-1/cameras/cam-1/video-stream',
+          }),
+        );
+        const body = new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            await Promise.resolve();
+            abortedDuring429Read = Boolean(fetchSignal429?.aborted);
+            controller.enqueue(payload);
+            controller.close();
+          },
+        });
+        return new Response(body, {
+          status: 429,
+          headers: { 'Retry-After': '15', 'Content-Type': 'application/json' },
+        });
+      }) as unknown as typeof fetch;
+
+      await expect(
+        client.streamCameraVideo('token', 'site-1', 'cam-1', () => {}, { signal: caller.signal }),
+      ).rejects.toMatchObject({
+        code: 'http',
+        status: 429,
+        retryAfterSeconds: 15,
+        message: 'Camera stream viewer limit reached',
+      });
+      expect(abortedDuring429Read).toBe(false);
+      expect(fetchSignal429?.aborted).toBe(true);
+
+      // 2. Streamed 401 error preserves 401 classification and aborts transport once settled
+      let fetchSignal401: AbortSignal | undefined;
+      globalThis.fetch = vi.fn(async (_url, init) => {
+        fetchSignal401 = init?.signal ?? undefined;
+        return new Response(
+          JSON.stringify({
+            success: false,
+            statusCode: 401,
+            code: 'UNAUTHORIZED',
+            message: 'Expired',
+            requestId: 'req-401',
+            timestamp: '2026-12-07T00:00:00.000Z',
+            path: '/api/v1/sites/site-1/cameras/cam-1/video-stream',
+          }),
+          {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        );
+      }) as unknown as typeof fetch;
+
+      await expect(
+        client.streamCameraVideo('token', 'site-1', 'cam-1', () => {}, { signal: caller.signal }),
+      ).rejects.toMatchObject({
+        code: 'http',
+        status: 401,
+        message: 'Expired',
+      });
+      expect(fetchSignal401?.aborted).toBe(true);
+
+      // 3. 200 with non-NDJSON content-type cancels body and aborts fetch transport
+      let badTypeSignal: AbortSignal | undefined;
+      let badTypeCancelled = false;
+      globalThis.fetch = vi.fn(async (_url, init) => {
+        badTypeSignal = init?.signal ?? undefined;
+        const htmlBody = new ReadableStream<Uint8Array>({
+          cancel() {
+            badTypeCancelled = true;
+          },
+        });
+        return new Response(htmlBody, {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        });
+      }) as unknown as typeof fetch;
+
+      await expect(
+        client.streamCameraVideo('token', 'site-1', 'cam-1', () => {}, { signal: caller.signal }),
+      ).rejects.toMatchObject({ code: 'invalid-response' });
+      expect(badTypeCancelled).toBe(true);
+      expect(badTypeSignal?.aborted).toBe(true);
+      expect(tracker.danglingCount()).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+      tracker.restore();
+    }
+  });
 });

@@ -89,6 +89,8 @@ const defaultFrameEncoder: BrowserCameraFrameEncoder = (video, limits) =>
 const CONTINUOUS_UPGRADE_INITIAL_DELAY_MS = 5_000;
 const CONTINUOUS_UPGRADE_MAX_DELAY_MS = 30_000;
 const CONTINUOUS_UPGRADE_MAX_BACKOFF_EXPONENT = 3;
+const CONTINUOUS_BOOTSTRAP_PROBE_DELAY_MS = 5_000;
+const CONTINUOUS_BOOTSTRAP_MAX_PROBES = 6;
 
 function nowMonotonicMs(): number {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -124,6 +126,7 @@ export function useBrowserCameraUplink({
   const upgradeProbeAbortRef = useRef<AbortController | null>(null);
   const upgradeProbeTokenRef = useRef<string | null>(null);
   const wssSessionAbortRef = useRef<AbortController | null>(null);
+  const continuousTransportEpochRef = useRef(0);
   const rotateContinuousTransportTokenRef = useRef<((nextToken: string) => void) | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const generationRef = useRef(0);
@@ -201,6 +204,7 @@ export function useBrowserCameraUplink({
   }, [supported, canWrite, cameraInactive]);
   const clearTimerAndAbort = useCallback(() => {
     httpFallbackEpochRef.current += 1;
+    continuousTransportEpochRef.current += 1;
     httpFallbackActiveRef.current = false;
     rotateContinuousTransportTokenRef.current = null;
     if (timerRef.current !== null) {
@@ -826,6 +830,8 @@ export function useBrowserCameraUplink({
       }
 
       leaseRef.current = started;
+      let hasConnectedWssForLease = false;
+      let bootstrapProbesUsed = 0;
       sequenceRef.current = 0;
       startingRef.current = false;
       const effectiveInterval = Math.max(
@@ -944,8 +950,23 @@ export function useBrowserCameraUplink({
             return;
           }
           if (err.code === 'UNAUTHORIZED') {
-            const refreshed = await tryRefreshTokenOnce(options.attemptToken ?? tokenRef.current);
-            if (generation !== generationRef.current || !eligibleRef.current) return;
+            const attemptToken = options.attemptToken ?? tokenRef.current;
+            if (options.activeSession) {
+              if (continuousStreamRef.current === options.activeSession) {
+                continuousStreamRef.current = null;
+                continuousStreamTokenRef.current = null;
+              }
+              options.activeSession.close();
+            }
+            const transportEpoch = continuousTransportEpochRef.current;
+            const refreshed = await tryRefreshTokenOnce(attemptToken);
+            if (
+              generation !== generationRef.current ||
+              leaseRef.current?.leaseId !== started.leaseId ||
+              !eligibleRef.current
+            ) {
+              return;
+            }
             if (refreshed.outcome === 'cancelled') {
               cancelCaptureSilently();
               return;
@@ -954,18 +975,22 @@ export function useBrowserCameraUplink({
               revokeCapture();
               return;
             }
-            if (options.activeSession) {
-              if (continuousStreamRef.current === options.activeSession) {
-                continuousStreamRef.current = null;
-                continuousStreamTokenRef.current = null;
-              }
-              options.activeSession.close();
+            if (
+              transportEpoch !== continuousTransportEpochRef.current ||
+              continuousStreamRef.current !== null ||
+              upgradeProbeAbortRef.current !== null
+            ) {
+              return;
             }
             if (!httpFallbackActiveRef.current) {
               startHttpFallback();
             }
             if (refreshed.outcome === 'refreshed') {
-              scheduleUpgradeRetry(0);
+              if (refreshed.token !== attemptToken) {
+                void openContinuousSession(refreshed.token, 0);
+              } else {
+                scheduleUpgradeRetry(0);
+              }
             }
             return;
           }
@@ -1048,6 +1073,7 @@ export function useBrowserCameraUplink({
           return;
         }
         httpFallbackEpochRef.current += 1;
+        continuousTransportEpochRef.current += 1;
         httpFallbackActiveRef.current = false;
         if (timerRef.current !== null) {
           clearTimeout(timerRef.current);
@@ -1071,6 +1097,7 @@ export function useBrowserCameraUplink({
         wssSessionAbortRef.current = sessionController;
 
         continuousStreamRef.current = session;
+        hasConnectedWssForLease = true;
         continuousStreamTokenRef.current = attemptToken;
         setTransportMode('wss');
         const maxInFlight = Math.min(
@@ -1286,6 +1313,7 @@ export function useBrowserCameraUplink({
           return;
         }
         const probeController = new AbortController();
+        continuousTransportEpochRef.current += 1;
         upgradeProbeAbortRef.current = probeController;
         upgradeProbeTokenRef.current = probeToken;
         let openedSession: BrowserCameraContinuousStreamSession | null = null;
@@ -1354,14 +1382,25 @@ export function useBrowserCameraUplink({
         if (continuousUpgradeTimerRef.current !== null) {
           clearTimeout(continuousUpgradeTimerRef.current);
         }
-        const delayMs = Math.min(
-          CONTINUOUS_UPGRADE_MAX_DELAY_MS,
-          CONTINUOUS_UPGRADE_INITIAL_DELAY_MS *
-            2 ** Math.min(attempt, CONTINUOUS_UPGRADE_MAX_BACKOFF_EXPONENT),
-        );
+        const useBootstrapProbe =
+          !hasConnectedWssForLease && bootstrapProbesUsed < CONTINUOUS_BOOTSTRAP_MAX_PROBES;
+        let delayMs: number;
+        let nextAttempt: number;
+        if (useBootstrapProbe) {
+          bootstrapProbesUsed += 1;
+          delayMs = CONTINUOUS_BOOTSTRAP_PROBE_DELAY_MS;
+          nextAttempt = bootstrapProbesUsed < CONTINUOUS_BOOTSTRAP_MAX_PROBES ? 0 : 1;
+        } else {
+          delayMs = Math.min(
+            CONTINUOUS_UPGRADE_MAX_DELAY_MS,
+            CONTINUOUS_UPGRADE_INITIAL_DELAY_MS *
+              2 ** Math.min(attempt, CONTINUOUS_UPGRADE_MAX_BACKOFF_EXPONENT),
+          );
+          nextAttempt = attempt + 1;
+        }
         continuousUpgradeTimerRef.current = setTimeout(() => {
           continuousUpgradeTimerRef.current = null;
-          void openContinuousSession(tokenRef.current, attempt + 1);
+          void openContinuousSession(tokenRef.current, nextAttempt);
         }, delayMs);
       };
 
@@ -1539,6 +1578,7 @@ export function useBrowserCameraUplink({
         leaseRef.current !== null || streamRef.current !== null || startingRef.current;
       generationRef.current += 1;
       httpFallbackEpochRef.current += 1;
+      continuousTransportEpochRef.current += 1;
       httpFallbackActiveRef.current = false;
       rotateContinuousTransportTokenRef.current = null;
       startingRef.current = false;

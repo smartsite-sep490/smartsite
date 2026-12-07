@@ -203,7 +203,7 @@ export class CameraBrowserUplinkController {
       request,
       BROWSER_CAMERA_UPLINK_DEFAULT_MAX_FRAME_BYTES,
     );
-    return this.uplinks.uploadFrame(
+    const receipt = await this.uplinks.uploadFrame(
       request.headers.authorization!.slice(7),
       siteId,
       cameraId,
@@ -217,6 +217,12 @@ export class CameraBrowserUplinkController {
       },
       jpegBytes,
     );
+    try {
+      await this.workers.progressCamera(siteId, cameraId, { startupOnly: true });
+    } catch {
+      // Frame upload already committed; never fail the frame ACK on startup dispatch errors.
+    }
+    return receipt;
   }
 
   @Post('stop')

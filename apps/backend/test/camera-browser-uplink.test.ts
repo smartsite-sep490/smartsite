@@ -91,9 +91,11 @@ test('denied browser status never advances worker lifecycle', async () => {
   assert.equal(progressCalls, 0);
 });
 
-test('frame upload never waits for worker startup or renewal', async () => {
+test('committed frame upload triggers scoped startup-only progress after commit and still ACKs if startup dispatch throws', async () => {
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
   const receipt = { accepted: true };
+  const events: string[] = [];
+  const progressCalls: Array<{ site: string; camera: string; options: unknown }> = [];
   const controller = new CameraBrowserUplinkController(
     {
       isEnabled: () => true,
@@ -105,12 +107,14 @@ test('frame upload never waits for worker startup or renewal', async () => {
         bytes: Buffer,
       ) {
         assert.deepEqual([site, camera, bytes], [SITE_A, CAMERA_ID, jpeg]);
+        events.push('committed');
         return receipt;
       },
     } as unknown as CameraBrowserUplinkService,
     {
-      async progressCamera() {
-        throw new Error('Frame upload must remain independent');
+      async progressCamera(site: string, camera: string, options?: unknown) {
+        events.push('progress');
+        progressCalls.push({ site, camera, options });
       },
     } as unknown as CameraBrowserWorkerRuntime,
   );
@@ -120,6 +124,80 @@ test('frame upload never waits for worker startup or renewal', async () => {
     headers: { authorization: 'Bearer manager', 'content-type': 'image/jpeg' },
   } as Request;
   assert.equal(await controller.uploadFrame(request, SITE_A, CAMERA_ID), receipt);
+  assert.deepEqual(events, ['committed', 'progress']);
+  assert.deepEqual(progressCalls, [
+    { site: SITE_A, camera: CAMERA_ID, options: { startupOnly: true } },
+  ]);
+
+  // Startup dispatch errors (sync throw or async rejection) must NEVER fail the committed frame ACK.
+  for (const mode of ['async-reject', 'sync-throw'] as const) {
+    let called = 0;
+    const resilientController = new CameraBrowserUplinkController(
+      {
+        isEnabled: () => true,
+        async uploadFrame() {
+          return receipt;
+        },
+      } as unknown as CameraBrowserUplinkService,
+      {
+        progressCamera() {
+          called += 1;
+          if (mode === 'sync-throw') {
+            throw new Error('Sync startup dispatch failure');
+          }
+          return Promise.reject(new Error('Async startup dispatch failure'));
+        },
+      } as unknown as CameraBrowserWorkerRuntime,
+    );
+    assert.equal(await resilientController.uploadFrame(request, SITE_A, CAMERA_ID), receipt, mode);
+    assert.equal(called, 1, mode);
+  }
+});
+
+test('failed or unauthorized frame upload never triggers startup dispatch', async () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  let progressCalls = 0;
+  const uploadDenied = new Error('upload rejected');
+  const controller = new CameraBrowserUplinkController(
+    {
+      isEnabled: () => true,
+      async uploadFrame() {
+        throw uploadDenied;
+      },
+    } as unknown as CameraBrowserUplinkService,
+    {
+      async progressCamera() {
+        progressCalls += 1;
+      },
+    } as unknown as CameraBrowserWorkerRuntime,
+  );
+  const request = {
+    query: {},
+    body: jpeg,
+    headers: { authorization: 'Bearer denied', 'content-type': 'image/jpeg' },
+  } as Request;
+  await assert.rejects(controller.uploadFrame(request, SITE_B, CAMERA_ID), uploadDenied);
+  assert.equal(progressCalls, 0);
+
+  // Query or media-type validation failure before uploadFrame also makes zero dispatch calls.
+  await assert.rejects(
+    controller.uploadFrame(
+      { ...request, query: { extra: '1' } } as unknown as Request,
+      SITE_A,
+      CAMERA_ID,
+    ),
+  );
+  await assert.rejects(
+    controller.uploadFrame(
+      {
+        ...request,
+        headers: { authorization: 'Bearer manager', 'content-type': 'text/plain' },
+      } as Request,
+      SITE_A,
+      CAMERA_ID,
+    ),
+  );
+  assert.equal(progressCalls, 0);
 });
 
 test('explicit uplink stop awaits owner cleanup after authorized capture stop commits', async () => {

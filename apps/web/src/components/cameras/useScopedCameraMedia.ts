@@ -20,6 +20,13 @@ export type { MatchedCameraPresentation } from './matchedCameraPresentation';
 
 const MAX_RETAINED_OVERLAY_CANDIDATES = 4;
 const EMPTY_OVERLAY_CANDIDATES: readonly CameraOverlayMetadataFrame[] = [];
+const MISSING_RETRY_AFTER_429_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000] as const;
+const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
+
+function getBoundedBackoffMs(schedule: readonly number[], failureCount: number): number {
+  const index = Math.min(Math.max(0, failureCount - 1), schedule.length - 1);
+  return schedule[index] ?? schedule[schedule.length - 1] ?? 2000;
+}
 
 export type ScopedMediaStatus =
   'IDLE' | 'CONNECTING' | 'LIVE' | 'STALLED' | 'UNAVAILABLE' | 'HALTED';
@@ -81,7 +88,7 @@ async function decodeMediaImage(frame: CameraMediaFrame): Promise<HTMLImageEleme
  * - CapturedAt age is rechecked after decode; stale frames (>2s old) are discarded.
  * - 2s media TTL uses remaining capture lifetime (not flat 2s after decode) and invalidates in-flight decoding.
  * - Graceful stream EOF cleans up and schedules bounded reconnection (same as network failure).
- * - 401/403: permanent HALT; 429: respects Retry-After (min 1000ms); 503/network: bounded retry.
+ * - 401/403: permanent HALT; 429: respects explicit Retry-After (min 1000ms) or bounded backoff when missing; 503: separate bounded backoff until a valid frame commits; other HTTP/network: bounded retry.
  * - No pixels or credentials stored in TanStack Query keys or query cache.
  */
 export function useScopedCameraMedia({
@@ -140,6 +147,9 @@ export function useScopedCameraMedia({
     scope: typeof accessScope;
     halted: boolean;
     retryAt: number;
+    strictRetryAt: number;
+    missingRetryAfter429Attempts: number;
+    repeated503Attempts: number;
     error: string | null;
     errorStatus: number | null;
   } | null>(null);
@@ -216,7 +226,8 @@ export function useScopedCameraMedia({
   const retry = useCallback(() => {
     if (!isScopeReady || document.hidden) return;
     const policy = retryPolicyRef.current;
-    if (policy?.scope === accessScope && (policy.halted || Date.now() < policy.retryAt)) return;
+    if (policy?.scope === accessScope && (policy.halted || Date.now() < policy.strictRetryAt))
+      return;
     if (
       committedState.scopeKey === currentScopeKey &&
       committedState.status === 'UNAVAILABLE' &&
@@ -231,6 +242,7 @@ export function useScopedCameraMedia({
     )
       return;
     if (policy?.scope === accessScope) {
+      policy.retryAt = 0;
       policy.error = null;
       policy.errorStatus = null;
     }
@@ -264,10 +276,29 @@ export function useScopedCameraMedia({
         scope: accessScope,
         halted: false,
         retryAt: 0,
+        strictRetryAt: 0,
+        missingRetryAfter429Attempts: 0,
+        repeated503Attempts: 0,
         error: null,
         errorStatus: null,
       };
     }
+
+    const scheduleReconnect = (delayMs: number) => {
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      reconnectTimerRef.current = setTimeout(
+        () => {
+          reconnectTimerRef.current = null;
+          if (generationRef.current === streamGeneration && !document.hidden) {
+            setRetryTrigger((c) => c + 1);
+          }
+        },
+        Math.max(0, delayMs),
+      );
+    };
 
     if (
       !isScopeReady ||
@@ -294,11 +325,7 @@ export function useScopedCameraMedia({
         errorStatus: policy.errorStatus,
       });
       if (!policy.halted) {
-        reconnectTimerRef.current = setTimeout(() => {
-          if (generationRef.current === streamGeneration && !document.hidden) {
-            setRetryTrigger((c) => c + 1);
-          }
-        }, policy.retryAt - Date.now());
+        scheduleReconnect(policy.retryAt - Date.now());
       }
       return () => {
         if (reconnectTimerRef.current) {
@@ -334,6 +361,7 @@ export function useScopedCameraMedia({
         if (generationRef.current !== streamGeneration || controller.signal.aborted) return;
         inFlightDecodeGeneration++;
         pendingFrame = null;
+        pendingTrackedFrame = null;
         clearOverlayState();
         clearMatchedState();
         controller.abort();
@@ -354,10 +382,12 @@ export function useScopedCameraMedia({
 
     // Decoding state machine:
     // - At most ONE decoding job is active at any time.
-    // - Holds at most ONE pending frame (the newest received); older unstarted frames are dropped.
+    // - Holds at most ONE newest pending raw frame, plus at most ONE bounded tracked raw frame
+    //   when exact TRACKED_ANALYSIS metadata arrived before a newer raw frame overwrote pendingFrame.
     // - inFlightDecodeGeneration is incremented on TTL expiry or scope change to invalidate in-flight decoding.
     let isDecoding = false;
     let pendingFrame: CameraMediaFrame | null = null;
+    let pendingTrackedFrame: CameraMediaFrame | null = null;
     let lastCommittedSeq = -1n;
     let committedSessionId: string | null = null;
     let inFlightDecodeGeneration = 0;
@@ -374,6 +404,7 @@ export function useScopedCameraMedia({
     let matchedSessionId: string | null = null;
 
     const clearOverlayState = () => {
+      pendingTrackedFrame = null;
       if (trackedTtlTimerRef.current) {
         clearTimeout(trackedTtlTimerRef.current);
         trackedTtlTimerRef.current = null;
@@ -448,6 +479,42 @@ export function useScopedCameraMedia({
       return exactMatch.presentation;
     };
 
+    const isExactPendingRawMatch = (
+      frame: CameraMediaFrame | null,
+      overlay: CameraOverlayV2Frame,
+    ): frame is CameraMediaFrame =>
+      frame !== null &&
+      frame.cameraExternalId === overlay.cameraExternalId &&
+      frame.sessionId === overlay.sessionId &&
+      frame.sequenceNumber === overlay.sequenceNumber &&
+      frame.capturedAt === overlay.capturedAt;
+
+    const takeNextPendingFrame = (): CameraMediaFrame | null => {
+      if (pendingTrackedFrame !== null) {
+        const trackedCandidate = pendingTrackedFrame;
+        pendingTrackedFrame = null;
+        if (pendingFrame === trackedCandidate) {
+          pendingFrame = null;
+        }
+        const currentTime = now ? now() : Date.now();
+        const capturedTime = Date.parse(trackedCandidate.capturedAt);
+        const ageMs = currentTime - capturedTime;
+        const futureMs = capturedTime - currentTime;
+        if (
+          trackedCandidate.cameraExternalId === cameraExternalId &&
+          trackedCandidate.sessionId === receivedSessionId &&
+          Number.isFinite(capturedTime) &&
+          ageMs < 2000 &&
+          futureMs <= 1000
+        ) {
+          return trackedCandidate;
+        }
+      }
+      const next = pendingFrame;
+      pendingFrame = null;
+      return next;
+    };
+
     const runDecodeLoop = async (initialFrame: CameraMediaFrame) => {
       isDecoding = true;
       let nextToDecode: CameraMediaFrame | null = initialFrame;
@@ -497,8 +564,7 @@ export function useScopedCameraMedia({
           // 2. In-flight TTL invalidation check
           if (thisDecodeGen !== inFlightDecodeGeneration) {
             // Invalidate in-flight decoding when TTL expired or superseded
-            nextToDecode = pendingFrame;
-            pendingFrame = null;
+            nextToDecode = takeNextPendingFrame();
             continue;
           }
 
@@ -507,8 +573,7 @@ export function useScopedCameraMedia({
           if (frameToProcess.sessionId === committedSessionId) {
             if (seq <= lastCommittedSeq) {
               // Older slow decode must NEVER overwrite newer frame!
-              nextToDecode = pendingFrame;
-              pendingFrame = null;
+              nextToDecode = takeNextPendingFrame();
               continue;
             }
           }
@@ -517,16 +582,14 @@ export function useScopedCameraMedia({
           const currentTime = now ? now() : Date.now();
           const capturedTime = Date.parse(frameToProcess.capturedAt);
           if (!Number.isFinite(capturedTime)) {
-            nextToDecode = pendingFrame;
-            pendingFrame = null;
+            nextToDecode = takeNextPendingFrame();
             continue;
           }
           const ageMs = currentTime - capturedTime;
           const futureMs = capturedTime - currentTime;
           if (ageMs >= 2000 || futureMs > 1000) {
             // Frame became stale during decoding!
-            nextToDecode = pendingFrame;
-            pendingFrame = null;
+            nextToDecode = takeNextPendingFrame();
             continue;
           }
 
@@ -594,6 +657,10 @@ export function useScopedCameraMedia({
             };
           });
 
+          policy.retryAt = 0;
+          policy.strictRetryAt = 0;
+          policy.missingRetryAfter429Attempts = 0;
+          policy.repeated503Attempts = 0;
           policy.error = null;
           policy.errorStatus = null;
           clearFirstFrameDeadline();
@@ -607,6 +674,7 @@ export function useScopedCameraMedia({
             // Frame already reached 2s age threshold
             inFlightDecodeGeneration++;
             pendingFrame = null;
+            pendingTrackedFrame = null;
             clearOverlayState();
             clearMatchedState();
             setCommittedState({
@@ -628,6 +696,7 @@ export function useScopedCameraMedia({
               // TTL invalidates any in-flight decoding and queued pending frames
               inFlightDecodeGeneration++;
               pendingFrame = null;
+              pendingTrackedFrame = null;
               clearOverlayState();
               clearMatchedState();
               setCommittedState({
@@ -644,13 +713,13 @@ export function useScopedCameraMedia({
             }, remainingTtlMs);
           }
 
-          // Check if a newer frame arrived while decoding
-          nextToDecode = pendingFrame;
-          pendingFrame = null;
+          // Check if a retained tracked frame or newer frame arrived while decoding
+          nextToDecode = takeNextPendingFrame();
         }
       } finally {
         isDecoding = false;
         pendingFrame = null;
+        pendingTrackedFrame = null;
       }
     };
 
@@ -684,6 +753,12 @@ export function useScopedCameraMedia({
           trackedPresentation: null,
           hasMatchedPresentation: false,
         }));
+      }
+      if (
+        pendingTrackedFrame !== null &&
+        pendingTrackedFrame.sessionId !== incomingFrame.sessionId
+      ) {
+        pendingTrackedFrame = null;
       }
       receivedSessionId = incomingFrame.sessionId;
       if (isDecoding) {
@@ -805,6 +880,9 @@ export function useScopedCameraMedia({
       if (packet.overlayStage === 'TRACKED_ANALYSIS') {
         if (BigInt(packet.sequenceNumber) <= trackedFrontier) return;
         trackedFrontier = BigInt(packet.sequenceNumber);
+        if (isDecoding && isExactPendingRawMatch(pendingFrame, packet)) {
+          pendingTrackedFrame = pendingFrame;
+        }
         setCommittedState((prev) => {
           const previous = prev.trackedOverlayMetadata;
           if (
@@ -862,6 +940,7 @@ export function useScopedCameraMedia({
         policy.errorStatus = null;
         inFlightDecodeGeneration++;
         pendingFrame = null;
+        pendingTrackedFrame = null;
         clearOverlayState();
         clearMatchedState();
         if (stallTimerRef.current) {
@@ -880,11 +959,7 @@ export function useScopedCameraMedia({
           errorStatus: null,
         });
         // Bounded reconnect for graceful EOF (same as failure)
-        reconnectTimerRef.current = setTimeout(() => {
-          if (generationRef.current === streamGeneration && !document.hidden) {
-            setRetryTrigger((c) => c + 1);
-          }
-        }, 1000);
+        scheduleReconnect(1000);
       })
       .catch((err: unknown) => {
         if (generationRef.current !== streamGeneration || controller.signal.aborted) {
@@ -894,6 +969,7 @@ export function useScopedCameraMedia({
         if (controllerRef.current === controller) controllerRef.current = null;
         inFlightDecodeGeneration++;
         pendingFrame = null;
+        pendingTrackedFrame = null;
         clearOverlayState();
         clearMatchedState();
         if (stallTimerRef.current) {
@@ -936,8 +1012,23 @@ export function useScopedCameraMedia({
           }
 
           if (err.status === 429) {
-            const retryDelayMs = Math.max(1000, (err.retryAfterSeconds ?? 1) * 1000);
-            policy.retryAt = Date.now() + retryDelayMs;
+            const hasExplicitRetryAfter =
+              typeof err.retryAfterSeconds === 'number' &&
+              Number.isFinite(err.retryAfterSeconds) &&
+              err.retryAfterSeconds >= 0;
+            let retryDelayMs: number;
+            if (hasExplicitRetryAfter) {
+              retryDelayMs = Math.max(1000, err.retryAfterSeconds! * 1000);
+            } else {
+              policy.missingRetryAfter429Attempts += 1;
+              retryDelayMs = getBoundedBackoffMs(
+                MISSING_RETRY_AFTER_429_BACKOFF_MS,
+                policy.missingRetryAfter429Attempts,
+              );
+            }
+            const nextRetryAt = Date.now() + retryDelayMs;
+            policy.retryAt = nextRetryAt;
+            policy.strictRetryAt = nextRetryAt;
             policy.error = err.message;
             policy.errorStatus = 429;
             setCommittedState({
@@ -951,15 +1042,19 @@ export function useScopedCameraMedia({
               error: err.message,
               errorStatus: 429,
             });
-            reconnectTimerRef.current = setTimeout(() => {
-              if (generationRef.current === streamGeneration && !document.hidden) {
-                setRetryTrigger((c) => c + 1);
-              }
-            }, retryDelayMs);
+            scheduleReconnect(retryDelayMs);
             return;
           }
 
-          // 503 or other HTTP error
+          // 503 (separate bounded backoff) or other HTTP error
+          const is503 = err.status === 503;
+          let retryDelayMs = 2000;
+          if (is503) {
+            policy.repeated503Attempts += 1;
+            retryDelayMs = getBoundedBackoffMs(REPEATED_503_BACKOFF_MS, policy.repeated503Attempts);
+            policy.retryAt = Date.now() + retryDelayMs;
+            policy.strictRetryAt = 0;
+          }
           policy.error = err.message;
           policy.errorStatus = err.status ?? null;
           setCommittedState({
@@ -973,11 +1068,7 @@ export function useScopedCameraMedia({
             error: err.message,
             errorStatus: err.status ?? null,
           });
-          reconnectTimerRef.current = setTimeout(() => {
-            if (generationRef.current === streamGeneration && !document.hidden) {
-              setRetryTrigger((c) => c + 1);
-            }
-          }, 2000);
+          scheduleReconnect(retryDelayMs);
           return;
         }
 
@@ -995,11 +1086,7 @@ export function useScopedCameraMedia({
           error: err instanceof Error ? err.message : 'Media stream connection error.',
           errorStatus: null,
         });
-        reconnectTimerRef.current = setTimeout(() => {
-          if (generationRef.current === streamGeneration && !document.hidden) {
-            setRetryTrigger((c) => c + 1);
-          }
-        }, 2000);
+        scheduleReconnect(2000);
       });
 
     return () => {
@@ -1011,6 +1098,7 @@ export function useScopedCameraMedia({
       }
       inFlightDecodeGeneration++;
       pendingFrame = null;
+      pendingTrackedFrame = null;
       clearOverlayState();
       clearMatchedState();
       if (stallTimerRef.current) {

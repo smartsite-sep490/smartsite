@@ -3610,127 +3610,145 @@ export class SmartSiteManagementClient {
     const connectionController = new AbortController();
     let isConnected = false;
     let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
-
-    if (timeoutMs !== undefined && timeoutMs > 0) {
-      timeoutTimer = setTimeout(() => {
-        if (!isConnected) {
-          connectionController.abort();
-        }
-      }, timeoutMs);
-    }
+    let response: Response | undefined;
+    let streamConsumed = false;
 
     const abortHandler = () => {
       connectionController.abort();
     };
-    if (callerSignal) {
-      if (callerSignal.aborted) {
-        connectionController.abort();
-      } else {
-        callerSignal.addEventListener('abort', abortHandler, { once: true });
-      }
-    }
+    let abortListenerAttached = false;
 
-    let response: Response;
     try {
-      response = await this.fetchAuthenticated(
-        path,
-        token,
-        {
-          method: 'GET',
-          headers: {
-            Accept: 'application/x-ndjson',
-          },
-          cache: 'no-store',
-          redirect: 'error',
-        },
-        connectionController.signal,
-        true,
-      );
-      isConnected = true;
-    } catch (error) {
-      if (callerSignal?.aborted) {
-        throw new ApiError('cancelled', 'Camera video stream request cancelled.');
+      if (callerSignal) {
+        if (callerSignal.aborted) {
+          connectionController.abort();
+        } else {
+          callerSignal.addEventListener('abort', abortHandler, { once: true });
+          abortListenerAttached = true;
+        }
       }
-      if (connectionController.signal.aborted && !callerSignal?.aborted) {
+
+      if (timeoutMs !== undefined && timeoutMs > 0) {
+        timeoutTimer = setTimeout(() => {
+          if (!isConnected) {
+            connectionController.abort();
+          }
+        }, timeoutMs);
+      }
+
+      try {
+        response = await this.fetchAuthenticated(
+          path,
+          token,
+          {
+            method: 'GET',
+            headers: {
+              Accept: 'application/x-ndjson',
+            },
+            cache: 'no-store',
+            redirect: 'error',
+          },
+          connectionController.signal,
+          true,
+        );
+        isConnected = true;
+      } catch (error) {
+        if (callerSignal?.aborted) {
+          throw new ApiError('cancelled', 'Camera video stream request cancelled.');
+        }
+        if (connectionController.signal.aborted && !callerSignal?.aborted) {
+          throw new ApiError(
+            'timeout',
+            `Initial connection to video stream timed out after ${timeoutMs}ms.`,
+          );
+        }
+        if (error instanceof ApiError) {
+          throw error;
+        }
+        throw new ApiError(
+          'network',
+          error instanceof Error ? error.message : 'Could not connect to backend video stream.',
+        );
+      } finally {
+        if (timeoutTimer) {
+          clearTimeout(timeoutTimer);
+          timeoutTimer = null;
+        }
+      }
+
+      if (callerSignal?.aborted)
+        throw new ApiError('cancelled', 'Camera video stream request cancelled.');
+      if (connectionController.signal.aborted)
         throw new ApiError(
           'timeout',
           `Initial connection to video stream timed out after ${timeoutMs}ms.`,
         );
+      if (!this.session && response.status === 401 && sessionScopes.length > 0)
+        dispatchSessionExpired(sessionScopes);
+      if (!response.ok) {
+        // Healthy streams have no body deadline. Error bodies are finite JSON,
+        // bounded separately, and remain cancellable after headers arrive.
+        return await this.runRequest(
+          { signal: callerSignal, ...(timeoutMs > 0 ? { timeoutMs } : {}) },
+          (signal) => this.responseError(response!, signal, 16_000),
+        );
       }
-      if (error instanceof ApiError) {
-        throw error;
+
+      // Verify response content-type is application/x-ndjson
+      const contentType =
+        response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+      if (contentType !== 'application/x-ndjson') {
+        await response.body?.cancel().catch(() => undefined);
+        throw new ApiError(
+          'invalid-response',
+          `Expected application/x-ndjson stream response, received: '${contentType}'.`,
+        );
       }
-      throw new ApiError(
-        'network',
-        error instanceof Error ? error.message : 'Could not connect to backend video stream.',
+
+      if (!response.body) {
+        throw new ApiError(
+          'invalid-response',
+          'Backend returned an empty response body for video stream.',
+        );
+      }
+
+      streamConsumed = true;
+      await processCameraMediaNdjsonStream(
+        response.body,
+        (frame) => {
+          if (!callerSignal?.aborted) onFrame(frame);
+        },
+        {
+          ...options,
+          onOverlayMetadata: options?.onOverlayMetadata
+            ? (overlay) => {
+                if (!callerSignal?.aborted) options.onOverlayMetadata?.(overlay);
+              }
+            : undefined,
+          onOverlayV2Metadata: options?.onOverlayV2Metadata
+            ? (overlay) => {
+                if (!callerSignal?.aborted) options.onOverlayV2Metadata?.(overlay);
+              }
+            : undefined,
+          signal: callerSignal,
+        },
       );
+      if (callerSignal?.aborted)
+        throw new ApiError('cancelled', 'Camera video stream request cancelled.');
     } finally {
       if (timeoutTimer) {
         clearTimeout(timeoutTimer);
       }
-      if (callerSignal) {
+      if (abortListenerAttached && callerSignal) {
         callerSignal.removeEventListener('abort', abortHandler);
       }
+      if (!connectionController.signal.aborted) {
+        connectionController.abort();
+      }
+      if (!streamConsumed && response?.body && !response.body.locked) {
+        await response.body.cancel().catch(() => undefined);
+      }
     }
-
-    if (callerSignal?.aborted)
-      throw new ApiError('cancelled', 'Camera video stream request cancelled.');
-    if (connectionController.signal.aborted)
-      throw new ApiError(
-        'timeout',
-        `Initial connection to video stream timed out after ${timeoutMs}ms.`,
-      );
-    if (!this.session && response.status === 401 && sessionScopes.length > 0)
-      dispatchSessionExpired(sessionScopes);
-    if (!response.ok) {
-      // Healthy streams have no body deadline. Error bodies are finite JSON,
-      // bounded separately, and remain cancellable after headers arrive.
-      return this.runRequest(
-        { signal: callerSignal, ...(timeoutMs > 0 ? { timeoutMs } : {}) },
-        (signal) => this.responseError(response, signal, 16_000),
-      );
-    }
-
-    // Verify response content-type is application/x-ndjson
-    const contentType =
-      response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
-    if (contentType !== 'application/x-ndjson') {
-      await response.body?.cancel().catch(() => undefined);
-      throw new ApiError(
-        'invalid-response',
-        `Expected application/x-ndjson stream response, received: '${contentType}'.`,
-      );
-    }
-
-    if (!response.body) {
-      throw new ApiError(
-        'invalid-response',
-        'Backend returned an empty response body for video stream.',
-      );
-    }
-
-    await processCameraMediaNdjsonStream(
-      response.body,
-      (frame) => {
-        if (!callerSignal?.aborted) onFrame(frame);
-      },
-      {
-        ...options,
-        onOverlayMetadata: options?.onOverlayMetadata
-          ? (overlay) => {
-              if (!callerSignal?.aborted) options.onOverlayMetadata?.(overlay);
-            }
-          : undefined,
-        onOverlayV2Metadata: options?.onOverlayV2Metadata
-          ? (overlay) => {
-              if (!callerSignal?.aborted) options.onOverlayV2Metadata?.(overlay);
-            }
-          : undefined,
-        signal: callerSignal,
-      },
-    );
-    if (callerSignal?.aborted)
-      throw new ApiError('cancelled', 'Camera video stream request cancelled.');
   }
 
   async readRecordedCameraVideo(

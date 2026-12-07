@@ -2,7 +2,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ApiError,
   BrowserCameraContinuousStreamError,
+  BrowserCameraUplinkError,
   openBrowserCameraContinuousStream,
   type BrowserCameraContinuousStreamSession,
   type BrowserCameraContinuousWebSocketLike,
@@ -939,8 +941,8 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
           concurrentProbes += 1;
           maxConcurrentProbes = Math.max(maxConcurrentProbes, concurrentProbes);
 
-          // Call 1 (initial) + calls 2,3,4 (5s, 10s, 20s) fail immediately
-          if (callIndex <= 4) {
+          // Call 1 (initial) + 6 bootstrap probes (5s x 6) + 10s + 20s backoff calls fail immediately
+          if (callIndex <= 9) {
             concurrentProbes -= 1;
             return Promise.reject(
               new BrowserCameraContinuousStreamError(
@@ -949,8 +951,8 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
               ),
             );
           }
-          // Call 5 (at +30s, past legacy 3-attempt cap) stays in-flight to verify non-overlap
-          if (callIndex === 5) {
+          // Call 10 (at +30s cap, past bootstrap & legacy 3-attempt cap) stays in-flight to verify non-overlap
+          if (callIndex === 10) {
             return new Promise<BrowserCameraContinuousStreamSession>((_resolve, reject) => {
               deferredSlowProbeReject = (err) => {
                 concurrentProbes -= 1;
@@ -958,7 +960,7 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
               };
             });
           }
-          // Call 6 (at +30s after call 5 rejects) succeeds on the same lease
+          // Call 11 (at +30s after call 10 rejects) succeeds on the same lease
           concurrentProbes -= 1;
           return Promise.resolve(upgradedSession);
         }),
@@ -992,41 +994,42 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       expect(result.current.transportMode).toBe('http-fallback');
       expect(probeTimestamps).toHaveLength(1);
 
-      // Probe #1 (+5s), #2 (+10s), #3 (+20s) fail -> old implementation stopped here!
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(5_000);
-      });
-      expect(probeTimestamps).toHaveLength(2);
+      // 6 bootstrap probes (5s x 6) + 10s + 20s backoff probes fail before hitting the 30s cap
+      for (const [expectedCountAfterDelay, delayMs] of [
+        [2, 5_000],
+        [3, 5_000],
+        [4, 5_000],
+        [5, 5_000],
+        [6, 5_000],
+        [7, 5_000],
+        [8, 10_000],
+        [9, 20_000],
+      ] as const) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(delayMs);
+        });
+        expect(probeTimestamps).toHaveLength(expectedCountAfterDelay);
+      }
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(10_000);
-      });
-      expect(probeTimestamps).toHaveLength(3);
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(20_000);
-      });
-      expect(probeTimestamps).toHaveLength(4);
-
-      // Probe #4 MUST fire at +30s (capped, not 40s and not stopped)
+      // Call 10 MUST fire at +30s (capped, not 40s and not stopped)
       await act(async () => {
         await vi.advanceTimersByTimeAsync(29_999);
       });
-      expect(probeTimestamps).toHaveLength(4);
+      expect(probeTimestamps).toHaveLength(9);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
       });
-      expect(probeTimestamps).toHaveLength(5);
+      expect(probeTimestamps).toHaveLength(10);
       expect(deferredSlowProbeReject).not.toBeNull();
 
-      // While probe #4 is still in-flight for 45s, NO overlapping second probe may start
+      // While call 10 is still in-flight for 45s, NO overlapping second probe may start
       await act(async () => {
         await vi.advanceTimersByTimeAsync(45_000);
       });
-      expect(probeTimestamps).toHaveLength(5);
+      expect(probeTimestamps).toHaveLength(10);
       expect(maxConcurrentProbes).toBe(1);
 
-      // Reject slow probe #4 -> next probe (#5) must wait 30s capped backoff, then succeed
+      // Reject slow probe (call 10) -> next probe (call 11) must wait 30s capped backoff, then succeed
       await act(async () => {
         deferredSlowProbeReject!(
           new BrowserCameraContinuousStreamError(
@@ -1040,25 +1043,24 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(29_999);
       });
-      expect(probeTimestamps).toHaveLength(5);
+      expect(probeTimestamps).toHaveLength(10);
       expect(result.current.transportMode).toBe('http-fallback');
 
       const lastHttpSeqBeforeUpgrade = httpSeqs[httpSeqs.length - 1]!;
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
       });
-      expect(probeTimestamps).toHaveLength(6);
+      expect(probeTimestamps).toHaveLength(11);
       expect(result.current.transportMode).toBe('wss');
       expect(client.start).toHaveBeenCalledTimes(1);
       expect(probeLeaseIds.every((id) => id === LEASE_ID)).toBe(true);
       expect(maxConcurrentProbes).toBe(1);
 
-      // Verify exact backoff deltas: 5s, 10s, 20s, 30s, then 30s after slow probe settled (45s + 30s)
-      expect(probeTimestamps[1]! - probeTimestamps[0]!).toBe(5_000);
-      expect(probeTimestamps[2]! - probeTimestamps[1]!).toBe(10_000);
-      expect(probeTimestamps[3]! - probeTimestamps[2]!).toBe(20_000);
-      expect(probeTimestamps[4]! - probeTimestamps[3]!).toBe(30_000);
-      expect(probeTimestamps[5]! - probeTimestamps[4]!).toBe(75_000);
+      // Verify exact deltas: 6 x 5s bootstrap, 10s, 20s, 30s, then 30s after slow probe settled (45s + 30s)
+      const observedDeltas = probeTimestamps.slice(1).map((ts, idx) => ts - probeTimestamps[idx]!);
+      expect(observedDeltas).toEqual([
+        5_000, 5_000, 5_000, 5_000, 5_000, 5_000, 10_000, 20_000, 30_000, 75_000,
+      ]);
 
       // WSS continues monotonically from HTTP fallback sequence and stops HTTP uploads
       const httpCountAtUpgrade = httpSeqs.length;
@@ -1073,7 +1075,7 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(60_000);
       });
-      expect(probeTimestamps).toHaveLength(6);
+      expect(probeTimestamps).toHaveLength(11);
 
       unmount();
     } finally {
@@ -1108,7 +1110,7 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
           stop: vi.fn().mockResolvedValue(undefined),
           openContinuousStream: vi.fn((_api, _tok, _site, _cam, _lease, signal) => {
             openCalls += 1;
-            if (openCalls <= 4) {
+            if (openCalls <= 9) {
               return Promise.reject(
                 new BrowserCameraContinuousStreamError(
                   'CONTINUOUS_INGEST_UNAVAILABLE',
@@ -1144,13 +1146,13 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
         rendered.result.current.videoRef.current = document.createElement('video');
         await act(async () => {
           await rendered.result.current.start();
-          await vi.advanceTimersByTimeAsync(5_000 + 10_000 + 20_000);
+          await vi.advanceTimersByTimeAsync(6 * 5_000 + 10_000 + 20_000);
         });
-        expect(openCalls).toBe(4);
+        expect(openCalls).toBe(9);
         return { ...rendered, client, getOpenCalls: () => openCalls };
       };
 
-      // (a) Stop aborts in-flight probe #4 and closes any late-resolving session with zero future probes
+      // (a) Stop aborts in-flight probe #10 (at 30s cap) and closes any late-resolving session with zero future probes
       let stopProbeSignal: AbortSignal | undefined;
       let resolveLateSession: ((session: BrowserCameraContinuousStreamSession) => void) | null =
         null;
@@ -1164,7 +1166,7 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(30_000);
       });
-      expect(caseStop.getOpenCalls()).toBe(5);
+      expect(caseStop.getOpenCalls()).toBe(10);
       expect(stopProbeSignal?.aborted).toBe(false);
 
       await act(async () => {
@@ -1188,7 +1190,7 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
         await vi.advanceTimersByTimeAsync(120_000);
       });
       expect(lateClose).toHaveBeenCalledTimes(1);
-      expect(caseStop.getOpenCalls()).toBe(5);
+      expect(caseStop.getOpenCalls()).toBe(10);
       caseStop.unmount();
 
       // (b) Logout (token cleared) cancels pending 30s upgrade timer
@@ -1197,10 +1199,10 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(120_000);
       });
-      expect(caseLogout.getOpenCalls()).toBe(4);
+      expect(caseLogout.getOpenCalls()).toBe(9);
       caseLogout.unmount();
 
-      // (c) Scope change (cameraId changes) aborts in-flight probe #4 and cancels future probes
+      // (c) Scope change (cameraId changes) aborts in-flight probe #10 and cancels future probes
       let scopeProbeSignal: AbortSignal | undefined;
       const caseScope = await runPastThreeFailures((signal) => {
         scopeProbeSignal = signal;
@@ -1209,7 +1211,7 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(30_000);
       });
-      expect(caseScope.getOpenCalls()).toBe(5);
+      expect(caseScope.getOpenCalls()).toBe(10);
       expect(scopeProbeSignal?.aborted).toBe(false);
 
       caseScope.rerender({
@@ -1220,7 +1222,7 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(120_000);
       });
-      expect(caseScope.getOpenCalls()).toBe(5);
+      expect(caseScope.getOpenCalls()).toBe(10);
       caseScope.unmount();
     } finally {
       vi.useRealTimers();
@@ -1926,6 +1928,975 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       expect(track.stop).not.toHaveBeenCalled();
       expect(onRevoked).not.toHaveBeenCalled();
 
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not clobber a newly opened rotated WSS session when active WSS UNAUTHORIZED resolves after WebSession.accept() triggers proactive rotation', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-06T13:45:00.000Z') });
+    try {
+      const { track } = installFakeWebcam();
+
+      type CloseCb = (err: BrowserCameraContinuousStreamError) => void;
+      interface MockWsRecord {
+        token: string;
+        leaseId: string;
+        signal: AbortSignal | undefined;
+        onClose: CloseCb | undefined;
+        sentSeqs: number[];
+        closed: boolean;
+        close: ReturnType<typeof vi.fn>;
+        rejectInFlight: ((err: Error) => void) | null;
+        session: BrowserCameraContinuousStreamSession;
+      }
+
+      const records: MockWsRecord[] = [];
+      let holdS1Frame = false;
+
+      const createMockRecord = (
+        tok: string,
+        leaseId: string,
+        signal: AbortSignal | undefined,
+        onClose: CloseCb | undefined,
+      ): MockWsRecord => {
+        const sentSeqs: number[] = [];
+        let closed = false;
+        const close = vi.fn(() => {
+          closed = true;
+        });
+        const record: MockWsRecord = {
+          token: tok,
+          leaseId,
+          signal,
+          onClose,
+          sentSeqs,
+          get closed() {
+            return closed;
+          },
+          close,
+          rejectInFlight: null,
+          session: {
+            ready: {
+              type: 'ready',
+              v: 1,
+              leaseId,
+              maxFrameBytes: 130_000,
+              targetIntervalMs: 67,
+            },
+            get closed() {
+              return closed;
+            },
+            closeError: null,
+            sendFrame: vi.fn((frame) => {
+              sentSeqs.push(frame.sequence);
+              if (holdS1Frame && records[0]?.session === record.session) {
+                return new Promise<
+                  Awaited<ReturnType<BrowserCameraContinuousStreamSession['sendFrame']>>
+                >((_resolve, reject) => {
+                  record.rejectInFlight = reject;
+                });
+              }
+              return Promise.resolve({
+                type: 'ack' as const,
+                v: 1 as const,
+                sequence: frame.sequence,
+                receivedAt: new Date(Date.now()).toISOString(),
+                recommendedIntervalMs: 67,
+              });
+            }),
+            close,
+          },
+        };
+        records.push(record);
+        return record;
+      };
+
+      const tokenHolder: { update: (nextToken: string) => void } = { update: () => {} };
+      const onRevoked = vi.fn();
+      const refreshAccessToken = vi.fn(async () => {
+        // Simulates WebSession.refresh() -> this.accept(response) updating React token prop
+        // right before resolving the access token.
+        tokenHolder.update('tok-2');
+        return 'tok-2';
+      });
+      const client: BrowserCameraUplinkClient = {
+        status: vi.fn(),
+        start: vi.fn().mockResolvedValue(makeLeaseStart()),
+        uploadFrame: vi.fn(async (_api, _tok, _site, _cam, frame) => ({
+          schemaVersion: '1.0.0' as const,
+          leaseId: LEASE_ID,
+          sequence: frame.sequence,
+          acceptedAt: new Date(Date.now()).toISOString(),
+          leaseExpiresAt: new Date(Date.now() + 10_000).toISOString(),
+          width: frame.width,
+          height: frame.height,
+          byteLength: frame.jpegBytes.byteLength,
+          recommendedIntervalMs: 667,
+        })),
+        stop: vi.fn().mockResolvedValue(undefined),
+        openContinuousStream: vi.fn(async (_api, tok, _site, _cam, leaseId, signal, onClose) => {
+          const rec = createMockRecord(tok, leaseId, signal, onClose);
+          return rec.session;
+        }),
+      };
+
+      const { result, rerender, unmount } = renderHook(
+        (props: { token: string }) =>
+          useBrowserCameraUplink({
+            apiUrl: 'https://api.smartsite.test',
+            token: props.token,
+            siteId: SITE_ID,
+            cameraId: CAMERA_ID,
+            supported: true,
+            canWrite: true,
+            cameraInactive: false,
+            onRevoked,
+            refreshAccessToken,
+            client,
+            frameEncoder: vi.fn().mockResolvedValue({
+              width: 320,
+              height: 240,
+              jpegBytes: SAMPLE_JPEG,
+            }),
+          }),
+        { initialProps: { token: 'tok-1' } },
+      );
+      tokenHolder.update = (nextToken: string) => {
+        rerender({ token: nextToken });
+      };
+
+      result.current.videoRef.current = document.createElement('video');
+      await act(async () => {
+        await result.current.start();
+        await vi.advanceTimersByTimeAsync(150);
+      });
+
+      expect(records).toHaveLength(1);
+      expect(records[0]!.token).toBe('tok-1');
+      expect(records[0]!.sentSeqs.length).toBeGreaterThanOrEqual(2);
+
+      // Next frame remains in flight so closeSocket fires BOTH sendFrame rejection and onClose
+      holdS1Frame = true;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(70);
+      });
+      expect(records[0]!.rejectInFlight).not.toBeNull();
+      const lastS1Seq = records[0]!.sentSeqs[records[0]!.sentSeqs.length - 1]!;
+
+      await act(async () => {
+        const err = new BrowserCameraContinuousStreamError('UNAUTHORIZED', 'access token expired');
+        records[0]!.rejectInFlight!(err);
+        records[0]!.onClose?.(err);
+        await vi.advanceTimersByTimeAsync(150);
+      });
+
+      expect(refreshAccessToken).toHaveBeenCalledTimes(1);
+      expect(records).toHaveLength(2);
+      expect(records[1]!.token).toBe('tok-2');
+      expect(records[1]!.leaseId).toBe(LEASE_ID);
+      expect(records[1]!.close).not.toHaveBeenCalled();
+      expect(result.current.transportMode).toBe('wss');
+      expect(result.current.phase).toBe('uploading');
+      expect(records[1]!.sentSeqs.length).toBeGreaterThanOrEqual(1);
+      expect(records[1]!.sentSeqs[0]!).toBeGreaterThan(lastS1Seq);
+      expect(client.start).toHaveBeenCalledTimes(1);
+      expect(client.stop).not.toHaveBeenCalled();
+      expect(track.stop).not.toHaveBeenCalled();
+      expect(onRevoked).not.toHaveBeenCalled();
+
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores stale UNAUTHORIZED upgrade probe refresh completion after rotated WSS S2 is already active', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-06T13:50:00.000Z') });
+    try {
+      const { track } = installFakeWebcam();
+
+      interface MockWsRecord {
+        token: string;
+        leaseId: string;
+        sentSeqs: number[];
+        close: ReturnType<typeof vi.fn>;
+        session: BrowserCameraContinuousStreamSession;
+      }
+
+      const records: MockWsRecord[] = [];
+      let resolveDeferredRefresh!: (token: string) => void;
+      const deferredRefresh = new Promise<string>((resolve) => {
+        resolveDeferredRefresh = resolve;
+      });
+      let connectCount = 0;
+
+      const makeRecord = (tok: string, leaseId: string): MockWsRecord => {
+        const sentSeqs: number[] = [];
+        let closed = false;
+        const close = vi.fn(() => {
+          closed = true;
+        });
+        const rec: MockWsRecord = {
+          token: tok,
+          leaseId,
+          sentSeqs,
+          close,
+          session: {
+            ready: {
+              type: 'ready',
+              v: 1,
+              leaseId,
+              maxFrameBytes: 130_000,
+              targetIntervalMs: 67,
+            },
+            get closed() {
+              return closed;
+            },
+            closeError: null,
+            sendFrame: vi.fn(async (frame) => {
+              sentSeqs.push(frame.sequence);
+              return {
+                type: 'ack' as const,
+                v: 1 as const,
+                sequence: frame.sequence,
+                receivedAt: new Date(Date.now()).toISOString(),
+                recommendedIntervalMs: 67,
+              };
+            }),
+            close,
+          },
+        };
+        records.push(rec);
+        return rec;
+      };
+
+      const onRevoked = vi.fn();
+      const refreshAccessToken = vi.fn(() => deferredRefresh);
+      const client: BrowserCameraUplinkClient = {
+        status: vi.fn(),
+        start: vi.fn().mockResolvedValue(makeLeaseStart()),
+        uploadFrame: vi.fn(async (_api, _tok, _site, _cam, frame) => ({
+          schemaVersion: '1.0.0' as const,
+          leaseId: LEASE_ID,
+          sequence: frame.sequence,
+          acceptedAt: new Date(Date.now()).toISOString(),
+          leaseExpiresAt: new Date(Date.now() + 10_000).toISOString(),
+          width: frame.width,
+          height: frame.height,
+          byteLength: frame.jpegBytes.byteLength,
+          recommendedIntervalMs: 667,
+        })),
+        stop: vi.fn().mockResolvedValue(undefined),
+        openContinuousStream: vi.fn(async (_api, tok, _site, _cam, leaseId) => {
+          connectCount += 1;
+          if (connectCount === 1) {
+            throw new BrowserCameraContinuousStreamError(
+              'CONTINUOUS_INGEST_UNAVAILABLE',
+              'ai worker starting',
+            );
+          }
+          if (connectCount === 2 && tok === 'tok-1') {
+            throw new BrowserCameraContinuousStreamError('UNAUTHORIZED', 'expired tok-1');
+          }
+          return makeRecord(tok, leaseId).session;
+        }),
+      };
+
+      const { result, rerender, unmount } = renderHook(
+        (props: { token: string }) =>
+          useBrowserCameraUplink({
+            apiUrl: 'https://api.smartsite.test',
+            token: props.token,
+            siteId: SITE_ID,
+            cameraId: CAMERA_ID,
+            supported: true,
+            canWrite: true,
+            cameraInactive: false,
+            onRevoked,
+            refreshAccessToken,
+            client,
+            frameEncoder: vi.fn().mockResolvedValue({
+              width: 320,
+              height: 240,
+              jpegBytes: SAMPLE_JPEG,
+            }),
+          }),
+        { initialProps: { token: 'tok-1' } },
+      );
+
+      result.current.videoRef.current = document.createElement('video');
+      await act(async () => {
+        await result.current.start();
+        // Probe #1 fails with UNAUTHORIZED after 5s backoff -> calls pending refreshAccessToken('tok-1')
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(connectCount).toBe(2);
+      expect(refreshAccessToken).toHaveBeenCalledTimes(1);
+      expect(result.current.transportMode).toBe('http-fallback');
+
+      // While old probe's refresh is still in flight, token prop rotates to tok-2 and replacement WSS S2 connects after 5s backoff
+      rerender({ token: 'tok-2' });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_150);
+      });
+      expect(records).toHaveLength(1);
+      expect(records[0]!.token).toBe('tok-2');
+      expect(result.current.transportMode).toBe('wss');
+      const s2SeqsBeforeLateRefresh = records[0]!.sentSeqs.length;
+
+      // Late completion of stale probe's refreshAccessToken('tok-1') must NOT close S2 or downgrade to HTTP fallback
+      await act(async () => {
+        resolveDeferredRefresh('tok-2');
+        await vi.advanceTimersByTimeAsync(200);
+      });
+
+      expect(records[0]!.close).not.toHaveBeenCalled();
+      expect(result.current.transportMode).toBe('wss');
+      expect(result.current.phase).toBe('uploading');
+      expect(records[0]!.sentSeqs.length).toBeGreaterThan(s2SeqsBeforeLateRefresh);
+      expect(records[0]!.leaseId).toBe(LEASE_ID);
+      expect(client.start).toHaveBeenCalledTimes(1);
+      expect(track.stop).not.toHaveBeenCalled();
+      expect(onRevoked).not.toHaveBeenCalled();
+
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps lease and stays signed in across transient 503 refresh failure on WSS UNAUTHORIZED, then recovers WSS and still revokes on terminal 401 refresh', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-06T13:55:00.000Z') });
+    try {
+      // (a) Transient 503 during WSS UNAUTHORIZED refresh falls back to HTTP without sign-out and recovers to WSS on subsequent refresh
+      const { track } = installFakeWebcam();
+
+      type CloseCb = (err: BrowserCameraContinuousStreamError) => void;
+      const closeCallbacks: CloseCb[] = [];
+      const openTokens: string[] = [];
+      const httpUploadTokens: string[] = [];
+      let s2Closed = false;
+      const s2Close = vi.fn(() => {
+        s2Closed = true;
+      });
+
+      let rejectPendingHttpTok1: ((err: Error) => void) | null = null;
+      let refreshAttempt = 0;
+      const tokenPropHolder: { update: (nextToken: string) => void } = { update: () => {} };
+      const onRevoked = vi.fn();
+      const refreshAccessToken = vi.fn(async () => {
+        refreshAttempt += 1;
+        if (refreshAttempt === 1) {
+          throw new ApiError('http', 'Service Unavailable', 503);
+        }
+        tokenPropHolder.update('tok-2');
+        return 'tok-2';
+      });
+
+      const client: BrowserCameraUplinkClient = {
+        status: vi.fn(),
+        start: vi.fn().mockResolvedValue(makeLeaseStart()),
+        uploadFrame: vi.fn(async (_api, tok, _site, _cam, frame) => {
+          httpUploadTokens.push(tok);
+          if (tok === 'tok-1') {
+            return await new Promise<never>((_resolve, reject) => {
+              rejectPendingHttpTok1 = reject;
+            });
+          }
+          return {
+            schemaVersion: '1.0.0' as const,
+            leaseId: LEASE_ID,
+            sequence: frame.sequence,
+            acceptedAt: new Date(Date.now()).toISOString(),
+            leaseExpiresAt: new Date(Date.now() + 10_000).toISOString(),
+            width: frame.width,
+            height: frame.height,
+            byteLength: frame.jpegBytes.byteLength,
+            recommendedIntervalMs: 667,
+          };
+        }),
+        stop: vi.fn().mockResolvedValue(undefined),
+        openContinuousStream: vi.fn(async (_api, tok, _site, _cam, _lease, _signal, onClose) => {
+          openTokens.push(tok);
+          if (onClose) closeCallbacks.push(onClose);
+          const isSecond = tok === 'tok-2';
+          let localClosed = false;
+          return {
+            ready: {
+              type: 'ready' as const,
+              v: 1 as const,
+              leaseId: LEASE_ID,
+              maxFrameBytes: 130_000,
+              targetIntervalMs: 67,
+            },
+            get closed() {
+              return isSecond ? s2Closed : localClosed;
+            },
+            closeError: null,
+            sendFrame: vi.fn(async (frame) => ({
+              type: 'ack' as const,
+              v: 1 as const,
+              sequence: frame.sequence,
+              receivedAt: new Date(Date.now()).toISOString(),
+              recommendedIntervalMs: 67,
+            })),
+            close: isSecond
+              ? s2Close
+              : vi.fn(() => {
+                  localClosed = true;
+                }),
+          };
+        }),
+      };
+
+      const { result, rerender, unmount } = renderHook(
+        (props: { token: string }) =>
+          useBrowserCameraUplink({
+            apiUrl: 'https://api.smartsite.test',
+            token: props.token,
+            siteId: SITE_ID,
+            cameraId: CAMERA_ID,
+            supported: true,
+            canWrite: true,
+            cameraInactive: false,
+            onRevoked,
+            refreshAccessToken,
+            client,
+            frameEncoder: vi.fn().mockResolvedValue({
+              width: 320,
+              height: 240,
+              jpegBytes: SAMPLE_JPEG,
+            }),
+          }),
+        { initialProps: { token: 'tok-1' } },
+      );
+      tokenPropHolder.update = (nextToken: string) => {
+        rerender({ token: nextToken });
+      };
+
+      result.current.videoRef.current = document.createElement('video');
+      await act(async () => {
+        await result.current.start();
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(openTokens).toEqual(['tok-1']);
+      expect(result.current.transportMode).toBe('wss');
+
+      // WSS receives UNAUTHORIZED; 1st refresh fails with transient 503
+      // -> falls back to HTTP without calling onRevoked, keeping lease active;
+      await act(async () => {
+        closeCallbacks[0]!(new BrowserCameraContinuousStreamError('UNAUTHORIZED', 'jwt expired'));
+        await vi.advanceTimersByTimeAsync(50);
+      });
+
+      expect(refreshAttempt).toBe(1);
+      expect(onRevoked).not.toHaveBeenCalled();
+      expect(result.current.phase).toBe('uploading');
+      expect(result.current.transportMode).toBe('http-fallback');
+      expect(track.stop).not.toHaveBeenCalled();
+      expect(client.stop).not.toHaveBeenCalled();
+      expect(client.start).toHaveBeenCalledTimes(1);
+      expect(rejectPendingHttpTok1).not.toBeNull();
+
+      // Next HTTP frame returns 401 -> 2nd refresh returns tok-2 -> HTTP succeeds & useEffect schedules 5s WSS upgrade
+      await act(async () => {
+        rejectPendingHttpTok1!(new BrowserCameraUplinkError(401, 'UNAUTHORIZED'));
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_100);
+      });
+
+      expect(refreshAttempt).toBe(2);
+      expect(httpUploadTokens).toContain('tok-1');
+      expect(httpUploadTokens).toContain('tok-2');
+      expect(openTokens).toEqual(['tok-1', 'tok-2']);
+      expect(s2Close).not.toHaveBeenCalled();
+      expect(result.current.transportMode).toBe('wss');
+      expect(result.current.phase).toBe('uploading');
+      expect(client.start).toHaveBeenCalledTimes(1);
+      expect(onRevoked).not.toHaveBeenCalled();
+      expect(track.stop).not.toHaveBeenCalled();
+      unmount();
+
+      // (b) Terminal 401 from refreshAccessToken on WSS UNAUTHORIZED revokes immediately
+      const { track: termTrack } = installFakeWebcam();
+      const termOnRevoked = vi.fn();
+      const termCloseCallbacks: CloseCb[] = [];
+      const termClient: BrowserCameraUplinkClient = {
+        status: vi.fn(),
+        start: vi.fn().mockResolvedValue(makeLeaseStart()),
+        uploadFrame: vi.fn(),
+        stop: vi.fn().mockResolvedValue(undefined),
+        openContinuousStream: vi.fn(async (_api, _tok, _site, _cam, _lease, _signal, onClose) => {
+          if (onClose) termCloseCallbacks.push(onClose);
+          let localClosed = false;
+          return {
+            ready: {
+              type: 'ready' as const,
+              v: 1 as const,
+              leaseId: LEASE_ID,
+              maxFrameBytes: 130_000,
+              targetIntervalMs: 67,
+            },
+            get closed() {
+              return localClosed;
+            },
+            closeError: null,
+            sendFrame: vi.fn(async (frame) => ({
+              type: 'ack' as const,
+              v: 1 as const,
+              sequence: frame.sequence,
+              receivedAt: new Date(Date.now()).toISOString(),
+              recommendedIntervalMs: 67,
+            })),
+            close: vi.fn(() => {
+              localClosed = true;
+            }),
+          };
+        }),
+      };
+
+      const termHook = renderHook(() =>
+        useBrowserCameraUplink({
+          apiUrl: 'https://api.smartsite.test',
+          token: 'tok-revoked',
+          siteId: SITE_ID,
+          cameraId: CAMERA_ID,
+          supported: true,
+          canWrite: true,
+          cameraInactive: false,
+          onRevoked: termOnRevoked,
+          refreshAccessToken: vi.fn().mockRejectedValue(new ApiError('http', 'Unauthorized', 401)),
+          client: termClient,
+          frameEncoder: vi.fn().mockResolvedValue({
+            width: 320,
+            height: 240,
+            jpegBytes: SAMPLE_JPEG,
+          }),
+        }),
+      );
+      termHook.result.current.videoRef.current = document.createElement('video');
+      await act(async () => {
+        await termHook.result.current.start();
+        await vi.advanceTimersByTimeAsync(100);
+      });
+
+      await act(async () => {
+        termCloseCallbacks[0]!(
+          new BrowserCameraContinuousStreamError('UNAUTHORIZED', 'session revoked'),
+        );
+        await Promise.resolve();
+      });
+
+      expect(termHook.result.current.phase).toBe('revoked');
+      expect(termOnRevoked).toHaveBeenCalledTimes(1);
+      expect(termTrack.stop).toHaveBeenCalled();
+      expect(termClient.uploadFrame).not.toHaveBeenCalled();
+      termHook.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reconnects WSS within <= 5s when AI becomes ready at t+25s during startup HTTP fallback, then escalates to 30s-capped backoff if bootstrap budget exhausts', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-06T22:35:37.012Z') });
+    try {
+      // (a) Trace reproduction: 2s handshake timeout while AI port opens at t+25s
+      installFakeWebcam();
+      const t0 = Date.now();
+      const aiReadyAtMs = t0 + 25_000;
+      const probeStartedAt: number[] = [];
+      const probeLeaseIds: string[] = [];
+      let concurrentProbes = 0;
+      let maxConcurrentProbes = 0;
+      let upgradedAtMs: number | null = null;
+
+      const wssSeqs: number[] = [];
+      let wssClosed = false;
+      const upgradedSession: BrowserCameraContinuousStreamSession = {
+        ready: {
+          type: 'ready',
+          v: 1,
+          leaseId: LEASE_ID,
+          maxFrameBytes: 130_000,
+          targetIntervalMs: 67,
+        },
+        get closed() {
+          return wssClosed;
+        },
+        closeError: null,
+        sendFrame: vi.fn(async (frame) => {
+          wssSeqs.push(frame.sequence);
+          return {
+            type: 'ack' as const,
+            v: 1 as const,
+            sequence: frame.sequence,
+            receivedAt: new Date(Date.now()).toISOString(),
+            recommendedIntervalMs: 67,
+          };
+        }),
+        close: vi.fn(() => {
+          wssClosed = true;
+        }),
+      };
+
+      const httpSeqs: number[] = [];
+      const startupClient: BrowserCameraUplinkClient = {
+        status: vi.fn(),
+        start: vi.fn().mockResolvedValue(makeLeaseStart()),
+        uploadFrame: vi.fn(async (_api, _tok, _site, _cam, frame) => {
+          httpSeqs.push(frame.sequence);
+          return {
+            schemaVersion: '1.0.0' as const,
+            leaseId: LEASE_ID,
+            sequence: frame.sequence,
+            acceptedAt: new Date(Date.now()).toISOString(),
+            leaseExpiresAt: new Date(Date.now() + 10_000).toISOString(),
+            width: frame.width,
+            height: frame.height,
+            byteLength: frame.jpegBytes.byteLength,
+            recommendedIntervalMs: 667,
+          };
+        }),
+        stop: vi.fn().mockResolvedValue(undefined),
+        openContinuousStream: vi.fn((_api, _tok, _site, _cam, leaseId, signal) => {
+          const startedAt = Date.now();
+          probeStartedAt.push(startedAt);
+          probeLeaseIds.push(leaseId);
+          concurrentProbes += 1;
+          maxConcurrentProbes = Math.max(maxConcurrentProbes, concurrentProbes);
+
+          if (startedAt >= aiReadyAtMs) {
+            concurrentProbes -= 1;
+            upgradedAtMs = startedAt;
+            return Promise.resolve(upgradedSession);
+          }
+
+          return new Promise<BrowserCameraContinuousStreamSession>((_resolve, reject) => {
+            const onAbort = () => {
+              clearTimeout(failTimer);
+              concurrentProbes = Math.max(0, concurrentProbes - 1);
+            };
+            const failTimer = setTimeout(() => {
+              signal?.removeEventListener('abort', onAbort);
+              concurrentProbes = Math.max(0, concurrentProbes - 1);
+              reject(
+                new BrowserCameraContinuousStreamError(
+                  'CONTINUOUS_INGEST_UNAVAILABLE',
+                  'No active assigned AI host for this browser capture lease',
+                ),
+              );
+            }, 2_000);
+            signal?.addEventListener('abort', onAbort, { once: true });
+          });
+        }),
+      };
+
+      const { result, unmount } = renderHook(() =>
+        useBrowserCameraUplink({
+          apiUrl: 'https://api.smartsite.test',
+          token: 'tok-1',
+          siteId: SITE_ID,
+          cameraId: CAMERA_ID,
+          supported: true,
+          canWrite: true,
+          cameraInactive: false,
+          onRevoked: vi.fn(),
+          client: startupClient,
+          frameEncoder: vi.fn().mockResolvedValue({
+            width: 320,
+            height: 240,
+            jpegBytes: SAMPLE_JPEG,
+          }),
+        }),
+      );
+
+      result.current.videoRef.current = document.createElement('video');
+      await act(async () => {
+        const startPromise = result.current.start();
+        await vi.advanceTimersByTimeAsync(2_000);
+        await startPromise;
+      });
+
+      expect(result.current.transportMode).toBe('http-fallback');
+
+      // Advance to t+24s: still on HTTP fallback uploading frames while waiting for AI port
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(22_000);
+      });
+      expect(httpSeqs.length).toBeGreaterThanOrEqual(1);
+      expect(result.current.transportMode).toBe('http-fallback');
+
+      // Within <= 5_000ms after AI becomes ready at t+25_000ms (i.e. by t+30_000ms), WSS MUST upgrade
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000);
+      });
+      expect(upgradedAtMs).not.toBeNull();
+      expect(upgradedAtMs! - aiReadyAtMs).toBeLessThanOrEqual(5_000);
+      expect(result.current.transportMode).toBe('wss');
+      expect(startupClient.start).toHaveBeenCalledTimes(1);
+      expect(probeLeaseIds.every((id) => id === LEASE_ID)).toBe(true);
+      expect(maxConcurrentProbes).toBe(1);
+
+      const httpCountAtUpgrade = httpSeqs.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(wssSeqs.length).toBeGreaterThanOrEqual(2);
+      expect(httpSeqs.length).toBe(httpCountAtUpgrade);
+      unmount();
+
+      // (b) When bootstrap budget (6 x 5s) exhausts, subsequent probes back off 10s -> 20s -> 30s
+      installFakeWebcam();
+      const budgetProbeTimes: number[] = [];
+      let budgetConcurrent = 0;
+      let budgetMaxConcurrent = 0;
+      let budgetWssClosed = false;
+      const budgetSession: BrowserCameraContinuousStreamSession = {
+        ready: {
+          type: 'ready',
+          v: 1,
+          leaseId: LEASE_ID,
+          maxFrameBytes: 130_000,
+          targetIntervalMs: 67,
+        },
+        get closed() {
+          return budgetWssClosed;
+        },
+        closeError: null,
+        sendFrame: vi.fn(async (frame) => ({
+          type: 'ack' as const,
+          v: 1 as const,
+          sequence: frame.sequence,
+          receivedAt: new Date(Date.now()).toISOString(),
+          recommendedIntervalMs: 67,
+        })),
+        close: vi.fn(() => {
+          budgetWssClosed = true;
+        }),
+      };
+      const budgetClient: BrowserCameraUplinkClient = {
+        status: vi.fn(),
+        start: vi.fn().mockResolvedValue(makeLeaseStart()),
+        uploadFrame: vi.fn(async (_api, _tok, _site, _cam, frame) => ({
+          schemaVersion: '1.0.0' as const,
+          leaseId: LEASE_ID,
+          sequence: frame.sequence,
+          acceptedAt: new Date(Date.now()).toISOString(),
+          leaseExpiresAt: new Date(Date.now() + 10_000).toISOString(),
+          width: frame.width,
+          height: frame.height,
+          byteLength: frame.jpegBytes.byteLength,
+          recommendedIntervalMs: 667,
+        })),
+        stop: vi.fn().mockResolvedValue(undefined),
+        openContinuousStream: vi.fn(() => {
+          budgetProbeTimes.push(Date.now());
+          budgetConcurrent += 1;
+          budgetMaxConcurrent = Math.max(budgetMaxConcurrent, budgetConcurrent);
+          budgetConcurrent -= 1;
+          if (budgetProbeTimes.length <= 9) {
+            return Promise.reject(
+              new BrowserCameraContinuousStreamError(
+                'CONTINUOUS_INGEST_UNAVAILABLE',
+                'ai still booting',
+              ),
+            );
+          }
+          return Promise.resolve(budgetSession);
+        }),
+      };
+
+      const budgetHook = renderHook(() =>
+        useBrowserCameraUplink({
+          apiUrl: 'https://api.smartsite.test',
+          token: 'tok-1',
+          siteId: SITE_ID,
+          cameraId: CAMERA_ID,
+          supported: true,
+          canWrite: true,
+          cameraInactive: false,
+          onRevoked: vi.fn(),
+          client: budgetClient,
+          frameEncoder: vi.fn().mockResolvedValue({
+            width: 320,
+            height: 240,
+            jpegBytes: SAMPLE_JPEG,
+          }),
+        }),
+      );
+      budgetHook.result.current.videoRef.current = document.createElement('video');
+      await act(async () => {
+        await budgetHook.result.current.start();
+      });
+
+      const expectedDeltas = [5_000, 5_000, 5_000, 5_000, 5_000, 5_000, 10_000, 20_000, 30_000];
+      for (const deltaMs of expectedDeltas) {
+        const prevCount = budgetProbeTimes.length;
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(deltaMs - 1);
+        });
+        expect(budgetProbeTimes).toHaveLength(prevCount);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1);
+        });
+        expect(budgetProbeTimes).toHaveLength(prevCount + 1);
+      }
+
+      expect(budgetHook.result.current.transportMode).toBe('wss');
+      expect(budgetMaxConcurrent).toBe(1);
+      expect(budgetClient.start).toHaveBeenCalledTimes(1);
+      budgetHook.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps normal exponential backoff (5s -> 10s -> 20s -> 30s) without bootstrap probes after WSS once succeeded and later dropped', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-06T22:40:00.000Z') });
+    try {
+      installFakeWebcam();
+
+      const probeTimes: number[] = [];
+      let concurrentProbes = 0;
+      let maxConcurrentProbes = 0;
+      let onCloseFirstSession: ((err: BrowserCameraContinuousStreamError) => void) | undefined;
+      let firstClosed = false;
+      let recoveredClosed = false;
+
+      const makeSession = (
+        getClosed: () => boolean,
+        setClosed: () => void,
+      ): BrowserCameraContinuousStreamSession => ({
+        ready: {
+          type: 'ready',
+          v: 1,
+          leaseId: LEASE_ID,
+          maxFrameBytes: 130_000,
+          targetIntervalMs: 67,
+        },
+        get closed() {
+          return getClosed();
+        },
+        closeError: null,
+        sendFrame: vi.fn(async (frame) => ({
+          type: 'ack' as const,
+          v: 1 as const,
+          sequence: frame.sequence,
+          receivedAt: new Date(Date.now()).toISOString(),
+          recommendedIntervalMs: 67,
+        })),
+        close: vi.fn(setClosed),
+      });
+
+      const firstSession = makeSession(
+        () => firstClosed,
+        () => {
+          firstClosed = true;
+        },
+      );
+      const recoveredSession = makeSession(
+        () => recoveredClosed,
+        () => {
+          recoveredClosed = true;
+        },
+      );
+
+      const client: BrowserCameraUplinkClient = {
+        status: vi.fn(),
+        start: vi.fn().mockResolvedValue(makeLeaseStart()),
+        uploadFrame: vi.fn(async (_api, _tok, _site, _cam, frame) => ({
+          schemaVersion: '1.0.0' as const,
+          leaseId: LEASE_ID,
+          sequence: frame.sequence,
+          acceptedAt: new Date(Date.now()).toISOString(),
+          leaseExpiresAt: new Date(Date.now() + 10_000).toISOString(),
+          width: frame.width,
+          height: frame.height,
+          byteLength: frame.jpegBytes.byteLength,
+          recommendedIntervalMs: 667,
+        })),
+        stop: vi.fn().mockResolvedValue(undefined),
+        openContinuousStream: vi.fn((_api, _tok, _site, _cam, _lease, _signal, onClose) => {
+          probeTimes.push(Date.now());
+          concurrentProbes += 1;
+          maxConcurrentProbes = Math.max(maxConcurrentProbes, concurrentProbes);
+          concurrentProbes -= 1;
+
+          if (probeTimes.length === 1) {
+            onCloseFirstSession = onClose;
+            return Promise.resolve(firstSession);
+          }
+          if (probeTimes.length <= 5) {
+            return Promise.reject(
+              new BrowserCameraContinuousStreamError(
+                'CONTINUOUS_INGEST_UNAVAILABLE',
+                'worker restarting',
+              ),
+            );
+          }
+          return Promise.resolve(recoveredSession);
+        }),
+      };
+
+      const { result, unmount } = renderHook(() =>
+        useBrowserCameraUplink({
+          apiUrl: 'https://api.smartsite.test',
+          token: 'tok-1',
+          siteId: SITE_ID,
+          cameraId: CAMERA_ID,
+          supported: true,
+          canWrite: true,
+          cameraInactive: false,
+          onRevoked: vi.fn(),
+          client,
+          frameEncoder: vi.fn().mockResolvedValue({
+            width: 320,
+            height: 240,
+            jpegBytes: SAMPLE_JPEG,
+          }),
+        }),
+      );
+
+      result.current.videoRef.current = document.createElement('video');
+      await act(async () => {
+        await result.current.start();
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(result.current.transportMode).toBe('wss');
+      expect(probeTimes).toHaveLength(1);
+
+      // Remote drop on established WSS session -> falls back to HTTP without bootstrap probes
+      await act(async () => {
+        firstClosed = true;
+        onCloseFirstSession!(
+          new BrowserCameraContinuousStreamError(
+            'CONTINUOUS_INGEST_UNAVAILABLE',
+            'worker restarting',
+          ),
+        );
+        await Promise.resolve();
+      });
+      expect(result.current.transportMode).toBe('http-fallback');
+
+      for (const expectedDelayMs of [5_000, 10_000, 20_000, 30_000, 30_000]) {
+        const countBefore = probeTimes.length;
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(expectedDelayMs - 1);
+        });
+        expect(probeTimes).toHaveLength(countBefore);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1);
+        });
+        expect(probeTimes).toHaveLength(countBefore + 1);
+      }
+
+      expect(result.current.transportMode).toBe('wss');
+      expect(client.start).toHaveBeenCalledTimes(1);
+      expect(maxConcurrentProbes).toBe(1);
       unmount();
     } finally {
       vi.useRealTimers();

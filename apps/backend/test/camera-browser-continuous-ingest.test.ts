@@ -10,13 +10,16 @@ import {
   encodeContinuousBrowserFrame,
   parseBrowserContinuousServerMessage,
 } from '@smartsite/contracts/browser-camera-uplink';
+import { UnauthorizedException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
 import sharp from 'sharp';
 import type { DataSource } from 'typeorm';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { BackendEnvironment } from '../src/config/environment.js';
 import { CameraStatus } from '../src/database/entities/enums.js';
 import { UserRole } from '../src/database/entities/user.entity.js';
+import { AuthTokenService } from '../src/modules/auth/auth-token.service.js';
 import type { AuthService, AuthenticatedUser } from '../src/modules/auth/auth.service.js';
 import type { CameraConfigurationService } from '../src/modules/cameras/camera-configuration.service.js';
 import { assertCameraMonitoringSiteAccess } from '../src/modules/cameras/camera-monitoring-access.js';
@@ -25,6 +28,7 @@ import {
   type ContinuousIngestSleep,
 } from '../src/modules/cameras/camera-browser-continuous-ingest.service.js';
 import { assertSafetySiteAccess } from '../src/modules/safety/alerts/safety-alert-access.guard.js';
+import { createTestConfig } from './support/config.js';
 
 const SITE_ID = '11111111-1111-4111-8111-111111111111';
 const CAMERA_ID = '22222222-2222-4222-8222-222222222222';
@@ -148,6 +152,7 @@ async function createTestRig(options?: {
     leaseRenewUpdates: 0,
     failLeaseQuery: false,
     failAuthTransient: false,
+    acceptedToken: 'valid-user-token',
     advanceClockOnAuthMs: 0,
     closeAiOnConnectOnce: false,
     authDelayMs: 0,
@@ -184,8 +189,8 @@ async function createTestRig(options?: {
       if (state.failAuthTransient) {
         throw new Error('ECONNRESET database pool unavailable');
       }
-      if (state.revoked || tok !== 'valid-user-token') {
-        throw new Error('Unauthorized');
+      if (state.revoked || tok !== state.acceptedToken) {
+        throw new UnauthorizedException();
       }
       return {
         sessionId: AUTH_SESSION_ID,
@@ -349,6 +354,92 @@ test('relays 1-in-flight binary JPEG frames directly to assigned AI host with ZE
     assert.equal(rig.state.jpegWriteQueries, 0);
     assert.equal(rig.state.leaseRenewUpdates, initialRenews + 1);
     client.close();
+  } finally {
+    await rig.close();
+  }
+});
+
+async function expiredCameraCredentialVerifier(): Promise<() => Promise<void>> {
+  const jwt = new JwtService();
+  const secret = 'camera-token-expiry-test-secret-at-least-32-characters';
+  const tokens = new AuthTokenService(jwt, createTestConfig({ AUTH_JWT_SECRET: secret }));
+  const expiredToken = await jwt.signAsync(
+    { sub: USER_ID, sid: AUTH_SESSION_ID, typ: 'access' },
+    {
+      algorithm: 'HS256',
+      issuer: 'smartsite-backend',
+      audience: 'smartsite-clients',
+      secret,
+      expiresIn: -1,
+    },
+  );
+  return async () => {
+    await tokens.verifyAccessToken(expiredToken);
+  };
+}
+
+test('refreshes an expired access token on an established websocket without forwarding the rejected frame', async () => {
+  const rig = await createTestRig();
+  try {
+    const ws = new WebSocket(rig.backendWsUrl);
+    await new Promise<void>((resolve) => ws.once('open', resolve));
+    ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+    assert.equal(parseBrowserContinuousServerMessage(await nextMessage(ws)).type, 'ready');
+
+    rig.state.authHook = await expiredCameraCredentialVerifier();
+    const jpeg = await makeRealJpeg(320, 240);
+    const frame = encodeContinuousBrowserFrame(
+      {
+        v: 1,
+        leaseId: LEASE_ID,
+        sequence: 1,
+        capturedAt: new Date(rig.state.nowMs).toISOString(),
+        width: 320,
+        height: 240,
+        contentType: 'image/jpeg',
+      },
+      jpeg,
+    );
+    const closed = new Promise<void>((resolve) => ws.once('close', () => resolve()));
+    ws.send(frame);
+    const error = parseBrowserContinuousServerMessage(await nextMessage(ws));
+    await closed;
+    assert.equal(error.type, 'error');
+    assert.equal(error.code, 'UNAUTHORIZED');
+    assert.deepEqual(rig.aiReceivedSeqs, []);
+
+    rig.state.authHook = null;
+    rig.state.acceptedToken = 'refreshed-user-token';
+    const replacement = new WebSocket(rig.backendWsUrl);
+    await new Promise<void>((resolve) => replacement.once('open', resolve));
+    replacement.send(JSON.stringify({ type: 'auth', v: 1, token: 'refreshed-user-token' }));
+    assert.equal(parseBrowserContinuousServerMessage(await nextMessage(replacement)).type, 'ready');
+    replacement.send(frame);
+    assert.equal(parseBrowserContinuousServerMessage(await nextMessage(replacement)).type, 'ack');
+    assert.deepEqual(rig.aiReceivedSeqs, [1]);
+    replacement.close();
+  } finally {
+    await rig.close();
+  }
+});
+
+test('requests refreshed credentials when a signed token expires during websocket admission', async () => {
+  const rig = await createTestRig();
+  try {
+    const verifyExpiredToken = await expiredCameraCredentialVerifier();
+    rig.state.authHook = async (callIndex) => {
+      if (callIndex === 2) await verifyExpiredToken();
+    };
+    const ws = new WebSocket(rig.backendWsUrl);
+    await new Promise<void>((resolve) => ws.once('open', resolve));
+    const closed = new Promise<void>((resolve) => ws.once('close', () => resolve()));
+    ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+    const error = parseBrowserContinuousServerMessage(await nextMessage(ws));
+    await closed;
+    assert.equal(error.type, 'error');
+    assert.equal(error.code, 'UNAUTHORIZED');
+    assert.equal(rig.state.leaseRenewUpdates, 0);
+    assert.deepEqual(rig.aiReceivedSeqs, []);
   } finally {
     await rig.close();
   }

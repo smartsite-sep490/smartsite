@@ -1757,3 +1757,223 @@ test('lock.release errors never invent UNRESOLVED_ISSUANCE, lock denial enters c
   assert.equal(sClose.heldLocks.has(CAM_1), false);
   assert.equal(sClose.revokedGenerations.length, 0);
 });
+
+test('startupOnly progressCamera starts unowned scoped camera once, skips active owner reconcile/poll, bounds ACK wait, and honors cooldown', async () => {
+  const { state, runtime } = createRuntimeHarness();
+
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+    { siteId: SITE_A, cameraId: CAM_2, cameraExternalId: 'cam-2', leaseId: LEASE_2 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  state.authorizedLeases.set(CAM_2, { cameraExternalId: 'cam-2', leaseId: LEASE_2 });
+
+  // 1. Foreign site scope never starts CAM_1 (no configured host for SITE_B).
+  await runtime.progressCamera(SITE_B, CAM_1, { startupOnly: true });
+  assert.equal(runtime.activeCount(), 0);
+  assert.equal(state.queries.length, 0);
+
+  // 2. Startup-only progress for valid (SITE_A, CAM_1) starts CAM_1 immediately (no GET /status needed).
+  await runtime.progressCamera(SITE_A, CAM_1, { startupOnly: true });
+  assert.equal(runtime.activeCount(), 1);
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'start' && c.cameraId === CAM_1).length,
+    1,
+  );
+
+  // 3. Subsequent startupOnly calls while CAM_1 already has an active owner must be complete no-ops
+  //    (zero DB queries, zero host status polls, zero claim renewals).
+  const queriesAfterStart = state.queries.length;
+  const hostCallsAfterStart = state.hostCalls.length;
+  const claimsAfterStart = state.claimCalls.length;
+  await runtime.progressCamera(SITE_A, CAM_1, { startupOnly: true });
+  await runtime.progressCamera(SITE_A, CAM_1, { startupOnly: true });
+  await runtime.progressCamera(SITE_B, CAM_1, { startupOnly: true });
+  assert.equal(
+    state.queries.length,
+    queriesAfterStart,
+    'startupOnly must run 0 DB queries on active owner',
+  );
+  assert.equal(
+    state.hostCalls.length,
+    hostCallsAfterStart,
+    'startupOnly must not poll host status on active owner',
+  );
+  assert.equal(
+    state.claimCalls.length,
+    claimsAfterStart,
+    'startupOnly must not renew reader on active owner',
+  );
+
+  // 4. Regular progressCamera (GET /status) still polls & renews the active owner normally.
+  await runtime.progressCamera(SITE_A, CAM_1);
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'status' && c.cameraId === CAM_1).length,
+    1,
+    'regular progressCamera still polls active owner',
+  );
+  assert.equal(
+    state.claimCalls.length,
+    claimsAfterStart + 1,
+    'regular progressCamera still renews reader',
+  );
+
+  // 5. Hung host start on CAM_2: startupOnly with bounded maxWaitMs returns promptly without double-dispatch,
+  //    a second startupOnly returns immediately while pending, and regular progressCamera joins the unfinished task.
+  let enteredStart!: () => void;
+  let releaseStart!: () => void;
+  const startEntered = new Promise<void>((resolve) => {
+    enteredStart = resolve;
+  });
+  const startGate = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
+  state.hostStartHook = async (cameraId) => {
+    if (cameraId === CAM_2) {
+      enteredStart();
+      await startGate;
+    }
+  };
+
+  const tStart = performance.now();
+  const firstFrameProgress = runtime.progressCamera(SITE_A, CAM_2, {
+    startupOnly: true,
+    maxWaitMs: 30,
+  });
+  await startEntered;
+  await firstFrameProgress;
+  assert.ok(
+    performance.now() - tStart < 500,
+    'startupOnly bounded ACK wait must return promptly while host.start is hung',
+  );
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'start' && c.cameraId === CAM_2).length,
+    1,
+  );
+
+  // Second frame while startup is still in-flight: must return immediately with zero double-dispatch.
+  const queriesDuringPending = state.queries.length;
+  await runtime.progressCamera(SITE_A, CAM_2, { startupOnly: true, maxWaitMs: 30 });
+  assert.equal(state.queries.length, queriesDuringPending, 'pending startup must not double-query');
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'start' && c.cameraId === CAM_2).length,
+    1,
+    'pending startup must not double-dispatch',
+  );
+
+  // Regular GET /status joins the exact same unfinished startup task and waits until host.start settles.
+  let statusDone = false;
+  const statusJoin = runtime.progressCamera(SITE_A, CAM_2).then(() => {
+    statusDone = true;
+  });
+  await Promise.resolve();
+  assert.equal(statusDone, false);
+  releaseStart();
+  await statusJoin;
+  assert.equal(statusDone, true);
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'start' && c.cameraId === CAM_2).length,
+    1,
+  );
+  assert.equal(runtime.activeCount(), 2);
+
+  // Subsequent GET /status after join continues normal in-request progression (task is not stuck/blocked).
+  const cam2ClaimsBeforeRenew = state.claimCalls.filter((c) => c.cameraId === CAM_2).length;
+  await runtime.progressCamera(SITE_A, CAM_2);
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'status' && c.cameraId === CAM_2).length,
+    1,
+    'subsequent GET /status after join must poll active owner cleanly',
+  );
+  assert.equal(
+    state.claimCalls.filter((c) => c.cameraId === CAM_2).length,
+    cam2ClaimsBeforeRenew + 1,
+    'subsequent GET /status after join must renew active owner cleanly',
+  );
+
+  // 6. Startup failure records cooldown; subsequent startupOnly calls within cooldown do zero work.
+  state.hostStartHook = undefined;
+  state.candidates.push({
+    siteId: SITE_A,
+    cameraId: CAM_3,
+    cameraExternalId: 'cam-3',
+    leaseId: LEASE_1,
+  });
+  state.authorizedLeases.set(CAM_3, { cameraExternalId: 'cam-3', leaseId: LEASE_1 });
+  state.hostStartBehavior.set(CAM_3, 'STOPPED_ERROR');
+
+  await runtime.progressCamera(SITE_A, CAM_3, { startupOnly: true });
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'start' && c.cameraId === CAM_3).length,
+    1,
+  );
+  assert.equal(runtime.activeCount(), 2);
+
+  const queriesInCooldown = state.queries.length;
+  state.nowMs += 5_000;
+  await runtime.progressCamera(SITE_A, CAM_3, { startupOnly: true });
+  assert.equal(state.queries.length, queriesInCooldown, 'startupOnly must honor failure cooldown');
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'start' && c.cameraId === CAM_3).length,
+    1,
+  );
+
+  // 7. Hung-then-failing startup opened by POST /frames: GET /status joins the unfinished task,
+  //    resolves cleanly on STOPPED_ERROR without leaking lock/blocked task, and recovers after cooldown.
+  state.nowMs += 31_000;
+  let cam3Entered!: () => void;
+  let cam3Release!: () => void;
+  const cam3StartEntered = new Promise<void>((resolve) => {
+    cam3Entered = resolve;
+  });
+  const cam3StartGate = new Promise<void>((resolve) => {
+    cam3Release = resolve;
+  });
+  state.hostStartHook = async (cameraId) => {
+    if (cameraId === CAM_3) {
+      cam3Entered();
+      await cam3StartGate;
+    }
+  };
+
+  const cam3FrameStart = runtime.progressCamera(SITE_A, CAM_3, {
+    startupOnly: true,
+    maxWaitMs: 30,
+  });
+  await cam3StartEntered;
+  await cam3FrameStart;
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'start' && c.cameraId === CAM_3).length,
+    2,
+  );
+
+  let statusFailDone = false;
+  const statusJoinFail = runtime.progressCamera(SITE_A, CAM_3).then(() => {
+    statusFailDone = true;
+  });
+  await Promise.resolve();
+  assert.equal(statusFailDone, false, 'GET /status must wait on unfinished failing startup task');
+  cam3Release();
+  await statusJoinFail;
+  assert.equal(statusFailDone, true, 'GET /status join must settle cleanly on startup failure');
+  assert.equal(
+    state.heldLocks.has(CAM_3),
+    false,
+    'failed joined startup must release dispatch lock',
+  );
+  assert.equal(runtime.activeCount(), 2);
+  assert.equal(runtime.fencedCount(), 0);
+
+  // Verify CAM_3 is not stuck in cameraTasks/startingCameras: after cooldown, GET /status starts it.
+  state.hostStartHook = undefined;
+  state.hostStartBehavior.delete(CAM_3);
+  state.nowMs += 31_000;
+  await runtime.progressCamera(SITE_A, CAM_3);
+  assert.equal(
+    runtime.activeCount(),
+    3,
+    'CAM_3 must recover cleanly via GET /status after cooldown',
+  );
+
+  await runtime.onModuleDestroy();
+});

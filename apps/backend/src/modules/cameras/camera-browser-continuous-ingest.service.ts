@@ -35,6 +35,7 @@ import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import type { BackendEnvironment } from '../../config/environment.js';
 import { CameraStatus } from '../../database/entities/enums.js';
 import { UserRole } from '../../database/entities/user.entity.js';
+import { AccessTokenExpiredException } from '../auth/auth-token.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { CameraConfigurationService } from './camera-configuration.service.js';
 import {
@@ -207,6 +208,12 @@ function isUnauthorizedAuthError(err: unknown): boolean {
     if (err.message === 'Unauthorized') return true;
   }
   return false;
+}
+
+function classifySessionRecheckError(error: unknown): BrowserCameraContinuousErrorCode {
+  if (error instanceof AccessTokenExpiredException) return 'UNAUTHORIZED';
+  if (error instanceof Error && error.message === 'FORBIDDEN') return 'FORBIDDEN';
+  return isUnauthorizedAuthError(error) ? 'REVOKED' : 'UNAVAILABLE';
 }
 
 function safeTerminateSocket(socket: WebSocket | null): void {
@@ -824,13 +831,10 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
         try {
           postPrincipal = await this.authorizeSiteManager(authMsg.token, scope.siteId);
         } catch (err) {
-          const code: BrowserCameraContinuousErrorCode =
-            err instanceof Error && err.message === 'FORBIDDEN'
-              ? 'FORBIDDEN'
-              : isUnauthorizedAuthError(err)
-                ? 'REVOKED'
-                : 'UNAVAILABLE';
-          failAndClose(code, 'Session revoked during continuous ingest handshake');
+          failAndClose(
+            classifySessionRecheckError(err),
+            'Session recheck failed during continuous ingest handshake',
+          );
           return;
         }
         if (isClosed() || upstreamFailedEarly || upstreamSocket.readyState !== WebSocket.OPEN) {
@@ -1257,14 +1261,10 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
         }
       } catch (err) {
         if (!isClosed()) {
-          const code: BrowserCameraContinuousErrorCode =
-            err instanceof Error && err.message === 'FORBIDDEN'
-              ? 'FORBIDDEN'
-              : err instanceof Error && err.message === 'ACK_TIMEOUT'
-                ? 'CONTINUOUS_INGEST_UNAVAILABLE'
-                : isUnauthorizedAuthError(err)
-                  ? 'REVOKED'
-                  : 'UNAVAILABLE';
+          const code =
+            err instanceof Error && err.message === 'ACK_TIMEOUT'
+              ? 'CONTINUOUS_INGEST_UNAVAILABLE'
+              : classifySessionRecheckError(err);
           failAndClose(code, 'Continuous ingest frame verification failed');
         }
       } finally {

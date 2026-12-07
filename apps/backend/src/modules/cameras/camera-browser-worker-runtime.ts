@@ -46,6 +46,30 @@ import { readIssuedCameraPolicyBundle } from './camera-policy-bundle-reader.js';
 
 const DEFAULT_DEV_SERVICE_TOKEN = 'smartsite_local_dev_service_token_only';
 const DEFAULT_LOCK_CONTENTION_COOLDOWN_MS = 10_000;
+const DEFAULT_STARTUP_PROGRESS_MAX_WAIT_MS = 2_000;
+
+async function waitBounded(task: Promise<void>, maxWaitMs: number): Promise<void> {
+  if (maxWaitMs <= 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      task,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, maxWaitMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+export interface ProgressCameraOptions {
+  readonly startupOnly?: boolean;
+  readonly maxWaitMs?: number;
+}
 
 type LivenessAwareDispatchLock = BrowserDispatchLock & {
   isAlive?: () => Promise<boolean>;
@@ -82,6 +106,7 @@ export interface CameraBrowserWorkerRuntimeOptions {
   readonly maxStatusFailures?: number;
   readonly failureCooldownMs?: number;
   readonly lockContentionCooldownMs?: number;
+  readonly startupProgressMaxWaitMs?: number;
   readonly clock?: () => number;
   readonly fetcher?: typeof fetch;
   readonly createHost?: BrowserWorkerHostFactory;
@@ -125,6 +150,7 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
   private readonly maxStatusFailures: number;
   private readonly failureCooldownMs: number;
   private readonly lockContentionCooldownMs: number;
+  private readonly startupProgressMaxWaitMs: number;
   private readonly clock: () => number;
   private readonly createHost: BrowserWorkerHostFactory;
   private readonly createSupervisor: BrowserWorkerSupervisorFactory;
@@ -162,6 +188,8 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
     this.failureCooldownMs = options?.failureCooldownMs ?? BROWSER_DISPATCH_FAILURE_COOLDOWN_MS;
     this.lockContentionCooldownMs =
       options?.lockContentionCooldownMs ?? DEFAULT_LOCK_CONTENTION_COOLDOWN_MS;
+    this.startupProgressMaxWaitMs =
+      options?.startupProgressMaxWaitMs ?? DEFAULT_STARTUP_PROGRESS_MAX_WAIT_MS;
     this.clock = options?.clock ?? Date.now;
     this.createHost =
       options?.createHost ??
@@ -369,14 +397,20 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
   }
 
   /** Keep this camera's lifecycle inside an authenticated request on request-based hosts. */
-  async progressCamera(siteId: string, cameraId: string): Promise<void> {
+  async progressCamera(
+    siteId: string,
+    cameraId: string,
+    options?: ProgressCameraOptions,
+  ): Promise<void> {
     if (this.shuttingDown) return;
     siteId = siteId.toLowerCase();
     cameraId = cameraId.toLowerCase();
+    const startupOnly = options?.startupOnly === true;
     const owner = this.owners.get(cameraId);
-    if (owner && owner.siteId !== siteId) return;
+    if (owner && (startupOnly || owner.siteId !== siteId)) return;
     const pending = this.cameraTasks.get(cameraId);
     if (pending) {
+      if (startupOnly) return;
       await pending;
       return;
     }
@@ -414,7 +448,15 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
       });
     }
     // Await the task itself, not only discovery; returning earlier loses CPU after the response.
-    await this.cameraTasks.get(cameraId);
+    const task = this.cameraTasks.get(cameraId);
+    if (!task) return;
+    const maxWaitMs =
+      options?.maxWaitMs ?? (startupOnly ? this.startupProgressMaxWaitMs : undefined);
+    if (maxWaitMs !== undefined && Number.isFinite(maxWaitMs)) {
+      await waitBounded(task, maxWaitMs);
+      return;
+    }
+    await task;
   }
 
   /** A committed uplink stop must also settle the owner before its last request ends. */
