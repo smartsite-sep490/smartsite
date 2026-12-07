@@ -25,6 +25,7 @@ declare module 'ws' {
     static readonly CLOSED: 3;
 
     readonly readyState: number;
+    readonly bufferedAmount: number;
 
     constructor(address: string | URL, options?: ClientOptions);
 

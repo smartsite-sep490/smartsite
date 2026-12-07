@@ -52,6 +52,11 @@ export const CAMERA_CONTINUOUS_INGEST_SLEEP = Symbol('CAMERA_CONTINUOUS_INGEST_S
 
 export type UpstreamWsFactory = (url: string, headers: Record<string, string>) => WebSocket;
 export type ContinuousIngestSleep = (ms: number, signal: AbortSignal) => Promise<void>;
+export type DelegatedUpgradeHandler = (
+  request: IncomingMessage,
+  socket: Duplex,
+  head: Buffer,
+) => boolean;
 
 function defaultAbortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   if (ms <= 0 || signal.aborted) {
@@ -290,9 +295,12 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
     private readonly sleep: ContinuousIngestSleep = defaultAbortableSleep,
   ) {}
 
-  attachToServer(server: HttpServer): void {
+  attachToServer(server: HttpServer, delegatedUpgrade?: DelegatedUpgradeHandler): void {
     if (this.attachedServers.has(server)) return;
     const listener = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+      if (delegatedUpgrade?.(request, socket, head) === true) {
+        return;
+      }
       this.handleUpgrade(server, request, socket, head);
     };
     this.attachedServers.set(server, listener);
