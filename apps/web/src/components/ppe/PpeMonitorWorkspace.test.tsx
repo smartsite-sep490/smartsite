@@ -306,6 +306,7 @@ it('transient next-page failure preserves the camera but a later forbidden page 
   state.cameras
     .mockResolvedValueOnce({ items: first, total: 21 })
     .mockRejectedValueOnce(new ApiError('network', 'offline'))
+    .mockRejectedValueOnce(new ApiError('network', 'offline'))
     .mockRejectedValueOnce(new ApiError('http', 'Forbidden', 403));
   render(<PpeMonitorWorkspace apiUrl="https://backend.example" session={session()} />, { wrapper });
   await screen.findByTestId('focus');
@@ -664,5 +665,100 @@ describe('linked camera setup recovery and distinct loading/error/auth boundarie
     expect(siteAuthAlert.getAttribute('role')).toBe('alert');
     expect(screen.queryByTestId('monitor-linked-camera-empty')).toBeNull();
     expect(screen.queryByTestId('monitor-linked-camera-setup-link')).toBeNull();
+  });
+
+  it('recovers from transient Site camera catalog timeout, ignores superseded Site responses on switch, and allows manual Retry after bounded retries exhaust', async () => {
+    const siteB = '55555555-5555-4555-8555-555555555555';
+    const cameraB = {
+      ...camera,
+      id: '66666666-6666-4666-8666-666666666666',
+      siteId: siteB,
+      name: 'Remote B',
+      code: 'B1',
+      externalId: 'remote-b',
+    };
+    state.sites.mockResolvedValue({
+      items: [
+        { id: site, name: 'Site A', code: 'A' },
+        { id: siteB, name: 'Site B', code: 'B' },
+      ],
+      total: 2,
+    });
+
+    let resolveSiteA!: (value: { items: (typeof camera)[]; total: number }) => void;
+    let siteASignal: AbortSignal | undefined;
+    let siteBCalls = 0;
+
+    state.cameras.mockImplementation((_tok: string, targetSiteId: string, _page: unknown, opts?: { signal?: AbortSignal }) => {
+      if (targetSiteId === site) {
+        siteASignal = opts?.signal;
+        return new Promise((resolve) => {
+          resolveSiteA = resolve;
+        });
+      }
+      if (targetSiteId === siteB) {
+        siteBCalls += 1;
+        if (siteBCalls === 1) {
+          return Promise.reject(new ApiError('timeout', 'Backend request timed out.'));
+        }
+        return Promise.resolve({ items: [cameraB], total: 1 });
+      }
+      return Promise.resolve({ items: [], total: 0 });
+    });
+
+    const multiSiteSession = {
+      accessToken: 'multi-site-tok',
+      user: {
+        id: 'officer',
+        isActive: true,
+        mustChangePassword: false,
+        roleAssignments: [
+          { role: 'SAFETY_OFFICER', siteId: site },
+          { role: 'SAFETY_OFFICER', siteId: siteB },
+        ],
+      },
+    } as unknown as Pick<LoginResponse, 'accessToken' | 'user'>;
+
+    const firstView = render(
+      <PpeMonitorWorkspace apiUrl="https://backend.example" session={multiSiteSession} aiPaused />,
+      { wrapper },
+    );
+
+    await waitFor(() => expect(resolveSiteA).toBeTypeOf('function'));
+
+    // Switch to Site B while Site A catalog request is still pending -> Site A is aborted, Site B recovers after 1 timeout.
+    fireEvent.change(screen.getByRole('combobox', { name: 'Site' }), {
+      target: { value: siteB },
+    });
+    await waitFor(() => expect(siteASignal?.aborted).toBe(true));
+
+    const focusedB = await screen.findByTestId('focus', {}, { timeout: 2500 });
+    expect(focusedB.textContent).toContain(cameraB.id);
+    expect(siteBCalls).toBe(2);
+
+    // Late resolution of superseded Site A request MUST NOT overwrite current Site B view.
+    resolveSiteA({ items: [camera], total: 1 });
+    await waitFor(() => expect(screen.getByTestId('focus').textContent).toContain(cameraB.id));
+
+    firstView.unmount();
+    query.clear();
+
+    // When both bounded timeout attempts fail, manual Retry button recovers the camera catalog.
+    state.sites.mockResolvedValue({ items: [{ id: site, name: 'Site A', code: 'A' }], total: 1 });
+    state.cameras
+      .mockReset()
+      .mockRejectedValueOnce(new ApiError('timeout', 'Backend request timed out.'))
+      .mockRejectedValueOnce(new ApiError('timeout', 'Backend request timed out.'))
+      .mockResolvedValueOnce({ items: [camera], total: 1 });
+
+    render(
+      <PpeMonitorWorkspace apiUrl="https://backend.example" session={session()} aiPaused />,
+      { wrapper },
+    );
+
+    const errorAlert = await screen.findByRole('alert', {}, { timeout: 2500 });
+    expect(errorAlert.textContent).toContain('Could not load preview cameras for this site.');
+    fireEvent.click(within(errorAlert).getByRole('button', { name: 'Retry' }));
+    expect((await screen.findByTestId('focus')).textContent).toContain(camera.id);
   });
 });

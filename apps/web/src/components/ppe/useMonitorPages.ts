@@ -1,6 +1,18 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ApiError } from '@smartsite/api-client';
 
+export const MONITOR_PAGES_MAX_TRANSIENT_RETRIES = 1;
+export const MONITOR_PAGES_RETRY_DELAY_MS = 300;
+
+/**
+ * Retry only a single bounded transient attempt on timeout or network failure;
+ * never retry HTTP status failures (401/403/404/429/503), invalid payloads, or aborted callers.
+ */
+export function shouldRetryMonitorPageError(failureCount: number, error: unknown): boolean {
+  if (failureCount >= MONITOR_PAGES_MAX_TRANSIENT_RETRIES) return false;
+  return error instanceof ApiError && (error.code === 'timeout' || error.code === 'network');
+}
+
 /** Raw page lengths advance offsets; appending never changes selected IDs. */
 export function useMonitorPages<T extends { id: string }>(
   scope: string,
@@ -13,7 +25,18 @@ export function useMonitorPages<T extends { id: string }>(
     enabled,
     initialPageParam: 0,
     queryFn: async ({ pageParam, signal }) => {
-      const page = await read(pageParam, signal);
+      let page: { items: T[]; total: number };
+      try {
+        page = await read(pageParam, signal);
+      } catch (error) {
+        if (signal.aborted) {
+          throw new ApiError('cancelled', 'Request cancelled.');
+        }
+        throw error;
+      }
+      if (signal.aborted) {
+        throw new ApiError('cancelled', 'Request cancelled.');
+      }
       if (
         !Array.isArray(page.items) ||
         page.items.length > 20 ||
@@ -30,7 +53,8 @@ export function useMonitorPages<T extends { id: string }>(
       page.items.length && page.offset + page.items.length < page.total
         ? page.offset + page.items.length
         : undefined,
-    retry: false,
+    retry: shouldRetryMonitorPageError,
+    retryDelay: MONITOR_PAGES_RETRY_DELAY_MS,
     refetchOnWindowFocus: false,
     staleTime: 30_000,
     gcTime: 0,
