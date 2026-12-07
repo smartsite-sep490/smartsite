@@ -351,6 +351,8 @@ function retryAfter(response: Response): number | undefined {
   return Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 86400 ? seconds : undefined;
 }
 
+const DEFAULT_PREVIEW_CAMERA_CATALOG_TIMEOUT_MS = 8_000;
+
 export class SmartSiteManagementClient {
   mobilePushSettings(token: string) {
     return this.request<import('@smartsite/contracts').MobilePushSettingsResponse>(
@@ -3465,7 +3467,7 @@ export class SmartSiteManagementClient {
       token,
       undefined,
       undefined,
-      { ...options, timeoutMs: options?.timeoutMs ?? 3000 },
+      { ...options, timeoutMs: options?.timeoutMs ?? DEFAULT_PREVIEW_CAMERA_CATALOG_TIMEOUT_MS },
       { cache: 'no-store', redirect: 'error' },
       256_000,
     );
