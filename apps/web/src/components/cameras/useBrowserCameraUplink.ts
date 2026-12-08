@@ -101,6 +101,8 @@ const CONTINUOUS_UPGRADE_MAX_DELAY_MS = 30_000;
 const CONTINUOUS_UPGRADE_MAX_BACKOFF_EXPONENT = 3;
 const CONTINUOUS_BOOTSTRAP_PROBE_DELAY_MS = 5_000;
 const CONTINUOUS_BOOTSTRAP_MAX_PROBES = 6;
+const CONTINUOUS_RTT_EWMA_ALPHA = 0.25;
+const CONTINUOUS_RTT_SAMPLE_MAX_MS = 3_000;
 
 function nowMonotonicMs(): number {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -531,19 +533,20 @@ export function useBrowserCameraUplink({
         if (!canvasRef.current && typeof document !== 'undefined') {
           canvasRef.current = document.createElement('canvas');
         }
-        const encoded =
+        const captureFrame = () =>
           frameEncoder === defaultFrameEncoder
-            ? await encodeVideoFrameToJpeg(video, {
+            ? encodeVideoFrameToJpeg(video, {
                 maxWidth: lease.maxWidth,
                 maxHeight: lease.maxHeight,
                 maxBytes: lease.maxFrameBytes,
                 canvas: canvasRef.current ?? undefined,
               })
-            : await frameEncoder(video, {
+            : frameEncoder(video, {
                 maxWidth: lease.maxWidth,
                 maxHeight: lease.maxHeight,
                 maxBytes: lease.maxFrameBytes,
               });
+        const encoded = await captureFrame();
         if (
           generation !== generationRef.current ||
           controller.signal.aborted ||
@@ -591,12 +594,27 @@ export function useBrowserCameraUplink({
               return;
             }
             if (refreshed.outcome === 'refreshed') {
+              // Refresh can outlive the rejected image; retry once with newly captured pixels.
+              const fresh = await captureFrame();
+              if (
+                generation !== generationRef.current ||
+                controller.signal.aborted ||
+                !eligibleRef.current
+              )
+                return;
               receipt = await client.uploadFrame(
                 apiUrl,
                 refreshed.token,
                 siteId,
                 cameraId,
-                framePayload,
+                {
+                  leaseId: lease.leaseId,
+                  sequence: ++sequenceRef.current,
+                  capturedAt: new Date().toISOString(),
+                  width: fresh.width,
+                  height: fresh.height,
+                  jpegBytes: fresh.jpegBytes,
+                },
                 controller.signal,
               );
             } else if (refreshed.outcome === 'cancelled') {
@@ -1187,6 +1205,7 @@ export function useBrowserCameraUplink({
 
         let nextTickDeadlineMs = nowMonotonicMs();
         let lastDispatchedAtMs = 0;
+        let smoothedRttMs: number | null = null;
         let droppedWhileFull = false;
         let sessionFailed = false;
         let inFlightCount = 0;
@@ -1324,7 +1343,8 @@ export function useBrowserCameraUplink({
           const capturedMs = Math.max(Date.now(), lastCapturedAtMs);
           lastCapturedAtMs = capturedMs;
           inFlightCount += 1;
-          lastDispatchedAtMs = nowMonotonicMs();
+          const dispatchedAtMs = nowMonotonicMs();
+          lastDispatchedAtMs = dispatchedAtMs;
           droppedWhileFull = false;
 
           void session
@@ -1342,9 +1362,19 @@ export function useBrowserCameraUplink({
               (ack) => {
                 inFlightCount = Math.max(0, inFlightCount - 1);
                 if (!isCurrentSession()) return;
+                const sampleRttMs = Math.min(
+                  CONTINUOUS_RTT_SAMPLE_MAX_MS,
+                  Math.max(0, nowMonotonicMs() - dispatchedAtMs),
+                );
+                smoothedRttMs =
+                  smoothedRttMs === null
+                    ? sampleRttMs
+                    : smoothedRttMs + CONTINUOUS_RTT_EWMA_ALPHA * (sampleRttMs - smoothedRttMs);
+                const rttPacedIntervalMs = Math.ceil(smoothedRttMs / maxInFlight);
                 const nextInterval = Math.max(
                   BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
                   ack.recommendedIntervalMs,
+                  rttPacedIntervalMs,
                 );
                 currentIntervalMs = nextInterval;
                 setFramesUploaded((prev) => Math.max(prev, ack.sequence));

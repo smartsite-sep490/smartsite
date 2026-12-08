@@ -1349,6 +1349,8 @@ async function setupProactiveProviderHarness(opts: {
     webSession.accept(makeLogin(opts.initialToken, opts.initialExpiresAtIso));
   }
 
+  // These tests advance hours to check login renewal, not camera throughput.
+  const captureIntervalMs = 5_000;
   const wsCloseSpy = vi.fn();
   let wsClosed = false;
   const wsSession: BrowserCameraContinuousStreamSession = {
@@ -1356,7 +1358,7 @@ async function setupProactiveProviderHarness(opts: {
       type: 'ready',
       v: 1,
       leaseId: 'lease-proactive',
-      targetIntervalMs: 500,
+      targetIntervalMs: captureIntervalMs,
       maxInFlight: 1,
       maxFrameBytes: 100_000,
       supportsReauth: true,
@@ -1370,7 +1372,7 @@ async function setupProactiveProviderHarness(opts: {
       v: 1 as const,
       sequence: frame.sequence,
       receivedAt: new Date(Date.now()).toISOString(),
-      recommendedIntervalMs: 500,
+      recommendedIntervalMs: captureIntervalMs,
     })),
     ...(opts.reauthSpy ? { reauth: opts.reauthSpy } : {}),
     close: vi.fn(() => {
@@ -1388,7 +1390,7 @@ async function setupProactiveProviderHarness(opts: {
     }),
     start: vi.fn().mockResolvedValue({
       leaseId: 'lease-proactive',
-      recommendedIntervalMs: 500,
+      recommendedIntervalMs: captureIntervalMs,
       maxWidth: 640,
       maxHeight: 480,
       maxFrameBytes: 100_000,
@@ -1609,113 +1611,117 @@ it('schedules proactive refresh 60s before server accessTokenExpiresAt ONLY whil
   }
 });
 
-it('bounds transient proactive refresh retries while old credential remains valid, revokes fail-closed on proactive 401/403, and falls back when accessTokenExpiresAt is unavailable', async () => {
-  vi.useFakeTimers({ now: Date.parse('2026-12-07T14:00:00.000Z'), shouldAdvanceTime: false });
-  try {
-    // (a) Transient 503 + network retries at +5s, +10s recover before expiry without revoking
-    {
-      const refreshMock = vi.fn();
-      const reauthSpy = vi
-        .fn<NonNullable<BrowserCameraContinuousStreamSession['reauth']>>()
-        .mockResolvedValue(undefined);
-      const h = await setupProactiveProviderHarness({
-        initialToken: 'tok-1',
-        initialExpiresAtIso: '2026-12-07T14:15:00.000Z',
-        refreshMock,
-        reauthSpy,
-        setupKey: 'retry-recover',
-      });
-      refreshMock
-        .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
-        .mockRejectedValueOnce(new ApiError('network', 'Offline'))
-        .mockResolvedValueOnce(h.makeLogin('tok-recovered', '2026-12-07T14:30:00.000Z'));
-      await h.startUploading();
+it.each(['recover', 401, 403, 'bounded', 'no-expiry'] as const)(
+  'keeps proactive refresh bounded and fail-closed for %s',
+  async (scenario) => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-07T14:00:00.000Z'), shouldAdvanceTime: false });
+    try {
+      // (a) Transient 503 + network retries at +5s, +10s recover before expiry without revoking
+      if (scenario === 'recover') {
+        const refreshMock = vi.fn();
+        const reauthSpy = vi
+          .fn<NonNullable<BrowserCameraContinuousStreamSession['reauth']>>()
+          .mockResolvedValue(undefined);
+        const h = await setupProactiveProviderHarness({
+          initialToken: 'tok-1',
+          initialExpiresAtIso: '2026-12-07T14:15:00.000Z',
+          refreshMock,
+          reauthSpy,
+          setupKey: 'retry-recover',
+        });
+        refreshMock
+          .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
+          .mockRejectedValueOnce(new ApiError('network', 'Offline'))
+          .mockResolvedValueOnce(h.makeLogin('tok-recovered', '2026-12-07T14:30:00.000Z'));
+        await h.startUploading();
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(14 * 60_000);
-      });
-      expect(refreshMock).toHaveBeenCalledTimes(1);
-      expect(h.onRevoked).not.toHaveBeenCalled();
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(14 * 60_000);
+        });
+        expect(refreshMock).toHaveBeenCalledTimes(1);
+        expect(h.onRevoked).not.toHaveBeenCalled();
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(5_000);
-      });
-      expect(refreshMock).toHaveBeenCalledTimes(2);
-      expect(h.onRevoked).not.toHaveBeenCalled();
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5_000);
+        });
+        expect(refreshMock).toHaveBeenCalledTimes(2);
+        expect(h.onRevoked).not.toHaveBeenCalled();
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(10_000);
-      });
-      expect(h.webSession!.getSnapshot().token).toBe('tok-recovered');
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-        await vi.advanceTimersByTimeAsync(50);
-      });
-      expect(refreshMock).toHaveBeenCalledTimes(3);
-      expect(reauthSpy).toHaveBeenCalledWith('tok-recovered', expect.any(AbortSignal));
-      expect(h.onRevoked).not.toHaveBeenCalled();
-      expect(h.getTrack().stop).not.toHaveBeenCalled();
-      h.view.unmount();
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(10_000);
+        });
+        expect(h.webSession!.getSnapshot().token).toBe('tok-recovered');
+        await act(async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+          await vi.advanceTimersByTimeAsync(50);
+        });
+        expect(refreshMock).toHaveBeenCalledTimes(3);
+        expect(reauthSpy).toHaveBeenCalledWith('tok-recovered', expect.any(AbortSignal));
+        expect(h.onRevoked).not.toHaveBeenCalled();
+        expect(h.getTrack().stop).not.toHaveBeenCalled();
+        h.view.unmount();
+      }
+
+      // (b) Terminal 401/403 from proactive refresh fails closed via onRevoked
+      if (scenario === 401 || scenario === 403) {
+        const status = scenario;
+        vi.setSystemTime(Date.parse('2026-12-07T15:00:00.000Z'));
+        const refreshMock = vi.fn().mockRejectedValue(new ApiError('http', 'Revoked', status));
+        const h = await setupProactiveProviderHarness({
+          initialToken: 'tok-term',
+          initialExpiresAtIso: '2026-12-07T15:15:00.000Z',
+          refreshMock,
+          setupKey: `term-${status}`,
+        });
+        await h.startUploading();
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(14 * 60_000);
+        });
+        expect(refreshMock).toHaveBeenCalledTimes(1);
+        expect(h.onRevoked).toHaveBeenCalledTimes(1);
+        expect(h.getTrack().stop).toHaveBeenCalledTimes(1);
+        h.view.unmount();
+      }
+
+      // (c) Persistent 503 retries are bounded (1 + 3 retries = 4 total) without premature revoke
+      if (scenario === 'bounded') {
+        vi.setSystemTime(Date.parse('2026-12-07T16:00:00.000Z'));
+        const refreshMock = vi.fn().mockRejectedValue(new ApiError('http', 'Persistent 503', 503));
+        const h = await setupProactiveProviderHarness({
+          initialToken: 'tok-bound',
+          initialExpiresAtIso: '2026-12-07T16:15:00.000Z',
+          refreshMock,
+          setupKey: 'bounded-503',
+        });
+        await h.startUploading();
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(20 * 60_000);
+        });
+        expect(refreshMock).toHaveBeenCalledTimes(4);
+        expect(h.onRevoked).not.toHaveBeenCalled();
+        h.view.unmount();
+      }
+
+      // (d) Missing accessTokenExpiresAt runs 0 proactive timers (reactive recovery retained)
+      if (scenario === 'no-expiry') {
+        vi.setSystemTime(Date.parse('2026-12-07T17:00:00.000Z'));
+        const propRefresh = vi.fn().mockResolvedValue('tok-unused');
+        const h = await setupProactiveProviderHarness({
+          initialToken: 'tok-raw',
+          useWebSession: false,
+          refreshMock: propRefresh,
+          setupKey: 'no-expiry',
+        });
+        await h.startUploading();
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(20 * 60_000);
+        });
+        expect(propRefresh).not.toHaveBeenCalled();
+        h.view.unmount();
+      }
+    } finally {
+      vi.useRealTimers();
     }
-
-    // (b) Terminal 401/403 from proactive refresh fails closed via onRevoked
-    for (const status of [401, 403] as const) {
-      vi.setSystemTime(Date.parse('2026-12-07T15:00:00.000Z'));
-      const refreshMock = vi.fn().mockRejectedValue(new ApiError('http', 'Revoked', status));
-      const h = await setupProactiveProviderHarness({
-        initialToken: 'tok-term',
-        initialExpiresAtIso: '2026-12-07T15:15:00.000Z',
-        refreshMock,
-        setupKey: `term-${status}`,
-      });
-      await h.startUploading();
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(14 * 60_000);
-      });
-      expect(refreshMock).toHaveBeenCalledTimes(1);
-      expect(h.onRevoked).toHaveBeenCalledTimes(1);
-      expect(h.getTrack().stop).toHaveBeenCalledTimes(1);
-      h.view.unmount();
-    }
-
-    // (c) Persistent 503 retries are bounded (1 + 3 retries = 4 total) without premature revoke
-    {
-      vi.setSystemTime(Date.parse('2026-12-07T16:00:00.000Z'));
-      const refreshMock = vi.fn().mockRejectedValue(new ApiError('http', 'Persistent 503', 503));
-      const h = await setupProactiveProviderHarness({
-        initialToken: 'tok-bound',
-        initialExpiresAtIso: '2026-12-07T16:15:00.000Z',
-        refreshMock,
-        setupKey: 'bounded-503',
-      });
-      await h.startUploading();
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(20 * 60_000);
-      });
-      expect(refreshMock).toHaveBeenCalledTimes(4);
-      expect(h.onRevoked).not.toHaveBeenCalled();
-      h.view.unmount();
-    }
-
-    // (d) Missing accessTokenExpiresAt runs 0 proactive timers (reactive recovery retained)
-    {
-      vi.setSystemTime(Date.parse('2026-12-07T17:00:00.000Z'));
-      const propRefresh = vi.fn().mockResolvedValue('tok-unused');
-      const h = await setupProactiveProviderHarness({
-        initialToken: 'tok-raw',
-        useWebSession: false,
-        refreshMock: propRefresh,
-        setupKey: 'no-expiry',
-      });
-      await h.startUploading();
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(20 * 60_000);
-      });
-      expect(propRefresh).not.toHaveBeenCalled();
-      h.view.unmount();
-    }
-  } finally {
-    vi.useRealTimers();
-  }
-});
+  },
+);
