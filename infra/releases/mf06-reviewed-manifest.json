@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "193005d43989bdf7a7cafca94e21786e7e926e52",
+  "releaseCommit": "6290860eeba7136e16391925287859605f54e8ca",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -131,7 +131,7 @@
     },
     {
       "path": "apps/backend/src/database/entities/attendance-day.entity.ts",
-      "sha256": "f6f96bd044111f88d6af42c9066033d41e11c0ac40f72972c1752a16e82173cf"
+      "sha256": "ff675c91209687eecd5d9d13c2dc8f9aca8cb98b8cab499bdff6399122df5b20"
     },
     {
       "path": "apps/backend/src/database/entities/attendance-flow.entity.ts",
@@ -883,7 +883,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-calculation.ts",
-      "sha256": "d97b2339a2ffff809745b63ff5da4ce0c69a53d8baf6534cd9eedf8627a0086a"
+      "sha256": "9cbbad2259bb4ae0427885002a6e39fe5f8c7c47d8fba31c2da9ef8d837ba970"
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-gate-review.ts",
@@ -891,7 +891,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-reconciliation.service.ts",
-      "sha256": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3"
+      "sha256": "aba11c9128a7901f90cd376083c139b95b17efe9a3f62ec66d38167695aed0ee"
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-review-policy.ts",
@@ -903,7 +903,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-zone-review.ts",
-      "sha256": "7d65ff1d8fe9f110289d9329c3cdd31f9ad0e713ee283543e826ff5bcb9741e0"
+      "sha256": "730a6dcbc2af76c901beb7b05b97ef43a693018323e5baa692b98e8fc491b970"
     },
     {
       "path": "apps/backend/src/modules/workforce/directory/contractor-operations.controller.ts",
@@ -1487,7 +1487,7 @@
     },
     {
       "path": "contracts/src/attendance-api.ts",
-      "sha256": "d9407caa3767d285e1735014a355cf4a91cf2a77757cd8c968b4eb5fd380f9ee"
+      "sha256": "654b2b6266368fdaba543f5b071875a5aa77b69b598c72aaab4db674cca1d94d"
     },
     {
       "path": "contracts/src/browser-camera-uplink.ts",
@@ -1809,7 +1809,7 @@
     },
     {
       "path": "database/entities/attendance-day.entity.js",
-      "sha256": "af7ba2a3df1e502f8ec720c110ef9c07a06ec03f8b296c647e0c1afc657394f6"
+      "sha256": "12dec5ac71ef4c3796ef73887fb432b95f18d798b2c3a83dd97be7c2e2bc78b9"
     },
     {
       "path": "database/entities/attendance-flow.entity.js",
@@ -2561,7 +2561,7 @@
     },
     {
       "path": "modules/workforce/attendance/attendance-calculation.js",
-      "sha256": "d2d9afaa961f54acfe2de0224e07a64aab5edc273337d5297ae51a9d5fd892ec"
+      "sha256": "0ed65360d21d1402e5db8053a40396f048c06c13b19ea6dc88da59804c299ee6"
     },
     {
       "path": "modules/workforce/attendance/attendance-gate-review.js",
@@ -2569,7 +2569,7 @@
     },
     {
       "path": "modules/workforce/attendance/attendance-reconciliation.service.js",
-      "sha256": "78ce89bddc9d85bc507c3f5c855b9fe52162a7572834df63fa67d717ea20660d"
+      "sha256": "5b1fc85f2689a40366605ca72d9a3516bce1aa23ccaa104f3403dbb4c2a188b0"
     },
     {
       "path": "modules/workforce/attendance/attendance-review-policy.js",
@@ -2581,7 +2581,7 @@
     },
     {
       "path": "modules/workforce/attendance/attendance-zone-review.js",
-      "sha256": "1d41879f1f67a26f4a4f67e2932f3ee3eb518b7e97a4c663f54492fb9a0c3819"
+      "sha256": "625f07f639d2e99d473231e790caf01f3831c1d2414e37b349587e34980e9bd5"
     },
     {
       "path": "modules/workforce/directory/contractor-operations.controller.js",
@@ -4042,12 +4042,12 @@
       {
         "file": "modules/workforce/attendance/attendance-reconciliation.service.ts",
         "method": "AttendanceReconciliationService.refresh",
-        "fileSha256": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3",
-        "methodBodySha256": "bb62e7e4a50b1398807c11726c0e6a0487bf96a176b8442ce8d87a516b95d520",
+        "fileSha256": "aba11c9128a7901f90cd376083c139b95b17efe9a3f62ec66d38167695aed0ee",
+        "methodBodySha256": "5d4fc01d96c6f5f998761b782a3fbfff96d26bd42fc2813313a5a9585ea0f0e0",
         "classification": "OUTSIDE_MASK",
         "rationale": "OUTSIDE_MASK_NON_AUTHORITY_ATTENDANCE_PROJECTION_UPDATED",
-        "callerAndOwner": "PR415 immutable source 03ad9ed77374f9bb419bdd9f77653f5e009e282b; reconcile/materialize query optimization changes source/runtime bytes; refresh normalized AST body remains exactly bb62e7e4a50b1398807c11726c0e6a0487bf96a176b8442ce8d87a516b95d520. Pin maintenance does not activate a runtime or authorization epoch.",
-        "sourceReviewProvenance": "INHERITED_UNCHANGED_REVIEWED_BODY"
+        "callerAndOwner": "Attendance source 6290860eeba7136e16391925287859605f54e8ca: root technical review of finalized-hour calculation, evidence-bound absence reconciliation and early-departure deductions. refresh persists attendance projections and notifications; it does not grant Site/Zone access, alter roles, permissions or authority history. All other 174 inventoried method bodies and classifications are unchanged. No inherited human approval or epoch/runtime activation.",
+        "sourceReviewProvenance": "SOURCE_PACKAGE_REVIEWED_MODIFIED_NON_AUTHORITY_BODY"
       },
       {
         "file": "modules/workforce/directory/contractor-operations.service.ts",
@@ -4601,7 +4601,7 @@
       }
     ],
     "operationalAcceptance": false,
-    "reviewBasis": "Source-package candidate 23899957533806e779042f655c87a7d17275398c: preserves all175 exact reviewed authority method/file pins and sourceRegistryHash. Updates only the non-writer tracked authentication dependency and adds strict runtime-policy configuration/module dependencies. Root reviewed the coordinated implementation;7focused unit and5real PostgreSQL mixed-profile/fence/grouped-inbox cases pass. Linux reproduction and canonical target release remain separate; no inherited human artifact approval or epoch/camera/model activation. Source-package inventory reviewed and qualified for CI/integration under the existing task authorization. Exact Linux CI is mandatory before integration; runtime/target epoch activation is not granted by this inventory flag. Browser capture session generation dependency change at 361aa3a78c7d27f3fdcca2031d38faaaaa5b812b: three source/compiled-runtime pairs updated after independent Agy Hydrogen review, clock-headroom correction, real supervisor regression and PostgreSQL owner-session expiry checks. Existing175 writer bodies/classifications/source-index and registry are unchanged. New opt-in remains disabled by default. Source-package review does not authorize epoch rollover, runtime activation, model or business-policy changes. Browser worker request-progress dependency update at 296c8704b60fc6854e64f9d5b83d2954e9f09b8c: three source/compiled-runtime pairs reviewed independently; scoped status and stop await lifecycle completion, initial dispatch retains frame freshness, frame uploads remain independent. Existing writer methods/classifications/source index and registry are unchanged. Focused tests and PostgreSQL ownership/reader cases pass; no schema or business policy changes. This source qualification does not activate the candidate epoch or deploy runtime. Webcam continuity source 009b3138972b17c3540b144bf27668ac6a25527e: owner explicitly approved fourteen source/runtime pin updates and integration after CI via PR468-OWNER-SOURCE-APPROVAL-20261207.md. Independent Agy review, frozen checks and Linux compilation reproduced the source/runtime delta. All 175 writer method bodies/classifications and source registry remain unchanged. Source-package qualification only; no epoch activation, runtime/camera promotion, Face, model, DB or permission changes authorized. Preview WebSocket proposal at 2f3c21cb7e7c4eb3f2e291908daa2328d99dc02d; only the OUTSIDE_MASK CamerasModule registration may change its normalized module digest. Other inventoried bodies must match exactly. The historical source-index hash remains anchored; sourceIndexDelta records the exact supplemental module change. Bootstrap configure-app source/runtime is additionally pinned because it owns upgrade routing. No operational approval is inherited. Owner approved exact paired WebSocket source1f928e59 / Backend2f3c21cb and13pin inventory after independent reviews and Linux reproduction on2026-12-07. Source-package qualification only; actual CI-green integration and canonical epoch/runtime transfer remain guarded operational steps under the separate recorded conditional owner approval. No new business writer, model, Face, policy, migration or entitlement. Owner approved exact browser-camera session-continuity source193005d43989bdf7a7cafca94e21786e7e926e52 and four-pin inventory4d3cb913 after independent source/inventory reviews, full local gates, PostgreSQL tests and exact-tree Linux reproduction on2026-12-07. Source qualification only; CI-green integration and canonical epoch/runtime transfer remain conditional guarded steps recorded in SESSION-CONTINUITY-OWNER-APPROVAL-20261207.md and SESSION-CONTINUITY-PAIRED-RELEASE-REVIEW-20261207.md. All175 writer bodies in55 files and historical sourceIndexDelta remain unchanged. No schema, model, Face, policy or entitlement changes.",
+    "reviewBasis": "Source-package candidate 23899957533806e779042f655c87a7d17275398c: preserves all175 exact reviewed authority method/file pins and sourceRegistryHash. Updates only the non-writer tracked authentication dependency and adds strict runtime-policy configuration/module dependencies. Root reviewed the coordinated implementation;7focused unit and5real PostgreSQL mixed-profile/fence/grouped-inbox cases pass. Linux reproduction and canonical target release remain separate; no inherited human artifact approval or epoch/camera/model activation. Source-package inventory reviewed and qualified for CI/integration under the existing task authorization. Exact Linux CI is mandatory before integration; runtime/target epoch activation is not granted by this inventory flag. Browser capture session generation dependency change at 361aa3a78c7d27f3fdcca2031d38faaaaa5b812b: three source/compiled-runtime pairs updated after independent Agy Hydrogen review, clock-headroom correction, real supervisor regression and PostgreSQL owner-session expiry checks. Existing175 writer bodies/classifications/source-index and registry are unchanged. New opt-in remains disabled by default. Source-package review does not authorize epoch rollover, runtime activation, model or business-policy changes. Browser worker request-progress dependency update at 296c8704b60fc6854e64f9d5b83d2954e9f09b8c: three source/compiled-runtime pairs reviewed independently; scoped status and stop await lifecycle completion, initial dispatch retains frame freshness, frame uploads remain independent. Existing writer methods/classifications/source index and registry are unchanged. Focused tests and PostgreSQL ownership/reader cases pass; no schema or business policy changes. This source qualification does not activate the candidate epoch or deploy runtime. Webcam continuity source 009b3138972b17c3540b144bf27668ac6a25527e: owner explicitly approved fourteen source/runtime pin updates and integration after CI via PR468-OWNER-SOURCE-APPROVAL-20261207.md. Independent Agy review, frozen checks and Linux compilation reproduced the source/runtime delta. All 175 writer method bodies/classifications and source registry remain unchanged. Source-package qualification only; no epoch activation, runtime/camera promotion, Face, model, DB or permission changes authorized. Preview WebSocket proposal at 2f3c21cb7e7c4eb3f2e291908daa2328d99dc02d; only the OUTSIDE_MASK CamerasModule registration may change its normalized module digest. Other inventoried bodies must match exactly. The historical source-index hash remains anchored; sourceIndexDelta records the exact supplemental module change. Bootstrap configure-app source/runtime is additionally pinned because it owns upgrade routing. No operational approval is inherited. Owner approved exact paired WebSocket source1f928e59 / Backend2f3c21cb and13pin inventory after independent reviews and Linux reproduction on2026-12-07. Source-package qualification only; actual CI-green integration and canonical epoch/runtime transfer remain guarded operational steps under the separate recorded conditional owner approval. No new business writer, model, Face, policy, migration or entitlement. Owner approved exact browser-camera session-continuity source193005d43989bdf7a7cafca94e21786e7e926e52 and four-pin inventory4d3cb913 after independent source/inventory reviews, full local gates, PostgreSQL tests and exact-tree Linux reproduction on2026-12-07. Source qualification only; CI-green integration and canonical epoch/runtime transfer remain conditional guarded steps recorded in SESSION-CONTINUITY-OWNER-APPROVAL-20261207.md and SESSION-CONTINUITY-PAIRED-RELEASE-REVIEW-20261207.md. All175 writer bodies in55 files and historical sourceIndexDelta remain unchanged. No schema, model, Face, policy or entitlement changes. Attendance candidate 6290860eeba7136e16391925287859605f54e8ca: five source and four runtime pins updated after root technical review and exact Linux Node v24.19.0 reproduction. One OUTSIDE_MASK attendance projection body changed; the other 174 reviewed bodies, all classifications and source registry remain unchanged. pnpm check and 858 PostgreSQL integration tests passed. Historical human artifact approval applies only to the prior candidate; independent human PR review is pending. Source-package qualification does not grant production acceptance, epoch rollover, camera activation or deployment.",
     "contractRuntimePins": [
       {
         "path": "contracts/dist/access-flow-api.js",
@@ -4917,19 +4917,19 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "193005d43989bdf7a7cafca94e21786e7e926e52",
-      "reviewer": "root; independent Agy Neon and Hydrogen; project owner exact source and conditional paired operational release approval",
+      "sourceCommit": "6290860eeba7136e16391925287859605f54e8ca",
+      "reviewer": "root technical source and inventory review; independent human PR review pending",
       "sourcePackageReviewed": true,
       "sourcePackageQualified": true,
-      "reviewEvidenceSha256": "674d2d163d265cd4eb6b497bbf25a15c386d2b3bff51e7c7af8274c5ea9ab32f",
+      "reviewEvidenceSha256": "1f9cfe855c3d82e104577368ba1b78bc2738cdad6420fcb7be083f5274f30eb2",
       "linuxRuntimeReproduced": true,
-      "humanArtifactApprovalRecorded": true,
+      "humanArtifactApprovalRecorded": false,
       "epochActivationApproved": false,
       "cameraActivationApproved": false
     },
     "sourceIndexDelta": {
       "baselineSourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",
-      "sourceCommit": "2f3c21cb7e7c4eb3f2e291908daa2328d99dc02d",
+      "sourceCommit": "6290860eeba7136e16391925287859605f54e8ca",
       "rows": [
         {
           "file": "modules/cameras/cameras.module.ts",
@@ -4939,10 +4939,114 @@
           "after": "27c0057f0afb018d1ad176e550aef1ca6af617979c4edc74b3850d33bdb789b7",
           "beforeFile": "841d99c90520ee905483c835ed812af8ae08d68ae4379c63d6be6f9bf525482a",
           "afterFile": "86f0192f515fd243b8ad4965abc8889ae499c9278c8ad6ad38b2006a660c74a0"
+        },
+        {
+          "file": "modules/workforce/attendance/attendance-reconciliation.service.ts",
+          "method": "AttendanceReconciliationService.refresh",
+          "classification": "OUTSIDE_MASK",
+          "before": "bb62e7e4a50b1398807c11726c0e6a0487bf96a176b8442ce8d87a516b95d520",
+          "after": "5d4fc01d96c6f5f998761b782a3fbfff96d26bd42fc2813313a5a9585ea0f0e0",
+          "beforeFile": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3",
+          "afterFile": "aba11c9128a7901f90cd376083c139b95b17efe9a3f62ec66d38167695aed0ee"
         }
       ],
-      "sha256": "86c1d0e2fcccee44aeea986101c10c399e07b3d6622ae0aa7ceebee5a7768954",
+      "sha256": "47200172a58295868233357442aef4854217922f3a10708c4781d0b875ec3092",
       "classificationsUnchanged": true
+    },
+    "attendanceReview": {
+      "sourceCommit": "6290860eeba7136e16391925287859605f54e8ca",
+      "previousReleaseCommit": "193005d43989bdf7a7cafca94e21786e7e926e52",
+      "previousManifestSha256": "2f30400d10fbaf4be9ab78a08e989706010aec43492fb6e5e8a696cff6b9d47f",
+      "previousDeltaSha256": "86c1d0e2fcccee44aeea986101c10c399e07b3d6622ae0aa7ceebee5a7768954",
+      "sourcePins": [
+        {
+          "path": "apps/backend/src/database/entities/attendance-day.entity.ts",
+          "before": "f6f96bd044111f88d6af42c9066033d41e11c0ac40f72972c1752a16e82173cf",
+          "after": "ff675c91209687eecd5d9d13c2dc8f9aca8cb98b8cab499bdff6399122df5b20"
+        },
+        {
+          "path": "apps/backend/src/modules/workforce/attendance/attendance-calculation.ts",
+          "before": "d97b2339a2ffff809745b63ff5da4ce0c69a53d8baf6534cd9eedf8627a0086a",
+          "after": "9cbbad2259bb4ae0427885002a6e39fe5f8c7c47d8fba31c2da9ef8d837ba970"
+        },
+        {
+          "path": "apps/backend/src/modules/workforce/attendance/attendance-reconciliation.service.ts",
+          "before": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3",
+          "after": "aba11c9128a7901f90cd376083c139b95b17efe9a3f62ec66d38167695aed0ee"
+        },
+        {
+          "path": "apps/backend/src/modules/workforce/attendance/attendance-zone-review.ts",
+          "before": "7d65ff1d8fe9f110289d9329c3cdd31f9ad0e713ee283543e826ff5bcb9741e0",
+          "after": "730a6dcbc2af76c901beb7b05b97ef43a693018323e5baa692b98e8fc491b970"
+        },
+        {
+          "path": "contracts/src/attendance-api.ts",
+          "before": "d9407caa3767d285e1735014a355cf4a91cf2a77757cd8c968b4eb5fd380f9ee",
+          "after": "654b2b6266368fdaba543f5b071875a5aa77b69b598c72aaab4db674cca1d94d"
+        }
+      ],
+      "runtimePins": [
+        {
+          "path": "database/entities/attendance-day.entity.js",
+          "before": "af7ba2a3df1e502f8ec720c110ef9c07a06ec03f8b296c647e0c1afc657394f6",
+          "after": "12dec5ac71ef4c3796ef73887fb432b95f18d798b2c3a83dd97be7c2e2bc78b9"
+        },
+        {
+          "path": "modules/workforce/attendance/attendance-calculation.js",
+          "before": "d2d9afaa961f54acfe2de0224e07a64aab5edc273337d5297ae51a9d5fd892ec",
+          "after": "0ed65360d21d1402e5db8053a40396f048c06c13b19ea6dc88da59804c299ee6"
+        },
+        {
+          "path": "modules/workforce/attendance/attendance-reconciliation.service.js",
+          "before": "78ce89bddc9d85bc507c3f5c855b9fe52162a7572834df63fa67d717ea20660d",
+          "after": "5b1fc85f2689a40366605ca72d9a3516bce1aa23ccaa104f3403dbb4c2a188b0"
+        },
+        {
+          "path": "modules/workforce/attendance/attendance-zone-review.js",
+          "before": "1d41879f1f67a26f4a4f67e2932f3ee3eb518b7e97a4c663f54492fb9a0c3819",
+          "after": "625f07f639d2e99d473231e790caf01f3831c1d2414e37b349587e34980e9bd5"
+        }
+      ],
+      "writerDelta": {
+        "file": "modules/workforce/attendance/attendance-reconciliation.service.ts",
+        "method": "AttendanceReconciliationService.refresh",
+        "classification": "OUTSIDE_MASK",
+        "before": "bb62e7e4a50b1398807c11726c0e6a0487bf96a176b8442ce8d87a516b95d520",
+        "after": "5d4fc01d96c6f5f998761b782a3fbfff96d26bd42fc2813313a5a9585ea0f0e0",
+        "beforeFile": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3",
+        "afterFile": "aba11c9128a7901f90cd376083c139b95b17efe9a3f62ec66d38167695aed0ee"
+      },
+      "audit": {
+        "methods": 175,
+        "unchangedBodies": 174,
+        "modifiedOutsideMaskBodies": 1,
+        "classificationsUnchanged": true,
+        "sourceRegistryUnchanged": true
+      },
+      "validation": {
+        "frozenInstall": true,
+        "peerCheck": true,
+        "pnpmCheck": true,
+        "integrationPassed": 858,
+        "integrationFailed": 0,
+        "linuxNode": "v24.19.0",
+        "allSourceAndRuntimeBytesReproduced": true
+      },
+      "humanReviewPending": true,
+      "operationalAcceptance": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorReleaseReview": {
+      "sourceCommit": "193005d43989bdf7a7cafca94e21786e7e926e52",
+      "reviewer": "root; independent Agy Neon and Hydrogen; project owner exact source and conditional paired operational release approval",
+      "sourcePackageReviewed": true,
+      "sourcePackageQualified": true,
+      "reviewEvidenceSha256": "674d2d163d265cd4eb6b497bbf25a15c386d2b3bff51e7c7af8274c5ea9ab32f",
+      "linuxRuntimeReproduced": true,
+      "humanArtifactApprovalRecorded": true,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
     }
   }
 }
