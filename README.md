@@ -53,6 +53,9 @@ stops local capture; ordinary token refresh retains the capture lease while
 revalidating the owner session. Uploading frames
 does not by itself establish AI analysis readiness.
 
+A delayed frame rejected as stale triggers a bounded WebSocket reconnect on the
+same active capture lease. Recovery captures a new image; rejected images are not replayed.
+
 PPE/Zone live viewing uses an authenticated WebSocket preview transport so leaving
 the page closes its viewer on Cloud Run. Browser credentials are sent in the first
 bounded message, never the URL. Existing Site role, camera scope, freshness and
