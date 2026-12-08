@@ -20,7 +20,8 @@ const state = vi.hoisted(() => {
   };
 });
 
-vi.mock('../../features/auth/auth-session', () => ({
+vi.mock('../../features/auth/auth-session', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/auth/auth-session')>()),
   useManagementClient: () => state.client,
 }));
 

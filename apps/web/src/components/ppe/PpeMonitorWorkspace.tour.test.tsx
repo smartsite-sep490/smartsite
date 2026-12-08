@@ -15,7 +15,10 @@ const client = {
   listPreviewCameras: state.cameras,
   listMf06Assessments: state.assessments,
 };
-vi.mock('../../features/auth/auth-session', () => ({ useManagementClient: () => client }));
+vi.mock('../../features/auth/auth-session', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/auth/auth-session')>()),
+  useManagementClient: () => client,
+}));
 vi.mock('./FocusedCameraMedia', () => ({
   FocusedCameraMedia: (p: { camera: { id: string } }) => (
     <div data-testid="focus">{p.camera.id}</div>

@@ -1070,6 +1070,7 @@ export function useBrowserCameraUplink({
             ? err.code === 'CONTINUOUS_INGEST_UNAVAILABLE' ||
               err.code === 'NETWORK_ERROR' ||
               err.code === 'UNAVAILABLE' ||
+              err.code === 'FRAME_STALE' ||
               err.code === 'RATE_LIMITED'
             : true)
         ) {

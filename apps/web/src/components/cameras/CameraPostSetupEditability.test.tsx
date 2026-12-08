@@ -38,7 +38,8 @@ if (typeof globalThis.ResizeObserver !== 'function') {
 }
 
 const mockUseManagementClient = vi.fn();
-vi.mock('../../features/auth/auth-session', () => ({
+vi.mock('../../features/auth/auth-session', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/auth/auth-session')>()),
   useManagementClient: (apiUrl: string) => mockUseManagementClient(apiUrl),
 }));
 
