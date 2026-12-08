@@ -692,22 +692,24 @@ describe('linked camera setup recovery and distinct loading/error/auth boundarie
     let siteASignal: AbortSignal | undefined;
     let siteBCalls = 0;
 
-    state.cameras.mockImplementation((_tok: string, targetSiteId: string, _page: unknown, opts?: { signal?: AbortSignal }) => {
-      if (targetSiteId === site) {
-        siteASignal = opts?.signal;
-        return new Promise((resolve) => {
-          resolveSiteA = resolve;
-        });
-      }
-      if (targetSiteId === siteB) {
-        siteBCalls += 1;
-        if (siteBCalls === 1) {
-          return Promise.reject(new ApiError('timeout', 'Backend request timed out.'));
+    state.cameras.mockImplementation(
+      (_tok: string, targetSiteId: string, _page: unknown, opts?: { signal?: AbortSignal }) => {
+        if (targetSiteId === site) {
+          siteASignal = opts?.signal;
+          return new Promise((resolve) => {
+            resolveSiteA = resolve;
+          });
         }
-        return Promise.resolve({ items: [cameraB], total: 1 });
-      }
-      return Promise.resolve({ items: [], total: 0 });
-    });
+        if (targetSiteId === siteB) {
+          siteBCalls += 1;
+          if (siteBCalls === 1) {
+            return Promise.reject(new ApiError('timeout', 'Backend request timed out.'));
+          }
+          return Promise.resolve({ items: [cameraB], total: 1 });
+        }
+        return Promise.resolve({ items: [], total: 0 });
+      },
+    );
 
     const multiSiteSession = {
       accessToken: 'multi-site-tok',
@@ -754,10 +756,9 @@ describe('linked camera setup recovery and distinct loading/error/auth boundarie
       .mockRejectedValueOnce(new ApiError('timeout', 'Backend request timed out.'))
       .mockResolvedValueOnce({ items: [camera], total: 1 });
 
-    render(
-      <PpeMonitorWorkspace apiUrl="https://backend.example" session={session()} aiPaused />,
-      { wrapper },
-    );
+    render(<PpeMonitorWorkspace apiUrl="https://backend.example" session={session()} aiPaused />, {
+      wrapper,
+    });
 
     const errorAlert = await screen.findByRole('alert', {}, { timeout: 2500 });
     expect(errorAlert.textContent).toContain('Could not load preview cameras for this site.');

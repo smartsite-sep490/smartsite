@@ -23,10 +23,7 @@ import {
 import { ZoneMonitorEmptyState } from './ZoneMonitorEmptyState';
 import { Link, useInRouterContext, useSearchParams } from 'react-router-dom';
 import { buildCameraSelectionSearch } from '../cameras/camera-navigation';
-import {
-  hasMonitorRoleAccess,
-  useMonitorSessionIdentity,
-} from '../cameras/monitor-session-scope';
+import { hasMonitorRoleAccess, useMonitorSessionIdentity } from '../cameras/monitor-session-scope';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, type LoginResponse } from '@smartsite/api-client';
 import {
@@ -175,11 +172,7 @@ function RestrictedZoneViewInner({
   } = useMonitorSessionIdentity({ apiUrl, client, session: rawSession });
   const canRead =
     !externalSession ||
-    Boolean(
-      !managerExpired &&
-      session?.accessToken.trim() &&
-      hasMonitorRoleAccess(session.user),
-    );
+    Boolean(!managerExpired && session?.accessToken.trim() && hasMonitorRoleAccess(session.user));
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);

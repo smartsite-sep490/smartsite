@@ -15,10 +15,7 @@ import { useMonitorReadabilityTranslate } from './monitor-readability';
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { buildCameraSelectionSearch } from '../cameras/camera-navigation';
-import {
-  hasMonitorRoleAccess,
-  useMonitorSessionIdentity,
-} from '../cameras/monitor-session-scope';
+import { hasMonitorRoleAccess, useMonitorSessionIdentity } from '../cameras/monitor-session-scope';
 
 registerFeatureCatalog({
   en: {
