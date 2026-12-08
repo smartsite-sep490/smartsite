@@ -103,9 +103,10 @@ describe('episode API transport contract (endpoints not deployed)', () => {
       limit: 20,
       siteId: '',
       readStatus: 'UNREAD',
+      alertStatus: 'CONFIRMED',
     });
     expect(mock.mock.calls[0]![0]).toBe(
-      'https://api.example.test/api/v1/me/safety-episode-inbox?offset=20&limit=20&siteId=&readStatus=UNREAD',
+      'https://api.example.test/api/v1/me/safety-episode-inbox?offset=20&limit=20&siteId=&readStatus=UNREAD&alertStatus=CONFIRMED',
     );
   });
 

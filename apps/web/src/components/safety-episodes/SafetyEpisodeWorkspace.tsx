@@ -1,14 +1,18 @@
-import { lazy, Suspense, useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useState, type ContextType, type ReactNode } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import type { LoginResponse } from '@smartsite/api-client';
+import { safetyInboxAlertStatuses } from '@smartsite/contracts/safety-episodes';
 import { useTranslation } from 'react-i18next';
+import { localizedLabel } from '../../i18n/labels';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import './tracked-episode-workspace-catalog';
+import { resolveSafetyIncidentsMode } from '../safety/safety-operations-navigation';
 import { Card } from '../ui';
 import { SafetyEpisodeInbox as Inbox } from './SafetyEpisodeInbox';
 import { FramePpeInbox } from '../../FramePpeInbox';
+import { SafetyInboxContext, type InboxAlertStatus } from './safety-inbox-context';
+import { MAX_MULTI_ALERT_IDS } from './tracked-episode-finding-link';
 import {
-  isSafetyIdentificationRouteEnabled,
   matchCanonicalId,
   sanitizeSafetyFrameKey,
   sanitizeSafetyQueryId,
@@ -16,31 +20,20 @@ import {
   uniqueCanonicalIds,
 } from './safetyUrlParams';
 
-const IdentificationWorkspace = lazy(() =>
-  import('../safety-identification/SafetyIdentificationWorkspace').then((module) => ({
-    default: module.SafetyIdentificationWorkspace,
-  })),
-);
-
 type Session = Pick<LoginResponse, 'accessToken' | 'user'>;
 
 interface Props {
   apiUrl: string;
   session: Session | null;
   children: ReactNode;
-  enableIdentification?: boolean;
   onSignOut?: () => void;
 }
 
-/** Adds a recipient view without changing existing incident/task/review routing. */
-export function SafetyEpisodeWorkspace({
-  session,
-  children,
-  enableIdentification,
-  ...props
-}: Props) {
+/** Coordinates the Safety Inbox, person detail, and operational views. */
+export function SafetyEpisodeWorkspace({ session, children, ...props }: Props) {
   const { t } = useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
   const roles = JSON.stringify(session?.user.roleAssignments ?? []);
   const [credential, setCredential] = useState(() => ({
@@ -62,28 +55,36 @@ export function SafetyEpisodeWorkspace({
     });
   }
 
+  const isDashboard = location.pathname === '/dashboard';
+
   const sites = uniqueCanonicalIds(
     session?.user.roleAssignments.flatMap((r) =>
       r.role === 'SAFETY_OFFICER' && r.siteId ? [r.siteId] : [],
     ) ?? [],
   );
-  const identificationSites = uniqueCanonicalIds(
+  const operationalSites = uniqueCanonicalIds(
     session?.user.roleAssignments.flatMap((r) =>
-      r.siteId && ['SAFETY_OFFICER', 'SITE_MANAGER'].includes(r.role) ? [r.siteId] : [],
+      r.siteId && ['SAFETY_OFFICER', 'SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE'].includes(r.role)
+        ? [r.siteId]
+        : [],
     ) ?? [],
   );
 
-  const c02Enabled = isSafetyIdentificationRouteEnabled(enableIdentification);
-  const frameGrouped = params.get('tab') === 'ppe-frames';
-  const grouped = params.get('tab') === 'episodes' || frameGrouped;
-  const identification = c02Enabled && params.get('tab') === 'identification';
-
+  const allowed =
+    Boolean(session?.accessToken) &&
+    Boolean(session?.user.isActive) &&
+    !session?.user.mustChangePassword &&
+    sites.length > 0;
   const rawSiteParam = params.get('siteId');
   const matchedOfficerSiteId = matchCanonicalId(sites, rawSiteParam);
-  const matchedIdentificationSiteId = matchCanonicalId(identificationSites, rawSiteParam);
+  const matchedOperationalSiteId = matchCanonicalId(operationalSites, rawSiteParam);
+  const isNonOfficerOperationalSite =
+    rawSiteParam !== null && !matchedOfficerSiteId && Boolean(matchedOperationalSiteId);
   const scopedSite = Boolean(matchedOfficerSiteId);
-  const identificationScopedSite = Boolean(matchedIdentificationSiteId);
-  const siteId = matchedOfficerSiteId ?? matchedIdentificationSiteId;
+
+  const mode = resolveSafetyIncidentsMode(params, {
+    hasOfficerInboxAccess: allowed && !isNonOfficerOperationalSite,
+  });
 
   const originCameraId = sanitizeSafetyUuid(params.get('cameraId'))?.toLowerCase();
   const frameTarget = new URLSearchParams({ tab: 'ppe-frames' });
@@ -92,197 +93,112 @@ export function SafetyEpisodeWorkspace({
 
   const originFrameKey = sanitizeSafetyFrameKey(params.get('frameKey'));
   const validRecipientId = sanitizeSafetyQueryId(params.get('recipientId'));
-  const validOriginRecipientId = sanitizeSafetyUuid(params.get('originRecipientId'));
-  const validInitialEpisodeId = sanitizeSafetyQueryId(params.get('episodeId'));
+  const rawStatus = params.get('alertStatus');
+  const rawAlertType = params.get('alertType');
+  const alertType =
+    rawAlertType === 'PPE_VIOLATION' || rawAlertType === 'RESTRICTED_ZONE_INTRUSION'
+      ? rawAlertType
+      : undefined;
+  const alertStatus: InboxAlertStatus =
+    rawStatus === 'ALL' || safetyInboxAlertStatuses.some((status) => status === rawStatus)
+      ? (rawStatus as InboxAlertStatus)
+      : mode === 'frames' && originFrameKey
+        ? 'ALL'
+        : 'PENDING_REVIEW';
+  const alertId = sanitizeSafetyQueryId(params.get('alertId'));
+  const alertSiteId = matchedOfficerSiteId ?? (rawSiteParam === null ? sites[0] : undefined);
+  const inboxMode = mode === 'frames' || mode === 'legacy' || mode === 'episodes';
+  const selectionScope = JSON.stringify([
+    credential.nonce,
+    matchedOfficerSiteId,
+    rawSiteParam,
+    inboxMode,
+  ]);
+  const [selection, setSelection] = useState({ scope: selectionScope, ids: [] as string[] });
+  if (selection.scope !== selectionScope) setSelection({ scope: selectionScope, ids: [] });
+  function toggleAlert(id: string) {
+    setSelection(({ ids }) => ({
+      scope: selectionScope,
+      ids: ids.includes(id)
+        ? ids.filter((selected) => selected !== id)
+        : ids.length < MAX_MULTI_ALERT_IDS
+          ? [...ids, id]
+          : ids,
+    }));
+  }
 
   const returnToFrame =
-    grouped && !frameGrouped && scopedSite && Boolean(validRecipientId) && Boolean(originFrameKey);
-  const identificationReturnsToFrame =
-    identification &&
-    Boolean(matchedOfficerSiteId) &&
-    !validOriginRecipientId &&
-    Boolean(originFrameKey);
-  if ((returnToFrame || identificationReturnsToFrame) && originFrameKey) {
+    mode === 'episodes' && scopedSite && Boolean(validRecipientId) && Boolean(originFrameKey);
+  if (returnToFrame && originFrameKey) {
     frameTarget.set('frameKey', originFrameKey);
   }
+  if (rawStatus) frameTarget.set('alertStatus', alertStatus);
+  if (alertType) frameTarget.set('alertType', alertType);
   const returnToFrameHref = returnToFrame ? `/incidents?${frameTarget}` : undefined;
 
   const baseSafetySearch = new URLSearchParams();
   if (matchedOfficerSiteId) {
     baseSafetySearch.set('siteId', matchedOfficerSiteId);
-  } else if (matchedIdentificationSiteId) {
-    baseSafetySearch.set('siteId', matchedIdentificationSiteId);
   }
   const baseSafetyHref =
     baseSafetySearch.size > 0 ? `/incidents?${baseSafetySearch}` : '/incidents';
 
-  const target = new URLSearchParams();
-  if (matchedOfficerSiteId) target.set('siteId', matchedOfficerSiteId);
-  if (!grouped) target.set('tab', 'episodes');
-  const targetHref = target.size > 0 ? `/incidents?${target}` : '/incidents';
+  const frameTabSearch = new URLSearchParams({ tab: 'ppe-frames' });
+  if (matchedOfficerSiteId) frameTabSearch.set('siteId', matchedOfficerSiteId);
+  if (rawStatus || alertStatus === 'ALL') frameTabSearch.set('alertStatus', alertStatus);
+  if (alertType) frameTabSearch.set('alertType', alertType);
+  const frameTabHref = `/incidents?${frameTabSearch}`;
 
-  const episodeNavSearch = new URLSearchParams({ tab: 'episodes' });
-  if (matchedOfficerSiteId) episodeNavSearch.set('siteId', matchedOfficerSiteId);
-  let episodeNavHref = `/incidents?${episodeNavSearch}`;
-  let episodeNavLabel = t('episodes.title');
-  if (identification && matchedOfficerSiteId && validOriginRecipientId) {
-    const backSearch = new URLSearchParams({
-      tab: 'episodes',
-      siteId: matchedOfficerSiteId,
-      recipientId: validOriginRecipientId,
-    });
-    if (originFrameKey) backSearch.set('frameKey', originFrameKey);
-    if (originCameraId) backSearch.set('cameraId', originCameraId);
-    episodeNavHref = `/incidents?${backSearch}`;
-    episodeNavLabel = tSafety('episodes.identificationBackToEpisode');
-  }
+  const secondaryLinkClass =
+    'inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:text-sm';
 
-  const isOperationsActive = !grouped && !identification;
-  const isFrameActive = frameGrouped;
-  const isEpisodeActive = grouped && !frameGrouped;
-  const isIdentificationActive = identification;
+  const showOfficerDenied =
+    !isDashboard &&
+    (mode === 'frames' || mode === 'episodes') &&
+    (!allowed || isNonOfficerOperationalSite);
+  const isDenied = showOfficerDenied;
+  const showUnifiedInbox =
+    !isDashboard &&
+    !isDenied &&
+    allowed &&
+    !isNonOfficerOperationalSite &&
+    inboxMode &&
+    Boolean(session);
+  const showEpisodes = !isDashboard && !isDenied && mode === 'episodes' && Boolean(session);
+  const renderChildren = isDashboard || (!isDenied && (mode === 'legacy' || mode === 'operations'));
 
-  const navPillClass = (active: boolean) =>
-    active
-      ? 'inline-flex h-9 shrink-0 items-center justify-center rounded-lg bg-[#0F172A] px-2.5 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:px-3.5 sm:text-sm'
-      : 'inline-flex h-9 shrink-0 items-center justify-center rounded-lg px-2.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-200/70 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:px-3.5 sm:text-sm';
-
-  const allowed =
-    Boolean(session?.accessToken) &&
-    Boolean(session?.user.isActive) &&
-    !session?.user.mustChangePassword &&
-    sites.length > 0;
-  const identificationAllowed =
-    c02Enabled &&
-    Boolean(session?.accessToken) &&
-    Boolean(session?.user.isActive) &&
-    !session?.user.mustChangePassword &&
-    identificationSites.length > 0;
-
-  const identificationTarget = new URLSearchParams({ tab: 'identification' });
-  if (matchedIdentificationSiteId) identificationTarget.set('siteId', matchedIdentificationSiteId);
-
-  if (identification && !identificationAllowed) {
-    return <Card role="alert">{t('episodes.denied')}</Card>;
-  }
-  if (grouped && !allowed) {
-    return (
+  let topSlot: ReactNode = null;
+  if (showOfficerDenied) {
+    topSlot = (
       <Card role="alert">
         <p>{t('episodes.denied')}</p>
-        <Link className="underline" to={targetHref}>
+        <Link className="underline" to={baseSafetyHref}>
           {t('episodes.back')}
         </Link>
       </Card>
     );
+  } else if (showUnifiedInbox && session) {
+    if (mode === 'frames') {
+      topSlot = <FramePpeInbox apiUrl={props.apiUrl} session={session} />;
+    }
   }
-
-  return (
-    <div className="w-full min-w-0 space-y-2.5 sm:space-y-4">
-      {(allowed || identificationAllowed) && (
+  if (showEpisodes && session) {
+    topSlot = (
+      <>
         <nav
           aria-label={t('episodes.views')}
-          data-testid="safety-workspace-mode-bar"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 sm:gap-3 sm:pb-3"
+          data-testid="safety-episode-drilldown-bar"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 sm:gap-3"
         >
-          <p className="hidden min-w-[min(100%,20rem)] flex-1 text-sm leading-snug text-slate-600 sm:block">
-            {identification
-              ? tSafety('episodes.identificationWorkspaceIntro')
-              : frameGrouped
-                ? t('frameInbox.intro')
-                : grouped
-                  ? t('episodes.intro')
-                  : t('episodes.entryHint')}
-          </p>
-          <div
-            data-testid="safety-workspace-mode-actions"
-            className="flex w-full min-w-0 flex-nowrap items-center gap-1 overflow-x-auto pb-0.5 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0"
-          >
-            <Link
-              aria-current={isOperationsActive ? 'page' : undefined}
-              className={navPillClass(isOperationsActive)}
-              to={baseSafetyHref}
-            >
-              {t('episodes.back')}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Link className={secondaryLinkClass} to={returnToFrameHref ?? frameTabHref}>
+              {returnToFrameHref
+                ? t('frameInbox.backToFrame')
+                : tSafety('unifiedInbox.backToInbox')}
             </Link>
-            {allowed && (
-              <Link
-                aria-current={isFrameActive ? 'page' : undefined}
-                className={navPillClass(isFrameActive)}
-                to={`/incidents?${frameTarget}`}
-              >
-                {t(
-                  returnToFrame || identificationReturnsToFrame
-                    ? 'frameInbox.backToFrame'
-                    : 'episodes.frameTitle',
-                )}
-              </Link>
-            )}
-            {allowed && (
-              <Link
-                aria-current={isEpisodeActive ? 'page' : undefined}
-                className={navPillClass(isEpisodeActive)}
-                to={episodeNavHref}
-              >
-                {episodeNavLabel}
-              </Link>
-            )}
-            {identificationAllowed && (
-              <Link
-                aria-current={isIdentificationActive ? 'page' : undefined}
-                className={navPillClass(isIdentificationActive)}
-                to={`/incidents?${identificationTarget}`}
-              >
-                {tSafety('episodes.identificationWorkspaceNav')}
-              </Link>
-            )}
+            <p className="hidden text-sm text-slate-600 sm:block">{t('episodes.intro')}</p>
           </div>
         </nav>
-      )}
-      {identification && identificationAllowed && session ? (
-        <Suspense
-          fallback={<Card role="status">{tSafety('episodes.identificationWorkspaceLoading')}</Card>}
-        >
-          <IdentificationWorkspace
-            key={credential.nonce}
-            {...props}
-            session={session}
-            initialSiteId={identificationScopedSite ? siteId : undefined}
-            initialEpisodeId={validInitialEpisodeId}
-            originRecipientId={scopedSite ? validOriginRecipientId : undefined}
-            originFrameKey={scopedSite ? originFrameKey : undefined}
-            originCameraId={scopedSite ? originCameraId : undefined}
-            onClearOrigin={() => {
-              if (
-                !params.has('episodeId') &&
-                !params.has('originRecipientId') &&
-                !params.has('frameKey') &&
-                !params.has('cameraId')
-              ) {
-                return;
-              }
-              const next = new URLSearchParams(params);
-              next.delete('episodeId');
-              next.delete('originRecipientId');
-              next.delete('frameKey');
-              next.delete('cameraId');
-              setParams(next, { replace: true });
-            }}
-            onActiveSiteChange={(nextSiteId) => {
-              const matchedNextSite = matchCanonicalId(identificationSites, nextSiteId);
-              if (!matchedNextSite) return;
-              const next = new URLSearchParams(params);
-              next.set('siteId', matchedNextSite);
-              next.delete('episodeId');
-              next.delete('originRecipientId');
-              next.delete('frameKey');
-              next.delete('cameraId');
-              setParams(next, { replace: true });
-            }}
-          />
-        </Suspense>
-      ) : frameGrouped && allowed && session ? (
-        <FramePpeInbox apiUrl={props.apiUrl} session={session} />
-      ) : grouped && session ? (
         <Inbox
           key={credential.nonce}
           {...props}
@@ -291,9 +207,81 @@ export function SafetyEpisodeWorkspace({
           sites={sites}
           returnToFrameHref={returnToFrameHref}
         />
-      ) : (
-        children
-      )}
-    </div>
+      </>
+    );
+  }
+
+  const inbox: ContextType<typeof SafetyInboxContext> =
+    showUnifiedInbox && inboxMode
+      ? {
+          scope: credential.nonce,
+          mode,
+          status: alertStatus,
+          alertType,
+          detailOnly: mode !== 'legacy',
+          activeSiteId: alertSiteId,
+          activeAlertId: alertSiteId ? alertId : undefined,
+          selectedAlertIds: selection.scope === selectionScope ? selection.ids : [],
+          toggleAlert,
+          findingHref: (targetSiteId, targetAlertId) => {
+            const next = new URLSearchParams(params);
+            next.set('tab', mode === 'frames' ? 'ppe-frames' : 'episodes');
+            next.set('siteId', targetSiteId);
+            next.set('alertId', targetAlertId);
+            next.set('alertStatus', alertStatus);
+            next.delete('inboxView');
+            return `/incidents?${next}`;
+          },
+          closeDetail: () => {
+            const next = new URLSearchParams(params);
+            next.delete('alertId');
+            setParams(next);
+          },
+        }
+      : null;
+  const groupedDetail = Boolean(inbox?.detailOnly && alertId && alertSiteId);
+  return (
+    <SafetyInboxContext.Provider value={inbox}>
+      <div className={isDashboard ? 'w-full min-w-0' : 'w-full min-w-0 space-y-2.5 sm:space-y-4'}>
+        {inbox && mode !== 'legacy' && (
+          <div className="flex flex-wrap items-end justify-between gap-2 px-1">
+            <h1 className="text-xl font-bold">{tSafety('unifiedInbox.title')}</h1>
+            <label className="flex items-center gap-2 text-sm">
+              {tSafety('unifiedInbox.statusFilter')}
+              <select
+                value={alertStatus}
+                className="rounded-md border px-2 py-1.5"
+                onChange={(event) => {
+                  const next = new URLSearchParams(params);
+                  next.set('alertStatus', event.target.value);
+                  setParams(next);
+                }}
+              >
+                <option value="ALL">{t('common.all_statuses_8ee573')}</option>
+                {safetyInboxAlertStatuses.map((status) => (
+                  <option key={status} value={status}>
+                    {status === 'PENDING_REVIEW'
+                      ? tSafety('unifiedInbox.pendingReview')
+                      : localizedLabel(status)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+        <div
+          className={
+            groupedDetail
+              ? 'grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]'
+              : 'contents'
+          }
+        >
+          <div className={groupedDetail ? 'min-w-0 space-y-2.5' : 'contents'}>{topSlot}</div>
+          <div className={groupedDetail ? 'min-w-0 max-xl:order-first' : 'contents'}>
+            {inbox || renderChildren ? children : null}
+          </div>
+        </div>
+      </div>
+    </SafetyInboxContext.Provider>
   );
 }

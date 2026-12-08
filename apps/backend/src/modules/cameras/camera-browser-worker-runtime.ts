@@ -38,11 +38,38 @@ import {
   type RemoteOwnedWorker,
   type ValidatedBrowserSourceHost,
 } from './camera-browser-worker-dispatch.js';
-import { revokeCameraWorkerGeneration } from './camera-worker-generations.js';
+import {
+  BROWSER_SESSION_GENERATION_MAX_MS,
+  revokeCameraWorkerGeneration,
+} from './camera-worker-generations.js';
 import { readIssuedCameraPolicyBundle } from './camera-policy-bundle-reader.js';
 
 const DEFAULT_DEV_SERVICE_TOKEN = 'smartsite_local_dev_service_token_only';
 const DEFAULT_LOCK_CONTENTION_COOLDOWN_MS = 10_000;
+const DEFAULT_STARTUP_PROGRESS_MAX_WAIT_MS = 2_000;
+
+async function waitBounded(task: Promise<void>, maxWaitMs: number): Promise<void> {
+  if (maxWaitMs <= 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      task,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, maxWaitMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+export interface ProgressCameraOptions {
+  readonly startupOnly?: boolean;
+  readonly maxWaitMs?: number;
+}
 
 type LivenessAwareDispatchLock = BrowserDispatchLock & {
   isAlive?: () => Promise<boolean>;
@@ -79,6 +106,7 @@ export interface CameraBrowserWorkerRuntimeOptions {
   readonly maxStatusFailures?: number;
   readonly failureCooldownMs?: number;
   readonly lockContentionCooldownMs?: number;
+  readonly startupProgressMaxWaitMs?: number;
   readonly clock?: () => number;
   readonly fetcher?: typeof fetch;
   readonly createHost?: BrowserWorkerHostFactory;
@@ -122,6 +150,7 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
   private readonly maxStatusFailures: number;
   private readonly failureCooldownMs: number;
   private readonly lockContentionCooldownMs: number;
+  private readonly startupProgressMaxWaitMs: number;
   private readonly clock: () => number;
   private readonly createHost: BrowserWorkerHostFactory;
   private readonly createSupervisor: BrowserWorkerSupervisorFactory;
@@ -147,13 +176,20 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
   ) {
     this.logger = options?.logger ?? new Logger(CameraBrowserWorkerRuntime.name);
     this.intervalMs = options?.intervalMs ?? BROWSER_DISPATCH_INTERVAL_MS;
-    this.generationTtlMs = options?.generationTtlMs ?? BROWSER_DISPATCH_GENERATION_TTL_MS;
+    this.generationTtlMs =
+      options?.generationTtlMs ??
+      (config.get('SMARTSITE_AI_BROWSER_SESSION_GENERATIONS_ENABLED', { infer: true }) === true
+        ? // Preserve the legacy 120s-request/300s-host clock headroom across machines.
+          BROWSER_SESSION_GENERATION_MAX_MS - 180_000
+        : BROWSER_DISPATCH_GENERATION_TTL_MS);
     this.maxActiveCameras = options?.maxActiveCameras ?? BROWSER_DISPATCH_MAX_ACTIVE_CAMERAS;
     this.metadataLimit = options?.metadataLimit ?? BROWSER_DISPATCH_METADATA_LIMIT;
     this.maxStatusFailures = options?.maxStatusFailures ?? BROWSER_DISPATCH_MAX_STATUS_FAILURES;
     this.failureCooldownMs = options?.failureCooldownMs ?? BROWSER_DISPATCH_FAILURE_COOLDOWN_MS;
     this.lockContentionCooldownMs =
       options?.lockContentionCooldownMs ?? DEFAULT_LOCK_CONTENTION_COOLDOWN_MS;
+    this.startupProgressMaxWaitMs =
+      options?.startupProgressMaxWaitMs ?? DEFAULT_STARTUP_PROGRESS_MAX_WAIT_MS;
     this.clock = options?.clock ?? Date.now;
     this.createHost =
       options?.createHost ??
@@ -358,6 +394,82 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
     });
     this.activeTick = run;
     return run;
+  }
+
+  /** Keep this camera's lifecycle inside an authenticated request on request-based hosts. */
+  async progressCamera(
+    siteId: string,
+    cameraId: string,
+    options?: ProgressCameraOptions,
+  ): Promise<void> {
+    if (this.shuttingDown) return;
+    siteId = siteId.toLowerCase();
+    cameraId = cameraId.toLowerCase();
+    const startupOnly = options?.startupOnly === true;
+    const owner = this.owners.get(cameraId);
+    if (owner && (startupOnly || owner.siteId !== siteId)) return;
+    const pending = this.cameraTasks.get(cameraId);
+    if (pending) {
+      if (startupOnly) return;
+      await pending;
+      return;
+    }
+    const runtimeConfig = this.resolveRuntimeConfig();
+    if (owner) {
+      this.scheduleCameraTask(cameraId, () => this.reconcileOwned(owner, runtimeConfig));
+    } else {
+      if (
+        !runtimeConfig ||
+        this.occupiedSlots() >= this.maxActiveCameras ||
+        this.startingCameras.has(cameraId) ||
+        (this.retryCooldownUntil.get(cameraId) ?? 0) > this.clock() ||
+        hostsForSite(runtimeConfig.hosts, siteId).length === 0
+      )
+        return;
+      this.startingCameras.add(cameraId);
+      this.scheduleCameraTask(cameraId, async () => {
+        try {
+          const capture = await findAuthorizedActiveBrowserCapture(
+            this.database,
+            siteId,
+            cameraId,
+            new Date(this.clock()),
+            true,
+          );
+          if (!capture || Object.hasOwn(runtimeConfig.previewSources, capture.cameraExternalId))
+            return;
+          await this.startCandidateCamera({ siteId, cameraId, ...capture }, runtimeConfig);
+        } catch {
+          this.recordFailureCooldown(cameraId);
+          this.logger.warn({ event: 'browser_dispatch_request_progress_failed', siteId, cameraId });
+        } finally {
+          this.startingCameras.delete(cameraId);
+        }
+      });
+    }
+    // Await the task itself, not only discovery; returning earlier loses CPU after the response.
+    const task = this.cameraTasks.get(cameraId);
+    if (!task) return;
+    const maxWaitMs =
+      options?.maxWaitMs ?? (startupOnly ? this.startupProgressMaxWaitMs : undefined);
+    if (maxWaitMs !== undefined && Number.isFinite(maxWaitMs)) {
+      await waitBounded(task, maxWaitMs);
+      return;
+    }
+    await task;
+  }
+
+  /** A committed uplink stop must also settle the owner before its last request ends. */
+  async settleStoppedCamera(siteId: string, cameraId: string): Promise<void> {
+    siteId = siteId.toLowerCase();
+    cameraId = cameraId.toLowerCase();
+    await this.cameraTasks.get(cameraId);
+    const owner = this.owners.get(cameraId);
+    if (!owner || owner.siteId !== siteId) return;
+    this.scheduleCameraTask(cameraId, () =>
+      this.reconcileOwned(owner, this.resolveRuntimeConfig()),
+    );
+    await this.cameraTasks.get(cameraId);
   }
 
   private async closeOwner(owner: ActiveDispatchOwner): Promise<boolean> {

@@ -101,7 +101,17 @@ export function FrameInboxSiteFilter({
 
   function applySiteFilter(nextSiteId: string) {
     const next = new URLSearchParams(params);
-    for (const key of ['siteId', 'cameraId', 'frameKey', 'recipientId', 'episodeId', 'requestId']) {
+    for (const key of [
+      'siteId',
+      'cameraId',
+      'frameKey',
+      'recipientId',
+      'episodeId',
+      'requestId',
+      'inboxView',
+      'alertId',
+      'alertIds',
+    ]) {
       next.delete(key);
     }
     if (nextSiteId) next.set('siteId', nextSiteId);
@@ -110,7 +120,16 @@ export function FrameInboxSiteFilter({
 
   function applyCameraFilter(nextCameraId: string) {
     const next = new URLSearchParams(params);
-    for (const key of ['cameraId', 'frameKey', 'recipientId', 'episodeId', 'requestId']) {
+    for (const key of [
+      'cameraId',
+      'frameKey',
+      'recipientId',
+      'episodeId',
+      'requestId',
+      'inboxView',
+      'alertId',
+      'alertIds',
+    ]) {
       next.delete(key);
     }
     if (nextCameraId) next.set('cameraId', nextCameraId);
@@ -131,7 +150,7 @@ export function FrameInboxSiteFilter({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-col gap-2 sm:gap-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-2 sm:gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
         <div
           className={`flex min-w-0 gap-2 lg:order-2 lg:justify-end ${
             activeFilterCount > 0
@@ -223,7 +242,7 @@ export function FrameInboxSiteFilter({
         <div
           id={filterControlsId}
           data-testid="frame-inbox-filter-controls"
-          className={`${mobileFiltersOpen ? 'grid' : 'hidden sm:grid'} w-full min-w-0 gap-2.5 sm:grid-cols-2 lg:order-1 lg:max-w-3xl lg:gap-3`}
+          className={`${mobileFiltersOpen ? 'grid' : 'hidden sm:grid'} w-full min-w-0 gap-2.5 sm:grid-cols-2 lg:order-1 lg:max-w-3xl lg:flex-[1_1_24rem] lg:gap-3`}
         >
           <label className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2.5 text-sm font-medium text-slate-700">
             <span className="shrink-0 text-slate-600">{t('episodes.site')}</span>

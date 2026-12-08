@@ -2,6 +2,7 @@ import { FormField } from '../ui/FormField';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { translate as tr } from '../../i18n';
 import { useTranslation } from 'react-i18next';
+import '../safety-episodes/tracked-episode-workspace-catalog';
 import { IncidentOccurrenceFields } from './IncidentCreationFields';
 import { useIncidentOccurrence } from './use-incident-occurrence';
 import {
@@ -21,7 +22,7 @@ import {
   useWorkflowCommand,
   useWorkflowTarget,
 } from './safety-workflow';
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@smartsite/api-client';
@@ -69,7 +70,7 @@ export interface IncidentViewProps extends WorkflowProps {
   onOpenChecklist?: (id: string) => void;
   initialActionId?: string;
   onSelect?: (incidentId: string) => void;
-  onSourceConsumed?: () => void;
+  onSourceConsumed?: (createdIncidentId?: string) => void;
 }
 
 function resolveInitialCreateAlerts(
@@ -159,15 +160,7 @@ export function IncidentView(p: IncidentViewProps) {
   const [handoverPending, setHandoverPending] = useState(false);
   const incomingCreateAlerts = resolveInitialCreateAlerts(p.initialAlertId, p.initialAlertIds);
   const incomingCreateAlertsKey = incomingCreateAlerts.join(',');
-  const [createSeedAlerts, setCreateSeedAlerts] = useState<string[]>(incomingCreateAlerts);
   const [createAlertIds, setCreateAlertIds] = useState<string[]>(incomingCreateAlerts);
-  const chooseAlerts = useCallback(
-    (selected: string[]) => {
-      setCreateAlertIds(selected);
-      if (selected.length) setInitialFile(undefined);
-    },
-    [setCreateAlertIds, setInitialFile],
-  );
   const [selected, setSelected] = useState(p.initialIncidentId ?? ''),
     [status, setStatus] = useState(''),
     [assignedTo, setAssignedTo] = useState(''),
@@ -182,7 +175,6 @@ export function IncidentView(p: IncidentViewProps) {
     setPreviousIncomingCreateAlertsKey(incomingCreateAlertsKey);
     if (incomingCreateAlerts.length > 0) {
       setInitialFile(undefined);
-      setCreateSeedAlerts(incomingCreateAlerts);
       setCreateAlertIds(incomingCreateAlerts);
       setEditor({ op: 'create' });
     }
@@ -241,7 +233,6 @@ export function IncidentView(p: IncidentViewProps) {
     setResultFile(undefined);
     if (next.op === 'create') {
       setInitialFile(undefined);
-      setCreateSeedAlerts([]);
       setCreateAlertIds([]);
     }
     setEditor(next);
@@ -260,6 +251,7 @@ export function IncidentView(p: IncidentViewProps) {
     input: WithoutCommandId<Command>,
     actionId?: string,
     file?: File,
+    onConflict?: () => void,
   ) => {
     if (!detail.data) return;
     const id = detail.data.id;
@@ -267,6 +259,7 @@ export function IncidentView(p: IncidentViewProps) {
     mutation.mutate({
       fingerprint: JSON.stringify({ id, op, input, actionId }),
       file,
+      ...(onConflict ? { onConflict } : {}),
       ...(op === 'start'
         ? {
             onCommitted: (resource: IncidentDetailResponse) => {
@@ -362,7 +355,7 @@ export function IncidentView(p: IncidentViewProps) {
   const editorDisabled =
     editorBlocked ||
     (editor?.op === 'create'
-      ? occurrence.loading || !!occurrence.error
+      ? occurrence.loading || !!occurrence.error || occurrence.sourcesUnavailable
       : detail.isFetching || detail.isError);
   const currentIncidentId = current?.id;
   useEffect(() => {
@@ -895,8 +888,8 @@ export function IncidentView(p: IncidentViewProps) {
                       ? {}
                       : { occurredAt: new Date(text(form, 'occurredAt')).toISOString() }),
                     zoneId: text(form, 'zoneId') || null,
-                    alertIds: ids(form, 'alertIds'),
-                    ...(ids(form, 'alertIds').length
+                    alertIds: createAlertIds,
+                    ...(createAlertIds.length
                       ? {
                           contractorId: text(form, 'contractorId'),
                           workerIds: ids(form, 'workerIds'),
@@ -912,6 +905,25 @@ export function IncidentView(p: IncidentViewProps) {
                   mutation.mutate({
                     fingerprint: JSON.stringify(input),
                     file: createAlertIds.length ? undefined : initialFile,
+                    onCommitted: (resource: IncidentDetailResponse) => {
+                      setSelected(resource.id);
+                      setMobileDetail(true);
+                      setEditor(undefined);
+                      setResultFile(undefined);
+                      setInitialFile(undefined);
+                      p.onSourceConsumed?.(resource.id);
+                    },
+                    onConflict: () => {
+                      void cache.invalidateQueries({
+                        queryKey: [
+                          'safety-workflow',
+                          p.apiUrl,
+                          p.scope,
+                          p.siteId,
+                          'occurrence-source',
+                        ],
+                      });
+                    },
                     run: (commandId, signal) =>
                       p.client.createIncident(
                         p.token,
@@ -952,10 +964,27 @@ export function IncidentView(p: IncidentViewProps) {
                     action.id,
                   );
                 else if (editor.op === 'link')
-                  command('link', {
-                    expectedVersion: current.version,
-                    alertIds: ids(form, 'alertIds'),
-                  } as LinkIncidentAlertsCommand);
+                  command(
+                    'link',
+                    {
+                      expectedVersion: current.version,
+                      alertIds: ids(form, 'alertIds'),
+                    } as LinkIncidentAlertsCommand,
+                    undefined,
+                    undefined,
+                    () => {
+                      void cache.invalidateQueries({
+                        queryKey: [
+                          'safety-workflow',
+                          p.apiUrl,
+                          p.scope,
+                          p.siteId,
+                          'confirmed-alerts',
+                        ],
+                      });
+                      void detail.refetch();
+                    },
+                  );
                 else if (editor.op === 'assign' || editor.op === 'reopen')
                   command(editor.op, {
                     expectedVersion: current.version,
@@ -1013,18 +1042,7 @@ export function IncidentView(p: IncidentViewProps) {
                       onFileChange={setInitialFile}
                     />
                   )}
-                  <ConfirmedAlerts
-                    key={createSeedAlerts.join(',')}
-                    p={p}
-                    initialAlertIds={createSeedAlerts}
-                    onSelectionChange={chooseAlerts}
-                  />
                   {createAlertIds.length > 0 && <ResponsibilityFields p={p} handover creating />}
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    {tr(
-                      'incident_view.select_no_alerts_for_a_manual_incident_source_evidence_and_review_history_stay_int',
-                    )}
-                  </p>
                 </>
               )}
               {(editor.op === 'responsibility' || editor.op === 'correct-responsibility') &&
@@ -1758,8 +1776,9 @@ function ResponsibilityFields({
           label={
             handover && !creating
               ? tr('common.correction_reason')
-              : tr('common.verification_reason')
+              : tr('incidentCreate.responsibilityReason')
           }
+          hint={tr('incidentCreate.responsibilityHint')}
           type="textarea"
           required
           maxLength={2000}
@@ -1772,6 +1791,7 @@ function ResponsibilityFields({
             p={p}
             role="CONTRACTOR_REPRESENTATIVE"
             contractorId={contractorId || undefined}
+            disabled={!contractorId}
           />
           <Field
             name={creating ? 'actionDescription' : 'description'}
@@ -1789,11 +1809,6 @@ function ResponsibilityFields({
           )}
         </fieldset>
       )}
-      <p className="text-sm">
-        {tr(
-          'incident_view.explain_how_you_confirmed_the_contractor_and_any_worker_identity_do_not_infer_the',
-        )}
-      </p>
     </>
   );
 }

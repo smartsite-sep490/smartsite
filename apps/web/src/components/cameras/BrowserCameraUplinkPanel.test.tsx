@@ -181,6 +181,30 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
     await i18n.changeLanguage('vi');
   });
 
+  it('shows a pending capability check instead of declaring a usable browser camera unsupported', async () => {
+    let resolveStatus!: (value: BrowserCameraUplinkStatusResponse) => void;
+    const client: BrowserCameraUplinkClient = {
+      status: vi.fn(
+        () =>
+          new Promise<BrowserCameraUplinkStatusResponse>((resolve) => {
+            resolveStatus = resolve;
+          }),
+      ),
+      start: vi.fn(),
+      uploadFrame: vi.fn(),
+      stop: vi.fn(),
+    };
+    renderPanel({ browserCameraSupported: true, uplinkClient: client });
+    const option = await screen.findByRole('radio', { name: /Camera laptop \/ USB trên máy này/i });
+    expect(option.closest('label')?.textContent).toContain('Đang kiểm tra');
+    expect(option.closest('label')?.textContent).not.toContain('Chưa hỗ trợ');
+    await act(async () => {
+      resolveStatus(makeStatusResponse(true));
+    });
+    await waitFor(() => expect(option.closest('label')?.textContent).toContain('Từ trình duyệt'));
+    expect(client.start).not.toHaveBeenCalled();
+  });
+
   describe('capture deadline cadence', () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => {
@@ -366,7 +390,9 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
       hostBrowserCapability: true,
       uplinkClient,
     });
-    const browserRadio = await screen.findByRole('radio', { name: /Camera trên máy này/i });
+    const browserRadio = await screen.findByRole('radio', {
+      name: /Camera laptop \/ USB trên máy này/i,
+    });
     fireEvent.click(browserRadio);
 
     await waitFor(() => {
@@ -424,7 +450,9 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
       }),
     });
 
-    const browserRadio = await screen.findByRole('radio', { name: /Camera trên máy này/i });
+    const browserRadio = await screen.findByRole('radio', {
+      name: /Camera laptop \/ USB trên máy này/i,
+    });
     fireEvent.click(browserRadio);
 
     // Must not request permission until explicit user click, and must not show host selector.
@@ -494,7 +522,9 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
       onUnauthorized,
     });
 
-    fireEvent.click(await screen.findByRole('radio', { name: /Camera trên máy này/i }));
+    fireEvent.click(
+      await screen.findByRole('radio', { name: /Camera laptop \/ USB trên máy này/i }),
+    );
     fireEvent.click(screen.getByTestId('browser-uplink-start-btn'));
 
     await waitFor(() => {
@@ -548,7 +578,9 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
       cameraStatus: 'INACTIVE',
       uplinkClient,
     });
-    fireEvent.click(await screen.findByRole('radio', { name: /Camera trên máy này/i }));
+    fireEvent.click(
+      await screen.findByRole('radio', { name: /Camera laptop \/ USB trên máy này/i }),
+    );
     expect(screen.getByTestId('browser-uplink-inactive-notice')).toBeTruthy();
     expect((screen.getByTestId('browser-uplink-start-btn') as HTMLButtonElement).disabled).toBe(
       true,
@@ -566,7 +598,9 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
         jpegBytes: SAMPLE_JPEG,
       }),
     });
-    fireEvent.click(await screen.findByRole('radio', { name: /Camera trên máy này/i }));
+    fireEvent.click(
+      await screen.findByRole('radio', { name: /Camera laptop \/ USB trên máy này/i }),
+    );
     fireEvent.click(screen.getByTestId('browser-uplink-start-btn'));
     await waitFor(() => {
       expect(screen.getByTestId('browser-uplink-stop-btn')).toBeTruthy();
@@ -659,7 +693,7 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(10);
       });
-      fireEvent.click(screen.getByRole('radio', { name: /Camera trên máy này/i }));
+      fireEvent.click(screen.getByRole('radio', { name: /Camera laptop \/ USB trên máy này/i }));
       await act(async () => {
         fireEvent.click(screen.getByTestId('browser-uplink-start-btn'));
         await vi.advanceTimersByTimeAsync(10);
@@ -758,7 +792,9 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
       </QueryClientProvider>,
     );
 
-    fireEvent.click(await screen.findByRole('radio', { name: /Camera trên máy này/i }));
+    fireEvent.click(
+      await screen.findByRole('radio', { name: /Camera laptop \/ USB trên máy này/i }),
+    );
     fireEvent.click(await screen.findByTestId('browser-uplink-start-btn'));
     await waitFor(() => expect(uplinkClient.uploadFrame).toHaveBeenCalledTimes(1));
 
@@ -1054,7 +1090,7 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
     }
   });
 
-  it('recovers transient 429 RATE_LIMITED banner on next accepted frame and tears down cleanly when token scope changes', async () => {
+  it('recovers transient 429 RATE_LIMITED banner on next accepted frame, rotates token via latest ref without restarting lease, and tears down cleanly when token is cleared', async () => {
     vi.useFakeTimers();
     try {
       const fake = makeFakeStream();
@@ -1076,16 +1112,16 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
         uploadFrame: vi
           .fn()
           .mockRejectedValueOnce(new BrowserCameraUplinkError(429, 'RATE_LIMITED'))
-          .mockResolvedValue({
+          .mockImplementation(async (_api, _tok, _site, _cam, frame) => ({
             schemaVersion: '1.0.0',
             leaseId: LEASE_ID,
-            sequence: 2,
+            sequence: frame.sequence,
             acceptedAt: '2026-11-26T12:00:01.000Z',
             leaseExpiresAt: '2026-11-26T12:00:11.000Z',
             width: 640,
             height: 480,
             byteLength: SAMPLE_JPEG.byteLength,
-          }),
+          })),
         stop: vi.fn().mockResolvedValue({
           schemaVersion: '1.0.0',
           leaseId: LEASE_ID,
@@ -1128,8 +1164,26 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
       expect(result.current.issue).toBeNull();
       expect(result.current.framesUploaded).toBe(2);
 
-      // Token replacement while mounted stops old stream + lease and resets phase out of 'uploading'.
+      // Same-session token rotation uses the new token on subsequent frames without stopping or restarting the lease.
       rerender({ token: 'token-2' });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(550);
+      });
+      expect(fake.track.stop).not.toHaveBeenCalled();
+      expect(uplinkClient.start).toHaveBeenCalledTimes(1);
+      expect(uplinkClient.stop).not.toHaveBeenCalled();
+      expect(uplinkClient.uploadFrame).toHaveBeenLastCalledWith(
+        'https://api.example.test',
+        'token-2',
+        SITE_ID,
+        CAMERA_ID,
+        expect.objectContaining({ leaseId: LEASE_ID }),
+        expect.any(AbortSignal),
+      );
+      expect(result.current.phase).toBe('uploading');
+
+      // Clearing the token (logout) tears down tracks and stops the lease cleanly using the last valid token.
+      rerender({ token: '' });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
       });
@@ -1137,11 +1191,11 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
       expect(fakeVideo.srcObject).toBeNull();
       expect(uplinkClient.stop).toHaveBeenCalledWith(
         'https://api.example.test',
-        'token-1',
+        'token-2',
         SITE_ID,
         CAMERA_ID,
-        { leaseId: LEASE_ID, reason: 'SOURCE_SWITCHED' },
-        { keepalive: true },
+        { leaseId: LEASE_ID, reason: 'AUTH_REVOKED' },
+        { keepalive: false },
       );
       expect(result.current.phase).toBe('stopped');
     } finally {
@@ -1197,13 +1251,13 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
     expect(screen.queryByTestId('camera-source-host-prerequisite')).toBeNull();
 
     // Switching to physical WEBCAM preserves the empty-host prerequisite state cleanly
-    fireEvent.click(screen.getByRole('radio', { name: /Camera USB đã kết nối/i }));
+    fireEvent.click(screen.getByRole('radio', { name: /Camera USB tại công trường/i }));
     const emptyGate = await screen.findByTestId('camera-source-host-prerequisite');
     expect(emptyGate.getAttribute('data-host-state')).toBe('empty');
     expect(screen.queryByTestId('camera-source-browser-uplink')).toBeNull();
 
     // Switching back to BROWSER and clicking Start actually acquires webcam & uploads frame
-    fireEvent.click(screen.getByRole('radio', { name: /Camera trên máy này/i }));
+    fireEvent.click(screen.getByRole('radio', { name: /Camera laptop \/ USB trên máy này/i }));
     expect(getUserMedia).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('browser-uplink-start-btn'));
     await waitFor(() => {

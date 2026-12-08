@@ -16,6 +16,7 @@ declare module 'ws' {
     noServer?: boolean;
     maxPayload?: number;
     perMessageDeflate?: boolean;
+    handleProtocols?: (protocols: Set<string>, request: IncomingMessage) => string | false;
   }
 
   export class WebSocket extends EventEmitter {
@@ -25,8 +26,11 @@ declare module 'ws' {
     static readonly CLOSED: 3;
 
     readonly readyState: number;
+    readonly bufferedAmount: number;
+    readonly protocol: string;
 
     constructor(address: string | URL, options?: ClientOptions);
+    constructor(address: string | URL, protocols: string | string[], options?: ClientOptions);
 
     send(data: string | Uint8Array | Buffer, cb?: (err?: Error) => void): void;
     close(code?: number, data?: string | Buffer): void;

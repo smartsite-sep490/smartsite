@@ -1,13 +1,13 @@
-import type { SavedPpePolicy } from '@smartsite/api-client';
+import type { SavedPpePolicyV21 as SavedPpePolicy } from '@smartsite/api-client';
 import type { CameraApplicationStatus } from '@smartsite/contracts/camera-application-status';
 import {
-  parseCameraPpePolicy,
-  parseRegionPpePolicy,
-  resolvePpePolicyAtLocation,
-  type CameraPpePolicy,
-  type RegionPpePolicy,
-} from '@smartsite/contracts/camera-ppe-policy';
-import type { PpeItem } from '@smartsite/contracts/ppe-items';
+  parseCameraPpePolicyV21 as parseCameraPpePolicy,
+  parseRegionPpePolicyV21 as parseRegionPpePolicy,
+  resolvePpePolicyV21AtLocation as resolvePpePolicyAtLocation,
+  type CameraPpePolicyV21 as CameraPpePolicy,
+  type RegionPpePolicyV21 as RegionPpePolicy,
+} from '@smartsite/contracts/camera-ppe-policy-v21';
+import type { CameraPolicyPpeItemV21 as PpeItem } from '@smartsite/contracts/camera-ppe-policy-v21';
 import type { CameraPpeCopyKey } from './camera-ppe-policy-copy';
 import type {
   CameraApplicationStatusContext,

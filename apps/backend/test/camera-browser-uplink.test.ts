@@ -13,7 +13,11 @@ import { UserRole } from '../src/database/entities/user.entity.js';
 import type { AuthService } from '../src/modules/auth/auth.service.js';
 import type { CameraConfigurationService } from '../src/modules/cameras/camera-configuration.service.js';
 import { CameraBrowserUplinkService } from '../src/modules/cameras/camera-browser-uplink.service.js';
-import { readBoundedJpegBody } from '../src/modules/cameras/camera-browser-uplink.controller.js';
+import {
+  CameraBrowserUplinkController,
+  readBoundedJpegBody,
+} from '../src/modules/cameras/camera-browser-uplink.controller.js';
+import type { CameraBrowserWorkerRuntime } from '../src/modules/cameras/camera-browser-worker-runtime.js';
 import { CameraSourceService } from '../src/modules/cameras/camera-source.service.js';
 import { CameraPreviewService } from '../src/modules/cameras/camera-preview.service.js';
 
@@ -22,6 +26,220 @@ const SITE_B = '22222222-2222-4222-8222-222222222222';
 const CAMERA_ID = '33333333-3333-4333-8333-333333333333';
 const LEASE_ID = '44444444-4444-4444-8444-444444444444';
 const USER_ID = '55555555-5555-4555-8555-555555555555';
+
+test('browser status authorizes first and awaits scoped worker progress before responding', async () => {
+  const events: string[] = [];
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const receipt = { supported: true, active: false };
+  const controller = new CameraBrowserUplinkController(
+    {
+      async status(token: string, site: string, camera: string) {
+        assert.deepEqual([token, site, camera], ['manager', SITE_A, CAMERA_ID]);
+        events.push('authorized');
+        return receipt;
+      },
+    } as unknown as CameraBrowserUplinkService,
+    {
+      async progressCamera(site: string, camera: string) {
+        assert.deepEqual([site, camera], [SITE_A, CAMERA_ID]);
+        events.push('progress');
+        await gate;
+        events.push('settled');
+      },
+    } as unknown as CameraBrowserWorkerRuntime,
+  );
+  const request = { headers: { authorization: 'Bearer manager' }, query: {} } as Request;
+  let responded = false;
+  const response = controller.status(request, SITE_A, CAMERA_ID).then((value) => {
+    responded = true;
+    return value;
+  });
+  await Promise.resolve();
+  assert.deepEqual(events, ['authorized', 'progress']);
+  assert.equal(responded, false);
+  finish();
+  assert.equal(await response, receipt);
+  assert.deepEqual(events, ['authorized', 'progress', 'settled']);
+});
+
+test('denied browser status never advances worker lifecycle', async () => {
+  let progressCalls = 0;
+  const denied = new Error('scoped authorization denied');
+  const controller = new CameraBrowserUplinkController(
+    {
+      async status() {
+        throw denied;
+      },
+    } as unknown as CameraBrowserUplinkService,
+    {
+      async progressCamera() {
+        progressCalls++;
+      },
+    } as unknown as CameraBrowserWorkerRuntime,
+  );
+  await assert.rejects(
+    controller.status(
+      { headers: { authorization: 'Bearer denied' }, query: {} } as Request,
+      SITE_B,
+      CAMERA_ID,
+    ),
+    denied,
+  );
+  assert.equal(progressCalls, 0);
+});
+
+test('committed frame upload triggers scoped startup-only progress after commit and still ACKs if startup dispatch throws', async () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const receipt = { accepted: true };
+  const events: string[] = [];
+  const progressCalls: Array<{ site: string; camera: string; options: unknown }> = [];
+  const controller = new CameraBrowserUplinkController(
+    {
+      isEnabled: () => true,
+      async uploadFrame(
+        _token: string,
+        site: string,
+        camera: string,
+        _headers: unknown,
+        bytes: Buffer,
+      ) {
+        assert.deepEqual([site, camera, bytes], [SITE_A, CAMERA_ID, jpeg]);
+        events.push('committed');
+        return receipt;
+      },
+    } as unknown as CameraBrowserUplinkService,
+    {
+      async progressCamera(site: string, camera: string, options?: unknown) {
+        events.push('progress');
+        progressCalls.push({ site, camera, options });
+      },
+    } as unknown as CameraBrowserWorkerRuntime,
+  );
+  const request = {
+    query: {},
+    body: jpeg,
+    headers: { authorization: 'Bearer manager', 'content-type': 'image/jpeg' },
+  } as Request;
+  assert.equal(await controller.uploadFrame(request, SITE_A, CAMERA_ID), receipt);
+  assert.deepEqual(events, ['committed', 'progress']);
+  assert.deepEqual(progressCalls, [
+    { site: SITE_A, camera: CAMERA_ID, options: { startupOnly: true } },
+  ]);
+
+  // Startup dispatch errors (sync throw or async rejection) must NEVER fail the committed frame ACK.
+  for (const mode of ['async-reject', 'sync-throw'] as const) {
+    let called = 0;
+    const resilientController = new CameraBrowserUplinkController(
+      {
+        isEnabled: () => true,
+        async uploadFrame() {
+          return receipt;
+        },
+      } as unknown as CameraBrowserUplinkService,
+      {
+        progressCamera() {
+          called += 1;
+          if (mode === 'sync-throw') {
+            throw new Error('Sync startup dispatch failure');
+          }
+          return Promise.reject(new Error('Async startup dispatch failure'));
+        },
+      } as unknown as CameraBrowserWorkerRuntime,
+    );
+    assert.equal(await resilientController.uploadFrame(request, SITE_A, CAMERA_ID), receipt, mode);
+    assert.equal(called, 1, mode);
+  }
+});
+
+test('failed or unauthorized frame upload never triggers startup dispatch', async () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  let progressCalls = 0;
+  const uploadDenied = new Error('upload rejected');
+  const controller = new CameraBrowserUplinkController(
+    {
+      isEnabled: () => true,
+      async uploadFrame() {
+        throw uploadDenied;
+      },
+    } as unknown as CameraBrowserUplinkService,
+    {
+      async progressCamera() {
+        progressCalls += 1;
+      },
+    } as unknown as CameraBrowserWorkerRuntime,
+  );
+  const request = {
+    query: {},
+    body: jpeg,
+    headers: { authorization: 'Bearer denied', 'content-type': 'image/jpeg' },
+  } as Request;
+  await assert.rejects(controller.uploadFrame(request, SITE_B, CAMERA_ID), uploadDenied);
+  assert.equal(progressCalls, 0);
+
+  // Query or media-type validation failure before uploadFrame also makes zero dispatch calls.
+  await assert.rejects(
+    controller.uploadFrame(
+      { ...request, query: { extra: '1' } } as unknown as Request,
+      SITE_A,
+      CAMERA_ID,
+    ),
+  );
+  await assert.rejects(
+    controller.uploadFrame(
+      {
+        ...request,
+        headers: { authorization: 'Bearer manager', 'content-type': 'text/plain' },
+      } as Request,
+      SITE_A,
+      CAMERA_ID,
+    ),
+  );
+  assert.equal(progressCalls, 0);
+});
+
+test('explicit uplink stop awaits owner cleanup after authorized capture stop commits', async () => {
+  const events: string[] = [];
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const receipt = { state: 'STOPPED' };
+  const controller = new CameraBrowserUplinkController(
+    {
+      async stop() {
+        events.push('committed');
+        return receipt;
+      },
+    } as unknown as CameraBrowserUplinkService,
+    {
+      async settleStoppedCamera(site: string, camera: string) {
+        assert.deepEqual([site, camera], [SITE_A, CAMERA_ID]);
+        events.push('cleanup');
+        await gate;
+      },
+    } as unknown as CameraBrowserWorkerRuntime,
+  );
+  let responded = false;
+  const result = controller
+    .stop(
+      { headers: { authorization: 'Bearer manager' }, query: {} } as Request,
+      SITE_A,
+      CAMERA_ID,
+      {},
+    )
+    .then((value) => {
+      responded = true;
+      return value;
+    });
+  await Promise.resolve();
+  assert.deepEqual(events, ['committed', 'cleanup']);
+  assert.equal(responded, false);
+  finish();
+  assert.equal(await result, receipt);
+});
 
 /** Build a structurally valid minimal JPEG with real SOI, SOF0(width, height), SOS, and EOI markers. */
 function makeValidJpeg(width: number, height: number, fillByte = 0x22): Buffer {

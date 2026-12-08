@@ -64,7 +64,10 @@ import {
 } from './camera-configuration-response';
 import {
   parseSafetyEpisodeReadCommand,
+  parseSafetyAlertInboxPage,
   parseSafetyFrameInboxPage,
+  safetyInboxAlertStatuses,
+  type SafetyAlertInboxPage,
   type SafetyFrameInboxOptions,
   type SafetyFrameInboxPage,
 } from '@smartsite/contracts/safety-episodes';
@@ -76,6 +79,8 @@ import type {
   SafetyEpisodeInboxOptions,
   SafetyEpisodeReadCommand,
   SafetyEpisodeReadResponse,
+  SafetyEpisodeReviewCommand,
+  SafetyEpisodeReviewResponse,
 } from '@smartsite/contracts';
 import type {
   CreateContractorRepresentativeCommand,
@@ -265,6 +270,22 @@ import {
   type RegionPpePolicyChangeCommand,
 } from '@smartsite/contracts/camera-ppe-policy-command';
 
+import {
+  parseInitializeCameraPpePolicyCommandV21,
+  parseCameraPpePolicyChangeCommandV21,
+  parseRegionPpePolicyChangeCommandV21,
+  type InitializeCameraPpePolicyCommandV21,
+  type CameraPpePolicyChangeCommandV21,
+  type RegionPpePolicyChangeCommandV21,
+} from '@smartsite/contracts/camera-ppe-policy-command-v21';
+import {
+  parseCameraPpePolicyV21,
+  parseRegionPpePolicyV21,
+  type RegionPpePolicyV21,
+} from '@smartsite/contracts/camera-ppe-policy-v21';
+export interface SavedPpePolicyV21 extends Omit<SavedPpePolicy, 'policy'> {
+  policy: RegionPpePolicyV21 | null;
+}
 export interface SavedPpePolicy {
   cameraId: string;
   regionId: string | null;
@@ -329,6 +350,8 @@ function retryAfter(response: Response): number | undefined {
     : Math.ceil((Date.parse(value) - Date.now()) / 1000);
   return Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 86400 ? seconds : undefined;
 }
+
+const DEFAULT_PREVIEW_CAMERA_CATALOG_TIMEOUT_MS = 8_000;
 
 export class SmartSiteManagementClient {
   mobilePushSettings(token: string) {
@@ -2539,13 +2562,32 @@ export class SmartSiteManagementClient {
     );
   }
 
+  reviewSafetyEpisode(
+    token: string,
+    siteId: string,
+    episodeId: string,
+    input: SafetyEpisodeReviewCommand,
+  ) {
+    return this.request<SafetyEpisodeReviewResponse>(
+      'POST',
+      `/sites/${pathId(siteId)}/safety-episodes/${pathId(episodeId)}/reviews`,
+      token,
+      input,
+    );
+  }
+
   async listSafetyEpisodeInbox(
     token: string,
     options: SafetyEpisodeInboxOptions = {},
     requestOptions?: RequestOptions,
   ): Promise<SafetyEpisodeInboxPage> {
     const query = new URLSearchParams();
-    for (const key of ['offset', 'limit', 'siteId', 'readStatus'] as const)
+    if (
+      options.alertStatus !== undefined &&
+      !safetyInboxAlertStatuses.includes(options.alertStatus)
+    )
+      throw new TypeError('Invalid episode inbox alert status');
+    for (const key of ['offset', 'limit', 'siteId', 'readStatus', 'alertStatus'] as const)
       if (options[key] !== undefined) query.set(key, String(options[key]));
     const recipientId = options.recipientId;
     if (
@@ -2581,12 +2623,32 @@ export class SmartSiteManagementClient {
     return page;
   }
 
+  listSafetyFrameInbox(
+    token: string,
+    options: SafetyFrameInboxOptions & { includeUngrouped: true },
+    requestOptions?: RequestOptions,
+  ): Promise<SafetyAlertInboxPage>;
+  listSafetyFrameInbox(
+    token: string,
+    options?: SafetyFrameInboxOptions,
+    requestOptions?: RequestOptions,
+  ): Promise<SafetyFrameInboxPage>;
   async listSafetyFrameInbox(
     token: string,
-    options: SafetyFrameInboxOptions = {},
+    options: SafetyFrameInboxOptions & { includeUngrouped?: true } = {},
     requestOptions?: RequestOptions,
-  ): Promise<SafetyFrameInboxPage> {
-    const keys = ['offset', 'limit', 'siteId', 'cameraId', 'readStatus', 'frameKey'] as const;
+  ): Promise<SafetyAlertInboxPage> {
+    const keys = [
+      'offset',
+      'limit',
+      'siteId',
+      'cameraId',
+      'readStatus',
+      'frameKey',
+      'alertStatus',
+      'alertType',
+      'includeUngrouped',
+    ] as const;
     if (
       !options ||
       typeof options !== 'object' ||
@@ -2600,6 +2662,11 @@ export class SmartSiteManagementClient {
       (options.limit !== undefined &&
         (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 100)) ||
       (options.readStatus !== undefined && !['ALL', 'UNREAD'].includes(options.readStatus)) ||
+      (options.alertStatus !== undefined &&
+        !safetyInboxAlertStatuses.includes(options.alertStatus)) ||
+      (options.alertType !== undefined &&
+        !['PPE_VIOLATION', 'RESTRICTED_ZONE_INTRUSION'].includes(options.alertType)) ||
+      (options.includeUngrouped !== undefined && options.includeUngrouped !== true) ||
       (options.frameKey !== undefined &&
         (typeof options.frameKey !== 'string' ||
           !options.frameKey.trim() ||
@@ -2626,18 +2693,26 @@ export class SmartSiteManagementClient {
       undefined,
       requestOptions,
     );
-    const page = parseSafetyFrameInboxPage(response);
+    const page = options.includeUngrouped
+      ? parseSafetyAlertInboxPage(response)
+      : parseSafetyFrameInboxPage(response);
     if (
       !page ||
       page.items.length > (options.limit ?? 20) ||
       page.items.some(
-        (frame) =>
-          (siteId !== undefined && frame.siteId !== siteId) ||
-          (cameraId !== undefined && frame.cameraId !== cameraId) ||
-          (options.frameKey !== undefined && frame.frameKey !== options.frameKey),
+        (item) =>
+          (siteId !== undefined && item.siteId !== siteId) ||
+          ('frameKey' in item
+            ? (cameraId !== undefined && item.cameraId !== cameraId) ||
+              (options.frameKey !== undefined && item.frameKey !== options.frameKey) ||
+              (options.readStatus === 'UNREAD' && !item.unread)
+            : cameraId !== undefined ||
+              options.frameKey !== undefined ||
+              options.readStatus === 'UNREAD' ||
+              (options.alertStatus !== undefined && item.status !== options.alertStatus) ||
+              (options.alertType !== undefined && item.alertType !== options.alertType)),
       ) ||
-      (options.readStatus === 'UNREAD' &&
-        (page.total !== page.unreadCount || page.items.some((frame) => !frame.unread)))
+      (options.readStatus === 'UNREAD' && page.total !== page.unreadCount)
     )
       throw new ApiError('invalid-response', 'Backend returned inconsistent frame inbox.');
     return page;
@@ -3392,7 +3467,7 @@ export class SmartSiteManagementClient {
       token,
       undefined,
       undefined,
-      { ...options, timeoutMs: options?.timeoutMs ?? 3000 },
+      { ...options, timeoutMs: options?.timeoutMs ?? DEFAULT_PREVIEW_CAMERA_CATALOG_TIMEOUT_MS },
       { cache: 'no-store', redirect: 'error' },
       256_000,
     );
@@ -3507,7 +3582,28 @@ export class SmartSiteManagementClient {
         'timeoutMs must be a finite positive integer no greater than 2147483647.',
       );
     }
+    const transport = options?.transport ?? 'http';
+    if (transport !== 'http' && transport !== 'websocket') {
+      throw new RangeError("transport must be 'http' or 'websocket' when specified.");
+    }
     const overlayVersion = resolveStreamOverlayMetadataVersion(options);
+    if (transport === 'websocket') {
+      if (overlayVersion === null) {
+        throw new RangeError(
+          'WebSocket camera video stream requires overlayMetadataVersion 1 or 2.',
+        );
+      }
+      const initialToken = token && this.session ? this.session.getAccessToken(token) : token;
+      buildCameraPreviewWebSocketUrl(this.baseUrl, siteId, cameraId);
+      buildCameraPreviewWebSocketAuthenticationPayload(initialToken, overlayVersion);
+      return this.runRequest(this.requestOptions(token, { signal: options?.signal }), (signal) =>
+        this.streamCameraVideoWebSocketRequest(token, siteId, cameraId, onFrame, {
+          ...options,
+          overlayMetadataVersion: overlayVersion,
+          signal,
+        }),
+      );
+    }
     return this.runRequest(this.requestOptions(token, { signal: options?.signal }), (signal) =>
       this.streamCameraVideoRequest(token, siteId, cameraId, onFrame, {
         ...options,
@@ -3515,6 +3611,114 @@ export class SmartSiteManagementClient {
         signal,
       }),
     );
+  }
+
+  private async streamCameraVideoWebSocketRequest(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    onFrame: (frame: CameraMediaFrame) => void,
+    options: CameraVideoStreamOptions & { overlayMetadataVersion: 1 | 2 },
+  ): Promise<void> {
+    const sessionScopes = captureSessionScopes(token);
+    const session = token ? this.session : undefined;
+    let currentToken = session ? session.getAccessToken(token) : token;
+    const metadataVersion = options.overlayMetadataVersion;
+    const callerSignal = options.signal;
+
+    const openWithToken = (accessToken: string) =>
+      openCameraPreviewWebSocketStream({
+        apiUrl: this.baseUrl,
+        token: accessToken,
+        siteId,
+        cameraId,
+        metadataVersion,
+        signal: callerSignal,
+        timeoutMs: options.timeoutMs,
+        webSocketFactory: options.webSocketFactory,
+      });
+
+    let refreshedOnce = false;
+    while (true) {
+      let opened: Awaited<ReturnType<typeof openCameraPreviewWebSocketStream>> | null = null;
+      try {
+        opened = await openWithToken(currentToken);
+        if (session) session.getAccessToken(token);
+        await processCameraMediaNdjsonStream(
+          opened.stream,
+          (frame) => {
+            if (!callerSignal?.aborted) onFrame(frame);
+          },
+          {
+            ...options,
+            overlayMetadataVersion: opened.ready.metadataVersion,
+            onOverlayMetadata: options.onOverlayMetadata
+              ? (overlay) => {
+                  if (!callerSignal?.aborted) options.onOverlayMetadata?.(overlay);
+                }
+              : undefined,
+            onOverlayV2Metadata: options.onOverlayV2Metadata
+              ? (overlay) => {
+                  if (!callerSignal?.aborted) options.onOverlayV2Metadata?.(overlay);
+                }
+              : undefined,
+            signal: callerSignal,
+          },
+        );
+        if (callerSignal?.aborted) {
+          throw new ApiError('cancelled', 'Camera video stream request cancelled.');
+        }
+        return;
+      } catch (error) {
+        opened?.close();
+        opened = null;
+        if (callerSignal?.aborted) {
+          throw new ApiError('cancelled', 'Camera video stream request cancelled.');
+        }
+        if (!(error instanceof ApiError && error.code === 'http' && error.status === 401)) {
+          throw error;
+        }
+        if (!session) {
+          if (sessionScopes.length > 0) dispatchSessionExpired(sessionScopes);
+          throw error;
+        }
+        if (refreshedOnce) {
+          session.onUnauthorized(currentToken);
+          throw error;
+        }
+        refreshedOnce = true;
+        const failedToken = currentToken;
+        try {
+          currentToken = await this.readBody(
+            () => session.refreshAccessToken(failedToken),
+            callerSignal,
+          );
+        } catch (refreshError) {
+          if (
+            refreshError instanceof ApiError &&
+            (refreshError.status === 401 || refreshError.status === 403)
+          ) {
+            session.onUnauthorized(failedToken);
+          }
+          throw refreshError;
+        }
+        session.getAccessToken(token);
+        try {
+          buildCameraPreviewWebSocketAuthenticationPayload(currentToken, metadataVersion);
+        } catch {
+          throw new ApiError(
+            'invalid-response',
+            'Refreshed access token is invalid for WebSocket camera video stream.',
+          );
+        }
+        if (callerSignal?.aborted) {
+          throw new ApiError('cancelled', 'Camera video stream request cancelled.');
+        }
+        continue;
+      } finally {
+        opened?.close();
+      }
+    }
   }
 
   private async streamCameraVideoRequest(
@@ -3537,127 +3741,145 @@ export class SmartSiteManagementClient {
     const connectionController = new AbortController();
     let isConnected = false;
     let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
-
-    if (timeoutMs !== undefined && timeoutMs > 0) {
-      timeoutTimer = setTimeout(() => {
-        if (!isConnected) {
-          connectionController.abort();
-        }
-      }, timeoutMs);
-    }
+    let response: Response | undefined;
+    let streamConsumed = false;
 
     const abortHandler = () => {
       connectionController.abort();
     };
-    if (callerSignal) {
-      if (callerSignal.aborted) {
-        connectionController.abort();
-      } else {
-        callerSignal.addEventListener('abort', abortHandler, { once: true });
-      }
-    }
+    let abortListenerAttached = false;
 
-    let response: Response;
     try {
-      response = await this.fetchAuthenticated(
-        path,
-        token,
-        {
-          method: 'GET',
-          headers: {
-            Accept: 'application/x-ndjson',
-          },
-          cache: 'no-store',
-          redirect: 'error',
-        },
-        connectionController.signal,
-        true,
-      );
-      isConnected = true;
-    } catch (error) {
-      if (callerSignal?.aborted) {
-        throw new ApiError('cancelled', 'Camera video stream request cancelled.');
+      if (callerSignal) {
+        if (callerSignal.aborted) {
+          connectionController.abort();
+        } else {
+          callerSignal.addEventListener('abort', abortHandler, { once: true });
+          abortListenerAttached = true;
+        }
       }
-      if (connectionController.signal.aborted && !callerSignal?.aborted) {
+
+      if (timeoutMs !== undefined && timeoutMs > 0) {
+        timeoutTimer = setTimeout(() => {
+          if (!isConnected) {
+            connectionController.abort();
+          }
+        }, timeoutMs);
+      }
+
+      try {
+        response = await this.fetchAuthenticated(
+          path,
+          token,
+          {
+            method: 'GET',
+            headers: {
+              Accept: 'application/x-ndjson',
+            },
+            cache: 'no-store',
+            redirect: 'error',
+          },
+          connectionController.signal,
+          true,
+        );
+        isConnected = true;
+      } catch (error) {
+        if (callerSignal?.aborted) {
+          throw new ApiError('cancelled', 'Camera video stream request cancelled.');
+        }
+        if (connectionController.signal.aborted && !callerSignal?.aborted) {
+          throw new ApiError(
+            'timeout',
+            `Initial connection to video stream timed out after ${timeoutMs}ms.`,
+          );
+        }
+        if (error instanceof ApiError) {
+          throw error;
+        }
+        throw new ApiError(
+          'network',
+          error instanceof Error ? error.message : 'Could not connect to backend video stream.',
+        );
+      } finally {
+        if (timeoutTimer) {
+          clearTimeout(timeoutTimer);
+          timeoutTimer = null;
+        }
+      }
+
+      if (callerSignal?.aborted)
+        throw new ApiError('cancelled', 'Camera video stream request cancelled.');
+      if (connectionController.signal.aborted)
         throw new ApiError(
           'timeout',
           `Initial connection to video stream timed out after ${timeoutMs}ms.`,
         );
+      if (!this.session && response.status === 401 && sessionScopes.length > 0)
+        dispatchSessionExpired(sessionScopes);
+      if (!response.ok) {
+        // Healthy streams have no body deadline. Error bodies are finite JSON,
+        // bounded separately, and remain cancellable after headers arrive.
+        return await this.runRequest(
+          { signal: callerSignal, ...(timeoutMs > 0 ? { timeoutMs } : {}) },
+          (signal) => this.responseError(response!, signal, 16_000),
+        );
       }
-      if (error instanceof ApiError) {
-        throw error;
+
+      // Verify response content-type is application/x-ndjson
+      const contentType =
+        response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+      if (contentType !== 'application/x-ndjson') {
+        await response.body?.cancel().catch(() => undefined);
+        throw new ApiError(
+          'invalid-response',
+          `Expected application/x-ndjson stream response, received: '${contentType}'.`,
+        );
       }
-      throw new ApiError(
-        'network',
-        error instanceof Error ? error.message : 'Could not connect to backend video stream.',
+
+      if (!response.body) {
+        throw new ApiError(
+          'invalid-response',
+          'Backend returned an empty response body for video stream.',
+        );
+      }
+
+      streamConsumed = true;
+      await processCameraMediaNdjsonStream(
+        response.body,
+        (frame) => {
+          if (!callerSignal?.aborted) onFrame(frame);
+        },
+        {
+          ...options,
+          onOverlayMetadata: options?.onOverlayMetadata
+            ? (overlay) => {
+                if (!callerSignal?.aborted) options.onOverlayMetadata?.(overlay);
+              }
+            : undefined,
+          onOverlayV2Metadata: options?.onOverlayV2Metadata
+            ? (overlay) => {
+                if (!callerSignal?.aborted) options.onOverlayV2Metadata?.(overlay);
+              }
+            : undefined,
+          signal: callerSignal,
+        },
       );
+      if (callerSignal?.aborted)
+        throw new ApiError('cancelled', 'Camera video stream request cancelled.');
     } finally {
       if (timeoutTimer) {
         clearTimeout(timeoutTimer);
       }
-      if (callerSignal) {
+      if (abortListenerAttached && callerSignal) {
         callerSignal.removeEventListener('abort', abortHandler);
       }
+      if (!connectionController.signal.aborted) {
+        connectionController.abort();
+      }
+      if (!streamConsumed && response?.body && !response.body.locked) {
+        await response.body.cancel().catch(() => undefined);
+      }
     }
-
-    if (callerSignal?.aborted)
-      throw new ApiError('cancelled', 'Camera video stream request cancelled.');
-    if (connectionController.signal.aborted)
-      throw new ApiError(
-        'timeout',
-        `Initial connection to video stream timed out after ${timeoutMs}ms.`,
-      );
-    if (!this.session && response.status === 401 && sessionScopes.length > 0)
-      dispatchSessionExpired(sessionScopes);
-    if (!response.ok) {
-      // Healthy streams have no body deadline. Error bodies are finite JSON,
-      // bounded separately, and remain cancellable after headers arrive.
-      return this.runRequest(
-        { signal: callerSignal, ...(timeoutMs > 0 ? { timeoutMs } : {}) },
-        (signal) => this.responseError(response, signal, 16_000),
-      );
-    }
-
-    // Verify response content-type is application/x-ndjson
-    const contentType =
-      response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
-    if (contentType !== 'application/x-ndjson') {
-      await response.body?.cancel().catch(() => undefined);
-      throw new ApiError(
-        'invalid-response',
-        `Expected application/x-ndjson stream response, received: '${contentType}'.`,
-      );
-    }
-
-    if (!response.body) {
-      throw new ApiError(
-        'invalid-response',
-        'Backend returned an empty response body for video stream.',
-      );
-    }
-
-    await processCameraMediaNdjsonStream(
-      response.body,
-      (frame) => {
-        if (!callerSignal?.aborted) onFrame(frame);
-      },
-      {
-        ...options,
-        onOverlayMetadata: options?.onOverlayMetadata
-          ? (overlay) => {
-              if (!callerSignal?.aborted) options.onOverlayMetadata?.(overlay);
-            }
-          : undefined,
-        onOverlayV2Metadata: options?.onOverlayV2Metadata
-          ? (overlay) => {
-              if (!callerSignal?.aborted) options.onOverlayV2Metadata?.(overlay);
-            }
-          : undefined,
-        signal: callerSignal,
-      },
-    );
-    if (callerSignal?.aborted)
-      throw new ApiError('cancelled', 'Camera video stream request cancelled.');
   }
 
   async readRecordedCameraVideo(
@@ -4090,13 +4312,92 @@ export class SmartSiteManagementClient {
     );
   }
 
+  initializePpePolicyV21(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    input: InitializeCameraPpePolicyCommandV21,
+    options?: RequestOptions,
+  ) {
+    return this.writePpePolicy(
+      token,
+      siteId,
+      cameraId,
+      'POST',
+      '/v21/initialize',
+      parseInitializeCameraPpePolicyCommandV21(input),
+      options,
+    );
+  }
+
+  updateCameraPpePolicyV21(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    input: CameraPpePolicyChangeCommandV21,
+    options?: RequestOptions,
+  ) {
+    return this.writePpePolicy(
+      token,
+      siteId,
+      cameraId,
+      'PATCH',
+      '/v21',
+      parseCameraPpePolicyChangeCommandV21(input),
+      options,
+    );
+  }
+
+  updateRegionPpePolicyV21(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    regionId: string,
+    input: RegionPpePolicyChangeCommandV21,
+    options?: RequestOptions,
+  ) {
+    return this.writePpePolicy(
+      token,
+      siteId,
+      cameraId,
+      'PATCH',
+      `/v21/regions/${pathId(regionId)}`,
+      parseRegionPpePolicyChangeCommandV21(input),
+      options,
+    );
+  }
+
+  activateRegionWithPpePolicyV21(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    regionId: string,
+    input: RegionPpePolicyChangeCommandV21,
+    options?: RequestOptions,
+  ) {
+    return this.writePpePolicy(
+      token,
+      siteId,
+      cameraId,
+      'POST',
+      `/v21/regions/${pathId(regionId)}/activate`,
+      parseRegionPpePolicyChangeCommandV21(input),
+      options,
+    );
+  }
+
   private async writePpePolicy(
     token: string,
     siteId: string,
     cameraId: string,
     method: 'POST' | 'PATCH',
     suffix: string,
-    command: RegionPpePolicyChangeCommand | InitializeCameraPpePolicyCommand | null,
+    command:
+      | RegionPpePolicyChangeCommand
+      | InitializeCameraPpePolicyCommand
+      | RegionPpePolicyChangeCommandV21
+      | InitializeCameraPpePolicyCommandV21
+      | null,
     options?: RequestOptions,
   ): Promise<PpePolicySaveReceipt> {
     if (!command || command.expectedConfigurationVersion >= Number.MAX_SAFE_INTEGER) {
@@ -4158,6 +4459,47 @@ export class SmartSiteManagementClient {
       regionId === null
         ? parseCameraPpePolicy(result?.policy)
         : parseRegionPpePolicy(result?.policy);
+    if (
+      !result ||
+      result.cameraId !== cameraId.toLowerCase() ||
+      result.regionId !== (regionId?.toLowerCase() ?? null) ||
+      !Number.isSafeInteger(result.configurationVersion) ||
+      result.configurationVersion < 1 ||
+      (result.policy === null
+        ? result.savedRevision !== null
+        : !policy ||
+          result.savedRevision === null ||
+          !Number.isSafeInteger(result.savedRevision) ||
+          result.savedRevision < 1 ||
+          result.savedRevision > result.configurationVersion)
+    ) {
+      throw new ApiError('invalid-response', 'Backend returned invalid saved PPE policy.');
+    }
+    return { ...result, policy };
+  }
+
+  async readSavedPpePolicyV21(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    regionId: string | null = null,
+    requestOptions?: RequestOptions,
+  ): Promise<SavedPpePolicyV21> {
+    const suffix = regionId === null ? '' : `/regions/${pathId(regionId)}`;
+    const result = await this.request<SavedPpePolicyV21 | null>(
+      'GET',
+      `/sites/${pathId(siteId)}/cameras/${pathId(cameraId)}/ppe-policy/v21${suffix}`,
+      token,
+      undefined,
+      undefined,
+      requestOptions,
+      { cache: 'no-store', redirect: 'error' },
+      65536,
+    );
+    const policy =
+      regionId === null
+        ? parseCameraPpePolicyV21(result?.policy)
+        : parseRegionPpePolicyV21(result?.policy);
     if (
       !result ||
       result.cameraId !== cameraId.toLowerCase() ||
@@ -4769,6 +5111,11 @@ import {
   resolveStreamOverlayMetadataVersion,
   type CameraVideoStreamOptions,
 } from './camera-media-stream';
+import {
+  buildCameraPreviewWebSocketAuthenticationPayload,
+  buildCameraPreviewWebSocketUrl,
+  openCameraPreviewWebSocketStream,
+} from './camera-preview-websocket-stream';
 import {
   parseCameraPreviewResponse,
   type CameraMediaFrame,

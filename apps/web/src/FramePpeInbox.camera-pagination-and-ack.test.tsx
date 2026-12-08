@@ -271,7 +271,8 @@ describe('FramePpeInbox server-side cameraId pagination & per-case revision ACK'
     );
 
     // 1. Acknowledge ONLY Person 1's case revision
-    const markCase1Btn = within(row1).getByTestId('frame-subject-mark-read-1');
+    const markCase1Btn = within(row1).getByTestId<HTMLButtonElement>('frame-subject-mark-read-1');
+    await waitFor(() => expect(markCase1Btn.disabled).toBe(false));
     fireEvent.click(markCase1Btn);
 
     await waitFor(() => expect(api.readSafetyEpisodeInbox).toHaveBeenCalledTimes(1));
@@ -288,8 +289,10 @@ describe('FramePpeInbox server-side cameraId pagination & per-case revision ACK'
     expect(
       within(screen.getByTestId('frame-subject-row-1')).queryByTestId('frame-subject-mark-read-1'),
     ).toBeNull();
-    expect(within(screen.getByTestId('frame-subject-row-2')).getByText('Unread')).toBeTruthy();
-    expect(within(screen.getByTestId('frame-subject-row-3')).getByText('Unread')).toBeTruthy();
+    for (const n of [2, 3]) {
+      fireEvent.click(screen.getByRole('button', { name: `Person ${n}` }));
+      expect(within(screen.getByTestId(`frame-subject-row-${n}`)).getByText('Unread')).toBeTruthy();
+    }
 
     // 2. Frame-level "Mark frame as read" acknowledges ONLY remaining unread Cases 2 & 3
     api.readSafetyEpisodeInbox.mockClear();

@@ -18,6 +18,49 @@ function createOwnershipUncertainError(): Error {
   return error;
 }
 
+test('real supervisor preserves a session generation beyond 120 seconds and replaces expired legacy owners', async (t) => {
+  let now = Date.parse('2026-12-06T00:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  for (const ttl of [120_000, 28_620_000]) {
+    const starts: string[] = [];
+    const retired: string[] = [];
+    const previous: Array<string | undefined> = [];
+    let issued = 0;
+    const supervisor = new BrowserWorkerSupervisor(
+      {
+        findLease: async () => 'same-capture',
+        claimReader: async () => true,
+        issue: async (leaseId, _secret, previousGenerationId) => {
+          previous.push(previousGenerationId);
+          return {
+            workerGenerationId: `generation-${++issued}`,
+            streamSessionId: leaseId,
+            secret: 'synthetic-event-credential',
+            expiresAt: new Date(now + ttl).toISOString(),
+          };
+        },
+        retire: async (generationId) => {
+          retired.push(generationId);
+        },
+        launch: async (_reader, generation) => {
+          starts.push(generation.workerGenerationId);
+          return { exited: new Promise(() => {}), stop: async () => {} };
+        },
+      },
+      Infinity,
+      undefined,
+      () => now,
+    );
+    await supervisor.reconcile();
+    now += 121_000;
+    await supervisor.reconcile();
+    assert.equal(starts.length, ttl === 120_000 ? 2 : 1);
+    assert.deepEqual(previous, ttl === 120_000 ? [undefined, 'generation-1'] : [undefined]);
+    assert.deepEqual(retired, ttl === 120_000 ? ['generation-1'] : []);
+    await supervisor.close();
+  }
+});
+
 test('supervisor renews the reader and stops the old child before issuing for another lease', async () => {
   const calls: string[] = [];
   let lease: string | null = null;
@@ -438,7 +481,7 @@ test('initialRetiredGenerationId is used and consumed once on first issue attemp
           if (sql.includes('to_regclass')) return [{ installed: false }];
           if (sql.includes('SELECT clock_timestamp() AS now')) return [{ now: new Date() }];
           if (sql.includes('FROM camera_browser_uplink_frame')) {
-            return [{ leaseId: currentLease }];
+            return [{ leaseId: currentLease, ownerExpiresAt: new Date(Date.now() + 86_400_000) }];
           }
           if (sql.includes('INSERT INTO camera_worker_generation')) {
             generationRecord = {
@@ -780,7 +823,8 @@ test('createBrowserWorkerSupervisor validates and propagates optional hostId to 
             }
             if (sql.includes('to_regclass')) return [{ installed: false }];
             if (sql.includes('SELECT clock_timestamp() AS now')) return [{ now: new Date() }];
-            if (sql.includes('FROM camera_browser_uplink_frame')) return [{ leaseId }];
+            if (sql.includes('FROM camera_browser_uplink_frame'))
+              return [{ leaseId, ownerExpiresAt: new Date(Date.now() + 86_400_000) }];
             if (sql.includes('INSERT INTO camera_worker_generation')) {
               insertedParams.push(params ?? []);
               return [];
@@ -1037,4 +1081,111 @@ test('transient renewal DB errors do not kill healthy active child within existi
   assert.equal(calls.filter((c) => c === 'stop').length, 2);
   assert.equal(calls.filter((c) => c === 'retire:gen-1').length, 2);
   assert.equal(supervisor.ownershipPhase, 'BEFORE_ISSUE');
+});
+
+test('separate renewal lookup keeps active generation past grantDeadline when initial fresh lookup returns null (>2s), stops immediately on null renewal, and never issues on stale replacement', async () => {
+  let monoNow = 1_000;
+  let freshLease: string | null = 'lease-1';
+  let renewableMode: 'MATCH' | 'NULL' | 'THROW' = 'MATCH';
+  let claimOk = true;
+  const calls: string[] = [];
+  let issued = 0;
+
+  const supervisor = new BrowserWorkerSupervisor(
+    {
+      findLease: async () => {
+        calls.push(`findFresh:${freshLease ?? 'null'}`);
+        return freshLease;
+      },
+      findRenewableLease: async (leaseId, secret) => {
+        assert.match(secret, /^[A-Za-z0-9_-]{43}$/);
+        calls.push(`findRenewable:${leaseId}:${renewableMode}`);
+        if (renewableMode === 'THROW') throw new Error('transient renewal lookup failure');
+        return renewableMode === 'MATCH' ? leaseId : null;
+      },
+      claimReader: async (leaseId) => {
+        calls.push(`claim:${leaseId}:${claimOk}`);
+        return claimOk;
+      },
+      issue: async (leaseId) => {
+        const generationId = `gen-${++issued}`;
+        calls.push(`issue:${leaseId}:${generationId}`);
+        return {
+          workerGenerationId: generationId,
+          streamSessionId: leaseId,
+          secret: 'synthetic-event-credential',
+          expiresAt: new Date(Date.now() + 120_000).toISOString(),
+        };
+      },
+      retire: async (generationId) => {
+        calls.push(`retire:${generationId}`);
+      },
+      launch: async (_reader, generation) => {
+        calls.push(`launch:${generation.workerGenerationId}`);
+        return {
+          exited: new Promise(() => {}),
+          stop: async () => {
+            calls.push(`stop:${generation.workerGenerationId}`);
+          },
+        };
+      },
+    },
+    5,
+    undefined,
+    () => monoNow,
+  );
+
+  // 1. Initial issuance uses findLease (fresh <2s) -> grantDeadline = 11_000.
+  await supervisor.reconcile();
+  assert.equal(supervisor.ownershipPhase, 'ACTIVE');
+  assert.deepEqual(calls.slice(0, 4), [
+    'findFresh:lease-1',
+    'claim:lease-1:true',
+    'issue:lease-1:gen-1',
+    'launch:gen-1',
+  ]);
+
+  // 2. Fresh lookup returns null (>2s metadata age) across multiple polls past original 11_000 grantDeadline:
+  // supervisor uses findRenewableLease, refreshes grantDeadline each time, and never calls findLease or stops.
+  freshLease = null;
+  for (const t of [4_000, 8_000, 12_000, 15_000]) {
+    monoNow = t;
+    await supervisor.reconcile();
+    assert.equal(supervisor.ownershipPhase, 'ACTIVE');
+  }
+  assert.equal(calls.filter((c) => c.startsWith('findFresh:')).length, 1);
+  assert.equal(calls.filter((c) => c.startsWith('stop:')).length, 0);
+
+  // 3. Transient findRenewableLease error stays alive within current grantDeadline (25_000) without extending TTL.
+  renewableMode = 'THROW';
+  monoNow = 20_000;
+  await supervisor.reconcile();
+  assert.equal(supervisor.ownershipPhase, 'ACTIVE');
+  assert.equal(calls.filter((c) => c.startsWith('stop:')).length, 0);
+
+  // 4. Deterministic null from findRenewableLease (revoked/expired/lease switch) stops IMMEDIATELY even inside TTL,
+  // and does NOT issue when findLease returns null (stale replacement).
+  renewableMode = 'NULL';
+  monoNow = 21_000;
+  await supervisor.reconcile();
+  assert.equal(supervisor.ownershipPhase, 'BEFORE_ISSUE');
+  assert.equal(calls.filter((c) => c === 'stop:gen-1').length, 1);
+  assert.equal(calls.filter((c) => c === 'retire:gen-1').length, 1);
+  assert.equal(calls.at(-1), 'findFresh:null');
+  assert.equal(issued, 1);
+
+  // 5. Once a fresh replacement lease appears, initial lookup issues gen-2; persistent throw past TTL retires gen-2.
+  freshLease = 'lease-2';
+  renewableMode = 'MATCH';
+  claimOk = true;
+  await supervisor.reconcile();
+  assert.equal(supervisor.ownershipPhase, 'ACTIVE');
+  assert.equal(issued, 2);
+
+  renewableMode = 'THROW';
+  monoNow = 31_000;
+  await supervisor.reconcile();
+  assert.equal(supervisor.ownershipPhase, 'BEFORE_ISSUE');
+  assert.equal(calls.filter((c) => c === 'stop:gen-2').length, 1);
+  assert.equal(calls.filter((c) => c === 'retire:gen-2').length, 1);
 });

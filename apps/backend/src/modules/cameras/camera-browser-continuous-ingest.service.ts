@@ -17,6 +17,8 @@ import {
   BROWSER_CAMERA_CONTINUOUS_MAX_HEADER_BYTES,
   BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT,
   BROWSER_CAMERA_CONTINUOUS_MIN_INTERVAL_MS,
+  BROWSER_CAMERA_CONTINUOUS_REAUTH_SUBPROTOCOL,
+  BROWSER_CAMERA_CONTINUOUS_REAUTH_MIN_INTERVAL_MS,
   BROWSER_CAMERA_CONTINUOUS_TARGET_INTERVAL_MS,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_HEIGHT,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_WIDTH,
@@ -26,6 +28,7 @@ import {
   isFreshBrowserUplinkTimestamp,
   isJpegPayload,
   parseBrowserContinuousAuthMessage,
+  parseBrowserContinuousReauthMessage,
   parseBrowserContinuousServerMessage,
   type BrowserCameraContinuousErrorCode,
 } from '@smartsite/contracts/browser-camera-uplink';
@@ -35,6 +38,7 @@ import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import type { BackendEnvironment } from '../../config/environment.js';
 import { CameraStatus } from '../../database/entities/enums.js';
 import { UserRole } from '../../database/entities/user.entity.js';
+import { AccessTokenExpiredException } from '../auth/auth-token.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { CameraConfigurationService } from './camera-configuration.service.js';
 import {
@@ -51,6 +55,11 @@ export const CAMERA_CONTINUOUS_INGEST_SLEEP = Symbol('CAMERA_CONTINUOUS_INGEST_S
 
 export type UpstreamWsFactory = (url: string, headers: Record<string, string>) => WebSocket;
 export type ContinuousIngestSleep = (ms: number, signal: AbortSignal) => Promise<void>;
+export type DelegatedUpgradeHandler = (
+  request: IncomingMessage,
+  socket: Duplex,
+  head: Buffer,
+) => boolean;
 
 function defaultAbortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   if (ms <= 0 || signal.aborted) {
@@ -209,6 +218,12 @@ function isUnauthorizedAuthError(err: unknown): boolean {
   return false;
 }
 
+function classifySessionRecheckError(error: unknown): BrowserCameraContinuousErrorCode {
+  if (error instanceof AccessTokenExpiredException) return 'UNAUTHORIZED';
+  if (error instanceof Error && error.message === 'FORBIDDEN') return 'FORBIDDEN';
+  return isUnauthorizedAuthError(error) ? 'REVOKED' : 'UNAVAILABLE';
+}
+
 function safeTerminateSocket(socket: WebSocket | null): void {
   if (!socket) return;
   socket.on('error', () => {
@@ -252,6 +267,10 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
     noServer: true,
     maxPayload: BROWSER_CAMERA_CONTINUOUS_MAX_BINARY_MESSAGE_BYTES,
     perMessageDeflate: false,
+    handleProtocols: (protocols) =>
+      protocols.has(BROWSER_CAMERA_CONTINUOUS_REAUTH_SUBPROTOCOL)
+        ? BROWSER_CAMERA_CONTINUOUS_REAUTH_SUBPROTOCOL
+        : false,
   });
   private readonly activeByCamera = new Map<string, () => void>();
   private readonly pendingSessions = new Set<() => void>();
@@ -283,9 +302,12 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
     private readonly sleep: ContinuousIngestSleep = defaultAbortableSleep,
   ) {}
 
-  attachToServer(server: HttpServer): void {
+  attachToServer(server: HttpServer, delegatedUpgrade?: DelegatedUpgradeHandler): void {
     if (this.attachedServers.has(server)) return;
     const listener = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+      if (delegatedUpgrade?.(request, socket, head) === true) {
+        return;
+      }
       this.handleUpgrade(server, request, socket, head);
     };
     this.attachedServers.set(server, listener);
@@ -368,8 +390,25 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
     }
 
     const cameraKey = `${siteId}:${cameraId}`;
+    const offeredProtocols = request.headers['sec-websocket-protocol'];
+    if (
+      offeredProtocols !== undefined &&
+      (typeof offeredProtocols !== 'string' ||
+        !offeredProtocols
+          .split(',')
+          .some((value) => value.trim() === BROWSER_CAMERA_CONTINUOUS_REAUTH_SUBPROTOCOL))
+    ) {
+      rejectUpgrade(socket, 400, 'Bad Request');
+      return;
+    }
     this.wss.handleUpgrade(request, socket, head, (client) => {
-      this.startSession(client, { siteId, cameraId, leaseId, cameraKey });
+      this.startSession(client, {
+        siteId,
+        cameraId,
+        leaseId,
+        cameraKey,
+        supportsReauth: client.protocol === BROWSER_CAMERA_CONTINUOUS_REAUTH_SUBPROTOCOL,
+      });
     });
   }
 
@@ -598,7 +637,13 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
 
   private startSession(
     client: WebSocket,
-    scope: { siteId: string; cameraId: string; leaseId: string; cameraKey: string },
+    scope: {
+      siteId: string;
+      cameraId: string;
+      leaseId: string;
+      cameraKey: string;
+      supportsReauth: boolean;
+    },
   ): void {
     let handshakeState: 'AWAITING_AUTH' | 'AUTHENTICATING' | 'READY' | 'CLOSED' = 'AWAITING_AUTH';
     let inFlightCount = 0;
@@ -621,6 +666,9 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
       cleanup: () => void;
     }> = [];
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    let reauthTimer: ReturnType<typeof setTimeout> | null = null;
+    let reauthInFlight = false;
+    let lastReauthAttemptAt: number | null = null;
 
     const isClosed = () => handshakeState === 'CLOSED';
 
@@ -646,6 +694,10 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
       if (idleTimer) {
         clearTimeout(idleTimer);
         idleTimer = null;
+      }
+      if (reauthTimer) {
+        clearTimeout(reauthTimer);
+        reauthTimer = null;
       }
       if (activePacingControllers.size > 0) {
         const controllers = [...activePacingControllers];
@@ -824,13 +876,10 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
         try {
           postPrincipal = await this.authorizeSiteManager(authMsg.token, scope.siteId);
         } catch (err) {
-          const code: BrowserCameraContinuousErrorCode =
-            err instanceof Error && err.message === 'FORBIDDEN'
-              ? 'FORBIDDEN'
-              : isUnauthorizedAuthError(err)
-                ? 'REVOKED'
-                : 'UNAVAILABLE';
-          failAndClose(code, 'Session revoked during continuous ingest handshake');
+          failAndClose(
+            classifySessionRecheckError(err),
+            'Session recheck failed during continuous ingest handshake',
+          );
           return;
         }
         if (isClosed() || upstreamFailedEarly || upstreamSocket.readyState !== WebSocket.OPEN) {
@@ -921,6 +970,7 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
           maxFrameBytes: BROWSER_CAMERA_CONTINUOUS_MAX_FRAME_BYTES,
           targetIntervalMs: BROWSER_CAMERA_CONTINUOUS_TARGET_INTERVAL_MS,
           maxInFlight: BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT,
+          ...(scope.supportsReauth ? { supportsReauth: true } : {}),
         });
       } catch {
         if (!isClosed()) {
@@ -1257,19 +1307,138 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
         }
       } catch (err) {
         if (!isClosed()) {
-          const code: BrowserCameraContinuousErrorCode =
-            err instanceof Error && err.message === 'FORBIDDEN'
-              ? 'FORBIDDEN'
-              : err instanceof Error && err.message === 'ACK_TIMEOUT'
-                ? 'CONTINUOUS_INGEST_UNAVAILABLE'
-                : isUnauthorizedAuthError(err)
-                  ? 'REVOKED'
-                  : 'UNAVAILABLE';
+          const code =
+            err instanceof Error && err.message === 'ACK_TIMEOUT'
+              ? 'CONTINUOUS_INGEST_UNAVAILABLE'
+              : classifySessionRecheckError(err);
           failAndClose(code, 'Continuous ingest frame verification failed');
         }
       } finally {
         finishSendGate();
         inFlightCount = Math.max(0, inFlightCount - 1);
+      }
+    };
+
+    const handleReauthMessage = async (raw: RawData) => {
+      if (!scope.supportsReauth) {
+        failAndClose('INVALID_FRAME', 'Continuous ingest credential renewal was not negotiated');
+        return;
+      }
+      let message: ReturnType<typeof parseBrowserContinuousReauthMessage>;
+      try {
+        message = parseBrowserContinuousReauthMessage(rawDataToBuffer(raw));
+      } catch {
+        failAndClose('INVALID_FRAME', 'Invalid continuous ingest credential renewal');
+        return;
+      }
+      const nowMs = this.clock();
+      if (
+        reauthInFlight ||
+        (lastReauthAttemptAt !== null &&
+          nowMs >= lastReauthAttemptAt &&
+          nowMs - lastReauthAttemptAt < BROWSER_CAMERA_CONTINUOUS_REAUTH_MIN_INTERVAL_MS)
+      ) {
+        failAndClose(
+          'RATE_LIMITED',
+          'Continuous ingest credential renewal is already pending or too frequent',
+        );
+        return;
+      }
+      reauthInFlight = true;
+      lastReauthAttemptAt = nowMs;
+      reauthTimer = setTimeout(() => {
+        failAndClose('UNAVAILABLE', 'Continuous ingest credential renewal timed out');
+      }, AUTH_HANDSHAKE_TIMEOUT_MS);
+
+      // Renewal changes only the credential used by the existing frame checks.
+      // It must never transfer a camera lease to another user or login session.
+      const verifyOwnerAndSource = async (): Promise<boolean> => {
+        const principal = await this.authorizeSiteManager(message.token, scope.siteId);
+        if (isClosed()) return false;
+        if (principal.userId !== ownerUserId || principal.sessionId !== ownerSessionId) {
+          failAndClose('REVOKED', 'Session binding changed during credential renewal');
+          return false;
+        }
+        const source = assignedSource;
+        if (!source || !upstream || upstream.readyState !== WebSocket.OPEN) {
+          failAndClose('CONTINUOUS_INGEST_UNAVAILABLE', 'Assigned AI ingest host closed stream');
+          return false;
+        }
+        const [cameraResult, leaseResult, sourceResult] = await Promise.allSettled([
+          this.requireScopedCamera(scope.siteId, scope.cameraId),
+          this.verifyLeaseReadOnly(
+            scope.siteId,
+            scope.cameraId,
+            scope.leaseId,
+            ownerUserId,
+            ownerSessionId,
+            this.clock(),
+          ),
+          isCameraUpstreamSourceCurrent(
+            this.config,
+            this.database,
+            scope.siteId,
+            scope.cameraId,
+            cameraExternalId,
+            source,
+          ),
+        ]);
+        if (isClosed()) return false;
+        if (cameraResult.status !== 'fulfilled') {
+          failAndClose('UNAVAILABLE', 'Camera scope changed during credential renewal');
+          return false;
+        }
+        if (cameraResult.value.externalId !== cameraExternalId) {
+          failAndClose('REVOKED', 'Camera identity changed during credential renewal');
+          return false;
+        }
+        if (leaseResult.status === 'rejected') {
+          failAndClose('UNAVAILABLE', 'Lease verification failed during credential renewal');
+          return false;
+        }
+        if (!leaseResult.value) {
+          failAndClose('LEASE_EXPIRED', 'Browser capture lease expired during credential renewal');
+          return false;
+        }
+        if (sourceResult.status !== 'fulfilled' || !sourceResult.value) {
+          failAndClose(
+            'CONTINUOUS_INGEST_UNAVAILABLE',
+            'Assigned AI worker generation changed during credential renewal',
+          );
+          return false;
+        }
+        return true;
+      };
+      try {
+        if (!(await verifyOwnerAndSource()) || !(await verifyOwnerAndSource())) return;
+        if (isClosed()) return;
+        if (
+          !upstream ||
+          upstream.readyState !== WebSocket.OPEN ||
+          this.activeByCamera.get(scope.cameraKey) !== closeAll
+        ) {
+          failAndClose(
+            'CONTINUOUS_INGEST_UNAVAILABLE',
+            'Assigned AI ingest owner changed during credential renewal',
+          );
+          return;
+        }
+        token = message.token;
+        sendJson(client, {
+          type: 'reauth_ack',
+          v: BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
+          requestId: message.requestId,
+        });
+      } catch (error) {
+        if (!isClosed())
+          failAndClose(
+            classifySessionRecheckError(error),
+            'Continuous ingest credential renewal failed',
+          );
+      } finally {
+        if (reauthTimer) clearTimeout(reauthTimer);
+        reauthTimer = null;
+        reauthInFlight = false;
       }
     };
 
@@ -1279,6 +1448,8 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
         void handleAuthMessage(raw, isBinary);
       } else if (handshakeState === 'AUTHENTICATING') {
         failAndClose('UNAUTHORIZED', 'Unexpected message received during authentication handshake');
+      } else if (!isBinary) {
+        void handleReauthMessage(raw);
       } else {
         void handleBinaryFrame(raw, isBinary);
       }

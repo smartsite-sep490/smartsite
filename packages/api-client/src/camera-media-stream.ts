@@ -19,11 +19,38 @@ const MAX_RETAINED_RAW_IDENTITIES = 64;
 const RFC3339_TIMESTAMP =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-](\d{2}):(\d{2}))$/;
 
+class StalePacketError extends ApiError {
+  constructor(message: string) {
+    super('invalid-response', message);
+    this.name = 'StalePacketError';
+  }
+}
+
+export type CameraVideoStreamTransport = 'http' | 'websocket';
+
+export interface CameraPreviewWebSocketLike {
+  readonly readyState: number;
+  binaryType: string;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(type: string, listener: (event: unknown) => void): void;
+  removeEventListener(type: string, listener: (event: unknown) => void): void;
+}
+
+export type CameraPreviewWebSocketFactory = (url: string) => CameraPreviewWebSocketLike;
+
 export interface CameraVideoStreamOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
   expectedCameraExternalId?: string;
   now?: () => number;
+  /**
+   * Transport selection for live camera streams.
+   * Defaults to `'http'` for backward compatibility.
+   */
+  transport?: CameraVideoStreamTransport;
+  /** Optional native WebSocket factory injection for deterministic unit tests. */
+  webSocketFactory?: CameraPreviewWebSocketFactory;
   /**
    * Explicit opt-in overlay metadata version (`1` or `2`).
    * Omit (`undefined`) to preserve legacy raw-only `media-frame` behavior.
@@ -141,7 +168,7 @@ function validateCommonScopeAndFreshness(
   const currentTime = options?.now ? options.now() : Date.now();
   const ageMs = currentTime - capturedMs;
   if (ageMs >= 2000) {
-    throw new ApiError('invalid-response', `${label} is stale (${ageMs}ms old >= 2000ms limit).`);
+    throw new StalePacketError(`${label} is stale (${ageMs}ms old >= 2000ms limit).`);
   }
   const futureMs = capturedMs - currentTime;
   if (futureMs > 1000) {
@@ -341,6 +368,9 @@ function isAsciiHorizontalWhitespace(bytes: Uint8Array): boolean {
  * Streams and parses an NDJSON response from an incoming ReadableStream of Uint8Array chunks.
  * Handles split multi-byte UTF-8 sequences and lines split across chunk boundaries.
  * Enforces line byte ceilings, canonical contract validation, and opt-in pixel-free overlay gating.
+ * Structurally valid, expected-camera expired packets (age >= 2000ms) are discarded without invoking
+ * callbacks or advancing stream state; scope, schema, malformed, future, and fresh ordering failures
+ * remain fatal.
  * Cancels the reader and cleans up event listeners in finally.
  * Drops incomplete trailing JSON on graceful stream termination (does not publish partial unterminated JSON).
  */
@@ -432,11 +462,20 @@ export async function processCameraMediaNdjsonStream(
       );
     }
 
+    const packetNow = options?.now ? options.now() : Date.now();
+    const fixedNow = () => packetNow;
+
     if (packet.type === 'overlay-metadata') {
-      const validatedOverlay = validateCameraOverlayMetadataEnvelope(packet, validationState, {
-        expectedCameraExternalId: options?.expectedCameraExternalId,
-        now: options?.now,
-      });
+      let validatedOverlay: CameraOverlayMetadataFrame | CameraOverlayV2Frame;
+      try {
+        validatedOverlay = validateCameraOverlayMetadataEnvelope(packet, validationState, {
+          expectedCameraExternalId: options?.expectedCameraExternalId,
+          now: fixedNow,
+        });
+      } catch (err) {
+        if (err instanceof StalePacketError) return;
+        throw err;
+      }
       if (!options?.signal?.aborted) {
         if (validatedOverlay.overlayVersion === 2) options?.onOverlayV2Metadata?.(validatedOverlay);
         else options?.onOverlayMetadata?.(validatedOverlay);
@@ -444,7 +483,18 @@ export async function processCameraMediaNdjsonStream(
       return;
     }
 
+    let sessionToRetire: string | null = null;
     if (optedInVersion === 2) {
+      let preflight: { epochMicros: bigint };
+      try {
+        preflight = validateCommonScopeAndFreshness(packet, validationState, 'Camera media frame', {
+          expectedCameraExternalId: options?.expectedCameraExternalId,
+          now: fixedNow,
+        });
+      } catch (err) {
+        if (err instanceof StalePacketError) return;
+        throw err;
+      }
       const incomingSession = packet.sessionId.toLowerCase();
       const currentSession = validationState.currentSessionId?.toLowerCase();
       if (retiredV2Sessions.has(incomingSession)) {
@@ -453,20 +503,28 @@ export async function processCameraMediaNdjsonStream(
       if (currentSession && incomingSession !== currentSession) {
         if (retiredV2Sessions.size >= 1024)
           throw new ApiError('invalid-response', 'Camera stream session limit exceeded.');
-        retiredV2Sessions.add(currentSession);
+        sessionToRetire = currentSession;
       } else if (
         currentSession &&
         validationState.lastCapturedAtMicros != null &&
-        parseTimestampEpoch(packet.capturedAt, 'Camera media frame').epochMicros <
-          validationState.lastCapturedAtMicros
+        preflight.epochMicros < validationState.lastCapturedAtMicros
       ) {
         throw new ApiError('invalid-response', 'Camera media capture time regressed.');
       }
     }
-    const validatedFrame = validateCameraMediaFrameEnvelope(packet, validationState, {
-      expectedCameraExternalId: options?.expectedCameraExternalId,
-      now: options?.now,
-    });
+    let validatedFrame: CameraMediaFrame;
+    try {
+      validatedFrame = validateCameraMediaFrameEnvelope(packet, validationState, {
+        expectedCameraExternalId: options?.expectedCameraExternalId,
+        now: fixedNow,
+      });
+    } catch (err) {
+      if (err instanceof StalePacketError) return;
+      throw err;
+    }
+    if (sessionToRetire !== null) {
+      retiredV2Sessions.add(sessionToRetire);
+    }
     if (!options?.signal?.aborted) {
       onFrame(validatedFrame);
     }

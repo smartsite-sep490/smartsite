@@ -2,7 +2,10 @@ import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import type { BackendEnvironment } from '../../config/environment.js';
-import { includesCameraPpeProfile } from '../../database/migration-profile-names.js';
+import {
+  includesCameraPpeProfile,
+  includesMaskPolicyProfile,
+} from '../../database/migration-profile-names.js';
 
 /** Readiness of the explicit combined profile; not a policy adoption or permission decision. */
 @Injectable()
@@ -57,6 +60,22 @@ export class CameraPpePolicyRuntime implements OnModuleInit {
         [schema],
       );
       if (state?.ready !== true) throw new Error();
+      if (
+        includesMaskPolicyProfile(
+          this.config.get('SMARTSITE_DB_MIGRATION_PROFILE', { infer: true }),
+        )
+      ) {
+        const [mask] = await this.db.query(
+          `SELECT EXISTS(SELECT 1 FROM "${schema}"."${migrations}"
+             WHERE "timestamp"=1795046400017 AND "name"='MaskPolicyStorage1795046400017')
+           AND EXISTS(SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid=c.conrelid
+             JOIN pg_namespace n ON n.oid=r.relnamespace
+             WHERE n.nspname=$1 AND r.relname='ai_observation_event'
+             AND c.conname='chk_v18_requires_tracked_route' AND c.convalidated) AS ready`,
+          [schema],
+        );
+        if (mask?.ready !== true) throw new Error();
+      }
     } catch {
       throw new Error('Camera PPE database profile is unavailable');
     }

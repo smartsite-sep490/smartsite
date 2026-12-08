@@ -23,6 +23,7 @@ export interface SafetyAlertEvidencePanelProps {
   alertId: string;
   detection: SafetyAlertDetectionResponse;
   canReviewIdentity?: boolean;
+  autoPreview?: boolean;
 }
 
 export function SafetyAlertEvidencePanel({
@@ -34,20 +35,22 @@ export function SafetyAlertEvidencePanel({
   alertId,
   detection,
   canReviewIdentity = false,
+  autoPreview = false,
 }: SafetyAlertEvidencePanelProps) {
   useTranslation();
 
-  const [selectedEvidenceIndex, setSelectedEvidenceIndex] = useState<number | null>(null);
-
+  const [manualSelection, setManualSelection] = useState<number | null>();
   const evidenceList = detection.evidence ?? [];
-  const selectedItem =
-    selectedEvidenceIndex !== null
-      ? evidenceList.find((item) => item.index === selectedEvidenceIndex)
-      : null;
+  const preview = autoPreview
+    ? (evidenceList.find((item) => item.available && item.kind === 'FRAME') ??
+      evidenceList.find((item) => item.available))
+    : undefined;
+  const selectedEvidenceIndex =
+    manualSelection === undefined ? (preview?.index ?? null) : manualSelection;
+  const selectedItem = evidenceList.find((item) => item.index === selectedEvidenceIndex);
 
   const isSelectedAvailable = Boolean(selectedItem?.available);
 
-  // Fetch only when the user explicitly clicks an available evidence item
   const evidenceQuery = useQuery({
     queryKey: buildEvidenceQueryKey(
       apiUrl,
@@ -82,7 +85,7 @@ export function SafetyAlertEvidencePanel({
   });
 
   const handleToggle = (index: number) => {
-    setSelectedEvidenceIndex((current) => (current === index ? null : index));
+    setManualSelection(selectedEvidenceIndex === index ? null : index);
   };
 
   if (evidenceList.length === 0) {
@@ -211,7 +214,7 @@ export function SafetyAlertEvidencePanel({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setSelectedEvidenceIndex(null)}
+                  onClick={() => setManualSelection(null)}
                   className="font-semibold text-[#6B6B6B] hover:text-[#2F3437] cursor-pointer"
                 >
                   {tr('common.close_image')}

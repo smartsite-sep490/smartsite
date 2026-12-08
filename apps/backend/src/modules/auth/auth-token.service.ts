@@ -23,6 +23,8 @@ function hashSecret(secret: string): string {
   return createHash('sha256').update(secret, 'utf8').digest('hex');
 }
 
+export class AccessTokenExpiredException extends UnauthorizedException {}
+
 @Injectable()
 export class AuthTokenService {
   constructor(
@@ -73,7 +75,10 @@ export class AuthTokenService {
         issuedAt: new Date(claims.iat * 1000),
         expiresAt: new Date(claims.exp * 1000),
       };
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.name === 'TokenExpiredError') {
+        throw new AccessTokenExpiredException();
+      }
       throw new UnauthorizedException();
     }
   }

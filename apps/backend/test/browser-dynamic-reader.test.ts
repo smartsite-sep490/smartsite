@@ -122,10 +122,43 @@ test('findAssignableBrowserLease and claimBrowserFrameReader accept validated co
     ),
     true,
   );
+  assert.deepEqual(
+    await ok.service.findRenewableBrowserLease(
+      SITE_A.toUpperCase(),
+      CAMERA_DYNAMIC,
+      LEASE_ID,
+      SECRET,
+      'edge-browser-a',
+    ),
+    {
+      siteId: SITE_A,
+      cameraId: CAMERA_DYNAMIC,
+      cameraExternalId: 'cam-dynamic-01',
+      leaseId: LEASE_ID,
+    },
+  );
+  const renewStaticDenied = buildHarness({
+    allowedCameraIds: [],
+    previewSources: { 'cam-dynamic-01': 'http://127.0.0.1:62099' },
+  });
+  assert.equal(
+    await renewStaticDenied.service.findRenewableBrowserLease(
+      SITE_A,
+      CAMERA_DYNAMIC,
+      LEASE_ID,
+      SECRET,
+      'edge-browser-a',
+    ),
+    null,
+  );
 
   // Without hostId, non-static camera stays denied.
   const withoutHost = buildHarness({ allowedCameraIds: [] });
   assert.equal(await withoutHost.service.findAssignableBrowserLease(SITE_A, CAMERA_DYNAMIC), null);
+  assert.equal(
+    await withoutHost.service.findRenewableBrowserLease(SITE_A, CAMERA_DYNAMIC, LEASE_ID, SECRET),
+    null,
+  );
   assert.equal(
     await withoutHost.service.claimBrowserFrameReader(SITE_A, CAMERA_DYNAMIC, LEASE_ID, SECRET),
     false,
@@ -143,6 +176,16 @@ test('findAssignableBrowserLease and claimBrowserFrameReader accept validated co
       await explicitDenied.service.findAssignableBrowserLease(
         deniedArgs[1],
         deniedArgs[2],
+        deniedArgs[0],
+      ),
+      null,
+    );
+    assert.equal(
+      await explicitDenied.service.findRenewableBrowserLease(
+        deniedArgs[1],
+        deniedArgs[2],
+        LEASE_ID,
+        SECRET,
         deniedArgs[0],
       ),
       null,

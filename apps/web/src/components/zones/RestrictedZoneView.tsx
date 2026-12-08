@@ -23,6 +23,7 @@ import {
 import { ZoneMonitorEmptyState } from './ZoneMonitorEmptyState';
 import { Link, useInRouterContext, useSearchParams } from 'react-router-dom';
 import { buildCameraSelectionSearch } from '../cameras/camera-navigation';
+import { hasMonitorRoleAccess, useMonitorSessionIdentity } from '../cameras/monitor-session-scope';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, type LoginResponse } from '@smartsite/api-client';
 import {
@@ -159,19 +160,19 @@ function RestrictedZoneViewInner({
   const lifecycleGeneration = useRef(0);
 
   const [localSession, setSession] = useState<LoginResponse | null>(null);
-  const session = authenticatedSession ?? localSession;
+  const rawSession = authenticatedSession ?? localSession;
   const externalSession = authenticatedSession !== undefined;
   // Application navigation must never fall back to the standalone replay fixture.
   const linkedMonitoring = externalSession;
+  const {
+    scope: monitorScope,
+    resetting: isResettingSession,
+    effectiveSession: session,
+    managerExpired,
+  } = useMonitorSessionIdentity({ apiUrl, client, session: rawSession });
   const canRead =
     !externalSession ||
-    Boolean(
-      session?.user.isActive &&
-      !session.user.mustChangePassword &&
-      session.user.roleAssignments.some(
-        ({ role, siteId }) => siteId !== null && ['SITE_MANAGER', 'SAFETY_OFFICER'].includes(role),
-      ),
-    );
+    Boolean(!managerExpired && session?.accessToken.trim() && hasMonitorRoleAccess(session.user));
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -206,6 +207,14 @@ function RestrictedZoneViewInner({
   const [conflictMessage, setConflictMessage] = useState<string | null>(null);
   const [isDraftMode, setIsDraftMode] = useState(false);
   const [staleDraftInfo, setStaleDraftInfo] = useState<{ version: number } | null>(null);
+  if (isResettingSession) {
+    setRequestedSiteId(nextLinkedSiteId);
+    setRequestedCameraId(nextLinkedCameraId);
+    setRequestedRegionId('');
+    setConflictMessage(null);
+    setIsDraftMode(false);
+    setStaleDraftInfo(null);
+  }
 
   const activeScopeRef = useRef<ActiveScope>({
     userId: null,
@@ -465,13 +474,27 @@ function RestrictedZoneViewInner({
   };
 
   const apiToken = session?.accessToken ?? '';
-  const sessionScope = session?.user.id ?? '';
+  const userScope = session?.user.id ?? '';
+  const sessionScope = session ? monitorScope : '';
+
+  useEffect(() => {
+    if (!userScope || !sessionScope) return;
+    return () => {
+      queryClient.removeQueries({
+        predicate: ({ queryKey }) =>
+          queryKey[0] === 'zone-admin' &&
+          queryKey[1] === apiUrl &&
+          queryKey[2] === userScope &&
+          queryKey.includes(sessionScope),
+      });
+    };
+  }, [apiUrl, queryClient, sessionScope, userScope]);
 
   const sites = useQuery({
-    queryKey: ['zone-admin', apiUrl, sessionScope, 'sites'],
+    queryKey: ['zone-admin', apiUrl, userScope, 'sites', sessionScope],
     queryFn: ({ signal }) =>
       loadAllPages((options) => client.listSites(apiToken, options, { signal }), signal),
-    enabled: !!canRead && apiToken.length > 0,
+    enabled: !!canRead && apiToken.trim().length > 0,
   });
 
   const scopedSites =
@@ -494,14 +517,14 @@ function RestrictedZoneViewInner({
     );
 
   const cameras = useQuery({
-    queryKey: ['zone-admin', apiUrl, sessionScope, selectedSiteId, 'cameras'],
+    queryKey: ['zone-admin', apiUrl, userScope, selectedSiteId, 'cameras', sessionScope],
     queryFn: async () => {
       const page = await client.listCameras(apiToken, selectedSiteId, { limit: 100 });
       const zoneItems = page.items.filter((camera) => camera.type !== 'GATE');
       const gateCount = page.items.length - zoneItems.length;
       return { ...page, items: zoneItems, gateCount };
     },
-    enabled: !!canRead && apiToken.length > 0 && selectedSiteId.length > 0,
+    enabled: !!canRead && apiToken.trim().length > 0 && selectedSiteId.length > 0,
   });
 
   const siteZoneCameras = cameras.isSuccess
@@ -544,10 +567,21 @@ function RestrictedZoneViewInner({
   });
 
   const regions = useQuery({
-    queryKey: ['zone-admin', apiUrl, sessionScope, selectedSiteId, selectedCameraId, 'regions'],
+    queryKey: [
+      'zone-admin',
+      apiUrl,
+      userScope,
+      selectedSiteId,
+      selectedCameraId,
+      'regions',
+      sessionScope,
+    ],
     queryFn: () => client.listRegions(apiToken, selectedSiteId, selectedCameraId, { limit: 100 }),
     enabled:
-      !!canRead && apiToken.length > 0 && selectedSiteId.length > 0 && selectedCameraId.length > 0,
+      !!canRead &&
+      apiToken.trim().length > 0 &&
+      selectedSiteId.length > 0 &&
+      selectedCameraId.length > 0,
   });
 
   const activeRegions = useMemo(
@@ -572,7 +606,7 @@ function RestrictedZoneViewInner({
   const aiWorkPaused = import.meta.env.VITE_AI_WORK_PAUSED === 'true';
 
   const siteZones = useQuery({
-    queryKey: ['zone-admin', apiUrl, sessionScope, selectedSiteId, 'zones'],
+    queryKey: ['zone-admin', apiUrl, userScope, selectedSiteId, 'zones', sessionScope],
     queryFn: ({ signal }) =>
       loadAllPages(
         (options) => client.listZones(apiToken, selectedSiteId, options, { signal }),
@@ -580,7 +614,7 @@ function RestrictedZoneViewInner({
       ),
     enabled:
       !!canRead &&
-      apiToken.length > 0 &&
+      apiToken.trim().length > 0 &&
       selectedSiteId.length > 0 &&
       typeof client.listZones === 'function',
     retry: false,
@@ -608,9 +642,9 @@ function RestrictedZoneViewInner({
   }, [externalSession, onSignOut]);
 
   const applicationStatusContext =
-    selectedCamera && selectedSiteId && apiToken
+    selectedCamera && selectedSiteId && apiToken.trim()
       ? {
-          setupKey: ['zone-admin', apiUrl, sessionScope],
+          setupKey: ['zone-admin', apiUrl, userScope, sessionScope],
           token: apiToken,
           siteId: selectedSiteId,
           client,
@@ -1429,7 +1463,7 @@ function RestrictedZoneViewInner({
             </section>
 
             <div className="min-w-0">
-              {session && selectedCamera ? (
+              {session && canRead && !isResettingSession && selectedCamera ? (
                 <FocusedCameraMedia
                   key={JSON.stringify([sessionScope, selectedSiteId, selectedCameraId])}
                   apiUrl={apiUrl}

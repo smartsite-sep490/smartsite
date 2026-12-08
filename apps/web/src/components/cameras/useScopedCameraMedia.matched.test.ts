@@ -639,4 +639,343 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     });
     expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('11');
   });
+
+  it('reproduces slow raw(1) decode -> pending raw(2) overwritten by raw(3) -> late tracked(2) leaves matchedPresentation null fail-closed', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2);
+    const seq1Url = 'data:image/jpeg;base64,defer-decode-seq-1';
+
+    act(() => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', h.getNowMs(), { imageDataUrl: seq1Url }));
+    });
+
+    let seq2Ms = h.getNowMs();
+    act(() => {
+      h.advanceClock(100);
+      seq2Ms = h.getNowMs();
+      h.callbacks.onFrame?.(makeMediaFrame('2', seq2Ms));
+
+      h.advanceClock(100);
+      const seq3Ms = h.getNowMs();
+      h.callbacks.onFrame?.(makeMediaFrame('3', seq3Ms));
+
+      h.callbacks.onOverlayV2?.({
+        ...makeOverlay('2', seq2Ms),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+      });
+    });
+
+    await act(async () => {
+      deferredDecodes.get(seq1Url)?.();
+      for (let i = 0; i < 8; i += 1) {
+        await Promise.resolve();
+      }
+    });
+
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-2')).toBe(false);
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-3')).toBe(true);
+    expect(h.hook.result.current.status).toBe('LIVE');
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('3');
+    expect(h.hook.result.current.trackedOverlayMetadata?.sequenceNumber).toBe('2');
+    expect(h.hook.result.current.overlayMetadata?.sequenceNumber).toBe('2');
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.trackedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(false);
+  });
+
+  it('retains exact-pair [raw(2), tracked(2)] across slow raw(1) decode even when raw(3) arrives, while advancing live frame to raw(3) and expiring matched pair at 2s', async () => {
+    const h1 = createHarness('cam-1', 'tok-1', 2);
+    const seq1Url = 'data:image/jpeg;base64,defer-decode-seq-1-pair';
+
+    act(() => {
+      h1.callbacks.onFrame?.(makeMediaFrame('1', h1.getNowMs(), { imageDataUrl: seq1Url }));
+    });
+
+    act(() => {
+      h1.advanceClock(100);
+      const seq2Ms = h1.getNowMs();
+      h1.callbacks.onFrame?.(makeMediaFrame('2', seq2Ms));
+      // Atomic exact-pair arrival: tracked(2) arrives right after raw(2), BEFORE raw(3) overwrites pendingFrame
+      h1.callbacks.onOverlayV2?.({
+        ...makeOverlay('2', seq2Ms),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+      });
+
+      h1.advanceClock(100);
+      h1.callbacks.onFrame?.(makeMediaFrame('3', h1.getNowMs()));
+    });
+
+    await act(async () => {
+      deferredDecodes.get(seq1Url)?.();
+      for (let i = 0; i < 12; i += 1) {
+        await Promise.resolve();
+      }
+    });
+
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-2')).toBe(true);
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-3')).toBe(true);
+    expect(h1.hook.result.current.status).toBe('LIVE');
+    expect(h1.hook.result.current.frame?.sequenceNumber).toBe('3');
+    expect(h1.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('2');
+    expect(h1.hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('2');
+    expect(h1.hook.result.current.matchedPresentation?.image).toBe(
+      decodedImagesByUrl.get('data:image/jpeg;base64,seq-2'),
+    );
+    expect(h1.hook.result.current.hasMatchedPresentation).toBe(true);
+
+    // At 2s age of raw(2) (t + 2100 = BASE_MS + 100 + 2000), matched pair expires while live raw(3) (1900ms old) stays LIVE
+    act(() => {
+      h1.advanceClock(1900);
+    });
+    expect(h1.hook.result.current.matchedPresentation).toBeNull();
+    expect(h1.hook.result.current.trackedPresentation).toBeNull();
+    expect(h1.hook.result.current.trackedOverlayMetadata).toBeNull();
+    expect(h1.hook.result.current.status).toBe('LIVE');
+    expect(h1.hook.result.current.frame?.sequenceNumber).toBe('3');
+
+    h1.hook.unmount();
+    decodedImagesByUrl.clear();
+    deferredDecodes.clear();
+
+    // Control: when raw(2) finishes decoding before raw(3) arrives, late tracked(2) pairs cleanly with retained raw(2)
+    const h2 = createHarness('cam-1', 'tok-2', 2);
+    await act(async () => {
+      h2.callbacks.onFrame?.(makeMediaFrame('1', h2.getNowMs()));
+      for (let i = 0; i < 4; i += 1) {
+        await Promise.resolve();
+      }
+    });
+
+    let controlSeq2Ms = h2.getNowMs();
+    await act(async () => {
+      h2.advanceClock(100);
+      controlSeq2Ms = h2.getNowMs();
+      h2.callbacks.onFrame?.(makeMediaFrame('2', controlSeq2Ms));
+      for (let i = 0; i < 4; i += 1) {
+        await Promise.resolve();
+      }
+    });
+
+    await act(async () => {
+      h2.advanceClock(100);
+      h2.callbacks.onFrame?.(makeMediaFrame('3', h2.getNowMs()));
+      for (let i = 0; i < 4; i += 1) {
+        await Promise.resolve();
+      }
+      h2.callbacks.onOverlayV2?.({
+        ...makeOverlay('2', controlSeq2Ms),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+      });
+    });
+
+    expect(h2.hook.result.current.frame?.sequenceNumber).toBe('3');
+    expect(h2.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('2');
+    expect(h2.hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('2');
+    expect(h2.hook.result.current.matchedPresentation?.image).toBe(
+      decodedImagesByUrl.get('data:image/jpeg;base64,seq-2'),
+    );
+    expect(h2.hook.result.current.hasMatchedPresentation).toBe(true);
+  });
+
+  it('drops pinned pendingTrackedFrame when it becomes stale (>= 2000ms) before decoding or when capturedAt identity does not match exactly', async () => {
+    const h1 = createHarness('cam-1', 'tok-1', 2);
+    const seq1MismatchUrl = 'data:image/jpeg;base64,defer-decode-mismatch';
+
+    act(() => {
+      h1.callbacks.onFrame?.(makeMediaFrame('1', h1.getNowMs(), { imageDataUrl: seq1MismatchUrl }));
+    });
+
+    act(() => {
+      h1.advanceClock(100);
+      const seq2Ms = h1.getNowMs();
+      h1.callbacks.onFrame?.(makeMediaFrame('2', seq2Ms));
+      // Mismatched capturedAt (+1ms) must NOT pin pending raw(2)
+      h1.callbacks.onOverlayV2?.({
+        ...makeOverlay('2', seq2Ms + 1),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+      });
+      h1.advanceClock(100);
+      h1.callbacks.onFrame?.(makeMediaFrame('3', h1.getNowMs()));
+    });
+
+    await act(async () => {
+      deferredDecodes.get(seq1MismatchUrl)?.();
+      for (let i = 0; i < 12; i += 1) {
+        await Promise.resolve();
+      }
+    });
+
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-2')).toBe(false);
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-3')).toBe(true);
+    expect(h1.hook.result.current.frame?.sequenceNumber).toBe('3');
+    expect(h1.hook.result.current.matchedPresentation).toBeNull();
+
+    h1.hook.unmount();
+    decodedImagesByUrl.clear();
+    deferredDecodes.clear();
+
+    const h2 = createHarness('cam-1', 'tok-2', 2);
+    const seq1StaleUrl = 'data:image/jpeg;base64,defer-decode-stale';
+
+    act(() => {
+      h2.callbacks.onFrame?.(makeMediaFrame('1', h2.getNowMs(), { imageDataUrl: seq1StaleUrl }));
+    });
+
+    act(() => {
+      h2.advanceClock(100);
+      const seq2Ms = h2.getNowMs();
+      h2.callbacks.onFrame?.(makeMediaFrame('2', seq2Ms));
+      h2.callbacks.onOverlayV2?.({
+        ...makeOverlay('2', seq2Ms),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+      });
+      // Advance 2000ms so seq 2 reaches >= 2000ms stale boundary while fresh raw(3) arrives
+      h2.advanceClock(2000);
+      h2.callbacks.onFrame?.(makeMediaFrame('3', h2.getNowMs()));
+    });
+
+    await act(async () => {
+      deferredDecodes.get(seq1StaleUrl)?.();
+      for (let i = 0; i < 12; i += 1) {
+        await Promise.resolve();
+      }
+    });
+
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-2')).toBe(false);
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-3')).toBe(true);
+    expect(h2.hook.result.current.status).toBe('LIVE');
+    expect(h2.hook.result.current.frame?.sequenceNumber).toBe('3');
+    expect(h2.hook.result.current.matchedPresentation).toBeNull();
+  });
+
+  it('keeps pendingTrackedFrame bounded to 1 newest tracked slot and clears it on session change or EOF', async () => {
+    const h1 = createHarness('cam-1', 'tok-1', 2);
+    const seq1BoundedUrl = 'data:image/jpeg;base64,defer-decode-bounded';
+
+    act(() => {
+      h1.callbacks.onFrame?.(makeMediaFrame('1', h1.getNowMs(), { imageDataUrl: seq1BoundedUrl }));
+    });
+
+    act(() => {
+      h1.advanceClock(100);
+      const seq2Ms = h1.getNowMs();
+      h1.callbacks.onFrame?.(makeMediaFrame('2', seq2Ms));
+      h1.callbacks.onOverlayV2?.({
+        ...makeOverlay('2', seq2Ms),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+      });
+
+      h1.advanceClock(100);
+      h1.callbacks.onFrame?.(makeMediaFrame('3', h1.getNowMs()));
+
+      h1.advanceClock(100);
+      const seq4Ms = h1.getNowMs();
+      h1.callbacks.onFrame?.(makeMediaFrame('4', seq4Ms));
+      h1.callbacks.onOverlayV2?.({
+        ...makeOverlay('4', seq4Ms),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+      });
+
+      h1.advanceClock(100);
+      h1.callbacks.onFrame?.(makeMediaFrame('5', h1.getNowMs()));
+    });
+
+    await act(async () => {
+      deferredDecodes.get(seq1BoundedUrl)?.();
+      for (let i = 0; i < 16; i += 1) {
+        await Promise.resolve();
+      }
+    });
+
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-2')).toBe(false);
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-4')).toBe(true);
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-5')).toBe(true);
+    expect(h1.hook.result.current.frame?.sequenceNumber).toBe('5');
+    expect(h1.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('4');
+    expect(h1.hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('4');
+
+    h1.hook.unmount();
+    decodedImagesByUrl.clear();
+    deferredDecodes.clear();
+
+    // Session change clears any pendingTrackedFrame from the prior session
+    const h2 = createHarness('cam-1', 'tok-2', 2);
+    const seq1SessionUrl = 'data:image/jpeg;base64,defer-decode-session-change';
+
+    act(() => {
+      h2.callbacks.onFrame?.(makeMediaFrame('1', h2.getNowMs(), { imageDataUrl: seq1SessionUrl }));
+    });
+
+    act(() => {
+      h2.advanceClock(100);
+      const seq2Ms = h2.getNowMs();
+      h2.callbacks.onFrame?.(makeMediaFrame('2', seq2Ms));
+      h2.callbacks.onOverlayV2?.({
+        ...makeOverlay('2', seq2Ms),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+      });
+
+      h2.advanceClock(100);
+      h2.callbacks.onFrame?.(makeMediaFrame('1', h2.getNowMs(), { sessionId: SESSION_2 }));
+    });
+
+    await act(async () => {
+      deferredDecodes.get(seq1SessionUrl)?.();
+      for (let i = 0; i < 12; i += 1) {
+        await Promise.resolve();
+      }
+    });
+
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-2')).toBe(false);
+    expect(h2.hook.result.current.frame?.sessionId).toBe(SESSION_2);
+    expect(h2.hook.result.current.frame?.sequenceNumber).toBe('1');
+    expect(h2.hook.result.current.matchedPresentation).toBeNull();
+    expect(h2.hook.result.current.trackedOverlayMetadata).toBeNull();
+
+    h2.hook.unmount();
+    decodedImagesByUrl.clear();
+    deferredDecodes.clear();
+
+    // Stream EOF clears any pendingTrackedFrame before late decode resolution
+    const h3 = createHarness('cam-1', 'tok-3', 2);
+    const seq1EofUrl = 'data:image/jpeg;base64,defer-decode-eof';
+
+    act(() => {
+      h3.callbacks.onFrame?.(makeMediaFrame('1', h3.getNowMs(), { imageDataUrl: seq1EofUrl }));
+    });
+
+    act(() => {
+      h3.advanceClock(100);
+      const seq2Ms = h3.getNowMs();
+      h3.callbacks.onFrame?.(makeMediaFrame('2', seq2Ms));
+      h3.callbacks.onOverlayV2?.({
+        ...makeOverlay('2', seq2Ms),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+      });
+    });
+
+    await act(async () => {
+      h3.callbacks.resolveStream?.();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      deferredDecodes.get(seq1EofUrl)?.();
+      for (let i = 0; i < 12; i += 1) {
+        await Promise.resolve();
+      }
+    });
+
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-2')).toBe(false);
+    expect(h3.hook.result.current.status).toBe('UNAVAILABLE');
+    expect(h3.hook.result.current.matchedPresentation).toBeNull();
+  });
 });

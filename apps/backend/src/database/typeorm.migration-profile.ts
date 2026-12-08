@@ -1,3 +1,4 @@
+import { MaskPolicyStorage1795046400017 } from './migrations/1795046400017-MaskPolicyStorage.js';
 import { Mf06RetrospectiveBinding1795046400015 } from './migrations/1795046400015-Mf06RetrospectiveBinding.js';
 import { Mf06RetrospectiveResult1795046400016 } from './migrations/1795046400016-Mf06RetrospectiveResult.js';
 import { ExactMf06AuthorityTime1795046400014 } from './migrations/1795046400014-ExactMf06AuthorityTime.js';
@@ -7,6 +8,8 @@ import type { DataSourceOptions } from 'typeorm';
 import { TrackedCameraPpeWire1795046400011 } from './migrations/1795046400011-TrackedCameraPpeWire.js';
 import { CameraPpePolicyStorage1795046400010 } from './migrations/1795046400010-CameraPpePolicyStorage.js';
 import {
+  includesMaskPolicyProfile,
+  includesAuthorityProfile,
   includesIdentificationProfile,
   includesCameraPpeWireV17,
   includesCameraPpeProfile,
@@ -62,7 +65,7 @@ export function buildMigrationOptions(
         : []),
       ...(includesCameraPpeProfile(profile) ? [CameraPpePolicyStorage1795046400010] : []),
       ...(includesCameraPpeWireV17(profile) ? [TrackedCameraPpeWire1795046400011] : []),
-      ...(profile === 'tracked-v17-identification-ppe-authority'
+      ...(includesAuthorityProfile(profile)
         ? [
             InstallAuthorityJournal1795046400012,
             InstallAuthorityCutover1795046400013,
@@ -71,6 +74,7 @@ export function buildMigrationOptions(
             Mf06RetrospectiveResult1795046400016,
           ]
         : []),
+      ...(includesMaskPolicyProfile(profile) ? [MaskPolicyStorage1795046400017] : []),
     ],
   };
 }

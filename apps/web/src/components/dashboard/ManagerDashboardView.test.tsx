@@ -175,7 +175,7 @@ it('failed API shows unavailable and Retry without reporting zero contractors', 
   cache.clear();
 });
 
-it('surfaces Manager operational task panel with scoped links and clears previous site queue on site switch', async () => {
+it('scopes Manager camera task links on site switch without loading identification requests', async () => {
   currentRoleAssignments = [
     { role: 'SITE_MANAGER', siteId: 'site-a' },
     { role: 'SITE_MANAGER', siteId: 'site-b' },
@@ -195,40 +195,10 @@ it('surfaces Manager operational task panel with scoped links and clears previou
     }),
   );
 
-  let resolveSiteBRequests!: (value: { items: never[]; total: number }) => void;
-  const siteBRequestsPromise = new Promise<{ items: never[]; total: number }>((resolve) => {
-    resolveSiteBRequests = resolve;
-  });
-  vi.spyOn(
+  const requests = vi.spyOn(
     SmartSiteManagementClient.prototype,
     'listSafetyIdentificationRequests',
-  ).mockImplementation((_token, siteId) => {
-    if (siteId === 'site-a') {
-      return Promise.resolve({
-        items: [
-          {
-            id: '11111111-2222-3333-4444-555555555555',
-            siteId: 'site-a',
-            episodeId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-            subject: { kind: 'TRACKED', segmentId: 'seg-1', scopeSha256: 'a'.repeat(64) },
-            assignedTo: 'manager',
-            requestedBy: 'officer',
-            reason: 'Pending vest check at Site A',
-            status: 'OPEN',
-            version: 1,
-            dueAt: null,
-            evidenceRefs: ['ev-1'],
-            evidenceAvailability: { status: 'AVAILABLE', reason: null },
-            result: null,
-            createdAt: '2026-11-17T01:00:00Z',
-            updatedAt: '2026-11-17T01:00:00Z',
-          },
-        ],
-        total: 2,
-      });
-    }
-    return siteBRequestsPromise;
-  });
+  );
 
   vi.spyOn(SmartSiteManagementClient.prototype, 'listCameras').mockResolvedValue({
     items: [],
@@ -238,31 +208,20 @@ it('surfaces Manager operational task panel with scoped links and clears previou
   const cache = renderDashboard();
   const user = userEvent.setup();
 
-  await screen.findByText('Pending vest check at Site A');
-  expect(screen.getByText(/2 open requests/i)).toBeTruthy();
-  expect(screen.getByText(/No cameras are registered for this site yet/i)).toBeTruthy();
-  expect(screen.getByText('15', { selector: 'dd' })).toBeTruthy();
-  expect(
-    screen.getByRole('link', { name: /Open identification queue/i }).getAttribute('href'),
-  ).toBe('/incidents?tab=identification&siteId=site-a');
+  await screen.findByText(/No cameras are registered for this site yet/i);
+  expect(requests).not.toHaveBeenCalled();
+  expect(screen.queryByRole('link', { name: /Open identification queue/i })).toBeNull();
   expect(screen.getByRole('link', { name: /Set up site cameras/i }).getAttribute('href')).toBe(
     '/camera-setup?siteId=site-a',
   );
 
-  // Switch Managed Site from Site a to Site b -> previous site's queue and counts clear immediately
+  // Switching the managed Site updates the retained camera setup link.
   await user.selectOptions(screen.getByLabelText('Managed Site'), 'site-b');
-  expect(screen.queryByText('Pending vest check at Site A')).toBeNull();
-  expect(screen.queryByText(/2 open requests/i)).toBeNull();
 
   await waitFor(() =>
     expect(screen.getByRole('link', { name: /Set up site cameras/i }).getAttribute('href')).toBe(
       '/camera-setup?siteId=site-b',
     ),
   );
-  resolveSiteBRequests({ items: [], total: 0 });
-  await screen.findByText(/No open identification requests/i);
-  expect(
-    screen.getByRole('link', { name: /Open identification queue/i }).getAttribute('href'),
-  ).toBe('/incidents?tab=identification&siteId=site-b');
   cache.clear();
 });

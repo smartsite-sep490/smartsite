@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -34,6 +34,7 @@ import {
   safetyViewHref,
 } from './components/safety/safety-operations-navigation';
 import { SafetyAlertsView } from './components/alerts/SafetyAlertsView';
+import type { RelatedAlertFilter } from './components/safety/safety-context';
 import { SafetyEpisodeWorkspace } from './components/safety-episodes/SafetyEpisodeWorkspace';
 import { parseInitialAlertIdsParam } from './components/safety-episodes/tracked-episode-finding-link';
 import { AccessControlView } from './components/access/AccessControlView';
@@ -94,13 +95,8 @@ function AccountWelcomeScreen() {
           Smart<span className="text-[#F66B17]">Site</span>
         </p>
         <h1 className="mt-8 text-xl font-bold">{t('auth.welcomeBack')}</h1>
-        <p className="mt-2 text-sm leading-6 text-slate-300">
-          {t('auth.preparingWorkspace')}
-        </p>
-        <div
-          aria-hidden="true"
-          className="mt-8 h-1 w-40 overflow-hidden rounded-full bg-white/10"
-        >
+        <p className="mt-2 text-sm leading-6 text-slate-300">{t('auth.preparingWorkspace')}</p>
+        <div aria-hidden="true" className="mt-8 h-1 w-40 overflow-hidden rounded-full bg-white/10">
           <div className="welcome-progress-fill h-full w-2/5 rounded-full bg-[#F66B17]" />
         </div>
       </div>
@@ -117,10 +113,16 @@ const CameraSetupRoute = lazy(() =>
 interface ProtectedRoutesProps {
   defaultAuthTab: string;
   alertsContext?: AlertsNavigationContext;
+  onClearAlertsContext: () => void;
   onNavigate: (tab: ActiveTab, context?: AlertsNavigationContext) => void;
 }
 
-function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: ProtectedRoutesProps) {
+function ProtectedRoutes({
+  defaultAuthTab,
+  alertsContext,
+  onClearAlertsContext,
+  onNavigate,
+}: ProtectedRoutesProps) {
   const { t } = useTranslation();
   const { accessToken, epoch, triggerSessionExpired } = useAuth();
   const currentUser = useCurrentUser(apiUrl);
@@ -168,6 +170,27 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
 
   const legacy = location.pathname === '/incidents' ? legacySafetyHref(incidentLink) : null;
   if (legacy) return <Navigate to={legacy} replace />;
+  const hasRelatedAlertsContext =
+    location.pathname === '/incidents' && incidentLink.get('inboxView') === 'context';
+  const relatedAlertFilter = hasRelatedAlertsContext
+    ? (location.state as { relatedAlertFilter?: RelatedAlertFilter } | null)?.relatedAlertFilter
+    : undefined;
+  if (hasRelatedAlertsContext && !relatedAlertFilter) {
+    const next = new URLSearchParams(incidentLink);
+    next.delete('inboxView');
+    next.delete('alertStatus');
+    return <Navigate to={`/incidents?${next}`} replace />;
+  }
+  const hasOfficerRoleAtSite = (targetSiteId?: string | null): boolean => {
+    const normalized = targetSiteId?.trim().toLowerCase();
+    const assignments = currentUser.data?.roleAssignments ?? [];
+    if (!normalized) {
+      return assignments.some((r) => r.role === 'SAFETY_OFFICER' && Boolean(r.siteId));
+    }
+    return assignments.some(
+      (r) => r.role === 'SAFETY_OFFICER' && r.siteId?.toLowerCase() === normalized,
+    );
+  };
   const safetyDashboard =
     currentUser.data!.roleAssignments.length > 0 &&
     currentUser.data!.roleAssignments.every((r) => r.role === 'SAFETY_OFFICER');
@@ -183,24 +206,43 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
             ? 'Overview'
             : safetyViewFromSearch(
                 incidentLink,
-                currentUser.data!.roleAssignments.some((r) => r.role === 'SAFETY_OFFICER')
-                  ? 'Alerts'
-                  : 'Checklists',
+                hasOfficerRoleAtSite(incidentLink.get('siteId')) ? 'Alerts' : 'Checklists',
               )
         }
-        onViewChange={(next, siteId) =>
-          navigate(safetyViewHref(next, new URLSearchParams({ siteId })))
-        }
+        onViewChange={(next, siteId, options) => {
+          const href = safetyViewHref(next, new URLSearchParams({ siteId }));
+          if (options?.relatedAlertFilter) {
+            navigate(`${href}&inboxView=context&alertStatus=ALL`, {
+              state: { relatedAlertFilter: options.relatedAlertFilter },
+            });
+          } else {
+            navigate(href);
+          }
+        }}
         onRecordSelect={(kind, id, siteId) => {
           const next = new URLSearchParams({
             siteId,
             tab: kind === 'incidentId' ? 'incidents' : 'alerts',
             [kind]: id,
           });
-          navigate('/incidents?' + next);
+          if (kind === 'alertId') {
+            if (incidentLink.get('inboxView') === 'context') next.set('inboxView', 'context');
+            const alertStatus = incidentLink.get('alertStatus');
+            if (alertStatus) next.set('alertStatus', alertStatus);
+          }
+          navigate('/incidents?' + next, {
+            state: kind === 'alertId' && relatedAlertFilter ? { relatedAlertFilter } : null,
+          });
         }}
         onSiteChange={(siteId) => {
-          const next = new URLSearchParams(location.search);
+          onClearAlertsContext();
+          const current = new URLSearchParams(location.search);
+          const currentTab = current.get('tab');
+          const wasLegacyAlertView =
+            current.get('inboxView') === 'legacy' ||
+            Boolean(current.get('alertId')?.trim()) ||
+            currentTab === 'alerts';
+          const next = new URLSearchParams(current);
           next.set('siteId', siteId);
           for (const key of [
             'incidentId',
@@ -212,9 +254,42 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
             'workerId',
           ])
             next.delete(key);
+          if (wasLegacyAlertView && (!currentTab || currentTab === 'alerts')) {
+            next.delete('inboxView');
+            if (hasOfficerRoleAtSite(siteId)) {
+              next.set('tab', 'alerts');
+            } else {
+              next.delete('tab');
+              next.delete('inboxView');
+            }
+          } else if (
+            currentTab &&
+            ['ppe-frames', 'episodes'].includes(currentTab) &&
+            !hasOfficerRoleAtSite(siteId)
+          ) {
+            next.delete('tab');
+            next.delete('inboxView');
+          }
           navigate(location.pathname + '?' + next);
         }}
-        key={profile.data!.id + JSON.stringify(alertsContext ?? {})}
+        onAlertIdsConsumed={(createdIncidentId) => {
+          const next = new URLSearchParams(location.search);
+          const hadAlertIds = next.has('alertIds');
+          next.delete('alertIds');
+          if (createdIncidentId) {
+            next.delete('inboxView');
+            next.delete('alertId');
+            next.set('tab', 'incidents');
+            next.set('incidentId', createdIncidentId);
+            if (!next.get('siteId') && alertsContext?.siteId) {
+              next.set('siteId', alertsContext.siteId);
+            }
+          } else if (!hadAlertIds) {
+            return;
+          }
+          navigate(`${location.pathname}${next.size > 0 ? `?${next}` : ''}`, { replace: true });
+        }}
+        key={profile.data!.id}
         authenticatedSession={{ accessToken, user: profile.data! }}
         onSignOut={() => logout.mutate()}
         apiUrl={apiUrl}
@@ -228,12 +303,13 @@ function ProtectedRoutes({ defaultAuthTab, alertsContext, onNavigate }: Protecte
             : undefined
         }
         initialAlertId={incidentLink.get('alertId') ?? alertsContext?.alertId}
+        initialRelatedAlertFilter={relatedAlertFilter}
         initialAlertIds={(() => {
           const parsed = parseInitialAlertIdsParam(incidentLink.get('alertIds'));
           return parsed.length > 0 ? parsed : undefined;
         })()}
-        initialStatus={incidentLink.has('alertId') ? undefined : alertsContext?.status}
-        initialType={incidentLink.has('alertId') ? undefined : alertsContext?.alertType}
+        initialStatus={incidentLink.get('alertId')?.trim() ? undefined : alertsContext?.status}
+        initialType={incidentLink.get('alertId')?.trim() ? undefined : alertsContext?.alertType}
       />
     </SafetyEpisodeWorkspace>
   );
@@ -402,6 +478,19 @@ export function App() {
 
   const defaultAuthTab = defaultWorkspace(currentUser?.roleAssignments ?? []);
   const [alertsContext, setAlertsContext] = useState<AlertsNavigationContext | undefined>();
+  const previousPathnameRef = useRef(location.pathname);
+
+  useEffect(() => {
+    const previousPathname = previousPathnameRef.current;
+    previousPathnameRef.current = location.pathname;
+    if (
+      previousPathname === '/incidents' &&
+      location.pathname !== '/incidents' &&
+      alertsContext !== undefined
+    ) {
+      setAlertsContext(undefined);
+    }
+  }, [location.pathname, alertsContext]);
 
   // Backend live health check
   useQuery({
@@ -410,11 +499,26 @@ export function App() {
   });
 
   const handleNavigate = (tab: ActiveTab, context?: AlertsNavigationContext) => {
-    if (tab === 'incidents') {
-      setAlertsContext(context);
+    if (tab !== 'incidents' || !context) {
+      setAlertsContext(undefined);
     }
     if (!context) {
       navigate(buildCameraTabTarget(location.pathname, location.search, tab));
+      return;
+    }
+    if (tab === 'incidents') {
+      setAlertsContext(context);
+      const next = new URLSearchParams();
+      if (context.siteId) next.set('siteId', context.siteId);
+      if (context.alertId) {
+        next.set('tab', 'alerts');
+        next.set('alertId', context.alertId);
+      } else if (context.alertType || context.status) {
+        next.set('tab', 'alerts');
+        if (context.alertType) next.set('alertType', context.alertType);
+        if (context.status) next.set('alertStatus', context.status);
+      }
+      navigate(next.size > 0 ? `/incidents?${next}` : '/incidents');
       return;
     }
     navigate(`/${tab}`);
@@ -518,6 +622,7 @@ export function App() {
             <ProtectedRoutes
               defaultAuthTab={defaultAuthTab}
               alertsContext={alertsContext}
+              onClearAlertsContext={() => setAlertsContext(undefined)}
               onNavigate={handleNavigate}
             />
           }

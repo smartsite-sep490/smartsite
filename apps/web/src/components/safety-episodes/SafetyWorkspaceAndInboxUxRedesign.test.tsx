@@ -146,11 +146,11 @@ describe('Safety Operations & Frame Inbox full-width workspace, grouped segmente
     cleanup();
   });
 
-  it('groups SafetyEpisodeWorkspace mode buttons into one segmented action cluster, expands SafetyAlertsView to full width, and hides duplicate Sign-out in authenticated shell mode', async () => {
+  it('keeps the scoped Overview drill-down full width and hides duplicate sign-out', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={['/incidents']}>
+        <MemoryRouter initialEntries={['/incidents?tab=alerts&inboxView=context']}>
           <SafetyEpisodeWorkspace apiUrl="http://api.invalid" session={officerSession}>
             <SafetyAlertsView
               apiUrl="http://api.invalid"
@@ -162,10 +162,8 @@ describe('Safety Operations & Frame Inbox full-width workspace, grouped segmente
       </QueryClientProvider>,
     );
 
-    const modeBar = await screen.findByTestId('safety-workspace-mode-bar');
-    const actionCluster = within(modeBar).getByTestId('safety-workspace-mode-actions');
-    const linksInCluster = within(actionCluster).getAllByRole('link');
-    expect(linksInCluster.length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByTestId('safety-inbox-view-switch')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Hồ sơ theo người' })).toBeNull();
 
     const operationsRoot = await screen.findByTestId('safety-operations-fullwidth-root');
     expect(operationsRoot.className).toContain('w-full');
@@ -236,7 +234,7 @@ describe('Safety Operations & Frame Inbox full-width workspace, grouped segmente
     );
   });
 
-  it('keeps all permitted SafetyEpisodeWorkspace mode tabs in a stable segmented bar with aria-current="page" only on the active mode, and supports selective/page-scoped batch Mark-Read', async () => {
+  it('supports selective batch Mark-Read from the unified queue', async () => {
     const pageFrames = [
       makeFrameItem(1, '2026-11-19T10:40:10.000Z', { contentRevision: 4 }),
       makeFrameItem(2, '2026-11-19T10:40:05.000Z', { contentRevision: 2 }),
@@ -265,37 +263,13 @@ describe('Safety Operations & Frame Inbox full-width workspace, grouped segmente
       </QueryClientProvider>,
     );
 
-    const actionCluster = within(
-      await screen.findByTestId('safety-workspace-mode-bar'),
-    ).getByTestId('safety-workspace-mode-actions');
-    const opsLink = within(actionCluster).getByRole('link', { name: 'Xử lý an toàn' });
-    const frameLink = within(actionCluster).getByRole('link', {
-      name: 'Thông báo theo khung hình',
-    });
-    const episodeLink = within(actionCluster).getByRole('link', { name: 'Hồ sơ theo người' });
-    expect(opsLink.getAttribute('aria-current')).toBe('page');
-    expect(frameLink.getAttribute('aria-current')).toBeNull();
-    expect(episodeLink.getAttribute('aria-current')).toBeNull();
+    expect(await screen.findByRole('heading', { name: 'Cảnh báo an toàn' })).toBeTruthy();
+    expect(screen.queryByTestId('safety-inbox-view-switch')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Hồ sơ theo người' })).toBeNull();
 
-    // Dead 0-0 pager must not render when Overview has 0 teams, and natural Vietnamese copy is rendered
-    await screen.findByText(/Chưa có tổ đội nào được xếp lịch/i);
-    expect(screen.queryByText(/0–0 trên 0|0-0 trên 0/)).toBeNull();
-
-    // Switch to Frame Inbox -> Frame tab becomes active while Episode & Operations tabs stay visible in place!
-    fireEvent.click(frameLink);
     await waitFor(() => {
       expect(screen.getAllByRole('article')).toHaveLength(3);
     });
-    expect(
-      within(screen.getByTestId('safety-workspace-mode-actions'))
-        .getByRole('link', { name: 'Thông báo theo khung hình' })
-        .getAttribute('aria-current'),
-    ).toBe('page');
-    expect(
-      within(screen.getByTestId('safety-workspace-mode-actions'))
-        .getByRole('link', { name: 'Hồ sơ theo người' })
-        .getAttribute('aria-current'),
-    ).toBeNull();
 
     // Header title row and scope note must never be shrink-starved by the Tour invitation banner at 1440px
     const titleRow = screen.getByTestId('frame-inbox-title-row');
@@ -325,5 +299,8 @@ describe('Safety Operations & Frame Inbox full-width workspace, grouped segmente
       '00000000-0000-4000-8000-000000000202',
       { seenRevision: 2 },
     );
+
+    expect(mockClient.listSafetyAlerts).not.toHaveBeenCalled();
+    expect(screen.queryByText(/0–0 trên 0|0-0 trên 0/)).toBeNull();
   });
 });

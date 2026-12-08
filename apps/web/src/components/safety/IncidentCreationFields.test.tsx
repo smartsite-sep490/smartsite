@@ -32,7 +32,11 @@ const alert = (id: string, lastDetectedAt: string, zoneId: string): SafetyAlertD
   reviews: [],
   reviewsTotal: 0,
 });
-function mount(ids: string[] = [], invalidSource = false) {
+function mount(
+  ids: string[] = [],
+  invalidSource = false,
+  transform: (source: SafetyAlertDetailResponse) => SafetyAlertDetailResponse = (source) => source,
+) {
   const client = new SmartSiteManagementClient('http://local');
   const serverNow = new Date(Date.now() - 86400000).toISOString();
   vi.spyOn(client, 'safetyServerTime').mockResolvedValue({ now: serverNow });
@@ -55,14 +59,16 @@ function mount(ids: string[] = [], invalidSource = false) {
   const sources = vi
     .spyOn(client, 'getSafetyAlert')
     .mockImplementation(async (_token, _site, id) =>
-      alert(
-        id,
-        invalidSource
-          ? 'invalid'
-          : id === 'a'
-            ? '2026-01-02T03:04:05.678Z'
-            : '2026-01-02T04:05:06.789Z',
-        id === 'a' ? 'zone-a' : 'zone-b',
+      transform(
+        alert(
+          id,
+          invalidSource
+            ? 'invalid'
+            : id === 'a'
+              ? '2026-01-02T03:04:05.678Z'
+              : '2026-01-02T04:05:06.789Z',
+          id === 'a' ? 'zone-a' : 'zone-b',
+        ),
       ),
     );
   const submit = vi.fn();
@@ -102,7 +108,7 @@ function mount(ids: string[] = [], invalidSource = false) {
       <Form />
     </QueryClientProvider>,
   );
-  return { submit, sources, serverNow };
+  return { submit, sources, serverNow, client };
 }
 it('compares full manual instants against server time even when browser clock is ahead', async () => {
   const { submit, serverNow } = mount();
@@ -142,4 +148,44 @@ it('fails closed without crashing when source metadata has an invalid timestamp'
   fireEvent.click(screen.getByRole('button', { name: 'Create' }));
   expect(await screen.findByText('Source time is unavailable. Please retry.')).toBeTruthy();
   expect(submit).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['already linked', { incidentId: 'other-incident' }],
+  ['dismissed', { status: 'DISMISSED' as const }],
+  ['different site', { siteId: 'other-site' }],
+  ['different alert', { id: 'unexpected-alert' }],
+])(
+  'blocks a changed source (%s) while preserving the original selected IDs',
+  async (_label, patch) => {
+    const { submit } = mount(['a'], false, (source) => ({ ...source, ...patch }));
+    await screen.findByTestId('incident-sources-changed');
+    expect(document.querySelector<HTMLInputElement>('input[name="alertIds"]')?.value).toBe('a');
+    fireEvent.submit(screen.getByRole('button', { name: 'Create' }).closest('form')!);
+    expect(submit).not.toHaveBeenCalled();
+  },
+);
+it('keeps selected source IDs without rendering or requesting their evidence again', async () => {
+  const { client } = mount(['a', 'b'], false, (source) => ({
+    ...source,
+    detections: [
+      {
+        eventId: 'shared-event',
+        cameraExternalId: 'camera-a',
+        capturedAt: source.lastDetectedAt,
+        processingStatus: 'PROCESSED',
+        evidence: [{ index: 0, kind: 'FRAME', available: true }],
+      },
+    ],
+  }));
+  const evidence = vi.spyOn(client, 'getSafetyAlertEvidence');
+  await screen.findByText(/latest detection/);
+  expect(evidence).not.toHaveBeenCalled();
+  expect(screen.queryByRole('img')).toBeNull();
+  expect(screen.queryByRole('list')).toBeNull();
+  expect(
+    Array.from(document.querySelectorAll<HTMLInputElement>('input[name="alertIds"]')).map(
+      (input) => input.value,
+    ),
+  ).toEqual(['a', 'b']);
 });

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { HttpStatus, Inject, Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource, type EntityManager } from 'typeorm';
@@ -123,9 +124,21 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
       // A browser capture owns its raw pixels independently of AI readiness. Initial
       // region configuration must not depend on a worker that needs that configuration.
       // readFreshFrame verifies the active scoped capture owner and excludes physical owners.
-      const browserFrame = this.browserUplink?.isEnabled()
+      let browserFrame = this.browserUplink?.isEnabled()
         ? await this.browserUplink.readFreshFrame(siteId, cameraId)
         : null;
+      if (!browserFrame && this.browserUplink?.isEnabled()) {
+        const capture = await this.browserUplink.status(token, siteId, cameraId);
+        if (capture.supported && capture.state === 'ACTIVE') {
+          // HTTP fallback uploads may straddle the strict freshness window.
+          // Briefly await new pixels; never extend the age of the previous image.
+          for (let attempt = 0; attempt < 4 && !browserFrame; attempt++) {
+            await delay(200, undefined, { signal: controller.signal });
+            await this.authorize(token, siteId);
+            browserFrame = await this.browserUplink.readFreshFrame(siteId, cameraId);
+          }
+        }
+      }
       const resolved = await resolveCameraUpstreamSource(
         this.config,
         this.database,
@@ -134,19 +147,21 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
         camera.externalId,
       );
       if (browserFrame) {
-        const fresh = browserFrame;
-        if (!fresh || controller.signal.aborted) return unavailable();
+        if (controller.signal.aborted) return unavailable();
         await this.authorize(token, siteId);
         const current = await this.camera(siteId, cameraId);
         await this.authorize(token, siteId);
         const currentFrame = await this.browserUplink!.readFreshFrame(siteId, cameraId, {
-          leaseId: fresh.leaseId,
-          afterSequence: fresh.sequence - 1,
+          leaseId: browserFrame.leaseId,
+          afterSequence: browserFrame.sequence - 1,
         });
         await this.authorize(token, siteId);
         if (controller.signal.aborted || current.externalId !== camera.externalId || !currentFrame)
           return unavailable();
         if (current.configurationVersion !== camera.configurationVersion) conflict();
+        // Authorization may span another upload. Return the verified latest pixels
+        // from this same capture rather than expiring the older initial snapshot.
+        const fresh = currentFrame;
         const now = this.clock();
         const captured = Date.parse(fresh.capturedAt);
         if (!Number.isFinite(now) || now - captured >= 2000 || captured - now > 1000)

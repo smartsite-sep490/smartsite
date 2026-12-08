@@ -463,7 +463,7 @@ test('CameraEventAdmissionService.admit supports non-static assigned browser cam
 
 test('bootstrapBrowserWorkerGeneration validates optional hostId and preserves legacy compatibility when omitted', async () => {
   const mockInserts: Array<{ sql: string; params: unknown[] | undefined }> = [];
-  const createMockSource = () =>
+  const createMockSource = (ownerExpiresAt: unknown = new Date(BASE_TIME + 86_400_000)) =>
     ({
       async transaction<T>(fn: (manager: EntityManager) => Promise<T>): Promise<T> {
         const manager = {
@@ -497,7 +497,8 @@ test('bootstrapBrowserWorkerGeneration validates optional hostId and preserves l
             if (sql.includes('FROM camera_worker_generation g')) return [];
             if (sql.includes('SELECT clock_timestamp() AS now'))
               return [{ now: new Date(BASE_TIME) }];
-            if (sql.includes('FROM camera_browser_uplink_frame')) return [{ leaseId: SESSION_ID }];
+            if (sql.includes('FROM camera_browser_uplink_frame'))
+              return [{ leaseId: SESSION_ID, ownerExpiresAt }];
             if (
               sql.startsWith('\n        INSERT INTO camera_worker_generation') ||
               sql.includes('INSERT INTO camera_worker_generation')
@@ -547,4 +548,25 @@ test('bootstrapBrowserWorkerGeneration validates optional hostId and preserves l
   assert.equal(mockInserts.length, 2);
   assert.equal(mockInserts[1]!.sql.includes('browser_host_id'), false);
   assert.equal(mockInserts[1]!.params?.length, 8);
+
+  for (const deadline of [
+    null,
+    new Date(Number.NaN),
+    '2026-11-30T11:00:00Z',
+    new Date(BASE_TIME + 999),
+  ]) {
+    await assert.rejects(
+      bootstrapBrowserWorkerGeneration(createMockSource(deadline), CAMERA_ID, [CAMERA_ID], 60_000, {
+        siteId: SITE_A,
+        leaseId: SESSION_ID,
+        readerSecret: READER_SECRET,
+      }),
+      (error: unknown) => error instanceof PublicHttpException && error.getStatus() === 409,
+    );
+  }
+  assert.equal(
+    mockInserts.length,
+    2,
+    'invalid or expiring owner deadlines cannot issue generations',
+  );
 });

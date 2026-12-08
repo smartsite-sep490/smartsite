@@ -1,6 +1,7 @@
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 const en = {
   'cameraSource.savedConfiguration': 'Saved monitoring configuration',
+  'cameraSource.completeSetupFirst': 'Complete monitoring areas and PPE policy before applying.',
   'cameraSource.resume': 'Apply saved configuration',
   'cameraSource.resuming': 'Applying saved configuration…',
   'cameraSource.resumeCurrentConfig': 'Apply current configuration',
@@ -17,10 +18,21 @@ const en = {
     'Start a new monitoring session using the saved PPE and regions. This keeps the saved video source and view; edits in the connection form are not applied.',
   'cameraSource.resumeStarted':
     'Check configuration status and live frames in the camera panel. A started session alone does not confirm monitoring is ready.',
+  'cameraSource.browserAutoApplyNote':
+    'Saved settings apply automatically to the active browser stream once loaded. Uploading video alone does not confirm the configuration is applied.',
+  'cameraSource.browserStartToApplyNote':
+    'Start streaming from this browser so saved settings can apply automatically, then check configuration status below.',
+  'cameraSource.browserStoppingNote': 'Stopping the browser stream before switching source…',
+  'cameraSource.browserCheckStatus': 'Check configuration status',
+  'cameraSource.browserCheckingStatus': 'Checking configuration status…',
+  'cameraSource.browserAckCheckingNote':
+    'Checking for a newer configuration confirmation below. Uploading browser frames alone does not confirm the saved settings are applied.',
+  'cameraSource.browserConfigConfirmed':
+    'Saved configuration confirmation received for this camera.',
   'cameraSource.title': 'Connect camera',
   'cameraSource.stepFlowHint': 'Choose source · Test · Connect',
   'cameraSource.groupLive': 'Live video sources',
-  'cameraSource.groupSecondary': 'This device & demo testing',
+  'cameraSource.groupSecondary': 'Recorded video testing',
   'cameraSource.badgeUnavailable': 'Not supported',
   'cameraSource.badgeBrowserReady': 'Browser uplink',
   'cameraSource.badgeReplay': 'Demo · Replay',
@@ -65,9 +77,9 @@ const en = {
   'cameraSource.VIDEOHelp': 'Secondary demo playback only, never live.',
   'cameraSource.BROWSER': 'This browser camera',
   'cameraSource.BROWSERHelp': 'Local browser webcam — not supported yet.',
-  'cameraSource.BROWSERReadyHelp': 'Stream directly from this browser webcam to server.',
+  'cameraSource.BROWSERReadyHelp': 'Built-in or USB camera on the computer opening this page.',
   'cameraSource.browserUplinkScope':
-    'Uses the webcam attached to this browser tab and uploads frames directly to SmartSite Backend — no site processing PC selection required.',
+    'Start streaming and allow camera access. Then choose your built-in or USB camera from the camera list. Keep this tab open while monitoring.',
   'cameraSource.browserLocalCameraLabel': 'Local browser webcam',
   'cameraSource.browserDefaultCameraOption': 'Default webcam on this browser',
   'cameraSource.browserStartAction': 'Start streaming from this browser',
@@ -216,6 +228,7 @@ const en = {
 const vi: Record<keyof typeof en, string> = {
   'cameraSource.endpointExample': 'rtsp://192.168.1.50:554/stream1',
   'cameraSource.savedConfiguration': 'Cấu hình giám sát đã lưu',
+  'cameraSource.completeSetupFirst': 'Hoàn tất vùng giám sát và PPE trước khi áp dụng.',
   'cameraSource.resume': 'Áp dụng cấu hình đã lưu',
   'cameraSource.resuming': 'Đang áp dụng cấu hình đã lưu…',
   'cameraSource.resumeCurrentConfig': 'Áp dụng cấu hình hiện tại',
@@ -232,10 +245,21 @@ const vi: Record<keyof typeof en, string> = {
     'Bắt đầu phiên giám sát mới với PPE và vùng đã lưu. Giữ nguồn hình và góc nhìn hiện tại; không áp dụng các chỉnh sửa trong mẫu kết nối.',
   'cameraSource.resumeStarted':
     'Kiểm tra trạng thái cấu hình và ảnh trực tiếp tại bảng camera. Phiên đã bắt đầu chưa có nghĩa giám sát đã sẵn sàng.',
+  'cameraSource.browserAutoApplyNote':
+    'Cấu hình đã lưu tự áp dụng cho luồng trình duyệt đang phát khi hệ thống xử lý tải xong. Đang gửi hình chưa tự chứng minh cấu hình đã được áp dụng.',
+  'cameraSource.browserStartToApplyNote':
+    'Hãy bắt đầu phát từ trình duyệt này để cấu hình đã lưu tự áp dụng, sau đó kiểm tra trạng thái cấu hình bên dưới.',
+  'cameraSource.browserStoppingNote': 'Đang dừng luồng trình duyệt trước khi chuyển nguồn…',
+  'cameraSource.browserCheckStatus': 'Kiểm tra trạng thái cấu hình',
+  'cameraSource.browserCheckingStatus': 'Đang kiểm tra trạng thái cấu hình…',
+  'cameraSource.browserAckCheckingNote':
+    'Đang kiểm tra xác nhận áp dụng cấu hình mới ở bên dưới. Việc đang gửi khung hình từ trình duyệt chưa tự chứng minh cấu hình đã được áp dụng.',
+  'cameraSource.browserConfigConfirmed':
+    'Đã nhận xác nhận áp dụng cho phiên bản cấu hình hiện tại của camera này.',
   'cameraSource.title': 'Kết nối camera',
   'cameraSource.stepFlowHint': 'Chọn nguồn · Kiểm tra · Kết nối',
   'cameraSource.groupLive': 'Nguồn hình trực tiếp',
-  'cameraSource.groupSecondary': 'Thiết bị này & chạy thử',
+  'cameraSource.groupSecondary': 'Chạy thử bằng video',
   'cameraSource.badgeUnavailable': 'Chưa hỗ trợ',
   'cameraSource.badgeBrowserReady': 'Từ trình duyệt',
   'cameraSource.badgeReplay': 'Chạy thử · Phát lại',
@@ -272,19 +296,19 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.hostHelpToggle': 'Thiết bị được đọc ở đâu?',
   'cameraSource.hostHelp':
     'Máy xử lý camera là máy chạy SmartSite để xử lý camera được kết nối và cần duy trì trực tuyến. Webcam USB và tệp video được đọc trên máy này, không phải trên mọi thiết bị mở website.',
-  'cameraSource.WEBCAM': 'Camera USB đã kết nối',
+  'cameraSource.WEBCAM': 'Camera USB tại công trường',
   'cameraSource.WEBCAMHelp': 'Cắm vào máy xử lý tại điểm lắp đặt, không phải trình duyệt này.',
   'cameraSource.RTSP': 'Camera IP / RTSP',
   'cameraSource.RTSPHelp': 'Luồng mạng qua đường dẫn RTSP và tài khoản riêng.',
   'cameraSource.VIDEO': 'Video đã ghi',
   'cameraSource.VIDEOHelp': 'Chạy thử phát lại video mẫu, không phát trực tiếp.',
-  'cameraSource.BROWSER': 'Camera trên máy này',
+  'cameraSource.BROWSER': 'Camera laptop / USB trên máy này',
   'cameraSource.BROWSERHelp': 'Webcam từ trình duyệt hiện chưa hỗ trợ.',
-  'cameraSource.BROWSERReadyHelp': 'Gửi trực tiếp từ webcam trình duyệt lên máy chủ.',
+  'cameraSource.BROWSERReadyHelp': 'Camera tích hợp hoặc USB cắm vào máy đang mở trang này.',
   'cameraSource.browserUplinkScope':
-    'Dùng webcam trên chính máy bạn đang mở trình duyệt để gửi khung hình trực tiếp lên máy chủ SmartSite — không cần chọn máy xử lý tại chỗ.',
-  'cameraSource.browserLocalCameraLabel': 'Webcam trên trình duyệt này',
-  'cameraSource.browserDefaultCameraOption': 'Webcam mặc định của trình duyệt',
+    'Bấm Bắt đầu phát và cho phép truy cập camera. Sau đó chọn camera laptop hoặc USB trong danh sách. Giữ tab này mở khi giám sát.',
+  'cameraSource.browserLocalCameraLabel': 'Camera trên máy này',
+  'cameraSource.browserDefaultCameraOption': 'Camera mặc định',
   'cameraSource.browserStartAction': 'Bắt đầu phát từ trình duyệt',
   'cameraSource.browserStarting': 'Đang mở webcam trình duyệt…',
   'cameraSource.browserStopAction': 'Dừng phát',

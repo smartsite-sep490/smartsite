@@ -297,6 +297,25 @@ test('v2.1 reads the exact historical camera and region policies in PostgreSQL',
       );
       assert.equal(candidates.filter((candidate) => candidate.trackId === 2).length, 2);
     }
+    assert.equal(
+      evaluate({
+        ...event,
+        observations: event.observations.filter(
+          (item) => !('ppeItem' in item) || item.ppeItem !== 'MASK',
+        ),
+      }).some((candidate) => candidate.candidateSubtype === 'PPE_MASK_MISSING'),
+      false,
+    );
+    assert.throws(
+      () =>
+        evaluate({
+          ...event,
+          observations: event.observations.map((item) =>
+            'ppeItem' in item && item.ppeItem === 'MASK' ? { ...item, status: 'UNKNOWN' } : item,
+          ),
+        }),
+      /Invalid tracked/,
+    );
     assert.throws(() => evaluate({ ...event, schemaVersion: '1.7.0' }));
     assert.throws(() => evaluate({ ...event, cameraExternalId: 'wrong-camera' }));
     assert.throws(() =>

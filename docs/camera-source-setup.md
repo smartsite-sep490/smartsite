@@ -45,6 +45,24 @@ viewers receive that camera's uploaded frames. Logging out, stopping capture or
 losing ownership ends the source. Another viewer never becomes its producer
 automatically. Access requires HTTPS or a supported local secure context.
 
+An actively uploading browser capture refreshes its login credential 60 seconds
+before the server-provided expiry. On a compatible Backend, the browser negotiates
+the public `smartsite.browser-camera.reauth.v1` WebSocket subprotocol and uses the
+`ready.supportsReauth` capability to renew the credential on the existing stream.
+The Backend retains the camera lease and AI upstream connection only after the
+new credential passes the same user, login session, Site role, camera, lease and
+current-generation checks. Frames keep their original freshness and per-frame
+authorization checks; credential renewal does not extend the capture lease by
+itself. Renewals have correlated request IDs, a bounded timeout and a shared
+one-second minimum interval; queued token changes coalesce while frames continue.
+
+Legacy clients receive the original `ready` message without an extra capability.
+A new client connected to an older Backend uses its existing reconnect fallback;
+an echoed subprotocol alone never enables renewal. Proactive refresh runs only
+while a browser capture is uploading and stops with that capture. This reduces
+credential-expiry interruptions; it is not a guarantee against network failure,
+browser suspension, camera permission loss or frame-processing delay.
+
 RTSP sources require a reachable camera network and credentials. Host USB devices
 and approved video files belong to the selected source host. Browser-local USB
 cameras can use browser capture instead. Docker Desktop USB access requires
@@ -146,12 +164,24 @@ a connection that supports session state for camera operations.
 
 ### Background execution on Cloud Run
 
-The Backend dispatcher runs between HTTP requests. A Cloud Run rollout must
-provide CPU for background work and keep an instance available, rather than rely
-on request-only CPU allocation and scale-to-zero. Review instance-based billing
-and minimum instances with the deployment owner before activation; these affect
-cost and are not changed by this source PR. Minimum instances alone do not select
-the billing/CPU allocation mode. Instances may still restart, so the same
-stop/recovery and durable generation fences remain required. See Google's
+Browser worker progress can run inside the capturing Manager's authenticated
+`GET browser-uplink/status` request. The caller must poll that endpoint separately
+while uploading; frame uploads never await worker startup or renewal. Status
+authorizes the Site/camera before advancing only that camera, coalesces concurrent
+work and awaits the lifecycle task before responding. New dispatch requires a
+fresh uploaded frame and an issued configuration. `POST browser-uplink/stop`
+also awaits owner reconciliation, including a start already in flight.
+
+This paired client/server path supports request-based CPU allocation without
+depending solely on background timers. Keep the current dispatcher deployment
+at one instance: its owner map and reader-renewal tasks are process-local. An
+older client that does not poll status still depends on background CPU. Closing
+a browser without delivering its stop request also leaves cleanup dependent on
+subsequent requests, background execution or instance shutdown; expiry and
+durable ownership fences continue to deny unsafe reuse. This does not convert
+other background jobs into request-driven work or prove live camera throughput.
+
+Review billing, instance limits and other background jobs with the deployment
+owner before changing infrastructure. See Google's
 [billing settings](https://docs.cloud.google.com/run/docs/configuring/billing-settings)
 and [minimum instances](https://docs.cloud.google.com/run/docs/configuring/min-instances).

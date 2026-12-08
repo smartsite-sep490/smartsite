@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SmartSiteManagementClient } from '@smartsite/api-client';
 import type { CameraOverlayMetadataFrame } from '@smartsite/contracts/camera-preview';
 import type { CameraResponse } from '@smartsite/contracts/management';
+import i18n from '../../i18n';
 import type { RawCameraMediaCanvasProps } from '../cameras/RawCameraMediaCanvas';
 import type { BrowserCameraUplinkController } from '../cameras/useBrowserCameraUplink';
 import { BrowserCaptureContext } from '../cameras/useSessionBrowserCameraUplink';
@@ -946,4 +947,175 @@ it('paints delayed metadata onto its exact buffered frame pixels (PPE and Zone) 
   expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
   expect(screen.getByRole('status').textContent).toContain('Connecting');
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+});
+
+it('shows truthful waiting/unavailable/429/403 hints instead of Connecting when live media has no active frame', () => {
+  // 1) 503 unavailable: telemetry hint must NOT claim "Connecting to live AI stream"
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'UNAVAILABLE',
+    error: 'Camera source is unavailable',
+    errorStatus: 503,
+    retry: vi.fn(),
+  });
+  const view = render(<FocusedCameraMedia {...props} />);
+  expect(screen.getByTestId('focused-raw-source-notice').textContent).not.toMatch(/Connecting/i);
+  expect(screen.getByTestId('focused-raw-source-notice').textContent).toContain('no AI overlays');
+  expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(false);
+
+  // 2) Startup no-image timeout / STALLED: clearly states waiting for a fresh frame, never Connecting
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'UNAVAILABLE',
+    error: 'Camera connection did not supply a fresh video frame.',
+    errorStatus: null,
+    retry: vi.fn(),
+  });
+  view.rerender(<FocusedCameraMedia {...props} siteCode="SITE-TIMEOUT" />);
+  expect(screen.getByRole('status').textContent).toMatch(/Waiting for a fresh camera image/i);
+  expect(screen.getByTestId('focused-raw-source-notice').textContent).not.toMatch(/Connecting/i);
+  expect(screen.getByTestId('focused-raw-source-notice').textContent).toContain('no AI overlays');
+
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'STALLED',
+    error: null,
+    errorStatus: null,
+    retry: vi.fn(),
+  });
+  view.rerender(<FocusedCameraMedia {...props} siteCode="SITE-STALLED" />);
+  expect(screen.getByRole('status').textContent).toMatch(/Waiting for a fresh camera image/i);
+  expect(screen.getByTestId('focused-raw-source-notice').textContent).not.toMatch(/Connecting/i);
+
+  // 3) 429 rate-limited: shows cooldown guidance and disables Retry button
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'UNAVAILABLE',
+    error: 'Rate limited',
+    errorStatus: 429,
+    retry: vi.fn(),
+  });
+  view.rerender(<FocusedCameraMedia {...props} siteCode="SITE-429" />);
+  expect(screen.getByRole('status').textContent).toContain(
+    'Automatic retry resumes after server cooldown.',
+  );
+  expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByTestId('focused-raw-source-notice').textContent).not.toMatch(/Connecting/i);
+
+  // 4) 403 halted: access restricted hint (never Connecting) and no Retry button
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'HALTED',
+    error: 'Forbidden',
+    errorStatus: 403,
+    retry: vi.fn(),
+  });
+  view.rerender(<FocusedCameraMedia {...props} siteCode="SITE-403" />);
+  expect(screen.getByTestId('focused-raw-source-notice').textContent).not.toMatch(/Connecting/i);
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+
+  // 5) AI paused: never shows Connecting notice
+  view.rerender(<FocusedCameraMedia {...props} aiPaused siteCode="SITE-PAUSED" />);
+  expect(screen.queryByTestId('focused-raw-source-notice')).toBeNull();
+});
+
+it('keeps empty-state status centered out of sibling flex contention, compact vertically, localized in EN/VI, and restores full live canvas geometry once matched video arrives', async () => {
+  rawCanvasMock.useReal = true;
+  mockCanvasContext();
+  const retry = vi.fn();
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'UNAVAILABLE',
+    errorStatus: 503,
+    retry,
+  });
+
+  const view = render(<FocusedCameraMedia {...props} />);
+  try {
+    expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(true);
+    expect(hooks.raw.mock.lastCall?.[0].overlayMetadataVersion).toBe(2);
+
+    const stage = screen.getByTestId('focused-camera-stage');
+    const canvas = screen.getByTestId('raw-camera-media-canvas');
+    const status = screen.getByRole('status');
+
+    // Empty-state status must not share normal flex-row flow with the full-width canvas wrapper.
+    const inFlowChildren = Array.from(stage.children).filter(
+      (child) => !child.classList.contains('absolute') && !child.classList.contains('hidden'),
+    );
+    expect(inFlowChildren.length).toBeLessThanOrEqual(1);
+    expect(inFlowChildren).toContain(status);
+    expect(canvas.closest('[aria-hidden="true"]')).toBeTruthy();
+
+    // Do not force the tall desktop live-video height while no media frame is present.
+    expect(stage.className).not.toContain('lg:h-[clamp(');
+
+    expect(status.textContent).toContain('Camera source video is currently unavailable.');
+    const retryBtn = screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement;
+    expect(retryBtn.disabled).toBe(false);
+    fireEvent.click(retryBtn);
+    expect(retry).toHaveBeenCalledTimes(1);
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(screen.getByRole('status').textContent).toContain(
+        'Video nguồn camera hiện không khả dụng.',
+      );
+      expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+    });
+
+    await i18n.changeLanguage('en');
+
+    // Once real live media renders, restore the in-flow full live stage and remove status overlay.
+    const rawImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+    const rawFrame = {
+      cameraExternalId: 'camera-source',
+      sessionId: SESSION_A,
+      sequenceNumber: '12',
+      capturedAt: '2026-11-22T16:10:00.000Z',
+      width: 640,
+      height: 480,
+    };
+    const exactOverlay = sampleOverlayMetadata();
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: rawFrame,
+      overlayMetadata: exactOverlay,
+      overlayCandidates: [exactOverlay],
+      matchedPresentation: {
+        image: rawImage,
+        frame: rawFrame,
+        overlayMetadata: exactOverlay,
+      },
+      status: 'LIVE',
+      errorStatus: null,
+      retry,
+    });
+    view.rerender(<FocusedCameraMedia {...props} siteCode="SITE-RECOVERED" />);
+
+    expect(screen.queryByRole('status')).toBeNull();
+    const liveCanvas = screen.getByTestId('raw-camera-media-canvas');
+    expect(liveCanvas.closest('[aria-hidden="true"]')).toBeNull();
+    expect(screen.getByTestId('focused-camera-stage').className).toContain('lg:h-[clamp(');
+  } finally {
+    await i18n.changeLanguage('en');
+  }
 });

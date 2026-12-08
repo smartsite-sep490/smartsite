@@ -62,7 +62,8 @@ const mockClient = {
   getCameraObservationZones: vi.fn(),
 } as unknown as SmartSiteManagementClient;
 
-vi.mock('../../features/auth/auth-session', () => ({
+vi.mock('../../features/auth/auth-session', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/auth/auth-session')>()),
   useManagementClient: () => mockClient,
 }));
 

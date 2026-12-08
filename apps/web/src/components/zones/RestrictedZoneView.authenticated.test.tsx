@@ -28,29 +28,32 @@ vi.mock('../ppe/FocusedCameraMedia', () => ({
     </div>
   ),
 }));
-vi.mock('../../features/auth/auth-session', () => ({
-  useManagementClient: () => ({
-    listSites: async () => ({
-      items: [{ id: siteId, code: 'LOCAL', name: 'Local Site' }],
-      total: 1,
-    }),
-    listCameras: async () => ({
-      items: [
-        {
-          id: cameraId,
-          siteId,
-          code: 'LAPTOP',
-          name: 'Laptop',
-          externalId: 'camera-a',
-          status: 'ACTIVE',
-          configurationVersion: 2,
-        },
-      ],
-      total: 1,
-    }),
-    listRegions: async () => ({ items: [], total: 0 }),
-    listZones: async () => ({ items: [], total: 0 }),
+const mockZoneClient = {
+  listSites: async () => ({
+    items: [{ id: siteId, code: 'LOCAL', name: 'Local Site' }],
+    total: 1,
   }),
+  listCameras: async () => ({
+    items: [
+      {
+        id: cameraId,
+        siteId,
+        code: 'LAPTOP',
+        name: 'Laptop',
+        externalId: 'camera-a',
+        status: 'ACTIVE',
+        configurationVersion: 2,
+      },
+    ],
+    total: 1,
+  }),
+  listRegions: async () => ({ items: [], total: 0 }),
+  listZones: async () => ({ items: [], total: 0 }),
+};
+
+vi.mock('../../features/auth/auth-session', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/auth/auth-session')>()),
+  useManagementClient: () => mockZoneClient,
 }));
 afterEach(cleanup);
 

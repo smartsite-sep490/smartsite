@@ -227,6 +227,14 @@ chế độ riêng. `DATABASE_SCHEMA` trong process có thể chọn schema khá
 trước. Chạy lại không áp dụng lại migration đã hoàn tất. Lệnh không tự bật worker,
 seed dữ liệu hoặc kích hoạt authority epoch.
 
+The explicit `tracked-v18-identification-ppe-mask-authority` profile adds guarded
+Mask storage to that full authority chain. It requires an explicit schema and
+preserves the journal, exact-time and retrospective migrations. The existing
+`tracked-v18-identification-ppe-mask` profile stays storage/management-only; it is
+not an authority substitute. Neither profile selection nor successful migration
+qualifies a new operational release/epoch. See
+[Mask authority profile](../../docs/architecture/mask-authority-profile.md).
+
 Để dùng một URL, lấy URL PostgreSQL **direct, không pooled**, có TLS khi kết
 nối Neon. Đặt URL mới trong `apps/backend/.env` ở `DATABASE_URL` và trong runtime
 `DATABASE_URL` của Cloud Run. Xóa `DIRECT_URL`/`DATABASE_URL_UNPOOLED` cũ nếu không

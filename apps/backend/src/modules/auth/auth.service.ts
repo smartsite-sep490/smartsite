@@ -5,7 +5,11 @@ import { PublicHttpException } from '../../common/http/public-http-exception.js'
 import { AuthClientType, AuthSessionEntity } from '../../database/entities/auth-session.entity.js';
 import { UserEntity } from '../../database/entities/user.entity.js';
 import { UserRoleAssignmentEntity } from '../../database/entities/user-role-assignment.entity.js';
-import { AuthTokenService, REFRESH_SESSION_MS } from './auth-token.service.js';
+import {
+  AccessTokenExpiredException,
+  AuthTokenService,
+  REFRESH_SESSION_MS,
+} from './auth-token.service.js';
 import { hashPassword, validPassword, verifyPassword } from './password.js';
 import { PASSWORD_POLICY_MESSAGE } from '../../common/configuration/password-policy.js';
 import {
@@ -220,11 +224,11 @@ export class AuthService {
     if (
       !snapshot ||
       snapshot.sessionExpiresAt.getTime() <= Date.now() ||
-      claims.expiresAt.getTime() <= Date.now() ||
       !Array.isArray(snapshot.roleAssignments) ||
       snapshot.roleAssignments.length === 0
     )
       throw new UnauthorizedException();
+    if (claims.expiresAt.getTime() <= Date.now()) throw new AccessTokenExpiredException();
     return {
       user: publicUser(snapshot, snapshot.roleAssignments),
       sessionId: snapshot.sessionId,

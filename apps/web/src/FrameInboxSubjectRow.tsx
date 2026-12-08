@@ -1,4 +1,5 @@
-import { useId } from 'react';
+import { useContext, useEffect, useId, useState } from 'react';
+import type { SafetyEpisodeReadResponse } from '@smartsite/contracts/safety-episodes';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError } from '@smartsite/api-client';
 import { Link } from 'react-router-dom';
@@ -12,7 +13,6 @@ import {
   IconHardHat,
 } from './components/icons';
 import {
-  isSafetyIdentificationRouteEnabled,
   sanitizeSafetyFrameKey,
   sanitizeSafetyQueryId,
   sanitizeSafetyUuid,
@@ -24,17 +24,15 @@ import { localizedLabel } from './i18n/labels';
 import { SAFETY_NAMESPACE } from './i18n/runtime';
 import './components/safety-episodes/tracked-episode-workspace-catalog';
 import { PersonPhoto, type FrameCase } from './FrameInboxMedia';
+import { SafetyInboxContext } from './components/safety-episodes/safety-inbox-context';
+import {
+  SafetyEpisodeReviewPanel,
+  type SubjectFindingItem,
+} from './components/safety-episodes/SafetyEpisodeReviewPanel';
 
 function humanizeSnakeCode(code: string): string {
   const normalized = code.trim().replaceAll('_', ' ').toLowerCase();
   return normalized ? normalized[0]!.toUpperCase() + normalized.slice(1) : code;
-}
-
-interface SubjectFindingItem {
-  alertId: string;
-  alertType?: string;
-  candidateSubtype: string;
-  status: string;
 }
 
 function zoneToneClass(status: FrameCase['zoneEntries'][number]['status']) {
@@ -59,6 +57,10 @@ export function FrameInboxSubjectRow({
   cameraId,
   frameKey,
   entry,
+  inlineReview = false,
+  retained = false,
+  onStartReview,
+  onRetainedAccessRevoked,
   personNumber,
   personPhotoOpen,
   isTourTarget = false,
@@ -74,51 +76,63 @@ export function FrameInboxSubjectRow({
   cameraId?: string;
   frameKey: string;
   entry: FrameCase;
+  inlineReview?: boolean;
+  retained?: boolean;
+  onStartReview?: () => void;
+  onRetainedAccessRevoked?: () => void;
   personNumber: number;
   personPhotoOpen: boolean;
   isTourTarget?: boolean;
   isAckPending?: boolean;
-  onMarkCaseRead?: () => void;
+  onMarkCaseRead?: (revision: number) => Promise<SafetyEpisodeReadResponse | undefined>;
   onTogglePersonPhoto: () => void;
 }) {
   const { t } = useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const handoffHintId = useId();
+  const [seenRevision, setSeenRevision] = useState(0);
+  const inbox = useContext(SafetyInboxContext);
   const isTrackedFrame = frameKey.startsWith('tracked:');
   const canLoadFindings =
-    entry.findingCount > 0 &&
+    (entry.findingCount > 0 ||
+      Boolean(inbox && (entry.hasZoneFinding || entry.zoneEntries?.length))) &&
     (isTrackedFrame
       ? typeof client.getTrackedEpisode === 'function'
       : typeof client.getSafetyEpisode === 'function');
 
+  const findingsKey = [
+    'frame-subject-findings',
+    scope,
+    siteId,
+    frameCameraId,
+    frameKey,
+    isTrackedFrame ? 'tracked' : 'event',
+    entry.recipientId,
+    entry.episodeId,
+    entry.contentRevision,
+  ];
   const findingsQuery = useQuery({
-    queryKey: [
-      'frame-subject-findings',
-      scope,
-      siteId,
-      frameCameraId,
-      frameKey,
-      isTrackedFrame ? 'tracked' : 'event',
-      entry.recipientId,
-      entry.episodeId,
-      entry.contentRevision,
-    ],
-    queryFn: async ({ signal }): Promise<SubjectFindingItem[]> => {
+    queryKey: findingsKey,
+    queryFn: async ({ signal }) => {
       const detail = isTrackedFrame
         ? await client.getTrackedEpisode(token, siteId, entry.episodeId, { signal })
         : await client.getSafetyEpisode(token, siteId, entry.episodeId, { signal });
       const rawFindings: SubjectFindingItem[] = Array.isArray(detail?.findings)
         ? detail.findings
         : [];
-      // Frame/case findingCount counts PPE ONLY; Zone assessments are rendered in zoneEntries.
-      return rawFindings.filter(
-        (finding) => !finding.alertType || finding.alertType === 'PPE_VIOLATION',
-      );
+      // The inbox shows reviewable Zone alerts separately from Zone assessment status.
+      const findings = inbox
+        ? rawFindings
+        : rawFindings.filter(
+            (finding) => !finding.alertType || finding.alertType === 'PPE_VIOLATION',
+          );
+      return { findings, contentRevision: detail?.contentRevision };
     },
     enabled: canLoadFindings,
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
+    refetchInterval: retained ? 10_000 : false,
   });
 
   function formatZoneReason(reasonCode: string): string {
@@ -133,23 +147,31 @@ export function FrameInboxSubjectRow({
   const findingsForbidden =
     findingsQuery.error instanceof ApiError &&
     [401, 403, 404].includes(findingsQuery.error.status ?? 0);
-  const findings = findingsForbidden || findingsQuery.isError ? [] : (findingsQuery.data ?? []);
+  useEffect(() => {
+    if (retained && findingsForbidden) onRetainedAccessRevoked?.();
+  }, [findingsForbidden, onRetainedAccessRevoked, retained]);
+  const findings = findingsQuery.isError ? [] : (findingsQuery.data?.findings ?? []);
+  const contentRevision = inlineReview
+    ? Math.max(entry.contentRevision, findingsQuery.data?.contentRevision ?? 0)
+    : entry.contentRevision;
+  const unread = contentRevision > Math.max(seenRevision, entry.unread ? 0 : entry.contentRevision);
   const safeSiteId = sanitizeSafetyQueryId(siteId);
   const safeRecipientId = sanitizeSafetyQueryId(entry.recipientId);
   const safeFrameKey = sanitizeSafetyFrameKey(frameKey);
   const safeCameraId = sanitizeSafetyUuid(cameraId)?.toLowerCase();
-  const c02Enabled = isSafetyIdentificationRouteEnabled();
   const caseParams = new URLSearchParams({ tab: 'episodes' });
   if (safeSiteId) caseParams.set('siteId', safeSiteId);
   if (safeRecipientId) caseParams.set('recipientId', safeRecipientId);
   if (safeFrameKey) caseParams.set('frameKey', safeFrameKey);
   if (safeCameraId) caseParams.set('cameraId', safeCameraId);
+  if (inbox) caseParams.set('alertStatus', inbox.status);
+  if (inbox?.alertType) caseParams.set('alertType', inbox.alertType);
 
   return (
     <li
       data-testid={`frame-subject-row-${personNumber}`}
       className={`min-w-0 border-l-[3px] px-4 py-3.5 transition-colors ${
-        entry.unread ? 'border-l-teal-700 bg-white' : 'border-l-transparent bg-slate-50/35'
+        unread ? 'border-l-teal-700 bg-white' : 'border-l-transparent bg-slate-50/35'
       }`}
     >
       <div
@@ -161,7 +183,7 @@ export function FrameInboxSubjectRow({
             <span
               aria-hidden="true"
               className={`inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 text-xs font-semibold tabular-nums ${
-                entry.unread ? 'bg-[#0F172A] text-white' : 'bg-slate-200 text-slate-700'
+                unread ? 'bg-[#0F172A] text-white' : 'bg-slate-200 text-slate-700'
               }`}
             >
               {personNumber}
@@ -181,16 +203,16 @@ export function FrameInboxSubjectRow({
           </div>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            {entry.contentRevision > 1 && (
+            {contentRevision > 1 && (
               <span
                 data-testid={`frame-subject-revision-${personNumber}`}
                 className={`tabular-nums ${
-                  entry.unread ? 'font-semibold text-teal-800' : 'text-slate-500'
+                  unread ? 'font-semibold text-teal-800' : 'text-slate-500'
                 }`}
               >
                 {tSafety(
-                  entry.unread ? 'frameInbox.caseUpdatedRevision' : 'frameInbox.caseSeenRevision',
-                  { revision: entry.contentRevision },
+                  unread ? 'frameInbox.caseUpdatedRevision' : 'frameInbox.caseSeenRevision',
+                  { revision: contentRevision },
                 )}
               </span>
             )}
@@ -199,13 +221,13 @@ export function FrameInboxSubjectRow({
             </span>
             <span
               className={`inline-flex items-center gap-1.5 ${
-                entry.unread ? 'font-semibold text-teal-800' : 'text-slate-500'
+                unread ? 'font-semibold text-teal-800' : 'text-slate-500'
               }`}
             >
-              {entry.unread && (
+              {unread && (
                 <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-teal-700" />
               )}
-              {t(entry.unread ? 'episodes.unread' : 'episodes.read')}
+              {t(unread ? 'episodes.unread' : 'episodes.read')}
             </span>
           </div>
         </div>
@@ -239,38 +261,62 @@ export function FrameInboxSubjectRow({
           </div>
         )}
 
-        {findings.length > 0 && (
-          <ul
-            aria-label={t('frameInbox.subjectFindingsLabel')}
-            data-testid={`frame-subject-findings-${personNumber}`}
-            className="divide-y divide-amber-200/60 border-l-2 border-l-amber-500 bg-amber-50/35 px-3 py-0.5"
-          >
-            {findings.map((finding) => (
-              <li
-                key={finding.alertId}
-                className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
-              >
-                <span className="inline-flex items-center gap-2 font-medium text-slate-900">
-                  <IconHardHat className="h-4 w-4 shrink-0 text-amber-600" />
-                  <span>
-                    {t('ppeNotifications.' + finding.candidateSubtype, {
-                      defaultValue: localizedLabel(finding.candidateSubtype),
-                    })}
+        {inlineReview ? (
+          <SafetyEpisodeReviewPanel
+            client={client}
+            token={token}
+            scope={scope}
+            siteId={siteId}
+            episodeId={entry.episodeId}
+            findings={findings}
+            findingsKey={findingsKey}
+            refreshing={findingsQuery.isFetching}
+            personNumber={personNumber}
+            onStartReview={onStartReview}
+          />
+        ) : (
+          findings.length > 0 && (
+            <ul
+              aria-label={t('frameInbox.subjectFindingsLabel')}
+              data-testid={`frame-subject-findings-${personNumber}`}
+              className="divide-y divide-amber-200/60 border-l-2 border-l-amber-500 bg-amber-50/35 px-3 py-0.5"
+            >
+              {findings.map((finding) => (
+                <li
+                  key={finding.alertId}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+                >
+                  <span className="inline-flex items-center gap-2 font-medium text-slate-900">
+                    <IconHardHat className="h-4 w-4 shrink-0 text-amber-600" />
+                    <span>
+                      {t('ppeNotifications.' + finding.candidateSubtype, {
+                        defaultValue: localizedLabel(finding.candidateSubtype),
+                      })}
+                    </span>
                   </span>
-                </span>
-                <span className="text-xs font-semibold text-amber-900">
-                  {localizedLabel(finding.status)}
-                </span>
-              </li>
-            ))}
-          </ul>
+                  <span className="text-xs font-semibold text-amber-900">
+                    {localizedLabel(finding.status)}
+                  </span>
+                  {inbox && (
+                    <Link
+                      className="text-sm font-semibold underline"
+                      to={inbox.findingHref(siteId, finding.alertId)}
+                      aria-label={`${tSafety('trackedWorkspace.reviewFindingAction')}: ${localizedLabel(finding.candidateSubtype)}`}
+                    >
+                      {tSafety('trackedWorkspace.reviewFindingAction')}
+                    </Link>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )
         )}
 
         {entry.findingCount === 0 && (
           <p className="text-sm text-slate-600">{t('frameInbox.noPpeFindings')}</p>
         )}
 
-        {!entry.source && (
+        {!entry.source && (!inlineReview || !entry.frameEvidence) && (
           <div
             data-testid={`frame-subject-crop-missing-${personNumber}`}
             className="flex flex-wrap items-center gap-1.5 text-sm text-amber-900"
@@ -351,12 +397,19 @@ export function FrameInboxSubjectRow({
               </span>
             </button>
           )}
-          {entry.unread && onMarkCaseRead && (
+          {unread && onMarkCaseRead && (
             <button
               type="button"
               data-testid={`frame-subject-mark-read-${personNumber}`}
-              disabled={isAckPending}
-              onClick={onMarkCaseRead}
+              disabled={isAckPending || (inlineReview && findingsQuery.isFetching)}
+              onClick={async () => {
+                try {
+                  const result = await onMarkCaseRead(contentRevision);
+                  if (result) setSeenRevision(result.seenRevision);
+                } catch {
+                  // FrameInboxCards renders the read error.
+                }
+              }}
               className="inline-flex h-9 w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium whitespace-nowrap text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <IconCheck className="h-4 w-4 shrink-0 text-slate-500" />
@@ -380,7 +433,7 @@ export function FrameInboxSubjectRow({
           data-testid={`frame-subject-handoff-hint-${personNumber}`}
           className="sr-only"
         >
-          {tSafety(c02Enabled ? 'frameInbox.caseIdentificationHint' : 'frameInbox.caseReviewHint')}
+          {tSafety('frameInbox.caseReviewHint')}
         </span>
       </div>
 

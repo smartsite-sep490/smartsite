@@ -6,7 +6,10 @@ import type { DataSource } from 'typeorm';
 import { CameraEntity } from '../../src/database/entities/camera.entity.js';
 import { recordCameraConfigurationBundle } from '../../src/modules/cameras/camera-configuration-bundles.js';
 import { recordCameraConfigurationAcknowledgement } from '../../src/modules/cameras/camera-configuration-acknowledgement.js';
-import { provisionCameraWorkerGeneration } from '../../src/modules/cameras/camera-worker-generations.js';
+import {
+  provisionCameraWorkerGeneration,
+  revokeCameraWorkerGeneration,
+} from '../../src/modules/cameras/camera-worker-generations.js';
 import { SiteConfigurationService } from '../../src/modules/sites/site-configuration.service.js';
 import { ZoneConfigurationService } from '../../src/modules/zones/zone-configuration.service.js';
 import { createIsolatedTestDatabase } from '../support/isolated-test-database.js';
@@ -25,6 +28,73 @@ type ReadStatus = (
   lastReceiptAt: string | null;
   reasonCode: string | null;
 }>;
+
+test('unfinished camera setup is reported before a missing or retired processing session', async (t) => {
+  const owned = createIsolatedTestDatabase(),
+    db = owned.dataSource;
+  try {
+    await owned.initialize();
+    const siteId = randomUUID(),
+      cameraId = randomUUID();
+    await db.query("INSERT INTO site(id,code,name) VALUES($1,$1::uuid::text,'Setup status site')", [
+      siteId,
+    ]);
+    await db.query(
+      "INSERT INTO camera(type,id,site_id,external_id,code,name) VALUES('ZONE',$1,$2,$1::uuid::text,$1::uuid::text,'Setup camera')",
+      [cameraId, siteId],
+    );
+    await db.query(
+      `INSERT INTO camera_view_revision(camera_id,revision,site_id,session_id,source_kind,width,height,view_validity,is_current,created_at)
+       VALUES($1,1,$2,$3,'LIVE',640,480,'UNCONFIRMED',true,clock_timestamp())`,
+      [cameraId, siteId, randomUUID()],
+    );
+    await t.test(
+      'a reference image without an issued configuration points to setup first',
+      async () => {
+        const result = await readCameraApplicationStatus(db, siteId, cameraId, 60000);
+        assert.equal(result.applicationState, 'PENDING');
+        assert.equal(result.reasonCode, 'CONFIGURATION_NOT_ISSUED');
+        assert.equal(result.reportedRevision, null);
+      },
+    );
+    const generation = await provisionCameraWorkerGeneration(db, cameraId, [cameraId], 60000);
+    await revokeCameraWorkerGeneration(db, cameraId, [cameraId], generation.workerGenerationId);
+    await t.test('a retired session does not hide the same unfinished configuration', async () => {
+      const result = await readCameraApplicationStatus(db, siteId, cameraId, 60000);
+      assert.equal(result.applicationState, 'PENDING');
+      assert.equal(result.reasonCode, 'CONFIGURATION_NOT_ISSUED');
+    });
+    await db.transaction(async (manager) => {
+      const camera = await manager.getRepository(CameraEntity).findOneByOrFail({ id: cameraId });
+      await recordCameraConfigurationBundle(
+        manager,
+        camera,
+        {
+          schemaVersion: '1.0.0',
+          cameraExternalId: camera.externalId,
+          configurationVersion: camera.configurationVersion,
+          regions: [],
+        },
+        new ZoneConfigurationService(db, new SiteConfigurationService(db)),
+      );
+    });
+    await t.test(
+      'once configuration exists the retired session still prevents readiness',
+      async () => {
+        const result = await readCameraApplicationStatus(db, siteId, cameraId, 60000);
+        assert.equal(result.applicationState, 'STALE');
+        assert.equal(result.reasonCode, 'WORKER_GENERATION_STALE');
+        assert.equal(result.reportedRevision, null);
+        await assert.rejects(
+          readCameraApplicationStatus(db, randomUUID(), cameraId, 60000),
+          (error: unknown) => (error as { getStatus(): number }).getStatus() === 404,
+        );
+      },
+    );
+  } finally {
+    await owned.dispose();
+  }
+});
 
 test('application status separates desired config, worker receipts, lease and captured view', async (t) => {
   const read: ReadStatus = readCameraApplicationStatus;

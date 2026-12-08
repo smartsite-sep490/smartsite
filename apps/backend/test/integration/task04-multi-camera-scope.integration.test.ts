@@ -758,7 +758,10 @@ test('Real PostgreSQL 5433 multi-camera scope (two browser camera IDs + one RTSP
       .useValue(createLoggerParams(config, { write: () => undefined }))
       // This routing fixture owns its generations; dispatch has separate lifecycle tests.
       .overrideProvider(CameraBrowserWorkerRuntime)
-      .useValue({})
+      .useValue({
+        async progressCamera() {},
+        async settleStoppedCamera() {},
+      } satisfies Pick<CameraBrowserWorkerRuntime, 'progressCamera' | 'settleStoppedCamera'>)
       .compile();
     app = mod.createNestApplication<NestExpressApplication>({
       bufferLogs: true,

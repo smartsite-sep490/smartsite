@@ -10,13 +10,16 @@ import {
   encodeContinuousBrowserFrame,
   parseBrowserContinuousServerMessage,
 } from '@smartsite/contracts/browser-camera-uplink';
+import { UnauthorizedException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
 import sharp from 'sharp';
 import type { DataSource } from 'typeorm';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { BackendEnvironment } from '../src/config/environment.js';
 import { CameraStatus } from '../src/database/entities/enums.js';
 import { UserRole } from '../src/database/entities/user.entity.js';
+import { AuthTokenService } from '../src/modules/auth/auth-token.service.js';
 import type { AuthService, AuthenticatedUser } from '../src/modules/auth/auth.service.js';
 import type { CameraConfigurationService } from '../src/modules/cameras/camera-configuration.service.js';
 import { assertCameraMonitoringSiteAccess } from '../src/modules/cameras/camera-monitoring-access.js';
@@ -25,6 +28,7 @@ import {
   type ContinuousIngestSleep,
 } from '../src/modules/cameras/camera-browser-continuous-ingest.service.js';
 import { assertSafetySiteAccess } from '../src/modules/safety/alerts/safety-alert-access.guard.js';
+import { createTestConfig } from './support/config.js';
 
 const SITE_ID = '11111111-1111-4111-8111-111111111111';
 const CAMERA_ID = '22222222-2222-4222-8222-222222222222';
@@ -148,6 +152,11 @@ async function createTestRig(options?: {
     leaseRenewUpdates: 0,
     failLeaseQuery: false,
     failAuthTransient: false,
+    acceptedToken: 'valid-user-token',
+    alsoAcceptedToken: null as string | null,
+    authUserId: USER_ID,
+    authSessionId: AUTH_SESSION_ID,
+    authSiteId: SITE_ID,
     advanceClockOnAuthMs: 0,
     closeAiOnConnectOnce: false,
     authDelayMs: 0,
@@ -184,19 +193,19 @@ async function createTestRig(options?: {
       if (state.failAuthTransient) {
         throw new Error('ECONNRESET database pool unavailable');
       }
-      if (state.revoked || tok !== 'valid-user-token') {
-        throw new Error('Unauthorized');
+      if (state.revoked || (tok !== state.acceptedToken && tok !== state.alsoAcceptedToken)) {
+        throw new UnauthorizedException();
       }
       return {
-        sessionId: AUTH_SESSION_ID,
+        sessionId: state.authSessionId,
         clientType: 'WEB',
         user: {
-          id: USER_ID,
+          id: state.authUserId,
           username: 'manager',
           displayName: 'Manager',
           isActive: true,
           mustChangePassword: false,
-          roleAssignments: [{ role: state.role, siteId: SITE_ID }],
+          roleAssignments: [{ role: state.role, siteId: state.authSiteId }],
         },
       };
     },
@@ -299,6 +308,481 @@ async function createTestRig(options?: {
   };
 }
 
+test('reauthenticates the same browser capture without closing its AI upstream or changing sequence', async () => {
+  const rig = await createTestRig();
+  let ws: WebSocket | undefined;
+  try {
+    ws = new WebSocket(rig.backendWsUrl, 'smartsite.browser-camera.reauth.v1');
+    await new Promise<void>((resolve) => ws!.once('open', resolve));
+    ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+    assert.equal(JSON.parse(await nextMessage(ws)).supportsReauth, true);
+    const jpeg = await makeRealJpeg(320, 240);
+    const sendFrame = async (sequence: number) => {
+      rig.state.nowMs += 67;
+      ws!.send(
+        encodeContinuousBrowserFrame(
+          {
+            v: 1,
+            leaseId: LEASE_ID,
+            sequence,
+            capturedAt: new Date(rig.state.nowMs).toISOString(),
+            width: 320,
+            height: 240,
+            contentType: 'image/jpeg',
+          },
+          jpeg,
+        ),
+      );
+      const ack = JSON.parse(await nextMessage(ws!));
+      assert.equal(ack.type, 'ack');
+      assert.equal(ack.sequence, sequence);
+    };
+    await sendFrame(1);
+    const mutationsBeforeRenewal = rig.state.leaseRenewUpdates;
+
+    // Simulate the old credential becoming invalid: only the refreshed token
+    // can authorize the next frame. Capture ownership and lease stay the same.
+    rig.state.acceptedToken = 'refreshed-user-token';
+    const requestId = '77777777-7777-4777-8777-777777777777';
+    ws.send(JSON.stringify({ type: 'reauth', v: 1, requestId, token: rig.state.acceptedToken }));
+    const renewed = JSON.parse(await nextMessage(ws));
+    assert.deepEqual(renewed, { type: 'reauth_ack', v: 1, requestId });
+    assert.equal(rig.state.leaseRenewUpdates, mutationsBeforeRenewal);
+    await sendFrame(2);
+    assert.equal(rig.aiReceivedHeaders.length, 1);
+    assert.equal(rig.getAiClosedSockets(), 0);
+    assert.deepEqual(rig.aiReceivedSeqs, [1, 2]);
+    assert.equal(rig.state.jpegWriteQueries, 0);
+  } finally {
+    ws?.terminate();
+    await rig.close();
+  }
+});
+
+test('negotiates the supported renewal protocol from a multi-protocol offer', async () => {
+  const rig = await createTestRig();
+  let ws: WebSocket | undefined;
+  try {
+    ws = new WebSocket(rig.backendWsUrl, ['unknown.v2', 'smartsite.browser-camera.reauth.v1']);
+    await new Promise<void>((resolve, reject) => {
+      ws!.once('open', resolve);
+      ws!.once('error', reject);
+    });
+    assert.equal(ws.protocol, 'smartsite.browser-camera.reauth.v1');
+    ws.send(JSON.stringify({ type: 'auth', v: 1, token: rig.state.acceptedToken }));
+    assert.equal(JSON.parse(await nextMessage(ws)).supportsReauth, true);
+  } finally {
+    ws?.terminate();
+    await rig.close();
+  }
+});
+
+test('rejects unknown-only renewal protocols before an authenticated upgrade', async () => {
+  const rig = await createTestRig();
+  let ws: WebSocket | undefined;
+  try {
+    ws = new WebSocket(rig.backendWsUrl, 'unknown.v2');
+    const failure = await new Promise<Error>((resolve, reject) => {
+      ws!.once('error', resolve);
+      ws!.once('open', () => reject(new Error('Unknown protocol unexpectedly accepted')));
+    });
+    assert.match(failure.message, /400/);
+    assert.equal(rig.state.authCalls, 0);
+    assert.equal(rig.aiReceivedHeaders.length, 0);
+  } finally {
+    ws?.terminate();
+    await rig.close();
+  }
+});
+
+test('a legacy socket cannot renew credentials without negotiating support', async () => {
+  const rig = await createTestRig();
+  let ws: WebSocket | undefined;
+  try {
+    ws = new WebSocket(rig.backendWsUrl);
+    await new Promise<void>((resolve) => ws!.once('open', resolve));
+    ws.send(JSON.stringify({ type: 'auth', v: 1, token: rig.state.acceptedToken }));
+    assert.equal('supportsReauth' in JSON.parse(await nextMessage(ws)), false);
+    const authCalls = rig.state.authCalls;
+    ws.send(
+      JSON.stringify({
+        type: 'reauth',
+        v: 1,
+        requestId: '77777777-7777-4777-8777-777777777777',
+        token: rig.state.acceptedToken,
+      }),
+    );
+    assert.equal(JSON.parse(await nextMessage(ws)).code, 'INVALID_FRAME');
+    assert.equal(rig.state.authCalls, authCalls);
+  } finally {
+    ws?.terminate();
+    await rig.close();
+  }
+});
+
+test('allows credential renewal after a backward clock correction without weakening its cooldown', async () => {
+  const rig = await createTestRig();
+  let ws: WebSocket | undefined;
+  try {
+    ws = await readyCapture(rig);
+    const renew = async (requestId: string) => {
+      ws!.send(JSON.stringify({ type: 'reauth', v: 1, requestId, token: rig.state.acceptedToken }));
+      return JSON.parse(await nextMessage(ws!));
+    };
+    assert.equal((await renew('77777777-7777-4777-8777-777777777777')).type, 'reauth_ack');
+    rig.state.nowMs -= 5000;
+    assert.equal((await renew('88888888-8888-4888-8888-888888888888')).type, 'reauth_ack');
+    rig.state.nowMs += 500;
+    assert.equal((await renew('99999999-9999-4999-8999-999999999999')).code, 'RATE_LIMITED');
+  } finally {
+    ws?.terminate();
+    await rig.close();
+  }
+});
+
+type ContinuousTestRig = Awaited<ReturnType<typeof createTestRig>>;
+async function readyCapture(rig: ContinuousTestRig): Promise<WebSocket> {
+  const ws = new WebSocket(rig.backendWsUrl, 'smartsite.browser-camera.reauth.v1');
+  await new Promise<void>((resolve, reject) => {
+    ws.once('open', resolve);
+    ws.once('error', reject);
+  });
+  ws.send(JSON.stringify({ type: 'auth', v: 1, token: rig.state.acceptedToken }));
+  assert.equal(JSON.parse(await nextMessage(ws)).supportsReauth, true);
+  return ws;
+}
+
+const renewalDenials: Array<{
+  name: string;
+  code: string;
+  change: (rig: ContinuousTestRig) => void;
+}> = [
+  {
+    name: 'different user',
+    code: 'REVOKED',
+    change: (rig) => {
+      rig.state.authUserId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    },
+  },
+  {
+    name: 'different login session',
+    code: 'REVOKED',
+    change: (rig) => {
+      rig.state.authSessionId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    },
+  },
+  {
+    name: 'different Site',
+    code: 'FORBIDDEN',
+    change: (rig) => {
+      rig.state.authSiteId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    },
+  },
+  {
+    name: 'revoked manager role',
+    code: 'FORBIDDEN',
+    change: (rig) => {
+      rig.state.role = UserRole.SECURITY_OFFICER;
+    },
+  },
+  {
+    name: 'revoked account',
+    code: 'REVOKED',
+    change: (rig) => {
+      rig.state.revoked = true;
+    },
+  },
+  {
+    name: 'expired lease',
+    code: 'LEASE_EXPIRED',
+    change: (rig) => {
+      rig.state.leaseActive = false;
+    },
+  },
+  {
+    name: 'retired AI generation',
+    code: 'CONTINUOUS_INGEST_UNAVAILABLE',
+    change: (rig) => {
+      rig.state.assignedActive = false;
+    },
+  },
+  {
+    name: 'unavailable authority data',
+    code: 'UNAVAILABLE',
+    change: (rig) => {
+      rig.state.failAuthTransient = true;
+    },
+  },
+  {
+    name: 'unavailable lease data',
+    code: 'UNAVAILABLE',
+    change: (rig) => {
+      rig.state.failLeaseQuery = true;
+    },
+  },
+];
+for (const scenario of renewalDenials) {
+  test(`fails credential renewal closed for ${scenario.name}`, async () => {
+    const rig = await createTestRig();
+    let ws: WebSocket | undefined;
+    try {
+      ws = await readyCapture(rig);
+      const closed = new Promise<void>((resolve) => ws!.once('close', () => resolve()));
+      scenario.change(rig);
+      ws.send(
+        JSON.stringify({
+          type: 'reauth',
+          v: 1,
+          requestId: '77777777-7777-4777-8777-777777777777',
+          token: rig.state.acceptedToken,
+        }),
+      );
+      const response = JSON.parse(await nextMessage(ws));
+      assert.equal(response.type, 'error');
+      assert.equal(response.code, scenario.code);
+      await closed;
+      assert.deepEqual(rig.aiReceivedSeqs, []);
+      assert.equal(rig.state.jpegWriteQueries, 0);
+    } finally {
+      ws?.terminate();
+      await rig.close();
+    }
+  });
+}
+
+test('rechecks a lease revoked during credential renewal before acknowledging the token', async () => {
+  const rig = await createTestRig();
+  let ws: WebSocket | undefined;
+  try {
+    ws = await readyCapture(rig);
+    const startCalls = rig.state.authCalls;
+    rig.state.authHook = (call) => {
+      if (call === startCalls + 2) rig.state.leaseActive = false;
+    };
+    ws.send(
+      JSON.stringify({
+        type: 'reauth',
+        v: 1,
+        requestId: '77777777-7777-4777-8777-777777777777',
+        token: rig.state.acceptedToken,
+      }),
+    );
+    const response = JSON.parse(await nextMessage(ws));
+    assert.equal(response.type, 'error');
+    assert.equal(response.code, 'LEASE_EXPIRED');
+    assert.equal(rig.aiReceivedHeaders.length, 1);
+  } finally {
+    ws?.terminate();
+    await rig.close();
+  }
+});
+
+test('preserves an in-flight binary frame ACK while renewing the same socket credential', async () => {
+  const rig = await createTestRig();
+  let ws: WebSocket | undefined;
+  try {
+    ws = await readyCapture(rig);
+    rig.state.alsoAcceptedToken = 'refreshed-user-token';
+    rig.setAiDelayAckMs(80);
+    const messages = new Promise<Array<Record<string, unknown>>>((resolve, reject) => {
+      const received: Array<Record<string, unknown>> = [];
+      const timer = setTimeout(() => {
+        ws!.off('message', listener);
+        reject(new Error('ACKs were not both delivered'));
+      }, 2500);
+      const listener = (raw: Buffer) => {
+        received.push(JSON.parse(raw.toString('utf8')));
+        if (received.length === 2) {
+          clearTimeout(timer);
+          ws!.off('message', listener);
+          resolve(received);
+        }
+      };
+      ws!.on('message', listener);
+    });
+    const jpeg = await makeRealJpeg(320, 240);
+    ws.send(
+      encodeContinuousBrowserFrame(
+        {
+          v: 1,
+          leaseId: LEASE_ID,
+          sequence: 1,
+          capturedAt: new Date(rig.state.nowMs).toISOString(),
+          width: 320,
+          height: 240,
+          contentType: 'image/jpeg',
+        },
+        jpeg,
+      ),
+    );
+    ws.send(
+      JSON.stringify({
+        type: 'reauth',
+        v: 1,
+        requestId: '77777777-7777-4777-8777-777777777777',
+        token: rig.state.alsoAcceptedToken,
+      }),
+    );
+    const received = await messages;
+    assert.deepEqual(received.map((message) => message.type).sort(), ['ack', 'reauth_ack']);
+    assert.equal(received.find((message) => message.type === 'ack')?.sequence, 1);
+    assert.equal(rig.aiReceivedHeaders.length, 1);
+    assert.equal(rig.getAiClosedSockets(), 0);
+  } finally {
+    ws?.terminate();
+    await rig.close();
+  }
+});
+
+for (const malformed of [
+  { type: 'reauth', v: 1, requestId: 'invalid', token: 'valid-user-token' },
+  {
+    type: 'reauth',
+    v: 1,
+    requestId: '77777777-7777-4777-8777-777777777777',
+    token: 'valid-user-token',
+    siteId: SITE_ID,
+  },
+]) {
+  test(`rejects malformed renewal before authority reads (${Object.keys(malformed).join(',')})`, async () => {
+    const rig = await createTestRig();
+    let ws: WebSocket | undefined;
+    try {
+      ws = await readyCapture(rig);
+      const calls = rig.state.authCalls;
+      ws.send(JSON.stringify(malformed));
+      const response = JSON.parse(await nextMessage(ws));
+      assert.equal(response.code, 'INVALID_FRAME');
+      assert.equal(rig.state.authCalls, calls);
+    } finally {
+      ws?.terminate();
+      await rig.close();
+    }
+  });
+}
+
+test('bounds concurrent credential renewal without a second authority request', async () => {
+  const rig = await createTestRig();
+  let ws: WebSocket | undefined;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let entered!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  try {
+    ws = await readyCapture(rig);
+    const calls = rig.state.authCalls;
+    rig.state.authHook = async () => {
+      entered();
+      await gate;
+    };
+    ws.send(
+      JSON.stringify({
+        type: 'reauth',
+        v: 1,
+        requestId: '77777777-7777-4777-8777-777777777777',
+        token: rig.state.acceptedToken,
+      }),
+    );
+    await blocked;
+    ws.send(
+      JSON.stringify({
+        type: 'reauth',
+        v: 1,
+        requestId: '88888888-8888-4888-8888-888888888888',
+        token: rig.state.acceptedToken,
+      }),
+    );
+    const response = JSON.parse(await nextMessage(ws));
+    assert.equal(response.code, 'RATE_LIMITED');
+    assert.equal(rig.state.authCalls, calls + 1);
+    assert.deepEqual(rig.aiReceivedSeqs, []);
+  } finally {
+    release();
+    ws?.terminate();
+    await rig.close();
+  }
+});
+
+test('times out stalled credential renewal and ignores its late authority completion', async () => {
+  const rig = await createTestRig();
+  let ws: WebSocket | undefined;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  try {
+    ws = await readyCapture(rig);
+    rig.state.authHook = () => gate;
+    const closed = new Promise<void>((resolve) => ws!.once('close', () => resolve()));
+    ws.send(
+      JSON.stringify({
+        type: 'reauth',
+        v: 1,
+        requestId: '77777777-7777-4777-8777-777777777777',
+        token: rig.state.acceptedToken,
+      }),
+    );
+    const response = JSON.parse(await nextMessage(ws, 6000));
+    assert.equal(response.type, 'error');
+    assert.equal(response.code, 'UNAVAILABLE');
+    await closed;
+    release();
+    rig.state.authHook = null;
+    const replacement = await readyCapture(rig);
+    assert.equal(rig.aiReceivedHeaders.length, 2);
+    replacement.terminate();
+  } finally {
+    release();
+    ws?.terminate();
+    await rig.close();
+  }
+});
+
+test('releases ownership when capture closes during credential renewal', async () => {
+  const rig = await createTestRig();
+  let ws: WebSocket | undefined;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let entered!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  try {
+    ws = await readyCapture(rig);
+    rig.state.authHook = async () => {
+      entered();
+      await gate;
+    };
+    ws.send(
+      JSON.stringify({
+        type: 'reauth',
+        v: 1,
+        requestId: '77777777-7777-4777-8777-777777777777',
+        token: rig.state.acceptedToken,
+      }),
+    );
+    await blocked;
+    const closed = new Promise<void>((resolve) => ws!.once('close', () => resolve()));
+    ws.close();
+    await closed;
+    release();
+    rig.state.authHook = null;
+    const replacement = await readyCapture(rig);
+    assert.equal(rig.aiReceivedHeaders.length, 2);
+    replacement.terminate();
+  } finally {
+    release();
+    ws?.terminate();
+    await rig.close();
+  }
+});
+
 test('relays 1-in-flight binary JPEG frames directly to assigned AI host with ZERO Postgres jpeg_bytes writes and periodic lease TTL heartbeat', async () => {
   const rig = await createTestRig();
   try {
@@ -315,6 +799,11 @@ test('relays 1-in-flight binary JPEG frames directly to assigned AI host with ZE
     const ready = parseBrowserContinuousServerMessage(await nextMessage(client));
     assert.equal(ready.type, 'ready');
     assert.equal(ready.leaseId, LEASE_ID);
+    assert.equal(
+      'supportsReauth' in ready,
+      false,
+      'Legacy clients must receive the original strict ready shape',
+    );
     assert.equal(rig.aiReceivedHeaders.length, 1);
     assert.equal(rig.aiReceivedHeaders[0]?.authorization, `Bearer ${SERVICE_TOKEN}`);
     assert.equal(rig.aiReceivedHeaders[0]?.['x-smartsite-camera-id'], CAMERA_ID);
@@ -349,6 +838,92 @@ test('relays 1-in-flight binary JPEG frames directly to assigned AI host with ZE
     assert.equal(rig.state.jpegWriteQueries, 0);
     assert.equal(rig.state.leaseRenewUpdates, initialRenews + 1);
     client.close();
+  } finally {
+    await rig.close();
+  }
+});
+
+async function expiredCameraCredentialVerifier(): Promise<() => Promise<void>> {
+  const jwt = new JwtService();
+  const secret = 'camera-token-expiry-test-secret-at-least-32-characters';
+  const tokens = new AuthTokenService(jwt, createTestConfig({ AUTH_JWT_SECRET: secret }));
+  const expiredToken = await jwt.signAsync(
+    { sub: USER_ID, sid: AUTH_SESSION_ID, typ: 'access' },
+    {
+      algorithm: 'HS256',
+      issuer: 'smartsite-backend',
+      audience: 'smartsite-clients',
+      secret,
+      expiresIn: -1,
+    },
+  );
+  return async () => {
+    await tokens.verifyAccessToken(expiredToken);
+  };
+}
+
+test('refreshes an expired access token on an established websocket without forwarding the rejected frame', async () => {
+  const rig = await createTestRig();
+  try {
+    const ws = new WebSocket(rig.backendWsUrl);
+    await new Promise<void>((resolve) => ws.once('open', resolve));
+    ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+    assert.equal(parseBrowserContinuousServerMessage(await nextMessage(ws)).type, 'ready');
+
+    rig.state.authHook = await expiredCameraCredentialVerifier();
+    const jpeg = await makeRealJpeg(320, 240);
+    const frame = encodeContinuousBrowserFrame(
+      {
+        v: 1,
+        leaseId: LEASE_ID,
+        sequence: 1,
+        capturedAt: new Date(rig.state.nowMs).toISOString(),
+        width: 320,
+        height: 240,
+        contentType: 'image/jpeg',
+      },
+      jpeg,
+    );
+    const closed = new Promise<void>((resolve) => ws.once('close', () => resolve()));
+    ws.send(frame);
+    const error = parseBrowserContinuousServerMessage(await nextMessage(ws));
+    await closed;
+    assert.equal(error.type, 'error');
+    assert.equal(error.code, 'UNAUTHORIZED');
+    assert.deepEqual(rig.aiReceivedSeqs, []);
+
+    rig.state.authHook = null;
+    rig.state.acceptedToken = 'refreshed-user-token';
+    const replacement = new WebSocket(rig.backendWsUrl);
+    await new Promise<void>((resolve) => replacement.once('open', resolve));
+    replacement.send(JSON.stringify({ type: 'auth', v: 1, token: 'refreshed-user-token' }));
+    assert.equal(parseBrowserContinuousServerMessage(await nextMessage(replacement)).type, 'ready');
+    replacement.send(frame);
+    assert.equal(parseBrowserContinuousServerMessage(await nextMessage(replacement)).type, 'ack');
+    assert.deepEqual(rig.aiReceivedSeqs, [1]);
+    replacement.close();
+  } finally {
+    await rig.close();
+  }
+});
+
+test('requests refreshed credentials when a signed token expires during websocket admission', async () => {
+  const rig = await createTestRig();
+  try {
+    const verifyExpiredToken = await expiredCameraCredentialVerifier();
+    rig.state.authHook = async (callIndex) => {
+      if (callIndex === 2) await verifyExpiredToken();
+    };
+    const ws = new WebSocket(rig.backendWsUrl);
+    await new Promise<void>((resolve) => ws.once('open', resolve));
+    const closed = new Promise<void>((resolve) => ws.once('close', () => resolve()));
+    ws.send(JSON.stringify({ type: 'auth', v: 1, token: 'valid-user-token' }));
+    const error = parseBrowserContinuousServerMessage(await nextMessage(ws));
+    await closed;
+    assert.equal(error.type, 'error');
+    assert.equal(error.code, 'UNAUTHORIZED');
+    assert.equal(rig.state.leaseRenewUpdates, 0);
+    assert.deepEqual(rig.aiReceivedSeqs, []);
   } finally {
     await rig.close();
   }

@@ -31,7 +31,12 @@ export type {
   AttendanceSummaryResponse,
 } from '@smartsite/contracts';
 export { SmartSiteManagementClient } from './management';
-export type { ManagementSession, SavedPpePolicy, PpePolicySaveReceipt } from './management';
+export type {
+  ManagementSession,
+  SavedPpePolicy,
+  SavedPpePolicyV21,
+  PpePolicySaveReceipt,
+} from './management';
 export type { NativeUploadFile, UploadFile } from './management';
 export type { SafetyAlertListOptions, ZoneEntryDecisionListOptions } from './management';
 export type { SafetyIdentificationRetrospectiveAssessment } from '@smartsite/contracts/safety-identification';
@@ -236,9 +241,23 @@ export {
   processCameraMediaNdjsonStream,
 } from './camera-media-stream';
 export type {
+  CameraVideoStreamTransport,
+  CameraPreviewWebSocketLike,
+  CameraPreviewWebSocketFactory,
   CameraVideoStreamOptions,
   CameraMediaStreamValidationState,
 } from './camera-media-stream';
+export {
+  MAX_CAMERA_PREVIEW_WS_QUEUE_BYTES,
+  buildCameraPreviewWebSocketUrl,
+  openCameraPreviewWebSocketStream,
+  streamCameraVideoViaWebSocket,
+} from './camera-preview-websocket-stream';
+export type {
+  OpenCameraPreviewWebSocketStreamOptions,
+  OpenedCameraPreviewWebSocketStream,
+  StreamCameraVideoViaWebSocketOptions,
+} from './camera-preview-websocket-stream';
 
 export { isShiftStarted } from '@smartsite/contracts/management';
 export type {

@@ -1,4 +1,5 @@
-import type { PPE_FAMILY_CATALOG, PpeFamily, PpeItem } from '@smartsite/contracts/ppe-items';
+import type { PPE_FAMILY_CATALOG, PpeFamily } from '@smartsite/contracts/ppe-items';
+import type { CameraPolicyPpeItemV21 as PpeItem } from '@smartsite/contracts/camera-ppe-policy-v21';
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 
 const en = {
@@ -294,6 +295,7 @@ export const PPE_ITEM_LABEL_KEY: Record<PpeItem, CameraPpeCopyKey> = {
   GLOVES: 'cameraPpe.item.GLOVES',
   BOOTS: 'cameraPpe.item.BOOTS',
   GOGGLES: 'cameraPpe.item.GOGGLES',
+  MASK: 'cameraPpe.item.MASK',
 };
 
 export const PPE_FAMILY_LABEL_KEY: Record<PpeFamily, CameraPpeCopyKey> = {

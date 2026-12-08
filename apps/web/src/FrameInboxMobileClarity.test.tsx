@@ -186,14 +186,8 @@ describe('Grouped Frame Inbox mobile hierarchy, progressive disclosure, and cont
     const articles = await screen.findAllByRole('article');
     expect(articles).toHaveLength(2);
 
-    // 1. Mode bar uses single-row horizontal scroll on mobile instead of multi-row wrap, and keeps active aria-current
-    const modeActions = screen.getByTestId('safety-workspace-mode-actions');
-    expect(modeActions.className).toContain('flex-nowrap');
-    expect(modeActions.className).toContain('overflow-x-auto');
-    expect(modeActions.className).toContain('sm:flex-wrap');
-    const frameLink = within(modeActions).getByRole('link', { name: 'Frame notifications' });
-    expect(frameLink.getAttribute('aria-current')).toBe('page');
-    expect(frameLink.className).toContain('shrink-0');
+    expect(screen.getByRole('heading', { name: 'Safety alerts' })).toBeTruthy();
+    expect(screen.queryByTestId('safety-inbox-view-switch')).toBeNull();
 
     // 2. Scope help note is progressively disclosed on mobile while staying visible on desktop (sm:block) with w-full
     const helpToggle = screen.getByTestId('frame-inbox-scope-help-toggle');
@@ -247,16 +241,19 @@ describe('Grouped Frame Inbox mobile hierarchy, progressive disclosure, and cont
       ['00000000-0000-4000-8000-000000000013', { seenRevision: 4 }],
     ]);
 
-    // 5. Expanding a 3-subject frame keeps unknown identity and never triggers read mutation
+    // 5. Selecting one of three people keeps unknown identity and never marks the case read.
     api.readSafetyEpisodeInbox.mockClear();
     fireEvent.click(within(articles[0]!).getByTestId('frame-triage-columns'));
     expect(api.readSafetyEpisodeInbox).not.toHaveBeenCalled();
     for (const n of [1, 2, 3]) {
+      fireEvent.click(screen.getByRole('button', { name: `Person ${n}` }));
       const subjectRow = await screen.findByTestId(`frame-subject-row-${n}`);
       expect(within(subjectRow).getByTestId(`frame-subject-identity-${n}`).textContent).toBe(
         'Identity: Unconfirmed',
       );
+      expect(screen.getAllByTestId(/^frame-subject-row-/)).toHaveLength(1);
     }
+    expect(api.readSafetyEpisodeInbox).not.toHaveBeenCalled();
 
     // 6. Localized Vietnamese copy works cleanly for new progressive disclosure labels
     await act(async () => {

@@ -25,7 +25,8 @@ if (typeof globalThis.ResizeObserver !== 'function') {
 
 const mockClient = vi.hoisted(() => ({ current: null as unknown as SmartSiteManagementClient }));
 
-vi.mock('../../features/auth/auth-session', () => ({
+vi.mock('../../features/auth/auth-session', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/auth/auth-session')>()),
   useManagementClient: () => mockClient.current,
 }));
 

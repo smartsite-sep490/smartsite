@@ -448,11 +448,21 @@ export function FocusedCameraMedia({
       ? formatClockTime(parsedCaptured)
       : null;
 
+  const waitingForFreshLiveFrame =
+    !denied &&
+    mode === 'live' &&
+    effectiveErrorStatus !== 429 &&
+    (raw.status === 'STALLED' ||
+      raw.error === 'Camera connection did not supply a fresh video frame.');
   const unavailableMessageKey = denied
     ? 'focus.unavailableDenied'
     : mode === 'ai'
       ? 'focus.unavailableAi'
-      : 'focus.unavailableSource';
+      : waitingForFreshLiveFrame
+        ? 'focus.waitingFreshSource'
+        : 'focus.unavailableSource';
+  const retryDisabled =
+    effectiveErrorStatus === 429 || (mode === 'ai' && Boolean(snapshot.isPolling));
 
   const cameraActionName = camera.name
     ? camera.code && camera.code !== camera.name
@@ -477,15 +487,25 @@ export function FocusedCameraMedia({
         ? trMonitor('monitor.state.liveOverlayPausedLag')
         : trMonitor('monitor.state.livePendingAi');
 
-  const liveHintText = showLocalFallback
-    ? trMonitor('monitor.liveHint.local')
-    : hasVisibleAlignedLiveOverlay
-      ? trMonitor('monitor.liveHint.synced')
-      : liveOverlayWithheldForLag
-        ? trMonitor('monitor.liveHint.lag')
-        : present
-          ? trMonitor('monitor.liveHint.pending')
-          : trMonitor('monitor.liveHint.connecting');
+  const liveHintText = aiPaused
+    ? null
+    : showLocalFallback
+      ? trMonitor('monitor.liveHint.local')
+      : hasVisibleAlignedLiveOverlay
+        ? trMonitor('monitor.liveHint.synced')
+        : liveOverlayWithheldForLag
+          ? trMonitor('monitor.liveHint.lag')
+          : present
+            ? trMonitor('monitor.liveHint.pending')
+            : pending
+              ? trMonitor('monitor.liveHint.connecting')
+              : denied
+                ? trMonitor('monitor.state.accessRestrictedHint')
+                : effectiveErrorStatus === 429
+                  ? tWall('ppe.viewport.snapshotCooldown429')
+                  : waitingForFreshLiveFrame
+                    ? trMonitor('monitor.liveHint.waitingFresh')
+                    : trMonitor('monitor.liveHint.unavailable');
 
   return (
     <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#0B0F17] text-white shadow-2xs">
@@ -619,7 +639,7 @@ export function FocusedCameraMedia({
         className={
           present
             ? 'relative aspect-video w-full lg:aspect-auto lg:h-[clamp(15rem,calc(100dvh-28rem),34rem)] [[data-monitor-fullscreen=true]_&]:lg:h-[clamp(22rem,calc(100dvh-10rem),52rem)] bg-[#070A10] text-white overflow-hidden'
-            : 'relative flex min-h-[13rem] w-full items-center justify-center lg:h-[clamp(15rem,calc(100dvh-28rem),34rem)] [[data-monitor-fullscreen=true]_&]:lg:h-[clamp(22rem,calc(100dvh-10rem),52rem)] bg-[#070A10] text-white'
+            : 'relative flex min-h-[13rem] sm:min-h-[15rem] w-full items-center justify-center [[data-monitor-fullscreen=true]_&]:min-h-[18rem] bg-[#070A10] text-white overflow-hidden'
         }
       >
         {!aiPaused && mode === 'ai' && snapshot.preview && (
@@ -641,23 +661,31 @@ export function FocusedCameraMedia({
           />
         )}
         {!aiPaused && mode === 'live' && !showLocalFallback && (
-          <RawCameraMediaCanvas
-            image={displayLiveImage}
-            frame={displayLiveFrame}
-            staticGeometry={overlayAlignment.staticGeometry}
-            alignedOverlay={hasVisibleAlignedLiveOverlay ? overlayAlignment.overlay : null}
-            overlayStatus={overlayAlignment.status}
-            observationMode={observationMode}
-            showModelObjects={effectiveShowModelObjects}
-            filterClasses={
-              observationMode === 'ppe' ? SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES : undefined
+          <div
+            data-testid="focused-live-media-layer"
+            aria-hidden={!present || undefined}
+            className={
+              present ? 'h-full w-full' : 'pointer-events-none absolute inset-0 overflow-hidden'
             }
-          />
+          >
+            <RawCameraMediaCanvas
+              image={displayLiveImage}
+              frame={displayLiveFrame}
+              staticGeometry={overlayAlignment.staticGeometry}
+              alignedOverlay={hasVisibleAlignedLiveOverlay ? overlayAlignment.overlay : null}
+              overlayStatus={overlayAlignment.status}
+              observationMode={observationMode}
+              showModelObjects={effectiveShowModelObjects}
+              filterClasses={
+                observationMode === 'ppe' ? SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES : undefined
+              }
+            />
+          </div>
         )}
         {!present && (
           <div
             role="status"
-            className="flex w-full min-w-0 flex-col items-center justify-center gap-3 px-4 py-5 sm:p-6 text-center"
+            className="relative z-10 flex w-full min-w-0 flex-col items-center justify-center gap-3 px-4 py-6 sm:px-6 sm:py-8 text-center"
           >
             <p className="min-w-0 max-w-md text-sm font-medium text-slate-200 leading-relaxed break-words [overflow-wrap:anywhere]">
               {aiPaused
@@ -666,10 +694,16 @@ export function FocusedCameraMedia({
                   ? t('focus.loading')
                   : trMonitor(unavailableMessageKey)}
             </p>
+            {!aiPaused && !pending && !denied && effectiveErrorStatus === 429 && (
+              <p className="min-w-0 max-w-md text-xs text-slate-300 leading-relaxed break-words [overflow-wrap:anywhere]">
+                {tWall('ppe.viewport.snapshotCooldown429')}
+              </p>
+            )}
             {!aiPaused && !pending && !denied && (
               <button
                 type="button"
-                className="inline-flex min-h-10 min-w-0 max-w-full items-center rounded-lg border border-white/30 bg-white px-4 py-2 text-sm font-semibold text-slate-950 whitespace-normal break-words [overflow-wrap:anywhere] hover:bg-slate-100 cursor-pointer"
+                disabled={retryDisabled}
+                className="inline-flex min-h-10 min-w-0 max-w-full items-center rounded-lg border border-white/30 bg-white px-4 py-2 text-sm font-semibold text-slate-950 whitespace-normal break-words [overflow-wrap:anywhere] hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                 onClick={current.retry}
               >
                 {t('focus.retry')}
@@ -719,7 +753,7 @@ export function FocusedCameraMedia({
                         ? trMonitor('monitor.people.connecting')
                         : trMonitor('monitor.people.unavailable')}
             </span>
-            {mode !== 'ai' && (
+            {mode !== 'ai' && liveHintText && (
               <span
                 data-testid="focused-raw-source-notice"
                 className="min-w-0 max-w-full text-xs leading-relaxed text-slate-300 whitespace-normal break-words [overflow-wrap:anywhere]"

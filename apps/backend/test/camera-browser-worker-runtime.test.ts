@@ -52,7 +52,7 @@ interface MockOwnerGeneration {
   physicalHostId: string | null;
 }
 
-function createRuntimeHarness() {
+function createRuntimeHarness(sessionGenerations = false) {
   const nowMs = Date.parse('2026-11-30T11:00:00.000Z');
   const state = {
     nowMs,
@@ -105,6 +105,7 @@ function createRuntimeHarness() {
     hostStateReplies: new Map<string, 'RUNNING' | 'STOPPED' | 'ERROR'>(),
     warnings: [] as unknown[],
     queryHook: undefined as undefined | ((sql: string) => Promise<void>),
+    missingFreshFrame: new Set<string>(),
   };
 
   const genCounterByCamera = new Map<string, number>();
@@ -113,6 +114,7 @@ function createRuntimeHarness() {
     get(key: keyof BackendEnvironment) {
       if (key === 'NODE_ENV') return state.nodeEnv;
       if (key === 'BROWSER_CAMERA_UPLINK_ENABLED') return state.uplinkEnabled;
+      if (key === 'SMARTSITE_AI_BROWSER_SESSION_GENERATIONS_ENABLED') return sessionGenerations;
       if (key === 'SMARTSITE_AI_SOURCE_APPLY_ENABLED') return state.sourceApplyEnabled;
       if (key === 'SMARTSITE_AI_SERVICE_TOKEN') return state.serviceToken;
       if (key === 'SMARTSITE_AI_PREVIEW_SOURCES') return state.previewSources;
@@ -155,6 +157,7 @@ function createRuntimeHarness() {
     if (sql.includes('FROM camera_browser_uplink_frame f') && sql.includes('f.camera_id = $1')) {
       assert.equal(sql.includes('jpeg_bytes'), false, 'Auth check query must not read jpeg_bytes');
       const cameraId = String(params[0]);
+      if (sql.includes('f.sequence > 0') && state.missingFreshFrame.has(cameraId)) return [];
       const authLease = state.authorizedLeases.get(cameraId);
       return authLease ? [authLease] : [];
     }
@@ -278,6 +281,7 @@ function createRuntimeHarness() {
     let active:
       | {
           generationId: string;
+          generationExpiresAt: number;
           reader: { leaseId: string; readerSecret: string };
           worker: OwnedWorker;
           exited: boolean;
@@ -322,7 +326,11 @@ function createRuntimeHarness() {
           (await cap.findAssignableBrowserLease(cameraConfig.siteId, cameraConfig.cameraId))
             ?.leaseId ?? null;
         if (active) {
-          if (!active.exited && lease === active.reader.leaseId) {
+          if (
+            !active.exited &&
+            state.nowMs < active.generationExpiresAt &&
+            lease === active.reader.leaseId
+          ) {
             if (
               await cap.claimBrowserFrameReader(
                 cameraConfig.siteId,
@@ -368,7 +376,13 @@ function createRuntimeHarness() {
         const reader = { leaseId: lease, readerSecret: secret };
         try {
           const worker = await launch(reader, generation);
-          const entry = { generationId: genId, reader, worker, exited: false };
+          const entry = {
+            generationId: genId,
+            generationExpiresAt: Date.parse(generation.expiresAt),
+            reader,
+            worker,
+            exited: false,
+          };
           active = entry;
           void worker.exited.then(
             () => {
@@ -414,6 +428,170 @@ function createRuntimeHarness() {
 
   return { state, runtime };
 }
+
+test('authenticated camera progress starts and settles a worker without background timers', async () => {
+  const { state, runtime } = createRuntimeHarness();
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+    { siteId: SITE_B, cameraId: CAM_2, cameraExternalId: 'cam-2', leaseId: LEASE_2 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  state.authorizedLeases.set(CAM_2, { cameraExternalId: 'cam-2', leaseId: LEASE_2 });
+  await runtime.progressCamera(SITE_A, CAM_1);
+  assert.deepEqual(
+    state.supervisorCalls.map((call) => call.cameraId),
+    [CAM_1],
+  );
+  assert.equal(runtime.activeCount(), 1);
+  await runtime.progressCamera(SITE_B, CAM_1);
+  assert.equal(state.hostCalls.filter((call) => call.action === 'stop').length, 0);
+  await runtime.onModuleDestroy();
+});
+
+test('concurrent request progress joins the same unfinished camera lifecycle', async () => {
+  const { state, runtime } = createRuntimeHarness();
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  let releaseStart!: () => void;
+  let started!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
+  state.hostStartHook = async () => {
+    started();
+    await gate;
+  };
+  let firstDone = false;
+  let secondDone = false;
+  const first = runtime.progressCamera(SITE_A, CAM_1).then(() => {
+    firstDone = true;
+  });
+  await entered;
+  const second = runtime.progressCamera(SITE_A, CAM_1).then(() => {
+    secondDone = true;
+  });
+  await Promise.resolve();
+  assert.equal(firstDone, false);
+  assert.equal(secondDone, false);
+  releaseStart();
+  await Promise.all([first, second]);
+  assert.equal(state.hostCalls.filter((call) => call.action === 'start').length, 1);
+  assert.equal(runtime.activeCount(), 1);
+  await runtime.onModuleDestroy();
+});
+
+test('request progress refuses an unconfigured, disabled, unauthorized or static source', async () => {
+  for (const condition of ['unconfigured', 'disabled', 'unauthorized', 'static'] as const) {
+    const { state, runtime } = createRuntimeHarness();
+    state.candidates = [
+      { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+    ];
+    state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+    if (condition === 'unconfigured') state.configurationReady = false;
+    if (condition === 'disabled') state.uplinkEnabled = false;
+    if (condition === 'unauthorized') state.authorizedLeases.clear();
+    if (condition === 'static') state.previewSources['cam-1'] = 'https://preview.example';
+    await runtime.progressCamera(SITE_A, CAM_1);
+    assert.equal(state.supervisorCalls.length, 0, condition);
+    assert.equal(state.heldLocks.size, 0, condition);
+    await runtime.onModuleDestroy();
+  }
+});
+
+test('request progress preserves host capacity and never starts after shutdown', async () => {
+  const { state, runtime } = createRuntimeHarness();
+  const cameras = [CAM_1, CAM_2, CAM_3, CAM_4, CAM_5];
+  state.candidates = cameras.map((cameraId, index) => ({
+    siteId: SITE_A,
+    cameraId,
+    cameraExternalId: `cam-${index}`,
+    leaseId: LEASE_1,
+  }));
+  for (const candidate of state.candidates) {
+    state.authorizedLeases.set(candidate.cameraId, {
+      cameraExternalId: candidate.cameraExternalId,
+      leaseId: candidate.leaseId,
+    });
+  }
+  await Promise.all(cameras.map((cameraId) => runtime.progressCamera(SITE_A, cameraId)));
+  assert.equal(runtime.activeCount(), 4);
+  assert.equal(state.supervisorCalls.length, 4);
+  await runtime.onModuleDestroy();
+  await runtime.progressCamera(SITE_A, CAM_5);
+  assert.equal(state.supervisorCalls.length, 4);
+  assert.equal(state.heldLocks.size, 0);
+});
+
+test('request progress does not acquire a dispatch lock for a missing or stale first frame', async () => {
+  const { state, runtime } = createRuntimeHarness();
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  state.missingFreshFrame.add(CAM_1);
+  await runtime.progressCamera(SITE_A, CAM_1);
+  assert.equal(state.lockAcquireAttempts.length, 0);
+  assert.equal(state.supervisorCalls.length, 0);
+  await runtime.onModuleDestroy();
+});
+
+test('an explicit stop drains a pending start and releases its owner without another status poll', async () => {
+  const { state, runtime } = createRuntimeHarness();
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  let finish!: () => void;
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  state.hostStartHook = async () => {
+    entered();
+    await gate;
+  };
+  const progress = runtime.progressCamera(SITE_A, CAM_1);
+  await started;
+  state.authorizedLeases.clear();
+  state.candidates = [];
+  const stopping = runtime.settleStoppedCamera(SITE_A, CAM_1);
+  finish();
+  await Promise.all([progress, stopping]);
+  assert.equal(runtime.activeCount(), 0);
+  assert.equal(state.heldLocks.size, 0);
+  assert.equal(state.hostCalls.filter((call) => call.action === 'stop').length, 1);
+  await runtime.onModuleDestroy();
+});
+
+test('browser session lifetime is an explicit paired-runtime opt-in, not the two-minute restart budget', async () => {
+  for (const enabled of [false, true]) {
+    const { state, runtime } = createRuntimeHarness(enabled);
+    state.candidates = [
+      { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+    ];
+    state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+    await runtime.tick();
+    await runtime.waitForIdle();
+    // The host ceiling is eight hours; preserve the existing three-minute clock margin.
+    assert.equal(state.supervisorCalls[0]?.leaseMs, enabled ? 28_620_000 : 120_000);
+    state.nowMs += 121_000;
+    await runtime.tick();
+    await runtime.waitForIdle();
+    assert.equal(
+      state.hostCalls.filter((entry) => entry.action === 'start').length,
+      enabled ? 1 : 2,
+    );
+    await runtime.onModuleDestroy();
+  }
+});
 
 test('unissued configuration does not mint repeated browser workers and setup completion permits dispatch', async () => {
   const { state, runtime } = createRuntimeHarness();
@@ -1578,4 +1756,224 @@ test('lock.release errors never invent UNRESOLVED_ISSUANCE, lock denial enters c
   assert.ok(sClose.hostCalls.filter((c) => c.action === 'stop').length > stopsBeforeDestroy);
   assert.equal(sClose.heldLocks.has(CAM_1), false);
   assert.equal(sClose.revokedGenerations.length, 0);
+});
+
+test('startupOnly progressCamera starts unowned scoped camera once, skips active owner reconcile/poll, bounds ACK wait, and honors cooldown', async () => {
+  const { state, runtime } = createRuntimeHarness();
+
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+    { siteId: SITE_A, cameraId: CAM_2, cameraExternalId: 'cam-2', leaseId: LEASE_2 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  state.authorizedLeases.set(CAM_2, { cameraExternalId: 'cam-2', leaseId: LEASE_2 });
+
+  // 1. Foreign site scope never starts CAM_1 (no configured host for SITE_B).
+  await runtime.progressCamera(SITE_B, CAM_1, { startupOnly: true });
+  assert.equal(runtime.activeCount(), 0);
+  assert.equal(state.queries.length, 0);
+
+  // 2. Startup-only progress for valid (SITE_A, CAM_1) starts CAM_1 immediately (no GET /status needed).
+  await runtime.progressCamera(SITE_A, CAM_1, { startupOnly: true });
+  assert.equal(runtime.activeCount(), 1);
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'start' && c.cameraId === CAM_1).length,
+    1,
+  );
+
+  // 3. Subsequent startupOnly calls while CAM_1 already has an active owner must be complete no-ops
+  //    (zero DB queries, zero host status polls, zero claim renewals).
+  const queriesAfterStart = state.queries.length;
+  const hostCallsAfterStart = state.hostCalls.length;
+  const claimsAfterStart = state.claimCalls.length;
+  await runtime.progressCamera(SITE_A, CAM_1, { startupOnly: true });
+  await runtime.progressCamera(SITE_A, CAM_1, { startupOnly: true });
+  await runtime.progressCamera(SITE_B, CAM_1, { startupOnly: true });
+  assert.equal(
+    state.queries.length,
+    queriesAfterStart,
+    'startupOnly must run 0 DB queries on active owner',
+  );
+  assert.equal(
+    state.hostCalls.length,
+    hostCallsAfterStart,
+    'startupOnly must not poll host status on active owner',
+  );
+  assert.equal(
+    state.claimCalls.length,
+    claimsAfterStart,
+    'startupOnly must not renew reader on active owner',
+  );
+
+  // 4. Regular progressCamera (GET /status) still polls & renews the active owner normally.
+  await runtime.progressCamera(SITE_A, CAM_1);
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'status' && c.cameraId === CAM_1).length,
+    1,
+    'regular progressCamera still polls active owner',
+  );
+  assert.equal(
+    state.claimCalls.length,
+    claimsAfterStart + 1,
+    'regular progressCamera still renews reader',
+  );
+
+  // 5. Hung host start on CAM_2: startupOnly with bounded maxWaitMs returns promptly without double-dispatch,
+  //    a second startupOnly returns immediately while pending, and regular progressCamera joins the unfinished task.
+  let enteredStart!: () => void;
+  let releaseStart!: () => void;
+  const startEntered = new Promise<void>((resolve) => {
+    enteredStart = resolve;
+  });
+  const startGate = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
+  state.hostStartHook = async (cameraId) => {
+    if (cameraId === CAM_2) {
+      enteredStart();
+      await startGate;
+    }
+  };
+
+  const tStart = performance.now();
+  const firstFrameProgress = runtime.progressCamera(SITE_A, CAM_2, {
+    startupOnly: true,
+    maxWaitMs: 30,
+  });
+  await startEntered;
+  await firstFrameProgress;
+  assert.ok(
+    performance.now() - tStart < 500,
+    'startupOnly bounded ACK wait must return promptly while host.start is hung',
+  );
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'start' && c.cameraId === CAM_2).length,
+    1,
+  );
+
+  // Second frame while startup is still in-flight: must return immediately with zero double-dispatch.
+  const queriesDuringPending = state.queries.length;
+  await runtime.progressCamera(SITE_A, CAM_2, { startupOnly: true, maxWaitMs: 30 });
+  assert.equal(state.queries.length, queriesDuringPending, 'pending startup must not double-query');
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'start' && c.cameraId === CAM_2).length,
+    1,
+    'pending startup must not double-dispatch',
+  );
+
+  // Regular GET /status joins the exact same unfinished startup task and waits until host.start settles.
+  let statusDone = false;
+  const statusJoin = runtime.progressCamera(SITE_A, CAM_2).then(() => {
+    statusDone = true;
+  });
+  await Promise.resolve();
+  assert.equal(statusDone, false);
+  releaseStart();
+  await statusJoin;
+  assert.equal(statusDone, true);
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'start' && c.cameraId === CAM_2).length,
+    1,
+  );
+  assert.equal(runtime.activeCount(), 2);
+
+  // Subsequent GET /status after join continues normal in-request progression (task is not stuck/blocked).
+  const cam2ClaimsBeforeRenew = state.claimCalls.filter((c) => c.cameraId === CAM_2).length;
+  await runtime.progressCamera(SITE_A, CAM_2);
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'status' && c.cameraId === CAM_2).length,
+    1,
+    'subsequent GET /status after join must poll active owner cleanly',
+  );
+  assert.equal(
+    state.claimCalls.filter((c) => c.cameraId === CAM_2).length,
+    cam2ClaimsBeforeRenew + 1,
+    'subsequent GET /status after join must renew active owner cleanly',
+  );
+
+  // 6. Startup failure records cooldown; subsequent startupOnly calls within cooldown do zero work.
+  state.hostStartHook = undefined;
+  state.candidates.push({
+    siteId: SITE_A,
+    cameraId: CAM_3,
+    cameraExternalId: 'cam-3',
+    leaseId: LEASE_1,
+  });
+  state.authorizedLeases.set(CAM_3, { cameraExternalId: 'cam-3', leaseId: LEASE_1 });
+  state.hostStartBehavior.set(CAM_3, 'STOPPED_ERROR');
+
+  await runtime.progressCamera(SITE_A, CAM_3, { startupOnly: true });
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'start' && c.cameraId === CAM_3).length,
+    1,
+  );
+  assert.equal(runtime.activeCount(), 2);
+
+  const queriesInCooldown = state.queries.length;
+  state.nowMs += 5_000;
+  await runtime.progressCamera(SITE_A, CAM_3, { startupOnly: true });
+  assert.equal(state.queries.length, queriesInCooldown, 'startupOnly must honor failure cooldown');
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'start' && c.cameraId === CAM_3).length,
+    1,
+  );
+
+  // 7. Hung-then-failing startup opened by POST /frames: GET /status joins the unfinished task,
+  //    resolves cleanly on STOPPED_ERROR without leaking lock/blocked task, and recovers after cooldown.
+  state.nowMs += 31_000;
+  let cam3Entered!: () => void;
+  let cam3Release!: () => void;
+  const cam3StartEntered = new Promise<void>((resolve) => {
+    cam3Entered = resolve;
+  });
+  const cam3StartGate = new Promise<void>((resolve) => {
+    cam3Release = resolve;
+  });
+  state.hostStartHook = async (cameraId) => {
+    if (cameraId === CAM_3) {
+      cam3Entered();
+      await cam3StartGate;
+    }
+  };
+
+  const cam3FrameStart = runtime.progressCamera(SITE_A, CAM_3, {
+    startupOnly: true,
+    maxWaitMs: 30,
+  });
+  await cam3StartEntered;
+  await cam3FrameStart;
+  assert.equal(
+    state.hostCalls.filter((c) => c.action === 'start' && c.cameraId === CAM_3).length,
+    2,
+  );
+
+  let statusFailDone = false;
+  const statusJoinFail = runtime.progressCamera(SITE_A, CAM_3).then(() => {
+    statusFailDone = true;
+  });
+  await Promise.resolve();
+  assert.equal(statusFailDone, false, 'GET /status must wait on unfinished failing startup task');
+  cam3Release();
+  await statusJoinFail;
+  assert.equal(statusFailDone, true, 'GET /status join must settle cleanly on startup failure');
+  assert.equal(
+    state.heldLocks.has(CAM_3),
+    false,
+    'failed joined startup must release dispatch lock',
+  );
+  assert.equal(runtime.activeCount(), 2);
+  assert.equal(runtime.fencedCount(), 0);
+
+  // Verify CAM_3 is not stuck in cameraTasks/startingCameras: after cooldown, GET /status starts it.
+  state.hostStartHook = undefined;
+  state.hostStartBehavior.delete(CAM_3);
+  state.nowMs += 31_000;
+  await runtime.progressCamera(SITE_A, CAM_3);
+  assert.equal(
+    runtime.activeCount(),
+    3,
+    'CAM_3 must recover cleanly via GET /status after cooldown',
+  );
+
+  await runtime.onModuleDestroy();
 });

@@ -53,6 +53,7 @@ for (const variant of [
   'zone-native-portrait-v17',
   'zone-native-4k-v18',
   'zone-retrospective-v17',
+  'zone-retrospective-v18',
   'zone-unissued',
   'zone-disabled',
 ] as const)
@@ -68,7 +69,7 @@ for (const variant of [
             : undefined;
     const wire18 = variant.endsWith('-v18');
     const wire17 = variant.endsWith('-v17') || wire18;
-    const retrospective = variant === 'zone-retrospective-v17';
+    const retrospective = variant.startsWith('zone-retrospective-');
     const uppercaseZone =
       variant === 'zone-uppercase' ||
       variant === 'zone-uppercase-v17' ||
@@ -77,7 +78,9 @@ for (const variant of [
       nativeSource;
     const zoneSubjectIndex = retrospective ? 3 : 0;
     const migrationProfile = retrospective
-      ? 'tracked-v17-identification-ppe-authority'
+      ? wire18
+        ? 'tracked-v18-identification-ppe-mask-authority'
+        : 'tracked-v17-identification-ppe-authority'
       : wire17
         ? 'tracked-v17-identification-ppe'
         : 'tracked-v16-identification';
@@ -142,7 +145,7 @@ for (const variant of [
         }
       }
       const routeEpoch = randomUUID();
-      if (wire18)
+      if (wire18 && !retrospective)
         await db.transaction((manager) =>
           new MaskPolicyStorage1795046400017().up(manager.queryRunner!),
         );

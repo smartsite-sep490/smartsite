@@ -1,8 +1,8 @@
 import { useTranslation } from 'react-i18next';
-import type { SavedPpePolicy } from '@smartsite/api-client';
-import type { CameraPpePolicy } from '@smartsite/contracts/camera-ppe-policy';
+import type { SavedPpePolicyV21 as SavedPpePolicy } from '@smartsite/api-client';
+import type { CameraPpePolicyV21 as CameraPpePolicy } from '@smartsite/contracts/camera-ppe-policy-v21';
 import type { RegionResponse } from '@smartsite/contracts/management';
-import type { PpeItem } from '@smartsite/contracts/ppe-items';
+import type { CameraPolicyPpeItemV21 as PpeItem } from '@smartsite/contracts/camera-ppe-policy-v21';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { KNOWN_APPLICATION_STATUS_REASON_KEYS } from './camera-application-status-copy';
 import { CAMERA_BUTTON_STYLES } from './camera-dialog-styles';

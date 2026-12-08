@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { SafetyFrameInboxPage } from '@smartsite/api-client';
+import type { SafetyAlertInboxPage } from '@smartsite/contracts/safety-episodes';
 import {
   IconAlertTriangle,
   IconCheck,
@@ -9,14 +11,15 @@ import {
   IconClock,
   IconHardHat,
 } from './components/icons';
-import { isSafetyIdentificationRouteEnabled } from './components/safety-episodes/safetyUrlParams';
 import type { useManagementClient } from './features/auth/auth-session';
 import './frame-inbox-catalog';
 import { uiLocale } from './i18n';
+import { localizedLabel } from './i18n/labels';
 import { SAFETY_NAMESPACE } from './i18n/runtime';
 import './components/safety-episodes/tracked-episode-workspace-catalog';
 import { FrameMissingEvidenceNotice, FramePhoto, type FrameCase } from './FrameInboxMedia';
 import { FrameInboxSubjectRow } from './FrameInboxSubjectRow';
+import { SafetyInboxContext } from './components/safety-episodes/safety-inbox-context';
 
 const FRAME_INBOX_SCOPE_KEY = 'frameInbox.scopeCountNote';
 
@@ -26,10 +29,15 @@ export interface FrameInboxCardsProps {
   client: ReturnType<typeof useManagementClient>;
   token: string;
   scope: string;
-  frames: readonly FrameInboxItem[];
+  items: readonly SafetyAlertInboxPage['items'][number][];
   cameraId?: string;
   frameKey?: string;
+  canDisplayCases?: boolean;
   onRefetch: () => Promise<unknown>;
+}
+
+function frameIdentity(frame: FrameInboxItem): string {
+  return JSON.stringify([frame.siteId, frame.cameraId, frame.frameKey]);
 }
 
 function buildSubjectCropKey(frameIdentity: string, entry: FrameCase): string {
@@ -50,9 +58,10 @@ export function FrameInboxCards({
   client,
   token,
   scope,
-  frames,
+  items,
   cameraId,
   frameKey,
+  canDisplayCases = true,
   onRefetch,
 }: FrameInboxCardsProps) {
   const { t } = useTranslation();
@@ -60,9 +69,31 @@ export function FrameInboxCards({
   const queryClient = useQueryClient();
   const isMountedRef = useRef(true);
   const [open, setOpen] = useState<string>();
+  const [activeRecipientId, setActiveRecipientId] = useState<string>();
+  const [openFrame, setOpenFrame] = useState<FrameInboxItem>();
   const [openPersonCropIds, setOpenPersonCropIds] = useState<Record<string, boolean>>({});
   const [selectedFrameKeys, setSelectedFrameKeys] = useState<Record<string, boolean>>({});
-  const c02Enabled = isSafetyIdentificationRouteEnabled();
+  const inbox = useContext(SafetyInboxContext);
+  const frames = items.filter((item) => 'frameKey' in item);
+  const inlineReview = inbox?.mode === 'frames' && !inbox.activeAlertId;
+  const currentOpenFrame = frames.find(
+    (frame) => open === frameIdentity(frame) || (open === undefined && frame.frameKey === frameKey),
+  );
+  const pinnedFrameIsOpen =
+    openFrame &&
+    (open === frameIdentity(openFrame) || (open === undefined && openFrame.frameKey === frameKey));
+  const retainedFrame =
+    inlineReview && canDisplayCases && pinnedFrameIsOpen && !currentOpenFrame
+      ? openFrame
+      : undefined;
+  const displayItems = retainedFrame ? [retainedFrame, ...items] : items;
+
+  function toggleFrame(key: string, expanded: boolean) {
+    setOpen(expanded ? '' : key);
+    setOpenFrame(undefined);
+    setActiveRecipientId(undefined);
+    setOpenPersonCropIds({});
+  }
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -91,6 +122,7 @@ export function FrameInboxCards({
       const failed = results.find((result) => result.status === 'rejected');
       if (failed?.status === 'rejected') throw failed.reason;
       if (isMountedRef.current) setSelectedFrameKeys({});
+      return results[0]?.status === 'fulfilled' ? results[0].value : undefined;
     },
   });
 
@@ -113,7 +145,7 @@ export function FrameInboxCards({
     const key = JSON.stringify([frame.siteId, frame.cameraId, frame.frameKey]);
     return open === key || (open === undefined && frame.frameKey === frameKey);
   });
-  const tourCardIndex = firstExpandedIndex >= 0 ? firstExpandedIndex : 0;
+  const tourFrame = frames[firstExpandedIndex] ?? frames[0];
 
   const hasMultiUnread = unreadFramesWithKeys.length > 1;
   const hasSelection = selectedUnreadFrames.length > 0;
@@ -135,7 +167,7 @@ export function FrameInboxCards({
           </p>
         </div>
       )}
-      {frames.length > 0 && (
+      {displayItems.length > 0 && (
         <div className="divide-y divide-slate-200/80">
           {hasMultiUnread && hasSelection ? (
             <div
@@ -194,73 +226,112 @@ export function FrameInboxCards({
               </button>
             </div>
           ) : (
-            <div
-              data-testid={hasMultiUnread ? 'frame-inbox-batch-bar' : undefined}
-              className="hidden bg-slate-50/90 px-4 py-2.5 sm:px-5 lg:block"
-            >
-              <div className={`grid ${rowOuterGridClass} border-l-[3px] border-l-transparent`}>
-                {hasMultiUnread && (
-                  <div className="flex items-center">
-                    <input
-                      type="checkbox"
-                      checked={allPageUnreadSelected}
-                      disabled={read.isPending}
-                      aria-label={tSafety('frameInbox.selectAllUnreadPage', {
-                        count: unreadFramesWithKeys.length,
-                      })}
-                      title={tSafety('frameInbox.selectAllUnreadPage', {
-                        count: unreadFramesWithKeys.length,
-                      })}
-                      className="h-4 w-4 cursor-pointer rounded border-slate-400 accent-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800"
-                      onChange={(event) => {
-                        if (event.target.checked) {
-                          const next: Record<string, boolean> = {};
-                          for (const item of unreadFramesWithKeys) next[item.key] = true;
-                          setSelectedFrameKeys(next);
-                        } else {
-                          setSelectedFrameKeys({});
-                        }
-                      }}
-                    />
-                  </div>
-                )}
-                <div
-                  className={`${rowColumnsGridClass} text-xs font-semibold text-slate-600`}
-                  aria-hidden="true"
-                >
-                  <span>{tSafety('frameInbox.colTime')}</span>
-                  <span>{tSafety('frameInbox.colLocation')}</span>
-                  <span>{tSafety('frameInbox.colPeople')}</span>
-                  <span>{tSafety('frameInbox.colObservations')}</span>
-                  <span className="text-right">{tSafety('frameInbox.colActions')}</span>
-                </div>
-                <div className="flex items-center justify-end">
+            frames.length > 0 && (
+              <div
+                data-testid={hasMultiUnread ? 'frame-inbox-batch-bar' : undefined}
+                className="hidden bg-slate-50/90 px-4 py-2.5 sm:px-5 lg:block"
+              >
+                <div className={`grid ${rowOuterGridClass} border-l-[3px] border-l-transparent`}>
                   {hasMultiUnread && (
-                    <button
-                      type="button"
-                      data-testid="frame-inbox-mark-visible-read"
-                      disabled={read.isPending || batchTargetCases.length === 0}
-                      title={tSafety('frameInbox.markVisiblePageRead', {
-                        count: unreadFramesWithKeys.length,
-                      })}
-                      aria-label={tSafety('frameInbox.markVisiblePageRead', {
-                        count: unreadFramesWithKeys.length,
-                      })}
-                      onClick={() => read.mutate(batchTargetCases)}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-200/80 hover:text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <IconCheck className="h-4 w-4 shrink-0" />
-                    </button>
+                    <div className="flex items-center">
+                      <input
+                        type="checkbox"
+                        checked={allPageUnreadSelected}
+                        disabled={read.isPending}
+                        aria-label={tSafety('frameInbox.selectAllUnreadPage', {
+                          count: unreadFramesWithKeys.length,
+                        })}
+                        title={tSafety('frameInbox.selectAllUnreadPage', {
+                          count: unreadFramesWithKeys.length,
+                        })}
+                        className="h-4 w-4 cursor-pointer rounded border-slate-400 accent-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800"
+                        onChange={(event) => {
+                          if (event.target.checked) {
+                            const next: Record<string, boolean> = {};
+                            for (const item of unreadFramesWithKeys) next[item.key] = true;
+                            setSelectedFrameKeys(next);
+                          } else {
+                            setSelectedFrameKeys({});
+                          }
+                        }}
+                      />
+                    </div>
                   )}
+                  <div
+                    className={`${rowColumnsGridClass} text-xs font-semibold text-slate-600`}
+                    aria-hidden="true"
+                  >
+                    <span>{tSafety('frameInbox.colTime')}</span>
+                    <span>{tSafety('frameInbox.colLocation')}</span>
+                    <span>{tSafety('frameInbox.colPeople')}</span>
+                    <span>{tSafety('frameInbox.colObservations')}</span>
+                    <span className="text-right">{tSafety('frameInbox.colActions')}</span>
+                  </div>
+                  <div className="flex items-center justify-end">
+                    {hasMultiUnread && (
+                      <button
+                        type="button"
+                        data-testid="frame-inbox-mark-visible-read"
+                        disabled={read.isPending || batchTargetCases.length === 0}
+                        title={tSafety('frameInbox.markVisiblePageRead', {
+                          count: unreadFramesWithKeys.length,
+                        })}
+                        aria-label={tSafety('frameInbox.markVisiblePageRead', {
+                          count: unreadFramesWithKeys.length,
+                        })}
+                        onClick={() => read.mutate(batchTargetCases)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-200/80 hover:text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <IconCheck className="h-4 w-4 shrink-0" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
+            )
           )}
 
-          {frames.map((frame, frameIndex) => {
-            const key = JSON.stringify([frame.siteId, frame.cameraId, frame.frameKey]);
+          {displayItems.map((frame, frameIndex) => {
+            if ('alertId' in frame) {
+              const label = t(`ppeNotifications.${frame.candidateSubtype}`, {
+                defaultValue: localizedLabel(frame.candidateSubtype),
+              });
+              const href =
+                inbox?.findingHref(frame.siteId, frame.alertId) ??
+                `/incidents?${new URLSearchParams({ siteId: frame.siteId, alertId: frame.alertId })}`;
+              return (
+                <article
+                  key={frame.alertId}
+                  data-testid="ungrouped-safety-alert"
+                  className="flex flex-wrap items-center justify-between gap-3 border-l-[3px] border-l-transparent px-3 py-3 sm:px-5"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-xs text-slate-600">
+                      {tSafety('unifiedInbox.ungroupedAlert')}
+                    </p>
+                    <h3 className="break-words text-sm font-semibold text-slate-950">{label}</h3>
+                    <p className="break-words text-xs text-slate-600">
+                      {frame.siteName} · {new Date(frame.lastDetectedAt).toLocaleString(uiLocale())}{' '}
+                      · {localizedLabel(frame.status)}
+                    </p>
+                  </div>
+                  <Link
+                    to={href}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold"
+                    aria-label={`${tSafety('trackedWorkspace.reviewFindingAction')}: ${label}`}
+                  >
+                    {tSafety('trackedWorkspace.reviewFindingAction')}
+                  </Link>
+                </article>
+              );
+            }
+            const key = frameIdentity(frame);
             const panelId = `frame-breakdown-${frameIndex}`;
-            const expanded = open === key || (open === undefined && frame.frameKey === frameKey);
+            const isRetained = frame === retainedFrame;
+            const expanded = isRetained || frame === currentOpenFrame;
+            const selectedRecipient =
+              frame.cases.find((entry) => entry.recipientId === activeRecipientId) ??
+              frame.cases[0];
             const allZones = frame.cases.flatMap((entry) => entry.zoneEntries);
             const denials = allZones.filter((zone) => zone.status === 'DENIED');
             const laterDenials = denials.filter((zone) => zone.laterFrame).length;
@@ -277,7 +348,9 @@ export function FrameInboxCards({
               laterDenials > 0 ||
               pendingZoneCount > 0 ||
               unavailableZoneCount > 0;
-            const sharedEvidenceEntry = frame.cases.find((entry) => entry.source);
+            const sharedEvidenceEntry =
+              frame.cases.find((entry) => entry.source) ??
+              frame.cases.find((entry) => entry.frameEvidence);
             const capturedDate = new Date(frame.capturedAt);
             const displayTime = capturedDate.toLocaleTimeString(uiLocale(), {
               hour: '2-digit',
@@ -287,6 +360,15 @@ export function FrameInboxCards({
             });
             const displayDate = capturedDate.toLocaleDateString(uiLocale());
             const displayTimestamp = capturedDate.toLocaleString(uiLocale());
+            const matchedCount =
+              frame.matchedAlertCount === undefined
+                ? undefined
+                : tSafety(
+                    inbox?.status === 'PENDING_REVIEW'
+                      ? 'unifiedInbox.pendingCount'
+                      : 'unifiedInbox.matchingCount',
+                    { count: frame.matchedAlertCount },
+                  );
             const summaryAriaLabel = [
               frame.cameraName,
               frame.siteName,
@@ -296,9 +378,10 @@ export function FrameInboxCards({
                 ? [tSafety('frameInbox.updatedCasesPill', { count: updatedCaseCount })]
                 : []),
               t('frameInbox.people', { count: frame.cases.length }),
-              frame.findingCount > 0
-                ? t('frameInbox.findings', { count: frame.findingCount })
-                : t('frameInbox.noPpeFindings'),
+              matchedCount ??
+                (frame.findingCount > 0
+                  ? t('frameInbox.findings', { count: frame.findingCount })
+                  : t('frameInbox.noPpeFindings')),
               ...(deniedCount > 0 ? [t('episodes.frameZoneDenials', { count: deniedCount })] : []),
               ...(laterDenials > 0
                 ? [t('episodes.laterFrameZoneDenials', { count: laterDenials })]
@@ -325,228 +408,245 @@ export function FrameInboxCards({
                         : 'border-l-transparent bg-white hover:bg-slate-50/70'
                 }`}
               >
-                <div className={`${rowOuterGridClass} px-3 py-2.5 sm:px-5 lg:py-3.5`}>
-                  {hasMultiUnread && (
-                    <div className="flex items-center pt-1 lg:pt-0">
-                      {frame.unread ? (
-                        <input
-                          type="checkbox"
-                          checked={Boolean(selectedFrameKeys[key])}
-                          disabled={read.isPending}
-                          aria-label={tSafety('frameInbox.selectFrameAria', {
-                            camera: frame.cameraName,
-                            time: displayTimestamp,
-                          })}
-                          className="h-4 w-4 shrink-0 cursor-pointer rounded border-slate-400 accent-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800"
-                          onChange={(event) =>
-                            setSelectedFrameKeys((prev) => ({
-                              ...prev,
-                              [key]: event.target.checked,
-                            }))
-                          }
-                        />
-                      ) : (
-                        <span aria-hidden="true" className="block h-4 w-4 shrink-0" />
-                      )}
-                    </div>
-                  )}
+                {isRetained ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-5">
+                    <span className="text-sm font-semibold">
+                      {frame.cameraName} · {displayTimestamp}
+                    </span>
+                    <button
+                      type="button"
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold"
+                      onClick={() => toggleFrame(key, true)}
+                    >
+                      {tSafety('caseReview.close')}
+                    </button>
+                  </div>
+                ) : (
+                  <div className={`${rowOuterGridClass} px-3 py-2.5 sm:px-5 lg:py-3.5`}>
+                    {hasMultiUnread && (
+                      <div className="flex items-center pt-1 lg:pt-0">
+                        {frame.unread ? (
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedFrameKeys[key])}
+                            disabled={read.isPending}
+                            aria-label={tSafety('frameInbox.selectFrameAria', {
+                              camera: frame.cameraName,
+                              time: displayTimestamp,
+                            })}
+                            className="h-4 w-4 shrink-0 cursor-pointer rounded border-slate-400 accent-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800"
+                            onChange={(event) =>
+                              setSelectedFrameKeys((prev) => ({
+                                ...prev,
+                                [key]: event.target.checked,
+                              }))
+                            }
+                          />
+                        ) : (
+                          <span aria-hidden="true" className="block h-4 w-4 shrink-0" />
+                        )}
+                      </div>
+                    )}
 
-                  <button
-                    type="button"
-                    aria-label={summaryAriaLabel}
-                    data-testid="frame-triage-columns"
-                    data-tour-anchor={
-                      frameIndex === tourCardIndex ? 'frame-inbox-card-summary' : undefined
-                    }
-                    aria-expanded={expanded}
-                    aria-controls={panelId}
-                    onClick={() => setOpen(expanded ? '' : key)}
-                    className={`group ${rowColumnsGridClass} rounded-lg py-0.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800`}
-                  >
-                    {/* Col 1: Time & Read State */}
-                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums lg:block lg:space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <span
-                          aria-hidden="true"
-                          className={`h-2 w-2 shrink-0 rounded-full ${
-                            frame.unread ? 'bg-teal-700' : 'bg-slate-300'
+                    <button
+                      type="button"
+                      aria-label={summaryAriaLabel}
+                      data-testid="frame-triage-columns"
+                      data-tour-anchor={
+                        frame === tourFrame ? 'frame-inbox-card-summary' : undefined
+                      }
+                      aria-expanded={expanded}
+                      aria-controls={panelId}
+                      onClick={() => toggleFrame(key, expanded)}
+                      className={`group ${rowColumnsGridClass} rounded-lg py-0.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800`}
+                    >
+                      {/* Col 1: Time & Read State */}
+                      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums lg:block lg:space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span
+                            aria-hidden="true"
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              frame.unread ? 'bg-teal-700' : 'bg-slate-300'
+                            }`}
+                          />
+                          <time
+                            dateTime={frame.capturedAt}
+                            className={`text-sm ${
+                              frame.unread
+                                ? 'font-semibold text-slate-950'
+                                : 'font-medium text-slate-700'
+                            }`}
+                          >
+                            {displayTime}
+                          </time>
+                          <span className="sr-only">
+                            {t(frame.unread ? 'episodes.unread' : 'episodes.read')}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500 lg:pl-4">{displayDate}</div>
+                      </div>
+
+                      {/* Col 2: Location (Camera + Site) */}
+                      <div className="min-w-0 space-y-0.5">
+                        <div
+                          title={frame.cameraName}
+                          className={`text-sm leading-snug break-words ${
+                            frame.unread
+                              ? 'font-semibold text-slate-950'
+                              : 'font-medium text-slate-800'
                           }`}
-                        />
-                        <time
-                          dateTime={frame.capturedAt}
-                          className={`text-sm ${
+                        >
+                          {frame.cameraName}
+                        </div>
+                        <div
+                          title={frame.siteName}
+                          className="text-xs leading-snug text-slate-600 break-words"
+                        >
+                          {frame.siteName}
+                        </div>
+                      </div>
+
+                      {/* Col 3: Distinct Flagged People */}
+                      <div className="min-w-0 tabular-nums">
+                        <span
+                          data-testid="frame-summary-subjects-pill"
+                          className={`block text-sm leading-snug ${
                             frame.unread
                               ? 'font-semibold text-slate-950'
                               : 'font-medium text-slate-700'
                           }`}
                         >
-                          {displayTime}
-                        </time>
-                        <span className="sr-only">
-                          {t(frame.unread ? 'episodes.unread' : 'episodes.read')}
+                          {t('frameInbox.people', { count: frame.cases.length })}
                         </span>
                       </div>
-                      <div className="text-xs text-slate-500 lg:pl-4">{displayDate}</div>
-                    </div>
 
-                    {/* Col 2: Location (Camera + Site) */}
-                    <div className="min-w-0 space-y-0.5">
-                      <div
-                        title={frame.cameraName}
-                        className={`text-sm leading-snug break-words ${
-                          frame.unread
-                            ? 'font-semibold text-slate-950'
-                            : 'font-medium text-slate-800'
-                        }`}
-                      >
-                        {frame.cameraName}
-                      </div>
-                      <div
-                        title={frame.siteName}
-                        className="text-xs leading-snug text-slate-600 break-words"
-                      >
-                        {frame.siteName}
-                      </div>
-                    </div>
-
-                    {/* Col 3: Distinct Flagged People */}
-                    <div className="min-w-0 tabular-nums">
-                      <span
-                        data-testid="frame-summary-subjects-pill"
-                        className={`block text-sm leading-snug ${
-                          frame.unread
-                            ? 'font-semibold text-slate-950'
-                            : 'font-medium text-slate-700'
-                        }`}
-                      >
-                        {t('frameInbox.people', { count: frame.cases.length })}
-                      </span>
-                    </div>
-
-                    {/* Col 4: Observations Needing Attention */}
-                    <div className="min-w-0 space-y-1 tabular-nums">
-                      <div className="flex flex-col gap-1">
-                        {deniedCount > 0 && (
+                      {/* Col 4: Observations Needing Attention */}
+                      <div className="min-w-0 space-y-1 tabular-nums">
+                        <div className="flex flex-col gap-1">
+                          {deniedCount > 0 && (
+                            <span
+                              data-testid="frame-summary-zone-denied-pill"
+                              className="inline-flex items-start gap-1.5 text-sm font-semibold leading-snug text-rose-700"
+                            >
+                              <IconAlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                              <span>{t('episodes.frameZoneDenials', { count: deniedCount })}</span>
+                            </span>
+                          )}
                           <span
-                            data-testid="frame-summary-zone-denied-pill"
-                            className="inline-flex items-start gap-1.5 text-sm font-semibold leading-snug text-rose-700"
+                            data-testid="frame-summary-ppe-pill"
+                            className={`inline-flex items-start gap-1.5 text-sm leading-snug ${
+                              frame.findingCount > 0
+                                ? 'font-medium text-slate-950'
+                                : 'text-slate-500'
+                            }`}
                           >
-                            <IconAlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-                            <span>{t('episodes.frameZoneDenials', { count: deniedCount })}</span>
+                            {frame.findingCount > 0 && (
+                              <IconHardHat className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                            )}
+                            <span>
+                              {matchedCount ??
+                                (frame.findingCount > 0
+                                  ? t('frameInbox.findings', { count: frame.findingCount })
+                                  : t('frameInbox.noPpeFindings'))}
+                            </span>
                           </span>
+                        </div>
+
+                        {hasSecondarySignals && (
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-600">
+                            {updatedCaseCount > 0 && (
+                              <span
+                                data-testid="frame-updated-cases-pill"
+                                className="inline-flex items-center gap-1 font-medium text-teal-800"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="h-1.5 w-1.5 rounded-full bg-teal-700"
+                                />
+                                <span>
+                                  {tSafety('frameInbox.updatedCasesPill', {
+                                    count: updatedCaseCount,
+                                  })}
+                                </span>
+                              </span>
+                            )}
+                            {laterDenials > 0 && (
+                              <span className="font-medium text-rose-700">
+                                {t('episodes.laterFrameZoneDenials', { count: laterDenials })}
+                              </span>
+                            )}
+                            {pendingZoneCount > 0 && (
+                              <span
+                                data-testid="frame-pending-zone-summary"
+                                className="inline-flex items-center gap-1 font-medium text-amber-800"
+                              >
+                                <IconClock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                                <span>
+                                  {t('frameInbox.zonePendingCount', { count: pendingZoneCount })}
+                                </span>
+                              </span>
+                            )}
+                            {unavailableZoneCount > 0 && (
+                              <span
+                                data-testid="frame-unavailable-zone-summary"
+                                className="inline-flex items-center gap-1 text-slate-500"
+                              >
+                                <IconAlertTriangle className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                <span>
+                                  {tSafety('frameInbox.zoneUnavailableCount', {
+                                    count: unavailableZoneCount,
+                                  })}
+                                </span>
+                              </span>
+                            )}
+                          </div>
                         )}
+                      </div>
+
+                      {/* Col 5: Single Primary Investigation Action */}
+                      <div className="flex lg:justify-end">
                         <span
-                          data-testid="frame-summary-ppe-pill"
-                          className={`inline-flex items-start gap-1.5 text-sm leading-snug ${
-                            frame.findingCount > 0 ? 'font-medium text-slate-950' : 'text-slate-500'
+                          className={`inline-flex h-9 w-fit shrink-0 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium whitespace-nowrap transition-colors ${
+                            expanded
+                              ? 'border-slate-900 bg-[#0F172A] text-white'
+                              : 'border-slate-200 bg-white text-slate-900 group-hover:border-slate-300 group-hover:bg-slate-50'
                           }`}
                         >
-                          {frame.findingCount > 0 && (
-                            <IconHardHat className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-                          )}
                           <span>
-                            {frame.findingCount > 0
-                              ? t('frameInbox.findings', { count: frame.findingCount })
-                              : t('frameInbox.noPpeFindings')}
+                            {tSafety(
+                              expanded ? 'frameInbox.collapseAction' : 'frameInbox.inspectAction',
+                            )}
                           </span>
+                          <IconChevronDown
+                            className={`h-4 w-4 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
+                          />
                         </span>
                       </div>
+                    </button>
 
-                      {hasSecondarySignals && (
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-600">
-                          {updatedCaseCount > 0 && (
-                            <span
-                              data-testid="frame-updated-cases-pill"
-                              className="inline-flex items-center gap-1 font-medium text-teal-800"
-                            >
-                              <span
-                                aria-hidden="true"
-                                className="h-1.5 w-1.5 rounded-full bg-teal-700"
-                              />
-                              <span>
-                                {tSafety('frameInbox.updatedCasesPill', {
-                                  count: updatedCaseCount,
-                                })}
-                              </span>
-                            </span>
-                          )}
-                          {laterDenials > 0 && (
-                            <span className="font-medium text-rose-700">
-                              {t('episodes.laterFrameZoneDenials', { count: laterDenials })}
-                            </span>
-                          )}
-                          {pendingZoneCount > 0 && (
-                            <span
-                              data-testid="frame-pending-zone-summary"
-                              className="inline-flex items-center gap-1 font-medium text-amber-800"
-                            >
-                              <IconClock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                              <span>
-                                {t('frameInbox.zonePendingCount', { count: pendingZoneCount })}
-                              </span>
-                            </span>
-                          )}
-                          {unavailableZoneCount > 0 && (
-                            <span
-                              data-testid="frame-unavailable-zone-summary"
-                              className="inline-flex items-center gap-1 text-slate-500"
-                            >
-                              <IconAlertTriangle className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                              <span>
-                                {tSafety('frameInbox.zoneUnavailableCount', {
-                                  count: unavailableZoneCount,
-                                })}
-                              </span>
-                            </span>
-                          )}
-                        </div>
+                    {/* Trailing Quiet Per-Row Mark-Read Utility */}
+                    <div className="flex items-center lg:justify-end">
+                      {frame.unread ? (
+                        <button
+                          type="button"
+                          disabled={read.isPending || hasSelection}
+                          aria-label={
+                            read.isPending ? t('frameInbox.markingRead') : t('frameInbox.markRead')
+                          }
+                          title={
+                            read.isPending ? t('frameInbox.markingRead') : t('frameInbox.markRead')
+                          }
+                          onClick={() => read.mutate(frame.cases)}
+                          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <IconCheck className="h-4 w-4 shrink-0" />
+                        </button>
+                      ) : (
+                        <span aria-hidden="true" className="hidden lg:block h-9 w-9 shrink-0" />
                       )}
                     </div>
-
-                    {/* Col 5: Single Primary Investigation Action */}
-                    <div className="flex lg:justify-end">
-                      <span
-                        className={`inline-flex h-9 w-fit shrink-0 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium whitespace-nowrap transition-colors ${
-                          expanded
-                            ? 'border-slate-900 bg-[#0F172A] text-white'
-                            : 'border-slate-200 bg-white text-slate-900 group-hover:border-slate-300 group-hover:bg-slate-50'
-                        }`}
-                      >
-                        <span>
-                          {tSafety(
-                            expanded ? 'frameInbox.collapseAction' : 'frameInbox.inspectAction',
-                          )}
-                        </span>
-                        <IconChevronDown
-                          className={`h-4 w-4 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
-                        />
-                      </span>
-                    </div>
-                  </button>
-
-                  {/* Trailing Quiet Per-Row Mark-Read Utility */}
-                  <div className="flex items-center lg:justify-end">
-                    {frame.unread ? (
-                      <button
-                        type="button"
-                        disabled={read.isPending || hasSelection}
-                        aria-label={
-                          read.isPending ? t('frameInbox.markingRead') : t('frameInbox.markRead')
-                        }
-                        title={
-                          read.isPending ? t('frameInbox.markingRead') : t('frameInbox.markRead')
-                        }
-                        onClick={() => read.mutate(frame.cases)}
-                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        <IconCheck className="h-4 w-4 shrink-0" />
-                      </button>
-                    ) : (
-                      <span aria-hidden="true" className="hidden lg:block h-9 w-9 shrink-0" />
-                    )}
                   </div>
-                </div>
-
+                )}
                 {expanded && (
                   <div
                     id={panelId}
@@ -557,7 +657,7 @@ export function FrameInboxCards({
                       <div className="min-w-0 space-y-3 lg:col-span-5 lg:sticky lg:top-4">
                         <div
                           data-tour-anchor={
-                            frameIndex === firstExpandedIndex
+                            frame === frames[firstExpandedIndex]
                               ? 'frame-inbox-media-evidence'
                               : undefined
                           }
@@ -595,7 +695,9 @@ export function FrameInboxCards({
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-baseline justify-between gap-2">
                             <h2 className="text-base font-semibold text-slate-950">
-                              {t('frameInbox.personBreakdown')}
+                              {inlineReview
+                                ? tSafety('caseReview.title')
+                                : t('frameInbox.personBreakdown')}
                             </h2>
                             <details className="text-xs text-slate-600">
                               <summary className="cursor-pointer select-none font-medium text-slate-600 underline decoration-slate-400 underline-offset-2 hover:text-slate-950">
@@ -609,17 +711,35 @@ export function FrameInboxCards({
                               </p>
                             </details>
                           </div>
-                          <p className="text-xs sm:text-[13px] leading-relaxed text-slate-600">
-                            {tSafety(
-                              c02Enabled
-                                ? 'frameInbox.caseIdentificationHint'
-                                : 'frameInbox.caseReviewHint',
-                            )}
-                          </p>
+                          {!inlineReview && (
+                            <p className="text-xs sm:text-[13px] leading-relaxed text-slate-600">
+                              {tSafety('frameInbox.caseReviewHint')}
+                            </p>
+                          )}
                         </div>
 
+                        {inlineReview && frame.cases.length > 1 && (
+                          <div
+                            className="flex flex-wrap gap-2"
+                            role="group"
+                            aria-label={tSafety('caseReview.selectPerson')}
+                          >
+                            {frame.cases.map((entry, index) => (
+                              <button
+                                key={entry.recipientId}
+                                type="button"
+                                aria-pressed={entry === selectedRecipient}
+                                className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${entry === selectedRecipient ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700'}`}
+                                onClick={() => setActiveRecipientId(entry.recipientId)}
+                              >
+                                {t('frameInbox.person', { number: index + 1 })}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         <ul className="overflow-hidden rounded-xl border border-slate-200 bg-white divide-y divide-slate-200/80">
                           {frame.cases.map((entry, index) => {
+                            if (inlineReview && entry !== selectedRecipient) return null;
                             const cropKey = buildSubjectCropKey(key, entry);
                             return (
                               <FrameInboxSubjectRow
@@ -632,11 +752,17 @@ export function FrameInboxCards({
                                 cameraId={cameraId}
                                 frameKey={frame.frameKey}
                                 entry={entry}
+                                inlineReview={inlineReview}
+                                retained={isRetained}
+                                onStartReview={() => setOpenFrame(frame)}
+                                onRetainedAccessRevoked={() => setOpenFrame(undefined)}
                                 personNumber={index + 1}
                                 isTourTarget={frameIndex === firstExpandedIndex && index === 0}
                                 personPhotoOpen={Boolean(openPersonCropIds[cropKey])}
                                 isAckPending={read.isPending}
-                                onMarkCaseRead={() => read.mutate([entry])}
+                                onMarkCaseRead={(contentRevision) =>
+                                  read.mutateAsync([{ ...entry, contentRevision, unread: true }])
+                                }
                                 onTogglePersonPhoto={() =>
                                   setOpenPersonCropIds((prev) => ({
                                     ...prev,

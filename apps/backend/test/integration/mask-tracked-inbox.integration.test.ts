@@ -10,7 +10,7 @@ import { TrackedEpisodeFrameQuery } from '../../src/modules/safety/alerts/tracke
 import { test } from 'node:test';
 import { computeCanonicalPayloadHash } from '@smartsite/contracts';
 import { JwtService } from '@nestjs/jwt';
-import { Module, type INestApplication } from '@nestjs/common';
+import { Module, UnauthorizedException, type INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
@@ -340,6 +340,64 @@ for (const requiredPpe of [
         ).total,
         0,
       );
+      const absent = {
+        ...f.event(0, 1, '2'),
+        schemaVersion: '1.8.0',
+        observations: [{ ...event.observations[0]!, trackId: 10 }],
+        continuity: {
+          ...event.continuity,
+          subjects: [
+            {
+              personObservationIndex: 0,
+              segmentId,
+              link: {
+                kind: 'CONTINUE',
+                previousEventId: repeat.eventId,
+                previousPersonObservationIndex: 0,
+              },
+            },
+          ],
+        },
+      };
+      const invalidUnknown = {
+        ...absent,
+        observations: [
+          ...absent.observations,
+          {
+            type: 'PPE',
+            trackId: 10,
+            scope: 'CAMERA',
+            ppeItem: 'MASK',
+            status: 'UNKNOWN',
+          },
+        ],
+      };
+      await assert.rejects(
+        store.store(db, invalidUnknown, context, generation.secret),
+        rejectsWith(400),
+      );
+      await store.store(db, absent, context, generation.secret);
+      await admission.process(
+        db,
+        { ...locator, frameId: absent.framePartition.frameId },
+        generation.secret,
+      );
+      const afterAbsent = await frames.listFrames(
+        { headers: { authorization: 'Bearer ' + login.accessToken } },
+        { siteId: f.siteId, cameraId: f.cameraId },
+      );
+      assert.equal(afterAbsent.total, 1);
+      assert.equal(afterAbsent.unreadCount, 1);
+      assert.equal(afterAbsent.items[0]?.findingCount, requiredPpe.length);
+      assert.equal(afterAbsent.items[0]?.cases.length, 1);
+      assert.equal(
+        (
+          await db.query('SELECT id FROM safety_episode_recipient WHERE episode_id=$1', [
+            episodes[0].id,
+          ])
+        ).length,
+        1,
+      );
       const episodeId = episodes[0].id;
       const request = () => ({ headers: { authorization: 'Bearer ' + login.accessToken } });
       const root = await mkdtemp(join(tmpdir(), 'smartsite-mask-evidence-'));
@@ -372,6 +430,15 @@ for (const requiredPpe of [
         );
         await writeFile(file, Buffer.from([0xff, 0xd8, 0x00, 0xff, 0xd9]));
         await assert.rejects(reader.read(request(), f.siteId, episodeId, source), rejectsWith(409));
+        await assert.rejects(
+          frames.listFrames(request(), { siteId: randomUUID() }),
+          rejectsWith(403),
+        );
+        await db.query('DELETE FROM user_role_assignment WHERE user_id=$1', [officerId]);
+        await assert.rejects(
+          frames.listFrames(request(), { siteId: f.siteId }),
+          UnauthorizedException,
+        );
       } finally {
         await unlink(file).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== 'ENOENT') throw error;
