@@ -383,6 +383,107 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
     },
   );
 
+  it.each([
+    { stopDuringRefresh: false, rejectFreshFrame: false },
+    { stopDuringRefresh: true, rejectFreshFrame: false },
+    { stopDuringRefresh: false, rejectFreshFrame: true },
+  ])(
+    'captures fresh pixels after a slow HTTP token refresh with bounded authorization ($stopDuringRefresh, $rejectFreshFrame)',
+    async ({ stopDuringRefresh, rejectFreshFrame }) => {
+      vi.useFakeTimers({ now: Date.parse('2026-12-08T06:00:00.000Z') });
+      try {
+        installFakeWebcam();
+        const uploads: Array<{ sequence: number; capturedAt: string; jpegBytes: Uint8Array }> = [];
+        const frameEncoder = vi.fn(async () => ({
+          width: 320,
+          height: 240,
+          jpegBytes: SAMPLE_JPEG.slice(),
+        }));
+        const refreshAccessToken = vi.fn(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 2100));
+          return 'tok-new';
+        });
+        const client: BrowserCameraUplinkClient = {
+          status: vi.fn(),
+          start: vi.fn().mockResolvedValue(makeLeaseStart()),
+          stop: vi.fn().mockResolvedValue(undefined),
+          uploadFrame: vi.fn(async (_api, token, _site, _camera, frame) => {
+            uploads.push(frame);
+            if (uploads.length === 1) throw new BrowserCameraUplinkError(401, 'UNAUTHORIZED');
+            expect(token).toBe('tok-new');
+            if (rejectFreshFrame) throw new BrowserCameraUplinkError(401, 'UNAUTHORIZED');
+            return {
+              schemaVersion: '1.0.0' as const,
+              leaseId: LEASE_ID,
+              sequence: frame.sequence,
+              acceptedAt: new Date().toISOString(),
+              leaseExpiresAt: new Date(Date.now() + 10_000).toISOString(),
+              width: frame.width,
+              height: frame.height,
+              byteLength: frame.jpegBytes.byteLength,
+            };
+          }),
+        };
+        const { result, unmount } = renderHook(() =>
+          useBrowserCameraUplink({
+            apiUrl: 'https://api.smartsite.test',
+            token: 'tok-old',
+            siteId: SITE_ID,
+            cameraId: CAMERA_ID,
+            supported: true,
+            canWrite: true,
+            cameraInactive: false,
+            onRevoked: vi.fn(),
+            client,
+            frameEncoder,
+            refreshAccessToken,
+          }),
+        );
+        result.current.videoRef.current = document.createElement('video');
+        await act(async () => {
+          await result.current.start();
+          await vi.advanceTimersByTimeAsync(100);
+        });
+        expect(uploads).toHaveLength(1);
+        expect(refreshAccessToken).toHaveBeenCalledTimes(1);
+        if (stopDuringRefresh) {
+          await act(async () => {
+            await result.current.stop();
+          });
+        }
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(2100);
+        });
+        if (stopDuringRefresh) {
+          expect(uploads).toHaveLength(1);
+        } else {
+          expect(uploads.length).toBeGreaterThanOrEqual(2);
+          expect(uploads[1]!.sequence).toBeGreaterThan(uploads[0]!.sequence);
+          expect(
+            Date.parse(uploads[1]!.capturedAt) - Date.parse(uploads[0]!.capturedAt),
+          ).toBeGreaterThanOrEqual(2100);
+          expect(uploads[1]!.jpegBytes).not.toBe(uploads[0]!.jpegBytes);
+          expect(frameEncoder.mock.calls.length).toBeGreaterThanOrEqual(2);
+          if (rejectFreshFrame) {
+            expect(result.current.phase).toBe('revoked');
+            await act(async () => {
+              await vi.advanceTimersByTimeAsync(5_000);
+            });
+            expect(uploads).toHaveLength(2);
+            expect(refreshAccessToken).toHaveBeenCalledTimes(1);
+          } else {
+            await act(async () => {
+              await result.current.stop();
+            });
+          }
+        }
+        unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it('fails closed immediately on WSS REVOKED without falling back to HTTP POST', async () => {
     const client: BrowserCameraUplinkClient = {
       status: vi.fn(),

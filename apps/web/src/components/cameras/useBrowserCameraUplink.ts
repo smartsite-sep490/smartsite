@@ -531,19 +531,20 @@ export function useBrowserCameraUplink({
         if (!canvasRef.current && typeof document !== 'undefined') {
           canvasRef.current = document.createElement('canvas');
         }
-        const encoded =
+        const captureFrame = () =>
           frameEncoder === defaultFrameEncoder
-            ? await encodeVideoFrameToJpeg(video, {
+            ? encodeVideoFrameToJpeg(video, {
                 maxWidth: lease.maxWidth,
                 maxHeight: lease.maxHeight,
                 maxBytes: lease.maxFrameBytes,
                 canvas: canvasRef.current ?? undefined,
               })
-            : await frameEncoder(video, {
+            : frameEncoder(video, {
                 maxWidth: lease.maxWidth,
                 maxHeight: lease.maxHeight,
                 maxBytes: lease.maxFrameBytes,
               });
+        const encoded = await captureFrame();
         if (
           generation !== generationRef.current ||
           controller.signal.aborted ||
@@ -591,12 +592,27 @@ export function useBrowserCameraUplink({
               return;
             }
             if (refreshed.outcome === 'refreshed') {
+              // Refresh can outlive the rejected image; retry once with newly captured pixels.
+              const fresh = await captureFrame();
+              if (
+                generation !== generationRef.current ||
+                controller.signal.aborted ||
+                !eligibleRef.current
+              )
+                return;
               receipt = await client.uploadFrame(
                 apiUrl,
                 refreshed.token,
                 siteId,
                 cameraId,
-                framePayload,
+                {
+                  leaseId: lease.leaseId,
+                  sequence: ++sequenceRef.current,
+                  capturedAt: new Date().toISOString(),
+                  width: fresh.width,
+                  height: fresh.height,
+                  jpegBytes: fresh.jpegBytes,
+                },
                 controller.signal,
               );
             } else if (refreshed.outcome === 'cancelled') {
