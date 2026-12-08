@@ -154,7 +154,7 @@ function mount(showRequests = true, canExport = true) {
   );
 }
 
-it('opens on today in Vietnam and resets a historical range with Today', async () => {
+it('opens on today in Vietnam without a Today shortcut and allows historical dates', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-11-22T18:30:00Z'));
   mount();
@@ -179,8 +179,8 @@ it('opens on today in Vietnam and resets a historical range with Today', async (
     ),
   );
   expect(screen.queryByText(/Status and IN\/OUT are shown for each selected date/)).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: tr('common.today') }));
-  await waitFor(() => expect(screen.getByLabelText('From').textContent).toContain('23/11/2026'));
+  expect(screen.queryByRole('button', { name: tr('common.today') })).toBeNull();
+  expect(screen.getByLabelText('From').textContent).toContain('17/11/2026');
   expect(screen.getByLabelText('To').textContent).toContain('23/11/2026');
   vi.useRealTimers();
 });
@@ -435,6 +435,8 @@ it('separates pending corrections from approved and rejected history', async () 
   fireEvent.click(screen.getByRole('tab', { name: 'Request History' }));
   expect(screen.getByText('Approved request')).toBeTruthy();
   expect(screen.getByText('Rejected request')).toBeTruthy();
+  expect(screen.getAllByText("Worker's message").length).toBeGreaterThan(0);
+  expect(screen.getAllByText('Proposed interval:').length).toBeGreaterThan(0);
   expect(screen.queryByText('Forgot checkout')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Approve correction' })).toBeNull();
   fireEvent.click(screen.getByRole('link', { name: 'Correction requests (1)' }));

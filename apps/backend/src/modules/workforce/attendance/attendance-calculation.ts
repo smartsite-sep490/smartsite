@@ -91,7 +91,6 @@ export interface ShiftSubtractionResult {
   scheduledMinutes: number;
   regularMinutes: number;
   overtimeMinutes: number;
-  provisionalMinutes: number;
   deductedMinutes: number;
   exitCount: number;
   violations: Array<'EXIT_DURATION_EXCEEDED' | 'MAX_EXITS_EXCEEDED'>;
@@ -160,10 +159,14 @@ export function calculateShiftAttendanceSubtraction(
   const deductExit = (start: number, end: number, finalDeparture: boolean) => {
     const absentMs = intervalNetMilliseconds({ start, end }, exclusions);
     if (absentMs <= 0) return;
+    // Once the shift ends, the last OUT is departure, not an additional exit.
+    if (finalDeparture) {
+      totalDeductedMs += absentMs;
+      return;
+    }
     exitCount += 1;
     const exceedsCount = exitCount > maxExitCount;
-    const deductedMs =
-      finalDeparture || exceedsCount ? absentMs : Math.max(0, absentMs - allowedExitMs);
+    const deductedMs = exceedsCount ? absentMs : Math.max(0, absentMs - allowedExitMs);
     totalDeductedMs += deductedMs;
     const event = exceedsCount
       ? 'MAX_EXITS_EXCEEDED'
@@ -199,6 +202,21 @@ export function calculateShiftAttendanceSubtraction(
   }
 
   const deductedMinutes = Math.floor(totalDeductedMs / 60000);
+  const violationList = [...new Set(violationDetails.map((v) => v.event))];
+  // Keep exit monitoring live, but calculate payroll only after all work windows end.
+  const workEnd = Math.max(shiftEnd, ...overtimeWindows.map((window) => window.end));
+  if (+now < workEnd) {
+    return {
+      scheduledMinutes,
+      regularMinutes: 0,
+      overtimeMinutes: 0,
+      deductedMinutes,
+      exitCount,
+      violations: violationList,
+      anomalies: violationList,
+      violationDetails,
+    };
+  }
   const regularMs =
     inShift.length === 0 ? 0 : Math.max(0, elapsedScheduledMs - deductedMinutes * 60000);
   const regularMinutes = Math.floor(regularMs / 60000);
@@ -208,13 +226,10 @@ export function calculateShiftAttendanceSubtraction(
   const overtimeMs = workedMilliseconds(closedPresence, overtimeWindows, leaveWindows);
   // Preserve rounding of the combined total, rather than each component.
   const overtimeMinutes = Math.floor((regularMs + overtimeMs) / 60000) - regularMinutes;
-  const provisionalOvertimeMs = workedMilliseconds(presence, overtimeWindows, leaveWindows);
-  const violationList = [...new Set(violationDetails.map((v) => v.event))];
   return {
     scheduledMinutes,
     regularMinutes,
     overtimeMinutes,
-    provisionalMinutes: Math.floor((regularMs + provisionalOvertimeMs) / 60000),
     deductedMinutes,
     exitCount,
     violations: violationList,

@@ -133,22 +133,51 @@ export class AttendanceDaysService {
           where: { ...where, ...(value.status ? { status: value.status } : {}) },
           ...page,
         });
+      const schedules = requests.length
+        ? await this.source.getRepository(WorkerScheduleEntity).findBy({
+            siteId,
+            id: In(requests.map((r) => r.scheduleId)),
+          })
+        : [];
+      const shifts = requests.length
+        ? await this.source.getRepository(ShiftEntity).findBy({
+            siteId,
+            id: In(requests.map((r) => r.expectedShiftId)),
+          })
+        : [];
       return {
         total,
-        items: requests.map((r) => ({
-          id: r.id,
-          kind: 'OVERTIME',
-          createdAt: r.createdAt.toISOString(),
-          requestedByUserId: r.requestedBy,
-          workerId: r.workerId,
-          workerName: visible.find((w) => w.id === r.workerId)!.displayName,
-          scheduleId: r.scheduleId,
-          startsAt: r.startsAt.toISOString(),
-          endsAt: r.endsAt.toISOString(),
-          reason: r.reason,
-          status: r.status,
-          reviewNote: r.reviewNote,
-        })),
+        items: requests.map((r) => {
+          const schedule = schedules.find(
+            (s) => s.id === r.scheduleId && s.workerId === r.workerId,
+          );
+          const template = shifts.find((s) => s.id === r.expectedShiftId);
+          const window =
+            schedule && template ? scheduledShiftWindow(template, schedule.workDate) : null;
+          return {
+            id: r.id,
+            kind: 'OVERTIME' as const,
+            createdAt: r.createdAt.toISOString(),
+            requestedByUserId: r.requestedBy,
+            workerId: r.workerId,
+            workerName: visible.find((w) => w.id === r.workerId)!.displayName,
+            scheduleId: r.scheduleId,
+            assignedShift:
+              window && template
+                ? {
+                    name: template.name,
+                    startsAt: window.startsAt.toISOString(),
+                    endsAt: window.endsAt.toISOString(),
+                    timezone: template.timezone,
+                  }
+                : null,
+            startsAt: r.startsAt.toISOString(),
+            endsAt: r.endsAt.toISOString(),
+            reason: r.reason,
+            status: r.status,
+            reviewNote: r.reviewNote,
+          };
+        }),
       };
     }
     const status =
@@ -195,6 +224,12 @@ export class AttendanceDaysService {
         return {
           id: r.id,
           kind: 'LEAVE' as const,
+          assignedShift: {
+            name: template.name,
+            startsAt: shift.startsAt.toISOString(),
+            endsAt: shift.endsAt.toISOString(),
+            timezone: template.timezone,
+          },
           noticeType: r.noticeType,
           shortNotice: r.shortNotice,
           createdAt: r.createdAt.toISOString(),
@@ -501,9 +536,11 @@ export class AttendanceDaysService {
     return {
       currentSchedule,
       ...(zoneReview &&
-      ((day.anomalies.includes('ZONE_ATTENDANCE_PENDING') &&
+      ((day.anomalies.some(
+        (issue) => issue === 'ZONE_ATTENDANCE_PENDING' || issue === 'ZONE_ATTENDANCE_ABSENT',
+      ) &&
         zoneReview.complete &&
-        !zoneReview.record) ||
+        (!zoneReview.record || zoneReview.record.status === 'ABSENT')) ||
         zoneReview.decision)
         ? {
             zoneAttendanceReview: {
@@ -1121,7 +1158,7 @@ export class AttendanceDaysService {
             teamId: requirement.teamId,
             membershipId: requirement.membershipId,
             zoneId: requirement.zoneId,
-            teamAttendanceStatus: 'NOT_YET',
+            teamAttendanceStatus: context.record?.status ?? 'NOT_YET',
             regularMinutes: day.regularMinutes,
             overtimeMinutes: day.overtimeMinutes,
             approvedAnomalies: day.anomalies,

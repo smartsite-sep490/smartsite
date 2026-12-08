@@ -760,19 +760,12 @@ export function AttendanceDaysView({
                 <thead>
                   <tr className="border-b border-slate-100">
                     {(isWorker
-                      ? [
-                          tr('common.date_99c40a'),
-                          tr('common.shift'),
-                          tr('common.recorded_hours'),
-                          tr('common.confirmed_hours'),
-                        ]
+                      ? [tr('common.date_99c40a'), tr('common.shift'), tr('common.confirmed_hours')]
                       : [
                           tr('common.worker_date'),
                           tr('common.shift'),
-                          tr('common.presence'),
-                          tr('common.regular'),
+                          tr('attendance_report.working_hours'),
                           tr('common.overtime'),
-                          tr('common.provisional'),
                           tr('common.confirmed'),
                           tr('common.status'),
                           '',
@@ -827,11 +820,6 @@ export function AttendanceDaysView({
                         </td>
                         {!isWorker && (
                           <>
-                            <td className="px-4 py-3.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
-                              {day.presence === 'INSIDE'
-                                ? tr('common.open_session')
-                                : tr('common.no_open_session')}
-                            </td>
                             <td className="px-4 py-3.5 text-xs tabular-nums text-slate-700 whitespace-nowrap">
                               {hours(day.regularMinutes)}
                             </td>
@@ -840,15 +828,16 @@ export function AttendanceDaysView({
                             </td>
                           </>
                         )}
-                        <td className="px-4 py-3.5 text-xs tabular-nums text-slate-700 font-semibold whitespace-nowrap">
-                          {hours(day.provisionalMinutes)}
-                        </td>
                         <td className="px-4 py-3.5 text-xs tabular-nums whitespace-nowrap">
                           <span className="font-semibold text-slate-900">
                             {day.status === 'ABSENT'
                               ? hours(0)
                               : day.confirmedMinutes === null
-                                ? tr('common.awaiting_confirmation')
+                                ? tr(
+                                    day.status === 'IN_PROGRESS'
+                                      ? 'attendance_report.not_ended'
+                                      : 'attendance_report.pending_hours',
+                                  )
                                 : hours(day.confirmedMinutes)}
                           </span>
                         </td>
@@ -967,7 +956,11 @@ export function AttendanceDaysView({
             </div>
 
             <div className="p-6 space-y-5">
-              <AttendanceResolutionNotice issues={activeDay.anomalies} siteId={siteId} />
+              <AttendanceResolutionNotice
+                issues={activeDay.anomalies}
+                siteId={siteId}
+                canReview={data.canReview}
+              />
               {detail.data && (
                 <>
                   <GateAbsenceReviewCard
@@ -1193,6 +1186,7 @@ export function AttendanceDaysView({
               {(() => {
                 const canConfirmEarly =
                   data.canReview &&
+                  activeDay.status === 'NEEDS_REVIEW' &&
                   activeDay.anomalies.includes('EARLY_CHECKOUT') &&
                   activeDay.anomalies.every((a) =>
                     ['EARLY_CHECKOUT', 'EXIT_DURATION_EXCEEDED', 'MAX_EXITS_EXCEEDED'].includes(a),
@@ -1864,8 +1858,8 @@ export function AttendanceDaysView({
             {!timeRequests.isError &&
               timeRequests.data?.items.map((r) => (
                 <div key={`${localizedLabel(r.kind)}:${r.id}`} className="px-6 py-4">
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 mb-1">
                         <span className="text-xs font-bold text-[#071A2B]">{r.workerName}</span>
                         <StatusBadge status={r.status} />
@@ -1873,10 +1867,53 @@ export function AttendanceDaysView({
                           {localizedLabel(r.kind)}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-500">
-                        {new Date(r.startsAt).toLocaleString(uiLocale())} →{' '}
-                        {new Date(r.endsAt).toLocaleString(uiLocale())}
-                      </p>
+                      {
+                        <div className="mt-3 grid gap-3 md:grid-cols-2">
+                          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                            <p className="text-xs font-semibold text-slate-500">
+                              {tr('attendance_ot.assigned_shift')}
+                            </p>
+                            {r.assignedShift ? (
+                              <>
+                                <p className="mt-1 text-sm font-bold text-[#071A2B]">
+                                  {r.assignedShift.name}
+                                </p>
+                                <p className="mt-1 text-sm font-semibold text-slate-700">
+                                  {new Date(r.assignedShift.startsAt).toLocaleString(uiLocale(), {
+                                    timeZone: r.assignedShift.timezone,
+                                  })}{' '}
+                                  →{' '}
+                                  {new Date(r.assignedShift.endsAt).toLocaleString(uiLocale(), {
+                                    timeZone: r.assignedShift.timezone,
+                                  })}
+                                </p>
+                              </>
+                            ) : (
+                              <p className="mt-1 text-sm text-slate-500">
+                                {tr('attendance_ot.shift_unavailable')}
+                              </p>
+                            )}
+                          </div>
+                          <div className="rounded-xl border border-orange-200 bg-orange-50 p-3">
+                            <p className="text-xs font-semibold text-orange-700">
+                              {tr(
+                                r.kind === 'OVERTIME'
+                                  ? 'attendance_ot.requested_period'
+                                  : 'attendance_request.leave_period',
+                              )}
+                            </p>
+                            <p className="mt-1 text-sm font-bold text-orange-900">
+                              {new Date(r.startsAt).toLocaleString(uiLocale(), {
+                                timeZone: r.assignedShift?.timezone,
+                              })}{' '}
+                              →{' '}
+                              {new Date(r.endsAt).toLocaleString(uiLocale(), {
+                                timeZone: r.assignedShift?.timezone,
+                              })}
+                            </p>
+                          </div>
+                        </div>
+                      }
                       {r.kind === 'LEAVE' && (
                         <p className="text-xs text-slate-600 mt-1">
                           {tr(
@@ -1899,7 +1936,16 @@ export function AttendanceDaysView({
                           })}
                         </p>
                       )}
-                      <p className="text-[11px] text-slate-500 mt-0.5">{r.reason}</p>
+                      {
+                        <div className="mt-3 rounded-xl border border-slate-200 p-3">
+                          <p className="text-xs font-semibold text-slate-500">
+                            {tr('attendance_ot.worker_message')}
+                          </p>
+                          <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-[#071A2B]">
+                            {r.reason}
+                          </p>
+                        </div>
+                      }
                       {r.reviewNote && (
                         <p className="text-[11px] text-emerald-700 mt-0.5">
                           {tr('common.review_value', { value1: r.reviewNote })}

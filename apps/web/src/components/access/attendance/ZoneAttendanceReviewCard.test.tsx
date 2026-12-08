@@ -201,9 +201,29 @@ it('opens the correct day from the new notification and translates its message',
     readAt: null,
     target: { siteId: 'site', dayId: 'day', tab: 'attendance' as const },
   };
-  expect(formatNotificationTitle(notice)).toContain('cần chốt giờ công');
+  expect(formatNotificationTitle(notice)).toContain('cần đối soát giờ công');
   expect(formatNotificationDisplayMessage(notice)).toContain('Synthetic Worker (W000001)');
   const url = new URL(notificationHref(notice), 'https://web.example.test');
   expect(url.pathname).toBe('/access');
   expect(url.searchParams.get('dayId')).toBe('day');
+});
+
+it('retains Absent roll call and requires a reason to reconcile its Gate hours', async () => {
+  detail.zoneAttendanceReview!.teamAttendanceStatus = 'ABSENT';
+  detail.day.anomalies = ['ZONE_ATTENDANCE_ABSENT'];
+  const { user } = mount();
+  expect(screen.getByText('Absent')).toBeTruthy();
+  const confirm = screen.getByRole('button', { name: 'Confirm working hours' });
+  expect(confirm.hasAttribute('disabled')).toBe(true);
+  await user.type(
+    screen.getByLabelText('Reason for confirming working hours'),
+    'Gate evidence verified despite leader marking absence',
+  );
+  await user.click(confirm);
+  expect(SmartSiteManagementClient.prototype.confirmAttendanceZoneHours).toHaveBeenCalledWith(
+    props.token,
+    'site',
+    'day',
+    expect.objectContaining({ reason: 'Gate evidence verified despite leader marking absence' }),
+  );
 });

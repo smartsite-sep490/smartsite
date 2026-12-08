@@ -310,14 +310,14 @@ const session = (start: string, end: string | null) => ({
   effectiveOutAt: end ? at(end) : null,
 });
 
-test('subtraction: ongoing work is capped at now and future sessions cannot earn hours', () => {
+test('subtraction: ongoing work has no payroll totals and future sessions cannot earn hours', () => {
   const result = calculateShiftAttendanceSubtraction({
     shiftWindow: subtractionShift,
     sessions: [session('08:00:00', null), session('15:00:00', '17:00:00')],
     now: at('09:00:00'),
   });
-  assert.equal(result.regularMinutes, 60);
-  assert.equal(result.provisionalMinutes, 60);
+  assert.equal(result.regularMinutes, 0);
+  assert.equal('provisionalMinutes' in result, false);
   assert.equal(result.deductedMinutes, 0);
 });
 
@@ -349,8 +349,8 @@ test('subtraction: an ongoing third exit deducts its full elapsed duration and r
   });
   assert.equal(result.exitCount, 3);
   assert.equal(result.deductedMinutes, 30);
-  assert.equal(result.regularMinutes, 300);
-  assert.equal(result.provisionalMinutes, 300);
+  assert.equal(result.regularMinutes, 0);
+  assert.equal('provisionalMinutes' in result, false);
   assert.deepEqual(result.violations, ['MAX_EXITS_EXCEEDED']);
   assert.deepEqual(result.violationDetails, [
     {
@@ -389,7 +389,37 @@ test('subtraction: final early departure loses all remaining time; leave and lun
   assert.equal(result.scheduledMinutes, 450);
   assert.equal(result.deductedMinutes, 30);
   assert.equal(result.regularMinutes, 420);
+  assert.equal(result.exitCount, 0);
   assert.deepEqual(result.violations, []);
+});
+
+test('subtraction: final checkout is not an exit and preserves sub-minute deduction rounding', () => {
+  const result = calculateShiftAttendanceSubtraction({
+    shiftWindow: { startsAt: at('10:29:00'), endsAt: at('10:33:00') },
+    sessions: [session('10:28:33', '10:32:27')],
+    policy: { allowedExitMinutes: 0, maxExitCount: 0 },
+    now: at('10:33:00'),
+  });
+  assert.equal(result.exitCount, 0);
+  assert.equal(result.deductedMinutes, 0);
+  assert.equal(result.regularMinutes, 4);
+  assert.deepEqual(result.violationDetails, []);
+});
+
+test('subtraction: ongoing exit becomes early departure at shift end without losing returned exits', () => {
+  const input = {
+    shiftWindow: subtractionShift,
+    sessions: [session('08:00:00', '09:00:00'), session('09:10:00', '16:30:00')],
+  };
+  const ongoing = calculateShiftAttendanceSubtraction({ ...input, now: at('16:55:00') });
+  assert.equal(ongoing.exitCount, 2);
+  assert.equal(ongoing.deductedMinutes, 10);
+  assert.deepEqual(ongoing.violations, ['EXIT_DURATION_EXCEEDED']);
+  const ended = calculateShiftAttendanceSubtraction({ ...input, now: at('17:00:00') });
+  assert.equal(ended.exitCount, 1);
+  assert.equal(ended.deductedMinutes, 30);
+  assert.equal(ended.regularMinutes, 450);
+  assert.deepEqual(ended.violationDetails, []);
 });
 
 test('subtraction: no presence and full approved leave never create work or penalties', () => {
@@ -414,7 +444,7 @@ test('subtraction: approved overtime requires presence and sub-minute lateness i
   assert.equal(result.deductedMinutes, 0);
   assert.equal(result.regularMinutes, 480);
   assert.equal(result.overtimeMinutes, 1);
-  assert.equal(result.provisionalMinutes, 481);
+  assert.equal('provisionalMinutes' in result, false);
 });
 
 test('subtraction: ignores sub-minute seconds when deducting lateness while keeping absent shift at zero', () => {
@@ -456,4 +486,19 @@ test('subtraction: zero grace/count and a break-spanning exit respect work-only 
   assert.equal(result.deductedMinutes, 10);
   assert.equal(result.regularMinutes, 470);
   assert.deepEqual(result.violations, ['MAX_EXITS_EXCEEDED']);
+});
+
+test('subtraction: payroll waits for approved overtime to end and then preserves actual hours', () => {
+  const input = {
+    shiftWindow: subtractionShift,
+    sessions: [session('08:00:00', '17:30:00')],
+    overtimeWindows: [{ start: +at('17:00:00'), end: +at('18:00:00') }],
+  };
+  const ongoing = calculateShiftAttendanceSubtraction({ ...input, now: at('17:30:00') });
+  assert.equal(ongoing.regularMinutes, 0);
+  assert.equal(ongoing.overtimeMinutes, 0);
+  assert.equal('provisionalMinutes' in ongoing, false);
+  const ended = calculateShiftAttendanceSubtraction({ ...input, now: at('18:00:00') });
+  assert.equal(ended.regularMinutes, 480);
+  assert.equal(ended.overtimeMinutes, 30);
 });

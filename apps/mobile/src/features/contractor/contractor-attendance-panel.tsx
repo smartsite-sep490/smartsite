@@ -1,3 +1,4 @@
+import { attendanceWorkedHours } from '../shared/data';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
@@ -5,7 +6,7 @@ import { IconChevronRight } from '../../components/common/Icons';
 import { useTranslation } from '../../i18n';
 import { localizedLabel } from '../../i18n/messages';
 import { colors } from '../../theme/colors';
-import { allPages, localDate, minutes, validDates } from '../shared/data';
+import { allPages, localDate, validDates } from '../shared/data';
 import { DateRangeFilter } from '../shared/date-range-filter';
 import { Choice, Pager, QueryState } from '../shared/ui';
 import { ManagementLink, ManagementSection } from '../shared/management-ui';
@@ -126,9 +127,7 @@ export function ContractorAttendancePanel({ initialDate }: { initialDate?: strin
                   </View>
                   <View style={styles.row}>
                     <Text style={styles.hint}>{localizedLabel(day.status)}</Text>
-                    <Text style={styles.value}>
-                      {minutes(day.confirmedMinutes ?? day.provisionalMinutes)}
-                    </Text>
+                    <Text style={styles.value}>{attendanceWorkedHours(day)}</Text>
                   </View>
                 </Pressable>
               ))}

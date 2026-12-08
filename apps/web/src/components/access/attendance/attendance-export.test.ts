@@ -64,7 +64,7 @@ it('creates a rectangular CSV with scoped metadata, minute values, and formula-s
     )
   ).text();
   expect(content).toContain('"Mã công nhân","Tên công nhân"');
-  expect(content).toContain('"000001","\' =1+1","Có mặt",3001,2880,121,90,5,6,83.33');
+  expect(content).toContain('"000001","\' =1+1","Có mặt",3001,2880,121,5,6,83.33');
   expect(content).toContain('"\'+SUM(A1)"');
   expect(content).toContain('"\'-1+1"');
   expect(content).toContain('"\'@SUM(A1)"');
@@ -117,11 +117,11 @@ it('writes real XLSX with literal identity cells, elapsed time fractions, null r
   // ExcelJS reopens time-formatted numeric cells as dates relative to the Excel epoch.
   expect(sheet.getCell(dataRow, 4).value).toEqual(new Date('1900-01-01T02:01:00.000Z'));
   expect(sheet.getCell(dataRow, 4).numFmt).toBe('[h]:mm');
-  expect(sheet.getCell(dataRow, 7).value).toEqual(new Date('1899-12-30T01:30:00.000Z'));
-  expect(sheet.getCell(dataRow, 10).value).toBe('—');
-  expect(sheet.getCell(dataRow + 1, 10).value).toBeCloseTo(0.8333);
-  expect(sheet.getCell(dataRow + 1, 10).numFmt).toBe('0.00%');
-  expect(sheet.autoFilter).toBe(`A${dataRow - 1}:J${dataRow + 1}`);
+  expect(sheet.getCell(dataRow, 7).value).toBe(5);
+  expect(sheet.getCell(dataRow, 9).value).toBe('—');
+  expect(sheet.getCell(dataRow + 1, 9).value).toBeCloseTo(0.8333);
+  expect(sheet.getCell(dataRow + 1, 9).numFmt).toBe('0.00%');
+  expect(sheet.autoFilter).toBe(`A${dataRow - 1}:I${dataRow + 1}`);
   const text = JSON.stringify(sheet.getSheetValues());
   expect(text).toContain('Công trường mẫu');
   expect(text).toContain('2026-11-01');

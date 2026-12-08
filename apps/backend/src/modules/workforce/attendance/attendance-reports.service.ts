@@ -21,6 +21,7 @@ import {
   UserRoleAssignmentEntity,
   ContractorRepresentativeAssignmentEntity,
   SiteEntity,
+  TeamAttendanceEntity,
 } from '../../../database/entities/index.js';
 import type { WorkforceActor } from '../directory/contractor-operations.service.js';
 import { hasActiveContractorParticipation } from '../shared/contractor-participation.js';
@@ -231,6 +232,11 @@ export class AttendanceReportsService {
           status: AbsenceRequestStatus.APPROVED,
         })
       : [];
+    const teamAttendance = schedules.length
+      ? await manager
+          .getRepository(TeamAttendanceEntity)
+          .findBy({ scheduleId: In(schedules.map((schedule) => schedule.id)) })
+      : [];
     const dates = reportDates(value.fromDate, value.toDate);
     const pendingOtherRequests: Array<{ id: string }> = days.length
       ? await manager.query(
@@ -276,6 +282,7 @@ export class AttendanceReportsService {
           ),
           sessions: sessions.filter((s) => s.workerId === worker.id),
           leaves,
+          teamAttendance,
           dates,
           today: range.today,
           now,
@@ -333,11 +340,12 @@ export class AttendanceReportsService {
       );
       const metrics = emptyReportMetrics();
       for (const row of rows) {
+        metrics.requiredShifts = (metrics.requiredShifts ?? 0) + (row.requiredShifts ?? 0);
+        metrics.presentShifts = (metrics.presentShifts ?? 0) + (row.presentShifts ?? 0);
         for (const key of [
           'regularMinutes',
           'overtimeMinutes',
           'totalMinutes',
-          'provisionalMinutes',
           'confirmedDays',
           'requiredDays',
           'presentDays',
@@ -346,7 +354,10 @@ export class AttendanceReportsService {
         ] as const)
           metrics[key] += row[key];
       }
-      metrics.attendanceRate = attendancePercentage(metrics.presentDays, metrics.requiredDays);
+      metrics.attendanceRate = attendancePercentage(
+        metrics.presentShifts ?? 0,
+        metrics.requiredShifts ?? 0,
+      );
       metrics.isProvisional = metrics.reviewDays > 0;
       return {
         ...metadata,

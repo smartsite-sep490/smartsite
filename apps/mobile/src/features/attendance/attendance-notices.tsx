@@ -30,10 +30,7 @@ export function AttendanceNotices({
       label:
         code === 'PENDING_LEAVE'
           ? t(
-              day.presence === 'OUTSIDE' &&
-                day.provisionalMinutes === 0 &&
-                day.endsAt &&
-                Date.parse(day.endsAt) <= now
+              day.presence === 'OUTSIDE' && day.endsAt && Date.parse(day.endsAt) <= now
                 ? 'leavePolicy.absentPendingLeave'
                 : 'leavePolicy.pendingLeave',
             )

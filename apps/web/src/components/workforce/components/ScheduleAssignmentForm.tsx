@@ -237,16 +237,9 @@ export function ScheduleAssignmentForm({
     <section className="space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[9px] uppercase tracking-[0.2em] font-bold bg-orange-50 text-orange-600 border border-orange-200/60 w-fit">
-            <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse" />
-            {tr('common.roster_dispatch')}
-          </div>
           <h3 className="text-base font-extrabold text-[#071A2B] tracking-tight">
             {tr('common.assign_schedules')}
           </h3>
-          <p className="text-xs text-slate-500 leading-relaxed">
-            {tr('schedule_assignment_form.assign_a_team_or_worker_then_preview_before_saving')}
-          </p>
         </div>
         <button
           type="button"
@@ -275,617 +268,621 @@ export function ScheduleAssignmentForm({
       </div>
 
       {isExpanded && (
-        <div id="schedule-assignment-form-wrapper" className="space-y-3.5 animate-in fade-in duration-200">
-      {loadError && (
-        <p
-          role="alert"
-          className="text-xs text-red-600 font-semibold bg-red-50 p-2.5 rounded-xl border border-red-200"
+        <div
+          id="schedule-assignment-form-wrapper"
+          className="space-y-3.5 animate-in fade-in duration-200"
         >
-          {userErrorMessage(loadError)}{' '}
-          <button
-            className="underline font-bold hover:text-red-800"
-            onClick={() => {
-              void scopes.refetch();
-              void teams.refetch();
-              void workers.refetch();
-              void grants.refetch();
+          {loadError && (
+            <p
+              role="alert"
+              className="text-xs text-red-600 font-semibold bg-red-50 p-2.5 rounded-xl border border-red-200"
+            >
+              {userErrorMessage(loadError)}{' '}
+              <button
+                className="underline font-bold hover:text-red-800"
+                onClick={() => {
+                  void scopes.refetch();
+                  void teams.refetch();
+                  void workers.refetch();
+                  void grants.refetch();
+                }}
+              >
+                {tr('common.retry_assignment_data')}
+              </button>
+            </p>
+          )}
+          {loading && (
+            <div className="flex items-center gap-2 text-xs text-slate-400 py-2">
+              <div className="w-3 h-3 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
+              <span>{tr('schedule_assignment_form.loading_teams_and_available_shifts')}</span>
+            </div>
+          )}
+          {!loading && !loadError && !contractorId && (
+            <p
+              role="alert"
+              className="text-xs text-amber-700 bg-amber-50 p-2.5 rounded-xl border border-amber-200"
+            >
+              {tr(
+                'schedule_assignment_form.no_active_contractor_assignment_is_available_for_this_site',
+              )}
+            </p>
+          )}
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!validStart || !validEnd) return;
+              setMessage('');
+              preview.mutate(input);
             }}
+            className="space-y-3.5"
           >
-            {tr('common.retry_assignment_data')}
-          </button>
-        </p>
-      )}
-      {loading && (
-        <div className="flex items-center gap-2 text-xs text-slate-400 py-2">
-          <div className="w-3 h-3 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
-          <span>{tr('schedule_assignment_form.loading_teams_and_available_shifts')}</span>
-        </div>
-      )}
-      {!loading && !loadError && !contractorId && (
-        <p
-          role="alert"
-          className="text-xs text-amber-700 bg-amber-50 p-2.5 rounded-xl border border-amber-200"
-        >
-          {tr(
-            'schedule_assignment_form.no_active_contractor_assignment_is_available_for_this_site',
-          )}
-        </p>
-      )}
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!validStart || !validEnd) return;
-          setMessage('');
-          preview.mutate(input);
-        }}
-        className="space-y-3.5"
-      >
-        <fieldset
-          disabled={loading || Boolean(loadError) || save.isPending || !contractorId}
-          className="space-y-3.5"
-        >
-          {availableScopes.length > 1 && (
-            <div className="space-y-1">
-              <label
-                htmlFor="schedule-assignment-contractor"
-                className="block text-[11px] font-bold uppercase tracking-wider text-slate-500"
-              >
-                {tr('common.contractor')}
-              </label>
-              <SmartSelect
-                size="sm"
-                value={contractorId}
-                disabled={save.isPending}
-                onChange={(val) => {
-                  setContractorChoice(val);
-                  setTargetId('');
-                  setMembers(undefined);
-                  setShift('');
-                  setBatchPage(0);
-                  setMessage('');
-                  preview.reset();
-                  save.reset();
-                  request.current = null;
-                }}
-                options={availableScopes.map((scope) => ({
-                  value: scope.contractorId,
-                  label: scope.contractorName,
-                }))}
-              />
-              <select
-                id="schedule-assignment-contractor"
-                aria-label={tr('common.contractor')}
-                className="sr-only"
-                tabIndex={-1}
-                value={contractorId}
-                disabled={save.isPending}
-                onChange={(e) => {
-                  setContractorChoice(e.target.value);
-                  setTargetId('');
-                  setMembers(undefined);
-                  setShift('');
-                  setBatchPage(0);
-                  setMessage('');
-                  preview.reset();
-                  save.reset();
-                  request.current = null;
-                }}
-              >
-                {availableScopes.map((scope) => (
-                  <option key={scope.contractorId} value={scope.contractorId}>
-                    {scope.contractorName}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          {/* Assignment target Segmented Control */}
-          <div className="space-y-1.5">
-            <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              {tr('common.assignment_target')}
-            </span>
-            <div className="grid grid-cols-2 p-1 bg-slate-100/80 rounded-xl gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setTarget('TEAM');
-                  setTargetId('');
-                  setMembers(undefined);
-                }}
-                className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  target === 'TEAM'
-                    ? 'bg-white text-[#071A2B] shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                {tr('common.team')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTarget('WORKER');
-                  setTargetId('');
-                  setMembers(undefined);
-                }}
-                className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  target === 'WORKER'
-                    ? 'bg-white text-[#071A2B] shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                {tr('common.worker')}
-              </button>
-            </div>
-            <label className="sr-only">
-              {tr('common.assignment_target')}
-              <select
-                value={target}
-                onChange={(e) => {
-                  setTarget(e.target.value as 'TEAM' | 'WORKER');
-                  setTargetId('');
-                  setMembers(undefined);
-                }}
-              >
-                <option value="TEAM">{tr('common.team')}</option>
-                <option value="WORKER">{tr('common.worker')}</option>
-              </select>
-            </label>
-          </div>
-
-          {/* Team / Worker Select */}
-          <div className="space-y-1">
-            <label
-              htmlFor="schedule-assignment-target"
-              className="block text-[11px] font-bold uppercase tracking-wider text-slate-500"
+            <fieldset
+              disabled={loading || Boolean(loadError) || save.isPending || !contractorId}
+              className="space-y-3.5"
             >
-              {target === 'TEAM' ? tr('common.team') : tr('common.worker')}
-            </label>
-            <SmartSelect
-              size="sm"
-              searchable={target === 'WORKER'}
-              searchPlaceholder={tr('common.search')}
-              placeholder={tr('common.select_value', {
-                value1: target === 'TEAM' ? 'team' : 'worker',
-              })}
-              value={targetId}
-              onChange={(val) => {
-                setTargetId(val);
-                setMembers(undefined);
-              }}
-              options={
-                target === 'TEAM'
-                  ? (teams.data ?? []).map((team) => ({
-                      value: team.id,
-                      label: team.name,
-                      badge: tr('common.value_membervalue', {
-                        value1: team.memberCount,
-                        value2: team.memberCount === 1 ? '' : 's',
-                      }),
-                    }))
-                  : (workers.data ?? []).map((worker) => ({
-                      value: worker.workerId,
-                      label: worker.displayName,
-                      badge: worker.teamName || worker.workerId.slice(0, 6),
-                    }))
-              }
-            />
-            <select
-              id="schedule-assignment-target"
-              aria-label={target === 'TEAM' ? tr('common.team') : tr('common.worker')}
-              className="sr-only"
-              tabIndex={-1}
-              required
-              value={targetId}
-              onChange={(e) => {
-                setTargetId(e.target.value);
-                setMembers(undefined);
-              }}
-            >
-              <option value="">
-                {tr('common.select_value', { value1: target === 'TEAM' ? 'team' : 'worker' })}
-              </option>
-              {target === 'TEAM'
-                ? teams.data?.map((team) => (
-                    <option key={team.id} value={team.id}>
-                      {team.name} ({team.memberCount})
-                    </option>
-                  ))
-                : workers.data?.map((worker) => (
-                    <option key={worker.workerId} value={worker.workerId}>
-                      {worker.displayName}
-                    </option>
-                  ))}
-            </select>
-          </div>
-
-          {/* Team Members Exclude List */}
-          {target === 'TEAM' && targetId && (
-            <fieldset className="rounded-xl border border-slate-200/90 bg-slate-50/50 p-3 space-y-2">
-              <div className="flex items-center justify-between">
-                <legend className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                  {tr('schedule_assignment_form.members_to_assign_value', {
-                    value1: members.length,
-                  })}
-                </legend>
-                {members.length > 0 && (
+              {availableScopes.length > 1 && (
+                <div className="space-y-1">
+                  <label
+                    htmlFor="schedule-assignment-contractor"
+                    className="block text-[11px] font-bold uppercase tracking-wider text-slate-500"
+                  >
+                    {tr('common.contractor')}
+                  </label>
+                  <SmartSelect
+                    size="sm"
+                    value={contractorId}
+                    disabled={save.isPending}
+                    onChange={(val) => {
+                      setContractorChoice(val);
+                      setTargetId('');
+                      setMembers(undefined);
+                      setShift('');
+                      setBatchPage(0);
+                      setMessage('');
+                      preview.reset();
+                      save.reset();
+                      request.current = null;
+                    }}
+                    options={availableScopes.map((scope) => ({
+                      value: scope.contractorId,
+                      label: scope.contractorName,
+                    }))}
+                  />
+                  <select
+                    id="schedule-assignment-contractor"
+                    aria-label={tr('common.contractor')}
+                    className="sr-only"
+                    tabIndex={-1}
+                    value={contractorId}
+                    disabled={save.isPending}
+                    onChange={(e) => {
+                      setContractorChoice(e.target.value);
+                      setTargetId('');
+                      setMembers(undefined);
+                      setShift('');
+                      setBatchPage(0);
+                      setMessage('');
+                      preview.reset();
+                      save.reset();
+                      request.current = null;
+                    }}
+                  >
+                    {availableScopes.map((scope) => (
+                      <option key={scope.contractorId} value={scope.contractorId}>
+                        {scope.contractorName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {/* Assignment target Segmented Control */}
+              <div className="space-y-1.5">
+                <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  {tr('common.assignment_target')}
+                </span>
+                <div className="grid grid-cols-2 p-1 bg-slate-100/80 rounded-xl gap-1">
                   <button
                     type="button"
                     onClick={() => {
-                      if (!selectedMembers || selectedMembers.length === members.length) {
-                        setMembers([]);
-                      } else {
-                        setMembers(members.map((m) => m.workerId));
-                      }
+                      setTarget('TEAM');
+                      setTargetId('');
+                      setMembers(undefined);
                     }}
-                    className="text-[10px] font-bold text-orange-600 hover:underline"
+                    className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      target === 'TEAM'
+                        ? 'bg-white text-[#071A2B] shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
                   >
-                    {!selectedMembers || selectedMembers.length === members.length
-                      ? tr('common.deselect_all_967549')
-                      : tr('common.select_all_1fc9a3')}
+                    {tr('common.team')}
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTarget('WORKER');
+                      setTargetId('');
+                      setMembers(undefined);
+                    }}
+                    className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      target === 'WORKER'
+                        ? 'bg-white text-[#071A2B] shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {tr('common.worker')}
+                  </button>
+                </div>
+                <label className="sr-only">
+                  {tr('common.assignment_target')}
+                  <select
+                    value={target}
+                    onChange={(e) => {
+                      setTarget(e.target.value as 'TEAM' | 'WORKER');
+                      setTargetId('');
+                      setMembers(undefined);
+                    }}
+                  >
+                    <option value="TEAM">{tr('common.team')}</option>
+                    <option value="WORKER">{tr('common.worker')}</option>
+                  </select>
+                </label>
               </div>
-              {members.length ? (
-                <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
-                  {members.map((member) => {
-                    const checked = !selectedMembers || selectedMembers.includes(member.workerId);
-                    return (
-                      <label
-                        key={member.workerId}
-                        className={`flex items-center gap-2 p-2 rounded-lg text-xs font-medium transition-all cursor-pointer select-none ${
-                          checked
-                            ? 'bg-white text-slate-900 shadow-xs border border-slate-200/60'
-                            : 'text-slate-500 hover:bg-slate-100/60'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          className="w-3.5 h-3.5 rounded text-[#071A2B] focus:ring-0 border-slate-300"
-                          checked={checked}
-                          onChange={(e) => {
-                            const selected = selectedMembers ?? members.map((m) => m.workerId);
-                            setMembers(
-                              e.target.checked
-                                ? [...selected, member.workerId]
-                                : selected.filter((id) => id !== member.workerId),
-                            );
-                          }}
-                        />
-                        <span>{member.displayName}</span>
-                      </label>
-                    );
+
+              {/* Team / Worker Select */}
+              <div className="space-y-1">
+                <label
+                  htmlFor="schedule-assignment-target"
+                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-500"
+                >
+                  {target === 'TEAM' ? tr('common.team') : tr('common.worker')}
+                </label>
+                <SmartSelect
+                  size="sm"
+                  searchable={target === 'WORKER'}
+                  searchPlaceholder={tr('common.search')}
+                  placeholder={tr('common.select_value', {
+                    value1: target === 'TEAM' ? 'team' : 'worker',
                   })}
+                  value={targetId}
+                  onChange={(val) => {
+                    setTargetId(val);
+                    setMembers(undefined);
+                  }}
+                  options={
+                    target === 'TEAM'
+                      ? (teams.data ?? []).map((team) => ({
+                          value: team.id,
+                          label: team.name,
+                          badge: tr('common.value_membervalue', {
+                            value1: team.memberCount,
+                            value2: team.memberCount === 1 ? '' : 's',
+                          }),
+                        }))
+                      : (workers.data ?? []).map((worker) => ({
+                          value: worker.workerId,
+                          label: worker.displayName,
+                          badge: worker.teamName || worker.workerId.slice(0, 6),
+                        }))
+                  }
+                />
+                <select
+                  id="schedule-assignment-target"
+                  aria-label={target === 'TEAM' ? tr('common.team') : tr('common.worker')}
+                  className="sr-only"
+                  tabIndex={-1}
+                  required
+                  value={targetId}
+                  onChange={(e) => {
+                    setTargetId(e.target.value);
+                    setMembers(undefined);
+                  }}
+                >
+                  <option value="">
+                    {tr('common.select_value', { value1: target === 'TEAM' ? 'team' : 'worker' })}
+                  </option>
+                  {target === 'TEAM'
+                    ? teams.data?.map((team) => (
+                        <option key={team.id} value={team.id}>
+                          {team.name} ({team.memberCount})
+                        </option>
+                      ))
+                    : workers.data?.map((worker) => (
+                        <option key={worker.workerId} value={worker.workerId}>
+                          {worker.displayName}
+                        </option>
+                      ))}
+                </select>
+              </div>
+
+              {/* Team Members Exclude List */}
+              {target === 'TEAM' && targetId && (
+                <fieldset className="rounded-xl border border-slate-200/90 bg-slate-50/50 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <legend className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                      {tr('schedule_assignment_form.members_to_assign_value', {
+                        value1: members.length,
+                      })}
+                    </legend>
+                    {members.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!selectedMembers || selectedMembers.length === members.length) {
+                            setMembers([]);
+                          } else {
+                            setMembers(members.map((m) => m.workerId));
+                          }
+                        }}
+                        className="text-[10px] font-bold text-orange-600 hover:underline"
+                      >
+                        {!selectedMembers || selectedMembers.length === members.length
+                          ? tr('common.deselect_all_967549')
+                          : tr('common.select_all_1fc9a3')}
+                      </button>
+                    )}
+                  </div>
+                  {members.length ? (
+                    <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                      {members.map((member) => {
+                        const checked =
+                          !selectedMembers || selectedMembers.includes(member.workerId);
+                        return (
+                          <label
+                            key={member.workerId}
+                            className={`flex items-center gap-2 p-2 rounded-lg text-xs font-medium transition-all cursor-pointer select-none ${
+                              checked
+                                ? 'bg-white text-slate-900 shadow-xs border border-slate-200/60'
+                                : 'text-slate-500 hover:bg-slate-100/60'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="w-3.5 h-3.5 rounded text-[#071A2B] focus:ring-0 border-slate-300"
+                              checked={checked}
+                              onChange={(e) => {
+                                const selected = selectedMembers ?? members.map((m) => m.workerId);
+                                setMembers(
+                                  e.target.checked
+                                    ? [...selected, member.workerId]
+                                    : selected.filter((id) => id !== member.workerId),
+                                );
+                              }}
+                            />
+                            <span>{member.displayName}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400">
+                      {tr('schedule_assignment_form.this_team_has_no_active_members')}
+                    </p>
+                  )}
+                  <p className="text-[10px] text-slate-400">
+                    {tr(
+                      'schedule_assignment_form.exclude_members_who_need_a_different_shift_then_assign_them_separately',
+                    )}
+                  </p>
+                </fieldset>
+              )}
+
+              {/* Shift */}
+              <div className="space-y-1">
+                <label
+                  htmlFor="schedule-assignment-shift"
+                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-500"
+                >
+                  {tr('common.shift')}
+                </label>
+                <SmartSelect
+                  size="sm"
+                  placeholder={tr('common.select_shift')}
+                  value={shiftId}
+                  onChange={(val) => setShift(val)}
+                  options={availableShifts.map((shift) => ({
+                    value: shift.id,
+                    label: shift.name,
+                    description: `${formatShiftRange(shift.startsAt, shift.endsAt, shift.timezone)}`,
+                    badge: `${clock(shift.startsAt, shift.timezone)} – ${clock(shift.endsAt, shift.timezone)}`,
+                  }))}
+                />
+                <select
+                  id="schedule-assignment-shift"
+                  aria-label={tr('common.shift')}
+                  className="sr-only"
+                  tabIndex={-1}
+                  required
+                  value={shiftId}
+                  onChange={(e) => setShift(e.target.value)}
+                >
+                  <option value="">{tr('common.select_shift')}</option>
+                  {availableShifts.map((shift) => (
+                    <option key={shift.id} value={shift.id}>
+                      {shift.name} ·{' '}
+                      {formatShiftRange(shift.startsAt, shift.endsAt, shift.timezone)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {shifts.find((shift) => shift.id === shiftId)?.breakStartsAt && (
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-500 bg-slate-50 p-2.5 rounded-xl border border-slate-200/60">
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                  <span>
+                    {tr('common.unpaid_lunch_break')}{' '}
+                    <strong className="text-slate-700">
+                      {clock(
+                        shifts.find((shift) => shift.id === shiftId)!.breakStartsAt!,
+                        shifts.find((shift) => shift.id === shiftId)!.timezone,
+                      )}
+                      –
+                      {clock(
+                        shifts.find((shift) => shift.id === shiftId)!.breakEndsAt!,
+                        shifts.find((shift) => shift.id === shiftId)!.timezone,
+                      )}
+                    </strong>
+                  </span>
+                </div>
+              )}
+
+              {/* Apply schedule */}
+              <div className="space-y-1">
+                <label
+                  htmlFor="schedule-assignment-mode"
+                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-500"
+                >
+                  {tr('common.apply_schedule')}
+                </label>
+                <SmartSelect
+                  size="sm"
+                  value={mode}
+                  onChange={(val) => {
+                    const selected = val as ScheduleAssignmentInput['mode'];
+                    setMode(selected);
+                    if (selected === 'WEEK') {
+                      if (fromDate < today() || new Date(`${fromDate}T00:00:00Z`).getUTCDay() !== 1)
+                        setFrom('');
+                    }
+                  }}
+                  options={[
+                    {
+                      value: 'DAY',
+                      label: tr('common.one_day'),
+                      badge: '1 day',
+                    },
+                    {
+                      value: 'WEEK',
+                      label: tr('common.one_week'),
+                      badge: 'Mon – Sun',
+                    },
+                    {
+                      value: 'REPEAT',
+                      label: tr('schedule_assignment_form.repeat_weekly_until_an_end_date'),
+                      badge: 'Custom',
+                    },
+                  ]}
+                />
+                <select
+                  id="schedule-assignment-mode"
+                  aria-label={tr('common.apply_schedule')}
+                  className="sr-only"
+                  tabIndex={-1}
+                  value={mode}
+                  onChange={(e) => {
+                    const selected = e.target.value as ScheduleAssignmentInput['mode'];
+                    setMode(selected);
+                    if (selected === 'WEEK') {
+                      if (fromDate < today() || new Date(`${fromDate}T00:00:00Z`).getUTCDay() !== 1)
+                        setFrom('');
+                    }
+                  }}
+                >
+                  <option value="DAY">{tr('common.one_day')}</option>
+                  <option value="WEEK">{tr('common.one_week')}</option>
+                  <option value="REPEAT">
+                    {tr('schedule_assignment_form.repeat_weekly_until_an_end_date')}
+                  </option>
+                </select>
+              </div>
+
+              {/* Date Picker */}
+              {mode === 'WEEK' ? (
+                <div>
+                  <SmartDatePicker
+                    label={tr('common.week_starting_monday')}
+                    fieldRequired
+                    value={fromDate}
+                    onChange={setFrom}
+                    disablePast
+                    disabledWeekdays={[0, 2, 3, 4, 5, 6]}
+                    placeholder={tr('common.select_a_monday')}
+                    compact
+                  />
+                  <p className="mt-1 text-xs text-slate-500">
+                    {validStart
+                      ? tr('schedule_assignment_form.week_ends_on_sunday_value', {
+                          value1: weekEnd(fromDate),
+                        })
+                      : tr('schedule_assignment_form.select_a_monday_to_continue')}
+                  </p>
                 </div>
               ) : (
-                <p className="text-xs text-slate-400">
-                  {tr('schedule_assignment_form.this_team_has_no_active_members')}
-                </p>
+                <SmartDatePicker
+                  label={mode === 'DAY' ? tr('common.work_date') : tr('common.start_date')}
+                  fieldRequired
+                  value={fromDate}
+                  onChange={setFrom}
+                  disablePast
+                  compact
+                />
               )}
-              <p className="text-[10px] text-slate-400">
-                {tr(
-                  'schedule_assignment_form.exclude_members_who_need_a_different_shift_then_assign_them_separately',
-                )}
-              </p>
+
+              {mode === 'REPEAT' && (
+                <SmartDatePicker
+                  label={tr('common.end_date')}
+                  fieldRequired
+                  value={toDate}
+                  onChange={setTo}
+                  disablePast
+                  min={fromDate || undefined}
+                  error={
+                    fromDate && toDate && !validEnd
+                      ? tr('schedule_assignment_form.end_date_before_start')
+                      : undefined
+                  }
+                  compact
+                />
+              )}
+
+              {/* Working Days Selector Chips */}
+              {mode !== 'DAY' && (
+                <fieldset className="space-y-1.5">
+                  <legend className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    {tr('common.working_days')}
+                  </legend>
+                  <div className="grid grid-cols-7 gap-1">
+                    {weekdays().map((label, index) => {
+                      const isChecked = days.includes(index + 1);
+                      return (
+                        <label
+                          key={label}
+                          className={`relative flex items-center justify-center py-2 rounded-xl text-xs font-bold transition-all cursor-pointer select-none text-center ${
+                            isChecked
+                              ? 'bg-[#071A2B] text-white shadow-xs scale-[1.02]'
+                              : 'bg-slate-100/80 text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            className="sr-only"
+                            checked={isChecked}
+                            onChange={(e) =>
+                              setDays(
+                                e.target.checked
+                                  ? [...days, index + 1].sort()
+                                  : days.filter((day) => day !== index + 1),
+                              )
+                            }
+                          />
+                          <span>{label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              )}
+
+              {/* Preview assignments CTA */}
+              <button
+                className={action}
+                type="submit"
+                disabled={
+                  preview.isPending ||
+                  !validStart ||
+                  !validEnd ||
+                  !shiftId ||
+                  !targetId ||
+                  !days.length ||
+                  selectedMembers?.length === 0
+                }
+              >
+                <span>{tr('common.preview_assignments')}</span>
+                <span
+                  aria-hidden="true"
+                  className="w-5 h-5 rounded-full bg-white/10 flex items-center justify-center text-[10px]"
+                >
+                  →
+                </span>
+              </button>
             </fieldset>
-          )}
-
-          {/* Shift */}
-          <div className="space-y-1">
-            <label
-              htmlFor="schedule-assignment-shift"
-              className="block text-[11px] font-bold uppercase tracking-wider text-slate-500"
+          </form>
+          {preview.error && (
+            <p
+              role="alert"
+              className="text-xs text-red-700 bg-red-50 p-3 rounded-xl border border-red-200"
             >
-              {tr('common.shift')}
-            </label>
-            <SmartSelect
-              size="sm"
-              placeholder={tr('common.select_shift')}
-              value={shiftId}
-              onChange={(val) => setShift(val)}
-              options={availableShifts.map((shift) => ({
-                value: shift.id,
-                label: shift.name,
-                description: `${formatShiftRange(shift.startsAt, shift.endsAt, shift.timezone)}`,
-                badge: `${clock(shift.startsAt, shift.timezone)} – ${clock(shift.endsAt, shift.timezone)}`,
-              }))}
-            />
-            <select
-              id="schedule-assignment-shift"
-              aria-label={tr('common.shift')}
-              className="sr-only"
-              tabIndex={-1}
-              required
-              value={shiftId}
-              onChange={(e) => setShift(e.target.value)}
-            >
-              <option value="">{tr('common.select_shift')}</option>
-              {availableShifts.map((shift) => (
-                <option key={shift.id} value={shift.id}>
-                  {shift.name} · {formatShiftRange(shift.startsAt, shift.endsAt, shift.timezone)}
-                </option>
-              ))}
-            </select>
-          </div>
-          {shifts.find((shift) => shift.id === shiftId)?.breakStartsAt && (
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 bg-slate-50 p-2.5 rounded-xl border border-slate-200/60">
-              <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
-              <span>
-                {tr('common.unpaid_lunch_break')}{' '}
-                <strong className="text-slate-700">
-                  {clock(
-                    shifts.find((shift) => shift.id === shiftId)!.breakStartsAt!,
-                    shifts.find((shift) => shift.id === shiftId)!.timezone,
-                  )}
-                  –
-                  {clock(
-                    shifts.find((shift) => shift.id === shiftId)!.breakEndsAt!,
-                    shifts.find((shift) => shift.id === shiftId)!.timezone,
-                  )}
-                </strong>
-                {tr('schedule_assignment_form.deducted_on_attendance_overlap')}
-              </span>
-            </div>
+              {userErrorMessage(preview.error)}
+            </p>
           )}
-
-          {/* Apply schedule */}
-          <div className="space-y-1">
-            <label
-              htmlFor="schedule-assignment-mode"
-              className="block text-[11px] font-bold uppercase tracking-wider text-slate-500"
+          {save.error && (
+            <p
+              role="alert"
+              className="text-xs text-red-700 bg-red-50 p-3 rounded-xl border border-red-200"
             >
-              {tr('common.apply_schedule')}
-            </label>
-            <SmartSelect
-              size="sm"
-              value={mode}
-              onChange={(val) => {
-                const selected = val as ScheduleAssignmentInput['mode'];
-                setMode(selected);
-                if (selected === 'WEEK') {
-                  if (fromDate < today() || new Date(`${fromDate}T00:00:00Z`).getUTCDay() !== 1)
-                    setFrom('');
-                }
-              }}
-              options={[
-                {
-                  value: 'DAY',
-                  label: tr('common.one_day'),
-                  badge: '1 day',
-                },
-                {
-                  value: 'WEEK',
-                  label: tr('common.one_week'),
-                  badge: 'Mon – Sun',
-                },
-                {
-                  value: 'REPEAT',
-                  label: tr('schedule_assignment_form.repeat_weekly_until_an_end_date'),
-                  badge: 'Custom',
-                },
-              ]}
-            />
-            <select
-              id="schedule-assignment-mode"
-              aria-label={tr('common.apply_schedule')}
-              className="sr-only"
-              tabIndex={-1}
-              value={mode}
-              onChange={(e) => {
-                const selected = e.target.value as ScheduleAssignmentInput['mode'];
-                setMode(selected);
-                if (selected === 'WEEK') {
-                  if (fromDate < today() || new Date(`${fromDate}T00:00:00Z`).getUTCDay() !== 1)
-                    setFrom('');
-                }
-              }}
+              {userErrorMessage(save.error)}
+            </p>
+          )}
+          {message && (
+            <p
+              role="status"
+              className="text-xs text-emerald-800 bg-emerald-50 p-3 rounded-xl border border-emerald-200 font-semibold"
             >
-              <option value="DAY">{tr('common.one_day')}</option>
-              <option value="WEEK">{tr('common.one_week')}</option>
-              <option value="REPEAT">
-                {tr('schedule_assignment_form.repeat_weekly_until_an_end_date')}
-              </option>
-            </select>
-          </div>
-
-          {/* Date Picker */}
-          {mode === 'WEEK' ? (
-            <div>
-              <SmartDatePicker
-                label={tr('common.week_starting_monday')}
-                fieldRequired
-                value={fromDate}
-                onChange={setFrom}
-                disablePast
-                disabledWeekdays={[0, 2, 3, 4, 5, 6]}
-                placeholder={tr('common.select_a_monday')}
-                compact
-              />
-              <p className="mt-1 text-xs text-slate-500">
-                {validStart
-                  ? tr('schedule_assignment_form.week_ends_on_sunday_value', {
-                      value1: weekEnd(fromDate),
-                    })
-                  : tr('schedule_assignment_form.select_a_monday_to_continue')}
-              </p>
-            </div>
-          ) : (
-            <SmartDatePicker
-              label={mode === 'DAY' ? tr('common.work_date') : tr('common.start_date')}
-              fieldRequired
-              value={fromDate}
-              onChange={setFrom}
-              disablePast
-              compact
-            />
+              {localizeMessage(message)}
+            </p>
           )}
-
-          {mode === 'REPEAT' && (
-            <SmartDatePicker
-              label={tr('common.end_date')}
-              fieldRequired
-              value={toDate}
-              onChange={setTo}
-              disablePast
-              min={fromDate || undefined}
-              error={
-                fromDate && toDate && !validEnd
-                  ? tr('schedule_assignment_form.end_date_before_start')
-                  : undefined
-              }
-              compact
-            />
-          )}
-
-          {/* Working Days Selector Chips */}
-          {mode !== 'DAY' && (
-            <fieldset className="space-y-1.5">
-              <legend className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                {tr('common.working_days')}
-              </legend>
-              <div className="grid grid-cols-7 gap-1">
-                {weekdays().map((label, index) => {
-                  const isChecked = days.includes(index + 1);
-                  return (
-                    <label
-                      key={label}
-                      className={`relative flex items-center justify-center py-2 rounded-xl text-xs font-bold transition-all cursor-pointer select-none text-center ${
-                        isChecked
-                          ? 'bg-[#071A2B] text-white shadow-xs scale-[1.02]'
-                          : 'bg-slate-100/80 text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        className="sr-only"
-                        checked={isChecked}
-                        onChange={(e) =>
-                          setDays(
-                            e.target.checked
-                              ? [...days, index + 1].sort()
-                              : days.filter((day) => day !== index + 1),
-                          )
-                        }
-                      />
-                      <span>{label}</span>
-                    </label>
-                  );
-                })}
+          {currentPreview && (
+            <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-slate-50/50 p-4">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                  {tr('common.assignment_preview')}
+                </h4>
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#071A2B] text-white">
+                  {tr('common.value_shifts', { value1: currentPreview.assignmentCount })}
+                </span>
               </div>
-            </fieldset>
-          )}
-
-          {/* Preview assignments CTA */}
-          <button
-            className={action}
-            type="submit"
-            disabled={
-              preview.isPending ||
-              !validStart ||
-              !validEnd ||
-              !shiftId ||
-              !targetId ||
-              !days.length ||
-              selectedMembers?.length === 0
-            }
-          >
-            <span>{tr('common.preview_assignments')}</span>
-            <span
-              aria-hidden="true"
-              className="w-5 h-5 rounded-full bg-white/10 flex items-center justify-center text-[10px]"
-            >
-              →
-            </span>
-          </button>
-        </fieldset>
-      </form>
-      {preview.error && (
-        <p
-          role="alert"
-          className="text-xs text-red-700 bg-red-50 p-3 rounded-xl border border-red-200"
-        >
-          {userErrorMessage(preview.error)}
-        </p>
-      )}
-      {save.error && (
-        <p
-          role="alert"
-          className="text-xs text-red-700 bg-red-50 p-3 rounded-xl border border-red-200"
-        >
-          {userErrorMessage(save.error)}
-        </p>
-      )}
-      {message && (
-        <p
-          role="status"
-          className="text-xs text-emerald-800 bg-emerald-50 p-3 rounded-xl border border-emerald-200 font-semibold"
-        >
-          {localizeMessage(message)}
-        </p>
-      )}
-      {currentPreview && (
-        <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-slate-50/50 p-4">
-          <div className="flex items-center justify-between">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-              {tr('common.assignment_preview')}
-            </h4>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#071A2B] text-white">
-              {tr('common.value_shifts', { value1: currentPreview.assignmentCount })}
-            </span>
-          </div>
-          <div className="p-3 bg-white rounded-xl border border-slate-200/60 shadow-xs space-y-1.5 text-xs">
-            <p className="font-semibold text-slate-800">
-              {currentPreview.targetName}:{' '}
-              <span className="font-normal text-slate-500">
-                {tr('schedule_assignment_form.value_worker_s_across_value_day_s', {
-                  value1: currentPreview.members.length,
-                  value2: currentPreview.dates.length,
-                })}
-              </span>
-            </p>
-            <p className="text-[11px] text-slate-500 truncate">
-              {tr('common.members_value', {
-                value1: currentPreview.members.map((member) => member.workerName).join(', '),
-              })}
-            </p>
-            <div className="max-h-24 overflow-auto text-[11px] text-slate-400 font-mono">
-              {tr('common.dates_value', { value1: currentPreview.dates.join(', ') })}
-            </div>
-          </div>
-          {currentPreview.conflicts.length ? (
-            <div className="p-3 bg-red-50 border border-red-200/80 rounded-xl space-y-1.5 text-xs">
-              <p role="alert" className="font-bold text-red-700 flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
-                {tr('schedule_assignment_form.conflicts_found_nothing_will_be_overwritten')}
-              </p>
-              <ul className="max-h-32 overflow-auto text-[11px] text-red-600 font-mono space-y-0.5">
-                {currentPreview.conflicts.map((item) => (
-                  <li key={item.scheduleId}>
-                    • {item.workerName} · {formatWorkDate(item.workDate)} · {item.shiftName}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5 text-xs text-emerald-700 font-bold bg-emerald-50 border border-emerald-200/80 p-2.5 rounded-xl">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              <span>{tr('schedule_assignment_form.ready_to_schedule_no_conflicts_found')}</span>
+              <div className="p-3 bg-white rounded-xl border border-slate-200/60 shadow-xs space-y-1.5 text-xs">
+                <p className="font-semibold text-slate-800">
+                  {currentPreview.targetName}:{' '}
+                  <span className="font-normal text-slate-500">
+                    {tr('schedule_assignment_form.value_worker_s_across_value_day_s', {
+                      value1: currentPreview.members.length,
+                      value2: currentPreview.dates.length,
+                    })}
+                  </span>
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {tr('common.members_value', {
+                    value1: currentPreview.members.map((member) => member.workerName).join(', '),
+                  })}
+                </p>
+                <div className="max-h-24 overflow-auto text-[11px] text-slate-400 font-mono">
+                  {tr('common.dates_value', { value1: currentPreview.dates.join(', ') })}
+                </div>
+              </div>
+              {currentPreview.conflicts.length ? (
+                <div className="p-3 bg-red-50 border border-red-200/80 rounded-xl space-y-1.5 text-xs">
+                  <p role="alert" className="font-bold text-red-700 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                    {tr('schedule_assignment_form.conflicts_found_nothing_will_be_overwritten')}
+                  </p>
+                  <ul className="max-h-32 overflow-auto text-[11px] text-red-600 font-mono space-y-0.5">
+                    {currentPreview.conflicts.map((item) => (
+                      <li key={item.scheduleId}>
+                        • {item.workerName} · {formatWorkDate(item.workDate)} · {item.shiftName}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 text-xs text-emerald-700 font-bold bg-emerald-50 border border-emerald-200/80 p-2.5 rounded-xl">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  <span>{tr('schedule_assignment_form.ready_to_schedule_no_conflicts_found')}</span>
+                </div>
+              )}
+              <button
+                className={action}
+                disabled={save.isPending || currentPreview.conflicts.length > 0}
+                onClick={() => save.mutate()}
+              >
+                <span>{tr('common.confirm_assignments')}</span>
+                <span
+                  aria-hidden="true"
+                  className="w-5 h-5 rounded-full bg-white/10 flex items-center justify-center text-[10px]"
+                >
+                  ✓
+                </span>
+              </button>
             </div>
           )}
-          <button
-            className={action}
-            disabled={save.isPending || currentPreview.conflicts.length > 0}
-            onClick={() => save.mutate()}
-          >
-            <span>{tr('common.confirm_assignments')}</span>
-            <span
-              aria-hidden="true"
-              className="w-5 h-5 rounded-full bg-white/10 flex items-center justify-center text-[10px]"
-            >
-              ✓
-            </span>
-          </button>
-        </div>
-      )}
         </div>
       )}
       {!isExpanded && message && (
@@ -923,7 +920,9 @@ export function ScheduleAssignmentForm({
         )}
         {batches.data?.items &&
           batches.data.items.length > 0 &&
-          !batches.data.items.some((batch) => showPastBatches || batch.dates.some((day) => day >= today())) && (
+          !batches.data.items.some(
+            (batch) => showPastBatches || batch.dates.some((day) => day >= today()),
+          ) && (
             <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center">
               <p className="text-xs text-slate-500">
                 {tr('schedule_assignment_form.no_upcoming_batches')}
@@ -1126,7 +1125,11 @@ function BatchEditor({
           )}
           <label className="block text-xs">
             {tr('common.affected_workers')}
-            <SmartNativeSelect className={field} value={worker} onChange={(e) => setWorker(e.target.value)}>
+            <SmartNativeSelect
+              className={field}
+              value={worker}
+              onChange={(e) => setWorker(e.target.value)}
+            >
               <option value="">{tr('common.all_assigned_members')}</option>
               {batch.members.map((member) => (
                 <option key={member.workerId} value={member.workerId}>

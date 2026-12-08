@@ -346,7 +346,7 @@ test('Zone hours review: scoped consent, complete Gate evidence, audit receipts 
         await db.transaction((manager) => reconciliation.refresh(manager, day.id));
         const before = await days.detail(rep, siteId, day.id);
         assert.equal(before.day.status, 'NEEDS_REVIEW');
-        assert.equal(before.day.provisionalMinutes, 60);
+        assert.equal(before.day.provisionalMinutes, 0);
         assert.equal(before.zoneAttendanceReview?.canConfirm, true);
         assert.equal(before.zoneAttendanceReview?.teamAttendanceStatus, 'NOT_YET');
         const notices = await db
@@ -582,10 +582,10 @@ test('Zone hours review: scoped consent, complete Gate evidence, audit receipts 
       },
     );
     await t.test(
-      'existing leader Present uses normal confirmation; leader Absent cannot be overridden',
+      'leader Present confirms normally; scoped Representative can reconcile leader Absent with complete evidence',
       async () => {
         for (const status of ['PRESENT', 'ABSENT'] as const) {
-          const { day, schedule } = await ready();
+          const { day, schedule } = await ready('09:00', '09:45');
           const input = await commandFor(day.id);
           await db.getRepository(TeamAttendanceEntity).save({
             scheduleId: schedule.id,
@@ -601,6 +601,57 @@ test('Zone hours review: scoped consent, complete Gate evidence, audit receipts 
           await assert.rejects(days.confirmZoneHours(rep, siteId, day.id, input));
           const detail = await days.detail(rep, siteId, day.id);
           assert.equal(detail.day.status, status === 'PRESENT' ? 'CONFIRMED' : 'NEEDS_REVIEW');
+          if (status === 'PRESENT') {
+            assert.equal(detail.day.confirmedMinutes, 45);
+            assert.equal(detail.canAcknowledgeEarlyCheckout, false);
+            assert.equal(
+              (await db.getRepository(AttendanceDayEntity).findOneByOrFail({ id: day.id }))
+                .reviewedBy,
+              null,
+            );
+          }
+          if (status === 'ABSENT') {
+            assert.equal(detail.zoneAttendanceReview?.canConfirm, true);
+            assert.equal(detail.zoneAttendanceReview?.teamAttendanceStatus, 'ABSENT');
+            const approved = await commandFor(day.id);
+            await assert.rejects(days.confirmZoneHours(peer, siteId, day.id, approved));
+            await assert.rejects(
+              days.confirmZoneHours(
+                actor(otherRep, UserRole.CONTRACTOR_REPRESENTATIVE),
+                siteId,
+                day.id,
+                approved,
+              ),
+            );
+            await assert.rejects(days.confirmZoneHours(rep, randomUUID(), day.id, approved));
+            const original = await db
+              .getRepository(TeamAttendanceEntity)
+              .findOneByOrFail({ scheduleId: schedule.id });
+            await days.confirmZoneHours(rep, siteId, day.id, approved);
+            await days.confirmZoneHours(rep, siteId, day.id, approved);
+            const finalized = await days.detail(rep, siteId, day.id);
+            assert.equal(finalized.day.status, 'CONFIRMED');
+            assert.equal(finalized.day.confirmedMinutes, 45);
+            assert.equal(finalized.zoneAttendanceReview?.status, 'CONFIRMED');
+            assert.deepEqual(
+              await db
+                .getRepository(TeamAttendanceEntity)
+                .findOneByOrFail({ scheduleId: schedule.id }),
+              original,
+            );
+            const audit = await db
+              .getRepository(AccessAuditEntity)
+              .findOneByOrFail({ action: ZONE_HOURS_REVIEW_ACTION, entityId: approved.requestId });
+            assert.equal(audit.changes?.teamAttendanceStatus, 'ABSENT');
+            await db
+              .getRepository(TeamAttendanceEntity)
+              .update({ scheduleId: original.scheduleId }, { version: 2 });
+            await db.transaction((manager) => reconciliation.refresh(manager, day.id));
+            const changed = await days.detail(rep, siteId, day.id);
+            assert.equal(changed.day.confirmedMinutes, null);
+            assert.equal(changed.zoneAttendanceReview?.status, 'CONFLICTED');
+            assert.equal(changed.zoneAttendanceReview?.canConfirm, true);
+          }
           assert.equal(
             await db
               .getRepository(AccessAuditEntity)
@@ -610,6 +661,32 @@ test('Zone hours review: scoped consent, complete Gate evidence, audit receipts 
         }
       },
     );
+    await t.test('leader Absent never bypasses missing checkout', async () => {
+      const { day, schedule } = await ready('09:00', null);
+      await db.getRepository(TeamAttendanceEntity).save({
+        scheduleId: schedule.id,
+        teamId: team.id,
+        membershipId: membership.membershipId!,
+        zoneId: zone.id,
+        status: 'ABSENT',
+        version: 1,
+        updatedBy: leaderUser,
+        updatedAt: new Date(),
+      });
+      await db.transaction((manager) => reconciliation.refresh(manager, day.id));
+      const detail = await days.detail(rep, siteId, day.id);
+      assert.equal(detail.day.confirmedMinutes, null);
+      assert.notEqual(detail.zoneAttendanceReview?.canConfirm, true);
+      await assert.rejects(
+        days.confirmZoneHours(rep, siteId, day.id, {
+          requestId: randomUUID(),
+          expectedVersion: detail.day.version,
+          evidenceHash: 'a'.repeat(64),
+          reason: 'Cannot override missing checkout',
+        }),
+      );
+      assert.equal((await days.detail(rep, siteId, day.id)).day.confirmedMinutes, null);
+    });
     await t.test(
       'concurrent approvals record one receipt; early checkout confirms only actual minutes',
       async () => {
@@ -886,7 +963,7 @@ test('Zone hours review: scoped consent, complete Gate evidence, audit receipts 
         detail = await days.detail(rep, siteId, day.id);
         assert.equal(detail.day.anomalies.includes('ZONE_GATE_MISSING'), false);
         assert.equal(detail.zoneAttendanceReview?.canConfirm, true);
-        assert.equal(detail.day.provisionalMinutes, 60);
+        assert.equal(detail.day.provisionalMinutes, 0);
         assert.equal(detail.sessions[0]?.rawInAt, null);
         assert.equal(detail.sessions[0]?.rawOutAt, null);
         await days.confirmZoneHours(rep, siteId, day.id, await commandFor(day.id));

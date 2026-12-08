@@ -623,6 +623,82 @@ test('attendance reports: real HTTP/auth, PostgreSQL totals, calendar data, sear
         .getRepository(WorkerEntity)
         .update(second.id, { displayName: 'B Synthetic Worker' });
     });
+    await t.test(
+      'early entry with stale IN_PROGRESS becomes review at shift start without writing the day',
+      async () => {
+        const workDate = '2026-10-08';
+        const assigned = await attendance(worker.id, workDate, 'IN_PROGRESS', 60);
+        const attendanceDay = await dataSource
+          .getRepository(AttendanceDayEntity)
+          .findOneByOrFail({ scheduleId: assigned.id });
+        await dataSource
+          .getRepository(AttendanceDayEntity)
+          .update(attendanceDay.id, {
+            zoneAttendanceRequirement: {
+              version: 1,
+              required: true,
+              teamId: randomUUID(),
+              membershipId: randomUUID(),
+              zoneId: randomUUID(),
+            },
+          });
+        await dataSource
+          .getRepository(AttendanceSessionEntity)
+          .update(
+            { dayId: attendanceDay.id },
+            { effectiveInAt: new Date(workDate + 'T07:50:00+07:00'), effectiveOutAt: null },
+          );
+        const request = {
+          fromDate: workDate,
+          toDate: workDate,
+          workerId: worker.id,
+          includeDaily: true,
+        };
+        const before = await service.list(
+          actor(repId),
+          siteId,
+          request,
+          new Date(workDate + 'T07:59:00+07:00'),
+        );
+        assert.equal(before.items[0]?.daily?.[0]?.status, 'SCHEDULED');
+        const after = await service.list(
+          actor(repId),
+          siteId,
+          request,
+          new Date(workDate + 'T08:00:00+07:00'),
+        );
+        assert.equal(after.items[0]?.daily?.[0]?.status, 'NEEDS_REVIEW');
+        assert.ok(after.items[0]?.daily?.[0]?.anomalies.includes('ZONE_ATTENDANCE_PENDING'));
+        assert.equal(after.items[0]?.daily?.[0]?.hoursStatus, 'PENDING');
+        assert.equal(
+          (
+            await dataSource
+              .getRepository(AttendanceDayEntity)
+              .findOneByOrFail({ id: attendanceDay.id })
+          ).status,
+          'IN_PROGRESS',
+        );
+      },
+    );
+    await t.test(
+      'shift rates count missed shifts and weight summary by shifts, retaining day counters',
+      async () => {
+        const workDate = '2026-10-11';
+        await attendance(worker.id, workDate, 'CONFIRMED', 60);
+        await attendance(worker.id, workDate, 'ABSENT', 0, 0, evening);
+        await attendance(second.id, workDate, 'CONFIRMED', 60);
+        const range = { fromDate: workDate, toDate: workDate };
+        const summary = await service.summary(actor(repId), siteId, range);
+        assert.equal(summary.requiredShifts, 3);
+        assert.equal(summary.presentShifts, 2);
+        assert.equal(summary.requiredDays, 2);
+        assert.equal(summary.presentDays, 2);
+        assert.equal(summary.attendanceRate, 66.67);
+        const rows = await service.list(actor(repId), siteId, { ...range, includeDaily: true });
+        assert.equal(rows.items.find((row) => row.workerId === worker.id)?.attendanceRate, 50);
+        assert.equal(rows.items.find((row) => row.workerId === second.id)?.attendanceRate, 100);
+      },
+    );
     await dataSource
       .getRepository(ContractorSiteParticipationEntity)
       .update({ siteId, contractorId }, { isActive: false });

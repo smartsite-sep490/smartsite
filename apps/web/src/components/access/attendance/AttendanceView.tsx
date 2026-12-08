@@ -705,7 +705,7 @@ export function AttendanceView({
           {visibleCorrections.map((c) => (
             <div
               key={c.id}
-              className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-1"
+              className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 text-xs space-y-4"
             >
               <div className="flex items-center justify-between">
                 <span className="font-bold text-[#071A2B]">{c.workerName}</span>
@@ -713,23 +713,38 @@ export function AttendanceView({
                   {localizedLabel(c.status)}
                 </Badge>
               </div>
-              <p className="text-slate-600">{c.reason}</p>
-              {data.canReviewCorrection && (
-                <p className="text-slate-600">
-                  {tr('common.recorded_interval_value', {
-                    value1: (() => {
-                      const session = data.sessions.find((s) => s.id === c.attendanceSessionId);
-                      return `${session?.effectiveInAt ? new Date(session.effectiveInAt).toLocaleString(uiLocale()) : tr('common.missing_check_in')} – ${session?.effectiveOutAt ? new Date(session.effectiveOutAt).toLocaleString(uiLocale()) : tr('common.missing_checkout')}`;
-                    })(),
-                  })}
+              <div className={`grid gap-3 ${data.canReviewCorrection ? 'md:grid-cols-2' : ''}`}>
+                {data.canReviewCorrection && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <p className="text-xs font-semibold text-slate-500">
+                      {tr('attendance_request.recorded_period')}
+                    </p>
+                    <p className="mt-1 text-sm font-semibold text-slate-700">
+                      {(() => {
+                        const session = data.sessions.find((s) => s.id === c.attendanceSessionId);
+                        return `${session?.effectiveInAt ? new Date(session.effectiveInAt).toLocaleString(uiLocale()) : tr('common.missing_check_in')} – ${session?.effectiveOutAt ? new Date(session.effectiveOutAt).toLocaleString(uiLocale()) : tr('common.missing_checkout')}`;
+                      })()}
+                    </p>
+                  </div>
+                )}
+                <div className="rounded-xl border border-orange-200 bg-orange-50 p-3">
+                  <p className="text-xs font-semibold text-orange-700">
+                    {tr('attendance_request.proposed_period')}
+                  </p>
+                  <p className="mt-1 text-sm font-bold text-orange-900">
+                    {new Date(c.proposedInAt).toLocaleString(uiLocale())} →{' '}
+                    {new Date(c.proposedOutAt).toLocaleString(uiLocale())}
+                  </p>
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-3">
+                <p className="text-xs font-semibold text-slate-500">
+                  {tr('attendance_ot.worker_message')}
                 </p>
-              )}
-              <p className="text-[11px] text-slate-400">
-                {tr('attendance_view.proposed_interval_value_value', {
-                  value1: new Date(c.proposedInAt).toLocaleString(uiLocale()),
-                  value2: new Date(c.proposedOutAt).toLocaleString(uiLocale()),
-                })}
-              </p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-[#071A2B]">
+                  {c.reason}
+                </p>
+              </div>
               {c.reviewNote && (
                 <p className="text-[11px] text-emerald-700 font-medium">
                   {tr('common.review_note_value', { value1: c.reviewNote })}
@@ -1040,17 +1055,6 @@ export function AttendanceView({
                 </SmartNativeSelect>
 
                 {/* Date Controls */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const today = attendanceDate(new Date(), timezone);
-                    setFromDate(today);
-                    setToDate(today);
-                  }}
-                  className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-orange-500"
-                >
-                  {tr('common.today')}
-                </button>
                 <div className="flex flex-wrap items-center gap-2">
                   <SmartDatePicker
                     label={tr('common.from')}

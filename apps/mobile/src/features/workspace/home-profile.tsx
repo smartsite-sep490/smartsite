@@ -1,3 +1,4 @@
+import { attendanceWorkedHours } from '../shared/data';
 import { ContractorHome } from '../contractor/contractor-home';
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
@@ -12,7 +13,7 @@ import {
 import { useAuth } from '../auth/auth-context';
 import { useWorkspace } from './workspace-context';
 import { ownWorkerComplianceOptions } from './own-worker-compliance';
-import { allPages, displayShiftTime, localDate, minutes, useCommand } from '../shared/data';
+import { allPages, displayShiftTime, localDate, useCommand } from '../shared/data';
 import { Button, ErrorNotice, Field, Page, QueryState, palette } from '../shared/ui';
 import { WorkerAvatar } from '../../components/common/WorkerAvatar';
 import { WorkerQrModal } from '../../components/worker/WorkerQrModal';
@@ -109,11 +110,7 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
     endsAt: number;
   }> = [];
   for (const schedule of todaySchedules.data ?? []) {
-    if (
-      schedule.workerId !== workerId ||
-      schedule.siteId !== scope.siteId ||
-      !schedule.isActive
-    )
+    if (schedule.workerId !== workerId || schedule.siteId !== scope.siteId || !schedule.isActive)
       continue;
     const shift = shiftById.get(schedule.shiftId);
     if (!shift) continue;
@@ -139,9 +136,7 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
     }
   }
   const currentAssignment =
-    assignedShifts.find(
-      ({ startsAt, endsAt }) => startsAt <= now && now < endsAt,
-    ) ??
+    assignedShifts.find(({ startsAt, endsAt }) => startsAt <= now && now < endsAt) ??
     assignedShifts
       .filter(({ startsAt }) => startsAt > now)
       .sort((a, b) => a.startsAt - b.startsAt)[0];
@@ -149,9 +144,9 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
   const matchingShift = currentAssignment?.shift;
   const isCurrentShift = Boolean(
     matchingShift &&
-      currentAssignment &&
-      currentAssignment.startsAt <= now &&
-      now < currentAssignment.endsAt,
+    currentAssignment &&
+    currentAssignment.startsAt <= now &&
+    now < currentAssignment.endsAt,
   );
   const upcomingShiftDate =
     currentSchedule && currentSchedule.workDate !== today
@@ -179,13 +174,7 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
           : t('workerHome.outsideSite')
         : t('workerHome.attendanceNotRecorded');
   const exitCount = todayAttendance ? (todayAttendance.exitCount ?? 0) : null;
-  const workedTime = todayAttendance
-    ? minutes(todayAttendance.confirmedMinutes ?? todayAttendance.provisionalMinutes ?? 0)
-    : '—';
-  const hoursAreEstimated =
-    !!todayAttendance &&
-    todayAttendance.confirmedMinutes == null &&
-    todayAttendance.provisionalMinutes != null;
+  const workedTime = todayAttendance ? attendanceWorkedHours(todayAttendance) : '—';
 
   return (
     <ScrollView
@@ -280,11 +269,7 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
               style={[
                 homeStyles.statusDot,
                 {
-                  backgroundColor: !attendanceKnown
-                    ? '#94A3B8'
-                    : insideNow
-                      ? '#10B981'
-                      : '#3B82F6',
+                  backgroundColor: !attendanceKnown ? '#94A3B8' : insideNow ? '#10B981' : '#3B82F6',
                 },
               ]}
             />
@@ -341,13 +326,6 @@ export function HomeScreen({ navigate }: { navigate: (target: NavigationTarget) 
           <Text numberOfLines={1} style={homeStyles.statValue}>
             {workedTime}
           </Text>
-          {hoursAreEstimated && (
-            <View style={homeStyles.temporaryBadge}>
-              <Text numberOfLines={1} style={homeStyles.temporaryBadgeText}>
-                {t('workerHome.estimatedBadge')}
-              </Text>
-            </View>
-          )}
         </Pressable>
 
         {/* Card 2: Lượt ra/vào cổng */}

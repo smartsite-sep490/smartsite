@@ -1,3 +1,4 @@
+import { attendanceWorkedHours } from '../shared/data';
 import { useState, type PropsWithChildren } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type {
@@ -175,20 +176,9 @@ export function AttendanceDayView({
         <View style={styles.hoursOverview}>
           <View style={styles.totalBlock}>
             <Text style={styles.label}>
-              {t(
-                day.status === 'ABSENT'
-                  ? 'attendance.worked'
-                  : day.confirmedMinutes !== null
-                    ? 'attendance.confirmedHours'
-                    : 'attendance.provisionalHours',
-              )}
+              {t(day.status === 'ABSENT' ? 'attendance.worked' : 'attendance.confirmedHours')}
             </Text>
-            <Text style={styles.total}>
-              {minutes(day.confirmedMinutes ?? day.provisionalMinutes)}
-            </Text>
-            {day.confirmedMinutes === null && day.status !== 'ABSENT' && (
-              <Text style={styles.caption}>{t('attendanceDetail.provisionalHint')}</Text>
-            )}
+            <Text style={styles.total}>{attendanceWorkedHours(day)}</Text>
           </View>
           <View style={styles.metrics}>
             <View style={styles.metric}>

@@ -90,7 +90,7 @@ describe('AttendanceSummaryCards', () => {
     expect(screen.getByText('400h 0m')).toBeTruthy();
     expect(screen.queryByText('+4.5%')).toBeNull();
     // Comparison to the previous period must never hide unresolved worked hours.
-    expect(screen.getByText(/10h 0m.*Provisional/i)).toBeTruthy();
+    expect(screen.queryByText(/10h 0m.*Provisional/i)).toBeNull();
 
     expect(screen.getByText('Absent Today')).toBeTruthy();
     expect(screen.getByText('5')).toBeTruthy();

@@ -1438,11 +1438,6 @@ export function ScheduleSetupView({ apiUrl }: ScheduleSetupViewProps) {
                   onChange={setShiftBreakEndsAt}
                 />
               </div>
-              <p className="text-xs text-slate-500">
-                {tr(
-                  'schedule_setup_view.only_break_time_overlapping_actual_presence_is_deducted_times_use_asia_ho_chi_minh',
-                )}
-              </p>
             </div>
           )}
 

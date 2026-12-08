@@ -171,12 +171,12 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-it('keeps confirmed, overtime and provisional totals distinct and opens the real daily timeline', async () => {
+it('shows finalized totals without estimates and opens the real daily timeline', async () => {
   await mount();
   const rendered = JSON.stringify(root.toJSON());
   expect(rendered).toContain(minutes(480));
   expect(rendered).toContain(minutes(60));
-  expect(rendered).toContain(minutes(125));
+  expect(rendered).not.toContain(minutes(125));
   expect(rendered).toContain('Lịch sử chấm công');
   await click(`${today} Morning shift`);
   expect(workspace.client.attendanceDayDetail).toHaveBeenCalledWith('token', 'site', 'own-day');
@@ -245,9 +245,7 @@ it('keeps request creation in Attendance and submitted requests in their own tab
   expect(buttons(tr('attendance.overtimeOutsideShift'))[0]!.props.accessibilityState.checked).toBe(
     true,
   );
-  expect(JSON.stringify(root.toJSON())).toContain(
-    'Chọn ca ở trên để điền sẵn khung thời gian.',
-  );
+  expect(JSON.stringify(root.toJSON())).toContain('Chọn ca ở trên để điền sẵn khung thời gian.');
 });
 
 it.each([0, 100])(

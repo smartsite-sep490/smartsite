@@ -1155,9 +1155,9 @@ export function SmartTimePicker({
             side="bottom"
             sideOffset={8}
             align="start"
-            avoidCollisions={false}
+            avoidCollisions={true}
             collisionPadding={12}
-            className="z-50"
+            className="z-50 overflow-y-auto overscroll-contain"
             aria-label={
               label
                 ? tr('common.choose_value', { value1: label.toLowerCase() })
@@ -1165,6 +1165,7 @@ export function SmartTimePicker({
             }
             style={{
               outline: 'none',
+              maxHeight: 'var(--radix-popover-content-available-height)',
               width: 'min(320px, calc(100vw - 24px))',
               maxWidth: 'var(--radix-popover-content-available-width)',
             }}

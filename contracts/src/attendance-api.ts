@@ -54,6 +54,7 @@ export interface AttendanceDayResponse {
   status: AttendanceDayStatus;
   regularMinutes: number;
   overtimeMinutes: number;
+  /** @deprecated Compatibility only: always zero; no estimated hours are calculated. */
   provisionalMinutes: number;
   confirmedMinutes: number | null;
   presence: 'INSIDE' | 'OUTSIDE';
@@ -77,6 +78,13 @@ export interface AttendanceTimeRequestResponse {
   workerId: string;
   workerName: string;
   scheduleId: string;
+  /** Additive time-request review context; null when the original assigned shift is unavailable. */
+  assignedShift?: {
+    name: string;
+    startsAt: string;
+    endsAt: string;
+    timezone: string;
+  } | null;
   startsAt: string;
   endsAt: string;
   reason: string;

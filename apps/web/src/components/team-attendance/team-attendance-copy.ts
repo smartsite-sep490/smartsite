@@ -26,7 +26,7 @@ const en = {
     'A work schedule is available. IN/OUT is saved only after security confirms below.',
   'teamWeb.gateRecorded':
     '{direction} recorded: actual passage saved for attendance processing. Working hours depend on the assigned schedule and reconciliation.',
-  'teamWeb.zoneTitle': 'Review hours: missing team leader roll call',
+  'teamWeb.zoneTitle': 'Review hours: missing or conflicting leader roll call',
   'teamWeb.zoneHint':
     'Check completed Gate IN/OUT sessions or approved attendance corrections before confirming calculated hours. Deductions remain applied.',
   'teamWeb.zoneEvidence': 'Gate IN: {ins} · Gate OUT: {outs} · completed sessions: {sessions}',
@@ -47,9 +47,9 @@ const en = {
   'teamWeb.zoneConflict':
     'Evidence changed after the previous review. Check the current intervals and hours again.',
   'teamWeb.zoneChanged': 'Attendance changed. Refresh the record and review the evidence again.',
-  'teamWeb.zoneNotifyTitle': 'Missing team leader roll call — hours review required',
+  'teamWeb.zoneNotifyTitle': 'Missing or conflicting leader roll call — hours review required',
   'teamWeb.zoneNotifyMessage':
-    '{name} ({code}) has attendance evidence on {date}, but no leader roll call. The Contractor Representative checks Gate sessions or approved corrections and confirms working hours.',
+    '{name} ({code}) has attendance evidence on {date}, but leader roll call is missing or conflicting. The Contractor Representative checks Gate sessions or approved corrections and confirms working hours.',
   'teamWeb.zoneReviewedBy': 'Reviewed by {name} at {time}',
 
   'teamWeb.absenceTitle': 'Review absence: no Gate IN/OUT',
@@ -177,7 +177,7 @@ const vi: Record<keyof typeof en, string> = {
     'Có lịch làm việc. Lượt IN/OUT chỉ được lưu sau khi bảo vệ xác nhận bên dưới.',
   'teamWeb.gateRecorded':
     'Đã ghi nhận {direction}: đã lưu lượt qua cổng thực tế và đưa vào xử lý chấm công. Giờ công phụ thuộc lịch và kết quả đối soát.',
-  'teamWeb.zoneTitle': 'Đối soát giờ công: thiếu điểm danh nhóm trưởng',
+  'teamWeb.zoneTitle': 'Đối soát giờ công: thiếu hoặc mâu thuẫn điểm danh nhóm trưởng',
   'teamWeb.zoneHint':
     'Kiểm tra các phiên IN/OUT đã khép hoặc giờ sửa công đã được duyệt trước khi chốt giờ công. Giữ nguyên các khoản trừ đã tính.',
   'teamWeb.zoneEvidence': 'Lượt IN: {ins} · lượt OUT: {outs} · phiên đã khép: {sessions}',
@@ -197,9 +197,9 @@ const vi: Record<keyof typeof en, string> = {
   'teamWeb.zoneConflict':
     'Bằng chứng đã thay đổi sau lần chốt trước. Kiểm tra lại các khoảng thời gian và giờ công hiện tại.',
   'teamWeb.zoneChanged': 'Dữ liệu chấm công đã thay đổi. Hãy làm mới và kiểm tra lại bằng chứng.',
-  'teamWeb.zoneNotifyTitle': 'Thiếu điểm danh nhóm trưởng — cần chốt giờ công',
+  'teamWeb.zoneNotifyTitle': 'Điểm danh thiếu hoặc mâu thuẫn — cần đối soát giờ công',
   'teamWeb.zoneNotifyMessage':
-    '{name} ({code}) có bằng chứng giờ làm ngày {date} nhưng chưa được nhóm trưởng điểm danh. Đại diện nhà thầu kiểm tra lượt cổng hoặc giờ sửa công đã duyệt và chốt giờ công.',
+    '{name} ({code}) có bằng chứng giờ làm ngày {date} nhưng điểm danh nhóm trưởng thiếu hoặc mâu thuẫn. Đại diện nhà thầu kiểm tra lượt cổng hoặc giờ sửa công đã duyệt và chốt giờ công.',
   'teamWeb.zoneReviewedBy': 'Người chốt: {name} · {time}',
 
   'teamWeb.absenceTitle': 'Đối soát vắng mặt: Không có IN/OUT',

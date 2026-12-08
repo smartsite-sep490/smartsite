@@ -110,6 +110,75 @@ afterEach(async () => {
 });
 
 describe('MF03 interactive UI', () => {
+  it.each(['OVERTIME', 'LEAVE'])(
+    'shows shift, requested period and message for %s without a timezone label',
+    async (kind) => {
+      api.attendanceDays.mockResolvedValue({
+        items: [],
+        total: 0,
+        requests: [],
+        canReview: true,
+        canRequest: false,
+      });
+      api.attendanceTimeRequests.mockResolvedValue({
+        items: [
+          {
+            id: 'ot-context',
+            kind,
+            workerName: 'Synthetic Worker',
+            status: 'PENDING',
+            startsAt: '2030-10-08T10:00:00Z',
+            endsAt: '2030-10-08T12:00:00Z',
+            assignedShift: {
+              name: 'Assigned day shift',
+              startsAt: day.startsAt,
+              endsAt: day.endsAt,
+              timezone: day.timezone,
+            },
+            reason: 'Please approve two hours to finish the handover.',
+            reviewNote: null,
+          },
+        ],
+        total: 1,
+      });
+      mount();
+      expect(await screen.findByText('Assigned working shift')).toBeTruthy();
+      expect(screen.getByText('Assigned day shift')).toBeTruthy();
+      expect(
+        screen.getByText(kind === 'OVERTIME' ? 'Requested overtime' : 'Requested leave'),
+      ).toBeTruthy();
+      expect(screen.queryByText('Asia/Ho_Chi_Minh')).toBeNull();
+      expect(screen.getByText("Worker's message")).toBeTruthy();
+      expect(screen.getByText('Please approve two hours to finish the handover.')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy();
+    },
+  );
+  it('labels unavailable OT shift context instead of inventing a working shift', async () => {
+    api.attendanceDays.mockResolvedValue({
+      items: [],
+      total: 0,
+      requests: [],
+      canReview: true,
+      canRequest: false,
+    });
+    api.attendanceTimeRequests.mockResolvedValue({
+      items: [
+        {
+          id: 'ot-legacy',
+          kind: 'OVERTIME',
+          workerName: 'Synthetic Worker',
+          status: 'PENDING',
+          startsAt: day.startsAt,
+          endsAt: day.endsAt,
+          reason: 'Synthetic overtime',
+          reviewNote: null,
+        },
+      ],
+      total: 1,
+    });
+    mount();
+    expect(await screen.findByText('Shift information unavailable')).toBeTruthy();
+  });
   it('shows zero hours for a finalized absence without an awaiting-confirmation badge', async () => {
     api.attendanceDays.mockResolvedValue({
       items: [
@@ -122,7 +191,7 @@ describe('MF03 interactive UI', () => {
     });
     mount();
     await screen.findByText('Synthetic Worker');
-    expect(screen.queryByText('Awaiting confirmation')).toBeNull();
+    expect(screen.queryByText('Pending review')).toBeNull();
     expect(screen.getAllByText('0h 0m').length).toBeGreaterThan(0);
   });
   it.each(['OVERTIME', 'LEAVE'] as const)(
@@ -630,7 +699,7 @@ describe('MF03 interactive UI', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Send to Contractor Representative' }),
     );
-    await screen.findByText('Awaiting confirmation');
+    await screen.findByText('Pending review');
     await screen.findByText('No confirmed hours in this range.');
     expect(api.requestAttendanceCorrection).toHaveBeenCalledWith(
       'synthetic-token',

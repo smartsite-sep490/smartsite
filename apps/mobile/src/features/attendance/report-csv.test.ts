@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { AttendanceWorkerReport } from '@smartsite/api-client';
 import { attendanceCsv } from './report-csv';
-it('exports confirmed and provisional totals separately and neutralizes spreadsheet formulas in names', () => {
+it('exports finalized totals without estimates and neutralizes spreadsheet formulas in names', () => {
   const csv = attendanceCsv([
     {
       workerCode: 'W1',
@@ -18,5 +18,5 @@ it('exports confirmed and provisional totals separately and neutralizes spreadsh
   ]);
   expect(csv.startsWith('\uFEFF')).toBe(true);
   expect(csv).toContain('"\'=HYPERLINK(""example"")"');
-  expect(csv).toContain('"480","480","0","120"');
+  expect(csv).toContain('"480","480","0","1","2","50"');
 });
