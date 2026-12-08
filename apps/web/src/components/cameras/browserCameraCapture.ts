@@ -141,6 +141,28 @@ export async function enumerateBrowserVideoDevices(
   }
 }
 
+type ResizeModeConstraint = 'none' | 'crop-and-scale';
+
+interface ResizeModeSupportedConstraints extends MediaTrackSupportedConstraints {
+  resizeMode?: boolean;
+}
+
+interface BrowserVideoTrackConstraints extends MediaTrackConstraints {
+  resizeMode?: ConstrainDOMString | ResizeModeConstraint;
+}
+
+function supportsResizeModeConstraint(mediaDevices: MediaDevices): boolean {
+  if (typeof mediaDevices.getSupportedConstraints !== 'function') {
+    return false;
+  }
+  try {
+    const supported = mediaDevices.getSupportedConstraints() as ResizeModeSupportedConstraints;
+    return supported?.resizeMode === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function acquireBrowserCameraStream(options: {
   deviceId?: string;
   maxWidth: number;
@@ -158,13 +180,16 @@ export async function acquireBrowserCameraStream(options: {
     throw new BrowserCameraCaptureError('UNSUPPORTED');
   }
 
+  // Omit landscape-biased ideal width/height so Chromium does not crop native portrait sensors
+  // before encodeVideoFrameToJpeg scales proportionally via computeBoundedDimensions.
+  const videoConstraints: BrowserVideoTrackConstraints = {
+    ...(options.deviceId ? { deviceId: { exact: options.deviceId } } : { facingMode: 'user' }),
+    ...(supportsResizeModeConstraint(mediaDevices) ? { resizeMode: 'none' } : {}),
+  };
+
   try {
     return await mediaDevices.getUserMedia({
-      video: {
-        width: { ideal: options.maxWidth },
-        height: { ideal: options.maxHeight },
-        ...(options.deviceId ? { deviceId: { exact: options.deviceId } } : { facingMode: 'user' }),
-      },
+      video: videoConstraints,
       audio: false,
     });
   } catch (error) {
