@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { CameraMediaFrame } from '@smartsite/contracts/camera-preview';
+import { StrictMode, createElement } from 'react';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { ApiError, SmartSiteManagementClient } from '@smartsite/api-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -628,5 +629,522 @@ describe('raw camera retry boundaries', () => {
     expect(result.current.status).toBe('LIVE');
     expect(result.current.image).not.toBeNull();
     expect(result.current.frame?.sequenceNumber).toBe('3');
+  });
+
+  it('retries promptly at 1500ms instead of 8000ms when an in-flight startup attempt gets 503 after startupUplinkReady turns true', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    let rejectAttempt3: ((err: Error) => void) | undefined;
+    let attempt4OnFrame: ((frame: CameraMediaFrame) => void) | undefined;
+    let calls = 0;
+
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockImplementation((_token, _siteId, _cameraId, onFrame) => {
+        calls += 1;
+        if (calls <= 2) {
+          return Promise.reject(new ApiError('http', 'Camera video stream unavailable.', 503));
+        }
+        if (calls === 3) {
+          return new Promise<void>((_resolve, reject) => {
+            rejectAttempt3 = reject;
+          });
+        }
+        attempt4OnFrame = onFrame;
+        return new Promise(() => {});
+      });
+
+    const { result, rerender } = renderHook(
+      ({ startupUplinkReady }) =>
+        useScopedCameraMedia({
+          ...scope,
+          client,
+          overlayMetadataVersion: 2,
+          startupUplinkReady,
+        }),
+      { initialProps: { startupUplinkReady: false } },
+    );
+
+    // Attempt 1 -> 503 (2000ms), Attempt 2 -> 503 (4000ms), Attempt 3 starts in-flight.
+    await act(async () => {});
+    expect(stream).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(stream).toHaveBeenCalledTimes(3);
+
+    // Uplink WSS becomes ready while Attempt 3 is in-flight: must NOT abort/duplicate Attempt 3.
+    rerender({ startupUplinkReady: true });
+    expect(stream).toHaveBeenCalledTimes(3);
+
+    // Attempt 3 fails with 503 after uplink ready: must retry in 1500ms (NOT 8000ms) while keeping UNAVAILABLE.
+    await act(async () => {
+      rejectAttempt3!(new ApiError('http', 'Camera video stream unavailable.', 503));
+    });
+    expect(result.current.status).toBe('UNAVAILABLE');
+    expect(result.current.errorStatus).toBe(503);
+
+    await act(async () => vi.advanceTimersByTimeAsync(1499));
+    expect(stream).toHaveBeenCalledTimes(3);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(4);
+    expect(result.current.status).toBe('UNAVAILABLE');
+
+    await act(async () => {
+      attempt4OnFrame!(createFreshFrame());
+    });
+    expect(result.current.status).toBe('LIVE');
+    expect(result.current.errorStatus).toBeNull();
+  });
+
+  it('wakes a sleeping 8000ms 503 backoff once on startupUplinkReady with >=1500ms spacing, bounds warmup retries to 4, escalates back to 503 backoff, and ignores flapping', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockRejectedValue(new ApiError('http', 'Camera video stream unavailable.', 503));
+
+    const { rerender } = renderHook(
+      ({ startupUplinkReady }) =>
+        useScopedCameraMedia({ ...scope, client, startupUplinkReady }),
+      { initialProps: { startupUplinkReady: false } },
+    );
+
+    // Pre-ready: 503 #1 (2000ms), 503 #2 (4000ms), 503 #3 arms 8000ms timer.
+    await act(async () => {});
+    expect(stream).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(stream).toHaveBeenCalledTimes(3);
+
+    // 500ms into the 8000ms cooldown, uplink WSS becomes ready -> must respect 1500ms spacing (fires at +1000ms, NOT immediately and NOT +7500ms).
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    rerender({ startupUplinkReady: true });
+    expect(stream).toHaveBeenCalledTimes(3);
+
+    await act(async () => vi.advanceTimersByTimeAsync(999));
+    expect(stream).toHaveBeenCalledTimes(3);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(4);
+
+    // Bounded warmup budget: attempts 4, 5, 6, 7 each schedule 1500ms (4 prompt retries total).
+    for (const expectedCallsBefore of [4, 5, 6, 7] as const) {
+      await act(async () => vi.advanceTimersByTimeAsync(1499));
+      expect(stream).toHaveBeenCalledTimes(expectedCallsBefore);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(stream).toHaveBeenCalledTimes(expectedCallsBefore + 1);
+    }
+
+    // Attempt 8 exhausts the 4-retry warmup budget and escalates back into standard 503 backoff (15000ms cap).
+    // Flapping startupUplinkReady false -> true MUST NOT re-wake or reset the warmup budget.
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    rerender({ startupUplinkReady: false });
+    rerender({ startupUplinkReady: true });
+    expect(stream).toHaveBeenCalledTimes(8);
+
+    await act(async () => vi.advanceTimersByTimeAsync(12999));
+    expect(stream).toHaveBeenCalledTimes(8);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(9);
+  });
+
+  it('never applies startup warmup after first LIVE frame, never bypasses 401/403/429/first-frame-timeout, and cancels wake timers on scope switch or hidden tab', async () => {
+    // (a) Post-LIVE 503 uses standard [2000, 4000, 8000, 15000] even while startupUplinkReady=true.
+    const clientLive = new SmartSiteManagementClient('http://localhost:3000');
+    let onFrame1: ((frame: CameraMediaFrame) => void) | undefined;
+    let resolve1: (() => void) | undefined;
+    let liveCalls = 0;
+    const liveStream = vi
+      .spyOn(clientLive, 'streamCameraVideo')
+      .mockImplementation((_t, _s, _c, onFrame) => {
+        liveCalls += 1;
+        if (liveCalls === 1) {
+          onFrame1 = onFrame;
+          return new Promise<void>((resolve) => {
+            resolve1 = resolve;
+          });
+        }
+        return Promise.reject(new ApiError('http', 'Camera unavailable', 503));
+      });
+
+    const liveHook = renderHook(() =>
+      useScopedCameraMedia({ ...scope, client: clientLive, startupUplinkReady: true }),
+    );
+    await act(async () => {
+      onFrame1!(createFreshFrame());
+    });
+    expect(liveHook.result.current.status).toBe('LIVE');
+    await act(async () => {
+      resolve1!();
+    });
+    // EOF -> 1000ms -> Attempt 2 fails 503 (2000ms) -> Attempt 3 fails 503 (4000ms) -> Attempt 4 fails 503 (8000ms, NOT 1500ms).
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(liveStream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(liveStream).toHaveBeenCalledTimes(3);
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(liveStream).toHaveBeenCalledTimes(4);
+    await act(async () => vi.advanceTimersByTimeAsync(7999));
+    expect(liveStream).toHaveBeenCalledTimes(4);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(liveStream).toHaveBeenCalledTimes(5);
+    liveHook.unmount();
+
+    // (b) 403 HALTED and 429 Retry-After are NEVER woken by startupUplinkReady.
+    const client403 = new SmartSiteManagementClient('http://localhost:3000');
+    const stream403 = vi
+      .spyOn(client403, 'streamCameraVideo')
+      .mockRejectedValue(new ApiError('http', 'Forbidden', 403));
+    const hook403 = renderHook(
+      ({ startupUplinkReady }) =>
+        useScopedCameraMedia({ ...scope, client: client403, startupUplinkReady }),
+      { initialProps: { startupUplinkReady: false } },
+    );
+    await act(async () => {});
+    hook403.rerender({ startupUplinkReady: true });
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(stream403).toHaveBeenCalledTimes(1);
+    expect(hook403.result.current.status).toBe('HALTED');
+    hook403.unmount();
+
+    const client429 = new SmartSiteManagementClient('http://localhost:3000');
+    const stream429 = vi
+      .spyOn(client429, 'streamCameraVideo')
+      .mockRejectedValueOnce(new ApiError('http', 'Rate limited', 429, undefined, 10))
+      .mockImplementation(() => new Promise(() => {}));
+    const hook429 = renderHook(
+      ({ startupUplinkReady }) =>
+        useScopedCameraMedia({ ...scope, client: client429, startupUplinkReady }),
+      { initialProps: { startupUplinkReady: false } },
+    );
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    hook429.rerender({ startupUplinkReady: true });
+    await act(async () => vi.advanceTimersByTimeAsync(7999));
+    expect(stream429).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream429).toHaveBeenCalledTimes(2);
+    hook429.unmount();
+
+    // (c) 10s first-frame deadline is NEVER auto-resurrected by startupUplinkReady.
+    const clientTimeout = new SmartSiteManagementClient('http://localhost:3000');
+    const streamTimeout = vi
+      .spyOn(clientTimeout, 'streamCameraVideo')
+      .mockImplementation(() => new Promise(() => {}));
+    const hookTimeout = renderHook(
+      ({ startupUplinkReady }) =>
+        useScopedCameraMedia({ ...scope, client: clientTimeout, startupUplinkReady }),
+      { initialProps: { startupUplinkReady: false } },
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(hookTimeout.result.current.status).toBe('UNAVAILABLE');
+    hookTimeout.rerender({ startupUplinkReady: true });
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(streamTimeout).toHaveBeenCalledTimes(1);
+    hookTimeout.unmount();
+
+    // (d) Camera switch cancels pending shortened wake timer and never resurrects camera-a.
+    const clientSwitch = new SmartSiteManagementClient('http://localhost:3000');
+    const requestedCameras: string[] = [];
+    vi.spyOn(clientSwitch, 'streamCameraVideo').mockImplementation((_t, _s, cameraId) => {
+      requestedCameras.push(cameraId);
+      if (cameraId === 'camera-a') {
+        return Promise.reject(new ApiError('http', 'Unavailable', 503));
+      }
+      return new Promise(() => {});
+    });
+    const hookSwitch = renderHook(
+      ({ cameraId, startupUplinkReady }) =>
+        useScopedCameraMedia({ ...scope, client: clientSwitch, cameraId, startupUplinkReady }),
+      { initialProps: { cameraId: 'camera-a', startupUplinkReady: false } },
+    );
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(requestedCameras).toEqual(['camera-a', 'camera-a', 'camera-a']);
+
+    // Arm shortened wake timer (+1000ms left), then switch to camera-b before it fires.
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    hookSwitch.rerender({ cameraId: 'camera-a', startupUplinkReady: true });
+    hookSwitch.rerender({ cameraId: 'camera-b', startupUplinkReady: false });
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(requestedCameras).toEqual(['camera-a', 'camera-a', 'camera-a', 'camera-b']);
+    hookSwitch.unmount();
+
+    // (e) Hidden tab never starts a stream on startupUplinkReady flip; resumes once when visible.
+    const clientHidden = new SmartSiteManagementClient('http://localhost:3000');
+    const streamHidden = vi
+      .spyOn(clientHidden, 'streamCameraVideo')
+      .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
+      .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
+      .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
+      .mockImplementation(() => new Promise(() => {}));
+    const hookHidden = renderHook(
+      ({ startupUplinkReady }) =>
+        useScopedCameraMedia({ ...scope, client: clientHidden, startupUplinkReady }),
+      { initialProps: { startupUplinkReady: false } },
+    );
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(streamHidden).toHaveBeenCalledTimes(3);
+
+    visibility(true);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    hookHidden.rerender({ startupUplinkReady: true });
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(streamHidden).toHaveBeenCalledTimes(3);
+    visibility(false);
+    expect(streamHidden).toHaveBeenCalledTimes(4);
+    hookHidden.unmount();
+  });
+
+  it('prevents escalated 503 backoff bypass after startup warmup exhaustion when startupUplinkReady started true (visibility, enabled toggle, and WSS flap)', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockRejectedValue(new ApiError('http', 'Camera video stream unavailable.', 503));
+
+    const { rerender, unmount } = renderHook(
+      ({ startupUplinkReady, enabled }) =>
+        useScopedCameraMedia({ ...scope, client, startupUplinkReady, enabled }),
+      { initialProps: { startupUplinkReady: true, enabled: true } },
+    );
+
+    // Mounted with startupUplinkReady=true: 4 warmup retries at 1500ms each (attempts 1..4 -> calls 2..5).
+    await act(async () => {});
+    expect(stream).toHaveBeenCalledTimes(1);
+    for (const expectedCallsBefore of [1, 2, 3, 4] as const) {
+      await act(async () => vi.advanceTimersByTimeAsync(1499));
+      expect(stream).toHaveBeenCalledTimes(expectedCallsBefore);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(stream).toHaveBeenCalledTimes(expectedCallsBefore + 1);
+    }
+
+    // Attempt 5 exhausts warmup -> escalates to standard REPEATED_503_BACKOFF_MS: 2000ms -> 4000ms -> 8000ms -> 15000ms.
+    await act(async () => vi.advanceTimersByTimeAsync(1999));
+    expect(stream).toHaveBeenCalledTimes(5);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(6); // 2nd escalated -> 4000ms
+
+    await act(async () => vi.advanceTimersByTimeAsync(3999));
+    expect(stream).toHaveBeenCalledTimes(6);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(7); // 3rd escalated -> 8000ms
+
+    // 2000ms into the 8000ms escalated cooldown: visibility toggle, enabled toggle, and WSS flap MUST NOT wake early!
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    visibility(true);
+    visibility(false);
+    rerender({ startupUplinkReady: true, enabled: false });
+    rerender({ startupUplinkReady: true, enabled: true });
+    rerender({ startupUplinkReady: false, enabled: true });
+    rerender({ startupUplinkReady: true, enabled: true });
+    expect(stream).toHaveBeenCalledTimes(7);
+
+    // Remaining 6000ms must be preserved intact.
+    await act(async () => vi.advanceTimersByTimeAsync(5999));
+    expect(stream).toHaveBeenCalledTimes(7);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(8); // 4th escalated -> 15000ms
+
+    await act(async () => vi.advanceTimersByTimeAsync(14999));
+    expect(stream).toHaveBeenCalledTimes(8);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(9);
+    unmount();
+  });
+
+  it('wakes immediately when remainingDelayMs is 0 without flashing CONNECTING, honors hidden pre-floor spacing, cancels on manual retry/unmount, isolates 401/headerless-429/network errors, and works under StrictMode', async () => {
+    // (1) remainingDelayMs === 0: flipping startupUplinkReady after >=1500ms into an 8000ms cooldown wakes immediately and stays UNAVAILABLE.
+    const clientImm = new SmartSiteManagementClient('http://localhost:3000');
+    const streamImm = vi
+      .spyOn(clientImm, 'streamCameraVideo')
+      .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
+      .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
+      .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
+      .mockImplementation(() => new Promise(() => {}));
+    const statusesImm: string[] = [];
+    const hookImm = renderHook(
+      ({ startupUplinkReady }) => {
+        const media = useScopedCameraMedia({ ...scope, client: clientImm, startupUplinkReady });
+        statusesImm.push(media.status);
+        return media;
+      },
+      { initialProps: { startupUplinkReady: false } },
+    );
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(streamImm).toHaveBeenCalledTimes(3);
+
+    await act(async () => vi.advanceTimersByTimeAsync(2500));
+    statusesImm.length = 0;
+    hookImm.rerender({ startupUplinkReady: true });
+    expect(streamImm).toHaveBeenCalledTimes(4);
+    expect(statusesImm).not.toContain('CONNECTING');
+    expect(hookImm.result.current.status).toBe('UNAVAILABLE');
+    hookImm.unmount();
+
+    // (2) Hidden tab wakes before 1500ms floor -> visible resume waits exact remaining spacing without burst.
+    const clientPreFloor = new SmartSiteManagementClient('http://localhost:3000');
+    const streamPreFloor = vi
+      .spyOn(clientPreFloor, 'streamCameraVideo')
+      .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
+      .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
+      .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
+      .mockImplementation(() => new Promise(() => {}));
+    const hookPreFloor = renderHook(
+      ({ startupUplinkReady }) =>
+        useScopedCameraMedia({ ...scope, client: clientPreFloor, startupUplinkReady }),
+      { initialProps: { startupUplinkReady: false } },
+    );
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    visibility(true);
+    await act(async () => vi.advanceTimersByTimeAsync(400));
+    hookPreFloor.rerender({ startupUplinkReady: true });
+    await act(async () => vi.advanceTimersByTimeAsync(300)); // total 700ms since 503 #3 -> 800ms left
+    visibility(false);
+    expect(streamPreFloor).toHaveBeenCalledTimes(3);
+    await act(async () => vi.advanceTimersByTimeAsync(799));
+    expect(streamPreFloor).toHaveBeenCalledTimes(3);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(streamPreFloor).toHaveBeenCalledTimes(4);
+    hookPreFloor.unmount();
+
+    // (3) Manual retry racing with pending shortened wake timer + unmount during pending wake timer.
+    const clientRace = new SmartSiteManagementClient('http://localhost:3000');
+    const streamRace = vi
+      .spyOn(clientRace, 'streamCameraVideo')
+      .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
+      .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
+      .mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503))
+      .mockImplementation(() => new Promise(() => {}));
+    const hookRace = renderHook(
+      ({ startupUplinkReady }) =>
+        useScopedCameraMedia({ ...scope, client: clientRace, startupUplinkReady }),
+      { initialProps: { startupUplinkReady: false } },
+    );
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    hookRace.rerender({ startupUplinkReady: true }); // shortened timer armed for +1000ms
+    act(() => hookRace.result.current.retry());
+    expect(streamRace).toHaveBeenCalledTimes(4);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(streamRace).toHaveBeenCalledTimes(4); // zero duplicate timer fire
+    hookRace.unmount();
+
+    const clientUnmount = new SmartSiteManagementClient('http://localhost:3000');
+    const streamUnmount = vi
+      .spyOn(clientUnmount, 'streamCameraVideo')
+      .mockRejectedValue(new ApiError('http', 'Unavailable', 503));
+    const hookUnmount = renderHook(
+      ({ startupUplinkReady }) =>
+        useScopedCameraMedia({ ...scope, client: clientUnmount, startupUplinkReady }),
+      { initialProps: { startupUplinkReady: false } },
+    );
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    hookUnmount.rerender({ startupUplinkReady: true });
+    hookUnmount.unmount();
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(streamUnmount).toHaveBeenCalledTimes(3);
+
+    // (4) 401 HALT, headerless 429 strictRetryAt, and network error are never woken by startupUplinkReady.
+    const client401 = new SmartSiteManagementClient('http://localhost:3000');
+    const stream401 = vi
+      .spyOn(client401, 'streamCameraVideo')
+      .mockRejectedValue(new ApiError('http', 'Unauthorized', 401));
+    const hook401 = renderHook(
+      ({ startupUplinkReady }) =>
+        useScopedCameraMedia({ ...scope, client: client401, startupUplinkReady }),
+      { initialProps: { startupUplinkReady: false } },
+    );
+    await act(async () => {});
+    hook401.rerender({ startupUplinkReady: true });
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(stream401).toHaveBeenCalledTimes(1);
+    expect(hook401.result.current.status).toBe('HALTED');
+    hook401.unmount();
+
+    const clientHeaderless429 = new SmartSiteManagementClient('http://localhost:3000');
+    const streamHeaderless429 = vi
+      .spyOn(clientHeaderless429, 'streamCameraVideo')
+      .mockRejectedValueOnce(new ApiError('http', 'Viewer cap', 429))
+      .mockRejectedValueOnce(new ApiError('http', 'Viewer cap', 429))
+      .mockImplementation(() => new Promise(() => {}));
+    const hookHeaderless429 = renderHook(
+      ({ startupUplinkReady }) =>
+        useScopedCameraMedia({ ...scope, client: clientHeaderless429, startupUplinkReady }),
+      { initialProps: { startupUplinkReady: false } },
+    );
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTimeAsync(2000)); // 2nd headerless 429 -> 4000ms strictRetryAt
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    hookHeaderless429.rerender({ startupUplinkReady: true });
+    await act(async () => vi.advanceTimersByTimeAsync(2499));
+    expect(streamHeaderless429).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(streamHeaderless429).toHaveBeenCalledTimes(3);
+    hookHeaderless429.unmount();
+
+    const clientNet = new SmartSiteManagementClient('http://localhost:3000');
+    const streamNet = vi
+      .spyOn(clientNet, 'streamCameraVideo')
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockImplementation(() => new Promise(() => {}));
+    const hookNet = renderHook(
+      ({ startupUplinkReady }) =>
+        useScopedCameraMedia({ ...scope, client: clientNet, startupUplinkReady }),
+      { initialProps: { startupUplinkReady: false } },
+    );
+    await act(async () => {});
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    hookNet.rerender({ startupUplinkReady: true });
+    await act(async () => vi.advanceTimersByTimeAsync(1499));
+    expect(streamNet).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(streamNet).toHaveBeenCalledTimes(2);
+    hookNet.unmount();
+
+    // (5) React.StrictMode double-invoke preserves bounded 1500ms wake and single retry.
+    const clientStrict = new SmartSiteManagementClient('http://localhost:3000');
+    let strictAttempt = 0;
+    const streamStrict = vi
+      .spyOn(clientStrict, 'streamCameraVideo')
+      .mockImplementation((_t, _s, _c, _onFrame, options) => {
+        if (options?.signal?.aborted) {
+          return Promise.reject(new ApiError('cancelled', 'Aborted'));
+        }
+        strictAttempt += 1;
+        return Promise.reject(new ApiError('http', 'Unavailable', 503));
+      });
+    const hookStrict = renderHook(
+      ({ startupUplinkReady }) =>
+        useScopedCameraMedia({ ...scope, client: clientStrict, startupUplinkReady }),
+      {
+        initialProps: { startupUplinkReady: false },
+        wrapper: ({ children }) => createElement(StrictMode, null, children),
+      },
+    );
+    await act(async () => {});
+    const callsAfter1 = streamStrict.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    const callsAfter3 = streamStrict.mock.calls.length;
+    expect(strictAttempt).toBeGreaterThanOrEqual(3);
+    expect(callsAfter3).toBeGreaterThan(callsAfter1);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    hookStrict.rerender({ startupUplinkReady: true });
+    await act(async () => vi.advanceTimersByTimeAsync(999));
+    expect(streamStrict.mock.calls.length).toBe(callsAfter3);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(streamStrict.mock.calls.length).toBe(callsAfter3 + 1);
+    hookStrict.unmount();
   });
 });

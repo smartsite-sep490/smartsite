@@ -1119,3 +1119,116 @@ it('keeps empty-state status centered out of sibling flex contention, compact ve
     await i18n.changeLanguage('en');
   }
 });
+
+it('passes startupUplinkReady to useScopedCameraMedia only for the same uploading camera once WSS transport is ready', () => {
+  hooks.raw.mockReturnValue({
+    image: null,
+    frame: null,
+    overlayMetadata: null,
+    overlayCandidates: [],
+    status: 'UNAVAILABLE',
+    errorStatus: 503,
+    retry: vi.fn(),
+  });
+
+  const makeContext = (overrides?: {
+    cameraId?: string;
+    phase?: BrowserCameraUplinkController['phase'];
+    transportMode?: BrowserCameraUplinkController['transportMode'];
+  }) => ({
+    target: {
+      apiUrl: props.apiUrl,
+      token: props.token,
+      siteId: props.siteId,
+      cameraId: overrides?.cameraId ?? props.camera.id,
+      cameraName: props.camera.name ?? 'Camera',
+      supported: true,
+      canWrite: true,
+      cameraInactive: false,
+      onRevoked: vi.fn(),
+    },
+    controller: {
+      stream: null,
+      phase: overrides?.phase ?? 'uploading',
+      transportMode: overrides?.transportMode ?? 'http-fallback',
+      issue: null,
+      devices: [],
+      selectedDeviceId: '',
+      selectDeviceId: vi.fn(),
+      framesUploaded: 4,
+      framesDropped: 0,
+      lastAcceptedAt: '2026-12-08T21:10:20.000Z',
+      intervalMs: 1000,
+      videoRef: { current: null },
+      start: vi.fn(),
+      stop: vi.fn(),
+    } as BrowserCameraUplinkController,
+    register: vi.fn(),
+    busy: true,
+  });
+
+  // 1) HTTP fallback on same camera -> startupUplinkReady is false
+  const view = render(
+    <BrowserCaptureContext.Provider value={makeContext({ transportMode: 'http-fallback' })}>
+      <FocusedCameraMedia {...props} />
+    </BrowserCaptureContext.Provider>,
+  );
+  expect(hooks.raw.mock.lastCall?.[0].startupUplinkReady).toBe(false);
+
+  // 2) Same camera uploading on WSS -> startupUplinkReady is true
+  view.rerender(
+    <BrowserCaptureContext.Provider value={makeContext({ transportMode: 'wss' })}>
+      <FocusedCameraMedia {...props} />
+    </BrowserCaptureContext.Provider>,
+  );
+  expect(hooks.raw.mock.lastCall?.[0].startupUplinkReady).toBe(true);
+
+  // 3) Different camera uploading on WSS -> startupUplinkReady is false (no cross-camera leak)
+  view.rerender(
+    <BrowserCaptureContext.Provider
+      value={makeContext({ cameraId: 'other-camera', transportMode: 'wss' })}
+    >
+      <FocusedCameraMedia {...props} />
+    </BrowserCaptureContext.Provider>,
+  );
+  expect(hooks.raw.mock.lastCall?.[0].startupUplinkReady).toBe(false);
+
+  // 4) Same camera uploading on WSS but aiPaused -> startupUplinkReady is false
+  view.rerender(
+    <BrowserCaptureContext.Provider value={makeContext({ transportMode: 'wss' })}>
+      <FocusedCameraMedia {...props} aiPaused />
+    </BrowserCaptureContext.Provider>,
+  );
+  expect(hooks.raw.mock.lastCall?.[0].startupUplinkReady).toBe(false);
+
+  // 5) Same camera stopped -> startupUplinkReady is false
+  view.rerender(
+    <BrowserCaptureContext.Provider value={makeContext({ phase: 'stopped', transportMode: 'wss' })}>
+      <FocusedCameraMedia {...props} />
+    </BrowserCaptureContext.Provider>,
+  );
+  expect(hooks.raw.mock.lastCall?.[0].startupUplinkReady).toBe(false);
+
+  // 6) Different siteId -> startupUplinkReady is false
+  view.rerender(
+    <BrowserCaptureContext.Provider
+      value={{
+        ...makeContext({ transportMode: 'wss' }),
+        target: { ...makeContext({ transportMode: 'wss' }).target, siteId: 'other-site' },
+      }}
+    >
+      <FocusedCameraMedia {...props} />
+    </BrowserCaptureContext.Provider>,
+  );
+  expect(hooks.raw.mock.lastCall?.[0].startupUplinkReady).toBe(false);
+
+  // 7) Switching to AI snapshot mode -> startupUplinkReady is false
+  view.rerender(
+    <BrowserCaptureContext.Provider value={makeContext({ transportMode: 'wss' })}>
+      <FocusedCameraMedia {...props} />
+    </BrowserCaptureContext.Provider>,
+  );
+  expect(hooks.raw.mock.lastCall?.[0].startupUplinkReady).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'AI snapshot' }));
+  expect(hooks.raw.mock.lastCall?.[0].startupUplinkReady).toBe(false);
+});

@@ -170,7 +170,7 @@ export function FocusedCameraMedia({
   // Capturing-browser native MediaStream is ONLY a labeled fallback while waiting for
   // server raw + AI metadata or when no AI live stream is available. Never paint AI boxes
   // onto native <video>; switch automatically to RawCameraMediaCanvas once matched live AI arrives.
-  const localBrowserStream =
+  const isSameBrowserCaptureUploading = Boolean(
     !aiPaused &&
     mode === 'live' &&
     browserCapture &&
@@ -184,10 +184,15 @@ export function FocusedCameraMedia({
       cameraInactive: false,
       onRevoked: () => {},
     }) &&
-    browserCapture.controller.phase === 'uploading' &&
-    browserCapture.controller.stream
+    browserCapture.controller.phase === 'uploading',
+  );
+  const localBrowserStream =
+    isSameBrowserCaptureUploading && browserCapture?.controller.stream
       ? browserCapture.controller.stream
       : null;
+  const startupUplinkReady = Boolean(
+    isSameBrowserCaptureUploading && browserCapture?.controller.transportMode === 'wss',
+  );
 
   // Optional legacy AI snapshot inspection stays separate; default Live mode consumes
   // multiplexed raw media + pixel-free overlay-metadata without redundant GET /preview polling.
@@ -201,6 +206,7 @@ export function FocusedCameraMedia({
     enabled: !aiPaused && mode === 'live',
     isLive: mode === 'live',
     overlayMetadataVersion: 2,
+    startupUplinkReady,
   });
   const current = mode === 'ai' ? snapshot : raw;
   const effectiveErrorStatus =

@@ -132,7 +132,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
   const liveStreamRequested = Boolean(
     tileActive && isSelected && camera.externalId && canStreamLiveVideo,
   );
-  const localBrowserStream =
+  const isSameBrowserCaptureUploading = Boolean(
     liveStreamRequested &&
     browserCapture &&
     sameBrowserCaptureCamera(browserCapture.target, {
@@ -145,10 +145,15 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
       cameraInactive: false,
       onRevoked: () => {},
     }) &&
-    browserCapture.controller.phase === 'uploading' &&
-    browserCapture.controller.stream
+    browserCapture.controller.phase === 'uploading',
+  );
+  const localBrowserStream =
+    isSameBrowserCaptureUploading && browserCapture?.controller.stream
       ? browserCapture.controller.stream
       : null;
+  const startupUplinkReady = Boolean(
+    isSameBrowserCaptureUploading && browserCapture?.controller.transportMode === 'wss',
+  );
 
   const [snapshotFallbackScope, setSnapshotFallbackScope] = useState<string | null>(null);
   const liveScopeKey = `${sessionScope}:${siteId}:${camera.id}:${camera.externalId}`;
@@ -163,6 +168,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     enabled: liveStreamRequested,
     isLive: liveStreamRequested,
     overlayMetadataVersion: CAMERA_OVERLAY_METADATA_VERSION,
+    startupUplinkReady,
   });
   const matchedPresentation = liveMedia.matchedPresentation ?? null;
   const isPresentationLatched = Boolean(liveMedia.hasMatchedPresentation);
