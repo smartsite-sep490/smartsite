@@ -5,15 +5,7 @@ import type { AttendanceReportDay } from '@smartsite/contracts';
 
 export function AttendanceDailyBarChart({ daily }: { daily: AttendanceReportDay[] }) {
   // Default to eight hours; expand the scale for longer days.
-  const maxDayMinutes =
-    Math.ceil(
-      Math.max(
-        480,
-        ...daily.map((d) =>
-          d.hoursStatus === 'CONFIRMED' ? d.totalMinutes : d.provisionalMinutes,
-        ),
-      ) / 240,
-    ) * 240;
+  const maxDayMinutes = Math.ceil(Math.max(480, ...daily.map((d) => d.totalMinutes)) / 240) * 240;
 
   const formatDayName = (dateStr: string) => {
     try {
@@ -93,9 +85,8 @@ export function AttendanceDailyBarChart({ daily }: { daily: AttendanceReportDay[
         {/* Bars Container */}
         <div className="ml-12 flex items-end justify-around" style={{ height: `${chartHeight}px` }}>
           {daily.map((d) => {
-            const isConfirmed = d.hoursStatus === 'CONFIRMED';
-            const regular = isConfirmed ? d.regularMinutes : d.provisionalMinutes;
-            const overtime = isConfirmed ? d.overtimeMinutes : 0;
+            const regular = d.regularMinutes;
+            const overtime = d.overtimeMinutes;
             const total = regular + overtime;
 
             const regularHeightPercent = Math.min(100, (regular / maxDayMinutes) * 100);
@@ -121,11 +112,6 @@ export function AttendanceDailyBarChart({ daily }: { daily: AttendanceReportDay[
                         {tr('attendance_report.overtime')}: {attendanceHours(overtime)}
                       </p>
                     )}
-                    {!isConfirmed && d.provisionalMinutes > 0 && (
-                      <p className="text-amber-300 text-[10px]">
-                        {tr('attendance_report.provisional')}
-                      </p>
-                    )}
                   </div>
                   <div className="w-2 h-2 bg-[#071A2B] rotate-45 -mt-1" />
                 </div>
@@ -143,7 +129,7 @@ export function AttendanceDailyBarChart({ daily }: { daily: AttendanceReportDay[
                       {regular > 0 && (
                         <div
                           style={{ height: `${regularHeightPercent}%` }}
-                          className={`w-full bg-blue-500 transition-all duration-300 ${overtime === 0 ? 'rounded-t-sm' : ''} ${!isConfirmed ? 'opacity-70 border-t-2 border-dashed border-blue-400' : ''}`}
+                          className={`w-full bg-blue-500 transition-all duration-300 ${overtime === 0 ? 'rounded-t-sm' : ''}`}
                         />
                       )}
                     </div>

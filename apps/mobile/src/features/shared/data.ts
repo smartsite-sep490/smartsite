@@ -89,3 +89,10 @@ export function validDates(from: string, to: string) {
       throw new Error(tr('validation.calendarDate'));
   if (from > to) throw new Error(tr('validation.dateRange'));
 }
+
+/** Display finalized hours only; open or unresolved shifts never display estimates. */
+export function attendanceWorkedHours(day: { confirmedMinutes: number | null; status: string }) {
+  if (day.confirmedMinutes !== null) return minutes(day.confirmedMinutes);
+  if (day.status === 'ABSENT') return minutes(0);
+  return tr(day.status === 'IN_PROGRESS' ? 'attendance.notEnded' : 'attendance.pendingHours');
+}

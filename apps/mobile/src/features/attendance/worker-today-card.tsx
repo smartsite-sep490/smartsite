@@ -1,10 +1,11 @@
+import { attendanceWorkedHours } from '../shared/data';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation, uiLocale } from '../../i18n';
 import { colors } from '../../theme/colors';
 import { IconChevronRight } from '../../components/common/Icons';
 import { useWorkspace } from '../workspace/workspace-context';
-import { localDate, minutes } from '../shared/data';
+import { localDate } from '../shared/data';
 import { QueryState } from '../shared/ui';
 
 export function WorkerTodayCard({ dayId, onDay }: { dayId?: string; onDay: (id: string) => void }) {
@@ -48,16 +49,8 @@ export function WorkerTodayCard({ dayId, onDay }: { dayId?: string; onDay: (id: 
                 </Text>
               </View>
               <View style={styles.total}>
-                <Text style={styles.hours}>
-                  {minutes(data.day.confirmedMinutes ?? data.day.provisionalMinutes)}
-                </Text>
-                <Text style={styles.label}>
-                  {t(
-                    data.day.confirmedMinutes === null
-                      ? 'attendance.provisionalHours'
-                      : 'attendance.confirmedHours',
-                  )}
-                </Text>
+                <Text style={styles.hours}>{attendanceWorkedHours(data.day)}</Text>
+                <Text style={styles.label}>{t('attendance.worked')}</Text>
               </View>
             </View>
             <Text style={styles.caption}>{t('attendanceUi.latestSession')}</Text>

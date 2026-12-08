@@ -53,7 +53,6 @@ export function AttendanceWorkersTable({
               <th className="p-3.5 pl-6">{tr('attendance_report.worker')}</th>
               <th className="p-3.5">{tr('attendance_report.daily_status')}</th>
               <th className="p-3.5">{tr('attendance_report.working_hours')}</th>
-              <th className="p-3.5">{tr('attendance_report.regular')}</th>
               <th className="p-3.5">{tr('attendance_report.overtime')}</th>
               <th className="p-3.5">{tr('attendance_report.attendance_rate')}</th>
               <th className="p-3.5 pr-6 text-right">{tr('attendance_report.actions')}</th>
@@ -62,7 +61,7 @@ export function AttendanceWorkersTable({
           <tbody className="divide-y divide-slate-100">
             {isLoading ? (
               <tr>
-                <td colSpan={7} className="p-12 text-center text-slate-400">
+                <td colSpan={6} className="p-12 text-center text-slate-400">
                   <div className="flex items-center justify-center gap-2">
                     <div className="w-4 h-4 animate-spin rounded-full border-2 border-[#F66B17] border-t-transparent" />
                     <span>{tr('attendance_report.loading_workers')}</span>
@@ -71,13 +70,19 @@ export function AttendanceWorkersTable({
               </tr>
             ) : !workers.length ? (
               <tr>
-                <td colSpan={7} className="p-12 text-center text-slate-400">
+                <td colSpan={6} className="p-12 text-center text-slate-400">
                   {tr('attendance_report.no_workers_found')}
                 </td>
               </tr>
             ) : (
               workers.map((worker) => {
                 const rate = worker.attendanceRate;
+                const unfinished = worker.daily?.some((day) => day.hoursStatus === 'IN_PROGRESS');
+                const pending =
+                  worker.isProvisional ||
+                  worker.daily?.some(
+                    (day) => day.hoursStatus === 'PENDING' || day.hoursStatus === 'PROVISIONAL',
+                  );
 
                 // Rate progress bar color
                 const rateColor =
@@ -156,22 +161,15 @@ export function AttendanceWorkersTable({
                       </div>
                     </td>
 
-                    {/* Total Working Hours Column */}
-                    <td className="p-3.5 tabular-nums font-bold text-[#071A2B] whitespace-nowrap">
-                      <div>
-                        <span>{attendanceHours(worker.totalMinutes)}</span>
-                        {worker.provisionalMinutes > 0 && (
-                          <p className="text-[10px] text-amber-600 font-normal mt-0.5">
-                            + {attendanceHours(worker.provisionalMinutes)}{' '}
-                            {tr('attendance_report.provisional')}
-                          </p>
-                        )}
-                      </div>
-                    </td>
-
                     {/* Regular Hours Column */}
                     <td className="p-3.5 tabular-nums text-slate-600 whitespace-nowrap">
-                      {attendanceHours(worker.regularMinutes)}
+                      {worker.totalMinutes === 0 && (unfinished || pending)
+                        ? tr(
+                            unfinished
+                              ? 'attendance_report.not_ended'
+                              : 'attendance_report.pending_hours',
+                          )
+                        : attendanceHours(worker.regularMinutes)}
                     </td>
 
                     {/* Overtime Hours Column */}
@@ -194,7 +192,7 @@ export function AttendanceWorkersTable({
                       </div>
                       {worker.isProvisional && (
                         <p className="text-[9px] text-amber-600 font-medium mt-0.5">
-                          {tr('attendance_report.provisional_note')}
+                          {tr('attendance_report.pending_hours')}
                         </p>
                       )}
                     </td>

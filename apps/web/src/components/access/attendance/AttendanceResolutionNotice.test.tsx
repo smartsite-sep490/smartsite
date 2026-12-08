@@ -20,7 +20,9 @@ it('directs missing OUT to Worker correction and missing roll call to Contractor
   expect(screen.getByText(/A confirmed OUT is missing/)).toBeTruthy();
   expect(screen.getByRole('link').getAttribute('href')).toBe('#attendance-correction-form');
   cleanup();
-  render(<AttendanceResolutionNotice issues={['ZONE_ATTENDANCE_PENDING']} siteId="site" />);
+  render(
+    <AttendanceResolutionNotice issues={['ZONE_ATTENDANCE_PENDING']} siteId="site" canReview />,
+  );
   expect(
     screen.getByText(/Contractor Representative reviews the evidence and confirms hours/),
   ).toBeTruthy();
@@ -28,7 +30,7 @@ it('directs missing OUT to Worker correction and missing roll call to Contractor
 });
 it('keeps the assignment action scoped and gives Vietnamese missing-attendance instructions', async () => {
   await i18n.changeLanguage('vi');
-  render(<AttendanceResolutionNotice issues={['SCHEDULE_CHANGED']} siteId="site/1" />);
+  render(<AttendanceResolutionNotice issues={['SCHEDULE_CHANGED']} siteId="site/1" canReview />);
   expect(screen.getByRole('link', { name: 'Kiểm tra phân công' }).getAttribute('href')).toBe(
     '/workforce?siteId=site%2F1&tab=schedule',
   );
@@ -44,4 +46,14 @@ it('keeps the assignment action scoped and gives Vietnamese missing-attendance i
   } as UserNotificationResponse;
   expect(formatNotificationDisplayMessage(notice)).toContain('Công nhân gửi đơn');
   expect(notificationHref(notice)).toContain('dayId=day');
+});
+it('keeps Workers informed without offering assignment or hours approval actions', async () => {
+  await i18n.changeLanguage('vi');
+  const view = render(
+    <AttendanceResolutionNotice issues={['ZONE_ATTENDANCE_PENDING']} siteId="site" />,
+  );
+  expect(screen.getByText(/Chưa có điểm danh khu vực/)).toBeTruthy();
+  expect(screen.queryByRole('link')).toBeNull();
+  view.rerender(<AttendanceResolutionNotice issues={['SCHEDULE_CHANGED']} siteId="site" />);
+  expect(screen.queryByRole('link')).toBeNull();
 });

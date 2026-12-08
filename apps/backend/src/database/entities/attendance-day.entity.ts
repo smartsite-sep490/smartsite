@@ -97,6 +97,7 @@ export class AttendanceDayEntity {
   @Column({ type: 'varchar', length: 16 }) status!: AttendanceDayStatus;
   @Column({ name: 'regular_minutes', type: 'integer', default: 0 }) regularMinutes!: number;
   @Column({ name: 'overtime_minutes', type: 'integer', default: 0 }) overtimeMinutes!: number;
+  /** Legacy compatibility storage; reconciliation writes zero. */
   @Column({ name: 'provisional_minutes', type: 'integer', default: 0 }) provisionalMinutes!: number;
   @Column({ name: 'confirmed_minutes', type: 'integer', nullable: true }) confirmedMinutes!:
     number | null;

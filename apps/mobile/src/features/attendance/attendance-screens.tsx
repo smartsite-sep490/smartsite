@@ -1,3 +1,4 @@
+import { attendanceWorkedHours } from '../shared/data';
 import { localizedLabel } from '../../i18n/messages';
 import { translate as tr, uiLocale } from '../../i18n';
 import React, { useState } from 'react';
@@ -197,9 +198,7 @@ export function AttendanceScreen({
                   key={kind}
                   accessibilityRole="button"
                   accessibilityLabel={t(
-                    kind === 'LEAVE'
-                      ? 'attendanceUi.leaveAction'
-                      : 'attendanceUi.overtimeAction',
+                    kind === 'LEAVE' ? 'attendanceUi.leaveAction' : 'attendanceUi.overtimeAction',
                   )}
                   style={({ pressed }) => [attStyles.quickAction, pressed && attStyles.pressed]}
                   onPress={() => {
@@ -215,9 +214,7 @@ export function AttendanceScreen({
                   )}
                   <Text style={attStyles.quickTitle}>
                     {t(
-                      kind === 'LEAVE'
-                        ? 'attendanceUi.leaveAction'
-                        : 'attendanceUi.overtimeAction',
+                      kind === 'LEAVE' ? 'attendanceUi.leaveAction' : 'attendanceUi.overtimeAction',
                     )}
                   </Text>
                 </Pressable>
@@ -226,331 +223,312 @@ export function AttendanceScreen({
           )}
         </>
       )}
-          <View style={attStyles.periodRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t('attendance.period')}
-              accessibilityHint={t('schedule.chooseMonth')}
-              accessibilityState={{ expanded: showMonths }}
-              onPress={() => {
-                setShowFilters(false);
-                setShowMonths(true);
-              }}
-              style={({ pressed }) => [attStyles.periodPill, pressed && attStyles.pressed]}
-            >
-              <IconCalendar size={17} color={colors.textSecondary} />
-              <Text style={attStyles.periodText}>
-                {range.fromDate.slice(0, 7) === range.toDate.slice(0, 7)
-                  ? dateLabel(range.fromDate, { month: 'long', year: 'numeric' })
-                  : t('attendance.customRange')}
-              </Text>
-              <IconChevronDown size={16} color={colors.textSecondary} />
-            </Pressable>
-            <View style={attStyles.periodNavigation}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t('attendance.previousMonth')}
-                onPress={() => moveMonth(-1)}
-                style={attStyles.periodArrow}
-              >
-                <IconChevronLeft size={20} color={colors.textPrimary} />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t('attendance.nextMonth')}
-                onPress={() => moveMonth(1)}
-                style={attStyles.periodArrow}
-              >
-                <IconChevronRight size={20} color={colors.textPrimary} />
-              </Pressable>
-            </View>
-          </View>
-          <Text style={attStyles.rangeCaption}>
-            {dateLabel(range.fromDate, { day: '2-digit', month: '2-digit', year: 'numeric' })} –{' '}
-            {dateLabel(range.toDate, { day: '2-digit', month: '2-digit', year: 'numeric' })}
+      <View style={attStyles.periodRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('attendance.period')}
+          accessibilityHint={t('schedule.chooseMonth')}
+          accessibilityState={{ expanded: showMonths }}
+          onPress={() => {
+            setShowFilters(false);
+            setShowMonths(true);
+          }}
+          style={({ pressed }) => [attStyles.periodPill, pressed && attStyles.pressed]}
+        >
+          <IconCalendar size={17} color={colors.textSecondary} />
+          <Text style={attStyles.periodText}>
+            {range.fromDate.slice(0, 7) === range.toDate.slice(0, 7)
+              ? dateLabel(range.fromDate, { month: 'long', year: 'numeric' })
+              : t('attendance.customRange')}
           </Text>
+          <IconChevronDown size={16} color={colors.textSecondary} />
+        </Pressable>
+        <View style={attStyles.periodNavigation}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('attendance.previousMonth')}
+            onPress={() => moveMonth(-1)}
+            style={attStyles.periodArrow}
+          >
+            <IconChevronLeft size={20} color={colors.textPrimary} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('attendance.nextMonth')}
+            onPress={() => moveMonth(1)}
+            style={attStyles.periodArrow}
+          >
+            <IconChevronRight size={20} color={colors.textPrimary} />
+          </Pressable>
+        </View>
+      </View>
+      <Text style={attStyles.rangeCaption}>
+        {dateLabel(range.fromDate, { day: '2-digit', month: '2-digit', year: 'numeric' })} –{' '}
+        {dateLabel(range.toDate, { day: '2-digit', month: '2-digit', year: 'numeric' })}
+      </Text>
 
-          {showFilters && (
-            <RequestSheet
-              visible
-              variant="compact"
-              title={t('attendance.period')}
-              onClose={() => setShowFilters(false)}
-              footer={
-                <Button secondary label={t('common.done')} onPress={() => setShowFilters(false)} />
+      {showFilters && (
+        <RequestSheet
+          visible
+          variant="compact"
+          title={t('attendance.period')}
+          onClose={() => setShowFilters(false)}
+          footer={
+            <Button secondary label={t('common.done')} onPress={() => setShowFilters(false)} />
+          }
+        >
+          <DateRangeFilter
+            range={range}
+            onChange={(next) => {
+              changeRange(next);
+              setShowFilters(false);
+            }}
+            onValidate={(newRange) => validDates(newRange.fromDate, newRange.toDate)}
+          />
+        </RequestSheet>
+      )}
+
+      {/* Finalized work and overtime totals. */}
+      <QueryState query={summary}>
+        {(s) =>
+          scope.role === 'worker' ? (
+            <WorkerAttendanceSummary summary={s} siteName={scope.siteName} />
+          ) : (
+            <View style={attStyles.summaryCard}>
+              <View style={attStyles.summaryHeading}>
+                <View style={attStyles.summaryIcon}>
+                  <IconClock size={22} color={colors.primary} />
+                </View>
+                <View style={attStyles.headingCopy}>
+                  <Text style={attStyles.summaryCardTitle}>{t('attendance.overview')}</Text>
+                  <Text style={attStyles.summarySubtitle}>{scope.siteName}</Text>
+                </View>
+              </View>
+              <Text style={attStyles.confirmedLabel}>{t('attendance.confirmedHours')}</Text>
+              <Text style={attStyles.confirmedTotal}>{minutes(s.totalMinutes)}</Text>
+              <View style={attStyles.summaryGrid}>
+                <View style={[attStyles.summaryCol, { backgroundColor: colors.primaryLight }]}>
+                  <Text style={attStyles.summaryValueOrange}>{minutes(s.overtimeMinutes)}</Text>
+                  <Text style={attStyles.summaryLabel}>{t('attendance.overtime')}</Text>
+                </View>
+              </View>
+
+              <View style={attStyles.summaryPillsRow}>
+                <View style={[attStyles.miniPill, { backgroundColor: '#EDFAF2' }]}>
+                  <View style={[attStyles.miniDot, { backgroundColor: '#10B981' }]} />
+                  <Text style={[attStyles.miniPillText, { color: '#065F46' }]}>
+                    {t('attendance.presentDaysCount', { count: s.presentDays })}
+                  </Text>
+                </View>
+                <View style={[attStyles.miniPill, { backgroundColor: '#F1F5F9' }]}>
+                  <View style={[attStyles.miniDot, { backgroundColor: '#64748B' }]} />
+                  <Text style={[attStyles.miniPillText, { color: '#475569' }]}>
+                    {t('attendance.absentDaysCount', { count: s.absentDays })}
+                  </Text>
+                </View>
+                <View style={[attStyles.miniPill, { backgroundColor: '#FFF4EE' }]}>
+                  <View style={[attStyles.miniDot, { backgroundColor: '#F66B17' }]} />
+                  <Text style={[attStyles.miniPillText, { color: '#C2410C' }]}>
+                    {t('attendance.reviewDaysCount', { count: s.reviewDays })}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          )
+        }
+      </QueryState>
+
+      {/* Days List & Requests */}
+      <QueryState query={days}>
+        {(data) => (
+          <>
+            <View style={attStyles.listHeading}>
+              <Text style={attStyles.listTitle}>{t('attendance.attendanceHistory')}</Text>
+              <View style={attStyles.countBadge}>
+                <Text style={attStyles.countText}>
+                  {t('attendance.recordCount', { count: data.total })}
+                </Text>
+              </View>
+            </View>
+            {!data.items.length && (
+              <View style={attStyles.emptyState}>
+                <View style={attStyles.emptyIcon}>
+                  <IconClock size={32} color={colors.primary} />
+                </View>
+                <Text style={attStyles.emptyTitle}>{t('attendance.noDaysInRange')}</Text>
+                <Text style={attStyles.emptySubtitle}>{t('attendance.emptyHistoryHint')}</Text>
+              </View>
+            )}
+            {(scope.role !== 'worker' || data.total > pageSize || offset > 0) && (
+              <Pager offset={offset} total={data.total} size={pageSize} onChange={setOffset} />
+            )}
+            <View
+              style={
+                scope.role === 'worker' ? attStyles.workerHistory : attStyles.contractorHistory
               }
             >
-              <DateRangeFilter
-                range={range}
-                onChange={(next) => {
-                  changeRange(next);
-                  setShowFilters(false);
-                }}
-                onValidate={(newRange) => validDates(newRange.fromDate, newRange.toDate)}
-              />
-            </RequestSheet>
-          )}
-
-          {/* Confirmed total with separate overtime and provisional hours. */}
-          <QueryState query={summary}>
-            {(s) =>
-              scope.role === 'worker' ? (
-                <WorkerAttendanceSummary summary={s} siteName={scope.siteName} />
-              ) : (
-                <View style={attStyles.summaryCard}>
-                  <View style={attStyles.summaryHeading}>
-                    <View style={attStyles.summaryIcon}>
-                      <IconClock size={22} color={colors.primary} />
-                    </View>
-                    <View style={attStyles.headingCopy}>
-                      <Text style={attStyles.summaryCardTitle}>{t('attendance.overview')}</Text>
-                      <Text style={attStyles.summarySubtitle}>{scope.siteName}</Text>
-                    </View>
-                  </View>
-                  <Text style={attStyles.confirmedLabel}>{t('attendance.confirmedHours')}</Text>
-                  <Text style={attStyles.confirmedTotal}>{minutes(s.totalMinutes)}</Text>
-                  <View style={attStyles.summaryGrid}>
-                    <View style={[attStyles.summaryCol, { backgroundColor: colors.primaryLight }]}>
-                      <Text style={attStyles.summaryValueOrange}>{minutes(s.overtimeMinutes)}</Text>
-                      <Text style={attStyles.summaryLabel}>{t('attendance.overtime')}</Text>
-                    </View>
-                    <View style={[attStyles.summaryCol, { backgroundColor: '#EFF6FF' }]}>
-                      <Text style={attStyles.summaryValueBlue}>
-                        {minutes(s.provisionalMinutes)}
+              {data.items.map((day, index) =>
+                scope.role === 'worker' ? (
+                  <WorkerAttendanceDay key={day.id} day={day} onPress={() => setDayId(day.id)} />
+                ) : (
+                  <View key={day.id} style={attStyles.dayTimelineRow}>
+                    <View style={attStyles.dayRail}>
+                      <Text style={attStyles.railDay}>{day.workDate.slice(8)}</Text>
+                      <Text style={attStyles.railMonth}>
+                        {dateLabel(day.workDate, { month: 'short' })}
                       </Text>
-                      <Text style={attStyles.summaryLabel}>{t('attendance.provisionalHours')}</Text>
+                      <View style={attStyles.railDot} />
+                      {index < data.items.length - 1 && <View style={attStyles.railLine} />}
                     </View>
-                  </View>
-
-                  <View style={attStyles.summaryPillsRow}>
-                    <View style={[attStyles.miniPill, { backgroundColor: '#EDFAF2' }]}>
-                      <View style={[attStyles.miniDot, { backgroundColor: '#10B981' }]} />
-                      <Text style={[attStyles.miniPillText, { color: '#065F46' }]}>
-                        {t('attendance.presentDaysCount', { count: s.presentDays })}
-                      </Text>
-                    </View>
-                    <View style={[attStyles.miniPill, { backgroundColor: '#F1F5F9' }]}>
-                      <View style={[attStyles.miniDot, { backgroundColor: '#64748B' }]} />
-                      <Text style={[attStyles.miniPillText, { color: '#475569' }]}>
-                        {t('attendance.absentDaysCount', { count: s.absentDays })}
-                      </Text>
-                    </View>
-                    <View style={[attStyles.miniPill, { backgroundColor: '#FFF4EE' }]}>
-                      <View style={[attStyles.miniDot, { backgroundColor: '#F66B17' }]} />
-                      <Text style={[attStyles.miniPillText, { color: '#C2410C' }]}>
-                        {t('attendance.reviewDaysCount', { count: s.reviewDays })}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-              )
-            }
-          </QueryState>
-
-          {/* Days List & Requests */}
-          <QueryState query={days}>
-            {(data) => (
-              <>
-                <View style={attStyles.listHeading}>
-                  <Text style={attStyles.listTitle}>{t('attendance.attendanceHistory')}</Text>
-                  <View style={attStyles.countBadge}>
-                    <Text style={attStyles.countText}>
-                      {t('attendance.recordCount', { count: data.total })}
-                    </Text>
-                  </View>
-                </View>
-                {!data.items.length && (
-                  <View style={attStyles.emptyState}>
-                    <View style={attStyles.emptyIcon}>
-                      <IconClock size={32} color={colors.primary} />
-                    </View>
-                    <Text style={attStyles.emptyTitle}>{t('attendance.noDaysInRange')}</Text>
-                    <Text style={attStyles.emptySubtitle}>{t('attendance.emptyHistoryHint')}</Text>
-                  </View>
-                )}
-                {(scope.role !== 'worker' || data.total > pageSize || offset > 0) && (
-                  <Pager offset={offset} total={data.total} size={pageSize} onChange={setOffset} />
-                )}
-                <View
-                  style={
-                    scope.role === 'worker' ? attStyles.workerHistory : attStyles.contractorHistory
-                  }
-                >
-                  {data.items.map((day, index) =>
-                    scope.role === 'worker' ? (
-                      <WorkerAttendanceDay
-                        key={day.id}
-                        day={day}
-                        onPress={() => setDayId(day.id)}
-                      />
-                    ) : (
-                      <View key={day.id} style={attStyles.dayTimelineRow}>
-                        <View style={attStyles.dayRail}>
-                          <Text style={attStyles.railDay}>{day.workDate.slice(8)}</Text>
-                          <Text style={attStyles.railMonth}>
-                            {dateLabel(day.workDate, { month: 'short' })}
-                          </Text>
-                          <View style={attStyles.railDot} />
-                          {index < data.items.length - 1 && <View style={attStyles.railLine} />}
-                        </View>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`${day.workDate} ${scope.role === 'contractor' ? day.workerName : (day.shiftName ?? t('attendance.shiftNotAssigned'))}`}
-                          style={({ pressed }) => [
-                            attStyles.dayCard,
-                            {
-                              borderLeftColor:
-                                day.status === 'CONFIRMED'
-                                  ? colors.success
-                                  : day.status === 'NEEDS_REVIEW'
-                                    ? colors.warning
-                                    : colors.primary,
-                            },
-                            pressed && attStyles.pressed,
-                          ]}
-                          onPress={() => setDayId(day.id)}
-                        >
-                          <View style={attStyles.dayCardHeader}>
-                            <View style={attStyles.dayInfoCol}>
-                              <View
-                                style={[
-                                  attStyles.dayStatusPill,
-                                  {
-                                    backgroundColor:
-                                      day.status === 'CONFIRMED'
-                                        ? colors.successBg
-                                        : day.status === 'NEEDS_REVIEW'
-                                          ? colors.warningBg
-                                          : colors.primaryLight,
-                                  },
-                                ]}
-                              >
-                                <Text style={attStyles.dayStatusText}>
-                                  {localizedLabel(day.status)}
-                                </Text>
-                              </View>
-                              <Text style={attStyles.dayWorkerName}>
-                                {scope.role === 'contractor'
-                                  ? day.workerName
-                                  : (day.shiftName ?? t('attendance.shiftNotAssigned'))}
-                              </Text>
-                              <View style={attStyles.presenceBadge}>
-                                <View
-                                  style={[
-                                    attStyles.miniDot,
-                                    {
-                                      backgroundColor:
-                                        day.presence === 'INSIDE' ? '#10B981' : '#F66B17',
-                                    },
-                                  ]}
-                                />
-                                <Text
-                                  style={[
-                                    attStyles.presenceText,
-                                    { color: day.presence === 'INSIDE' ? '#065F46' : '#C2410C' },
-                                  ]}
-                                >
-                                  {day.presence === 'INSIDE'
-                                    ? t('attendance.insideSite')
-                                    : t('attendance.outsideSite')}
-                                </Text>
-                              </View>
-                            </View>
-                            <View style={attStyles.dayHoursCol}>
-                              <Text style={attStyles.hoursText}>
-                                {day.confirmedMinutes === null
-                                  ? minutes(day.provisionalMinutes)
-                                  : minutes(day.confirmedMinutes)}
-                              </Text>
-                              <Text style={attStyles.hoursSub}>
-                                {day.confirmedMinutes === null
-                                  ? t('attendance.provisionalHours')
-                                  : t('attendance.confirmedHours')}
-                              </Text>
-                            </View>
-                          </View>
-
-                          <View style={attStyles.cardLocation}>
-                            <IconMapPin size={15} color={colors.textMuted} />
-                            <Text style={attStyles.locationText}>{scope.siteName}</Text>
-                          </View>
-                          {day.startsAt && day.endsAt && (
-                            <Text style={attStyles.locationText}>
-                              {t('attendanceUi.scheduleHours')}{' '}
-                              {new Date(day.startsAt).toLocaleTimeString(uiLocale(), {
-                                timeZone: day.timezone,
-                                hour: '2-digit',
-                                minute: '2-digit',
-                                hour12: false,
-                              })}
-                              {' – '}
-                              {new Date(day.endsAt).toLocaleTimeString(uiLocale(), {
-                                timeZone: day.timezone,
-                                hour: '2-digit',
-                                minute: '2-digit',
-                                hour12: false,
-                              })}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${day.workDate} ${scope.role === 'contractor' ? day.workerName : (day.shiftName ?? t('attendance.shiftNotAssigned'))}`}
+                      style={({ pressed }) => [
+                        attStyles.dayCard,
+                        {
+                          borderLeftColor:
+                            day.status === 'CONFIRMED'
+                              ? colors.success
+                              : day.status === 'NEEDS_REVIEW'
+                                ? colors.warning
+                                : colors.primary,
+                        },
+                        pressed && attStyles.pressed,
+                      ]}
+                      onPress={() => setDayId(day.id)}
+                    >
+                      <View style={attStyles.dayCardHeader}>
+                        <View style={attStyles.dayInfoCol}>
+                          <View
+                            style={[
+                              attStyles.dayStatusPill,
+                              {
+                                backgroundColor:
+                                  day.status === 'CONFIRMED'
+                                    ? colors.successBg
+                                    : day.status === 'NEEDS_REVIEW'
+                                      ? colors.warningBg
+                                      : colors.primaryLight,
+                              },
+                            ]}
+                          >
+                            <Text style={attStyles.dayStatusText}>
+                              {localizedLabel(day.status)}
                             </Text>
-                          )}
-
-                          <AttendanceNotices day={day} />
-
-                          <View style={attStyles.dayCardFooter}>
-                            <Text style={attStyles.dayDetailLink}>{t('attendance.dayDetail')}</Text>
-                            <IconChevronRight size={16} color="#FFFFFF" />
                           </View>
-                        </Pressable>
+                          <Text style={attStyles.dayWorkerName}>
+                            {scope.role === 'contractor'
+                              ? day.workerName
+                              : (day.shiftName ?? t('attendance.shiftNotAssigned'))}
+                          </Text>
+                          <View style={attStyles.presenceBadge}>
+                            <View
+                              style={[
+                                attStyles.miniDot,
+                                {
+                                  backgroundColor:
+                                    day.presence === 'INSIDE' ? '#10B981' : '#F66B17',
+                                },
+                              ]}
+                            />
+                            <Text
+                              style={[
+                                attStyles.presenceText,
+                                { color: day.presence === 'INSIDE' ? '#065F46' : '#C2410C' },
+                              ]}
+                            >
+                              {day.presence === 'INSIDE'
+                                ? t('attendance.insideSite')
+                                : t('attendance.outsideSite')}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={attStyles.dayHoursCol}>
+                          <Text style={attStyles.hoursText}>{attendanceWorkedHours(day)}</Text>
+                          <Text style={attStyles.hoursSub}>{t('attendance.worked')}</Text>
+                        </View>
                       </View>
-                    ),
-                  )}
-                </View>
 
-                {scope.role !== 'worker' && (
-                  <View style={attStyles.secondaryCard}>
-                    <Text style={attStyles.listTitle}>{t('attendance.requestsInRange')}</Text>
-                    {!data.requests.length && <Hint>{t('attendance.noRequests')}</Hint>}
-                    {data.requests.map((r) => (
-                      <Body key={r.id}>
-                        {r.kind === 'LEAVE' ? t('attendance.leave') : t('attendance.overtime')} ·{' '}
-                        {displayTime(r.startsAt)}–{displayTime(r.endsAt)} ·{' '}
-                        {localizedLabel(r.status)}
-                        {r.reviewNote ? ` · ${r.reviewNote}` : ''}
-                      </Body>
-                    ))}
+                      <View style={attStyles.cardLocation}>
+                        <IconMapPin size={15} color={colors.textMuted} />
+                        <Text style={attStyles.locationText}>{scope.siteName}</Text>
+                      </View>
+                      {day.startsAt && day.endsAt && (
+                        <Text style={attStyles.locationText}>
+                          {t('attendanceUi.scheduleHours')}{' '}
+                          {new Date(day.startsAt).toLocaleTimeString(uiLocale(), {
+                            timeZone: day.timezone,
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            hour12: false,
+                          })}
+                          {' – '}
+                          {new Date(day.endsAt).toLocaleTimeString(uiLocale(), {
+                            timeZone: day.timezone,
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            hour12: false,
+                          })}
+                        </Text>
+                      )}
+
+                      <AttendanceNotices day={day} />
+
+                      <View style={attStyles.dayCardFooter}>
+                        <Text style={attStyles.dayDetailLink}>{t('attendance.dayDetail')}</Text>
+                        <IconChevronRight size={16} color="#FFFFFF" />
+                      </View>
+                    </Pressable>
                   </View>
-                )}
-              </>
-            )}
-          </QueryState>
-
-          {/* Report & Timesheets */}
-          <Disclosure
-            title={t('attendanceUi.moreReports')}
-            collapsible={scope.role === 'worker'}
-            initiallyOpen={scope.role !== 'worker'}
-          >
-            <AttendanceReport
-              key={`${range.fromDate}:${range.toDate}`}
-              fromDate={range.fromDate}
-              toDate={range.toDate}
-              onDay={setDayId}
-            />
-
-            <QueryState query={timesheets}>
-              {(data) => (
-                <View style={attStyles.secondaryCard}>
-                  <Text style={attStyles.listTitle}>{t('attendance.confirmedTimesheet')}</Text>
-                  {!data.items.length && <Hint>{t('attendance.noConfirmedHours')}</Hint>}
-                  {data.items.map((w) => (
-                    <Body key={w.workerId}>
-                      {w.workerName} · {w.confirmedDays} {tr('attendance.daysSeparator')}{' '}
-                      {minutes(w.totalMinutes)}
-                    </Body>
-                  ))}
-                </View>
+                ),
               )}
-            </QueryState>
-          </Disclosure>
+            </View>
+
+            {scope.role !== 'worker' && (
+              <View style={attStyles.secondaryCard}>
+                <Text style={attStyles.listTitle}>{t('attendance.requestsInRange')}</Text>
+                {!data.requests.length && <Hint>{t('attendance.noRequests')}</Hint>}
+                {data.requests.map((r) => (
+                  <Body key={r.id}>
+                    {r.kind === 'LEAVE' ? t('attendance.leave') : t('attendance.overtime')} ·{' '}
+                    {displayTime(r.startsAt)}–{displayTime(r.endsAt)} · {localizedLabel(r.status)}
+                    {r.reviewNote ? ` · ${r.reviewNote}` : ''}
+                  </Body>
+                ))}
+              </View>
+            )}
+          </>
+        )}
+      </QueryState>
+
+      {/* Report & Timesheets */}
+      <Disclosure
+        title={t('attendanceUi.moreReports')}
+        collapsible={scope.role === 'worker'}
+        initiallyOpen={scope.role !== 'worker'}
+      >
+        <AttendanceReport
+          key={`${range.fromDate}:${range.toDate}`}
+          fromDate={range.fromDate}
+          toDate={range.toDate}
+          onDay={setDayId}
+        />
+
+        <QueryState query={timesheets}>
+          {(data) => (
+            <View style={attStyles.secondaryCard}>
+              <Text style={attStyles.listTitle}>{t('attendance.confirmedTimesheet')}</Text>
+              {!data.items.length && <Hint>{t('attendance.noConfirmedHours')}</Hint>}
+              {data.items.map((w) => (
+                <Body key={w.workerId}>
+                  {w.workerName} · {w.confirmedDays} {tr('attendance.daysSeparator')}{' '}
+                  {minutes(w.totalMinutes)}
+                </Body>
+              ))}
+            </View>
+          )}
+        </QueryState>
+      </Disclosure>
 
       {/* Slide-up Modal: Gửi yêu cầu nghỉ / tăng ca */}
       <TimeRequestModal

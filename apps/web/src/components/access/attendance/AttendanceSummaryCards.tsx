@@ -76,11 +76,6 @@ export function AttendanceSummaryCards({
           <p className="text-3xl font-black text-[#071A2B] tabular-nums leading-none">
             {attendanceHours(totalMinutes)}
           </p>
-          {summary.provisionalMinutes > 0 && (
-            <p className="text-xs text-amber-600 font-medium mt-2">
-              + {attendanceHours(summary.provisionalMinutes)} {tr('attendance_report.provisional')}
-            </p>
-          )}
         </div>
       </div>
 

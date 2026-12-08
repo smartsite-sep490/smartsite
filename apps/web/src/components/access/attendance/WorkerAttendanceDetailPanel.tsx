@@ -256,12 +256,6 @@ export function WorkerAttendanceDetailPanel({
                   <p className="text-2xl font-black text-[#071A2B] mt-1 tabular-nums">
                     {attendanceHours(worker.totalMinutes)}
                   </p>
-                  {worker.provisionalMinutes > 0 && (
-                    <p className="text-[11px] text-amber-600 font-medium mt-1">
-                      + {attendanceHours(worker.provisionalMinutes)}{' '}
-                      {tr('attendance_report.provisional')}
-                    </p>
-                  )}
                 </div>
               </div>
 
@@ -347,7 +341,6 @@ export function WorkerAttendanceDetailPanel({
                       <th className="p-3.5">{tr('attendance_report.check_in')}</th>
                       <th className="p-3.5">{tr('attendance_report.check_out')}</th>
                       <th className="p-3.5">{tr('attendance_report.working_hours')}</th>
-                      <th className="p-3.5">{tr('attendance_report.regular')}</th>
                       <th className="p-3.5">{tr('attendance_report.overtime')}</th>
                       <th className="p-3.5">{tr('attendance_report.status')}</th>
                       <th className="p-3.5 pr-6 text-right">{tr('attendance_report.sessions')}</th>
@@ -359,15 +352,6 @@ export function WorkerAttendanceDetailPanel({
                       .map((day) => {
                         const isOff = day.status === 'OFF';
                         const isExpanded = expandedDayId === day.attendanceDayId;
-                        const detail = isExpanded ? dayDetailQuery.data?.day : undefined;
-                        const workingMinutes = detail
-                          ? (detail.confirmedMinutes ?? detail.provisionalMinutes)
-                          : day.hoursStatus === 'CONFIRMED'
-                            ? day.totalMinutes
-                            : day.provisionalMinutes;
-                        const workingProvisional = detail
-                          ? detail.confirmedMinutes == null
-                          : day.hoursStatus !== 'CONFIRMED';
                         const shiftName = day.shifts[0]?.name ?? (isOff ? tr('labels.OFF') : '—');
 
                         return (
@@ -392,15 +376,19 @@ export function WorkerAttendanceDetailPanel({
                             <td className="p-3.5 tabular-nums text-slate-700 whitespace-nowrap">
                               {formatShortTime(day.lastCheckOutAt)}
                             </td>
-                            <td className="p-3.5 tabular-nums font-bold text-[#071A2B] whitespace-nowrap">
-                              {attendanceHours(workingMinutes)}
-                              {workingProvisional && workingMinutes > 0 ? '*' : ''}
+                            <td className="p-3.5 tabular-nums text-slate-600 whitespace-nowrap">
+                              {day.hoursStatus === 'IN_PROGRESS'
+                                ? tr('attendance_report.not_ended')
+                                : day.hoursStatus === 'PENDING' || day.hoursStatus === 'PROVISIONAL'
+                                  ? tr('attendance_report.pending_hours')
+                                  : attendanceHours(day.regularMinutes)}
                             </td>
                             <td className="p-3.5 tabular-nums text-slate-600 whitespace-nowrap">
-                              {attendanceHours(day.regularMinutes)}
-                            </td>
-                            <td className="p-3.5 tabular-nums text-slate-600 whitespace-nowrap">
-                              {attendanceHours(day.overtimeMinutes)}
+                              {day.hoursStatus === 'IN_PROGRESS' ||
+                              day.hoursStatus === 'PENDING' ||
+                              day.hoursStatus === 'PROVISIONAL'
+                                ? '—'
+                                : attendanceHours(day.overtimeMinutes)}
                             </td>
                             <td className="p-3.5 whitespace-nowrap">
                               <AttendanceStatusBadge status={day.status} />
@@ -469,14 +457,6 @@ export function WorkerAttendanceDetailPanel({
                     </p>
                     <p className="text-lg font-bold text-emerald-700 tabular-nums mt-1">
                       {attendanceHours(worker.totalMinutes)}
-                    </p>
-                  </div>
-                  <div className="p-4 rounded-xl border border-slate-100 bg-slate-50/70">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      {tr('attendance_report.provisional')}
-                    </p>
-                    <p className="text-lg font-bold text-amber-700 tabular-nums mt-1">
-                      {attendanceHours(worker.provisionalMinutes)}
                     </p>
                   </div>
                 </div>
@@ -558,10 +538,13 @@ export function WorkerAttendanceDetailPanel({
                           {tr('attendance_report.working_hours')}
                         </span>
                         <span className="font-semibold tabular-nums text-emerald-700">
-                          {attendanceHours(
-                            dayDetailQuery.data.day.confirmedMinutes ??
-                              dayDetailQuery.data.day.provisionalMinutes,
-                          )}
+                          {dayDetailQuery.data.day.confirmedMinutes !== null
+                            ? attendanceHours(dayDetailQuery.data.day.confirmedMinutes)
+                            : tr(
+                                dayDetailQuery.data.day.status === 'IN_PROGRESS'
+                                  ? 'attendance_report.not_ended'
+                                  : 'attendance_report.pending_hours',
+                              )}
                         </span>
                       </div>
                     </div>

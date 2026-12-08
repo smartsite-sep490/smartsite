@@ -412,7 +412,7 @@ test('MF03: interval totals, missing checkout, notifications, approvals, scope a
     );
     await Promise.all([1, 2].map(() => reconciliation.runDue(at('17:05'))));
     day = await dataSource.getRepository(AttendanceDayEntity).findOneByOrFail({ id: day.id });
-    assert.equal(day.provisionalMinutes, 435);
+    assert.equal(day.provisionalMinutes, 0);
     assert.equal(day.confirmedMinutes, null);
     assert.equal(
       await dataSource
@@ -477,6 +477,13 @@ test('MF03: interval totals, missing checkout, notifications, approvals, scope a
     await days.request(workerActor, siteId, request);
     t.mock.timers.setTime(originalRequestClock);
     await days.request(workerActor, siteId, request);
+    const leaveReview = await days.timeRequests(repActor, siteId, {
+      kind: 'LEAVE',
+      requestId: request.requestId,
+    });
+    assert.equal(leaveReview.items[0]?.assignedShift?.timezone, 'Asia/Ho_Chi_Minh');
+    assert.equal(leaveReview.items[0]?.assignedShift?.startsAt, at('08:00').toISOString());
+    assert.equal(leaveReview.items[0]?.assignedShift?.endsAt, at('17:00').toISOString());
     const requestNotice = await dataSource.getRepository(UserNotificationEntity).findOneByOrFail({
       requestId: request.requestId,
       event: 'TIME_REQUESTED',
@@ -579,6 +586,17 @@ test('MF03: interval totals, missing checkout, notifications, approvals, scope a
       endsAt: futureEnd.toISOString(),
     };
     await days.request(workerActor, siteId, overtime);
+    const overtimeReview = await days.timeRequests(repActor, siteId, {
+      kind: 'OVERTIME',
+      requestId: overtime.requestId,
+    });
+    assert.deepEqual(overtimeReview.items[0]?.assignedShift, {
+      name: futureShift.name,
+      startsAt: futureShift.startsAt.toISOString(),
+      endsAt: futureShift.endsAt.toISOString(),
+      timezone: 'UTC',
+    });
+    assert.equal(overtimeReview.items[0]?.reason, overtime.reason);
     const changedOvertime = {
       ...overtime,
       requestId: randomUUID(),
@@ -624,11 +642,8 @@ test('MF03: interval totals, missing checkout, notifications, approvals, scope a
       .findOneByOrFail({ siteId, workerId, workDate: futureSchedule.workDate });
     assert.equal(futureDay.regularMinutes, 120);
     assert.equal(futureDay.overtimeMinutes, 30);
-    assert.equal(futureDay.status, 'NEEDS_REVIEW');
-    await days.acknowledge(repActor, siteId, futureDay.id, {
-      expectedVersion: futureDay.version,
-      reviewNote: 'Verified early overtime departure',
-    });
+    assert.equal(futureDay.status, 'CONFIRMED');
+    assert.equal(futureDay.reviewedBy, null);
     assert.equal((await days.detail(workerActor, siteId, futureDay.id)).day.confirmedMinutes, 150);
     assert.equal((await days.timesheets(workerActor, siteId, {})).items[0]?.totalMinutes, 465);
     const unassignedIn = new Date(+futureEnd + 86400000);
@@ -1202,7 +1217,9 @@ test('MF03: interval totals, missing checkout, notifications, approvals, scope a
             const provisional = await dataSource
               .getRepository(AttendanceDayEntity)
               .findOneByOrFail({ id: openDay.id });
-            assert.equal(provisional.provisionalMinutes, 240);
+            assert.equal(provisional.provisionalMinutes, 0);
+            assert.equal(provisional.regularMinutes, 0);
+            assert.equal(provisional.overtimeMinutes, 0);
             assert.equal(provisional.confirmedMinutes, null);
           }
           await passage('OUT', new Date(`${workDate}T${exit}:00+07:00`), 'QR');
@@ -1211,7 +1228,7 @@ test('MF03: interval totals, missing checkout, notifications, approvals, scope a
           .getRepository(AttendanceDayEntity)
           .findOneByOrFail({ siteId, workerId, workDate });
         assert.equal(result.confirmedMinutes, expected);
-        assert.equal(result.provisionalMinutes, expected);
+        assert.equal(result.provisionalMinutes, 0);
         assert.equal(result.breakStartsAt?.toISOString(), `${workDate}T05:00:00.000Z`);
         assert.equal(result.breakEndsAt?.toISOString(), `${workDate}T06:00:00.000Z`);
         const report = await days.timesheets(workerActor, siteId, {
@@ -1411,8 +1428,7 @@ test('MF03: interval totals, missing checkout, notifications, approvals, scope a
         assert.equal((await notices('MAX_EXITS_EXCEEDED')).length, 2);
         assert.equal((await notices('EXIT_DURATION_EXCEEDED')).length, 2);
 
-        // An informational exit violation must not prevent the existing
-        // representative review of a final early departure.
+        // Deterministic early-departure deductions must not require manual review.
         const nextDate = '2026-11-21';
         const nextAt = (value: string) => new Date(`${nextDate}T${value}:00+07:00`);
         await dataSource.getRepository(WorkerScheduleEntity).save({
@@ -1435,12 +1451,14 @@ test('MF03: interval totals, missing checkout, notifications, approvals, scope a
         const earlyDay = await dataSource.transaction((manager) =>
           reconciliation.refresh(manager, earlySeed.id),
         );
-        assert.equal(earlyDay.confirmedMinutes, null);
+        assert.equal(earlyDay.confirmedMinutes, 455);
+        assert.equal(earlyDay.status, 'CONFIRMED');
+        assert.equal(earlyDay.reviewedBy, null);
         assert.deepEqual(earlyDay.anomalies, ['EARLY_CHECKOUT', 'EXIT_DURATION_EXCEEDED']);
-        await days.acknowledge(repActor, siteId, earlyDay.id, {
-          expectedVersion: earlyDay.version,
-          reviewNote: 'Verified final early departure',
-        });
+        assert.equal(
+          (await days.detail(repActor, siteId, earlyDay.id)).canAcknowledgeEarlyCheckout,
+          false,
+        );
         assert.equal(
           (await days.detail(workerActor, siteId, earlyDay.id)).day.confirmedMinutes,
           455,
@@ -1736,6 +1754,15 @@ test('MF03: interval totals, missing checkout, notifications, approvals, scope a
             1,
           );
           await passage('OUT', new Date(date + 'T13:05:00+07:00'));
+          const unfinished = await dataSource
+            .getRepository(AttendanceDayEntity)
+            .findOneByOrFail({ id: openDay.id });
+          assert.equal(unfinished.regularMinutes, 0);
+          assert.equal(unfinished.provisionalMinutes, 0);
+          assert.equal(unfinished.confirmedMinutes, null);
+          await dataSource.transaction((manager) =>
+            reconciliation.refresh(manager, openDay.id, unfinished.endsAt!),
+          );
           assert.equal(
             (
               await dataSource

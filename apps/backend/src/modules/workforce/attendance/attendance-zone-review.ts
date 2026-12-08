@@ -15,6 +15,7 @@ import {
 export const ZONE_HOURS_REVIEW_ACTION = 'ATTENDANCE_ZONE_HOURS_CONFIRMED';
 const reviewableIssues = new Set([
   'ZONE_ATTENDANCE_PENDING',
+  'ZONE_ATTENDANCE_ABSENT',
   'ZONE_ATTENDANCE_REVIEW_CONFLICT',
   'EARLY_CHECKOUT',
   'EXIT_DURATION_EXCEEDED',
@@ -29,10 +30,13 @@ export async function attendanceZoneReviewContext(
 ) {
   const requirement = day.zoneAttendanceRequirement;
   if (!day.scheduleId || !day.startsAt || !day.endsAt || !requirement?.required) return null;
-  const record = await manager
-    .getRepository(TeamAttendanceEntity)
-    .findOneBy({ scheduleId: day.scheduleId });
-  if (record && !day.zoneAttendanceReviewAuditId) return null;
+  const record = await manager.getRepository(TeamAttendanceEntity).findOne({
+    where: { scheduleId: day.scheduleId },
+    ...(manager.queryRunner?.isTransactionActive
+      ? { lock: { mode: 'pessimistic_read' as const } }
+      : {}),
+  });
+  if (record && record.status !== 'ABSENT' && !day.zoneAttendanceReviewAuditId) return null;
   const [schedule, sessions, overtime, leaves, decision] = await Promise.all([
     manager
       .getRepository(WorkerScheduleEntity)
@@ -156,6 +160,18 @@ export async function attendanceZoneReviewContext(
       );
     });
   const evidence = {
+    ...(record?.status === 'ABSENT'
+      ? {
+          teamAttendance: {
+            scheduleId: record.scheduleId,
+            version: record.version,
+            status: record.status,
+            teamId: record.teamId,
+            membershipId: record.membershipId,
+            zoneId: record.zoneId,
+          },
+        }
+      : {}),
     dayId: day.id,
     siteId: day.siteId,
     workerId: day.workerId,
@@ -214,7 +230,11 @@ export async function attendanceZoneReviewContext(
     schedule.workDate === day.workDate &&
     !!requirement.teamId &&
     !!requirement.zoneId &&
-    !!requirement.membershipId;
+    !!requirement.membershipId &&
+    (!record ||
+      (record.teamId === requirement.teamId &&
+        record.membershipId === requirement.membershipId &&
+        record.zoneId === requirement.zoneId));
   const validDecision =
     !!decision &&
     decision.changes?.evidenceHash === evidenceHash &&
@@ -232,11 +252,9 @@ export async function attendanceZoneReviewContext(
     gateInCount,
     gateOutCount,
     sessionCount: working.length,
-    resolved: !record && matches && complete && validDecision,
+    resolved: (!record || record.status === 'ABSENT') && matches && complete && validDecision,
     conflicted:
-      !!decision &&
-      record?.status !== 'PRESENT' &&
-      (!validDecision || !complete || record?.status === 'ABSENT'),
+      !!decision && record?.status !== 'PRESENT' && (!validDecision || !complete || !matches),
   };
 }
 
@@ -247,13 +265,15 @@ export function canConfirmZoneHours(
 ) {
   return (
     !!context &&
-    !context.record &&
+    (!context.record || context.record.status === 'ABSENT') &&
     context.matches &&
     context.complete &&
     !context.resolved &&
     now >= context.requiredEnd &&
     day.status === 'NEEDS_REVIEW' &&
-    day.anomalies.includes('ZONE_ATTENDANCE_PENDING') &&
+    day.anomalies.some(
+      (issue) => issue === 'ZONE_ATTENDANCE_PENDING' || issue === 'ZONE_ATTENDANCE_ABSENT',
+    ) &&
     day.anomalies.every((issue) => reviewableIssues.has(issue))
   );
 }

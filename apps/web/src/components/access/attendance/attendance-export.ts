@@ -38,11 +38,6 @@ export async function createAttendanceExport(
     t(format === 'csv' ? 'attendance_export.total_minutes' : 'attendance_export.total_hours'),
     t(format === 'csv' ? 'attendance_export.regular_minutes' : 'attendance_export.regular_hours'),
     t(format === 'csv' ? 'attendance_export.overtime_minutes' : 'attendance_export.overtime_hours'),
-    t(
-      format === 'csv'
-        ? 'attendance_export.provisional_minutes'
-        : 'attendance_export.provisional_hours',
-    ),
     t('attendance_export.days_present'),
     t('attendance_export.days_required'),
     t('attendance_export.attendance_rate'),
@@ -63,7 +58,6 @@ export async function createAttendanceExport(
     time(worker.totalMinutes),
     time(worker.regularMinutes),
     time(worker.overtimeMinutes),
-    time(worker.provisionalMinutes),
     worker.presentDays,
     worker.requiredDays,
     worker.attendanceRate === null
@@ -115,7 +109,7 @@ export async function createAttendanceExport(
     signal?.throwIfAborted();
     const workbook = new Workbook();
     const sheet = workbook.addWorksheet(t('attendance_report.title'));
-    sheet.columns = [18, 36, 22, 22, 22, 22, 22, 18, 18, 22].map((width) => ({ width }));
+    sheet.columns = [18, 36, 22, 22, 22, 22, 18, 18, 22].map((width) => ({ width }));
     sheet.getColumn(2).alignment = { wrapText: true };
     for (const [label, value] of metadata) {
       const row = sheet.addRow([label, value]);
@@ -127,8 +121,8 @@ export async function createAttendanceExport(
     header.alignment = { wrapText: true };
     sheet.views = [{ state: 'frozen', ySplit: header.number }];
     sheet.addRows(rows);
-    for (const column of [4, 5, 6, 7]) sheet.getColumn(column).numFmt = '[h]:mm';
-    sheet.getColumn(10).numFmt = '0.00%';
+    for (const column of [4, 5, 6]) sheet.getColumn(column).numFmt = '[h]:mm';
+    sheet.getColumn(9).numFmt = '0.00%';
     sheet.autoFilter = {
       from: { row: header.number, column: 1 },
       to: { row: sheet.rowCount, column: headers.length },

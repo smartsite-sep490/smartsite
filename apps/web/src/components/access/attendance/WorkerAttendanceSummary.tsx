@@ -1,5 +1,5 @@
 import { useManagementClient } from '../../../features/auth/auth-session';
-import { translate as tr } from '../../../i18n';
+import { translate as tr, uiLocale } from '../../../i18n';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useState } from 'react';
 import { teamText } from '../../team-attendance/team-attendance-copy';
@@ -21,6 +21,18 @@ import {
   attendanceTime,
   formatWorkDate,
 } from './attendance-display';
+
+function clockTime(value: string | null | undefined, timezone: string, seconds = false) {
+  return value
+    ? new Intl.DateTimeFormat(uiLocale(), {
+        timeZone: timezone,
+        hour: '2-digit',
+        minute: '2-digit',
+        ...(seconds ? { second: '2-digit' as const } : {}),
+        hourCycle: 'h23',
+      }).format(new Date(value))
+    : '—';
+}
 
 export function WorkerAttendanceSummary({
   apiUrl,
@@ -137,7 +149,7 @@ export function WorkerAttendanceSummary({
       iconBg: 'bg-orange-50 text-[#F66B17] border border-orange-100/60',
       query: current,
       value: attendanceHours(
-        current.data?.items.reduce((n, d) => n + d.provisionalMinutes, 0) ?? 0,
+        current.data?.items.reduce((n, d) => n + (d.confirmedMinutes ?? 0), 0) ?? 0,
       ),
     },
     {
@@ -197,6 +209,7 @@ export function WorkerAttendanceSummary({
     );
 
   const sessions = detail.data?.sessions ?? [];
+  const day = detail.data?.day;
 
   return (
     <div className="space-y-4">
@@ -252,6 +265,7 @@ export function WorkerAttendanceSummary({
       <section className="rounded-2xl border border-slate-200/80 bg-white shadow-xs overflow-hidden transition-all">
         <button
           type="button"
+          aria-expanded={isExpanded}
           className="w-full flex items-center justify-between p-4 sm:p-5 text-left group hover:bg-slate-50/50 transition-colors cursor-pointer"
           onClick={() => setIsExpanded(!isExpanded)}
         >
@@ -335,10 +349,8 @@ export function WorkerAttendanceSummary({
                     >
                       {todayShifts.map((d) => (
                         <option key={d.id} value={d.id}>
-                          {d.shiftName ?? tr('common.shift')} ·{' '}
-                          {attendanceTime(d.startsAt, d.timezone)} →{' '}
-                          {attendanceTime(d.endsAt, d.timezone)} ·{' '}
-                          {attendanceHours(d.provisionalMinutes)}
+                          {d.shiftName ?? tr('common.shift')} · {clockTime(d.startsAt, d.timezone)}{' '}
+                          – {clockTime(d.endsAt, d.timezone)}
                         </option>
                       ))}
                     </select>
@@ -348,17 +360,68 @@ export function WorkerAttendanceSummary({
                   issues={detail.data?.day.anomalies ?? []}
                   siteId={siteId}
                 />
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 bg-slate-50/80 px-3.5 py-2 rounded-xl border border-slate-100">
-                  <span>
-                    {detail.data?.day.shiftName ??
-                      tr('worker_attendance_summary.no_shift_linked_to_this_attendance_day')}
-                  </span>
-                  {detail.data?.day.startsAt && (
-                    <span className="text-slate-400">
-                      · {attendanceTime(detail.data.day.startsAt, detail.data.day.timezone)} →{' '}
-                      {attendanceTime(detail.data.day.endsAt, detail.data.day.timezone)}
-                    </span>
-                  )}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-medium text-slate-500">
+                        {tr('attendance_today.assigned_shift')}
+                      </p>
+                      <h4 className="mt-1 text-base font-bold text-[#071A2B]">
+                        {day?.shiftName ??
+                          tr('worker_attendance_summary.no_shift_linked_to_this_attendance_day')}
+                      </h4>
+                    </div>
+                    {day?.status && (
+                      <span
+                        className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${day.status === 'CONFIRMED' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : day.status === 'IN_PROGRESS' ? 'border-blue-200 bg-blue-50 text-blue-700' : 'border-amber-200 bg-amber-50 text-amber-800'}`}
+                      >
+                        {attendanceLabel(day.status)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-4 grid gap-4 border-t border-slate-200/80 pt-4 sm:grid-cols-2">
+                    <div>
+                      <p className="text-xs text-slate-500">
+                        {tr('attendance_today.scheduled_hours')}
+                      </p>
+                      <p className="mt-1 text-xl font-bold tabular-nums text-[#071A2B]">
+                        {clockTime(day?.startsAt, day?.timezone ?? timezone)}{' '}
+                        <span className="text-slate-400">–</span>{' '}
+                        {clockTime(day?.endsAt, day?.timezone ?? timezone)}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {day?.startsAt &&
+                        day.endsAt &&
+                        attendanceDate(new Date(day.startsAt), day.timezone) !==
+                          attendanceDate(new Date(day.endsAt), day.timezone)
+                          ? `${formatWorkDate(attendanceDate(new Date(day.startsAt), day.timezone))} → ${formatWorkDate(attendanceDate(new Date(day.endsAt), day.timezone))}`
+                          : formatWorkDate(day?.workDate)}
+                      </p>
+                    </div>
+                    <div className="sm:border-l sm:border-slate-200/80 sm:pl-5">
+                      <p className="text-xs text-slate-500">
+                        {tr('attendance_report.working_hours')}
+                      </p>
+                      <p className="mt-1 text-xl font-bold text-[#071A2B]">
+                        {day?.confirmedMinutes != null
+                          ? attendanceHours(day.confirmedMinutes)
+                          : tr(
+                              day?.status === 'IN_PROGRESS'
+                                ? 'attendance_report.not_ended'
+                                : 'attendance_report.pending_hours',
+                            )}
+                      </p>
+                      {day?.confirmedMinutes == null && (
+                        <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-500">
+                          {tr(
+                            day?.status === 'IN_PROGRESS'
+                              ? 'attendance_today.hours_hint'
+                              : 'attendance_today.review_hint',
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
                 {!sessions.length && (
@@ -367,18 +430,28 @@ export function WorkerAttendanceSummary({
                   </p>
                 )}
 
-                <div className="divide-y divide-slate-100 rounded-xl border border-slate-100 overflow-hidden">
-                  {sessions.map((s) => {
+                <div className="space-y-3">
+                  {!!sessions.length && (
+                    <h4 className="text-xs font-semibold text-slate-600">
+                      {tr('attendance_today.actual_passages')}
+                    </h4>
+                  )}
+                  {sessions.map((s, index) => {
                     const duplicate =
                       s.status === 'IGNORED' || (s.status === 'NEEDS_REVIEW' && !s.effectiveInAt);
                     const tz = detail.data!.day.timezone;
                     return (
                       <div
                         key={s.id}
-                        className="p-3.5 space-y-1.5 text-xs bg-white hover:bg-slate-50/50 transition-colors"
+                        className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
                       >
                         <div className="flex items-center justify-between">
-                          <span className="font-semibold text-[#071A2B]">
+                          <span className="font-semibold text-slate-500">
+                            {tr('attendance_today.interval', { number: index + 1 })}
+                          </span>
+                          <span
+                            className={`font-semibold ${duplicate ? 'text-slate-500' : s.effectiveInAt && s.effectiveOutAt ? 'text-emerald-700' : 'text-amber-700'}`}
+                          >
                             {attendanceLabel(s.status)}
                           </span>
                         </div>
@@ -390,15 +463,36 @@ export function WorkerAttendanceSummary({
                             )}
                           </p>
                         ) : (
-                          <p className="text-slate-600 font-medium">
-                            {s.effectiveInAt
-                              ? attendanceTime(s.effectiveInAt, tz, true)
-                              : tr('common.missing_check_in')}{' '}
-                            →{' '}
-                            {s.effectiveOutAt
-                              ? attendanceTime(s.effectiveOutAt, tz, true)
-                              : tr('common.open_session')}
-                          </p>
+                          <dl className="grid grid-cols-2 gap-4 border-t border-slate-100 pt-3">
+                            <div>
+                              <dt className="text-slate-500">{tr('attendance_report.check_in')}</dt>
+                              <dd className="mt-1 text-lg font-bold tabular-nums text-[#071A2B]">
+                                {s.effectiveInAt ? clockTime(s.effectiveInAt, tz, true) : '—'}
+                              </dd>
+                              <dd className="mt-1 text-slate-500">
+                                {s.effectiveInAt
+                                  ? formatWorkDate(attendanceDate(new Date(s.effectiveInAt), tz))
+                                  : tr('common.missing_check_in')}
+                              </dd>
+                            </div>
+                            <div className="border-l border-slate-100 pl-4">
+                              <dt className="text-slate-500">
+                                {tr('attendance_report.check_out')}
+                              </dt>
+                              <dd className="mt-1 text-lg font-bold tabular-nums text-[#071A2B]">
+                                {s.effectiveOutAt ? clockTime(s.effectiveOutAt, tz, true) : '—'}
+                              </dd>
+                              <dd className="mt-1 text-slate-500">
+                                {s.effectiveOutAt
+                                  ? formatWorkDate(attendanceDate(new Date(s.effectiveOutAt), tz))
+                                  : tr(
+                                      s.status === 'MISSING_OUT'
+                                        ? 'common.missing_check_out'
+                                        : 'attendance_today.no_checkout',
+                                    )}
+                              </dd>
+                            </div>
+                          </dl>
                         )}
                         {s.status === 'MISSING_IN' && (
                           <p className="text-amber-700 font-medium">

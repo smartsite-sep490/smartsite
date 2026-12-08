@@ -846,9 +846,9 @@ export class AttendanceReconciliationService implements OnModuleInit, OnModuleDe
         overtimeWindows,
         now,
       });
-      day.regularMinutes = calcResult.regularMinutes;
-      day.overtimeMinutes = calcResult.overtimeMinutes;
-      day.provisionalMinutes = calcResult.provisionalMinutes;
+      day.regularMinutes = +now >= end ? calcResult.regularMinutes : 0;
+      day.overtimeMinutes = +now >= end ? calcResult.overtimeMinutes : 0;
+      day.provisionalMinutes = 0;
       day.exitCount = calcResult.exitCount;
       day.deductedMinutes = calcResult.deductedMinutes;
       violations = calcResult.violations;
@@ -930,7 +930,9 @@ export class AttendanceReconciliationService implements OnModuleInit, OnModuleDe
     if (violations.includes('MAX_EXITS_EXCEEDED')) anomalies.push('MAX_EXITS_EXCEEDED');
     const zoneIssue = await attendanceZoneIssue(manager, day, now);
     const zoneReview =
-      zoneIssue === 'ZONE_ATTENDANCE_PENDING' || day.zoneAttendanceReviewAuditId
+      zoneIssue === 'ZONE_ATTENDANCE_PENDING' ||
+      zoneIssue === 'ZONE_ATTENDANCE_ABSENT' ||
+      day.zoneAttendanceReviewAuditId
         ? await attendanceZoneReviewContext(manager, day, now)
         : null;
     const gateReview =
@@ -945,7 +947,10 @@ export class AttendanceReconciliationService implements OnModuleInit, OnModuleDe
       !fullLeave &&
       zoneIssue &&
       !(absent && zoneIssue === 'ZONE_ATTENDANCE_ABSENT') &&
-      !(zoneReview?.resolved && zoneIssue === 'ZONE_ATTENDANCE_PENDING') &&
+      !(
+        zoneReview?.resolved &&
+        (zoneIssue === 'ZONE_ATTENDANCE_PENDING' || zoneIssue === 'ZONE_ATTENDANCE_ABSENT')
+      ) &&
       !(
         absent &&
         gateReview?.resolved &&
@@ -962,11 +967,9 @@ export class AttendanceReconciliationService implements OnModuleInit, OnModuleDe
     }
     day.anomalies = anomalies;
     // Exit violations already have a deterministic deduction and notification.
-    // Preserve review requirements for missing evidence and final early departure.
+    // Preserve review requirements for missing evidence; early departure is deducted automatically.
     const nonBlocking = (a: string) =>
-      a === 'EXIT_DURATION_EXCEEDED' ||
-      a === 'MAX_EXITS_EXCEEDED' ||
-      (a === 'EARLY_CHECKOUT' && (Boolean(day.reviewedBy) || Boolean(zoneReview?.resolved)));
+      a === 'EXIT_DURATION_EXCEEDED' || a === 'MAX_EXITS_EXCEEDED' || a === 'EARLY_CHECKOUT';
     const blocking = anomalies.filter((a) => !nonBlocking(a));
     day.status = blocking.length
       ? 'NEEDS_REVIEW'
@@ -1035,7 +1038,7 @@ export class AttendanceReconciliationService implements OnModuleInit, OnModuleDe
         worker,
         notificationId,
         'ZONE_REVIEW_REQUIRED',
-        `Worker ${worker.displayName} (${worker.externalId}) ${zoneReview!.gateInCount > 0 && zoneReview!.gateOutCount > 0 ? 'has complete Gate IN/OUT' : 'has approved attendance intervals'} on ${day.workDate}, but no team leader roll call was recorded. The Contractor Representative must review the evidence and confirm working hours.`,
+        `Worker ${worker.displayName} (${worker.externalId}) ${zoneReview!.gateInCount > 0 && zoneReview!.gateOutCount > 0 ? 'has complete Gate IN/OUT' : 'has approved attendance intervals'} on ${day.workDate}, but team leader roll call requires reconciliation. The Contractor Representative must review the evidence and confirm working hours.`,
         true,
         day.workDate,
         day.id,
@@ -1083,7 +1086,7 @@ export class AttendanceReconciliationService implements OnModuleInit, OnModuleDe
         worker,
         day.id,
         'MISSING_CHECKOUT',
-        `Worker ${worker.displayName} (${worker.externalId}) is missing checkout for the shift on ${day.workDate}. The shift ended more than five minutes ago. Hours remain provisional.`,
+        `Worker ${worker.displayName} (${worker.externalId}) is missing checkout for the shift on ${day.workDate}. The shift ended more than five minutes ago. Hours await checkout correction and review.`,
         true,
         day.workDate,
       );
@@ -1128,7 +1131,7 @@ export class AttendanceReconciliationService implements OnModuleInit, OnModuleDe
       status: day.status,
       regularMinutes: day.regularMinutes,
       overtimeMinutes: day.overtimeMinutes,
-      provisionalMinutes: day.provisionalMinutes,
+      provisionalMinutes: 0,
       confirmedMinutes: day.confirmedMinutes,
       presence: inside ? 'INSIDE' : 'OUTSIDE',
       anomalies: day.anomalies,

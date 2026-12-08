@@ -8,7 +8,7 @@ import { notificationHref } from '../../../features/notifications/notification-u
 import { attendanceDate } from './attendance-display';
 
 describe('MF03 Web', () => {
-  it('separates provisional hours from confirmed timesheet and hides review controls from worker', () => {
+  it('hides estimates and shows pending confirmation and hides review controls from worker', () => {
     vi.stubGlobal('window', { location: { search: '' } });
     const cache = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -65,8 +65,8 @@ describe('MF03 Web', () => {
           />
         </QueryClientProvider>,
       );
-      expect(html).toContain('7h 0m');
-      expect(html).toContain('Awaiting confirmation');
+      expect(html).not.toContain('7h 0m');
+      expect(html).toContain('Pending review');
       expect(html).toContain('Missing check-out');
       expect(html).not.toContain('Review note');
       expect(html).toContain('No confirmed hours');

@@ -11,6 +11,7 @@ import type {
   WorkerScheduleEntity,
   ShiftEntity,
   AbsenceRequestEntity,
+  TeamAttendanceEntity,
 } from '../src/database/entities/index.js';
 
 const dates = ['2026-10-05', '2026-10-06', '2026-10-07', '2026-10-08', '2026-10-09'];
@@ -145,7 +146,7 @@ test('unfinished and overnight shifts are excluded until their actual end; no re
   assert.equal(after.isProvisional, true);
 });
 
-test('pending review is provisional, ignored IN never counts, and approved corrections can restore a missing IN', () => {
+test('pending review publishes no hours, ignored IN never counts, and approved corrections can restore a missing IN', () => {
   const data = input();
   data.dates = [dates[4]!];
   data.schedules = [data.schedules[4]!];
@@ -156,7 +157,7 @@ test('pending review is provisional, ignored IN never counts, and approved corre
   assert.equal(report.attendanceRate, 0);
   assert.equal(report.isProvisional, true);
   assert.equal(report.totalMinutes, 0);
-  assert.equal(report.provisionalMinutes, 600);
+  assert.equal(report.provisionalMinutes, 0);
   data.sessions = [{ ...session(dates[4]!), checkInEventId: null, status: 'CORRECTED' }];
   report = workerAttendanceReport(data);
   assert.equal(report.presentDays, 1);
@@ -179,7 +180,7 @@ test('multiple shifts count as one workday and missing configuration is unavaila
   assert.equal(unavailable.isProvisional, true);
 });
 
-test('multiple shifts sum confirmed and provisional minutes independently without counting a date twice', () => {
+test('multiple shifts retain finalized hours and exclude unresolved hours without counting a date twice', () => {
   const data = input(),
     date = data.today;
   data.dates = [date];
@@ -211,7 +212,7 @@ test('multiple shifts sum confirmed and provisional minutes independently withou
   ];
   const result = workerAttendanceReport(data);
   assert.equal(result.totalMinutes, 60);
-  assert.equal(result.provisionalMinutes, 30);
+  assert.equal(result.provisionalMinutes, 0);
   assert.equal(result.requiredDays, 1);
   assert.equal(result.presentDays, 1);
   assert.equal(result.reviewDays, 1);
@@ -275,7 +276,7 @@ test('today status and IN/OUT never fall back to a past day when historical hour
   assert.equal(result.todayStatus, 'SCHEDULED');
   assert.equal(result.todayFirstCheckInAt, null);
   assert.equal(result.todayLastCheckOutAt, null);
-  assert.equal(result.provisionalMinutes, 87);
+  assert.equal(result.provisionalMinutes, 0);
 });
 
 test('full approved leave hides only stale leave-only review after checking other pending requests', () => {
@@ -339,4 +340,135 @@ test('pre-shift Gate IN/OUT stay visible without marking shift presence or atten
   assert.equal(workerAttendanceReport(data).todayStatus, 'SCHEDULED');
   data.now = new Date(date + 'T08:00:00+07:00');
   assert.equal(workerAttendanceReport(data).todayStatus, 'PRESENT');
+});
+
+test('ongoing and missing-checkout shifts never expose legacy hour estimates', () => {
+  for (const status of ['IN_PROGRESS', 'NEEDS_REVIEW'] as const) {
+    const data = input();
+    data.dates = [data.today];
+    data.days = [day(data.today, status, 123)];
+    data.days[0]!.anomalies = status === 'NEEDS_REVIEW' ? ['MISSING_OUT'] : [];
+    data.sessions = [{ ...session(data.today), effectiveOutAt: null }];
+    data.now = new Date(
+      status === 'IN_PROGRESS' ? '2026-10-09T10:00:00+07:00' : '2026-10-09T18:00:00+07:00',
+    );
+    const report = workerAttendanceReport(data);
+    assert.equal(report.totalMinutes, 0);
+    assert.equal(report.regularMinutes, 0);
+    assert.equal(report.overtimeMinutes, 0);
+    assert.equal(report.provisionalMinutes, 0);
+    assert.equal(
+      report.daily?.[0]?.hoursStatus,
+      status === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'PENDING',
+    );
+  }
+});
+
+test('shift-based rate counts each ended shift without changing calendar-day counts', () => {
+  const data = input(),
+    date = data.today;
+  data.dates = [date];
+  data.schedules = [
+    data.schedules[4]!,
+    { ...data.schedules[4]!, id: 'second', shiftId: 'afternoon' },
+  ];
+  data.shifts = [
+    shift,
+    {
+      ...shift,
+      id: 'afternoon',
+      startsAt: new Date('2026-09-01T11:00:00Z'),
+      endsAt: new Date('2026-09-01T12:00:00Z'),
+    },
+  ];
+  data.days = [
+    day(date, 'CONFIRMED'),
+    { ...day(date, 'ABSENT', 0), id: 'second-day', scheduleId: 'second' },
+  ];
+  data.sessions = [session(date)];
+  data.now = new Date(date + 'T20:00:00+07:00');
+  const half = workerAttendanceReport(data);
+  assert.equal(half.requiredShifts, 2);
+  assert.equal(half.presentShifts, 1);
+  assert.equal(half.attendanceRate, 50);
+  assert.equal(half.requiredDays, 1);
+  assert.equal(half.presentDays, 1);
+  data.sessions.push({
+    ...session(date),
+    dayId: 'second-day',
+    shiftAssignmentId: 'second',
+    effectiveInAt: new Date(date + 'T18:00:00+07:00'),
+    effectiveOutAt: new Date(date + 'T19:00:00+07:00'),
+  });
+  assert.equal(workerAttendanceReport(data).attendanceRate, 100);
+  data.now = new Date(date + 'T18:30:00+07:00');
+  const ongoing = workerAttendanceReport(data);
+  assert.equal(ongoing.requiredShifts, 1);
+  assert.equal(ongoing.presentShifts, 1);
+  assert.equal(ongoing.attendanceRate, 100);
+  data.now = new Date(date + 'T20:00:00+07:00');
+  data.sessions.pop();
+  data.schedules[1]!.isActive = false;
+  assert.equal(workerAttendanceReport(data).requiredShifts, 1);
+  data.schedules[1]!.isActive = true;
+  data.leaves = [
+    {
+      workerScheduleId: 'second',
+      shiftId: 'afternoon',
+      status: 'APPROVED',
+      startsAt: null,
+      endsAt: null,
+    } as AbsenceRequestEntity,
+  ];
+  assert.equal(workerAttendanceReport(data).requiredShifts, 1);
+  data.leaves[0]!.startsAt = new Date(date + 'T18:00:00+07:00');
+  data.leaves[0]!.endsAt = new Date(date + 'T18:30:00+07:00');
+  assert.equal(workerAttendanceReport(data).requiredShifts, 2);
+});
+
+test('early check-in shows missing roll call at shift start without waiting for reconciliation', () => {
+  const data = input(),
+    date = data.today;
+  data.dates = [date];
+  data.schedules = [data.schedules[4]!];
+  data.days = [
+    {
+      ...day(date, 'IN_PROGRESS', 0),
+      zoneAttendanceRequirement: {
+        version: 1,
+        required: true,
+        teamId: 'team',
+        membershipId: 'membership',
+        zoneId: 'zone',
+      },
+    },
+  ];
+  data.sessions = [
+    { ...session(date), effectiveInAt: new Date(date + 'T07:50:00+07:00'), effectiveOutAt: null },
+  ];
+  data.teamAttendance = [];
+  data.now = new Date(date + 'T07:59:00+07:00');
+  assert.equal(workerAttendanceReport(data).todayStatus, 'SCHEDULED');
+  data.now = new Date(date + 'T08:00:00+07:00');
+  const pending = workerAttendanceReport(data);
+  assert.equal(pending.todayStatus, 'NEEDS_REVIEW');
+  assert.ok(pending.todayAnomalies?.includes('ZONE_ATTENDANCE_PENDING'));
+  assert.equal(pending.daily?.[0]?.hoursStatus, 'PENDING');
+  assert.equal(pending.totalMinutes, 0);
+  assert.equal(pending.isProvisional, true);
+  data.teamAttendance = [
+    {
+      scheduleId: date,
+      teamId: 'team',
+      membershipId: 'membership',
+      zoneId: 'zone',
+      status: 'PRESENT',
+    } as TeamAttendanceEntity,
+  ];
+  assert.equal(workerAttendanceReport(data).todayStatus, 'PRESENT');
+  data.teamAttendance[0]!.status = 'ABSENT';
+  assert.equal(workerAttendanceReport(data).todayStatus, 'NEEDS_REVIEW');
+  data.teamAttendance[0]!.status = 'PRESENT';
+  data.teamAttendance[0]!.membershipId = 'another-membership';
+  assert.equal(workerAttendanceReport(data).todayStatus, 'NEEDS_REVIEW');
 });

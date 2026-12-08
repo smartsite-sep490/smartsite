@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { WorkerAttendanceSummary } from './WorkerAttendanceSummary';
+import i18n from '../../../i18n';
 
 const api = vi.hoisted(() => ({
   attendanceDays: vi.fn(),
@@ -63,10 +64,11 @@ beforeEach(() => {
   });
   api.listWorkers.mockResolvedValue({ items: [{ id: 'mine', userId: 'worker' }], total: 1 });
 });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   cache?.clear();
   vi.useRealTimers();
+  await i18n.changeLanguage('en');
 });
 
 it('opens the latest shift and lets the Worker inspect both shifts on the same date', async () => {
@@ -105,7 +107,8 @@ it('uses independent full-month aggregates, minutes and scoped attention totals'
   mount();
   await screen.findByText('12h 40m');
   expect(screen.getByText('1h 30m')).toBeTruthy();
-  expect(await screen.findByText('0h 42m')).toBeTruthy();
+  expect(screen.queryByText('0h 42m')).toBeNull();
+  expect(await screen.findByText('0h 0m')).toBeTruthy();
   expect(await screen.findByText('31')).toBeTruthy();
   expect(screen.getByText('10/10/2026')).toBeTruthy();
   expect(screen.queryByText(/Asia\//)).toBeNull();
@@ -151,8 +154,8 @@ it('shows unavailable rather than zero when monthly totals fail', async () => {
   api.attendanceTimesheets.mockRejectedValue(new Error('offline'));
   mount();
   await waitFor(() => expect(screen.getAllByText('Unavailable')).toHaveLength(2));
-  expect(screen.getByRole('button', { name: 'Retry Confirmed Hours This Month' })).toBeTruthy();
-  expect(screen.queryByText('0h 0m')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Retry Hours worked this month' })).toBeTruthy();
+  expect(screen.getByText('0h 0m')).toBeTruthy();
 });
 
 it('shows no attendance today without importing previous-day sessions', async () => {
@@ -207,4 +210,59 @@ it('requests the logged-in worker even when another role can see a wider roster'
     workerId: 'mine',
     limit: 1,
   });
+});
+
+it.each(['en', 'vi'])(
+  'separates scheduled and actual times in %s, including an overnight checkout',
+  async (language) => {
+    await i18n.changeLanguage(language);
+    api.attendanceDayDetail.mockResolvedValue({
+      day: {
+        ...today,
+        status: 'CONFIRMED',
+        confirmedMinutes: 420,
+        startsAt: '2026-10-09T15:00:00Z',
+        endsAt: '2026-10-09T23:00:00Z',
+      },
+      sessions: [
+        {
+          id: 'session',
+          status: 'MATCHED',
+          effectiveInAt: '2026-10-09T14:58:06Z',
+          effectiveOutAt: '2026-10-09T23:00:01Z',
+        },
+      ],
+    });
+    mount();
+    const toggle = screen.getByRole('button', { name: /View details|Xem chi tiết/i });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
+    expect(
+      await screen.findByText(language === 'vi' ? 'Giờ theo lịch ca' : 'Scheduled hours'),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        language === 'vi' ? 'Giờ vào / ra thực tế' : 'Actual check-in and check-out',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText('21:58:06')).toBeTruthy();
+    expect(screen.getByText('06:00:01')).toBeTruthy();
+    expect(screen.getByText('09/10/2026 → 10/10/2026')).toBeTruthy();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  },
+);
+
+it('keeps an open session distinct from confirmed work hours', async () => {
+  api.attendanceDayDetail.mockResolvedValue({
+    day: { ...today, status: 'IN_PROGRESS', confirmedMinutes: null, provisionalMinutes: 120 },
+    sessions: [
+      { id: 'open', status: 'OPEN', effectiveInAt: '2026-10-10T01:00:00Z', effectiveOutAt: null },
+    ],
+  });
+  mount();
+  fireEvent.click(screen.getByRole('button', { name: /View details/i }));
+  expect(await screen.findByText('Not checked out yet')).toBeTruthy();
+  expect(screen.getByText('Shift in progress')).toBeTruthy();
+  expect(screen.getByText(/Hours are shown after the shift/)).toBeTruthy();
+  expect(screen.queryByText('2h 0m')).toBeNull();
 });

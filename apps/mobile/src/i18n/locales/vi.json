@@ -478,7 +478,9 @@
     "csvProvisionalMinutes": "Phút tạm tính",
     "csvPresentDays": "Ngày có mặt",
     "csvRequiredDays": "Ngày yêu cầu",
-    "csvPresenceRate": "Tỷ lệ có mặt"
+    "csvPresenceRate": "Tỷ lệ có mặt",
+    "notEnded": "Chưa kết ca",
+    "pendingHours": "Chờ xử lý"
   },
   "requests": {
     "contractorEyebrow": "Phê duyệt & Điều phối",
@@ -802,8 +804,8 @@
     "actions": "Thao tác",
     "unreadCount": "{{count}} chưa đọc",
     "emptyHint": "Thông báo và cập nhật mới sẽ hiện ở đây.",
-    "ZONE_REVIEW_REQUIRED": "Thiếu điểm danh nhóm trưởng — cần chốt giờ công",
-    "zoneReviewMessage": "{{name}} ({{code}}) có đủ IN/OUT ngày {{date}} nhưng chưa được nhóm trưởng điểm danh. Hãy kiểm tra giờ công.",
+    "ZONE_REVIEW_REQUIRED": "Điểm danh thiếu hoặc mâu thuẫn — cần đối soát giờ công",
+    "zoneReviewMessage": "{{name}} ({{code}}) có đủ IN/OUT ngày {{date}} nhưng điểm danh nhóm trưởng thiếu hoặc mâu thuẫn. Hãy kiểm tra giờ công.",
     "workflowMissingTitle": "Thiếu lượt chấm công",
     "workflowRequestPending": "{{name}} gửi yêu cầu cho ca ngày {{date}}. Vui lòng mở để kiểm tra và xét duyệt.",
     "workflowRequestResolved": "Yêu cầu của {{name}} cho ca ngày {{date}} đã kết thúc. Mở để xem kết quả.",
@@ -1669,7 +1671,7 @@
     "duplicateHint": "Chỉ bỏ phiên bị ghi trùng; dữ liệu gốc và lý do xử lý được giữ trong lịch sử.",
     "acknowledgeHint": "Xác nhận trường hợp về sớm đã kiểm tra. Các bất thường khác vẫn phải được giải quyết trước.",
     "saved": "Đã cập nhật kết quả xét duyệt.",
-    "zoneTitle": "Đối soát giờ công: thiếu điểm danh nhóm trưởng",
+    "zoneTitle": "Đối soát giờ công: thiếu hoặc mâu thuẫn điểm danh",
     "zoneHint": "Chỉ chốt giờ thực tế từ các phiên IN/OUT đã khép, giữ nguyên các khoản trừ. Thao tác này không tạo điểm danh thay nhóm trưởng.",
     "zoneEvidence": "Lượt IN: {{ins}} · lượt OUT: {{outs}} · phiên đã khép: {{sessions}}",
     "confirmZoneHours": "Chốt giờ công",

@@ -132,7 +132,6 @@ export function AttendanceReport({
                       {tr('attendance.confirmedLabel')} {minutes(w.totalMinutes)}
                     </Body>
                     <Hint>
-                      {tr('attendance.provisionalLabel')} {minutes(w.provisionalMinutes)} ·{' '}
                       {w.presentDays}/{w.requiredDays} {tr('attendance.daysSeparator')}{' '}
                       {w.attendanceRate === null ? tr('attendance.noRate') : `${w.attendanceRate}%`}
                     </Hint>
@@ -152,13 +151,11 @@ export function AttendanceReport({
                             {d.workDate} · {localizedLabel(d.status)}
                           </Body>
                           <Hint>
-                            {d.hoursStatus === 'CONFIRMED'
-                              ? tr('attendance.confirmed')
-                              : tr('attendance.provisionalHours')}{' '}
-                            ·{' '}
-                            {minutes(
-                              d.hoursStatus === 'CONFIRMED' ? d.totalMinutes : d.provisionalMinutes,
-                            )}
+                            {d.hoursStatus === 'IN_PROGRESS'
+                              ? tr('attendance.notEnded')
+                              : d.hoursStatus === 'PENDING' || d.hoursStatus === 'PROVISIONAL'
+                                ? tr('attendance.pendingHours')
+                                : minutes(d.totalMinutes)}
                           </Hint>
                           {d.attendanceDayId && (
                             <Button

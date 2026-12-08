@@ -27,19 +27,24 @@ export interface AttendanceWorkersQuery extends AttendanceReportQuery {
   includeDaily?: boolean;
 }
 export interface AttendanceReportMetrics {
-  /** Confirmed payroll totals only. Never mix provisional minutes into these. */
+  /** Finalized payroll totals only; pending shifts contribute no worked hours. */
   regularMinutes: number;
   overtimeMinutes: number;
   totalMinutes: number;
-  /** All estimated minutes on unconfirmed days; separate from confirmed totals. */
+  /** @deprecated Compatibility only: always zero; no estimated hours are calculated. */
   provisionalMinutes: number;
   confirmedDays: number;
   requiredDays: number;
   presentDays: number;
   absentDays: number;
   reviewDays: number;
-  /** Percentage 0..100, null if requiredDays is zero. */
+  /** Ended required shifts; full approved leave and cancelled/future shifts are excluded. */
+  requiredShifts?: number;
+  /** Ended required shifts with attendance evidence; unresolved evidence still flags review. */
+  presentShifts?: number;
+  /** Shift-based percentage 0..100; null when no required shift has ended. */
   attendanceRate: number | null;
+  /** Compatibility flag for unresolved days; does not indicate estimated hours. */
   isProvisional: boolean;
 }
 export interface AttendanceReportDay {
@@ -61,8 +66,9 @@ export interface AttendanceReportDay {
   regularMinutes: number;
   overtimeMinutes: number;
   totalMinutes: number;
+  /** @deprecated Compatibility only: always zero; no estimated hours are calculated. */
   provisionalMinutes: number;
-  hoursStatus: 'CONFIRMED' | 'PROVISIONAL' | 'NONE';
+  hoursStatus: 'CONFIRMED' | 'IN_PROGRESS' | 'PENDING' | 'PROVISIONAL' | 'NONE';
   anomalies: string[];
 }
 export interface AttendanceWorkerReport extends AttendanceReportMetrics {

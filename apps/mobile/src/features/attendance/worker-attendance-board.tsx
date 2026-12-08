@@ -1,3 +1,4 @@
+import { attendanceWorkedHours } from '../shared/data';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { AttendanceDayResponse, AttendanceSummaryResponse } from '@smartsite/api-client';
 import { useTranslation, uiLocale } from '../../i18n';
@@ -31,10 +32,6 @@ export function WorkerAttendanceSummary({
             {t('attendance.includesOvertime', { hours: minutes(summary.overtimeMinutes) })}
           </Text>
         </View>
-        <View style={styles.metric}>
-          <Text style={styles.label}>{t('attendance.provisionalHours')}</Text>
-          <Text style={styles.estimateValue}>{minutes(summary.provisionalMinutes)}</Text>
-        </View>
       </View>
       <View style={styles.dayCounts}>
         {[
@@ -62,7 +59,6 @@ export function WorkerAttendanceDay({
   onPress: () => void;
 }) {
   const { t } = useTranslation();
-  const confirmed = day.confirmedMinutes !== null;
   const needsReview = day.status === 'NEEDS_REVIEW';
   const shift = day.shiftName ?? t('attendance.shiftNotAssigned');
   const clock = (value: string) =>
@@ -99,12 +95,8 @@ export function WorkerAttendanceDay({
           )}
         </View>
         <View style={styles.dayTotal}>
-          <Text style={styles.hours}>
-            {minutes(day.confirmedMinutes ?? day.provisionalMinutes)}
-          </Text>
-          <Text style={styles.label}>
-            {t(confirmed ? 'attendance.confirmedHours' : 'attendance.provisionalHours')}
-          </Text>
+          <Text style={styles.hours}>{attendanceWorkedHours(day)}</Text>
+          <Text style={styles.label}>{t('attendance.confirmedHours')}</Text>
           <View style={[styles.status, needsReview && styles.reviewStatus]}>
             <Text style={[styles.statusText, needsReview && styles.reviewText]}>
               {localizedLabel(day.status)}

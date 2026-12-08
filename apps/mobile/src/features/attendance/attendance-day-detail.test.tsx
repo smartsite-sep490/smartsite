@@ -169,10 +169,11 @@ afterEach(async () => {
   await setLanguage('vi');
 });
 
-it('shows estimated hours and missing checkout clearly, with raw scans and deductions collapsed', async () => {
+it('shows pending review instead of estimated hours for missing checkout, with raw scans and deductions collapsed', async () => {
   await mount();
-  expect(text()).toContain(minutes(425));
-  expect(text()).toContain(t('attendanceDetail.provisionalHint'));
+  expect(text()).not.toContain(minutes(425));
+  expect(text()).toContain(t('attendance.pendingHours'));
+  expect(text()).not.toContain(t('attendanceDetail.provisionalHint'));
   expect(text()).toContain('08:00');
   expect(text()).toContain(t('attendanceDetail.notRecorded'));
   expect(text()).not.toContain('07:55');

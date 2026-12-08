@@ -12,6 +12,7 @@ import { useManagementClient } from '../../features/auth/auth-session';
 import { translate as tr } from '../../i18n';
 import { userErrorMessage } from '../../i18n/messages';
 import { Button, Dialog } from '../ui';
+import { IconCheck, IconClock, IconSearch, IconUsers, IconX } from '../icons';
 import { formatWorkDate, formatShiftRange } from '../workforce/utils/workforce-format';
 import { teamText } from './team-attendance-copy';
 
@@ -38,7 +39,8 @@ export function TeamAttendanceDialog({
   const client = useManagementClient(apiUrl),
     cache = useQueryClient(),
     reasonId = useId(),
-    searchId = useId();
+    searchId = useId(),
+    formId = useId();
   const key = ['team-zone-attendance', apiUrl, sessionScope, siteId, schedule.id];
   const attendance = useQuery({
     queryKey: key,
@@ -154,17 +156,19 @@ export function TeamAttendanceDialog({
     <Dialog
       open
       title={teamText('teamWeb.attendance')}
+      icon={<IconUsers className="h-4 w-4" />}
       maxWidth="xl"
       onClose={() => {
         if (!save.isPending) onClose();
       }}
     >
-      <div className="mb-4 rounded-2xl border border-blue-200 bg-blue-50 p-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 px-4 py-3 text-sm">
         <p className="text-base font-bold text-slate-900">
           {formatWorkDate(schedule.workDate)} · {shift?.name ?? tr('common.shift')}
         </p>
         {shift && (
-          <p className="mt-1 text-slate-600">
+          <p className="flex items-center gap-2 text-sm tabular-nums text-slate-600">
+            <IconClock className="h-4 w-4" />
             {formatShiftRange(shift.startsAt, shift.endsAt, shift.timezone)}
           </p>
         )}
@@ -178,14 +182,14 @@ export function TeamAttendanceDialog({
       ) : (
         data && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-300 bg-slate-50 p-4 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-slate-200 px-1 pb-5 text-sm">
               <div>
                 <p className="text-xs text-slate-500">{teamText('teamWeb.assignment')}</p>
                 <p className="text-base font-bold text-slate-900">
-                  {data.teamName ?? '—'} / {data.zoneName ?? '—'}
+                  {data.teamName ?? '…'} / {data.zoneName ?? '…'}
                 </p>
               </div>
-              <span className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-semibold">
+              <span className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700">
                 {teamText(`teamWeb.status.${data.own.status}`)}
               </span>
               <p className="w-full text-xs text-slate-600">
@@ -213,25 +217,38 @@ export function TeamAttendanceDialog({
             )}
             {data.canManage && (
               <form
-                className="space-y-3"
+                id={formId}
+                className="space-y-4"
                 onSubmit={(event) => {
                   event.preventDefault();
                   submit();
                 }}
               >
-                <h4 className="font-semibold text-slate-900">{teamText('teamWeb.roster')}</h4>
-                <p className="text-xs text-slate-600">{teamText('teamWeb.selectHint')}</p>
-                <label htmlFor={searchId} className="block text-xs font-semibold">
+                <div className="space-y-1.5">
+                  <h4 className="text-base font-bold text-slate-900">
+                    {teamText('teamWeb.roster')}
+                  </h4>
+                  <p className="text-xs leading-relaxed text-slate-600">
+                    {teamText('teamWeb.selectHint')}
+                  </p>
+                </div>
+                <label htmlFor={searchId} className="sr-only">
                   {teamText('teamWeb.search')}
                 </label>
-                <input
-                  id={searchId}
-                  type="search"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  className="w-full rounded-xl border border-slate-300 p-2.5 text-sm focus-visible:outline-2 focus-visible:outline-orange-600"
-                />
-                <div className="max-h-72 space-y-2 overflow-y-auto">
+                <div className="relative">
+                  <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate-400">
+                    <IconSearch className="h-4 w-4" />
+                  </span>
+                  <input
+                    id={searchId}
+                    type="search"
+                    placeholder={teamText('teamWeb.search')}
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-3 text-sm placeholder:text-slate-500 focus-visible:bg-white focus-visible:outline-2 focus-visible:outline-orange-600"
+                  />
+                </div>
+                <div className="max-h-[min(40dvh,24rem)] space-y-2 overflow-y-auto overscroll-contain p-1 -mx-1">
                   {!data.members.length ? (
                     <p>{teamText('teamWeb.emptyRoster')}</p>
                   ) : !visible.length ? (
@@ -247,34 +264,55 @@ export function TeamAttendanceDialog({
                           changed ||
                           save.isPending
                         }
-                        className="min-w-0 rounded-xl border border-slate-200 p-3 disabled:opacity-60"
+                        className={`relative min-w-0 rounded-xl border p-4 disabled:opacity-60 ${drafts[member.scheduleId] ? 'border-orange-200 bg-orange-50/40' : 'border-slate-200 bg-white'}`}
                       >
-                        <legend className="max-w-full break-words px-1 text-sm font-semibold">
-                          {member.displayName}
-                        </legend>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs text-slate-600">
-                            {teamText(`teamWeb.status.${member.status}`)}
-                          </span>
-                          {(['PRESENT', 'ABSENT'] as const).map((status) => (
-                            <Button
-                              key={status}
-                              size="sm"
-                              variant={
-                                (drafts[member.scheduleId]?.status ?? member.status) === status
-                                  ? 'primary'
-                                  : 'outline'
-                              }
-                              aria-pressed={
-                                (drafts[member.scheduleId]?.status ?? member.status) === status
-                              }
-                              onClick={() => select(member, status)}
+                        <legend className="sr-only">{member.displayName}</legend>
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span
+                              aria-hidden="true"
+                              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-600"
                             >
-                              {teamText(`teamWeb.status.${status}`)}
-                            </Button>
-                          ))}
+                              {member.displayName
+                                .trim()
+                                .split(/\s+/)
+                                .slice(-2)
+                                .map((part) => part[0])
+                                .join('')}
+                            </span>
+                            <span className="min-w-0 break-words text-sm font-semibold text-slate-900">
+                              {member.displayName}
+                            </span>
+                          </div>
+                          <div className="grid shrink-0 grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+                            {(['PRESENT', 'ABSENT'] as const).map((status) => (
+                              <Button
+                                key={status}
+                                size="sm"
+                                className="min-h-10 min-w-20 !rounded-lg !text-xs"
+                                leftIcon={
+                                  status === 'PRESENT' ? (
+                                    <IconCheck className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <IconX className="h-3.5 w-3.5" />
+                                  )
+                                }
+                                variant={
+                                  (drafts[member.scheduleId]?.status ?? member.status) === status
+                                    ? 'primary'
+                                    : 'ghost'
+                                }
+                                aria-pressed={
+                                  (drafts[member.scheduleId]?.status ?? member.status) === status
+                                }
+                                onClick={() => select(member, status)}
+                              >
+                                {teamText(`teamWeb.status.${status}`)}
+                              </Button>
+                            ))}
+                          </div>
                         </div>
-                        <p className="mt-2 text-xs text-slate-500">
+                        <p className="mt-3 text-xs leading-relaxed text-slate-600 sm:pl-[3.25rem]">
                           {teamText(`teamWeb.gate.${member.gateCheck}`)}
                         </p>
                         {member.locked && (
@@ -286,9 +324,6 @@ export function TeamAttendanceDialog({
                     ))
                   )}
                 </div>
-                <p className="text-xs font-semibold" role="status">
-                  {teamText('teamWeb.selected', { count: entries.length })}
-                </p>
                 {correcting && (
                   <div className="space-y-2">
                     <label htmlFor={reasonId} className="block text-sm font-semibold">
@@ -321,36 +356,47 @@ export function TeamAttendanceDialog({
                     {userErrorMessage(save.error)}
                   </p>
                 )}
-                <div className="flex justify-end">
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    disabled={!valid}
-                    isLoading={save.isPending}
-                  >
-                    {teamText('teamWeb.saveAttendance')}
-                  </Button>
-                </div>
               </form>
             )}
           </div>
         )
       )}
-      <div className="flex justify-end">
-        <Button
-          variant="outline"
-          disabled={save.isPending || attendance.isFetching}
-          onClick={() => {
-            setDrafts({});
-            setContext(null);
-            setReason('');
-            request.current = null;
-            save.reset();
-            void attendance.refetch();
-          }}
-        >
-          {teamText('teamWeb.refresh')}
-        </Button>
+      <div className="sticky -bottom-6 -mx-6 -mb-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-6 py-4">
+        {data?.canManage && (
+          <p className="text-xs font-semibold text-slate-600" role="status">
+            {teamText('teamWeb.selected', { count: entries.length })}
+          </p>
+        )}
+        <div className="ml-auto flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            className="min-h-11"
+            disabled={save.isPending || attendance.isFetching}
+            onClick={() => {
+              setDrafts({});
+              setContext(null);
+              setReason('');
+              request.current = null;
+              save.reset();
+              void attendance.refetch();
+            }}
+          >
+            {teamText('teamWeb.refresh')}
+          </Button>
+          {data?.canManage && (
+            <Button
+              type="submit"
+              form={formId}
+              variant="primary"
+              className="min-h-11"
+              disabled={!valid}
+              isLoading={save.isPending}
+              leftIcon={<IconCheck className="h-4 w-4" />}
+            >
+              {teamText('teamWeb.saveAttendance')}
+            </Button>
+          )}
+        </div>
       </div>
     </Dialog>
   );

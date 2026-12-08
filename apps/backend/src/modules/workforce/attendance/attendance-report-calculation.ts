@@ -10,8 +10,10 @@ import type {
   WorkerEntity,
   WorkerScheduleEntity,
   ShiftEntity,
+  TeamAttendanceEntity,
 } from '../../../database/entities/index.js';
 import { scheduledShiftWindow, unionIntervals } from './attendance-calculation.js';
+import { zoneAttendanceIssue } from './attendance-zone-policy.js';
 
 export function reportDates(fromDate: string, toDate: string): string[] {
   const dates: string[] = [];
@@ -23,8 +25,8 @@ export function reportDates(fromDate: string, toDate: string): string[] {
     dates.push(new Date(at).toISOString().slice(0, 10));
   return dates;
 }
-export function attendancePercentage(presentDays: number, requiredDays: number): number | null {
-  return requiredDays ? Math.round((presentDays / requiredDays) * 10000) / 100 : null;
+export function attendancePercentage(presentShifts: number, requiredShifts: number): number | null {
+  return requiredShifts ? Math.round((presentShifts / requiredShifts) * 10000) / 100 : null;
 }
 export function emptyReportMetrics(): AttendanceReportMetrics {
   return {
@@ -33,6 +35,8 @@ export function emptyReportMetrics(): AttendanceReportMetrics {
     totalMinutes: 0,
     provisionalMinutes: 0,
     confirmedDays: 0,
+    requiredShifts: 0,
+    presentShifts: 0,
     requiredDays: 0,
     presentDays: 0,
     absentDays: 0,
@@ -52,6 +56,8 @@ export interface WorkerReportInput {
   today: string;
   now: Date;
   includeDaily: boolean;
+  /** Current scoped roll call, read in the same report snapshot. */
+  teamAttendance?: TeamAttendanceEntity[];
   /** Authoritative pending overtime/correction reads; undefined cannot clear stale review. */
   pendingOtherRequestDayIds?: string[];
 }
@@ -145,13 +151,26 @@ export function workerAttendanceReport(input: WorkerReportInput): AttendanceWork
       windows.length > 0 &&
       obligations.length === 0 &&
       activeSessions.length === 0 &&
-      day.provisionalMinutes === 0 &&
       day.regularMinutes === 0 &&
       day.overtimeMinutes === 0 &&
       day.anomalies.length > 0 &&
       day.anomalies.every((a) => a === 'PENDING_LEAVE' || a === 'PENDING_REQUEST') &&
       input.pendingOtherRequestDayIds !== undefined &&
       !input.pendingOtherRequestDayIds.includes(day.id);
+    // Early check-in may predate roll-call enforcement at shift start. Refresh only
+    // roll-call presentation here; Gate/payroll authorization stays in reconciliation.
+    const rollCallIssue =
+      day?.status === 'IN_PROGRESS' &&
+      day.startsAt &&
+      +now >= +day.startsAt &&
+      obligations.length > 0 &&
+      input.teamAttendance !== undefined
+        ? zoneAttendanceIssue(
+            day.zoneAttendanceRequirement ?? null,
+            input.teamAttendance.find((record) => record.scheduleId === day.scheduleId) ?? null,
+            true,
+          )
+        : null;
     const invalid = windows.some((w) => !w.window);
     const required =
       !invalid && obligations.length > 0 && obligations.every((w) => +w.window!.endsAt <= +now);
@@ -163,7 +182,7 @@ export function workerAttendanceReport(input: WorkerReportInput): AttendanceWork
       .sort((a, b) => b - a);
     const status = invalid
       ? 'UNAVAILABLE'
-      : day?.status === 'NEEDS_REVIEW' && !coveredLeaveReview
+      : (day?.status === 'NEEDS_REVIEW' && !coveredLeaveReview) || rollCallIssue
         ? 'NEEDS_REVIEW'
         : hasShiftPresence
           ? 'PRESENT'
@@ -205,13 +224,17 @@ export function workerAttendanceReport(input: WorkerReportInput): AttendanceWork
         regularMinutes: confirmed ? day.regularMinutes : 0,
         overtimeMinutes: confirmed ? day.overtimeMinutes : 0,
         totalMinutes: confirmed ? day.confirmedMinutes! : 0,
-        provisionalMinutes: day && !confirmed ? day.provisionalMinutes : 0,
+        provisionalMinutes: 0,
         hoursStatus: confirmed
           ? 'CONFIRMED'
           : day && day.status !== 'ABSENT'
-            ? 'PROVISIONAL'
+            ? day.status === 'IN_PROGRESS' && !rollCallIssue
+              ? 'IN_PROGRESS'
+              : 'PENDING'
             : 'NONE',
-        anomalies: coveredLeaveReview ? [] : (day?.anomalies ?? []),
+        anomalies: coveredLeaveReview
+          ? []
+          : [...new Set([...(day?.anomalies ?? []), ...(rollCallIssue ? [rollCallIssue] : [])])],
       },
     };
   };
@@ -233,12 +256,18 @@ export function workerAttendanceReport(input: WorkerReportInput): AttendanceWork
         ...days.filter((d) => d.workDate === workDate).map((d) => d.scheduleId),
       ]),
     ];
-    if (scheduleIds.length <= 1) return calculateShiftDay(workDate);
+    if (scheduleIds.length <= 1) {
+      const result = calculateShiftDay(workDate);
+      return {
+        ...result,
+        requiredShifts: Number(result.required),
+        presentShifts: Number(result.present),
+      };
+    }
     const results = scheduleIds.map((id) => calculateShiftDay(workDate, id));
     const records = results.map((r) => r.report);
-    const sum = (
-      key: 'regularMinutes' | 'overtimeMinutes' | 'totalMinutes' | 'provisionalMinutes',
-    ) => records.reduce((n, r) => n + r[key], 0);
+    const sum = (key: 'regularMinutes' | 'overtimeMinutes' | 'totalMinutes') =>
+      records.reduce((n, r) => n + r[key], 0);
     const ordered = [...records].sort((a, b) =>
       (a.shifts[0]?.startsAt ?? '').localeCompare(b.shifts[0]?.startsAt ?? ''),
     );
@@ -253,6 +282,8 @@ export function workerAttendanceReport(input: WorkerReportInput): AttendanceWork
     const checksIn = records.flatMap((r) => (r.firstCheckInAt ? [r.firstCheckInAt] : [])).sort();
     const checksOut = records.flatMap((r) => (r.lastCheckOutAt ? [r.lastCheckOutAt] : [])).sort();
     return {
+      requiredShifts: results.filter((r) => r.required).length,
+      presentShifts: results.filter((r) => r.present).length,
       required: results.some((r) => r.required),
       present: results.some((r) => r.present),
       review,
@@ -265,22 +296,25 @@ export function workerAttendanceReport(input: WorkerReportInput): AttendanceWork
         regularMinutes: sum('regularMinutes'),
         overtimeMinutes: sum('overtimeMinutes'),
         totalMinutes: sum('totalMinutes'),
-        provisionalMinutes: sum('provisionalMinutes'),
-        hoursStatus: records.some((r) => r.hoursStatus === 'PROVISIONAL')
-          ? ('PROVISIONAL' as const)
-          : records.some((r) => r.hoursStatus === 'CONFIRMED')
-            ? ('CONFIRMED' as const)
-            : ('NONE' as const),
+        provisionalMinutes: 0,
+        hoursStatus: records.some((r) => r.hoursStatus === 'PENDING')
+          ? ('PENDING' as const)
+          : records.some((r) => r.hoursStatus === 'IN_PROGRESS')
+            ? ('IN_PROGRESS' as const)
+            : records.some((r) => r.hoursStatus === 'CONFIRMED')
+              ? ('CONFIRMED' as const)
+              : ('NONE' as const),
         anomalies: [...new Set(records.flatMap((r) => r.anomalies))],
       },
     };
   };
   const daily = dates.map((date) => {
-    const { report, required, present, review } = calculateDay(date);
+    const { report, required, present, review, requiredShifts, presentShifts } = calculateDay(date);
+    metrics.requiredShifts = (metrics.requiredShifts ?? 0) + requiredShifts;
+    metrics.presentShifts = (metrics.presentShifts ?? 0) + presentShifts;
     metrics.regularMinutes += report.regularMinutes;
     metrics.overtimeMinutes += report.overtimeMinutes;
     metrics.totalMinutes += report.totalMinutes;
-    metrics.provisionalMinutes += report.provisionalMinutes;
     metrics.confirmedDays += Number(report.hoursStatus === 'CONFIRMED');
     metrics.requiredDays += Number(required);
     metrics.presentDays += Number(present);
@@ -288,7 +322,10 @@ export function workerAttendanceReport(input: WorkerReportInput): AttendanceWork
     metrics.reviewDays += Number(review);
     return report;
   });
-  metrics.attendanceRate = attendancePercentage(metrics.presentDays, metrics.requiredDays);
+  metrics.attendanceRate = attendancePercentage(
+    metrics.presentShifts ?? 0,
+    metrics.requiredShifts ?? 0,
+  );
   metrics.isProvisional = metrics.reviewDays > 0;
   const todayReport = calculateDay(today).report;
   return {

@@ -110,13 +110,11 @@ it.each([null, 0, 420])(
       element.parentElement?.querySelector('.text-emerald-700'),
     )!;
     const expected =
-      confirmedMinutes === null ? '1h 0m' : confirmedMinutes === 0 ? '0h 0m' : '7h 0m';
+      confirmedMinutes === null ? 'Pending review' : confirmedMinutes === 0 ? '0h 0m' : '7h 0m';
     expect(within(label.parentElement!).getByText(expected)).toBeTruthy();
-    expect(
-      screen.getByText(confirmedMinutes === null ? `${expected}*` : expected, {
-        selector: 'td.font-bold',
-      }),
-    ).toBeTruthy();
+    expect(screen.getAllByRole('columnheader', { name: 'Working Hours' })).toHaveLength(1);
+    expect(screen.getAllByRole('columnheader', { name: 'Regular' })[0]).toBeTruthy();
+    expect(screen.getAllByRole('columnheader', { name: 'Overtime' })[0]).toBeTruthy();
     expect(screen.queryByText('0h 3m 42s')).toBeNull();
     expect(screen.getByText('Effective: 08:00:28 – 08:04:11')).toBeTruthy();
     expect(screen.getByText(`${confirmedMinutes === 0 ? 0 : 1} mins`)).toBeTruthy();
