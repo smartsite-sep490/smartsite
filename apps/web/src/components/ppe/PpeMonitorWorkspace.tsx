@@ -15,6 +15,10 @@ import { useMonitorReadabilityTranslate } from './monitor-readability';
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { buildCameraSelectionSearch } from '../cameras/camera-navigation';
+import {
+  hasMonitorRoleAccess,
+  useMonitorSessionIdentity,
+} from '../cameras/monitor-session-scope';
 
 registerFeatureCatalog({
   en: {
@@ -92,7 +96,11 @@ interface Props {
   enableFrameInboxLink?: boolean;
 }
 
-/** A credential/role change remounts the entire display before old pixels can render. */
+/**
+ * A credential, scope, or client change remounts the display before old pixels can render,
+ * while a proven same-session managed WebSession token refresh keeps the workspace mounted
+ * and reauthenticates active preview streams with the fresh token.
+ */
 export function PpeMonitorWorkspace({
   apiUrl,
   session,
@@ -105,39 +113,19 @@ export function PpeMonitorWorkspace({
   const linkedSiteId = params.get('siteId') ?? '';
   const linkedCameraId = linkedSiteId ? (params.get('cameraId') ?? '') : '';
   const client = useManagementClient(apiUrl);
-  const roles = JSON.stringify(session.user.roleAssignments);
-  const [identity, setIdentity] = useState(() => ({
-    token: session.accessToken,
-    user: session.user.id,
-    roles,
+  const { scope, resetting, effectiveSession, managerExpired } = useMonitorSessionIdentity({
     apiUrl,
     client,
-    nonce: crypto.randomUUID(),
-  }));
-  if (
-    identity.token !== session.accessToken ||
-    identity.user !== session.user.id ||
-    identity.roles !== roles ||
-    identity.apiUrl !== apiUrl ||
-    identity.client !== client
-  ) {
-    setIdentity({
-      token: session.accessToken,
-      user: session.user.id,
-      roles,
-      apiUrl,
-      client,
-      nonce: crypto.randomUUID(),
-    });
+    session,
+  });
+  if (resetting) {
     return null;
   }
   const canRead =
-    session.user.isActive &&
-    !session.user.mustChangePassword &&
-    session.user.roleAssignments.some(
-      (r) => (r.role === 'SAFETY_OFFICER' || r.role === 'SITE_MANAGER') && !!r.siteId,
-    );
-  if (!canRead) {
+    !managerExpired &&
+    Boolean(effectiveSession?.accessToken.trim()) &&
+    hasMonitorRoleAccess(effectiveSession?.user);
+  if (!canRead || !effectiveSession) {
     return (
       <p
         role="alert"
@@ -149,9 +137,13 @@ export function PpeMonitorWorkspace({
   }
   return (
     <MonitorScope
-      key={identity.nonce}
-      {...{ apiUrl, session, client, aiPaused, enableFrameInboxLink }}
-      scope={identity.nonce}
+      key={scope}
+      apiUrl={apiUrl}
+      session={effectiveSession}
+      client={client}
+      aiPaused={aiPaused}
+      enableFrameInboxLink={enableFrameInboxLink}
+      scope={scope}
       linkedSiteId={linkedSiteId}
       linkedCameraId={linkedCameraId}
     />
@@ -1050,7 +1042,12 @@ function CameraScope({
             sessionScope={scope}
             aiPaused={!!aiPaused}
             enableFrameInboxLink={Boolean(enableFrameInboxLink)}
-            snapshot={evidenceCamera ? snapshotsByCamera[evidenceCamera.id] : undefined}
+            snapshot={
+              evidenceCamera &&
+              snapshotsByCamera[evidenceCamera.id]?.scope.token === session.accessToken
+                ? snapshotsByCamera[evidenceCamera.id]
+                : undefined
+            }
             isRawModeActive={Boolean(focus && evidenceCamera?.id === selected?.id && focusRawMode)}
           />
         )}

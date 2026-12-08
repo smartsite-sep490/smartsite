@@ -11,7 +11,10 @@ import { PpeMonitorWorkspace } from './PpeMonitorWorkspace';
 
 const state = vi.hoisted(() => ({ sites: vi.fn(), cameras: vi.fn() }));
 const client = { listSites: state.sites, listPreviewCameras: state.cameras };
-vi.mock('../../features/auth/auth-session', () => ({ useManagementClient: () => client }));
+vi.mock('../../features/auth/auth-session', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/auth/auth-session')>()),
+  useManagementClient: () => client,
+}));
 vi.mock('./FocusedCameraMedia', () => ({
   FocusedCameraMedia: (p: {
     camera: { id: string };
