@@ -143,13 +143,15 @@ export class TrackedEpisodeFrameQuery {
     };
   }
   private async episode(manager: EntityManager, siteId: string, id: string): Promise<Scope> {
+    // Tracked episode scope/retention are trigger-immutable; avoid FOR SHARE row locks under
+    // REPEATABLE READ so concurrent frame projection updates do not abort readers with 40001.
     const [e] = await manager.query<Scope[]>(
       `SELECT id,site_id AS "siteId",camera_id AS "cameraId",tracking_segment_id AS "segmentId",
       tracking_scope_sha256 AS "scopeSha256",content_revision AS "contentRevision",
       to_char(first_observed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "firstObservedAt",
       to_char(last_observed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "lastObservedAt",
       collection_state AS "collectionState" FROM safety_episode
-      WHERE id=$1 AND site_id=$2 AND subject_kind='TRACKED' FOR SHARE`,
+      WHERE id=$1 AND site_id=$2 AND subject_kind='TRACKED'`,
       [id, siteId],
     );
     if (!e) missing();
@@ -168,7 +170,7 @@ export class TrackedEpisodeFrameQuery {
       await this.authorize(manager, request, site);
       const e = await this.episode(manager, site, id);
       const [segment] = await manager.query(
-        'SELECT 1 FROM ai_subject_segment WHERE segment_id=$1 AND scope_sha256=$2 AND site_id=$3 AND camera_id=$4 FOR SHARE',
+        'SELECT 1 FROM ai_subject_segment WHERE segment_id=$1 AND scope_sha256=$2 AND site_id=$3 AND camera_id=$4',
         [e.segmentId, e.scopeSha256, site, e.cameraId],
       );
       if (!segment) conflict('Tracked subject provenance is inconsistent');
