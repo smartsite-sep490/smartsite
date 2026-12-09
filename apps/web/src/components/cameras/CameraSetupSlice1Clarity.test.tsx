@@ -355,10 +355,12 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
       policy: { mode: 'EXPLICIT', requiredPpe: ['GLOVES', 'HARD_HAT'] },
     });
 
-    // Vietnamese parity on policy scope, readiness guidance, save receipt, and collapsed unsupported families (no worker/ACK/contract jargon)
+    // Vietnamese parity on policy scope, concise apply guidance (without tier badges), save receipt, and collapsed unsupported families (no worker/ACK/contract jargon)
     await i18n.changeLanguage('vi');
     await waitFor(() => {
-      expect(screen.getByTestId('ppe-readiness-guidance').textContent).toMatch(/Mũ, áo: cơ bản/);
+      const viGuidanceText = screen.getByTestId('ppe-readiness-guidance').textContent ?? '';
+      expect(viGuidanceText).toMatch(/Bản đã lưu chỉ áp dụng sau khi camera xác nhận/);
+      expect(viGuidanceText).not.toMatch(/Cơ bản|Thử nghiệm/i);
       const viUnsupported = screen.getByTestId('ppe-catalog-not-selectable');
       expect(viUnsupported.textContent).toMatch(/Chưa hỗ trợ xác nhận tuân thủ \(3 \/ 8\)/);
       expect(viUnsupported.textContent).toMatch(
@@ -367,7 +369,9 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
       expect(viUnsupported.textContent).not.toMatch(/hợp đồng|cứu sinh|ranh giới/i);
       const panelText = screen.getByTestId('camera-ppe-policy-panel').textContent ?? '';
       expect(panelText).toMatch(/Đã lưu phiên bản 5\. Xem riêng trạng thái áp dụng\./);
-      expect(panelText).not.toMatch(/\bworker\b|\bACK\b|máy AI/i);
+      expect(panelText).not.toMatch(
+        /\bworker\b|\bACK\b|máy AI|Cơ bản|Thử nghiệm|\bCore\b|\bExperimental\b/i,
+      );
     });
   });
 

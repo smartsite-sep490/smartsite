@@ -78,6 +78,7 @@ describe('Slice 2: Canonical 8-family PPE_FAMILY_CATALOG UI in Camera PPE policy
 
     const selectableGroup = await screen.findByRole('group', { name: 'Required PPE items' });
     expect(within(selectableGroup).getAllByRole('checkbox')).toHaveLength(PPE_ITEMS.length);
+    expect(selectableGroup.textContent).not.toMatch(/Core|Experimental|Cơ bản|Thử nghiệm/i);
 
     const unsupportedSection = screen.getByTestId(
       'ppe-catalog-not-selectable',
@@ -186,7 +187,18 @@ describe('Slice 2: Canonical 8-family PPE_FAMILY_CATALOG UI in Camera PPE policy
 
     const checkboxes = screen.getAllByRole('checkbox');
     expect(checkboxes).toHaveLength(PPE_ITEMS.length);
-    fireEvent.click(screen.getByRole('checkbox', { name: /Safety Vest/i }));
+    const fieldset = checkboxes[0]?.closest('fieldset') as HTMLElement;
+    expect(fieldset.textContent).not.toMatch(
+      /Core|Experimental|Technical capability|Cơ bản|Thử nghiệm/i,
+    );
+    for (const checkbox of checkboxes) {
+      expect(checkbox.getAttribute('aria-describedby')).toBeNull();
+    }
+    expect(screen.getByRole('checkbox', { name: 'Hard Hat / Helmet' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Gloves' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Boots' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Goggles' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Safety Vest' }));
     expect(onTogglePpe).toHaveBeenCalledWith('SAFETY_VEST');
 
     const unsupportedBox = screen.getByTestId(
@@ -246,6 +258,16 @@ describe('Slice 2: Canonical 8-family PPE_FAMILY_CATALOG UI in Camera PPE policy
         onSubmit={vi.fn((e) => e.preventDefault())}
       />,
     );
+
+    const viFieldset = screen.getAllByRole('checkbox')[0]?.closest('fieldset') as HTMLElement;
+    expect(viFieldset.textContent).not.toMatch(
+      /Cơ bản|Thử nghiệm|Năng lực kỹ thuật|Core|Experimental/i,
+    );
+    expect(screen.getByRole('checkbox', { name: 'Mũ bảo hộ' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Áo phản quang' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Găng tay' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Giày bảo hộ' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Kính bảo hộ' })).toBeTruthy();
 
     const viUnsupportedBox = screen.getByTestId('zone-ppe-catalog-not-selectable');
     expect(viUnsupportedBox.textContent).toMatch(/Chưa hỗ trợ xác nhận tuân thủ \(3 \/ 8\)/);

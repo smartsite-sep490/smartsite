@@ -21,9 +21,6 @@ const en = {
   'zoneSetup.ppe.MASK': 'Mask',
   'zoneSetup.ppe.FULL_BODY_HARNESS': 'Full-body harness',
   'zoneSetup.ppe.LANYARD_HOOK': 'Lanyard hook',
-  'zoneSetup.ppe.coreTag': '(Core)',
-  'zoneSetup.ppe.experimentalTag': '(Experimental)',
-  'zoneSetup.ppe.experimentalNote': 'Technical capability · experimental',
   'zoneSetup.ppe.unsupportedSummary':
     'Compliance check not supported ({{unsupportedCount}} of {{totalCount}}): {{names}}',
   'zoneSetup.ppe.semantics.PRESENT_ONLY': 'Presence only',
@@ -134,9 +131,6 @@ const vi: Record<ZonePpeSetupCopyKey, string> = {
   'zoneSetup.ppe.MASK': 'Khẩu trang',
   'zoneSetup.ppe.FULL_BODY_HARNESS': 'Dây đai an toàn toàn thân',
   'zoneSetup.ppe.LANYARD_HOOK': 'Móc dây an toàn',
-  'zoneSetup.ppe.coreTag': '(Cơ bản)',
-  'zoneSetup.ppe.experimentalTag': '(Thử nghiệm)',
-  'zoneSetup.ppe.experimentalNote': 'Năng lực kỹ thuật · thử nghiệm',
   'zoneSetup.ppe.unsupportedSummary':
     'Chưa hỗ trợ xác nhận tuân thủ ({{unsupportedCount}} / {{totalCount}}): {{names}}',
   'zoneSetup.ppe.semantics.PRESENT_ONLY': 'Chỉ ghi nhận trang bị',
