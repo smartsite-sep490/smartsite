@@ -29,6 +29,7 @@ import {
   SafetyEpisodeReviewPanel,
   type SubjectFindingItem,
 } from './components/safety-episodes/SafetyEpisodeReviewPanel';
+import { TrackedFaceSuggestionBadge } from './components/safety-episodes/TrackedFaceSuggestionBadge';
 
 function humanizeSnakeCode(code: string): string {
   const normalized = code.trim().replaceAll('_', ' ').toLowerCase();
@@ -219,6 +220,13 @@ export function FrameInboxSubjectRow({
             <span data-testid={`frame-subject-identity-${personNumber}`} className="text-slate-600">
               {tSafety('frameInbox.identityUnconfirmedBadge')}
             </span>
+            {entry.faceSuggestions && entry.faceSuggestions.length > 0 && (
+              <TrackedFaceSuggestionBadge
+                suggestions={entry.faceSuggestions}
+                siteId={siteId}
+                variant="inline"
+              />
+            )}
             <span
               className={`inline-flex items-center gap-1.5 ${
                 unread ? 'font-semibold text-teal-800' : 'text-slate-500'

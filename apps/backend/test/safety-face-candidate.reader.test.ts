@@ -25,6 +25,39 @@ type CapturedQuery = {
   params: unknown[] | undefined;
 };
 
+test('PPE candidates require their own purpose rather than borrowing Zone consent', async () => {
+  const { db, queries } = makeFakeDb({ rows: [] });
+  const reader = new SafetyFaceCandidateReader(db);
+  const result = await Reflect.apply(reader.readForSafety, reader, [
+    SITE_ID,
+    MODEL_VERSION,
+    new AbortController().signal,
+    'SAFETY_MF05',
+  ]);
+  assert.deepEqual(result, { status: 'AVAILABLE', candidates: [] });
+  const select = queries.find((q) => /SELECT\s+p\.profile_reference_hash/.test(q.sql));
+  assert.ok(select);
+  assert.equal(select.params?.[2], 'SAFETY_MF05');
+  assert.equal((select.sql.match(/purpose\s*=\s*\$3/g) ?? []).length, 2);
+  assert.doesNotMatch(select.sql, /purpose\s*=\s*'SAFETY_MF06'/);
+});
+
+test('unknown or malformed Safety purpose is refused before any SQL', async () => {
+  for (const purpose of ['GATE', 'SAFETY_MF05 ', "SAFETY_MF05' OR true --", null, {}]) {
+    const { db, queries, getTransactionCount } = makeFakeDb({ rows: [] });
+    const reader = new SafetyFaceCandidateReader(db);
+    const result = await Reflect.apply(reader.readForSafety, reader, [
+      SITE_ID,
+      MODEL_VERSION,
+      new AbortController().signal,
+      purpose,
+    ]);
+    assert.deepEqual(result, { status: 'UNAVAILABLE', reason: 'INVALID_SCOPE' });
+    assert.equal(queries.length, 0);
+    assert.equal(getTransactionCount(), 0);
+  }
+});
+
 function makeFakeDb(options?: {
   schema?: unknown;
   rows?: CandidateRow[] | ((sql: string, params: unknown[] | undefined) => unknown);
@@ -101,7 +134,7 @@ test('1. returns frozen eligible candidate copies and empty AVAILABLE in REPEATA
     (q) => /face_profile/i.test(q.sql) && /safety_face_consent/i.test(q.sql),
   );
   assert.ok(selectQuery, 'Expected candidate selection SQL query');
-  assert.deepEqual(selectQuery.params, [SITE_ID, MODEL_VERSION]);
+  assert.deepEqual(selectQuery.params, [SITE_ID, MODEL_VERSION, 'SAFETY_MF06']);
   assert.match(selectQuery.sql, /"tenant_mf06"\."?face_profile"?/);
   assert.match(selectQuery.sql, /"tenant_mf06"\."?worker"?/);
   assert.equal(
@@ -110,7 +143,7 @@ test('1. returns frozen eligible candidate copies and empty AVAILABLE in REPEATA
   );
   assert.match(selectQuery.sql, /"tenant_mf06"\."?safety_face_consent_revocation"?/);
   assert.match(selectQuery.sql, /SUPERVISED_WORKER_CONFIRMATION/);
-  assert.match(selectQuery.sql, /SAFETY_MF06/);
+  assert.equal((selectQuery.sql.match(/purpose\s*=\s*\$3/g) ?? []).length, 2);
   assert.match(
     selectQuery.sql,
     /octet_length\([^)]*encrypted_template\)\s+BETWEEN\s+100\s+AND\s+32768/i,

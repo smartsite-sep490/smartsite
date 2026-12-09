@@ -22,6 +22,8 @@ import {
   type TrackedObservationHistoryStatus,
 } from './TrackedObservationHistory';
 import { TrackedObservationIdentityPanel } from './TrackedObservationIdentityPanel';
+import { TrackedFaceSuggestionBadge } from './TrackedFaceSuggestionBadge';
+import type { CachedSafetyFaceSuggestion } from './tracked-face-suggestion-catalog';
 import {
   buildFindingReviewHref,
   buildLinkedIncidentHref,
@@ -53,6 +55,7 @@ export interface TrackedEpisodeEvidenceWorkspaceProps {
   returnToFrameHref?: string;
   canReviewFindings?: boolean;
   enableIdentityCard?: boolean;
+  cachedFaceSuggestions?: readonly CachedSafetyFaceSuggestion[];
   renderRevisionAction?: (revision: number, recheck: () => Promise<boolean>) => ReactNode;
 }
 
@@ -199,6 +202,7 @@ function TrackedEpisodeEvidenceWorkspaceInner({
   returnToFrameHref,
   canReviewFindings = false,
   enableIdentityCard,
+  cachedFaceSuggestions,
   renderRevisionAction,
 }: TrackedEpisodeEvidenceWorkspaceProps & {
   instanceId: string;
@@ -740,6 +744,14 @@ function TrackedEpisodeEvidenceWorkspaceInner({
                   {formatTimestamp(usableDetail.lastObservedAt)}
                 </time>
               </div>
+
+              {cachedFaceSuggestions && cachedFaceSuggestions.length > 0 && (
+                <TrackedFaceSuggestionBadge
+                  suggestions={cachedFaceSuggestions}
+                  siteId={siteId}
+                  variant="card"
+                />
+              )}
 
               {isEpisodeTechOpen && (
                 <dl

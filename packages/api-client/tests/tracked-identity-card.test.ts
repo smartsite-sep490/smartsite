@@ -6,6 +6,52 @@ const episode = '00000000-0000-4000-8000-000000000002';
 const workerId = '00000000-0000-4000-8000-000000000003';
 const source = { alertId: episode, eventId: workerId, personObservationIndex: 0, evidenceIndex: 0 };
 const hash = 'a'.repeat(64);
+
+it('requests a separate Face suggestion without changing strict manual identity cards', async () => {
+  const response = {
+    state: 'SUGGESTED',
+    purpose: 'SAFETY_MF05',
+    worker: {
+      id: workerId,
+      siteId: site,
+      externalId: 'WORKER-ONE',
+      displayName: 'Synthetic worker',
+      isActive: true,
+    },
+    scoreBand: 'HIGH',
+    identityEstablished: false,
+    authorityEstablished: false,
+  };
+  const fetcher = vi.fn(async () => Response.json(response));
+  vi.stubGlobal('fetch', fetcher);
+  const api = new SmartSiteManagementClient('https://api.example.test');
+  const result = await Reflect.apply(Reflect.get(api, 'getTrackedFaceSuggestion'), api, [
+    'token',
+    site,
+    episode,
+    source,
+  ]);
+  expect(result).toEqual(response);
+  const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toContain('/face-suggestion?personObservationIndex=0&evidenceIndex=0');
+  expect(init.method).toBe('POST');
+  for (const bad of [
+    { ...response, worker: { ...response.worker, siteId: episode } },
+    { ...response, identityEstablished: true },
+    { ...response, worker: { ...response.worker, encryptedTemplate: 'secret' } },
+    { ...response, state: 'HUMAN_REVIEWED' },
+  ]) {
+    fetcher.mockImplementation(async () => Response.json(bad));
+    await expect(
+      Reflect.apply(Reflect.get(api, 'getTrackedFaceSuggestion'), api, [
+        'token',
+        site,
+        episode,
+        source,
+      ]),
+    ).rejects.toMatchObject({ code: 'invalid-response' });
+  }
+});
 const subjectRef = {
   eventId: source.eventId,
   personObservationIndex: 0,

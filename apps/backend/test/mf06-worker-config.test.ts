@@ -60,6 +60,12 @@ test('MF06 worker requires all four trusted cutover release fields when enabled,
   assert.equal(enabledWithoutIdentity.MF06_FACE_MODEL_VERSION, undefined);
   assert.equal(enabledWithoutIdentity.SMARTSITE_AI_IDENTITY_URL, undefined);
   assert.equal(enabledWithoutIdentity.MF06_ENQUEUE_ENABLED, false);
+  const automaticSuggestions = validateEnvironment({
+    ...validWorkerEnv,
+    SMARTSITE_AI_IDENTITY_URL: 'https://identity.example.invalid',
+    SMARTSITE_AI_IDENTITY_MODEL_VERSION: 'synthetic-v1',
+  });
+  assert.equal(automaticSuggestions.MF06_FACE_MODEL_VERSION, undefined);
 
   const evidenceRoot = path.resolve('runtime', 'evidence');
   const enabledWithIdentity = validateEnvironment({

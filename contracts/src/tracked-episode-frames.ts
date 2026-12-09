@@ -1,4 +1,5 @@
 import type { SafetyAlertStatus, SafetyAlertType } from './management-api.js';
+import type { SafetyFacePurpose } from './management-api.js';
 import { PPE_FAMILY_CATALOG, type PpeFamily } from './ppe-items.js';
 import {
   parseObservationIdentitySubjectRef,
@@ -21,6 +22,64 @@ export interface TrackedObservationIdentity {
 /** Current scoped directory metadata; never a new identity or permission decision. */
 export interface TrackedObservationIdentityCard extends TrackedObservationIdentity {
   worker: ObservationIdentityWorkerResponse | null;
+}
+
+/** Technical suggestion only; never a human identity decision or Zone authorization. */
+export type TrackedFaceSuggestion =
+  | { state: 'UNAVAILABLE' | 'HUMAN_REVIEWED' }
+  | {
+      state: 'SUGGESTED';
+      purpose: SafetyFacePurpose;
+      worker: ObservationIdentityWorkerResponse;
+      scoreBand: 'LOW' | 'MEDIUM' | 'HIGH';
+      identityEstablished: false;
+      authorityEstablished: false;
+    };
+
+export function parseTrackedFaceSuggestion(
+  input: unknown,
+  siteId: string,
+): TrackedFaceSuggestion | null {
+  try {
+    const minimal = objectFields(input, ['state']);
+    if (
+      minimal &&
+      Object.keys(minimal).length === 1 &&
+      (minimal.state === 'UNAVAILABLE' || minimal.state === 'HUMAN_REVIEWED')
+    )
+      return { state: minimal.state };
+    const value = objectFields(input, [
+      'state',
+      'purpose',
+      'worker',
+      'scoreBand',
+      'identityEstablished',
+      'authorityEstablished',
+    ]);
+    if (
+      !value ||
+      Object.keys(value).length !== 6 ||
+      value.state !== 'SUGGESTED' ||
+      !['SAFETY_MF05', 'SAFETY_MF06'].includes(value.purpose as string) ||
+      !['LOW', 'MEDIUM', 'HIGH'].includes(value.scoreBand as string) ||
+      value.identityEstablished !== false ||
+      value.authorityEstablished !== false
+    )
+      return null;
+    const worker = parseObservationIdentityWorkerPage({ items: [value.worker], total: 1 }, siteId)
+      ?.items[0];
+    if (!worker?.isActive) return null;
+    return {
+      state: 'SUGGESTED',
+      purpose: value.purpose as 'SAFETY_MF05' | 'SAFETY_MF06',
+      worker,
+      scoreBand: value.scoreBand as 'LOW' | 'MEDIUM' | 'HIGH',
+      identityEstablished: false,
+      authorityEstablished: false,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export const EPISODE_FINDING_INCIDENTS_ACCEPT_MEDIA_TYPE =

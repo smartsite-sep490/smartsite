@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { AutomaticSafetyFaceJobs1796774400001 } from '../../src/database/migrations/1796774400001-AutomaticSafetyFaceJobs.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
@@ -160,9 +161,11 @@ test('empty downgrade and populated upgrade preserve preexisting Site bytes', as
   await runner.connect();
   try {
     await runner.startTransaction();
+    await new AutomaticSafetyFaceJobs1796774400001().down(runner);
     await migration.down(runner);
     assert.equal(await runner.hasTable('safety_episode'), false);
     await migration.up(runner);
+    await new AutomaticSafetyFaceJobs1796774400001().up(runner);
     assert.equal(await runner.hasTable('safety_episode'), true);
     await runner.commitTransaction();
     assert.deepEqual(

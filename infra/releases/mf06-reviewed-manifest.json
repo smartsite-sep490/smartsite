@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "8cec468fc92b74b2c84f5789c08d8b15cee9b3df",
+  "releaseCommit": "b7eb572eb10f39b1a19b5c2dc491b8eb6165b74d",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -83,7 +83,7 @@
     },
     {
       "path": "apps/backend/src/config/environment.ts",
-      "sha256": "1fac83e956b73b700ed9c94d9e9a810c37a8747c94a1e7ebdbb22efed3637720"
+      "sha256": "2fae94a7fac526fcff92c6f8b35ceb692e6927885cdc41e344e1ebcc7328a099"
     },
     {
       "path": "apps/backend/src/config/mf06-worker-environment.ts",
@@ -195,7 +195,7 @@
     },
     {
       "path": "apps/backend/src/database/entities/face-enrollment-session.entity.ts",
-      "sha256": "678f1acdaf4e44dbbeb2e0a29a710a4252392ebf6a5aa6f4eef69b16f5b45390"
+      "sha256": "557a3dea356f52726c3e01f66c9985fdee33fb6c20e68cb757c900763a7df1d5"
     },
     {
       "path": "apps/backend/src/database/entities/face-profile.entity.ts",
@@ -679,7 +679,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/mf06-denied-episode-projection.ts",
-      "sha256": "cc55eafae707a0ce7de9fb77f07462d8f047b1e6184640e28466e58f7a85fd8a"
+      "sha256": "a67f31a4fc03906c17b5281f077bebae4f184881799594299ed16c68eb15a897"
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-alert-evidence.service.ts",
@@ -687,7 +687,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-inbox.service.ts",
-      "sha256": "288dae5c6b615032c4fdc13cb35944187f21aba30630e299eb16fa77def2b1fc"
+      "sha256": "cb4f334081ffd980c019d470332e54500a2a0aafb434c74e79a3db273375bc15"
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-projection.service.ts",
@@ -695,11 +695,11 @@
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/tracked-episode-frame-query.ts",
-      "sha256": "76d15a97bdbfeda252ab6ad924394e0db90eb7685ebf5f94010ec117182db4a1"
+      "sha256": "5aeeca1b64c30b58a90aac831baa83ca4dd5d9de1e24ac7297030495159fba1e"
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/tracked-ppe-episode-projection.ts",
-      "sha256": "80aef449e9c33c33d4d4b4574f7b95a48edd17555ca7df8533b5d092680eb06b"
+      "sha256": "0e3cbb1012836fd12de7112689e1bcab0a50a90ed4555ea59f10b80b6047338c"
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/tracked-zone-finding-evidence.ts",
@@ -831,7 +831,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/safety.module.ts",
-      "sha256": "494839f9dff030cdae3fe79dcde98b6928d96f38330df995be0cfaf1ad25e501"
+      "sha256": "5505dafbdf04b2f91be7433b13b6e7890632be6c846572a74243baeba9a1f64c"
     },
     {
       "path": "apps/backend/src/modules/sites/site-configuration.service.ts",
@@ -991,11 +991,11 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/identity/face-enrollment.adapter.ts",
-      "sha256": "b653e85e5ec8f85b8e4b99d2c2c3f905615d0e2def04e4541bc50f4ad5be51fb"
+      "sha256": "85124348dbfa0d903fe219d2af8050ebc587d5d1dbef3ab8632323e2521468c7"
     },
     {
       "path": "apps/backend/src/modules/workforce/identity/face-enrollment.service.ts",
-      "sha256": "5ea4bc18ea3326f0c09dc84a62772ff8a6ea3796e71e8c2c75e143a65aa895f5"
+      "sha256": "cce4764f648edb5576fb123d71ba470536284a78c41af80ee50fdffe3d16004c"
     },
     {
       "path": "apps/backend/src/modules/workforce/management/safety-work-context.service.ts",
@@ -1007,11 +1007,11 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/safety-face-profile.reader.ts",
-      "sha256": "647f896d1343f5f027755c7574a93d78030a0527f10eab768a3f695e7bd10a38"
+      "sha256": "be44185e974b948cdf3be1fe6f0173c519c1b92a8a621809788197f106f52036"
     },
     {
       "path": "apps/backend/src/modules/workforce/safety-face-query-scope.ts",
-      "sha256": "d9d2234f16cbc61ae9890187a90bd81d07b5c148353edb3334cce8596d36e60c"
+      "sha256": "949bf7a3dea72d5f11289bd66603a1991d7880f57f82765ef1fc37d5b8065d68"
     },
     {
       "path": "apps/backend/src/modules/workforce/scheduling/dto/schedule-assignment.dto.ts",
@@ -1259,7 +1259,7 @@
     },
     {
       "path": "contracts/dist/index.js",
-      "sha256": "f389f2eb92a69ec5cb5da99bdf2f2673c0b8bf6e6c8dc31bf5a8c8af25367811"
+      "sha256": "45d78045d64e367b6e6ca0f7fb3375454322eb5f5e189bf0a7d2b8a208e9fa92"
     },
     {
       "path": "contracts/dist/leave-notice.js",
@@ -1295,7 +1295,7 @@
     },
     {
       "path": "contracts/dist/safety-episode-api.js",
-      "sha256": "bda558832bfa94144734e511e7a3890af4a7845edd8e7c8b95e6d968d185bb11"
+      "sha256": "58bdd364c7ee7a472bd1b057066dc70149c7071b54f2e34afcc6eb5c8dadbeb8"
     },
     {
       "path": "contracts/dist/safety-episode-subject.js",
@@ -1331,7 +1331,7 @@
     },
     {
       "path": "contracts/dist/tracked-episode-frames.js",
-      "sha256": "0fa8f69d3b0e84c2de36218f966c7aaaf97d3e6e1d13809ad2e08b8692519104"
+      "sha256": "813913962c856427cfafd1284b8bb15fc5ec0b47ddbf2f8af59e68139a434a46"
     },
     {
       "path": "contracts/dist/tracked-part-delivery.js",
@@ -1571,7 +1571,7 @@
     },
     {
       "path": "contracts/src/index.ts",
-      "sha256": "edd6b3af8467bb29b3383c65f8d34bee00b938381110007ea54fd17fa4289d4c"
+      "sha256": "39dc2de251f252421c971d9edf3fcee459b8b0a2c831c4dcbc289174b7f743ee"
     },
     {
       "path": "contracts/src/leave-notice.ts",
@@ -1579,7 +1579,7 @@
     },
     {
       "path": "contracts/src/management-api.ts",
-      "sha256": "bd487dc951f3d777a411a60ab83057b8ea20ae77fdd6840679542b1d471cbefa"
+      "sha256": "c33147714321d62232b5608fcc08da9c306d41369a82112a300a217166a2ddf4"
     },
     {
       "path": "contracts/src/manager-overview-api.ts",
@@ -1607,7 +1607,7 @@
     },
     {
       "path": "contracts/src/safety-episode-api.ts",
-      "sha256": "5660534e493a6c0c4c3f05feb55ddfb89bfca9ff1cc0520d29ff956d38e19c24"
+      "sha256": "9b964df9aeb564db08e5be92a7d9bedea52d37738dcb7a5f89574b01a6c8a4d6"
     },
     {
       "path": "contracts/src/safety-episode-subject.ts",
@@ -1643,7 +1643,7 @@
     },
     {
       "path": "contracts/src/tracked-episode-frames.ts",
-      "sha256": "36bafb699dae87153c42546058903333b00d05744a4a1c3115d20a3a476215e0"
+      "sha256": "9afd6776fbe0a69951fc1e1903dd0ca5bd0ae8b99bea754c46ed9a5a81889601"
     },
     {
       "path": "contracts/src/tracked-part-delivery.ts",
@@ -1688,6 +1688,54 @@
     {
       "path": "apps/backend/src/modules/cameras/camera-browser-view-dimensions.ts",
       "sha256": "c61fae241d9ee56a3e139aae76e1aa7020c8d38e248e59de6e82730691a51c5a"
+    },
+    {
+      "path": "apps/backend/src/database/migrations/1796774400000-SafetyFacePurposeConsent.ts",
+      "sha256": "edd707aa3a40f8554d129bd2d9ee8a5bd98151d84fae8d59ec721661ffc728d9"
+    },
+    {
+      "path": "apps/backend/src/database/migrations/1796774400001-AutomaticSafetyFaceJobs.ts",
+      "sha256": "f1491f3a68f05a9ac68de8f93c731cf1a02a37909889e25c1687b29feb888a14"
+    },
+    {
+      "path": "apps/backend/src/modules/safety/identity/automatic-safety-face.controller.ts",
+      "sha256": "cb9730d04a97bcafddb8fa0487250cf7c7c8870fbb3bdd0e8d0f9afafeb15761"
+    },
+    {
+      "path": "apps/backend/src/modules/safety/identity/automatic-safety-face.service.ts",
+      "sha256": "a878defb9d7f808f16c0f76fa0031e45fce52340d1f57a4034232a749ad6ca3f"
+    },
+    {
+      "path": "apps/backend/src/modules/safety/identity/enqueue-safety-face.ts",
+      "sha256": "be4ff2e54cec57c2109ecfadf8454a1577378816ac09940b4b0fa0c2a75591f7"
+    },
+    {
+      "path": "apps/backend/src/modules/safety/identity/safety-face-job-store.ts",
+      "sha256": "7016f18e647031861959b8a7b8fe4c6227724f56483f5c8d75f5a9284ad0c2c2"
+    },
+    {
+      "path": "apps/backend/src/modules/workforce/identity/safety-face-matcher.ts",
+      "sha256": "325578cea8494f52b5694cad8fea82e9ffe7a86c753598c3c68a8b4d9886ffa8"
+    },
+    {
+      "path": "contracts/src/safety-face-worker.ts",
+      "sha256": "1ba8c1de1ab86d35ac4c6e8833dd3ef3ffa4d43a6559291949b92b0b504d4e5a"
+    },
+    {
+      "path": "contracts/dist/safety-face-worker.js",
+      "sha256": "f4bb5e9b8d1a08baedacef883d2dcc23a5ce96b118d4d2c9b93d2685a4a8e4b8"
+    },
+    {
+      "path": "apps/backend/src/modules/safety/alerts/tracked-episode-frames.controller.ts",
+      "sha256": "e79f2d4dca0a7e0281d0465a4d376ec34276caaca929909283b1ecb525409da7"
+    },
+    {
+      "path": "apps/backend/src/modules/workforce/identity/safety-face-receipt-store.ts",
+      "sha256": "16fb39b8515d65c80308f5b481e60b9065bd53198fbe61d56763b72178c1d24a"
+    },
+    {
+      "path": "apps/backend/src/modules/workforce/safety-face-candidate.reader.ts",
+      "sha256": "d14106c4ea53193b2caf2ac0dfdc3b5a88a7cb057fa2025e146176088d257762"
     }
   ],
   "runtimeFiles": [
@@ -1765,7 +1813,7 @@
     },
     {
       "path": "config/environment.js",
-      "sha256": "8c5bbc4af4532ac152b64b23e4c8f8fc588acf26c5b6b16e11b0e59665e90693"
+      "sha256": "4cd1227a4cfc1b5bf819b58111c41627f24022e06ff1f0c5e570ed6bdb59572b"
     },
     {
       "path": "config/mf06-worker-environment.js",
@@ -1877,7 +1925,7 @@
     },
     {
       "path": "database/entities/face-enrollment-session.entity.js",
-      "sha256": "5344c0e2045999bb4edd1913f6c8e3a51f7a907b9db0dea1da6c478b1323c34d"
+      "sha256": "f39736798d919278692dad1c393d0d304b57e81b5be1ea5b049ece9287705c05"
     },
     {
       "path": "database/entities/face-profile.entity.js",
@@ -2361,7 +2409,7 @@
     },
     {
       "path": "modules/safety/alerts/mf06-denied-episode-projection.js",
-      "sha256": "43fc0db544b86cfc947873d6449b714f5a456707dc3c4c9fd6208818c798ad9e"
+      "sha256": "878a08f419c8bccaa316a169daaf903b0ca5645ffa58aa014f18295ffd50bbe3"
     },
     {
       "path": "modules/safety/alerts/safety-alert-evidence.service.js",
@@ -2369,7 +2417,7 @@
     },
     {
       "path": "modules/safety/alerts/safety-episode-inbox.service.js",
-      "sha256": "ec52b7344667eb6454c634a32fbc2c38a64cbcf13044cbf0a3a64d768542b662"
+      "sha256": "42f5230b47715e7157a3f4d0c4aadce54e5721f029ff7f810472ca5cc4dead36"
     },
     {
       "path": "modules/safety/alerts/safety-episode-projection.service.js",
@@ -2377,11 +2425,11 @@
     },
     {
       "path": "modules/safety/alerts/tracked-episode-frame-query.js",
-      "sha256": "afb4ccc1c3bc7cf0c6a64b70f5e0d3ab4c3411c2fff09ea734c9ba536b008db0"
+      "sha256": "18e16ceb28d102d45d4f0db58596fdda48df481cf17460a51a337177dda25b2c"
     },
     {
       "path": "modules/safety/alerts/tracked-ppe-episode-projection.js",
-      "sha256": "01ca4a57c9aec46d7b22e57d1d7b60ecc8e57d5cf6fbe5bfea92d0a8229a3a32"
+      "sha256": "599c39676685b6497819de10706145fc439fb03a22b24d277022f48c288eb604"
     },
     {
       "path": "modules/safety/alerts/tracked-zone-finding-evidence.js",
@@ -2513,7 +2561,7 @@
     },
     {
       "path": "modules/safety/safety.module.js",
-      "sha256": "754237957b924b6449fdd281b44bc62b5655d5beef46b088b690aef066ee8256"
+      "sha256": "1a67f3fb17c0c387b3f85b6e6b25577d3bc1a37af084c12b241b94719862d732"
     },
     {
       "path": "modules/sites/site-configuration.service.js",
@@ -2673,11 +2721,11 @@
     },
     {
       "path": "modules/workforce/identity/face-enrollment.adapter.js",
-      "sha256": "bfbd318b59edb798cb444efd572c43622fb07d4cd9d63ec81057a2f6be2df78b"
+      "sha256": "5986813d29ff59550e5d07bc1d7c130deffcc8c84c953ebf85ed0b039eaf7603"
     },
     {
       "path": "modules/workforce/identity/face-enrollment.service.js",
-      "sha256": "4ecffccec26f603a2f8b7ae97382c3fff8c8215052d30ab115874db9291d4a02"
+      "sha256": "412e4c8f50107b2c752000a725e6f9ab809972055be4147b04757bcb98f44652"
     },
     {
       "path": "modules/workforce/management/safety-work-context.service.js",
@@ -2689,11 +2737,11 @@
     },
     {
       "path": "modules/workforce/safety-face-profile.reader.js",
-      "sha256": "9ddcc5fbb8aeddf0a25c378be4cd5ec379621ccebc86d4ab2fab0c201a0be198"
+      "sha256": "73eaf790529308bef2ad18cff102bf82c2d2bec2adf8c17fa5adf1d543b18b8c"
     },
     {
       "path": "modules/workforce/safety-face-query-scope.js",
-      "sha256": "97f9cef2ab876c01e6953007e70b226c957db4196a44bb2f901a0284146ec055"
+      "sha256": "f617bc74255a8a47d843c17b84552a79cf1a1c52eb815549bbde5f68029eaf57"
     },
     {
       "path": "modules/workforce/scheduling/dto/schedule-assignment.dto.js",
@@ -2846,6 +2894,46 @@
     {
       "path": "modules/cameras/camera-browser-view-dimensions.js",
       "sha256": "d2d5d745acf83b487b5e2cdc9ebfdb036c67a3928ff7f97e088aae50327bb357"
+    },
+    {
+      "path": "database/migrations/1796774400000-SafetyFacePurposeConsent.js",
+      "sha256": "78d0fd5949cde15756f2dce8efef756ea6f4b16069af665dd3bdf1854f5bb457"
+    },
+    {
+      "path": "database/migrations/1796774400001-AutomaticSafetyFaceJobs.js",
+      "sha256": "42f4c554d095b9ed6e95b1f1f734e90c123bc408896040a4aaf9edde1735f8a1"
+    },
+    {
+      "path": "modules/safety/identity/automatic-safety-face.controller.js",
+      "sha256": "dc82b65b48b5564b5ec6e8aa66e14a9591d5ed9e74ac5ab019705801a8a5acc1"
+    },
+    {
+      "path": "modules/safety/identity/automatic-safety-face.service.js",
+      "sha256": "da7561ad24772fd4747d0b6ef89f68459b3cced93683c42bbfc3c92309e94874"
+    },
+    {
+      "path": "modules/safety/identity/enqueue-safety-face.js",
+      "sha256": "52c743fdf908f66c3021555fd34e6a7440b5e587dde3926775f24fac45330ce7"
+    },
+    {
+      "path": "modules/safety/identity/safety-face-job-store.js",
+      "sha256": "fe97408b51ff0e8a068ba30c4b8915802b8dd46df381c6a679dee6f639221ed2"
+    },
+    {
+      "path": "modules/workforce/identity/safety-face-matcher.js",
+      "sha256": "f93244dad5fc84bd2f2b24c707466e42fe17c57a9c08ce77a22727cd71bafbbe"
+    },
+    {
+      "path": "modules/safety/alerts/tracked-episode-frames.controller.js",
+      "sha256": "1f262af408bbe188e0480a363d01c6ff78997c4bb6b70246b45c654140748d2f"
+    },
+    {
+      "path": "modules/workforce/identity/safety-face-receipt-store.js",
+      "sha256": "04268ad1d411fcff4c383bdff6e1ceb9899eb1743dcb4a34a209dbdb72071208"
+    },
+    {
+      "path": "modules/workforce/safety-face-candidate.reader.js",
+      "sha256": "9c6ea95dd02fe9a94a245e90f30650461e5c8c867c0a4449f525510db5b94c2c"
     }
   ],
   "writerReview": {
@@ -3600,7 +3688,7 @@
       {
         "file": "modules/safety/alerts/safety-episode-inbox.service.ts",
         "method": "SafetyEpisodeInboxService.read",
-        "fileSha256": "288dae5c6b615032c4fdc13cb35944187f21aba30630e299eb16fa77def2b1fc",
+        "fileSha256": "cb4f334081ffd980c019d470332e54500a2a0aafb434c74e79a3db273375bc15",
         "methodBodySha256": "fb4bb67089cd46b4eead35cf736e9b1c455db812498dc9f4b472c8ddbc9d8f0a",
         "classification": "OUTSIDE_MASK",
         "rationale": "SELECT episode/UPDATE safety_episode_recipient only.",
@@ -4420,8 +4508,8 @@
       {
         "file": "modules/workforce/safety-face-profile.reader.ts",
         "method": "SafetyFaceProfileMetadataReader.findCurrentForSafety",
-        "fileSha256": "647f896d1343f5f027755c7574a93d78030a0527f10eab768a3f695e7bd10a38",
-        "methodBodySha256": "3fabe7e54bdbe6af919fe59bcd6bf173727fc036be5194cd6b78465e6067db24",
+        "fileSha256": "be44185e974b948cdf3be1fe6f0173c519c1b92a8a621809788197f106f52036",
+        "methodBodySha256": "7722b0e28936d075c47935d0716e3fe2dc10437952d32329198b52c6e60ccd38",
         "classification": "OUTSIDE_MASK",
         "rationale": "Dynamic profileTable/workerTable/consentTable SELECT join only.",
         "callerAndOwner": "Canonical module owner; unchanged file and AST method body reconciled against 8e60f046 in ROOT-WRITER-DELTA-REVIEW.md.",
@@ -4709,7 +4797,7 @@
       },
       {
         "path": "contracts/dist/index.js",
-        "sha256": "f389f2eb92a69ec5cb5da99bdf2f2673c0b8bf6e6c8dc31bf5a8c8af25367811"
+        "sha256": "45d78045d64e367b6e6ca0f7fb3375454322eb5f5e189bf0a7d2b8a208e9fa92"
       },
       {
         "path": "contracts/dist/leave-notice.js",
@@ -4745,7 +4833,7 @@
       },
       {
         "path": "contracts/dist/safety-episode-api.js",
-        "sha256": "bda558832bfa94144734e511e7a3890af4a7845edd8e7c8b95e6d968d185bb11"
+        "sha256": "58bdd364c7ee7a472bd1b057066dc70149c7071b54f2e34afcc6eb5c8dadbeb8"
       },
       {
         "path": "contracts/dist/safety-episode-subject.js",
@@ -4781,7 +4869,7 @@
       },
       {
         "path": "contracts/dist/tracked-episode-frames.js",
-        "sha256": "0fa8f69d3b0e84c2de36218f966c7aaaf97d3e6e1d13809ad2e08b8692519104"
+        "sha256": "813913962c856427cfafd1284b8bb15fc5ec0b47ddbf2f8af59e68139a434a46"
       },
       {
         "path": "contracts/dist/tracked-part-delivery.js",
@@ -4925,18 +5013,15 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "8cec468fc92b74b2c84f5789c08d8b15cee9b3df",
-      "reviewer": "Root source/inventory review and independent Codex read-only source/inventory review; technical proposal only, pending Linux CI and human release review",
+      "sourceCommit": "b7eb572eb10f39b1a19b5c2dc491b8eb6165b74d",
+      "reviewer": "project owner exact b7eb572e source and non-commercial Face demo approval in chat; Root implementation; independent Hydrogen review; Neon UI and poller",
       "sourcePackageReviewed": true,
-      "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
-      "humanArtifactApproval": false,
+      "humanArtifactApprovalRecorded": true,
       "epochActivationApproved": false,
       "cameraActivationApproved": false,
-      "proposedReplacementOnly": true,
-      "requiredBeforeMerge": "Linux CI and human release review",
-      "previousReleaseCommit": "8fa90b8ab186df1482f1d88ecd08166e7efa96c3",
-      "previousManifestSha256": "9b0e532e04a28a511f4eb015bfeb1567376c8a344ebe1c69716e94ce8cfa7de1"
+      "sourcePackageQualified": false,
+      "conditionalActivation": "only after green CI, Linux byte reproduction, paired canonical vendoring and retained rollback; non-commercial demo only"
     },
     "sourceIndexDelta": {
       "baselineSourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",

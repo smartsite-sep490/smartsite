@@ -348,6 +348,29 @@ service token. It accepts three authenticated JPEG uploads. Completion remains
 honestly `AI_UNAVAILABLE` until a reviewed face model and private template store
 exist; it never creates a simulated biometric profile or grants access.
 
+Safety camera identity suggestions additionally require
+`SMARTSITE_AI_IDENTITY_MODEL_VERSION` to match the enrollment model exactly and
+the Worker's separate PPE and/or Zone consent. Apply migrations
+`SafetyFacePurposeConsent1796774400000` and `AutomaticSafetyFaceJobs1796774400001`
+before serving this Backend. New tracked findings enqueue one durable recognition
+job per continuous case and purpose. The AI camera runner opts into
+`SMARTSITE_AI_AUTO_FACE_JOB_DRAIN=true` once for all its cameras and polls
+`POST /api/v1/integrations/ai/safety-face/jobs/drain` using its service token and
+current camera-generation secret. One request processes at most one job; matching
+reads a verified original PERSON crop outside database transactions, independently
+of camera capture/inference. Failed jobs have at most three attempts with expiring
+leases. Camera frames and repeated alert delivery do not enqueue duplicate jobs.
+
+The frame inbox returns cached `cases[].faceSuggestions` before anyone opens a
+case. The scoped `POST .../face-suggestion` only reads this cache; opening a case
+never starts recognition. Every read rechecks active Worker, profile revision,
+purpose consent and human decisions. Conflicting PPE/Zone matches are hidden.
+Suggestions never create another alert/unread notification, resolve identity or
+grant Zone access. Missing configuration, consent, a usable face or a match remains
+unavailable. Existing manual identity-card responses stay unchanged. The legacy
+MF06 access-assessment Face adapter remains separately controlled by
+`MF06_FACE_MODEL_VERSION`; enabling suggestions does not enable that adapter.
+
 ### Worker onboarding and document review
 
 Contractor Representatives save intake drafts for their Site and Contractor. They select complete

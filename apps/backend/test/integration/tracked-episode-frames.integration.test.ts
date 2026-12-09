@@ -33,6 +33,13 @@ import { AuthService, type AuthenticatedRequest } from '../../src/modules/auth/a
 import { AuthTokenService } from '../../src/modules/auth/auth-token.service.js';
 import { UserAuthGuard } from '../../src/modules/auth/user-auth.guard.js';
 import { readMf06FrameMedia } from '../../src/modules/safety/assessments/mf06-frame-media.reader.js';
+import { AutomaticSafetyFaceService } from '../../src/modules/safety/identity/automatic-safety-face.service.js';
+import { enqueueSafetyFace } from '../../src/modules/safety/identity/enqueue-safety-face.js';
+import {
+  claimSafetyFaceJob,
+  finishSafetyFaceJob,
+  ownsSafetyFaceJob,
+} from '../../src/modules/safety/identity/safety-face-job-store.js';
 
 for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
   test(`${version}: tracked finding pages and JPEG reads retain exact original sources and recheck real account/session scope after IO`, async () => {
@@ -44,7 +51,13 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
       await owned.initialize();
       await db.transaction((m) => new WorkerEventAdmission1795046400002().up(m.queryRunner!));
 
-      const f = await seedTrackedFrameFixture(db, ['HARD_HAT', 'SAFETY_VEST']);
+      const f = await seedTrackedFrameFixture(db, ['HARD_HAT', 'SAFETY_VEST'], {
+        hostId: 'face-host',
+        sourceKind: 'LIVE',
+        sourceRevision: 1,
+        probeReceiptId: randomUUID(),
+        activationCommandId: randomUUID(),
+      });
       if (version !== 'v1') {
         await upgradeTrackedFixtureToV2(
           db,
@@ -493,6 +506,194 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
         trackId: 1,
         personBoundingBox: first.payload.observations[0]!.boundingBox,
       };
+      const suggestionUrl = firstIdentityUrlFor(firstSource);
+      function firstIdentityUrlFor(source: typeof firstSource) {
+        return `${endpoint}/findings/${source.alertId}/events/${source.eventId}/face-suggestion?personObservationIndex=0&evidenceIndex=0`;
+      }
+      assert.equal((await fetch(suggestionUrl, { method: 'POST' })).status, 401);
+      assert.equal(
+        (await fetch(suggestionUrl.replace(f.siteId, randomUUID()), { method: 'POST', headers }))
+          .status,
+        403,
+      );
+      assert.deepEqual(await (await fetch(suggestionUrl, { method: 'POST', headers })).json(), {
+        state: 'UNAVAILABLE',
+      });
+      const faceWorkerId = randomUUID(),
+        faceProfileId = randomUUID();
+      await db.query(
+        "INSERT INTO worker(id,site_id,external_id,display_name) VALUES($1,$2,'FACE-SAMPLE','Synthetic suggested worker')",
+        [faceWorkerId, f.siteId],
+      );
+      await db.query(
+        `INSERT INTO face_profile(id,worker_id,encrypted_template,profile_reference_hash,model_version,status,consent_version,consented_at,created_by_user_id,consent_method)
+        VALUES($1,$2,$3,$4,'synthetic-v1','ACTIVE','enrollment-v1','2024-01-01T00:00:00Z',$5,'SUPERVISED_WORKER_CONFIRMATION')`,
+        [faceProfileId, faceWorkerId, 'x'.repeat(128), 'd'.repeat(64), actor],
+      );
+      const [{ safety_revision: faceRevision }] = await db.query(
+        'SELECT safety_revision FROM face_profile WHERE id=$1',
+        [faceProfileId],
+      );
+      await db.query(
+        `INSERT INTO safety_face_consent(id,profile_id,profile_revision,purpose,consent_version,consent_method,consented_at,source_record_id,source_record_hash,recorded_by_user_id)
+        VALUES($1,$2,$3,'SAFETY_MF05','safety-v1','SUPERVISED_WORKER_CONFIRMATION','2024-01-01T00:00:00Z',$4,$5,$6)`,
+        [randomUUID(), faceProfileId, faceRevision, randomUUID(), 'e'.repeat(64), actor],
+      );
+      let faceCalls = 0;
+      const suggestionReader = new TrackedEpisodeFrameQuery(
+        db,
+        guard,
+        root,
+        undefined,
+        undefined,
+        undefined,
+        {
+          findForReview: async () => ({
+            id: faceWorkerId,
+            siteId: f.siteId,
+            externalId: 'FACE-SAMPLE',
+            displayName: 'Synthetic suggested worker',
+            isActive: true,
+          }),
+          listForReview: async () => ({ items: [], total: 0 }),
+        },
+      );
+      const automaticFace = new AutomaticSafetyFaceService(
+        db,
+        suggestionReader,
+        () => [{ id: 'face-host', siteIds: [f.siteId] }],
+        {
+          modelVersion: 'synthetic-v1',
+          matcher: {
+            match: async (value) => {
+              faceCalls++;
+              assert.equal(value.purpose, 'SAFETY_MF05');
+              assert.equal(value.siteId, f.siteId);
+              return {
+                state: 'CANDIDATE_REFERENCE',
+                profileReferenceHash: 'd'.repeat(64),
+                profileRevision: faceRevision,
+                modelVersion: 'synthetic-v1',
+                scoreBand: 'HIGH',
+              };
+            },
+          },
+        },
+      );
+      const [beforeSuggestion] = await db.query(
+        'SELECT content_revision FROM safety_episode WHERE id=$1',
+        [episodeId],
+      );
+      const drainRequest = { schemaVersion: '1.0.0', siteId: f.siteId, context: f.context };
+      assert.equal(
+        (
+          await suggestionReader.prepareAutomaticFace(
+            f.siteId,
+            episodeId,
+            'SAFETY_MF05',
+            AbortSignal.timeout(4000),
+          )
+        ).state,
+        'READY',
+      );
+      await assert.rejects(() => automaticFace.drain(drainRequest, 'invalid'));
+      await assert.rejects(() =>
+        automaticFace.drain({ ...drainRequest, siteId: randomUUID() }, f.generation.secret),
+      );
+      assert.deepEqual(await automaticFace.drain(drainRequest, f.generation.secret), {
+        schemaVersion: '1.0.0',
+        state: 'PROCESSED',
+        processed: 1,
+      });
+      assert.equal(
+        faceCalls,
+        1,
+        JSON.stringify(
+          await db.query('SELECT episode_id,purpose,status,attempts FROM safety_episode_face_job'),
+        ),
+      );
+      assert.equal(
+        (
+          await db.query('SELECT status FROM safety_episode_face_job WHERE episode_id=$1', [
+            episodeId,
+          ])
+        )[0]?.status,
+        'SUGGESTED',
+      );
+      // The inbox already includes Worker information before any case Face read.
+      const automaticInbox = await inbox.listFrames(request(), { siteId: f.siteId });
+      const automaticCase = automaticInbox.items
+        .flatMap((frame) => frame.cases)
+        .find((item) => item.episodeId === episodeId);
+      assert.equal(automaticCase?.faceSuggestions?.[0]?.worker.id, faceWorkerId);
+      assert.equal(faceCalls, 1);
+      assert.deepEqual(await automaticFace.drain(drainRequest, f.generation.secret), {
+        schemaVersion: '1.0.0',
+        state: 'IDLE',
+        processed: 0,
+      });
+      const suggested = await suggestionReader.faceSuggestion(
+        request(),
+        f.siteId,
+        episodeId,
+        firstSource,
+      );
+      assert.equal(suggested.state, 'SUGGESTED');
+      if (suggested.state === 'SUGGESTED') {
+        assert.equal(suggested.worker.id, faceWorkerId);
+        assert.equal(suggested.identityEstablished, false);
+        assert.equal(suggested.authorityEstablished, false);
+      }
+      assert.equal(faceCalls, 1);
+      assert.deepEqual(
+        (await db.query('SELECT content_revision FROM safety_episode WHERE id=$1', [episodeId]))[0],
+        beforeSuggestion,
+      );
+      await db.query(
+        "UPDATE face_profile SET status='REVOKED',revoked_at=clock_timestamp() WHERE id=$1",
+        [faceProfileId],
+      );
+      assert.ok(
+        (await inbox.listFrames(request(), { siteId: f.siteId })).items.every((frame) =>
+          frame.cases.every((item) => !item.faceSuggestions),
+        ),
+      );
+      // Independent purpose leases survive restart, cannot be finalized by an old owner,
+      // and stop retrying after three attempts. Re-enqueue never resets the attempt count.
+      await db.transaction((m) => enqueueSafetyFace(m, f.siteId, episodeId, 'SAFETY_MF06'));
+      const claims = await Promise.all(
+        [0, 1].map(() => db.transaction((m) => claimSafetyFaceJob(m, f.siteId, f.cameraId))),
+      );
+      assert.equal(claims.filter(Boolean).length, 1);
+      const oldLease = claims.find((job) => job !== null)!;
+      await db.query(
+        "UPDATE safety_episode_face_job SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE episode_id=$1 AND purpose='SAFETY_MF06'",
+        [episodeId],
+      );
+      const newLease = await db.transaction((m) => claimSafetyFaceJob(m, f.siteId, f.cameraId));
+      assert.ok(newLease);
+      assert.notEqual(newLease.leaseId, oldLease.leaseId);
+      assert.equal(newLease.attempts, 2);
+      await db.transaction(async (m) => {
+        assert.equal(await ownsSafetyFaceJob(m, oldLease), false);
+        assert.equal(await finishSafetyFaceJob(m, oldLease, null), false);
+        assert.equal(await ownsSafetyFaceJob(m, newLease), true);
+        await finishSafetyFaceJob(m, newLease, null);
+      });
+      await db.query(
+        "UPDATE safety_episode_face_job SET available_at=clock_timestamp() WHERE episode_id=$1 AND purpose='SAFETY_MF06'",
+        [episodeId],
+      );
+      const lastLease = await db.transaction((m) => claimSafetyFaceJob(m, f.siteId, f.cameraId));
+      assert.ok(lastLease);
+      assert.equal(lastLease.attempts, 3);
+      await db.transaction((m) => finishSafetyFaceJob(m, lastLease, null));
+      await db.transaction((m) => enqueueSafetyFace(m, f.siteId, episodeId, 'SAFETY_MF06'));
+      assert.equal(await db.transaction((m) => claimSafetyFaceJob(m, f.siteId, f.cameraId)), null);
+      assert.deepEqual(
+        await suggestionReader.faceSuggestion(request(), f.siteId, episodeId, firstSource),
+        { state: 'UNAVAILABLE' },
+      );
       const resolutionId = randomUUID(),
         decisionId = randomUUID();
       await db.query(
@@ -521,6 +722,12 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
       const firstDecisionBody = await firstDecision.json();
       assert.equal(firstDecisionBody.revision, 1);
       assert.equal(firstDecisionBody.latestDecision.action, 'CLEAR');
+      const callsBeforeHumanReview = faceCalls;
+      assert.deepEqual(
+        await suggestionReader.faceSuggestion(request(), f.siteId, episodeId, firstSource),
+        { state: 'HUMAN_REVIEWED' },
+      );
+      assert.equal(faceCalls, callsBeforeHumanReview);
       assert.equal(firstDecisionBody.latestDecision.workerId, null);
       assert.equal(firstDecisionBody.latestDecision.subjectRef.eventId, first.payload.eventId);
       assert.equal(

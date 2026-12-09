@@ -18,6 +18,24 @@ export enum FaceEnrollmentSessionStatus {
   "status IN ('PENDING', 'COLLECTING', 'COMPLETED', 'FAILED', 'CANCELLED')",
 )
 @Check('chk_face_enrollment_session_sample_count', 'accepted_sample_count BETWEEN 0 AND 3')
+@Check(
+  'chk_face_session_safety_purposes',
+  `safety_purposes='{}'::varchar(32)[] OR
+  safety_purposes=ARRAY['SAFETY_MF05']::varchar(32)[] OR
+  safety_purposes=ARRAY['SAFETY_MF06']::varchar(32)[] OR
+  safety_purposes=ARRAY['SAFETY_MF05','SAFETY_MF06']::varchar(32)[]`,
+)
+@Check(
+  'chk_face_session_safety_version',
+  `(cardinality(safety_purposes)=0 AND safety_consent_version IS NULL) OR
+  (cardinality(safety_purposes)>0 AND safety_consent_version IS NOT NULL
+    AND char_length(btrim(safety_consent_version)) BETWEEN 1 AND 64)`,
+)
+@Check(
+  'chk_face_session_safety_confirmation',
+  `consented_at IS NOT NULL OR
+  (cardinality(safety_purposes)=0 AND safety_consent_version IS NULL)`,
+)
 export class FaceEnrollmentSessionEntity {
   @PrimaryColumn({ type: 'uuid', primaryKeyConstraintName: 'pk_face_enrollment_session_id' })
   id!: string;
@@ -38,6 +56,12 @@ export class FaceEnrollmentSessionEntity {
 
   @Column({ name: 'consent_version', type: 'varchar', length: 64 })
   consentVersion!: string;
+
+  @Column({ name: 'safety_purposes', type: 'varchar', length: 32, array: true, default: '{}' })
+  safetyPurposes!: ('SAFETY_MF05' | 'SAFETY_MF06')[];
+
+  @Column({ name: 'safety_consent_version', type: 'varchar', length: 64, nullable: true })
+  safetyConsentVersion!: string | null;
 
   @Column({ name: 'consented_at', type: 'timestamptz', nullable: true })
   consentedAt!: Date | null;

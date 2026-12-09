@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { parseSafetyFrameInboxPage } from '../src/safety-episode-api.js';
+
+const id = (digit: string) =>
+  `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`;
+const suggestion = {
+  state: 'SUGGESTED',
+  purpose: 'SAFETY_MF05',
+  worker: {
+    id: id('1'),
+    siteId: id('2'),
+    externalId: 'W-001',
+    displayName: 'Synthetic worker',
+    isActive: true,
+  },
+  scoreBand: 'HIGH',
+  identityEstablished: false,
+  authorityEstablished: false,
+};
+function page(faceSuggestions?: unknown) {
+  return {
+    total: 1,
+    unreadCount: 1,
+    items: [
+      {
+        siteId: id('2'),
+        cameraId: id('3'),
+        frameKey: 'frame-1',
+        siteName: 'Synthetic site',
+        cameraName: 'Synthetic camera',
+        capturedAt: '2026-12-09T00:00:00Z',
+        unread: true,
+        findingCount: 2,
+        cases: [
+          {
+            recipientId: id('4'),
+            episodeId: id('5'),
+            contentRevision: 1,
+            unread: true,
+            findingCount: 2,
+            source: null,
+            zoneEntries: [],
+            ...(faceSuggestions === undefined ? {} : { faceSuggestions }),
+          },
+        ],
+      },
+    ],
+  };
+}
+test('frame inbox remains compatible without Face and carries cached suggested Worker before opening a case', () => {
+  assert.ok(parseSafetyFrameInboxPage(page()));
+  assert.ok(parseSafetyFrameInboxPage(page([suggestion])));
+  assert.ok(
+    parseSafetyFrameInboxPage(page([suggestion, { ...suggestion, purpose: 'SAFETY_MF06' }])),
+  );
+});
+test('frame identity parser rejects cross-site, final authority, duplicate purposes and conflicting workers', () => {
+  for (const value of [
+    null,
+    [suggestion, suggestion],
+    [{ ...suggestion, worker: { ...suggestion.worker, siteId: id('9') } }],
+    [{ ...suggestion, authorityEstablished: true }],
+    [
+      suggestion,
+      { ...suggestion, purpose: 'SAFETY_MF06', worker: { ...suggestion.worker, id: id('9') } },
+    ],
+  ])
+    assert.equal(parseSafetyFrameInboxPage(page(value)), null);
+});

@@ -1,0 +1,151 @@
+import { useTranslation } from 'react-i18next';
+import { SAFETY_NAMESPACE } from '../../i18n/runtime';
+import {
+  collectCachedFrameFaceSuggestions,
+  selectCachedCaseFaceSuggestion,
+  type CachedSafetyFaceSuggestion,
+} from './tracked-face-suggestion-catalog';
+
+export interface TrackedFaceSuggestionBadgeProps {
+  suggestions?: readonly CachedSafetyFaceSuggestion[];
+  siteId: string;
+  variant: 'inline' | 'card';
+}
+
+/**
+ * Pure presentational badge for precomputed cached Face suggestions returned in inbox payloads.
+ * Never triggers Face inference or network requests on render or expand.
+ */
+export function TrackedFaceSuggestionBadge({
+  suggestions,
+  siteId,
+  variant,
+}: TrackedFaceSuggestionBadgeProps) {
+  const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
+  const resolved = selectCachedCaseFaceSuggestion(suggestions, siteId);
+
+  if (!resolved) {
+    return null;
+  }
+
+  const purposesAttr = resolved.purposes.join(',');
+
+  if (variant === 'inline') {
+    return (
+      <span
+        data-testid="tracked-face-suggestion"
+        data-suggestion-purpose={resolved.purposes[0]}
+        data-suggestion-purposes={purposesAttr}
+        data-suggestion-score-band={resolved.scoreBand}
+        title={tSafety('trackedFaceSuggestion.unverifiedDisclaimer')}
+        className="inline-flex flex-wrap items-center gap-1 rounded-md border border-dashed border-amber-300 bg-amber-50/75 px-2 py-0.5 text-xs text-amber-950"
+      >
+        <span className="font-semibold">{tSafety('trackedFaceSuggestion.label')}:</span>
+        <span data-testid="tracked-face-suggestion-worker-name" className="font-semibold">
+          {resolved.worker.displayName}
+        </span>
+        <span
+          data-testid="tracked-face-suggestion-worker-code"
+          className="font-mono text-amber-900"
+        >
+          ({resolved.worker.externalId})
+        </span>
+        <span className="text-amber-800">· {tSafety('trackedFaceSuggestion.unverifiedShort')}</span>
+      </span>
+    );
+  }
+
+  return (
+    <div
+      role="status"
+      data-testid="tracked-face-suggestion"
+      data-suggestion-purpose={resolved.purposes[0]}
+      data-suggestion-purposes={purposesAttr}
+      data-suggestion-score-band={resolved.scoreBand}
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-amber-300 bg-amber-50/70 px-3 py-2 text-xs text-amber-950"
+    >
+      <div className="min-w-0 space-y-0.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-semibold">{tSafety('trackedFaceSuggestion.label')}:</span>
+          <span
+            data-testid="tracked-face-suggestion-worker-name"
+            className="font-bold text-slate-950"
+          >
+            {resolved.worker.displayName}
+          </span>
+          <span
+            data-testid="tracked-face-suggestion-worker-code"
+            className="inline-flex items-center rounded border border-amber-300/80 bg-white px-1.5 py-0.5 font-mono text-xs font-semibold text-slate-800"
+          >
+            {resolved.worker.externalId}
+          </span>
+          <span className="rounded border border-amber-300/80 bg-amber-100/80 px-1.5 py-0.5 text-xs font-medium text-amber-950">
+            {tSafety('trackedFaceSuggestion.unverifiedShort')}
+          </span>
+        </div>
+        <p data-testid="tracked-face-suggestion-disclaimer" className="text-xs text-amber-900">
+          {tSafety('trackedFaceSuggestion.unverifiedDisclaimer')}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export interface FrameCachedFaceSuggestionsSummaryProps {
+  cases: ReadonlyArray<{ faceSuggestions?: readonly CachedSafetyFaceSuggestion[] }>;
+  siteId: string;
+  testId: string;
+}
+
+const MAX_COLLAPSED_WORKERS = 2;
+
+/**
+ * Compact summary for collapsed notification and frame inbox rows showing precomputed
+ * worker suggestions before expanding the row. Renders nothing when no cached suggestion exists.
+ */
+export function FrameCachedFaceSuggestionsSummary({
+  cases,
+  siteId,
+  testId,
+}: FrameCachedFaceSuggestionsSummaryProps) {
+  const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
+  const resolvedList = collectCachedFrameFaceSuggestions(cases, siteId);
+
+  if (resolvedList.length === 0) {
+    return null;
+  }
+
+  const visible = resolvedList.slice(0, MAX_COLLAPSED_WORKERS);
+  const overflowCount = resolvedList.length - visible.length;
+
+  return (
+    <div
+      data-testid={testId}
+      title={tSafety('trackedFaceSuggestion.unverifiedDisclaimer')}
+      className="mt-1 inline-flex max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 rounded-md border border-dashed border-amber-300 bg-amber-50/75 px-2 py-0.5 text-xs leading-snug text-amber-950"
+    >
+      <span className="font-semibold">{tSafety('trackedFaceSuggestion.label')}:</span>
+      {visible.map((item, index) => (
+        <span
+          key={item.worker.id}
+          data-testid="cached-face-suggestion-worker"
+          className="inline-flex items-baseline gap-1"
+        >
+          {index > 0 && (
+            <span aria-hidden="true" className="text-amber-700">
+              ,
+            </span>
+          )}
+          <span className="font-semibold text-slate-950">{item.worker.displayName}</span>
+          <span className="font-mono text-amber-900">({item.worker.externalId})</span>
+        </span>
+      ))}
+      {overflowCount > 0 && (
+        <span className="font-medium text-amber-900">
+          {tSafety('trackedFaceSuggestion.moreWorkers', { count: overflowCount })}
+        </span>
+      )}
+      <span className="text-amber-800">· {tSafety('trackedFaceSuggestion.unverifiedShort')}</span>
+    </div>
+  );
+}

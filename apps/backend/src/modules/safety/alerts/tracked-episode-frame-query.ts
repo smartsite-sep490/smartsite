@@ -7,6 +7,7 @@ import type {
   TrackedEpisodeOriginalObservation,
   TrackedObservationIdentity,
   TrackedObservationIdentityCard,
+  TrackedFaceSuggestion,
   TrackedEpisodeObservationOptions,
   TrackedEpisodeObservationPage,
   TrackedEpisodeMediaSource,
@@ -46,6 +47,11 @@ import { identityDecisionPageResponse } from '../identity/observation-identity-r
 import { ObservationIdentityResolutionEntity } from '../../../database/entities/observation-identity-resolution.entity.js';
 import { ObservationIdentityDecisionEntity } from '../../../database/entities/observation-identity-decision.entity.js';
 import { parseNormalizedCapturedAt } from '../../../common/parse-normalized-captured-at.js';
+import type { SafetyFacePurpose } from '@smartsite/contracts';
+import {
+  episodeHasHumanIdentity,
+  readCachedSafetyFace,
+} from '../identity/safety-face-job-store.js';
 
 interface Scope {
   id: string;
@@ -542,7 +548,7 @@ export class TrackedEpisodeFrameQuery {
       (!subject || !selectObservationSubject(selected.raw, source.personObservationIndex).eligible)
     )
       conflict('Original identity subject is unavailable');
-    return { actor, reference, subject, raw: selected.raw };
+    return { actor, reference, subject, raw: selected.raw, alertType: row.alertType };
   }
   async identity(
     request: AuthenticatedRequest,
@@ -657,6 +663,125 @@ export class TrackedEpisodeFrameQuery {
       if (!result) conflict('Worker directory metadata is inconsistent');
       return result;
     });
+  }
+  async faceSuggestion(
+    request: AuthenticatedRequest,
+    rawSite: string,
+    rawEpisode: string,
+    input: Source,
+  ): Promise<TrackedFaceSuggestion> {
+    const identity = await this.identity(request, rawSite, rawEpisode, input);
+    if (identity.latestDecision) return { state: 'HUMAN_REVIEWED' };
+    return this.db.transaction('REPEATABLE READ', async (manager) => {
+      const current = await this.load(
+        manager,
+        request,
+        identity.siteId,
+        identity.episodeId,
+        identity.source,
+        true,
+      );
+      if (await episodeHasHumanIdentity(manager, identity.siteId, identity.episodeId))
+        return { state: 'HUMAN_REVIEWED' };
+      const purpose =
+        current.alertType === 'PPE_VIOLATION'
+          ? 'SAFETY_MF05'
+          : current.alertType === 'RESTRICTED_ZONE_INTRUSION'
+            ? 'SAFETY_MF06'
+            : null;
+      if (!purpose) return { state: 'UNAVAILABLE' };
+      const values = await readCachedSafetyFace(manager, identity.siteId, [identity.episodeId]);
+      return (
+        values.get(identity.episodeId)?.find((v) => v.purpose === purpose) ?? {
+          state: 'UNAVAILABLE',
+        }
+      );
+    });
+  }
+
+  /** Internal worker boundary: caller authenticates the current camera generation before use. */
+  async automaticFaceSource(
+    manager: EntityManager,
+    siteId: string,
+    episodeId: string,
+    purpose: SafetyFacePurpose,
+    expected?: Source,
+  ) {
+    const e = await this.episode(manager, siteId, episodeId);
+    if (await episodeHasHumanIdentity(manager, siteId, episodeId))
+      return { state: 'HUMAN_REVIEWED' as const };
+    const [row] = await manager.query<Mapping[]>(
+      `SELECT ${mappingColumns} FROM safety_alert a
+      JOIN alert_detection_mapping m ON m.alert_id=a.id JOIN ai_observation_event r ON r.event_id=m.event_id
+      WHERE a.episode_id=$1 AND a.site_id=$2 AND a.alert_type=$3
+        AND ($4::uuid IS NULL OR (a.id=$4 AND r.event_id=$5 AND m.person_observation_index=$6))
+        AND EXISTS(SELECT 1 FROM jsonb_array_elements(r.raw_payload->'evidence') item WHERE item->>'kind'='FRAME')
+      ORDER BY r.tracking_source_sequence DESC,r.tracking_part_index,r.event_id,a.id LIMIT 1`,
+      [
+        episodeId,
+        siteId,
+        purpose === 'SAFETY_MF05' ? 'PPE_VIOLATION' : 'RESTRICTED_ZONE_INTRUSION',
+        expected?.alertId ?? null,
+        expected?.eventId ?? null,
+        expected?.personObservationIndex ?? null,
+      ],
+    );
+    if (!row) return { state: 'UNAVAILABLE' as const };
+    const selected = await this.qualify(manager, e, row);
+    const descriptor = expected
+      ? selected.frames.find((f) => f.evidenceIndex === expected.evidenceIndex)
+      : selected.frames[0];
+    if (!descriptor) return { state: 'UNAVAILABLE' as const };
+    const item = selected.raw.evidence[descriptor.evidenceIndex]!;
+    const subject = projectObservationSubjectRef({
+      eventId: row.eventId,
+      personObservationIndex: row.personIndex,
+      payloadHash: row.payloadHash,
+      cameraId: e.cameraId,
+      cameraExternalId: selected.raw.cameraExternalId,
+      streamSessionId: row.sessionId,
+      capturedAt: selected.raw.capturedAt,
+      trackId: selected.person.trackId,
+      personBoundingBox: 'boundingBox' in selected.person ? selected.person.boundingBox : undefined,
+    });
+    if (!subject || !selectObservationSubject(selected.raw, row.personIndex).eligible)
+      return { state: 'UNAVAILABLE' as const };
+    const reference: Mf06FrameReference = {
+      eventId: row.eventId,
+      streamSessionId: row.sessionId,
+      payloadHash: row.payloadHash,
+      sequenceNumber: row.sequence,
+      framePartition: { ...selected.raw.framePartition },
+      frameDimensions: { ...selected.raw.frameDimensions },
+      uri: item.uri,
+      sha256: item.sha256,
+    };
+    return {
+      state: 'READY' as const,
+      subject,
+      reference,
+      source: {
+        alertId: row.alertId,
+        eventId: row.eventId,
+        personObservationIndex: row.personIndex,
+        evidenceIndex: descriptor.evidenceIndex,
+      },
+    };
+  }
+  async prepareAutomaticFace(
+    siteId: string,
+    episodeId: string,
+    purpose: SafetyFacePurpose,
+    signal: AbortSignal,
+  ) {
+    const selected = await this.db.transaction('REPEATABLE READ', (manager) =>
+      this.automaticFaceSource(manager, siteId, episodeId, purpose),
+    );
+    if (selected.state !== 'READY') return selected;
+    const crop = await this.subjectReader(this.root, selected.reference, selected.subject, signal);
+    if (!crop || signal.aborted || crop.frameSha256 !== selected.reference.sha256)
+      return { state: 'UNAVAILABLE' as const };
+    return { ...selected, crop };
   }
   async read(
     request: AuthenticatedRequest,
