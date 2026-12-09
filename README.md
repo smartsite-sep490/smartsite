@@ -348,6 +348,16 @@ service token. It accepts three authenticated JPEG uploads. Completion remains
 honestly `AI_UNAVAILABLE` until a reviewed face model and private template store
 exist; it never creates a simulated biometric profile or grants access.
 
+Safety camera identity suggestions additionally require
+`SMARTSITE_AI_IDENTITY_MODEL_VERSION` to match the enrollment model exactly and
+the Worker's separate PPE and/or Zone consent. The scoped
+`POST .../safety-episodes/:id/findings/:alertId/events/:eventId/face-suggestion`
+reads the original PERSON crop and returns a provisional Worker suggestion;
+it never creates an alert, resolves identity, or grants Zone access. Matching runs
+within the requesting Safety session with a bounded timeout, outside database
+transactions. Missing configuration, consent, a usable face or a model match
+returns `UNAVAILABLE`. Existing manual identity-card responses stay unchanged.
+
 ### Worker onboarding and document review
 
 Contractor Representatives save intake drafts for their Site and Contractor. They select complete

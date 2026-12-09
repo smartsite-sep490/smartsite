@@ -1,6 +1,8 @@
 import {
   Controller,
   Get,
+  Post,
+  HttpCode,
   Header,
   Param,
   Query,
@@ -28,6 +30,27 @@ import { TrackedEpisodeFrameQuery } from './tracked-episode-frame-query.js';
 @Controller('sites/:siteId/safety-episodes/:id')
 export class TrackedEpisodeFramesController {
   constructor(private readonly frames: TrackedEpisodeFrameQuery) {}
+  @Post('findings/:alertId/events/:eventId/face-suggestion')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  faceSuggestion(
+    @Req() request: AuthenticatedRequest,
+    @Param('siteId') siteId: string,
+    @Param('id') id: string,
+    @Param('alertId') alertId: string,
+    @Param('eventId') eventId: string,
+    @Query() query: Record<string, unknown>,
+  ) {
+    const parsed = parseTrackedEpisodeMediaQuery(query);
+    if (!parsed || Object.hasOwn(query, 'representation'))
+      invalid('Invalid original identity query');
+    return this.frames.faceSuggestion(request, siteId, id, {
+      alertId,
+      eventId,
+      personObservationIndex: parsed.personObservationIndex,
+      evidenceIndex: parsed.evidenceIndex,
+    });
+  }
   @Get('tracked')
   @Header('Cache-Control', 'no-store')
   @Header('Vary', 'Accept')

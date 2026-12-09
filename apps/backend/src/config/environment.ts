@@ -259,6 +259,12 @@ export const backendEnvironmentSchema = z
         }
       }, 'must be an absolute HTTP(S) URL without credentials')
       .optional(),
+    SMARTSITE_AI_IDENTITY_MODEL_VERSION: z
+      .string()
+      .min(1)
+      .max(128)
+      .refine((value) => value.trim() === value, 'must not have surrounding whitespace')
+      .optional(),
     ...mf06EnvironmentFields,
     MF06_ENQUEUE_ENABLED: z
       .enum(['false', 'true'])

@@ -1,7 +1,18 @@
 import { createHash, randomUUID, randomBytes } from 'node:crypto';
 import type { EnrollmentCaptureTarget, WorkerFaceStatusResponse } from '@smartsite/contracts';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { IsNotEmpty, IsString, MaxLength, Matches, Equals } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsString,
+  MaxLength,
+  Matches,
+  Equals,
+  IsArray,
+  ArrayUnique,
+  ArrayMaxSize,
+  IsIn,
+  ValidateIf,
+} from 'class-validator';
 import { DataSource, In, IsNull, MoreThan, Not, type EntityManager } from 'typeorm';
 import { command, conflict, missing, uuid } from '../../../common/configuration/commands.js';
 import { PublicHttpException } from '../../../common/http/public-http-exception.js';
@@ -26,10 +37,13 @@ import {
   type FaceEnrollmentCompletion,
   type FaceSampleQuality,
 } from './face-enrollment.adapter.js';
+import { getSafetyFaceTables, type SafetyFacePurpose } from '../safety-face-query-scope.js';
+import { appendSafetyFaceGrant } from './safety-face-receipt-store.js';
 
 export const FACE_ENROLLMENT_ADAPTER = Symbol('FACE_ENROLLMENT_ADAPTER');
 
 const MAX_JPEG_BYTES = 5 * 1024 * 1024;
+export const SAFETY_FACE_CONSENT_VERSION = 'safety-face-ppe-zone-v1';
 
 export class StartFaceEnrollmentCommand {
   @IsString()
@@ -47,6 +61,12 @@ export interface UploadedFaceSample {
 export class ConfirmFaceConsentCommand {
   @Matches(/^[a-f0-9]{64}$/) consentToken!: string;
   @Equals(true) workerConfirmed!: boolean;
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsArray()
+  @ArrayUnique()
+  @ArrayMaxSize(2)
+  @IsIn(['SAFETY_MF05', 'SAFETY_MF06'], { each: true })
+  safetyPurposes?: SafetyFacePurpose[];
 }
 
 @Injectable()
@@ -110,6 +130,8 @@ export class FaceEnrollmentService {
         actorUserId: actor.id,
         consentVersion: value.consentVersion,
         consentedAt: null,
+        safetyPurposes: [],
+        safetyConsentVersion: null,
         consentTokenHash: createHash('sha256').update(consentToken).digest('hex'),
         consentMethod: null,
         expiresAt: new Date(now.getTime() + 30 * 60_000),
@@ -132,14 +154,25 @@ export class FaceEnrollmentService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!session) missing();
-      if (
-        !session.expiresAt ||
-        session.expiresAt <= new Date() ||
-        session.status !== FaceEnrollmentSessionStatus.PENDING
-      )
+      if (!session.expiresAt || session.status !== FaceEnrollmentSessionStatus.PENDING)
         conflict('Consent session is unavailable');
-      if (session.consentedAt) return session;
-      session.consentedAt = new Date();
+      const [clock]: { now: Date }[] = await manager.query(
+        "SELECT date_trunc('milliseconds', statement_timestamp()) AS now",
+      );
+      if (!clock?.now || session.expiresAt <= clock.now) conflict('Consent session is unavailable');
+      const purposes = [...(value.safetyPurposes ?? [])].sort();
+      const safetyVersion = purposes.length ? SAFETY_FACE_CONSENT_VERSION : null;
+      if (session.consentedAt) {
+        if (
+          JSON.stringify(session.safetyPurposes) !== JSON.stringify(purposes) ||
+          session.safetyConsentVersion !== safetyVersion
+        )
+          conflict('Consent selection has already been confirmed');
+        return session;
+      }
+      session.consentedAt = clock.now;
+      session.safetyPurposes = purposes;
+      session.safetyConsentVersion = safetyVersion;
       session.consentMethod = 'SUPERVISED_WORKER_CONFIRMATION';
       await auditAccess(
         manager,
@@ -153,6 +186,8 @@ export class FaceEnrollmentService {
           workerId: session.workerId,
           consentVersion: session.consentVersion,
           method: session.consentMethod,
+          safetyPurposes: purposes,
+          safetyConsentVersion: safetyVersion,
         },
       );
       return manager.getRepository(FaceEnrollmentSessionEntity).save(session);
@@ -223,6 +258,10 @@ export class FaceEnrollmentService {
         actor,
         workerIdValue,
       );
+      // Serialize with completion before selecting the newest profile to revoke.
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+        `face-enrollment:${worker.id}`,
+      ]);
       const profile = await manager
         .getRepository(FaceProfileEntity)
         .createQueryBuilder('profile')
@@ -350,6 +389,11 @@ export class FaceEnrollmentService {
       const current = await this.requireOpenSession(manager, actor, session.id, true);
       if (current.acceptedSampleCount !== 3)
         conflict('Face enrollment requires three accepted samples');
+      if (
+        current.safetyPurposes.length &&
+        (current.safetyConsentVersion !== SAFETY_FACE_CONSENT_VERSION || !current.consentTokenHash)
+      )
+        conflict('Safety consent confirmation is unavailable');
       await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
         `face-enrollment:${current.workerId}`,
       ]);
@@ -411,7 +455,57 @@ export class FaceEnrollmentService {
           consentVersion: profile.consentVersion,
         },
       );
-      return manager.getRepository(FaceProfileEntity).save(profile);
+      const saved = await manager.getRepository(FaceProfileEntity).save(profile);
+      if (current.safetyPurposes.length) {
+        const tables = getSafetyFaceTables(manager.connection.driver);
+        if (!tables) conflict('Safety Face storage is unavailable');
+        const [stored]: { revision: string }[] = await manager.query(
+          `SELECT safety_revision AS revision FROM ${tables.profileTable} WHERE id=$1`,
+          [saved.id],
+        );
+        if (!stored?.revision) conflict('Safety Face profile revision is unavailable');
+        for (const purpose of current.safetyPurposes) {
+          const receiptBytes = createHash('sha256')
+            .update(JSON.stringify(['face-enrollment-safety-v1', current.id, purpose]))
+            .digest()
+            .subarray(0, 16);
+          receiptBytes[6] = (receiptBytes[6]! & 0x0f) | 0x80;
+          receiptBytes[8] = (receiptBytes[8]! & 0x3f) | 0x80;
+          const hex = receiptBytes.toString('hex');
+          const sourceRecordId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+          const occurredAt = current.consentedAt.toISOString();
+          const sourceRecordHash = createHash('sha256')
+            .update(
+              JSON.stringify({
+                kind: 'face-enrollment-safety-v1',
+                sessionId: current.id,
+                consentTokenHash: current.consentTokenHash,
+                siteId: worker.siteId,
+                workerId: worker.id,
+                actorUserId: actor.id,
+                profileId: saved.id,
+                profileRevision: stored.revision,
+                purpose,
+                safetyConsentVersion: current.safetyConsentVersion,
+                consentedAt: occurredAt,
+              }),
+            )
+            .digest('hex');
+          await appendSafetyFaceGrant(manager, {
+            siteId: worker.siteId,
+            workerId: worker.id,
+            actorUserId: actor.id,
+            profileId: saved.id,
+            profileRevision: stored.revision,
+            purpose,
+            consentVersion: current.safetyConsentVersion!,
+            occurredAt,
+            sourceRecordId,
+            sourceRecordHash,
+          });
+        }
+      }
+      return saved;
     });
   }
 
@@ -450,6 +544,7 @@ export class FaceEnrollmentService {
       ? await manager
           .getRepository(FaceEnrollmentSessionEntity)
           .createQueryBuilder('session')
+          .addSelect('session.consentTokenHash')
           .setLock('pessimistic_write')
           .where('session.id = :sessionId', { sessionId })
           .getOne()

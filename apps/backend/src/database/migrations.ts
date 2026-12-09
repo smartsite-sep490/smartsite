@@ -21,6 +21,7 @@ import { RetireLegacyAttendance1794960000001 } from './migrations/1794960000001-
 import { RetireTimesheetReplica1794960000002 } from './migrations/1794960000002-RetireTimesheetReplica.js';
 import { MergeVisitorGateEvents1794960000003 } from './migrations/1794960000003-MergeVisitorGateEvents.js';
 import { CanonicalSafetyFaceProvenance1794268800000 } from './migrations/1794268800000-CanonicalSafetyFaceProvenance.js';
+import { SafetyFacePurposeConsent1796774400000 } from './migrations/1796774400000-SafetyFacePurposeConsent.js';
 import { CanonicalMf06Results1794182400000 } from './migrations/1794182400000-CanonicalMf06Results.js';
 import { CanonicalMf06Requests1794096000000 } from './migrations/1794096000000-CanonicalMf06Requests.js';
 import { ObservationFrameParts1794009600000 } from './migrations/1794009600000-ObservationFrameParts.js';
@@ -139,6 +140,7 @@ export const MIGRATIONS = [
   RetireTimesheetReplica1794960000002,
   MergeVisitorGateEvents1794960000003,
   CanonicalSafetyFaceProvenance1794268800000,
+  SafetyFacePurposeConsent1796774400000,
   CanonicalMf06Results1794182400000,
   CanonicalMf06Requests1794096000000,
   ObservationFrameParts1794009600000,

@@ -36,6 +36,7 @@ export interface FaceVerificationInput {
   templates?: Array<{ profileReferenceHash: string; encryptedTemplate: string }>;
   enrollmentTarget?: EnrollmentCaptureTarget;
   gatePresenceSession?: string;
+  signal?: AbortSignal;
 }
 
 export interface FaceVerificationEvidence {
@@ -159,6 +160,7 @@ export class HttpFaceEnrollmentAdapter implements FaceEnrollmentAdapter, FaceVer
                 ? { gatePresenceSession: input.gatePresenceSession }
                 : {}),
             },
+        input.signal,
       );
       if (!isVerificationResponse(response)) return { status: 'AI_UNAVAILABLE' };
       if (
@@ -180,12 +182,19 @@ export class HttpFaceEnrollmentAdapter implements FaceEnrollmentAdapter, FaceVer
     }
   }
 
-  private async request(path: string, jpeg?: Buffer, json?: unknown): Promise<unknown> {
+  private async request(
+    path: string,
+    jpeg?: Buffer,
+    json?: unknown,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
       const response = await fetch(new URL(path, this.baseUrl), {
         method: 'POST',
+        redirect: 'error',
+        cache: 'no-store',
         headers: {
           authorization: `Bearer ${this.serviceToken}`,
           accept: 'application/json',
@@ -196,7 +205,7 @@ export class HttpFaceEnrollmentAdapter implements FaceEnrollmentAdapter, FaceVer
               : {}),
         },
         ...(json ? { body: JSON.stringify(json) } : jpeg ? { body: new Uint8Array(jpeg) } : {}),
-        signal: controller.signal,
+        signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
       });
       if (!response.ok) this.unavailable();
       return (await response.json()) as unknown;

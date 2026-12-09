@@ -22,6 +22,8 @@ import {
   type TrackedObservationHistoryStatus,
 } from './TrackedObservationHistory';
 import { TrackedObservationIdentityPanel } from './TrackedObservationIdentityPanel';
+import { TrackedFaceSuggestionBadge } from './TrackedFaceSuggestionBadge';
+import { selectFirstTrackedFaceSuggestionSource } from './tracked-face-suggestion-catalog';
 import {
   buildFindingReviewHref,
   buildLinkedIncidentHref,
@@ -41,6 +43,7 @@ export type TrackedEpisodeEvidenceClient = Pick<
   | 'getTrackedObservationIdentity'
 > & {
   getTrackedObservationIdentityCard?: SmartSiteManagementClient['getTrackedObservationIdentityCard'];
+  getTrackedFaceSuggestion?: SmartSiteManagementClient['getTrackedFaceSuggestion'];
 };
 
 export interface TrackedEpisodeEvidenceWorkspaceProps {
@@ -554,6 +557,13 @@ function TrackedEpisodeEvidenceWorkspaceInner({
     await Promise.all([detailQuery.refetch(), historyQuery.refetch()]);
   };
 
+  const suggestionSource =
+    activeMediaSelection !== null && expectedFrameSha256 !== null
+      ? activeMediaSelection.source
+      : historyStatus === 'READY'
+        ? selectFirstTrackedFaceSuggestionSource(usableDetail, deduplicatedItems)
+        : null;
+
   const viewerIdentityContent =
     verifiedViewerMedia !== null &&
     activeMediaSelection !== null &&
@@ -740,6 +750,18 @@ function TrackedEpisodeEvidenceWorkspaceInner({
                   {formatTimestamp(usableDetail.lastObservedAt)}
                 </time>
               </div>
+
+              <TrackedFaceSuggestionBadge
+                client={client}
+                token={token}
+                scopeKey={sessionScope}
+                apiUrl={apiUrl}
+                siteId={siteId}
+                episodeId={episodeId}
+                source={suggestionSource}
+                enabled={hasValidScope && suggestionSource !== null}
+                variant="card"
+              />
 
               {isEpisodeTechOpen && (
                 <dl

@@ -493,6 +493,104 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
         trackId: 1,
         personBoundingBox: first.payload.observations[0]!.boundingBox,
       };
+      const suggestionUrl = firstIdentityUrlFor(firstSource);
+      function firstIdentityUrlFor(source: typeof firstSource) {
+        return `${endpoint}/findings/${source.alertId}/events/${source.eventId}/face-suggestion?personObservationIndex=0&evidenceIndex=0`;
+      }
+      assert.equal((await fetch(suggestionUrl, { method: 'POST' })).status, 401);
+      assert.equal(
+        (await fetch(suggestionUrl.replace(f.siteId, randomUUID()), { method: 'POST', headers }))
+          .status,
+        403,
+      );
+      assert.deepEqual(await (await fetch(suggestionUrl, { method: 'POST', headers })).json(), {
+        state: 'UNAVAILABLE',
+      });
+      const faceWorkerId = randomUUID(),
+        faceProfileId = randomUUID();
+      await db.query(
+        "INSERT INTO worker(id,site_id,external_id,display_name) VALUES($1,$2,'FACE-SAMPLE','Synthetic suggested worker')",
+        [faceWorkerId, f.siteId],
+      );
+      await db.query(
+        `INSERT INTO face_profile(id,worker_id,encrypted_template,profile_reference_hash,model_version,status,consent_version,consented_at,created_by_user_id,consent_method)
+        VALUES($1,$2,$3,$4,'synthetic-v1','ACTIVE','enrollment-v1','2024-01-01T00:00:00Z',$5,'SUPERVISED_WORKER_CONFIRMATION')`,
+        [faceProfileId, faceWorkerId, 'x'.repeat(128), 'd'.repeat(64), actor],
+      );
+      const [{ safety_revision: faceRevision }] = await db.query(
+        'SELECT safety_revision FROM face_profile WHERE id=$1',
+        [faceProfileId],
+      );
+      await db.query(
+        `INSERT INTO safety_face_consent(id,profile_id,profile_revision,purpose,consent_version,consent_method,consented_at,source_record_id,source_record_hash,recorded_by_user_id)
+        VALUES($1,$2,$3,'SAFETY_MF05','safety-v1','SUPERVISED_WORKER_CONFIRMATION','2024-01-01T00:00:00Z',$4,$5,$6)`,
+        [randomUUID(), faceProfileId, faceRevision, randomUUID(), 'e'.repeat(64), actor],
+      );
+      let faceCalls = 0;
+      const suggestionReader = new TrackedEpisodeFrameQuery(
+        db,
+        guard,
+        root,
+        undefined,
+        undefined,
+        undefined,
+        {
+          findForReview: async () => ({
+            id: faceWorkerId,
+            siteId: f.siteId,
+            externalId: 'FACE-SAMPLE',
+            displayName: 'Synthetic suggested worker',
+            isActive: true,
+          }),
+          listForReview: async () => ({ items: [], total: 0 }),
+        },
+        {
+          modelVersion: 'synthetic-v1',
+          matcher: {
+            match: async (value) => {
+              faceCalls++;
+              assert.equal(value.purpose, 'SAFETY_MF05');
+              assert.equal(value.siteId, f.siteId);
+              return {
+                state: 'CANDIDATE_REFERENCE',
+                profileReferenceHash: 'd'.repeat(64),
+                profileRevision: faceRevision,
+                modelVersion: 'synthetic-v1',
+                scoreBand: 'HIGH',
+              };
+            },
+          },
+        },
+      );
+      const [beforeSuggestion] = await db.query(
+        'SELECT content_revision FROM safety_episode WHERE id=$1',
+        [episodeId],
+      );
+      const suggested = await suggestionReader.faceSuggestion(
+        request(),
+        f.siteId,
+        episodeId,
+        firstSource,
+      );
+      assert.equal(suggested.state, 'SUGGESTED');
+      if (suggested.state === 'SUGGESTED') {
+        assert.equal(suggested.worker.id, faceWorkerId);
+        assert.equal(suggested.identityEstablished, false);
+        assert.equal(suggested.authorityEstablished, false);
+      }
+      assert.equal(faceCalls, 1);
+      assert.deepEqual(
+        (await db.query('SELECT content_revision FROM safety_episode WHERE id=$1', [episodeId]))[0],
+        beforeSuggestion,
+      );
+      await db.query(
+        "UPDATE face_profile SET status='REVOKED',revoked_at=clock_timestamp() WHERE id=$1",
+        [faceProfileId],
+      );
+      assert.deepEqual(
+        await suggestionReader.faceSuggestion(request(), f.siteId, episodeId, firstSource),
+        { state: 'UNAVAILABLE' },
+      );
       const resolutionId = randomUUID(),
         decisionId = randomUUID();
       await db.query(
@@ -521,6 +619,12 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
       const firstDecisionBody = await firstDecision.json();
       assert.equal(firstDecisionBody.revision, 1);
       assert.equal(firstDecisionBody.latestDecision.action, 'CLEAR');
+      const callsBeforeHumanReview = faceCalls;
+      assert.deepEqual(
+        await suggestionReader.faceSuggestion(request(), f.siteId, episodeId, firstSource),
+        { state: 'HUMAN_REVIEWED' },
+      );
+      assert.equal(faceCalls, callsBeforeHumanReview);
       assert.equal(firstDecisionBody.latestDecision.workerId, null);
       assert.equal(firstDecisionBody.latestDecision.subjectRef.eventId, first.payload.eventId);
       assert.equal(

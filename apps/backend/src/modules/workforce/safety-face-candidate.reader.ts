@@ -2,7 +2,11 @@ import type { DataSource } from 'typeorm';
 import { z } from 'zod';
 import { snapshotMf06Json } from '../safety/assessments/mf06-json-snapshot.js';
 import type { SafetyFaceCandidateTemplate } from '../safety/assessments/safety-identity-resolver.port.js';
-import { getSafetyFaceTables } from './safety-face-query-scope.js';
+import {
+  getSafetyFaceTables,
+  isSafetyFacePurpose,
+  type SafetyFacePurpose,
+} from './safety-face-query-scope.js';
 
 export type SafetyFaceCandidateUnavailableReason =
   'INVALID_SCOPE' | 'ABORTED' | 'READ_UNAVAILABLE' | 'CANDIDATE_LIMIT' | 'INVALID_CANDIDATE';
@@ -49,6 +53,7 @@ export class SafetyFaceCandidateReader {
     siteId: string,
     modelVersion: string,
     signal: AbortSignal,
+    purpose: SafetyFacePurpose = 'SAFETY_MF06',
   ): Promise<SafetyFaceCandidateLookup> {
     if (!(signal instanceof AbortSignal)) {
       return unavailable('INVALID_SCOPE');
@@ -58,7 +63,8 @@ export class SafetyFaceCandidateReader {
     }
     if (
       !siteIdSchema.safeParse(siteId).success ||
-      !modelVersionSchema.safeParse(modelVersion).success
+      !modelVersionSchema.safeParse(modelVersion).success ||
+      !isSafetyFacePurpose(purpose)
     ) {
       return unavailable('INVALID_SCOPE');
     }
@@ -98,7 +104,7 @@ export class SafetyFaceCandidateReader {
              FROM ${consentTable} latest
              WHERE latest.profile_id = p.id
                AND latest.profile_revision = p.safety_revision
-               AND latest.purpose = 'SAFETY_MF06'
+               AND latest.purpose = $3
              ORDER BY latest.consented_at DESC, latest.recorded_at DESC, latest.id DESC
              LIMIT 1
            )
@@ -110,7 +116,7 @@ export class SafetyFaceCandidateReader {
             AND p.deleted_at IS NULL
             AND p.consent_method = 'SUPERVISED_WORKER_CONFIRMATION'
             AND p.consented_at <= statement_timestamp()
-            AND c.purpose = 'SAFETY_MF06'
+            AND c.purpose = $3
             AND c.consent_method = 'SUPERVISED_WORKER_CONFIRMATION'
             AND c.consented_at <= statement_timestamp()
             AND c.recorded_at <= statement_timestamp()
@@ -122,7 +128,7 @@ export class SafetyFaceCandidateReader {
           ORDER BY p.id ASC
           LIMIT 33
           `,
-          [normalizedSiteId, modelVersion],
+          [normalizedSiteId, modelVersion, purpose],
         );
 
         if (signal.aborted) return unavailable('ABORTED');

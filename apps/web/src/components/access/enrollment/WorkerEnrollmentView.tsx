@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, type WorkerResponse } from '@smartsite/api-client';
+import type { SafetyFacePurpose } from '@smartsite/contracts';
 import { IconCamera, IconCheck, IconShield, IconUsers } from '../../icons';
 import { captureFrameBlob, createSafePreviewUrl, revokeSafePreviewUrl } from './faceGateUtils';
 import { GateCameraSession } from './gateCameraSession';
@@ -145,9 +146,12 @@ export function WorkerEnrollmentView({
   const queryClient = useQueryClient();
   const [accountId, setAccountId] = useState('');
   const [directWorkerId, setDirectWorkerId] = useState('');
-  const enrollmentSession = useRef<{ id: string; workerId: string; consentToken?: string } | null>(
-    null,
-  );
+  const enrollmentSession = useRef<{
+    id: string;
+    workerId: string;
+    consentToken?: string;
+    safetyPurposesKey?: string;
+  } | null>(null);
   const workerChoices = useQuery({
     queryKey: ['access-control', apiUrl, sessionScope, siteId, 'enrollment-worker-choices'],
     enabled: !worker && !!token && !!siteId,
@@ -232,6 +236,12 @@ export function WorkerEnrollmentView({
   // Enrollment workflow steps
   const [currentStep, setCurrentStep] = useState<EnrollmentStep>('consent');
   const [consentAcknowledged, setConsentAcknowledged] = useState(false);
+  const [safetyPpeConsent, setSafetyPpeConsent] = useState(false);
+  const [safetyZoneConsent, setSafetyZoneConsent] = useState(false);
+  const selectedSafetyPurposes: readonly SafetyFacePurpose[] = [
+    ...(safetyPpeConsent ? (['SAFETY_MF05'] as const) : []),
+    ...(safetyZoneConsent ? (['SAFETY_MF06'] as const) : []),
+  ];
 
   // Camera state
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -544,6 +554,48 @@ export function WorkerEnrollmentView({
     }
   };
 
+  // Reset consent and workflow state whenever the target worker, site, or session scope changes
+  const previousContextRef = useRef({
+    siteId,
+    sessionScope,
+    selectedWorkerId,
+  });
+  useEffect(() => {
+    const prev = previousContextRef.current;
+    const siteOrSessionChanged = prev.siteId !== siteId || prev.sessionScope !== sessionScope;
+    const workerChanged = prev.selectedWorkerId !== selectedWorkerId;
+    if (!siteOrSessionChanged && !workerChanged) return;
+    previousContextRef.current = { siteId, sessionScope, selectedWorkerId };
+
+    const session = enrollmentSession.current;
+    enrollmentSession.current = null;
+    if (token && session) {
+      void client.cancelFaceEnrollment(token, session.id).catch(() => undefined);
+    }
+    if (siteOrSessionChanged) {
+      setAccountId('');
+      setDirectWorkerId('');
+      setAccountSearch('');
+    }
+    captureGenerationRef.current += 1;
+    revokeSafePreviewUrl(candidatePreviewRef.current);
+    candidatePreviewRef.current = null;
+    setCandidatePreviewUrl(null);
+    setCapturePhase('ready');
+    setCountdown(null);
+    setIsQualityChecking(false);
+    stopCamera();
+    revokeAllSamples();
+    setCurrentStep('consent');
+    setConsentAcknowledged(false);
+    setSafetyPpeConsent(false);
+    setSafetyZoneConsent(false);
+    setSubmissionSuccess(false);
+    setSubmissionError(null);
+    setQualityMessage(null);
+    setStatusMessage(null);
+  }, [client, revokeAllSamples, selectedWorkerId, sessionScope, siteId, stopCamera, token]);
+
   // Reset workflow
   const handleResetWorkflow = () => {
     const session = enrollmentSession.current;
@@ -567,6 +619,8 @@ export function WorkerEnrollmentView({
     revokeAllSamples();
     setCurrentStep('consent');
     setConsentAcknowledged(false);
+    setSafetyPpeConsent(false);
+    setSafetyZoneConsent(false);
     setSubmissionSuccess(false);
     setSubmissionError(null);
     setQualityMessage(null);
@@ -983,9 +1037,11 @@ export function WorkerEnrollmentView({
 
           <div className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-relaxed text-slate-700">
             <p className="font-semibold text-slate-800">
-              {tr(
-                'worker_enrollment_view.smartsite_stores_an_encrypted_face_template_linked_to_the_worker_profile_derived_f',
-              )}
+              {safetyPpeConsent || safetyZoneConsent
+                ? tr('worker_enrollment_view.smartsite_stores_face_template_with_optional_safety')
+                : tr(
+                    'worker_enrollment_view.smartsite_stores_an_encrypted_face_template_linked_to_the_worker_profile_derived_f',
+                  )}
             </p>
             <ul className="list-disc space-y-1.5 pl-4 text-slate-600">
               <li>
@@ -994,9 +1050,15 @@ export function WorkerEnrollmentView({
                 )}
               </li>
               <li>
-                {tr(
-                  'worker_enrollment_view.facial_verification_is_executed_exclusively_at_designated_gate_control_checkpoints',
-                )}
+                {safetyPpeConsent && safetyZoneConsent
+                  ? tr('worker_enrollment_view.facial_verification_scope_gate_ppe_and_zone')
+                  : safetyPpeConsent
+                    ? tr('worker_enrollment_view.facial_verification_scope_gate_and_ppe')
+                    : safetyZoneConsent
+                      ? tr('worker_enrollment_view.facial_verification_scope_gate_and_zone')
+                      : tr(
+                          'worker_enrollment_view.facial_verification_is_executed_exclusively_at_designated_gate_control_checkpoints',
+                        )}
               </li>
               <li>
                 {tr(
@@ -1005,6 +1067,49 @@ export function WorkerEnrollmentView({
               </li>
             </ul>
           </div>
+
+          <fieldset className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+            <legend className="px-1 text-xs font-bold text-slate-800">
+              {tr('worker_enrollment_view.optional_safety_monitoring_consent_heading')}
+            </legend>
+            <p className="text-xs text-slate-600">
+              {tr('worker_enrollment_view.optional_safety_monitoring_consent_note')}
+            </p>
+            <label className="flex items-start gap-3 text-xs text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={safetyPpeConsent}
+                disabled={isSubmitting}
+                onChange={(e) => setSafetyPpeConsent(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#F66B17] focus:ring-[#F66B17]"
+              />
+              <span>
+                <span className="block font-semibold text-slate-800">
+                  {tr('worker_enrollment_view.safety_consent_ppe_label')}
+                </span>
+                <span className="block text-slate-500">
+                  {tr('worker_enrollment_view.safety_consent_ppe_detail')}
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3 text-xs text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={safetyZoneConsent}
+                disabled={isSubmitting}
+                onChange={(e) => setSafetyZoneConsent(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#F66B17] focus:ring-[#F66B17]"
+              />
+              <span>
+                <span className="block font-semibold text-slate-800">
+                  {tr('worker_enrollment_view.safety_consent_zone_label')}
+                </span>
+                <span className="block text-slate-500">
+                  {tr('worker_enrollment_view.safety_consent_zone_detail')}
+                </span>
+              </span>
+            </label>
+          </fieldset>
 
           <label className="mt-5 flex items-start gap-3 text-xs font-semibold text-slate-800 cursor-pointer">
             <input
@@ -1037,8 +1142,23 @@ export function WorkerEnrollmentView({
                 setIsSubmitting(true);
                 setSubmissionError(null);
                 void (async () => {
+                  const safetyPurposesKey = selectedSafetyPurposes.join(',');
+                  let existingSession = enrollmentSession.current;
+                  if (
+                    existingSession &&
+                    (existingSession.workerId !== selectedWorkerId ||
+                      existingSession.safetyPurposesKey !== safetyPurposesKey)
+                  ) {
+                    enrollmentSession.current = null;
+                    if (token) {
+                      await client
+                        .cancelFaceEnrollment(token, existingSession.id)
+                        .catch(() => undefined);
+                    }
+                    existingSession = null;
+                  }
                   const session =
-                    enrollmentSession.current ??
+                    existingSession ??
                     (await client.startFaceEnrollment(token!, selectedWorkerId, CONSENT_VERSION));
                   if (!session.consentToken)
                     throw new Error(
@@ -1048,8 +1168,13 @@ export function WorkerEnrollmentView({
                     id: session.id,
                     workerId: selectedWorkerId,
                     consentToken: session.consentToken,
+                    safetyPurposesKey,
                   };
-                  await client.confirmWorkerFaceConsent(session.id, session.consentToken);
+                  await client.confirmWorkerFaceConsent(
+                    session.id,
+                    session.consentToken,
+                    selectedSafetyPurposes,
+                  );
                   retakeCapture('front');
                 })()
                   .catch((error) =>
@@ -1452,9 +1577,15 @@ export function WorkerEnrollmentView({
                 {tr('common.biometric_enrollment_completed')}
               </h4>
               <p className="mt-1 text-xs text-emerald-700 max-w-md mx-auto">
-                {tr(
-                  'worker_enrollment_view.face_biometric_profile_has_been_encrypted_and_activated_in_the_system_the_worker_c',
-                )}
+                {safetyPpeConsent && safetyZoneConsent
+                  ? tr('worker_enrollment_view.completion_scope_gate_ppe_and_zone')
+                  : safetyPpeConsent
+                    ? tr('worker_enrollment_view.completion_scope_gate_and_ppe')
+                    : safetyZoneConsent
+                      ? tr('worker_enrollment_view.completion_scope_gate_and_zone')
+                      : tr(
+                          'worker_enrollment_view.face_biometric_profile_has_been_encrypted_and_activated_in_the_system_the_worker_c',
+                        )}
               </p>
               <button
                 type="button"

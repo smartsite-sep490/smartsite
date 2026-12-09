@@ -135,6 +135,7 @@ export type {
   WorkerSiteZoneAssignmentResponse,
   FaceEnrollmentSessionResponse,
   FaceEnrollmentSessionStatus,
+  SafetyFacePurpose,
   FaceEnrollmentQualityResponse,
   EnrollmentCaptureTarget,
   FaceProfileResponse,

@@ -49,6 +49,9 @@ import {
 } from './identity/worker-reference.port.js';
 import { DataSource } from 'typeorm';
 import { ZoneAccessManagementService } from '../zones/zone-access-management.service.js';
+import { SafetyFaceMatcher } from '../workforce/identity/safety-face-matcher.js';
+import { SafetyFaceCandidateReader } from '../workforce/safety-face-candidate.reader.js';
+import { HttpFaceEnrollmentAdapter } from '../workforce/identity/face-enrollment.adapter.js';
 
 @Module({
   imports: [
@@ -120,6 +123,22 @@ import { ZoneAccessManagementService } from '../zones/zone-access-management.ser
             config.get('AI_TRACKED_FRAME_RUNTIME_ENABLED', { infer: true }) === true ||
             config.get('SAFETY_TRACKED_HISTORY_READ_ENABLED', { infer: true }) === true,
           workers,
+          config.get('SMARTSITE_AI_IDENTITY_URL', { infer: true }) &&
+            config.get('SMARTSITE_AI_IDENTITY_MODEL_VERSION', { infer: true })
+            ? {
+                matcher: new SafetyFaceMatcher(
+                  new SafetyFaceCandidateReader(db),
+                  new HttpFaceEnrollmentAdapter(
+                    config.getOrThrow('SMARTSITE_AI_IDENTITY_URL', { infer: true }),
+                    config.getOrThrow('SMARTSITE_AI_SERVICE_TOKEN', { infer: true }),
+                    2000,
+                  ),
+                ),
+                modelVersion: config.getOrThrow('SMARTSITE_AI_IDENTITY_MODEL_VERSION', {
+                  infer: true,
+                }),
+              }
+            : undefined,
         ),
     },
     Mf06IngestionEnqueueService,
