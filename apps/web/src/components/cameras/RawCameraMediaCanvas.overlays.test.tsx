@@ -179,6 +179,109 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     },
   );
 
+  it('never paints raw PPE modelObjects (Mask, Goggles, Hardhat, Safety Vest) in Zone PRELIMINARY_OBJECT_PREVIEW even if showModelObjects is true, while preserving Person boxes and same-frame zone polygons', () => {
+    const overlay = makeAlignedOverlay('zone');
+    render(
+      <RawCameraMediaCanvas
+        image={{ naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement}
+        frame={{ ...overlay, width: 640, height: 480 }}
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={{
+          ...overlay,
+          width: 640,
+          height: 480,
+          overlayStage: 'PRELIMINARY_OBJECT_PREVIEW',
+          modelObjects: {
+            modelFamily: 'yolo11s',
+            experimental: true,
+            scope: 'OBJECT_DETECTION_ONLY',
+            artifactId: 'person-anchored-ppe',
+            artifactSha256: 'b'.repeat(64),
+            detections: [
+              {
+                classId: 0,
+                className: 'Person',
+                confidence: 0.92,
+                boundingBox: {
+                  x1: 0.4,
+                  y1: 0.1,
+                  x2: 0.85,
+                  y2: 0.95,
+                  coordinateSpace: 'NORMALIZED_0_1',
+                },
+              },
+              {
+                classId: 1,
+                className: 'Hardhat',
+                confidence: 0.9,
+                boundingBox: {
+                  x1: 0.5,
+                  y1: 0.1,
+                  x2: 0.7,
+                  y2: 0.25,
+                  coordinateSpace: 'NORMALIZED_0_1',
+                },
+              },
+              {
+                classId: 3,
+                className: 'Safety Vest',
+                confidence: 0.85,
+                boundingBox: {
+                  x1: 0.45,
+                  y1: 0.4,
+                  x2: 0.8,
+                  y2: 0.8,
+                  coordinateSpace: 'NORMALIZED_0_1',
+                },
+              },
+              {
+                classId: 9,
+                className: 'Goggles',
+                confidence: 0.34,
+                boundingBox: {
+                  x1: 0.52,
+                  y1: 0.22,
+                  x2: 0.68,
+                  y2: 0.3,
+                  coordinateSpace: 'NORMALIZED_0_1',
+                },
+              },
+              {
+                classId: 11,
+                className: 'Mask',
+                confidence: 0.81,
+                boundingBox: {
+                  x1: 0.48,
+                  y1: 0.2,
+                  x2: 0.74,
+                  y2: 0.65,
+                  coordinateSpace: 'NORMALIZED_0_1',
+                },
+              },
+            ],
+          },
+        }}
+        observationMode="zone"
+        showModelObjects
+      />,
+    );
+    const painted = ctx.fillText.mock.calls.map(([label]) => String(label));
+    expect(painted).toContain('Person 92%');
+    expect(
+      painted.some((label) =>
+        /Mask|Goggles|Hardhat|Safety Vest|Gloves|Boots|Harness|Hook|Khẩu trang|Kính|Mũ|Áo/i.test(
+          label,
+        ),
+      ),
+    ).toBe(false);
+    // Same-frame zone polygon preserved
+    expect(ctx.stroke).toHaveBeenCalledTimes(1);
+    const srText =
+      screen.getByRole('list', { name: 'Current frame observations' }).textContent ?? '';
+    expect(srText).toContain('Person (92%)');
+    expect(srText).not.toMatch(/Mask|Goggles|Hardhat|Safety Vest/i);
+  });
+
   it('paints exact/approximate PPE boxes on smooth 640x360 video, then keeps static validated zone geometry when moving boxes drop for >250ms lag', () => {
     const frame1Image = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
     const frame2Image = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;

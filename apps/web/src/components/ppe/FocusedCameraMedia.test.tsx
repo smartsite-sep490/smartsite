@@ -767,9 +767,67 @@ it('defaults supplemental PPE object toggle ON for both Live and AI snapshot, dr
   expect(context.fillText).not.toHaveBeenCalled();
   expect(context.strokeRect).not.toHaveBeenCalled();
 
-  // Zone mode hides PPE supplemental object toggle and never forwards showModelObjects=true
+  // Zone mode hides PPE supplemental object toggle and never paints raw PPE labels even on PRELIMINARY_OBJECT_PREVIEW
+  context.fillText.mockClear();
+  context.stroke.mockClear();
+  const zonePreliminaryOverlay = {
+    ...sampleOverlayMetadata({
+      zonePolygons: [
+        {
+          regionId: 'region-kv-ap',
+          geometryVersion: 4,
+          coordinates: [
+            [0.05, 0.1],
+            [0.95, 0.1],
+            [0.95, 0.95],
+            [0.05, 0.95],
+          ],
+        },
+      ],
+      detections: [],
+      modelObjects: {
+        ...modelObjects,
+        detections: [
+          ...modelObjects.detections,
+          {
+            classId: 9,
+            className: 'Goggles' as const,
+            confidence: 0.34,
+            boundingBox: {
+              x1: 0.2,
+              y1: 0.2,
+              x2: 0.3,
+              y2: 0.26,
+              coordinateSpace: 'NORMALIZED_0_1' as const,
+            },
+          },
+        ],
+      },
+    }),
+    overlayStage: 'PRELIMINARY_OBJECT_PREVIEW' as const,
+  };
+  hooks.raw.mockReturnValue({
+    image: rawImage,
+    frame: rawFrame,
+    overlayMetadata: zonePreliminaryOverlay,
+    overlayCandidates: [zonePreliminaryOverlay],
+    matchedPresentation: {
+      image: rawImage,
+      frame: rawFrame,
+      overlayMetadata: zonePreliminaryOverlay,
+    },
+    status: 'LIVE',
+    errorStatus: null,
+    retry: vi.fn(),
+  });
   view.rerender(<FocusedCameraMedia {...props} observationMode="zone" />);
   expect(screen.queryByTestId('focused-supplemental-objects-toggle')).toBeNull();
+  const zoneTexts = context.fillText.mock.calls.map((c) => String(c[0]));
+  expect(zoneTexts).toContain('Person 95%');
+  expect(zoneTexts.some((t) => /Mask|Goggles|Hardhat|Safety Vest|Harness|Hook/i.test(t))).toBe(
+    false,
+  );
+  expect(context.stroke).toHaveBeenCalledTimes(1);
 });
 
 it('paints delayed metadata onto its exact buffered frame pixels (PPE and Zone) instead of newer raw pixels, and withholds moving overlays on unmatched raw without 250ms approximate fallback', () => {

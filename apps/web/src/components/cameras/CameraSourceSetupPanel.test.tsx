@@ -7,11 +7,13 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import i18n, { LANGUAGE_STORAGE_KEY } from '../../i18n';
 import { CameraSourceSetupPanel } from './CameraSourceSetupPanel';
 import {
+  BrowserCameraUplinkError,
   SourceSetupError,
   type BrowserCameraUplinkClient,
   type CameraSourceClient,
   type SourceHost,
 } from '@smartsite/api-client';
+import { BrowserCaptureContext } from './useSessionBrowserCameraUplink';
 
 beforeEach(async () => {
   window.localStorage.setItem(LANGUAGE_STORAGE_KEY, 'en');
@@ -1946,6 +1948,126 @@ describe('source-specific camera setup', () => {
       await user.click(testBtn);
       expect(probe).not.toHaveBeenCalled();
       expect(probeAutomaticRtsp).not.toHaveBeenCalled();
+    });
+
+    it('does not overwrite an active same-camera capture with supported=false on transient 503 status query error, while still propagating 403 and authoritative PHYSICAL_SOURCE_BOUND', async () => {
+      const register = vi.fn();
+      const status = vi
+        .fn<BrowserCameraUplinkClient['status']>()
+        .mockRejectedValueOnce(new BrowserCameraUplinkError(503, 'HTTP_ERROR', 'Upstream busy'))
+        .mockResolvedValueOnce({
+          schemaVersion: '1.0.0',
+          supported: false,
+          unsupportedReason: 'PHYSICAL_SOURCE_BOUND',
+          siteId: 'site-a',
+          cameraId: 'cam-active',
+          state: 'IDLE',
+          activeLeaseId: null,
+          ownedByCurrentUser: false,
+          lastSequence: null,
+          lastFrameCapturedAt: null,
+          leaseExpiresAt: null,
+          width: null,
+          height: null,
+        })
+        .mockRejectedValueOnce(new BrowserCameraUplinkError(403, 'FORBIDDEN', 'Denied'));
+      const activeController = {
+        videoRef: { current: null },
+        phase: 'uploading' as const,
+        issue: null,
+        devices: [],
+        selectedDeviceId: '',
+        selectDeviceId: vi.fn(),
+        framesUploaded: 42,
+        framesDropped: 0,
+        lastAcceptedAt: '2026-12-09T09:50:00.000Z',
+        intervalMs: 250,
+        start: vi.fn(),
+        stop: vi.fn(),
+      };
+      const browserUplinkClient: BrowserCameraUplinkClient = {
+        status,
+        start: vi.fn(),
+        uploadFrame: vi.fn(),
+        stop: vi.fn(),
+      };
+      const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={cache}>
+          <BrowserCaptureContext.Provider
+            value={{
+              target: {
+                apiUrl: 'http://localhost',
+                token: 'private-token',
+                siteId: 'site-a',
+                cameraId: 'cam-active',
+                cameraName: 'Camera o ga',
+                supported: true,
+                canWrite: true,
+                cameraInactive: false,
+                onRevoked: vi.fn(),
+                client: browserUplinkClient,
+              },
+              controller: activeController,
+              register,
+              busy: true,
+            }}
+          >
+            <CameraSourceSetupPanel
+              apiUrl="http://localhost"
+              token="private-token"
+              siteId="site-a"
+              camera={{
+                id: 'cam-active',
+                name: 'Camera o ga',
+                configurationVersion: 4,
+                status: 'ACTIVE',
+              }}
+              setupKey={['transient-503-active-capture']}
+              canWrite
+              onUnauthorized={vi.fn()}
+              client={{ hosts: async () => [], probe: vi.fn() }}
+              browserUplinkClient={browserUplinkClient}
+            />
+          </BrowserCaptureContext.Provider>
+        </QueryClientProvider>,
+      );
+
+      // 1) Transient 503 -> shows STATUS_QUERY_ERROR retry UI, MUST NOT call register({ supported: false })!
+      await waitFor(() => expect(status).toHaveBeenCalledTimes(1));
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('radio', { name: /This browser camera/i }));
+      const unavailable = await screen.findByTestId('camera-source-browser-unavailable');
+      expect(unavailable.getAttribute('data-browser-unavailable-reason')).toBe(
+        'STATUS_QUERY_ERROR',
+      );
+      expect(register).not.toHaveBeenCalled();
+
+      // 2) Authoritative 200 PHYSICAL_SOURCE_BOUND -> policy IS known, MUST propagate supported=false
+      await user.click(screen.getByTestId('camera-source-browser-status-retry'));
+      await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(register).toHaveBeenCalledWith(
+          expect.objectContaining({ cameraId: 'cam-active', supported: false, canWrite: true }),
+        ),
+      );
+
+      // 3) Genuine 403 ACCESS_DENIED -> policy IS known, MUST propagate canWrite=false / supported=false
+      register.mockClear();
+      await cache.invalidateQueries({
+        queryKey: [
+          'transient-503-active-capture',
+          'camera-browser-uplink-status',
+          'site-a',
+          'cam-active',
+        ],
+      });
+      await waitFor(() => expect(status).toHaveBeenCalledTimes(3));
+      await waitFor(() =>
+        expect(register).toHaveBeenCalledWith(
+          expect.objectContaining({ cameraId: 'cam-active', supported: false, canWrite: false }),
+        ),
+      );
     });
   });
 });

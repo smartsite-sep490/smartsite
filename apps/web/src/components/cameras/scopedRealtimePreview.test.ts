@@ -35,6 +35,37 @@ it('honors supplemental visibility and filters without hiding Person or admittin
   expect(filterPreliminaryModelObjects(model, true).detections.map((x) => x.classId)).toEqual([
     0, 5, 7,
   ]);
+  expect(
+    filterPreliminaryModelObjects(
+      {
+        ...model,
+        detections: [
+          ...model.detections,
+          ...(
+            [
+              { classId: 1, className: 'Hardhat' },
+              { classId: 3, className: 'Safety Vest' },
+              { classId: 9, className: 'Goggles' },
+              { classId: 11, className: 'Mask' },
+            ] as const
+          ).map((item) => ({
+            ...item,
+            confidence: 0.85,
+            boundingBox: {
+              x1: 0.2,
+              y1: 0.1,
+              x2: 0.4,
+              y2: 0.3,
+              coordinateSpace: 'NORMALIZED_0_1' as const,
+            },
+          })),
+        ],
+      },
+      true,
+      undefined,
+      'zone',
+    ).detections.map((x) => x.classId),
+  ).toEqual([0]);
 });
 
 const frame = () => ({
