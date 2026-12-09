@@ -135,6 +135,18 @@ export function VisitorRegistrationView({
       setFormError('visitor.datesInvalid');
       return;
     }
+    const selectedZoneIds = f.getAll('zoneIds').map(String);
+    if ((zones.data?.items.length ?? 0) > 0 && selectedZoneIds.length === 0) {
+      setFormError('visitor.zoneRequired');
+      return;
+    }
+    const selectedZoneNames = (zones.data?.items ?? [])
+      .filter((z) => selectedZoneIds.includes(z.id))
+      .map((z) => z.name);
+    const derivedTargetArea =
+      selectedZoneNames.join(', ').slice(0, 255) ||
+      sites.data?.items.find((s) => s.id === selectedSiteId)?.name ||
+      '';
     const details = {
       visitorName: String(f.get('visitorName')).trim(),
       company: String(f.get('company')).trim(),
@@ -142,10 +154,10 @@ export function VisitorRegistrationView({
       hostName: selectedManager.displayName,
       siteManagerId: selectedManager.id,
       purpose: String(f.get('purpose')).trim(),
-      targetArea: String(f.get('targetArea')).trim(),
+      targetArea: derivedTargetArea,
       groupSize: size,
       members: roster,
-      zoneIds: f.getAll('zoneIds').map(String),
+      zoneIds: selectedZoneIds,
       gateId: String(f.get('gateId')),
       email: String(f.get('email')).trim(),
       language: uiLanguage(),
@@ -768,7 +780,7 @@ export function VisitorRegistrationView({
                   </SmartNativeSelect>
                 </label>
 
-                <label className="block text-xs font-bold text-slate-700">
+                <label className="block text-xs font-bold text-slate-700 sm:col-span-2">
                   {t('visitor.host')}
                   <SmartNativeSelect
                     key={selectedSiteId}
@@ -786,7 +798,6 @@ export function VisitorRegistrationView({
                     ))}
                   </SmartNativeSelect>
                 </label>
-                {textField('targetArea', 'visitor.area')}
 
                 <div className="sm:col-span-2">
                   {textField('purpose', 'visitor.purpose', true, 1000)}

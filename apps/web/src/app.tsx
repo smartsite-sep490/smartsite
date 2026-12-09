@@ -385,6 +385,16 @@ function ProtectedRoutes({
             element={<AccessControlView key={location.search} apiUrl={apiUrl} />}
           />
           <Route
+            path="/visitor-passes"
+            element={
+              <AccessControlView
+                key={location.search}
+                apiUrl={apiUrl}
+                section="visitor-passes"
+              />
+            }
+          />
+          <Route
             path="/live-monitoring"
             element={
               <SafetyRouteBoundary>

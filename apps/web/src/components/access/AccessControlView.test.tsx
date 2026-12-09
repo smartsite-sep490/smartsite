@@ -181,7 +181,7 @@ describe('Site Access ERD integration', () => {
     queryClient.clear();
     vi.restoreAllMocks();
   });
-  function mount(view: 'access' | 'setup' | 'history' = 'access') {
+  function mount(view: 'access' | 'visitor-passes' | 'setup' | 'history' = 'access') {
     render(
       <QueryClientProvider client={queryClient}>
         {view === 'setup' ? (
@@ -199,7 +199,10 @@ describe('Site Access ERD integration', () => {
             sessionScope="manager"
           />
         ) : (
-          <AccessControlView apiUrl="https://api.example.test" />
+          <AccessControlView
+            apiUrl="https://api.example.test"
+            section={view === 'visitor-passes' ? 'visitor-passes' : 'access'}
+          />
         )}
       </QueryClientProvider>,
     );
@@ -232,7 +235,7 @@ describe('Site Access ERD integration', () => {
       ],
     };
     mount();
-    await screen.findByRole('button', { name: /Visitor Passes/i });
+    await screen.findByRole('button', { name: /Attendance|Chấm công/i });
     expect(screen.queryByRole('option', { name: /Alpha/i })).toBeNull();
     expect(screen.getByRole('option', { name: /Beta/i })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Zone Permissions/i })).toBeNull();
@@ -285,16 +288,14 @@ describe('Site Access ERD integration', () => {
     expect(row.getByText('#104')).toBeTruthy();
     expect(row.queryByText('Allowed')).toBeNull();
   });
-  it('switches to Visitor passes while keeping the shared session', async () => {
-    const user = userEvent.setup();
+  it('opens dedicated Visitor passes section while keeping the shared session', async () => {
     authSessionMock.user = {
       ...mockAdminLoginResponse.user,
       roleAssignments: [{ role: 'SITE_MANAGER', siteId: 'site-alpha' }],
     };
-    mount();
-    await screen.findByRole('button', { name: /Visitor Passes/i });
-    await user.click(screen.getByRole('button', { name: /Visitor Passes|Khách viếng thăm/i }));
+    mount('visitor-passes');
     await screen.findByText('No visitor pass requests at this site.');
+    expect(screen.queryByRole('button', { name: /Attendance|Chấm công/i })).toBeNull();
     expect(authSessionMock.logout).not.toHaveBeenCalled();
   });
   it('does not duplicate app-level sign out in the Worker access header', async () => {
@@ -314,7 +315,8 @@ describe('Site Access ERD integration', () => {
       roleAssignments: [{ role: 'SITE_MANAGER', siteId: 'site-alpha' }],
     };
     mount();
-    await screen.findByRole('button', { name: /Visitor Passes/i });
+    await screen.findByRole('button', { name: /Attendance|Chấm công/i });
+    expect(screen.queryByRole('button', { name: /Visitor Passes|Khách viếng thăm/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /sign out/i })).toBeNull();
     expect(authSessionMock.logout).not.toHaveBeenCalled();
   });
@@ -344,10 +346,7 @@ describe('Site Access ERD integration', () => {
       ...mockAdminLoginResponse.user,
       roleAssignments: [{ role: 'SITE_MANAGER', siteId: 'site-alpha' }],
     };
-    const user = userEvent.setup();
-    mount();
-    await screen.findByRole('button', { name: /Visitor Passes|Khách viếng thăm/i });
-    await user.click(screen.getByRole('button', { name: /Visitor Passes|Khách viếng thăm/i }));
+    mount('visitor-passes');
     await screen.findByText('No visitor pass requests at this site.');
     expect(screen.queryByRole('button', { name: /Zone Permissions/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Gate Permissions/i })).toBeNull();
