@@ -143,7 +143,15 @@ test('PostgreSQL 5433 browser camera preview skips JPEG wire egress across N ide
     let beforeUplinkReadHook: ((callIndex: number) => Promise<void> | void) | undefined;
 
     meter.dataSource.query = (async (sql: string, parameters?: unknown[]) => {
-      if (sql.includes('FROM camera_browser_uplink_frame') && sql.includes('lease_id')) {
+      // Count preview read statements, not writes whose authorization subquery
+      // reads this table. Otherwise an upload can trigger the next poll's hook
+      // recursively and replace its lease before the current frame is delivered.
+      if (
+        /^\s*SELECT\b/i.test(sql) &&
+        sql.includes('FROM camera_browser_uplink_frame') &&
+        sql.includes('lease_id') &&
+        sql.includes('jpeg_bytes')
+      ) {
         uplinkReadSqlCalls += 1;
         await beforeUplinkReadHook?.(uplinkReadSqlCalls);
         const result = (await rawQuery(sql, parameters)) as Array<{ jpeg_bytes?: Buffer | null }>;

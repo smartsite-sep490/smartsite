@@ -10,6 +10,27 @@ copying the exact manifest and source bytes into `/app/reviewed-manifest.json` a
 `/app/reviewed-source`. A missing, changed, synthetic or incomplete artifact fails
 the build. The runtime's checks stay enabled.
 
+## Browser camera shape-recovery replacement proposal
+
+PR #479 proposes the inventory for immutable source
+`687de505b11fc939c79c9740e012d4fe2598808d`. A changed browser image shape
+retires its incompatible reference and requires a fresh reference and explicit
+region confirmation; an unconfigured camera retains HTTP authoring pixels.
+
+Five source pins and three loaded Backend runtime pins change; the new
+`camera-browser-view-dimensions` helper adds one source/runtime pair. The 175
+inventoried authority bodies in 55 files, source registry, historical index,
+models, permissions and database schema remain unchanged.
+
+The proposed target uses `OPERATIONAL_REVIEWED` for the normal production package
+verifier on this draft PR. Its review metadata explicitly records that human
+artifact approval, Linux reproduction and activation have not occurred. The
+Windows full checks, isolated PostgreSQL tests and independent source/inventory
+reviews support preparation, not deployment acceptance. Required human release
+review and Linux CI must pass before merging. Retain the previous image/manifest
+and perform the canonical epoch transition before any paired Backend/Web rollout;
+do not bypass the manifest guard or automatically confirm existing polygons.
+
 Cloud Build must use the versioned `cloudbuild.backend.yaml`, rather than an
 out-of-band inline build definition. It verifies the image offline, deploys an
 immutable digest without traffic, verifies the exact revision and Git SHA, checks

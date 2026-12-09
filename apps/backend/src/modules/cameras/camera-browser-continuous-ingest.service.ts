@@ -48,6 +48,7 @@ import {
   type AssignedPhysicalPreviewSource,
 } from './camera-assigned-preview-source.js';
 import { CURRENT_BROWSER_CAPTURE_SQL } from './camera-source-ownership.js';
+import { retireMismatchedBrowserView } from './camera-browser-view-dimensions.js';
 
 export const CAMERA_CONTINUOUS_INGEST_CLOCK = Symbol('CAMERA_CONTINUOUS_INGEST_CLOCK');
 export const CAMERA_CONTINUOUS_INGEST_WS_FACTORY = Symbol('CAMERA_CONTINUOUS_INGEST_WS_FACTORY');
@@ -654,6 +655,7 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
     let assignedSource: ActiveCameraUpstreamSource | null = null;
     let upstream: WebSocket | null = null;
     let lastAcceptedIngressSequence = 0;
+    let lastCheckedDimensions: { width: number; height: number } | null = null;
     let lastLeaseRenewMs = 0;
     let lastPacingClockMs: number | null = null;
     let lastScheduledPacingAtMs: number | null = null;
@@ -837,6 +839,22 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
           failAndClose(
             'CONTINUOUS_INGEST_UNAVAILABLE',
             'No active assigned AI host for this browser capture lease',
+          );
+          return;
+        }
+
+        // Reference authoring must retain HTTP pixels even while an old worker is
+        // still stopping. Do not upgrade a camera whose previous view was retired.
+        const [view] = (await this.database.query(
+          `SELECT EXISTS(SELECT 1 FROM camera_view_revision
+           WHERE camera_id=$1 AND site_id=$2 AND is_current=true) AS current`,
+          [scope.cameraId, scope.siteId],
+        )) as Array<{ current?: boolean }>;
+        if (isClosed()) return;
+        if (view?.current !== true) {
+          failAndClose(
+            'CONTINUOUS_INGEST_UNAVAILABLE',
+            'Capture a reference image before starting continuous analysis',
           );
           return;
         }
@@ -1229,6 +1247,37 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
         if (!isFreshBrowserUplinkTimestamp(header.capturedAt, postIoNowMs)) {
           failAndClose('FRAME_STALE', 'Frame timestamp became stale during verification');
           return;
+        }
+
+        // A new stream or changed image shape must not silently retain old geometry.
+        // Unchanged steady frames add no extra query; authority is still rechecked above.
+        if (
+          lastCheckedDimensions?.width !== header.width ||
+          lastCheckedDimensions?.height !== header.height
+        ) {
+          const changed = await retireMismatchedBrowserView(this.database, {
+            siteId: scope.siteId,
+            cameraId: scope.cameraId,
+            leaseId: scope.leaseId,
+            ownerUserId,
+            ownerSessionId,
+            width: header.width,
+            height: header.height,
+            nowMs: postIoNowMs,
+          });
+          if (isClosed()) return;
+          if (changed) {
+            failAndClose(
+              'VIEW_DIMENSIONS_CHANGED',
+              'Camera image dimensions changed. Capture a fresh reference image and confirm observation areas before monitoring.',
+            );
+            return;
+          }
+          lastCheckedDimensions = { width: header.width, height: header.height };
+          if (!isFreshBrowserUplinkTimestamp(header.capturedAt, this.clock())) {
+            failAndClose('FRAME_STALE', 'Frame timestamp became stale during view verification');
+            return;
+          }
         }
 
         // Post-auth periodic metadata-only heartbeat (clears jpeg_bytes = NULL, 0 JPEG bytes to Postgres).

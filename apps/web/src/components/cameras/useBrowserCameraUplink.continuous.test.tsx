@@ -5028,4 +5028,122 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       vi.useRealTimers();
     }
   });
+
+  it('tears down cleanly with issue VIEW_DIMENSIONS_CHANGED on WSS mid-stream and handshake rejections without LEASE_HELD, HTTP fallback, or retry loops', async () => {
+    vi.useFakeTimers();
+    try {
+      for (const stage of ['handshake', 'mid-stream'] as const) {
+        const { track } = installFakeWebcam();
+        let openCalls = 0;
+        const closeSpy = vi.fn();
+        const uploadFrame = vi.fn();
+        const stop = vi.fn().mockResolvedValue({
+          schemaVersion: '1.0.0' as const,
+          leaseId: LEASE_ID,
+          state: 'STOPPED' as const,
+          stoppedAt: '2026-12-09T05:30:05.000Z',
+        });
+        const onRevoked = vi.fn();
+        const client: BrowserCameraUplinkClient = {
+          status: vi.fn(),
+          start: vi.fn().mockResolvedValue(makeLeaseStart()),
+          uploadFrame,
+          stop,
+          openContinuousStream: vi
+            .fn()
+            .mockImplementation(async (_a, _t, _s, _c, _l, _sig, onClose) => {
+              openCalls += 1;
+              if (stage === 'handshake') {
+                throw new BrowserCameraContinuousStreamError(
+                  'VIEW_DIMENSIONS_CHANGED',
+                  'Frame dimensions changed',
+                );
+              }
+              let closed = false;
+              const err = new BrowserCameraContinuousStreamError(
+                'VIEW_DIMENSIONS_CHANGED',
+                'Frame dimensions changed from 640x480 to 270x480',
+              );
+              const session: BrowserCameraContinuousStreamSession = {
+                ready: {
+                  type: 'ready',
+                  v: 1,
+                  leaseId: LEASE_ID,
+                  maxFrameBytes: 130_000,
+                  targetIntervalMs: 33,
+                },
+                get closed() {
+                  return closed;
+                },
+                get closeError() {
+                  return closed ? err : null;
+                },
+                sendFrame: vi.fn().mockImplementation(() => {
+                  closed = true;
+                  onClose?.(err);
+                  return Promise.reject(err);
+                }),
+                close: () => {
+                  closed = true;
+                  closeSpy();
+                },
+              };
+              return session;
+            }),
+        };
+
+        const { result, unmount } = renderHook(() =>
+          useBrowserCameraUplink({
+            apiUrl: 'https://api.smartsite.test',
+            token: 'tok-view-dim',
+            siteId: SITE_ID,
+            cameraId: CAMERA_ID,
+            supported: true,
+            canWrite: true,
+            cameraInactive: false,
+            onRevoked,
+            client,
+            frameEncoder: vi.fn().mockResolvedValue({
+              width: 270,
+              height: 480,
+              jpegBytes: SAMPLE_JPEG,
+            }),
+          }),
+        );
+        result.current.videoRef.current = document.createElement('video');
+
+        await act(async () => {
+          await result.current.start();
+          await vi.advanceTimersByTimeAsync(100);
+        });
+
+        expect(result.current.phase).toBe('error');
+        expect(result.current.issue).toBe('VIEW_DIMENSIONS_CHANGED');
+        expect(result.current.transportMode).toBe('idle');
+        expect(track.stop).toHaveBeenCalledTimes(1);
+        expect(stop).toHaveBeenCalledWith(
+          'https://api.smartsite.test',
+          'tok-view-dim',
+          SITE_ID,
+          CAMERA_ID,
+          { leaseId: LEASE_ID, reason: 'CLIENT_ERROR' },
+          { keepalive: false },
+        );
+        expect(onRevoked).not.toHaveBeenCalled();
+
+        // Advance time well past bootstrap/backoff retry intervals -> MUST NOT fall back to HTTP or reconnect WSS
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(35_000);
+        });
+        expect(uploadFrame).not.toHaveBeenCalled();
+        expect(openCalls).toBe(1);
+        expect(result.current.phase).toBe('error');
+        expect(result.current.issue).toBe('VIEW_DIMENSIONS_CHANGED');
+
+        unmount();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

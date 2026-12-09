@@ -25,6 +25,7 @@ export const BACKEND_ERROR_CODES = [
   'SHIFT_DATE_UNAVAILABLE',
   'GATE_PASSAGE_ALREADY_RECORDED',
   'WORKER_NO_SCHEDULE',
+  'VIEW_DIMENSIONS_CHANGED',
 ] as const;
 export type BackendErrorCode = (typeof BACKEND_ERROR_CODES)[number];
 export type BackendValidationIssue = { code: string; path: string; message: string };

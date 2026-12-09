@@ -90,6 +90,11 @@ const en = {
   'cameraSource.browserLeaseHeldHeading': 'Another session is currently streaming this camera',
   'cameraSource.browserLeaseHeldBody':
     'Stop the active browser stream on the other session or wait for its lease to expire before starting here.',
+  'cameraSource.browserViewDimensionsChangedHeading': 'Camera frame dimensions changed',
+  'cameraSource.browserViewDimensionsChangedBody':
+    'This browser camera is sending a different frame shape than the saved monitoring reference, so streaming stopped and the previous view was retired. Step 1: start streaming from this browser again. Step 2: once the preview is running, open reference & monitoring regions to capture a fresh reference image and re-confirm active regions.',
+  'cameraSource.browserViewDimensionsChangedAction':
+    'Update reference & regions (restart preview first)',
   'cameraSource.browserPreviewCaption': 'Local browser feed for {{camera}}',
   'cameraSource.browserTelemetry': 'Uploaded #{{sent}} · Skipped {{dropped}}',
   'cameraSource.browserHonestNote':
@@ -317,6 +322,11 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.browserLeaseHeldHeading': 'Camera này đang được phát từ phiên khác',
   'cameraSource.browserLeaseHeldBody':
     'Hãy dừng luồng đang phát ở phiên kia hoặc chờ phiên đó hết hạn trước khi bắt đầu tại đây.',
+  'cameraSource.browserViewDimensionsChangedHeading': 'Kích thước khung hình camera đã thay đổi',
+  'cameraSource.browserViewDimensionsChangedBody':
+    'Camera trình duyệt đang gửi khung hình có tỷ lệ khác với ảnh tham chiếu giám sát đã lưu, nên luồng đã dừng và góc nhìn cũ đã được đóng. Bước 1: bấm Bắt đầu phát từ trình duyệt lại. Bước 2: khi luồng xem trước đang chạy, mở phần ảnh tham chiếu và vùng giám sát để lấy ảnh tham chiếu mới và xác nhận lại các vùng đang bật.',
+  'cameraSource.browserViewDimensionsChangedAction':
+    'Cập nhật ảnh tham chiếu & vùng giám sát (phát lại trước)',
   'cameraSource.browserPreviewCaption': 'Hình từ trình duyệt cho {{camera}}',
   'cameraSource.browserTelemetry': 'Đã gửi #{{sent}} · Bỏ qua {{dropped}}',
   'cameraSource.browserHonestNote':

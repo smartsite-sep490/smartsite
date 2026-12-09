@@ -282,6 +282,7 @@ function buildUplinkFixture(options: {
   previewSources?: Record<string, string>;
   physicalWorkerBound?: boolean;
   advisoryLockAcquired?: boolean;
+  retiredViewRevision?: string;
 }) {
   const queries: string[] = [];
   const transactionEvents: string[] = [];
@@ -329,6 +330,9 @@ function buildUplinkFixture(options: {
 
   const runSql = async (sql: string) => {
     queries.push(sql);
+    if (sql.includes('UPDATE camera_view_revision')) {
+      return options.retiredViewRevision ? [{ revision: options.retiredViewRevision }] : [];
+    }
     if (sql.includes('advisory')) transactionEvents.push(sql);
     if (sql.includes('pg_try_advisory_xact_lock_shared')) {
       return [{ acquired: options.advisoryLockAcquired ?? true }];
@@ -476,6 +480,37 @@ test('global Admin, foreign-site Manager, and Safety Officer are denied write mu
     );
     assert.equal(queries.length, 0);
   }
+});
+
+test('changed browser frame dimensions retire the owned view and require a fresh reference', async () => {
+  const { service, queries } = buildUplinkFixture({
+    enabled: true,
+    dbRows: [{ sequence: 1 }],
+    retiredViewRevision: '3',
+  });
+  await assert.rejects(
+    service.uploadFrame(
+      'tok',
+      SITE_A,
+      CAMERA_ID,
+      {
+        contentType: 'image/jpeg',
+        leaseId: LEASE_ID,
+        sequence: '1',
+        capturedAt: '2026-11-26T12:00:00.000Z',
+        width: '270',
+        height: '480',
+      },
+      makeValidJpeg(270, 480),
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof PublicHttpException);
+      assert.equal(error.getStatus(), 409);
+      assert.equal(error.publicPayload.code, 'VIEW_DIMENSIONS_CHANGED');
+      return true;
+    },
+  );
+  assert.ok(queries.some((sql) => sql.includes('UPDATE camera_view_revision')));
 });
 
 test('uploadFrame validates real JPEG SOF dimensions against declared headers & bounds, plus MIME/size/freshness before DB write', async () => {

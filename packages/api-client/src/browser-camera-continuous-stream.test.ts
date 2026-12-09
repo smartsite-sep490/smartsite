@@ -811,4 +811,80 @@ describe('browserCameraContinuousStream', () => {
       expect((await framePromise).sequence).toBe(1);
     });
   });
+
+  it('closes with VIEW_DIMENSIONS_CHANGED when server rejects handshake or mid-stream frame due to changed dimensions', async () => {
+    let handshakeSocket: FakeWebSocket | null = null;
+    const handshakePromise = openBrowserCameraContinuousStream({
+      apiUrl: 'https://api.smartsite.test',
+      token: 'tok',
+      siteId: SITE_ID,
+      cameraId: CAMERA_ID,
+      leaseId: LEASE_ID,
+      webSocketFactory: (url) => {
+        handshakeSocket = new FakeWebSocket(url);
+        return handshakeSocket;
+      },
+    });
+    handshakeSocket!.emit('open');
+    handshakeSocket!.emit('message', {
+      data: JSON.stringify({
+        type: 'error',
+        v: 1,
+        code: 'VIEW_DIMENSIONS_CHANGED',
+        message: 'Frame dimensions changed',
+      }),
+    });
+    await expect(handshakePromise).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof BrowserCameraContinuousStreamError && err.code === 'VIEW_DIMENSIONS_CHANGED',
+    );
+
+    let streamSocket: FakeWebSocket | null = null;
+    const closedErrors: BrowserCameraContinuousStreamError[] = [];
+    const streamPromise = openBrowserCameraContinuousStream({
+      apiUrl: 'https://api.smartsite.test',
+      token: 'tok',
+      siteId: SITE_ID,
+      cameraId: CAMERA_ID,
+      leaseId: LEASE_ID,
+      onClose: (err) => closedErrors.push(err),
+      webSocketFactory: (url) => {
+        streamSocket = new FakeWebSocket(url);
+        return streamSocket;
+      },
+    });
+    streamSocket!.emit('open');
+    streamSocket!.emit('message', {
+      data: JSON.stringify({
+        type: 'ready',
+        v: 1,
+        leaseId: LEASE_ID,
+        maxFrameBytes: 130_000,
+        targetIntervalMs: 33,
+      }),
+    });
+    const session = await streamPromise;
+    const sendPromise = session.sendFrame({
+      sequence: 1,
+      capturedAt: '2026-12-09T05:30:00.000Z',
+      width: 270,
+      height: 480,
+      jpegBytes: SAMPLE_JPEG,
+    });
+    streamSocket!.emit('message', {
+      data: JSON.stringify({
+        type: 'error',
+        v: 1,
+        code: 'VIEW_DIMENSIONS_CHANGED',
+        message: 'Dimensions changed from 640x480 to 270x480',
+      }),
+    });
+    await expect(sendPromise).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof BrowserCameraContinuousStreamError && err.code === 'VIEW_DIMENSIONS_CHANGED',
+    );
+    expect(session.closed).toBe(true);
+    expect(closedErrors).toHaveLength(1);
+    expect(closedErrors[0]?.code).toBe('VIEW_DIMENSIONS_CHANGED');
+  });
 });

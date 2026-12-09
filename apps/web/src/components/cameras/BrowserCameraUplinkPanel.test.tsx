@@ -1493,4 +1493,168 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
     });
     expect(screen.getByTestId('camera-source-host-prerequisite')).toBeTruthy();
   });
+
+  it('maps 409 VIEW_DIMENSIONS_CHANGED on uploadFrame to two-step recovery (blocks premature CTA until preview restarts, never LEASE_HELD)', async () => {
+    const fake1 = makeFakeStream();
+    const fake2 = makeFakeStream();
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi
+          .fn()
+          .mockResolvedValueOnce(fake1.stream)
+          .mockResolvedValueOnce(fake2.stream),
+        enumerateDevices: vi.fn().mockResolvedValue([]),
+      },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+
+    const onOpenRegions = vi.fn();
+    const onUnauthorized = vi.fn();
+    const uplinkClient: BrowserCameraUplinkClient = {
+      status: vi.fn().mockResolvedValue(makeStatusResponse(true)),
+      start: vi.fn().mockResolvedValue(makeStartResponse()),
+      uploadFrame: vi
+        .fn()
+        .mockRejectedValueOnce(new BrowserCameraUplinkError(409, 'VIEW_DIMENSIONS_CHANGED'))
+        .mockResolvedValue({
+          schemaVersion: '1.0.0',
+          leaseId: LEASE_ID,
+          sequence: 1,
+          acceptedAt: '2026-12-09T05:30:10.000Z',
+          leaseExpiresAt: '2026-12-09T05:30:20.000Z',
+          width: 270,
+          height: 480,
+          byteLength: SAMPLE_JPEG.byteLength,
+        }),
+      stop: vi.fn().mockResolvedValue({
+        schemaVersion: '1.0.0',
+        leaseId: LEASE_ID,
+        state: 'STOPPED',
+        stoppedAt: '2026-12-09T05:30:05.000Z',
+      }),
+    };
+
+    renderPanel({
+      browserCameraSupported: true,
+      uplinkClient,
+      onOpenRegions,
+      onUnauthorized,
+      encodeFrame: vi.fn().mockResolvedValue({
+        width: 270,
+        height: 480,
+        jpegBytes: SAMPLE_JPEG,
+      }),
+    });
+
+    fireEvent.click(
+      await screen.findByRole('radio', { name: /Camera laptop \/ USB trên máy này/i }),
+    );
+    fireEvent.click(screen.getByTestId('browser-uplink-start-btn'));
+
+    const alert = await screen.findByTestId('browser-uplink-view-dimensions-changed');
+    expect(alert.getAttribute('role')).toBe('alert');
+    expect(alert.textContent).toMatch(/Bước 1.*Bước 2/);
+    expect(screen.queryByTestId('browser-uplink-lease-held')).toBeNull();
+    expect(screen.queryByTestId('browser-uplink-error')).toBeNull();
+    expect(fake1.track.stop).toHaveBeenCalledTimes(1);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    expect(uplinkClient.stop).toHaveBeenCalledWith(
+      'https://api.example.test',
+      'test-token',
+      SITE_ID,
+      CAMERA_ID,
+      { leaseId: LEASE_ID, reason: 'CLIENT_ERROR' },
+      { keepalive: false },
+    );
+
+    // Premature regions CTA is disabled while preview is stopped so it cannot trigger a 503 reference read
+    const prematureCta = screen.getByTestId(
+      'browser-uplink-view-dimensions-cta',
+    ) as HTMLButtonElement;
+    expect(prematureCta.disabled).toBe(true);
+    fireEvent.click(prematureCta);
+    expect(onOpenRegions).not.toHaveBeenCalled();
+
+    // Step 1: restart preview streaming -> succeeds on retired view -> Step 2: regions CTA is enabled while uploading
+    fireEvent.click(screen.getByTestId('browser-uplink-start-btn'));
+    const liveRegionsBtn = await screen.findByTestId('browser-uplink-regions-btn');
+    expect(screen.queryByTestId('browser-uplink-view-dimensions-changed')).toBeNull();
+    fireEvent.click(liveRegionsBtn);
+    expect(onOpenRegions).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles 409 VIEW_DIMENSIONS_CHANGED on start without onOpenRegions and clears issue on camera switch', async () => {
+    const fake = makeFakeStream();
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue(fake.stream),
+        enumerateDevices: vi.fn().mockResolvedValue([]),
+      },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const sourceClient: CameraSourceClient = {
+      hosts: vi.fn().mockResolvedValue([]),
+      probe: vi.fn(),
+    };
+    const uplinkClient: BrowserCameraUplinkClient = {
+      status: vi
+        .fn()
+        .mockImplementation(async (_api, _tok, _site, camId) =>
+          makeStatusResponse(true, { cameraId: camId }),
+        ),
+      start: vi
+        .fn()
+        .mockRejectedValueOnce(new BrowserCameraUplinkError(409, 'VIEW_DIMENSIONS_CHANGED')),
+      uploadFrame: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <CameraSourceSetupPanel
+          apiUrl="https://api.example.test"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{ id: CAMERA_ID, name: 'Cam 1', configurationVersion: 1, status: 'ACTIVE' }}
+          setupKey={['view-dim-scope-switch']}
+          canWrite={true}
+          onUnauthorized={vi.fn()}
+          client={sourceClient}
+          browserUplinkClient={uplinkClient}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByTestId('browser-uplink-start-btn'));
+
+    expect(await screen.findByTestId('browser-uplink-view-dimensions-changed')).toBeTruthy();
+    expect(screen.queryByTestId('browser-uplink-lease-held')).toBeNull();
+    expect(screen.queryByTestId('browser-uplink-view-dimensions-cta')).toBeNull();
+    expect(fake.track.stop).toHaveBeenCalledTimes(1);
+
+    // Switching cameras must not leak Cam 1's VIEW_DIMENSIONS_CHANGED alert onto Cam 2
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraSourceSetupPanel
+          apiUrl="https://api.example.test"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{ id: OTHER_CAMERA_ID, name: 'Cam 2', configurationVersion: 1, status: 'ACTIVE' }}
+          setupKey={['view-dim-scope-switch']}
+          canWrite={true}
+          onUnauthorized={vi.fn()}
+          client={sourceClient}
+          browserUplinkClient={uplinkClient}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('browser-uplink-view-dimensions-changed')).toBeNull();
+    });
+  });
 });

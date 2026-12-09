@@ -40,6 +40,7 @@ export type BrowserCameraUplinkIssue =
   | 'TRACK_ENDED'
   | 'LEASE_HELD'
   | 'LEASE_EXPIRED'
+  | 'VIEW_DIMENSIONS_CHANGED'
   | 'FRAME_TOO_LARGE'
   | 'RATE_LIMITED'
   | 'UPLOAD_FAILED'
@@ -204,10 +205,36 @@ export function useBrowserCameraUplink({
     refreshAccessTokenRef.current = refreshAccessToken;
   }, [onRevoked, refreshAccessToken, token]);
 
+  const scopeKey = `${apiUrl}\u0000${siteId}\u0000${cameraId}`;
+  const scopeKeyRef = useRef(scopeKey);
+  useLayoutEffect(() => {
+    scopeKeyRef.current = scopeKey;
+  }, [scopeKey]);
+
   const [phase, setPhase] = useState<BrowserCameraUplinkPhase>('idle');
   const [transportMode, setTransportMode] = useState<'idle' | 'wss' | 'http-fallback'>('idle');
   const [stream, setStream] = useState<MediaStream | null>(null);
-  const [issue, setIssue] = useState<BrowserCameraUplinkIssue>(null);
+  const [issueState, setIssueState] = useState<{
+    scope: string;
+    value: BrowserCameraUplinkIssue;
+  }>({ scope: scopeKey, value: null });
+  const setIssue = useCallback(
+    (
+      next:
+        | BrowserCameraUplinkIssue
+        | ((current: BrowserCameraUplinkIssue) => BrowserCameraUplinkIssue),
+    ) => {
+      const activeScope = scopeKeyRef.current;
+      setIssueState((prev) => {
+        const currentValue = prev.scope === activeScope ? prev.value : null;
+        const nextValue = typeof next === 'function' ? next(currentValue) : next;
+        if (prev.scope === activeScope && prev.value === nextValue) return prev;
+        return { scope: activeScope, value: nextValue };
+      });
+    },
+    [],
+  );
+  const issue: BrowserCameraUplinkIssue = issueState.scope === scopeKey ? issueState.value : null;
   const [devices, setDevices] = useState<BrowserCameraDevice[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [framesUploaded, setFramesUploaded] = useState(0);
@@ -476,7 +503,7 @@ export function useBrowserCameraUplink({
     setTransportMode('idle');
     setPhase('stopped');
     setIssue(null);
-  }, [clearTimerAndAbort, releaseLocalMedia]);
+  }, [clearTimerAndAbort, releaseLocalMedia, setIssue]);
 
   const revokeCapture = useCallback(() => {
     generationRef.current += 1;
@@ -488,7 +515,7 @@ export function useBrowserCameraUplink({
     setPhase('revoked');
     setIssue(null);
     onRevokedRef.current();
-  }, [clearTimerAndAbort, releaseLocalMedia]);
+  }, [clearTimerAndAbort, releaseLocalMedia, setIssue]);
 
   const teardownAndNotifyStop = useCallback(
     async (
@@ -523,7 +550,7 @@ export function useBrowserCameraUplink({
         setIssue(nextIssue ?? null);
       }
     },
-    [clearTimerAndAbort, releaseLocalMedia, stopLeaseBestEffort],
+    [clearTimerAndAbort, releaseLocalMedia, setIssue, stopLeaseBestEffort],
   );
 
   const stop = useCallback(
@@ -541,7 +568,7 @@ export function useBrowserCameraUplink({
       const nextPhase: BrowserCameraUplinkPhase = hadMediaOrLease ? 'stopped' : 'idle';
       await teardownAndNotifyStop(reason, keepalive, nextPhase, null);
     },
-    [teardownAndNotifyStop],
+    [setIssue, teardownAndNotifyStop],
   );
 
   const pushSingleFrame = useCallback(
@@ -699,6 +726,10 @@ export function useBrowserCameraUplink({
             revokeCapture();
             return;
           }
+          if (err.code === 'VIEW_DIMENSIONS_CHANGED') {
+            await teardownAndNotifyStop('CLIENT_ERROR', false, 'error', 'VIEW_DIMENSIONS_CHANGED');
+            return;
+          }
           if (err.status === 409 || err.code === 'LEASE_HELD') {
             await teardownAndNotifyStop('CLIENT_ERROR', false, 'lease-held', 'LEASE_HELD');
             return;
@@ -732,6 +763,7 @@ export function useBrowserCameraUplink({
       frameEncoder,
       nextCapturedAtIso,
       revokeCapture,
+      setIssue,
       siteId,
       teardownAndNotifyStop,
       tryRefreshTokenOnce,
@@ -1101,6 +1133,10 @@ export function useBrowserCameraUplink({
                 scheduleUpgradeRetry(0);
               }
             }
+            return;
+          }
+          if (err.code === 'VIEW_DIMENSIONS_CHANGED') {
+            await teardownAndNotifyStop('CLIENT_ERROR', false, 'error', 'VIEW_DIMENSIONS_CHANGED');
             return;
           }
           if (err.code === 'LEASE_HELD') {
@@ -1902,6 +1938,11 @@ export function useBrowserCameraUplink({
           onRevokedRef.current();
           return;
         }
+        if (err.code === 'VIEW_DIMENSIONS_CHANGED') {
+          setPhase('error');
+          setIssue('VIEW_DIMENSIONS_CHANGED');
+          return;
+        }
         if (err.status === 409 || err.code === 'LEASE_HELD') {
           setPhase('lease-held');
           setIssue('LEASE_HELD');
@@ -1933,6 +1974,7 @@ export function useBrowserCameraUplink({
     releaseLocalMedia,
     revokeCapture,
     selectedDeviceId,
+    setIssue,
     siteId,
     stopLeaseBestEffort,
     supported,
@@ -2085,7 +2127,7 @@ export function useBrowserCameraUplink({
           .catch(() => {});
       }
     };
-  }, [apiUrl, cameraId, client, siteId]);
+  }, [apiUrl, cameraId, client, setIssue, siteId]);
 
   const selectDeviceId = useCallback(
     (nextId: string) => {
