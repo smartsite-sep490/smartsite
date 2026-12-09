@@ -1726,10 +1726,6 @@
       "sha256": "f4bb5e9b8d1a08baedacef883d2dcc23a5ce96b118d4d2c9b93d2685a4a8e4b8"
     },
     {
-      "path": "apps/backend/src/database/migrations.ts",
-      "sha256": "e8c00d877452b54421da01003fdd42597378eee538d881b2eb924dfb8d482323"
-    },
-    {
       "path": "apps/backend/src/modules/safety/alerts/tracked-episode-frames.controller.ts",
       "sha256": "e79f2d4dca0a7e0281d0465a4d376ec34276caaca929909283b1ecb525409da7"
     },
@@ -2926,10 +2922,6 @@
     {
       "path": "modules/workforce/identity/safety-face-matcher.js",
       "sha256": "f93244dad5fc84bd2f2b24c707466e42fe17c57a9c08ce77a22727cd71bafbbe"
-    },
-    {
-      "path": "database/migrations.js",
-      "sha256": "0291016329f5429d7219d2126e72c21dc86d86de4b16b72496245f56a256baa7"
     },
     {
       "path": "modules/safety/alerts/tracked-episode-frames.controller.js",
