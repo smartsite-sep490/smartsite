@@ -74,7 +74,7 @@ it('routes a representative group registration to the selected site and shows QR
   await screen.findByRole('option', { name: 'Synthetic host' });
   await user.selectOptions(screen.getByLabelText('Host Contact at Site'), 'manager-beta');
   await user.type(screen.getByLabelText('Visit Purpose'), visit.purpose);
-  await user.type(screen.getByLabelText('Target Visit Area'), visit.targetArea);
+  expect(screen.queryByLabelText('Target Visit Area')).toBeNull();
   await user.click(await screen.findByLabelText('Beta office'));
   await user.clear(screen.getByLabelText('Total Visitors (Headcount)'));
   await user.type(screen.getByLabelText('Total Visitors (Headcount)'), '2');
@@ -98,6 +98,7 @@ it('routes a representative group registration to the selected site and shows QR
       ],
       visitorName: visit.visitorName,
       siteManagerId: 'manager-beta',
+      targetArea: 'Beta office',
       zoneIds: ['zone-beta'],
     }),
   );

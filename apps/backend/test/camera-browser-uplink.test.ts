@@ -6,6 +6,11 @@ import { test } from 'node:test';
 import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
 import type { DataSource } from 'typeorm';
+import {
+  BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER,
+  BROWSER_CAMERA_UPLINK_STATUS_REASON_MEDIA_TYPE,
+  parseBrowserCameraUplinkStatusResponse,
+} from '@smartsite/contracts/browser-camera-uplink';
 import { validateEnvironment, type BackendEnvironment } from '../src/config/environment.js';
 import { PublicHttpException } from '../src/common/http/public-http-exception.js';
 import { CameraStatus } from '../src/database/entities/enums.js';
@@ -884,4 +889,121 @@ test('CameraPreviewService returns 503 when browser uplink has no fresh frame (n
     stream.next(),
     (err: unknown) => err instanceof PublicHttpException && err.getStatus() === 503,
   );
+});
+
+test('old-consumer / new-server compatibility: status omits unsupportedReason unless client opts in via Accept header', async () => {
+  const LEGACY_STRICT_STATUS_KEYS = new Set([
+    'schemaVersion',
+    'supported',
+    'siteId',
+    'cameraId',
+    'state',
+    'activeLeaseId',
+    'ownedByCurrentUser',
+    'lastSequence',
+    'lastFrameCapturedAt',
+    'leaseExpiresAt',
+    'width',
+    'height',
+  ]);
+  const assertLegacyStrictParserAccepts = (payload: Record<string, unknown>) => {
+    for (const key of Object.keys(payload)) {
+      assert.ok(
+        LEGACY_STRICT_STATUS_KEYS.has(key),
+        `Already-open old strict Web parser would reject unknown key '${key}'`,
+      );
+    }
+    assert.equal('unsupportedReason' in payload, false);
+  };
+
+  const cases = [
+    {
+      name: 'FEATURE_DISABLED',
+      fixture: buildUplinkFixture({ enabled: false }),
+      expectedReason: 'FEATURE_DISABLED' as const,
+    },
+    {
+      name: 'STATIC_PREVIEW_SOURCE',
+      fixture: buildUplinkFixture({
+        enabled: true,
+        previewSources: { 'cam-browser-01': 'http://127.0.0.1:8080/static.jpg' },
+      }),
+      expectedReason: 'STATIC_PREVIEW_SOURCE' as const,
+    },
+    {
+      name: 'PHYSICAL_SOURCE_BOUND',
+      fixture: buildUplinkFixture({ enabled: true, physicalWorkerBound: true }),
+      expectedReason: 'PHYSICAL_SOURCE_BOUND' as const,
+    },
+  ];
+
+  const noopWorkers = {
+    async progressCamera() {},
+  } as unknown as CameraBrowserWorkerRuntime;
+
+  for (const entry of cases) {
+    const controller = new CameraBrowserUplinkController(entry.fixture.service, noopWorkers);
+
+    // 1. Already-open old Web tabs sending Accept: application/json (or missing Accept / q=0)
+    //    MUST receive exact legacy key shape with NO unsupportedReason key.
+    for (const legacyAccept of [
+      'application/json',
+      undefined,
+      `${BROWSER_CAMERA_UPLINK_STATUS_REASON_MEDIA_TYPE};q=0`,
+    ]) {
+      const legacyResp = (await controller.status(
+        {
+          headers: {
+            authorization: 'Bearer tok',
+            ...(legacyAccept !== undefined ? { accept: legacyAccept } : {}),
+          },
+          query: {},
+        } as Request,
+        SITE_A,
+        CAMERA_ID,
+      )) as unknown as Record<string, unknown>;
+      assert.equal(legacyResp.supported, false, `${entry.name} (${String(legacyAccept)})`);
+      assertLegacyStrictParserAccepts(legacyResp);
+      assert.equal(parseBrowserCameraUplinkStatusResponse(legacyResp).unsupportedReason, undefined);
+    }
+
+    // 2. Upgraded Web/client sending opt-in Accept receives the exact reason and passes canonical parser.
+    const optedInResp = await controller.status(
+      {
+        headers: {
+          authorization: 'Bearer tok',
+          accept: BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER,
+        },
+        query: {},
+      } as Request,
+      SITE_A,
+      CAMERA_ID,
+    );
+    assert.equal(optedInResp.supported, false, entry.name);
+    assert.equal(optedInResp.unsupportedReason, entry.expectedReason, entry.name);
+    assert.equal(
+      parseBrowserCameraUplinkStatusResponse(optedInResp).unsupportedReason,
+      entry.expectedReason,
+    );
+  }
+
+  // 3. Supported camera omits unsupportedReason even when opted in (both old and new consumers stay clean).
+  const supportedFixture = buildUplinkFixture({ enabled: true });
+  const supportedController = new CameraBrowserUplinkController(
+    supportedFixture.service,
+    noopWorkers,
+  );
+  const supportedOptedIn = (await supportedController.status(
+    {
+      headers: {
+        authorization: 'Bearer tok',
+        accept: BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER,
+      },
+      query: {},
+    } as Request,
+    SITE_A,
+    CAMERA_ID,
+  )) as unknown as Record<string, unknown>;
+  assert.equal(supportedOptedIn.supported, true);
+  assertLegacyStrictParserAccepts(supportedOptedIn);
 });

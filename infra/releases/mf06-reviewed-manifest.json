@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "bd5930cb6eb93eb88bb1178a03723b214f89d0e3",
+  "releaseCommit": "8fa90b8ab186df1482f1d88ecd08166e7efa96c3",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -515,11 +515,11 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-browser-uplink.controller.ts",
-      "sha256": "520e4628368183ad8cb56f99fee87da8c47089b2ec2c5ab626b42506bdd25e5f"
+      "sha256": "edab186f88e7ddc492423906f2b6de46a33902579b80a2f99693d162c6ab8431"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-browser-uplink.service.ts",
-      "sha256": "0478c6b9b28766ed71b360b92e9e7d1aa6513ffe924f95b7b5f430e3d6694add"
+      "sha256": "cdaf2e382def27a7dc111e35e2ac6ad1497d5694ba3f7e6fa833d09b4a6e1d88"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-browser-worker-dispatch.ts",
@@ -1179,7 +1179,7 @@
     },
     {
       "path": "contracts/dist/browser-camera-uplink.js",
-      "sha256": "dc07300e4a448a3d4a1dd776233688cf72bfbdd84d71b984567b96637dbc5f16"
+      "sha256": "89d6dec8fba7269b41a0b68114e4adc68d8f2ed4cb11088f04482502a07d9dff"
     },
     {
       "path": "contracts/dist/camera-application-status.js",
@@ -1491,7 +1491,7 @@
     },
     {
       "path": "contracts/src/browser-camera-uplink.ts",
-      "sha256": "d3279f38b5f28e53423afd062cc7cd4fa984edcfaf842356e53f7e78f04ea8eb"
+      "sha256": "7cc931346da525c3f6ca8c9dbe604bf8addcb638d2c7e4347dec5bc6a701b40a"
     },
     {
       "path": "contracts/src/camera-application-status.ts",
@@ -2197,11 +2197,11 @@
     },
     {
       "path": "modules/cameras/camera-browser-uplink.controller.js",
-      "sha256": "4e2893ca0277614edd582c4c0e030753c54f1d659f17edb7f83a9bfc568b1cb6"
+      "sha256": "30fc812accb9eb6fd6581de0e64dcb117375aaa8015a0cf5d8a56def146ae6e3"
     },
     {
       "path": "modules/cameras/camera-browser-uplink.service.js",
-      "sha256": "2c32f0cd3d9fc38c78307f503cb656f74b717c11d03f815a864f0e7d5196e857"
+      "sha256": "8de61e311143c1a843abc0ee68dac05eacf88dd9ebbe2e871c2aa938d5bff688"
     },
     {
       "path": "modules/cameras/camera-browser-worker-dispatch.js",
@@ -4609,7 +4609,7 @@
       }
     ],
     "operationalAcceptance": false,
-    "reviewBasis": "Source-package candidate 23899957533806e779042f655c87a7d17275398c: preserves all175 exact reviewed authority method/file pins and sourceRegistryHash. Updates only the non-writer tracked authentication dependency and adds strict runtime-policy configuration/module dependencies. Root reviewed the coordinated implementation;7focused unit and5real PostgreSQL mixed-profile/fence/grouped-inbox cases pass. Linux reproduction and canonical target release remain separate; no inherited human artifact approval or epoch/camera/model activation. Source-package inventory reviewed and qualified for CI/integration under the existing task authorization. Exact Linux CI is mandatory before integration; runtime/target epoch activation is not granted by this inventory flag. Browser capture session generation dependency change at 361aa3a78c7d27f3fdcca2031d38faaaaa5b812b: three source/compiled-runtime pairs updated after independent Agy Hydrogen review, clock-headroom correction, real supervisor regression and PostgreSQL owner-session expiry checks. Existing175 writer bodies/classifications/source-index and registry are unchanged. New opt-in remains disabled by default. Source-package review does not authorize epoch rollover, runtime activation, model or business-policy changes. Browser worker request-progress dependency update at 296c8704b60fc6854e64f9d5b83d2954e9f09b8c: three source/compiled-runtime pairs reviewed independently; scoped status and stop await lifecycle completion, initial dispatch retains frame freshness, frame uploads remain independent. Existing writer methods/classifications/source index and registry are unchanged. Focused tests and PostgreSQL ownership/reader cases pass; no schema or business policy changes. This source qualification does not activate the candidate epoch or deploy runtime. Webcam continuity source 009b3138972b17c3540b144bf27668ac6a25527e: owner explicitly approved fourteen source/runtime pin updates and integration after CI via PR468-OWNER-SOURCE-APPROVAL-20261207.md. Independent Agy review, frozen checks and Linux compilation reproduced the source/runtime delta. All 175 writer method bodies/classifications and source registry remain unchanged. Source-package qualification only; no epoch activation, runtime/camera promotion, Face, model, DB or permission changes authorized. Preview WebSocket proposal at 2f3c21cb7e7c4eb3f2e291908daa2328d99dc02d; only the OUTSIDE_MASK CamerasModule registration may change its normalized module digest. Other inventoried bodies must match exactly. The historical source-index hash remains anchored; sourceIndexDelta records the exact supplemental module change. Bootstrap configure-app source/runtime is additionally pinned because it owns upgrade routing. No operational approval is inherited. Owner approved exact paired WebSocket source1f928e59 / Backend2f3c21cb and13pin inventory after independent reviews and Linux reproduction on2026-12-07. Source-package qualification only; actual CI-green integration and canonical epoch/runtime transfer remain guarded operational steps under the separate recorded conditional owner approval. No new business writer, model, Face, policy, migration or entitlement. Owner approved exact browser-camera session-continuity source193005d43989bdf7a7cafca94e21786e7e926e52 and four-pin inventory4d3cb913 after independent source/inventory reviews, full local gates, PostgreSQL tests and exact-tree Linux reproduction on2026-12-07. Source qualification only; CI-green integration and canonical epoch/runtime transfer remain conditional guarded steps recorded in SESSION-CONTINUITY-OWNER-APPROVAL-20261207.md and SESSION-CONTINUITY-PAIRED-RELEASE-REVIEW-20261207.md. All175 writer bodies in55 files and historical sourceIndexDelta remain unchanged. No schema, model, Face, policy or entitlement changes. Attendance candidate 6290860eeba7136e16391925287859605f54e8ca: five source and four runtime pins updated after root technical review and exact Linux Node v24.19.0 reproduction. One OUTSIDE_MASK attendance projection body changed; the other 174 reviewed bodies, all classifications and source registry remain unchanged. pnpm check and 858 PostgreSQL integration tests passed. Historical human artifact approval applies only to the prior candidate; independent human PR review is pending. Source-package qualification does not grant production acceptance, epoch rollover, camera activation or deployment. Proposed browser camera shape-recovery replacement for immutable source687de505b11fc939c79c9740e012d4fe2598808d. Five source and three runtime pins change, plus a new source/runtime helper pair. All175 inventoried authority bodies in55 files and historical source index remain unchanged. Windows full checks and isolated PostgreSQL tests passed; genuine Linux verification and human review remain required before merge. This proposed OPERATIONAL_REVIEWED inventory is staged only on a draft PR for packaging validation; it does not record human approval, epoch activation, camera activation or operational acceptance. Proposed tracked-episode concurrent-read replacement for immutable source bd5930cb6eb93eb88bb1178a03723b214f89d0e3. One source pin (apps/backend/src/modules/safety/alerts/tracked-episode-frame-query.ts) and one compiled runtime pin (modules/safety/alerts/tracked-episode-frame-query.js) change. All 175 inventoried authority bodies in 55 files, sourceRegistryHash, sourceIndexSha256, sourceIndexDelta, and 78 contractRuntimePins remain unchanged. Root source logic review and Hydrogen independent Windows synthetic inventory review passed; genuine Linux CI verification and human release review remain required before merge. This proposed OPERATIONAL_REVIEWED inventory is staged only on a draft PR for packaging validation; it does not record human approval, epoch activation, camera activation, or operational acceptance.",
+    "reviewBasis": "Source-package candidate 23899957533806e779042f655c87a7d17275398c: preserves all175 exact reviewed authority method/file pins and sourceRegistryHash. Updates only the non-writer tracked authentication dependency and adds strict runtime-policy configuration/module dependencies. Root reviewed the coordinated implementation;7focused unit and5real PostgreSQL mixed-profile/fence/grouped-inbox cases pass. Linux reproduction and canonical target release remain separate; no inherited human artifact approval or epoch/camera/model activation. Source-package inventory reviewed and qualified for CI/integration under the existing task authorization. Exact Linux CI is mandatory before integration; runtime/target epoch activation is not granted by this inventory flag. Browser capture session generation dependency change at 361aa3a78c7d27f3fdcca2031d38faaaaa5b812b: three source/compiled-runtime pairs updated after independent Agy Hydrogen review, clock-headroom correction, real supervisor regression and PostgreSQL owner-session expiry checks. Existing175 writer bodies/classifications/source-index and registry are unchanged. New opt-in remains disabled by default. Source-package review does not authorize epoch rollover, runtime activation, model or business-policy changes. Browser worker request-progress dependency update at 296c8704b60fc6854e64f9d5b83d2954e9f09b8c: three source/compiled-runtime pairs reviewed independently; scoped status and stop await lifecycle completion, initial dispatch retains frame freshness, frame uploads remain independent. Existing writer methods/classifications/source index and registry are unchanged. Focused tests and PostgreSQL ownership/reader cases pass; no schema or business policy changes. This source qualification does not activate the candidate epoch or deploy runtime. Webcam continuity source 009b3138972b17c3540b144bf27668ac6a25527e: owner explicitly approved fourteen source/runtime pin updates and integration after CI via PR468-OWNER-SOURCE-APPROVAL-20261207.md. Independent Agy review, frozen checks and Linux compilation reproduced the source/runtime delta. All 175 writer method bodies/classifications and source registry remain unchanged. Source-package qualification only; no epoch activation, runtime/camera promotion, Face, model, DB or permission changes authorized. Preview WebSocket proposal at 2f3c21cb7e7c4eb3f2e291908daa2328d99dc02d; only the OUTSIDE_MASK CamerasModule registration may change its normalized module digest. Other inventoried bodies must match exactly. The historical source-index hash remains anchored; sourceIndexDelta records the exact supplemental module change. Bootstrap configure-app source/runtime is additionally pinned because it owns upgrade routing. No operational approval is inherited. Owner approved exact paired WebSocket source1f928e59 / Backend2f3c21cb and13pin inventory after independent reviews and Linux reproduction on2026-12-07. Source-package qualification only; actual CI-green integration and canonical epoch/runtime transfer remain guarded operational steps under the separate recorded conditional owner approval. No new business writer, model, Face, policy, migration or entitlement. Owner approved exact browser-camera session-continuity source193005d43989bdf7a7cafca94e21786e7e926e52 and four-pin inventory4d3cb913 after independent source/inventory reviews, full local gates, PostgreSQL tests and exact-tree Linux reproduction on2026-12-07. Source qualification only; CI-green integration and canonical epoch/runtime transfer remain conditional guarded steps recorded in SESSION-CONTINUITY-OWNER-APPROVAL-20261207.md and SESSION-CONTINUITY-PAIRED-RELEASE-REVIEW-20261207.md. All175 writer bodies in55 files and historical sourceIndexDelta remain unchanged. No schema, model, Face, policy or entitlement changes. Attendance candidate 6290860eeba7136e16391925287859605f54e8ca: five source and four runtime pins updated after root technical review and exact Linux Node v24.19.0 reproduction. One OUTSIDE_MASK attendance projection body changed; the other 174 reviewed bodies, all classifications and source registry remain unchanged. pnpm check and 858 PostgreSQL integration tests passed. Historical human artifact approval applies only to the prior candidate; independent human PR review is pending. Source-package qualification does not grant production acceptance, epoch rollover, camera activation or deployment. Proposed browser camera shape-recovery replacement for immutable source687de505b11fc939c79c9740e012d4fe2598808d. Five source and three runtime pins change, plus a new source/runtime helper pair. All175 inventoried authority bodies in55 files and historical source index remain unchanged. Windows full checks and isolated PostgreSQL tests passed; genuine Linux verification and human review remain required before merge. This proposed OPERATIONAL_REVIEWED inventory is staged only on a draft PR for packaging validation; it does not record human approval, epoch activation, camera activation or operational acceptance. Proposed tracked-episode concurrent-read replacement for immutable source bd5930cb6eb93eb88bb1178a03723b214f89d0e3. One source pin (apps/backend/src/modules/safety/alerts/tracked-episode-frame-query.ts) and one compiled runtime pin (modules/safety/alerts/tracked-episode-frame-query.js) change. All 175 inventoried authority bodies in 55 files, sourceRegistryHash, sourceIndexSha256, sourceIndexDelta, and 78 contractRuntimePins remain unchanged. Root source logic review and Hydrogen independent Windows synthetic inventory review passed; genuine Linux CI verification and human release review remain required before merge. This proposed OPERATIONAL_REVIEWED inventory is staged only on a draft PR for packaging validation; it does not record human approval, epoch activation, camera activation, or operational acceptance. Proposed browser-uplink unavailability reason replacement for immutable source 8fa90b8ab186df1482f1d88ecd08166e7efa96c3. Three source pins (contracts/src/browser-camera-uplink.ts, apps/backend/src/modules/cameras/camera-browser-uplink.controller.ts, apps/backend/src/modules/cameras/camera-browser-uplink.service.ts) and three compiled runtime pins (contracts/dist/browser-camera-uplink.js, modules/cameras/camera-browser-uplink.controller.js, modules/cameras/camera-browser-uplink.service.js) change. Explicit CORS-safelisted Accept opt-in preserves the exact legacy 12-key status payload for already-open old tabs. All 175 inventoried authority bodies in 55 files, sourceRegistryHash, sourceIndexSha256, and sourceIndexDelta remain unchanged. Root source review and Hydrogen p5 read-only audit passed; genuine Linux CI verification and operational review remain required before merge/activation. This proposed OPERATIONAL_REVIEWED inventory does not record human operational approval, epoch activation, camera activation, or deployment acceptance.",
     "contractRuntimePins": [
       {
         "path": "contracts/dist/access-flow-api.js",
@@ -4629,7 +4629,7 @@
       },
       {
         "path": "contracts/dist/browser-camera-uplink.js",
-        "sha256": "dc07300e4a448a3d4a1dd776233688cf72bfbdd84d71b984567b96637dbc5f16"
+        "sha256": "89d6dec8fba7269b41a0b68114e4adc68d8f2ed4cb11088f04482502a07d9dff"
       },
       {
         "path": "contracts/dist/camera-application-status.js",
@@ -4925,19 +4925,19 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "bd5930cb6eb93eb88bb1178a03723b214f89d0e3",
-      "reviewer": "Root source logic review; independent Agy Neon P7 and Hydrogen P5 source and inventory review; proposed replacement pending human release review and Linux CI before merge",
+      "sourceCommit": "8fa90b8ab186df1482f1d88ecd08166e7efa96c3",
+      "reviewer": "Root source review; independent Agy Neon P7 and Hydrogen P5 source and audit review; proposed replacement pending Linux CI and operational review before merge/activation",
       "sourcePackageReviewed": true,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
-      "humanArtifactApprovalRecorded": false,
+      "humanArtifactApproval": false,
       "epochActivationApproved": false,
       "cameraActivationApproved": false,
       "proposedReplacementOnly": true,
-      "requiredBeforeMerge": "Human source/release review and required Linux CI",
-      "previousManifestSha256": "9c515873830c0ad37f2c0f6c83c020bef150ed28975ee78d2bbb0ba78d8c338e",
-      "sourceReviewSha256": "a0a6dc3acb5b0d556eedfe719df6acfc784ced438842e8d4b14b7002f5ebddcc",
-      "inventoryReviewSha256": "77e630fbbd0764443c58144c7d29ceec9bc8cf1a617ca5b3f6071e681440bc07"
+      "requiredBeforeMerge": "Linux CI and operational release review",
+      "previousManifestSha256": "2d2b7151773ed5ea70724a4f15d237df6a97e00d66da8776c49fadb47c1aa57f",
+      "sourceReviewSha256": "2666b12fcf0f9e2ebdd7643fec3bfbc14a89a541ab50b0ae0041c26baba1091b",
+      "inventoryReviewSha256": "ab4a504aefee8771dc4ca2d30563a99e2fec98437b9e05431b077e8a8f855518"
     },
     "sourceIndexDelta": {
       "baselineSourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",

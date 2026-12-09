@@ -1004,11 +1004,6 @@ function ScopedSecurityGateDeskView({
               </button>
             )}
           </div>
-          <p className="text-[11px] text-slate-500 leading-relaxed">
-            {tr(
-              'security_gate_desk_view.automatic_face_detection_active_repeated_scans_for_the_same_person_or_empty_frames',
-            )}
-          </p>
         </div>
 
         {/* Right Column: Authorization & Technical Result Panel (5 Cols) */}
@@ -1361,11 +1356,6 @@ function ScopedSecurityGateDeskView({
               <h3 className="font-bold text-slate-900">
                 {tr('security_gate_desk_view.gate_access_clearance_audit_trail')}
               </h3>
-              <p className="text-[11px] text-slate-500">
-                {tr(
-                  'security_gate_desk_view.verification_decisions_actual_passage_requires_confirmation',
-                )}
-              </p>
             </div>
           </div>
           <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">

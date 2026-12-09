@@ -152,6 +152,11 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
           ),
           icon: attendanceWorkspace && !workerOnly ? IconCalendar : IconKey,
         },
+        {
+          id: 'visitor-passes',
+          label: t('access.tabs.visitor-passes.label'),
+          icon: IconKey,
+        },
       ].filter((item) => allowedTabs.includes(item.id)),
     },
     {
