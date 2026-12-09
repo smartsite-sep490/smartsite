@@ -64,7 +64,8 @@ it('shows Site Operations Configuration in the manager header', () => {
     </MemoryRouter>,
   );
   const header = within(screen.getByRole('banner'));
-  expect(header.getByRole('heading', { name: 'Site Operations Configuration' })).toBeTruthy();
+  expect(header.getByText('Site Operations Configuration')).toBeTruthy();
+  expect(header.queryByRole('heading', { level: 1 })).toBeNull();
 });
 
 it('renders the complete Schedule Setup heading cluster in the global top header and localizes it', async () => {
@@ -142,7 +143,6 @@ it.each([
   ['/schedule-setup', 'SITE_MANAGER', 'common.schedule_setup'],
   ['/access', 'SITE_MANAGER', 'access.tabs.attendance.label'],
   ['/access', 'SECURITY_OFFICER', 'shell.access'],
-  ['/live-monitoring', 'SAFETY_OFFICER', 'shell.live'],
   ['/camera-setup', 'SITE_MANAGER', 'shell.cameraSetup'],
   ['/ppe', 'SAFETY_OFFICER', 'shell.ppe'],
   ['/zones', 'SAFETY_OFFICER', 'shell.zones'],
@@ -273,10 +273,9 @@ it('keeps Safety navigation scoped and opens the password action from main', asy
     </MemoryRouter>,
   );
   const navigation = within(screen.getByRole('navigation', { name: 'Main navigation' }));
-  expect(navigation.getAllByRole('button')).toHaveLength(6);
+  expect(navigation.getAllByRole('button')).toHaveLength(5);
   for (const name of [
     'Dashboard',
-    'Live Monitoring',
     'PPE Monitoring',
     'Restricted Zones',
     'Safety Operations',
