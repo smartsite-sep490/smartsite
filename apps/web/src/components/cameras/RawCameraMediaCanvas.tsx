@@ -190,24 +190,25 @@ export function RawCameraMediaCanvas({
     });
   }, [isOverlayRenderable, alignedOverlay, activeDetections, t, language]);
 
+  const isZoneMode = observationMode === 'zone' || alignedOverlay?.mode === 'zone';
   const isPreliminaryOverlay = alignedOverlay?.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW';
   const preliminaryObjects = useMemo(
     () =>
       isPreliminaryOverlay && alignedOverlay?.modelObjects
         ? filterPreliminaryModelObjects(
             alignedOverlay.modelObjects,
-            showModelObjects,
+            showModelObjects && !isZoneMode,
             filterClasses,
+            isZoneMode ? 'zone' : 'ppe',
           )
         : null,
-    [isPreliminaryOverlay, alignedOverlay, showModelObjects, filterClasses],
+    [isPreliminaryOverlay, alignedOverlay, showModelObjects, isZoneMode, filterClasses],
   );
   const accessibleModelObjects = useMemo(() => {
     if (
       !isOverlayRenderable ||
       !alignedOverlay ||
-      (!isPreliminaryOverlay &&
-        (alignedOverlay.mode !== 'ppe' || observationMode === 'zone' || !showModelObjects)) ||
+      (!isPreliminaryOverlay && (isZoneMode || !showModelObjects)) ||
       !alignedOverlay.modelObjects
     ) {
       return [];
@@ -222,7 +223,7 @@ export function RawCameraMediaCanvas({
   }, [
     isOverlayRenderable,
     alignedOverlay,
-    observationMode,
+    isZoneMode,
     showModelObjects,
     filterClasses,
     language,

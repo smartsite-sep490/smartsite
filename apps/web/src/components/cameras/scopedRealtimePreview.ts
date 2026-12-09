@@ -78,7 +78,16 @@ export function filterPreliminaryModelObjects(
   modelObjects: CameraPreviewModelObjects,
   showSupplemental: boolean,
   filterClasses?: readonly string[],
+  observationMode: 'ppe' | 'zone' = 'ppe',
 ): CameraPreviewModelObjects {
+  if (observationMode === 'zone') {
+    return {
+      ...modelObjects,
+      detections: modelObjects.detections.filter(
+        (obj) => obj.classId === 0 && obj.className === 'Person',
+      ),
+    };
+  }
   const core: Readonly<Record<number, string>> = { 0: 'Person', 1: 'Hardhat', 3: 'Safety Vest' };
   return {
     ...modelObjects,

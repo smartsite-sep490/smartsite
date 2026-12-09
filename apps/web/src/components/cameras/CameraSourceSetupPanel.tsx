@@ -203,6 +203,12 @@ function SourceWorkspace({
     onUnauthorized();
   }, [markRevoked, onUnauthorized]);
 
+  const browserUplinkPolicyKnown =
+    (!browserUplinkStatus.isPending &&
+      (!browserUplinkStatus.isError || browserUplinkAccessDenied)) ||
+    revoked ||
+    hostAccessDenied;
+
   const browserUplink = useSessionBrowserCameraUplink(
     {
       apiUrl,
@@ -217,7 +223,7 @@ function SourceWorkspace({
       client: resolvedBrowserUplinkClient,
       frameEncoder: browserUplinkFrameEncoder,
     },
-    !browserUplinkStatus.isPending || revoked || hostAccessDenied,
+    browserUplinkPolicyKnown,
   );
 
   const hasAvailableHost = availableHosts.length > 0;

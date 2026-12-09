@@ -681,7 +681,7 @@ export function FocusedCameraMedia({
               alignedOverlay={hasVisibleAlignedLiveOverlay ? overlayAlignment.overlay : null}
               overlayStatus={overlayAlignment.status}
               observationMode={observationMode}
-              showModelObjects={effectiveShowModelObjects}
+              showModelObjects={showSupplementalObjectsOverlay}
               filterClasses={
                 observationMode === 'ppe' ? SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES : undefined
               }
