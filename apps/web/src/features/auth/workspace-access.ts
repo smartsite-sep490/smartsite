@@ -19,7 +19,7 @@ export function workspaceTabs(assignments: readonly RoleAssignmentResponse[]): s
   if (has('SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE', 'SECURITY_OFFICER', 'WORKER'))
     tabs.push('access');
   if (has('SITE_MANAGER')) tabs.push('visitor-passes');
-  if (has('SITE_MANAGER', 'SAFETY_OFFICER')) tabs.push('live-monitoring', 'ppe', 'zones');
+  if (has('SITE_MANAGER', 'SAFETY_OFFICER')) tabs.push('ppe', 'zones');
   if (has('SITE_MANAGER', 'SAFETY_OFFICER')) tabs.push('incidents');
   if (has('WORKER', 'CONTRACTOR_REPRESENTATIVE', 'SAFETY_OFFICER')) tabs.push('worker-documents');
   return tabs;
