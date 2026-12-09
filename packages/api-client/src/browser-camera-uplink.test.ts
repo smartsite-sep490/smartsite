@@ -226,4 +226,54 @@ describe('browserCameraUplinkClient', () => {
       }),
     );
   });
+
+  it('maps 409 VIEW_DIMENSIONS_CHANGED without leaking raw body while preserving 409 LEASE_HELD fallback', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      jsonResponse({ code: 'VIEW_DIMENSIONS_CHANGED', message: 'secret-dimension-detail' }, 409),
+    );
+    await expect(
+      browserCameraUplinkClient.uploadFrame(
+        'https://api.example.test',
+        'tok',
+        SITE_ID,
+        CAMERA_ID,
+        {
+          leaseId: LEASE_ID,
+          sequence: 1,
+          capturedAt: '2026-12-09T05:30:00.000Z',
+          width: 270,
+          height: 480,
+          jpegBytes: SAMPLE_JPEG,
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof BrowserCameraUplinkError &&
+        err.status === 409 &&
+        err.code === 'VIEW_DIMENSIONS_CHANGED' &&
+        !err.message.includes('secret'),
+    );
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('conflict without json', {
+        status: 409,
+        headers: { 'content-type': 'text/plain' },
+      }),
+    );
+    await expect(
+      browserCameraUplinkClient.start(
+        'https://api.example.test',
+        'tok',
+        SITE_ID,
+        CAMERA_ID,
+        { clientSessionId: 'tab-2' },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({
+      name: 'BrowserCameraUplinkError',
+      status: 409,
+      code: 'LEASE_HELD',
+    });
+  });
 });

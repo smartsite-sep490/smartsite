@@ -161,6 +161,9 @@ async function createTestRig(options?: {
     closeAiOnConnectOnce: false,
     authDelayMs: 0,
     authHook: null as ((callIndex: number) => Promise<void> | void) | null,
+    changedView: false,
+    viewRetirementChecks: 0,
+    currentView: true,
   };
 
   const config = {
@@ -230,6 +233,13 @@ async function createTestRig(options?: {
   const database = {
     async query(sql: string, params?: unknown[]) {
       state.sqlQueries.push(sql);
+      if (sql.includes('SELECT EXISTS(SELECT 1 FROM camera_view_revision')) {
+        return [{ current: state.currentView }];
+      }
+      if (sql.includes('UPDATE camera_view_revision')) {
+        state.viewRetirementChecks += 1;
+        return state.changedView ? [{ revision: '1' }] : [];
+      }
       const hasBinaryParam =
         Array.isArray(params) &&
         params.some((param) => Buffer.isBuffer(param) || param instanceof Uint8Array);
@@ -307,6 +317,59 @@ async function createTestRig(options?: {
     },
   };
 }
+
+test('retired browser view keeps reference authoring on HTTP instead of upgrading to a stale worker', async () => {
+  const rig = await createTestRig();
+  let ws: WebSocket | undefined;
+  try {
+    rig.state.currentView = false;
+    ws = new WebSocket(rig.backendWsUrl);
+    await new Promise<void>((resolve) => ws!.once('open', resolve));
+    ws.send(JSON.stringify({ type: 'auth', v: 1, token: rig.state.acceptedToken }));
+    const error = JSON.parse(await nextMessage(ws));
+    assert.equal(error.type, 'error');
+    assert.equal(error.code, 'CONTINUOUS_INGEST_UNAVAILABLE');
+    assert.deepEqual(rig.aiReceivedSeqs, []);
+    assert.equal(rig.state.leaseRenewUpdates, 0);
+  } finally {
+    ws?.terminate();
+    await rig.close();
+  }
+});
+
+test('changed browser image dimensions retire the view before forwarding to AI', async () => {
+  const rig = await createTestRig();
+  let ws: WebSocket | undefined;
+  try {
+    rig.state.changedView = true;
+    ws = new WebSocket(rig.backendWsUrl);
+    await new Promise<void>((resolve) => ws!.once('open', resolve));
+    ws.send(JSON.stringify({ type: 'auth', v: 1, token: rig.state.acceptedToken }));
+    assert.equal(JSON.parse(await nextMessage(ws)).type, 'ready');
+    ws.send(
+      encodeContinuousBrowserFrame(
+        {
+          v: 1,
+          leaseId: LEASE_ID,
+          sequence: 1,
+          capturedAt: new Date(rig.state.nowMs).toISOString(),
+          width: 270,
+          height: 480,
+          contentType: 'image/jpeg',
+        },
+        await makeRealJpeg(270, 480),
+      ),
+    );
+    const error = JSON.parse(await nextMessage(ws));
+    assert.equal(error.type, 'error');
+    assert.equal(error.code, 'VIEW_DIMENSIONS_CHANGED');
+    assert.equal(rig.state.viewRetirementChecks, 1);
+    assert.deepEqual(rig.aiReceivedSeqs, []);
+  } finally {
+    ws?.terminate();
+    await rig.close();
+  }
+});
 
 test('reauthenticates the same browser capture without closing its AI upstream or changing sequence', async () => {
   const rig = await createTestRig();
@@ -2276,6 +2339,10 @@ test('same-site multi-laptop browser streams coexist independently alongside RTS
     async query(sql: string, params?: unknown[]) {
       const camId = String(params?.[0] ?? '');
       const leaseId = String(params?.[3] ?? '');
+      if (sql.includes('SELECT EXISTS(SELECT 1 FROM camera_view_revision')) {
+        return [{ current: camId === CAMERA_A || camId === CAMERA_B }];
+      }
+      if (sql.includes('UPDATE camera_view_revision')) return [];
       if (sql.includes('UPDATE camera_browser_uplink_frame')) {
         if (
           (camId === CAMERA_A && leaseId === LEASE_A) ||

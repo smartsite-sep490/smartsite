@@ -174,6 +174,32 @@ export function BrowserCameraUplinkPanel({
         </div>
       )}
 
+      {issue === 'VIEW_DIMENSIONS_CHANGED' && phase !== 'lease-held' && (
+        <div
+          role="alert"
+          data-testid="browser-uplink-view-dimensions-changed"
+          className="space-y-2 rounded-xl border border-amber-200 border-l-[3px] border-l-amber-600 bg-amber-50/75 px-3.5 py-2.5 text-sm text-amber-950"
+        >
+          <p className="font-semibold text-slate-950">
+            {t('cameraSource.browserViewDimensionsChangedHeading')}
+          </p>
+          <p className="text-xs sm:text-sm leading-relaxed text-slate-700">
+            {t('cameraSource.browserViewDimensionsChangedBody')}
+          </p>
+          {onOpenRegions && (
+            <button
+              type="button"
+              data-testid="browser-uplink-view-dimensions-cta"
+              className={CAMERA_BUTTON_STYLES.compactSecondary}
+              disabled={!isUploading || disabled || isBusy}
+              onClick={onOpenRegions}
+            >
+              {t('cameraSource.browserViewDimensionsChangedAction')}
+            </button>
+          )}
+        </div>
+      )}
+
       {issueKey && phase !== 'lease-held' && (
         <p
           role="alert"

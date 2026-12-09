@@ -30,6 +30,7 @@ import { CameraStatus } from '../../database/entities/enums.js';
 import { UserRole } from '../../database/entities/user.entity.js';
 import { AuthService } from '../auth/auth.service.js';
 import { CameraConfigurationService } from './camera-configuration.service.js';
+import { retireMismatchedBrowserView } from './camera-browser-view-dimensions.js';
 import { hostSupportsSite, sourceHostsSchema } from './camera-source-contract.js';
 import {
   BROWSER_READER_TTL_MS,
@@ -698,6 +699,25 @@ export class CameraBrowserUplinkService implements OnModuleDestroy {
       }
       if (!unexpired) leaseExpired();
       conflict('Browser uplink frame sequence must strictly increase');
+    }
+
+    if (
+      await retireMismatchedBrowserView(this.database, {
+        siteId,
+        cameraId,
+        leaseId: metadata.leaseId,
+        ownerUserId: userId,
+        ownerSessionId: sessionId,
+        width: metadata.width,
+        height: metadata.height,
+        nowMs: this.clock(),
+      })
+    ) {
+      throw new PublicHttpException(HttpStatus.CONFLICT, {
+        code: 'VIEW_DIMENSIONS_CHANGED',
+        message:
+          'Camera image dimensions changed. Capture a fresh reference image and confirm observation areas before monitoring.',
+      });
     }
 
     return {

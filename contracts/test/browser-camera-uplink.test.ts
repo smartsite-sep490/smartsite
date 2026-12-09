@@ -5,6 +5,7 @@ import {
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_FRAME_BYTES,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_HEIGHT,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_WIDTH,
+  BROWSER_CAMERA_UPLINK_ERROR_CODES,
   BROWSER_CAMERA_UPLINK_MAX_FRAME_BYTES,
   BROWSER_CAMERA_UPLINK_SCHEMA_VERSION,
   isFreshBrowserUplinkTimestamp,
@@ -193,4 +194,10 @@ test('stop command, stop response, and status response parsers enforce strict sc
       state: 'IDLE',
     }),
   );
+});
+
+test('browser camera uplink error codes include VIEW_DIMENSIONS_CHANGED alongside LEASE_HELD', () => {
+  const codes: readonly string[] = BROWSER_CAMERA_UPLINK_ERROR_CODES;
+  assert.equal(codes.includes('LEASE_HELD'), true);
+  assert.equal(codes.includes('VIEW_DIMENSIONS_CHANGED'), true);
 });
