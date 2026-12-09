@@ -312,7 +312,7 @@ test('6. accessor properties on raw nested FRAME uri or expected.payloadHash are
   assert.equal(getterCalls, 0);
 });
 
-for (const schemaVersion of ['1.7.0', '1.8.0']) {
+for (const schemaVersion of ['1.5.0', '1.6.0', '1.7.0', '1.8.0']) {
   test(`${schemaVersion} Zone and PPE evidence preserves the uint64 frame sequence and binds the original event`, () => {
     const sequenceNumber = '9007199254740993';
     const { raw, expected } = makeFixture({
@@ -325,7 +325,7 @@ for (const schemaVersion of ['1.7.0', '1.8.0']) {
           trackId: 7,
           regionId: REGION_ID,
           geometryVersion: 3,
-          entryOrigin: 'INSIDE_ENTRY_UNOBSERVED',
+          ...(schemaVersion !== '1.5.0' ? { entryOrigin: 'INSIDE_ENTRY_UNOBSERVED' } : {}),
         },
         ...(schemaVersion === '1.8.0'
           ? [{ type: 'PPE', trackId: 7, ppeItem: 'MASK', scope: 'CAMERA', status: 'MISSING' }]

@@ -39,11 +39,14 @@ the worker retains its existing unavailable-identity behavior for requests that
 require identity and does not call the face resolver.
 
 Setting `MF06_FACE_MODEL_VERSION` explicitly enables MF06 face identity and
-requires the shared HTTPS URL, `EVIDENCE_LOCAL_ROOT` and service token. The model
-version must match the running AI model. The evidence path must contain the actual
-evidence files accessible to the Backend; a path on another computer or an R2
-bucket name is not a local evidence directory. Do not add a placeholder path to
-make configuration validation pass.
+requires the shared HTTPS URL, service token, and either
+`AI_EVIDENCE_OBJECT_STORAGE_ENABLED=true` (reusing the configured private object
+storage frame reader, e.g. R2) or a local `EVIDENCE_LOCAL_ROOT` directory. The
+model version must match the running AI model. When using local files instead of
+object storage, `EVIDENCE_LOCAL_ROOT` must contain the actual evidence files
+accessible to the Backend; a path on another computer or an R2 bucket name is
+not a local evidence directory. Do not add a placeholder path to make
+configuration validation pass.
 
 Changes to the pinned configuration/runtime files still require the reviewed
 replacement inventory and canonical release procedure described in

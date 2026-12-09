@@ -694,3 +694,49 @@ test('5. identical Face inputs retain invocation and binding across lease retrie
   assert.notEqual(changedMedia.invocationId, first.invocationId);
   assert.notEqual(changedMedia.cropSha256, first.cropSha256);
 });
+
+test('6. privateReader forwards object-storage frame reads without local evidenceRoot', async () => {
+  const frame = await makeSyntheticJpeg(40, 20, '#308040');
+  const context = makeMatchedV13Context(frame.sha256);
+  const candidate = makeCandidate(1);
+  let readerCalls = 0;
+
+  const preparation = new Mf06FacePreparation(
+    {
+      async readForClaim() {
+        return context;
+      },
+    },
+    {
+      async readForSafety() {
+        return { status: 'AVAILABLE', candidates: [candidate] };
+      },
+    },
+    {
+      async resolve(input) {
+        return {
+          ...input.invocation,
+          state: 'CANDIDATE',
+          provenance: 'TRUSTED_SERVICE',
+          profileReferenceHash: candidate.profileReferenceHash,
+          profileRevision: candidate.profileRevision,
+        };
+      },
+    },
+    '',
+    MODEL_VERSION,
+    async (requestedSha256, scope) => {
+      readerCalls++;
+      assert.equal(requestedSha256, frame.sha256);
+      assert.equal(scope.eventId, EVENT_ID);
+      assert.equal(scope.payloadHash, context.request.payloadHash);
+      return frame.bytes;
+    },
+  );
+
+  const result = await preparation.prepare(CLAIM, new AbortController().signal);
+  assert.equal(readerCalls, 1);
+  assert.equal(result.state, 'PREPARED_UNATTESTED');
+  if (result.state !== 'PREPARED_UNATTESTED') return;
+  assert.equal(result.media.invocation.frameSha256, frame.sha256);
+});

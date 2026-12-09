@@ -21,6 +21,7 @@ import {
 import { Mf06CandidateMetadataService } from './mf06-candidate-metadata.service.js';
 import { Mf06ClaimContextReader } from './mf06-claim-context.reader.js';
 import { HttpSafetyIdentityResolver } from './mf06-face-http-resolver.js';
+import type { Mf06PrivateFrameReader } from './mf06-frame-media.reader.js';
 import { Mf06FacePreparation, type Mf06FacePreparationResult } from './mf06-face-preparation.js';
 import {
   Mf06JobLeaseService,
@@ -86,6 +87,7 @@ export class Mf06AssessmentWorkerRuntime implements OnModuleInit, OnModuleDestro
       db,
       config,
     ),
+    private readonly privateFrameReader?: Mf06PrivateFrameReader,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -109,6 +111,8 @@ export class Mf06AssessmentWorkerRuntime implements OnModuleInit, OnModuleDestro
     const identityUrl = this.config.get('SMARTSITE_AI_IDENTITY_URL', { infer: true });
     const modelVersion = this.config.get('MF06_FACE_MODEL_VERSION', { infer: true });
     const evidenceRoot = this.config.get('EVIDENCE_LOCAL_ROOT', { infer: true });
+    const objectStorageEnabled =
+      this.config.get('AI_EVIDENCE_OBJECT_STORAGE_ENABLED', { infer: true }) === true;
     const serviceToken = this.config.get('SMARTSITE_AI_SERVICE_TOKEN', { infer: true });
     const hasIdentity = modelVersion !== undefined;
 
@@ -131,14 +135,21 @@ export class Mf06AssessmentWorkerRuntime implements OnModuleInit, OnModuleDestro
     let facePreparation: Pick<Mf06FacePreparation, 'prepare'> =
       new UnavailableMf06FacePreparation();
     if (hasIdentity) {
-      if (!identityUrl || !modelVersion || !evidenceRoot || !serviceToken)
+      const privateReader = objectStorageEnabled ? this.privateFrameReader : undefined;
+      if (
+        !identityUrl ||
+        !modelVersion ||
+        !serviceToken ||
+        (objectStorageEnabled ? !privateReader : !evidenceRoot)
+      )
         throw new Error('MF06_PARTIAL_IDENTITY_CONFIG');
       facePreparation = new Mf06FacePreparation(
         contexts,
         new SafetyFaceCandidateReader(this.db),
         new HttpSafetyIdentityResolver(identityUrl, serviceToken),
-        evidenceRoot,
+        evidenceRoot ?? '',
         modelVersion,
+        privateReader,
       );
     }
     const candidateMetadata = new Mf06CandidateMetadataService(

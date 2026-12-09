@@ -369,3 +369,49 @@ test('a throwing admission dependency pauses and retries instead of losing the s
     await runtime.onModuleDestroy();
   }
 });
+
+test('object-storage MF06 identity mode fails closed without privateFrameReader and starts when injected without EVIDENCE_LOCAL_ROOT', async () => {
+  const release = await syntheticRelease();
+  const db = idleDatabase();
+  const admission = {
+    async check() {
+      return { ready: true as const };
+    },
+  } as Mf06ReleaseAdmissionService;
+  const objectStorageConfig = new ConfigService<BackendEnvironment, true>({
+    NODE_ENV: 'test',
+    MF06_WORKER_ENABLED: true,
+    MF06_CUTOVER_MANIFEST_PATH: release.config.get('MF06_CUTOVER_MANIFEST_PATH', { infer: true }),
+    MF06_CUTOVER_MANIFEST_SHA256: release.config.get('MF06_CUTOVER_MANIFEST_SHA256', {
+      infer: true,
+    }),
+    MF06_CUTOVER_RELEASE_ROOT: release.config.get('MF06_CUTOVER_RELEASE_ROOT', { infer: true }),
+    MF06_CUTOVER_RELEASE_COMMIT: release.config.get('MF06_CUTOVER_RELEASE_COMMIT', {
+      infer: true,
+    }),
+    SMARTSITE_AI_IDENTITY_URL: 'https://identity.example.invalid',
+    SMARTSITE_AI_SERVICE_TOKEN: 's'.repeat(40),
+    MF06_FACE_MODEL_VERSION: 'arcface-r100-v1',
+    AI_EVIDENCE_OBJECT_STORAGE_ENABLED: true,
+  });
+
+  const missingReader = new Mf06AssessmentWorkerRuntime(db.db, objectStorageConfig, admission);
+  try {
+    await assert.rejects(missingReader.onModuleInit(), /MF06_PARTIAL_IDENTITY_CONFIG/);
+  } finally {
+    await missingReader.onModuleDestroy();
+  }
+
+  const withReader = new Mf06AssessmentWorkerRuntime(
+    db.db,
+    objectStorageConfig,
+    admission,
+    async () => null,
+  );
+  try {
+    await withReader.onModuleInit();
+    await waitFor(() => db.count() > 0 && db.active() === 0);
+  } finally {
+    await withReader.onModuleDestroy();
+  }
+});

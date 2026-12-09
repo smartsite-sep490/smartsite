@@ -1,6 +1,10 @@
 import { computeCanonicalPayloadHash, type ObservationFramePartition } from '@smartsite/contracts';
 import { snapshotMf06Json } from './mf06-json-snapshot.js';
-import { validateMf06ObservationEvent } from './mf06-observation-event.js';
+import {
+  isMf06FrameBoundWireVersion,
+  isMf06TrackedWireVersion,
+  validateMf06ObservationEvent,
+} from './mf06-observation-event.js';
 
 export interface Mf06ExpectedFrameEvent {
   readonly eventId: string;
@@ -70,12 +74,7 @@ export function selectMf06FrameReference(
     const exp = asRecord(snapshotMf06Json(expected));
     const saved = snapshotMf06Json(raw);
     const rec = asRecord(saved);
-    if (
-      !exp ||
-      !rec ||
-      !['1.2.0', '1.3.0', '1.4.0', '1.7.0', '1.8.0'].includes(rec.schemaVersion as string)
-    )
-      return null;
+    if (!exp || !rec || !isMf06FrameBoundWireVersion(rec.schemaVersion)) return null;
 
     const { eventId: expEventId, streamSessionId: expSessionId, payloadHash } = exp;
     if (!isUuid(expEventId) || !isUuid(expSessionId) || !isSha256(payloadHash)) return null;
@@ -104,9 +103,7 @@ export function selectMf06FrameReference(
     if (!isPosSafeInt(width) || !isPosSafeInt(height) || !Array.isArray(rec.evidence)) return null;
 
     const partition =
-      rec.schemaVersion === '1.4.0' ||
-      rec.schemaVersion === '1.7.0' ||
-      rec.schemaVersion === '1.8.0'
+      rec.schemaVersion === '1.4.0' || isMf06TrackedWireVersion(rec.schemaVersion)
         ? (rec.framePartition as unknown as ObservationFramePartition)
         : undefined;
     let selected: { sequenceNumber: number | string; uri: string; sha256: string } | null = null;
