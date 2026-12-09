@@ -87,20 +87,18 @@ export class AutomaticSafetyFaceService {
       }
       const savedPrepared = prepared,
         savedMatch = match;
-      await this.db.transaction('SERIALIZABLE', async (manager) => {
+      const finalized = await this.db.transaction('SERIALIZABLE', async (manager) => {
         await this.authorize(manager, request, secret);
-        if (!(await ownsSafetyFaceJob(manager, job))) return;
+        if (!(await ownsSafetyFaceJob(manager, job))) return false;
         if (savedPrepared.state === 'HUMAN_REVIEWED') {
-          await finishSafetyFaceJob(manager, job, 'HUMAN_REVIEWED');
-          return;
+          return finishSafetyFaceJob(manager, job, 'HUMAN_REVIEWED');
         }
         if (
           signal.aborted ||
           savedPrepared.state !== 'READY' ||
           savedMatch.state !== 'CANDIDATE_REFERENCE'
         ) {
-          await finishSafetyFaceJob(manager, job, null);
-          return;
+          return finishSafetyFaceJob(manager, job, null);
         }
         const current = await this.frames.automaticFaceSource(
           manager,
@@ -110,8 +108,7 @@ export class AutomaticSafetyFaceService {
           savedPrepared.source,
         );
         if (current.state === 'HUMAN_REVIEWED') {
-          await finishSafetyFaceJob(manager, job, 'HUMAN_REVIEWED');
-          return;
+          return finishSafetyFaceJob(manager, job, 'HUMAN_REVIEWED');
         }
         if (
           current.state !== 'READY' ||
@@ -119,8 +116,7 @@ export class AutomaticSafetyFaceService {
           computeCanonicalPayloadHash(current.subject) !==
             computeCanonicalPayloadHash(savedPrepared.subject)
         ) {
-          await finishSafetyFaceJob(manager, job, null);
-          return;
+          return finishSafetyFaceJob(manager, job, null);
         }
         const profile = await new SafetyFaceProfileMetadataReader().findCurrentForSafety(
           manager,
@@ -134,10 +130,9 @@ export class AutomaticSafetyFaceService {
           job.purpose,
         );
         if (profile.state !== 'ELIGIBLE_METADATA') {
-          await finishSafetyFaceJob(manager, job, null);
-          return;
+          return finishSafetyFaceJob(manager, job, null);
         }
-        await finishSafetyFaceJob(manager, job, {
+        return finishSafetyFaceJob(manager, job, {
           workerId: profile.workerId,
           profileId: profile.profileId,
           profileRevision: profile.profileRevision,
@@ -150,7 +145,7 @@ export class AutomaticSafetyFaceService {
           cropSha256: savedPrepared.crop.cropSha256,
         });
       });
-      return response('PROCESSED');
+      return response(finalized ? 'PROCESSED' : 'IDLE');
     } finally {
       this.busy = false;
     }

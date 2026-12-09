@@ -89,7 +89,7 @@ export async function finishSafetyFaceJob(
   manager: EntityManager,
   job: SafetyFaceJob,
   result: SafetyFaceJobMatch | 'HUMAN_REVIEWED' | null,
-): Promise<void> {
+): Promise<boolean> {
   const t = tables(manager);
   const matched = typeof result === 'object' && result !== null ? result : null;
   const status = matched
@@ -99,12 +99,13 @@ export async function finishSafetyFaceJob(
       : job.attempts >= 3
         ? 'UNAVAILABLE'
         : 'PENDING';
-  await manager.query(
-    `UPDATE ${t.job} SET status=$5,lease_id=NULL,lease_expires_at=NULL,
+  const rows = await manager.query(
+    `WITH updated AS (UPDATE ${t.job} SET status=$5,lease_id=NULL,lease_expires_at=NULL,
     available_at=clock_timestamp()+interval '2 seconds',updated_at=clock_timestamp(),
     worker_id=$6,profile_id=$7,profile_revision=$8,consent_id=$9,model_version=$10,score_band=$11,
     source_event_id=$12,person_observation_index=$13,frame_sha256=$14,crop_sha256=$15
-    WHERE episode_id=$1 AND site_id=$2 AND purpose=$3 AND status='PROCESSING' AND lease_id=$4 AND lease_expires_at>clock_timestamp()`,
+    WHERE episode_id=$1 AND site_id=$2 AND purpose=$3 AND status='PROCESSING' AND lease_id=$4 AND lease_expires_at>clock_timestamp()
+    RETURNING episode_id) SELECT episode_id FROM updated`,
     [
       job.episodeId,
       job.siteId,
@@ -123,6 +124,7 @@ export async function finishSafetyFaceJob(
       matched?.cropSha256 ?? null,
     ],
   );
+  return rows.length === 1;
 }
 export async function episodeHasHumanIdentity(
   manager: EntityManager,

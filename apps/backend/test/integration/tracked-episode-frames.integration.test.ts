@@ -676,7 +676,7 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
       assert.equal(newLease.attempts, 2);
       await db.transaction(async (m) => {
         assert.equal(await ownsSafetyFaceJob(m, oldLease), false);
-        await finishSafetyFaceJob(m, oldLease, null);
+        assert.equal(await finishSafetyFaceJob(m, oldLease, null), false);
         assert.equal(await ownsSafetyFaceJob(m, newLease), true);
         await finishSafetyFaceJob(m, newLease, null);
       });
