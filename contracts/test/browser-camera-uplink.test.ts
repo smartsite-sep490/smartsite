@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  acceptsBrowserUplinkStatusReason,
   BROWSER_CAMERA_UPLINK_DEFAULT_INTERVAL_MS,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_FRAME_BYTES,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_HEIGHT,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_WIDTH,
+  BROWSER_CAMERA_UPLINK_ERROR_CODES,
   BROWSER_CAMERA_UPLINK_MAX_FRAME_BYTES,
   BROWSER_CAMERA_UPLINK_SCHEMA_VERSION,
+  BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER,
+  BROWSER_CAMERA_UPLINK_STATUS_REASON_MEDIA_TYPE,
   isFreshBrowserUplinkTimestamp,
   isJpegPayload,
   parseBrowserCameraUplinkFrameMetadata,
@@ -193,4 +197,101 @@ test('stop command, stop response, and status response parsers enforce strict sc
       state: 'IDLE',
     }),
   );
+});
+
+test('browser camera uplink error codes include VIEW_DIMENSIONS_CHANGED alongside LEASE_HELD', () => {
+  const codes: readonly string[] = BROWSER_CAMERA_UPLINK_ERROR_CODES;
+  assert.equal(codes.includes('LEASE_HELD'), true);
+  assert.equal(codes.includes('VIEW_DIMENSIONS_CHANGED'), true);
+});
+
+test('status response parser validates additive unsupportedReason while staying backward-compatible', () => {
+  for (const reason of [
+    'FEATURE_DISABLED',
+    'STATIC_PREVIEW_SOURCE',
+    'PHYSICAL_SOURCE_BOUND',
+  ] as const) {
+    const parsed = parseBrowserCameraUplinkStatusResponse({
+      schemaVersion: '1.0.0',
+      supported: false,
+      unsupportedReason: reason,
+      siteId: SITE_ID,
+      cameraId: CAMERA_ID,
+      state: 'IDLE',
+    });
+    assert.equal(parsed.supported, false);
+    assert.equal(parsed.unsupportedReason, reason);
+  }
+
+  // Legacy servers omitting unsupportedReason remain valid.
+  const legacy = parseBrowserCameraUplinkStatusResponse({
+    schemaVersion: '1.0.0',
+    supported: false,
+    siteId: SITE_ID,
+    cameraId: CAMERA_ID,
+    state: 'IDLE',
+  });
+  assert.equal(legacy.supported, false);
+  assert.equal(legacy.unsupportedReason, undefined);
+
+  // Unknown reasons or contradictory supported=true with a non-null reason fail closed.
+  assert.throws(() =>
+    parseBrowserCameraUplinkStatusResponse({
+      schemaVersion: '1.0.0',
+      supported: false,
+      unsupportedReason: 'UNKNOWN_REASON',
+      siteId: SITE_ID,
+      cameraId: CAMERA_ID,
+      state: 'IDLE',
+    }),
+  );
+  assert.throws(() =>
+    parseBrowserCameraUplinkStatusResponse({
+      schemaVersion: '1.0.0',
+      supported: true,
+      unsupportedReason: 'PHYSICAL_SOURCE_BOUND',
+      siteId: SITE_ID,
+      cameraId: CAMERA_ID,
+      state: 'IDLE',
+    }),
+  );
+});
+
+test('status reason Accept negotiation stays CORS-safelisted and strictly opt-in', () => {
+  // Fetch CORS-safelisted request-header value rules for Accept: <= 128 bytes and no disallowed bytes.
+  assert.ok(BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER.length <= 128);
+  const hasDisallowedControlByte = Array.from(BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER).some(
+    (ch) => {
+      const code = ch.charCodeAt(0);
+      return code <= 0x1f || code === 0x7f;
+    },
+  );
+  assert.equal(hasDisallowedControlByte, false);
+  assert.equal(/["():<>?@[\\\]{}]/.test(BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER), false);
+
+  assert.equal(acceptsBrowserUplinkStatusReason(BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER), true);
+  assert.equal(
+    acceptsBrowserUplinkStatusReason(
+      `application/json, ${BROWSER_CAMERA_UPLINK_STATUS_REASON_MEDIA_TYPE.toUpperCase()};q=0.9`,
+    ),
+    true,
+  );
+  // Already-open legacy tabs and generic callers must NOT opt in.
+  assert.equal(acceptsBrowserUplinkStatusReason(undefined), false);
+  assert.equal(acceptsBrowserUplinkStatusReason(''), false);
+  assert.equal(acceptsBrowserUplinkStatusReason('application/json'), false);
+  assert.equal(acceptsBrowserUplinkStatusReason('*/*'), false);
+  assert.equal(
+    acceptsBrowserUplinkStatusReason(`${BROWSER_CAMERA_UPLINK_STATUS_REASON_MEDIA_TYPE};q=0`),
+    false,
+  );
+  assert.equal(
+    acceptsBrowserUplinkStatusReason(`${BROWSER_CAMERA_UPLINK_STATUS_REASON_MEDIA_TYPE};q=0.000`),
+    false,
+  );
+  assert.equal(
+    acceptsBrowserUplinkStatusReason(`${BROWSER_CAMERA_UPLINK_STATUS_REASON_MEDIA_TYPE};q=invalid`),
+    false,
+  );
+  assert.equal(acceptsBrowserUplinkStatusReason('a'.repeat(513)), false);
 });

@@ -1493,4 +1493,649 @@ describe('CameraSourceSetupPanel capability-gated browser camera uplink', () => 
     });
     expect(screen.getByTestId('camera-source-host-prerequisite')).toBeTruthy();
   });
+
+  it('maps 409 VIEW_DIMENSIONS_CHANGED on uploadFrame to two-step recovery (blocks premature CTA until preview restarts, never LEASE_HELD)', async () => {
+    const fake1 = makeFakeStream();
+    const fake2 = makeFakeStream();
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi
+          .fn()
+          .mockResolvedValueOnce(fake1.stream)
+          .mockResolvedValueOnce(fake2.stream),
+        enumerateDevices: vi.fn().mockResolvedValue([]),
+      },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+
+    const onOpenRegions = vi.fn();
+    const onUnauthorized = vi.fn();
+    const uplinkClient: BrowserCameraUplinkClient = {
+      status: vi.fn().mockResolvedValue(makeStatusResponse(true)),
+      start: vi.fn().mockResolvedValue(makeStartResponse()),
+      uploadFrame: vi
+        .fn()
+        .mockRejectedValueOnce(new BrowserCameraUplinkError(409, 'VIEW_DIMENSIONS_CHANGED'))
+        .mockResolvedValue({
+          schemaVersion: '1.0.0',
+          leaseId: LEASE_ID,
+          sequence: 1,
+          acceptedAt: '2026-12-09T05:30:10.000Z',
+          leaseExpiresAt: '2026-12-09T05:30:20.000Z',
+          width: 270,
+          height: 480,
+          byteLength: SAMPLE_JPEG.byteLength,
+        }),
+      stop: vi.fn().mockResolvedValue({
+        schemaVersion: '1.0.0',
+        leaseId: LEASE_ID,
+        state: 'STOPPED',
+        stoppedAt: '2026-12-09T05:30:05.000Z',
+      }),
+    };
+
+    renderPanel({
+      browserCameraSupported: true,
+      uplinkClient,
+      onOpenRegions,
+      onUnauthorized,
+      encodeFrame: vi.fn().mockResolvedValue({
+        width: 270,
+        height: 480,
+        jpegBytes: SAMPLE_JPEG,
+      }),
+    });
+
+    fireEvent.click(
+      await screen.findByRole('radio', { name: /Camera laptop \/ USB trên máy này/i }),
+    );
+    fireEvent.click(screen.getByTestId('browser-uplink-start-btn'));
+
+    const alert = await screen.findByTestId('browser-uplink-view-dimensions-changed');
+    expect(alert.getAttribute('role')).toBe('alert');
+    expect(alert.textContent).toMatch(/Bước 1.*Bước 2/);
+    expect(screen.queryByTestId('browser-uplink-lease-held')).toBeNull();
+    expect(screen.queryByTestId('browser-uplink-error')).toBeNull();
+    expect(fake1.track.stop).toHaveBeenCalledTimes(1);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    expect(uplinkClient.stop).toHaveBeenCalledWith(
+      'https://api.example.test',
+      'test-token',
+      SITE_ID,
+      CAMERA_ID,
+      { leaseId: LEASE_ID, reason: 'CLIENT_ERROR' },
+      { keepalive: false },
+    );
+
+    // Premature regions CTA is disabled while preview is stopped so it cannot trigger a 503 reference read
+    const prematureCta = screen.getByTestId(
+      'browser-uplink-view-dimensions-cta',
+    ) as HTMLButtonElement;
+    expect(prematureCta.disabled).toBe(true);
+    fireEvent.click(prematureCta);
+    expect(onOpenRegions).not.toHaveBeenCalled();
+
+    // Step 1: restart preview streaming -> succeeds on retired view -> Step 2: regions CTA is enabled while uploading
+    fireEvent.click(screen.getByTestId('browser-uplink-start-btn'));
+    const liveRegionsBtn = await screen.findByTestId('browser-uplink-regions-btn');
+    expect(screen.queryByTestId('browser-uplink-view-dimensions-changed')).toBeNull();
+    fireEvent.click(liveRegionsBtn);
+    expect(onOpenRegions).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles 409 VIEW_DIMENSIONS_CHANGED on start without onOpenRegions and clears issue on camera switch', async () => {
+    const fake = makeFakeStream();
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue(fake.stream),
+        enumerateDevices: vi.fn().mockResolvedValue([]),
+      },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const sourceClient: CameraSourceClient = {
+      hosts: vi.fn().mockResolvedValue([]),
+      probe: vi.fn(),
+    };
+    const uplinkClient: BrowserCameraUplinkClient = {
+      status: vi
+        .fn()
+        .mockImplementation(async (_api, _tok, _site, camId) =>
+          makeStatusResponse(true, { cameraId: camId }),
+        ),
+      start: vi
+        .fn()
+        .mockRejectedValueOnce(new BrowserCameraUplinkError(409, 'VIEW_DIMENSIONS_CHANGED')),
+      uploadFrame: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <CameraSourceSetupPanel
+          apiUrl="https://api.example.test"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{ id: CAMERA_ID, name: 'Cam 1', configurationVersion: 1, status: 'ACTIVE' }}
+          setupKey={['view-dim-scope-switch']}
+          canWrite={true}
+          onUnauthorized={vi.fn()}
+          client={sourceClient}
+          browserUplinkClient={uplinkClient}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByTestId('browser-uplink-start-btn'));
+
+    expect(await screen.findByTestId('browser-uplink-view-dimensions-changed')).toBeTruthy();
+    expect(screen.queryByTestId('browser-uplink-lease-held')).toBeNull();
+    expect(screen.queryByTestId('browser-uplink-view-dimensions-cta')).toBeNull();
+    expect(fake.track.stop).toHaveBeenCalledTimes(1);
+
+    // Switching cameras must not leak Cam 1's VIEW_DIMENSIONS_CHANGED alert onto Cam 2
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraSourceSetupPanel
+          apiUrl="https://api.example.test"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{ id: OTHER_CAMERA_ID, name: 'Cam 2', configurationVersion: 1, status: 'ACTIVE' }}
+          setupKey={['view-dim-scope-switch']}
+          canWrite={true}
+          onUnauthorized={vi.fn()}
+          client={sourceClient}
+          browserUplinkClient={uplinkClient}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('browser-uplink-view-dimensions-changed')).toBeNull();
+    });
+  });
+
+  it('distinguishes PHYSICAL_SOURCE_BOUND on a Tapo/RTSP camera from unsupported browser/feature and preserves physical source exclusivity alongside an independent browser camera', async () => {
+    const getUserMedia = vi.fn();
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia, enumerateDevices: vi.fn().mockResolvedValue([]) },
+    });
+
+    const uplinkClient: BrowserCameraUplinkClient = {
+      status: vi.fn().mockImplementation(async (_api, _tok, _site, cameraId) => {
+        if (cameraId === CAMERA_ID) {
+          return makeStatusResponse(false, {
+            cameraId: CAMERA_ID,
+            unsupportedReason: 'PHYSICAL_SOURCE_BOUND',
+          });
+        }
+        return makeStatusResponse(true, { cameraId: OTHER_CAMERA_ID });
+      }),
+      start: vi.fn(),
+      uploadFrame: vi.fn(),
+      stop: vi.fn(),
+    };
+    const sourceClient: CameraSourceClient = {
+      hosts: vi.fn().mockResolvedValue([makeHost(false)]),
+      probe: vi.fn(),
+    };
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <CameraSourceSetupPanel
+          apiUrl="https://api.example.test"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{ id: CAMERA_ID, name: 'Camera-Tapo', configurationVersion: 5, status: 'ACTIVE' }}
+          setupKey={['reason-physical-vs-browser']}
+          canWrite={true}
+          onUnauthorized={vi.fn()}
+          client={sourceClient}
+          browserUplinkClient={uplinkClient}
+        />
+      </QueryClientProvider>,
+    );
+
+    // Physical/IP source remains active by default; browser option card explains binding, NOT "Chưa hỗ trợ"
+    const browserRadio = await screen.findByRole('radio', {
+      name: /Camera laptop \/ USB trên máy này/i,
+    });
+    const browserCard = browserRadio.closest('label');
+    await waitFor(() => {
+      expect(browserCard?.textContent).toMatch(/Đã gắn nguồn khác/i);
+    });
+    expect(browserCard?.textContent).not.toMatch(/Chưa hỗ trợ/i);
+    expect(browserCard?.textContent).not.toMatch(/hiện chưa hỗ trợ/i);
+
+    // Clicking browser option on bound physical camera explains source exclusivity clearly without detaching or calling getUserMedia
+    fireEvent.click(browserRadio);
+    const notice = await screen.findByTestId('camera-source-browser-unavailable');
+    expect(notice.getAttribute('data-browser-unavailable-reason')).toBe('PHYSICAL_SOURCE_BOUND');
+    expect(notice.textContent).toMatch(/đang kết nối với nguồn vật lý|nguồn khác/i);
+    expect(notice.textContent).not.toMatch(/Chưa hỗ trợ camera trên thiết bị/i);
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(uplinkClient.start).not.toHaveBeenCalled();
+
+    // Non-destructive CTA uses neutral source management when both USB & RTSP exist (never assumes RTSP for a site USB camera)
+    const viewPhysicalBtn = screen.getByTestId('camera-source-view-physical-btn');
+    expect(viewPhysicalBtn.getAttribute('data-physical-target-kind')).toBe('NEUTRAL');
+    expect(viewPhysicalBtn.textContent).toMatch(/Quản lý nguồn camera đang kết nối/i);
+    fireEvent.click(viewPhysicalBtn);
+    expect(screen.queryByTestId('camera-source-browser-unavailable')).toBeNull();
+    expect(screen.queryByLabelText(/Địa chỉ RTSP/i)).toBeNull();
+
+    // English copy parity
+    await i18n.changeLanguage('en');
+    fireEvent.click(screen.getByRole('radio', { name: /This browser camera/i }));
+    const noticeEn = await screen.findByTestId('camera-source-browser-unavailable');
+    expect(noticeEn.textContent).toMatch(/already connected to another/i);
+    expect(noticeEn.textContent).not.toMatch(/not supported yet/i);
+    expect(screen.getByTestId('camera-source-view-physical-btn').textContent).toMatch(
+      /Manage connected camera source/i,
+    );
+
+    // Switching to an independent browser-capable camera on the same site immediately enables browser uplink
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraSourceSetupPanel
+          apiUrl="https://api.example.test"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{
+            id: OTHER_CAMERA_ID,
+            name: 'Browser Cam 2',
+            configurationVersion: 1,
+            status: 'ACTIVE',
+          }}
+          setupKey={['reason-physical-vs-browser']}
+          canWrite={true}
+          onUnauthorized={vi.fn()}
+          client={sourceClient}
+          browserUplinkClient={uplinkClient}
+        />
+      </QueryClientProvider>,
+    );
+
+    const otherBrowserRadio = await screen.findByRole('radio', { name: /This browser camera/i });
+    const otherBrowserCard = otherBrowserRadio.closest('label');
+    await waitFor(() => {
+      expect(otherBrowserCard?.textContent).not.toMatch(/Another source attached|Not supported/i);
+    });
+    fireEvent.click(otherBrowserRadio);
+    expect(await screen.findByTestId('browser-uplink-start-btn')).toBeTruthy();
+    expect(screen.queryByTestId('camera-source-browser-unavailable')).toBeNull();
+  });
+
+  it('keeps client browser API absence distinct from server physical-source binding or feature disable', async () => {
+    const origMediaDevices = navigator.mediaDevices;
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: undefined,
+    });
+    try {
+      const uplinkClient: BrowserCameraUplinkClient = {
+        status: vi.fn().mockResolvedValue(makeStatusResponse(true, { cameraId: OTHER_CAMERA_ID })),
+        start: vi.fn(),
+        uploadFrame: vi.fn(),
+        stop: vi.fn(),
+      };
+      const sourceClient: CameraSourceClient = {
+        hosts: vi.fn().mockResolvedValue([]),
+        probe: vi.fn(),
+      };
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <CameraSourceSetupPanel
+            apiUrl="https://api.example.test"
+            token="test-token"
+            siteId={SITE_ID}
+            camera={{
+              id: OTHER_CAMERA_ID,
+              name: 'No MediaDevices Browser Cam',
+              configurationVersion: 1,
+              status: 'ACTIVE',
+            }}
+            setupKey={['reason-browser-api-missing']}
+            canWrite={true}
+            onUnauthorized={vi.fn()}
+            client={sourceClient}
+            browserUplinkClient={uplinkClient}
+          />
+        </QueryClientProvider>,
+      );
+
+      // Server reports supported=true so setup opens the browser uplink panel rather than claiming physical binding or server disabled.
+      const startBtn = await screen.findByTestId('browser-uplink-start-btn');
+      expect(screen.queryByTestId('camera-source-browser-unavailable')).toBeNull();
+
+      // Starting on an unsupported browser surfaces the browser-API error, never calling server start.
+      fireEvent.click(startBtn);
+      const alert = await screen.findByTestId('browser-uplink-error');
+      expect(alert.textContent).toMatch(
+        /Trình duyệt hiện chưa hỗ trợ mở webcam|HTTPS hoặc localhost|does not support/i,
+      );
+      expect(uplinkClient.start).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: origMediaDevices,
+      });
+    }
+  });
+
+  it('distinguishes transient 503 status query error from unsupported browser/feature and recovers cleanly on retry', async () => {
+    const getUserMedia = vi.fn();
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia, enumerateDevices: vi.fn().mockResolvedValue([]) },
+    });
+
+    const statusFn = vi
+      .fn<BrowserCameraUplinkClient['status']>()
+      .mockRejectedValueOnce(new BrowserCameraUplinkError(503, 'HTTP_ERROR'))
+      .mockResolvedValueOnce(makeStatusResponse(true));
+    const uplinkClient: BrowserCameraUplinkClient = {
+      status: statusFn,
+      start: vi.fn(),
+      uploadFrame: vi.fn(),
+      stop: vi.fn(),
+    };
+    const sourceClient: CameraSourceClient = {
+      hosts: vi.fn().mockResolvedValue([makeHost(false)]),
+      probe: vi.fn(),
+    };
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CameraSourceSetupPanel
+          apiUrl="https://api.example.test"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{ id: CAMERA_ID, name: 'Cam 503', configurationVersion: 1, status: 'ACTIVE' }}
+          setupKey={['reason-status-503']}
+          canWrite={true}
+          onUnauthorized={vi.fn()}
+          client={sourceClient}
+          browserUplinkClient={uplinkClient}
+        />
+      </QueryClientProvider>,
+    );
+
+    const browserRadio = await screen.findByRole('radio', {
+      name: /Camera laptop \/ USB trên máy này/i,
+    });
+    const browserCard = browserRadio.closest('label');
+    await waitFor(() => {
+      expect(browserCard?.textContent).toMatch(/Lỗi kiểm tra/i);
+    });
+    expect(browserCard?.textContent).not.toMatch(/Chưa hỗ trợ/i);
+
+    fireEvent.click(browserRadio);
+    const alert = await screen.findByTestId('camera-source-browser-unavailable');
+    expect(alert.getAttribute('role')).toBe('alert');
+    expect(alert.getAttribute('data-browser-unavailable-reason')).toBe('STATUS_QUERY_ERROR');
+    expect(alert.textContent).not.toMatch(/Chưa hỗ trợ camera trên thiết bị/i);
+    expect(getUserMedia).not.toHaveBeenCalled();
+
+    // Clicking retry re-queries browser-uplink/status and reveals start button once 200 supported=true returns
+    fireEvent.click(screen.getByTestId('camera-source-browser-status-retry'));
+    expect(await screen.findByTestId('browser-uplink-start-btn')).toBeTruthy();
+    expect(statusFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('routes physical-source action accurately for RTSP-only and USB-only hosts without misrouting site USB to RTSP', async () => {
+    const uplinkClient: BrowserCameraUplinkClient = {
+      status: vi.fn().mockResolvedValue(
+        makeStatusResponse(false, {
+          cameraId: CAMERA_ID,
+          unsupportedReason: 'PHYSICAL_SOURCE_BOUND',
+        }),
+      ),
+      start: vi.fn(),
+      uploadFrame: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    // 1. Site USB-only host -> CTA routes to site USB (WEBCAM), NEVER to RTSP
+    const usbOnlyHost: SourceHost = {
+      ...makeHost(false),
+      capabilities: {
+        sourceKinds: ['WEBCAM'],
+        webcams: [{ id: 'usb0', label: 'Site USB 0' }],
+        videos: [],
+        browserCameraSupported: false,
+        applySupported: false,
+      },
+    };
+    const qc1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const v1 = render(
+      <QueryClientProvider client={qc1}>
+        <CameraSourceSetupPanel
+          apiUrl="https://api.example.test"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{
+            id: CAMERA_ID,
+            name: 'Site USB Cam',
+            configurationVersion: 2,
+            status: 'ACTIVE',
+          }}
+          setupKey={['reason-usb-only']}
+          canWrite={true}
+          onUnauthorized={vi.fn()}
+          client={{ hosts: vi.fn().mockResolvedValue([usbOnlyHost]), probe: vi.fn() }}
+          browserUplinkClient={uplinkClient}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      await screen.findByRole('radio', { name: /Camera laptop \/ USB trên máy này/i }),
+    );
+    const usbBtn = await screen.findByTestId('camera-source-view-physical-btn');
+    expect(usbBtn.getAttribute('data-physical-target-kind')).toBe('WEBCAM');
+    expect(usbBtn.textContent).toMatch(/Camera USB tại công trường/i);
+    fireEvent.click(usbBtn);
+    expect(await screen.findByLabelText(/Thiết bị/i)).toBeTruthy();
+    expect(screen.queryByLabelText(/Địa chỉ RTSP/i)).toBeNull();
+    v1.unmount();
+
+    // 2. RTSP-only host -> CTA routes to RTSP
+    const rtspOnlyHost: SourceHost = {
+      ...makeHost(false),
+      capabilities: {
+        sourceKinds: ['RTSP'],
+        webcams: [],
+        videos: [],
+        browserCameraSupported: false,
+        applySupported: false,
+      },
+    };
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc2}>
+        <CameraSourceSetupPanel
+          apiUrl="https://api.example.test"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{
+            id: CAMERA_ID,
+            name: 'Site RTSP Cam',
+            configurationVersion: 2,
+            status: 'ACTIVE',
+          }}
+          setupKey={['reason-rtsp-only']}
+          canWrite={true}
+          onUnauthorized={vi.fn()}
+          client={{ hosts: vi.fn().mockResolvedValue([rtspOnlyHost]), probe: vi.fn() }}
+          browserUplinkClient={uplinkClient}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      await screen.findByRole('radio', { name: /Camera laptop \/ USB trên máy này/i }),
+    );
+    const rtspBtn = await screen.findByTestId('camera-source-view-physical-btn');
+    expect(rtspBtn.getAttribute('data-physical-target-kind')).toBe('RTSP');
+    expect(rtspBtn.textContent).toMatch(/Camera IP \/ RTSP/i);
+    fireEvent.click(rtspBtn);
+    expect(await screen.findByLabelText(/Địa chỉ RTSP/i)).toBeTruthy();
+  });
+
+  it('distinguishes FEATURE_DISABLED, STATIC_PREVIEW_SOURCE, and legacy no-reason (UNKNOWN) without claiming browser/device unsupported', async () => {
+    const sourceClient: CameraSourceClient = {
+      hosts: vi.fn().mockResolvedValue([makeHost(false)]),
+      probe: vi.fn(),
+    };
+    const LEGACY_CAMERA_ID = '66666666-6666-4666-8666-666666666666';
+    const uplinkClient: BrowserCameraUplinkClient = {
+      status: vi.fn().mockImplementation(async (_api, _tok, _site, cameraId) => {
+        if (cameraId === CAMERA_ID) {
+          return makeStatusResponse(false, {
+            cameraId,
+            unsupportedReason: 'FEATURE_DISABLED',
+          });
+        }
+        if (cameraId === OTHER_CAMERA_ID) {
+          return makeStatusResponse(false, {
+            cameraId,
+            unsupportedReason: 'STATIC_PREVIEW_SOURCE',
+          });
+        }
+        // Old-server legacy response omitting unsupportedReason completely
+        return makeStatusResponse(false, { cameraId });
+      }),
+      start: vi.fn(),
+      uploadFrame: vi.fn(),
+      stop: vi.fn(),
+    };
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <CameraSourceSetupPanel
+          apiUrl="https://api.example.test"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{
+            id: CAMERA_ID,
+            name: 'Cam Disabled',
+            configurationVersion: 1,
+            status: 'ACTIVE',
+          }}
+          setupKey={['reason-disabled-static']}
+          canWrite={true}
+          onUnauthorized={vi.fn()}
+          client={sourceClient}
+          browserUplinkClient={uplinkClient}
+        />
+      </QueryClientProvider>,
+    );
+
+    const disabledRadio = await screen.findByRole('radio', {
+      name: /Camera laptop \/ USB trên máy này/i,
+    });
+    const disabledCard = disabledRadio.closest('label');
+    await waitFor(() => {
+      expect(disabledCard?.textContent).toMatch(/Đang tắt trên máy chủ/i);
+    });
+    expect(disabledCard?.textContent).not.toMatch(/Chưa hỗ trợ/i);
+    fireEvent.click(disabledRadio);
+    const disabledNotice = await screen.findByTestId('camera-source-browser-unavailable');
+    expect(disabledNotice.getAttribute('data-browser-unavailable-reason')).toBe('FEATURE_DISABLED');
+    expect(disabledNotice.textContent).toMatch(/đang tắt trên máy chủ|cấu hình máy chủ/i);
+    expect(disabledNotice.textContent).not.toMatch(/Chưa hỗ trợ camera trên thiết bị/i);
+
+    await i18n.changeLanguage('en');
+    await waitFor(() => {
+      expect(screen.getByTestId('camera-source-browser-unavailable').textContent).toMatch(
+        /disabled on this server/i,
+      );
+    });
+    expect(screen.getByTestId('camera-source-browser-unavailable').textContent).not.toMatch(
+      /not supported yet/i,
+    );
+
+    // STATIC_PREVIEW_SOURCE
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraSourceSetupPanel
+          apiUrl="https://api.example.test"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{
+            id: OTHER_CAMERA_ID,
+            name: 'Cam Static',
+            configurationVersion: 1,
+            status: 'ACTIVE',
+          }}
+          setupKey={['reason-disabled-static']}
+          canWrite={true}
+          onUnauthorized={vi.fn()}
+          client={sourceClient}
+          browserUplinkClient={uplinkClient}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('radio', { name: /This browser camera/i }));
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId('camera-source-browser-unavailable')
+          .getAttribute('data-browser-unavailable-reason'),
+      ).toBe('STATIC_PREVIEW_SOURCE');
+    });
+
+    // Legacy old-server response with NO unsupportedReason -> neutral availability-not-determined copy (EN + VI)
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraSourceSetupPanel
+          apiUrl="https://api.example.test"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{
+            id: LEGACY_CAMERA_ID,
+            name: 'Cam Legacy Old Server',
+            configurationVersion: 1,
+            status: 'ACTIVE',
+          }}
+          setupKey={['reason-disabled-static']}
+          canWrite={true}
+          onUnauthorized={vi.fn()}
+          client={sourceClient}
+          browserUplinkClient={uplinkClient}
+        />
+      </QueryClientProvider>,
+    );
+
+    const legacyRadio = await screen.findByRole('radio', { name: /This browser camera/i });
+    const legacyCard = legacyRadio.closest('label');
+    await waitFor(() => {
+      expect(legacyCard?.textContent).toMatch(/Unavailable/i);
+    });
+    expect(legacyCard?.textContent).not.toMatch(/Not supported/i);
+    fireEvent.click(legacyRadio);
+    const legacyNotice = await screen.findByTestId('camera-source-browser-unavailable');
+    expect(legacyNotice.getAttribute('data-browser-unavailable-reason')).toBe('UNKNOWN');
+    expect(legacyNotice.textContent).toMatch(/currently unavailable for this camera/i);
+    expect(legacyNotice.textContent).not.toMatch(/device \/ browser is not supported yet/i);
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(screen.getByTestId('camera-source-browser-unavailable').textContent).toMatch(
+        /hiện không khả dụng cho camera này/i,
+      );
+    });
+    expect(screen.getByTestId('camera-source-browser-unavailable').textContent).not.toMatch(
+      /Chưa hỗ trợ camera trên thiết bị/i,
+    );
+  });
 });

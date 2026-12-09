@@ -931,4 +931,112 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
     expect(screen.queryByText('Live stream unavailable')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
+
+  it('passes startupUplinkReady to useScopedCameraMedia only for the selected live tile whose browser uplink is uploading on WSS', () => {
+    hooks.raw.mockClear();
+    const makeCtx = (
+      cameraId: string,
+      transportMode: 'idle' | 'http-fallback' | 'wss',
+      phase: 'uploading' | 'stopped' = 'uploading',
+    ) => ({
+      target: {
+        apiUrl: 'http://127.0.0.1:3000',
+        token: 'tok',
+        siteId: SITE_ID,
+        cameraId,
+        cameraName: CAM_1.name ?? 'Camera 1',
+        supported: true,
+        canWrite: true,
+        cameraInactive: false,
+        onRevoked: vi.fn(),
+      },
+      controller: {
+        stream: null,
+        phase,
+        transportMode,
+        issue: null,
+        devices: [],
+        selectedDeviceId: '',
+        selectDeviceId: vi.fn(),
+        framesUploaded: 4,
+        framesDropped: 0,
+        lastAcceptedAt: '2026-12-08T21:10:20.000Z',
+        intervalMs: 1000,
+        videoRef: { current: null },
+        start: vi.fn(),
+        stop: vi.fn(),
+      },
+      register: vi.fn(),
+      busy: phase === 'uploading',
+    });
+
+    const renderWall = (
+      ctx: ReturnType<typeof makeCtx>,
+      selectedCameraId: string = CAM_1.id,
+    ) => (
+      <QueryClientProvider client={queryClient}>
+        <BrowserCaptureContext.Provider value={ctx}>
+          <FourSourceWall
+            apiUrl="http://127.0.0.1:3000"
+            client={client}
+            token="tok"
+            sessionScope="scope-1"
+            credentialId={1}
+            siteId={SITE_ID}
+            selectedCameraId={selectedCameraId}
+            onSelectCamera={vi.fn()}
+            cameras={[CAM_1, CAM_2]}
+            enabled
+            showModelObjects={false}
+          />
+        </BrowserCaptureContext.Provider>
+      </QueryClientProvider>
+    );
+
+    const view = render(renderWall(makeCtx(CAM_1.id, 'http-fallback')));
+    const latestArgsFor = (cameraId: string) =>
+      [...hooks.raw.mock.calls].reverse().find((call) => call[0]?.cameraId === cameraId)?.[0];
+
+    expect(latestArgsFor(CAM_1.id)?.startupUplinkReady).toBe(false);
+    expect(latestArgsFor(CAM_2.id)?.startupUplinkReady).toBe(false);
+
+    view.rerender(renderWall(makeCtx(CAM_1.id, 'wss')));
+    expect(latestArgsFor(CAM_1.id)?.startupUplinkReady).toBe(true);
+    expect(latestArgsFor(CAM_2.id)?.startupUplinkReady).toBe(false);
+
+    // Switching selected tile to CAM_2 while CAM_1 is uploading must keep startupUplinkReady false on both
+    view.rerender(renderWall(makeCtx(CAM_1.id, 'wss'), CAM_2.id));
+    expect(latestArgsFor(CAM_1.id)?.startupUplinkReady).toBe(false);
+    expect(latestArgsFor(CAM_2.id)?.startupUplinkReady).toBe(false);
+
+    // Different siteId or paused AI work must keep startupUplinkReady false on CAM_1
+    const otherSiteCtx = {
+      ...makeCtx(CAM_1.id, 'wss'),
+      target: { ...makeCtx(CAM_1.id, 'wss').target, siteId: 'other-site' },
+    };
+    view.rerender(renderWall(otherSiteCtx, CAM_1.id));
+    expect(latestArgsFor(CAM_1.id)?.startupUplinkReady).toBe(false);
+
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <BrowserCaptureContext.Provider value={makeCtx(CAM_1.id, 'wss')}>
+          <FourSourceWall
+            apiUrl="http://127.0.0.1:3000"
+            client={client}
+            token="tok"
+            sessionScope="scope-1"
+            credentialId={1}
+            siteId={SITE_ID}
+            selectedCameraId={CAM_1.id}
+            onSelectCamera={vi.fn()}
+            cameras={[CAM_1, CAM_2]}
+            enabled
+            isAiWorkPaused
+            showModelObjects={false}
+          />
+        </BrowserCaptureContext.Provider>
+      </QueryClientProvider>,
+    );
+    expect(latestArgsFor(CAM_1.id)?.startupUplinkReady).toBe(false);
+  });
 });

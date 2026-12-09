@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER } from '@smartsite/contracts/browser-camera-uplink';
 import { browserCameraUplinkClient, BrowserCameraUplinkError } from './browser-camera-uplink';
 
 const SITE_ID = '11111111-1111-4111-8111-111111111111';
@@ -225,5 +226,123 @@ describe('browserCameraUplinkClient', () => {
         }),
       }),
     );
+  });
+
+  it('maps 409 VIEW_DIMENSIONS_CHANGED without leaking raw body while preserving 409 LEASE_HELD fallback', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      jsonResponse({ code: 'VIEW_DIMENSIONS_CHANGED', message: 'secret-dimension-detail' }, 409),
+    );
+    await expect(
+      browserCameraUplinkClient.uploadFrame(
+        'https://api.example.test',
+        'tok',
+        SITE_ID,
+        CAMERA_ID,
+        {
+          leaseId: LEASE_ID,
+          sequence: 1,
+          capturedAt: '2026-12-09T05:30:00.000Z',
+          width: 270,
+          height: 480,
+          jpegBytes: SAMPLE_JPEG,
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof BrowserCameraUplinkError &&
+        err.status === 409 &&
+        err.code === 'VIEW_DIMENSIONS_CHANGED' &&
+        !err.message.includes('secret'),
+    );
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('conflict without json', {
+        status: 409,
+        headers: { 'content-type': 'text/plain' },
+      }),
+    );
+    await expect(
+      browserCameraUplinkClient.start(
+        'https://api.example.test',
+        'tok',
+        SITE_ID,
+        CAMERA_ID,
+        { clientSessionId: 'tab-2' },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({
+      name: 'BrowserCameraUplinkError',
+      status: 409,
+      code: 'LEASE_HELD',
+    });
+  });
+
+  it('sends opt-in Accept header on status and accepts both legacy (no-reason) and reason-aware responses', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        jsonResponse({
+          schemaVersion: '1.0.0',
+          supported: false,
+          siteId: SITE_ID,
+          cameraId: CAMERA_ID,
+          state: 'IDLE',
+          activeLeaseId: null,
+          ownedByCurrentUser: false,
+          lastSequence: null,
+          lastFrameCapturedAt: null,
+          leaseExpiresAt: null,
+          width: null,
+          height: null,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          schemaVersion: '1.0.0',
+          supported: false,
+          unsupportedReason: 'PHYSICAL_SOURCE_BOUND',
+          siteId: SITE_ID,
+          cameraId: CAMERA_ID,
+          state: 'IDLE',
+          activeLeaseId: null,
+          ownedByCurrentUser: false,
+          lastSequence: null,
+          lastFrameCapturedAt: null,
+          leaseExpiresAt: null,
+          width: null,
+          height: null,
+        }),
+      );
+
+    const legacyStatus = await browserCameraUplinkClient.status(
+      'https://api.example.test',
+      'tok-status',
+      SITE_ID,
+      CAMERA_ID,
+      new AbortController().signal,
+    );
+    expect(legacyStatus.supported).toBe(false);
+    expect(legacyStatus.unsupportedReason).toBeUndefined();
+    expect(fetchSpy).toHaveBeenCalledWith(
+      `https://api.example.test/api/v1/sites/${SITE_ID}/cameras/${CAMERA_ID}/browser-uplink/status`,
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer tok-status',
+          Accept: BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER,
+        }),
+      }),
+    );
+
+    const reasonStatus = await browserCameraUplinkClient.status(
+      'https://api.example.test',
+      'tok-status',
+      SITE_ID,
+      CAMERA_ID,
+      new AbortController().signal,
+    );
+    expect(reasonStatus.supported).toBe(false);
+    expect(reasonStatus.unsupportedReason).toBe('PHYSICAL_SOURCE_BOUND');
   });
 });

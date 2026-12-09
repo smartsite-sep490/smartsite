@@ -38,6 +38,7 @@ export const BROWSER_CAMERA_UPLINK_ERROR_CODES = [
   'LEASE_HELD',
   'LEASE_EXPIRED',
   'LEASE_NOT_FOUND',
+  'VIEW_DIMENSIONS_CHANGED',
   'FRAME_TOO_LARGE',
   'FRAME_STALE',
   'INVALID_MEDIA_TYPE',
@@ -48,6 +49,59 @@ export const BROWSER_CAMERA_UPLINK_ERROR_CODES = [
   'RATE_LIMITED',
 ] as const;
 export type BrowserCameraUplinkErrorCode = (typeof BROWSER_CAMERA_UPLINK_ERROR_CODES)[number];
+
+export const BROWSER_CAMERA_UPLINK_UNSUPPORTED_REASONS = [
+  'FEATURE_DISABLED',
+  'STATIC_PREVIEW_SOURCE',
+  'PHYSICAL_SOURCE_BOUND',
+] as const;
+export type BrowserCameraUplinkUnsupportedReason =
+  (typeof BROWSER_CAMERA_UPLINK_UNSUPPORTED_REASONS)[number];
+
+/**
+ * Explicit opt-in vendor media type for reason-aware status responses.
+ * CORS-safelisted under the Fetch spec (`Accept` <= 128 bytes, no disallowed bytes),
+ * so new clients stay compatible with older servers without CORS preflight drift,
+ * while older clients sending `Accept: application/json` continue receiving the exact
+ * legacy strict-key response shape.
+ */
+export const BROWSER_CAMERA_UPLINK_STATUS_REASON_MEDIA_TYPE =
+  'application/vnd.smartsite.browser-uplink-status.v2+json' as const;
+export const BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER =
+  `${BROWSER_CAMERA_UPLINK_STATUS_REASON_MEDIA_TYPE}, application/json` as const;
+
+export function acceptsBrowserUplinkStatusReason(acceptHeader: string | undefined): boolean {
+  if (typeof acceptHeader !== 'string' || acceptHeader.length === 0 || acceptHeader.length > 512) {
+    return false;
+  }
+  for (const rawRange of acceptHeader.split(',')) {
+    const parts = rawRange.split(';').map((part) => part.trim());
+    const mediaType = parts[0]?.toLowerCase();
+    if (mediaType !== BROWSER_CAMERA_UPLINK_STATUS_REASON_MEDIA_TYPE) continue;
+    let qValue = 1;
+    let validParams = true;
+    for (let i = 1; i < parts.length; i += 1) {
+      const param = parts[i];
+      if (!param) continue;
+      const eq = param.indexOf('=');
+      if (eq <= 0) {
+        validParams = false;
+        break;
+      }
+      const key = param.slice(0, eq).trim().toLowerCase();
+      const val = param.slice(eq + 1).trim();
+      if (key === 'q') {
+        if (!/^(?:0(?:\.\d{1,3})?|1(?:\.0{1,3})?)$/.test(val)) {
+          validParams = false;
+          break;
+        }
+        qValue = Number(val);
+      }
+    }
+    if (validParams && qValue > 0) return true;
+  }
+  return false;
+}
 
 export interface BrowserCameraUplinkStartCommand {
   clientSessionId: string;
@@ -103,6 +157,7 @@ export interface BrowserCameraUplinkStopResponse {
 export interface BrowserCameraUplinkStatusResponse {
   schemaVersion: typeof BROWSER_CAMERA_UPLINK_SCHEMA_VERSION;
   supported: boolean;
+  unsupportedReason?: BrowserCameraUplinkUnsupportedReason | null;
   siteId: string;
   cameraId: string;
   state: BrowserCameraUplinkState | 'IDLE';
@@ -401,6 +456,7 @@ export function parseBrowserCameraUplinkStatusResponse(
     [
       'schemaVersion',
       'supported',
+      'unsupportedReason',
       'siteId',
       'cameraId',
       'state',
@@ -432,6 +488,22 @@ export function parseBrowserCameraUplinkStatusResponse(
     cameraId: parseUuid(value.cameraId, 'cameraId'),
     state: value.state as BrowserCameraUplinkState | 'IDLE',
   };
+
+  if (value.unsupportedReason !== undefined) {
+    if (value.unsupportedReason === null) {
+      response.unsupportedReason = null;
+    } else {
+      check(
+        !value.supported &&
+          typeof value.unsupportedReason === 'string' &&
+          (BROWSER_CAMERA_UPLINK_UNSUPPORTED_REASONS as readonly string[]).includes(
+            value.unsupportedReason,
+          ),
+        'Invalid browser uplink unsupportedReason',
+      );
+      response.unsupportedReason = value.unsupportedReason as BrowserCameraUplinkUnsupportedReason;
+    }
+  }
 
   if (value.activeLeaseId !== undefined) {
     response.activeLeaseId =
@@ -504,6 +576,7 @@ export const BROWSER_CAMERA_CONTINUOUS_ERROR_CODES = [
   'LEASE_EXPIRED',
   'LEASE_NOT_FOUND',
   'LEASE_HELD',
+  'VIEW_DIMENSIONS_CHANGED',
   'CONTINUOUS_INGEST_UNAVAILABLE',
   'FRAME_TOO_LARGE',
   'INVALID_FRAME',

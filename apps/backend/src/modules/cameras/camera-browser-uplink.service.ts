@@ -21,6 +21,7 @@ import {
   type BrowserCameraUplinkStartResponse,
   type BrowserCameraUplinkStatusResponse,
   type BrowserCameraUplinkStopResponse,
+  type BrowserCameraUplinkUnsupportedReason,
 } from '@smartsite/contracts/browser-camera-uplink';
 import { decodeConfigurationJpeg } from '@smartsite/contracts/camera-configuration-image';
 import type { BackendEnvironment } from '../../config/environment.js';
@@ -30,6 +31,7 @@ import { CameraStatus } from '../../database/entities/enums.js';
 import { UserRole } from '../../database/entities/user.entity.js';
 import { AuthService } from '../auth/auth.service.js';
 import { CameraConfigurationService } from './camera-configuration.service.js';
+import { retireMismatchedBrowserView } from './camera-browser-view-dimensions.js';
 import { hostSupportsSite, sourceHostsSchema } from './camera-source-contract.js';
 import {
   BROWSER_READER_TTL_MS,
@@ -306,44 +308,41 @@ export class CameraBrowserUplinkService implements OnModuleDestroy {
     token: string,
     requestedSite: string,
     requestedCamera: string,
+    options?: { includeUnsupportedReason?: boolean },
   ): Promise<BrowserCameraUplinkStatusResponse> {
     const siteId = uuid(requestedSite).toLowerCase();
     const cameraId = uuid(requestedCamera).toLowerCase();
     const { userId, sessionId } = await this.authorize(token, siteId, false);
     const camera = await this.requireScopedCamera(siteId, cameraId, false);
+    const includeReason = options?.includeUnsupportedReason === true;
+    const unsupportedStatus = (
+      reason: BrowserCameraUplinkUnsupportedReason,
+    ): BrowserCameraUplinkStatusResponse => ({
+      schemaVersion: BROWSER_CAMERA_UPLINK_SCHEMA_VERSION,
+      supported: false,
+      ...(includeReason ? { unsupportedReason: reason } : {}),
+      siteId,
+      cameraId,
+      state: 'IDLE',
+      activeLeaseId: null,
+      ownedByCurrentUser: false,
+      lastSequence: null,
+      lastFrameCapturedAt: null,
+      leaseExpiresAt: null,
+      width: null,
+      height: null,
+    });
 
-    if (!this.isEnabled() || this.hasStaticPreviewSource(camera.externalId)) {
-      return {
-        schemaVersion: BROWSER_CAMERA_UPLINK_SCHEMA_VERSION,
-        supported: false,
-        siteId,
-        cameraId,
-        state: 'IDLE',
-        activeLeaseId: null,
-        ownedByCurrentUser: false,
-        lastSequence: null,
-        lastFrameCapturedAt: null,
-        leaseExpiresAt: null,
-        width: null,
-        height: null,
-      };
+    if (!this.isEnabled()) {
+      return unsupportedStatus('FEATURE_DISABLED');
+    }
+
+    if (this.hasStaticPreviewSource(camera.externalId)) {
+      return unsupportedStatus('STATIC_PREVIEW_SOURCE');
     }
 
     if (await hasPhysicalWorkerBinding(this.database, siteId, cameraId)) {
-      return {
-        schemaVersion: BROWSER_CAMERA_UPLINK_SCHEMA_VERSION,
-        supported: false,
-        siteId,
-        cameraId,
-        state: 'IDLE',
-        activeLeaseId: null,
-        ownedByCurrentUser: false,
-        lastSequence: null,
-        lastFrameCapturedAt: null,
-        leaseExpiresAt: null,
-        width: null,
-        height: null,
-      };
+      return unsupportedStatus('PHYSICAL_SOURCE_BOUND');
     }
 
     const rows = (await this.database.query(
@@ -698,6 +697,25 @@ export class CameraBrowserUplinkService implements OnModuleDestroy {
       }
       if (!unexpired) leaseExpired();
       conflict('Browser uplink frame sequence must strictly increase');
+    }
+
+    if (
+      await retireMismatchedBrowserView(this.database, {
+        siteId,
+        cameraId,
+        leaseId: metadata.leaseId,
+        ownerUserId: userId,
+        ownerSessionId: sessionId,
+        width: metadata.width,
+        height: metadata.height,
+        nowMs: this.clock(),
+      })
+    ) {
+      throw new PublicHttpException(HttpStatus.CONFLICT, {
+        code: 'VIEW_DIMENSIONS_CHANGED',
+        message:
+          'Camera image dimensions changed. Capture a fresh reference image and confirm observation areas before monitoring.',
+      });
     }
 
     return {

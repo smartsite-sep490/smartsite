@@ -22,6 +22,8 @@ const MAX_RETAINED_OVERLAY_CANDIDATES = 4;
 const EMPTY_OVERLAY_CANDIDATES: readonly CameraOverlayMetadataFrame[] = [];
 const MISSING_RETRY_AFTER_429_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000] as const;
 const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
+const STARTUP_WARMUP_503_DELAY_MS = 1500;
+const STARTUP_WARMUP_MAX_503_ATTEMPTS = 4;
 
 function getBoundedBackoffMs(schedule: readonly number[], failureCount: number): number {
   const index = Math.min(Math.max(0, failureCount - 1), schedule.length - 1);
@@ -43,6 +45,12 @@ export interface UseScopedCameraMediaOptions {
   enabled?: boolean;
   /** Explicit opt-in pixel-free overlay metadata version (`1`) on the same raw stream. */
   overlayMetadataVersion?: 1 | 2;
+  /**
+   * Scoped hint that this camera's active browser uplink has reached continuous WSS readiness.
+   * Before the first valid frame commits on this scope, bounds repeated 503 retries promptly
+   * and wakes a pending 503 cooldown once without bypassing 401/403 HALT or 429 cooldowns.
+   */
+  startupUplinkReady?: boolean;
   now?: () => number;
 }
 
@@ -104,6 +112,7 @@ export function useScopedCameraMedia({
   isLive = false,
   enabled = true,
   overlayMetadataVersion,
+  startupUplinkReady = false,
   now,
 }: UseScopedCameraMediaOptions): UseScopedCameraMediaResult {
   const managementClient = useMemo(() => {
@@ -148,13 +157,18 @@ export function useScopedCameraMedia({
   const retryPolicyRef = useRef<{
     scope: typeof accessScope;
     halted: boolean;
+    hasCommittedValidFrame: boolean;
     retryAt: number;
     strictRetryAt: number;
+    last503At: number;
     missingRetryAfter429Attempts: number;
     repeated503Attempts: number;
+    startupWarmup503Attempts: number;
+    startupUplinkWakeUsed: boolean;
     error: string | null;
     errorStatus: number | null;
   } | null>(null);
+  const startupUplinkReadyRef = useRef<boolean>(startupUplinkReady);
   const legacyMetadataScopeRef = useRef<typeof accessScope | null>(null);
 
   const generationRef = useRef<number>(0);
@@ -164,6 +178,12 @@ export function useScopedCameraMedia({
   const matchedTtlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const trackedTtlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Synchronously track uplink readiness hint without mutating refs during render or
+  // adding it to currentScopeKey (which would tear down an in-flight or LIVE stream).
+  useLayoutEffect(() => {
+    startupUplinkReadyRef.current = startupUplinkReady;
+  }, [startupUplinkReady]);
 
   // useLayoutEffect cleanup generation/AbortController: synchronously aborts in-flight requests
   // and invalidates pending async jobs on scope change or unmount without render ref mutation
@@ -277,10 +297,14 @@ export function useScopedCameraMedia({
       retryPolicyRef.current = {
         scope: accessScope,
         halted: false,
+        hasCommittedValidFrame: false,
         retryAt: 0,
         strictRetryAt: 0,
+        last503At: 0,
         missingRetryAfter429Attempts: 0,
         repeated503Attempts: 0,
+        startupWarmup503Attempts: 0,
+        startupUplinkWakeUsed: false,
         error: null,
         errorStatus: null,
       };
@@ -675,6 +699,7 @@ export function useScopedCameraMedia({
             };
           });
 
+          policy.hasCommittedValidFrame = true;
           policy.retryAt = 0;
           policy.strictRetryAt = 0;
           policy.missingRetryAfter429Attempts = 0;
@@ -1065,13 +1090,27 @@ export function useScopedCameraMedia({
             return;
           }
 
-          // 503 (separate bounded backoff) or other HTTP error
+          // 503 (bounded startup warmup while uplink is ready, otherwise standard bounded backoff) or other HTTP error
           const is503 = err.status === 503;
           let retryDelayMs = 2000;
           if (is503) {
-            policy.repeated503Attempts += 1;
-            retryDelayMs = getBoundedBackoffMs(REPEATED_503_BACKOFF_MS, policy.repeated503Attempts);
-            policy.retryAt = Date.now() + retryDelayMs;
+            const nowMs = Date.now();
+            policy.last503At = nowMs;
+            if (
+              startupUplinkReadyRef.current &&
+              !policy.hasCommittedValidFrame &&
+              policy.startupWarmup503Attempts < STARTUP_WARMUP_MAX_503_ATTEMPTS
+            ) {
+              policy.startupWarmup503Attempts += 1;
+              retryDelayMs = STARTUP_WARMUP_503_DELAY_MS;
+            } else {
+              policy.repeated503Attempts += 1;
+              retryDelayMs = getBoundedBackoffMs(
+                REPEATED_503_BACKOFF_MS,
+                policy.repeated503Attempts,
+              );
+            }
+            policy.retryAt = nowMs + retryDelayMs;
             policy.strictRetryAt = 0;
           }
           policy.error = err.message;
@@ -1146,6 +1185,55 @@ export function useScopedCameraMedia({
     retryTrigger,
     now,
   ]);
+
+  // If the same camera's browser uplink reaches WSS readiness while this hook is sleeping
+  // in an initial pre-frame 503 backoff, shorten that pending 503 cooldown once (respecting
+  // >= STARTUP_WARMUP_503_DELAY_MS spacing from the last 503, never bypassing 401/403/429
+  // or restarting an in-flight/LIVE stream).
+  useEffect(() => {
+    if (!startupUplinkReady || !isScopeReady) return;
+    const policy = retryPolicyRef.current;
+    if (
+      !policy ||
+      policy.scope !== accessScope ||
+      policy.halted ||
+      policy.hasCommittedValidFrame ||
+      policy.startupUplinkWakeUsed ||
+      policy.startupWarmup503Attempts >= STARTUP_WARMUP_MAX_503_ATTEMPTS ||
+      policy.errorStatus !== 503
+    ) {
+      return;
+    }
+    const nowMs = Date.now();
+    if (nowMs < policy.strictRetryAt) return;
+    if (controllerRef.current && !controllerRef.current.signal.aborted) return;
+    const earliestRetryAt = Math.max(nowMs, policy.last503At + STARTUP_WARMUP_503_DELAY_MS);
+    if (earliestRetryAt >= policy.retryAt) return;
+
+    policy.startupUplinkWakeUsed = true;
+    policy.retryAt = earliestRetryAt;
+
+    if (!isDocumentVisible || (typeof document !== 'undefined' && document.hidden)) {
+      return;
+    }
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    const wakeGeneration = generationRef.current;
+    const remainingDelayMs = Math.max(0, earliestRetryAt - nowMs);
+    if (remainingDelayMs === 0) {
+      setRetryTrigger((c) => c + 1);
+      return;
+    }
+    reconnectTimerRef.current = setTimeout(() => {
+      reconnectTimerRef.current = null;
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      if (generationRef.current === wakeGeneration && !isHidden) {
+        setRetryTrigger((c) => c + 1);
+      }
+    }, remainingDelayMs);
+  }, [startupUplinkReady, isScopeReady, isDocumentVisible, accessScope]);
 
   // Synchronous scope guard: if current scope does not match committed state,
   // return null immediately (zero render flash of old camera images or overlays before effect runs).

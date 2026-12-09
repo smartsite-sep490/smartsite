@@ -12,7 +12,10 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
-import { BROWSER_CAMERA_UPLINK_DEFAULT_MAX_FRAME_BYTES } from '@smartsite/contracts/browser-camera-uplink';
+import {
+  acceptsBrowserUplinkStatusReason,
+  BROWSER_CAMERA_UPLINK_DEFAULT_MAX_FRAME_BYTES,
+} from '@smartsite/contracts/browser-camera-uplink';
 import { invalid } from '../../common/configuration/commands.js';
 import { PublicHttpException } from '../../common/http/public-http-exception.js';
 import { SiteConfigurationGuard } from '../auth/site-configuration.guard.js';
@@ -150,6 +153,7 @@ export class CameraBrowserUplinkController {
 
   @Get('status')
   @Header('Cache-Control', 'no-store')
+  @Header('Vary', 'Accept')
   async status(
     @Req() request: Request,
     @Param('siteId') siteId: string,
@@ -158,10 +162,14 @@ export class CameraBrowserUplinkController {
     if (Object.keys(request.query).length !== 0) {
       invalid('Browser uplink status accepts no query parameters');
     }
+    const includeUnsupportedReason = acceptsBrowserUplinkStatusReason(
+      singleHeader(request, 'accept'),
+    );
     const status = await this.uplinks.status(
       request.headers.authorization!.slice(7),
       siteId,
       cameraId,
+      includeUnsupportedReason ? { includeUnsupportedReason: true } : undefined,
     );
     await this.workers.progressCamera(siteId, cameraId);
     return status;

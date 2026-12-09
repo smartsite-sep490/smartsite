@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  BROWSER_CAMERA_CONTINUOUS_ERROR_CODES,
   BROWSER_CAMERA_CONTINUOUS_INGEST_VERSION,
   BROWSER_CAMERA_CONTINUOUS_MAX_CONTROL_BYTES,
   BROWSER_CAMERA_CONTINUOUS_MAX_FRAME_BYTES,
@@ -313,4 +314,25 @@ test('server parser validates optional ready.supportsReauth:true and strict reau
 
   assert.equal(BROWSER_CAMERA_CONTINUOUS_REAUTH_SUBPROTOCOL, 'smartsite.browser-camera.reauth.v1');
   assert.equal(BROWSER_CAMERA_CONTINUOUS_REAUTH_MIN_INTERVAL_MS, 1_000);
+});
+
+test('continuous server error parser accepts VIEW_DIMENSIONS_CHANGED and rejects unknown codes', () => {
+  const codes: readonly string[] = BROWSER_CAMERA_CONTINUOUS_ERROR_CODES;
+  assert.equal(codes.includes('VIEW_DIMENSIONS_CHANGED'), true);
+  assert.deepEqual(
+    parseBrowserContinuousServerMessage(
+      JSON.stringify({
+        type: 'error',
+        v: 1,
+        code: 'VIEW_DIMENSIONS_CHANGED',
+        message: 'Camera frame dimensions changed; refresh reference and regions',
+      }),
+    ),
+    {
+      type: 'error',
+      v: 1,
+      code: 'VIEW_DIMENSIONS_CHANGED',
+      message: 'Camera frame dimensions changed; refresh reference and regions',
+    },
+  );
 });
