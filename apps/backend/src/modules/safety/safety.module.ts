@@ -52,6 +52,9 @@ import { ZoneAccessManagementService } from '../zones/zone-access-management.ser
 import { SafetyFaceMatcher } from '../workforce/identity/safety-face-matcher.js';
 import { SafetyFaceCandidateReader } from '../workforce/safety-face-candidate.reader.js';
 import { HttpFaceEnrollmentAdapter } from '../workforce/identity/face-enrollment.adapter.js';
+import { AutomaticSafetyFaceService } from './identity/automatic-safety-face.service.js';
+import { AutomaticSafetyFaceController } from './identity/automatic-safety-face.controller.js';
+import { sourceHostsSchema } from '../cameras/camera-source-contract.js';
 
 @Module({
   imports: [
@@ -64,6 +67,7 @@ import { HttpFaceEnrollmentAdapter } from '../workforce/identity/face-enrollment
     UsersModule,
   ],
   controllers: [
+    AutomaticSafetyFaceController,
     SafetyIdentificationController,
     SafetyEpisodesController,
     SafetyEpisodeInboxController,
@@ -123,6 +127,28 @@ import { HttpFaceEnrollmentAdapter } from '../workforce/identity/face-enrollment
             config.get('AI_TRACKED_FRAME_RUNTIME_ENABLED', { infer: true }) === true ||
             config.get('SAFETY_TRACKED_HISTORY_READ_ENABLED', { infer: true }) === true,
           workers,
+        ),
+    },
+    {
+      provide: AutomaticSafetyFaceService,
+      inject: [DataSource, TrackedEpisodeFrameQuery, ConfigService],
+      useFactory: (
+        db: DataSource,
+        frames: TrackedEpisodeFrameQuery,
+        config: ConfigService<BackendEnvironment, true>,
+      ) =>
+        new AutomaticSafetyFaceService(
+          db,
+          frames,
+          () => {
+            try {
+              return sourceHostsSchema.parse(
+                JSON.parse(config.get('SMARTSITE_AI_SOURCE_HOSTS', { infer: true }) ?? '[]'),
+              );
+            } catch {
+              return [];
+            }
+          },
           config.get('SMARTSITE_AI_IDENTITY_URL', { infer: true }) &&
             config.get('SMARTSITE_AI_IDENTITY_MODEL_VERSION', { infer: true })
             ? {

@@ -37,6 +37,7 @@ export interface Mf06RefinementInput {
   readonly NODE_ENV: string;
   readonly SMARTSITE_AI_SERVICE_TOKEN?: string;
   readonly SMARTSITE_AI_IDENTITY_URL?: string;
+  readonly SMARTSITE_AI_IDENTITY_MODEL_VERSION?: string;
   readonly EVIDENCE_LOCAL_ROOT?: string;
   readonly MF06_WORKER_ENABLED: boolean;
   readonly MF06_CUTOVER_MANIFEST_PATH?: string;
@@ -70,7 +71,12 @@ export function refineMf06Environment(
   }
   const hasIdentityUrl = config.SMARTSITE_AI_IDENTITY_URL !== undefined;
   const hasFaceModelVersion = config.MF06_FACE_MODEL_VERSION !== undefined;
-  if (!hasIdentityUrl && !hasFaceModelVersion) {
+  // The shared Face endpoint can serve enrollment/automatic suggestions without
+  // enabling the separate MF06 access-assessment Face adapter.
+  if (
+    !hasFaceModelVersion &&
+    (!hasIdentityUrl || config.SMARTSITE_AI_IDENTITY_MODEL_VERSION !== undefined)
+  ) {
     return;
   }
   if (!hasIdentityUrl) {

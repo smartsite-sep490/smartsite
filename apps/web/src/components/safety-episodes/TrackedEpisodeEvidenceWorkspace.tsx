@@ -23,7 +23,7 @@ import {
 } from './TrackedObservationHistory';
 import { TrackedObservationIdentityPanel } from './TrackedObservationIdentityPanel';
 import { TrackedFaceSuggestionBadge } from './TrackedFaceSuggestionBadge';
-import { selectFirstTrackedFaceSuggestionSource } from './tracked-face-suggestion-catalog';
+import type { CachedSafetyFaceSuggestion } from './tracked-face-suggestion-catalog';
 import {
   buildFindingReviewHref,
   buildLinkedIncidentHref,
@@ -43,7 +43,6 @@ export type TrackedEpisodeEvidenceClient = Pick<
   | 'getTrackedObservationIdentity'
 > & {
   getTrackedObservationIdentityCard?: SmartSiteManagementClient['getTrackedObservationIdentityCard'];
-  getTrackedFaceSuggestion?: SmartSiteManagementClient['getTrackedFaceSuggestion'];
 };
 
 export interface TrackedEpisodeEvidenceWorkspaceProps {
@@ -56,6 +55,7 @@ export interface TrackedEpisodeEvidenceWorkspaceProps {
   returnToFrameHref?: string;
   canReviewFindings?: boolean;
   enableIdentityCard?: boolean;
+  cachedFaceSuggestions?: readonly CachedSafetyFaceSuggestion[];
   renderRevisionAction?: (revision: number, recheck: () => Promise<boolean>) => ReactNode;
 }
 
@@ -202,6 +202,7 @@ function TrackedEpisodeEvidenceWorkspaceInner({
   returnToFrameHref,
   canReviewFindings = false,
   enableIdentityCard,
+  cachedFaceSuggestions,
   renderRevisionAction,
 }: TrackedEpisodeEvidenceWorkspaceProps & {
   instanceId: string;
@@ -557,13 +558,6 @@ function TrackedEpisodeEvidenceWorkspaceInner({
     await Promise.all([detailQuery.refetch(), historyQuery.refetch()]);
   };
 
-  const suggestionSource =
-    activeMediaSelection !== null && expectedFrameSha256 !== null
-      ? activeMediaSelection.source
-      : historyStatus === 'READY'
-        ? selectFirstTrackedFaceSuggestionSource(usableDetail, deduplicatedItems)
-        : null;
-
   const viewerIdentityContent =
     verifiedViewerMedia !== null &&
     activeMediaSelection !== null &&
@@ -751,17 +745,13 @@ function TrackedEpisodeEvidenceWorkspaceInner({
                 </time>
               </div>
 
-              <TrackedFaceSuggestionBadge
-                client={client}
-                token={token}
-                scopeKey={sessionScope}
-                apiUrl={apiUrl}
-                siteId={siteId}
-                episodeId={episodeId}
-                source={suggestionSource}
-                enabled={hasValidScope && suggestionSource !== null}
-                variant="card"
-              />
+              {cachedFaceSuggestions && cachedFaceSuggestions.length > 0 && (
+                <TrackedFaceSuggestionBadge
+                  suggestions={cachedFaceSuggestions}
+                  siteId={siteId}
+                  variant="card"
+                />
+              )}
 
               {isEpisodeTechOpen && (
                 <dl

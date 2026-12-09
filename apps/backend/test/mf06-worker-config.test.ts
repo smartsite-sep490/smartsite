@@ -60,6 +60,12 @@ test('MF06 worker requires all four trusted cutover release fields when enabled,
   assert.equal(enabledWithoutIdentity.MF06_FACE_MODEL_VERSION, undefined);
   assert.equal(enabledWithoutIdentity.SMARTSITE_AI_IDENTITY_URL, undefined);
   assert.equal(enabledWithoutIdentity.MF06_ENQUEUE_ENABLED, false);
+  const automaticSuggestions = validateEnvironment({
+    ...validWorkerEnv,
+    SMARTSITE_AI_IDENTITY_URL: 'https://identity.example.invalid',
+    SMARTSITE_AI_IDENTITY_MODEL_VERSION: 'synthetic-v1',
+  });
+  assert.equal(automaticSuggestions.MF06_FACE_MODEL_VERSION, undefined);
 
   const evidenceRoot = path.resolve('runtime', 'evidence');
   const enabledWithIdentity = validateEnvironment({
@@ -77,6 +83,7 @@ test('MF06 worker requires all four trusted cutover release fields when enabled,
       validateEnvironment({
         ...validWorkerEnv,
         SMARTSITE_AI_IDENTITY_URL: 'http://127.0.0.1:8000',
+        MF06_FACE_MODEL_VERSION: 'arcface-r100-v1',
       }),
     (error: unknown) => {
       assert.ok(error instanceof EnvironmentValidationError);
@@ -84,10 +91,7 @@ test('MF06 worker requires all four trusted cutover release fields when enabled,
         error.message,
         /EVIDENCE_LOCAL_ROOT must be explicitly set when MF06 worker face identity is configured/,
       );
-      assert.match(
-        error.message,
-        /MF06_FACE_MODEL_VERSION must be explicitly set when MF06 worker face identity is configured/,
-      );
+      assert.match(error.message, /must use HTTPS when MF06 worker face identity is configured/);
       return true;
     },
   );

@@ -6,6 +6,10 @@ import type { Page, SafetyAlertStatus, SafetyAlertType } from './management-api.
 import type { ObservationIdentityDecisionResponse } from './observation-identity-management.js';
 import type { EventLocalEpisodeSubject } from './safety-episode-subject.js';
 import type { CorrectiveActionStatus, IncidentStatus } from './safety-workflow-api.js';
+import {
+  parseTrackedFaceSuggestion,
+  type TrackedFaceSuggestion,
+} from './tracked-episode-frames.js';
 
 /** Shared episode transport; source integration and operational rollout are separate gates. */
 export interface SafetyEpisodeSummary {
@@ -142,6 +146,8 @@ export interface SafetyFrameInboxPage {
       hasZoneFinding?: boolean;
       unread: boolean;
       contentRevision: number;
+      /** Already computed automatically; reading the inbox never starts Face inference. */
+      faceSuggestions?: Extract<TrackedFaceSuggestion, { state: 'SUGGESTED' }>[];
       source: (TrackedEpisodeMediaSource & { sha256: string }) | null;
       frameEvidence?: { alertId: string; eventId: string; evidenceIndex: number };
       zoneEntries: Array<{
@@ -269,6 +275,25 @@ export function parseSafetyFrameInboxPage(value: unknown): SafetyFrameInboxPage 
         )
           return null;
         recipients.add(entry.recipientId);
+        if (entry.faceSuggestions !== undefined) {
+          if (!Array.isArray(entry.faceSuggestions) || entry.faceSuggestions.length > 2)
+            return null;
+          const purposes = new Set<string>();
+          const workers = new Set<string>();
+          for (const value of entry.faceSuggestions) {
+            const suggestion = parseTrackedFaceSuggestion(value, frame.siteId);
+            if (
+              !suggestion ||
+              suggestion.state !== 'SUGGESTED' ||
+              suggestion.worker.siteId !== frame.siteId ||
+              purposes.has(suggestion.purpose)
+            )
+              return null;
+            purposes.add(suggestion.purpose);
+            workers.add(suggestion.worker.id);
+          }
+          if (workers.size > 1) return null;
+        }
         episodes.add(entry.episodeId);
         findings += entry.findingCount;
         unread ||= entry.unread;

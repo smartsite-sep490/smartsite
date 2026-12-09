@@ -220,19 +220,10 @@ export function FrameInboxSubjectRow({
             <span data-testid={`frame-subject-identity-${personNumber}`} className="text-slate-600">
               {tSafety('frameInbox.identityUnconfirmedBadge')}
             </span>
-            {isTrackedFrame && entry.source && (
+            {entry.faceSuggestions && entry.faceSuggestions.length > 0 && (
               <TrackedFaceSuggestionBadge
-                client={client}
-                token={token}
-                scopeKey={scope}
+                suggestions={entry.faceSuggestions}
                 siteId={siteId}
-                episodeId={entry.episodeId}
-                source={{
-                  alertId: entry.source.alertId,
-                  eventId: entry.source.eventId,
-                  personObservationIndex: entry.source.personObservationIndex,
-                  evidenceIndex: entry.source.evidenceIndex,
-                }}
                 variant="inline"
               />
             )}

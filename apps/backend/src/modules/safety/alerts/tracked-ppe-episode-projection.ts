@@ -1,4 +1,5 @@
 import { isStoredTrackedPayloadValid } from '../../../integrations/ai/tracked-part-authentication.js';
+import { enqueueSafetyFace } from '../identity/enqueue-safety-face.js';
 import { randomUUID } from 'node:crypto';
 import {
   computeCanonicalPayloadHash,
@@ -361,6 +362,7 @@ export class TrackedPpeEpisodeProjection {
         content_revision=content_revision+$3 WHERE id=$1`,
         [episodeId, scope.coordinatorEventId, episode && material ? 1 : 0],
       );
+      await enqueueSafetyFace(manager, scope.siteId, episodeId, 'SAFETY_MF05');
       projected.push({
         episodeId,
         contentRevision: (episode?.content_revision ?? 1) + (episode && material ? 1 : 0),

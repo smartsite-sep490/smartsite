@@ -6,6 +6,7 @@ import {
   safetyInboxAlertStatuses,
 } from '@smartsite/contracts/safety-episodes';
 import type { SafetyEpisodeInboxPage, SafetyEpisodeReadResponse } from '@smartsite/contracts';
+import { readCachedSafetyFace } from '../identity/safety-face-job-store.js';
 import type {
   SafetyEpisodeInboxSummary,
   SafetyEpisodeInboxOptions,
@@ -386,6 +387,22 @@ export class SafetyEpisodeInboxService {
         ],
       );
       if (!result) throw new Error('SAFETY_FRAME_INBOX_UNAVAILABLE');
+      const frames = result.items.filter(
+        (item): item is SafetyFrameInboxPage['items'][number] => 'cases' in item,
+      );
+      for (const site of new Set(frames.map((frame) => frame.siteId))) {
+        const siteFrames = frames.filter((frame) => frame.siteId === site);
+        const cached = await readCachedSafetyFace(
+          manager,
+          site,
+          siteFrames.flatMap((frame) => frame.cases.map((item) => item.episodeId)),
+        );
+        for (const frame of siteFrames)
+          for (const item of frame.cases) {
+            const suggestions = cached.get(item.episodeId);
+            if (suggestions?.length) item.faceSuggestions = suggestions;
+          }
+      }
       return result;
     });
   }

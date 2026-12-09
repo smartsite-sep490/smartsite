@@ -47,8 +47,11 @@ import { identityDecisionPageResponse } from '../identity/observation-identity-r
 import { ObservationIdentityResolutionEntity } from '../../../database/entities/observation-identity-resolution.entity.js';
 import { ObservationIdentityDecisionEntity } from '../../../database/entities/observation-identity-decision.entity.js';
 import { parseNormalizedCapturedAt } from '../../../common/parse-normalized-captured-at.js';
-import type { SafetyFaceMatcher } from '../../workforce/identity/safety-face-matcher.js';
-import { SafetyFaceProfileMetadataReader } from '../../workforce/safety-face-profile.reader.js';
+import type { SafetyFacePurpose } from '@smartsite/contracts';
+import {
+  episodeHasHumanIdentity,
+  readCachedSafetyFace,
+} from '../identity/safety-face-job-store.js';
 
 interface Scope {
   id: string;
@@ -122,7 +125,6 @@ export class TrackedEpisodeFrameQuery {
     private readonly subjectReader: typeof readMf06SubjectMedia = readMf06SubjectMedia,
     private readonly enabled: () => boolean = () => true,
     private readonly workers?: WorkerReferenceReader,
-    private readonly face?: { matcher: Pick<SafetyFaceMatcher, 'match'>; modelVersion: string },
   ) {}
 
   private async authorize(manager: EntityManager, request: AuthenticatedRequest, siteId: string) {
@@ -670,36 +672,7 @@ export class TrackedEpisodeFrameQuery {
   ): Promise<TrackedFaceSuggestion> {
     const identity = await this.identity(request, rawSite, rawEpisode, input);
     if (identity.latestDecision) return { state: 'HUMAN_REVIEWED' };
-    const unavailable = { state: 'UNAVAILABLE' } as const;
-    if (!this.face || !this.workers) return unavailable;
-    const snapshot = await this.db.transaction('REPEATABLE READ', (manager) =>
-      this.load(manager, request, identity.siteId, identity.episodeId, identity.source, true),
-    );
-    const purpose =
-      snapshot.alertType === 'PPE_VIOLATION'
-        ? 'SAFETY_MF05'
-        : snapshot.alertType === 'RESTRICTED_ZONE_INTRUSION'
-          ? 'SAFETY_MF06'
-          : null;
-    if (!purpose) return unavailable;
-    const signal = AbortSignal.timeout(3000);
-    let crop;
-    try {
-      crop = await this.subjectReader(this.root, snapshot.reference, snapshot.subject!, signal);
-    } catch {
-      return unavailable;
-    }
-    if (!crop || signal.aborted || crop.frameSha256 !== snapshot.reference.sha256)
-      return unavailable;
-    const matched = await this.face.matcher.match({
-      siteId: identity.siteId,
-      purpose,
-      modelVersion: this.face.modelVersion,
-      jpeg: crop.bytes,
-      signal,
-    });
-    // Even when Face fails, reauthenticate after external I/O before returning to this session.
-    return this.db.transaction('SERIALIZABLE', async (manager) => {
+    return this.db.transaction('REPEATABLE READ', async (manager) => {
       const current = await this.load(
         manager,
         request,
@@ -708,58 +681,107 @@ export class TrackedEpisodeFrameQuery {
         identity.source,
         true,
       );
-      if (
-        current.actor.userId !== snapshot.actor.userId ||
-        current.actor.sessionId !== snapshot.actor.sessionId
-      )
-        denied();
-      if (
-        current.reference.sha256 !== snapshot.reference.sha256 ||
-        computeCanonicalPayloadHash(current.subject) !==
-          computeCanonicalPayloadHash(snapshot.subject)
-      )
-        conflict('Tracked evidence changed');
-      const head = await manager.getRepository(ObservationIdentityResolutionEntity).findOneBy({
-        siteId: identity.siteId,
-        eventId: identity.source.eventId,
-        personObservationIndex: identity.source.personObservationIndex,
-      });
-      if (head?.currentDecisionId) return { state: 'HUMAN_REVIEWED' };
-      if (signal.aborted || matched.state !== 'CANDIDATE_REFERENCE') return unavailable;
-      const profile = await new SafetyFaceProfileMetadataReader().findCurrentForSafety(
-        manager,
-        identity.siteId,
-        {
-          profileReferenceHash: matched.profileReferenceHash,
-          profileRevision: matched.profileRevision,
-          modelVersion: matched.modelVersion,
-        },
-        true,
-        purpose,
+      if (await episodeHasHumanIdentity(manager, identity.siteId, identity.episodeId))
+        return { state: 'HUMAN_REVIEWED' };
+      const purpose =
+        current.alertType === 'PPE_VIOLATION'
+          ? 'SAFETY_MF05'
+          : current.alertType === 'RESTRICTED_ZONE_INTRUSION'
+            ? 'SAFETY_MF06'
+            : null;
+      if (!purpose) return { state: 'UNAVAILABLE' };
+      const values = await readCachedSafetyFace(manager, identity.siteId, [identity.episodeId]);
+      return (
+        values.get(identity.episodeId)?.find((v) => v.purpose === purpose) ?? {
+          state: 'UNAVAILABLE',
+        }
       );
-      if (profile.state !== 'ELIGIBLE_METADATA') return unavailable;
-      const worker = await this.workers!.findForReview(
-        manager,
-        identity.siteId,
-        profile.workerId,
-        false,
-      );
-      if (
-        !worker ||
-        !worker.isActive ||
-        worker.siteId !== identity.siteId ||
-        worker.id !== profile.workerId
-      )
-        return unavailable;
-      return {
-        state: 'SUGGESTED',
-        purpose,
-        worker,
-        scoreBand: matched.scoreBand,
-        identityEstablished: false,
-        authorityEstablished: false,
-      };
     });
+  }
+
+  /** Internal worker boundary: caller authenticates the current camera generation before use. */
+  async automaticFaceSource(
+    manager: EntityManager,
+    siteId: string,
+    episodeId: string,
+    purpose: SafetyFacePurpose,
+    expected?: Source,
+  ) {
+    const e = await this.episode(manager, siteId, episodeId);
+    if (await episodeHasHumanIdentity(manager, siteId, episodeId))
+      return { state: 'HUMAN_REVIEWED' as const };
+    const [row] = await manager.query<Mapping[]>(
+      `SELECT ${mappingColumns} FROM safety_alert a
+      JOIN alert_detection_mapping m ON m.alert_id=a.id JOIN ai_observation_event r ON r.event_id=m.event_id
+      WHERE a.episode_id=$1 AND a.site_id=$2 AND a.alert_type=$3
+        AND ($4::uuid IS NULL OR (a.id=$4 AND r.event_id=$5 AND m.person_observation_index=$6))
+        AND EXISTS(SELECT 1 FROM jsonb_array_elements(r.raw_payload->'evidence') item WHERE item->>'kind'='FRAME')
+      ORDER BY r.tracking_source_sequence DESC,r.tracking_part_index,r.event_id,a.id LIMIT 1`,
+      [
+        episodeId,
+        siteId,
+        purpose === 'SAFETY_MF05' ? 'PPE_VIOLATION' : 'RESTRICTED_ZONE_INTRUSION',
+        expected?.alertId ?? null,
+        expected?.eventId ?? null,
+        expected?.personObservationIndex ?? null,
+      ],
+    );
+    if (!row) return { state: 'UNAVAILABLE' as const };
+    const selected = await this.qualify(manager, e, row);
+    const descriptor = expected
+      ? selected.frames.find((f) => f.evidenceIndex === expected.evidenceIndex)
+      : selected.frames[0];
+    if (!descriptor) return { state: 'UNAVAILABLE' as const };
+    const item = selected.raw.evidence[descriptor.evidenceIndex]!;
+    const subject = projectObservationSubjectRef({
+      eventId: row.eventId,
+      personObservationIndex: row.personIndex,
+      payloadHash: row.payloadHash,
+      cameraId: e.cameraId,
+      cameraExternalId: selected.raw.cameraExternalId,
+      streamSessionId: row.sessionId,
+      capturedAt: selected.raw.capturedAt,
+      trackId: selected.person.trackId,
+      personBoundingBox: 'boundingBox' in selected.person ? selected.person.boundingBox : undefined,
+    });
+    if (!subject || !selectObservationSubject(selected.raw, row.personIndex).eligible)
+      return { state: 'UNAVAILABLE' as const };
+    const reference: Mf06FrameReference = {
+      eventId: row.eventId,
+      streamSessionId: row.sessionId,
+      payloadHash: row.payloadHash,
+      sequenceNumber: row.sequence,
+      framePartition: { ...selected.raw.framePartition },
+      frameDimensions: { ...selected.raw.frameDimensions },
+      uri: item.uri,
+      sha256: item.sha256,
+    };
+    return {
+      state: 'READY' as const,
+      subject,
+      reference,
+      source: {
+        alertId: row.alertId,
+        eventId: row.eventId,
+        personObservationIndex: row.personIndex,
+        evidenceIndex: descriptor.evidenceIndex,
+      },
+    };
+  }
+  async prepareAutomaticFace(
+    siteId: string,
+    episodeId: string,
+    purpose: SafetyFacePurpose,
+    signal: AbortSignal,
+  ) {
+    const selected = await this.db.transaction('REPEATABLE READ', (manager) =>
+      this.automaticFaceSource(manager, siteId, episodeId, purpose),
+    );
+    if (selected.state !== 'READY') return selected;
+    const crop = await this.subjectReader(this.root, selected.reference, selected.subject, signal);
+    if (!crop || signal.aborted || crop.frameSha256 !== selected.reference.sha256)
+      return { state: 'UNAVAILABLE' as const };
+    return { ...selected, crop };
   }
   async read(
     request: AuthenticatedRequest,

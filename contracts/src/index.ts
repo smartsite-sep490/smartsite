@@ -1,5 +1,6 @@
 export const CONTRACTS_VERSION = '1.0.0';
 export * from './worker-event-delivery.js';
+export * from './safety-face-worker.js';
 export * from './camera-ppe-policy.js';
 export { PPE_ITEMS, PPE_FAMILY_CATALOG } from './ppe-items.js';
 export type { PpeItem, PpeFamily } from './ppe-items.js';

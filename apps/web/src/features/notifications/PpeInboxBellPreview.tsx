@@ -8,6 +8,7 @@ import {
 import { uiLocale } from '../../i18n';
 import { translate as tr } from '../../i18n';
 import { IconAlertTriangle, IconClock, IconHardHat } from '../../components/icons';
+import { FrameCachedFaceSuggestionsSummary } from '../../components/safety-episodes/TrackedFaceSuggestionBadge';
 import type { usePpeFrameInboxPreview } from './usePpeFrameInboxPreview';
 
 const inboxHref = '/incidents?tab=ppe-frames';
@@ -175,6 +176,11 @@ export function PpeInboxBellPreview({
                           </span>
                         )}
                       </div>
+                      <FrameCachedFaceSuggestionsSummary
+                        cases={cases}
+                        siteId={siteId}
+                        testId="bell-frame-face-suggestions"
+                      />
                     </div>
                   </Link>
                 </li>
