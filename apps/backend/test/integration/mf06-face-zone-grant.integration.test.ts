@@ -156,6 +156,8 @@ let mf05OnlyWorker: SeededWorker;
 let crossSiteWorker: SeededWorker;
 let revocableConsentWorker: SeededWorker;
 let revocableProfileWorker: SeededWorker;
+let v1OnlyConsentWorker: SeededWorker;
+let supersededV2ToV1Worker: SeededWorker;
 let frameBytes: Buffer;
 let frameSha256: string;
 
@@ -167,6 +169,11 @@ async function seedWorkerWithProfile(options: {
   grantAllow?: boolean;
   grantDeny?: boolean;
   consentPurpose?: 'SAFETY_MF06' | 'SAFETY_MF05' | null;
+  consentVersion?: string;
+  extraConsentPurposes?: readonly {
+    purpose: 'SAFETY_MF06' | 'SAFETY_MF05';
+    consentVersion: string;
+  }[];
 }): Promise<SeededWorker> {
   const workerId = randomUUID();
   const profileId = randomUUID();
@@ -231,12 +238,29 @@ async function seedWorkerWithProfile(options: {
     consentId = randomUUID();
     await db.query(
       `INSERT INTO safety_face_consent(id,profile_id,profile_revision,purpose,consent_version,consent_method,consented_at,source_record_id,source_record_hash,recorded_by_user_id)
-       VALUES($1,$2,$3,$4,'synthetic-consent-v1','SUPERVISED_WORKER_CONFIRMATION',statement_timestamp(),$5,$6,$7)`,
+       VALUES($1,$2,$3,$4,$5,'SUPERVISED_WORKER_CONFIRMATION',statement_timestamp(),$6,$7,$8)`,
       [
         consentId,
         profileId,
         profileRevision,
         options.consentPurpose,
+        options.consentVersion ?? 'safety-face-ppe-zone-v2',
+        randomUUID(),
+        'd'.repeat(64),
+        actorId,
+      ],
+    );
+  }
+  for (const extra of options.extraConsentPurposes ?? []) {
+    await db.query(
+      `INSERT INTO safety_face_consent(id,profile_id,profile_revision,purpose,consent_version,consent_method,consented_at,source_record_id,source_record_hash,recorded_by_user_id)
+       VALUES($1,$2,$3,$4,$5,'SUPERVISED_WORKER_CONFIRMATION',statement_timestamp(),$6,$7,$8)`,
+      [
+        randomUUID(),
+        profileId,
+        profileRevision,
+        extra.purpose,
+        extra.consentVersion,
         randomUUID(),
         'd'.repeat(64),
         actorId,
@@ -539,6 +563,25 @@ before(async () => {
     contractorPermissionId,
     grantAllow: true,
     consentPurpose: 'SAFETY_MF06',
+  });
+  v1OnlyConsentWorker = await seedWorkerWithProfile({
+    targetSiteId: siteId,
+    contractorId,
+    participationId,
+    contractorPermissionId,
+    grantAllow: true,
+    consentPurpose: 'SAFETY_MF06',
+    consentVersion: 'safety-face-ppe-zone-v1',
+    extraConsentPurposes: [{ purpose: 'SAFETY_MF05', consentVersion: 'safety-face-ppe-zone-v1' }],
+  });
+  supersededV2ToV1Worker = await seedWorkerWithProfile({
+    targetSiteId: siteId,
+    contractorId,
+    participationId,
+    contractorPermissionId,
+    grantAllow: true,
+    consentPurpose: 'SAFETY_MF06',
+    consentVersion: 'safety-face-ppe-zone-v2',
   });
 
   const [registry] = await db.query<Array<{ hash: string }>>(
@@ -1294,7 +1337,7 @@ test('7. sealed v1.8.0 tracked frame + v2.1.0 policy end-to-end: ALLOWED/UNKNOWN
       const profileRevision = revRows[0]!.safety_revision;
       await tdb.query(
         `INSERT INTO safety_face_consent(id,profile_id,profile_revision,purpose,consent_version,consent_method,consented_at,source_record_id,source_record_hash,recorded_by_user_id)
-         VALUES($1,$2,$3,'SAFETY_MF06','synthetic-consent-v1','SUPERVISED_WORKER_CONFIRMATION',statement_timestamp(),$4,$5,$6)`,
+         VALUES($1,$2,$3,'SAFETY_MF06','safety-face-ppe-zone-v2','SUPERVISED_WORKER_CONFIRMATION',statement_timestamp(),$4,$5,$6)`,
         [randomUUID(), profileId, profileRevision, randomUUID(), 'd'.repeat(64), admin.id],
       );
       return { workerId, profileReferenceHash, profileRevision };
@@ -1760,7 +1803,7 @@ test('8. all canonical LIVE tracked wire versions (1.5.0-1.8.0) attach sealed ad
       const profileRevision = revRows[0]!.safety_revision;
       await wdb.query(
         `INSERT INTO safety_face_consent(id,profile_id,profile_revision,purpose,consent_version,consent_method,consented_at,source_record_id,source_record_hash,recorded_by_user_id)
-         VALUES($1,$2,$3,'SAFETY_MF06','synthetic-consent-v1','SUPERVISED_WORKER_CONFIRMATION',statement_timestamp(),$4,$5,$6)`,
+         VALUES($1,$2,$3,'SAFETY_MF06','safety-face-ppe-zone-v2','SUPERVISED_WORKER_CONFIRMATION',statement_timestamp(),$4,$5,$6)`,
         [randomUUID(), profileId, profileRevision, randomUUID(), 'd'.repeat(64), actorUserId],
       );
 
@@ -1964,5 +2007,167 @@ test('8. all canonical LIVE tracked wire versions (1.5.0-1.8.0) attach sealed ad
   } finally {
     if (wireMigrationSource?.isInitialized) await wireMigrationSource.destroy();
     await wireOwned.dispose();
+  }
+});
+
+test('9. legacy v1 consent is excluded from MF06 Zone authorization at all 3 gates, superseding v2 with v1 cannot resurrect v2, and v1 suggestions/MF05 remain preserved', async () => {
+  const signal = new AbortController().signal;
+  const candidateReader = new SafetyFaceCandidateReader(db);
+  const profileReader = new SafetyFaceProfileMetadataReader();
+
+  // Gate 1: MF06 Zone authorization candidate selection strictly excludes v1-only worker
+  const authCandidates = await candidateReader.readForSafety(
+    siteId,
+    MODEL_VERSION,
+    signal,
+    'SAFETY_MF06',
+    'safety-face-ppe-zone-v2',
+  );
+  assert.equal(authCandidates.status, 'AVAILABLE');
+  if (authCandidates.status !== 'AVAILABLE') return;
+  assert.equal(
+    authCandidates.candidates.some(
+      (c) => c.profileReferenceHash === v1OnlyConsentWorker.profileReferenceHash,
+    ),
+    false,
+    'v1-only worker must NOT be in MF06 Zone authorization candidates',
+  );
+  assert.equal(
+    authCandidates.candidates.some(
+      (c) => c.profileReferenceHash === supersededV2ToV1Worker.profileReferenceHash,
+    ),
+    true,
+    'v2 worker must initially be in MF06 Zone authorization candidates',
+  );
+
+  // Preserved suggestion & MF05 paths (no requiredConsentVersion) MUST still include v1 worker
+  for (const purpose of ['SAFETY_MF06', 'SAFETY_MF05'] as const) {
+    const suggestionCandidates = await candidateReader.readForSafety(
+      siteId,
+      MODEL_VERSION,
+      signal,
+      purpose,
+    );
+    assert.equal(suggestionCandidates.status, 'AVAILABLE');
+    if (suggestionCandidates.status !== 'AVAILABLE') return;
+    assert.equal(
+      suggestionCandidates.candidates.some(
+        (c) => c.profileReferenceHash === v1OnlyConsentWorker.profileReferenceHash,
+      ),
+      true,
+      `v1 worker must remain eligible for ${purpose} name suggestions`,
+    );
+  }
+  const v1SuggestionLookup = await db.transaction('SERIALIZABLE', (manager) =>
+    profileReader.findCurrentForSafety(
+      manager,
+      siteId,
+      {
+        profileReferenceHash: v1OnlyConsentWorker.profileReferenceHash,
+        profileRevision: v1OnlyConsentWorker.profileRevision,
+        modelVersion: MODEL_VERSION,
+      },
+      true,
+      'SAFETY_MF06',
+    ),
+  );
+  assert.equal(v1SuggestionLookup.state, 'ELIGIBLE_METADATA');
+
+  // Gates 2 & 3: even if a synthetic/replayed resolver references v1OnlyConsentWorker directly,
+  // provisional lookup AND final SERIALIZABLE candidateMetadata MUST fail closed with null-worker archive
+  {
+    const { claim } = await enqueueZoneEntryClaim(regionAuthId);
+    const work = new Mf06ZoneEntryAssessmentWorkPort(
+      db,
+      new Mf06ClaimContextReader(db),
+      new MainQualifiedAuthorityReader(db, release, config),
+      makeSyntheticFacePrep(v1OnlyConsentWorker, 'SYNTHETIC_TEST'),
+      new Mf06CandidateMetadataService(profileReader, 'SYNTHETIC_TEST'),
+      new Mf06AssessmentStore(db),
+    );
+    const prepared = await work.prepare(claim, signal);
+    const result = await db.transaction('SERIALIZABLE', (manager) =>
+      work.finalize(manager, claim, prepared, signal),
+    );
+    assert.equal(result.state, 'RECORDED');
+    if (result.state !== 'RECORDED') return;
+    assert.equal(result.assessment.outcome, 'UNAVAILABLE');
+    assert.equal(result.assessment.reasonCode, 'PROFILE_REVOKED');
+    assert.equal(result.assessment.workerId, null);
+    assert.equal(result.assessment.authorityArtifact?.payload.context.workerId, null);
+  }
+
+  // Latest-consent non-resurrection: superseding v2 with a newer v1 consent row on the SAME profile revision
+  // must immediately disqualify the worker from MF06 Zone authorization (cannot fall back to earlier v2)
+  {
+    const { claim: beforeClaim } = await enqueueZoneEntryClaim(regionAuthId);
+    const workBefore = new Mf06ZoneEntryAssessmentWorkPort(
+      db,
+      new Mf06ClaimContextReader(db),
+      new MainQualifiedAuthorityReader(db, release, config),
+      makeSyntheticFacePrep(supersededV2ToV1Worker, 'SYNTHETIC_TEST'),
+      new Mf06CandidateMetadataService(profileReader, 'SYNTHETIC_TEST'),
+      new Mf06AssessmentStore(db),
+    );
+    const preparedBefore = await workBefore.prepare(beforeClaim, signal);
+    const resBefore = await db.transaction('SERIALIZABLE', (manager) =>
+      workBefore.finalize(manager, beforeClaim, preparedBefore, signal),
+    );
+    assert.equal(resBefore.state, 'RECORDED');
+    if (resBefore.state !== 'RECORDED') return;
+    assert.equal(resBefore.assessment.outcome, 'ALLOWED');
+    assert.equal(resBefore.assessment.workerId, supersededV2ToV1Worker.workerId);
+
+    // Append a newer v1 consent row on the same profile_revision after prepare() (also tests TOCTOU!)
+    const { claim: toctouClaim } = await enqueueZoneEntryClaim(regionAuthId);
+    const workAfter = new Mf06ZoneEntryAssessmentWorkPort(
+      db,
+      new Mf06ClaimContextReader(db),
+      new MainQualifiedAuthorityReader(db, release, config),
+      makeSyntheticFacePrep(supersededV2ToV1Worker, 'SYNTHETIC_TEST'),
+      new Mf06CandidateMetadataService(profileReader, 'SYNTHETIC_TEST'),
+      new Mf06AssessmentStore(db),
+    );
+    const preparedToctou = await workAfter.prepare(toctouClaim, signal);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    await db.query(
+      `INSERT INTO safety_face_consent(id,profile_id,profile_revision,purpose,consent_version,consent_method,consented_at,source_record_id,source_record_hash,recorded_by_user_id)
+       VALUES($1,$2,$3,'SAFETY_MF06','safety-face-ppe-zone-v1','SUPERVISED_WORKER_CONFIRMATION',statement_timestamp(),$4,$5,$6)`,
+      [
+        randomUUID(),
+        supersededV2ToV1Worker.profileId,
+        supersededV2ToV1Worker.profileRevision,
+        randomUUID(),
+        'e'.repeat(64),
+        actorId,
+      ],
+    );
+    const resAfter = await db.transaction('SERIALIZABLE', (manager) =>
+      workAfter.finalize(manager, toctouClaim, preparedToctou, signal),
+    );
+    assert.equal(resAfter.state, 'RECORDED');
+    if (resAfter.state !== 'RECORDED') return;
+    assert.equal(resAfter.assessment.outcome, 'UNAVAILABLE');
+    assert.equal(resAfter.assessment.reasonCode, 'PROFILE_REVOKED');
+    assert.equal(resAfter.assessment.workerId, null);
+    assert.equal(resAfter.assessment.authorityArtifact?.payload.context.workerId, null);
+
+    // Candidate reader must also now exclude supersededV2ToV1Worker for MF06 auth
+    const authAfter = await candidateReader.readForSafety(
+      siteId,
+      MODEL_VERSION,
+      signal,
+      'SAFETY_MF06',
+      'safety-face-ppe-zone-v2',
+    );
+    assert.equal(authAfter.status, 'AVAILABLE');
+    if (authAfter.status !== 'AVAILABLE') return;
+    assert.equal(
+      authAfter.candidates.some(
+        (c) => c.profileReferenceHash === supersededV2ToV1Worker.profileReferenceHash,
+      ),
+      false,
+      'newer v1 consent must prevent resurrecting earlier v2 consent',
+    );
   }
 });

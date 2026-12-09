@@ -39,6 +39,7 @@ import {
   SafetyFaceProfileMetadataReader,
   type SafetyFaceProfileReference,
 } from '../../workforce/safety-face-profile.reader.js';
+import { MF06_ZONE_AUTHORIZATION_CONSENT_VERSION } from '../../workforce/safety-face-query-scope.js';
 import { inspectSafetyFaceResponse } from './safety-identity-resolver.port.js';
 import type {
   Mf06ClaimContextLookup,
@@ -801,6 +802,8 @@ export class Mf06ZoneEntryAssessmentWorkPort implements Mf06AssessmentWorkPort {
           siteId,
           reference,
           false,
+          'SAFETY_MF06',
+          MF06_ZONE_AUTHORIZATION_CONSENT_VERSION,
         );
         if (
           lookup.state !== 'ELIGIBLE_METADATA' ||

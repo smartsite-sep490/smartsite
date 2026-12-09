@@ -275,11 +275,20 @@ function createFakeProfileReader(
     siteId: string,
     reference: SafetyFaceProfileReference,
     lockForFinalization: boolean,
+    purpose?: string,
+    requiredConsentVersion?: string,
   ) => void,
 ): Mf06CandidateProfileReader {
   return {
-    findCurrentForSafety: async (manager, siteId, reference, lockForFinalization) => {
-      onLookup?.(manager, siteId, reference, lockForFinalization);
+    findCurrentForSafety: async (
+      manager,
+      siteId,
+      reference,
+      lockForFinalization,
+      purpose,
+      requiredConsentVersion,
+    ) => {
+      onLookup?.(manager, siteId, reference, lockForFinalization, purpose, requiredConsentVersion);
       return lookupResult;
     },
   };
@@ -838,13 +847,20 @@ test('14. forwards exact lookup parameters to profile reader with finalization l
   let recordedSiteId: string | undefined;
   let recordedRef: SafetyFaceProfileReference | undefined;
   let recordedLock: boolean | undefined;
+  let recordedPurpose: string | undefined;
+  let recordedRequiredConsentVersion: string | undefined;
 
-  const mockProfiles = createFakeProfileReader(f.profileLookup, (m, site, ref, lock) => {
-    recordedManager = m;
-    recordedSiteId = site;
-    recordedRef = ref;
-    recordedLock = lock;
-  });
+  const mockProfiles = createFakeProfileReader(
+    f.profileLookup,
+    (m, site, ref, lock, purpose, requiredConsentVersion) => {
+      recordedManager = m;
+      recordedSiteId = site;
+      recordedRef = ref;
+      recordedLock = lock;
+      recordedPurpose = purpose;
+      recordedRequiredConsentVersion = requiredConsentVersion;
+    },
+  );
 
   const service = new Mf06CandidateMetadataService(mockProfiles, 'SYNTHETIC_TEST');
   await service.revalidate(manager, f.siteId, f.requestId, f.prepared, f.crop, f.response);
@@ -855,6 +871,8 @@ test('14. forwards exact lookup parameters to profile reader with finalization l
   assert.equal(recordedRef?.profileRevision, f.response.profileRevision);
   assert.equal(recordedRef?.modelVersion, f.prepared.invocation.modelVersion);
   assert.equal(recordedLock, true);
+  assert.equal(recordedPurpose, 'SAFETY_MF06');
+  assert.equal(recordedRequiredConsentVersion, 'safety-face-ppe-zone-v2');
 });
 
 test('15. transient database failures during transaction or profile read propagate untouched', async () => {

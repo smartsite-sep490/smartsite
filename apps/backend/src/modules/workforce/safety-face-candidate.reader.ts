@@ -5,6 +5,7 @@ import type { SafetyFaceCandidateTemplate } from '../safety/assessments/safety-i
 import {
   getSafetyFaceTables,
   isSafetyFacePurpose,
+  isValidSafetyConsentVersion,
   type SafetyFacePurpose,
 } from './safety-face-query-scope.js';
 
@@ -54,6 +55,7 @@ export class SafetyFaceCandidateReader {
     modelVersion: string,
     signal: AbortSignal,
     purpose: SafetyFacePurpose = 'SAFETY_MF06',
+    requiredConsentVersion?: string,
   ): Promise<SafetyFaceCandidateLookup> {
     if (!(signal instanceof AbortSignal)) {
       return unavailable('INVALID_SCOPE');
@@ -64,7 +66,8 @@ export class SafetyFaceCandidateReader {
     if (
       !siteIdSchema.safeParse(siteId).success ||
       !modelVersionSchema.safeParse(modelVersion).success ||
-      !isSafetyFacePurpose(purpose)
+      !isSafetyFacePurpose(purpose) ||
+      (requiredConsentVersion !== undefined && !isValidSafetyConsentVersion(requiredConsentVersion))
     ) {
       return unavailable('INVALID_SCOPE');
     }
@@ -120,6 +123,7 @@ export class SafetyFaceCandidateReader {
             AND c.consent_method = 'SUPERVISED_WORKER_CONFIRMATION'
             AND c.consented_at <= statement_timestamp()
             AND c.recorded_at <= statement_timestamp()
+            ${requiredConsentVersion !== undefined ? 'AND c.consent_version = $4' : ''}
             AND NOT EXISTS (
               SELECT 1
               FROM ${revocationTable} r
@@ -128,7 +132,9 @@ export class SafetyFaceCandidateReader {
           ORDER BY p.id ASC
           LIMIT 33
           `,
-          [normalizedSiteId, modelVersion, purpose],
+          requiredConsentVersion !== undefined
+            ? [normalizedSiteId, modelVersion, purpose, requiredConsentVersion]
+            : [normalizedSiteId, modelVersion, purpose],
         );
 
         if (signal.aborted) return unavailable('ABORTED');

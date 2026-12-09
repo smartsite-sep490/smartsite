@@ -61,7 +61,7 @@ it.each([false, true])(
         id: 'session-1',
         workerId: 'worker-1',
         consentToken: 'c'.repeat(64),
-        consentVersion: 'v1.0-2026',
+        consentVersion: 'v2.0-2026',
         status: 'PENDING',
         acceptedSampleCount: 0,
         startedAt: '2026-12-09T00:00:00.000Z',
@@ -95,11 +95,17 @@ it.each([false, true])(
       /PPE monitoring identity suggestion/i,
     ) as HTMLInputElement;
     const zoneCheckbox = screen.getByLabelText(
-      /Restricted Zone identity suggestion/i,
+      /Restricted Zone permission verification & identity suggestion/i,
     ) as HTMLInputElement;
     expect(ppeCheckbox.checked).toBe(false);
     expect(zoneCheckbox.checked).toBe(false);
     expect(screen.getByText(/exclusively at designated gate control checkpoints/i)).toBeTruthy();
+    expect(
+      screen.getByText(
+        /compare my face-identified Worker profile against configured Zone permissions/i,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/never makes an automatic access or violation decision/i)).toBeNull();
 
     const begin = screen.getByRole('button', { name: /Begin Guided Face Captures/ });
     expect((begin as HTMLButtonElement).disabled).toBe(true);
@@ -110,7 +116,7 @@ it.each([false, true])(
     await waitFor(() => expect((begin as HTMLButtonElement).disabled).toBe(false));
     await user.click(begin);
     await waitFor(() => expect(confirm).toHaveBeenCalledWith('session-1', 'c'.repeat(64), []));
-    expect(start).toHaveBeenCalledWith('synthetic-token', 'worker-1', 'v1.0-2026');
+    expect(start).toHaveBeenCalledWith('synthetic-token', 'worker-1', 'v2.0-2026');
     expect(quality).not.toHaveBeenCalled();
     cache.clear();
   },
@@ -131,9 +137,10 @@ describe('optional safety monitoring face consent scopes (EN/VI)', () => {
       label: 'Restricted Zone only (SAFETY_MF06)',
       clicks: ['zone'] as const,
       expectedPurposes: ['SAFETY_MF06'],
-      enScopePattern: /designated gate checkpoints plus optional restricted-zone monitoring/i,
+      enScopePattern:
+        /designated gate checkpoints plus optional restricted-zone monitoring, where SmartSite compares your face-identified Worker profile against configured Zone permissions/i,
       viScopePattern:
-        /điểm kiểm soát cổng chỉ định và tùy chọn gợi ý danh tính khi giám sát khu vực hạn chế/i,
+        /điểm kiểm soát cổng chỉ định và tùy chọn giám sát khu vực hạn chế, trong đó SmartSite đối chiếu hồ sơ công nhân nhận diện từ khuôn mặt với quyền vào khu vực đã cấu hình/i,
       mustExcludeGateOnlyEn: /exclusively at designated gate control checkpoints/i,
       mustExcludeGateOnlyVi: /chỉ được thực hiện tại các điểm kiểm soát cổng chỉ định/i,
     },
@@ -142,9 +149,9 @@ describe('optional safety monitoring face consent scopes (EN/VI)', () => {
       clicks: ['zone', 'ppe'] as const,
       expectedPurposes: ['SAFETY_MF05', 'SAFETY_MF06'],
       enScopePattern:
-        /designated gate checkpoints plus optional PPE and restricted-zone monitoring/i,
+        /designated gate checkpoints, optional PPE monitoring name suggestions for human review, and optional restricted-zone monitoring where SmartSite compares your face-identified Worker profile against configured Zone permissions/i,
       viScopePattern:
-        /điểm kiểm soát cổng chỉ định cùng tùy chọn gợi ý danh tính cho giám sát PPE và khu vực hạn chế/i,
+        /điểm kiểm soát cổng chỉ định, tùy chọn gợi ý danh tính khi giám sát PPE để nhân sự kiểm tra lại, và tùy chọn giám sát khu vực hạn chế nơi SmartSite đối chiếu hồ sơ công nhân nhận diện từ khuôn mặt với quyền vào khu vực đã cấu hình/i,
       mustExcludeGateOnlyEn: /exclusively at designated gate control checkpoints/i,
       mustExcludeGateOnlyVi: /chỉ được thực hiện tại các điểm kiểm soát cổng chỉ định/i,
     },
@@ -170,7 +177,7 @@ describe('optional safety monitoring face consent scopes (EN/VI)', () => {
           id: `session-${language}`,
           workerId: 'worker-1',
           consentToken: 'd'.repeat(64),
-          consentVersion: 'v1.0-2026',
+          consentVersion: 'v2.0-2026',
           status: 'PENDING',
           acceptedSampleCount: 0,
           startedAt: '2026-12-09T00:00:00.000Z',
@@ -201,8 +208,8 @@ describe('optional safety monitoring face consent scopes (EN/VI)', () => {
         ) as HTMLInputElement;
         const zoneCheckbox = screen.getByLabelText(
           language === 'vi'
-            ? /gợi ý danh tính khi giám sát khu vực hạn chế/i
-            : /Restricted Zone identity suggestion/i,
+            ? /đối chiếu quyền khu vực hạn chế & gợi ý danh tính/i
+            : /Restricted Zone permission verification & identity suggestion/i,
         ) as HTMLInputElement;
 
         expect(ppeCheckbox.checked).toBe(false);
@@ -275,7 +282,7 @@ describe('safety consent selection resets when worker or session changes', () =>
       /PPE monitoring identity suggestion/i,
     ) as HTMLInputElement;
     const zoneCheckbox = screen.getByLabelText(
-      /Restricted Zone identity suggestion/i,
+      /Restricted Zone permission verification & identity suggestion/i,
     ) as HTMLInputElement;
     const personalCheckbox = screen.getByLabelText(
       /Worker confirmation: I am Worker One/,
@@ -307,7 +314,11 @@ describe('safety consent selection resets when worker or session changes', () =>
         (screen.getByLabelText(/PPE monitoring identity suggestion/i) as HTMLInputElement).checked,
       ).toBe(false);
       expect(
-        (screen.getByLabelText(/Restricted Zone identity suggestion/i) as HTMLInputElement).checked,
+        (
+          screen.getByLabelText(
+            /Restricted Zone permission verification & identity suggestion/i,
+          ) as HTMLInputElement
+        ).checked,
       ).toBe(false);
       expect(
         (screen.getByLabelText(/Worker confirmation: I am Worker Two/) as HTMLInputElement).checked,
@@ -377,12 +388,18 @@ describe('safety consent selection resets when worker or session changes', () =>
     await screen.findByLabelText(/Worker confirmation: I am Worker One/);
 
     await user.click(screen.getByLabelText(/PPE monitoring identity suggestion/i));
-    await user.click(screen.getByLabelText(/Restricted Zone identity suggestion/i));
+    await user.click(
+      screen.getByLabelText(/Restricted Zone permission verification & identity suggestion/i),
+    );
     expect(
       (screen.getByLabelText(/PPE monitoring identity suggestion/i) as HTMLInputElement).checked,
     ).toBe(true);
     expect(
-      (screen.getByLabelText(/Restricted Zone identity suggestion/i) as HTMLInputElement).checked,
+      (
+        screen.getByLabelText(
+          /Restricted Zone permission verification & identity suggestion/i,
+        ) as HTMLInputElement
+      ).checked,
     ).toBe(true);
 
     // Switch selected worker in dropdown
@@ -392,17 +409,31 @@ describe('safety consent selection resets when worker or session changes', () =>
       (screen.getByLabelText(/PPE monitoring identity suggestion/i) as HTMLInputElement).checked,
     ).toBe(false);
     expect(
-      (screen.getByLabelText(/Restricted Zone identity suggestion/i) as HTMLInputElement).checked,
+      (
+        screen.getByLabelText(
+          /Restricted Zone permission verification & identity suggestion/i,
+        ) as HTMLInputElement
+      ).checked,
     ).toBe(false);
 
     // Tick again and click New Enrollment Session
-    await user.click(screen.getByLabelText(/Restricted Zone identity suggestion/i));
+    await user.click(
+      screen.getByLabelText(/Restricted Zone permission verification & identity suggestion/i),
+    );
     expect(
-      (screen.getByLabelText(/Restricted Zone identity suggestion/i) as HTMLInputElement).checked,
+      (
+        screen.getByLabelText(
+          /Restricted Zone permission verification & identity suggestion/i,
+        ) as HTMLInputElement
+      ).checked,
     ).toBe(true);
     await user.click(screen.getByRole('button', { name: /New Enrollment Session/i }));
     expect(
-      (screen.getByLabelText(/Restricted Zone identity suggestion/i) as HTMLInputElement).checked,
+      (
+        screen.getByLabelText(
+          /Restricted Zone permission verification & identity suggestion/i,
+        ) as HTMLInputElement
+      ).checked,
     ).toBe(false);
     cache.clear();
   });
@@ -420,7 +451,7 @@ describe('safety consent selection resets when worker or session changes', () =>
         id: 'session-1',
         workerId: 'worker-1',
         consentToken: 'a'.repeat(64),
-        consentVersion: 'v1.0-2026',
+        consentVersion: 'v2.0-2026',
         status: 'PENDING',
         acceptedSampleCount: 0,
         startedAt: '2026-12-09T00:00:00.000Z',
@@ -431,7 +462,7 @@ describe('safety consent selection resets when worker or session changes', () =>
         id: 'session-2',
         workerId: 'worker-1',
         consentToken: 'b'.repeat(64),
-        consentVersion: 'v1.0-2026',
+        consentVersion: 'v2.0-2026',
         status: 'PENDING',
         acceptedSampleCount: 0,
         startedAt: '2026-12-09T00:00:01.000Z',
@@ -490,7 +521,7 @@ describe('safety consent selection resets when worker or session changes', () =>
         id: 'session-1',
         workerId: 'worker-1',
         consentToken: 'a'.repeat(64),
-        consentVersion: 'v1.0-2026',
+        consentVersion: 'v2.0-2026',
         status: 'PENDING',
         acceptedSampleCount: 0,
         startedAt: '2026-12-09T00:00:00.000Z',
@@ -518,7 +549,9 @@ describe('safety consent selection resets when worker or session changes', () =>
       </QueryClientProvider>,
     );
 
-    await user.click(screen.getByLabelText(/Restricted Zone identity suggestion/i));
+    await user.click(
+      screen.getByLabelText(/Restricted Zone permission verification & identity suggestion/i),
+    );
     await user.click(screen.getByLabelText(/Worker confirmation: I am Worker One/));
     const begin = screen.getByRole('button', { name: /Begin Guided Face Captures/ });
     await user.click(begin);
@@ -589,7 +622,9 @@ describe('safety consent selection resets when worker or session changes', () =>
     await screen.findByLabelText(/Worker confirmation: I am Worker One/);
 
     await user.click(screen.getByLabelText(/PPE monitoring identity suggestion/i));
-    await user.click(screen.getByLabelText(/Restricted Zone identity suggestion/i));
+    await user.click(
+      screen.getByLabelText(/Restricted Zone permission verification & identity suggestion/i),
+    );
     expect(
       (screen.getByLabelText(/PPE monitoring identity suggestion/i) as HTMLInputElement).checked,
     ).toBe(true);
@@ -601,7 +636,11 @@ describe('safety consent selection resets when worker or session changes', () =>
       (screen.getByLabelText(/PPE monitoring identity suggestion/i) as HTMLInputElement).checked,
     ).toBe(false);
     expect(
-      (screen.getByLabelText(/Restricted Zone identity suggestion/i) as HTMLInputElement).checked,
+      (
+        screen.getByLabelText(
+          /Restricted Zone permission verification & identity suggestion/i,
+        ) as HTMLInputElement
+      ).checked,
     ).toBe(false);
 
     // Tick again and change siteId

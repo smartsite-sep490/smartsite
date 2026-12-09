@@ -24,6 +24,10 @@ import type {
   SafetyFaceProfileLookup,
   SafetyFaceProfileReference,
 } from '../../workforce/safety-face-profile.reader.js';
+import {
+  MF06_ZONE_AUTHORIZATION_CONSENT_VERSION,
+  type SafetyFacePurpose,
+} from '../../workforce/safety-face-query-scope.js';
 import type { SafetySubjectCrop } from '../identity/safety-subject-cropper.js';
 
 export type Mf06CandidateMetadataResult =
@@ -60,6 +64,8 @@ export interface Mf06CandidateProfileReader {
     siteId: string,
     reference: SafetyFaceProfileReference,
     lockForFinalization: boolean,
+    purpose?: SafetyFacePurpose,
+    requiredConsentVersion?: string,
   ): Promise<SafetyFaceProfileLookup>;
 }
 
@@ -213,6 +219,8 @@ export class Mf06CandidateMetadataService {
           modelVersion: invocation.modelVersion,
         },
         true,
+        'SAFETY_MF06',
+        MF06_ZONE_AUTHORIZATION_CONSENT_VERSION,
       );
       optionalUnavailable = lookup?.state === 'UNAVAILABLE';
       metadata = profileSchema.safeParse(lookup);

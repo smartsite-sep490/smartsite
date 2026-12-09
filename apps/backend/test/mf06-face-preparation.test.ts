@@ -200,10 +200,12 @@ test('1. matched v1.3 context reads real disk frame crop, passes defensive copie
       },
     },
     {
-      async readForSafety(siteId, modelVersion, signal) {
+      async readForSafety(siteId, modelVersion, signal, purpose, requiredConsentVersion) {
         assert.equal(siteId, SITE_ID);
         assert.equal(modelVersion, MODEL_VERSION);
         assert.equal(signal.aborted, false);
+        assert.equal(purpose, 'SAFETY_MF06');
+        assert.equal(requiredConsentVersion, 'safety-face-ppe-zone-v2');
         return { status: 'AVAILABLE', candidates };
       },
     },
