@@ -10,6 +10,30 @@ copying the exact manifest and source bytes into `/app/reviewed-manifest.json` a
 `/app/reviewed-source`. A missing, changed, synthetic or incomplete artifact fails
 the build. The runtime's checks stay enabled.
 
+## Enrollment URL and MF06 identity configuration replacement proposal
+
+PR #486 proposes immutable source
+`8cec468fc92b74b2c84f5789c08d8b15cee9b3df`. The shared enrollment URL no longer
+implicitly enables MF06 Face identity; `MF06_FACE_MODEL_VERSION` explicitly opts
+in. Configured Face identity retains HTTPS, local evidence-root and service-token
+validation. Without a Face model, MF06 retains unavailable identity results and
+does not grant access on missing identity.
+
+Only the source/runtime pairs for `mf06-worker-environment` and
+`mf06-assessment-worker-runtime.service` change. All other 419 source pins, 287
+runtime pins, 78 contract runtime pins, 175 inventoried writer bodies in 55 files,
+source registry and historical source-index metadata remain unchanged. Local
+Windows compilation reproduced the replacement bytes; Linux CI must independently
+verify the entire inventory, migrations, integration tests and container smoke.
+Local Docker reproduction was unavailable because Docker Desktop failed startup.
+
+This is a proposed replacement inventory. The `releaseReview` metadata records
+Linux reproduction and human artifact approval as pending; earlier review hashes
+are not presented as evidence for this candidate. Passing packaging checks does
+not grant operational approval. Human release review remains required before
+merge, followed by the canonical epoch rollover with the actual previous epoch
+before deployment. No Cloud Run settings, runtime guards or CI checks are changed.
+
 ## Browser camera shape-recovery replacement proposal
 
 PR #479 proposes the inventory for immutable source

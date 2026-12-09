@@ -188,6 +188,19 @@ test('production worker checks the release after database readiness passes', asy
   }
 });
 
+test('runtime schedules MF06 work with an enrollment URL and no MF06 face model', async () => {
+  const release = await syntheticRelease();
+  release.config.set('SMARTSITE_AI_IDENTITY_URL', 'https://identity.example.invalid');
+  const db = idleDatabase();
+  const runtime = new Mf06AssessmentWorkerRuntime(db.db, release.config);
+  try {
+    await runtime.onModuleInit();
+    await waitFor(() => db.count() >= 1);
+  } finally {
+    await runtime.onModuleDestroy();
+  }
+});
+
 function idleDatabase(
   beforeClaim: () => Promise<void> = async () => {},
   query: (sql: string, parameters?: unknown[]) => Promise<unknown[]> = async () => [],

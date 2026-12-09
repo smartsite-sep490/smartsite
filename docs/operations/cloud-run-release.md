@@ -25,6 +25,31 @@ Concurrent health checks share a 500 ms release snapshot. Migration checks share
 a 1 second snapshot. The worker always reads the current epoch freshly before
 claiming work; successful epoch admission is never cached for that path.
 
+## Preconfigure the enrollment and verification AI URL
+
+Set `SMARTSITE_AI_IDENTITY_URL=https://ai.smartsite.fun` in Cloud Run to use a
+fixed AI tunnel hostname for face enrollment and verification. The AI process and
+tunnel may be offline during Backend startup. Face requests fail closed as
+unavailable until the AI service, matching service token and face model are ready.
+
+This URL alone does not enable face identity in the MF06 assessment worker.
+Keep `MF06_WORKER_ENABLED=true` for ordinary MF06 processing. Leave
+`MF06_FACE_MODEL_VERSION` unset until MF06 face identity is actually configured;
+the worker retains its existing unavailable-identity behavior for requests that
+require identity and does not call the face resolver.
+
+Setting `MF06_FACE_MODEL_VERSION` explicitly enables MF06 face identity and
+requires the shared HTTPS URL, `EVIDENCE_LOCAL_ROOT` and service token. The model
+version must match the running AI model. The evidence path must contain the actual
+evidence files accessible to the Backend; a path on another computer or an R2
+bucket name is not a local evidence directory. Do not add a placeholder path to
+make configuration validation pass.
+
+Changes to the pinned configuration/runtime files still require the reviewed
+replacement inventory and canonical release procedure described in
+[Backend reviewed release artifacts](../../infra/releases/README.md). Local tests
+do not approve a new release or change the production image.
+
 ## When a candidate is held
 
 Container liveness can remain 200 while release readiness is 503. Google marking
