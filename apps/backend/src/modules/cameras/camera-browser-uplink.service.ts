@@ -21,6 +21,7 @@ import {
   type BrowserCameraUplinkStartResponse,
   type BrowserCameraUplinkStatusResponse,
   type BrowserCameraUplinkStopResponse,
+  type BrowserCameraUplinkUnsupportedReason,
 } from '@smartsite/contracts/browser-camera-uplink';
 import { decodeConfigurationJpeg } from '@smartsite/contracts/camera-configuration-image';
 import type { BackendEnvironment } from '../../config/environment.js';
@@ -307,44 +308,41 @@ export class CameraBrowserUplinkService implements OnModuleDestroy {
     token: string,
     requestedSite: string,
     requestedCamera: string,
+    options?: { includeUnsupportedReason?: boolean },
   ): Promise<BrowserCameraUplinkStatusResponse> {
     const siteId = uuid(requestedSite).toLowerCase();
     const cameraId = uuid(requestedCamera).toLowerCase();
     const { userId, sessionId } = await this.authorize(token, siteId, false);
     const camera = await this.requireScopedCamera(siteId, cameraId, false);
+    const includeReason = options?.includeUnsupportedReason === true;
+    const unsupportedStatus = (
+      reason: BrowserCameraUplinkUnsupportedReason,
+    ): BrowserCameraUplinkStatusResponse => ({
+      schemaVersion: BROWSER_CAMERA_UPLINK_SCHEMA_VERSION,
+      supported: false,
+      ...(includeReason ? { unsupportedReason: reason } : {}),
+      siteId,
+      cameraId,
+      state: 'IDLE',
+      activeLeaseId: null,
+      ownedByCurrentUser: false,
+      lastSequence: null,
+      lastFrameCapturedAt: null,
+      leaseExpiresAt: null,
+      width: null,
+      height: null,
+    });
 
-    if (!this.isEnabled() || this.hasStaticPreviewSource(camera.externalId)) {
-      return {
-        schemaVersion: BROWSER_CAMERA_UPLINK_SCHEMA_VERSION,
-        supported: false,
-        siteId,
-        cameraId,
-        state: 'IDLE',
-        activeLeaseId: null,
-        ownedByCurrentUser: false,
-        lastSequence: null,
-        lastFrameCapturedAt: null,
-        leaseExpiresAt: null,
-        width: null,
-        height: null,
-      };
+    if (!this.isEnabled()) {
+      return unsupportedStatus('FEATURE_DISABLED');
+    }
+
+    if (this.hasStaticPreviewSource(camera.externalId)) {
+      return unsupportedStatus('STATIC_PREVIEW_SOURCE');
     }
 
     if (await hasPhysicalWorkerBinding(this.database, siteId, cameraId)) {
-      return {
-        schemaVersion: BROWSER_CAMERA_UPLINK_SCHEMA_VERSION,
-        supported: false,
-        siteId,
-        cameraId,
-        state: 'IDLE',
-        activeLeaseId: null,
-        ownedByCurrentUser: false,
-        lastSequence: null,
-        lastFrameCapturedAt: null,
-        leaseExpiresAt: null,
-        width: null,
-        height: null,
-      };
+      return unsupportedStatus('PHYSICAL_SOURCE_BOUND');
     }
 
     const rows = (await this.database.query(

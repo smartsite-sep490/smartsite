@@ -6,7 +6,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import i18n, { LANGUAGE_STORAGE_KEY } from '../../i18n';
 import { CameraSourceSetupPanel } from './CameraSourceSetupPanel';
-import { SourceSetupError, type CameraSourceClient, type SourceHost } from '@smartsite/api-client';
+import {
+  SourceSetupError,
+  type BrowserCameraUplinkClient,
+  type CameraSourceClient,
+  type SourceHost,
+} from '@smartsite/api-client';
 
 beforeEach(async () => {
   window.localStorage.setItem(LANGUAGE_STORAGE_KEY, 'en');
@@ -29,7 +34,30 @@ const host = {
     applySupported: false,
   },
 };
-function setup(client: CameraSourceClient) {
+const defaultUnsupportedBrowserUplinkClient: BrowserCameraUplinkClient = {
+  status: async (_apiUrl, _token, siteId, cameraId) => ({
+    schemaVersion: '1.0.0',
+    supported: false,
+    unsupportedReason: 'FEATURE_DISABLED',
+    siteId,
+    cameraId,
+    state: 'IDLE',
+    activeLeaseId: null,
+    ownedByCurrentUser: false,
+    lastSequence: null,
+    lastFrameCapturedAt: null,
+    leaseExpiresAt: null,
+    width: null,
+    height: null,
+  }),
+  start: vi.fn(),
+  uploadFrame: vi.fn(),
+  stop: vi.fn(),
+};
+function setup(
+  client: CameraSourceClient,
+  browserUplinkClient: BrowserCameraUplinkClient = defaultUnsupportedBrowserUplinkClient,
+) {
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const atVersion = (version: number) => (
     <QueryClientProvider client={cache}>
@@ -42,6 +70,7 @@ function setup(client: CameraSourceClient) {
         canWrite
         onUnauthorized={vi.fn()}
         client={client}
+        browserUplinkClient={browserUplinkClient}
       />
     </QueryClientProvider>
   );
@@ -1514,11 +1543,13 @@ describe('source-specific camera setup', () => {
         await user.click(screen.getByRole('radio', { name: /IP camera \/ RTSP/i }));
         expect((screen.getByLabelText('Camera password') as HTMLInputElement).value).toBe('');
 
-        // Switch to Browser camera -> explicit unavailable notice, ZERO getUserMedia call, ZERO Test/Apply buttons
+        // Switch to Browser camera -> explicit server-disabled notice, ZERO getUserMedia call, ZERO Test/Apply buttons
         await user.click(screen.getByRole('radio', { name: /This browser camera/i }));
         expect(getUserMedia).not.toHaveBeenCalled();
         const browserBox = screen.getByTestId('camera-source-browser-unavailable');
-        expect(browserBox.textContent).toMatch(/not supported yet/i);
+        expect(browserBox.getAttribute('data-browser-unavailable-reason')).toBe('FEATURE_DISABLED');
+        expect(browserBox.textContent).toMatch(/disabled on this server/i);
+        expect(browserBox.textContent).not.toMatch(/not supported yet/i);
         expect(browserBox.textContent).toMatch(/camera permission/i);
         expect(
           screen.queryByRole('button', { name: /Test connection|Save and activate/i }),

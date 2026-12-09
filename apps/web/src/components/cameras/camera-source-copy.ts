@@ -33,7 +33,11 @@ const en = {
   'cameraSource.stepFlowHint': 'Choose source · Test · Connect',
   'cameraSource.groupLive': 'Live video sources',
   'cameraSource.groupSecondary': 'Recorded video testing',
-  'cameraSource.badgeUnavailable': 'Not supported',
+  'cameraSource.badgeUnavailable': 'Unavailable',
+  'cameraSource.badgeFeatureDisabled': 'Disabled on server',
+  'cameraSource.badgeBoundToOtherSource': 'Connected to another source',
+  'cameraSource.badgeStaticPreview': 'Dedicated preview source',
+  'cameraSource.badgeStatusError': 'Status check failed',
   'cameraSource.badgeBrowserReady': 'Browser uplink',
   'cameraSource.badgeReplay': 'Demo · Replay',
   'cameraSource.statusConnected': 'Activation acknowledged',
@@ -76,7 +80,14 @@ const en = {
   'cameraSource.VIDEO': 'Recorded video',
   'cameraSource.VIDEOHelp': 'Secondary demo playback only, never live.',
   'cameraSource.BROWSER': 'This browser camera',
-  'cameraSource.BROWSERHelp': 'Local browser webcam — not supported yet.',
+  'cameraSource.BROWSERHelp': 'Browser webcam streaming is currently unavailable for this camera.',
+  'cameraSource.BROWSERFeatureDisabledHelp': 'Browser webcam streaming is disabled on this server.',
+  'cameraSource.BROWSERBoundPhysicalHelp':
+    'This camera is already connected to an IP/RTSP or site USB source.',
+  'cameraSource.BROWSERStaticPreviewHelp': 'This camera uses a dedicated preview source.',
+  'cameraSource.BROWSERStatusErrorHelp': 'Could not check browser camera availability right now.',
+  'cameraSource.BROWSERAccessDeniedHelp':
+    'Your current session cannot check browser camera availability.',
   'cameraSource.BROWSERReadyHelp': 'Built-in or USB camera on the computer opening this page.',
   'cameraSource.browserUplinkScope':
     'Start streaming and allow camera access. Then choose your built-in or USB camera from the camera list. Keep this tab open while monitoring.',
@@ -124,9 +135,30 @@ const en = {
     'Choose a registered USB camera at this site, not this browser’s webcam.',
   'cameraSource.videoScope':
     'Secondary testing option · Recorded playback of approved demo clips only. Cannot activate live monitoring or upload new files here.',
-  'cameraSource.browserUnavailableHeading': 'Camera on this device / browser is not supported yet',
+  'cameraSource.browserUnavailableHeading':
+    'Browser camera streaming is currently unavailable for this camera',
   'cameraSource.browserUnavailable':
-    'Browser camera upload is not supported yet, so this page will not ask for camera permission or substitute a site USB device (such as webcam0) from the connected processing machine — not the computer you are viewing this page on. Use a USB camera connected at the site or an IP/RTSP camera instead.',
+    'This server did not report why browser streaming is unavailable for this camera — it may be disabled on the server or this camera may already be connected to another video source. This page will not ask for camera permission or substitute a site USB device (such as webcam0) from the connected processing machine — not the computer you are viewing this page on. Manage an existing IP/RTSP or site USB source, or register a separate camera for browser streaming.',
+  'cameraSource.browserFeatureDisabledHeading': 'Browser camera upload is disabled on this server',
+  'cameraSource.browserFeatureDisabledBody':
+    'Browser camera upload is turned off in server settings, so this page will not ask for camera permission or substitute a site USB device (such as webcam0) from the connected processing machine — not the computer you are viewing this page on. Use a USB camera connected at the site or an IP/RTSP camera instead.',
+  'cameraSource.browserPhysicalBoundHeading':
+    'This camera is already connected to another video source',
+  'cameraSource.browserPhysicalBoundBody':
+    'This camera is already connected to an existing IP/RTSP or site USB source, so browser webcam streaming is locked here to protect the active source binding. Keep managing it under IP camera / RTSP or USB camera at site, or register a separate camera to stream from a laptop or USB webcam in this browser.',
+  'cameraSource.viewPhysicalSourceAction': 'View IP camera / RTSP source',
+  'cameraSource.viewSiteWebcamSourceAction': 'View USB camera at site',
+  'cameraSource.managePhysicalSourceAction': 'Manage connected camera source',
+  'cameraSource.browserStaticPreviewHeading': 'This camera uses a dedicated preview source',
+  'cameraSource.browserStaticPreviewBody':
+    'This camera is routed to a dedicated preview source rather than browser webcam upload. Register a separate camera if you want to stream from a laptop or USB webcam in this browser.',
+  'cameraSource.browserStatusErrorHeading': 'Could not check browser camera availability',
+  'cameraSource.browserStatusErrorBody':
+    'A temporary server or network error prevented checking whether this camera accepts browser webcam streaming. Your browser webcam was not rejected — retry checking status in a moment.',
+  'cameraSource.retryBrowserStatus': 'Retry status check',
+  'cameraSource.browserAccessDeniedHeading': 'Cannot verify browser camera permission',
+  'cameraSource.browserAccessDeniedBody':
+    'Your current session does not have permission to check browser camera availability for this camera. Refresh your session or verify site access.',
   'cameraSource.device': 'Device',
   'cameraSource.chooseDevice': 'Choose a connected camera',
   'cameraSource.video': 'Video',
@@ -265,7 +297,11 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.stepFlowHint': 'Chọn nguồn · Kiểm tra · Kết nối',
   'cameraSource.groupLive': 'Nguồn hình trực tiếp',
   'cameraSource.groupSecondary': 'Chạy thử bằng video',
-  'cameraSource.badgeUnavailable': 'Chưa hỗ trợ',
+  'cameraSource.badgeUnavailable': 'Không khả dụng',
+  'cameraSource.badgeFeatureDisabled': 'Đang tắt trên máy chủ',
+  'cameraSource.badgeBoundToOtherSource': 'Đã gắn nguồn khác',
+  'cameraSource.badgeStaticPreview': 'Nguồn xem trước riêng',
+  'cameraSource.badgeStatusError': 'Lỗi kiểm tra',
   'cameraSource.badgeBrowserReady': 'Từ trình duyệt',
   'cameraSource.badgeReplay': 'Chạy thử · Phát lại',
   'cameraSource.statusConnected': 'Đã ghi nhận kích hoạt',
@@ -308,7 +344,15 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.VIDEO': 'Video đã ghi',
   'cameraSource.VIDEOHelp': 'Chạy thử phát lại video mẫu, không phát trực tiếp.',
   'cameraSource.BROWSER': 'Camera laptop / USB trên máy này',
-  'cameraSource.BROWSERHelp': 'Webcam từ trình duyệt hiện chưa hỗ trợ.',
+  'cameraSource.BROWSERHelp': 'Webcam trình duyệt hiện không khả dụng cho camera này.',
+  'cameraSource.BROWSERFeatureDisabledHelp': 'Tính năng webcam trình duyệt đang tắt trên máy chủ.',
+  'cameraSource.BROWSERBoundPhysicalHelp':
+    'Camera này đang gắn nguồn IP/RTSP hoặc camera USB tại công trường.',
+  'cameraSource.BROWSERStaticPreviewHelp': 'Camera này đang dùng nguồn xem trước riêng.',
+  'cameraSource.BROWSERStatusErrorHelp':
+    'Chưa kiểm tra được trạng thái webcam trình duyệt lúc này.',
+  'cameraSource.BROWSERAccessDeniedHelp':
+    'Phiên hiện tại chưa có quyền kiểm tra trạng thái webcam trình duyệt.',
   'cameraSource.BROWSERReadyHelp': 'Camera tích hợp hoặc USB cắm vào máy đang mở trang này.',
   'cameraSource.browserUplinkScope':
     'Bấm Bắt đầu phát và cho phép truy cập camera. Sau đó chọn camera laptop hoặc USB trong danh sách. Giữ tab này mở khi giám sát.',
@@ -355,9 +399,29 @@ const vi: Record<keyof typeof en, string> = {
     'Chọn camera USB đã đăng ký tại công trường. Webcam trên máy này có mục riêng.',
   'cameraSource.videoScope':
     'Tùy chọn kiểm tra phụ · Chỉ phát lại video mẫu có sẵn trên máy xử lý — không bật giám sát trực tiếp và chưa hỗ trợ tải tệp lên tại đây.',
-  'cameraSource.browserUnavailableHeading': 'Chưa hỗ trợ camera trên thiết bị / trình duyệt này',
+  'cameraSource.browserUnavailableHeading': 'Webcam trình duyệt hiện không khả dụng cho camera này',
   'cameraSource.browserUnavailable':
-    'Hiện chưa hỗ trợ gửi webcam từ trình duyệt trên máy bạn đang mở web, nên trang sẽ không xin quyền camera hay tự thay bằng camera USB (như webcam0) của máy xử lý tại công trường — không phải máy bạn đang xem trang này. Hãy chọn Camera USB đã kết nối hoặc Camera IP / RTSP.',
+    'Máy chủ chưa cung cấp lý do cụ thể — tính năng này có thể đang tắt trên máy chủ hoặc camera này đã gắn với nguồn video khác. Trang sẽ không xin quyền camera hay tự thay bằng camera USB (như webcam0) của máy xử lý tại công trường — không phải máy bạn đang xem trang này. Hãy quản lý nguồn IP/RTSP hoặc camera USB hiện có, hoặc đăng ký một camera riêng cho trình duyệt.',
+  'cameraSource.browserFeatureDisabledHeading':
+    'Tính năng gửi webcam từ trình duyệt đang tắt trên máy chủ',
+  'cameraSource.browserFeatureDisabledBody':
+    'Tính năng gửi webcam từ trình duyệt hiện đang tắt trong cấu hình máy chủ, nên trang sẽ không xin quyền camera hay tự thay bằng camera USB (như webcam0) của máy xử lý tại công trường — không phải máy bạn đang xem trang này. Hãy chọn Camera USB tại công trường hoặc Camera IP / RTSP.',
+  'cameraSource.browserPhysicalBoundHeading': 'Camera này đang kết nối với nguồn hình khác',
+  'cameraSource.browserPhysicalBoundBody':
+    'Camera này đang kết nối với nguồn vật lý (IP/RTSP hoặc camera USB tại công trường), nên chế độ phát từ webcam trình duyệt đang được khóa để giữ nguyên nguồn hiện tại. Hãy tiếp tục quản lý ở mục Camera IP / RTSP hoặc Camera USB tại công trường, hoặc đăng ký một camera riêng nếu muốn phát từ laptop/USB trên máy này.',
+  'cameraSource.viewPhysicalSourceAction': 'Xem mục Camera IP / RTSP',
+  'cameraSource.viewSiteWebcamSourceAction': 'Xem mục Camera USB tại công trường',
+  'cameraSource.managePhysicalSourceAction': 'Quản lý nguồn camera đang kết nối',
+  'cameraSource.browserStaticPreviewHeading': 'Camera này đang dùng nguồn xem trước riêng',
+  'cameraSource.browserStaticPreviewBody':
+    'Camera này đang sử dụng nguồn xem trước cố định thay vì tải lên từ webcam trình duyệt. Hãy đăng ký một camera riêng nếu muốn phát từ webcam laptop/USB.',
+  'cameraSource.browserStatusErrorHeading': 'Không kiểm tra được trạng thái webcam trình duyệt',
+  'cameraSource.browserStatusErrorBody':
+    'Lỗi tạm thời từ máy chủ hoặc kết nối mạng khiến hệ thống chưa kiểm tra được trạng thái hỗ trợ webcam trình duyệt cho camera này. Đây chưa phải lỗi trình duyệt không hỗ trợ — hãy thử kiểm tra lại.',
+  'cameraSource.retryBrowserStatus': 'Thử kiểm tra lại',
+  'cameraSource.browserAccessDeniedHeading': 'Không đủ quyền kiểm tra webcam trình duyệt',
+  'cameraSource.browserAccessDeniedBody':
+    'Phiên đăng nhập hiện tại không có quyền kiểm tra trạng thái webcam trình duyệt cho camera này. Hãy làm mới phiên hoặc kiểm tra quyền công trường.',
   'cameraSource.device': 'Thiết bị',
   'cameraSource.chooseDevice': 'Chọn camera đang gắn',
   'cameraSource.video': 'Video',

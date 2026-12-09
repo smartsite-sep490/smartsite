@@ -176,6 +176,27 @@ function SourceWorkspace({
       : null;
 
   const browserUplinkSupported = scopedBrowserUplinkStatus?.supported === true;
+  type BrowserUplinkUnavailableReason =
+    | 'PHYSICAL_SOURCE_BOUND'
+    | 'STATIC_PREVIEW_SOURCE'
+    | 'FEATURE_DISABLED'
+    | 'STATUS_QUERY_ERROR'
+    | 'ACCESS_DENIED'
+    | 'UNKNOWN';
+  const browserUplinkUnavailableReason: BrowserUplinkUnavailableReason | null =
+    browserUplinkSupported || browserUplinkStatus.isPending
+      ? null
+      : revoked || hostAccessDenied || browserUplinkAccessDenied
+        ? 'ACCESS_DENIED'
+        : browserUplinkStatus.isError
+          ? 'STATUS_QUERY_ERROR'
+          : scopedBrowserUplinkStatus?.unsupportedReason === 'PHYSICAL_SOURCE_BOUND'
+            ? 'PHYSICAL_SOURCE_BOUND'
+            : scopedBrowserUplinkStatus?.unsupportedReason === 'STATIC_PREVIEW_SOURCE'
+              ? 'STATIC_PREVIEW_SOURCE'
+              : scopedBrowserUplinkStatus?.unsupportedReason === 'FEATURE_DISABLED'
+                ? 'FEATURE_DISABLED'
+                : 'UNKNOWN';
   const handleBrowserUplinkRevoked = useCallback(() => {
     markRevoked();
     setPassword('');
@@ -715,12 +736,59 @@ function SourceWorkspace({
     hostSelectRef.current?.focus();
   };
 
+  const hasSiteWebcamCapability = availableHosts.some((entry) =>
+    entry.capabilities?.sourceKinds.includes('WEBCAM'),
+  );
+  const hasSiteRtspCapability = availableHosts.some((entry) =>
+    entry.capabilities?.sourceKinds.includes('RTSP'),
+  );
+  const knownPhysicalTargetKind: 'WEBCAM' | 'RTSP' | null =
+    hasSiteWebcamCapability && !hasSiteRtspCapability
+      ? 'WEBCAM'
+      : hasSiteRtspCapability && !hasSiteWebcamCapability
+        ? 'RTSP'
+        : null;
+
+  const browserOptionBadgeKey = browserUplinkStatus.isPending
+    ? ('cameraSource.statusChecking' as const)
+    : browserUplinkSupported
+      ? ('cameraSource.badgeBrowserReady' as const)
+      : browserUplinkUnavailableReason === 'PHYSICAL_SOURCE_BOUND'
+        ? ('cameraSource.badgeBoundToOtherSource' as const)
+        : browserUplinkUnavailableReason === 'STATIC_PREVIEW_SOURCE'
+          ? ('cameraSource.badgeStaticPreview' as const)
+          : browserUplinkUnavailableReason === 'STATUS_QUERY_ERROR'
+            ? ('cameraSource.badgeStatusError' as const)
+            : browserUplinkUnavailableReason === 'FEATURE_DISABLED'
+              ? ('cameraSource.badgeFeatureDisabled' as const)
+              : ('cameraSource.badgeUnavailable' as const);
+
+  const browserOptionHelpKey = browserUplinkStatus.isPending
+    ? ('cameraSource.loading' as const)
+    : browserUplinkSupported
+      ? ('cameraSource.BROWSERReadyHelp' as const)
+      : browserUplinkUnavailableReason === 'PHYSICAL_SOURCE_BOUND'
+        ? ('cameraSource.BROWSERBoundPhysicalHelp' as const)
+        : browserUplinkUnavailableReason === 'STATIC_PREVIEW_SOURCE'
+          ? ('cameraSource.BROWSERStaticPreviewHelp' as const)
+          : browserUplinkUnavailableReason === 'STATUS_QUERY_ERROR'
+            ? ('cameraSource.BROWSERStatusErrorHelp' as const)
+            : browserUplinkUnavailableReason === 'ACCESS_DENIED'
+              ? ('cameraSource.BROWSERAccessDeniedHelp' as const)
+              : browserUplinkUnavailableReason === 'FEATURE_DISABLED'
+                ? ('cameraSource.BROWSERFeatureDisabledHelp' as const)
+                : ('cameraSource.BROWSERHelp' as const);
+
   const renderSourceOption = (
     option: CameraSourceKind | 'BROWSER',
     secondary = false,
     badgeKey?:
       | 'cameraSource.statusChecking'
       | 'cameraSource.badgeUnavailable'
+      | 'cameraSource.badgeFeatureDisabled'
+      | 'cameraSource.badgeBoundToOtherSource'
+      | 'cameraSource.badgeStaticPreview'
+      | 'cameraSource.badgeStatusError'
       | 'cameraSource.badgeBrowserReady'
       | 'cameraSource.badgeReplay',
   ) => (
@@ -768,9 +836,14 @@ function SourceWorkspace({
                 className={`inline-flex items-center rounded-md border px-1.5 text-[11px] leading-4 font-medium ${
                   badgeKey === 'cameraSource.badgeBrowserReady'
                     ? 'border-teal-200 bg-teal-50/90 text-teal-900'
-                    : option === 'BROWSER'
-                      ? 'border-amber-200 bg-amber-50/90 text-amber-900'
-                      : 'border-slate-200 bg-white text-slate-600'
+                    : badgeKey === 'cameraSource.badgeStatusError'
+                      ? 'border-rose-200 bg-rose-50/90 text-rose-900'
+                      : badgeKey === 'cameraSource.badgeBoundToOtherSource' ||
+                          badgeKey === 'cameraSource.badgeStaticPreview'
+                        ? 'border-slate-300 bg-slate-100 text-slate-700'
+                        : option === 'BROWSER'
+                          ? 'border-amber-200 bg-amber-50/90 text-amber-900'
+                          : 'border-slate-200 bg-white text-slate-600'
                 }`}
               >
                 {t(badgeKey)}
@@ -778,13 +851,7 @@ function SourceWorkspace({
             )}
           </span>
           <span className="block text-xs leading-snug text-slate-600">
-            {t(
-              option === 'BROWSER' && browserUplinkStatus.isPending
-                ? 'cameraSource.loading'
-                : option === 'BROWSER' && browserUplinkSupported
-                  ? 'cameraSource.BROWSERReadyHelp'
-                  : `cameraSource.${option}Help`,
-            )}
+            {t(option === 'BROWSER' ? browserOptionHelpKey : `cameraSource.${option}Help`)}
           </span>
         </span>
       </span>
@@ -1165,15 +1232,7 @@ function SourceWorkspace({
                   {t('cameraSource.groupLive')}
                 </p>
                 <div className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {renderSourceOption(
-                    'BROWSER',
-                    !browserUplinkSupported,
-                    browserUplinkStatus.isPending
-                      ? 'cameraSource.statusChecking'
-                      : browserUplinkSupported
-                        ? 'cameraSource.badgeBrowserReady'
-                        : 'cameraSource.badgeUnavailable',
-                  )}
+                  {renderSourceOption('BROWSER', !browserUplinkSupported, browserOptionBadgeKey)}
                   {renderSourceOption('RTSP')}
                   {renderSourceOption('WEBCAM')}
                 </div>
@@ -1197,18 +1256,115 @@ function SourceWorkspace({
                   controller={browserUplink}
                   onOpenRegions={onOpenRegions}
                 />
-              ) : (
+              ) : browserUplinkStatus.isPending ? (
                 <div
                   role="status"
+                  aria-live="polite"
+                  data-testid="camera-source-browser-checking"
+                  className="flex min-w-0 items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-sm text-slate-700"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-slate-400"
+                  />
+                  <p className="min-w-0 leading-relaxed">{t('cameraSource.loading')}</p>
+                </div>
+              ) : (
+                <div
+                  role={
+                    browserUplinkUnavailableReason === 'STATUS_QUERY_ERROR' ? 'alert' : 'status'
+                  }
                   data-testid="camera-source-browser-unavailable"
-                  className="space-y-1 rounded-xl border border-amber-200 border-l-[3px] border-l-amber-600 bg-amber-50/70 px-3.5 py-2.5 text-sm text-amber-950"
+                  data-browser-unavailable-reason={browserUplinkUnavailableReason ?? 'UNKNOWN'}
+                  className={
+                    browserUplinkUnavailableReason === 'STATUS_QUERY_ERROR'
+                      ? 'space-y-2 rounded-xl border border-rose-200 border-l-[3px] border-l-rose-600 bg-rose-50/80 px-3.5 py-2.5 text-sm text-rose-950'
+                      : browserUplinkUnavailableReason === 'PHYSICAL_SOURCE_BOUND' ||
+                          browserUplinkUnavailableReason === 'STATIC_PREVIEW_SOURCE'
+                        ? 'space-y-2 rounded-xl border border-slate-300 border-l-[3px] border-l-slate-700 bg-slate-50/90 px-3.5 py-2.5 text-sm text-slate-900'
+                        : 'space-y-1 rounded-xl border border-amber-200 border-l-[3px] border-l-amber-600 bg-amber-50/70 px-3.5 py-2.5 text-sm text-amber-950'
+                  }
                 >
                   <p className="font-semibold text-slate-950">
-                    {t('cameraSource.browserUnavailableHeading')}
+                    {t(
+                      browserUplinkUnavailableReason === 'PHYSICAL_SOURCE_BOUND'
+                        ? 'cameraSource.browserPhysicalBoundHeading'
+                        : browserUplinkUnavailableReason === 'STATIC_PREVIEW_SOURCE'
+                          ? 'cameraSource.browserStaticPreviewHeading'
+                          : browserUplinkUnavailableReason === 'STATUS_QUERY_ERROR'
+                            ? 'cameraSource.browserStatusErrorHeading'
+                            : browserUplinkUnavailableReason === 'ACCESS_DENIED'
+                              ? 'cameraSource.browserAccessDeniedHeading'
+                              : browserUplinkUnavailableReason === 'FEATURE_DISABLED'
+                                ? 'cameraSource.browserFeatureDisabledHeading'
+                                : 'cameraSource.browserUnavailableHeading',
+                    )}
                   </p>
                   <p className="max-w-[70ch] text-xs sm:text-sm leading-relaxed text-slate-700">
-                    {t('cameraSource.browserUnavailable')}
+                    {t(
+                      browserUplinkUnavailableReason === 'PHYSICAL_SOURCE_BOUND'
+                        ? 'cameraSource.browserPhysicalBoundBody'
+                        : browserUplinkUnavailableReason === 'STATIC_PREVIEW_SOURCE'
+                          ? 'cameraSource.browserStaticPreviewBody'
+                          : browserUplinkUnavailableReason === 'STATUS_QUERY_ERROR'
+                            ? 'cameraSource.browserStatusErrorBody'
+                            : browserUplinkUnavailableReason === 'ACCESS_DENIED'
+                              ? 'cameraSource.browserAccessDeniedBody'
+                              : browserUplinkUnavailableReason === 'FEATURE_DISABLED'
+                                ? 'cameraSource.browserFeatureDisabledBody'
+                                : 'cameraSource.browserUnavailable',
+                    )}
                   </p>
+                  {browserUplinkUnavailableReason === 'PHYSICAL_SOURCE_BOUND' && (
+                    <div className="pt-0.5">
+                      <button
+                        type="button"
+                        data-testid="camera-source-view-physical-btn"
+                        data-physical-target-kind={knownPhysicalTargetKind ?? 'NEUTRAL'}
+                        className={CAMERA_BUTTON_STYLES.compactSecondary}
+                        disabled={blocked}
+                        onClick={() =>
+                          change(() => {
+                            if (knownPhysicalTargetKind) {
+                              setUserSelectedKind(true);
+                              setKind(knownPhysicalTargetKind);
+                            } else {
+                              setUserSelectedKind(false);
+                              setKind('WEBCAM');
+                            }
+                            setPassword('');
+                          })
+                        }
+                      >
+                        {t(
+                          knownPhysicalTargetKind === 'RTSP'
+                            ? 'cameraSource.viewPhysicalSourceAction'
+                            : knownPhysicalTargetKind === 'WEBCAM'
+                              ? 'cameraSource.viewSiteWebcamSourceAction'
+                              : 'cameraSource.managePhysicalSourceAction',
+                        )}
+                      </button>
+                    </div>
+                  )}
+                  {browserUplinkUnavailableReason === 'STATUS_QUERY_ERROR' && (
+                    <div className="pt-0.5">
+                      <button
+                        type="button"
+                        data-testid="camera-source-browser-status-retry"
+                        className={CAMERA_BUTTON_STYLES.compactSecondary}
+                        disabled={browserUplinkStatus.isFetching}
+                        onClick={() => {
+                          void browserUplinkStatus.refetch();
+                        }}
+                      >
+                        {t(
+                          browserUplinkStatus.isFetching
+                            ? 'cameraSource.refreshing'
+                            : 'cameraSource.retryBrowserStatus',
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )
             ) : !hasUsableHost ? (
