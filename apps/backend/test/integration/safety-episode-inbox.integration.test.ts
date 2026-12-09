@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { AutomaticSafetyFaceJobs1796774400001 } from '../../src/database/migrations/1796774400001-AutomaticSafetyFaceJobs.js';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -823,6 +824,7 @@ test('episode revisions preserve legacy alert review on a schema without episode
     await runner.connect();
     try {
       await runner.startTransaction();
+      await new AutomaticSafetyFaceJobs1796774400001().down(runner);
       await new SafetyEpisodes1794355200000().down(runner);
       await runner.commitTransaction();
     } finally {
