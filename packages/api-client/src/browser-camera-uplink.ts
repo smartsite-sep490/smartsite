@@ -1,6 +1,7 @@
 import {
   BROWSER_CAMERA_UPLINK_ERROR_CODES,
   BROWSER_CAMERA_UPLINK_MAX_FRAME_BYTES,
+  BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER,
   isJpegPayload,
   parseBrowserCameraUplinkFrameMetadata,
   parseBrowserCameraUplinkFrameReceipt,
@@ -195,7 +196,10 @@ export const browserCameraUplinkClient: BrowserCameraUplinkClient = {
       signal,
       cache: 'no-store',
       credentials: 'include',
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER,
+      },
     });
     return parseJsonOrThrow(response, parseBrowserCameraUplinkStatusResponse);
   },

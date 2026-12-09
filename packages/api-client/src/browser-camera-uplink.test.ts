@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER } from '@smartsite/contracts/browser-camera-uplink';
 import { browserCameraUplinkClient, BrowserCameraUplinkError } from './browser-camera-uplink';
 
 const SITE_ID = '11111111-1111-4111-8111-111111111111';
@@ -275,5 +276,73 @@ describe('browserCameraUplinkClient', () => {
       status: 409,
       code: 'LEASE_HELD',
     });
+  });
+
+  it('sends opt-in Accept header on status and accepts both legacy (no-reason) and reason-aware responses', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        jsonResponse({
+          schemaVersion: '1.0.0',
+          supported: false,
+          siteId: SITE_ID,
+          cameraId: CAMERA_ID,
+          state: 'IDLE',
+          activeLeaseId: null,
+          ownedByCurrentUser: false,
+          lastSequence: null,
+          lastFrameCapturedAt: null,
+          leaseExpiresAt: null,
+          width: null,
+          height: null,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          schemaVersion: '1.0.0',
+          supported: false,
+          unsupportedReason: 'PHYSICAL_SOURCE_BOUND',
+          siteId: SITE_ID,
+          cameraId: CAMERA_ID,
+          state: 'IDLE',
+          activeLeaseId: null,
+          ownedByCurrentUser: false,
+          lastSequence: null,
+          lastFrameCapturedAt: null,
+          leaseExpiresAt: null,
+          width: null,
+          height: null,
+        }),
+      );
+
+    const legacyStatus = await browserCameraUplinkClient.status(
+      'https://api.example.test',
+      'tok-status',
+      SITE_ID,
+      CAMERA_ID,
+      new AbortController().signal,
+    );
+    expect(legacyStatus.supported).toBe(false);
+    expect(legacyStatus.unsupportedReason).toBeUndefined();
+    expect(fetchSpy).toHaveBeenCalledWith(
+      `https://api.example.test/api/v1/sites/${SITE_ID}/cameras/${CAMERA_ID}/browser-uplink/status`,
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer tok-status',
+          Accept: BROWSER_CAMERA_UPLINK_STATUS_ACCEPT_HEADER,
+        }),
+      }),
+    );
+
+    const reasonStatus = await browserCameraUplinkClient.status(
+      'https://api.example.test',
+      'tok-status',
+      SITE_ID,
+      CAMERA_ID,
+      new AbortController().signal,
+    );
+    expect(reasonStatus.supported).toBe(false);
+    expect(reasonStatus.unsupportedReason).toBe('PHYSICAL_SOURCE_BOUND');
   });
 });
