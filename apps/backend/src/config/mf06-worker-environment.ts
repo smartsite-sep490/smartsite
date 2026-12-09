@@ -37,7 +37,6 @@ export interface Mf06RefinementInput {
   readonly NODE_ENV: string;
   readonly SMARTSITE_AI_SERVICE_TOKEN?: string;
   readonly SMARTSITE_AI_IDENTITY_URL?: string;
-  readonly SMARTSITE_AI_IDENTITY_MODEL_VERSION?: string;
   readonly EVIDENCE_LOCAL_ROOT?: string;
   readonly MF06_WORKER_ENABLED: boolean;
   readonly MF06_CUTOVER_MANIFEST_PATH?: string;
@@ -69,16 +68,11 @@ export function refineMf06Environment(
       });
     }
   }
-  const hasIdentityUrl = config.SMARTSITE_AI_IDENTITY_URL !== undefined;
-  const hasFaceModelVersion = config.MF06_FACE_MODEL_VERSION !== undefined;
-  // The shared Face endpoint can serve enrollment/automatic suggestions without
-  // enabling the separate MF06 access-assessment Face adapter.
-  if (
-    !hasFaceModelVersion &&
-    (!hasIdentityUrl || config.SMARTSITE_AI_IDENTITY_MODEL_VERSION !== undefined)
-  ) {
+  // The shared URL also serves enrollment; only an explicit model enables MF06 face identity.
+  if (config.MF06_FACE_MODEL_VERSION === undefined) {
     return;
   }
+  const hasIdentityUrl = config.SMARTSITE_AI_IDENTITY_URL !== undefined;
   if (!hasIdentityUrl) {
     context.addIssue({
       code: 'custom',
@@ -110,13 +104,6 @@ export function refineMf06Environment(
     context.addIssue({
       code: 'custom',
       path: ['EVIDENCE_LOCAL_ROOT'],
-      message: 'must be explicitly set when MF06 worker face identity is configured',
-    });
-  }
-  if (!hasFaceModelVersion) {
-    context.addIssue({
-      code: 'custom',
-      path: ['MF06_FACE_MODEL_VERSION'],
       message: 'must be explicitly set when MF06 worker face identity is configured',
     });
   }

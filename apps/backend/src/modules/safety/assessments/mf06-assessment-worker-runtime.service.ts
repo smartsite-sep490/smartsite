@@ -110,9 +110,7 @@ export class Mf06AssessmentWorkerRuntime implements OnModuleInit, OnModuleDestro
     const modelVersion = this.config.get('MF06_FACE_MODEL_VERSION', { infer: true });
     const evidenceRoot = this.config.get('EVIDENCE_LOCAL_ROOT', { infer: true });
     const serviceToken = this.config.get('SMARTSITE_AI_SERVICE_TOKEN', { infer: true });
-    const suggestionModel = this.config.get('SMARTSITE_AI_IDENTITY_MODEL_VERSION', { infer: true });
-    const hasIdentity =
-      modelVersion !== undefined || (identityUrl !== undefined && suggestionModel === undefined);
+    const hasIdentity = modelVersion !== undefined;
 
     const releaseConfig: MainAuthorityCutoverReleaseConfig = Object.freeze({
       manifestPath,
