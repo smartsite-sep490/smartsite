@@ -7,11 +7,6 @@ import {
   type SafetyAlertType,
 } from '@smartsite/api-client';
 import { AppLayout, type ActiveTab } from './components/layout/AppLayout';
-const LiveMonitoringView = lazy(() =>
-  import('./components/live/LiveMonitoringView').then((module) => ({
-    default: module.LiveMonitoringView,
-  })),
-);
 const RestrictedZoneView = lazy(() =>
   import('./components/zones/RestrictedZoneView').then((module) => ({
     default: module.RestrictedZoneView,
@@ -392,14 +387,6 @@ function ProtectedRoutes({
                 apiUrl={apiUrl}
                 section="visitor-passes"
               />
-            }
-          />
-          <Route
-            path="/live-monitoring"
-            element={
-              <SafetyRouteBoundary>
-                <LiveMonitoringView onNavigate={(tab) => onNavigate(tab)} />
-              </SafetyRouteBoundary>
             }
           />
           <Route

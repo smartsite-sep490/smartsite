@@ -44,7 +44,6 @@ export type ActiveTab =
   | 'accounts'
   | 'schedule-setup'
   | 'access'
-  | 'live-monitoring'
   | 'camera-setup'
   | 'ppe'
   | 'zones'
@@ -101,15 +100,9 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
   // Navigation and business capabilities still use the scoped role policy below.
   const mainSafetyUi =
     roles.includes('SAFETY_OFFICER') &&
-    [
-      'dashboard',
-      'live-monitoring',
-      'ppe',
-      'zones',
-      'incidents',
-      'worker-documents',
-      'account/password',
-    ].includes(activeTab);
+    ['dashboard', 'ppe', 'zones', 'incidents', 'worker-documents', 'account/password'].includes(
+      activeTab,
+    );
   const allowedTabs = workspaceTabs(currentUser?.roleAssignments ?? []);
   const workerOnly = roles.length === 1 && roles[0] === 'WORKER';
   const attendanceWorkspace = roles.some((role) =>
@@ -169,7 +162,6 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
     {
       label: t('shell.safety'),
       items: [
-        { id: 'live-monitoring', label: t('shell.live'), icon: IconCamera },
         { id: 'camera-setup', label: t('shell.cameraSetup'), icon: IconCamera },
         { id: 'ppe', label: t('shell.ppe'), icon: IconHardHat },
         { id: 'zones', label: t('shell.zones'), icon: IconShield },
@@ -254,7 +246,6 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
     activeTab === 'workforce' && workforceTabs.showReview && workforceTab === 'review';
   const attendanceHeader = activeTab === 'access' && attendanceWorkspace;
   const HeaderTitle =
-    siteOperationsHeader ||
     contractorReviewHeader ||
     (activeTab === 'workforce' && workforceTab === 'schedule') ||
     activeTab === 'schedule-setup' ||
