@@ -175,9 +175,6 @@ export function SiteContractorDirectory(props: Props) {
                     >
                       <th scope="row" className="break-words px-5 py-5 font-medium text-slate-900">
                         {contractor.name}
-                        <span className="mt-1 block text-xs font-normal text-slate-500">
-                          {contractor.code}
-                        </span>
                       </th>
                       <td className="px-4 py-5">
                         {participation.isPending
