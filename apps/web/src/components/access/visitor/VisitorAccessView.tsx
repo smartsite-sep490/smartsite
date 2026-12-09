@@ -380,30 +380,30 @@ export function VisitorAccessView({
   const locale = uiLocale();
 
   return (
-    <div className="space-y-5 text-[#2F3437]">
+    <div className="flex flex-col gap-5 text-[#2F3437]">
       {mode === 'observer' && (
         <p className="rounded-xl border bg-white p-3 text-sm font-semibold">
           {t('visitor.observerHint')}
         </p>
       )}
       {/* ── Header & Quick Stats ────────────────────────────────────────── */}
-      <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
-          <div className="space-y-1">
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-100">
+          <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               {mode === 'approvals' ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#F66B17] border border-orange-200/60">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#F66B17] border border-orange-200/70">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#F66B17]" />
                   {t('visitor.managerApproval')}
                 </span>
               ) : mode === 'gate' ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-sky-700 border border-sky-200/60">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-sky-700 border border-sky-200/70">
                   <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />
                   {t('visitor.securityGate')}
                 </span>
               ) : (
                 <>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#F66B17] border border-orange-200/60">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#F66B17] border border-orange-200/70">
                     <span className="h-1.5 w-1.5 rounded-full bg-[#F66B17]" />
                     {tr('integrated_ui.site_access_control')}
                   </span>
@@ -413,7 +413,7 @@ export function VisitorAccessView({
                 </>
               )}
             </div>
-            <h1 className="text-xl font-extrabold tracking-tight text-[#111111]">
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#071A2B]">
               {mode === 'approvals'
                 ? `${t('visitor.manageTitle')}${siteName ? ` — ${siteName}` : ''}`
                 : mode === 'gate'
@@ -427,7 +427,7 @@ export function VisitorAccessView({
                 href="/visits/register"
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#F66B17] hover:bg-[#E05A0A] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-all active:scale-[0.99] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#F66B17] hover:bg-[#E05A0A] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-all active:scale-[0.99] cursor-pointer"
               >
                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path
@@ -444,7 +444,7 @@ export function VisitorAccessView({
         </div>
 
         {/* Interactive Metric Cards */}
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[
             {
               id: 'TOTAL',
@@ -452,7 +452,8 @@ export function VisitorAccessView({
               count: summary.totalVisits,
               unit: t('visitor.unitVisits'),
               active: statusFilter === 'ALL' && !onSiteOnly,
-              accent: 'text-slate-900',
+              accent: 'text-[#071A2B]',
+              iconBg: 'bg-slate-100 text-slate-600',
               icon: IconUsers,
               onClick: () => {
                 setStatusFilter('ALL');
@@ -466,6 +467,10 @@ export function VisitorAccessView({
               unit: t('visitor.unitVisits'),
               active: statusFilter === 'PENDING' && !onSiteOnly,
               accent: summary.pendingVisits > 0 ? 'text-amber-600' : 'text-slate-700',
+              iconBg:
+                summary.pendingVisits > 0
+                  ? 'bg-amber-100 text-amber-700'
+                  : 'bg-slate-100 text-slate-500',
               highlight: summary.pendingVisits > 0,
               icon: IconClock,
               onClick: () => {
@@ -480,6 +485,7 @@ export function VisitorAccessView({
               unit: t('visitor.unitVisits'),
               active: statusFilter === 'APPROVED' && !onSiteOnly,
               accent: 'text-emerald-600',
+              iconBg: 'bg-emerald-50 text-emerald-600',
               icon: IconCheck,
               onClick: () => {
                 setStatusFilter('APPROVED');
@@ -493,6 +499,7 @@ export function VisitorAccessView({
               unit: t('visitor.unitPeople'),
               active: onSiteOnly,
               accent: 'text-sky-600',
+              iconBg: 'bg-sky-50 text-sky-600',
               icon: IconBuilding,
               onClick: () => {
                 setOnSiteOnly(!onSiteOnly);
@@ -508,22 +515,28 @@ export function VisitorAccessView({
                   m.onClick();
                   if (viewSection === 'gate' || viewSection === 'history') setViewSection('visits');
                 }}
-                className={`rounded-xl border p-3.5 text-left transition-all cursor-pointer ${
+                className={`group rounded-2xl border p-4 text-left transition-all cursor-pointer ${
                   m.active
-                    ? 'border-[#071A2B] bg-slate-50/70 ring-2 ring-[#071A2B]/10 shadow-xs'
+                    ? 'border-[#071A2B] bg-white ring-2 ring-[#071A2B]/10 shadow-sm'
                     : m.highlight
-                      ? 'border-amber-300 bg-amber-50/50 hover:border-amber-400'
-                      : 'border-slate-200 bg-white hover:border-slate-300'
+                      ? 'border-amber-300 bg-amber-50/40 hover:border-amber-400 hover:shadow-xs'
+                      : 'border-slate-200/90 bg-slate-50/40 hover:bg-white hover:border-slate-300 hover:shadow-xs'
                 }`}
               >
-                <div className="flex items-center justify-between text-slate-500">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 leading-snug">
                     {m.label}
                   </span>
-                  <Icon className="w-4 h-4 text-slate-400" />
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-transform group-hover:scale-105 ${m.iconBg}`}
+                  >
+                    <Icon className="w-4 h-4" />
+                  </span>
                 </div>
-                <div className="mt-1.5 flex items-baseline gap-1.5">
-                  <p className={`text-2xl font-black tracking-tight ${m.accent}`}>{m.count}</p>
+                <div className="mt-2.5 flex items-baseline gap-1.5">
+                  <p className={`text-2xl sm:text-3xl font-black tracking-tight tabular-nums ${m.accent}`}>
+                    {m.count}
+                  </p>
                   <span className="text-xs font-semibold text-slate-400">{m.unit}</span>
                 </div>
               </button>
@@ -532,13 +545,13 @@ export function VisitorAccessView({
         </div>
 
         {/* View Section Navigation */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs">
-          <div className="flex items-center gap-1 rounded-xl bg-slate-100/90 p-1">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 text-xs">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100/90 p-1">
             <button
               type="button"
-              className={`rounded-lg px-3 py-1 font-bold transition-all cursor-pointer ${
+              className={`rounded-lg px-3.5 py-1.5 font-bold transition-all cursor-pointer ${
                 viewSection === 'all'
-                  ? 'bg-white text-slate-900 shadow-2xs'
+                  ? 'bg-white text-[#071A2B] shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
               onClick={() => setViewSection('all')}
@@ -548,9 +561,9 @@ export function VisitorAccessView({
             {canApproveEffective ? (
               <button
                 type="button"
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 font-bold transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-bold transition-all cursor-pointer ${
                   viewSection === 'visits'
-                    ? 'bg-white text-slate-900 shadow-2xs'
+                    ? 'bg-white text-[#071A2B] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
                 onClick={() => setViewSection('visits')}
@@ -565,9 +578,9 @@ export function VisitorAccessView({
             ) : (
               <button
                 type="button"
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 font-bold transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-bold transition-all cursor-pointer ${
                   viewSection === 'visits'
-                    ? 'bg-white text-slate-900 shadow-2xs'
+                    ? 'bg-white text-[#071A2B] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
                 onClick={() => setViewSection('visits')}
@@ -583,9 +596,9 @@ export function VisitorAccessView({
             {canScan && (
               <button
                 type="button"
-                className={`rounded-lg px-3 py-1 font-bold transition-all cursor-pointer ${
+                className={`rounded-lg px-3.5 py-1.5 font-bold transition-all cursor-pointer ${
                   viewSection === 'gate'
-                    ? 'bg-white text-slate-900 shadow-2xs'
+                    ? 'bg-white text-[#071A2B] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
                 onClick={() => setViewSection('gate')}
@@ -595,9 +608,9 @@ export function VisitorAccessView({
             )}
             <button
               type="button"
-              className={`rounded-lg px-3 py-1 font-bold transition-all cursor-pointer ${
+              className={`rounded-lg px-3.5 py-1.5 font-bold transition-all cursor-pointer ${
                 viewSection === 'history'
-                  ? 'bg-white text-slate-900 shadow-2xs'
+                  ? 'bg-white text-[#071A2B] shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
               onClick={() => setViewSection('history')}
@@ -606,7 +619,8 @@ export function VisitorAccessView({
             </button>
           </div>
 
-          <div className="flex items-center gap-1 text-slate-500 text-xs">
+          <div className="inline-flex items-center gap-1.5 rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-1.5 text-xs text-slate-600">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
             <span className="font-bold text-slate-800">
               {t('visitor.showingVisits', { count: filtered.length })}
             </span>
@@ -633,7 +647,6 @@ export function VisitorAccessView({
                       {t('visitor.needApprovalCount', { count: pendingVisits.length })}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 mt-0.5">{t('visitor.needApprovalHint')}</p>
                 </div>
               </div>
             </div>
@@ -737,13 +750,14 @@ export function VisitorAccessView({
 
       {/* ── VISITOR PASSES LIST & MANAGEMENT ────────────────────────────── */}
       {(viewSection === 'all' || viewSection === 'visits') && (
-        <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs space-y-4">
+        <section
+          className={`${canScan ? 'order-2' : 'order-1'} rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-xs space-y-4`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <div>
               <h2 className="text-base font-extrabold text-slate-900">
                 {t('visitor.listTitle', { count: filtered.length })}
               </h2>
-              <p className="text-xs text-slate-500">{t('visitor.listSubtitle')}</p>
               {visits.data?.total !== undefined && items.length < visits.data.total && (
                 <p className="mt-1 text-[11px] font-medium text-amber-700">
                   {t('visitor.cappedHint', { loaded: items.length, total: visits.data.total })}
@@ -989,17 +1003,17 @@ export function VisitorAccessView({
                           </p>
                         </td>
 
-                        <td className="py-3 px-3.5">
-                          <div className="flex items-center gap-1 text-xs font-medium text-slate-700">
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 tabular-nums">
                             <IconCalendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                             <span>{formatSchedule(v.validFrom, v.validUntil, locale)}</span>
                           </div>
                         </td>
 
-                        <td className="py-3 px-3.5">
+                        <td className="py-3.5 px-4">
                           <div className="flex flex-col gap-1 items-start">
                             <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider border ${
+                              className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider border ${
                                 v.status === 'APPROVED'
                                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                                   : v.status === 'PENDING'
@@ -1014,21 +1028,24 @@ export function VisitorAccessView({
                               {t('visitor.' + v.status)}
                             </span>
                             {v.email && (
-                              <span className="text-[10px] text-slate-500 font-mono">
+                              <span
+                                className="max-w-[240px] truncate text-[11px] text-slate-500"
+                                title={t('visitor.emailStatus.' + (v.emailStatus ?? 'NOT_REQUESTED'))}
+                              >
                                 ✉ {t('visitor.emailStatus.' + (v.emailStatus ?? 'NOT_REQUESTED'))}
                               </span>
                             )}
                           </div>
                         </td>
 
-                        <td className="py-3 px-3.5">
+                        <td className="py-3.5 px-4 whitespace-nowrap">
                           <div className="flex flex-col gap-1 items-start">
                             <span
-                              className={`inline-block rounded-md px-2 py-0.5 text-[11px] border ${presenceInfo.badgeClass}`}
+                              className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-semibold border ${presenceInfo.badgeClass}`}
                             >
                               {presenceInfo.statusText}
                             </span>
-                            <span className="text-[10px] text-slate-500 font-mono">
+                            <span className="text-[11px] text-slate-500 tabular-nums">
                               {t('visitor.inOutCount', {
                                 entered: v.enteredCount,
                                 exited: v.exitedCount,
@@ -1115,11 +1132,12 @@ export function VisitorAccessView({
 
                             <button
                               type="button"
-                              className="rounded-lg p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-all cursor-pointer"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 transition-all cursor-pointer"
                               onClick={() => setDetailVisit(v)}
                               title={t('visitor.viewDetails')}
                             >
-                              <IconEye className="w-4 h-4" />
+                              <IconEye className="w-3.5 h-3.5 text-slate-500" />
+                              <span>{t('visitor.viewDetails')}</span>
                             </button>
                           </div>
                         </td>
@@ -1294,7 +1312,7 @@ export function VisitorAccessView({
 
       {/* ── SECURITY GATE DESK (SCANNER & CHECK-IN) ────────────────────── */}
       {canScan && (viewSection === 'all' || viewSection === 'gate') && (
-        <section className="space-y-5 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
+        <section className="order-1 space-y-5 rounded-2xl border border-sky-200/80 bg-white p-5 sm:p-6 shadow-xs ring-1 ring-sky-100/80">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-50 border border-orange-200/70 text-[#F66B17] shrink-0">
@@ -1309,7 +1327,6 @@ export function VisitorAccessView({
                     {t('visitor.directGate')}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 mt-0.5">{t('visitor.scanHint')}</p>
               </div>
             </div>
           </div>
@@ -1355,7 +1372,6 @@ export function VisitorAccessView({
                     className={`${field} mt-1.5 font-mono uppercase font-bold tracking-wider`}
                     disabled={verify.isPending || load.isPending}
                     value={qrToken}
-                    placeholder={t('visitor.tokenPlaceholder')}
                     onChange={(e) => {
                       setQrToken(e.target.value);
                       setPreview(null);
@@ -1613,9 +1629,6 @@ export function VisitorAccessView({
                     <IconSearch className="w-5 h-5 text-slate-400" />
                   </div>
                   <h3 className="text-sm font-bold text-slate-800">{t('visitor.readyToCheck')}</h3>
-                  <p className="text-xs text-slate-500 max-w-sm mt-1 leading-relaxed">
-                    {t('visitor.readyToCheckDesc')}
-                  </p>
                 </div>
               )}
 
@@ -1687,11 +1700,10 @@ export function VisitorAccessView({
 
       {/* ── HISTORY LOGS ────────────────────────────────────────────────── */}
       {(viewSection === 'all' || viewSection === 'history') && (
-        <section className="space-y-3.5 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
+        <section className="order-3 space-y-3.5 rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-xs">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <div>
               <h2 className="text-base font-extrabold text-slate-900">{t('visitor.history')}</h2>
-              <p className="text-xs text-slate-500">{t('visitor.historySubtitle')}</p>
             </div>
             <button
               type="button"

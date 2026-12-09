@@ -106,13 +106,14 @@ const ACCESS_TABS: readonly TabDefinition[] = [
 
 export interface AccessControlViewProps {
   apiUrl: string;
+  section?: 'access' | 'visitor-passes';
 }
 
 function errorMessage(error: unknown): string {
   return userErrorMessage(error);
 }
 
-export function AccessControlView({ apiUrl }: AccessControlViewProps) {
+export function AccessControlView({ apiUrl, section = 'access' }: AccessControlViewProps) {
   const { t } = useTranslation();
   const client = useManagementClient(apiUrl);
   const { accessToken } = useAuth();
@@ -158,6 +159,9 @@ export function AccessControlView({ apiUrl }: AccessControlViewProps) {
   const siteRoles =
     currentUser?.roleAssignments.filter((r) => r.siteId === siteId).map((r) => r.role) ?? [];
   const visibleTabs = ACCESS_TABS.filter((tab) => {
+    if (section === 'visitor-passes') {
+      return tab.id === 'visitor-passes' && siteRoles.includes('SITE_MANAGER');
+    }
     if (tab.id === 'attendance')
       return siteRoles.some((r) =>
         ['SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE', 'WORKER'].includes(r),
@@ -173,7 +177,7 @@ export function AccessControlView({ apiUrl }: AccessControlViewProps) {
     }
     if (tab.id === 'gate-observation') return siteRoles.includes('SITE_MANAGER');
     if (tab.id === 'visitor-gate') return siteRoles.includes('SECURITY_OFFICER');
-    if (tab.id === 'visitor-passes') return siteRoles.includes('SITE_MANAGER');
+    if (tab.id === 'visitor-passes') return false;
     return false;
   }).map((tab) => ({
     ...tab,
