@@ -240,7 +240,7 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
     )?.[0];
 
     expect(cam1RawCall?.enabled).toBe(true);
-    expect(cam1RawCall?.overlayMetadataVersion).toBe(1);
+    expect(cam1RawCall?.overlayMetadataVersion).toBe(2);
     expect(cam1SnapCall?.enabled).toBe(false);
 
     // Background unselected tile keeps 1s snapshot polling instead of exhausting global /video-stream cap.
@@ -808,6 +808,7 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
 
   it('uses matchedPresentation buffered pixels for delayed metadata in Grid and withholds moving overlays on unmatched raw without 250ms approximate fallback', () => {
     const context = mockCanvasContext();
+    const onTilePreviewUpdate = vi.fn();
     const olderImage12 = {
       naturalWidth: 640,
       naturalHeight: 480,
@@ -868,6 +869,7 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
           cameras={[CAM_1]}
           enabled
           showModelObjects
+          onTilePreviewUpdate={onTilePreviewUpdate}
         />
       </QueryClientProvider>
     );
@@ -907,7 +909,7 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
     expect(context.fillText).not.toHaveBeenCalled();
 
     // Latched session (hasMatchedPresentation: true) with expired matchedPresentation: null:
-    // MUST NOT draw latestImage15 raw pixels (no flicker / backward sequence jump!)
+    // Fresh raw pixels resume without reusing expired boxes or evidence.
     context.drawImage.mockClear();
     context.strokeRect.mockClear();
     context.fillText.mockClear();
@@ -923,13 +925,96 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
       retry: vi.fn(),
     });
     view.rerender(renderWall('LatchedExpired'));
-    expect(context.drawImage).not.toHaveBeenCalled();
+    expect(context.drawImage).toHaveBeenCalledWith(latestImage15, 0, 0, 640, 480);
     expect(context.strokeRect).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('raw-camera-media-canvas')).toBeNull();
+    expect(context.fillText).not.toHaveBeenCalled();
+    expect(screen.getByTestId('raw-camera-media-canvas').getAttribute('data-media-sequence')).toBe(
+      '15',
+    );
+    expect(onTilePreviewUpdate.mock.lastCall?.[0].preview).toBeNull();
     expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
-    expect(screen.getByText('Connecting to live AI stream…')).toBeTruthy();
+    expect(screen.queryByText('Connecting to live AI stream…')).toBeNull();
     expect(screen.queryByText('Live stream unavailable')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('keeps preliminary grid objects on canvas while snapshots use only original tracked pixels', () => {
+    const context = mockCanvasContext();
+    const update = vi.fn();
+    const image = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+    const metadata = {
+      ...sampleOverlay(),
+      overlayStage: 'PRELIMINARY_OBJECT_PREVIEW',
+      detections: [],
+      zoneDetections: [],
+      modelObjects: {
+        schemaVersion: '1.0.0',
+        detections: [
+          {
+            classId: 0,
+            className: 'Person',
+            confidence: 0.95,
+            boundingBox: { x1: 0.1, y1: 0.1, x2: 0.4, y2: 0.8, coordinateSpace: 'NORMALIZED_0_1' },
+          },
+        ],
+      },
+    };
+    const frame = { ...metadata, imageDataUrl: 'data:image/jpeg;base64,PRELIM' };
+    const raw = {
+      image,
+      frame,
+      overlayMetadata: metadata,
+      matchedPresentation: { image, frame, overlayMetadata: metadata },
+      hasMatchedPresentation: true,
+      overlayCandidates: [metadata],
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    };
+    hooks.raw.mockReturnValue(raw);
+    const wall = () => (
+      <QueryClientProvider client={queryClient}>
+        <FourSourceWall
+          apiUrl="http://127.0.0.1:3000"
+          client={client}
+          token="tok"
+          sessionScope="scope-1"
+          credentialId={1}
+          siteId={SITE_ID}
+          selectedCameraId={CAM_1.id}
+          onSelectCamera={vi.fn()}
+          cameras={[CAM_1]}
+          enabled
+          showModelObjects
+          onTilePreviewUpdate={update}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(wall());
+    expect(update.mock.lastCall?.[0].preview).toBeNull();
+    expect(screen.getByTestId(`wall-people-state-${CAM_1.id}`).textContent).not.toContain(
+      '0 Person',
+    );
+    expect(context.strokeRect).toHaveBeenCalled();
+    const trackedImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+    const trackedMetadata = { ...sampleOverlay(), sequenceNumber: '11' };
+    hooks.raw.mockReturnValue({
+      ...raw,
+      trackedPresentation: {
+        image: trackedImage,
+        frame: { ...frame, sequenceNumber: '11', imageDataUrl: 'data:image/jpeg;base64,TRACKED' },
+        overlayMetadata: trackedMetadata,
+      },
+    });
+    view.rerender(wall());
+    expect(update.mock.lastCall?.[0].preview.image).toBe(trackedImage);
+    expect(update.mock.lastCall?.[0].preview.frame.sequenceNumber).toBe('11');
+    expect(update.mock.lastCall?.[0].preview.frame.imageDataUrl).toBe(
+      'data:image/jpeg;base64,TRACKED',
+    );
+    expect(screen.getByTestId('raw-camera-media-canvas').getAttribute('data-media-sequence')).toBe(
+      '12',
+    );
   });
 
   it('passes startupUplinkReady to useScopedCameraMedia only for the selected live tile whose browser uplink is uploading on WSS', () => {
@@ -970,10 +1055,7 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
       busy: phase === 'uploading',
     });
 
-    const renderWall = (
-      ctx: ReturnType<typeof makeCtx>,
-      selectedCameraId: string = CAM_1.id,
-    ) => (
+    const renderWall = (ctx: ReturnType<typeof makeCtx>, selectedCameraId: string = CAM_1.id) => (
       <QueryClientProvider client={queryClient}>
         <BrowserCaptureContext.Provider value={ctx}>
           <FourSourceWall

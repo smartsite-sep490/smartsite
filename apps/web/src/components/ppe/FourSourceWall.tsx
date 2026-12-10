@@ -1,9 +1,6 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
 import type { CameraResponse } from '@smartsite/contracts/management';
-import {
-  CAMERA_OVERLAY_METADATA_VERSION,
-  type SmartSiteManagementClient,
-} from '@smartsite/api-client';
+import type { SmartSiteManagementClient } from '@smartsite/api-client';
 import {
   useScopedCameraPreview,
   type ScopedPreviewStatus,
@@ -167,13 +164,13 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     cameraExternalId: camera.externalId,
     enabled: liveStreamRequested,
     isLive: liveStreamRequested,
-    overlayMetadataVersion: CAMERA_OVERLAY_METADATA_VERSION,
+    overlayMetadataVersion: 2,
     startupUplinkReady,
   });
   const matchedPresentation = liveMedia.matchedPresentation ?? null;
   const isPresentationLatched = Boolean(liveMedia.hasMatchedPresentation);
-  const fallbackLiveImage = isPresentationLatched ? null : liveMedia.image;
-  const fallbackLiveFrame = isPresentationLatched ? null : liveMedia.frame;
+  const fallbackLiveImage = matchedPresentation ? null : liveMedia.image;
+  const fallbackLiveFrame = matchedPresentation ? null : liveMedia.frame;
   const presentationOverlayMetadata =
     matchedPresentation?.overlayMetadata ?? liveMedia.overlayMetadata;
   const liveOverlayFrame = useMemo(
@@ -327,6 +324,17 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     const matchedOverlay =
       overlayAlignment.status === 'ALIGNED_EXACT' ? overlayAlignment.overlay : null;
     if (!hasAlignedLiveOverlay || !displayLiveImage || !matchedOverlay) return null;
+    if (matchedOverlay.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW') {
+      const tracked = liveMedia.trackedPresentation;
+      if (!tracked) return null;
+      return {
+        image: tracked.image,
+        frame: {
+          ...toScopedOverlayMetadataPreview(tracked.overlayMetadata),
+          imageDataUrl: tracked.frame.imageDataUrl,
+        },
+      };
+    }
     return {
       image: displayLiveImage,
       frame: {
@@ -344,7 +352,13 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
         ...(matchedOverlay.modelObjects ? { modelObjects: matchedOverlay.modelObjects } : {}),
       },
     };
-  }, [hasAlignedLiveOverlay, displayLiveImage, displayLiveFrame?.imageDataUrl, overlayAlignment]);
+  }, [
+    hasAlignedLiveOverlay,
+    displayLiveImage,
+    displayLiveFrame?.imageDataUrl,
+    overlayAlignment,
+    liveMedia.trackedPresentation,
+  ]);
 
   const usingLiveTransport = Boolean(liveStreamRequested && !useSnapshotFallback);
   const {
