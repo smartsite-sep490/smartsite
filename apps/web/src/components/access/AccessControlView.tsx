@@ -3,8 +3,10 @@ import { WorksitePicker } from '../shared/WorksitePicker';
 import { loadAllPages } from '../workforce/load-all-pages';
 import { userErrorMessage } from '../../i18n/messages';
 import { translate as tr } from '../../i18n';
+import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Link, useInRouterContext, useLocation, useSearchParams } from 'react-router-dom';
 import {
   IconAlertTriangle,
   IconBuilding2,
@@ -18,6 +20,8 @@ import { GateObservationView } from './GateObservationView';
 import { SecurityGateDeskView } from './gate/SecurityGateDeskView';
 import { VisitorAccessView } from './visitor/VisitorAccessView';
 import { SiteAccessSetupView } from './permissions/SiteAccessSetupView';
+import { ZoneDecisionHistory } from './permissions/ZoneDecisionHistory';
+import './permissions/zone-permissions-catalog';
 import { WorkerMobileQrView } from './gate/WorkerMobileQrView';
 import { AttendanceView } from './attendance/AttendanceView';
 import { useManagementClient, useAuth, useCurrentUser } from '../../features/auth/auth-session';
@@ -106,26 +110,112 @@ const ACCESS_TABS: readonly TabDefinition[] = [
 
 export interface AccessControlViewProps {
   apiUrl: string;
-  section?: 'access' | 'visitor-passes';
+  section?: 'access' | 'visitor-passes' | 'zone-permissions';
+}
+
+const VALID_ACCESS_TABS: readonly AccessSubTab[] = [
+  'attendance',
+  'worker-qr',
+  'zone-permissions',
+  'gate-desk',
+  'gate-observation',
+  'visitor-gate',
+  'visitor-passes',
+];
+
+function parseRequestedSubTab(search: string): AccessSubTab | null {
+  const raw = new URLSearchParams(search).get('tab');
+  return raw && VALID_ACCESS_TABS.includes(raw as AccessSubTab) ? (raw as AccessSubTab) : null;
 }
 
 function errorMessage(error: unknown): string {
   return userErrorMessage(error);
 }
 
-export function AccessControlView({ apiUrl, section = 'access' }: AccessControlViewProps) {
+function RouterLocationSearchBridge({
+  children,
+}: {
+  children: (search: string, onSelectSiteInRouter: (nextSiteId: string) => void) => React.ReactNode;
+}) {
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const onSelectSiteInRouter = (nextSiteId: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('siteId', nextSiteId);
+    next.delete('workerId');
+    setSearchParams(next, { replace: true });
+  };
+  return <>{children(location.search, onSelectSiteInRouter)}</>;
+}
+
+function SafetyScopedActionLink({ to, label }: { to: string; label: string }) {
+  const inRouter = useInRouterContext();
+  const className =
+    'inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F66B17]';
+  if (inRouter) {
+    return (
+      <Link to={to} className={className}>
+        {label}
+      </Link>
+    );
+  }
+  return (
+    <a href={to} className={className}>
+      {label}
+    </a>
+  );
+}
+
+export function AccessControlView(props: AccessControlViewProps) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return (
+      <RouterLocationSearchBridge>
+        {(search, onSelectSiteInRouter) => (
+          <AccessControlViewInner
+            key={`${props.section ?? 'access'}:${search}`}
+            {...props}
+            locationSearch={search}
+            onSiteUrlChange={onSelectSiteInRouter}
+          />
+        )}
+      </RouterLocationSearchBridge>
+    );
+  }
+  return <AccessControlViewInner {...props} locationSearch={window.location.search} />;
+}
+
+function AccessControlViewInner({
+  apiUrl,
+  section = 'access',
+  locationSearch,
+  onSiteUrlChange,
+}: AccessControlViewProps & {
+  locationSearch: string;
+  onSiteUrlChange?: (nextSiteId: string) => void;
+}) {
   const { t } = useTranslation();
+  const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const client = useManagementClient(apiUrl);
   const { accessToken } = useAuth();
   const currentUserQuery = useCurrentUser(apiUrl);
+  const initialSearchParams = new URLSearchParams(locationSearch);
+  const requestedWorkerId = initialSearchParams.get('workerId') ?? '';
   const [requestedSiteId, setRequestedSiteId] = useState(
-    () => new URLSearchParams(window.location.search).get('siteId') ?? '',
+    () => initialSearchParams.get('siteId') ?? '',
   );
-  const [accessSubTab, setAccessSubTab] = useState<AccessSubTab>(() =>
-    new URLSearchParams(window.location.search).get('tab') === 'attendance'
-      ? 'attendance'
-      : 'zone-permissions',
+  const [accessSubTab, setAccessSubTab] = useState<AccessSubTab | null>(() =>
+    section === 'zone-permissions'
+      ? 'zone-permissions'
+      : section === 'visitor-passes'
+        ? 'visitor-passes'
+        : parseRequestedSubTab(locationSearch),
   );
+
+  const handleSelectSite = (nextSiteId: string) => {
+    setRequestedSiteId(nextSiteId);
+    onSiteUrlChange?.(nextSiteId);
+  };
 
   // Site Access uses the authenticated app session. It must not create a second
   // login session or log the shared session out when this view unmounts.
@@ -134,33 +224,65 @@ export function AccessControlView({ apiUrl, section = 'access' }: AccessControlV
   const token = accessToken ?? '';
   const sessionScope = currentUser?.id ?? '';
 
+  const sectionAllowedRoles =
+    section === 'visitor-passes'
+      ? ['SITE_MANAGER']
+      : section === 'zone-permissions'
+        ? ['SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE', 'SAFETY_OFFICER']
+        : ['SITE_MANAGER', 'SECURITY_OFFICER', 'WORKER', 'CONTRACTOR_REPRESENTATIVE'];
+
+  const hasSectionRole = Boolean(
+    currentUser &&
+    currentUser.isActive &&
+    !currentUser.mustChangePassword &&
+    currentUser.roleAssignments.some(
+      (r) => r.siteId !== null && sectionAllowedRoles.includes(r.role),
+    ),
+  );
+
   const sites = useQuery({
     queryKey: ['access-control', apiUrl, sessionScope, 'sites'],
     queryFn: ({ signal }) =>
       loadAllPages((options) => client.listSites(token, options, { signal }), signal),
-    enabled: !!token,
+    enabled: !!token && hasSectionRole,
   });
 
   const scopedSites =
     sites.data?.items.filter((site) =>
       currentUser?.roleAssignments.some(
         (r) =>
-          r.siteId === site.id &&
-          ['SITE_MANAGER', 'SECURITY_OFFICER', 'CONTRACTOR_REPRESENTATIVE', 'WORKER'].includes(
-            r.role,
-          ),
+          r.siteId !== null &&
+          r.siteId.toLowerCase() === site.id.toLowerCase() &&
+          sectionAllowedRoles.includes(r.role),
       ),
     ) ?? [];
-  const siteId = scopedSites.some((site) => site.id === requestedSiteId)
-    ? requestedSiteId
-    : (scopedSites[0]?.id ?? '');
+  const normalizedRequestedSiteId = requestedSiteId.trim().toLowerCase();
+  const matchedRequestedSite = normalizedRequestedSiteId
+    ? scopedSites.find((site) => site.id.toLowerCase() === normalizedRequestedSiteId)
+    : undefined;
+  const linkedSiteUnavailable = Boolean(
+    normalizedRequestedSiteId && sites.isSuccess && !matchedRequestedSite,
+  );
+  const siteId = linkedSiteUnavailable
+    ? ''
+    : (matchedRequestedSite?.id ?? scopedSites[0]?.id ?? '');
 
   const activeSiteName = scopedSites.find((site) => site.id === siteId)?.name ?? tr('common.site');
   const siteRoles =
-    currentUser?.roleAssignments.filter((r) => r.siteId === siteId).map((r) => r.role) ?? [];
+    currentUser?.roleAssignments
+      .filter((r) => r.siteId !== null && r.siteId.toLowerCase() === siteId.toLowerCase())
+      .map((r) => r.role) ?? [];
   const visibleTabs = ACCESS_TABS.filter((tab) => {
     if (section === 'visitor-passes') {
       return tab.id === 'visitor-passes' && siteRoles.includes('SITE_MANAGER');
+    }
+    if (section === 'zone-permissions') {
+      return (
+        tab.id === 'zone-permissions' &&
+        siteRoles.some((r) =>
+          ['SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE', 'SAFETY_OFFICER'].includes(r),
+        )
+      );
     }
     if (tab.id === 'attendance')
       return siteRoles.some((r) =>
@@ -170,7 +292,9 @@ export function AccessControlView({ apiUrl, section = 'access' }: AccessControlV
       return siteRoles.includes('WORKER');
     }
     if (tab.id === 'zone-permissions') {
-      return false;
+      return siteRoles.some((r) =>
+        ['SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE', 'SAFETY_OFFICER'].includes(r),
+      );
     }
     if (tab.id === 'gate-desk') {
       return siteRoles.includes('SECURITY_OFFICER');
@@ -190,16 +314,33 @@ export function AccessControlView({ apiUrl, section = 'access' }: AccessControlV
       : t(`access.tabs.${tab.id}.subLabel`),
     description: t(`access.tabs.${tab.id}.description`),
   }));
-  const activeTab = visibleTabs.some((t) => t.id === accessSubTab)
-    ? accessSubTab
-    : siteRoles.includes('WORKER')
-      ? 'worker-qr'
-      : siteRoles.includes('SECURITY_OFFICER')
-        ? 'gate-desk'
-        : visibleTabs[0]?.id;
+  const activeTab =
+    accessSubTab && visibleTabs.some((t) => t.id === accessSubTab)
+      ? accessSubTab
+      : section === 'zone-permissions'
+        ? visibleTabs[0]?.id
+        : section === 'visitor-passes'
+          ? visibleTabs[0]?.id
+          : siteRoles.includes('WORKER')
+            ? 'worker-qr'
+            : siteRoles.includes('SECURITY_OFFICER')
+              ? 'gate-desk'
+              : visibleTabs.some((t) => t.id === 'attendance')
+                ? 'attendance'
+                : visibleTabs[0]?.id;
   const attendanceWorkspace =
     !securityOnly &&
     siteRoles.some((role) => ['SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE'].includes(role));
+  const hideSubTabStrip =
+    section === 'zone-permissions' ||
+    section === 'visitor-passes' ||
+    (attendanceWorkspace && visibleTabs.length === 1);
+  const canReadAccessSetup = siteRoles.some((role) =>
+    ['SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE'].includes(role),
+  );
+  const canAuditZoneDecisions = siteRoles.some((role) =>
+    ['SITE_MANAGER', 'SAFETY_OFFICER'].includes(role),
+  );
 
   if (!accessToken || currentUserQuery.isPending) {
     return (
@@ -226,20 +367,7 @@ export function AccessControlView({ apiUrl, section = 'access' }: AccessControlV
     );
   }
 
-  if (
-    !currentUser ||
-    !currentUser.isActive ||
-    !currentUser.roleAssignments.some((r) =>
-      [
-        'SITE_MANAGER',
-        'SECURITY_OFFICER',
-        'SAFETY_OFFICER',
-        'WORKER',
-        'CONTRACTOR_REPRESENTATIVE',
-      ].includes(r.role),
-    ) ||
-    currentUser.mustChangePassword
-  ) {
+  if (!currentUser || !hasSectionRole) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center p-4">
         <div
@@ -257,7 +385,7 @@ export function AccessControlView({ apiUrl, section = 'access' }: AccessControlV
   return (
     <div className="mx-auto max-w-[1360px] space-y-5 pb-12 text-[#182232]">
       {/* Modern Sub-Navigation Tabs */}
-      {!(attendanceWorkspace && visibleTabs.length === 1) && (
+      {!linkedSiteUnavailable && !hideSubTabStrip && visibleTabs.length > 0 && (
         <nav
           aria-label={tr('common.access_control_tabs')}
           className={
@@ -341,7 +469,7 @@ export function AccessControlView({ apiUrl, section = 'access' }: AccessControlV
       )}
 
       {/* Unified Global Site Selector Strip (hidden on gate-desk since SecurityGateDeskView owns site/gate selector) */}
-      {activeTab !== 'gate-desk' && (
+      {!linkedSiteUnavailable && activeTab !== 'gate-desk' && (
         <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#EAEAEA] bg-white p-3.5 shadow-xs">
           {siteRoles.includes('CONTRACTOR_REPRESENTATIVE') &&
           !siteRoles.includes('SITE_MANAGER') ? (
@@ -349,7 +477,7 @@ export function AccessControlView({ apiUrl, section = 'access' }: AccessControlV
               id="access-site-select"
               value={siteId}
               sites={scopedSites}
-              onChange={setRequestedSiteId}
+              onChange={handleSelectSite}
             />
           ) : (
             <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
@@ -366,7 +494,7 @@ export function AccessControlView({ apiUrl, section = 'access' }: AccessControlV
                 <SmartNativeSelect
                   id="access-site-select"
                   value={siteId}
-                  onChange={(event) => setRequestedSiteId(event.target.value)}
+                  onChange={(event) => handleSelectSite(event.target.value)}
                   className="mt-0.5 min-w-0 max-w-full rounded-lg border border-[#EAEAEA] bg-white px-2.5 py-1 text-xs font-bold text-[#2F3437] focus:border-[#F66B17] focus:ring-2 focus:ring-orange-100 focus:outline-none"
                 >
                   {scopedSites.map((site) => (
@@ -426,24 +554,75 @@ export function AccessControlView({ apiUrl, section = 'access' }: AccessControlV
         </div>
       )}
 
-      {!sites.isPending && !sites.error && !scopedSites.length && (
+      {linkedSiteUnavailable && (
+        <div
+          role="alert"
+          className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-5 text-xs text-amber-950"
+        >
+          <p className="font-bold">{tr('safetyUi.siteUnavailable')}</p>
+          <p className="text-amber-900">{tSafety('zoneAccessWorkflow.siteUnavailableHint')}</p>
+          {scopedSites.length > 0 && (
+            <button
+              type="button"
+              onClick={() => handleSelectSite(scopedSites[0]!.id)}
+              className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+            >
+              {tSafety('zoneAccessWorkflow.switchAuthorizedSite')}
+            </button>
+          )}
+        </div>
+      )}
+
+      {!linkedSiteUnavailable && !sites.isPending && !sites.error && !scopedSites.length && (
         <div className="rounded-xl border border-[#EAEAEA] bg-white p-8 text-center text-xs text-[#6B6B6B]">
           {tr('access_control_view.no_construction_sites_currently_configured_on_the_system')}
         </div>
       )}
 
       {/* Active Tab Viewport */}
-      {siteId && (
+      {!linkedSiteUnavailable && siteId && (
         <div className="transition-all duration-150">
           {activeTab === 'zone-permissions' && (
             <div className="space-y-6">
-              <SiteAccessSetupView
-                key={`${sessionScope}:${siteId}`}
-                apiUrl={apiUrl}
-                token={token}
-                siteId={siteId}
-                sessionScope={sessionScope}
-              />
+              {canReadAccessSetup ? (
+                <SiteAccessSetupView
+                  key={`${sessionScope}:${siteId}`}
+                  apiUrl={apiUrl}
+                  token={token}
+                  siteId={siteId}
+                  sessionScope={sessionScope}
+                  siteRoles={siteRoles}
+                  initialWorkerId={requestedWorkerId}
+                />
+              ) : (
+                <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6">
+                  <h2 className="text-base font-bold text-slate-900">
+                    {tSafety('zoneAccessWorkflow.safetyReadOnlyTitle')}
+                  </h2>
+                  <p className="text-xs leading-relaxed text-slate-600">
+                    {tSafety('zoneAccessWorkflow.safetyReadOnlyBody')}
+                  </p>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <SafetyScopedActionLink
+                      to={`/worker-documents?siteId=${encodeURIComponent(siteId)}`}
+                      label={tSafety('zoneAccessWorkflow.openWorkerDocuments')}
+                    />
+                    <SafetyScopedActionLink
+                      to={`/zones?siteId=${encodeURIComponent(siteId)}`}
+                      label={tSafety('zoneAccessWorkflow.openRestrictedZones')}
+                    />
+                  </div>
+                </section>
+              )}
+              {canAuditZoneDecisions && (
+                <ZoneDecisionHistory
+                  key={`${sessionScope}:${siteId}:history`}
+                  apiUrl={apiUrl}
+                  token={token}
+                  siteId={siteId}
+                  sessionScope={sessionScope}
+                />
+              )}
             </div>
           )}
 
@@ -456,7 +635,7 @@ export function AccessControlView({ apiUrl, section = 'access' }: AccessControlV
               sessionScope={sessionScope}
               selectedSiteId={siteId}
               sites={scopedSites ?? []}
-              onSelectSite={setRequestedSiteId}
+              onSelectSite={handleSelectSite}
             />
           )}
 

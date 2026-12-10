@@ -143,6 +143,9 @@ it.each([
   ['/schedule-setup', 'SITE_MANAGER', 'common.schedule_setup'],
   ['/access', 'SITE_MANAGER', 'access.tabs.attendance.label'],
   ['/access', 'SECURITY_OFFICER', 'shell.access'],
+  ['/zone-permissions', 'SITE_MANAGER', 'access.tabs.zone-permissions.label'],
+  ['/zone-permissions', 'CONTRACTOR_REPRESENTATIVE', 'access.tabs.zone-permissions.label'],
+  ['/zone-permissions', 'SAFETY_OFFICER', 'access.tabs.zone-permissions.label'],
   ['/camera-setup', 'SITE_MANAGER', 'shell.cameraSetup'],
   ['/ppe', 'SAFETY_OFFICER', 'shell.ppe'],
   ['/zones', 'SAFETY_OFFICER', 'shell.zones'],
@@ -273,9 +276,10 @@ it('keeps Safety navigation scoped and opens the password action from main', asy
     </MemoryRouter>,
   );
   const navigation = within(screen.getByRole('navigation', { name: 'Main navigation' }));
-  expect(navigation.getAllByRole('button')).toHaveLength(5);
+  expect(navigation.getAllByRole('button')).toHaveLength(6);
   for (const name of [
     'Dashboard',
+    'Zone Permissions',
     'PPE Monitoring',
     'Restricted Zones',
     'Safety Operations',
@@ -283,6 +287,8 @@ it('keeps Safety navigation scoped and opens the password action from main', asy
   ]) {
     expect(navigation.getByRole('button', { name })).toBeTruthy();
   }
+  expect(navigation.queryByRole('button', { name: 'Attendance' })).toBeNull();
+  expect(navigation.queryByRole('button', { name: 'Site Access' })).toBeNull();
   expect(screen.getByText('Safety Officer')).toBeTruthy();
   await userEvent
     .setup()
@@ -304,6 +310,17 @@ it.each(['WORKER', 'CONTRACTOR_REPRESENTATIVE', 'SECURITY_OFFICER'])(
       expect(navigation.queryByRole('button', { name })).toBeNull();
     }
     expect(screen.queryByText('Safety', { exact: true })).toBeNull();
+  },
+);
+
+it.each(['ADMIN', 'WORKER', 'SECURITY_OFFICER'])(
+  'hides Zone Permissions navigation from %s',
+  (role) => {
+    expect(
+      navigationFor([role]).queryByRole('button', {
+        name: i18n.t('access.tabs.zone-permissions.label'),
+      }),
+    ).toBeNull();
   },
 );
 
