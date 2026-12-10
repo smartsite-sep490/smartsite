@@ -1,3 +1,7 @@
+import { buildMigrationOptions } from '../../src/database/typeorm.migration-profile.js';
+import { resolveTestDatabaseUrl } from '../support/test-environment.js';
+import { MaskPolicyStorage1795046400017 } from '../../src/database/migrations/1795046400017-MaskPolicyStorage.js';
+import type { CameraPolicyConfigurationBundleV21 } from '@smartsite/contracts/camera-policy-configuration-bundle-v21';
 import 'reflect-metadata';
 import type { PhysicalSourceAssignment } from '../../src/modules/cameras/camera-worker-generations.js';
 import assert from 'node:assert/strict';
@@ -41,9 +45,17 @@ import { seedTrackedFrameFixture } from '../support/tracked-frame-fixture.js';
 test('source resume coordinates an accepted configuration without replacing source/view', async (t) => {
   const owned = createIsolatedTestDatabase(),
     db = owned.dataSource;
+  db.setOptions(
+    buildMigrationOptions(
+      { DATABASE_URL: resolveTestDatabaseUrl() },
+      { profile: 'tracked-v17-identification-ppe', schema: db.driver.schema!, runtime: true },
+    ),
+  );
   try {
     await owned.initialize();
-    await db.transaction((tx) => new CameraPpePolicyStorage1795046400010().up(tx.queryRunner!));
+    await db.transaction(async (tx) => {
+      await new MaskPolicyStorage1795046400017().up(tx.queryRunner!);
+    });
     async function setup(
       mode:
         | 'success'
@@ -60,6 +72,7 @@ test('source resume coordinates an accepted configuration without replacing sour
       prepareRunning = false,
       generationLeaseMs = 120000,
       knownRunning = false,
+      wireVersion: '2.0.0' | '2.1.0' = '2.0.0',
     ) {
       const f = await seedTrackedFrameFixture(
         db,
@@ -68,7 +81,7 @@ test('source resume coordinates an accepted configuration without replacing sour
         undefined,
         generationLeaseMs,
       );
-      await issueV2PolicyFixture(db, f);
+      await issueV2PolicyFixture(db, f, wireVersion);
       let permitted = true;
       const calls: string[] = [];
       let activeCommand: string | undefined;
@@ -236,6 +249,17 @@ test('source resume coordinates an accepted configuration without replacing sour
         service: new CameraSourceService(config, auth, cameras, fetcher, db),
       };
     }
+    await t.test('resume accepts retained policy v2.1', async () => {
+      const f = await setup('success', undefined, true, false, 120000, false, '2.1.0');
+      const result = await f.service.resume(
+        'synthetic-user-token',
+        f.siteId,
+        f.cameraId,
+        'edge',
+        f.command,
+      );
+      assert.equal(result.state, 'STARTED');
+    });
     await t.test(
       'expired current owner is renewed after stopped proof without replacing view',
       async () => {
@@ -1308,6 +1332,7 @@ test('resumeAfterSourceGap transitions active heads/pending via canonical renewa
 async function issueV2PolicyFixture(
   db: DataSource,
   fixture: Awaited<ReturnType<typeof seedTrackedFrameFixture>>,
+  wireVersion: '2.0.0' | '2.1.0' = '2.0.0',
 ) {
   const base = await db.transaction((tx) =>
     readHistoricalIssuedCameraBundleInTransaction(tx, {
@@ -1318,8 +1343,11 @@ async function issueV2PolicyFixture(
   );
   if (!base || base.schemaVersion !== '1.0.0') throw new Error('Legacy fixture missing');
   const nextVersion = base.configurationVersion + 1;
-  const content: Omit<CameraPolicyConfigurationBundle, 'bundleSha256'> = {
-    schemaVersion: '2.0.0',
+  const content: Omit<
+    CameraPolicyConfigurationBundle | CameraPolicyConfigurationBundleV21,
+    'bundleSha256'
+  > = {
+    schemaVersion: wireVersion,
     cameraId: fixture.cameraId,
     cameraExternalId: fixture.cameraId,
     configurationVersion: nextVersion,
@@ -1336,10 +1364,10 @@ async function issueV2PolicyFixture(
       ppePolicy: { mode: 'EXPLICIT', requiredPpe: ['HARD_HAT'] },
     })),
   };
-  const bundle: CameraPolicyConfigurationBundle = {
+  const bundle = {
     ...content,
     bundleSha256: computeCanonicalPayloadHash(content),
-  };
+  } as CameraPolicyConfigurationBundle | CameraPolicyConfigurationBundleV21;
   await db.transaction(async (tx) => {
     await tx.query('SELECT id FROM camera WHERE id=$1 FOR UPDATE', [fixture.cameraId]);
     await tx.query('UPDATE camera SET configuration_version=$2 WHERE id=$1', [

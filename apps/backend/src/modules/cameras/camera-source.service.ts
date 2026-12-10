@@ -14,7 +14,7 @@ import {
   renewCameraWorkerGeneration,
 } from './camera-worker-generations.js';
 import { activateTestedCameraSource } from './camera-source-activation.js';
-import { readCurrentCameraPolicyBundle } from './camera-policy-bundle-reader.js';
+import { readNegotiatedCameraPolicyBundle } from './camera-policy-bundle-reader.js';
 import { resumeAcceptedCameraSource } from './camera-source-resume.js';
 import { hasActiveBrowserUplinkLease } from './camera-source-ownership.js';
 import { openCameraSessionConnection } from './camera-session-connection.js';
@@ -638,7 +638,7 @@ export class CameraSourceService {
               code: 'CONFLICT',
               message: 'Accepted camera configuration or source owner changed',
             });
-          const policy = await readCurrentCameraPolicyBundle(manager, cameraId);
+          const policy = await readNegotiatedCameraPolicyBundle(manager, cameraId);
           if (
             policy.cameraId !== cameraId ||
             policy.cameraExternalId !== row.external_id ||
