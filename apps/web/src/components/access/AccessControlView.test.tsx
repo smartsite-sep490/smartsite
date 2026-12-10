@@ -238,7 +238,7 @@ describe('Site Access ERD integration', () => {
     await screen.findByRole('button', { name: /Attendance|Chấm công/i });
     expect(screen.queryByRole('option', { name: /Alpha/i })).toBeNull();
     expect(screen.getByRole('option', { name: /Beta/i })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Zone Permissions/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /Zone Permissions/i })).toBeTruthy();
   });
   it('Site Manager reviews the pending assignment directly with its version', async () => {
     const user = userEvent.setup();
@@ -320,7 +320,7 @@ describe('Site Access ERD integration', () => {
     expect(screen.queryByRole('button', { name: /sign out/i })).toBeNull();
     expect(authSessionMock.logout).not.toHaveBeenCalled();
   });
-  it('Representative opens Attendance without Zone Permissions or Worker Biometrics', async () => {
+  it('Representative opens Attendance by default with scoped Zone Permissions tab and no Site Manager controls', async () => {
     authSessionMock.user = {
       ...mockAdminLoginResponse.user,
       roleAssignments: [{ role: 'CONTRACTOR_REPRESENTATIVE', siteId: 'site-alpha' }],
@@ -332,14 +332,14 @@ describe('Site Access ERD integration', () => {
     });
     mount();
     await screen.findByText('Recent attendance');
-    expect(screen.queryByTestId('access-tab-attendance')).toBeNull();
+    expect(screen.getByTestId('access-tab-attendance').getAttribute('aria-current')).toBe('page');
+    expect(screen.getByTestId('access-tab-zone-permissions')).toBeTruthy();
     expect(screen.queryByRole('banner')).toBeNull();
     expect(screen.queryByRole('button', { name: /sign out/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Security Gate Desk/i })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Revoke Contractor Zone' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Worker Biometrics/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Zone Permissions/i })).toBeNull();
   });
   it('Site Manager can open its approval queue and configure Site permissions', async () => {
     authSessionMock.user = {

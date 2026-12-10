@@ -4,9 +4,12 @@ import { userErrorMessage } from '../../../i18n/messages';
 import { localizedLabel } from '../../../i18n/labels';
 import { uiLocale } from '../../../i18n';
 import { translate as tr } from '../../../i18n';
+import { SAFETY_NAMESPACE } from '../../../i18n/runtime';
 import { useTranslation } from 'react-i18next';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import './zone-permissions-catalog';
+import { WorkerFaceZoneStatusCard } from './WorkerFaceZoneStatusCard';
 
 function localTime(offset: number) {
   const date = new Date(Date.now() + offset);
@@ -17,13 +20,18 @@ export function SiteAccessSetupView({
   token,
   siteId,
   sessionScope,
+  siteRoles = [],
+  initialWorkerId = '',
 }: {
   apiUrl: string;
   token: string;
   siteId: string;
   sessionScope: string;
+  siteRoles?: readonly string[];
+  initialWorkerId?: string;
 }) {
   useTranslation();
+  const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
 
   const client = useManagementClient(apiUrl);
   const cache = useQueryClient();
@@ -31,13 +39,19 @@ export function SiteAccessSetupView({
   const setup = useQuery({ queryKey: key, queryFn: () => client.accessSetup(token, siteId) });
   const [participationId, setParticipationId] = useState('');
   const [zoneId, setZoneId] = useState('');
-  const [workerId, setWorkerId] = useState('');
+  const [workerId, setWorkerId] = useState(initialWorkerId);
   const [assignmentId, setAssignmentId] = useState('');
   const [permissionId, setPermissionId] = useState('');
   const [validFrom, setValidFrom] = useState(() => localTime(0));
   const [validUntil, setValidUntil] = useState(() => localTime(8 * 3600_000));
   const [reviewNote, setReviewNote] = useState('');
   const request = useRef<{ fingerprint: string; id: string } | null>(null);
+  const canSafetyReview = siteRoles.includes('SAFETY_OFFICER');
+  const normalizedWorkerId = workerId.trim().toLowerCase();
+  const matchedWorker = normalizedWorkerId
+    ? setup.data?.workers.find((w) => w.id.toLowerCase() === normalizedWorkerId)
+    : undefined;
+  const effectiveWorkerId = matchedWorker?.id ?? '';
   const mutation = useMutation({
     mutationFn: async (action: 'contractor' | 'worker' | 'assignment') => {
       const interval = {
@@ -50,7 +64,7 @@ export function SiteAccessSetupView({
         action,
         participationId,
         zoneId,
-        workerId,
+        effectiveWorkerId,
         assignmentId,
         permissionId,
         interval,
@@ -71,7 +85,7 @@ export function SiteAccessSetupView({
           contractorZonePermissionId: permissionId,
           ...interval,
         });
-      return client.createWorkerSiteZoneAssignment(token, workerId, {
+      return client.createWorkerSiteZoneAssignment(token, effectiveWorkerId, {
         siteId,
         zoneIds: [zoneId],
         ...interval,
@@ -81,6 +95,10 @@ export function SiteAccessSetupView({
       request.current = null;
       void cache.invalidateQueries({ queryKey: key });
     },
+  });
+  const safetyReview = useMutation({
+    mutationFn: (id: string) => client.safetyReviewWorkerSiteZoneAssignment(token, id),
+    onSuccess: () => cache.invalidateQueries({ queryKey: key }),
   });
   const review = useMutation({
     mutationFn: (input: { id: string; approve: boolean; version: number }) =>
@@ -117,10 +135,25 @@ export function SiteAccessSetupView({
       ? `${data.participations.find((p) => p.id === permission.siteContractorId)?.name ?? tr('common.contractor')} / ${data.zones.find((z) => z.id === permission.zoneId)?.name ?? tr('common.zone')}`
       : tr('common.unavailable_permission');
   };
+  const selectedWorker = data.workers.find((w) => w.id === effectiveWorkerId);
+  const approvedAssignments = data.assignments.filter(
+    (a) => a.status === 'APPROVED' && a.validUntil,
+  );
+  const matchingContractorPermissions = data.contractorPermissions.filter(
+    (p) =>
+      !p.revokedAt &&
+      p.siteContractorId === data.assignments.find((a) => a.id === assignmentId)?.siteContractorId,
+  );
   const inputClass =
     'mt-1 block w-full min-w-0 max-w-full rounded-lg border border-slate-300 p-2 text-sm';
   return (
     <div className="space-y-6">
+      <section className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-amber-950">
+        <p className="font-bold text-amber-950">{tSafety('zoneAccessWorkflow.guideTitle')}</p>
+        <p className="mt-1 leading-relaxed text-amber-900">
+          {tSafety('zoneAccessWorkflow.guideBody')}
+        </p>
+      </section>
       <section className="space-y-4 rounded-2xl border bg-white p-6">
         <h2 className="text-lg font-bold">
           {tr('site_access_setup_view.worker_assignments_and_zone_permissions')}
@@ -199,7 +232,7 @@ export function SiteAccessSetupView({
               {tr('common.worker')}{' '}
               <SmartNativeSelect
                 className={inputClass}
-                value={workerId}
+                value={effectiveWorkerId}
                 onChange={(e) => setWorkerId(e.target.value)}
               >
                 <option value="">{tr('common.select_worker')}</option>
@@ -210,9 +243,29 @@ export function SiteAccessSetupView({
                 ))}
               </SmartNativeSelect>
             </label>
+            {selectedWorker && (
+              <WorkerFaceZoneStatusCard
+                apiUrl={apiUrl}
+                token={token}
+                siteId={siteId}
+                sessionScope={sessionScope}
+                workerId={selectedWorker.id}
+                workerName={selectedWorker.name}
+                mode="permissions"
+                canReadFaceProfile={
+                  (siteRoles.length === 0
+                    ? data.canGrantWorkerZones
+                    : siteRoles.includes('CONTRACTOR_REPRESENTATIVE')) &&
+                  selectedWorker.contractorId !== null
+                }
+                setupData={data}
+              />
+            )}
             <button
               className="rounded border px-4 py-2 text-sm disabled:opacity-50"
-              disabled={mutation.isPending || !workerId || !zoneId || !validFrom || !validUntil}
+              disabled={
+                mutation.isPending || !effectiveWorkerId || !zoneId || !validFrom || !validUntil
+              }
               onClick={() => mutation.mutate('assignment')}
             >
               {tr('common.request_site_assignment')}
@@ -222,18 +275,24 @@ export function SiteAccessSetupView({
               <SmartNativeSelect
                 className={inputClass}
                 value={assignmentId}
-                onChange={(e) => setAssignmentId(e.target.value)}
+                onChange={(e) => {
+                  setAssignmentId(e.target.value);
+                  setPermissionId('');
+                }}
               >
                 <option value="">{tr('common.select_assignment')}</option>
-                {data.assignments
-                  .filter((a) => a.status === 'APPROVED' && a.validUntil)
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.workerName} · {new Date(a.validUntil!).toLocaleString(uiLocale())}
-                    </option>
-                  ))}
+                {approvedAssignments.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.workerName} · {new Date(a.validUntil!).toLocaleString(uiLocale())}
+                  </option>
+                ))}
               </SmartNativeSelect>
             </label>
+            {approvedAssignments.length === 0 && (
+              <p className="text-xs text-slate-600">
+                {tSafety('zoneAccessWorkflow.noApprovedAssignmentsHint')}
+              </p>
+            )}
             <label className="block text-xs font-semibold">
               {tr('common.contractor_zone_permission')}{' '}
               <SmartNativeSelect
@@ -242,20 +301,18 @@ export function SiteAccessSetupView({
                 onChange={(e) => setPermissionId(e.target.value)}
               >
                 <option value="">{tr('common.select_contractor_permission')}</option>
-                {data.contractorPermissions
-                  .filter(
-                    (p) =>
-                      !p.revokedAt &&
-                      p.siteContractorId ===
-                        data.assignments.find((a) => a.id === assignmentId)?.siteContractorId,
-                  )
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {permissionLabel(p.id)}
-                    </option>
-                  ))}
+                {matchingContractorPermissions.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {permissionLabel(p.id)}
+                  </option>
+                ))}
               </SmartNativeSelect>
             </label>
+            {assignmentId && matchingContractorPermissions.length === 0 && (
+              <p className="text-xs text-slate-600">
+                {tSafety('zoneAccessWorkflow.noActiveContractorPermissionsHint')}
+              </p>
+            )}
             <button
               className="rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50"
               disabled={
@@ -317,6 +374,18 @@ export function SiteAccessSetupView({
                 {tr('common.revoke_assignment')}
               </button>
             )}
+            {canSafetyReview && a.status === 'PENDING' && (
+              <button
+                type="button"
+                disabled={safetyReview.isPending}
+                onClick={() => safetyReview.mutate(a.id)}
+                className="rounded border border-slate-300 bg-white px-3 py-1 font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {safetyReview.isPending && safetyReview.variables === a.id
+                  ? tSafety('zoneAccessWorkflow.safetyReviewing')
+                  : tSafety('zoneAccessWorkflow.safetyReviewAction')}
+              </button>
+            )}
             {data.canReviewAssignments && ['PENDING', 'SAFETY_REVIEWED'].includes(a.status) && (
               <>
                 <button
@@ -337,6 +406,7 @@ export function SiteAccessSetupView({
             )}
           </div>
         ))}
+        {safetyReview.error && <p role="alert">{userErrorMessage(safetyReview.error)}</p>}
         {review.error && <p role="alert">{userErrorMessage(review.error)}</p>}
         {revokeAssignment.error && <p role="alert">{userErrorMessage(revokeAssignment.error)}</p>}
       </section>

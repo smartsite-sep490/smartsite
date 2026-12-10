@@ -157,6 +157,15 @@ function ProtectedRoutes({
     );
   }
   if (
+    location.pathname === '/access' &&
+    incidentLink.get('tab') === 'zone-permissions' &&
+    allowedTabs.includes('zone-permissions')
+  ) {
+    const next = new URLSearchParams(incidentLink);
+    next.delete('tab');
+    return <Navigate to={`/zone-permissions${next.size > 0 ? `?${next}` : ''}`} replace />;
+  }
+  if (
     location.pathname !== '/account/password' &&
     !allowedTabs.includes(location.pathname.slice(1))
   ) {
@@ -380,13 +389,15 @@ function ProtectedRoutes({
             element={<AccessControlView key={location.search} apiUrl={apiUrl} />}
           />
           <Route
+            path="/zone-permissions"
+            element={
+              <AccessControlView key={location.search} apiUrl={apiUrl} section="zone-permissions" />
+            }
+          />
+          <Route
             path="/visitor-passes"
             element={
-              <AccessControlView
-                key={location.search}
-                apiUrl={apiUrl}
-                section="visitor-passes"
-              />
+              <AccessControlView key={location.search} apiUrl={apiUrl} section="visitor-passes" />
             }
           />
           <Route

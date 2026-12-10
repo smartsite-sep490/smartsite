@@ -3,7 +3,7 @@ import React from 'react';
 import { render, screen, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, useNavigate } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { App } from './app';
 vi.mock('./components/dashboard/DashboardView', () => ({
@@ -48,7 +48,9 @@ vi.mock('./features/auth/ChangePasswordScreen', () => ({
 }));
 
 vi.mock('./components/access/AccessControlView', () => ({
-  AccessControlView: () => <h1>Security site access</h1>,
+  AccessControlView: ({ section }: { section?: string }) => (
+    <h1>{section === 'zone-permissions' ? 'Zone Permissions section' : 'Security site access'}</h1>
+  ),
 }));
 
 vi.mock('./components/landing/LandingPage', () => ({
@@ -378,5 +380,90 @@ describe('App Navigation and Context Lifecycle', () => {
     await user.click(screen.getByRole('button', { name: 'Sidebar Incidents' }));
     expect(screen.getByRole('heading', { name: 'Safety Alerts Queue' })).not.toBeNull();
     expect(screen.getByTestId('initial-type').textContent).toBe('ALL');
+  });
+
+  it.each(['SITE_MANAGER', 'CONTRACTOR_REPRESENTATIVE', 'SAFETY_OFFICER'] as const)(
+    'opens /zone-permissions for authorized role %s',
+    async (role) => {
+      accountState.roleAssignments = [{ role, siteId: 'site-alpha' }];
+      render(
+        <MemoryRouter initialEntries={['/zone-permissions?siteId=site-alpha']}>
+          <QueryClientProvider client={queryClient}>
+            <App />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
+      expect(await screen.findByRole('heading', { name: 'Zone Permissions section' })).toBeTruthy();
+    },
+  );
+
+  it('redirects Safety Officer deep-linking /access?tab=zone-permissions to /zone-permissions while blocking /access?tab=attendance', async () => {
+    accountState.roleAssignments = [{ role: 'SAFETY_OFFICER', siteId: 'site-alpha' }];
+    function LocationProbe() {
+      const location = useLocation();
+      return <output data-testid="route-loc">{location.pathname + location.search}</output>;
+    }
+    const { unmount } = render(
+      <MemoryRouter
+        initialEntries={['/access?tab=zone-permissions&siteId=site-alpha&workerId=w-1']}
+      >
+        <QueryClientProvider client={queryClient}>
+          <App />
+          <LocationProbe />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Zone Permissions section' })).toBeTruthy();
+    expect(screen.getByTestId('route-loc').textContent).toBe(
+      '/zone-permissions?siteId=site-alpha&workerId=w-1',
+    );
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/access?tab=attendance&siteId=site-alpha']}>
+        <QueryClientProvider client={queryClient}>
+          <App />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('heading', { name: 'Zone Permissions section' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Security site access' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Safety Alerts Queue' })).toBeTruthy();
+  });
+
+  it('redirects Site Manager deep-linking /access?tab=zone-permissions to /zone-permissions preserving query params', async () => {
+    accountState.roleAssignments = [{ role: 'SITE_MANAGER', siteId: 'site-alpha' }];
+    function LocationProbe() {
+      const location = useLocation();
+      return <output data-testid="route-loc-sm">{location.pathname + location.search}</output>;
+    }
+    render(
+      <MemoryRouter initialEntries={['/access?tab=zone-permissions&siteId=site-alpha']}>
+        <QueryClientProvider client={queryClient}>
+          <App />
+          <LocationProbe />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Zone Permissions section' })).toBeTruthy();
+    expect(screen.getByTestId('route-loc-sm').textContent).toBe(
+      '/zone-permissions?siteId=site-alpha',
+    );
+  });
+
+  it.each([
+    ['ADMIN', null],
+    ['SECURITY_OFFICER', 'site-alpha'],
+    ['WORKER', 'site-alpha'],
+  ] as const)('blocks /zone-permissions for unauthorized role %s', async (role, siteId) => {
+    accountState.roleAssignments = [{ role, siteId }];
+    render(
+      <MemoryRouter initialEntries={['/zone-permissions?siteId=site-alpha']}>
+        <QueryClientProvider client={queryClient}>
+          <App />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('heading', { name: 'Zone Permissions section' })).toBeNull();
   });
 });
