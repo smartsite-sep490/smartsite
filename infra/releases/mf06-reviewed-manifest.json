@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "d6bb39893fb824015a1b9ffda4edcc6877cf4095",
+  "releaseCommit": "c24935f3fcb4892c345c7ca3a875bf3a598b40ec",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -647,7 +647,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-source.service.ts",
-      "sha256": "93c7348709f13a5da30ea0b01e41913eb293b95a7f927cc7f5800a14370d3e17"
+      "sha256": "0bcff8e6e438d8cb736c52eb1be3e3ca0d46b1bd91f7c9315260973519bb419e"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
@@ -2385,7 +2385,7 @@
     },
     {
       "path": "modules/cameras/camera-source.service.js",
-      "sha256": "e81e896fe401b2f9ad52e325fc54f8817de8fefd6a04d7d972940aaec20eb06f"
+      "sha256": "aabf2954d979435e26f61d27b313d9b612719cf06cf5e7b6fe1f944f4aac7055"
     },
     {
       "path": "modules/cameras/camera-v2-pair-buffer.js",
@@ -5378,6 +5378,28 @@
         }
       ],
       "boundary": "Source package qualification only. Does not approve live epoch, runtime, model or Face activation. Preserve Tuán frontend and existing consent/permission boundaries; exact human review remains required."
+    },
+    "rtspNegotiatedPolicyReview": {
+      "sourceCommit": "c24935f3fcb4892c345c7ca3a875bf3a598b40ec",
+      "changes": [
+        {
+          "path": "apps/backend/src/modules/cameras/camera-source.service.ts",
+          "before": "93c7348709f13a5da30ea0b01e41913eb293b95a7f927cc7f5800a14370d3e17",
+          "after": "0bcff8e6e438d8cb736c52eb1be3e3ca0d46b1bd91f7c9315260973519bb419e"
+        },
+        {
+          "path": "modules/cameras/camera-source.service.js",
+          "before": "e81e896fe401b2f9ad52e325fc54f8817de8fefd6a04d7d972940aaec20eb06f",
+          "after": "aabf2954d979435e26f61d27b313d9b612719cf06cf5e7b6fe1f944f4aac7055"
+        }
+      ],
+      "validation": {
+        "postgresResumePassed": 20,
+        "webFocusedPassed": 41,
+        "regressionPreviouslyReturned503": true
+      },
+      "humanOperationalApprovalRecorded": false,
+      "operationalAcceptance": false
     }
   }
 }
