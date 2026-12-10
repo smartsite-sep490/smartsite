@@ -149,6 +149,8 @@ function makeMatchedClaimContext(
     kind: 'MF06_CLAIM_CONTEXT',
     claim,
     contextDigest: inspected.contextDigest,
+    authorityCapturedAt: null,
+    faceSubjectEligible: true,
   });
   return Object.freeze({
     status: 'MATCHED',
@@ -158,6 +160,7 @@ function makeMatchedClaimContext(
     contextDigest: inspected.contextDigest,
     claimContextDigest,
     subject: inspected.subject,
+    faceSubjectEligible: true,
     authorityCapturedAt: null,
     frameReference: selectMf06FrameReference(rawPayload, inspected.request),
   });

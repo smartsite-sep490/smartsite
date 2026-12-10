@@ -5,6 +5,10 @@ import { z } from 'zod';
 import { snapshotMf06Json } from './mf06-json-snapshot.js';
 import { bindMf06FaceInvocation, type Mf06FaceBinding } from './mf06-face-binding.js';
 import { inspectMf06StoredBinding } from './mf06-request-context.js';
+import {
+  selectFaceEligibleFromCompleteFrameRoster,
+  selectFaceEligibleObservationSubject,
+} from '../identity/face-subject-ownership.js';
 import { selectMf06FrameReference } from './mf06-frame-reference.js';
 import {
   isMf06FrameBoundWireVersion,
@@ -173,7 +177,9 @@ export class Mf06CandidateMetadataService {
     if (!event) return unavailable('INVALID_BINDING');
     const raw = readConsistentMf06RawEvent(event);
     if (!raw) return unavailable('INVALID_BINDING');
-    const loadedAdmission = await loadMf06EventAdmission(manager, event, site);
+    const loadedAdmission = await loadMf06EventAdmission(manager, event, site, {
+      lockForFinalization: true,
+    });
     if (!loadedAdmission) return unavailable('INVALID_BINDING');
     if (
       loadedAdmission.admission &&
@@ -182,6 +188,16 @@ export class Mf06CandidateMetadataService {
       return unavailable('INVALID_BINDING');
     const stored = inspectMf06StoredBinding(request, event);
     if (stored.status !== 'MATCHED') return unavailable('INVALID_BINDING');
+    if (stored.subject) {
+      const faceEligible = loadedAdmission.sealedFrame
+        ? selectFaceEligibleFromCompleteFrameRoster(
+            loadedAdmission.sealedFrame.personRoster,
+            event.eventId,
+            stored.subject.personObservationIndex,
+          ).eligible
+        : selectFaceEligibleObservationSubject(raw, stored.subject.personObservationIndex).eligible;
+      if (!faceEligible) return unavailable('IDENTITY_UNAVAILABLE');
+    }
     if (
       raw &&
       typeof raw === 'object' &&

@@ -361,6 +361,13 @@ reads a verified original PERSON crop outside database transactions, independent
 of camera capture/inference. Failed jobs have at most three attempts with expiring
 leases. Camera frames and repeated alert delivery do not enqueue duplicate jobs.
 
+Face matching checks the selected PERSON against every detected PERSON in the
+verified complete frame, including subjects delivered in other frame parts.
+Overlapping person boxes or incomplete/invalid person geometry make Face
+unavailable; this conservative check cannot exclude an undetected background
+person. Finalization rechecks the complete-frame context before saving a match.
+This does not change PPE evidence or turn an unknown identity into a Zone denial.
+
 The frame inbox returns cached `cases[].faceSuggestions` before anyone opens a
 case. The scoped `POST .../face-suggestion` only reads this cache; opening a case
 never starts recognition. Every read rechecks active Worker, profile revision,

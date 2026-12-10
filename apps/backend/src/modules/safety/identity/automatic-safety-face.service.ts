@@ -106,6 +106,7 @@ export class AutomaticSafetyFaceService {
           job.episodeId,
           job.purpose,
           savedPrepared.source,
+          { lockForFinalization: true },
         );
         if (current.state === 'HUMAN_REVIEWED') {
           return finishSafetyFaceJob(manager, job, 'HUMAN_REVIEWED');
@@ -113,6 +114,7 @@ export class AutomaticSafetyFaceService {
         if (
           current.state !== 'READY' ||
           current.reference.sha256 !== savedPrepared.reference.sha256 ||
+          current.siblingContextDigest !== savedPrepared.siblingContextDigest ||
           computeCanonicalPayloadHash(current.subject) !==
             computeCanonicalPayloadHash(savedPrepared.subject)
         ) {

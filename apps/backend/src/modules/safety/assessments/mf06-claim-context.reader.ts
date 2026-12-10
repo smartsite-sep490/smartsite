@@ -8,7 +8,11 @@ import type { ObservationSubjectRef } from '../identity/observation-identity.typ
 import type { Mf06JobClaim } from './mf06-job-lease.service.js';
 import { inspectMf06StoredBinding, type Mf06CapturedRequest } from './mf06-request-context.js';
 import { selectMf06FrameReference, type Mf06FrameReference } from './mf06-frame-reference.js';
-import { loadMf06RequestAdmission } from './mf06-event-admission.js';
+import {
+  selectFaceEligibleFromCompleteFrameRoster,
+  selectFaceEligibleObservationSubject,
+} from '../identity/face-subject-ownership.js';
+import { loadVerifiedMf06RequestAdmission } from './mf06-event-admission.js';
 import { parseMainAuthorityInstant } from '../../zones/main-authority-archive-codec.js';
 
 export type Mf06ClaimContextUnavailableReason =
@@ -34,6 +38,8 @@ export type Mf06ClaimContextLookup =
       authorityCapturedAt: string | null;
       retrospectiveIdentity?: NonNullable<Awaited<ReturnType<typeof readMf06RetrospectiveContext>>>;
       subject: ObservationSubjectRef | null;
+      faceSubjectEligible?: boolean;
+      siblingContextDigest?: string;
       frameReference: Mf06FrameReference | null;
     }>;
 
@@ -342,8 +348,12 @@ export class Mf06ClaimContextReader {
         request.requestedPurpose === 'RETROSPECTIVE_REVIEW'
           ? await readMf06RetrospectiveContext(manager, request, event)
           : null;
-      if (!retrospectiveIdentity && !(await loadMf06RequestAdmission(manager, event, request)))
-        return unavailable('INVALID_STORED_BINDING');
+      const loadedAdmission = !retrospectiveIdentity
+        ? await loadVerifiedMf06RequestAdmission(manager, event, request, {
+            lockForFinalization: Boolean(finalizationManager),
+          })
+        : null;
+      if (!retrospectiveIdentity && !loadedAdmission) return unavailable('INVALID_STORED_BINDING');
 
       const inspected = inspectMf06StoredBinding(request, event);
       if (inspected.status !== 'MATCHED') {
@@ -389,12 +399,29 @@ export class Mf06ClaimContextReader {
       if (typeof authorityCapturedAt !== 'string' && authorityCapturedAt !== null)
         return unavailable('INVALID_STORED_BINDING');
 
+      const siblingContextDigest = loadedAdmission?.sealedFrame?.siblingContextDigest;
+      const faceSubjectEligible = Boolean(
+        inspected.subject &&
+        (loadedAdmission?.sealedFrame
+          ? selectFaceEligibleFromCompleteFrameRoster(
+              loadedAdmission.sealedFrame.personRoster,
+              event.eventId,
+              inspected.subject.personObservationIndex,
+            ).eligible
+          : selectFaceEligibleObservationSubject(
+              event.rawPayload,
+              inspected.subject.personObservationIndex,
+            ).eligible),
+      );
+
       const claimContextDigest = computeCanonicalPayloadHash({
         schemaVersion: '1.0.0',
         kind: 'MF06_CLAIM_CONTEXT',
         claim: normalizedClaim,
         contextDigest: inspected.contextDigest,
         authorityCapturedAt,
+        faceSubjectEligible,
+        ...(siblingContextDigest ? { siblingContextDigest } : {}),
         ...(retrospectiveIdentity ? { retrospectiveIdentity } : {}),
       });
 
@@ -415,6 +442,8 @@ export class Mf06ClaimContextReader {
         authorityCapturedAt,
         ...(retrospectiveIdentity ? { retrospectiveIdentity } : {}),
         subject: inspected.subject,
+        faceSubjectEligible,
+        ...(siblingContextDigest ? { siblingContextDigest } : {}),
         frameReference,
       });
     };

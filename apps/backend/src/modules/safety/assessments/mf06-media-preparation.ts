@@ -24,7 +24,8 @@ export async function prepareMf06FaceMedia(
       saved.status !== 'MATCHED' ||
       !saved.frameReference ||
       !saved.subject ||
-      saved.request.subjectBindingStatus !== 'BOUND'
+      saved.request.subjectBindingStatus !== 'BOUND' ||
+      saved.faceSubjectEligible !== true
     )
       return { state: 'UNAVAILABLE', reason: 'INVALID_BINDING' };
     const crop = await readMf06SubjectMedia(
