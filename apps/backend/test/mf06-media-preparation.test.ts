@@ -332,3 +332,44 @@ test('4. pre-aborted signal and accessor properties on context fail closed as UN
   assert.equal(res.state, 'UNAVAILABLE');
   assert.equal(getterCalls, 0);
 });
+
+test('5. privateReader reads verified JPEG bytes without local disk root and rejects tampered bytes', async () => {
+  const frame = await makeSyntheticJpeg(40, 20, '#308040');
+  const tampered = await makeSyntheticJpeg(40, 20, '#c03020');
+  const context = makeMatchedClaimContext(frame.sha256, '1.2.0');
+  const signal = new AbortController().signal;
+  const calls: Array<{ sha256: string; eventId: string; payloadHash: string }> = [];
+
+  const prepared = await prepareMf06FaceMedia(
+    context,
+    '',
+    INVOCATION_ID,
+    MODEL_VERSION,
+    signal,
+    async (requestedSha256, scope) => {
+      calls.push({ sha256: requestedSha256, ...scope });
+      return frame.bytes;
+    },
+  );
+  assert.equal(prepared.state, 'BOUND_UNATTESTED');
+  assert.deepEqual(calls, [
+    {
+      sha256: frame.sha256,
+      eventId: EVENT_ID,
+      payloadHash: context.request.payloadHash,
+    },
+  ]);
+  if (prepared.state !== 'BOUND_UNATTESTED') return;
+  assert.equal(prepared.invocation.frameSha256, frame.sha256);
+  assert.equal(prepared.crop.frameSha256, frame.sha256);
+
+  const rejected = await prepareMf06FaceMedia(
+    context,
+    '',
+    INVOCATION_ID,
+    MODEL_VERSION,
+    signal,
+    async () => tampered.bytes,
+  );
+  assert.deepEqual(rejected, { state: 'UNAVAILABLE', reason: 'MEDIA_UNAVAILABLE' });
+});

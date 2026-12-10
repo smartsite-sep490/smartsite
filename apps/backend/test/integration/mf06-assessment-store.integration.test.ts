@@ -1159,7 +1159,7 @@ async function candidateFixture(v14CropFrameSha256?: string) {
   const consentId = randomUUID();
   await db.query(
     `INSERT INTO safety_face_consent(id,profile_id,profile_revision,purpose,consent_version,consent_method,consented_at,source_record_id,source_record_hash,recorded_by_user_id)
-    VALUES($1,$2,$3,'SAFETY_MF06','synthetic-consent-v1','SUPERVISED_WORKER_CONFIRMATION',statement_timestamp(),$4,$5,$6)`,
+    VALUES($1,$2,$3,'SAFETY_MF06','safety-face-ppe-zone-v2','SUPERVISED_WORKER_CONFIRMATION',statement_timestamp(),$4,$5,$6)`,
     [consentId, profileId, profileRevision, randomUUID(), 'd'.repeat(64), actorId],
   );
   const context = await new Mf06RequestContextReader(db).load(f.siteId, String(req.request_id));

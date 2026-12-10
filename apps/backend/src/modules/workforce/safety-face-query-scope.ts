@@ -3,6 +3,23 @@ import type { DataSource } from 'typeorm';
 import type { SafetyFacePurpose } from '@smartsite/contracts';
 export type { SafetyFacePurpose } from '@smartsite/contracts';
 
+export const ENROLLMENT_CONSENT_VERSION_V2 = 'v2.0-2026' as const;
+export const SAFETY_FACE_CONSENT_VERSION_V1 = 'safety-face-ppe-zone-v1' as const;
+export const SAFETY_FACE_CONSENT_VERSION_V2 = 'safety-face-ppe-zone-v2' as const;
+export const MF06_ZONE_AUTHORIZATION_CONSENT_VERSION = SAFETY_FACE_CONSENT_VERSION_V2;
+
+export function expectedSafetyFaceConsentVersion(enrollmentConsentVersion: string): string {
+  return enrollmentConsentVersion === ENROLLMENT_CONSENT_VERSION_V2
+    ? SAFETY_FACE_CONSENT_VERSION_V2
+    : SAFETY_FACE_CONSENT_VERSION_V1;
+}
+
+export function isValidSafetyConsentVersion(value: unknown): value is string {
+  return (
+    typeof value === 'string' && value.length >= 1 && value.length <= 64 && value.trim() === value
+  );
+}
+
 export function isSafetyFacePurpose(value: unknown): value is SafetyFacePurpose {
   return value === 'SAFETY_MF05' || value === 'SAFETY_MF06';
 }

@@ -37,13 +37,18 @@ import {
   type FaceEnrollmentCompletion,
   type FaceSampleQuality,
 } from './face-enrollment.adapter.js';
-import { getSafetyFaceTables, type SafetyFacePurpose } from '../safety-face-query-scope.js';
+import {
+  expectedSafetyFaceConsentVersion,
+  getSafetyFaceTables,
+  SAFETY_FACE_CONSENT_VERSION_V1,
+  type SafetyFacePurpose,
+} from '../safety-face-query-scope.js';
 import { appendSafetyFaceGrant } from './safety-face-receipt-store.js';
 
 export const FACE_ENROLLMENT_ADAPTER = Symbol('FACE_ENROLLMENT_ADAPTER');
 
 const MAX_JPEG_BYTES = 5 * 1024 * 1024;
-export const SAFETY_FACE_CONSENT_VERSION = 'safety-face-ppe-zone-v1';
+export const SAFETY_FACE_CONSENT_VERSION = SAFETY_FACE_CONSENT_VERSION_V1;
 
 export class StartFaceEnrollmentCommand {
   @IsString()
@@ -161,7 +166,9 @@ export class FaceEnrollmentService {
       );
       if (!clock?.now || session.expiresAt <= clock.now) conflict('Consent session is unavailable');
       const purposes = [...(value.safetyPurposes ?? [])].sort();
-      const safetyVersion = purposes.length ? SAFETY_FACE_CONSENT_VERSION : null;
+      const safetyVersion = purposes.length
+        ? expectedSafetyFaceConsentVersion(session.consentVersion)
+        : null;
       if (session.consentedAt) {
         if (
           JSON.stringify(session.safetyPurposes) !== JSON.stringify(purposes) ||
@@ -391,7 +398,9 @@ export class FaceEnrollmentService {
         conflict('Face enrollment requires three accepted samples');
       if (
         current.safetyPurposes.length &&
-        (current.safetyConsentVersion !== SAFETY_FACE_CONSENT_VERSION || !current.consentTokenHash)
+        (current.safetyConsentVersion !==
+          expectedSafetyFaceConsentVersion(current.consentVersion) ||
+          !current.consentTokenHash)
       )
         conflict('Safety consent confirmation is unavailable');
       await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [

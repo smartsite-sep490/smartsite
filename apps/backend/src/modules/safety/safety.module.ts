@@ -79,7 +79,16 @@ import { sourceHostsSchema } from '../cameras/camera-source-contract.js';
     SafetyWorkflowController,
   ],
   providers: [
-    Mf06AssessmentWorkerRuntime,
+    {
+      provide: Mf06AssessmentWorkerRuntime,
+      inject: [DataSource, ConfigService, StorageService],
+      useFactory: (
+        db: DataSource,
+        config: ConfigService<BackendEnvironment, true>,
+        storage: StorageService,
+      ) =>
+        new Mf06AssessmentWorkerRuntime(db, config, undefined, storage.readAiFrame.bind(storage)),
+    },
     SafetyIdentificationService,
     SafetyIdentificationRuntime,
     SafetyIdentificationEnabledGuard,

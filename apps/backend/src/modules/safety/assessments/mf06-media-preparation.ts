@@ -1,6 +1,6 @@
 import type { Mf06ClaimContextLookup } from './mf06-claim-context.reader.js';
 import { bindMf06FaceInvocation, type Mf06FaceBinding } from './mf06-face-binding.js';
-import { readMf06SubjectMedia } from './mf06-frame-media.reader.js';
+import { readMf06SubjectMedia, type Mf06PrivateFrameReader } from './mf06-frame-media.reader.js';
 import { snapshotMf06Json } from './mf06-json-snapshot.js';
 import type { SafetySubjectCrop } from '../identity/safety-subject-cropper.js';
 
@@ -15,6 +15,7 @@ export async function prepareMf06FaceMedia(
   invocationId: string,
   modelVersion: string,
   signal: AbortSignal,
+  privateReader?: Mf06PrivateFrameReader,
 ): Promise<Mf06PreparedFaceMedia> {
   try {
     if (signal.aborted) return { state: 'UNAVAILABLE', reason: 'ABORTED' };
@@ -26,7 +27,13 @@ export async function prepareMf06FaceMedia(
       saved.request.subjectBindingStatus !== 'BOUND'
     )
       return { state: 'UNAVAILABLE', reason: 'INVALID_BINDING' };
-    const crop = await readMf06SubjectMedia(root, saved.frameReference, saved.subject, signal);
+    const crop = await readMf06SubjectMedia(
+      root,
+      saved.frameReference,
+      saved.subject,
+      signal,
+      privateReader,
+    );
     if (signal.aborted) return { state: 'UNAVAILABLE', reason: 'ABORTED' };
     if (!crop || crop.frameSha256 !== saved.frameReference.sha256)
       return { state: 'UNAVAILABLE', reason: 'MEDIA_UNAVAILABLE' };

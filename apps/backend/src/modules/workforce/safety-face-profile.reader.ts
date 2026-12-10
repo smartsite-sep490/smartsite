@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   getSafetyFaceTables,
   isSafetyFacePurpose,
+  isValidSafetyConsentVersion,
   type SafetyFacePurpose,
 } from './safety-face-query-scope.js';
 
@@ -30,12 +31,15 @@ export class SafetyFaceProfileMetadataReader {
     reference: SafetyFaceProfileReference,
     lockForFinalization = false,
     purpose: SafetyFacePurpose = 'SAFETY_MF06',
+    requiredConsentVersion?: string,
   ): Promise<SafetyFaceProfileLookup> {
     const unavailable: SafetyFaceProfileLookup = { state: 'UNAVAILABLE' };
     if (
       !z.uuid().safeParse(siteId).success ||
       !referenceSchema.safeParse(reference).success ||
       !isSafetyFacePurpose(purpose) ||
+      (requiredConsentVersion !== undefined &&
+        !isValidSafetyConsentVersion(requiredConsentVersion)) ||
       (lockForFinalization && !manager.queryRunner?.isTransactionActive)
     )
       return unavailable;
@@ -71,17 +75,27 @@ export class SafetyFaceProfileMetadataReader {
           AND p.consent_method='SUPERVISED_WORKER_CONFIRMATION' AND p.consented_at <= statement_timestamp()
           AND c.purpose=$5 AND c.consent_method='SUPERVISED_WORKER_CONFIRMATION'
           AND c.consented_at <= statement_timestamp() AND c.recorded_at <= statement_timestamp()
+          ${requiredConsentVersion !== undefined ? 'AND c.consent_version=$6' : ''}
           AND NOT EXISTS (SELECT 1 FROM ${revocationTable} r WHERE r.consent_id=c.id)
         LIMIT 1
         ${lockForFinalization ? 'FOR UPDATE OF p,w,c' : ''}
       `,
-        [
-          siteId,
-          reference.profileReferenceHash,
-          reference.profileRevision,
-          reference.modelVersion,
-          purpose,
-        ],
+        requiredConsentVersion !== undefined
+          ? [
+              siteId,
+              reference.profileReferenceHash,
+              reference.profileRevision,
+              reference.modelVersion,
+              purpose,
+              requiredConsentVersion,
+            ]
+          : [
+              siteId,
+              reference.profileReferenceHash,
+              reference.profileRevision,
+              reference.modelVersion,
+              purpose,
+            ],
       );
       if (!rows[0]) return unavailable;
       return { state: 'ELIGIBLE_METADATA', ...rows[0] };

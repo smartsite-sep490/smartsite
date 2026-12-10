@@ -33,7 +33,7 @@ interface CapturedSample {
 
 type CaptureTarget = 'front' | 'left' | 'right';
 
-const CONSENT_VERSION = 'v1.0-2026';
+const CONSENT_VERSION = 'v2.0-2026';
 
 const EN_CAPTURE_GUIDANCE: Record<CaptureTarget, { title: string; detail: string }> = {
   front: {

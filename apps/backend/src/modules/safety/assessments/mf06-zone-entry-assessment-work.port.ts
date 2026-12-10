@@ -1,4 +1,5 @@
 import type { DataSource, EntityManager } from 'typeorm';
+import { isTransientDatabaseFailure } from '../../../common/database-errors.js';
 import { CameraStatus, ZoneRestrictionPolicy } from '../../../database/entities/enums.js';
 import { AiObservationEventEntity } from '../../../database/entities/ai-observation-event.entity.js';
 import { ZoneEntryAssessmentRequestEntity } from '../../../database/entities/zone-entry-assessment-request.entity.js';
@@ -30,7 +31,16 @@ import {
   Mf06RetryableWorkError,
   type Mf06AssessmentWorkPort,
 } from './mf06-assessment-worker.service.js';
-import type { Mf06CandidateMetadataService } from './mf06-candidate-metadata.service.js';
+import type {
+  Mf06CandidateMetadataService,
+  Mf06CandidateProfileReader,
+} from './mf06-candidate-metadata.service.js';
+import {
+  SafetyFaceProfileMetadataReader,
+  type SafetyFaceProfileReference,
+} from '../../workforce/safety-face-profile.reader.js';
+import { MF06_ZONE_AUTHORIZATION_CONSENT_VERSION } from '../../workforce/safety-face-query-scope.js';
+import { inspectSafetyFaceResponse } from './safety-identity-resolver.port.js';
 import type {
   Mf06ClaimContextLookup,
   Mf06ClaimContextReader,
@@ -59,6 +69,11 @@ type PreparedAuthorityBranch =
       restrictionPolicy: ZoneRestrictionPolicy;
     }>
   | Readonly<{ status: 'UNAVAILABLE'; reason: string }>;
+type PreparedFaceAuthority = Readonly<{
+  workerId: string;
+  authorityContext: MainAuthorityArchiveContext;
+  authority: PreparedAuthorityBranch;
+}>;
 type InternalPreparedState =
   | Readonly<{
       kind: 'CONTEXT_UNAVAILABLE';
@@ -72,6 +87,7 @@ type InternalPreparedState =
       authorityContext: MainAuthorityArchiveContext;
       authority: PreparedAuthorityBranch;
       face: Mf06FacePreparationResult | null;
+      faceAuthority: PreparedFaceAuthority | null;
     }>;
 
 function rejectAbortedDependency(signal: AbortSignal): never {
@@ -142,6 +158,7 @@ export class Mf06ZoneEntryAssessmentWorkPort implements Mf06AssessmentWorkPort {
     private readonly facePreparation: Pick<Mf06FacePreparation, 'prepare'>,
     private readonly candidateMetadata: Pick<Mf06CandidateMetadataService, 'revalidate'>,
     private readonly store: Pick<Mf06AssessmentStore, 'finalizeInTransaction'>,
+    private readonly provisionalProfiles: Mf06CandidateProfileReader = new SafetyFaceProfileMetadataReader(),
   ) {}
 
   async prepare(claim: Mf06JobClaim, signal: AbortSignal): Promise<unknown> {
@@ -196,6 +213,7 @@ export class Mf06ZoneEntryAssessmentWorkPort implements Mf06AssessmentWorkPort {
         authorityContext,
         authority,
         face: null,
+        faceAuthority: null,
       });
     }
     if (!archiveMatchesRequestScope(preparedAuthority.archive, context.request)) {
@@ -210,6 +228,7 @@ export class Mf06ZoneEntryAssessmentWorkPort implements Mf06AssessmentWorkPort {
         authorityContext,
         authority,
         face: null,
+        faceAuthority: null,
       });
     }
     const projection = projectMainArchivedPermissions(preparedAuthority.archive, {
@@ -234,6 +253,7 @@ export class Mf06ZoneEntryAssessmentWorkPort implements Mf06AssessmentWorkPort {
         authorityContext,
         authority,
         face: null,
+        faceAuthority: null,
       });
     }
     if (
@@ -268,6 +288,23 @@ export class Mf06ZoneEntryAssessmentWorkPort implements Mf06AssessmentWorkPort {
           authorityContext: scopedContext,
           authority,
           face: null,
+          faceAuthority: null,
+        });
+      }
+      const authority = Object.freeze({
+        status: 'QUALIFIED' as const,
+        prepared: preparedAuthority,
+        restrictionPolicy: ZoneRestrictionPolicy.AUTHORIZATION_REQUIRED,
+      });
+      if (context.request.requestedPurpose !== 'INITIAL_OBSERVATION_ASSESSMENT') {
+        return this.mintHandle({
+          kind: 'READY',
+          claim: context.claim,
+          context,
+          authorityContext,
+          authority,
+          face: null,
+          faceAuthority: null,
         });
       }
       const rawFace = await this.facePreparation.prepare(context.claim, signal);
@@ -275,11 +312,13 @@ export class Mf06ZoneEntryAssessmentWorkPort implements Mf06AssessmentWorkPort {
       if (rawFace.state === 'UNAVAILABLE' && rawFace.reason === 'ABORTED')
         rejectAbortedDependency(signal);
       const face = snapshotWorkFace(rawFace, context);
-      const authority = Object.freeze({
-        status: 'QUALIFIED' as const,
-        prepared: preparedAuthority,
-        restrictionPolicy: ZoneRestrictionPolicy.AUTHORIZATION_REQUIRED,
-      });
+      const faceAuthority = await this.prepareFaceAuthority(
+        context,
+        authorityContext,
+        preparedAuthority,
+        face,
+        signal,
+      );
       return this.mintHandle({
         kind: 'READY',
         claim: context.claim,
@@ -287,6 +326,7 @@ export class Mf06ZoneEntryAssessmentWorkPort implements Mf06AssessmentWorkPort {
         authorityContext,
         authority,
         face,
+        faceAuthority,
       });
     }
     const authority = Object.freeze({
@@ -300,6 +340,7 @@ export class Mf06ZoneEntryAssessmentWorkPort implements Mf06AssessmentWorkPort {
       authorityContext,
       authority,
       face: null,
+      faceAuthority: null,
     });
   }
 
@@ -477,21 +518,13 @@ export class Mf06ZoneEntryAssessmentWorkPort implements Mf06AssessmentWorkPort {
         throw new Mf06RetryableWorkError('DATABASE_UNAVAILABLE');
       return this.unavailableDecision('AUTHORITY_UNAVAILABLE', 'UNAVAILABLE', null);
     }
-    // Exact-time requests must retain that instant; only legacy requests use the interval bridge.
-    const exact = record.context.authorityCapturedAt;
-    const archiveInstant = parseAuthorityInstantNanoseconds(
-      revalidated.archive.payload.context.capturedAt,
+    const bridgeOk = await this.verifyAuthorityInstant(
+      manager,
+      record,
+      verified,
+      revalidated.archive,
+      signal,
     );
-    const rawInstant = parseAuthorityInstantNanoseconds(verified.rawCapturedAt);
-    const bridgeOk =
-      exact !== null
-        ? archiveInstant !== null && rawInstant !== null && archiveInstant === rawInstant
-        : await verifySubMillisecondAuthorityBridgeInTx(
-            manager,
-            revalidated.archive,
-            verified.rawCapturedAt,
-          );
-    signal.throwIfAborted();
     if (!bridgeOk || !archiveMatchesRequestScope(revalidated.archive, verified.request)) {
       return this.unavailableDecision('AUTHORITY_UNAVAILABLE', 'UNAVAILABLE', null);
     }
@@ -547,6 +580,8 @@ export class Mf06ZoneEntryAssessmentWorkPort implements Mf06AssessmentWorkPort {
     }
     if (projected.status !== 'UNAVAILABLE' || projected.reason !== 'WORKER_REFERENCE_UNAVAILABLE')
       return this.unavailableDecision('AUTHORITY_UNAVAILABLE', 'UNAVAILABLE', null);
+    if (record.context.request.requestedPurpose !== 'INITIAL_OBSERVATION_ASSESSMENT')
+      return this.unavailableDecision('INVALID_BINDING', provenance, revalidated.archive);
     const face = record.face;
     if (!face)
       return this.unavailableDecision('IDENTITY_UNAVAILABLE', provenance, revalidated.archive);
@@ -560,6 +595,8 @@ export class Mf06ZoneEntryAssessmentWorkPort implements Mf06AssessmentWorkPort {
             : 'IDENTITY_UNAVAILABLE';
       return this.unavailableDecision(reasonCode, provenance, revalidated.archive);
     }
+    const frameSha256 = face.media.crop.frameSha256;
+    const cropSha256 = face.media.crop.cropSha256;
     const cropCopy = { ...face.media.crop, bytes: Buffer.from(face.media.crop.bytes) };
     const metadata = await this.candidateMetadata.revalidate(
       manager,
@@ -570,18 +607,241 @@ export class Mf06ZoneEntryAssessmentWorkPort implements Mf06AssessmentWorkPort {
       face.response,
     );
     signal.throwIfAborted();
-    if (metadata.state === 'UNAVAILABLE') {
+    if (metadata.state !== 'ELIGIBLE_PROFILE_METADATA') {
       if (metadata.reason === 'ABORTED') rejectAbortedDependency(signal);
-      if (metadata.reason === 'INVALID_BINDING')
-        return this.unavailableDecision('INVALID_BINDING', provenance, revalidated.archive);
+      const reasonCode: Mf06AssessmentReasonCode =
+        metadata.reason === 'INVALID_BINDING'
+          ? 'INVALID_BINDING'
+          : metadata.reason === 'SERVICE_DISABLED'
+            ? 'SERVICE_DISABLED'
+            : metadata.reason === 'PROFILE_UNAVAILABLE'
+              ? 'PROFILE_REVOKED'
+              : 'IDENTITY_UNAVAILABLE';
+      return this.unavailableDecision(
+        reasonCode,
+        provenance,
+        revalidated.archive,
+        frameSha256,
+        cropSha256,
+      );
     }
-    return this.unavailableDecision(
-      'IDENTITY_UNAVAILABLE',
-      provenance,
-      revalidated.archive,
-      face.media.crop.frameSha256,
-      face.media.crop.cropSha256,
+    if (metadata.provenance !== provenance)
+      return this.unavailableDecision(
+        'IDENTITY_UNAVAILABLE',
+        provenance,
+        revalidated.archive,
+        frameSha256,
+        cropSha256,
+      );
+    const scopedFace = record.faceAuthority;
+    if (!scopedFace || !sameUuid(scopedFace.workerId, metadata.workerId))
+      throw new Mf06RetryableWorkError('DATABASE_UNAVAILABLE');
+    if (scopedFace.authority.status !== 'QUALIFIED') {
+      if (
+        scopedFace.authority.reason === 'DATABASE_UNAVAILABLE' ||
+        scopedFace.authority.reason === 'RELEASE_UNAVAILABLE'
+      )
+        throw new Mf06RetryableWorkError('DATABASE_UNAVAILABLE');
+      return this.unavailableDecision(
+        'AUTHORITY_UNAVAILABLE',
+        'UNAVAILABLE',
+        null,
+        frameSha256,
+        cropSha256,
+      );
+    }
+    const scopedRevalidated = await this.authority.revalidate(
+      manager,
+      { ...scopedFace.authorityContext, epochId: scopedFace.authority.prepared.epochId },
+      scopedFace.authority.prepared,
     );
+    signal.throwIfAborted();
+    if (scopedRevalidated.status !== 'QUALIFIED') {
+      if (
+        scopedRevalidated.reason === 'CUTOVER_STATE_DRIFT' ||
+        scopedRevalidated.reason === 'RELEASE_UNAVAILABLE' ||
+        scopedRevalidated.reason === 'DATABASE_UNAVAILABLE'
+      )
+        throw new Mf06RetryableWorkError('DATABASE_UNAVAILABLE');
+      return this.unavailableDecision(
+        'AUTHORITY_UNAVAILABLE',
+        'UNAVAILABLE',
+        null,
+        frameSha256,
+        cropSha256,
+      );
+    }
+    const scopedProvenance: Mf06AssessmentProvenance =
+      scopedRevalidated.provenance === 'OPERATIONAL_REVIEWED'
+        ? 'TRUSTED_SERVICE'
+        : 'SYNTHETIC_TEST';
+    const scopedBridgeOk = await this.verifyAuthorityInstant(
+      manager,
+      record,
+      verified,
+      scopedRevalidated.archive,
+      signal,
+    );
+    if (
+      !scopedBridgeOk ||
+      !archiveMatchesRequestScope(scopedRevalidated.archive, verified.request) ||
+      scopedProvenance !== metadata.provenance
+    )
+      return this.unavailableDecision(
+        'AUTHORITY_UNAVAILABLE',
+        'UNAVAILABLE',
+        null,
+        frameSha256,
+        cropSha256,
+      );
+    const scopedProjected = projectMainArchivedPermissions(scopedRevalidated.archive, {
+      ...scopedFace.authorityContext,
+      sha256: scopedRevalidated.archive.sha256,
+    });
+    if (
+      scopedProjected.status !== 'PROJECTED' ||
+      scopedProjected.sourceArchiveSha256 !== scopedRevalidated.archive.sha256 ||
+      scopedProjected.restrictionPolicy !== ZoneRestrictionPolicy.AUTHORIZATION_REQUIRED ||
+      !sameUuid(scopedFace.authorityContext.workerId, metadata.workerId)
+    )
+      return this.unavailableDecision(
+        'AUTHORITY_UNAVAILABLE',
+        'UNAVAILABLE',
+        null,
+        frameSha256,
+        cropSha256,
+      );
+    const allowed =
+      scopedProjected.effects.includes('ALLOW') && !scopedProjected.effects.includes('DENY');
+    return {
+      outcome: (allowed ? 'ALLOWED' : 'DENIED') as Mf06AssessmentOutcome,
+      reasonCode: (allowed ? 'AUTHORIZED' : 'UNAUTHORIZED') as Mf06AssessmentReasonCode,
+      provenance: scopedProvenance,
+      workerId: metadata.workerId,
+      profileRevision: metadata.profileRevision,
+      frameSha256,
+      cropSha256,
+      authorityArtifact: scopedRevalidated.archive,
+    };
+  }
+
+  /** Provisional read outside write locks only to select workerId for archive preparation. */
+  private async prepareFaceAuthority(
+    context: MatchedClaimContext,
+    authorityContext: MainAuthorityArchiveContext,
+    preparedAuthority: MainQualifiedAuthorityPrepared,
+    face: Mf06FacePreparationResult,
+    signal: AbortSignal,
+  ): Promise<PreparedFaceAuthority | null> {
+    if (face.state !== 'PREPARED_UNATTESTED') return null;
+    const expectedChannel =
+      preparedAuthority.provenance === 'OPERATIONAL_REVIEWED'
+        ? 'TRUSTED_SERVICE'
+        : 'SYNTHETIC_TEST';
+    const inspected = inspectSafetyFaceResponse(
+      face.media.invocation,
+      face.response,
+      expectedChannel,
+    );
+    if (inspected.state !== 'CANDIDATE_REFERENCE') return null;
+    const candidateWorkerId = await this.readProvisionalWorkerId(
+      context.siteId,
+      {
+        profileReferenceHash: inspected.profileReferenceHash,
+        profileRevision: inspected.profileRevision,
+        modelVersion: face.media.invocation.modelVersion,
+      },
+      signal,
+    );
+    signal.throwIfAborted();
+    if (!candidateWorkerId) return null;
+    const scopedContext: MainAuthorityArchiveContext = Object.freeze({
+      ...authorityContext,
+      workerId: candidateWorkerId,
+    });
+    const scoped = await this.authority.prepareForEvent(scopedContext, signal);
+    signal.throwIfAborted();
+    if (
+      scoped.status === 'UNAVAILABLE' &&
+      ['RELEASE_UNAVAILABLE', 'DATABASE_UNAVAILABLE'].includes(scoped.reason)
+    )
+      throw new Mf06RetryableWorkError('DATABASE_UNAVAILABLE');
+    const scopedAuthority: PreparedAuthorityBranch =
+      scoped.status === 'QUALIFIED' && archiveMatchesRequestScope(scoped.archive, context.request)
+        ? Object.freeze({
+            status: 'QUALIFIED',
+            prepared: scoped,
+            restrictionPolicy: ZoneRestrictionPolicy.AUTHORIZATION_REQUIRED,
+          })
+        : Object.freeze({
+            status: 'UNAVAILABLE',
+            reason: scoped.status === 'UNAVAILABLE' ? scoped.reason : 'AUTHORITY_SCOPE_MISMATCH',
+          });
+    return Object.freeze({
+      workerId: candidateWorkerId,
+      authorityContext: scopedContext,
+      authority: scopedAuthority,
+    });
+  }
+
+  private async readProvisionalWorkerId(
+    siteId: string,
+    reference: SafetyFaceProfileReference,
+    signal: AbortSignal,
+  ): Promise<string | null> {
+    signal.throwIfAborted();
+    try {
+      return await this.db.transaction('REPEATABLE READ', async (manager) => {
+        signal.throwIfAborted();
+        await manager.query('SET TRANSACTION READ ONLY');
+        signal.throwIfAborted();
+        await manager.query("SET LOCAL statement_timeout='1500ms'");
+        signal.throwIfAborted();
+        const lookup = await this.provisionalProfiles.findCurrentForSafety(
+          manager,
+          siteId,
+          reference,
+          false,
+          'SAFETY_MF06',
+          MF06_ZONE_AUTHORIZATION_CONSENT_VERSION,
+        );
+        if (
+          lookup.state !== 'ELIGIBLE_METADATA' ||
+          !sameUuid(lookup.siteId, siteId) ||
+          !sameUuid(lookup.profileRevision, reference.profileRevision)
+        )
+          return null;
+        return lookup.workerId.toLowerCase();
+      });
+    } catch (error) {
+      if (signal.aborted) rejectAbortedDependency(signal);
+      const code = pgErrorCode(error);
+      if (
+        isTransientDatabaseFailure(error) ||
+        (code && ['40001', '40P01', '55P03', '57014', '55000'].includes(code))
+      )
+        throw new Mf06RetryableWorkError('DATABASE_UNAVAILABLE');
+      return null;
+    }
+  }
+
+  private async verifyAuthorityInstant(
+    manager: EntityManager,
+    record: Extract<InternalPreparedState, { kind: 'READY' }>,
+    verified: VerifiedRequestAndRaw,
+    archive: MainAuthorityArchive,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    // Exact-time requests must retain that instant; only legacy requests use the interval bridge.
+    const exact = record.context.authorityCapturedAt;
+    const archiveInstant = parseAuthorityInstantNanoseconds(archive.payload.context.capturedAt);
+    const rawInstant = parseAuthorityInstantNanoseconds(verified.rawCapturedAt);
+    const bridgeOk =
+      exact !== null
+        ? archiveInstant !== null && rawInstant !== null && archiveInstant === rawInstant
+        : await verifySubMillisecondAuthorityBridgeInTx(manager, archive, verified.rawCapturedAt);
+    signal.throwIfAborted();
+    return bridgeOk;
   }
 
   private unavailableDecision(

@@ -58,6 +58,53 @@ test('unknown or malformed Safety purpose is refused before any SQL', async () =
   }
 });
 
+test('requiredConsentVersion filters latest consent in outer WHERE and refuses malformed values before SQL', async () => {
+  const { db, queries } = makeFakeDb({ rows: [] });
+  const reader = new SafetyFaceCandidateReader(db);
+  const ok = await Reflect.apply(reader.readForSafety, reader, [
+    SITE_ID,
+    MODEL_VERSION,
+    new AbortController().signal,
+    'SAFETY_MF06',
+    'safety-face-ppe-zone-v2',
+  ]);
+  assert.deepEqual(ok, { status: 'AVAILABLE', candidates: [] });
+  const select = queries.find((q) => /SELECT\s+p\.profile_reference_hash/.test(q.sql));
+  assert.ok(select);
+  assert.deepEqual(select.params, [
+    SITE_ID,
+    MODEL_VERSION,
+    'SAFETY_MF06',
+    'safety-face-ppe-zone-v2',
+  ]);
+  assert.match(select.sql, /AND\s+c\.consent_version\s*=\s*\$4\b/);
+  const latestSubquery = select.sql.slice(
+    select.sql.indexOf('SELECT latest.id'),
+    select.sql.indexOf('WHERE w.site_id'),
+  );
+  assert.doesNotMatch(latestSubquery, /consent_version/);
+
+  for (const badVersion of [
+    '',
+    '   ',
+    ' safety-face-ppe-zone-v2',
+    'safety-face-ppe-zone-v2 ',
+    'v'.repeat(65),
+    null,
+    123,
+  ]) {
+    const badDb = makeFakeDb({ rows: [] });
+    const badRes = await Reflect.apply(
+      new SafetyFaceCandidateReader(badDb.db).readForSafety,
+      new SafetyFaceCandidateReader(badDb.db),
+      [SITE_ID, MODEL_VERSION, new AbortController().signal, 'SAFETY_MF06', badVersion],
+    );
+    assert.deepEqual(badRes, { status: 'UNAVAILABLE', reason: 'INVALID_SCOPE' });
+    assert.equal(badDb.queries.length, 0);
+    assert.equal(badDb.getTransactionCount(), 0);
+  }
+});
+
 function makeFakeDb(options?: {
   schema?: unknown;
   rows?: CandidateRow[] | ((sql: string, params: unknown[] | undefined) => unknown);

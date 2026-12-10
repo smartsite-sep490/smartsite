@@ -38,6 +38,7 @@ export interface Mf06RefinementInput {
   readonly SMARTSITE_AI_SERVICE_TOKEN?: string;
   readonly SMARTSITE_AI_IDENTITY_URL?: string;
   readonly EVIDENCE_LOCAL_ROOT?: string;
+  readonly AI_EVIDENCE_OBJECT_STORAGE_ENABLED?: boolean;
   readonly MF06_WORKER_ENABLED: boolean;
   readonly MF06_CUTOVER_MANIFEST_PATH?: string;
   readonly MF06_CUTOVER_MANIFEST_SHA256?: string;
@@ -100,7 +101,10 @@ export function refineMf06Environment(
       /* Field-level SMARTSITE_AI_IDENTITY_URL refinement already reports invalid URLs without leaking input. */
     }
   }
-  if (config.EVIDENCE_LOCAL_ROOT === undefined) {
+  if (
+    config.EVIDENCE_LOCAL_ROOT === undefined &&
+    config.AI_EVIDENCE_OBJECT_STORAGE_ENABLED !== true
+  ) {
     context.addIssue({
       code: 'custom',
       path: ['EVIDENCE_LOCAL_ROOT'],

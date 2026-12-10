@@ -305,13 +305,15 @@ export async function readSealedMf06TrackedFrame(
   }
 }
 
-export async function loadMf06RequestAdmission(
-  manager: EntityManager,
+export type Mf06LoadedEventAdmission = NonNullable<
+  Awaited<ReturnType<typeof loadMf06EventAdmission>>
+>;
+
+export function verifyMf06LoadedRequestAdmission(
+  loaded: Mf06LoadedEventAdmission,
   event: AiObservationEventEntity,
   request: ZoneEntryAssessmentRequestEntity,
-) {
-  const loaded = await loadMf06EventAdmission(manager, event, request.siteId);
-  if (!loaded) return false;
+): boolean {
   if (request.requestedPurpose === 'INITIAL_OBSERVATION_ASSESSMENT') {
     const selected = selectZoneEntrySubject(event.rawPayload, request.zoneObservationIndex);
     if (
@@ -330,12 +332,22 @@ export async function loadMf06RequestAdmission(
   )
     return false;
   return (
-    loaded.admission.context.cameraId === request.cameraId &&
+    loaded.admission.context.cameraId === request.cameraId.toLowerCase() &&
     loaded.bundle!.regions.some(
       (region) =>
         region.regionId === request.regionId.toLowerCase() &&
         region.geometryVersion === request.geometryVersion &&
-        region.zoneId === request.zoneId,
+        region.zoneId === request.zoneId.toLowerCase(),
     )
   );
+}
+
+export async function loadMf06RequestAdmission(
+  manager: EntityManager,
+  event: AiObservationEventEntity,
+  request: ZoneEntryAssessmentRequestEntity,
+) {
+  const loaded = await loadMf06EventAdmission(manager, event, request.siteId);
+  if (!loaded) return false;
+  return verifyMf06LoadedRequestAdmission(loaded, event, request);
 }

@@ -239,6 +239,18 @@ function createFakeManager(options: FakeManagerOptions = {}): EntityManager {
           if (entity === AiObservationEventEntity) return event ?? null;
           return null;
         },
+        createQueryBuilder: () => ({
+          select() {
+            return this;
+          },
+          where() {
+            return this;
+          },
+          async getRawOne() {
+            if (repositoryError) throw repositoryError;
+            return { admission_context: null };
+          },
+        }),
       };
     },
     findOneBy: async (entity: unknown) => {
@@ -263,11 +275,20 @@ function createFakeProfileReader(
     siteId: string,
     reference: SafetyFaceProfileReference,
     lockForFinalization: boolean,
+    purpose?: string,
+    requiredConsentVersion?: string,
   ) => void,
 ): Mf06CandidateProfileReader {
   return {
-    findCurrentForSafety: async (manager, siteId, reference, lockForFinalization) => {
-      onLookup?.(manager, siteId, reference, lockForFinalization);
+    findCurrentForSafety: async (
+      manager,
+      siteId,
+      reference,
+      lockForFinalization,
+      purpose,
+      requiredConsentVersion,
+    ) => {
+      onLookup?.(manager, siteId, reference, lockForFinalization, purpose, requiredConsentVersion);
       return lookupResult;
     },
   };
@@ -826,13 +847,20 @@ test('14. forwards exact lookup parameters to profile reader with finalization l
   let recordedSiteId: string | undefined;
   let recordedRef: SafetyFaceProfileReference | undefined;
   let recordedLock: boolean | undefined;
+  let recordedPurpose: string | undefined;
+  let recordedRequiredConsentVersion: string | undefined;
 
-  const mockProfiles = createFakeProfileReader(f.profileLookup, (m, site, ref, lock) => {
-    recordedManager = m;
-    recordedSiteId = site;
-    recordedRef = ref;
-    recordedLock = lock;
-  });
+  const mockProfiles = createFakeProfileReader(
+    f.profileLookup,
+    (m, site, ref, lock, purpose, requiredConsentVersion) => {
+      recordedManager = m;
+      recordedSiteId = site;
+      recordedRef = ref;
+      recordedLock = lock;
+      recordedPurpose = purpose;
+      recordedRequiredConsentVersion = requiredConsentVersion;
+    },
+  );
 
   const service = new Mf06CandidateMetadataService(mockProfiles, 'SYNTHETIC_TEST');
   await service.revalidate(manager, f.siteId, f.requestId, f.prepared, f.crop, f.response);
@@ -843,6 +871,8 @@ test('14. forwards exact lookup parameters to profile reader with finalization l
   assert.equal(recordedRef?.profileRevision, f.response.profileRevision);
   assert.equal(recordedRef?.modelVersion, f.prepared.invocation.modelVersion);
   assert.equal(recordedLock, true);
+  assert.equal(recordedPurpose, 'SAFETY_MF06');
+  assert.equal(recordedRequiredConsentVersion, 'safety-face-ppe-zone-v2');
 });
 
 test('15. transient database failures during transaction or profile read propagate untouched', async () => {
@@ -1185,3 +1215,84 @@ test('v1.3 foreign rebound frame is refused before profile lookup', async () => 
   assert.deepEqual(result, { state: 'UNAVAILABLE', reason: 'INVALID_BINDING' });
   assert.equal(profileCalls, 0);
 });
+
+for (const trackedVersion of ['1.5.0', '1.6.0', '1.7.0', '1.8.0'] as const) {
+  test(`tracked ${trackedVersion} without sealed LIVE admission is rejected as INVALID_BINDING before profile lookup`, async () => {
+    const f = createSyntheticFixture();
+    const baseRaw = f.event.rawPayload as { observations: Array<Record<string, unknown>> };
+    const sequenceNumber = '9007199254740993';
+    const rawPayload = {
+      ...baseRaw,
+      schemaVersion: trackedVersion,
+      framePartition: {
+        frameId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        sequenceNumber,
+        partIndex: 0,
+        partCount: 1,
+      },
+      observations: [
+        baseRaw.observations[0],
+        {
+          ...baseRaw.observations[1],
+          ...(trackedVersion !== '1.5.0' ? { entryOrigin: 'INSIDE_ENTRY_UNOBSERVED' } : {}),
+        },
+        ...(trackedVersion === '1.8.0'
+          ? [{ type: 'PPE', trackId: 10, ppeItem: 'MASK', scope: 'CAMERA', status: 'PRESENT' }]
+          : []),
+      ],
+      continuity: {
+        schemaVersion: '1.0.0',
+        profileSha256: 'e'.repeat(64),
+        coverage: { status: 'COMPLETE' },
+        subjects: [
+          {
+            personObservationIndex: 0,
+            segmentId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+            link: { kind: 'START', reason: 'INITIAL' },
+          },
+        ],
+        retiredSegments: [],
+      },
+      evidence: [
+        {
+          kind: 'FRAME',
+          uri: `local://evidence/${f.streamSessionId}/${sequenceNumber}/${f.eventId}.jpg`,
+          sha256: 'f'.repeat(64),
+        },
+      ],
+    };
+    const payloadHash = computeCanonicalPayloadHash(rawPayload);
+    const event = { ...f.event, rawPayload, payloadHash } as AiObservationEventEntity;
+    const request = { ...f.request, payloadHash } as ZoneEntryAssessmentRequestEntity;
+    const storedInspection = inspectMf06StoredBinding(request, event);
+    assert.equal(storedInspection.status, 'MATCHED');
+    const stored = storedInspection as Extract<Mf06StoredBindingInspection, { status: 'MATCHED' }>;
+    const crop: SafetySubjectCrop = {
+      ...f.crop,
+      frameSha256: 'f'.repeat(64),
+      subject: stored.subject!,
+    };
+    const bound = bindMf06FaceInvocation(stored, crop, f.invocationId, f.modelVersion);
+    assert.equal(bound.state, 'BOUND_UNATTESTED');
+    const prepared = bound as Extract<Mf06FaceBinding, { state: 'BOUND_UNATTESTED' }>;
+    const response = { ...f.response, ...prepared.invocation };
+
+    let profileCalls = 0;
+    const service = new Mf06CandidateMetadataService(
+      createFakeProfileReader(f.profileLookup, () => {
+        profileCalls++;
+      }),
+      'SYNTHETIC_TEST',
+    );
+    const result = await service.revalidate(
+      createFakeManager({ request, event }),
+      f.siteId,
+      f.requestId,
+      prepared,
+      crop,
+      response,
+    );
+    assert.deepEqual(result, { state: 'UNAVAILABLE', reason: 'INVALID_BINDING' });
+    assert.equal(profileCalls, 0);
+  });
+}

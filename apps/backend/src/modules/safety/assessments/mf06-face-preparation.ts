@@ -3,12 +3,14 @@ import { isTransientDatabaseFailure } from '../../../common/database-errors.js';
 import { Mf06RetryableWorkError } from './mf06-assessment-worker.service.js';
 import { bindMf06FaceInvocation } from './mf06-face-binding.js';
 import type { SafetyFaceCandidateReader } from '../../workforce/safety-face-candidate.reader.js';
+import { MF06_ZONE_AUTHORIZATION_CONSENT_VERSION } from '../../workforce/safety-face-query-scope.js';
 import type {
   Mf06ClaimContextLookup,
   Mf06ClaimContextReader,
 } from './mf06-claim-context.reader.js';
 import type { Mf06JobClaim } from './mf06-job-lease.service.js';
 import { snapshotMf06Json } from './mf06-json-snapshot.js';
+import type { Mf06PrivateFrameReader } from './mf06-frame-media.reader.js';
 import { prepareMf06FaceMedia, type Mf06PreparedFaceMedia } from './mf06-media-preparation.js';
 import {
   inspectSafetyFaceResponse,
@@ -36,6 +38,7 @@ export class Mf06FacePreparation {
     private readonly resolver: SafetyIdentityResolverPort,
     private readonly evidenceRoot: string,
     private readonly modelVersion: string,
+    private readonly privateReader?: Mf06PrivateFrameReader,
   ) {}
 
   async prepare(claim: Mf06JobClaim, signal: AbortSignal): Promise<Mf06FacePreparationResult> {
@@ -58,6 +61,7 @@ export class Mf06FacePreparation {
         context.request.requestId,
         this.modelVersion,
         signal,
+        this.privateReader,
       );
       if (signal.aborted) return unavailable('ABORTED');
       if (media.state !== 'BOUND_UNATTESTED') return unavailable('MEDIA_UNAVAILABLE');
@@ -66,6 +70,8 @@ export class Mf06FacePreparation {
         context.siteId,
         this.modelVersion,
         signal,
+        'SAFETY_MF06',
+        MF06_ZONE_AUTHORIZATION_CONSENT_VERSION,
       );
       readingDatabase = false;
       const lookup = snapshotMf06Json(rawLookup) as Awaited<

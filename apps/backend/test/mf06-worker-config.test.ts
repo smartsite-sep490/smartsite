@@ -78,6 +78,24 @@ test('MF06 worker requires all four trusted cutover release fields when enabled,
   assert.equal(enabledWithIdentity.EVIDENCE_LOCAL_ROOT, evidenceRoot);
   assert.equal(enabledWithIdentity.MF06_FACE_MODEL_VERSION, 'arcface-r100-v1');
 
+  const enabledWithObjectStorageIdentity = validateEnvironment({
+    ...validWorkerEnv,
+    SMARTSITE_AI_IDENTITY_URL: 'https://identity.example.invalid',
+    AI_EVIDENCE_OBJECT_STORAGE_ENABLED: 'true',
+    MF06_FACE_MODEL_VERSION: 'arcface-r100-v1',
+  });
+  assert.equal(enabledWithObjectStorageIdentity.AI_EVIDENCE_OBJECT_STORAGE_ENABLED, true);
+  assert.equal(enabledWithObjectStorageIdentity.EVIDENCE_LOCAL_ROOT, undefined);
+  assert.equal(enabledWithObjectStorageIdentity.MF06_FACE_MODEL_VERSION, 'arcface-r100-v1');
+
+  const automaticSuggestionsWithObjectStorage = validateEnvironment({
+    ...validWorkerEnv,
+    SMARTSITE_AI_IDENTITY_URL: 'https://identity.example.invalid',
+    SMARTSITE_AI_IDENTITY_MODEL_VERSION: 'synthetic-v1',
+    AI_EVIDENCE_OBJECT_STORAGE_ENABLED: 'true',
+  });
+  assert.equal(automaticSuggestionsWithObjectStorage.MF06_FACE_MODEL_VERSION, undefined);
+
   assert.throws(
     () =>
       validateEnvironment({
