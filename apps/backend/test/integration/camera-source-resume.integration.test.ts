@@ -39,7 +39,6 @@ import { TrackedPpeInboxProjection } from '../../src/modules/safety/alerts/track
 import { createLoggerParams } from '../../src/observability/logger.js';
 import { createTestConfig } from '../support/config.js';
 import { createIsolatedTestDatabase } from '../support/isolated-test-database.js';
-import { resolveTestDatabaseUrl } from '../support/test-environment.js';
 import { seedTrackedFrameFixture } from '../support/tracked-frame-fixture.js';
 
 test('source resume coordinates an accepted configuration without replacing source/view', async (t) => {
