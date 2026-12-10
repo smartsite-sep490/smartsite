@@ -111,6 +111,34 @@ function toBrowserMediaFrame(externalId: string, frame: FreshBrowserUplinkFrame)
   });
 }
 
+function abortablePreviewWait<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const finish = (success: boolean, value: unknown) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', abort);
+      if (success) resolve(value as T);
+      else reject(value);
+    };
+    const abort = () => finish(false, new Error('Preview request cancelled'));
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) {
+      abort();
+      return;
+    }
+    // A shared pending abort Promise retains every raced video chunk until disconnect.
+    try {
+      void operation().then(
+        (value) => finish(true, value),
+        (error) => finish(false, error),
+      );
+    } catch (error) {
+      finish(false, error);
+    }
+  });
+}
+
 async function boundedJson(response: Response, signal: AbortSignal): Promise<unknown> {
   const rejectBody = (): never => {
     void response.body?.cancel().catch(() => {});
@@ -129,15 +157,10 @@ async function boundedJson(response: Response, signal: AbortSignal): Promise<unk
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let bytes = 0;
-  let onAbort: () => void = () => {};
-  const aborted = new Promise<never>((_resolve, reject) => {
-    onAbort = () => reject(new Error('Preview request cancelled'));
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
   try {
     if (signal.aborted) throw new Error('Preview request cancelled');
     while (true) {
-      const result = await Promise.race([reader.read(), aborted]);
+      const result = await abortablePreviewWait(() => reader.read(), signal);
       if (result.done) break;
       bytes += result.value.byteLength;
       if (bytes > 2_000_000) unavailable();
@@ -145,7 +168,6 @@ async function boundedJson(response: Response, signal: AbortSignal): Promise<unk
     }
     return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
   } finally {
-    signal.removeEventListener('abort', onAbort);
     void reader.cancel().catch(() => {});
   }
 }
@@ -319,7 +341,6 @@ export class CameraPreviewService implements OnModuleDestroy {
     const deadline = setTimeout(abort, 600_000);
     let idle = setTimeout(abortOnIdle, 2000);
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-    let abortRead: (() => void) | undefined;
     let pump: Promise<void> | undefined;
     try {
       const url = new URL('/v1/realtime/video-stream', origin);
@@ -357,11 +378,6 @@ export class CameraPreviewService implements OnModuleDestroy {
         rejectStream('UPSTREAM_RESPONSE_INVALID', { upstreamStatus: response.status });
       }
       reader = response.body!.getReader();
-      const aborted = new Promise<never>((_resolve, reject) => {
-        abortRead = () => reject(new Error('Camera stream cancelled'));
-        controller.signal.addEventListener('abort', abortRead, { once: true });
-      });
-      void aborted.catch(() => {});
       let pending: Buffer<ArrayBufferLike> = Buffer.alloc(0);
       let mediaSession = '';
       let mediaSequence = -1n;
@@ -385,7 +401,7 @@ export class CameraPreviewService implements OnModuleDestroy {
             idle = setTimeout(abortOnIdle, 2000);
             let chunk: ReadableStreamReadResult<Uint8Array>;
             try {
-              chunk = await Promise.race([reader.read(), aborted]);
+              chunk = await abortablePreviewWait(() => reader!.read(), controller.signal);
             } catch {
               if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
               if (signal?.aborted || this.shuttingDown) return unavailable();
@@ -541,12 +557,13 @@ export class CameraPreviewService implements OnModuleDestroy {
         if (!packet) {
           if (finished) return;
           try {
-            await Promise.race([
-              new Promise<void>((resolve) => {
-                wake = resolve;
-              }),
-              aborted,
-            ]);
+            await abortablePreviewWait(
+              () =>
+                new Promise<void>((resolve) => {
+                  wake = resolve;
+                }),
+              controller.signal,
+            );
           } catch {
             return unavailable();
           }
@@ -633,7 +650,6 @@ export class CameraPreviewService implements OnModuleDestroy {
       clearTimeout(idle);
       clearTimeout(deadline);
       controller.abort();
-      if (abortRead) controller.signal.removeEventListener('abort', abortRead);
       this.activeMediaControllers.delete(controller);
       signal?.removeEventListener('abort', abort);
       void reader?.cancel().catch(() => {});
