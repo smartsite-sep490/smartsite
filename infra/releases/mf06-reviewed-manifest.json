@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "d122ec067576ee37147632539fa0097b8622166d",
+  "releaseCommit": "643315fa033babcfd9809197463317f5af389d7a",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -503,11 +503,11 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-assigned-preview-source.ts",
-      "sha256": "a53756151ee638f7f6fa7a7f07816c2a471db36cb9045fc91171223c1c4c2575"
+      "sha256": "d22d65540ede215c2f1021369464d91173843bcaeb219b3a0eacc107edc75bd7"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-browser-continuous-ingest.service.ts",
-      "sha256": "36d6f0f250faf4c1ac5e87157c4503076ef7f6c8ededad5f49f00a5aa9391833"
+      "sha256": "4ee92e096899827d009fa8909b0a0ee7e6b6c01f9f5279bed7ec2db477797ead"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-browser-frame-reader.controller.ts",
@@ -2237,11 +2237,11 @@
     },
     {
       "path": "modules/cameras/camera-assigned-preview-source.js",
-      "sha256": "c274456ca4b64061b295e1c2781db8310b5ea7bdd42240740726d9762cbf3bf7"
+      "sha256": "ca4ffcae22afbab03bdd711284f9f004a86973ab7217b56dd9f81222726373cb"
     },
     {
       "path": "modules/cameras/camera-browser-continuous-ingest.service.js",
-      "sha256": "43153c9cd169aa305528d1a95e545c0dec4ceb326249f3232c58aee2b7a400ff"
+      "sha256": "de85aba3dfd74df97133d2e55435792fa1ecd8a4e3b53324c6c150687d09c8ca"
     },
     {
       "path": "modules/cameras/camera-browser-frame-reader.controller.js",
@@ -5177,6 +5177,57 @@
       "cameraActivationApproved": false,
       "sourcePackageQualified": false,
       "conditionalActivation": "only after green CI, Linux byte reproduction, paired canonical vendoring and retained rollback; non-commercial demo only"
+    },
+    "continuousUplinkSnapshotSourceReview": {
+      "sourceCommit": "643315fa033babcfd9809197463317f5af389d7a",
+      "baseMain": "d3f74d219c0b6ac46cd4868f4b532c22908a2c60",
+      "reviewers": [
+        "Root engineering review",
+        "Independent agent source review",
+        "Agy implementation and independent adversarial review"
+      ],
+      "sourcePackageQualified": true,
+      "humanArtifactApprovalRecorded": false,
+      "humanReviewPending": true,
+      "operationalAcceptance": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false,
+      "modelActivationApproved": false,
+      "writerBodiesAndRowsUnchanged": true,
+      "sourceRegistryUnchanged": true,
+      "validation": {
+        "postgresqlFocusedPassed": 19,
+        "affectedPostgresqlPassed": 35,
+        "linuxRuntimeReproduced": false,
+        "ciPackagingPending": true
+      },
+      "changes": [
+        {
+          "kind": "source",
+          "path": "apps/backend/src/modules/cameras/camera-assigned-preview-source.ts",
+          "before": "a53756151ee638f7f6fa7a7f07816c2a471db36cb9045fc91171223c1c4c2575",
+          "after": "d22d65540ede215c2f1021369464d91173843bcaeb219b3a0eacc107edc75bd7"
+        },
+        {
+          "kind": "source",
+          "path": "apps/backend/src/modules/cameras/camera-browser-continuous-ingest.service.ts",
+          "before": "36d6f0f250faf4c1ac5e87157c4503076ef7f6c8ededad5f49f00a5aa9391833",
+          "after": "4ee92e096899827d009fa8909b0a0ee7e6b6c01f9f5279bed7ec2db477797ead"
+        },
+        {
+          "kind": "runtime",
+          "path": "modules/cameras/camera-assigned-preview-source.js",
+          "before": "c274456ca4b64061b295e1c2781db8310b5ea7bdd42240740726d9762cbf3bf7",
+          "after": "ca4ffcae22afbab03bdd711284f9f004a86973ab7217b56dd9f81222726373cb"
+        },
+        {
+          "kind": "runtime",
+          "path": "modules/cameras/camera-browser-continuous-ingest.service.js",
+          "before": "43153c9cd169aa305528d1a95e545c0dec4ceb326249f3232c58aee2b7a400ff",
+          "after": "de85aba3dfd74df97133d2e55435792fa1ecd8a4e3b53324c6c150687d09c8ca"
+        }
+      ],
+      "boundary": "Source-package inventory for CI qualification only. Does not grant human operational review or activation. Preserve current deployed epoch/runtime/permissions/models and Tuán frontend; Linux packaging and exact paired operational review remain required."
     }
   }
 }
