@@ -1102,7 +1102,7 @@ test('same caller manager records default-disabled B1 result without invoking an
 
 // Actual profile/consent tables in the file-owned test schema. This fixture is
 // explicitly synthetic and never invokes a Face service or establishes identity.
-async function candidateFixture(v14CropFrameSha256?: string) {
+async function candidateFixture(v14CropFrameSha256?: string, framePartCount: 1 | 2 = 1) {
   assert(
     db.migrations.some(
       (migration) => migration.name === 'CanonicalSafetyFaceProvenance1794268800000',
@@ -1113,7 +1113,12 @@ async function candidateFixture(v14CropFrameSha256?: string) {
     const sequenceNumber = '18446744073709551615';
     Object.assign(f.raw, {
       schemaVersion: '1.4.0',
-      framePartition: { frameId: randomUUID(), sequenceNumber, partIndex: 1, partCount: 2 },
+      framePartition: {
+        frameId: randomUUID(),
+        sequenceNumber,
+        partIndex: framePartCount - 1,
+        partCount: framePartCount,
+      },
       evidence: [
         {
           kind: 'FRAME',
@@ -1206,7 +1211,7 @@ async function candidateFixture(v14CropFrameSha256?: string) {
 }
 
 for (const matchesFrame of [true, false]) {
-  test(`v1.4 stored uint64 frame binding ${matchesFrame ? 'accepts matching' : 'rejects mismatched'} crop SHA without establishing identity`, async () => {
+  test(`v1.4 single-part stored uint64 frame binding ${matchesFrame ? 'accepts matching' : 'rejects mismatched'} crop SHA without establishing identity`, async () => {
     const c = await candidateFixture((matchesFrame ? 'f' : 'e').repeat(64));
     const result = await db.transaction('SERIALIZABLE', async (manager) => {
       const metadata = await c.candidates.revalidate(
@@ -1239,6 +1244,43 @@ for (const matchesFrame of [true, false]) {
     assert.equal(result.assessment.workerId, null);
   });
 }
+
+test('v1.4 unsealed multipart Face stays unavailable without reading profile metadata or establishing Worker identity', async () => {
+  const c = await candidateFixture('f'.repeat(64), 2);
+  let profileCalls = 0;
+  const candidates = new Mf06CandidateMetadataService(
+    {
+      async findCurrentForSafety() {
+        profileCalls++;
+        throw new Error('Unverified multipart frame must not read Face profile metadata');
+      },
+    },
+    'SYNTHETIC_TEST',
+  );
+  const result = await db.transaction('SERIALIZABLE', async (manager) => {
+    const metadata = await candidates.revalidate(
+      manager,
+      c.f.siteId,
+      String(c.req.request_id),
+      c.prepared,
+      c.crop,
+      c.response,
+    );
+    assert.deepEqual(metadata, { state: 'UNAVAILABLE', reason: 'IDENTITY_UNAVAILABLE' });
+    assert.equal(profileCalls, 0);
+    return store.finalizeInTransaction(
+      manager,
+      defaultInput(c.req, c.token, 2, {
+        reasonCode: 'IDENTITY_UNAVAILABLE',
+        provenance: 'SYNTHETIC_TEST',
+      }),
+    );
+  });
+  assert.equal(result.state, 'RECORDED');
+  if (result.state !== 'RECORDED') return;
+  assert.equal(result.assessment.outcome, 'UNAVAILABLE');
+  assert.equal(result.assessment.workerId, null);
+});
 
 test('real profile revalidation and append share one SERIALIZABLE transaction without treating eligible metadata as identity', async () => {
   const c = await candidateFixture();
