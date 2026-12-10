@@ -256,3 +256,5 @@ export type {
   WorkerDocumentSubmissionResponse,
   WorkerDocumentAiSummary,
 } from './worker-documents-api.js';
+
+export * from './source-runtime-status.js';

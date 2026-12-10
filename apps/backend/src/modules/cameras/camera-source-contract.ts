@@ -29,6 +29,7 @@ export const sourceCapabilitiesSchema = z
     browserCameraSupported: z.literal(false),
     applySupported: z.boolean(),
     configurationResumeSupported: z.boolean().optional(),
+    runtimeStatusSupported: z.boolean().optional(),
     sourceRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   })
   .strict();

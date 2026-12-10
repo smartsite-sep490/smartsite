@@ -18,7 +18,11 @@ import { readNegotiatedCameraPolicyBundle } from './camera-policy-bundle-reader.
 import { resumeAcceptedCameraSource } from './camera-source-resume.js';
 import { hasActiveBrowserUplinkLease } from './camera-source-ownership.js';
 import { openCameraSessionConnection } from './camera-session-connection.js';
-import type { SourceConfigurationResumeResult } from '@smartsite/contracts';
+import {
+  parseSourceRuntimeStatus,
+  type SourceConfigurationResumeResult,
+} from '@smartsite/contracts';
+import type { PhysicalRecoveryCandidate } from './physical-runtime-recovery.js';
 import {
   hostSupportsSite,
   sourceCapabilitiesSchema,
@@ -356,10 +360,126 @@ export class CameraSourceService {
     );
   }
 
+  async physicalRuntimeCandidate(
+    siteValue: string,
+    cameraValue: string,
+  ): Promise<PhysicalRecoveryCandidate | null> {
+    if (
+      this.config.get('SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED', { infer: true }) !== true ||
+      this.config.get('SMARTSITE_AI_SOURCE_APPLY_ENABLED', { infer: true }) !== true ||
+      this.config.get('AI_TRACKED_FRAME_RUNTIME_ENABLED', { infer: true }) !== true ||
+      !this.database
+    )
+      return null;
+    if (
+      this.config.get('AI_TRACKED_FRAME_RUNTIME_POLICY', { infer: true })?.recovery
+        .automaticResume !== undefined
+    )
+      return null;
+    const siteId = uuid(siteValue),
+      cameraId = uuid(cameraValue);
+    const rows = await this.database.query<
+      Array<{
+        externalId: string;
+        hostId: string;
+        sourceRevision: string;
+        generationId: string;
+        streamSessionId: string;
+        configurationVersion: string;
+        viewRevision: string;
+        bundleSha256: string;
+      }>
+    >(
+      `SELECT c.external_id AS "externalId", to_jsonb(g)->>'physical_host_id' AS "hostId",
+       to_jsonb(g)->>'physical_source_revision' AS "sourceRevision",g.id AS "generationId",g.stream_session_id AS "streamSessionId",
+       c.configuration_version AS "configurationVersion",v.revision AS "viewRevision",b.bundle_sha256 AS "bundleSha256"
+       FROM camera c JOIN camera_worker_generation g ON g.camera_id=c.id AND g.site_id=c.site_id
+       JOIN camera_view_revision v ON v.camera_id=c.id AND v.site_id=c.site_id AND v.is_current AND v.source_kind='LIVE'
+       JOIN camera_configuration_bundle b ON b.camera_id=c.id AND b.site_id=c.site_id
+         AND b.configuration_version=c.configuration_version AND b.view_revision=v.revision
+       WHERE c.id=$1 AND c.site_id=$2 AND c.status='ACTIVE' AND c.type<>'GATE'
+         AND g.is_current AND g.revoked_at IS NULL AND g.superseded_at IS NULL
+         AND g.issued_at<=clock_timestamp() AND g.expires_at>clock_timestamp()
+         AND (g.observation_route_mode='EPISODE_TRACKED' OR g.observation_route_mode IS NULL)
+         AND to_jsonb(g)->>'physical_host_id' IS NOT NULL
+         AND to_jsonb(g)->>'physical_source_kind'='LIVE'
+         AND to_jsonb(g)->>'physical_probe_receipt_id' IS NOT NULL
+         AND to_jsonb(g)->>'physical_activation_command_id' IS NOT NULL
+         AND to_jsonb(g)->>'browser_reader_sha256' IS NULL
+         AND to_jsonb(g)->>'browser_host_id' IS NULL`,
+      [cameraId, siteId],
+    );
+    if (rows.length !== 1) return null;
+    const row = rows[0]!;
+    const host = this.hosts(siteId).find((item) => item.id === row.hostId);
+    const sourceRevision = Number(row.sourceRevision);
+    if (!host || !Number.isSafeInteger(sourceRevision) || sourceRevision < 1) return null;
+    const path = `/v1/source-control/${siteId}/${encodeURIComponent(row.externalId)}`;
+    const capabilities = sourceCapabilitiesSchema.parse(
+      await this.call(
+        host.origin,
+        path + '/capabilities',
+        undefined,
+        AbortSignal.timeout(5000),
+        cameraId,
+      ),
+    );
+    if (
+      capabilities.hostId !== host.id ||
+      capabilities.runtimeStatusSupported !== true ||
+      capabilities.configurationResumeSupported !== true ||
+      capabilities.sourceRevision !== sourceRevision
+    )
+      return null;
+    const request = {
+      expectedRevision: sourceRevision,
+      generationBinding: {
+        cameraId,
+        workerGenerationId: uuid(row.generationId),
+        streamSessionId: uuid(row.streamSessionId),
+      },
+    };
+    const status = parseSourceRuntimeStatus(
+      await this.call(
+        host.origin,
+        path + '/runtime-status',
+        request,
+        AbortSignal.timeout(5000),
+        cameraId,
+      ),
+      request,
+    );
+    return {
+      siteId,
+      cameraId,
+      hostId: host.id,
+      origin: host.origin,
+      configurationVersion: Number(row.configurationVersion),
+      viewRevision: Number(row.viewRevision),
+      bundleSha256: row.bundleSha256,
+      status,
+    };
+  }
+
   /** Internal Backend recovery only; no HTTP route or browser credential bypass. */
   async resumeAfterSourceGap(
     source: Readonly<{ cameraId: string; generationId: string; streamSessionId: string }>,
     gapStillCurrent: () => Promise<boolean>,
+  ): Promise<SourceConfigurationResumeResult> {
+    return this.resumeAfterFailure(source, gapStillCurrent, false);
+  }
+
+  async resumeAfterRuntimeExit(
+    source: Readonly<{ cameraId: string; generationId: string; streamSessionId: string }>,
+    stillExited: () => Promise<boolean>,
+  ): Promise<SourceConfigurationResumeResult> {
+    return this.resumeAfterFailure(source, stillExited, true);
+  }
+
+  private async resumeAfterFailure(
+    source: Readonly<{ cameraId: string; generationId: string; streamSessionId: string }>,
+    failureStillCurrent: () => Promise<boolean>,
+    runtimeExit: boolean,
   ): Promise<SourceConfigurationResumeResult> {
     const cameraId = uuid(source.cameraId),
       owner = {
@@ -373,16 +493,20 @@ export class CameraSourceService {
       return (
         this.config.get('AI_TRACKED_FRAME_RUNTIME_ENABLED', { infer: true }) === true &&
         this.config.get('SMARTSITE_AI_SOURCE_APPLY_ENABLED', { infer: true }) === true &&
-        current?.recovery.automaticResume !== undefined &&
-        (assigned ||
-          (current.recovery.automaticResume.hostId === automatic?.hostId &&
-            current.profile.allowedCameraIds.includes(cameraId) &&
-            (this.config.get('AI_CONFIGURATION_CAMERA_IDS', { infer: true }) ?? []).includes(
-              cameraId,
-            )))
+        (runtimeExit
+          ? assigned &&
+            this.config.get('SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED', { infer: true }) === true &&
+            current?.recovery.automaticResume === undefined
+          : current?.recovery.automaticResume !== undefined &&
+            (assigned ||
+              (current.recovery.automaticResume.hostId === automatic?.hostId &&
+                current.profile.allowedCameraIds.includes(cameraId) &&
+                (this.config.get('AI_CONFIGURATION_CAMERA_IDS', { infer: true }) ?? []).includes(
+                  cameraId,
+                ))))
       );
     };
-    if (!automatic || !enabled(true) || !this.database) return unavailable();
+    if ((!automatic && !runtimeExit) || !enabled(true) || !this.database) return unavailable();
     const database = this.database!;
     const rows = await database.query<
       Array<{
@@ -411,8 +535,9 @@ export class CameraSourceService {
        WHERE c.id=$1 AND c.status='ACTIVE' AND g.id=$2 AND g.stream_session_id=$3
          AND g.is_current AND g.revoked_at IS NULL AND g.superseded_at IS NULL
          AND g.expires_at>clock_timestamp() AND g.issued_at<=clock_timestamp()
-         AND to_jsonb(g)->>'browser_reader_sha256' IS NULL AND g.observation_route_mode='EPISODE_TRACKED'`,
-      [cameraId, owner.generationId, owner.streamSessionId],
+         AND to_jsonb(g)->>'browser_reader_sha256' IS NULL
+         AND (g.observation_route_mode='EPISODE_TRACKED' OR ($4::boolean AND g.observation_route_mode IS NULL))`,
+      [cameraId, owner.generationId, owner.streamSessionId, runtimeExit],
     );
     const snapshot = rows[0];
     if (rows.length !== 1 || !snapshot) conflict('Camera recovery source changed');
@@ -434,7 +559,7 @@ export class CameraSourceService {
       conflict('Camera recovery assignment changed');
     if (!enabled(assigned)) unavailable();
     const siteId = uuid(snapshot.site_id),
-      hostId = assigned ? snapshot.physical_host_id! : automatic.hostId,
+      hostId = assigned ? snapshot.physical_host_id! : automatic!.hostId,
       host = this.hosts(siteId).find((h) => h.id === hostId);
     if (!host) return unavailable();
     let renewed = false;
@@ -476,14 +601,14 @@ export class CameraSourceService {
           snapshot!.view_revision,
           snapshot!.bundle_sha256,
           snapshot!.external_id,
-          renewed,
+          renewed || runtimeExit,
           assigned,
           hostId,
           snapshot.physical_source_revision,
           snapshot.physical_probe_receipt_id,
         ],
       );
-      if (matches.length !== 1 || (!renewed && !(await gapStillCurrent())))
+      if (matches.length !== 1 || (!runtimeExit && !renewed && !(await failureStillCurrent())))
         conflict('Camera recovery source or configuration changed');
     };
     await authorize();
@@ -524,6 +649,11 @@ export class CameraSourceService {
         renewed = true;
       },
       assigned,
+      runtimeExit
+        ? async () => {
+            if (!(await failureStillCurrent())) conflict('Camera runtime recovery state changed');
+          }
+        : undefined,
     );
   }
 
@@ -536,6 +666,7 @@ export class CameraSourceService {
     expectedSource?: { generationId: string; streamSessionId: string },
     onIssued?: () => void,
     assignedRecovery = false,
+    requireRuntimeExit?: () => Promise<void>,
   ): Promise<SourceConfigurationResumeResult> {
     const siteId = uuid(siteValue),
       cameraId = uuid(cameraValue);
@@ -762,7 +893,9 @@ export class CameraSourceService {
       const running = await resumeAcceptedCameraSource(command.data, expected.generation_id, {
         authorize: reauthorize,
         prepare: async () => {
+          await requireRuntimeExit?.();
           const prepared = await remote('/prepare-resume', {
+            ...(requireRuntimeExit ? { expectedRuntimeState: 'EXITED' } : {}),
             commandId: command.data.commandId,
             expectedRevision: command.data.expectedRevision,
             generationBinding: {

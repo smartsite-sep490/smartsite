@@ -327,6 +327,10 @@ export const backendEnvironmentSchema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((v) => v === 'true'),
+    SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((v) => v === 'true'),
     BROWSER_CAMERA_UPLINK_ENABLED: z
       .enum(['false', 'true'])
       .default('false')
