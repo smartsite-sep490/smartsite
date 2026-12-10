@@ -221,3 +221,42 @@ test('resumeAfterSourceGap enforces feature flags, automaticResume opt-in, and d
   assert.equal(fetchCalls, 0);
   assert.equal(dbCalls, 0);
 });
+
+test('request-driven EXITED recovery never overlaps legacy autonomous SOURCE_GAP recovery', async () => {
+  let queries = 0,
+    requests = 0;
+  const config = new ConfigService<BackendEnvironment, true>({
+    SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED: true,
+    SMARTSITE_AI_SOURCE_APPLY_ENABLED: true,
+    AI_TRACKED_FRAME_RUNTIME_ENABLED: true,
+    AI_TRACKED_FRAME_RUNTIME_POLICY: {
+      recovery: { automaticResume: { hostId: 'edge', minPersistentMs: 1000, maxStarts: 3 } },
+    },
+  });
+  const database = {
+    query: async () => {
+      queries++;
+      throw Error('should not inspect');
+    },
+  } as unknown as DataSource;
+  const source = new CameraSourceService(
+    config,
+    {} as AuthService,
+    {} as CameraConfigurationService,
+    (async () => {
+      requests++;
+      throw Error('should not request');
+    }) as typeof fetch,
+    database,
+  );
+  const id = '11111111-1111-4111-8111-111111111111';
+  assert.equal(await source.physicalRuntimeCandidate(id, id), null);
+  await assert.rejects(
+    source.resumeAfterRuntimeExit(
+      { cameraId: id, generationId: id, streamSessionId: id },
+      async () => true,
+    ),
+  );
+  assert.equal(queries, 0);
+  assert.equal(requests, 0);
+});

@@ -16,6 +16,7 @@ export interface SourceHost {
     browserCameraSupported: boolean;
     applySupported: boolean;
     configurationResumeSupported?: boolean;
+    runtimeStatusSupported?: boolean;
     sourceRevision?: number;
   };
 }

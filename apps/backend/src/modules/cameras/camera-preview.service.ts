@@ -1,3 +1,4 @@
+import { CameraPhysicalRecoveryService } from './camera-physical-recovery.service.js';
 import { createHash } from 'node:crypto';
 import {
   HttpStatus,
@@ -168,6 +169,7 @@ export class CameraPreviewService implements OnModuleDestroy {
     @Optional()
     @Inject(CAMERA_PREVIEW_LOGGER)
     private readonly logger: CameraPreviewLogger = new Logger(CameraPreviewService.name),
+    @Optional() private readonly physicalRecovery?: CameraPhysicalRecoveryService,
   ) {}
 
   onModuleDestroy(): void {
@@ -241,6 +243,11 @@ export class CameraPreviewService implements OnModuleDestroy {
     const cameraId = uuid(requestedCamera).toLowerCase();
     await this.authorize(token, siteId);
     const camera = await this.camera(siteId, cameraId);
+    if (this.physicalRecovery) {
+      await this.physicalRecovery.progress(siteId, cameraId);
+      // Revalidate the reader after a potentially long generation transition.
+      await this.authorize(token, siteId);
+    }
     const resolved = await resolveCameraUpstreamSource(
       this.config,
       this.database,
@@ -851,6 +858,10 @@ export class CameraPreviewService implements OnModuleDestroy {
     const cameraId = uuid(requestedCamera).toLowerCase();
     await this.authorize(token, siteId);
     const camera = await this.camera(siteId, cameraId);
+    if (this.physicalRecovery) {
+      await this.physicalRecovery.progress(siteId, cameraId);
+      await this.authorize(token, siteId);
+    }
     const resolved = await resolveCameraUpstreamSource(
       this.config,
       this.database,

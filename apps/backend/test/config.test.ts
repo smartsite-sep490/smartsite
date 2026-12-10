@@ -6,6 +6,16 @@ import { runtimeEnvironmentOptions } from '../src/config/runtime-environment.js'
 import path from 'node:path';
 import fs from 'node:fs';
 
+test('physical recovery remains off unless explicitly configured with the paired host', () => {
+  assert.equal(validateEnvironment({}).SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED, false);
+  assert.equal(
+    validateEnvironment({ SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED: 'true' })
+      .SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED,
+    true,
+  );
+  assert.throws(() => validateEnvironment({ SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED: 'yes' }));
+});
+
 test('browser session generation lifetime stays off until paired runtime is explicitly enabled', () => {
   assert.equal(validateEnvironment({}).SMARTSITE_AI_BROWSER_SESSION_GENERATIONS_ENABLED, false);
   assert.equal(
