@@ -971,7 +971,7 @@ it('paints delayed metadata onto its exact buffered frame pixels (PPE and Zone) 
   expect(context.fillText).not.toHaveBeenCalled();
 
   // 3) Latched session (hasMatchedPresentation: true) where matched pair expired (matchedPresentation: null):
-  // MUST NOT fall back to drawing latestImage15 raw pixels (prevents raw/matched sequence regression flicker!)
+  // Keep fresh raw pixels visible without reusing the expired moving boxes or evidence.
   context.drawImage.mockClear();
   context.clearRect.mockClear();
   context.stroke.mockClear();
@@ -996,14 +996,15 @@ it('paints delayed metadata onto its exact buffered frame pixels (PPE and Zone) 
       onAiSnapshotUpdate={onAiSnapshotUpdate}
     />,
   );
-  expect(context.drawImage).not.toHaveBeenCalled();
+  expect(context.drawImage).toHaveBeenCalledWith(latestImage15, 0, 0, 640, 480);
   expect(context.strokeRect).not.toHaveBeenCalled();
   expect(context.fillText).not.toHaveBeenCalled();
-  expect(
-    screen.getByTestId('raw-camera-media-canvas').getAttribute('data-media-sequence'),
-  ).toBeNull();
+  expect(screen.getByTestId('raw-camera-media-canvas').getAttribute('data-media-sequence')).toBe(
+    '15',
+  );
   expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
-  expect(screen.getByRole('status').textContent).toContain('Connecting');
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(onAiSnapshotUpdate.mock.lastCall?.[0].preview).toBeNull();
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
 });
 
