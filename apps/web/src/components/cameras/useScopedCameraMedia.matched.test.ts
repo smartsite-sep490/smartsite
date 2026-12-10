@@ -365,7 +365,7 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
 
     // Overlay-first match expires at exact 2s capture age while feeding fresh raw <2s keeps raw LIVE
-    // and keeps hasMatchedPresentation latched true (no raw fallback once session latched)
+    // and keeps hasMatchedPresentation latched true for the session.
     await act(async () => {
       h.advanceClock(900);
       h.callbacks.onFrame?.(makeMediaFrame('2', h.getNowMs(), { sessionId: SESSION_2 }));
@@ -414,6 +414,48 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     });
     // Must keep valid seq 3 instead of pairing mismatched dimensions on seq 4
     expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('3');
+  });
+
+  it('does not rewind recovered raw pixels for delayed analysis after matched expiry', async () => {
+    const h = createHarness();
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('12', h.getNowMs()));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('12', h.getNowMs()));
+    });
+    let frame13Ms = 0;
+    let frame15Ms = 0;
+    await act(async () => {
+      h.advanceClock(1000);
+      frame13Ms = h.getNowMs();
+      h.callbacks.onFrame?.(makeMediaFrame('13', frame13Ms));
+      await Promise.resolve();
+      h.advanceClock(900);
+      frame15Ms = h.getNowMs();
+      h.callbacks.onFrame?.(makeMediaFrame('15', frame15Ms));
+      await Promise.resolve();
+      h.advanceClock(100);
+    });
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('15');
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('13', frame13Ms));
+    });
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('16', h.getNowMs()));
+      await Promise.resolve();
+    });
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('16');
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('15', frame15Ms));
+    });
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('16');
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('16', h.getNowMs()));
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('16');
   });
 
   it('refuses mismatches, enforces 16-frame retention without approximate fallback, and expires matched pairs at 2s while preserving raw LIVE stream, latch, and watermark', async () => {

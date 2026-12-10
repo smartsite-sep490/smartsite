@@ -215,8 +215,8 @@ export function FocusedCameraMedia({
 
   const matchedPresentation = raw.matchedPresentation ?? null;
   const isPresentationLatched = Boolean(raw.hasMatchedPresentation);
-  const fallbackLiveImage = isPresentationLatched ? null : raw.image;
-  const fallbackLiveFrame = isPresentationLatched ? null : raw.frame;
+  const fallbackLiveImage = matchedPresentation ? null : raw.image;
+  const fallbackLiveFrame = matchedPresentation ? null : raw.frame;
   const presentationOverlayMetadata = matchedPresentation?.overlayMetadata ?? raw.overlayMetadata;
   const liveOverlayFrame = useMemo(
     () =>
