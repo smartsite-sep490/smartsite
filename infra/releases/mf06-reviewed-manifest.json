@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "643315fa033babcfd9809197463317f5af389d7a",
+  "releaseCommit": "d6bb39893fb824015a1b9ffda4edcc6877cf4095",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -695,7 +695,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/tracked-episode-frame-query.ts",
-      "sha256": "5aeeca1b64c30b58a90aac831baa83ca4dd5d9de1e24ac7297030495159fba1e"
+      "sha256": "69c7ef0855c10b9187bca589c5f91314e80c5ed61d6aa500023a2d53034feec2"
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/tracked-ppe-episode-projection.ts",
@@ -719,11 +719,11 @@
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-candidate-metadata.service.ts",
-      "sha256": "c6d82da475a8c6f2edac19b1d92ab7c77333d49e7b86191f05ab73ad2d92b9db"
+      "sha256": "746df9f72ae3c21a4548f28a4e30fac17771f9dc4302f1b5a8fdaad4d17eda1d"
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-claim-context.reader.ts",
-      "sha256": "4d34d95fa15162cb6b1733fe805bfc0dc38da5a14e8a6f8a706f4d0a744cadf2"
+      "sha256": "592424678b9cafcc640b8bb34b4354ce1e32e685094ef3f08826d4f26338621e"
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-enqueue.service.ts",
@@ -731,7 +731,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-event-admission.ts",
-      "sha256": "17f927779cc5771c2024cdaeb21e0e5650ba35586f3327d801b7f37935b41eee"
+      "sha256": "d940db08fc2287432631b50690fefe1b9229b1d032b80222c32d6c55d1b75b4b"
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-face-binding.ts",
@@ -743,7 +743,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-face-preparation.ts",
-      "sha256": "9a83745228b0ac3f5950f20aa76be5d69e3fba98a68687223a8467862004057e"
+      "sha256": "0a205b53098c6cf595ef91ae1dfbe3ad1e344b5714dcace4b9fe8f4c1b017a40"
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-frame-media.reader.ts",
@@ -1703,7 +1703,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/identity/automatic-safety-face.service.ts",
-      "sha256": "a878defb9d7f808f16c0f76fa0031e45fce52340d1f57a4034232a749ad6ca3f"
+      "sha256": "0a067ec101eeb8f8642f8f67fc893219e8fb54faca6eb512b29d05d019e9b728"
     },
     {
       "path": "apps/backend/src/modules/safety/identity/enqueue-safety-face.ts",
@@ -1739,7 +1739,11 @@
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-media-preparation.ts",
-      "sha256": "42e775911bbbc1b24ad0fcf4caa8875057ff321714a87889da9d0231a8a7b966"
+      "sha256": "4ce10a16daec18201323479978d871b3600d902ff0b515f7a69f1981efa1bffa"
+    },
+    {
+      "path": "apps/backend/src/modules/safety/identity/face-subject-ownership.ts",
+      "sha256": "04c29f079a9530ebbc3e9cf29ced40b7121227b0d6ca2d151dac9dbb6e160506"
     }
   ],
   "runtimeFiles": [
@@ -2429,7 +2433,7 @@
     },
     {
       "path": "modules/safety/alerts/tracked-episode-frame-query.js",
-      "sha256": "18e16ceb28d102d45d4f0db58596fdda48df481cf17460a51a337177dda25b2c"
+      "sha256": "d045f4ad3f9ed431c090caba394944c936c8a5c724de240549331527cf33658e"
     },
     {
       "path": "modules/safety/alerts/tracked-ppe-episode-projection.js",
@@ -2453,11 +2457,11 @@
     },
     {
       "path": "modules/safety/assessments/mf06-candidate-metadata.service.js",
-      "sha256": "0173be54ce2570873b5d90ad4395e4254a08776fa7a7a0218d84e728acacb8c0"
+      "sha256": "bde715513beb3c963912f09b5c20d2d1960944eabe9d27c480ed60147746e505"
     },
     {
       "path": "modules/safety/assessments/mf06-claim-context.reader.js",
-      "sha256": "c52b236e1002e6cc6677e2724d05e83d17504beb114bbbfc29af644ecaf5702f"
+      "sha256": "5cdcb430ef3f833df936bf9e72239730a35f1ee828f22d1ecf6fe58512fec479"
     },
     {
       "path": "modules/safety/assessments/mf06-enqueue.service.js",
@@ -2465,7 +2469,7 @@
     },
     {
       "path": "modules/safety/assessments/mf06-event-admission.js",
-      "sha256": "34b2af574dadb16352c2a93230ddff26ba8acac774b3820be3fa6f3b3b1ac815"
+      "sha256": "00620144920c4fa8c6d06fcb29222bf8d7b0ba31b84d58031daa47b7de6b30fa"
     },
     {
       "path": "modules/safety/assessments/mf06-face-binding.js",
@@ -2477,7 +2481,7 @@
     },
     {
       "path": "modules/safety/assessments/mf06-face-preparation.js",
-      "sha256": "524b1fd504bf8a2cca0c46aef781d3fcda367cbe022d9b363c5485cb79294c49"
+      "sha256": "3315433d0183e7a2860d3f1c18ceedaa54caccdb0ae117a0dd969c5cde333d12"
     },
     {
       "path": "modules/safety/assessments/mf06-frame-media.reader.js",
@@ -2913,7 +2917,7 @@
     },
     {
       "path": "modules/safety/identity/automatic-safety-face.service.js",
-      "sha256": "da7561ad24772fd4747d0b6ef89f68459b3cced93683c42bbfc3c92309e94874"
+      "sha256": "d02b4227360220b09c653cf09b0c63e418453a6b3f3da0ad2eea75c680341aa5"
     },
     {
       "path": "modules/safety/identity/enqueue-safety-face.js",
@@ -2941,7 +2945,11 @@
     },
     {
       "path": "modules/safety/assessments/mf06-media-preparation.js",
-      "sha256": "f23d35ddfb41edda91276758cc58f43c937df111afb47553be001673397c2ba1"
+      "sha256": "bd810c605f25dc709e0bfa52240c78fad47097e2feac28139e2553dc2237f34d"
+    },
+    {
+      "path": "modules/safety/identity/face-subject-ownership.js",
+      "sha256": "9e4310ee07e023a12356ed7766aa710b1f4fbbc55c71d02acfdf8f67d2907c2c"
     }
   ],
   "writerReview": {
@@ -3736,12 +3744,12 @@
       {
         "file": "modules/safety/assessments/mf06-candidate-metadata.service.ts",
         "method": "Mf06CandidateMetadataService.revalidate",
-        "fileSha256": "c6d82da475a8c6f2edac19b1d92ab7c77333d49e7b86191f05ab73ad2d92b9db",
-        "methodBodySha256": "095d7db1bb7d481b3d08c8ee4e452c0bc0ff3947af2fc42b99e613eed0c0d139",
+        "fileSha256": "746df9f72ae3c21a4548f28a4e30fac17771f9dc4302f1b5a8fdaad4d17eda1d",
+        "methodBodySha256": "d3facfe0656ad1f30b09de52d7a67305cd0f94ec30de1d73dcb2fbb8034080a9",
         "classification": "OUTSIDE_MASK",
         "rationale": "SAVEPOINT/RELEASE/ROLLBACK TO; optional safety profile lookup read-only.",
-        "callerAndOwner": "Reviewed PR488 d122ec06: scoped admission reconstruction and consent-v2 metadata SELECT/locking; no business writes. Owner approved exact source and conditional demo release in chat.",
-        "sourceReviewProvenance": "OWNER_REVIEWED_PR488_READ_ONLY_METADATA_DELTA"
+        "callerAndOwner": "Face493 engineering source review: complete-frame Face eligibility and finalization SELECT/locking only, no new business writes. Exact source d6bb39893fb824015a1b9ffda4edcc6877cf4095; human artifact review pending. PR488 approval is historical and does not approve this delta.",
+        "sourceReviewProvenance": "ENGINEERING_SOURCE_PACKAGE_QUALIFICATION_HUMAN_REVIEW_PENDING"
       },
       {
         "file": "modules/safety/assessments/mf06-enqueue.service.ts",
@@ -5033,54 +5041,72 @@
     },
     "sourceIndexDelta": {
       "baselineSourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",
-      "sourceCommit": "d122ec067576ee37147632539fa0097b8622166d",
+      "sourceCommit": "d6bb39893fb824015a1b9ffda4edcc6877cf4095",
       "rows": [
         {
           "file": "modules/safety/assessments/mf06-candidate-metadata.service.ts",
           "method": "Mf06CandidateMetadataService.revalidate",
+          "fileSha256": "746df9f72ae3c21a4548f28a4e30fac17771f9dc4302f1b5a8fdaad4d17eda1d",
+          "methodBodySha256": "d3facfe0656ad1f30b09de52d7a67305cd0f94ec30de1d73dcb2fbb8034080a9",
           "classification": "OUTSIDE_MASK",
-          "before": "29cfb85ef932eff7c3a500bd3bce3a17b6a7522131402faf8530781de2cbc32d",
-          "after": "095d7db1bb7d481b3d08c8ee4e452c0bc0ff3947af2fc42b99e613eed0c0d139",
-          "beforeFile": "f65c74df60261aa6adfc54ed8390da507ee71421d330c415480fc40b04bcbfb3",
-          "afterFile": "c6d82da475a8c6f2edac19b1d92ab7c77333d49e7b86191f05ab73ad2d92b9db"
-        },
-        {
-          "file": "modules/workforce/safety-face-profile.reader.ts",
-          "method": "SafetyFaceProfileMetadataReader.findCurrentForSafety",
-          "classification": "OUTSIDE_MASK",
-          "before": "7722b0e28936d075c47935d0716e3fe2dc10437952d32329198b52c6e60ccd38",
-          "after": "8cc49efa946283ecf9206aaee975944df7bf3cdc498389ba89cda4123b339fcd",
-          "beforeFile": "be44185e974b948cdf3be1fe6f0173c519c1b92a8a621809788197f106f52036",
-          "afterFile": "be44927ad428b157fb1b130d1d9de505a86f954bc0dcbcecfa501ed35a1cacc2"
+          "rationale": "SAVEPOINT/RELEASE/ROLLBACK TO; optional safety profile lookup read-only.",
+          "callerAndOwner": "Face493 engineering source review: complete-frame Face eligibility and finalization SELECT/locking only, no new business writes. Exact source d6bb39893fb824015a1b9ffda4edcc6877cf4095; human artifact review pending. PR488 approval is historical and does not approve this delta.",
+          "sourceReviewProvenance": "ENGINEERING_SOURCE_PACKAGE_QUALIFICATION_HUMAN_REVIEW_PENDING"
         }
       ],
-      "sha256": "8a775eaafbf544238f06746f4a331381719901ab922c6277921676b968beec02",
+      "sha256": "c278f93deaf3906482d51acf728fbaff2ad1c2d537f53ddbab519642156e0b7f",
       "classificationsUnchanged": true,
       "previousDelta": {
         "baselineSourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",
-        "sourceCommit": "6290860eeba7136e16391925287859605f54e8ca",
+        "sourceCommit": "d122ec067576ee37147632539fa0097b8622166d",
         "rows": [
           {
-            "file": "modules/cameras/cameras.module.ts",
-            "method": "<module>",
+            "file": "modules/safety/assessments/mf06-candidate-metadata.service.ts",
+            "method": "Mf06CandidateMetadataService.revalidate",
             "classification": "OUTSIDE_MASK",
-            "before": "e82a7a3f852e4afbe4d90372e727491e7e48db6bb208cb113c8aa826a3ba8c65",
-            "after": "27c0057f0afb018d1ad176e550aef1ca6af617979c4edc74b3850d33bdb789b7",
-            "beforeFile": "841d99c90520ee905483c835ed812af8ae08d68ae4379c63d6be6f9bf525482a",
-            "afterFile": "86f0192f515fd243b8ad4965abc8889ae499c9278c8ad6ad38b2006a660c74a0"
+            "before": "29cfb85ef932eff7c3a500bd3bce3a17b6a7522131402faf8530781de2cbc32d",
+            "after": "095d7db1bb7d481b3d08c8ee4e452c0bc0ff3947af2fc42b99e613eed0c0d139",
+            "beforeFile": "f65c74df60261aa6adfc54ed8390da507ee71421d330c415480fc40b04bcbfb3",
+            "afterFile": "c6d82da475a8c6f2edac19b1d92ab7c77333d49e7b86191f05ab73ad2d92b9db"
           },
           {
-            "file": "modules/workforce/attendance/attendance-reconciliation.service.ts",
-            "method": "AttendanceReconciliationService.refresh",
+            "file": "modules/workforce/safety-face-profile.reader.ts",
+            "method": "SafetyFaceProfileMetadataReader.findCurrentForSafety",
             "classification": "OUTSIDE_MASK",
-            "before": "bb62e7e4a50b1398807c11726c0e6a0487bf96a176b8442ce8d87a516b95d520",
-            "after": "5d4fc01d96c6f5f998761b782a3fbfff96d26bd42fc2813313a5a9585ea0f0e0",
-            "beforeFile": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3",
-            "afterFile": "aba11c9128a7901f90cd376083c139b95b17efe9a3f62ec66d38167695aed0ee"
+            "before": "7722b0e28936d075c47935d0716e3fe2dc10437952d32329198b52c6e60ccd38",
+            "after": "8cc49efa946283ecf9206aaee975944df7bf3cdc498389ba89cda4123b339fcd",
+            "beforeFile": "be44185e974b948cdf3be1fe6f0173c519c1b92a8a621809788197f106f52036",
+            "afterFile": "be44927ad428b157fb1b130d1d9de505a86f954bc0dcbcecfa501ed35a1cacc2"
           }
         ],
-        "sha256": "47200172a58295868233357442aef4854217922f3a10708c4781d0b875ec3092",
-        "classificationsUnchanged": true
+        "sha256": "8a775eaafbf544238f06746f4a331381719901ab922c6277921676b968beec02",
+        "classificationsUnchanged": true,
+        "previousDelta": {
+          "baselineSourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",
+          "sourceCommit": "6290860eeba7136e16391925287859605f54e8ca",
+          "rows": [
+            {
+              "file": "modules/cameras/cameras.module.ts",
+              "method": "<module>",
+              "classification": "OUTSIDE_MASK",
+              "before": "e82a7a3f852e4afbe4d90372e727491e7e48db6bb208cb113c8aa826a3ba8c65",
+              "after": "27c0057f0afb018d1ad176e550aef1ca6af617979c4edc74b3850d33bdb789b7",
+              "beforeFile": "841d99c90520ee905483c835ed812af8ae08d68ae4379c63d6be6f9bf525482a",
+              "afterFile": "86f0192f515fd243b8ad4965abc8889ae499c9278c8ad6ad38b2006a660c74a0"
+            },
+            {
+              "file": "modules/workforce/attendance/attendance-reconciliation.service.ts",
+              "method": "AttendanceReconciliationService.refresh",
+              "classification": "OUTSIDE_MASK",
+              "before": "bb62e7e4a50b1398807c11726c0e6a0487bf96a176b8442ce8d87a516b95d520",
+              "after": "5d4fc01d96c6f5f998761b782a3fbfff96d26bd42fc2813313a5a9585ea0f0e0",
+              "beforeFile": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3",
+              "afterFile": "aba11c9128a7901f90cd376083c139b95b17efe9a3f62ec66d38167695aed0ee"
+            }
+          ],
+          "sha256": "47200172a58295868233357442aef4854217922f3a10708c4781d0b875ec3092",
+          "classificationsUnchanged": true
+        }
       }
     },
     "attendanceReview": {
@@ -5228,6 +5254,130 @@
         }
       ],
       "boundary": "Source-package inventory for CI qualification only. Does not grant human operational review or activation. Preserve current deployed epoch/runtime/permissions/models and Tuán frontend; Linux packaging and exact paired operational review remain required."
+    },
+    "faceSubjectOwnershipSourceReview": {
+      "sourceCommit": "d6bb39893fb824015a1b9ffda4edcc6877cf4095",
+      "baseMain": "2217c31d3dec7934124adee3f6d6ccd3f3850aaa",
+      "sourcePackageQualified": true,
+      "humanArtifactApprovalRecorded": false,
+      "humanReviewPending": true,
+      "operationalAcceptance": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false,
+      "modelActivationApproved": false,
+      "sourceRegistryUnchanged": true,
+      "writerClassificationsUnchanged": true,
+      "existingWriterMethods": 175,
+      "existingWriterFiles": 55,
+      "changedWriterMethods": 1,
+      "pureHelperAddsNoWriter": true,
+      "validation": {
+        "fullRepositoryCheckPassedBeforeWhitespaceOnlyFormatting": true,
+        "postFormatBuildPassed": true,
+        "postFormatFocusedTestsPassed": 26,
+        "localPostgresqlPassed": 14,
+        "linuxRuntimeReproduced": false,
+        "ciPackagingPending": true
+      },
+      "changes": [
+        {
+          "kind": "source",
+          "path": "apps/backend/src/modules/safety/alerts/tracked-episode-frame-query.ts",
+          "before": "5aeeca1b64c30b58a90aac831baa83ca4dd5d9de1e24ac7297030495159fba1e",
+          "after": "69c7ef0855c10b9187bca589c5f91314e80c5ed61d6aa500023a2d53034feec2"
+        },
+        {
+          "kind": "source",
+          "path": "apps/backend/src/modules/safety/assessments/mf06-candidate-metadata.service.ts",
+          "before": "c6d82da475a8c6f2edac19b1d92ab7c77333d49e7b86191f05ab73ad2d92b9db",
+          "after": "746df9f72ae3c21a4548f28a4e30fac17771f9dc4302f1b5a8fdaad4d17eda1d"
+        },
+        {
+          "kind": "source",
+          "path": "apps/backend/src/modules/safety/assessments/mf06-claim-context.reader.ts",
+          "before": "4d34d95fa15162cb6b1733fe805bfc0dc38da5a14e8a6f8a706f4d0a744cadf2",
+          "after": "592424678b9cafcc640b8bb34b4354ce1e32e685094ef3f08826d4f26338621e"
+        },
+        {
+          "kind": "source",
+          "path": "apps/backend/src/modules/safety/assessments/mf06-event-admission.ts",
+          "before": "17f927779cc5771c2024cdaeb21e0e5650ba35586f3327d801b7f37935b41eee",
+          "after": "d940db08fc2287432631b50690fefe1b9229b1d032b80222c32d6c55d1b75b4b"
+        },
+        {
+          "kind": "source",
+          "path": "apps/backend/src/modules/safety/assessments/mf06-face-preparation.ts",
+          "before": "9a83745228b0ac3f5950f20aa76be5d69e3fba98a68687223a8467862004057e",
+          "after": "0a205b53098c6cf595ef91ae1dfbe3ad1e344b5714dcace4b9fe8f4c1b017a40"
+        },
+        {
+          "kind": "source",
+          "path": "apps/backend/src/modules/safety/identity/automatic-safety-face.service.ts",
+          "before": "a878defb9d7f808f16c0f76fa0031e45fce52340d1f57a4034232a749ad6ca3f",
+          "after": "0a067ec101eeb8f8642f8f67fc893219e8fb54faca6eb512b29d05d019e9b728"
+        },
+        {
+          "kind": "source",
+          "path": "apps/backend/src/modules/safety/assessments/mf06-media-preparation.ts",
+          "before": "42e775911bbbc1b24ad0fcf4caa8875057ff321714a87889da9d0231a8a7b966",
+          "after": "4ce10a16daec18201323479978d871b3600d902ff0b515f7a69f1981efa1bffa"
+        },
+        {
+          "kind": "source",
+          "path": "apps/backend/src/modules/safety/identity/face-subject-ownership.ts",
+          "before": null,
+          "after": "04c29f079a9530ebbc3e9cf29ced40b7121227b0d6ca2d151dac9dbb6e160506"
+        },
+        {
+          "kind": "runtime",
+          "path": "modules/safety/alerts/tracked-episode-frame-query.js",
+          "before": "18e16ceb28d102d45d4f0db58596fdda48df481cf17460a51a337177dda25b2c",
+          "after": "d045f4ad3f9ed431c090caba394944c936c8a5c724de240549331527cf33658e"
+        },
+        {
+          "kind": "runtime",
+          "path": "modules/safety/assessments/mf06-candidate-metadata.service.js",
+          "before": "0173be54ce2570873b5d90ad4395e4254a08776fa7a7a0218d84e728acacb8c0",
+          "after": "bde715513beb3c963912f09b5c20d2d1960944eabe9d27c480ed60147746e505"
+        },
+        {
+          "kind": "runtime",
+          "path": "modules/safety/assessments/mf06-claim-context.reader.js",
+          "before": "c52b236e1002e6cc6677e2724d05e83d17504beb114bbbfc29af644ecaf5702f",
+          "after": "5cdcb430ef3f833df936bf9e72239730a35f1ee828f22d1ecf6fe58512fec479"
+        },
+        {
+          "kind": "runtime",
+          "path": "modules/safety/assessments/mf06-event-admission.js",
+          "before": "34b2af574dadb16352c2a93230ddff26ba8acac774b3820be3fa6f3b3b1ac815",
+          "after": "00620144920c4fa8c6d06fcb29222bf8d7b0ba31b84d58031daa47b7de6b30fa"
+        },
+        {
+          "kind": "runtime",
+          "path": "modules/safety/assessments/mf06-face-preparation.js",
+          "before": "524b1fd504bf8a2cca0c46aef781d3fcda367cbe022d9b363c5485cb79294c49",
+          "after": "3315433d0183e7a2860d3f1c18ceedaa54caccdb0ae117a0dd969c5cde333d12"
+        },
+        {
+          "kind": "runtime",
+          "path": "modules/safety/identity/automatic-safety-face.service.js",
+          "before": "da7561ad24772fd4747d0b6ef89f68459b3cced93683c42bbfc3c92309e94874",
+          "after": "d02b4227360220b09c653cf09b0c63e418453a6b3f3da0ad2eea75c680341aa5"
+        },
+        {
+          "kind": "runtime",
+          "path": "modules/safety/assessments/mf06-media-preparation.js",
+          "before": "f23d35ddfb41edda91276758cc58f43c937df111afb47553be001673397c2ba1",
+          "after": "bd810c605f25dc709e0bfa52240c78fad47097e2feac28139e2553dc2237f34d"
+        },
+        {
+          "kind": "runtime",
+          "path": "modules/safety/identity/face-subject-ownership.js",
+          "before": null,
+          "after": "9e4310ee07e023a12356ed7766aa710b1f4fbbc55c71d02acfdf8f67d2907c2c"
+        }
+      ],
+      "boundary": "Source package qualification only. Does not approve live epoch, runtime, model or Face activation. Preserve Tuán frontend and existing consent/permission boundaries; exact human review remains required."
     }
   }
 }
