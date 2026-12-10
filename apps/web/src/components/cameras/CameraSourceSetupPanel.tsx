@@ -1,3 +1,4 @@
+import { isValidRtspEndpoint } from './rtspEndpoint';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -50,15 +51,6 @@ export interface CameraSourceSetupProps {
 
 function readNowMs(): number {
   return Date.now();
-}
-
-function isValidRtspEndpoint(raw: string): boolean {
-  if (!raw || /[\s\p{Cc}]/u.test(raw)) return false;
-  const match = /^rtsps?:\/\/([^/?#]+)/i.exec(raw);
-  if (!match) return false;
-  const authority = match[1] ?? '';
-  if (!authority || authority.includes('@')) return false;
-  return true;
 }
 
 export function CameraSourceSetupPanel(props: CameraSourceSetupProps) {

@@ -168,7 +168,7 @@ const en = {
   'cameraSource.username': 'Camera username',
   'cameraSource.password': 'Camera password',
   'cameraSource.rtspValidationError':
-    'Enter a valid rtsp:// or rtsps:// URL without embedded username or password. Put credentials in the separate fields below.',
+    'Enter rtsp:// or rtsps:// with the camera IP, port and stream path. This connection currently requires an IP address. Enter the camera account in the fields below.',
   'cameraSource.credentialHelp':
     'The processing service must be able to reach this camera network — a private LAN camera is not automatically reachable from cloud. Credentials are sent only for testing and are never included in camera names or alerts.',
   'cameraSource.test': 'Test connection',
@@ -430,7 +430,7 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.username': 'Tài khoản camera',
   'cameraSource.password': 'Mật khẩu camera',
   'cameraSource.rtspValidationError':
-    'Nhập địa chỉ rtsp:// hoặc rtsps:// hợp lệ và không gắn tài khoản/mật khẩu trong URL. Hãy nhập riêng vào hai ô bên dưới.',
+    'Nhập rtsp:// hoặc rtsps:// với IP camera, cổng và đường dẫn luồng. Kết nối này hiện cần địa chỉ IP. Nhập tài khoản camera vào hai ô bên dưới.',
   'cameraSource.credentialHelp':
     'Dịch vụ xử lý phải truy cập được mạng của camera — camera trong mạng LAN nội bộ không tự kết nối được từ cloud. Tài khoản chỉ gửi khi kiểm tra, không đưa vào tên camera hay cảnh báo.',
   'cameraSource.test': 'Kiểm tra kết nối',

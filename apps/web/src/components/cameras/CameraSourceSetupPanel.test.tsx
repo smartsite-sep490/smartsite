@@ -161,7 +161,7 @@ describe('source-specific camera setup', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('radio', { name: /IP camera \/ RTSP/i }));
     expect(screen.queryByTestId('camera-source-host-choice-required')).toBeNull();
-    await user.type(screen.getByLabelText('RTSP URL'), 'rtsp://camera.example.invalid/stream');
+    await user.type(screen.getByLabelText('RTSP URL'), 'rtsp://192.0.2.50/stream');
     await user.click(screen.getByRole('button', { name: /Test connection/ }));
     await waitFor(() => expect(probeAutomaticRtsp).toHaveBeenCalledTimes(1));
     await user.click(await screen.findByRole('button', { name: 'Save and activate source' }));
