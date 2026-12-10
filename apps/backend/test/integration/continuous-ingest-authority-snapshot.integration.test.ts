@@ -213,7 +213,7 @@ test('continuous authority snapshot preserves scoped current ownership in one re
       r.query(
         `INSERT INTO camera_worker_generation
         SELECT (jsonb_populate_record(NULL::camera_worker_generation,
-          to_jsonb(g)||jsonb_build_object('id',$2::text,'is_current',false,'revoked_at',clock_timestamp()))).* 
+          to_jsonb(g)||jsonb_build_object('id',$2::text,'is_current',false,'revoked_at',clock_timestamp()))).*
         FROM camera_worker_generation g WHERE g.id=$1`,
         [generationId, randomUUID()],
       ),
