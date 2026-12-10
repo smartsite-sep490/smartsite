@@ -43,6 +43,8 @@ import {
 import type { Mf06FrameReference } from '../assessments/mf06-frame-reference.js';
 import { projectObservationSubjectRef } from '../identity/observation-identity-subject-ref.js';
 import { selectObservationSubject } from '../identity/observation-identity-subject.js';
+import { selectFaceEligibleFromCompleteFrameRoster } from '../identity/face-subject-ownership.js';
+import { readSealedMf06TrackedFrame } from '../assessments/mf06-event-admission.js';
 import { identityDecisionPageResponse } from '../identity/observation-identity-response.dto.js';
 import { ObservationIdentityResolutionEntity } from '../../../database/entities/observation-identity-resolution.entity.js';
 import { ObservationIdentityDecisionEntity } from '../../../database/entities/observation-identity-decision.entity.js';
@@ -706,6 +708,7 @@ export class TrackedEpisodeFrameQuery {
     episodeId: string,
     purpose: SafetyFacePurpose,
     expected?: Source,
+    options?: { lockForFinalization?: boolean },
   ) {
     const e = await this.episode(manager, siteId, episodeId);
     if (await episodeHasHumanIdentity(manager, siteId, episodeId))
@@ -746,6 +749,21 @@ export class TrackedEpisodeFrameQuery {
     });
     if (!subject || !selectObservationSubject(selected.raw, row.personIndex).eligible)
       return { state: 'UNAVAILABLE' as const };
+    const sealedFrame = await readSealedMf06TrackedFrame(
+      manager,
+      { eventId: row.eventId, payloadHash: row.payloadHash, resolvedCameraId: e.cameraId },
+      siteId,
+      { lockForFinalization: Boolean(options?.lockForFinalization) },
+    );
+    if (
+      !sealedFrame ||
+      !selectFaceEligibleFromCompleteFrameRoster(
+        sealedFrame.personRoster,
+        row.eventId,
+        row.personIndex,
+      ).eligible
+    )
+      return { state: 'UNAVAILABLE' as const };
     const reference: Mf06FrameReference = {
       eventId: row.eventId,
       streamSessionId: row.sessionId,
@@ -760,6 +778,7 @@ export class TrackedEpisodeFrameQuery {
       state: 'READY' as const,
       subject,
       reference,
+      siblingContextDigest: sealedFrame.siblingContextDigest,
       source: {
         alertId: row.alertId,
         eventId: row.eventId,

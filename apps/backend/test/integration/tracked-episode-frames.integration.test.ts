@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { computeCanonicalPayloadHash } from '@smartsite/contracts';
 import { EPISODE_FINDING_INCIDENTS_ACCEPT_HEADER } from '@smartsite/contracts/tracked-episode-frames';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -33,6 +33,7 @@ import { AuthService, type AuthenticatedRequest } from '../../src/modules/auth/a
 import { AuthTokenService } from '../../src/modules/auth/auth-token.service.js';
 import { UserAuthGuard } from '../../src/modules/auth/user-auth.guard.js';
 import { readMf06FrameMedia } from '../../src/modules/safety/assessments/mf06-frame-media.reader.js';
+import { readSealedMf06TrackedFrame } from '../../src/modules/safety/assessments/mf06-event-admission.js';
 import { AutomaticSafetyFaceService } from '../../src/modules/safety/identity/automatic-safety-face.service.js';
 import { enqueueSafetyFace } from '../../src/modules/safety/identity/enqueue-safety-face.js';
 import {
@@ -158,7 +159,7 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
               boundingBox: {
                 x1: 0.1,
                 y1: 0.1,
-                x2: 0.8,
+                x2: 0.4,
                 y2: 0.9,
                 coordinateSpace: 'NORMALIZED_0_1',
               },
@@ -195,7 +196,7 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
               type: 'PERSON',
               trackId: trackId + 10000,
               boundingBox: {
-                x1: 0.1,
+                x1: 0.5,
                 y1: 0.1,
                 x2: 0.8,
                 y2: 0.9,
@@ -958,3 +959,603 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
       await owned.dispose();
     }
   });
+
+test('multi-part complete-frame Face ownership: 2-part overlap exhausts to UNAVAILABLE with 0 Face calls, 2-part disjoint and repeated PERSON succeed, and missing-part / prepared-context mismatch fail drain', async () => {
+  const owned = createIsolatedTestDatabase();
+  const db = owned.dataSource;
+  const root = await mkdtemp(join(tmpdir(), 'smartsite-multipart-face-'));
+  try {
+    await owned.initialize();
+    await db.transaction((m) => new WorkerEventAdmission1795046400002().up(m.queryRunner!));
+    await db.transaction((m) => new TrackedSubjectStorage1795046400003().up(m.queryRunner!));
+
+    const f = await seedTrackedFrameFixture(db, ['HARD_HAT', 'SAFETY_VEST'], {
+      hostId: 'face-host',
+      sourceKind: 'LIVE',
+      sourceRevision: 1,
+      probeReceiptId: randomUUID(),
+      activationCommandId: randomUUID(),
+    });
+    assert.equal(f.ppeRegionIds.length >= 2, true);
+    const region0 = f.ppeRegionIds[0]!;
+    const region1 = f.ppeRegionIds[1]!;
+
+    const actor = randomUUID();
+    await db.query(
+      "INSERT INTO app_user(id,username,display_name,password_hash) VALUES($1,$1::uuid::text,'Synthetic multipart reader','synthetic-non-login-hash')",
+      [actor],
+    );
+    const faceWorkerId = randomUUID();
+    const faceProfileId = randomUUID();
+    await db.query(
+      "INSERT INTO worker(id,site_id,external_id,display_name) VALUES($1,$2,'FACE-MULTI','Synthetic multipart worker')",
+      [faceWorkerId, f.siteId],
+    );
+    await db.query(
+      `INSERT INTO face_profile(id,worker_id,encrypted_template,profile_reference_hash,model_version,status,consent_version,consented_at,created_by_user_id,consent_method)
+       VALUES($1,$2,$3,$4,'synthetic-v1','ACTIVE','enrollment-v1','2024-01-01T00:00:00Z',$5,'SUPERVISED_WORKER_CONFIRMATION')`,
+      [faceProfileId, faceWorkerId, 'x'.repeat(128), 'd'.repeat(64), actor],
+    );
+    const [{ safety_revision: faceRevision }] = await db.query(
+      'SELECT safety_revision FROM face_profile WHERE id=$1',
+      [faceProfileId],
+    );
+    await db.query(
+      `INSERT INTO safety_face_consent(id,profile_id,profile_revision,purpose,consent_version,consent_method,consented_at,source_record_id,source_record_hash,recorded_by_user_id)
+       VALUES($1,$2,$3,'SAFETY_MF05','safety-v1','SUPERVISED_WORKER_CONFIRMATION','2024-01-01T00:00:00Z',$4,$5,$6)`,
+      [randomUUID(), faceProfileId, faceRevision, randomUUID(), 'e'.repeat(64), actor],
+    );
+
+    const tokens = new AuthTokenService(new JwtService(), createTestConfig());
+    const guard = new UserAuthGuard(new AuthService(db, tokens));
+    const authenticator = new TrackedPartAuthenticator(new CameraEventAdmissionService(), {
+      profileSha256: 'a'.repeat(64),
+      allowedCameraIds: [f.cameraId],
+      clockToleranceMs: 1000,
+      routeEpoch: '00000000-0000-4000-8000-000000000001',
+    });
+    const store = new TrackedFramePrototypeStore(authenticator, {
+      pendingTtlMs: 30000,
+      maxPendingFrames: 16,
+      maxPendingParts: 32,
+      maxPendingPayloadBytes: 100000,
+    });
+    const projection = new TrackedPpeEpisodeProjection(db);
+    const admission = new TrackedFrameAdmission(
+      authenticator,
+      {
+        firstFramePolicy: 'FIRST_COMMITTED_CAPTURE',
+        maxCaptureGapMs: 10000,
+        maxSourceSequenceGap: '1',
+        maxSegmentRows: 32,
+      },
+      {
+        async project(m, frame) {
+          await projection.projectFrame(m, {
+            siteId: f.siteId,
+            cameraId: f.cameraId,
+            scopeSha256: frame.scope.scopeSha256,
+            coordinatorEventId: frame.coordinatorEventId,
+          });
+        },
+      },
+    );
+
+    const frameReader = new (
+      await import('../../src/modules/safety/alerts/tracked-episode-frame-query.js')
+    ).TrackedEpisodeFrameQuery(db, guard, root);
+    const { SafetyEpisodeInboxService } =
+      await import('../../src/modules/safety/alerts/safety-episode-inbox.service.js');
+    const inbox = new SafetyEpisodeInboxService(db, guard);
+    const session = randomUUID();
+    await db.query(
+      "INSERT INTO user_role_assignment(id,user_id,site_id,role) VALUES($1,$2,$3,'SAFETY_OFFICER')",
+      [randomUUID(), actor, f.siteId],
+    );
+    await db.query(
+      `INSERT INTO auth_session(id,user_id,client_type,refresh_token_hash,last_refreshed_at,expires_at)
+       VALUES($1,$2,'WEB',$3,clock_timestamp(),clock_timestamp()+interval '1 hour')`,
+      [session, actor, 'f'.repeat(64)],
+    );
+    const { accessToken } = await tokens.issueAccessToken(actor, session);
+    const officerReq = (): AuthenticatedRequest => ({
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+
+    const emitTwoPartFrame = async (spec: {
+      sequence: string;
+      bg: string;
+      parts: [
+        {
+          segmentId: string;
+          trackId: number;
+          box: { x1: number; y1: number; x2: number; y2: number };
+          ppeItem: 'HARD_HAT' | 'SAFETY_VEST';
+          regionId: string;
+        },
+        {
+          segmentId: string;
+          trackId: number;
+          box: { x1: number; y1: number; x2: number; y2: number };
+          ppeItem: 'HARD_HAT' | 'SAFETY_VEST';
+          regionId: string;
+        },
+      ];
+    }) => {
+      const frameId = randomUUID();
+      const base0 = f.event(0, 2, spec.sequence, frameId);
+      const base1 = { ...f.event(1, 2, spec.sequence, frameId), capturedAt: base0.capturedAt };
+      const bytes = await sharp({
+        create: { width: 120, height: 80, channels: 3, background: spec.bg },
+      })
+        .jpeg()
+        .toBuffer();
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+
+      const payloads = [base0, base1].map((base, idx) => {
+        const part = spec.parts[idx]!;
+        return {
+          ...base,
+          observations: [
+            {
+              type: 'PERSON' as const,
+              trackId: part.trackId,
+              boundingBox: { ...part.box, coordinateSpace: 'NORMALIZED_0_1' as const },
+            },
+            {
+              type: 'PPE' as const,
+              trackId: part.trackId,
+              ppeItem: part.ppeItem,
+              status: 'MISSING' as const,
+              regionId: part.regionId,
+              geometryVersion: 1,
+            },
+          ],
+          evidence: [
+            {
+              kind: 'FRAME' as const,
+              uri: `local://evidence/${f.generation.streamSessionId}/${spec.sequence}/${base.eventId}.jpg`,
+              sha256,
+            },
+          ],
+          continuity: {
+            ...base.continuity,
+            subjects: [
+              {
+                personObservationIndex: 0,
+                segmentId: part.segmentId,
+                link: { kind: 'START' as const, reason: 'INITIAL' as const },
+              },
+            ],
+          },
+        };
+      });
+
+      for (const payload of payloads) {
+        const file = join(
+          root,
+          `${f.generation.streamSessionId}_${spec.sequence}_${payload.eventId}.jpg`,
+        );
+        await writeFile(file, bytes);
+        await store.store(db, payload, f.context, f.generation.secret);
+      }
+      const sealed = await admission.process(
+        db,
+        {
+          cameraId: f.cameraId,
+          generationId: f.generation.workerGenerationId,
+          streamSessionId: f.generation.streamSessionId,
+          frameId,
+        },
+        f.generation.secret,
+      );
+      assert.equal(sealed.kind, 'SEALED');
+      return { frameId, payloads };
+    };
+
+    let faceCalls = 0;
+    const automaticFace = new AutomaticSafetyFaceService(
+      db,
+      frameReader,
+      () => [{ id: 'face-host', siteIds: [f.siteId] }],
+      {
+        modelVersion: 'synthetic-v1',
+        matcher: {
+          match: async () => {
+            faceCalls++;
+            return {
+              state: 'CANDIDATE_REFERENCE',
+              profileReferenceHash: 'd'.repeat(64),
+              profileRevision: faceRevision,
+              modelVersion: 'synthetic-v1',
+              scoreBand: 'HIGH',
+            };
+          },
+        },
+      },
+    );
+    const drainRequest = { schemaVersion: '1.0.0', siteId: f.siteId, context: f.context };
+
+    // 1. 2-part overlapping people: PPE projects normally, Face fails closed with 0 matcher calls
+    const segOverlapA = randomUUID(),
+      segOverlapB = randomUUID();
+    await emitTwoPartFrame({
+      sequence: '1',
+      bg: '#224466',
+      parts: [
+        {
+          segmentId: segOverlapA,
+          trackId: 10,
+          box: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.9 },
+          ppeItem: 'HARD_HAT',
+          regionId: region0,
+        },
+        {
+          segmentId: segOverlapB,
+          trackId: 20,
+          box: { x1: 0.3, y1: 0.1, x2: 0.7, y2: 0.9 },
+          ppeItem: 'SAFETY_VEST',
+          regionId: region1,
+        },
+      ],
+    });
+    const [{ id: epOverlapA }] = await db.query(
+      'SELECT id FROM safety_episode WHERE tracking_segment_id=$1',
+      [segOverlapA],
+    );
+    const [{ id: epOverlapB }] = await db.query(
+      'SELECT id FROM safety_episode WHERE tracking_segment_id=$1',
+      [segOverlapB],
+    );
+    for (const epId of [epOverlapA, epOverlapB]) {
+      await db.query(
+        'INSERT INTO safety_episode_recipient(id,episode_id,site_id,recipient_user_id) VALUES($1,$2,$3,$4)',
+        [randomUUID(), epId, f.siteId, actor],
+      );
+    }
+    assert.equal((await inbox.list(officerReq(), { siteId: f.siteId })).total, 2);
+    assert.deepEqual(
+      await frameReader.prepareAutomaticFace(
+        f.siteId,
+        epOverlapA,
+        'SAFETY_MF05',
+        AbortSignal.timeout(4000),
+      ),
+      { state: 'UNAVAILABLE' },
+    );
+    assert.deepEqual(
+      await frameReader.prepareAutomaticFace(
+        f.siteId,
+        epOverlapB,
+        'SAFETY_MF05',
+        AbortSignal.timeout(4000),
+      ),
+      { state: 'UNAVAILABLE' },
+    );
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      if (attempt > 1) {
+        await db.query(
+          "UPDATE safety_episode_face_job SET available_at=clock_timestamp()-interval '1 second' WHERE episode_id IN ($1,$2)",
+          [epOverlapA, epOverlapB],
+        );
+      }
+      assert.equal(
+        (await automaticFace.drain(drainRequest, f.generation.secret)).state,
+        'PROCESSED',
+      );
+      assert.equal(
+        (await automaticFace.drain(drainRequest, f.generation.secret)).state,
+        'PROCESSED',
+      );
+    }
+    assert.equal(faceCalls, 0);
+    const overlapJobs: Array<{ status: string; attempts: number; worker_id: string | null }> =
+      await db.query(
+        'SELECT status,attempts,worker_id FROM safety_episode_face_job WHERE episode_id IN ($1,$2)',
+        [epOverlapA, epOverlapB],
+      );
+    assert.equal(overlapJobs.length, 2);
+    for (const row of overlapJobs) {
+      assert.equal(row.status, 'UNAVAILABLE');
+      assert.equal(row.attempts, 3);
+      assert.equal(row.worker_id, null);
+    }
+    assert.deepEqual(await automaticFace.drain(drainRequest, f.generation.secret), {
+      schemaVersion: '1.0.0',
+      state: 'IDLE',
+      processed: 0,
+    });
+    assert.equal(
+      (await db.query("SELECT 1 FROM safety_episode_face_job WHERE status='SUGGESTED'")).length,
+      0,
+    );
+
+    // 2. 2-part disjoint people: BOTH eligible with exact original event/personIndex & produce SUGGESTED
+    const segDisjointA = randomUUID(),
+      segDisjointB = randomUUID();
+    const disjointFrame = await emitTwoPartFrame({
+      sequence: '2',
+      bg: '#446622',
+      parts: [
+        {
+          segmentId: segDisjointA,
+          trackId: 30,
+          box: { x1: 0.1, y1: 0.1, x2: 0.4, y2: 0.9 },
+          ppeItem: 'HARD_HAT',
+          regionId: region0,
+        },
+        {
+          segmentId: segDisjointB,
+          trackId: 31,
+          box: { x1: 0.5, y1: 0.1, x2: 0.8, y2: 0.9 },
+          ppeItem: 'SAFETY_VEST',
+          regionId: region1,
+        },
+      ],
+    });
+    const [{ id: epDisjointA }] = await db.query(
+      'SELECT id FROM safety_episode WHERE tracking_segment_id=$1',
+      [segDisjointA],
+    );
+    const [{ id: epDisjointB }] = await db.query(
+      'SELECT id FROM safety_episode WHERE tracking_segment_id=$1',
+      [segDisjointB],
+    );
+    const prepDisjointA = await frameReader.prepareAutomaticFace(
+      f.siteId,
+      epDisjointA,
+      'SAFETY_MF05',
+      AbortSignal.timeout(4000),
+    );
+    const prepDisjointB = await frameReader.prepareAutomaticFace(
+      f.siteId,
+      epDisjointB,
+      'SAFETY_MF05',
+      AbortSignal.timeout(4000),
+    );
+    if (prepDisjointA.state !== 'READY' || prepDisjointB.state !== 'READY')
+      throw new Error('Expected disjoint multi-part subjects to prepare READY');
+    assert.equal(prepDisjointA.subject.eventId, disjointFrame.payloads[0]!.eventId);
+    assert.equal(prepDisjointB.subject.eventId, disjointFrame.payloads[1]!.eventId);
+    assert.equal((await automaticFace.drain(drainRequest, f.generation.secret)).state, 'PROCESSED');
+    assert.equal((await automaticFace.drain(drainRequest, f.generation.secret)).state, 'PROCESSED');
+    assert.equal(faceCalls, 2);
+    assert.equal(
+      (
+        await db.query(
+          "SELECT 1 FROM safety_episode_face_job WHERE episode_id IN ($1,$2) AND status='SUGGESTED'",
+          [epDisjointA, epDisjointB],
+        )
+      ).length,
+      2,
+    );
+
+    // 3. Repeated identical PERSON across 2 parts: deduplicated and succeeds
+    const segRepeated = randomUUID();
+    await emitTwoPartFrame({
+      sequence: '3',
+      bg: '#662244',
+      parts: [
+        {
+          segmentId: segRepeated,
+          trackId: 35,
+          box: { x1: 0.1, y1: 0.1, x2: 0.4, y2: 0.9 },
+          ppeItem: 'HARD_HAT',
+          regionId: region0,
+        },
+        {
+          segmentId: segRepeated,
+          trackId: 35,
+          box: { x1: 0.1, y1: 0.1, x2: 0.4, y2: 0.9 },
+          ppeItem: 'SAFETY_VEST',
+          regionId: region1,
+        },
+      ],
+    });
+    const [{ id: epRepeated }] = await db.query(
+      'SELECT id FROM safety_episode WHERE tracking_segment_id=$1',
+      [segRepeated],
+    );
+    assert.equal(
+      (
+        await frameReader.prepareAutomaticFace(
+          f.siteId,
+          epRepeated,
+          'SAFETY_MF05',
+          AbortSignal.timeout(4000),
+        )
+      ).state,
+      'READY',
+    );
+    assert.equal((await automaticFace.drain(drainRequest, f.generation.secret)).state, 'PROCESSED');
+    assert.equal(faceCalls, 3);
+    assert.equal(
+      (
+        await db.query('SELECT status FROM safety_episode_face_job WHERE episode_id=$1', [
+          epRepeated,
+        ])
+      )[0]?.status,
+      'SUGGESTED',
+    );
+
+    // 4. Prepared-context siblingContextDigest mismatch check: sealed PG raw rows stay immutable;
+    // SERIALIZABLE drain rejects suggestion when prepared.siblingContextDigest differs from current PG read.
+    const segDriftA = randomUUID(),
+      segDriftB = randomUUID();
+    const driftFrame = await emitTwoPartFrame({
+      sequence: '4',
+      bg: '#886633',
+      parts: [
+        {
+          segmentId: segDriftA,
+          trackId: 40,
+          box: { x1: 0.1, y1: 0.1, x2: 0.4, y2: 0.9 },
+          ppeItem: 'HARD_HAT',
+          regionId: region0,
+        },
+        {
+          segmentId: segDriftB,
+          trackId: 41,
+          box: { x1: 0.5, y1: 0.1, x2: 0.8, y2: 0.9 },
+          ppeItem: 'SAFETY_VEST',
+          regionId: region1,
+        },
+      ],
+    });
+    const [{ id: epDriftA }] = await db.query(
+      'SELECT id FROM safety_episode WHERE tracking_segment_id=$1',
+      [segDriftA],
+    );
+    const [{ id: epDriftB }] = await db.query(
+      'SELECT id FROM safety_episode WHERE tracking_segment_id=$1',
+      [segDriftB],
+    );
+    // Skip epDriftB so drain() claims epDriftA cleanly.
+    await db.query("UPDATE safety_episode_face_job SET status='UNAVAILABLE' WHERE episode_id=$1", [
+      epDriftB,
+    ]);
+    const realPrepareAutomaticFace = frameReader.prepareAutomaticFace.bind(frameReader);
+    frameReader.prepareAutomaticFace = async (siteId, episodeId, purpose, signal) => {
+      const prepared = await realPrepareAutomaticFace(siteId, episodeId, purpose, signal);
+      if (episodeId !== epDriftA || prepared.state !== 'READY') return prepared;
+      assert.notEqual(prepared.siblingContextDigest, prepDisjointA.siblingContextDigest);
+      return { ...prepared, siblingContextDigest: prepDisjointA.siblingContextDigest };
+    };
+    try {
+      assert.equal(
+        (await automaticFace.drain(drainRequest, f.generation.secret)).state,
+        'PROCESSED',
+      );
+    } finally {
+      frameReader.prepareAutomaticFace = realPrepareAutomaticFace;
+    }
+    assert.equal(faceCalls, 4);
+    const [driftJobRow] = await db.query(
+      'SELECT status,attempts,worker_id FROM safety_episode_face_job WHERE episode_id=$1',
+      [epDriftA],
+    );
+    assert.equal(driftJobRow?.status, 'PENDING');
+    assert.equal(driftJobRow?.attempts, 1);
+    assert.equal(driftJobRow?.worker_id, null);
+    assert.equal(
+      (
+        await db.query(
+          "SELECT 1 FROM safety_episode_face_job WHERE episode_id=$1 AND status='SUGGESTED'",
+          [epDriftA],
+        )
+      ).length,
+      0,
+    );
+
+    // 5. Missing part on real PG: storing only part 0 of 2 stays PENDING_PARTS, never creates an episode,
+    // readSealedMf06TrackedFrame returns undefined, and post-seal part deletion is rejected by DB trigger.
+    const segMissingPart = randomUUID();
+    const missingFrameId = randomUUID();
+    const missingPart0Base = f.event(0, 2, '5', missingFrameId);
+    const missingPartBytes = await sharp({
+      create: { width: 120, height: 80, channels: 3, background: '#335577' },
+    })
+      .jpeg()
+      .toBuffer();
+    const missingPartSha = createHash('sha256').update(missingPartBytes).digest('hex');
+    const part0Only = {
+      ...missingPart0Base,
+      observations: [
+        {
+          type: 'PERSON' as const,
+          trackId: 50,
+          boundingBox: {
+            x1: 0.1,
+            y1: 0.1,
+            x2: 0.4,
+            y2: 0.9,
+            coordinateSpace: 'NORMALIZED_0_1' as const,
+          },
+        },
+        {
+          type: 'PPE' as const,
+          trackId: 50,
+          ppeItem: 'HARD_HAT' as const,
+          status: 'MISSING' as const,
+          regionId: region0,
+          geometryVersion: 1,
+        },
+      ],
+      evidence: [
+        {
+          kind: 'FRAME' as const,
+          uri: `local://evidence/${f.generation.streamSessionId}/5/${missingPart0Base.eventId}.jpg`,
+          sha256: missingPartSha,
+        },
+      ],
+      continuity: {
+        ...missingPart0Base.continuity,
+        subjects: [
+          {
+            personObservationIndex: 0,
+            segmentId: segMissingPart,
+            link: { kind: 'START' as const, reason: 'INITIAL' as const },
+          },
+        ],
+      },
+    };
+    await writeFile(
+      join(root, `${f.generation.streamSessionId}_5_${part0Only.eventId}.jpg`),
+      missingPartBytes,
+    );
+    await store.store(db, part0Only, f.context, f.generation.secret);
+    const pendingOutcome = await admission.process(
+      db,
+      {
+        cameraId: f.cameraId,
+        generationId: f.generation.workerGenerationId,
+        streamSessionId: f.generation.streamSessionId,
+        frameId: missingFrameId,
+      },
+      f.generation.secret,
+    );
+    assert.equal(pendingOutcome.kind, 'PENDING_PARTS');
+    assert.equal(
+      await admission.readSealed(
+        db,
+        {
+          cameraId: f.cameraId,
+          generationId: f.generation.workerGenerationId,
+          streamSessionId: f.generation.streamSessionId,
+          frameId: missingFrameId,
+        },
+        f.generation.secret,
+      ),
+      null,
+    );
+    assert.equal(
+      (
+        await db.query('SELECT 1 FROM safety_episode WHERE tracking_segment_id=$1', [
+          segMissingPart,
+        ])
+      ).length,
+      0,
+    );
+    const readMissingPart = await db.transaction((manager) =>
+      readSealedMf06TrackedFrame(
+        manager,
+        {
+          eventId: part0Only.eventId,
+          payloadHash: computeCanonicalPayloadHash(part0Only),
+          resolvedCameraId: f.cameraId,
+        },
+        f.siteId,
+      ),
+    );
+    assert.equal(readMissingPart, undefined);
+    await assert.rejects(
+      db.query('DELETE FROM ai_observation_event WHERE event_id=$1', [
+        driftFrame.payloads[1]!.eventId,
+      ]),
+      /Tracked raw history must be retained/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await owned.dispose();
+  }
+});

@@ -55,6 +55,12 @@ export class Mf06FacePreparation {
       const context = snapshotMf06Json(rawContext) as Mf06ClaimContextLookup;
       if (signal.aborted) return unavailable('ABORTED');
       if (context.status !== 'MATCHED') return unavailable('CONTEXT_UNAVAILABLE');
+      if (
+        context.subject &&
+        context.request.subjectBindingStatus === 'BOUND' &&
+        context.faceSubjectEligible !== true
+      )
+        return unavailable('IDENTITY_UNAVAILABLE');
       let media = await prepareMf06FaceMedia(
         context,
         this.evidenceRoot,

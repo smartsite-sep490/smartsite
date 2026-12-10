@@ -16,6 +16,10 @@ import { readStoredCameraPolicyBundle } from '../../cameras/camera-policy-bundle
 import { CameraConfigurationApplicationReceiptEntity } from '../../../database/entities/camera-worker-generation.entity.js';
 import { selectZoneEntrySubject } from '../identity/observation-identity-subject.js';
 import type { ZoneEntrySubjectSelection } from '../identity/observation-identity.types.js';
+import {
+  buildCompleteFramePersonRoster,
+  type CompleteFramePersonRoster,
+} from '../identity/face-subject-ownership.js';
 import { inspectTrackedFrameParts } from '../../../integrations/ai/tracked-frame-parts.js';
 
 /** V1 subject hash stays byte-for-byte unchanged for legacy requests. */
@@ -76,6 +80,7 @@ export async function loadMf06EventAdmission(
   manager: EntityManager,
   event: AiObservationEventEntity,
   siteId: string,
+  options?: { lockForFinalization?: boolean },
 ) {
   const row = await manager
     .getRepository(RawEvent)
@@ -90,12 +95,21 @@ export async function loadMf06EventAdmission(
     if (!raw) return undefined;
     const admission = snapshotMf06Admission(event, row.admission_context);
     event.admissionContext = admission;
-    if (
-      isMf06TrackedWireVersion(raw.schemaVersion) &&
-      (!admission || !(await readSealedMf06TrackedFrame(manager, event, siteId)))
-    )
-      return undefined;
-    if (!admission) return { admission: null, bundle: null };
+    let sealedFrame: Awaited<ReturnType<typeof readSealedMf06TrackedFrame>> | undefined;
+    if (isMf06TrackedWireVersion(raw.schemaVersion)) {
+      if (!admission) return undefined;
+      sealedFrame = await readSealedMf06TrackedFrame(manager, event, siteId, options);
+      if (!sealedFrame) return undefined;
+    }
+    if (!admission)
+      return {
+        admission: null,
+        bundle: null,
+      } as {
+        admission: null;
+        bundle: null;
+        sealedFrame?: Awaited<ReturnType<typeof readSealedMf06TrackedFrame>>;
+      };
     const context = admission.context;
     const receipt = await manager
       .getRepository(CameraConfigurationApplicationReceiptEntity)
@@ -148,7 +162,7 @@ export async function loadMf06EventAdmission(
       )
         return undefined;
     }
-    return { admission, bundle };
+    return { admission, bundle, ...(sealedFrame ? { sealedFrame } : {}) };
   } catch (error) {
     // Invalid persisted input is unavailable. SQL/connection failures must reach the
     // caller's transaction handler rather than leave a failed transaction usable.
@@ -160,12 +174,15 @@ export async function loadMf06EventAdmission(
 /** Read-only historical qualification, not permission or a receipt authorizing new enqueue. */
 export async function readSealedMf06TrackedFrame(
   manager: EntityManager,
-  original: AiObservationEventEntity,
+  original: Pick<AiObservationEventEntity, 'eventId' | 'payloadHash' | 'resolvedCameraId'>,
   siteId: string,
+  options?: { lockForFinalization?: boolean },
 ): Promise<
   | {
       delivery: NonNullable<Mf06AssessmentResponse['frameDelivery']>;
       payloadHashes: ReadonlyMap<string, string>;
+      siblingContextDigest: string;
+      personRoster: CompleteFramePersonRoster;
     }
   | undefined
 > {
@@ -184,6 +201,7 @@ export async function readSealedMf06TrackedFrame(
     result: { kind?: string; scopeSha256?: string; sequenceNumber?: string } | null;
     hasReceipt: boolean;
   };
+  const lockSuffix = options?.lockForFinalization ? ' FOR SHARE OF p' : '';
   const rows = await manager.query<Row[]>(
     `SELECT p.event_id AS "eventId",p.payload_hash AS "payloadHash",p.raw_payload AS "rawPayload",
       p.captured_at AS "capturedAt",p.camera_external_id AS "cameraExternalId",
@@ -205,7 +223,7 @@ export async function readSealedMf06TrackedFrame(
       AND r.configuration_version::text=p.admission_context->'context'->>'configurationVersion'
       AND r.view_revision::text=p.admission_context->'context'->>'viewRevision'
       AND r.bundle_sha256=p.admission_context->'context'->>'bundleSha256' AND r.outcome='LOADED'
-    WHERE original.event_id=$1 ORDER BY p.tracking_part_index LIMIT 1025`,
+    WHERE original.event_id=$1 ORDER BY p.tracking_part_index LIMIT 1025${lockSuffix}`,
     [original.eventId],
   );
   if (!rows.length || rows.length > 1024) return;
@@ -279,26 +297,41 @@ export async function readSealedMf06TrackedFrame(
       return;
   }
   try {
-    if (
-      inspectTrackedFrameParts(
-        rows.map((part) => ({
-          eventId: part.eventId,
-          payloadHash: part.payloadHash,
-          rawPayload: part.rawPayload,
-          scopeSha256: part.scope,
-        })),
-      ).kind !== 'COMPLETE'
-    )
-      return;
+    const assembled = inspectTrackedFrameParts(
+      rows.map((part) => ({
+        eventId: part.eventId,
+        payloadHash: part.payloadHash,
+        rawPayload: part.rawPayload,
+        scopeSha256: part.scope,
+      })),
+    );
+    if (assembled.kind !== 'COMPLETE') return;
+    const delivery: NonNullable<Mf06AssessmentResponse['frameDelivery']> = {
+      frameId: coordinator.frameId,
+      sequenceNumber: coordinator.sequence,
+      partCount: coordinator.partCount,
+      receivedParts: rows.length,
+      status: 'COMPLETE',
+    };
+    const payloadHashes = new Map(rows.map(({ eventId, payloadHash }) => [eventId, payloadHash]));
+    const siblingContextDigest = computeCanonicalPayloadHash({
+      schemaVersion: '1.0.0',
+      kind: 'MF06_TRACKED_FRAME_SIBLING_CONTEXT',
+      delivery,
+      parts: [...payloadHashes.entries()]
+        .map(([eventId, payloadHash]) => ({ eventId: eventId.toLowerCase(), payloadHash }))
+        .sort((left, right) => left.eventId.localeCompare(right.eventId)),
+    });
+    const personRoster = buildCompleteFramePersonRoster(
+      rows,
+      assembled.subjects,
+      siblingContextDigest,
+    );
     return {
-      delivery: {
-        frameId: coordinator.frameId,
-        sequenceNumber: coordinator.sequence,
-        partCount: coordinator.partCount,
-        receivedParts: rows.length,
-        status: 'COMPLETE',
-      },
-      payloadHashes: new Map(rows.map(({ eventId, payloadHash }) => [eventId, payloadHash])),
+      delivery,
+      payloadHashes,
+      siblingContextDigest,
+      personRoster,
     };
   } catch {
     return;
@@ -342,12 +375,21 @@ export function verifyMf06LoadedRequestAdmission(
   );
 }
 
+export async function loadVerifiedMf06RequestAdmission(
+  manager: EntityManager,
+  event: AiObservationEventEntity,
+  request: ZoneEntryAssessmentRequestEntity,
+  options?: { lockForFinalization?: boolean },
+): Promise<Mf06LoadedEventAdmission | undefined> {
+  const loaded = await loadMf06EventAdmission(manager, event, request.siteId, options);
+  if (!loaded || !verifyMf06LoadedRequestAdmission(loaded, event, request)) return undefined;
+  return loaded;
+}
+
 export async function loadMf06RequestAdmission(
   manager: EntityManager,
   event: AiObservationEventEntity,
   request: ZoneEntryAssessmentRequestEntity,
 ) {
-  const loaded = await loadMf06EventAdmission(manager, event, request.siteId);
-  if (!loaded) return false;
-  return verifyMf06LoadedRequestAdmission(loaded, event, request);
+  return Boolean(await loadVerifiedMf06RequestAdmission(manager, event, request));
 }
