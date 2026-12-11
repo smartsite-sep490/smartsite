@@ -64,6 +64,7 @@ function ZonePpeCameraRegionPanelContent(
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const panel = useZonePpeCameraRegionPanel(props);
   const zones = panel.zones;
+  const [savedWorker, setSavedWorker] = useState<{ zoneId: string; workerId?: string }>();
   const [drawerDraft, setDrawerDraft] = useState({ dirty: false, saving: false });
   const [pendingScopeSwitch, setPendingScopeSwitch] = useState<
     { kind: 'zone'; id: string } | { kind: 'camera'; id: string } | null
@@ -83,6 +84,7 @@ function ZonePpeCameraRegionPanelContent(
       return;
     }
     setPendingScopeSwitch(null);
+    setSavedWorker(undefined);
     panel.handleZoneChange(zoneId);
   };
   const requestCameraChange = (cameraId: string) => {
@@ -227,7 +229,14 @@ function ZonePpeCameraRegionPanelContent(
         siteId={siteId}
         zone={panel.selectedZone}
         disabled={drawerDraft.saving || drawerDraft.dirty}
-        onSaved={panel.handleZoneSaved}
+        credentialNonce={internalNonce}
+        initialWorkerId={
+          savedWorker?.zoneId === panel.selectedZoneId ? savedWorker?.workerId : undefined
+        }
+        onSaved={(saved, workerId) => {
+          setSavedWorker({ zoneId: saved.id, workerId });
+          panel.handleZoneSaved(saved);
+        }}
       />
 
       {pendingScopeSwitch && panel.isCurrentScopeActive && drawerDraft.dirty && (
@@ -251,6 +260,7 @@ function ZonePpeCameraRegionPanelContent(
               disabled={drawerDraft.saving}
               onClick={() => {
                 const target = pendingScopeSwitch;
+                setSavedWorker(undefined);
                 setPendingScopeSwitch(null);
                 setDrawerDraft({ dirty: false, saving: false });
                 onDraftStateChange?.({ dirty: false, saving: false });
