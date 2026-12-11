@@ -121,6 +121,62 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     vi.restoreAllMocks();
   });
 
+  it('shows only exact single-owner glove evidence without enabling all objects', () => {
+    const overlay = makeAlignedOverlay('ppe');
+    const person = {
+      ...overlay.detections[0]!,
+      ppeStatus: { ...overlay.detections[0]!.ppeStatus, GLOVES: 'PRESENT' as const },
+    };
+    const glove = {
+      classId: 5,
+      className: 'Gloves' as const,
+      confidence: 0.81,
+      boundingBox: {
+        x1: 0.31,
+        y1: 0.51,
+        x2: 0.35,
+        y2: 0.55,
+        coordinateSpace: 'NORMALIZED_0_1' as const,
+      },
+    };
+    const tracked: AlignedLiveOverlayPayload = {
+      ...overlay,
+      detections: [person],
+      overlayStage: 'TRACKED_ANALYSIS',
+      modelObjects: {
+        modelFamily: 'yolo11s',
+        experimental: true,
+        scope: 'OBJECT_DETECTION_ONLY',
+        artifactId: 'synthetic',
+        artifactSha256: 'a'.repeat(64),
+        detections: [
+          glove,
+          { ...glove, confidence: 0.78, boundingBox: { ...glove.boundingBox, x1: 0.8, x2: 0.85 } },
+        ],
+      },
+    };
+    const draw = (data: AlignedLiveOverlayPayload) => (
+      <RawCameraMediaCanvas
+        image={{ naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement}
+        frame={{ ...overlay, width: 640, height: 360 }}
+        alignedOverlay={data}
+        observationMode="ppe"
+      />
+    );
+    const { rerender } = render(draw(tracked));
+    expect(ctx.strokeRect.mock.calls.some(([x]) => x === 198)).toBe(true);
+    expect(ctx.strokeRect.mock.calls.some(([x]) => x === 512)).toBe(false);
+    for (const next of [
+      { ...tracked, detections: overlay.detections },
+      { ...tracked, sequenceNumber: '43' },
+      { ...tracked, syncPrecision: 'APPROXIMATE' as const },
+      { ...tracked, detections: [person, { ...person, trackId: 9 }] },
+    ]) {
+      ctx.strokeRect.mockClear();
+      rerender(draw(next));
+      expect(ctx.strokeRect.mock.calls.some(([x]) => x === 198)).toBe(false);
+    }
+  });
   it.each(['ppe', 'zone'] as const)(
     'paints preliminary Person objects without track/violation labels in %s',
     (mode) => {

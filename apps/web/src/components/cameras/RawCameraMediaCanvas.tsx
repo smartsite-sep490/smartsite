@@ -206,16 +206,41 @@ export function RawCameraMediaCanvas({
         : null,
     [isPreliminaryOverlay, alignedOverlay, showModelObjects, isZoneMode, filterClasses],
   );
-  const accessibleModelObjects = useMemo(() => {
+  const trackedObjects = useMemo(() => {
+    const objects = alignedOverlay?.modelObjects;
+    if (!objects || isZoneMode || isPreliminaryOverlay) return null;
+    if (showModelObjects) return objects;
     if (
-      !isOverlayRenderable ||
-      !alignedOverlay ||
-      (!isPreliminaryOverlay && (isZoneMode || !showModelObjects)) ||
-      !alignedOverlay.modelObjects
-    ) {
-      return [];
-    }
-    return filterModelObjectDetections(preliminaryObjects ?? alignedOverlay.modelObjects, {
+      alignedOverlay.syncPrecision !== 'EXACT' ||
+      frame?.sequenceNumber !== alignedOverlay.sequenceNumber ||
+      frame?.capturedAt !== alignedOverlay.capturedAt ||
+      alignedOverlay.overlayStage !== 'TRACKED_ANALYSIS'
+    )
+      return null;
+    return {
+      ...objects,
+      detections: objects.detections.filter(({ className, boundingBox }) => {
+        const item = className === 'Gloves' ? 'GLOVES' : className === 'Goggles' ? 'GOGGLES' : null;
+        if (!item) return false;
+        const x = (boundingBox.x1 + boundingBox.x2) / 2;
+        const y = (boundingBox.y1 + boundingBox.y2) / 2;
+        const owners = alignedOverlay.detections.filter(
+          ({ boundingBox: b }) => b && x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2,
+        );
+        return owners.length === 1 && owners[0]?.ppeStatus?.[item] === 'PRESENT';
+      }),
+    };
+  }, [
+    alignedOverlay,
+    isZoneMode,
+    isPreliminaryOverlay,
+    showModelObjects,
+    frame?.sequenceNumber,
+    frame?.capturedAt,
+  ]);
+  const accessibleModelObjects = useMemo(() => {
+    if (!isOverlayRenderable) return [];
+    return filterModelObjectDetections(preliminaryObjects ?? trackedObjects, {
       filterClasses: isPreliminaryOverlay ? undefined : filterClasses,
       supplementalPositiveOnly: !isPreliminaryOverlay,
     }).map(
@@ -224,9 +249,7 @@ export function RawCameraMediaCanvas({
     );
   }, [
     isOverlayRenderable,
-    alignedOverlay,
-    isZoneMode,
-    showModelObjects,
+    trackedObjects,
     filterClasses,
     language,
     preliminaryObjects,
@@ -281,8 +304,8 @@ export function RawCameraMediaCanvas({
                 canvasHeight: targetHeight,
                 locale: language,
               });
-              if (observationMode !== 'zone' && showModelObjects && alignedOverlay.modelObjects) {
-                paintModelObjectOverlays(context, alignedOverlay.modelObjects, {
+              if (trackedObjects) {
+                paintModelObjectOverlays(context, trackedObjects, {
                   canvasWidth: targetWidth,
                   canvasHeight: targetHeight,
                   locale: language,
@@ -308,7 +331,7 @@ export function RawCameraMediaCanvas({
     alignedOverlay,
     isOverlayRenderable,
     observationMode,
-    showModelObjects,
+    trackedObjects,
     filterClasses,
     language,
     preliminaryObjects,
