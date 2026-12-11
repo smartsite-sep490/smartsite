@@ -13,6 +13,7 @@ import {
 import { CameraConfigurationReferenceService } from '../../src/modules/cameras/camera-configuration-reference.service.js';
 import type { CameraConfigurationImageService } from '../../src/modules/cameras/camera-configuration-image.service.js';
 import { createIsolatedTestDatabase } from '../support/isolated-test-database.js';
+import { CameraViewSourceDimensions1795950000000 } from '../../src/database/migrations/1795950000000-CameraViewSourceDimensions.js';
 
 test('reference issuance retains unconfirmed history and refuses stale context in isolated PostgreSQL', async (t) => {
   const owned = createIsolatedTestDatabase();
@@ -83,6 +84,7 @@ test('reference issuance retains unconfirmed history and refuses stale context i
     let sessionId = randomUUID(),
       revoked = false,
       imageAgeMs = 0;
+    let nativeDimensions = false;
     let beforeReturn: (() => Promise<void>) | undefined;
     const images = {
       async read() {
@@ -100,8 +102,9 @@ test('reference issuance retains unconfirmed history and refuses stale context i
             sessionId,
             sequenceNumber: '1',
             capturedAt: capturedAt.toISOString(),
-            width: 120,
-            height: 80,
+            width: nativeDimensions ? 1280 : 120,
+            height: nativeDimensions ? 720 : 80,
+            ...(nativeDimensions ? { sourceWidth: 1920, sourceHeight: 1080 } : {}),
             imageSha256: 'a'.repeat(64),
             imageDataUrl: 'SYNTHETIC_IMAGE_ADAPTER_NO_CAMERA',
           },
@@ -225,6 +228,40 @@ test('reference issuance retains unconfirmed history and refuses stale context i
       );
       assert.equal(count.count, 4);
     });
+    await t.test(
+      'reading an accepted physical handover retains the view and actual frame session',
+      async () => {
+        await db.transaction(async (manager) => {
+          await new CameraViewSourceDimensions1795950000000().up(manager.queryRunner!);
+        });
+        await db.query(`CREATE TABLE camera_worker_generation (
+        id uuid PRIMARY KEY, camera_id uuid, site_id uuid, stream_session_id uuid,
+        is_current boolean, issued_at timestamptz, expires_at timestamptz,
+        superseded_at timestamptz, revoked_at timestamptz,
+        physical_host_id text, physical_source_kind text, physical_source_revision text,
+        physical_probe_receipt_id uuid
+      )`);
+        await db.getRepository(CameraEntity).update(cameraId, { status: CameraStatus.ACTIVE });
+        nativeDimensions = true;
+        const before = await service.read('fixture-token', siteId, cameraId);
+        const previous = sessionId;
+        sessionId = randomUUID();
+        await db.query(
+          `INSERT INTO camera_worker_generation VALUES
+        ($1,$2,$3,$4,false,now()-interval '2 minute',now()+interval '1 hour',now()-interval '1 minute',NULL,'fixture-host','LIVE','2',$7),
+        ($5,$2,$3,$6,true,now()-interval '1 minute',now()+interval '1 hour',NULL,NULL,'fixture-host','LIVE','2',$7)`,
+          [randomUUID(), cameraId, siteId, previous, randomUUID(), sessionId, randomUUID()],
+        );
+        const after = await service.read('fixture-token', siteId, cameraId);
+        assert.equal(after.reference.viewRevision, before.reference.viewRevision);
+        assert.equal(after.reference.sessionId, sessionId);
+        const [view] = await db.query(
+          'SELECT session_id FROM camera_view_revision WHERE camera_id=$1 AND is_current',
+          [cameraId],
+        );
+        assert.equal(view.session_id, previous, 'retained history is immutable');
+      },
+    );
   } finally {
     await owned.dispose();
   }

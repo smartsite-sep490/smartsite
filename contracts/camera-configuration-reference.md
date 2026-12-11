@@ -13,11 +13,24 @@ configuration version, image digest, issuing actor and expiry. No raw camera add
 or credential is returned. Worker generation authentication is a separate boundary.
 
 Views begin `UNCONFIRMED`. A reference is authoring provenance, not camera-pose
-confirmation, current applied geometry or worker readiness. Session/dimension changes
-retain the old view and create a revision. A mismatched context read that raced a
+confirmation, current applied geometry or worker readiness. Unverified session changes
+and dimension changes retain the old view and create a revision. A mismatched context read that raced a
 new committed view is rejected with409; the caller must fetch a fresh image. This
 optimistic check does not establish ordered capture across all devices or detect
 physical camera movement.
+
+An accepted physical worker credential renewal may retain the current view when
+Backend records prove the same Camera/Site, host, LIVE source, source revision and
+probe receipt throughout the generation history. The new generation must be
+current, unrevoked and unexpired. Authoring JPEG and native dimensions must match.
+The immutable view keeps its original session; each new image reference records
+the actual capture session. Region saving rechecks this proof when those sessions
+differ. Browser sessions and missing physical source metadata follow the existing
+new-view behavior.
+
+The inference preview owner serves authoring images using the same bounded
+1280-pixel encoder and native dimensions as initial capture. Video uses its
+separate 640-pixel display lane. Both lanes use the owned capture source.
 
 Immutable reference/view history is kept; an empty additive migration can roll back,
 but populated provenance refuses downgrade. The old image/configuration endpoints
@@ -30,7 +43,7 @@ and PostgreSQL tests establish scoped persistence/concurrency/rollback behavior.
 None proves visual decode, real camera responsiveness, pose or production acceptance.
 
 Shared-client `getCameraConfigurationImage` and `getCameraConfigurationReference`
-use a three-second default request deadline, no-store/error-on-redirect transport,
+use an eight-second default request deadline, no-store/error-on-redirect transport,
 bounded JSON bodies (including failures), scoped response parsing and cancellation.
 They close a discarded401 body before an existing Web-session refresh retry.
 Other client methods retain their existing transport defaults.

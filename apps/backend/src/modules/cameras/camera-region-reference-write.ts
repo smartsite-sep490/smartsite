@@ -3,6 +3,7 @@ import type { EntityManager } from 'typeorm';
 import { conflict, uuid } from '../../common/configuration/commands.js';
 import type { CameraEntity } from '../../database/entities/camera.entity.js';
 import { CameraStatus } from '../../database/entities/enums.js';
+import { hasPhysicalViewContinuity } from './camera-physical-view-continuity.js';
 
 export interface ReferenceRegionWrite {
   command: UpdateReferenceRegionPolygonCommand;
@@ -76,6 +77,20 @@ export async function resolveRegionReference(
     [binding.command.referenceId, camera.id, camera.siteId],
   );
   const reference = references[0];
+  const samePhysicalSession =
+    view !== undefined &&
+    reference !== undefined &&
+    reference.sessionId !== view.sessionId &&
+    reference.sourceKind === 'LIVE' &&
+    reference.sourceWidth !== null &&
+    reference.sourceHeight !== null &&
+    (await hasPhysicalViewContinuity(
+      manager,
+      camera.id,
+      camera.siteId,
+      view.sessionId,
+      reference.sessionId,
+    ));
   const [{ now }] = await manager.query('SELECT clock_timestamp() AS now');
   if (
     !(now instanceof Date) ||
@@ -87,7 +102,7 @@ export async function resolveRegionReference(
     String(binding.command.viewRevision) !== view.revision ||
     Number(reference.configurationVersion) !== camera.configurationVersion ||
     binding.command.expectedConfigurationVersion !== camera.configurationVersion ||
-    reference.sessionId !== view.sessionId ||
+    (reference.sessionId !== view.sessionId && !samePhysicalSession) ||
     reference.sourceKind !== view.sourceKind ||
     reference.width !== view.width ||
     reference.height !== view.height ||

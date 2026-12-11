@@ -11,6 +11,7 @@ import {
   CameraViewRevisionEntity,
 } from '../../database/entities/camera-configuration-reference.entity.js';
 import { CameraConfigurationImageService } from './camera-configuration-image.service.js';
+import { hasPhysicalViewContinuity } from './camera-physical-view-continuity.js';
 
 function unavailable(): never {
   throw new PublicHttpException(503, {
@@ -95,10 +96,17 @@ export class CameraConfigurationReferenceService {
         const nextSourceHeight = image.frame.sourceHeight ?? null;
         const nextExpectedWidth = nextSourceWidth ?? image.frame.width;
         const nextExpectedHeight = nextSourceHeight ?? image.frame.height;
+        const samePhysicalSession =
+          view !== null &&
+          view.sessionId !== sessionId &&
+          image.sourceKind === 'LIVE' &&
+          nextSourceWidth !== null &&
+          nextSourceHeight !== null &&
+          (await hasPhysicalViewContinuity(manager, cameraId, siteId, view.sessionId, sessionId));
         if (
           !view ||
           view.siteId !== siteId ||
-          view.sessionId !== sessionId ||
+          (view.sessionId !== sessionId && !samePhysicalSession) ||
           view.sourceKind !== image.sourceKind ||
           view.width !== image.frame.width ||
           view.height !== image.frame.height ||
