@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "bb125b1af5aba73c1c6165a40960b477651d262f",
+  "releaseCommit": "b484d4b0ec8159d0ab065b1ff8f108380ad064df",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -559,7 +559,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-configuration-reference.service.ts",
-      "sha256": "58f6762ed7cf2f2bb726a160542286f0c89fc464bdf710df26e16e67257e99d5"
+      "sha256": "df5dbef70a2869498ccb7f618186d466a5c1e1172539149296134e41f8da12b9"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-configuration.service.ts",
@@ -1091,7 +1091,7 @@
     },
     {
       "path": "apps/backend/src/modules/zones/main-authority-cutover-release.ts",
-      "sha256": "4767d2a2b3c9ee5b5e81da342f53f100f16a0558d28bd98f2e46513787a60d7b"
+      "sha256": "b92901b95d9deb900eafab9a8a287b1635e5eec044d23c14cdecca858c07a70a"
     },
     {
       "path": "apps/backend/src/modules/zones/main-authority-cutover.service.ts",
@@ -1760,6 +1760,14 @@
     {
       "path": "contracts/dist/source-runtime-status.js",
       "sha256": "c21f0b40001cea200f4c3158d0190cc399f0978c5db190bcd0f7209ad73f7a83"
+    },
+    {
+      "path": "apps/backend/src/modules/cameras/camera-physical-view-continuity.ts",
+      "sha256": "13fe45cb15fdb48a010f26757c35ff4b3374e43a7b407eb14619afe54ccf74be"
+    },
+    {
+      "path": "apps/backend/src/modules/cameras/camera-region-reference-write.ts",
+      "sha256": "c4ae5f6f1a220153df503598796ec15327b9a25f8801df20594cbbe93eae80d0"
     }
   ],
   "runtimeFiles": [
@@ -2313,7 +2321,7 @@
     },
     {
       "path": "modules/cameras/camera-configuration-reference.service.js",
-      "sha256": "12aff16096139816c4811492c36b31660fdaecad74b3a326f328ddf370d5e6f7"
+      "sha256": "9358da1e40ea0f4b0815973b0741a6899f7f637cfbe40eb55d3e65ddcd36ff5c"
     },
     {
       "path": "modules/cameras/camera-configuration.service.js",
@@ -2845,7 +2853,7 @@
     },
     {
       "path": "modules/zones/main-authority-cutover-release.js",
-      "sha256": "a3c51acb4f7183bbd643b054dd0367f07dd88607473d58929995cc888372d1d8"
+      "sha256": "bbdc0ecc3116e4141cab4e89d0a2803803ea297bedca03e90b24149d63eb15d7"
     },
     {
       "path": "modules/zones/main-authority-cutover.service.js",
@@ -2974,11 +2982,19 @@
     {
       "path": "modules/cameras/physical-runtime-recovery.js",
       "sha256": "79f50ddbd100b6e2e04f04c43908e5f52e503bd1243f947c49933d8beb9cad0d"
+    },
+    {
+      "path": "modules/cameras/camera-physical-view-continuity.js",
+      "sha256": "c5d85194e17484fa338bb28fcfbc1c5029a5128442e67b3d0fdd4cb3ce56d9a8"
+    },
+    {
+      "path": "modules/cameras/camera-region-reference-write.js",
+      "sha256": "194bdeab2ba846813ed3c0b0e3e44caa5e396ba75076ac3578d5da1dbc352b0c"
     }
   ],
   "writerReview": {
     "protocol": "PINNED_AUTHORITY_SOURCE_REVIEW_RECONCILIATION_V1",
-    "sourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",
+    "sourceIndexSha256": "ff8e7a4bffde43582d4708f2f460745dacc01e13d4456614f6cdf38c5e19d890",
     "methods": 175,
     "files": 55,
     "exactQuotesAndSourcePinsVerified": true,
@@ -3278,11 +3294,11 @@
       {
         "file": "modules/cameras/camera-configuration-reference.service.ts",
         "method": "CameraConfigurationReferenceService.read",
-        "fileSha256": "58f6762ed7cf2f2bb726a160542286f0c89fc464bdf710df26e16e67257e99d5",
-        "methodBodySha256": "ca8b4b2ed5316855b5dc089d34842ca387a73e1c1c1f1d98b2395cd1b1f632ef",
+        "fileSha256": "df5dbef70a2869498ccb7f618186d466a5c1e1172539149296134e41f8da12b9",
+        "methodBodySha256": "15e5b72be33b887c7ac67294c4af68ed0d0dd94f8af3dc694bd164a3ff43cd81",
         "classification": "OUTSIDE_MASK",
-        "rationale": "OUTSIDE_MASK: views alias CameraViewRevisionEntity; view retirement/insertion plus reference insert with optional paired source_width/source_height provenance and null-aware view rotation only. Camera locked/read, no masked update or authority change; original bearer rechecked in tx.",
-        "callerAndOwner": "Canonical module owner; PR #421 immutable source 01b5f5cdc996f4cca144a04ea6ec1e9130238cdb independently reviewed (w9:p5 APPROVED 0 P0/0 P1/0 P2 in TAPO-PHASE2A-P5-REVIEW.md). Pin maintenance only; does not activate a runtime or authorization epoch.",
+        "rationale": "Accepted physical source renewal retains immutable view only with matching host, source kind, source revision, probe receipt, current valid generation and uninterrupted lineage. Native dimensions must match. Actual capture session is retained in the authoring reference.",
+        "callerAndOwner": "CameraConfigurationReferenceService.read; cameras module; source b484d4b0ec8159d0ab065b1ff8f108380ad064df; independent security review and PostgreSQL getter/save/revocation/intervening-source regressions.",
         "sourceReviewProvenance": "INHERITED_UNCHANGED_REVIEWED_BODY"
       },
       {
