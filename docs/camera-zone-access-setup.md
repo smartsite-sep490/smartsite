@@ -18,6 +18,9 @@ or an access grant. Existing roles remain authoritative: Manager approves
 assignments and Contractor permissions; Contractor Representative grants access
 to individual assigned Workers. Changing Worker, Zone, assignment or parent
 permission clears dependent selections before another command can be sent.
+Worker deep links preserve status inspection, including unregistered or restricted
+profiles, by opening the full scoped Worker list. The filter is a usability choice,
+not an authorization boundary.
 
 ## Safety observations
 

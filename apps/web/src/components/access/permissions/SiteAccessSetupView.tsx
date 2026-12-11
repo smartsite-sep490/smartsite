@@ -43,7 +43,7 @@ export function SiteAccessSetupView({
   const [requestedZoneId, setZoneId] = useState(initialZoneId);
   const zoneId = setup.data?.zones.some((z) => z.id === requestedZoneId) ? requestedZoneId : '';
   const [workerId, setWorkerId] = useState(initialWorkerId);
-  const [faceOnly, setFaceOnly] = useState(true);
+  const [faceOnly, setFaceOnly] = useState(() => !initialWorkerId);
   const [assignmentId, setAssignmentId] = useState('');
   const [permissionId, setPermissionId] = useState('');
   const [validFrom, setValidFrom] = useState(() => localTime(0));
