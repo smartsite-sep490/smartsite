@@ -36,6 +36,7 @@ import { MainQualifiedAuthorityReader } from '../../src/modules/zones/main-quali
 import { SafetyFaceCandidateReader } from '../../src/modules/workforce/safety-face-candidate.reader.js';
 import { SafetyFaceProfileMetadataReader } from '../../src/modules/workforce/safety-face-profile.reader.js';
 import { Mf06AssessmentStore } from '../../src/modules/safety/assessments/mf06-assessment-store.service.js';
+import { SafetyEpisodeInboxService } from '../../src/modules/safety/alerts/safety-episode-inbox.service.js';
 import { Mf06CandidateMetadataService } from '../../src/modules/safety/assessments/mf06-candidate-metadata.service.js';
 import { Mf06ClaimContextReader } from '../../src/modules/safety/assessments/mf06-claim-context.reader.js';
 import { Mf06EnqueueService } from '../../src/modules/safety/assessments/mf06-enqueue.service.js';
@@ -1127,7 +1128,7 @@ test('6. NONE and PROHIBITED_FOR_ALL bypass Face preparation, and provenance mis
   }
 });
 
-test('7. sealed v1.8.0 tracked frame + v2.1.0 policy end-to-end: ALLOWED/UNKNOWN create zero episodes while DENIED projects and dedups grouped RESTRICTED_ZONE_INTRUSION episode', async () => {
+test('7. sealed tracked permission Zone: ALLOWED stays quiet, UNKNOWN notifies Safety without a Worker, and DENIED groups separately', async () => {
   const trackedOwned = createIsolatedTestDatabase();
   const tdb = trackedOwned.dataSource;
   let trackedPreAuthoritySource: DataSource | undefined;
@@ -1259,9 +1260,10 @@ test('7. sealed v1.8.0 tracked frame + v2.1.0 policy end-to-end: ALLOWED/UNKNOWN
       [randomUUID(), admin.id],
     );
     const officerId = randomUUID();
+    const officerPassword = 'SyntheticOfficerPass9!';
     await tdb.query(
-      "INSERT INTO app_user(id,username,display_name,password_hash,is_active,must_change_password) VALUES($1,$1::uuid::text,'Safety Officer','not-login',true,false)",
-      [officerId],
+      "INSERT INTO app_user(id,username,display_name,password_hash,is_active,must_change_password) VALUES($1,$1::uuid::text,'Safety Officer',$2,true,false)",
+      [officerId, await hashPassword(officerPassword)],
     );
     await tdb.query(
       "INSERT INTO user_role_assignment(id,user_id,site_id,role) VALUES($1,$2,$3,'SAFETY_OFFICER')",
@@ -1584,7 +1586,7 @@ test('7. sealed v1.8.0 tracked frame + v2.1.0 policy end-to-end: ALLOWED/UNKNOWN
       [{ n: 0 }],
     );
 
-    // Frame 1b: UNKNOWN / NO_MATCH -> UNAVAILABLE/IDENTITY_UNAVAILABLE, NOT DENIED, ZERO episodes/alerts
+    // Unknown identity remains unavailable and creates a notice, never an unauthorized Worker.
     const segUnknown = randomUUID();
     const rUnknown = await admitAndAssess('11', segUnknown, null);
     assert.equal(rUnknown.assessment.outcome, 'UNAVAILABLE');
@@ -1592,11 +1594,26 @@ test('7. sealed v1.8.0 tracked frame + v2.1.0 policy end-to-end: ALLOWED/UNKNOWN
     assert.equal(rUnknown.assessment.workerId, null);
     assert.deepEqual(
       await tdb.query('SELECT count(*)::int AS n FROM safety_episode WHERE site_id=$1', [f.siteId]),
-      [{ n: 0 }],
+      [{ n: 1 }],
     );
     assert.deepEqual(
-      await tdb.query('SELECT count(*)::int AS n FROM safety_alert WHERE site_id=$1', [f.siteId]),
-      [{ n: 0 }],
+      await tdb.query(
+        'SELECT candidate_subtype,candidate_worker_id FROM safety_alert WHERE site_id=$1',
+        [f.siteId],
+      ),
+      [{ candidate_subtype: 'ZONE_ENTRY_AUTHORIZATION_UNAVAILABLE', candidate_worker_id: null }],
+    );
+    for (let retry = 0; retry < 2; retry++) {
+      const replay = await tdb.transaction('SERIALIZABLE', (manager) =>
+        projection.project(manager, f.siteId, rUnknown.assessment.assessmentId),
+      );
+      assert.equal(replay.state, 'REPLAY');
+    }
+    assert.deepEqual(
+      await tdb.query('SELECT recipient_user_id FROM safety_episode_recipient WHERE site_id=$1', [
+        f.siteId,
+      ]),
+      [{ recipient_user_id: officerId }],
     );
 
     // Frame 2: Unauthorized worker -> DENIED/UNAUTHORIZED -> creates exactly one grouped episode + ZONE_ENTRY_UNAUTHORIZED alert + SAFETY_OFFICER recipient + SAFETY_MF06 job
@@ -1613,16 +1630,17 @@ test('7. sealed v1.8.0 tracked frame + v2.1.0 policy end-to-end: ALLOWED/UNKNOWN
       assert.equal(replay.state, 'REPLAY');
     }
     const episodesAfterDenied = await tdb.query<Array<{ id: string; tracking_segment_id: string }>>(
-      'SELECT id, tracking_segment_id FROM safety_episode WHERE site_id=$1',
-      [f.siteId],
+      'SELECT id, tracking_segment_id FROM safety_episode WHERE site_id=$1 AND tracking_segment_id=$2',
+      [f.siteId, segDenied],
     );
     assert.equal(episodesAfterDenied.length, 1);
     assert.equal(episodesAfterDenied[0]!.tracking_segment_id, segDenied);
     const alertsAfterDenied = await tdb.query<
       Array<{ alert_type: string; candidate_subtype: string; detection_count: number }>
-    >('SELECT alert_type, candidate_subtype, detection_count FROM safety_alert WHERE site_id=$1', [
-      f.siteId,
-    ]);
+    >(
+      "SELECT alert_type, candidate_subtype, detection_count FROM safety_alert WHERE site_id=$1 AND candidate_subtype='ZONE_ENTRY_UNAUTHORIZED'",
+      [f.siteId],
+    );
     assert.deepEqual(alertsAfterDenied, [
       {
         alert_type: 'RESTRICTED_ZONE_INTRUSION',
@@ -1634,11 +1652,11 @@ test('7. sealed v1.8.0 tracked frame + v2.1.0 policy end-to-end: ALLOWED/UNKNOWN
       await tdb.query('SELECT recipient_user_id FROM safety_episode_recipient WHERE site_id=$1', [
         f.siteId,
       ]),
-      [{ recipient_user_id: officerId }],
+      [{ recipient_user_id: officerId }, { recipient_user_id: officerId }],
     );
     assert.deepEqual(
       await tdb.query('SELECT purpose FROM safety_episode_face_job WHERE site_id=$1', [f.siteId]),
-      [{ purpose: 'SAFETY_MF06' }],
+      [{ purpose: 'SAFETY_MF06' }, { purpose: 'SAFETY_MF06' }],
     );
 
     // Frame 3: Continued same segment for unauthorized worker -> groups into SAME episode/alert (detection_count = 2)
@@ -1647,7 +1665,7 @@ test('7. sealed v1.8.0 tracked frame + v2.1.0 policy end-to-end: ALLOWED/UNKNOWN
     assert.equal(r3.assessment.reasonCode, 'UNAUTHORIZED');
     assert.deepEqual(
       await tdb.query('SELECT count(*)::int AS n FROM safety_episode WHERE site_id=$1', [f.siteId]),
-      [{ n: 1 }],
+      [{ n: 2 }],
     );
     assert.deepEqual(
       await tdb.query(
@@ -1657,8 +1675,34 @@ test('7. sealed v1.8.0 tracked frame + v2.1.0 policy end-to-end: ALLOWED/UNKNOWN
       [{ detection_count: 2 }],
     );
     assert.deepEqual(await tdb.query('SELECT count(*)::int AS n FROM alert_detection_mapping'), [
-      { n: 2 },
+      { n: 3 },
     ]);
+    const officerLogin = await auth.login(officerId, officerPassword, AuthClientType.WEB);
+    const officerRequest: AuthenticatedRequest = {
+      headers: { authorization: `Bearer ${officerLogin.accessToken}` },
+    };
+    const inbox = await new SafetyEpisodeInboxService(tdb, guard, () => true).listFrames(
+      officerRequest,
+      { siteId: f.siteId, cameraId: f.cameraId },
+    );
+    assert.equal(
+      inbox.items
+        .flatMap((frame) => frame.cases)
+        .some((c) =>
+          c.zoneEntries.some(
+            (z) => z.status === 'UNAVAILABLE' && z.reasonCode === 'IDENTITY_UNAVAILABLE',
+          ),
+        ),
+      true,
+    );
+    assert.equal(
+      inbox.items
+        .flatMap((frame) => frame.cases)
+        .some((c) =>
+          c.zoneEntries.some((z) => z.status === 'DENIED' && z.reasonCode === 'UNAUTHORIZED'),
+        ),
+      true,
+    );
   } finally {
     await trackedReleaseCleanup?.();
     if (trackedAuthoritySource?.isInitialized) await trackedAuthoritySource.destroy();

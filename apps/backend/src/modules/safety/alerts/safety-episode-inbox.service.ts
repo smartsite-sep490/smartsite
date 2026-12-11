@@ -310,14 +310,16 @@ export class SafetyEpisodeInboxService {
                 AND a.event_id=q.event_id AND a.binding_hash=q.binding_hash
             WHERE q.site_id=e.site_id AND q.camera_id=e.camera_id
               AND ((q.event_id=e.event_id AND q.person_observation_index=e.person_observation_index)
-                OR (a.outcome='DENIED' AND a.provenance='TRUSTED_SERVICE' AND EXISTS(
+                OR ((a.outcome='DENIED' OR (a.outcome='UNAVAILABLE' AND a.reason_code='IDENTITY_UNAVAILABLE'))
+                  AND a.provenance='TRUSTED_SERVICE' AND EXISTS(
                   SELECT 1 FROM ${schema}.safety_alert z
                   JOIN ${schema}.alert_detection_mapping m ON m.alert_id=z.id
                   WHERE z.episode_id=e.id AND z.site_id=e.site_id AND z.zone_id=q.zone_id
                     AND z.alert_type='RESTRICTED_ZONE_INTRUSION'
                     AND z.candidate_subtype=CASE a.reason_code
                       WHEN 'POLICY_PROHIBITED' THEN 'ZONE_ENTRY_PROHIBITED'
-                      WHEN 'UNAUTHORIZED' THEN 'ZONE_ENTRY_UNAUTHORIZED' END
+                      WHEN 'UNAUTHORIZED' THEN 'ZONE_ENTRY_UNAUTHORIZED'
+                      WHEN 'IDENTITY_UNAVAILABLE' THEN 'ZONE_ENTRY_AUTHORIZATION_UNAVAILABLE' END
                     AND m.event_id=q.event_id AND m.person_observation_index=q.person_observation_index)))
               AND q.requested_purpose='INITIAL_OBSERVATION_ASSESSMENT'),
             '[]'::jsonb) AS zone_entries

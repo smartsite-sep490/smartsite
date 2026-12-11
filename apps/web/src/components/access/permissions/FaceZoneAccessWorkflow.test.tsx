@@ -102,7 +102,9 @@ function makeSetup(overrides: Partial<AccessSetupResponse> = {}): AccessSetupRes
         validUntil: until,
       },
     ],
-    workers: [{ id: 'worker-1', name: 'Nguyen Van A', contractorId: 'contractor-1' }],
+    workers: [
+      { id: 'worker-1', name: 'Nguyen Van A', contractorId: 'contractor-1', faceRegistered: true },
+    ],
     zones: [{ id: 'zone-1', name: 'High Voltage Zone' }],
     assignments: [
       {

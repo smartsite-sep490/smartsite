@@ -55,3 +55,57 @@ test('notification classification accepts only a trusted initial denial with mat
     assert.equal(await read(), null);
   }
 });
+
+test('unknown identity in a trusted permission Zone creates an unavailable-identity notice without becoming a denial', async () => {
+  const source = {
+    outcome: 'UNAVAILABLE',
+    provenance: 'TRUSTED_SERVICE',
+    purpose: 'INITIAL_OBSERVATION_ASSESSMENT',
+    siteId: 'site-a',
+    zoneId: 'zone-a',
+    reasonCode: 'IDENTITY_UNAVAILABLE',
+    workerId: null,
+    profileRevision: null,
+    authorityArtifact: {
+      payload: {
+        sources: [
+          {
+            sourceKind: 'ZONE_POLICY',
+            rows: [
+              { id: 'zone-a', site_id: 'site-a', restriction_policy: 'AUTHORIZATION_REQUIRED' },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  let current = source;
+  const store = Object.create(Mf06AssessmentStore.prototype) as Mf06AssessmentStore;
+  store.readRecordedInTransaction = async () => current as unknown as Mf06RecordedAssessment;
+  const read = () =>
+    store.readNotificationDenialInTransaction({} as EntityManager, 'site-a', 'assessment-a');
+  const notice = await read();
+  assert.equal(notice?.candidateSubtype, 'ZONE_ENTRY_AUTHORIZATION_UNAVAILABLE');
+  assert.equal(notice?.assessment.outcome, 'UNAVAILABLE');
+  for (const change of [
+    { provenance: 'SYNTHETIC_TEST' },
+    { purpose: 'RETROSPECTIVE_REVIEW' },
+    { reasonCode: 'INVALID_BINDING' },
+    { workerId: 'invented-worker' },
+    {
+      authorityArtifact: {
+        payload: {
+          sources: [
+            {
+              sourceKind: 'ZONE_POLICY',
+              rows: [{ id: 'zone-a', site_id: 'site-a', restriction_policy: 'NONE' }],
+            },
+          ],
+        },
+      },
+    },
+  ]) {
+    current = { ...source, ...change } as typeof source;
+    assert.equal(await read(), null);
+  }
+});

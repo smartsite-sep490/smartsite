@@ -7,7 +7,8 @@ import {
 export type Mf06ZoneReasonKey = `frameInbox.zoneReason.${Mf06AssessmentResponse['reasonCode']}`;
 
 const ZONE_REASON_EN: Record<Mf06ZoneReasonKey, string> = {
-  'frameInbox.zoneReason.IDENTITY_UNAVAILABLE': 'Identity unverified (not a confirmed violation)',
+  'frameInbox.zoneReason.IDENTITY_UNAVAILABLE':
+    'Unknown person entered the Zone; identity has not been established',
   'frameInbox.zoneReason.AUTHORITY_UNAVAILABLE': 'Authorization service unavailable',
   'frameInbox.zoneReason.MEDIA_UNAVAILABLE': 'Observation media unavailable for check',
   'frameInbox.zoneReason.INVALID_BINDING': 'Observation context binding incomplete',
@@ -22,7 +23,7 @@ const ZONE_REASON_EN: Record<Mf06ZoneReasonKey, string> = {
 
 const ZONE_REASON_VI: Record<Mf06ZoneReasonKey, string> = {
   'frameInbox.zoneReason.IDENTITY_UNAVAILABLE':
-    'Chưa xác minh được danh tính (chưa kết luận vi phạm)',
+    'Người lạ vào khu vực, chưa xác minh được danh tính',
   'frameInbox.zoneReason.AUTHORITY_UNAVAILABLE':
     'Dịch vụ kiểm tra phân quyền tạm thời không khả dụng',
   'frameInbox.zoneReason.MEDIA_UNAVAILABLE': 'Thiếu ảnh quan sát để kiểm tra phân quyền',

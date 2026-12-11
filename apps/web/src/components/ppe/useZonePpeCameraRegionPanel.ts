@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, SmartSiteManagementClient } from '@smartsite/api-client';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError, SmartSiteManagementClient, type ZoneResponse } from '@smartsite/api-client';
 import type { RegionResponse, RegionMutationResponse } from '@smartsite/contracts';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import {
@@ -41,7 +41,7 @@ export function useZonePpeCameraRegionPanel({
   siteId,
   initialCameraId,
   initialRegionId,
-  zones,
+  zones: loadedZones,
   onSelectCamera,
   onUnauthorized,
   internalNonce,
@@ -50,19 +50,53 @@ export function useZonePpeCameraRegionPanel({
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const queryClient = useQueryClient();
 
-  const [requestedZoneId, setSelectedZoneId] = useState<string>(() => zones[0]?.id ?? '');
+  const fallbackClient = useMemo(() => new SmartSiteManagementClient(apiUrl), [apiUrl]);
+  const client = providedClient ?? fallbackClient;
+  const [requestedZoneId, setSelectedZoneId] = useState<string>(() => loadedZones[0]?.id ?? '');
+  const [savedZoneId, setSavedZoneId] = useState('');
+  const savedZoneKey = (id: string) => [
+    'ppe-monitoring',
+    apiUrl,
+    sessionScope,
+    credentialId,
+    internalNonce,
+    siteId,
+    'saved-zone',
+    id,
+  ];
+  const savedZoneQuery = useQuery({
+    queryKey: savedZoneKey(savedZoneId),
+    queryFn: async () => {
+      const zone = await client.getZone(token, siteId, savedZoneId);
+      if (zone.siteId !== siteId || zone.id !== savedZoneId)
+        throw new ApiError('invalid-response', 'Zone response scope mismatch');
+      return zone;
+    },
+    enabled: Boolean(token && sessionScope && savedZoneId),
+    retry: false,
+    gcTime: 0,
+  });
+  const savedZone =
+    !savedZoneQuery.isError && savedZoneQuery.data?.siteId === siteId ? savedZoneQuery.data : null;
+  const zones = useMemo(
+    () =>
+      savedZone
+        ? [...loadedZones.filter((zone) => zone.id !== savedZone.id), savedZone]
+        : loadedZones,
+    [loadedZones, savedZone],
+  );
   const [hasManualZoneSelection, setHasManualZoneSelection] = useState(false);
-  const selectedZoneId = zones.some((zone) => zone.id === requestedZoneId)
-    ? requestedZoneId
-    : (zones[0]?.id ?? '');
+  const selectedZoneId =
+    savedZoneQuery.isError && requestedZoneId === savedZoneId
+      ? ''
+      : zones.some((zone) => zone.id === requestedZoneId)
+        ? requestedZoneId
+        : (zones[0]?.id ?? '');
 
   const selectedZone = useMemo(
     () => zones.find((z) => z.id === selectedZoneId) ?? null,
     [zones, selectedZoneId],
   );
-
-  const fallbackClient = useMemo(() => new SmartSiteManagementClient(apiUrl), [apiUrl]);
-  const client = providedClient ?? fallbackClient;
 
   const camerasInfiniteQuery = useInfiniteQuery({
     queryKey: buildCamerasPagesQueryKey(apiUrl, sessionScope, internalNonce, siteId),
@@ -333,7 +367,10 @@ export function useZonePpeCameraRegionPanel({
       isAuthOrScopeError(regionsInfiniteQuery.error)),
   );
 
-  if (requestedZoneId !== selectedZoneId) {
+  if (
+    requestedZoneId !== selectedZoneId &&
+    !(savedZoneQuery.isError && requestedZoneId === savedZoneId)
+  ) {
     setSelectedZoneId(selectedZoneId);
   }
   if (requestedCameraId !== selectedCameraId && requestedCameraId !== initialCameraId) {
@@ -576,6 +613,13 @@ export function useZonePpeCameraRegionPanel({
 
   return {
     client,
+    zones,
+    handleZoneSaved: (zone: ZoneResponse) => {
+      if (zone.siteId !== siteId) return;
+      queryClient.setQueryData(savedZoneKey(zone.id), zone);
+      setSavedZoneId(zone.id);
+      handleZoneChange(zone.id);
+    },
     selectedZoneId,
     selectedZone,
     selectedCameraId,

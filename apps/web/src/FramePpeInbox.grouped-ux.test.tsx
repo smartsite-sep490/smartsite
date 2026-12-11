@@ -690,7 +690,7 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
     expect(unavailableChips).toHaveLength(2);
     expect(unavailableChips[0]?.textContent).toContain('Insufficient evidence');
     expect(unavailableChips[0]?.textContent).toContain(
-      'Identity unverified (not a confirmed violation)',
+      'Unknown person entered the Zone; identity has not been established',
     );
     expect(unavailableChips[1]?.textContent).toContain('Authorization service unavailable');
 
@@ -698,7 +698,7 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
     await act(async () => {
       await i18n.changeLanguage('vi');
     });
-    expect(row3.textContent).toContain('Chưa xác minh được danh tính (chưa kết luận vi phạm)');
+    expect(row3.textContent).toContain('Người lạ vào khu vực, chưa xác minh được danh tính');
     expect(row3.textContent).toContain('Dịch vụ kiểm tra phân quyền tạm thời không khả dụng');
     fireEvent.click(screen.getByRole('button', { name: 'Người 1' }));
     const firstPersonInVietnamese = await screen.findByTestId('frame-subject-row-1');

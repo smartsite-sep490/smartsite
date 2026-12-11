@@ -131,7 +131,7 @@ it('shows pending and unavailable reasons without implying entry permission', as
     { ...zone, requestId: 'other', status: 'UNAVAILABLE', reasonCode: 'IDENTITY_UNAVAILABLE' },
   ]);
   expect(await screen.findByText('Đang kiểm tra quyền — chưa từ chối')).toBeTruthy();
-  expect(screen.getByText('Chưa xác minh được danh tính (chưa kết luận vi phạm)')).toBeTruthy();
+  expect(screen.getByText('Người lạ vào khu vực, chưa xác minh được danh tính')).toBeTruthy();
   expect(screen.queryByText('Được phép')).toBeNull();
 });
 

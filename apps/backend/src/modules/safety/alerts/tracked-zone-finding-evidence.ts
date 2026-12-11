@@ -32,7 +32,10 @@ export async function readTrackedZoneFindingIndexes(
       ? 'POLICY_PROHIBITED'
       : input.subtype === 'ZONE_ENTRY_UNAUTHORIZED'
         ? 'UNAUTHORIZED'
-        : null;
+        : input.subtype === 'ZONE_ENTRY_AUTHORIZATION_UNAVAILABLE'
+          ? 'IDENTITY_UNAVAILABLE'
+          : null;
+  const outcome = reason === 'IDENTITY_UNAVAILABLE' ? 'UNAVAILABLE' : 'DENIED';
   if (
     !reason ||
     !input.zoneId ||
@@ -49,7 +52,7 @@ export async function readTrackedZoneFindingIndexes(
      WHERE q.site_id=$1 AND q.camera_id=$2 AND q.event_id=$3
        AND q.payload_hash=$4 AND q.person_observation_index=$5 AND q.zone_id=$6
        AND q.requested_purpose='INITIAL_OBSERVATION_ASSESSMENT'
-       AND a.outcome='DENIED' AND a.provenance='TRUSTED_SERVICE' AND a.reason_code=$7
+       AND a.outcome=$8 AND a.provenance='TRUSTED_SERVICE' AND a.reason_code=$7
      ORDER BY q.zone_observation_index LIMIT 257`,
     [
       input.siteId,
@@ -59,6 +62,7 @@ export async function readTrackedZoneFindingIndexes(
       input.personIndex,
       input.zoneId,
       reason,
+      outcome,
     ],
   );
   if (!rows.length || rows.length > 256) unavailable();
@@ -106,11 +110,17 @@ export async function readTrackedZoneFindingIndexes(
       recorded.cameraId !== input.cameraId ||
       recorded.zoneId !== input.zoneId ||
       recorded.bindingHash !== request.bindingHash ||
-      recorded.outcome !== 'DENIED' ||
+      recorded.outcome !== outcome ||
       recorded.provenance !== 'TRUSTED_SERVICE' ||
       recorded.reasonCode !== reason
     )
       return unavailable();
+    const notice = await store.readNotificationDenialInTransaction(
+      manager,
+      input.siteId,
+      row.assessmentId,
+    );
+    if (notice?.candidateSubtype !== input.subtype) return unavailable();
     indexes.add(request.zoneObservationIndex);
   }
   return [...indexes].sort((a, b) => a - b);

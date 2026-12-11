@@ -125,7 +125,9 @@ const setupData = {
       validUntil: '2026-10-31T00:00:00Z',
     },
   ],
-  workers: [{ id: 'worker-1', name: 'Nguyen Van A', contractorId: 'contractor-1' }],
+  workers: [
+    { id: 'worker-1', name: 'Nguyen Van A', contractorId: 'contractor-1', faceRegistered: true },
+  ],
   zones: [{ id: 'zone-1', name: 'Restricted area' }],
   assignments: [
     {
@@ -181,7 +183,9 @@ describe('Site Access ERD integration', () => {
     queryClient.clear();
     vi.restoreAllMocks();
   });
-  function mount(view: 'access' | 'visitor-passes' | 'setup' | 'history' = 'access') {
+  function mount(
+    view: 'access' | 'visitor-passes' | 'zone-permissions' | 'setup' | 'history' = 'access',
+  ) {
     render(
       <QueryClientProvider client={queryClient}>
         {view === 'setup' ? (
@@ -201,7 +205,13 @@ describe('Site Access ERD integration', () => {
         ) : (
           <AccessControlView
             apiUrl="https://api.example.test"
-            section={view === 'visitor-passes' ? 'visitor-passes' : 'access'}
+            section={
+              view === 'visitor-passes'
+                ? 'visitor-passes'
+                : view === 'zone-permissions'
+                  ? 'zone-permissions'
+                  : 'access'
+            }
           />
         )}
       </QueryClientProvider>,
@@ -288,6 +298,68 @@ describe('Site Access ERD integration', () => {
     expect(row.getByText('#104')).toBeTruthy();
     expect(row.queryByText('Allowed')).toBeNull();
   });
+  it('clears dependent grants when worker or Zone changes and only offers matching selections', async () => {
+    const user = userEvent.setup();
+    vi.mocked(SmartSiteManagementClient.prototype.accessSetup).mockResolvedValue({
+      ...setupData,
+      workers: [
+        ...setupData.workers,
+        { id: 'worker-2', name: 'Worker Two', contractorId: 'contractor-1', faceRegistered: true },
+      ],
+      zones: [...setupData.zones, { id: 'zone-2', name: 'Second Zone' }],
+      assignments: [
+        { ...setupData.assignments[0]!, status: 'APPROVED', validUntil: '2099-01-01T00:00:00Z' },
+      ],
+      contractorPermissions: [
+        { ...setupData.contractorPermissions[0]!, validUntil: '2099-01-01T00:00:00Z' },
+      ],
+    });
+    mount('setup');
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Zone' }), 'zone-1');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Worker' }), 'worker-1');
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Approved Worker assignment' }),
+      'assignment-1',
+    );
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Contractor Zone permission' }),
+      'cp-1',
+    );
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Worker' }), 'worker-2');
+    expect(
+      (screen.getByRole('combobox', { name: 'Approved Worker assignment' }) as HTMLSelectElement)
+        .value,
+    ).toBe('');
+    expect(
+      (screen.getByRole('combobox', { name: 'Contractor Zone permission' }) as HTMLSelectElement)
+        .value,
+    ).toBe('');
+    expect(
+      (screen.getByRole('button', { name: 'Grant Worker Zone' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.queryByRole('option', { name: /Nguyen Van A ·/ })).toBeNull();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Worker' }), 'worker-1');
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Approved Worker assignment' }),
+      'assignment-1',
+    );
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Contractor Zone permission' }),
+      'cp-1',
+    );
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Zone' }), 'zone-2');
+    expect(
+      (screen.getByRole('combobox', { name: 'Approved Worker assignment' }) as HTMLSelectElement)
+        .value,
+    ).toBe('');
+    expect(
+      (screen.getByRole('combobox', { name: 'Contractor Zone permission' }) as HTMLSelectElement)
+        .value,
+    ).toBe('');
+    expect(
+      (screen.getByRole('button', { name: 'Grant Worker Zone' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
   it('opens dedicated Visitor passes section while keeping the shared session', async () => {
     authSessionMock.user = {
       ...mockAdminLoginResponse.user,
@@ -297,6 +369,36 @@ describe('Site Access ERD integration', () => {
     await screen.findByText('No visitor pass requests at this site.');
     expect(screen.queryByRole('button', { name: /Attendance|Chấm công/i })).toBeNull();
     expect(authSessionMock.logout).not.toHaveBeenCalled();
+  });
+  it('filters Face grants to enrolled workers and keeps the requested Zone selected', async () => {
+    const user = userEvent.setup();
+    vi.mocked(SmartSiteManagementClient.prototype.accessSetup).mockResolvedValue({
+      ...setupData,
+      workers: [
+        ...setupData.workers,
+        {
+          id: 'not-enrolled',
+          name: 'No Face enrollment',
+          contractorId: 'contractor-1',
+          faceRegistered: false,
+        },
+      ],
+    });
+    window.history.replaceState({}, '', '/zone-permissions?siteId=site-alpha&zoneId=zone-1');
+    authSessionMock.user = {
+      ...mockAdminLoginResponse.user,
+      roleAssignments: [{ role: 'CONTRACTOR_REPRESENTATIVE', siteId: 'site-alpha' }],
+    };
+    mount('zone-permissions');
+    await screen.findByRole('combobox', { name: 'Worker' });
+    expect((screen.getByRole('combobox', { name: 'Zone' }) as HTMLSelectElement).value).toBe(
+      'zone-1',
+    );
+    expect(screen.queryByRole('option', { name: 'No Face enrollment' })).toBeNull();
+    await user.click(
+      screen.getByRole('checkbox', { name: 'Only workers with active Face enrollment' }),
+    );
+    expect(screen.getByRole('option', { name: 'No Face enrollment' })).toBeTruthy();
   });
   it('does not duplicate app-level sign out in the Worker access header', async () => {
     authSessionMock.user = {

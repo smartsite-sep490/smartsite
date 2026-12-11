@@ -22,6 +22,7 @@ export function SiteAccessSetupView({
   sessionScope,
   siteRoles = [],
   initialWorkerId = '',
+  initialZoneId = '',
 }: {
   apiUrl: string;
   token: string;
@@ -29,6 +30,7 @@ export function SiteAccessSetupView({
   sessionScope: string;
   siteRoles?: readonly string[];
   initialWorkerId?: string;
+  initialZoneId?: string;
 }) {
   useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
@@ -38,8 +40,10 @@ export function SiteAccessSetupView({
   const key = ['access-control', apiUrl, sessionScope, siteId, 'access-setup'];
   const setup = useQuery({ queryKey: key, queryFn: () => client.accessSetup(token, siteId) });
   const [participationId, setParticipationId] = useState('');
-  const [zoneId, setZoneId] = useState('');
+  const [requestedZoneId, setZoneId] = useState(initialZoneId);
+  const zoneId = setup.data?.zones.some((z) => z.id === requestedZoneId) ? requestedZoneId : '';
   const [workerId, setWorkerId] = useState(initialWorkerId);
+  const [faceOnly, setFaceOnly] = useState(() => !initialWorkerId);
   const [assignmentId, setAssignmentId] = useState('');
   const [permissionId, setPermissionId] = useState('');
   const [validFrom, setValidFrom] = useState(() => localTime(0));
@@ -51,9 +55,11 @@ export function SiteAccessSetupView({
   const matchedWorker = normalizedWorkerId
     ? setup.data?.workers.find((w) => w.id.toLowerCase() === normalizedWorkerId)
     : undefined;
-  const effectiveWorkerId = matchedWorker?.id ?? '';
+  const effectiveWorkerId =
+    matchedWorker && (!faceOnly || matchedWorker.faceRegistered === true) ? matchedWorker.id : '';
   const mutation = useMutation({
     mutationFn: async (action: 'contractor' | 'worker' | 'assignment') => {
+      if (!zoneId) throw new Error(tSafety('zoneAccessWorkflow.reselectGrant'));
       const interval = {
         validFrom: new Date(validFrom).toISOString(),
         validUntil: new Date(validUntil).toISOString(),
@@ -78,13 +84,31 @@ export function SiteAccessSetupView({
           zoneId,
           ...interval,
         });
-      if (action === 'worker')
+      if (action === 'worker') {
+        const assignment = setup.data?.assignments.find((a) => a.id === assignmentId);
+        const permission = setup.data?.contractorPermissions.find((p) => p.id === permissionId);
+        if (
+          !assignment ||
+          assignment.status !== 'APPROVED' ||
+          assignment.workerId !== effectiveWorkerId ||
+          !permission ||
+          permission.revokedAt ||
+          permission.zoneId !== zoneId ||
+          permission.siteContractorId !== assignment.siteContractorId ||
+          !assignment.validUntil ||
+          Date.parse(interval.validFrom) <
+            Math.max(Date.parse(assignment.validFrom), Date.parse(permission.validFrom)) ||
+          Date.parse(interval.validUntil) >
+            Math.min(Date.parse(assignment.validUntil), Date.parse(permission.validUntil))
+        )
+          throw new Error(tSafety('zoneAccessWorkflow.reselectGrant'));
         return client.grantWorkerZone(token, siteId, {
           requestId: request.current.id,
           workerAssignmentId: assignmentId,
           contractorZonePermissionId: permissionId,
           ...interval,
         });
+      }
       return client.createWorkerSiteZoneAssignment(token, effectiveWorkerId, {
         siteId,
         zoneIds: [zoneId],
@@ -137,11 +161,12 @@ export function SiteAccessSetupView({
   };
   const selectedWorker = data.workers.find((w) => w.id === effectiveWorkerId);
   const approvedAssignments = data.assignments.filter(
-    (a) => a.status === 'APPROVED' && a.validUntil,
+    (a) => a.status === 'APPROVED' && a.validUntil && a.workerId === effectiveWorkerId,
   );
   const matchingContractorPermissions = data.contractorPermissions.filter(
     (p) =>
       !p.revokedAt &&
+      p.zoneId === zoneId &&
       p.siteContractorId === data.assignments.find((a) => a.id === assignmentId)?.siteContractorId,
   );
   const inputClass =
@@ -187,7 +212,14 @@ export function SiteAccessSetupView({
             <SmartNativeSelect
               className={inputClass}
               value={zoneId}
-              onChange={(e) => setZoneId(e.target.value)}
+              disabled={mutation.isPending}
+              onChange={(e) => {
+                setZoneId(e.target.value);
+                setAssignmentId('');
+                setPermissionId('');
+                request.current = null;
+                mutation.reset();
+              }}
             >
               <option value="">{tr('common.select_zone')}</option>
               {data.zones.map((z) => (
@@ -226,23 +258,60 @@ export function SiteAccessSetupView({
             </button>
           </div>
         )}
-        {data.canGrantWorkerZones && (
+        {(data.canGrantWorkerZones || data.canGrantContractorZones) && (
           <div className="space-y-3 rounded-xl bg-slate-50 p-4">
+            <label className="flex items-center gap-2 text-xs font-semibold">
+              <input
+                type="checkbox"
+                checked={faceOnly}
+                onChange={(e) => {
+                  setFaceOnly(e.target.checked);
+                  setWorkerId('');
+                  setAssignmentId('');
+                  setPermissionId('');
+                  request.current = null;
+                  mutation.reset();
+                }}
+              />
+              {tSafety('zoneAccessWorkflow.onlyEnrolled')}
+            </label>
+            <p className="text-xs text-slate-600">
+              {tSafety('zoneAccessWorkflow.faceEnrollmentOnly')}
+            </p>
             <label className="min-w-0 max-w-full text-xs font-semibold">
               {tr('common.worker')}{' '}
               <SmartNativeSelect
                 className={inputClass}
                 value={effectiveWorkerId}
-                onChange={(e) => setWorkerId(e.target.value)}
+                disabled={mutation.isPending}
+                onChange={(e) => {
+                  setWorkerId(e.target.value);
+                  setAssignmentId('');
+                  setPermissionId('');
+                  request.current = null;
+                  mutation.reset();
+                }}
               >
                 <option value="">{tr('common.select_worker')}</option>
-                {data.workers.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                  </option>
-                ))}
+                {data.workers
+                  .filter((w) => !faceOnly || w.faceRegistered === true)
+                  .map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
               </SmartNativeSelect>
             </label>
+            {faceOnly && !data.workers.some((w) => w.faceRegistered === true) && (
+              <p role="status" className="text-xs text-slate-600">
+                {tSafety('zoneAccessWorkflow.noEnrolled')}
+              </p>
+            )}
+            {!data.canGrantWorkerZones && (
+              <p className="text-xs text-slate-700">
+                {tSafety('zoneAccessWorkflow.representativeGrantsWorker')}
+              </p>
+            )}
             {selectedWorker && (
               <WorkerFaceZoneStatusCard
                 apiUrl={apiUrl}
@@ -264,7 +333,12 @@ export function SiteAccessSetupView({
             <button
               className="rounded border px-4 py-2 text-sm disabled:opacity-50"
               disabled={
-                mutation.isPending || !effectiveWorkerId || !zoneId || !validFrom || !validUntil
+                !data.canGrantWorkerZones ||
+                mutation.isPending ||
+                !effectiveWorkerId ||
+                !zoneId ||
+                !validFrom ||
+                !validUntil
               }
               onClick={() => mutation.mutate('assignment')}
             >
@@ -275,6 +349,7 @@ export function SiteAccessSetupView({
               <SmartNativeSelect
                 className={inputClass}
                 value={assignmentId}
+                disabled={mutation.isPending}
                 onChange={(e) => {
                   setAssignmentId(e.target.value);
                   setPermissionId('');
@@ -298,6 +373,7 @@ export function SiteAccessSetupView({
               <SmartNativeSelect
                 className={inputClass}
                 value={permissionId}
+                disabled={mutation.isPending}
                 onChange={(e) => setPermissionId(e.target.value)}
               >
                 <option value="">{tr('common.select_contractor_permission')}</option>
@@ -316,7 +392,12 @@ export function SiteAccessSetupView({
             <button
               className="rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50"
               disabled={
-                mutation.isPending || !assignmentId || !permissionId || !validFrom || !validUntil
+                !data.canGrantWorkerZones ||
+                mutation.isPending ||
+                !assignmentId ||
+                !permissionId ||
+                !validFrom ||
+                !validUntil
               }
               onClick={() => mutation.mutate('worker')}
             >

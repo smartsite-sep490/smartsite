@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "b484d4b0ec8159d0ab065b1ff8f108380ad064df",
+  "releaseCommit": "23673b64c1202e25a9c9c3931dc2cc5446a2bef9",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -687,7 +687,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-inbox.service.ts",
-      "sha256": "69af3f30eb9d49eee1132c43020d589415ba782406efed8b101e915c829328d8"
+      "sha256": "9f0b80c2c8d85b93e6d7bc34e3ad4c3bc8bd823f3564f852956924374b489dd1"
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-projection.service.ts",
@@ -703,11 +703,11 @@
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/tracked-zone-finding-evidence.ts",
-      "sha256": "4b0c1a713f2324991ea2eea33cb014cfc505d195b5dd76d2b5cfcfdcc2a47afe"
+      "sha256": "e4283593d57457b3302007d9d22dc616acd06aa441a50fd7be9a9212d70436e7"
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-assessment-store.service.ts",
-      "sha256": "911103c102974172fc473d5a7f7c90ec44640545260a462f5ca243cb39ec989d"
+      "sha256": "26a08830e0254690f690f3fee2083fbaab8612d19b230716c1f1ed4ee20f0f2c"
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-assessment-worker-runtime.service.ts",
@@ -875,7 +875,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/access/site-access-setup.service.ts",
-      "sha256": "208c1c3e53258cd9dfb893a7182f19f99b94eb168388f49156c3e72a07a1eea9"
+      "sha256": "6c93c92748eb7659bfb655bea81ff2205337df56919e7096d194ee02107b4dbd"
     },
     {
       "path": "apps/backend/src/modules/workforce/access/worker-access-evaluation.ts",
@@ -1479,7 +1479,7 @@
     },
     {
       "path": "contracts/src/access-setup-api.ts",
-      "sha256": "2a737ca28241f8a14c3297005792d00517060a9b499aacca9acbe729ae40b22f"
+      "sha256": "73644f8ea5bf57d68f8338a7a39d6fea396053aa17626fcfec84d3d708283676"
     },
     {
       "path": "contracts/src/account-email-api.ts",
@@ -2449,7 +2449,7 @@
     },
     {
       "path": "modules/safety/alerts/safety-episode-inbox.service.js",
-      "sha256": "d21096e37fb4b7fbf753dc9b225e818199deaa347c576a82be012e97832568ce"
+      "sha256": "c77b4662b53b39f22f969dd246be1e00faaa4c231ff963910ed13ffcd17e20c0"
     },
     {
       "path": "modules/safety/alerts/safety-episode-projection.service.js",
@@ -2465,11 +2465,11 @@
     },
     {
       "path": "modules/safety/alerts/tracked-zone-finding-evidence.js",
-      "sha256": "47dfcda8c1a8a5917fbcbfd4418c8328168948f038976a39b8b043e1ddc4f417"
+      "sha256": "6a473c7f08b7ff158a56c3061d8148771c537f251f01efcd18e03e0e08d69e75"
     },
     {
       "path": "modules/safety/assessments/mf06-assessment-store.service.js",
-      "sha256": "2cf97e9831d7d7dafcf763f36f66dee990b93326b0fec2e10eaa6e48146de119"
+      "sha256": "1ca36efce1c1bc4f9279994bcb08f7d4f051b515860cf8dbf9b6c944b38fc16f"
     },
     {
       "path": "modules/safety/assessments/mf06-assessment-worker-runtime.service.js",
@@ -2637,7 +2637,7 @@
     },
     {
       "path": "modules/workforce/access/site-access-setup.service.js",
-      "sha256": "4cb798e7d1d7a7eb9792b7ceca383d0037d47c4500ec98fc0e2dcaa6d440c2b3"
+      "sha256": "dec5d74e79306daf39d103f06bbd95b54ef666909dd82707ebe2585211881bf3"
     },
     {
       "path": "modules/workforce/access/worker-access-evaluation.js",
@@ -2994,7 +2994,7 @@
   ],
   "writerReview": {
     "protocol": "PINNED_AUTHORITY_SOURCE_REVIEW_RECONCILIATION_V1",
-    "sourceIndexSha256": "ff8e7a4bffde43582d4708f2f460745dacc01e13d4456614f6cdf38c5e19d890",
+    "sourceIndexSha256": "74c386fccfe8fdf6c4d98f054d03edeb7fbbf1a765052de1a343bbfcb1d07e27",
     "methods": 175,
     "files": 55,
     "exactQuotesAndSourcePinsVerified": true,
@@ -3744,11 +3744,11 @@
       {
         "file": "modules/safety/alerts/safety-episode-inbox.service.ts",
         "method": "SafetyEpisodeInboxService.read",
-        "fileSha256": "69af3f30eb9d49eee1132c43020d589415ba782406efed8b101e915c829328d8",
+        "fileSha256": "9f0b80c2c8d85b93e6d7bc34e3ad4c3bc8bd823f3564f852956924374b489dd1",
         "methodBodySha256": "fb4bb67089cd46b4eead35cf736e9b1c455db812498dc9f4b472c8ddbc9d8f0a",
         "classification": "OUTSIDE_MASK",
-        "rationale": "SELECT episode/UPDATE safety_episode_recipient only.",
-        "callerAndOwner": "PPE/area-access inbox proposal at 95aa17d2: listFrames adds a same-Site Zone display name only. The read AST body is identical to the prior pinned source; only its enclosing file digest changes. No authority writer or permission evaluation changes.",
+        "rationale": "Writer method body unchanged from Main. Reviewed file delta adds scoped Face enrollment metadata reads or initial unknown-entry notice delegation; no access grant/revoke authority changes.",
+        "callerAndOwner": "Zone/unknown-entry source 23673b64c1202e25a9c9c3931dc2cc5446a2bef9; independent read-only authorization review and PostgreSQL projection/inbox/evidence regression checks.",
         "sourceReviewProvenance": "INHERITED_UNCHANGED_REVIEWED_BODY"
       },
       {
@@ -3774,11 +3774,11 @@
       {
         "file": "modules/safety/assessments/mf06-assessment-store.service.ts",
         "method": "Mf06AssessmentStore.append",
-        "fileSha256": "911103c102974172fc473d5a7f7c90ec44640545260a462f5ca243cb39ec989d",
+        "fileSha256": "26a08830e0254690f690f3fee2083fbaab8612d19b230716c1f1ed4ee20f0f2c",
         "methodBodySha256": "2026922ae3c8f3dde1027e648a23f4cb0c9c8e0644512ce563276ac497aacde7",
         "classification": "OUTSIDE_MASK",
-        "rationale": "Dynamic SELECT job and INSERT zone_entry_authority_artifact/zone_entry_assessment; result archive not source authority.",
-        "callerAndOwner": "Canonical module owner; unchanged file and AST method body reconciled against 8e60f046 in ROOT-WRITER-DELTA-REVIEW.md.",
+        "rationale": "Writer method body unchanged from Main. Reviewed file delta adds scoped Face enrollment metadata reads or initial unknown-entry notice delegation; no access grant/revoke authority changes.",
+        "callerAndOwner": "Zone/unknown-entry source 23673b64c1202e25a9c9c3931dc2cc5446a2bef9; independent read-only authorization review and PostgreSQL projection/inbox/evidence regression checks.",
         "sourceReviewProvenance": "INHERITED_UNCHANGED_REVIEWED_BODY"
       },
       {
@@ -4164,31 +4164,31 @@
       {
         "file": "modules/workforce/access/site-access-setup.service.ts",
         "method": "SiteAccessSetupService.grantContractor",
-        "fileSha256": "208c1c3e53258cd9dfb893a7182f19f99b94eb168388f49156c3e72a07a1eea9",
+        "fileSha256": "6c93c92748eb7659bfb655bea81ff2205337df56919e7096d194ee02107b4dbd",
         "methodBodySha256": "44280267736732f9878f5dc2359be4250c25001a7e2a55176f982ac257b01bd6",
         "classification": "MASKED_COMMAND",
-        "rationale": "Original bearer/current actor and Site role callback; Manager contractor grant/revoke, representative Worker grant/revoke. Work checks scoped parents; permissions and auditAccess Site increment same tx.",
-        "callerAndOwner": "Canonical module owner; unchanged file and AST method body reconciled against 8e60f046 in ROOT-WRITER-DELTA-REVIEW.md.",
+        "rationale": "Writer method body unchanged from Main. Reviewed file delta adds scoped Face enrollment metadata reads or initial unknown-entry notice delegation; no access grant/revoke authority changes.",
+        "callerAndOwner": "Zone/unknown-entry source 23673b64c1202e25a9c9c3931dc2cc5446a2bef9; independent read-only authorization review and PostgreSQL projection/inbox/evidence regression checks.",
         "sourceReviewProvenance": "INHERITED_UNCHANGED_REVIEWED_BODY"
       },
       {
         "file": "modules/workforce/access/site-access-setup.service.ts",
         "method": "SiteAccessSetupService.grantWorker",
-        "fileSha256": "208c1c3e53258cd9dfb893a7182f19f99b94eb168388f49156c3e72a07a1eea9",
+        "fileSha256": "6c93c92748eb7659bfb655bea81ff2205337df56919e7096d194ee02107b4dbd",
         "methodBodySha256": "f325d466d92c45cdde55d237618a8daa734f5b373f39f189c2bc6647a1c6508b",
         "classification": "MASKED_COMMAND",
-        "rationale": "Original bearer/current actor and Site role callback; Manager contractor grant/revoke, representative Worker grant/revoke. Work checks scoped parents; permissions and auditAccess Site increment same tx.",
-        "callerAndOwner": "Canonical module owner; unchanged file and AST method body reconciled against 8e60f046 in ROOT-WRITER-DELTA-REVIEW.md.",
+        "rationale": "Writer method body unchanged from Main. Reviewed file delta adds scoped Face enrollment metadata reads or initial unknown-entry notice delegation; no access grant/revoke authority changes.",
+        "callerAndOwner": "Zone/unknown-entry source 23673b64c1202e25a9c9c3931dc2cc5446a2bef9; independent read-only authorization review and PostgreSQL projection/inbox/evidence regression checks.",
         "sourceReviewProvenance": "INHERITED_UNCHANGED_REVIEWED_BODY"
       },
       {
         "file": "modules/workforce/access/site-access-setup.service.ts",
         "method": "SiteAccessSetupService.revoke",
-        "fileSha256": "208c1c3e53258cd9dfb893a7182f19f99b94eb168388f49156c3e72a07a1eea9",
+        "fileSha256": "6c93c92748eb7659bfb655bea81ff2205337df56919e7096d194ee02107b4dbd",
         "methodBodySha256": "2ae2bafce91a3c31a8f9cfb9457c8e413e59d3bd83eac9c5692b59275536e9b4",
         "classification": "MASKED_COMMAND",
-        "rationale": "Original bearer/current actor and Site role callback; Manager contractor grant/revoke, representative Worker grant/revoke. Work checks scoped parents; permissions and auditAccess Site increment same tx.",
-        "callerAndOwner": "Canonical module owner; unchanged file and AST method body reconciled against 8e60f046 in ROOT-WRITER-DELTA-REVIEW.md.",
+        "rationale": "Writer method body unchanged from Main. Reviewed file delta adds scoped Face enrollment metadata reads or initial unknown-entry notice delegation; no access grant/revoke authority changes.",
+        "callerAndOwner": "Zone/unknown-entry source 23673b64c1202e25a9c9c3931dc2cc5446a2bef9; independent read-only authorization review and PostgreSQL projection/inbox/evidence regression checks.",
         "sourceReviewProvenance": "INHERITED_UNCHANGED_REVIEWED_BODY"
       },
       {
@@ -5069,15 +5069,15 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "95aa17d292e5f37c404e7d09289b72af9f021895",
-      "reviewer": "Root and independent source/inventory review; human artifact review pending",
+      "sourceCommit": "23673b64c1202e25a9c9c3931dc2cc5446a2bef9",
+      "reviewer": "Root and independent source review; exact-head Linux release qualification pending",
       "sourcePackageReviewed": true,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
       "humanArtifactApprovalRecorded": false,
       "epochActivationApproved": false,
       "cameraActivationApproved": false,
-      "conditionalActivation": "Not approved by this PR. Require exact-head Linux CI, human release review and canonical epoch rollover before operational rollout. No deployment or runtime configuration changes are authorized here."
+      "conditionalActivation": "Source candidate only. Existing user authorization permits conditional continuation; require green CI, qualified package, backup, current-epoch rollover and paired runtime checks before activation."
     },
     "sourceIndexDelta": {
       "baselineSourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",
