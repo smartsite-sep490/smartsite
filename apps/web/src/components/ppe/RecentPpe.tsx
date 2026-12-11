@@ -9,12 +9,12 @@ import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 registerFeatureCatalog({
   en: {
-    'focus.recent.missing': 'Recently missing',
+    'focus.recent.missing': 'Missing item recorded',
     'focus.recent.pending': 'Checking',
     'focus.recent.present': 'Recently seen',
   },
   vi: {
-    'focus.recent.missing': 'Vừa ghi nhận thiếu',
+    'focus.recent.missing': 'Đã ghi nhận thiếu',
     'focus.recent.pending': 'Đang kiểm tra',
     'focus.recent.present': 'Vừa thấy',
   },
@@ -45,13 +45,14 @@ export function RecentPpe({ packet }: { packet: CameraPresentationOverlay }) {
   return (
     <div className="min-h-8 bg-slate-950 px-4 py-1 text-sm text-sky-200">
       {packet.detections.map((person) => {
-        if (!person.active) return null;
+        if (person.trackId == null) return null;
         const names = (missing: boolean) =>
           PPE_ITEMS.filter((item: PpeItem) => {
             const state = seen[person.trackId + '/' + item];
             return (
-              state?.confirmed &&
-              Boolean(state.missing) === missing &&
+              (missing
+                ? person.confirmedMissingItems?.includes(item) || state?.missing
+                : state?.confirmed && !state.missing) &&
               person.ppeStatus?.[item] !== (missing ? 'PRESENT' : 'MISSING')
             );
           })
@@ -61,7 +62,9 @@ export function RecentPpe({ packet }: { packet: CameraPresentationOverlay }) {
         const present = names(false);
         const pending = PPE_ITEMS.filter(
           (item) =>
-            person.ppeStatus?.[item] === 'MISSING' && !seen[person.trackId + '/' + item]?.missing,
+            person.ppeStatus?.[item] === 'MISSING' &&
+            !person.confirmedMissingItems?.includes(item) &&
+            !seen[person.trackId + '/' + item]?.missing,
         )
           .map((item) => formatItemName(item, vi ? 'vi' : 'en'))
           .join(', ');

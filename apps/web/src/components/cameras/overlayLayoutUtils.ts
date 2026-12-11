@@ -460,7 +460,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       accessibleSummary = `Track #${det.trackId ?? '?'}${regionSuffix}: ${det.label}.`;
     } else {
       const ppeLabel = formatPpeCompactLabel(det, locale);
-      const fixed = options.compactTrack && det.active && det.trackId != null;
+      const fixed = options.compactTrack && det.trackId != null;
       fullText = fixed ? '#' + det.trackId : ppeLabel.full;
       shortText = fixed ? fullText : ppeLabel.short;
       accessibleSummary = ppeLabel.accessibleSummary;

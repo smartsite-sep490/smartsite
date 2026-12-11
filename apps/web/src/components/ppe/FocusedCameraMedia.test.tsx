@@ -82,6 +82,7 @@ it('requires sustained vest evidence, bridges brief gaps and clears on missing o
         {
           ...person,
           confirmedMissingItems: [],
+          active: false,
           trackId,
           ppeStatus: { ...person.ppeStatus, SAFETY_VEST: status },
         },
@@ -93,7 +94,9 @@ it('requires sustained vest evidence, bridges brief gaps and clears on missing o
     {},
     {
       ...missing,
-      detections: [{ ...missing.detections[0]!, confirmedMissingItems: ['SAFETY_VEST'] }],
+      detections: [
+        { ...missing.detections[0]!, active: true, confirmedMissingItems: ['SAFETY_VEST'] },
+      ],
     },
     0,
   );

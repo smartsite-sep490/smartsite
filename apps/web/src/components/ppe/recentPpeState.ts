@@ -12,7 +12,8 @@ export function updateSeen(previous: Seen, packet: CameraPresentationOverlay, no
   if (packet.overlayStage !== 'TRACKED_ANALYSIS' || !(at <= now + 1000 && now - at < 2000))
     return next;
   for (const person of packet.detections) {
-    if (!person.active || person.trackId == null) continue;
+    // active flags a confirmed alert, not whether the person is tracked.
+    if (person.trackId == null) continue;
     for (const item of PPE_ITEMS) {
       const key = person.trackId + '/' + item;
       const prior = previous[key];
