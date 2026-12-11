@@ -57,6 +57,7 @@ export interface PlacedDetectionOverlay<T extends OverlayDetection = VideoTestDe
 export type OverlayLabelLocale = 'en' | 'vi';
 
 export interface LabelPlacementOptions {
+  compactTrack?: boolean;
   canvasWidth: number;
   canvasHeight: number;
   measureTextWidth: (text: string) => number;
@@ -459,8 +460,9 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       accessibleSummary = `Track #${det.trackId ?? '?'}${regionSuffix}: ${det.label}.`;
     } else {
       const ppeLabel = formatPpeCompactLabel(det, locale);
-      fullText = ppeLabel.full;
-      shortText = ppeLabel.short;
+      const fixed = options.compactTrack && det.active && det.trackId != null;
+      fullText = fixed ? '#' + det.trackId : ppeLabel.full;
+      shortText = fixed ? fullText : ppeLabel.short;
       accessibleSummary = ppeLabel.accessibleSummary;
     }
 

@@ -315,6 +315,25 @@ describe('overlayLayoutUtils - Label formatting and neutral semantics', () => {
 
 describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', () => {
   const dummyMeasure = (text: string): number => text.length * 8;
+  it('keeps a stable live track badge as vest status changes while retaining accessible detail', () => {
+    const options = {
+      canvasWidth: 1000,
+      canvasHeight: 800,
+      measureTextWidth: dummyMeasure,
+      compactTrack: true,
+    };
+    const det = createMockDetection({ active: true, trackId: 172 });
+    const badges = (['MISSING', 'UNKNOWN', 'PRESENT'] as const).map(
+      (status) =>
+        computeOverlayLabels(
+          [{ ...det, ppeStatus: { ...det.ppeStatus, SAFETY_VEST: status } }],
+          'ppe',
+          options,
+        )[0]!,
+    );
+    expect(badges.map((x) => x.badge?.text)).toEqual(['#172', '#172', '#172']);
+    expect(badges[0]!.accessibleSummary).not.toBe(badges[2]!.accessibleSummary);
+  });
 
   it('preserves exact original floating-point box coordinates without rounding distortion', () => {
     const det = createMockDetection({

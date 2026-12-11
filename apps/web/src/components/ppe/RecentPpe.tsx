@@ -31,16 +31,47 @@ export function RecentPpe({ packet }: { packet: CameraPresentationOverlay }) {
   return (
     <div className="min-h-8 bg-slate-950 px-4 py-1 text-sm text-sky-200">
       {packet.detections.map((person) => {
-        const items = PPE_ITEMS.filter(
-          (item: PpeItem) =>
-            person.active &&
-            person.ppeStatus?.[item] !== 'MISSING' &&
-            seen[person.trackId + '/' + item]?.confirmed,
-        );
-        return items.length ? (
+        if (!person.active) return null;
+        const names = (missing: boolean) =>
+          PPE_ITEMS.filter((item: PpeItem) => {
+            const state = seen[person.trackId + '/' + item];
+            return (
+              state?.confirmed &&
+              Boolean(state.missing) === missing &&
+              person.ppeStatus?.[item] !== (missing ? 'PRESENT' : 'MISSING')
+            );
+          })
+            .map((item) => formatItemName(item, vi ? 'vi' : 'en'))
+            .join(', ');
+        const missing = names(true);
+        const present = names(false);
+        const pending = PPE_ITEMS.filter(
+          (item) =>
+            person.ppeStatus?.[item] === 'MISSING' && !seen[person.trackId + '/' + item]?.missing,
+        )
+          .map((item) => formatItemName(item, vi ? 'vi' : 'en'))
+          .join(', ');
+        return missing || present || pending ? (
           <span key={person.trackId} className="mr-4">
-            #{person.trackId} · {vi ? 'Vừa thấy' : 'Recently seen'}{' '}
-            {items.map((item) => formatItemName(item, vi ? 'vi' : 'en')).join(', ')}
+            #{person.trackId}
+            {missing && (
+              <strong className="text-orange-300">
+                {' '}
+                · {vi ? 'Vừa ghi nhận thiếu' : 'Recently missing'} {missing}
+              </strong>
+            )}
+            {pending && (
+              <span>
+                {' '}
+                · {vi ? 'Đang kiểm tra' : 'Checking'} {pending}
+              </span>
+            )}
+            {present && (
+              <span>
+                {' '}
+                · {vi ? 'Vừa thấy' : 'Recently seen'} {present}
+              </span>
+            )}
           </span>
         ) : null;
       })}

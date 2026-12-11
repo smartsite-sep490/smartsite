@@ -78,9 +78,31 @@ it('requires sustained vest evidence, bridges brief gaps and clears on missing o
       ...frame,
       overlayStage: 'TRACKED_ANALYSIS' as const,
       capturedAt: new Date(ms).toISOString(),
-      detections: [{ ...person, trackId, ppeStatus: { ...person.ppeStatus, SAFETY_VEST: status } }],
+      detections: [
+        {
+          ...person,
+          confirmedMissingItems: [],
+          trackId,
+          ppeStatus: { ...person.ppeStatus, SAFETY_VEST: status },
+        },
+      ],
     };
   }
+  const missing = packet(0, 'MISSING');
+  const confirmed = updateSeen(
+    {},
+    {
+      ...missing,
+      detections: [{ ...missing.detections[0]!, confirmedMissingItems: ['SAFETY_VEST'] }],
+    },
+    0,
+  );
+  expect(confirmed['1/SAFETY_VEST']?.missing).toBe(true);
+  expect(updateSeen(confirmed, packet(800, 'UNKNOWN'), 800)).toEqual(confirmed);
+  expect(updateSeen(confirmed, packet(800, 'PRESENT'), 800)['1/SAFETY_VEST']?.confirmed).toBe(
+    false,
+  );
+  expect(updateSeen(confirmed, packet(1200, 'UNKNOWN'), 1200)).toEqual({});
   const first = updateSeen({}, packet(0, 'PRESENT'), 0);
   expect(first['1/SAFETY_VEST']?.confirmed).toBe(false);
   const held = updateSeen(first, packet(350, 'PRESENT'), 350);

@@ -290,6 +290,19 @@ export function FocusedCameraMedia({
     !rawHasAiMultiplexed &&
     !isPresentationLatched,
   );
+  const recentPacket =
+    observationMode === 'ppe' &&
+    mode === 'live' &&
+    !aiPaused &&
+    !denied &&
+    !showLocalFallback &&
+    raw.status === 'LIVE' &&
+    raw.trackedOverlayMetadata &&
+    raw.trackedOverlayMetadata.cameraExternalId === camera.externalId &&
+    raw.trackedOverlayMetadata.sessionId === raw.frame?.sessionId &&
+    raw.trackedOverlayMetadata.overlayStage === 'TRACKED_ANALYSIS'
+      ? raw.trackedOverlayMetadata
+      : null;
   const hasVisibleAlignedLiveOverlay = hasAlignedLiveOverlay && !showLocalFallback;
   const pending =
     mode === 'ai'
@@ -680,6 +693,9 @@ export function FocusedCameraMedia({
               frame={displayLiveFrame}
               staticGeometry={overlayAlignment.staticGeometry}
               alignedOverlay={hasVisibleAlignedLiveOverlay ? overlayAlignment.overlay : null}
+              compactTrack={Boolean(
+                recentPacket && recentPacket.sessionId === displayLiveFrame?.sessionId,
+              )}
               overlayStatus={overlayAlignment.status}
               observationMode={observationMode}
               showModelObjects={showSupplementalObjectsOverlay}
@@ -720,20 +736,12 @@ export function FocusedCameraMedia({
         )}
       </div>
 
-      {observationMode === 'ppe' &&
-        mode === 'live' &&
-        !aiPaused &&
-        !denied &&
-        !showLocalFallback &&
-        raw.status === 'LIVE' &&
-        raw.trackedOverlayMetadata &&
-        raw.trackedOverlayMetadata.cameraExternalId === camera.externalId &&
-        raw.trackedOverlayMetadata.sessionId === raw.frame?.sessionId && (
-          <RecentPpe
-            key={JSON.stringify([camera.id, raw.frame.sessionId])}
-            packet={raw.trackedOverlayMetadata}
-          />
-        )}
+      {recentPacket && (
+        <RecentPpe
+          key={JSON.stringify([camera.id, recentPacket.sessionId])}
+          packet={recentPacket}
+        />
+      )}
       <div
         data-testid="focused-telemetry-strip"
         className="flex min-w-0 flex-wrap items-start sm:items-center justify-between gap-x-4 gap-y-2 border-t border-white/10 bg-slate-950/95 px-3.5 sm:px-4 py-2 text-sm text-slate-200"
