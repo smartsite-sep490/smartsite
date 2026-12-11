@@ -1,3 +1,4 @@
+import { updateSeen } from './RecentPpe';
 // @vitest-environment jsdom
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -68,6 +69,27 @@ const ZONE_POLYGONS = [
     ] as [number, number][],
   },
 ];
+
+it('requires sustained vest evidence, bridges brief gaps and clears on missing or track change', () => {
+  const frame = sampleOverlayMetadata();
+  const person = frame.detections[0]!;
+  function packet(ms: number, status: 'PRESENT' | 'UNKNOWN' | 'MISSING', trackId = 1) {
+    return {
+      ...frame,
+      overlayStage: 'TRACKED_ANALYSIS' as const,
+      capturedAt: new Date(ms).toISOString(),
+      detections: [{ ...person, trackId, ppeStatus: { ...person.ppeStatus, SAFETY_VEST: status } }],
+    };
+  }
+  const first = updateSeen({}, packet(0, 'PRESENT'), 0);
+  expect(first['1/SAFETY_VEST']?.confirmed).toBe(false);
+  const held = updateSeen(first, packet(350, 'PRESENT'), 350);
+  expect(held['1/SAFETY_VEST']?.confirmed).toBe(true);
+  expect(updateSeen(held, packet(550, 'UNKNOWN'), 550)).toEqual(held);
+  expect(updateSeen(held, packet(550, 'MISSING'), 550)).toEqual({});
+  expect(updateSeen(held, packet(550, 'UNKNOWN', 2), 550)).toEqual({});
+  expect(updateSeen(held, packet(1550, 'UNKNOWN'), 1550)).toEqual({});
+});
 
 function sampleOverlayMetadata(
   overrides: Partial<CameraOverlayMetadataFrame> = {},

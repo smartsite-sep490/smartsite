@@ -428,6 +428,7 @@ export function useScopedCameraMedia({
     let lastMatched: {
       sessionId: string;
       sequence: bigint;
+      matchedAt?: number;
       overlayStage?: CameraPresentationOverlay['overlayStage'];
     } | null = null;
     let matchedSessionId: string | null = null;
@@ -508,6 +509,7 @@ export function useScopedCameraMedia({
       recoverySequenceFloor = null;
       matchedSessionId = exactMatch.presentation.frame.sessionId;
       lastMatched = {
+        matchedAt: currentTime,
         sessionId: exactMatch.presentation.frame.sessionId,
         sequence: exactMatch.sequence,
         overlayStage: exactMatch.presentation.overlayMetadata.overlayStage,

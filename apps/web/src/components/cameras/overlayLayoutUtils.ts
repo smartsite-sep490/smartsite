@@ -66,7 +66,7 @@ export interface LabelPlacementOptions {
   locale?: OverlayLabelLocale;
 }
 
-function formatItemName(item: PpeItem, locale: OverlayLabelLocale = 'vi'): string {
+export function formatItemName(item: PpeItem, locale: OverlayLabelLocale = 'vi'): string {
   if (locale === 'en') {
     switch (item) {
       case 'HARD_HAT':
