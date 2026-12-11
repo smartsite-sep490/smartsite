@@ -4853,7 +4853,7 @@
       },
       {
         "path": "contracts/dist/index.js",
-        "sha256": "45d78045d64e367b6e6ca0f7fb3375454322eb5f5e189bf0a7d2b8a208e9fa92"
+        "sha256": "db939ecbd90419351eb8d93183041edab5c1441bf0db812d9e2f9fdfb3af2903"
       },
       {
         "path": "contracts/dist/leave-notice.js",
@@ -4889,7 +4889,7 @@
       },
       {
         "path": "contracts/dist/safety-episode-api.js",
-        "sha256": "43f3c99281f9e5cc22fddb2af4f117ac300c30302bdaa8bf9e9881309f832a81"
+        "sha256": "2c59b62674e43e5ac1720d0b11d0d74feaa0b5f5ee413513b8248a5232608add"
       },
       {
         "path": "contracts/dist/safety-episode-subject.js",
@@ -5696,6 +5696,34 @@
       "sourceRegistryUnchanged": true,
       "operationalAcceptance": false,
       "boundary": "Source qualification only. Keep authentication, source/session/revision checks and 2s image freshness. Requires exact-head CI and controlled deployment before live acceptance."
+    },
+    "faceConfirmedNameReview": {
+      "sourceCommit": "834fd1365921f52dff6ec598e2f1401a499a6151",
+      "baselineMain": "6e2f417c3f4dc2563b0862b7e2e013a58991ad8b",
+      "reviewScope": "Read-only exact-observation confirmed Worker projection; separate manual and candidate names in collapsed Safety inbox and notification bell.",
+      "sourcePinsVerified": 441,
+      "runtimePinsVerified": 305,
+      "writerMethods": 175,
+      "writerFiles": 55,
+      "reviewedMethod": "SafetyEpisodeInboxService.read",
+      "methodBodyUnchangedAgainstMain": true,
+      "baselineMethodDigestCorrection": {
+        "previous": "fb4bb67089cd46b4eead35cf736e9b1c455db812498dc9f4b472c8ddbc9d8f0a",
+        "actual": "55d96546d9425607631e2608987dcea1a3facc65eecad501fcf291353ba1e961",
+        "reason": "Previous stored method digest did not match the Main method body; exact before/after AST bodies are equal. Current body independently inspected; acknowledgement role, recipient, Site and revision checks unchanged."
+      },
+      "independentReview": "No blocking source/authorization/CLEAR/name-binding issue; all pinned bytes and runtime verifier checked. Historical sourceIndexDelta retained.",
+      "verification": {
+        "postgresTests": 4,
+        "webTests": 12,
+        "contractTests": 4,
+        "backendCompile": true,
+        "webTypecheck": true
+      },
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
     }
   }
 }
