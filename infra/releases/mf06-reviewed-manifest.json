@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "4520fec738cccd84b313efff564a61b2540a2121",
+  "releaseCommit": "75eef7d16542ed77ef3379a39c133661425b35fa",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -615,7 +615,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
-      "sha256": "9893b36ffdc68e9d10000786582547815ae9fdcc25aa97b722308c71fa5853eb"
+      "sha256": "a8d432d69478cd70daaffdbcd50ded080d587691c35f8d909386882e0c1ba56e"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-region-revisions.ts",
@@ -647,7 +647,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-source.service.ts",
-      "sha256": "e45bcd1e2ba0bc1892d63970af9b72d13115e399bfaf26256f7db73653470ba7"
+      "sha256": "31171e55cecc6a9db11b02296cd41154dea5ae15316cdbf82b20d0ab45bd8b90"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
@@ -2369,7 +2369,7 @@
     },
     {
       "path": "modules/cameras/camera-preview.service.js",
-      "sha256": "bd28ec53d0deefdc089a286dfd567e8513b5c83d59c55829d6156c8942d61188"
+      "sha256": "615969f82084c35199ddf24f1c4503b886b337cbad18754417488a1f95055871"
     },
     {
       "path": "modules/cameras/camera-region-revisions.js",
@@ -2401,7 +2401,7 @@
     },
     {
       "path": "modules/cameras/camera-source.service.js",
-      "sha256": "e1f2c573e7f7aa6cf8cbbcd2527f330f9409d6503cd3969d33cefb6100bdb8cb"
+      "sha256": "3a62fc17f41c55e1513235a21897395ccf3f31149bbfe3d4a09517075266475a"
     },
     {
       "path": "modules/cameras/camera-v2-pair-buffer.js",
@@ -5553,6 +5553,60 @@
         }
       ],
       "classificationsUnchanged": true
+    },
+    "automaticRtspHostProbeReview": {
+      "sourceCommit": "aed0a15747d2a1cf816260ff4e53f5249214d8c6",
+      "changes": [
+        {
+          "path": "apps/backend/src/modules/cameras/camera-source.service.ts",
+          "before": "e45bcd1e2ba0bc1892d63970af9b72d13115e399bfaf26256f7db73653470ba7",
+          "after": "31171e55cecc6a9db11b02296cd41154dea5ae15316cdbf82b20d0ab45bd8b90"
+        },
+        {
+          "path": "modules/cameras/camera-source.service.js",
+          "before": "e1f2c573e7f7aa6cf8cbbcd2527f330f9409d6503cd3969d33cefb6100bdb8cb",
+          "after": "3a62fc17f41c55e1513235a21897395ccf3f31149bbfe3d4a09517075266475a"
+        }
+      ],
+      "authorization": "Project owner instructed continuing unattended, self-reviewing plans/packages and merging only when checks pass on 2026-12-11.",
+      "review": "Root inspected current call/probe consumers and exact AI response codes; no authority writer bodies, permission policy, contracts, schema, frontend, models or camera credentials changed.",
+      "validation": {
+        "focusedPassed": 33,
+        "backendPassed": 1290,
+        "remainingChecks": "Full unchanged Web/build and exact-head CI must pass before merge."
+      },
+      "limitations": [
+        "Existing 20-second request deadline retained; later hosts are tried only while budget remains.",
+        "Reachability, supported codec and camera credentials remain necessary."
+      ],
+      "operationalAcceptance": false
+    },
+    "videoStreamMemoryRetentionReview": {
+      "sourceCommit": "75eef7d16542ed77ef3379a39c133661425b35fa",
+      "changes": [
+        {
+          "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
+          "before": "9893b36ffdc68e9d10000786582547815ae9fdcc25aa97b722308c71fa5853eb",
+          "after": "a8d432d69478cd70daaffdbcd50ded080d587691c35f8d909386882e0c1ba56e"
+        },
+        {
+          "path": "modules/cameras/camera-preview.service.js",
+          "before": "bd28ec53d0deefdc089a286dfd567e8513b5c83d59c55829d6156c8942d61188",
+          "after": "615969f82084c35199ddf24f1c4503b886b337cbad18754417488a1f95055871"
+        }
+      ],
+      "authorization": "Project owner instructed continuing unattended, self-reviewing plans/packages and merging only when checks pass on 2026-12-11.",
+      "review": "Root and independent reviewer verified per-wait abort cleanup, synchronous wake registration and late rejection handling. Regression retained 256 consumed chunks before fix; fixed test and frame/EOF timing scenarios pass. No authority writer bodies, permission policy, contracts, schema, frontend, models or camera credentials changed.",
+      "validation": {
+        "focusedPassed": 56,
+        "previousBackendPassed": 1290,
+        "remainingChecks": "Full unchanged Web/build and exact-head CI must pass before merge."
+      },
+      "limitations": [
+        "Source tests establish the retention bug; post-deploy memory and long-stream measurements remain required.",
+        "Existing viewer limits and freshness/cancellation controls remain unchanged."
+      ],
+      "operationalAcceptance": false
     }
   }
 }

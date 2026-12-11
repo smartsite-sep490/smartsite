@@ -186,7 +186,7 @@ test('automatic RTSP testing binds the receipt to a compatible host in the camer
   );
   const result = await service.probeAutomaticRtsp('token', site, camera, {
     kind: 'RTSP',
-    endpoint: 'rtsp://camera.example.invalid/stream',
+    endpoint: 'rtsp://192.0.2.10/stream',
   });
 
   assert.deepEqual(result, { hostId: 'backup', sourceRevision: 4, result: probe });
@@ -196,6 +196,190 @@ test('automatic RTSP testing binds the receipt to a compatible host in the camer
     `127.0.0.1:62035/v1/source-control/${site}/camera-a/probe`,
     `127.0.0.1:62036/v1/source-control/${site}/camera-a/probe`,
   ]);
+});
+
+for (const [status, code] of [
+  [400, 'SOURCE_NOT_ALLOWED'],
+  [504, 'SOURCE_TEST_TIMEOUT'],
+] as const) {
+  test(`automatic RTSP testing tries a later host after host-local ${code}`, async () => {
+    const probes: string[] = [];
+    const { service } = setup(
+      (async (url) => {
+        const parsed = new URL(String(url));
+        if (parsed.pathname.endsWith('/probe')) {
+          probes.push(parsed.port);
+          return parsed.port === '62035'
+            ? Response.json({ code }, { status })
+            : Response.json(probe);
+        }
+        return Response.json({
+          ...caps,
+          hostId: parsed.port === '62035' ? 'edge' : 'backup',
+          sourceKinds: ['RTSP'],
+          applySupported: true,
+          sourceRevision: 4,
+        });
+      }) as typeof fetch,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    assert.deepEqual(
+      await service.probeAutomaticRtsp('token', site, camera, {
+        kind: 'RTSP',
+        endpoint: 'rtsp://192.0.2.10:554/stream1',
+      }),
+      { hostId: 'backup', sourceRevision: 4, result: probe },
+    );
+    assert.deepEqual(probes, ['62035', '62036']);
+    await assert.rejects(
+      service.probe('token', site, camera, 'edge', {
+        kind: 'RTSP',
+        endpoint: 'rtsp://192.0.2.10:554/stream1',
+      }),
+      (error) => (error as { getStatus(): number }).getStatus() === status,
+    );
+  });
+}
+
+test('automatic RTSP testing exhausts approved hosts after local policy or timeout failures', async () => {
+  const probes: string[] = [];
+  const { service } = setup(
+    (async (url) => {
+      const parsed = new URL(String(url));
+      if (parsed.pathname.endsWith('/probe')) {
+        probes.push(parsed.port);
+        return parsed.port === '62035'
+          ? Response.json({ code: 'SOURCE_NOT_ALLOWED' }, { status: 400 })
+          : Response.json({ code: 'SOURCE_TEST_TIMEOUT' }, { status: 504 });
+      }
+      return Response.json({
+        ...caps,
+        hostId: parsed.port === '62035' ? 'edge' : 'backup',
+        sourceKinds: ['RTSP'],
+        applySupported: true,
+        sourceRevision: 4,
+      });
+    }) as typeof fetch,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  await assert.rejects(
+    service.probeAutomaticRtsp('token', site, camera, {
+      kind: 'RTSP',
+      endpoint: 'rtsp://192.0.2.10/stream1',
+    }),
+    (error) => (error as { getStatus(): number }).getStatus() === 503,
+  );
+  assert.deepEqual(probes, ['62035', '62036']);
+});
+
+for (const source of [
+  { endpoint: 'https://192.0.2.10/stream' },
+  { endpoint: 'rtsp://camera.invalid/stream' },
+  { endpoint: 'rtsp://192.0.2.10' },
+  { endpoint: 'rtsp://user:password@192.0.2.10/stream' },
+  { endpoint: 'rtsp://192.0.2.10/stream#fragment' },
+  { endpoint: 'rtsp://192.0.2.10:0/stream' },
+  { endpoint: 'rtsp://192.0.2.10/a b' },
+  { endpoint: 'rtsp://192.0.2.10/stream', username: 'camera' },
+  { endpoint: 'rtsp://192.0.2.10/stream', username: '', password: 'secret' },
+  { endpoint: 'rtsp://192.0.2.10/stream', username: 'camera', password: 'secret\n' },
+]) {
+  test(`automatic RTSP testing rejects malformed input before host I/O ${JSON.stringify(source)}`, async () => {
+    let calls = 0;
+    const { service } = setup((async () => {
+      calls++;
+      return Response.json(caps);
+    }) as typeof fetch);
+    await assert.rejects(
+      service.probeAutomaticRtsp('token', site, camera, { kind: 'RTSP', ...source }),
+      (error) => (error as { getStatus(): number }).getStatus() === 400,
+    );
+    assert.equal(calls, 0);
+  });
+}
+
+for (const [status, body] of [
+  [400, { code: 'INVALID_SOURCE' }],
+  [400, { code: 'SOURCE_NOT_ALLOWED', unexpected: true }],
+  [401, { code: 'UNAUTHORIZED' }],
+  [403, { code: 'FORBIDDEN' }],
+  [409, { code: 'CAMERA_BINDING_CONFLICT' }],
+  [504, { code: 'SOURCE_ACTIVATION_TIMEOUT' }],
+] as const) {
+  test(`automatic RTSP testing does not retry unrelated host rejection ${status}/${body.code}`, async () => {
+    const probes: string[] = [];
+    const { service } = setup(
+      (async (url) => {
+        const parsed = new URL(String(url));
+        if (parsed.pathname.endsWith('/probe')) {
+          probes.push(parsed.port);
+          return Response.json(body, { status });
+        }
+        return Response.json({
+          ...caps,
+          hostId: parsed.port === '62035' ? 'edge' : 'backup',
+          sourceKinds: ['RTSP'],
+          applySupported: true,
+          sourceRevision: 4,
+        });
+      }) as typeof fetch,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    await assert.rejects(
+      service.probeAutomaticRtsp('token', site, camera, {
+        kind: 'RTSP',
+        endpoint: 'rtsp://192.0.2.10/stream',
+      }),
+      (error) => {
+        const failure = error as { getStatus(): number; getResponse(): { message: string } };
+        const expectedStatus = status === 401 || status === 403 ? 503 : status;
+        assert.equal(failure.getStatus(), expectedStatus);
+        assert.equal(
+          failure.getResponse().message,
+          expectedStatus === 503
+            ? 'Camera source host is unavailable'
+            : 'Camera source operation failed',
+        );
+        return true;
+      },
+    );
+    assert.deepEqual(probes, ['62035']);
+  });
+}
+
+test('automatic RTSP testing accepts literal IPv6 and keeps credentials separate', async () => {
+  const draft = {
+    kind: 'RTSP',
+    endpoint: 'rtsps://[2001:db8::10]:322/channel/2?transportmode=unicast',
+    username: 'camera@site',
+    password: 'synthetic:p@ss/#?%',
+  };
+  const { service } = setup((async (url, init) => {
+    if (new URL(String(url)).pathname.endsWith('/probe')) {
+      assert.deepEqual(JSON.parse(String(init?.body)), draft);
+      return Response.json(probe);
+    }
+    return Response.json({
+      ...caps,
+      sourceKinds: ['RTSP'],
+      applySupported: true,
+      sourceRevision: 4,
+    });
+  }) as typeof fetch);
+  assert.deepEqual(await service.probeAutomaticRtsp('token', site, camera, draft), {
+    hostId: 'edge',
+    sourceRevision: 4,
+    result: probe,
+  });
 });
 
 test('revoking the site role during host I/O denies results even when global Admin remains', async () => {
@@ -383,7 +567,7 @@ for (const code of ['SOURCE_BUSY', 'CAMERA_BINDING_UNAVAILABLE', 'SOURCE_STATE_C
     );
     const request = service.probeAutomaticRtsp('token', site, camera, {
       kind: 'RTSP',
-      endpoint: 'rtsp://camera.example.invalid/stream',
+      endpoint: 'rtsp://192.0.2.10/stream',
     });
     if (code === 'SOURCE_STATE_CHANGED') {
       await assert.rejects(

@@ -8,6 +8,7 @@ import { UserRole } from '../../database/entities/user.entity.js';
 import { CameraConfigurationService } from './camera-configuration.service.js';
 import { DataSource } from 'typeorm';
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import {
   type PhysicalSourceAssignment,
   bootstrapCameraWorkerGeneration,
@@ -40,6 +41,18 @@ class CameraSourceScopeMissing extends Error {}
 class CameraSourceCapacityUnavailable extends PublicHttpException {
   constructor() {
     super(409, { code: 'CONFLICT', message: 'Camera source host is busy' });
+  }
+}
+class CameraSourceHostProbeFailure extends PublicHttpException {
+  constructor(
+    status: 400 | 503 | 504,
+    readonly tryNextHost: boolean,
+  ) {
+    super(status, {
+      code: status === 400 ? 'BAD_REQUEST' : 'SERVICE_UNAVAILABLE',
+      message:
+        status === 503 ? 'Camera source host is unavailable' : 'Camera source operation failed',
+    });
   }
 }
 const unavailable = (): never => {
@@ -173,6 +186,30 @@ export class CameraSourceService {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (!response.ok) {
+      if (path.endsWith('/probe') && [400, 401, 403, 504].includes(response.status)) {
+        const status = response.status === 400 ? 400 : response.status === 504 ? 504 : 503;
+        let value: unknown;
+        try {
+          value = await boundedBody(response, signal);
+        } catch {
+          throw new CameraSourceHostProbeFailure(status, false);
+        }
+        const expectedCode =
+          response.status === 400
+            ? 'SOURCE_NOT_ALLOWED'
+            : response.status === 504
+              ? 'SOURCE_TEST_TIMEOUT'
+              : undefined;
+        const tryNextHost =
+          expectedCode !== undefined &&
+          value !== null &&
+          typeof value === 'object' &&
+          !Array.isArray(value) &&
+          Object.keys(value).length === 1 &&
+          Object.hasOwn(value, 'code') &&
+          (value as { code: unknown }).code === expectedCode;
+        throw new CameraSourceHostProbeFailure(status, tryNextHost);
+      }
       if (expectedMissing && response.status === 404) {
         const value = await boundedBody(response, signal);
         if (
@@ -279,6 +316,26 @@ export class CameraSourceService {
     await this.authorize(token, siteId, true);
     const draft = sourceDraftSchema.safeParse(input);
     if (!draft.success || draft.data.kind !== 'RTSP') invalid('Invalid RTSP camera source');
+    const { endpoint, username, password } = draft.data;
+    try {
+      const url = new URL(endpoint);
+      const host = url.hostname.replace(/^\[|\]$/g, '');
+      if (
+        /[\s\p{Cc}]/u.test(endpoint) ||
+        !['rtsp:', 'rtsps:'].includes(url.protocol) ||
+        !isIP(host) ||
+        url.username ||
+        url.password ||
+        url.hash ||
+        !url.pathname ||
+        (url.port && (Number(url.port) < 1 || Number(url.port) > 65535)) ||
+        (username === undefined) !== (password === undefined) ||
+        (username !== undefined && (!username || /[\p{Cc}]/u.test(username + password)))
+      )
+        invalid('Invalid RTSP camera source');
+    } catch {
+      invalid('Invalid RTSP camera source');
+    }
     const deadline = AbortSignal.timeout(20000);
     const budget = signal ? AbortSignal.any([deadline, signal]) : deadline;
     const { hosts } = await this.list(token, siteId, cameraId, budget);
@@ -294,6 +351,10 @@ export class CameraSourceService {
         const result = await this.probe(token, siteId, cameraId, host.id, draft.data, budget);
         return { hostId: host.id, sourceRevision: host.capabilities.sourceRevision, result };
       } catch (error) {
+        if (error instanceof CameraSourceHostProbeFailure) {
+          if (error.tryNextHost) continue;
+          throw error;
+        }
         if (error instanceof CameraSourceCapacityUnavailable) continue;
         if (!(error instanceof HttpException) || error.getStatus() !== 503) throw error;
       }
