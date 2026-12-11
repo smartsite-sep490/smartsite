@@ -1,11 +1,11 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { ConfigService } from '@nestjs/config';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { BackendEnvironment } from '../src/config/environment.js';
@@ -18,6 +18,10 @@ import type { Mf06ReleaseAdmissionService } from '../src/modules/zones/mf06-rele
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+const syntheticRoots: string[] = [];
+after(async () => {
+  for (const root of syntheticRoots) await rm(root, { recursive: true, force: true });
+});
 async function waitFor(predicate: () => boolean) {
   const deadline = Date.now() + 4000;
   while (!predicate()) {
@@ -29,6 +33,7 @@ async function syntheticRelease(omitPath?: string, omitRuntimePath?: string) {
   const runs = tmpdir();
   await mkdir(runs, { recursive: true });
   const root = await mkdtemp(join(runs, 'mf06-synthetic-runtime-'));
+  syntheticRoots.push(root);
   const releaseRoot = join(root, 'release');
   const runtimeRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
   const files = [];
