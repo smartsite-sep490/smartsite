@@ -113,6 +113,65 @@ afterEach(() => {
 });
 
 describe('SmartSiteManagementClient.getCameraConfigurationReference', () => {
+  it.each([undefined, 50])(
+    'still aborts an unanswered reference with timeout override %s',
+    async (timeoutMs) => {
+      vi.useFakeTimers();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          (_input: unknown, init?: RequestInit) =>
+            new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener(
+                'abort',
+                () => reject(new DOMException('Aborted', 'AbortError')),
+                { once: true },
+              );
+            }),
+        ),
+      );
+      const client = new SmartSiteManagementClient('https://api.example.test');
+      const result = client
+        .getCameraConfigurationReference('token', siteId, cameraId, { timeoutMs })
+        .then(
+          () => null,
+          (error) => error,
+        );
+      await vi.advanceTimersByTimeAsync(timeoutMs ?? 8000);
+      expect(await result).toMatchObject({ code: 'timeout' });
+    },
+  );
+
+  it('accepts a four-second cloud reference response while retaining a bounded request', async () => {
+    vi.useFakeTimers();
+    const fixture = createConfigurationReferenceResponseFixture();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_input: unknown, init?: RequestInit) =>
+          new Promise<Response>((resolve, reject) => {
+            const timer = setTimeout(() => resolve(jsonResponse(fixture)), 4000);
+            init?.signal?.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(timer);
+                reject(new DOMException('Aborted', 'AbortError'));
+              },
+              { once: true },
+            );
+          }),
+      ),
+    );
+    const client = new SmartSiteManagementClient('https://api.example.test');
+    const result = client.getCameraConfigurationReference('token', siteId, cameraId).then(
+      (value) => ({ value, error: null }),
+      (error) => ({ value: null, error }),
+    );
+    await vi.advanceTimersByTimeAsync(4000);
+    expect((await result).error).toBeNull();
+    expect((await result).value?.reference.referenceId).toBe(referenceId);
+  });
+
   it('calls GET /sites/:siteId/cameras/:cameraId/configuration-reference with no-store, error redirect, case-insensitive scope/instant coherence, cancellation, and byte bounds', async () => {
     const fixture = createConfigurationReferenceResponseFixture({
       image: {

@@ -261,6 +261,25 @@ test('rejects invalid headers, oversized/malformed JSON, contract/JPEG/SHA misma
   await assert.rejects(fLate.service.read('token', siteId, cameraId), status(503));
 });
 
+test('completed upstream deadline does not cancel fresh pixels during final authorization', async () => {
+  const f = await fixture();
+  f.setFetch(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    f.state.now += 1500;
+    return Response.json(buildSourcePayload({ capturedAt: new Date(f.state.now).toISOString() }));
+  });
+  f.onAuthorize(async (call) => {
+    if (call === 3) {
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      f.state.now += 650;
+    }
+  });
+  const result = await f.service.read('token', siteId, cameraId);
+  assert.equal(f.state.now - Date.parse(result.frame.capturedAt), 650);
+  assert.equal(f.state.cameraReads, 2);
+  assert.ok(f.state.authCalls >= 3);
+});
+
 test('caller abort, upstream 2s deadline and onModuleDestroy cancel stalled streams and bound concurrency (429)', async (t) => {
   const keepAlive = setTimeout(() => {}, 4000);
   t.after(() => clearTimeout(keepAlive));

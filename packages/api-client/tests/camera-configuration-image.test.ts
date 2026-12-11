@@ -181,7 +181,7 @@ describe('SmartSiteManagementClient.getCameraConfigurationImage', () => {
     expect(fetchMock).toHaveBeenCalledTimes(invalidPayloads.length);
   });
 
-  it('uses the 3s default transport budget and honors valid or invalid timeoutMs', async () => {
+  it('uses the 8s default transport budget and honors valid or invalid timeoutMs', async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn(() => new Promise<Response>(() => undefined));
     vi.stubGlobal('fetch', fetchMock);
@@ -195,7 +195,7 @@ describe('SmartSiteManagementClient.getCameraConfigurationImage', () => {
       () => (defaultSettled = true),
     );
 
-    await vi.advanceTimersByTimeAsync(2999);
+    await vi.advanceTimersByTimeAsync(7999);
     expect(defaultSettled).toBe(false);
     await vi.advanceTimersByTimeAsync(2);
     await defaultAssertion;

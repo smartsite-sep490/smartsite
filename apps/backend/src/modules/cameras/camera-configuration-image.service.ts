@@ -232,6 +232,8 @@ export class CameraConfigurationImageService implements OnModuleDestroy {
       } catch {
         return unavailable();
       }
+      // The upstream deadline ends with the payload; final checks enforce pixel freshness separately.
+      clearTimeout(deadline);
       await this.authorize(token, siteId);
       if (controller.signal.aborted) unavailable();
       const current = await this.camera(siteId, cameraId);
