@@ -4232,7 +4232,7 @@
   "frameInbox.openOriginalJpeg": "Open original JPEG",
   "frameInbox.originalJpegTitle": "Original frame JPEG",
   "frameInbox.closeOriginalJpeg": "Close original JPEG",
-  "frameInbox.subjectFindingsLoading": "Loading PPE findings…",
+  "frameInbox.subjectFindingsLoading": "Loading findings…",
   "frameInbox.subjectFindingsLabel": "PPE findings",
   "gateSetup.title": "Site gates",
   "gateSetup.code": "Gate code",

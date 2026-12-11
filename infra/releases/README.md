@@ -291,3 +291,28 @@ source/runtime pairs match the combined local build; registry/index hashes and
 unrelated writer rows are preserved. Linux CI verification and human operational
 review remain required before release. No deployment or epoch activation is part
 of this merge.
+
+## PPE and area-access inbox replacement proposal (PR #503)
+
+The proposed inventory references immutable source commit
+`95aa17d292e5f37c404e7d09289b72af9f021895`. It updates four pins: the
+`SafetyEpisodeInboxService` TypeScript/loaded JavaScript pair and the
+`contracts/src/safety-episode-api.ts` / `contracts/dist/safety-episode-api.js`
+pair. The contract runtime mirror is refreshed to the same compiled bytes.
+All other 436 source pins and 302 Backend runtime pins remain unchanged.
+
+The Backend delta only joins the Zone name within the same Site for an inbox
+read; the management parser accepts an optional, nullable name. Existing
+status/reason decisions, authorization, Zone policy, schema and data are
+unchanged. The normalized `SafetyEpisodeInboxService.read` method body retains
+its exact digest and classification; its writer row refreshes only the enclosing
+file digest and explanation. All writer body digests/classifications, registry
+and source-index metadata remain unchanged.
+
+Local compilation reproduced the replacement bytes and independent source review
+confirmed the read-only scope. The candidate's `releaseReview` explicitly leaves
+Linux reproduction, human artifact approval, epoch and camera activation pending
+or false. The prior release review is preserved as historical metadata under
+`safetyInboxAreaAccessReview`; its approvals do not transfer to this candidate.
+Exact-head Linux CI and human release review are required before merge. Packaging
+does not authorize deployment, operational acceptance or an epoch rollover.

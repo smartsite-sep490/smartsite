@@ -14,10 +14,10 @@ const ZONE_REASON_EN: Record<Mf06ZoneReasonKey, string> = {
   'frameInbox.zoneReason.PROFILE_REVOKED': 'Biometric profile revoked (unverified)',
   'frameInbox.zoneReason.SERVICE_DISABLED': 'Zone assessment service disabled',
   'frameInbox.zoneReason.ABORTED': 'Zone check aborted before completion',
-  'frameInbox.zoneReason.POLICY_PROHIBITED': 'Entry prohibited by zone policy',
+  'frameInbox.zoneReason.POLICY_PROHIBITED': 'Entry is prohibited for everyone.',
   'frameInbox.zoneReason.UNAUTHORIZED': 'No active zone authorization recorded',
-  'frameInbox.zoneReason.AUTHORIZED': 'Authorized for zone',
-  'frameInbox.zoneReason.POLICY_NONE': 'No zone restriction active',
+  'frameInbox.zoneReason.AUTHORIZED': 'The worker had permission to enter this area when recorded.',
+  'frameInbox.zoneReason.POLICY_NONE': 'This area has no entry restriction.',
 };
 
 const ZONE_REASON_VI: Record<Mf06ZoneReasonKey, string> = {
@@ -30,17 +30,17 @@ const ZONE_REASON_VI: Record<Mf06ZoneReasonKey, string> = {
   'frameInbox.zoneReason.PROFILE_REVOKED': 'Hồ sơ sinh trắc đã thu hồi (chưa xác minh)',
   'frameInbox.zoneReason.SERVICE_DISABLED': 'Dịch vụ đánh giá vùng đang tắt',
   'frameInbox.zoneReason.ABORTED': 'Phiên kiểm tra vùng bị hủy trước khi hoàn tất',
-  'frameInbox.zoneReason.POLICY_PROHIBITED': 'Khu vực cấm vào theo chính sách vùng',
+  'frameInbox.zoneReason.POLICY_PROHIBITED': 'Khu vực cấm tất cả mọi người.',
   'frameInbox.zoneReason.UNAUTHORIZED': 'Không có quyền vào vùng hạn chế tại thời điểm ghi nhận',
-  'frameInbox.zoneReason.AUTHORIZED': 'Được cấp quyền vào vùng',
-  'frameInbox.zoneReason.POLICY_NONE': 'Không áp dụng hạn chế vùng',
+  'frameInbox.zoneReason.AUTHORIZED': 'Công nhân có quyền vào khu vực tại thời điểm ghi nhận.',
+  'frameInbox.zoneReason.POLICY_NONE': 'Khu vực không áp dụng hạn chế ra/vào.',
 };
 
 const en = {
   'frameInbox.scopeCountNote':
     'Counts reflect people with recorded checks in this frame only (flagged cases, not current live person count or total scene headcount).',
   'frameInbox.identityUnconfirmedBadge': 'Identity: Unconfirmed',
-  'frameInbox.subjectFindingsError': 'Could not load PPE findings for this person.',
+  'frameInbox.subjectFindingsError': 'Could not load findings for this person.',
   'frameInbox.markCaseRead': 'Mark case as read',
   'frameInbox.caseReviewHint': 'Open case to review saved evidence and findings',
   ...ZONE_REASON_EN,
@@ -134,7 +134,7 @@ const vi: Record<keyof typeof en, string> = {
   'frameInbox.scopeCountNote':
     'Số lượng hiển thị chỉ tính các trường hợp cần kiểm tra trong khung hình này (số ca được gắn cờ, không phải số người trực tiếp hiện tại hay tổng quân số tại hiện trường).',
   'frameInbox.identityUnconfirmedBadge': 'Danh tính: Chưa xác nhận',
-  'frameInbox.subjectFindingsError': 'Không tải được phát hiện PPE của người này.',
+  'frameInbox.subjectFindingsError': 'Không tải được phát hiện của người này.',
   'frameInbox.markCaseRead': 'Đánh dấu ca đã đọc',
   'frameInbox.caseReviewHint': 'Mở hồ sơ để xem bằng chứng và phát hiện đã lưu',
   ...ZONE_REASON_VI,

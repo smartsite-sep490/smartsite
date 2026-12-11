@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useIsMutating, useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { ApiError, type SmartSiteManagementClient } from '@smartsite/api-client';
@@ -53,6 +53,7 @@ export function SafetyEpisodeReviewPanel({
   refreshing,
   personNumber,
   onStartReview,
+  areaAccess,
 }: {
   client: Pick<SmartSiteManagementClient, 'reviewSafetyEpisode'>;
   token: string;
@@ -64,6 +65,7 @@ export function SafetyEpisodeReviewPanel({
   refreshing: boolean;
   personNumber: number;
   onStartReview?: () => void;
+  areaAccess?: ReactNode;
 }) {
   const { t } = useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
@@ -186,52 +188,81 @@ export function SafetyEpisodeReviewPanel({
 
   return (
     <div className="space-y-3">
-      {findings.length > 0 && (
-        <ul
-          aria-label={t('frameInbox.subjectFindingsLabel')}
-          data-testid={`frame-subject-findings-${personNumber}`}
-          className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white px-3"
-        >
-          {findings.map((finding) => {
-            const label = labelFor(finding);
-            const eligibility = classifyEpisodeFindingForIncident(finding);
-            const linkedIncident = finding.incidentId
-              ? buildLinkedIncidentHref(siteId, finding.incidentId)
-              : null;
-            return (
-              <li key={finding.alertId} className="flex flex-wrap items-center gap-2 py-2 text-sm">
-                {eligibility.eligible && (
-                  <input
-                    type="checkbox"
-                    aria-label={tSafety('unifiedInbox.selectFindingForIncident', { label })}
-                    checked={selectedIds.includes(eligibility.alertId)}
-                    className="h-4 w-4 accent-teal-800"
-                    onChange={(event) => {
-                      const checked = event.currentTarget.checked;
-                      const id = eligibility.alertId.toLowerCase();
-                      setExcludedIds((previous) => {
-                        const next = new Set(previous);
-                        if (checked) next.delete(id);
-                        else next.add(id);
-                        return next;
-                      });
-                    }}
-                  />
+      <div
+        data-testid={findings.length ? `frame-subject-findings-${personNumber}` : undefined}
+        className="space-y-3"
+      >
+        {[
+          {
+            title: 'frameInbox.ppeSection',
+            items: findings.filter((f) => f.alertType !== 'RESTRICTED_ZONE_INTRUSION'),
+            context: null,
+          },
+          {
+            title: 'frameInbox.areaAccessSection',
+            items: findings.filter((f) => f.alertType === 'RESTRICTED_ZONE_INTRUSION'),
+            context: areaAccess,
+          },
+        ].map(
+          ({ title, items, context }) =>
+            (items.length > 0 || context) && (
+              <section key={title} aria-label={tSafety(title)} className="min-w-0 space-y-2">
+                <h4 className="text-sm font-semibold text-slate-700">{tSafety(title)}</h4>
+                {context}
+                {items.length > 0 && (
+                  <ul
+                    aria-label={tSafety(title)}
+                    className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white px-3"
+                  >
+                    {items.map((finding) => {
+                      const label = labelFor(finding);
+                      const eligibility = classifyEpisodeFindingForIncident(finding);
+                      const linkedIncident = finding.incidentId
+                        ? buildLinkedIncidentHref(siteId, finding.incidentId)
+                        : null;
+                      return (
+                        <li
+                          key={finding.alertId}
+                          className="flex flex-wrap items-center gap-2 py-2 text-sm"
+                        >
+                          {eligibility.eligible && (
+                            <input
+                              type="checkbox"
+                              aria-label={tSafety('unifiedInbox.selectFindingForIncident', {
+                                label,
+                              })}
+                              checked={selectedIds.includes(eligibility.alertId)}
+                              className="h-4 w-4 accent-teal-800"
+                              onChange={(event) => {
+                                const checked = event.currentTarget.checked;
+                                const id = eligibility.alertId.toLowerCase();
+                                setExcludedIds((previous) => {
+                                  const next = new Set(previous);
+                                  if (checked) next.delete(id);
+                                  else next.add(id);
+                                  return next;
+                                });
+                              }}
+                            />
+                          )}
+                          <span className="mr-auto font-medium text-slate-900">{label}</span>
+                          <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
+                            {localizedLabel(finding.status)}
+                          </span>
+                          {linkedIncident && (
+                            <Link to={linkedIncident} className="text-xs font-semibold underline">
+                              {tSafety('caseReview.linkedIncident')}
+                            </Link>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
-                <span className="mr-auto font-medium text-slate-900">{label}</span>
-                <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
-                  {localizedLabel(finding.status)}
-                </span>
-                {linkedIncident && (
-                  <Link to={linkedIncident} className="text-xs font-semibold underline">
-                    {tSafety('caseReview.linkedIncident')}
-                  </Link>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+              </section>
+            ),
+        )}
+      </div>
 
       {message && (
         <p

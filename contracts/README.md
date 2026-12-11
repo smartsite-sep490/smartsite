@@ -32,3 +32,9 @@ Khi nhận cùng một `configurationVersion`, hai phía canonical hóa toàn b�
 AI chỉ phát technical observations. Backend xác minh camera/region/Zone, quyết định quyền nghiệp vụ, giữ raw event, xử lý idempotency và quản lý Safety Alert/Incident.
 
 `src/management-api.ts` cũng định nghĩa các kiểu response TypeScript dùng chung cho Backend API, Web và Mobile. Safety Alert list/detail chỉ công bố các trường quản lý ổn định; detail có `detectionsTotal` và tối đa 100 detection summaries mới nhất, không công bố raw event payload. Đây là bổ sung tương thích ngược cho API quản lý; JSON Schema v1 giữa Backend và AI không thay đổi.
+
+Hộp thư khung hình (`GET /api/v1/me/safety-episode-inbox/frames`) bổ sung
+`cases[].zoneEntries[].zoneName?: string | null`: tên hiển thị hiện tại của Zone,
+được truy vấn trong cùng Site. Client vẫn nhận được response cũ thiếu tên vùng.
+Tên không phải bằng chứng phân quyền; `status` và `reasonCode` tiếp tục phản ánh
+kết quả đánh giá đã lưu tại thời điểm ghi nhận. Không đổi JSON Schema Backend–AI.

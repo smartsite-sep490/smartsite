@@ -68,3 +68,39 @@ test('frame identity parser rejects cross-site, final authority, duplicate purpo
   ])
     assert.equal(parseSafetyFrameInboxPage(page(value)), null);
 });
+
+test('frame inbox accepts optional area names but rejects malformed supplied names', () => {
+  function withName(zoneName: unknown) {
+    const value = page();
+    const frame = value.items[0]!;
+    return {
+      ...value,
+      items: [
+        {
+          ...frame,
+          cases: [
+            {
+              ...frame.cases[0],
+              zoneEntries: [
+                {
+                  requestId: id('6'),
+                  zoneId: id('7'),
+                  status: 'ALLOWED',
+                  reasonCode: 'POLICY_NONE',
+                  provenance: 'TRUSTED_SERVICE',
+                  ...(zoneName === undefined ? {} : { zoneName }),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+  }
+  for (const name of [undefined, null, 'Khu kiểm tra PPE M01']) {
+    assert.ok(parseSafetyFrameInboxPage(withName(name)));
+  }
+  for (const name of ['', '   ', 123, false, { name: 'Other area' }, ['Other area']]) {
+    assert.equal(parseSafetyFrameInboxPage(withName(name)), null);
+  }
+});
