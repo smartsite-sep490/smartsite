@@ -7,6 +7,11 @@ named Zone and link the correct camera polygon when changing that policy.
 Saving the Zone policy is separate from saving geometry and receiving the AI
 worker's configuration acknowledgement.
 
+For a permission-required Zone, Camera Setup lets the operator select a Worker
+with active Face enrollment at the same Site. During creation, save the Zone
+before opening permissions. The shortcut preselects that Worker in the saved
+Zone and keeps the enrollment filter enabled. Selection alone grants no access.
+
 The permission shortcut opens the exact Site and Zone and is disabled while a
 polygon has unsaved changes or is saving. A saved Zone outside the first list page
 is retained through a scoped server query. A failed detail read clears selection

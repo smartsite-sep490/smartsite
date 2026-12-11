@@ -384,13 +384,19 @@ describe('Site Access ERD integration', () => {
         },
       ],
     });
-    window.history.replaceState({}, '', '/zone-permissions?siteId=site-alpha&zoneId=zone-1');
+    window.history.replaceState(
+      {},
+      '',
+      '/zone-permissions?siteId=site-alpha&zoneId=zone-1&workerId=worker-1',
+    );
     authSessionMock.user = {
       ...mockAdminLoginResponse.user,
       roleAssignments: [{ role: 'CONTRACTOR_REPRESENTATIVE', siteId: 'site-alpha' }],
     };
     mount('zone-permissions');
-    await screen.findByRole('combobox', { name: 'Worker' });
+    expect(
+      ((await screen.findByRole('combobox', { name: 'Worker' })) as HTMLSelectElement).value,
+    ).toBe('worker-1');
     expect((screen.getByRole('combobox', { name: 'Zone' }) as HTMLSelectElement).value).toBe(
       'zone-1',
     );
