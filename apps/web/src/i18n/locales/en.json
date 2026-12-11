@@ -4163,6 +4163,7 @@
   "episodes.framePeople": "{{count}} people",
   "ppeNotifications.ZONE_ENTRY_PROHIBITED": "Presence in a prohibited zone",
   "ppeNotifications.ZONE_ENTRY_UNAUTHORIZED": "Unauthorized presence in a restricted zone",
+  "ppeNotifications.ZONE_ENTRY_AUTHORIZATION_UNAVAILABLE": "Unknown person entered the Zone; identity has not been established",
   "episodes.frameZoneDenials_one": "{{count}} denied Zone entry",
   "episodes.frameZoneDenials_other": "{{count}} denied Zone entries",
   "episodes.laterFrameZoneDenials_one": "{{count}} Zone denial in a later frame",

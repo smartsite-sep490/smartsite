@@ -593,6 +593,7 @@ function AccessControlViewInner({
                   sessionScope={sessionScope}
                   siteRoles={siteRoles}
                   initialWorkerId={requestedWorkerId}
+                  initialZoneId={initialSearchParams.get('zoneId') ?? ''}
                 />
               ) : (
                 <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6">

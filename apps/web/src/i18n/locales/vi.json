@@ -4160,6 +4160,7 @@
   "episodes.openAction": "Mở hành động khắc phục",
   "ppeNotifications.ZONE_ENTRY_PROHIBITED": "Cảnh báo hiện diện trong vùng cấm",
   "ppeNotifications.ZONE_ENTRY_UNAUTHORIZED": "Cảnh báo không có quyền vào vùng hạn chế",
+  "ppeNotifications.ZONE_ENTRY_AUTHORIZATION_UNAVAILABLE": "Người lạ vào khu vực, chưa xác minh được danh tính",
   "notification_bell.no_other_notifications_yet": "Chưa có thông báo khác.",
   "notification_bell.no_other_unread_notifications": "Không có thông báo khác chưa đọc.",
   "episodes.framePeople": "{{count}} người",

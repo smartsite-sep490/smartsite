@@ -9,7 +9,13 @@ export interface AccessSetupResponse {
     validFrom: string;
     validUntil: string | null;
   }>;
-  workers: Array<{ id: string; name: string; contractorId: string | null }>;
+  workers: Array<{
+    id: string;
+    name: string;
+    contractorId: string | null;
+    /** Active enrollment metadata only; not identity, consent for Safety, or Zone permission. */
+    faceRegistered?: boolean;
+  }>;
   zones: Array<{ id: string; name: string }>;
   assignments: Array<{
     id: string;

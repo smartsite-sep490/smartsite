@@ -1,6 +1,15 @@
 import { registerFeatureCatalog } from '../../../i18n/feature-catalog-registry';
 
 export const ZONE_PERMISSIONS_EN = {
+  'zoneAccessWorkflow.onlyEnrolled': 'Only workers with active Face enrollment',
+  'zoneAccessWorkflow.faceEnrollmentOnly':
+    'Enrollment status does not prove identity, Safety consent, or entry permission. Keep the enrolled Worker’s Safety/Zone consent and permissions current.',
+  'zoneAccessWorkflow.noEnrolled':
+    'No active Face enrollment is available in this Site scope. Enroll the Worker first, or turn off the filter to manage assignments.',
+  'zoneAccessWorkflow.representativeGrantsWorker':
+    'The Site Manager grants the Contractor Zone and approves Site assignments. The assigned Contractor Representative grants individual Worker access below.',
+  'zoneAccessWorkflow.reselectGrant':
+    'Select an approved assignment and Contractor permission for this Worker and Zone, with matching validity dates.',
   'zoneAccessWorkflow.guideTitle': 'Face enrollment vs. Zone permission',
   'zoneAccessWorkflow.guideBody':
     'Face enrollment and consent identify a worker only when confirmed; they never grant Restricted Zone access. Effective entry requires an approved Site assignment, an active Contractor Zone permission, and a bounded Worker or Team Zone permission evaluated by Backend.',
@@ -62,6 +71,15 @@ export const ZONE_PERMISSIONS_EN = {
 } as const;
 
 export const ZONE_PERMISSIONS_VI: Record<keyof typeof ZONE_PERMISSIONS_EN, string> = {
+  'zoneAccessWorkflow.onlyEnrolled': 'Chỉ công nhân có đăng ký khuôn mặt đang hoạt động',
+  'zoneAccessWorkflow.faceEnrollmentOnly':
+    'Đã đăng ký mặt không đồng nghĩa đã nhận diện hay có quyền. Cần duy trì đồng ý dùng mặt cho Safety/Zone và thời hạn quyền của công nhân.',
+  'zoneAccessWorkflow.noEnrolled':
+    'Chưa có hồ sơ mặt đang hoạt động trong phạm vi công trường này. Đăng ký mặt trước hoặc tắt bộ lọc để quản lý phân công.',
+  'zoneAccessWorkflow.representativeGrantsWorker':
+    'Quản lý công trường cấp quyền khu vực cho nhà thầu và duyệt phân công. Đại diện nhà thầu phụ trách cấp quyền cho từng công nhân ở form dưới.',
+  'zoneAccessWorkflow.reselectGrant':
+    'Chọn lại phân công đã duyệt và quyền nhà thầu đúng công nhân, khu vực và thời hạn.',
   'zoneAccessWorkflow.guideTitle': 'Đăng ký khuôn mặt và phân quyền khu vực',
   'zoneAccessWorkflow.guideBody':
     'Đăng ký khuôn mặt và xác nhận đồng ý chỉ phục vụ nhận diện công nhân khi có đồng ý, không tự động cấp quyền vào khu vực hạn chế. Quyền vào khu vực hiệu lực yêu cầu phân công công trường đã duyệt, quyền khu vực nhà thầu còn hiệu lực và quyền khu vực công nhân hoặc tổ đội do hệ thống đối chiếu.',

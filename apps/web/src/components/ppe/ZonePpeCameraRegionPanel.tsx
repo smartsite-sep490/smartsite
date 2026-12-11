@@ -11,6 +11,7 @@ import {
 import { CameraRegionList } from './CameraRegionList';
 import { CameraRegionReferenceStatusCard } from './CameraRegionReferenceControls';
 import { CameraRegionSelectionControls } from './CameraRegionSelectionControls';
+import { CameraZonePolicyPanel } from './CameraZonePolicyPanel';
 import { regionPolygonEditorCatalog } from './region-polygon-editor-catalog';
 import { useZonePpeCameraRegionPanel } from './useZonePpeCameraRegionPanel';
 import { ZonePpeCameraRegionDrawer } from './ZonePpeCameraRegionDrawer';
@@ -55,7 +56,6 @@ function ZonePpeCameraRegionPanelContent(
     sessionScope,
     credentialId,
     siteId,
-    zones,
     tourUserId,
     onDraftStateChange,
     onClose,
@@ -63,6 +63,7 @@ function ZonePpeCameraRegionPanelContent(
   } = props;
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const panel = useZonePpeCameraRegionPanel(props);
+  const zones = panel.zones;
   const [drawerDraft, setDrawerDraft] = useState({ dirty: false, saving: false });
   const [pendingScopeSwitch, setPendingScopeSwitch] = useState<
     { kind: 'zone'; id: string } | { kind: 'camera'; id: string } | null
@@ -217,6 +218,16 @@ function ZonePpeCameraRegionPanelContent(
           if (panel.camerasInfiniteQuery.isFetching) return;
           void panel.camerasInfiniteQuery.fetchNextPage({ cancelRefetch: false });
         }}
+      />
+
+      <CameraZonePolicyPanel
+        key={`${siteId}:${panel.selectedZoneId}`}
+        client={panel.client}
+        token={token}
+        siteId={siteId}
+        zone={panel.selectedZone}
+        disabled={drawerDraft.saving || drawerDraft.dirty}
+        onSaved={panel.handleZoneSaved}
       />
 
       {pendingScopeSwitch && panel.isCurrentScopeActive && drawerDraft.dirty && (
