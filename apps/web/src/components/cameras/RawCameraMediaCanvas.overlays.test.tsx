@@ -166,6 +166,28 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     const { rerender } = render(draw(tracked));
     expect(ctx.strokeRect.mock.calls.some(([x]) => x === 198)).toBe(true);
     expect(ctx.strokeRect.mock.calls.some(([x]) => x === 512)).toBe(false);
+    const bare: AlignedLiveOverlayPayload = {
+      ...tracked,
+      modelObjects: {
+        ...tracked.modelObjects!,
+        detections: [{ ...glove, classId: 6, className: 'NO-Gloves' }],
+      },
+      detections: [
+        {
+          ...person,
+          ppeStatus: { ...person.ppeStatus, GLOVES: 'MISSING' },
+          confirmedMissingItems: ['GLOVES'],
+        },
+      ],
+    };
+    ctx.fillText.mockClear();
+    rerender(draw(bare));
+    expect(ctx.fillText.mock.calls.some(([label]) => label === 'Bare hand 81%')).toBe(true);
+    ctx.fillText.mockClear();
+    rerender(
+      draw({ ...bare, detections: [{ ...bare.detections[0]!, confirmedMissingItems: [] }] }),
+    );
+    expect(ctx.fillText.mock.calls.some(([label]) => label === 'Bare hand 81%')).toBe(false);
     for (const next of [
       { ...tracked, detections: overlay.detections },
       { ...tracked, sequenceNumber: '43' },

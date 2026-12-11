@@ -206,10 +206,10 @@ export function RawCameraMediaCanvas({
         : null,
     [isPreliminaryOverlay, alignedOverlay, showModelObjects, isZoneMode, filterClasses],
   );
-  const trackedObjects = useMemo(() => {
+  const matchedObjects = useMemo(() => {
     const objects = alignedOverlay?.modelObjects;
     if (!objects || isZoneMode || isPreliminaryOverlay) return null;
-    if (showModelObjects) return objects;
+
     if (
       alignedOverlay.syncPrecision !== 'EXACT' ||
       frame?.sequenceNumber !== alignedOverlay.sequenceNumber ||
@@ -221,33 +221,52 @@ export function RawCameraMediaCanvas({
       ...objects,
       detections: objects.detections.filter(({ className, boundingBox }) => {
         const item = className === 'Gloves' ? 'GLOVES' : className === 'Goggles' ? 'GOGGLES' : null;
-        if (!item) return false;
+        if (!item && className !== 'NO-Gloves') return false;
         const x = (boundingBox.x1 + boundingBox.x2) / 2;
         const y = (boundingBox.y1 + boundingBox.y2) / 2;
         const owners = alignedOverlay.detections.filter(
           ({ boundingBox: b }) => b && x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2,
         );
-        return owners.length === 1 && owners[0]?.ppeStatus?.[item] === 'PRESENT';
+        const owner = owners[0];
+        if (owners.length !== 1 || !owner) return false;
+        if (!item)
+          return (
+            owner.ppeStatus.GLOVES === 'MISSING' && owner.confirmedMissingItems?.includes('GLOVES')
+          );
+        return owner.ppeStatus[item] === 'PRESENT';
       }),
     };
-  }, [
-    alignedOverlay,
-    isZoneMode,
-    isPreliminaryOverlay,
-    showModelObjects,
-    frame?.sequenceNumber,
-    frame?.capturedAt,
-  ]);
+  }, [alignedOverlay, isZoneMode, isPreliminaryOverlay, frame?.sequenceNumber, frame?.capturedAt]);
+  const trackedObjects =
+    showModelObjects && !isZoneMode && !isPreliminaryOverlay
+      ? alignedOverlay?.modelObjects
+      : matchedObjects;
+  const bareHands = useMemo(
+    () =>
+      matchedObjects && (!filterClasses?.length || filterClasses.includes('Gloves'))
+        ? {
+            ...matchedObjects,
+            detections: matchedObjects.detections.filter(
+              (o) => o.classId === 6 && o.className === 'NO-Gloves',
+            ),
+          }
+        : null,
+    [matchedObjects, filterClasses],
+  );
   const accessibleModelObjects = useMemo(() => {
     if (!isOverlayRenderable) return [];
-    return filterModelObjectDetections(preliminaryObjects ?? trackedObjects, {
+    const labels = filterModelObjectDetections(preliminaryObjects ?? trackedObjects, {
       filterClasses: isPreliminaryOverlay ? undefined : filterClasses,
       supplementalPositiveOnly: !isPreliminaryOverlay,
     }).map(
       (obj) =>
         `${formatModelObjectLabel(obj, language, !isPreliminaryOverlay)} (${Math.round(obj.confidence * 100)}%).`,
     );
+    return labels.concat(
+      (bareHands?.detections ?? []).map((o) => formatModelObjectLabel(o, language, false)),
+    );
   }, [
+    bareHands,
     isOverlayRenderable,
     trackedObjects,
     filterClasses,
@@ -304,6 +323,13 @@ export function RawCameraMediaCanvas({
                 canvasHeight: targetHeight,
                 locale: language,
               });
+              if (bareHands)
+                paintModelObjectOverlays(context, bareHands, {
+                  canvasWidth: targetWidth,
+                  canvasHeight: targetHeight,
+                  locale: language,
+                  supplementalPositiveOnly: false,
+                });
               if (trackedObjects) {
                 paintModelObjectOverlays(context, trackedObjects, {
                   canvasWidth: targetWidth,
@@ -331,6 +357,7 @@ export function RawCameraMediaCanvas({
     alignedOverlay,
     isOverlayRenderable,
     observationMode,
+    bareHands,
     trackedObjects,
     filterClasses,
     language,
