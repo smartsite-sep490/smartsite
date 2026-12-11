@@ -44,7 +44,7 @@ registerFeatureCatalog({
     'focus.unavailable': 'This source is unavailable.',
     'focus.retry': 'Retry',
     'focus.paused': 'Camera media is disabled while AI work is paused.',
-    'focus.supplementalObjects.label': 'Show PPE objects',
+    'focus.supplementalObjects.label': 'Show all PPE objects',
     'focus.supplementalObjects.title':
       'Show detected PPE object boxes (observation only; not a violation, compliance, or anchorage confirmation)',
   },
@@ -58,7 +58,7 @@ registerFeatureCatalog({
     'focus.unavailable': 'Nguồn này chưa khả dụng.',
     'focus.retry': 'Thử lại',
     'focus.paused': 'Đang tạm dừng tác vụ AI; xem camera đã tắt.',
-    'focus.supplementalObjects.label': 'Hiện vật thể PPE',
+    'focus.supplementalObjects.label': 'Hiện mọi vật thể PPE',
     'focus.supplementalObjects.title':
       'Hiển thị khung vật thể PPE phát hiện được (chỉ quan sát vật thể; không phải vi phạm hay xác nhận đeo/móc đúng)',
   },
@@ -161,7 +161,7 @@ export function FocusedCameraMedia({
   );
   const [zonesErrorStatus, setZonesErrorStatus] = useState<number | null>(null);
   const [mode, setMode] = useState<'live' | 'ai'>('live');
-  const [internalShowModelObjects, setInternalShowModelObjects] = useState(true);
+  const [internalShowModelObjects, setInternalShowModelObjects] = useState(false);
   const effectiveShowModelObjects = showModelObjects ?? internalShowModelObjects;
   const handleToggleModelObjects =
     onToggleModelObjects ?? (() => setInternalShowModelObjects((prev) => !prev));

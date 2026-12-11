@@ -631,7 +631,7 @@ it('uses native local srcObject ONLY as a labeled fallback while waiting/no AI, 
   expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(true);
 });
 
-it('defaults supplemental PPE object toggle ON for both Live and AI snapshot, draws ONLY positive IDs 5/7/9/11/13/14, keeps Person count strictly from tracked subjects, blocks stale/foreign modelObjects, and stays off in Zone mode', () => {
+it('requires opt-in to supplemental PPE objects for both Live and AI snapshot, draws ONLY positive IDs 5/7/9/11/13/14, keeps Person count strictly from tracked subjects, blocks stale/foreign modelObjects, and stays off in Zone mode', () => {
   rawCanvasMock.useReal = true;
   scopedCanvasMock.props.mockReset();
   const context = mockCanvasContext();
@@ -750,8 +750,11 @@ it('defaults supplemental PPE object toggle ON for both Live and AI snapshot, dr
 
   const view = render(<FocusedCameraMedia {...props} />);
   const toggle = screen.getByTestId('focused-supplemental-objects-toggle');
+  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  expect(context.fillText.mock.calls.map((c) => String(c[0]))).not.toContain('Mask 82%');
+  fireEvent.click(toggle);
   expect(toggle.getAttribute('aria-pressed')).toBe('true');
-  expect(toggle.textContent).toContain('Show PPE objects');
+  expect(toggle.textContent).toContain('Show all PPE objects');
   expect(toggle.getAttribute('title')).toMatch(/observation only/i);
 
   // Person count stays 0 despite 5 raw modelObjects (including raw Person/Mask/Harness/Hook)

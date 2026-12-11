@@ -5,8 +5,22 @@ import type { CameraPresentationOverlay } from '../cameras/matchedCameraPresenta
 import { formatItemName } from '../cameras/overlayLayoutUtils';
 import { updateSeen, type Seen } from './recentPpeState';
 
+import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
+import { SAFETY_NAMESPACE } from '../../i18n/runtime';
+registerFeatureCatalog({
+  en: {
+    'focus.recent.missing': 'Recently missing',
+    'focus.recent.pending': 'Checking',
+    'focus.recent.present': 'Recently seen',
+  },
+  vi: {
+    'focus.recent.missing': 'Vừa ghi nhận thiếu',
+    'focus.recent.pending': 'Đang kiểm tra',
+    'focus.recent.present': 'Vừa thấy',
+  },
+});
 export function RecentPpe({ packet }: { packet: CameraPresentationOverlay }) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation(SAFETY_NAMESPACE);
   const vi = i18n.language.startsWith('vi');
   const [seen, setSeen] = useState<Seen>({});
   useEffect(() => {
@@ -57,19 +71,19 @@ export function RecentPpe({ packet }: { packet: CameraPresentationOverlay }) {
             {missing && (
               <strong className="text-orange-300">
                 {' '}
-                · {vi ? 'Vừa ghi nhận thiếu' : 'Recently missing'} {missing}
+                · {t('focus.recent.missing')} {missing}
               </strong>
             )}
             {pending && (
               <span>
                 {' '}
-                · {vi ? 'Đang kiểm tra' : 'Checking'} {pending}
+                · {t('focus.recent.pending')} {pending}
               </span>
             )}
             {present && (
               <span>
                 {' '}
-                · {vi ? 'Vừa thấy' : 'Recently seen'} {present}
+                · {t('focus.recent.present')} {present}
               </span>
             )}
           </span>
