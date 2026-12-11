@@ -763,9 +763,9 @@ it('requires opt-in to supplemental PPE objects for both Live and AI snapshot, d
   // Person count stays 0 despite 5 raw modelObjects (including raw Person/Mask/Harness/Hook)
   expect(screen.getByTestId('focused-people-state').textContent).toContain('No Person detections');
 
-  // Live canvas paints ONLY positive Mask/Harness/Hook and excludes Person/NO-Mask
+  // Live canvas paints Harness/Hook without an untracked mask and excludes Person/NO-Mask
   const liveTexts = context.fillText.mock.calls.map((c) => String(c[0]));
-  expect(liveTexts).toContain('Mask 82%');
+  expect(liveTexts).not.toContain('Mask 82%');
   expect(liveTexts).toContain('Full-body harness 67%');
   expect(liveTexts).toContain('Lanyard hook 88%');
   expect(liveTexts.some((t) => t.includes('Person'))).toBe(false);
