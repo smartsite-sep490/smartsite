@@ -3540,7 +3540,7 @@ export class SmartSiteManagementClient {
       token,
       undefined,
       undefined,
-      { ...options, timeoutMs: options?.timeoutMs ?? 3000 },
+      { ...options, timeoutMs: options?.timeoutMs ?? 8000 },
       { cache: 'no-store', redirect: 'error' },
       MAX_CONFIGURATION_IMAGE_RESPONSE_BYTES,
     );
@@ -3559,7 +3559,8 @@ export class SmartSiteManagementClient {
       token,
       undefined,
       undefined,
-      { ...options, timeoutMs: options?.timeoutMs ?? 3000 },
+      // Cloud authoring also performs scoped authorization and persists a reference.
+      { ...options, timeoutMs: options?.timeoutMs ?? 8000 },
       { cache: 'no-store', redirect: 'error' },
       MAX_CONFIGURATION_REFERENCE_RESPONSE_BYTES,
     );

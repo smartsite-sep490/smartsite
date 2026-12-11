@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "95aa17d292e5f37c404e7d09289b72af9f021895",
+  "releaseCommit": "bb125b1af5aba73c1c6165a40960b477651d262f",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -547,7 +547,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-configuration-image.service.ts",
-      "sha256": "64963e746eecb09394772d23d6fa65c5fb8af254a124e5bbb57c04c760171749"
+      "sha256": "dba8c5b9f14f2435ce9f009e7bef9a57068cb4de539cd81981873e3dd2c13ad4"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-configuration-image.transport.ts",
@@ -2301,7 +2301,7 @@
     },
     {
       "path": "modules/cameras/camera-configuration-image.service.js",
-      "sha256": "ba758481fabb8cd3ec20eccfcb921db3a9fe6c5fda3f524066ae5d684cab5767"
+      "sha256": "2eead4bbd5dea5795e6c4fd8d224a6026a990b71613555d2473e22454610d0fb"
     },
     {
       "path": "modules/cameras/camera-configuration-image.transport.js",
@@ -5655,6 +5655,31 @@
         "cameraActivationApproved": true,
         "conditionalActivation": "Only after exact-head CI and Linux package checks, fresh restored backup, canonical epoch tooling and retained rollback; non-commercial Face demo only; AI169 YuNet remains inactive"
       }
+    },
+    "configurationImageDeadlineReview": {
+      "sourceCommit": "bb125b1af5aba73c1c6165a40960b477651d262f",
+      "changes": [
+        {
+          "path": "apps/backend/src/modules/cameras/camera-configuration-image.service.ts",
+          "before": "64963e746eecb09394772d23d6fa65c5fb8af254a124e5bbb57c04c760171749",
+          "after": "dba8c5b9f14f2435ce9f009e7bef9a57068cb4de539cd81981873e3dd2c13ad4"
+        },
+        {
+          "path": "modules/cameras/camera-configuration-image.service.js",
+          "before": "ba758481fabb8cd3ec20eccfcb921db3a9fe6c5fda3f524066ae5d684cab5767",
+          "after": "2eead4bbd5dea5795e6c4fd8d224a6026a990b71613555d2473e22454610d0fb"
+        }
+      ],
+      "independentReview": "reference_503_root_review: no must-fix",
+      "validation": {
+        "focusedBackendPassed": 16,
+        "apiClientPassed": 373,
+        "regressionFailedBeforeFix": true
+      },
+      "writerBodiesAndRowsUnchanged": true,
+      "sourceRegistryUnchanged": true,
+      "operationalAcceptance": false,
+      "boundary": "Source qualification only. Keep authentication, source/session/revision checks and 2s image freshness. Requires exact-head CI and controlled deployment before live acceptance."
     }
   }
 }
