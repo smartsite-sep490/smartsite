@@ -43,7 +43,7 @@ registerFeatureCatalog({
     'monitor.loaded': '{loaded} loaded / {total} reported',
     'monitor.hint':
       'Choose a Site, then select or enlarge a camera. Saved findings are reviewed in safety records.',
-    'monitor.supplementalObjects.label': 'Show PPE objects',
+    'monitor.supplementalObjects.label': 'Show all PPE objects',
     'monitor.supplementalObjects.title':
       'Show detected PPE object boxes (observation only; not a violation, compliance, or anchorage confirmation)',
   },
@@ -72,7 +72,7 @@ registerFeatureCatalog({
     'monitor.loaded': 'Đã tải {loaded} / tổng báo về {total}',
     'monitor.hint':
       'Chọn công trường rồi chọn hoặc phóng to camera. Xem các phát hiện đã lưu tại hồ sơ an toàn.',
-    'monitor.supplementalObjects.label': 'Hiện vật thể PPE',
+    'monitor.supplementalObjects.label': 'Hiện mọi vật thể PPE',
     'monitor.supplementalObjects.title':
       'Hiển thị khung vật thể PPE phát hiện được (chỉ quan sát vật thể; không phải vi phạm hay xác nhận đeo/móc đúng)',
   },
@@ -547,7 +547,7 @@ function CameraScope({
     [scope, site.id, updateScopeState],
   );
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [showSupplementalObjects, setShowSupplementalObjects] = useState(true);
+  const [showSupplementalObjects, setShowSupplementalObjects] = useState(false);
   const toggleSupplementalObjects = useCallback(
     () => setShowSupplementalObjects((prev) => !prev),
     [],

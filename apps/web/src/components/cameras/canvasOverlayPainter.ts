@@ -65,6 +65,7 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
   detections: readonly T[],
   mode: 'ppe' | 'zone',
   options: {
+    compactTrack?: boolean;
     canvasWidth: number;
     canvasHeight: number;
     locale: OverlayLabelLocale;
@@ -81,6 +82,7 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
     badgeHeight: 18,
     paddingX: 6,
     margin: 4,
+    compactTrack: options.compactTrack,
     locale: options.locale,
   });
 

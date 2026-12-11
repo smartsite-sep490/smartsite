@@ -23,6 +23,7 @@ import { IconShield } from '../icons';
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { CameraObservationZones } from './CameraObservationZones';
+import { RecentPpe } from './RecentPpe';
 import { useFourSourceWallTranslate } from './four-source-wall-catalog';
 import type { ScopedWallSnapshot } from './FourSourceWall';
 import {
@@ -43,7 +44,7 @@ registerFeatureCatalog({
     'focus.unavailable': 'This source is unavailable.',
     'focus.retry': 'Retry',
     'focus.paused': 'Camera media is disabled while AI work is paused.',
-    'focus.supplementalObjects.label': 'Show PPE objects',
+    'focus.supplementalObjects.label': 'Show all PPE objects',
     'focus.supplementalObjects.title':
       'Show detected PPE object boxes (observation only; not a violation, compliance, or anchorage confirmation)',
   },
@@ -57,7 +58,7 @@ registerFeatureCatalog({
     'focus.unavailable': 'Nguồn này chưa khả dụng.',
     'focus.retry': 'Thử lại',
     'focus.paused': 'Đang tạm dừng tác vụ AI; xem camera đã tắt.',
-    'focus.supplementalObjects.label': 'Hiện vật thể PPE',
+    'focus.supplementalObjects.label': 'Hiện mọi vật thể PPE',
     'focus.supplementalObjects.title':
       'Hiển thị khung vật thể PPE phát hiện được (chỉ quan sát vật thể; không phải vi phạm hay xác nhận đeo/móc đúng)',
   },
@@ -160,7 +161,7 @@ export function FocusedCameraMedia({
   );
   const [zonesErrorStatus, setZonesErrorStatus] = useState<number | null>(null);
   const [mode, setMode] = useState<'live' | 'ai'>('live');
-  const [internalShowModelObjects, setInternalShowModelObjects] = useState(true);
+  const [internalShowModelObjects, setInternalShowModelObjects] = useState(false);
   const effectiveShowModelObjects = showModelObjects ?? internalShowModelObjects;
   const handleToggleModelObjects =
     onToggleModelObjects ?? (() => setInternalShowModelObjects((prev) => !prev));
@@ -289,6 +290,19 @@ export function FocusedCameraMedia({
     !rawHasAiMultiplexed &&
     !isPresentationLatched,
   );
+  const recentPacket =
+    observationMode === 'ppe' &&
+    mode === 'live' &&
+    !aiPaused &&
+    !denied &&
+    !showLocalFallback &&
+    raw.status === 'LIVE' &&
+    raw.trackedOverlayMetadata &&
+    raw.trackedOverlayMetadata.cameraExternalId === camera.externalId &&
+    raw.trackedOverlayMetadata.sessionId === raw.frame?.sessionId &&
+    raw.trackedOverlayMetadata.overlayStage === 'TRACKED_ANALYSIS'
+      ? raw.trackedOverlayMetadata
+      : null;
   const hasVisibleAlignedLiveOverlay = hasAlignedLiveOverlay && !showLocalFallback;
   const pending =
     mode === 'ai'
@@ -679,6 +693,9 @@ export function FocusedCameraMedia({
               frame={displayLiveFrame}
               staticGeometry={overlayAlignment.staticGeometry}
               alignedOverlay={hasVisibleAlignedLiveOverlay ? overlayAlignment.overlay : null}
+              compactTrack={Boolean(
+                recentPacket && recentPacket.sessionId === displayLiveFrame?.sessionId,
+              )}
               overlayStatus={overlayAlignment.status}
               observationMode={observationMode}
               showModelObjects={showSupplementalObjectsOverlay}
@@ -719,6 +736,12 @@ export function FocusedCameraMedia({
         )}
       </div>
 
+      {recentPacket && (
+        <RecentPpe
+          key={JSON.stringify([camera.id, recentPacket.sessionId])}
+          packet={recentPacket}
+        />
+      )}
       <div
         data-testid="focused-telemetry-strip"
         className="flex min-w-0 flex-wrap items-start sm:items-center justify-between gap-x-4 gap-y-2 border-t border-white/10 bg-slate-950/95 px-3.5 sm:px-4 py-2 text-sm text-slate-200"

@@ -405,16 +405,18 @@ it('moving from toolbar into Focus reaches the viewer and returning reaches the 
   await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('monitor-grid-btn')));
 });
 
-it('defaults supplemental PPE object overlays to ON and keeps toggle state synchronized between Focus and Grid without duplicating toggles', async () => {
+it('defaults supplemental PPE object overlays to OFF and keeps toggle state synchronized between Focus and Grid without duplicating toggles', async () => {
   const second = { ...camera, id: '55555555-5555-4555-8555-555555555555', name: 'Second' };
   state.cameras.mockResolvedValue({ items: [camera, second], total: 2 });
 
   render(<PpeMonitorWorkspace apiUrl="https://backend.example" session={session()} />, { wrapper });
 
-  // Grid mode: toolbar toggle present and default ON, wall receives showModelObjects=true
+  // Grid mode: toolbar toggle present and default OFF until explicitly enabled
   const wall = await screen.findByTestId('wall');
-  expect(wall.getAttribute('data-show-model-objects')).toBe('true');
+  expect(wall.getAttribute('data-show-model-objects')).toBe('false');
   const gridToggle = screen.getByTestId('monitor-supplemental-objects-toggle');
+  expect(gridToggle.getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(gridToggle);
   expect(gridToggle.getAttribute('aria-pressed')).toBe('true');
 
   // Toggle OFF in Grid -> wall receives showModelObjects=false

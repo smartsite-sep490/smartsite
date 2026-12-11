@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { updateSeen } from './recentPpeState';
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -68,6 +69,52 @@ const ZONE_POLYGONS = [
     ] as [number, number][],
   },
 ];
+
+it('requires sustained vest evidence, bridges brief gaps and clears on missing or track change', () => {
+  const frame = sampleOverlayMetadata();
+  const person = frame.detections[0]!;
+  function packet(ms: number, status: 'PRESENT' | 'UNKNOWN' | 'MISSING', trackId = 1) {
+    return {
+      ...frame,
+      overlayStage: 'TRACKED_ANALYSIS' as const,
+      capturedAt: new Date(ms).toISOString(),
+      detections: [
+        {
+          ...person,
+          confirmedMissingItems: [],
+          active: false,
+          trackId,
+          ppeStatus: { ...person.ppeStatus, SAFETY_VEST: status },
+        },
+      ],
+    };
+  }
+  const missing = packet(0, 'MISSING');
+  const confirmed = updateSeen(
+    {},
+    {
+      ...missing,
+      detections: [
+        { ...missing.detections[0]!, active: true, confirmedMissingItems: ['SAFETY_VEST'] },
+      ],
+    },
+    0,
+  );
+  expect(confirmed['1/SAFETY_VEST']?.missing).toBe(true);
+  expect(updateSeen(confirmed, packet(800, 'UNKNOWN'), 800)).toEqual(confirmed);
+  expect(updateSeen(confirmed, packet(800, 'PRESENT'), 800)['1/SAFETY_VEST']?.confirmed).toBe(
+    false,
+  );
+  expect(updateSeen(confirmed, packet(1200, 'UNKNOWN'), 1200)).toEqual({});
+  const first = updateSeen({}, packet(0, 'PRESENT'), 0);
+  expect(first['1/SAFETY_VEST']?.confirmed).toBe(false);
+  const held = updateSeen(first, packet(350, 'PRESENT'), 350);
+  expect(held['1/SAFETY_VEST']?.confirmed).toBe(true);
+  expect(updateSeen(held, packet(550, 'UNKNOWN'), 550)).toEqual(held);
+  expect(updateSeen(held, packet(550, 'MISSING'), 550)).toEqual({});
+  expect(updateSeen(held, packet(550, 'UNKNOWN', 2), 550)).toEqual({});
+  expect(updateSeen(held, packet(1550, 'UNKNOWN'), 1550)).toEqual({});
+});
 
 function sampleOverlayMetadata(
   overrides: Partial<CameraOverlayMetadataFrame> = {},
@@ -587,7 +634,7 @@ it('uses native local srcObject ONLY as a labeled fallback while waiting/no AI, 
   expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(true);
 });
 
-it('defaults supplemental PPE object toggle ON for both Live and AI snapshot, draws ONLY positive IDs 5/7/9/11/13/14, keeps Person count strictly from tracked subjects, blocks stale/foreign modelObjects, and stays off in Zone mode', () => {
+it('requires opt-in to supplemental PPE objects for both Live and AI snapshot, draws ONLY positive IDs 5/7/9/11/13/14, keeps Person count strictly from tracked subjects, blocks stale/foreign modelObjects, and stays off in Zone mode', () => {
   rawCanvasMock.useReal = true;
   scopedCanvasMock.props.mockReset();
   const context = mockCanvasContext();
@@ -706,8 +753,11 @@ it('defaults supplemental PPE object toggle ON for both Live and AI snapshot, dr
 
   const view = render(<FocusedCameraMedia {...props} />);
   const toggle = screen.getByTestId('focused-supplemental-objects-toggle');
+  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  expect(context.fillText.mock.calls.map((c) => String(c[0]))).not.toContain('Mask 82%');
+  fireEvent.click(toggle);
   expect(toggle.getAttribute('aria-pressed')).toBe('true');
-  expect(toggle.textContent).toContain('Show PPE objects');
+  expect(toggle.textContent).toContain('Show all PPE objects');
   expect(toggle.getAttribute('title')).toMatch(/observation only/i);
 
   // Person count stays 0 despite 5 raw modelObjects (including raw Person/Mask/Harness/Hook)

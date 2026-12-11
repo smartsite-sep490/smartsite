@@ -42,6 +42,7 @@ export interface RawCameraMediaCanvasProps {
   alignedOverlay?: AlignedLiveOverlayPayload | null;
   overlayStatus?: LiveOverlayAlignmentReason;
   observationMode?: 'ppe' | 'zone';
+  compactTrack?: boolean;
   showModelObjects?: boolean;
   filterClasses?: readonly string[];
   width?: number;
@@ -70,6 +71,7 @@ export function RawCameraMediaCanvas({
   alignedOverlay = null,
   overlayStatus,
   observationMode,
+  compactTrack = false,
   showModelObjects = false,
   filterClasses,
   width = 640,
@@ -274,6 +276,7 @@ export function RawCameraMediaCanvas({
               });
             } else {
               paintDetectionOverlays(context, alignedOverlay.detections, 'ppe', {
+                compactTrack,
                 canvasWidth: targetWidth,
                 canvasHeight: targetHeight,
                 locale: language,
@@ -298,6 +301,7 @@ export function RawCameraMediaCanvas({
     }
   }, [
     image,
+    compactTrack,
     width,
     height,
     validatedPolygons,
