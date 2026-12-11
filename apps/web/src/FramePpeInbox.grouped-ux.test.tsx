@@ -666,13 +666,13 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
 
     const row1 = await screen.findByTestId('frame-subject-row-1');
     expect(await within(row1).findByTestId('frame-subject-findings-1')).toBeTruthy();
-    expect(row1.textContent).toContain('Entry prohibited by zone policy');
+    expect(row1.textContent).toContain('Entry is prohibited for everyone.');
     expect(row1.textContent).toContain('No active zone authorization recorded');
 
     fireEvent.click(screen.getByRole('button', { name: 'Person 2' }));
     const row2 = await screen.findByTestId('frame-subject-row-2');
     const errorBox = await within(row2).findByTestId('frame-subject-findings-error-2');
-    expect(errorBox.textContent).toContain('Could not load PPE findings for this person.');
+    expect(errorBox.textContent).toContain('Could not load findings for this person.');
     expect(within(errorBox).getByRole('button', { name: 'Retry' })).toBeTruthy();
     failPerson2 = false;
     fireEvent.click(within(errorBox).getByRole('button', { name: 'Retry' }));
@@ -702,7 +702,7 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
     expect(row3.textContent).toContain('Dịch vụ kiểm tra phân quyền tạm thời không khả dụng');
     fireEvent.click(screen.getByRole('button', { name: 'Người 1' }));
     const firstPersonInVietnamese = await screen.findByTestId('frame-subject-row-1');
-    expect(firstPersonInVietnamese.textContent).toContain('Khu vực cấm vào theo chính sách vùng');
+    expect(firstPersonInVietnamese.textContent).toContain('Khu vực cấm tất cả mọi người.');
     expect(firstPersonInVietnamese.textContent).toContain(
       'Không có quyền vào vùng hạn chế tại thời điểm ghi nhận',
     );

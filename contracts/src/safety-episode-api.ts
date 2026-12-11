@@ -153,6 +153,8 @@ export interface SafetyFrameInboxPage {
       zoneEntries: Array<{
         requestId: string;
         zoneId: string;
+        /** Current display name, resolved within the same Site; older servers may omit it. */
+        zoneName?: string | null;
         status: 'PENDING' | 'ALLOWED' | 'DENIED' | 'UNAVAILABLE';
         reasonCode: string | null;
         provenance: string | null;
@@ -322,6 +324,7 @@ export function parseSafetyFrameInboxPage(value: unknown): SafetyFrameInboxPage 
             !object(zone) ||
             !id(zone.requestId) ||
             !id(zone.zoneId) ||
+            (zone.zoneName !== undefined && zone.zoneName !== null && !text(zone.zoneName)) ||
             requests.has(zone.requestId) ||
             (zone.laterFrame !== undefined && typeof zone.laterFrame !== 'boolean') ||
             !['PENDING', 'ALLOWED', 'DENIED', 'UNAVAILABLE'].includes(String(zone.status)) ||

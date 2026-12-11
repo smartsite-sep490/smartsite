@@ -620,6 +620,105 @@ test('frame inbox groups three flagged people among ten and six PPE findings, wi
   assert.equal((await fetch(endpoint)).status, 401);
 });
 
+test('frame inbox returns the same-site area name while preserving pending access assessment', async () => {
+  const f = await fixture();
+  const [anchor] = await db.query('SELECT camera_id FROM safety_episode WHERE id=$1', [
+    f.episodes[0],
+  ]);
+  const eventId = randomUUID(),
+    episodeId = randomUUID(),
+    streamId = randomUUID();
+  const zoneId = randomUUID(),
+    regionId = randomUUID(),
+    requestId = randomUUID();
+  const capturedAt = '2026-12-11T08:25:45.000Z';
+  const raw = {
+    schemaVersion: '1.0.0',
+    eventId,
+    cameraExternalId: anchor.camera_id,
+    streamSessionId: streamId,
+    capturedAt,
+    frameDimensions: { width: 640, height: 480 },
+    observations: [
+      {
+        type: 'PERSON',
+        trackId: 7,
+        boundingBox: {
+          x1: 0.1,
+          y1: 0.1,
+          x2: 0.9,
+          y2: 0.9,
+          coordinateSpace: 'NORMALIZED_0_1',
+        },
+      },
+      { type: 'ZONE_ENTRY', trackId: 7, regionId, geometryVersion: 1 },
+    ],
+    evidence: [],
+  };
+  const hash = computeCanonicalPayloadHash(raw);
+  await db.query(
+    "INSERT INTO zone(id,site_id,code,name,type,restriction_policy) VALUES($1::uuid,$2,$1::text,'Khu kiểm tra PPE M01','STANDARD','NONE')",
+    [zoneId, f.sites[0]],
+  );
+  await db.query(
+    `INSERT INTO ai_observation_event(event_id,payload_hash,camera_external_id,resolved_camera_id,stream_session_id,captured_at,raw_payload,processing_status)
+     VALUES($1,$2,$3::text,$3::uuid,$4,$5,$6::jsonb,'PROCESSED')`,
+    [eventId, hash, anchor.camera_id, streamId, capturedAt, JSON.stringify(raw)],
+  );
+  await db.query(
+    `INSERT INTO safety_episode(id,site_id,camera_id,event_id,person_observation_index,payload_hash,first_observed_at,last_observed_at)
+     VALUES($1,$2,$3,$4,0,$5,$6,$6)`,
+    [episodeId, f.sites[0], anchor.camera_id, eventId, hash, capturedAt],
+  );
+  await db.query(
+    `INSERT INTO safety_alert(id,site_id,episode_id,alert_type,candidate_subtype,grouping_key,first_detected_at,last_detected_at)
+     VALUES($1::uuid,$2,$3,'PPE_VIOLATION','PPE_HARD_HAT_MISSING',$1::text,$4,$4)`,
+    [randomUUID(), f.sites[0], episodeId, capturedAt],
+  );
+  await db.query(
+    'INSERT INTO safety_episode_recipient(id,episode_id,site_id,recipient_user_id) VALUES($1,$2,$3,$4)',
+    [randomUUID(), episodeId, f.sites[0], f.user],
+  );
+  await db.query(
+    `INSERT INTO zone_entry_assessment_request(request_id,event_id,payload_hash,person_observation_index,zone_observation_index,
+     subject_binding_status,track_id,site_id,camera_id,camera_external_id,stream_session_id,region_id,geometry_version,zone_id,
+     captured_at,requested_purpose,request_revision,binding_hash)
+     VALUES($1,$2,$3,0,1,'BOUND',7,$4,$5::uuid,$5::text,$6,$7,1,$8,$9,'INITIAL_OBSERVATION_ASSESSMENT',1,$10)`,
+    [
+      requestId,
+      eventId,
+      hash,
+      f.sites[0],
+      anchor.camera_id,
+      streamId,
+      regionId,
+      zoneId,
+      capturedAt,
+      'b'.repeat(64),
+    ],
+  );
+  const query = { siteId: f.sites[0], frameKey: `event:${eventId}` };
+  const result = await inbox.listFrames(f.request(), query);
+  assert.equal(result.items.length, 1);
+  const item = result.items[0]!;
+  assert.ok('cases' in item);
+  assert.deepEqual(item.cases[0]!.zoneEntries, [
+    {
+      requestId,
+      zoneId,
+      zoneName: 'Khu kiểm tra PPE M01',
+      status: 'PENDING',
+      reasonCode: null,
+      provenance: null,
+      laterFrame: false,
+    },
+  ]);
+  await assert.rejects(
+    inbox.listFrames(f.request(), { ...query, siteId: f.sites[2] }),
+    status(403),
+  );
+});
+
 const status =
   (expected: number) =>
   (error: unknown): boolean =>

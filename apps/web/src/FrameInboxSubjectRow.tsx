@@ -168,6 +168,42 @@ export function FrameInboxSubjectRow({
   if (inbox) caseParams.set('alertStatus', inbox.status);
   if (inbox?.alertType) caseParams.set('alertType', inbox.alertType);
 
+  const areaAccess = entry.zoneEntries?.length ? (
+    <div className="space-y-1.5">
+      {entry.zoneEntries.map((zone) => (
+        <div
+          key={zone.requestId}
+          data-zone-status={zone.status}
+          className={`min-w-0 space-y-1 rounded-r-md border border-l-[3px] px-3 py-2 text-sm ${zoneToneClass(zone.status)}`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+            <span className="min-w-0 break-words font-semibold [overflow-wrap:anywhere]">
+              {zone.zoneName?.trim() || tSafety('frameInbox.unnamedZone')}
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold">
+              {zone.status === 'DENIED' ? (
+                <IconAlertTriangle className="h-4 w-4 text-rose-700" />
+              ) : zone.status === 'PENDING' ? (
+                <IconClock className="h-4 w-4 text-amber-700" />
+              ) : null}
+              {t(`frameInbox.zoneStatus.${zone.status}`)}
+            </span>
+          </div>
+          <p className="break-words text-xs leading-relaxed [overflow-wrap:anywhere]">
+            {zone.status === 'PENDING'
+              ? t('frameInbox.zonePendingHint')
+              : zone.reasonCode
+                ? formatZoneReason(zone.reasonCode)
+                : tSafety('frameInbox.zoneReasonMissing')}
+          </p>
+          {zone.laterFrame && (
+            <p className="text-xs text-slate-500">{tSafety('frameInbox.laterFrameBadge')}</p>
+          )}
+        </div>
+      ))}
+    </div>
+  ) : null;
+
   return (
     <li
       data-testid={`frame-subject-row-${personNumber}`}
@@ -281,47 +317,76 @@ export function FrameInboxSubjectRow({
             refreshing={findingsQuery.isFetching}
             personNumber={personNumber}
             onStartReview={onStartReview}
+            areaAccess={areaAccess}
           />
         ) : (
-          findings.length > 0 && (
-            <ul
-              aria-label={t('frameInbox.subjectFindingsLabel')}
-              data-testid={`frame-subject-findings-${personNumber}`}
-              className="divide-y divide-amber-200/60 border-l-2 border-l-amber-500 bg-amber-50/35 px-3 py-0.5"
-            >
-              {findings.map((finding) => (
-                <li
-                  key={finding.alertId}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
-                >
-                  <span className="inline-flex items-center gap-2 font-medium text-slate-900">
-                    <IconHardHat className="h-4 w-4 shrink-0 text-amber-600" />
-                    <span>
-                      {t('ppeNotifications.' + finding.candidateSubtype, {
-                        defaultValue: localizedLabel(finding.candidateSubtype),
-                      })}
-                    </span>
-                  </span>
-                  <span className="text-xs font-semibold text-amber-900">
-                    {localizedLabel(finding.status)}
-                  </span>
-                  {inbox && (
-                    <Link
-                      className="text-sm font-semibold underline"
-                      to={inbox.findingHref(siteId, finding.alertId)}
-                      aria-label={`${tSafety('trackedWorkspace.reviewFindingAction')}: ${localizedLabel(finding.candidateSubtype)}`}
-                    >
-                      {tSafety('trackedWorkspace.reviewFindingAction')}
-                    </Link>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )
-        )}
-
-        {entry.findingCount === 0 && (
-          <p className="text-sm text-slate-600">{t('frameInbox.noPpeFindings')}</p>
+          <div
+            data-testid={findings.length ? `frame-subject-findings-${personNumber}` : undefined}
+            className="space-y-3"
+          >
+            {[
+              {
+                title: 'frameInbox.ppeSection',
+                items: findings.filter(
+                  (finding) => finding.alertType !== 'RESTRICTED_ZONE_INTRUSION',
+                ),
+                context: null,
+              },
+              {
+                title: 'frameInbox.areaAccessSection',
+                items: findings.filter(
+                  (finding) => finding.alertType === 'RESTRICTED_ZONE_INTRUSION',
+                ),
+                context: areaAccess,
+              },
+            ].map(
+              ({ title, items, context }) =>
+                (items.length > 0 || context) && (
+                  <section key={title} aria-label={tSafety(title)} className="min-w-0 space-y-2">
+                    <h4 className="text-sm font-semibold text-slate-700">{tSafety(title)}</h4>
+                    {context}
+                    {items.length > 0 && (
+                      <ul
+                        aria-label={tSafety(title)}
+                        className="divide-y divide-amber-200/60 border-l-2 border-l-amber-500 bg-amber-50/35 px-3 py-0.5"
+                      >
+                        {items.map((finding) => (
+                          <li
+                            key={finding.alertId}
+                            className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+                          >
+                            <span className="inline-flex items-center gap-2 font-medium text-slate-900">
+                              {finding.alertType === 'RESTRICTED_ZONE_INTRUSION' ? (
+                                <IconAlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                              ) : (
+                                <IconHardHat className="h-4 w-4 shrink-0 text-amber-600" />
+                              )}
+                              <span>
+                                {t('ppeNotifications.' + finding.candidateSubtype, {
+                                  defaultValue: localizedLabel(finding.candidateSubtype),
+                                })}
+                              </span>
+                            </span>
+                            <span className="text-xs font-semibold text-amber-900">
+                              {localizedLabel(finding.status)}
+                            </span>
+                            {inbox && (
+                              <Link
+                                className="text-sm font-semibold underline"
+                                to={inbox.findingHref(siteId, finding.alertId)}
+                                aria-label={`${tSafety('trackedWorkspace.reviewFindingAction')}: ${localizedLabel(finding.candidateSubtype)}`}
+                              >
+                                {tSafety('trackedWorkspace.reviewFindingAction')}
+                              </Link>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                ),
+            )}
+          </div>
         )}
 
         {!entry.source && (!inlineReview || !entry.frameEvidence) && (
@@ -335,45 +400,6 @@ export function FrameInboxSubjectRow({
               ·
             </span>
             <span className="text-slate-600">{t('frameInbox.evidenceInCase')}</span>
-          </div>
-        )}
-
-        {entry.zoneEntries?.length > 0 && (
-          <div className="space-y-1.5">
-            {entry.zoneEntries.map((zone) => (
-              <div
-                key={zone.requestId}
-                data-zone-status={zone.status}
-                className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-r-md border border-l-[3px] px-3 py-2 text-sm ${zoneToneClass(zone.status)}`}
-              >
-                <span className="inline-flex items-center gap-1.5 font-semibold">
-                  {zone.status === 'DENIED' ? (
-                    <IconAlertTriangle className="h-4 w-4 shrink-0 text-rose-700" />
-                  ) : zone.status === 'PENDING' ? (
-                    <IconClock className="h-4 w-4 shrink-0 text-amber-700" />
-                  ) : null}
-                  <span>
-                    {t(zone.laterFrame ? 'frameInbox.laterZone' : 'frameInbox.zone')} ·{' '}
-                    {t(`frameInbox.zoneStatus.${zone.status}`)}
-                  </span>
-                </span>
-                {zone.status === 'PENDING' && (
-                  <span className="text-xs font-medium text-amber-900">
-                    {t('frameInbox.zonePendingHint')}
-                  </span>
-                )}
-                {zone.status === 'DENIED' && zone.reasonCode && (
-                  <span className="text-xs font-medium text-rose-900">
-                    {formatZoneReason(zone.reasonCode)}
-                  </span>
-                )}
-                {zone.status === 'UNAVAILABLE' && zone.reasonCode && (
-                  <span className="text-xs font-medium text-slate-700">
-                    {formatZoneReason(zone.reasonCode)}
-                  </span>
-                )}
-              </div>
-            ))}
           </div>
         )}
       </div>

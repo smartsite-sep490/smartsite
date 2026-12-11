@@ -268,7 +268,8 @@ describe('Grouped Frame Inbox subject/PPE/Zone separation, evidence binding, 401
     // Person 3 has 0 PPE findings and UNAVAILABLE zone check, no fabricated crowd denominator (10)
     fireEvent.click(screen.getByRole('button', { name: 'Person 3' }));
     const row3 = await screen.findByTestId('frame-subject-row-3');
-    expect(row3.textContent).toContain('No PPE findings in this frame');
+    expect(within(row3).queryByRole('region', { name: 'PPE protection' })).toBeNull();
+    expect(within(row3).getByRole('region', { name: 'Area access' })).toBeTruthy();
     expect(row3.querySelector('[data-zone-status="UNAVAILABLE"]')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/of 10\b|\/ 10\b/);
 

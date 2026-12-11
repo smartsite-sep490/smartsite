@@ -290,7 +290,7 @@ export class SafetyEpisodeInboxService {
                AND media.value->>'kind'='FRAME' AND media.ordinality<=256
              ORDER BY media.ordinality, a.id LIMIT 1) AS frame_evidence,
             coalesce((SELECT jsonb_agg(jsonb_build_object(
-              'requestId', q.request_id, 'zoneId', q.zone_id,
+              'requestId', q.request_id, 'zoneId', q.zone_id, 'zoneName', qz.name,
               'status', CASE WHEN a.provenance='SYNTHETIC_TEST' THEN 'UNAVAILABLE'
                 ELSE coalesce(a.outcome, 'PENDING') END,
               'reasonCode', CASE WHEN a.provenance='SYNTHETIC_TEST' THEN 'AUTHORITY_UNAVAILABLE'
@@ -302,6 +302,7 @@ export class SafetyEpisodeInboxService {
                 AND to_jsonb(qo)->>'tracking_scope_sha256'=to_jsonb(o)->>'tracking_scope_sha256', false)
             ) ORDER BY q.captured_at, q.zone_observation_index, q.request_id)
             FROM ${schema}.zone_entry_assessment_request q
+            LEFT JOIN ${schema}.zone qz ON qz.id=q.zone_id AND qz.site_id=q.site_id
             JOIN ${schema}.ai_observation_event qo ON qo.event_id=q.event_id
               AND qo.resolved_camera_id=q.camera_id AND qo.payload_hash=q.payload_hash
             LEFT JOIN ${schema}.zone_entry_assessment a
