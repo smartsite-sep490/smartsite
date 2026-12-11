@@ -1,3 +1,7 @@
+import {
+  parseSafetyFrameConfirmedIdentity,
+  type SafetyFrameInboxPage,
+} from '@smartsite/contracts/safety-episodes';
 import { useTranslation } from 'react-i18next';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import {
@@ -92,7 +96,12 @@ export function TrackedFaceSuggestionBadge({
 }
 
 export interface FrameCachedFaceSuggestionsSummaryProps {
-  cases: ReadonlyArray<{ faceSuggestions?: readonly CachedSafetyFaceSuggestion[] }>;
+  cases: ReadonlyArray<
+    Pick<
+      SafetyFrameInboxPage['items'][number]['cases'][number],
+      'faceSuggestions' | 'confirmedIdentity' | 'source'
+    >
+  >;
   siteId: string;
   testId: string;
 }
@@ -101,7 +110,7 @@ const MAX_COLLAPSED_WORKERS = 2;
 
 /**
  * Compact summary for collapsed notification and frame inbox rows showing precomputed
- * worker suggestions before expanding the row. Renders nothing when no cached suggestion exists.
+ * scoped names before expanding the row; confirmed names and technical suggestions stay separate.
  */
 export function FrameCachedFaceSuggestionsSummary({
   cases,
@@ -109,9 +118,25 @@ export function FrameCachedFaceSuggestionsSummary({
   testId,
 }: FrameCachedFaceSuggestionsSummaryProps) {
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
-  const resolvedList = collectCachedFrameFaceSuggestions(cases, siteId);
+  const confirmed = new Map<
+    string,
+    NonNullable<SafetyFrameInboxPage['items'][number]['cases'][number]['confirmedIdentity']>
+  >();
+  for (const entry of cases) {
+    if (entry.faceSuggestions?.length) continue;
+    const identity = parseSafetyFrameConfirmedIdentity(
+      entry.confirmedIdentity,
+      siteId,
+      entry.source,
+    );
+    if (identity) confirmed.set(identity.worker.id, identity);
+  }
+  const resolvedList = collectCachedFrameFaceSuggestions(
+    cases.filter((entry) => entry.confirmedIdentity === undefined),
+    siteId,
+  );
 
-  if (resolvedList.length === 0) {
+  if (resolvedList.length === 0 && confirmed.size === 0) {
     return null;
   }
 
@@ -119,33 +144,59 @@ export function FrameCachedFaceSuggestionsSummary({
   const overflowCount = resolvedList.length - visible.length;
 
   return (
-    <div
-      data-testid={testId}
-      title={tSafety('trackedFaceSuggestion.unverifiedDisclaimer')}
-      className="mt-1 inline-flex max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 rounded-md border border-dashed border-amber-300 bg-amber-50/75 px-2 py-0.5 text-xs leading-snug text-amber-950"
-    >
-      <span className="font-semibold">{tSafety('trackedFaceSuggestion.label')}:</span>
-      {visible.map((item, index) => (
-        <span
-          key={item.worker.id}
-          data-testid="cached-face-suggestion-worker"
-          className="inline-flex items-baseline gap-1"
+    <>
+      {confirmed.size > 0 && (
+        <div
+          data-testid={testId + '-confirmed'}
+          className="mt-1 flex flex-wrap gap-x-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs text-emerald-950"
         >
-          {index > 0 && (
-            <span aria-hidden="true" className="text-amber-700">
-              ,
+          <span className="font-semibold">{tSafety('trackedFaceSuggestion.confirmed')}:</span>
+          {[...confirmed.values()].slice(0, MAX_COLLAPSED_WORKERS).map(({ worker }) => (
+            <span key={worker.id}>
+              {worker.displayName} ({worker.externalId})
+            </span>
+          ))}
+          {confirmed.size > MAX_COLLAPSED_WORKERS && (
+            <span>
+              {tSafety('trackedFaceSuggestion.moreWorkers', {
+                count: confirmed.size - MAX_COLLAPSED_WORKERS,
+              })}
             </span>
           )}
-          <span className="font-semibold text-slate-950">{item.worker.displayName}</span>
-          <span className="font-mono text-amber-900">({item.worker.externalId})</span>
-        </span>
-      ))}
-      {overflowCount > 0 && (
-        <span className="font-medium text-amber-900">
-          {tSafety('trackedFaceSuggestion.moreWorkers', { count: overflowCount })}
-        </span>
+        </div>
       )}
-      <span className="text-amber-800">· {tSafety('trackedFaceSuggestion.unverifiedShort')}</span>
-    </div>
+      {visible.length > 0 && (
+        <div
+          data-testid={testId}
+          title={tSafety('trackedFaceSuggestion.unverifiedDisclaimer')}
+          className="mt-1 inline-flex max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 rounded-md border border-dashed border-amber-300 bg-amber-50/75 px-2 py-0.5 text-xs leading-snug text-amber-950"
+        >
+          <span className="font-semibold">{tSafety('trackedFaceSuggestion.label')}:</span>
+          {visible.map((item, index) => (
+            <span
+              key={item.worker.id}
+              data-testid="cached-face-suggestion-worker"
+              className="inline-flex items-baseline gap-1"
+            >
+              {index > 0 && (
+                <span aria-hidden="true" className="text-amber-700">
+                  ,
+                </span>
+              )}
+              <span className="font-semibold text-slate-950">{item.worker.displayName}</span>
+              <span className="font-mono text-amber-900">({item.worker.externalId})</span>
+            </span>
+          ))}
+          {overflowCount > 0 && (
+            <span className="font-medium text-amber-900">
+              {tSafety('trackedFaceSuggestion.moreWorkers', { count: overflowCount })}
+            </span>
+          )}
+          <span className="text-amber-800">
+            · {tSafety('trackedFaceSuggestion.unverifiedShort')}
+          </span>
+        </div>
+      )}
+    </>
   );
 }

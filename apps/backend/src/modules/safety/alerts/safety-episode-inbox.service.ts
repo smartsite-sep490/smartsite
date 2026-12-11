@@ -6,7 +6,10 @@ import {
   safetyInboxAlertStatuses,
 } from '@smartsite/contracts/safety-episodes';
 import type { SafetyEpisodeInboxPage, SafetyEpisodeReadResponse } from '@smartsite/contracts';
-import { readCachedSafetyFace } from '../identity/safety-face-job-store.js';
+import {
+  readCachedSafetyFace,
+  readConfirmedSafetyIdentities,
+} from '../identity/safety-face-job-store.js';
 import type {
   SafetyEpisodeInboxSummary,
   SafetyEpisodeInboxOptions,
@@ -400,10 +403,17 @@ export class SafetyEpisodeInboxService {
           site,
           siteFrames.flatMap((frame) => frame.cases.map((item) => item.episodeId)),
         );
+        const confirmed = await readConfirmedSafetyIdentities(
+          manager,
+          site,
+          siteFrames.flatMap((frame) => frame.cases),
+        );
         for (const frame of siteFrames)
           for (const item of frame.cases) {
             const suggestions = cached.get(item.episodeId);
-            if (suggestions?.length) item.faceSuggestions = suggestions;
+            const identity = confirmed.get(item.episodeId);
+            if (identity) item.confirmedIdentity = identity;
+            else if (suggestions?.length) item.faceSuggestions = suggestions;
           }
       }
       return result;

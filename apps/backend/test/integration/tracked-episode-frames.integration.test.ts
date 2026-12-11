@@ -40,6 +40,7 @@ import {
   claimSafetyFaceJob,
   finishSafetyFaceJob,
   ownsSafetyFaceJob,
+  readConfirmedSafetyIdentities,
 } from '../../src/modules/safety/identity/safety-face-job-store.js';
 
 for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
@@ -723,6 +724,14 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
       const firstDecisionBody = await firstDecision.json();
       assert.equal(firstDecisionBody.revision, 1);
       assert.equal(firstDecisionBody.latestDecision.action, 'CLEAR');
+      const clearedInbox = await new SafetyEpisodeInboxService(db, guard, () => true).listFrames(
+        request(),
+        { siteId: f.siteId },
+      );
+      assert.ok(
+        clearedInbox.items.flatMap((frame) => frame.cases).every((item) => !item.confirmedIdentity),
+      );
+
       const callsBeforeHumanReview = faceCalls;
       assert.deepEqual(
         await suggestionReader.faceSuggestion(request(), f.siteId, episodeId, firstSource),
@@ -772,9 +781,40 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
         isActive: true,
       });
       assert.equal(card.latestDecision.id, resolvedId);
+      const confirmedInbox = new SafetyEpisodeInboxService(db, guard, () => true);
+      const confirmedCase = async () =>
+        (await confirmedInbox.listFrames(request(), { siteId: f.siteId })).items
+          .flatMap((frame) => frame.cases)
+          .find((item) => item.episodeId === episodeId);
+      const confirmed = await confirmedCase();
+      assert.equal(confirmed?.confirmedIdentity?.worker.id, workerId);
+      assert.equal(confirmed?.confirmedIdentity?.source.eventId, first.payload.eventId);
+      assert.equal(confirmed?.confirmedIdentity?.verificationMethod, 'MANUAL');
+      assert.equal(confirmed?.faceSuggestions, undefined);
+      assert.ok(confirmed?.source);
+      assert.equal(
+        (
+          await db.transaction((manager) =>
+            readConfirmedSafetyIdentities(manager, randomUUID(), [confirmed!]),
+          )
+        ).size,
+        0,
+      );
+      assert.equal(
+        (
+          await db.transaction((manager) =>
+            readConfirmedSafetyIdentities(manager, f.siteId, [
+              { ...confirmed!, source: { ...source, sha256: later.sha256 } },
+            ]),
+          )
+        ).size,
+        0,
+      );
+
       assert.equal((await fetch(cardUrl)).status, 401);
       assert.equal((await fetch(cardUrl.replace(f.siteId, randomUUID()), { headers })).status, 403);
       await db.query('UPDATE worker SET is_active=false WHERE id=$1', [workerId]);
+      assert.equal((await confirmedCase())?.confirmedIdentity, undefined);
       assert.equal((await (await fetch(cardUrl, { headers })).json()).worker.isActive, false);
       await db.query('UPDATE worker SET is_active=true WHERE id=$1', [workerId]);
       const unavailableReader = new TrackedEpisodeFrameQuery(
@@ -805,6 +845,7 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
         [resolutionId, badDecisionId],
       );
       assert.equal((await fetch(firstIdentityUrl, { headers })).status, 409);
+      assert.equal((await confirmedCase())?.confirmedIdentity, undefined);
       const staleReader = new TrackedEpisodeFrameQuery(db, guard, root);
       staleReader.identity = async () => resolved; // The first snapshot preceded the revision change above.
       await assert.rejects(

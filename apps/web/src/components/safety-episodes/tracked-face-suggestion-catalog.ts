@@ -16,6 +16,7 @@ export interface ResolvedCachedFaceSuggestion {
 }
 
 const en = {
+  'trackedFaceSuggestion.confirmed': 'Manually verified',
   'trackedFaceSuggestion.label': 'Suggested identity',
   'trackedFaceSuggestion.unverifiedShort': 'Unverified',
   'trackedFaceSuggestion.unverifiedDisclaimer':
@@ -24,6 +25,7 @@ const en = {
 } as const;
 
 const vi: Record<keyof typeof en, string> = {
+  'trackedFaceSuggestion.confirmed': 'Đã xác minh thủ công',
   'trackedFaceSuggestion.label': 'Gợi ý danh tính',
   'trackedFaceSuggestion.unverifiedShort': 'Chưa xác minh',
   'trackedFaceSuggestion.unverifiedDisclaimer':
