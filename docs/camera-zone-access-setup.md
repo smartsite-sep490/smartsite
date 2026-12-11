@@ -51,3 +51,19 @@ These checks do not establish a real enrolled person's camera identity or physic
 entry acceptance. Those cases remain deferred until the participant is ready.
 Manager/Safety sessions on one test computer do not establish two-device testing.
 The AI detector and its per-item camera accuracy are validated separately.
+
+## Identity names in collapsed notifications
+
+The frame inbox optionally includes `confirmedIdentity` alongside its existing
+cached `faceSuggestions`. It contains the active same-Site Worker and `MANUAL`
+verification label only for a current `RESOLVE` on that case's exact original
+source. The notification bell and collapsed frame list display that name without
+opening a case or starting Face inference. A cleared/superseded decision, inactive
+Worker, different observation, invalid subject snapshot or evidence digest leaves
+this field absent; a nearby tracked frame never inherits the manual name.
+
+Automatic Face matches retain their separate **Gợi ý danh tính · Chưa xác minh**
+label and current consent/profile checks. Neither displayed name grants Zone
+access or suppresses PPE findings. Servers omitting the optional field remain
+compatible. This HTTP presentation addition does not change AI event schemas,
+model inputs, raw evidence or persistence schema.

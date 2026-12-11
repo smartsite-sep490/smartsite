@@ -3,7 +3,11 @@ import {
   type TrackedEpisodeMediaSource,
 } from './tracked-episode-frames.js';
 import type { Page, SafetyAlertStatus, SafetyAlertType } from './management-api.js';
-import type { ObservationIdentityDecisionResponse } from './observation-identity-management.js';
+import {
+  parseObservationIdentityWorkerPage,
+  type ObservationIdentityWorkerResponse,
+  type ObservationIdentityDecisionResponse,
+} from './observation-identity-management.js';
 import type { EventLocalEpisodeSubject } from './safety-episode-subject.js';
 import type { CorrectiveActionStatus, IncidentStatus } from './safety-workflow-api.js';
 import {
@@ -122,6 +126,44 @@ export interface SafetyEpisodeReadResponse {
   unread: boolean;
 }
 
+/** Exact original observation only; a manual identity decision never grants Zone access. */
+export interface SafetyFrameConfirmedIdentity {
+  source: TrackedEpisodeMediaSource;
+  worker: ObservationIdentityWorkerResponse;
+  verificationMethod: 'MANUAL';
+}
+
+export function parseSafetyFrameConfirmedIdentity(
+  input: unknown,
+  siteId: string,
+  source: TrackedEpisodeMediaSource | null,
+): SafetyFrameConfirmedIdentity | null {
+  try {
+    if (!input || typeof input !== 'object' || Array.isArray(input) || !source) return null;
+    const value = input as Record<string, unknown>;
+    if (
+      Object.keys(value).sort().join(',') !== 'source,verificationMethod,worker' ||
+      value.verificationMethod !== 'MANUAL'
+    )
+      return null;
+    const original = parseTrackedEpisodeMediaSource(value.source);
+    const worker = parseObservationIdentityWorkerPage({ items: [value.worker], total: 1 }, siteId)
+      ?.items[0];
+    if (
+      !original ||
+      !worker?.isActive ||
+      original.alertId !== source.alertId ||
+      original.eventId !== source.eventId ||
+      original.personObservationIndex !== source.personObservationIndex ||
+      original.evidenceIndex !== source.evidenceIndex
+    )
+      return null;
+    return { source: original, worker, verificationMethod: 'MANUAL' };
+  } catch {
+    return null;
+  }
+}
+
 /** Frame presentation groups cases; acknowledgement remains per recipient revision. */
 export interface SafetyFrameInboxPage {
   total: number;
@@ -148,6 +190,8 @@ export interface SafetyFrameInboxPage {
       contentRevision: number;
       /** Already computed automatically; reading the inbox never starts Face inference. */
       faceSuggestions?: Extract<TrackedFaceSuggestion, { state: 'SUGGESTED' }>[];
+      /** Current manual resolution bound to this case's original source, never a nearby track. */
+      confirmedIdentity?: SafetyFrameConfirmedIdentity;
       source: (TrackedEpisodeMediaSource & { sha256: string }) | null;
       frameEvidence?: { alertId: string; eventId: string; evidenceIndex: number };
       zoneEntries: Array<{
@@ -296,6 +340,16 @@ export function parseSafetyFrameInboxPage(value: unknown): SafetyFrameInboxPage 
           }
           if (workers.size > 1) return null;
         }
+        if (
+          entry.confirmedIdentity !== undefined &&
+          (!parseSafetyFrameConfirmedIdentity(
+            entry.confirmedIdentity,
+            frame.siteId,
+            entry.source as TrackedEpisodeMediaSource | null,
+          ) ||
+            entry.faceSuggestions?.length)
+        )
+          return null;
         episodes.add(entry.episodeId);
         findings += entry.findingCount;
         unread ||= entry.unread;

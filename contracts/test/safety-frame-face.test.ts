@@ -104,3 +104,45 @@ test('frame inbox accepts optional area names but rejects malformed supplied nam
     assert.equal(parseSafetyFrameInboxPage(withName(name)), null);
   }
 });
+
+test('confirmed inbox identity is exact-source, active and separate from suggestions', () => {
+  const source = {
+    alertId: id('6'),
+    eventId: id('7'),
+    personObservationIndex: 0,
+    evidenceIndex: 0,
+  };
+  const identity = { source, worker: suggestion.worker, verificationMethod: 'MANUAL' };
+  const input = (
+    confirmedIdentity: unknown,
+    sourceValue: unknown = { ...source, sha256: 'a'.repeat(64) },
+    faceSuggestions?: unknown,
+  ) => {
+    const value = page(faceSuggestions);
+    return {
+      ...value,
+      items: [
+        {
+          ...value.items[0]!,
+          cases: [{ ...value.items[0]!.cases[0]!, source: sourceValue, confirmedIdentity }],
+        },
+      ],
+    };
+  };
+  assert.ok(parseSafetyFrameInboxPage(input(identity)));
+  for (const bad of [
+    { ...identity, worker: { ...suggestion.worker, siteId: id('9') } },
+    { ...identity, worker: { ...suggestion.worker, isActive: false } },
+    { ...identity, verificationMethod: 'AUTOMATIC' },
+    { ...identity, source: { ...source, eventId: id('8') } },
+    { ...identity, source: { ...source, personObservationIndex: 1 } },
+    { ...identity, source: { ...source, evidenceIndex: 1 } },
+    { ...identity, permission: 'ALLOWED' },
+  ])
+    assert.equal(parseSafetyFrameInboxPage(input(bad)), null);
+  assert.equal(parseSafetyFrameInboxPage(input(identity, null)), null);
+  assert.equal(
+    parseSafetyFrameInboxPage(input(identity, { ...source, sha256: 'a'.repeat(64) }, [suggestion])),
+    null,
+  );
+});

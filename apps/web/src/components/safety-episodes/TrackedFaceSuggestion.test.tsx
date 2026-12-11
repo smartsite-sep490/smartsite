@@ -11,7 +11,10 @@ import i18n from '../../i18n';
 import { FrameInboxCards, type FrameInboxItem } from '../../FrameInboxCards';
 import { PpeInboxBellPreview } from '../../features/notifications/PpeInboxBellPreview';
 import { TrackedEpisodeEvidenceWorkspace } from './TrackedEpisodeEvidenceWorkspace';
-import { TrackedFaceSuggestionBadge } from './TrackedFaceSuggestionBadge';
+import {
+  TrackedFaceSuggestionBadge,
+  FrameCachedFaceSuggestionsSummary,
+} from './TrackedFaceSuggestionBadge';
 import type { CachedSafetyFaceSuggestion } from './tracked-face-suggestion-catalog';
 
 const SITE_ID = '11111111-1111-4111-8111-111111111111';
@@ -22,8 +25,10 @@ const EPISODE_2 = '44444444-4444-4444-8444-444444444442';
 const EPISODE_3 = '44444444-4444-4444-8444-444444444443';
 const ALERT_1 = '55555555-5555-4555-8555-555555555551';
 const ALERT_2 = '55555555-5555-4555-8555-555555555552';
+const ALERT_3 = '55555555-5555-4555-8555-555555555553';
 const EVENT_1 = '66666666-6666-4666-8666-666666666661';
 const EVENT_2 = '66666666-6666-4666-8666-666666666662';
+const EVENT_3 = '66666666-6666-4666-8666-666666666663';
 const WORKER_1_ID = '77777777-7777-4777-8777-777777777771';
 const WORKER_2_ID = '77777777-7777-4777-8777-777777777772';
 const WORKER_3_ID = '77777777-7777-4777-8777-777777777773';
@@ -407,6 +412,22 @@ describe('PpeInboxBellPreview — cached faceSuggestions visible in collapsed no
       makeCaseEntry(EPISODE_2, ALERT_2, EVENT_2),
     ]);
 
+    const confirmedEntry = makeCaseEntry(EPISODE_3, ALERT_3, EVENT_3);
+    const frameWithConfirmed = makeTrackedFrameItem('tracked:bell-frame-3', [
+      {
+        ...confirmedEntry,
+        confirmedIdentity: {
+          source: {
+            alertId: ALERT_3,
+            eventId: EVENT_3,
+            personObservationIndex: 0,
+            evidenceIndex: 0,
+          },
+          worker: SUGGESTED_MF05.worker,
+          verificationMethod: 'MANUAL',
+        },
+      },
+    ]);
     const { container } = render(
       <MemoryRouter>
         <PpeInboxBellPreview
@@ -418,9 +439,9 @@ describe('PpeInboxBellPreview — cached faceSuggestions visible in collapsed no
               isError: false,
               isSuccess: true,
               data: {
-                total: 2,
-                unreadCount: 2,
-                items: [frameWithSuggestion, frameWithoutSuggestion],
+                total: 3,
+                unreadCount: 3,
+                items: [frameWithSuggestion, frameWithoutSuggestion, frameWithConfirmed],
               },
             } as never
           }
@@ -429,13 +450,17 @@ describe('PpeInboxBellPreview — cached faceSuggestions visible in collapsed no
     );
 
     const rows = screen.getAllByTestId('notification-bell-ppe-frame');
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     const bellBadge = within(rows[0]!).getByTestId('bell-frame-face-suggestions');
     expect(bellBadge.textContent).toContain('Suggested identity');
     expect(bellBadge.textContent).toContain('Nguyen Van Minh');
     expect(bellBadge.textContent).toContain('W-042');
     expect(bellBadge.textContent).toContain('Unverified');
     expect(within(rows[1]!).queryByTestId('bell-frame-face-suggestions')).toBeNull();
+    const confirmedBadge = within(rows[2]!).getByTestId('bell-frame-face-suggestions-confirmed');
+    expect(confirmedBadge.textContent).toContain('Manually verified');
+    expect(confirmedBadge.textContent).toContain('Nguyen Van Minh');
+    expect(within(rows[2]!).queryByTestId('bell-frame-face-suggestions')).toBeNull();
     expect(container.innerHTML).not.toMatch(/text-\[(?:9|10|11)px\]/);
 
     await act(async () => {
@@ -444,6 +469,7 @@ describe('PpeInboxBellPreview — cached faceSuggestions visible in collapsed no
     expect(within(rows[0]!).getByTestId('bell-frame-face-suggestions').textContent).toContain(
       'Gợi ý danh tính',
     );
+    expect(confirmedBadge.textContent).toContain('Đã xác minh thủ công');
   });
 });
 
@@ -521,5 +547,66 @@ describe('TrackedEpisodeEvidenceWorkspace — never starts Face inference on ope
     expect(getTrackedFaceSuggestion).not.toHaveBeenCalled();
     expect(screen.queryByTestId('tracked-face-suggestion')).toBeNull();
     cache.clear();
+  });
+});
+
+describe('confirmed identity in collapsed notifications', () => {
+  it('shows the exact-source confirmed name separately from Face suggestions', () => {
+    const entry = makeCaseEntry(EPISODE_1, ALERT_1, EVENT_1);
+    const cases = [
+      {
+        ...entry,
+        confirmedIdentity: {
+          source: {
+            alertId: ALERT_1,
+            eventId: EVENT_1,
+            personObservationIndex: 0,
+            evidenceIndex: 0,
+          },
+          worker: SUGGESTED_MF05.worker,
+          verificationMethod: 'MANUAL' as const,
+        },
+      },
+    ];
+    render(<FrameCachedFaceSuggestionsSummary cases={cases} siteId={SITE_ID} testId="summary" />);
+    expect(screen.getByTestId('summary-confirmed').textContent).toContain('Nguyen Van Minh');
+    expect(screen.getByTestId('summary-confirmed').textContent).toContain('Manually verified');
+    expect(screen.getByTestId('summary-confirmed').textContent).not.toContain('Unverified');
+  });
+
+  it('never labels a different source, inactive worker or conflicting suggestion as confirmed', () => {
+    const entry = makeCaseEntry(EPISODE_1, ALERT_1, EVENT_1);
+    const identity = {
+      source: { alertId: ALERT_1, eventId: EVENT_1, personObservationIndex: 0, evidenceIndex: 0 },
+      worker: SUGGESTED_MF05.worker,
+      verificationMethod: 'MANUAL' as const,
+    };
+    const { rerender } = render(
+      <FrameCachedFaceSuggestionsSummary cases={[entry]} siteId={SITE_ID} testId="summary" />,
+    );
+    for (const value of [
+      {
+        ...entry,
+        confirmedIdentity: { ...identity, source: { ...identity.source, eventId: EVENT_2 } },
+      },
+      {
+        ...entry,
+        confirmedIdentity: { ...identity, worker: { ...identity.worker, isActive: false } },
+      },
+      {
+        ...entry,
+        confirmedIdentity: {
+          ...identity,
+          worker: { ...identity.worker, siteId: '99999999-9999-4999-8999-999999999999' },
+        },
+      },
+      { ...entry, confirmedIdentity: identity, faceSuggestions: [SUGGESTED_MF05] },
+    ]) {
+      rerender(
+        <FrameCachedFaceSuggestionsSummary cases={[value]} siteId={SITE_ID} testId="summary" />,
+      );
+      expect(screen.queryByTestId('summary-confirmed')).toBeNull();
+      expect(screen.queryByTestId('summary')).toBeNull();
+    }
   });
 });

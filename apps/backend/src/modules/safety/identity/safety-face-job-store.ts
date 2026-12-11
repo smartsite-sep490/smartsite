@@ -1,4 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { computeCanonicalPayloadHash } from '@smartsite/contracts';
+import {
+  parseSafetyFrameConfirmedIdentity,
+  type SafetyFrameInboxPage,
+} from '@smartsite/contracts/safety-episodes';
+import { isStoredTrackedPayloadValid } from '../../../integrations/ai/tracked-part-authentication.js';
+import { projectObservationSubjectRef } from './observation-identity-subject-ref.js';
+import { selectObservationSubject } from './observation-identity-subject.js';
 import type { EntityManager } from 'typeorm';
 import type { SafetyFacePurpose } from '@smartsite/contracts';
 import type { TrackedFaceSuggestion } from '@smartsite/contracts/tracked-episode-frames';
@@ -22,6 +30,8 @@ function tables(manager: EntityManager) {
     alert: `${prefix}.safety_alert`,
     mapping: `${prefix}.alert_detection_mapping`,
     identity: `${prefix}.observation_identity_resolution`,
+    decision: `${prefix}.observation_identity_decision`,
+    event: `${prefix}.ai_observation_event`,
   };
 }
 export async function claimSafetyFaceJob(
@@ -197,5 +207,112 @@ export async function readCachedSafetyFace(
   // Conflicting per-purpose matches never label a single tracked person as two Workers.
   for (const [id, values] of result)
     if (new Set(values.map((v) => v.worker.id)).size > 1) result.delete(id);
+  return result;
+}
+/** Batch display metadata only; the inbox has already authorized recipients in this Site. */
+export async function readConfirmedSafetyIdentities(
+  manager: EntityManager,
+  siteId: string,
+  cases: SafetyFrameInboxPage['items'][number]['cases'],
+): Promise<
+  Map<
+    string,
+    NonNullable<SafetyFrameInboxPage['items'][number]['cases'][number]['confirmedIdentity']>
+  >
+> {
+  const result = new Map<
+    string,
+    NonNullable<SafetyFrameInboxPage['items'][number]['cases'][number]['confirmedIdentity']>
+  >();
+  const sources = cases.flatMap((c) => (c.source ? [{ episodeId: c.episodeId, ...c.source }] : []));
+  if (!sources.length) return result;
+  const t = tables(manager);
+  const rows = await manager.query<
+    Array<{
+      episodeId: string;
+      source: (typeof sources)[number];
+      subjectRef: unknown;
+      raw: {
+        eventId: string;
+        cameraExternalId: string;
+        streamSessionId: string;
+        capturedAt: string;
+        observations: unknown[];
+      };
+      payloadHash: string;
+      cameraId: string;
+      capturedAt: Date;
+      worker: unknown;
+    }>
+  >(
+    `SELECT x."episodeId",to_jsonb(x) AS source,i.subject_ref AS "subjectRef",o.raw_payload AS raw,
+      o.payload_hash AS "payloadHash",e.camera_id AS "cameraId",o.captured_at AS "capturedAt",
+      jsonb_build_object('id',w.id,'siteId',w.site_id,'externalId',w.external_id,'displayName',w.display_name,'isActive',w.is_active) AS worker
+    FROM jsonb_to_recordset($2::jsonb) AS x("episodeId" uuid,"alertId" uuid,"eventId" uuid,"personObservationIndex" int,"evidenceIndex" int,sha256 text)
+    JOIN ${t.episode} e ON e.id=x."episodeId" AND e.site_id=$1 AND e.subject_kind='TRACKED'
+    JOIN ${t.alert} a ON a.id=x."alertId" AND a.episode_id=e.id AND a.site_id=e.site_id
+    JOIN ${t.mapping} m ON m.alert_id=a.id AND m.event_id=x."eventId" AND m.person_observation_index=x."personObservationIndex"
+    JOIN ${t.event} o ON o.event_id=m.event_id AND o.resolved_camera_id=e.camera_id AND o.tracking_site_id=e.site_id
+      AND o.tracking_scope_sha256=e.tracking_scope_sha256 AND o.safety_route_mode='EPISODE_TRACKED'
+      AND o.admission_context->>'classification'='LIVE'
+    JOIN ${t.identity} i ON i.event_id=o.event_id AND i.person_observation_index=m.person_observation_index AND i.site_id=e.site_id AND i.payload_hash=o.payload_hash
+    JOIN ${t.decision} d ON d.id=i.current_decision_id AND d.resolution_id=i.id AND d.revision=i.revision AND d.site_id=i.site_id
+      AND d.action='RESOLVE' AND d.scope='EXACT_OBSERVATION' AND d.verification_method='MANUAL'
+    JOIN ${t.workerTable} w ON w.id=d.worker_id AND w.site_id=i.site_id AND w.is_active=true
+    WHERE o.raw_payload->'evidence'->x."evidenceIndex"->>'kind'='FRAME'
+      AND o.raw_payload->'evidence'->x."evidenceIndex"->>'sha256'=x.sha256
+      AND o.raw_payload->'evidence'->d.evidence_index->>'kind'='FRAME'
+      AND o.raw_payload->'evidence'->d.evidence_index->>'sha256'=d.evidence_sha256
+      AND o.raw_payload->>'eventId'=o.event_id::text AND o.raw_payload->>'cameraExternalId'=o.camera_external_id
+      AND o.raw_payload->>'streamSessionId'=o.stream_session_id::text
+      AND ((o.tracking_part_index=0 AND o.tracking_frame_state='SEALED') OR (o.tracking_part_index>0 AND o.tracking_frame_state='PART_STAGED'))
+      AND EXISTS(SELECT 1 FROM ${t.event} c WHERE c.resolved_camera_id=o.resolved_camera_id
+        AND c.tracking_generation_id=o.tracking_generation_id AND c.stream_session_id=o.stream_session_id
+        AND c.tracking_frame_id=o.tracking_frame_id AND c.tracking_scope_sha256=o.tracking_scope_sha256
+        AND c.tracking_site_id=o.tracking_site_id AND c.tracking_source_sequence=o.tracking_source_sequence
+        AND c.tracking_part_count=o.tracking_part_count AND c.tracking_part_index=0 AND c.tracking_frame_state='SEALED'
+        AND c.safety_route_mode=o.safety_route_mode AND c.safety_route_epoch=o.safety_route_epoch)`,
+    [siteId, JSON.stringify(sources)],
+  );
+  for (const row of rows) {
+    if (
+      !isStoredTrackedPayloadValid(row.raw) ||
+      computeCanonicalPayloadHash(row.raw) !== row.payloadHash ||
+      Date.parse(row.raw.capturedAt) !== row.capturedAt.getTime()
+    )
+      continue;
+    const selected = selectObservationSubject(row.raw, row.source.personObservationIndex);
+    if (!selected.eligible) continue;
+    const expected = projectObservationSubjectRef({
+      eventId: row.raw.eventId,
+      cameraId: row.cameraId,
+      cameraExternalId: row.raw.cameraExternalId,
+      streamSessionId: row.raw.streamSessionId,
+      capturedAt: row.raw.capturedAt,
+      payloadHash: row.payloadHash,
+      personObservationIndex: row.source.personObservationIndex,
+      trackId: selected.trackId,
+      personBoundingBox: selected.personBoundingBox,
+    });
+    const persisted = projectObservationSubjectRef(row.subjectRef);
+    if (
+      !expected ||
+      !persisted ||
+      computeCanonicalPayloadHash(expected) !== computeCanonicalPayloadHash(persisted)
+    )
+      continue;
+    const source = {
+      alertId: row.source.alertId,
+      eventId: row.source.eventId,
+      personObservationIndex: row.source.personObservationIndex,
+      evidenceIndex: row.source.evidenceIndex,
+    };
+    const value = parseSafetyFrameConfirmedIdentity(
+      { source, worker: row.worker, verificationMethod: 'MANUAL' },
+      siteId,
+      source,
+    );
+    if (value) result.set(row.episodeId, value);
+  }
   return result;
 }
