@@ -517,16 +517,20 @@ export function WorkerEnrollmentView({
     }
   };
 
-  // Revoke profile action
+  // Remove an active profile or delete its already-revoked template record.
   const handleRevokeProfile = async (erase = false) => {
     if (
       window.confirm(
-        tr(
-          'worker_enrollment_view.are_you_sure_you_want_to_revoke_this_biometric_profile_the_worker_will_need_to_re',
-        ),
+        erase
+          ? tr('worker_enrollment_view.confirm_delete_template_record')
+          : tr(
+              'worker_enrollment_view.are_you_sure_you_want_to_revoke_this_biometric_profile_the_worker_will_need_to_re',
+            ),
       )
     ) {
       if (!token) return;
+      setSubmissionError(null);
+      setStatusMessage(null);
       try {
         if (erase) await client.deleteWorkerFaceTemplate(token, selectedWorkerId);
         else await client.revokeFaceProfile(token, selectedWorkerId);
@@ -541,14 +545,20 @@ export function WorkerEnrollmentView({
           ],
         });
         setStatusMessage(
-          tr('worker_enrollment_view.face_profile_revoked_its_database_template_has_been_removed'),
+          erase
+            ? tr('worker_enrollment_view.template_record_deleted')
+            : tr(
+                'worker_enrollment_view.face_profile_revoked_its_database_template_has_been_removed',
+              ),
         );
         handleResetWorkflow();
       } catch (error) {
         setSubmissionError(
           error instanceof Error
             ? error.message
-            : tr('worker_enrollment_view.could_not_revoke_the_face_profile'),
+            : erase
+              ? tr('worker_enrollment_view.could_not_delete_template_record')
+              : tr('worker_enrollment_view.could_not_revoke_the_face_profile'),
         );
       }
     }
