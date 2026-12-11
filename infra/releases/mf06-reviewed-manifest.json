@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "75eef7d16542ed77ef3379a39c133661425b35fa",
+  "releaseCommit": "95aa17d292e5f37c404e7d09289b72af9f021895",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -687,7 +687,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-inbox.service.ts",
-      "sha256": "cb4f334081ffd980c019d470332e54500a2a0aafb434c74e79a3db273375bc15"
+      "sha256": "69af3f30eb9d49eee1132c43020d589415ba782406efed8b101e915c829328d8"
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-projection.service.ts",
@@ -1295,7 +1295,7 @@
     },
     {
       "path": "contracts/dist/safety-episode-api.js",
-      "sha256": "58bdd364c7ee7a472bd1b057066dc70149c7071b54f2e34afcc6eb5c8dadbeb8"
+      "sha256": "43f3c99281f9e5cc22fddb2af4f117ac300c30302bdaa8bf9e9881309f832a81"
     },
     {
       "path": "contracts/dist/safety-episode-subject.js",
@@ -1607,7 +1607,7 @@
     },
     {
       "path": "contracts/src/safety-episode-api.ts",
-      "sha256": "9b964df9aeb564db08e5be92a7d9bedea52d37738dcb7a5f89574b01a6c8a4d6"
+      "sha256": "2ff8839f48c343a9cbc6a9e32dcf1fa140572aa6c11cc47cebe1ca07f0808b6d"
     },
     {
       "path": "contracts/src/safety-episode-subject.ts",
@@ -2441,7 +2441,7 @@
     },
     {
       "path": "modules/safety/alerts/safety-episode-inbox.service.js",
-      "sha256": "42f5230b47715e7157a3f4d0c4aadce54e5721f029ff7f810472ca5cc4dead36"
+      "sha256": "d21096e37fb4b7fbf753dc9b225e818199deaa347c576a82be012e97832568ce"
     },
     {
       "path": "modules/safety/alerts/safety-episode-projection.service.js",
@@ -3728,11 +3728,11 @@
       {
         "file": "modules/safety/alerts/safety-episode-inbox.service.ts",
         "method": "SafetyEpisodeInboxService.read",
-        "fileSha256": "cb4f334081ffd980c019d470332e54500a2a0aafb434c74e79a3db273375bc15",
+        "fileSha256": "69af3f30eb9d49eee1132c43020d589415ba782406efed8b101e915c829328d8",
         "methodBodySha256": "fb4bb67089cd46b4eead35cf736e9b1c455db812498dc9f4b472c8ddbc9d8f0a",
         "classification": "OUTSIDE_MASK",
         "rationale": "SELECT episode/UPDATE safety_episode_recipient only.",
-        "callerAndOwner": "Safety inbox queue reader proposal at 5cadd4f3: list/listFrames filters change, but read AST method body is byte-identical to the prior pinned source. Refresh only its enclosing file digest; no authority writer behavior changes.",
+        "callerAndOwner": "PPE/area-access inbox proposal at 95aa17d2: listFrames adds a same-Site Zone display name only. The read AST body is identical to the prior pinned source; only its enclosing file digest changes. No authority writer or permission evaluation changes.",
         "sourceReviewProvenance": "INHERITED_UNCHANGED_REVIEWED_BODY"
       },
       {
@@ -4873,7 +4873,7 @@
       },
       {
         "path": "contracts/dist/safety-episode-api.js",
-        "sha256": "58bdd364c7ee7a472bd1b057066dc70149c7071b54f2e34afcc6eb5c8dadbeb8"
+        "sha256": "43f3c99281f9e5cc22fddb2af4f117ac300c30302bdaa8bf9e9881309f832a81"
       },
       {
         "path": "contracts/dist/safety-episode-subject.js",
@@ -5053,15 +5053,15 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "d122ec067576ee37147632539fa0097b8622166d",
-      "reviewer": "Project owner approved final PR488 d122ec06 and AI169 source; Root and independent source review",
+      "sourceCommit": "95aa17d292e5f37c404e7d09289b72af9f021895",
+      "reviewer": "Root and independent source/inventory review; human artifact review pending",
       "sourcePackageReviewed": true,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
-      "humanArtifactApprovalRecorded": true,
-      "epochActivationApproved": true,
-      "cameraActivationApproved": true,
-      "conditionalActivation": "Only after exact-head CI and Linux package checks, fresh restored backup, canonical epoch tooling and retained rollback; non-commercial Face demo only; AI169 YuNet remains inactive"
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false,
+      "conditionalActivation": "Not approved by this PR. Require exact-head Linux CI, human release review and canonical epoch rollover before operational rollout. No deployment or runtime configuration changes are authorized here."
     },
     "sourceIndexDelta": {
       "baselineSourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",
@@ -5607,6 +5607,54 @@
         "Existing viewer limits and freshness/cancellation controls remain unchanged."
       ],
       "operationalAcceptance": false
+    },
+    "safetyInboxAreaAccessReview": {
+      "sourceCommit": "95aa17d292e5f37c404e7d09289b72af9f021895",
+      "changes": [
+        {
+          "path": "apps/backend/src/modules/safety/alerts/safety-episode-inbox.service.ts",
+          "before": "cb4f334081ffd980c019d470332e54500a2a0aafb434c74e79a3db273375bc15",
+          "after": "69af3f30eb9d49eee1132c43020d589415ba782406efed8b101e915c829328d8"
+        },
+        {
+          "path": "contracts/dist/safety-episode-api.js",
+          "before": "58bdd364c7ee7a472bd1b057066dc70149c7071b54f2e34afcc6eb5c8dadbeb8",
+          "after": "43f3c99281f9e5cc22fddb2af4f117ac300c30302bdaa8bf9e9881309f832a81"
+        },
+        {
+          "path": "contracts/src/safety-episode-api.ts",
+          "before": "9b964df9aeb564db08e5be92a7d9bedea52d37738dcb7a5f89574b01a6c8a4d6",
+          "after": "2ff8839f48c343a9cbc6a9e32dcf1fa140572aa6c11cc47cebe1ca07f0808b6d"
+        },
+        {
+          "path": "modules/safety/alerts/safety-episode-inbox.service.js",
+          "before": "42f5230b47715e7157a3f4d0c4aadce54e5721f029ff7f810472ca5cc4dead36",
+          "after": "d21096e37fb4b7fbf753dc9b225e818199deaa347c576a82be012e97832568ce"
+        }
+      ],
+      "review": "Root and independent source review verified the same-Site read-only Zone-name join and optional backward-compatible management response validation. Normalized SafetyEpisodeInboxService.read body matches its existing digest. All authority method bodies/classifications, source registry and historical source index remain unchanged.",
+      "validation": {
+        "localRuntimeReproduced": true,
+        "linuxRuntimeReproduced": false,
+        "relatedWebTestsPassed": 40,
+        "localPostgresqlIntegrationTestsPassed": 23,
+        "remainingChecks": "Exact-head CI packaging/integration and human artifact review remain required. Passing byte-integrity checks is not operational approval."
+      },
+      "humanArtifactApprovalRecorded": false,
+      "operationalAcceptance": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false,
+      "previousReleaseReview": {
+        "sourceCommit": "d122ec067576ee37147632539fa0097b8622166d",
+        "reviewer": "Project owner approved final PR488 d122ec06 and AI169 source; Root and independent source review",
+        "sourcePackageReviewed": true,
+        "sourcePackageQualified": false,
+        "linuxRuntimeReproduced": false,
+        "humanArtifactApprovalRecorded": true,
+        "epochActivationApproved": true,
+        "cameraActivationApproved": true,
+        "conditionalActivation": "Only after exact-head CI and Linux package checks, fresh restored backup, canonical epoch tooling and retained rollback; non-commercial Face demo only; AI169 YuNet remains inactive"
+      }
     }
   }
 }
