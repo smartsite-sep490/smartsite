@@ -23,7 +23,12 @@ Safety Officer retain read access, without acquiring write permission. The absen
 historical authority journal is not installed or claimed by this contribution.
 
 An active camera, current configuration version, same-camera/Site unexpired
-reference and current matching view/session/dimensions are required. One successful
+reference and current matching view/dimensions are required. The reference session
+must match the retained view session or pass the accepted physical worker renewal
+proof described in `camera-configuration-reference.md`. That proof is checked
+again inside the save transaction, including current generation revocation and
+expiry. The reference retains the actual image session and the view history stays
+immutable. One successful
 save advances Camera and Region revisions, including identical-coordinate
 revalidation. A later save needs a fresh reference. On conflict, keep draft points,
 refresh the reference and ask for confirmation again; never automatically replay
