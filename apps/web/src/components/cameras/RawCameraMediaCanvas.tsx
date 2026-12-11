@@ -219,9 +219,14 @@ export function RawCameraMediaCanvas({
       return null;
     return {
       ...objects,
-      detections: objects.detections.filter(({ className, boundingBox }) => {
-        const item = className === 'Gloves' ? 'GLOVES' : className === 'Goggles' ? 'GOGGLES' : null;
-        if (!item && className !== 'NO-Gloves') return false;
+      detections: objects.detections.filter(({ classId, className, boundingBox }) => {
+        const item =
+          className === 'Gloves' || (classId === 6 && className === 'NO-Gloves')
+            ? 'GLOVES'
+            : className === 'Goggles' || (classId === 10 && className === 'NO-Goggles')
+              ? 'GOGGLES'
+              : null;
+        if (!item) return false;
         const x = (boundingBox.x1 + boundingBox.x2) / 2;
         const y = (boundingBox.y1 + boundingBox.y2) / 2;
         const owners = alignedOverlay.detections.filter(
@@ -229,10 +234,8 @@ export function RawCameraMediaCanvas({
         );
         const owner = owners[0];
         if (owners.length !== 1 || !owner) return false;
-        if (!item)
-          return (
-            owner.ppeStatus.GLOVES === 'MISSING' && owner.confirmedMissingItems?.includes('GLOVES')
-          );
+        if (className.startsWith('NO-'))
+          return owner.ppeStatus[item] === 'MISSING' && owner.confirmedMissingItems?.includes(item);
         return owner.ppeStatus[item] === 'PRESENT';
       }),
     };
@@ -241,13 +244,15 @@ export function RawCameraMediaCanvas({
     showModelObjects && !isZoneMode && !isPreliminaryOverlay
       ? alignedOverlay?.modelObjects
       : matchedObjects;
-  const bareHands = useMemo(
+  const confirmedMissingBoxes = useMemo(
     () =>
-      matchedObjects && (!filterClasses?.length || filterClasses.includes('Gloves'))
+      matchedObjects
         ? {
             ...matchedObjects,
             detections: matchedObjects.detections.filter(
-              (o) => o.classId === 6 && o.className === 'NO-Gloves',
+              (o) =>
+                o.className.startsWith('NO-') &&
+                (!filterClasses?.length || filterClasses.includes(o.className.slice(3))),
             ),
           }
         : null,
@@ -263,10 +268,12 @@ export function RawCameraMediaCanvas({
         `${formatModelObjectLabel(obj, language, !isPreliminaryOverlay)} (${Math.round(obj.confidence * 100)}%).`,
     );
     return labels.concat(
-      (bareHands?.detections ?? []).map((o) => formatModelObjectLabel(o, language, false)),
+      (confirmedMissingBoxes?.detections ?? []).map((o) =>
+        formatModelObjectLabel(o, language, false),
+      ),
     );
   }, [
-    bareHands,
+    confirmedMissingBoxes,
     isOverlayRenderable,
     trackedObjects,
     filterClasses,
@@ -323,8 +330,8 @@ export function RawCameraMediaCanvas({
                 canvasHeight: targetHeight,
                 locale: language,
               });
-              if (bareHands)
-                paintModelObjectOverlays(context, bareHands, {
+              if (confirmedMissingBoxes)
+                paintModelObjectOverlays(context, confirmedMissingBoxes, {
                   canvasWidth: targetWidth,
                   canvasHeight: targetHeight,
                   locale: language,
@@ -357,7 +364,7 @@ export function RawCameraMediaCanvas({
     alignedOverlay,
     isOverlayRenderable,
     observationMode,
-    bareHands,
+    confirmedMissingBoxes,
     trackedObjects,
     filterClasses,
     language,

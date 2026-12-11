@@ -188,6 +188,39 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
       draw({ ...bare, detections: [{ ...bare.detections[0]!, confirmedMissingItems: [] }] }),
     );
     expect(ctx.fillText.mock.calls.some(([label]) => label === 'Bare hand 81%')).toBe(false);
+    const eyes: AlignedLiveOverlayPayload = {
+      ...tracked,
+      modelObjects: {
+        ...tracked.modelObjects!,
+        detections: [
+          {
+            ...glove,
+            classId: 10,
+            className: 'NO-Goggles',
+            boundingBox: { ...glove.boundingBox, x1: 0.32, y1: 0.24, x2: 0.4, y2: 0.28 },
+          },
+        ],
+      },
+      detections: [
+        {
+          ...person,
+          ppeStatus: { ...person.ppeStatus, GOGGLES: 'MISSING' },
+          confirmedMissingItems: ['GOGGLES'],
+        },
+      ],
+    };
+    for (const invalid of [
+      { ...eyes, detections: [{ ...eyes.detections[0]!, confirmedMissingItems: [] }] },
+      { ...eyes, sequenceNumber: '43' },
+      { ...eyes, detections: [...eyes.detections, { ...person, trackId: 9 }] },
+    ]) {
+      rerender(draw(invalid));
+      expect(ctx.fillText.mock.calls.some(([label]) => label === 'Missing goggles 81%')).toBe(
+        false,
+      );
+    }
+    rerender(draw(eyes));
+    expect(ctx.fillText.mock.calls.some(([label]) => label === 'Missing goggles 81%')).toBe(true);
     for (const next of [
       { ...tracked, detections: overlay.detections },
       { ...tracked, sequenceNumber: '43' },

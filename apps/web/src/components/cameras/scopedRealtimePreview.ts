@@ -155,6 +155,8 @@ export function formatModelObjectLabel(
   if (!supplementalPositiveOnly) {
     if (obj.classId === 6 && obj.className === 'NO-Gloves')
       return locale === 'vi' ? 'Tay trần' : 'Bare hand';
+    if (obj.classId === 10 && obj.className === 'NO-Goggles')
+      return locale === 'vi' ? 'Thiếu kính bảo hộ' : 'Missing goggles';
     const core = {
       0: { className: 'Person', en: 'Person', vi: 'Người' },
       1: { className: 'Hardhat', en: 'Hardhat', vi: 'Mũ bảo hộ' },
