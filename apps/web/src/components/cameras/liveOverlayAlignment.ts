@@ -8,7 +8,7 @@ import type {
   ScopedPreviewDetection,
   ScopedRealtimePreview,
 } from './scopedRealtimePreview';
-import type { ScopedMediaStatus } from './useScopedCameraMedia';
+import type { ScopedMediaStatus, UseScopedCameraMediaResult } from './useScopedCameraMedia';
 import type { ScopedPreviewStatus } from './useScopedCameraPreview';
 import type { CameraPresentationOverlay } from './matchedCameraPresentation';
 
@@ -51,6 +51,24 @@ export type LiveOverlayAlignmentReason =
   | 'REGRESSING_SEQUENCE'
   | 'PREVIEW_AHEAD_OF_RAW'
   | 'STALE_TIME_ALIGNMENT';
+
+/** Keep the image and its frame together when a Zone revision invalidates the AI layer. */
+export function selectLivePixels(
+  media: UseScopedCameraMediaResult,
+  cameraExternalId: string,
+  alignment: LiveOverlayAlignmentResult,
+  showAligned: boolean,
+) {
+  if (alignment.status === 'STALE_GEOMETRY_REVISION') {
+    return media.status === 'LIVE' &&
+      media.errorStatus === null &&
+      media.frame?.cameraExternalId === cameraExternalId
+      ? media
+      : null;
+  }
+  if (!media.matchedPresentation) return media;
+  return showAligned ? media.matchedPresentation : null;
+}
 
 export interface AuthoritativeActiveRegionVersion {
   regionId: string;
