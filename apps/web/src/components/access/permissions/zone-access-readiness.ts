@@ -315,3 +315,13 @@ export function buildWorkerFaceEnrollmentHref(siteId: string, workerId: string):
   const params = new URLSearchParams({ siteId, workerId, tab: 'face' });
   return `/worker-documents?${params.toString()}`;
 }
+
+export function scopeAccessSetupToZone(
+  data: AccessSetupResponse,
+  zoneId: string,
+): AccessSetupResponse {
+  return {
+    ...data,
+    contractorPermissions: data.contractorPermissions.filter((p) => p.zoneId === zoneId),
+  };
+}

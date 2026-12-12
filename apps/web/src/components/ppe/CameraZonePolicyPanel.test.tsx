@@ -65,9 +65,9 @@ function mount(selected = zone, disabled = false) {
 }
 it('shows the effective policy and opens Worker permissions in the exact Site and Zone', async () => {
   mount({ ...zone, restrictionPolicy: 'AUTHORIZATION_REQUIRED' });
-  expect(screen.getByRole('link', { name: 'Manage access permissions' }).getAttribute('href')).toBe(
-    '/zone-permissions?siteId=site-a&zoneId=zone-a',
-  );
+  expect(
+    (await screen.findByRole('link', { name: 'Manage access permissions' })).getAttribute('href'),
+  ).toBe('/zone-permissions?siteId=site-a&zoneId=zone-a');
   expect(screen.getByText(/Requires permission/)).toBeTruthy();
 });
 it('prevents permission navigation while a polygon draft is unsaved or saving', () => {
@@ -110,7 +110,7 @@ it('keeps linked policy locked while allowing a separately named Zone to be crea
   await user.click(screen.getByRole('button', { name: 'Create Zone' }));
   await user.type(screen.getByRole('textbox', { name: 'Zone name' }), 'Controlled assembly');
   await user.click(screen.getByRole('radio', { name: 'Requires permission' }));
-  await user.click(screen.getByRole('button', { name: 'Save access policy' }));
+  await user.click(screen.getByRole('button', { name: 'Create Zone' }));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith('token', 'site-a', {
       name: 'Controlled assembly',
@@ -136,7 +136,7 @@ it('prepares a scoped enrolled Worker link without automatically granting access
   );
   expect(grant).not.toHaveBeenCalled();
 });
-it('stages the worker against the saved Zone and never links a draft to the previous Zone', async () => {
+it('keeps creation separate from worker permissions', async () => {
   const user = userEvent.setup();
   const saved = { ...zone, id: 'zone-new', restrictionPolicy: 'AUTHORIZATION_REQUIRED' as const };
   vi.spyOn(client, 'createZone').mockResolvedValue(saved);
@@ -145,12 +145,10 @@ it('stages the worker against the saved Zone and never links a draft to the prev
   await user.type(screen.getByRole('textbox', { name: 'Zone name' }), 'West');
   await user.click(screen.getByRole('radio', { name: 'Requires permission' }));
   expect(screen.queryByRole('link')).toBeNull();
-  await user.selectOptions(
-    await screen.findByRole('combobox', { name: 'Worker with active Face enrollment' }),
-    'registered',
-  );
-  await user.click(screen.getByRole('button', { name: 'Save access policy' }));
-  await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved, 'registered'));
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.queryByText(zone.name, { exact: false })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Create Zone' }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
 });
 it('does not request Worker data for unrestricted or prohibited Zones', async () => {
   const user = userEvent.setup();
@@ -166,4 +164,57 @@ it('keeps stale worker choices unavailable on a failed lookup and allows retry',
   mount({ ...zone, restrictionPolicy: 'AUTHORIZATION_REQUIRED' });
   await user.click(await screen.findByRole('button', { name: 'Retry' }));
   await screen.findByRole('combobox', { name: 'Worker with active Face enrollment' });
+});
+
+it('returns to the selected worker on cancel without creating a duplicate Zone', async () => {
+  const user = userEvent.setup();
+  const create = vi.spyOn(client, 'createZone');
+  mount({ ...zone, restrictionPolicy: 'AUTHORIZATION_REQUIRED' });
+  await user.selectOptions(await screen.findByRole('combobox'), 'registered');
+  await user.click(screen.getByRole('button', { name: 'Create Zone' }));
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect((await screen.findByRole('link')).getAttribute('href')).toContain(
+    'zoneId=zone-a&workerId=registered',
+  );
+  expect(create).not.toHaveBeenCalled();
+});
+it.each([
+  ['zone-a', null, true],
+  ['zone-b', null, false],
+  ['zone-a', '2021-01-01T00:00:00Z', false],
+] as const)('checks exact Zone %s and revocation %s', async (zoneId, revokedAt, active) => {
+  const dates = { validFrom: '2020-01-01T00:00:00Z', validUntil: '2099-01-01T00:00:00Z' };
+  vi.mocked(client.accessSetup).mockResolvedValueOnce({
+    canReviewAssignments: false,
+    canGrantContractorZones: false,
+    canGrantWorkerZones: true,
+    zones: [
+      { id: 'zone-a', name: zone.name },
+      { id: 'zone-b', name: zone.name },
+    ],
+    workers: [{ id: 'w', name: 'An', contractorId: 'c', faceRegistered: true }],
+    participations: [{ id: 'p', contractorId: 'c', name: 'Builder', ...dates }],
+    contractorPermissions: [{ id: 'cp', zoneId, siteContractorId: 'p', revokedAt: null, ...dates }],
+    assignments: [
+      {
+        id: 'a',
+        workerId: 'w',
+        workerName: 'An',
+        siteContractorId: 'p',
+        status: 'APPROVED',
+        version: 1,
+        reviewNote: null,
+        ...dates,
+      },
+    ],
+    workerPermissions: [
+      { id: 'wp', workerAssignmentId: 'a', contractorZonePermissionId: 'cp', revokedAt, ...dates },
+    ],
+  });
+  mount({ ...zone, restrictionPolicy: 'AUTHORIZATION_REQUIRED' });
+  await userEvent.setup().selectOptions(await screen.findByRole('combobox'), 'w');
+  expect(Boolean(screen.queryByText('Active permission for this Zone'))).toBe(active);
+  expect(screen.getByText('Workers with active permissions (' + Number(active) + ')')).toBeTruthy();
 });
