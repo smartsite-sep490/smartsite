@@ -95,6 +95,13 @@ const CAMERA_REGION_PANEL_EN = {
   'regionSetup.list.versionStatus': 'Version {version} · {status}',
   'regionSetup.list.statusActive': 'Active',
   'regionSetup.list.statusInactive': 'Inactive',
+  'regionSetup.review.interrupted':
+    'The region or camera configuration changed while loading. Select the region again to review the latest version.',
+  'regionSetup.review.title': 'Review camera view',
+  'regionSetup.review.hint':
+    'Video may already be live. Check each highlighted boundary on the current image, save it, then apply the camera configuration for AI.',
+  'regionSetup.review.action': 'Review {zone} (task {index})',
+  'regionSetup.review.more': 'Load the remaining regions below to check the whole camera.',
   'regionSetup.list.regionNumberTitle': 'Region #{index}',
   'regionSetup.list.technicalIdSummary': 'Technical IDs',
   'regionSetup.list.technicalRegionId': 'Region ID: {id}',
@@ -175,6 +182,13 @@ const CAMERA_REGION_PANEL_VI: Record<keyof typeof CAMERA_REGION_PANEL_EN, string
   'regionSetup.list.versionStatus': 'Phiên bản {version} · {status}',
   'regionSetup.list.statusActive': 'Đang hoạt động',
   'regionSetup.list.statusInactive': 'Ngừng hoạt động',
+  'regionSetup.review.interrupted':
+    'Vùng hoặc cấu hình camera đã thay đổi khi đang tải ảnh. Chọn lại vùng để kiểm tra phiên bản mới nhất.',
+  'regionSetup.review.title': 'Xác nhận lại góc nhìn camera',
+  'regionSetup.review.hint':
+    'Video có thể đã lên hình. Kiểm tra từng vùng bên dưới trên ảnh hiện tại, lưu từng vùng rồi áp dụng cấu hình cho máy AI.',
+  'regionSetup.review.action': 'Kiểm tra {zone} (mục {index})',
+  'regionSetup.review.more': 'Tải thêm vùng ở cuối danh sách để kiểm tra hết camera.',
   'regionSetup.list.regionNumberTitle': 'Vùng #{index}',
   'regionSetup.list.technicalIdSummary': 'Mã định danh kỹ thuật',
   'regionSetup.list.technicalRegionId': 'Mã vùng (Region ID): {id}',

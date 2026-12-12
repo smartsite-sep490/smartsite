@@ -9,7 +9,7 @@ import { useScopedCameraMedia } from '../cameras/useScopedCameraMedia';
 import { ScopedRealtimePreviewCanvas } from '../cameras/ScopedRealtimePreviewCanvas';
 import { RawCameraMediaCanvas } from '../cameras/RawCameraMediaCanvas';
 import { LocalBrowserMediaPreview } from '../cameras/LocalBrowserMediaPreview';
-import { resolveLiveOverlayAlignment } from '../cameras/liveOverlayAlignment';
+import { resolveLiveOverlayAlignment, selectLivePixels } from '../cameras/liveOverlayAlignment';
 import {
   SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES,
   toScopedOverlayMetadataPreview,
@@ -216,8 +216,6 @@ export function FocusedCameraMedia({
 
   const matchedPresentation = raw.matchedPresentation ?? null;
   const isPresentationLatched = Boolean(raw.hasMatchedPresentation);
-  const fallbackLiveImage = matchedPresentation ? null : raw.image;
-  const fallbackLiveFrame = matchedPresentation ? null : raw.frame;
   const presentationOverlayMetadata = matchedPresentation?.overlayMetadata ?? raw.overlayMetadata;
   const liveOverlayFrame = useMemo(
     () =>
@@ -226,8 +224,8 @@ export function FocusedCameraMedia({
         : null,
     [presentationOverlayMetadata],
   );
-  const presentationImage = matchedPresentation?.image ?? fallbackLiveImage;
-  const presentationFrame = matchedPresentation?.frame ?? fallbackLiveFrame;
+  const presentationImage = matchedPresentation?.image ?? raw.image;
+  const presentationFrame = matchedPresentation?.frame ?? raw.frame;
   const overlayAlignment = useMemo(
     () =>
       resolveLiveOverlayAlignment({
@@ -269,8 +267,9 @@ export function FocusedCameraMedia({
   );
   const hasAlignedLiveOverlay =
     !aiPaused && mode === 'live' && overlayAlignment.status === 'ALIGNED_EXACT';
-  const displayLiveImage = hasAlignedLiveOverlay ? presentationImage : fallbackLiveImage;
-  const displayLiveFrame = hasAlignedLiveOverlay ? presentationFrame : fallbackLiveFrame;
+  const pixels = selectLivePixels(raw, camera.externalId, overlayAlignment, hasAlignedLiveOverlay);
+  const displayLiveImage = pixels?.image ?? null;
+  const displayLiveFrame = pixels?.frame ?? null;
   const rawReady = !aiPaused && mode === 'live' && Boolean(displayLiveImage);
   const rawHasAiMultiplexed = Boolean(
     rawReady &&
@@ -291,6 +290,7 @@ export function FocusedCameraMedia({
     !isPresentationLatched,
   );
   const recentPacket =
+    zonesErrorStatus !== 409 &&
     observationMode === 'ppe' &&
     mode === 'live' &&
     !aiPaused &&

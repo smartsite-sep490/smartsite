@@ -9,7 +9,7 @@ import { useScopedCameraMedia } from '../cameras/useScopedCameraMedia';
 import { ScopedRealtimePreviewCanvas as RealtimePreviewCanvas } from '../cameras/ScopedRealtimePreviewCanvas';
 import { RawCameraMediaCanvas } from '../cameras/RawCameraMediaCanvas';
 import { LocalBrowserMediaPreview } from '../cameras/LocalBrowserMediaPreview';
-import { resolveLiveOverlayAlignment } from '../cameras/liveOverlayAlignment';
+import { resolveLiveOverlayAlignment, selectLivePixels } from '../cameras/liveOverlayAlignment';
 import {
   filterModelObjectDetections,
   SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES,
@@ -169,8 +169,6 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
   });
   const matchedPresentation = liveMedia.matchedPresentation ?? null;
   const isPresentationLatched = Boolean(liveMedia.hasMatchedPresentation);
-  const fallbackLiveImage = matchedPresentation ? null : liveMedia.image;
-  const fallbackLiveFrame = matchedPresentation ? null : liveMedia.frame;
   const presentationOverlayMetadata =
     matchedPresentation?.overlayMetadata ?? liveMedia.overlayMetadata;
   const liveOverlayFrame = useMemo(
@@ -180,8 +178,8 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
         : null,
     [presentationOverlayMetadata],
   );
-  const presentationImage = matchedPresentation?.image ?? fallbackLiveImage;
-  const presentationFrame = matchedPresentation?.frame ?? fallbackLiveFrame;
+  const presentationImage = matchedPresentation?.image ?? liveMedia.image;
+  const presentationFrame = matchedPresentation?.frame ?? liveMedia.frame;
   const zonesState = useCameraObservationZones({
     apiUrl,
     client,
@@ -246,8 +244,14 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
   const exactLiveOverlayReady = Boolean(
     liveStreamRequested && overlayAlignment.status === 'ALIGNED_EXACT',
   );
-  const displayLiveImage = exactLiveOverlayReady ? presentationImage : fallbackLiveImage;
-  const displayLiveFrame = exactLiveOverlayReady ? presentationFrame : fallbackLiveFrame;
+  const pixels = selectLivePixels(
+    liveMedia,
+    camera.externalId,
+    overlayAlignment,
+    exactLiveOverlayReady,
+  );
+  const displayLiveImage = pixels?.image ?? null;
+  const displayLiveFrame = pixels?.frame ?? null;
   const liveRawReady = Boolean(liveStreamRequested && displayLiveImage);
   const liveHasAiMultiplexed = Boolean(
     liveRawReady &&

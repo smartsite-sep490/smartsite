@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { RegionResponse } from '@smartsite/contracts';
 import type { PropsWithChildren } from 'react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -60,10 +61,12 @@ const created: ZoneResponse = {
   restrictionPolicy: 'AUTHORIZATION_REQUIRED',
 };
 
-function mount() {
+function mount(items: RegionResponse[] = []) {
   const client = new SmartSiteManagementClient('https://api.example.test');
   vi.spyOn(client, 'listCameras').mockResolvedValue({ items: [camera], total: 1 });
-  vi.spyOn(client, 'listRegions').mockResolvedValue({ items: [], total: 0 });
+  const listRegions = vi
+    .spyOn(client, 'listRegions')
+    .mockResolvedValue({ items, total: items.length });
   const getZone = vi.spyOn(client, 'getZone').mockResolvedValue(created);
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   function wrapper({ children }: PropsWithChildren) {
@@ -83,10 +86,10 @@ function mount() {
       }),
     { wrapper },
   );
-  return { ...hook, getZone };
+  return { ...hook, getZone, listRegions };
 }
 
-it('keeps a newly saved 21st Zone selected and uses its ID in the drawing command scope', async () => {
+function loadReference() {
   const capturedAt = new Date().toISOString();
   const expiresAt = new Date(Date.now() + 240_000).toISOString();
   const sessionId = '33333333-3333-4333-8333-333333333333';
@@ -128,6 +131,53 @@ it('keeps a newly saved 21st Zone selected and uses its ID in the drawing comman
     },
     image: new Image(),
   };
+}
+
+it.each([
+  ['Zone changes', { zoneId: 'zone-1' }],
+  ['version changes', { version: 2 }],
+  ['polygon is unavailable', { polygon: { coordinates: [] } }],
+] as const)('cancels an edit if the %s while its image loads', async (_, change) => {
+  const region: RegionResponse = {
+    id: 'region-a',
+    zoneId: baseZone.id,
+    cameraId: camera.id,
+    coordinateSpace: 'NORMALIZED_0_1',
+    version: 1,
+    isActive: true,
+    createdAt: camera.createdAt,
+    polygon: {
+      coordinates: [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+      ],
+    },
+  };
+  const { result, listRegions, rerender } = mount([region]);
+  await waitFor(() => expect(result.current.visibleAllCameraRegions).toHaveLength(1));
+  act(() =>
+    result.current.handleEditSavedRegion(region, [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+    ]),
+  );
+  expect(result.current.pendingEditRegionId).toBe(region.id);
+  listRegions.mockResolvedValue({ items: [{ ...region, ...change }], total: 1 });
+  await act(async () => {
+    await result.current.regionsInfiniteQuery.refetch();
+  });
+  await waitFor(() => expect(result.current.visibleAllCameraRegions[0]).toMatchObject(change));
+  loadReference();
+  rerender();
+  expect(result.current.drawingScope).toBeNull();
+  expect(result.current.pendingEditRegionId).toBeNull();
+  expect(result.current.editInterrupted).toBe(true);
+});
+
+it('keeps a newly saved 21st Zone selected and uses its ID in the drawing command scope', async () => {
+  loadReference();
   const { result, getZone } = mount();
   await waitFor(() => expect(result.current.selectedCameraId).toBe(camera.id));
   act(() => result.current.handleZoneSaved(created));
