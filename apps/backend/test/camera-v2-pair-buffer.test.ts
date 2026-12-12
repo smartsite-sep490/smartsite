@@ -80,6 +80,31 @@ test('v2 rejects wrong raw identity/aspect, same-stage replay and retired sessio
   assert.throws(() => buffer.offer(tracked(1), now + 10));
 });
 
+test('v2 preserves a short raw burst for tracked results arriving after the burst', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(raw(1), now + 5);
+  assert.deepEqual(buffer.take(now + 5), [raw(1)]);
+  for (const seq of [2, 3, 4]) buffer.offer(raw(seq), now + 140);
+  const delivered = [buffer.take(now + 140), buffer.take(now + 150), buffer.take(now + 160)];
+  buffer.offer(tracked(2), now + 180);
+  assert.deepEqual(delivered, [[raw(2)], [raw(3)], [raw(4)]]);
+  assert.deepEqual(buffer.take(now + 180), [tracked(2)]);
+  assert.equal(buffer.take(now + 180), undefined);
+  assert.equal(buffer.retainedBytes, 0);
+});
+
+test('v2 skips backlog for a slow viewer and never replays skipped pixels', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let seq = 1; seq <= 8; seq++) buffer.offer(raw(seq), now + 20);
+  assert.deepEqual(buffer.take(now + 20), [raw(8)]);
+  buffer.offer(raw(9), now + 25);
+  buffer.offer(raw(10), now + 30);
+  assert.deepEqual(buffer.take(now + 400), [raw(10)]);
+  buffer.offer(tracked(9), now + 410);
+  assert.deepEqual(buffer.take(now + 410), [tracked(9)]);
+  assert.equal(buffer.take(now + 410), undefined);
+});
+
 test('v2 bounds retained JPEGs and never emits a stale pair', () => {
   const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
   for (let seq = 1; seq <= 100; seq += 1) buffer.offer(raw(seq), now + 100);

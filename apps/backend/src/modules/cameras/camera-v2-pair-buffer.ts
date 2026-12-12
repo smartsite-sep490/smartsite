@@ -9,6 +9,9 @@ export type CameraV2Emission =
   | readonly [CameraOverlayV2Frame]
   | readonly [CameraMediaFrame, CameraOverlayV2Frame];
 type Stage = CameraOverlayV2Frame['overlayStage'];
+// Up to three 15 fps frames may arrive during one viewer authorization round trip.
+const MAX_BURST_FRAMES = 3;
+const MAX_BURST_AGE_MS = 250;
 type Identity = Pick<CameraMediaFrame, 'capturedAt' | 'width' | 'height'>;
 // Inputs have passed the canonical RFC3339 validator; retain its microsecond precision.
 const captureMicros = (timestamp: string): bigint => {
@@ -135,7 +138,15 @@ export class CameraV2PairBuffer {
       // Establish a delivered raw frontier before forwarding a summary whose JPEG was evicted.
       if (stage === 'TRACKED_ANALYSIS') this.latest.set(stage, metadata);
     }
-    const frame = [...this.raw.values()].at(-1);
+    // Keep short bursts in order so a late analysis can still match a delivered JPEG.
+    // Under sustained backpressure jump to live instead of draining a growing queue.
+    const oldest = this.raw.values().next().value;
+    const frame =
+      oldest &&
+      this.raw.size <= MAX_BURST_FRAMES &&
+      now - Date.parse(oldest.capturedAt) <= MAX_BURST_AGE_MS
+        ? oldest
+        : this.raw.get(this.rawSequence);
     if (!frame) return undefined;
     this.markDelivered(BigInt(frame.sequenceNumber));
     return [frame];
