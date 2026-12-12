@@ -1,3 +1,4 @@
+import { Dialog } from '../ui/Dialog';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -7,9 +8,30 @@ import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { userErrorMessage } from '../../i18n/messages';
 
+import {
+  evaluateWorkerZoneAccessReadiness,
+  scopeAccessSetupToZone,
+} from '../access/permissions/zone-access-readiness';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 
 const en = {
+  'cameraZonePolicy.newTitle': 'Create a new Zone',
+  'cameraZonePolicy.workers': 'Worker access',
+  'cameraZonePolicy.configured': 'Active permission for this Zone',
+  'cameraZonePolicy.list': 'Workers with active permissions',
+  'cameraZonePolicy.noneGranted': 'No active worker permissions for this Zone.',
+  'cameraZonePolicy.grantWorker': 'Grant worker access',
+  'cameraZonePolicy.notice': 'PPE rules still apply.',
+  'cameraZonePolicy.AWAIT_CONTRACTOR_ZONE':
+    'The Site Manager must grant the contractor access to this Zone.',
+  'cameraZonePolicy.REQUEST_SITE_ASSIGNMENT':
+    'The contractor representative must request a site assignment.',
+  'cameraZonePolicy.AWAIT_MANAGER_APPROVAL':
+    'Waiting for the Site Manager to approve the assignment.',
+  'cameraZonePolicy.GRANT_WORKER_ZONE':
+    'The contractor representative can grant individual access.',
+  'cameraZonePolicy.WORKER_UNAVAILABLE': 'Worker unavailable',
+  'cameraZonePolicy.draft': 'Save the new Zone before assigning workers.',
   'cameraZonePolicy.title': 'Zone access policy',
   'cameraZonePolicy.NONE': 'Unrestricted access',
   'cameraZonePolicy.AUTHORIZATION_REQUIRED': 'Requires permission',
@@ -22,19 +44,28 @@ const en = {
   'cameraZonePolicy.worker': 'Worker with active Face enrollment',
   'cameraZonePolicy.choose': 'Select a Worker',
   'cameraZonePolicy.none': 'No active Face enrollments are available at this Site.',
-  'cameraZonePolicy.next':
-    'Save this Zone, then open Manage access permissions to review the selected Worker. Saving alone does not grant access.',
-  'cameraZonePolicy.manager':
-    'A Site Manager approves assignments and grants Contractor access. The Contractor Representative grants individual access.',
   'cameraZonePolicy.grant': 'Manage access permissions',
   'cameraZonePolicy.locked':
     'This Zone policy is locked because a camera region is linked. Create another Zone to use a different policy.',
-  'cameraZonePolicy.authority':
-    'For permission-based access, grant the Contractor permission and an approved Worker assignment first. Face enrollment alone does not grant access. PPE requirements still apply.',
   'cameraZonePolicy.saved':
     'Access policy saved. Link a camera region and apply the configuration to AI.',
 };
 const vi: Record<keyof typeof en, string> = {
+  'cameraZonePolicy.newTitle': 'Tạo khu vực mới',
+  'cameraZonePolicy.workers': 'Quyền của công nhân',
+  'cameraZonePolicy.configured': 'Đã có quyền tại khu vực này',
+  'cameraZonePolicy.list': 'Công nhân đang có quyền',
+  'cameraZonePolicy.noneGranted': 'Chưa có công nhân nào có quyền tại khu vực này.',
+  'cameraZonePolicy.grantWorker': 'Cấp quyền cho công nhân',
+  'cameraZonePolicy.notice': 'Vẫn áp dụng quy định PPE.',
+  'cameraZonePolicy.AWAIT_CONTRACTOR_ZONE':
+    'Quản lý công trường cần cấp quyền khu vực này cho nhà thầu.',
+  'cameraZonePolicy.REQUEST_SITE_ASSIGNMENT':
+    'Đại diện nhà thầu cần gửi đề nghị phân công công nhân vào công trường.',
+  'cameraZonePolicy.AWAIT_MANAGER_APPROVAL': 'Đang chờ quản lý công trường duyệt phân công.',
+  'cameraZonePolicy.GRANT_WORKER_ZONE': 'Đại diện nhà thầu có thể cấp quyền cho công nhân này.',
+  'cameraZonePolicy.WORKER_UNAVAILABLE': 'Không tìm thấy công nhân',
+  'cameraZonePolicy.draft': 'Lưu khu vực mới trước khi cấp quyền cho công nhân.',
   'cameraZonePolicy.title': 'Chính sách ra vào khu vực',
   'cameraZonePolicy.NONE': 'Không hạn chế ra vào',
   'cameraZonePolicy.AUTHORIZATION_REQUIRED': 'Yêu cầu cấp quyền',
@@ -47,15 +78,9 @@ const vi: Record<keyof typeof en, string> = {
   'cameraZonePolicy.worker': 'Công nhân đã đăng ký khuôn mặt',
   'cameraZonePolicy.choose': 'Chọn công nhân',
   'cameraZonePolicy.none': 'Chưa có công nhân có mẫu khuôn mặt đang hoạt động tại công trường này.',
-  'cameraZonePolicy.next':
-    'Lưu khu vực rồi mở Quản lý quyền ra vào để kiểm tra công nhân đã chọn. Lưu khu vực chưa cấp quyền cho công nhân.',
-  'cameraZonePolicy.manager':
-    'Quản lý công trường duyệt phân công và cấp quyền cho nhà thầu. Đại diện nhà thầu cấp quyền cho từng công nhân.',
   'cameraZonePolicy.grant': 'Quản lý quyền ra vào',
   'cameraZonePolicy.locked':
     'Chính sách đã khóa vì khu vực đã liên kết với vùng camera. Tạo khu vực khác nếu cần đổi chính sách.',
-  'cameraZonePolicy.authority':
-    'Với khu vực yêu cầu cấp quyền, cần quyền nhà thầu và phân công công nhân đã duyệt trước khi cấp quyền công nhân. Đăng ký mặt không tự cấp quyền. Quy định PPE vẫn được áp dụng.',
   'cameraZonePolicy.saved':
     'Đã lưu chính sách ra vào. Liên kết vùng camera và áp dụng cấu hình cho AI.',
 };
@@ -67,7 +92,6 @@ export function CameraZonePolicyPanel({
   token,
   siteId,
   credentialNonce,
-  initialWorkerId = '',
   zone,
   disabled,
   onSaved,
@@ -76,18 +100,18 @@ export function CameraZonePolicyPanel({
   token: string;
   siteId: string;
   credentialNonce: number;
-  initialWorkerId?: string;
   zone: ZoneResponse | null;
   disabled: boolean;
-  onSaved: (zone: ZoneResponse, workerId?: string) => void;
+  onSaved: (zone: ZoneResponse) => void;
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const cache = useQueryClient();
   const [mode, setMode] = useState<'create' | 'edit' | null>(null);
   const [name, setName] = useState('');
   const [policy, setPolicy] = useState<ZoneResponse['restrictionPolicy']>('NONE');
-  const [workerId, setWorkerId] = useState(initialWorkerId);
-  const requiresPermission = (mode ? policy : zone?.restrictionPolicy) === 'AUTHORIZATION_REQUIRED';
+  const [workerId, setWorkerId] = useState('');
+  const requiresPermission =
+    !mode && zone?.siteId === siteId && zone.restrictionPolicy === 'AUTHORIZATION_REQUIRED';
   const setup = useQuery({
     queryKey: ['camera-zone-workers', siteId, credentialNonce],
     queryFn: () => client.accessSetup(token, siteId),
@@ -99,6 +123,16 @@ export function CameraZonePolicyPanel({
     ? []
     : (setup.data?.workers.filter((w) => w.faceRegistered === true) ?? []);
   const selected = requiresPermission && enrolled.find((w) => w.id === workerId);
+  const scoped =
+    setup.data && requiresPermission && !setup.isError && !disabled
+      ? scopeAccessSetupToZone(setup.data, zone.id)
+      : null;
+  const readiness =
+    scoped && selected ? evaluateWorkerZoneAccessReadiness(scoped, selected.id) : null;
+  const granted =
+    scoped?.workers.filter(
+      (w) => evaluateWorkerZoneAccessReadiness(scoped, w.id).hasActiveConfiguredPermission,
+    ) ?? [];
   const href = new URLSearchParams({ siteId, zoneId: zone?.id ?? '' });
   if (selected) href.set('workerId', selected.id);
   const save = useMutation({
@@ -123,9 +157,7 @@ export function CameraZonePolicyPanel({
       if (saved.siteId !== siteId) throw new Error('Zone response scope mismatch');
       await cache.invalidateQueries({ predicate: (q) => q.queryKey.includes(siteId) });
       setMode(null);
-      if (selected && saved.restrictionPolicy === 'AUTHORIZATION_REQUIRED')
-        onSaved(saved, selected.id);
-      else onSaved(saved);
+      onSaved(saved);
     },
   });
   const busy = disabled || save.isPending;
@@ -162,11 +194,51 @@ export function CameraZonePolicyPanel({
           </SmartNativeSelect>
         </label>
       )}
-      <p>{t('cameraZonePolicy.authority')}</p>
-      {setup.data?.canGrantContractorZones && !setup.data.canGrantWorkerZones && (
-        <p>{t('cameraZonePolicy.manager')}</p>
+      {scoped && (
+        <>
+          {readiness && (
+            <p
+              role="status"
+              className={
+                readiness.hasActiveConfiguredPermission
+                  ? 'font-semibold text-emerald-800'
+                  : 'font-medium text-amber-900'
+              }
+            >
+              {readiness.nextAction === 'CONFIGURED_ZONE_PERMISSIONS'
+                ? t('cameraZonePolicy.configured')
+                : t(`cameraZonePolicy.${readiness.nextAction}`)}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <a
+              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white focus-visible:outline-offset-2"
+              href={`/zone-permissions?${href}`}
+            >
+              {scoped.canGrantWorkerZones && readiness?.nextAction === 'GRANT_WORKER_ZONE'
+                ? t('cameraZonePolicy.grantWorker')
+                : t('cameraZonePolicy.grant')}
+            </a>
+            <span>{t('cameraZonePolicy.notice')}</span>
+          </div>
+          <div className="border-t border-slate-200 pt-3">
+            <h5 className="font-semibold">
+              {t('cameraZonePolicy.list')} ({granted.length})
+            </h5>
+            {granted.length ? (
+              <ul className="mt-2 flex max-h-32 flex-wrap gap-2 overflow-auto">
+                {granted.map((w) => (
+                  <li key={w.id} className="rounded-md bg-emerald-50 px-2 py-1 text-emerald-900">
+                    {w.name}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>{t('cameraZonePolicy.noneGranted')}</p>
+            )}
+          </div>
+        </>
       )}
-      {mode && <p className="font-semibold text-slate-900">{t('cameraZonePolicy.next')}</p>}
     </div>
   );
   return (
@@ -177,125 +249,139 @@ export function CameraZonePolicyPanel({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h4 className="text-sm font-bold text-slate-900">{t('cameraZonePolicy.title')}</h4>
-          {zone && (
+          {mode !== 'create' && zone && (
             <p className="mt-1 text-sm text-slate-700">
               {zone.name} · {t(`cameraZonePolicy.${zone.restrictionPolicy}`)}
             </p>
           )}
         </div>
-        <div className="flex flex-wrap gap-2">
-          {zone && (
-            <button
-              type="button"
-              className={buttonClass}
-              disabled={busy || zone.configurationLocked}
-              onClick={() => {
-                save.reset();
-                setPolicy(zone.restrictionPolicy);
-                setMode('edit');
-              }}
-            >
-              {t('cameraZonePolicy.edit')}
-            </button>
-          )}
-          <button
-            type="button"
-            className={buttonClass}
-            disabled={busy}
-            onClick={() => {
-              save.reset();
-              setName('');
-              setWorkerId('');
-              setPolicy('NONE');
-              setMode('create');
-            }}
-          >
-            {t('cameraZonePolicy.create')}
-          </button>
-          {!mode &&
-            zone?.siteId === siteId &&
-            zone.restrictionPolicy === 'AUTHORIZATION_REQUIRED' &&
-            (busy ? (
-              <button type="button" className={buttonClass} disabled>
-                {t('cameraZonePolicy.grant')}
+        {!mode && (
+          <div className="flex flex-wrap gap-2">
+            {zone && (
+              <button
+                type="button"
+                className={buttonClass}
+                disabled={busy || zone.configurationLocked}
+                onClick={() => {
+                  save.reset();
+                  setPolicy(zone.restrictionPolicy);
+                  setMode('edit');
+                }}
+              >
+                {t('cameraZonePolicy.edit')}
               </button>
-            ) : (
-              <a className={buttonClass} href={`/zone-permissions?${href}`}>
-                {t('cameraZonePolicy.grant')}
-              </a>
-            ))}
-        </div>
-      </div>
-      {zone?.configurationLocked && (
-        <p className="text-xs text-slate-600">{t('cameraZonePolicy.locked')}</p>
-      )}
-      {!mode && picker}
-      {mode && (
-        <form
-          className="space-y-3 border-t border-slate-200 pt-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!busy) save.mutate();
-          }}
-        >
-          {mode === 'create' && (
-            <label className="block text-xs font-semibold">
-              {t('cameraZonePolicy.name')}
-              <input
-                required
-                maxLength={255}
-                value={name}
-                disabled={busy}
-                onChange={(e) => setName(e.target.value)}
-                className="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm"
-              />
-            </label>
-          )}
-          <fieldset disabled={busy} className="space-y-2">
-            <legend className="mb-2 text-xs font-semibold">{t('cameraZonePolicy.title')}</legend>
-            {policies.map((value) => (
-              <label key={value} className="flex items-center gap-2 text-sm">
-                <input
-                  type="radio"
-                  name="zone-access-policy"
-                  value={value}
-                  checked={policy === value}
-                  onChange={() => {
-                    setPolicy(value);
-                    setWorkerId('');
-                  }}
-                />
-                {t(`cameraZonePolicy.${value}`)}
-              </label>
-            ))}
-          </fieldset>
-          {picker}
-          <div className="flex gap-2">
-            <button
-              type="submit"
-              className={buttonClass}
-              disabled={busy || (mode === 'create' && !name.trim())}
-            >
-              {t('cameraZonePolicy.save')}
-            </button>
+            )}
             <button
               type="button"
               className={buttonClass}
               disabled={busy}
               onClick={() => {
-                setMode(null);
-                setWorkerId('');
+                save.reset();
+                setName('');
+                setPolicy('NONE');
+                setMode('create');
               }}
             >
-              {t('cameraZonePolicy.cancel')}
+              {t('cameraZonePolicy.create')}
             </button>
           </div>
-        </form>
+        )}
+      </div>
+      {!mode && zone?.configurationLocked && (
+        <p className="text-xs text-slate-600">{t('cameraZonePolicy.locked')}</p>
       )}
-      {save.error && (
-        <p role="alert" className="text-sm text-red-700">
-          {userErrorMessage(save.error)}
-        </p>
+      {picker && (
+        <div className="space-y-2">
+          <h5 className="text-sm font-semibold">{t('cameraZonePolicy.workers')}</h5>
+          {picker}
+        </div>
+      )}
+      {requiresPermission && disabled && (
+        <button type="button" disabled className={buttonClass}>
+          {t('cameraZonePolicy.grant')}
+        </button>
+      )}
+      {mode && (
+        <Dialog
+          open
+          title={mode === 'create' ? t('cameraZonePolicy.newTitle') : t('cameraZonePolicy.edit')}
+          description={mode === 'edit' ? zone?.name : undefined}
+          onClose={() => {
+            if (!busy) {
+              save.reset();
+              setMode(null);
+            }
+          }}
+        >
+          <form
+            className="space-y-3 border-t border-slate-200 pt-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!busy) save.mutate();
+            }}
+          >
+            {mode === 'create' && (
+              <label className="block text-xs font-semibold">
+                {t('cameraZonePolicy.name')}
+                <input
+                  required
+                  maxLength={255}
+                  value={name}
+                  disabled={busy}
+                  onChange={(e) => setName(e.target.value)}
+                  className="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm"
+                />
+              </label>
+            )}
+            <fieldset disabled={busy} className="space-y-2">
+              <legend className="mb-2 text-xs font-semibold">{t('cameraZonePolicy.title')}</legend>
+              {policies.map((value) => (
+                <label
+                  key={value}
+                  className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm has-checked:border-sky-600 has-checked:bg-sky-50"
+                >
+                  <input
+                    type="radio"
+                    name="zone-access-policy"
+                    value={value}
+                    checked={policy === value}
+                    onChange={() => {
+                      setPolicy(value);
+                    }}
+                  />
+                  {t(`cameraZonePolicy.${value}`)}
+                </label>
+              ))}
+            </fieldset>
+            {mode === 'create' && policy === 'AUTHORIZATION_REQUIRED' && (
+              <p>{t('cameraZonePolicy.draft')}</p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="submit"
+                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                disabled={busy || (mode === 'create' && !name.trim())}
+              >
+                {mode === 'create' ? t('cameraZonePolicy.create') : t('cameraZonePolicy.save')}
+              </button>
+              <button
+                type="button"
+                className={buttonClass}
+                disabled={busy}
+                onClick={() => {
+                  setMode(null);
+                }}
+              >
+                {t('cameraZonePolicy.cancel')}
+              </button>
+            </div>
+            {save.error && (
+              <p role="alert" className="text-sm text-red-700">
+                {userErrorMessage(save.error)}
+              </p>
+            )}
+          </form>
+        </Dialog>
       )}
       {save.isSuccess && (
         <p role="status" className="text-xs text-emerald-800">

@@ -1,3 +1,4 @@
+import { scopeAccessSetupToZone } from './zone-access-readiness';
 import { SmartNativeSelect } from '../../ui/SmartNativeSelect';
 import { useManagementClient } from '../../../features/auth/auth-session';
 import { userErrorMessage } from '../../../i18n/messages';
@@ -327,7 +328,7 @@ export function SiteAccessSetupView({
                     : siteRoles.includes('CONTRACTOR_REPRESENTATIVE')) &&
                   selectedWorker.contractorId !== null
                 }
-                setupData={data}
+                setupData={zoneId ? scopeAccessSetupToZone(data, zoneId) : data}
               />
             )}
             <button
