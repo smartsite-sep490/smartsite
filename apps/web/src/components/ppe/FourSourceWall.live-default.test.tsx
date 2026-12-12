@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, SmartSiteManagementClient } from '@smartsite/api-client';
 import type { CameraOverlayMetadataFrame } from '@smartsite/contracts/camera-preview';
@@ -168,6 +168,40 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
     cleanup();
     queryClient.clear();
     vi.restoreAllMocks();
+  });
+
+  it('retries live video when the selected tile has fallen back to an unavailable snapshot', () => {
+    const retryLive = vi.fn();
+    hooks.raw.mockReturnValue({
+      image: null,
+      frame: null,
+      overlayMetadata: null,
+      overlayCandidates: [],
+      status: 'UNAVAILABLE',
+      errorStatus: 503,
+      retry: retryLive,
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <FourSourceWall
+          apiUrl="http://127.0.0.1:3000"
+          client={client}
+          token="tok"
+          sessionScope="scope-1"
+          credentialId={1}
+          siteId={SITE_ID}
+          siteName="Site A"
+          selectedCameraId={CAM_1.id}
+          onSelectCamera={vi.fn()}
+          cameras={[CAM_1]}
+          enabled
+          showModelObjects={false}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText('Live video and AI snapshot unavailable')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(retryLive).toHaveBeenCalledTimes(1);
   });
 
   it('runs Live AI multiplexed on the selected tile while keeping unselected background tiles on bounded 1s snapshots', () => {

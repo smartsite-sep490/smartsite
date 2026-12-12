@@ -1,5 +1,7 @@
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 const en = {
+  'cameraSource.applyExplanation':
+    'After saving the source, apply this configuration to start AI. You can edit regions and PPE separately.',
   'cameraSource.savedConfiguration': 'Saved monitoring configuration',
   'cameraSource.completeSetupFirst': 'Complete monitoring areas and PPE policy before applying.',
   'cameraSource.resume': 'Apply saved configuration',
@@ -264,6 +266,8 @@ const en = {
 };
 const vi: Record<keyof typeof en, string> = {
   'cameraSource.endpointExample': 'rtsp://192.168.1.50:554/stream1',
+  'cameraSource.applyExplanation':
+    'Đã lưu nguồn hình? Chọn “Áp dụng cấu hình đã lưu” để chạy AI. Bạn có thể chỉnh vùng và PPE riêng.',
   'cameraSource.savedConfiguration': 'Cấu hình giám sát đã lưu',
   'cameraSource.completeSetupFirst': 'Hoàn tất vùng giám sát và PPE trước khi áp dụng.',
   'cameraSource.resume': 'Áp dụng cấu hình đã lưu',

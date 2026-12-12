@@ -674,6 +674,13 @@ export function CameraSetupCatalog({
                 </p>
                 {canManageCameras && (
                   <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      className={CAMERA_BUTTON_STYLES.primary}
+                      onClick={(event) => open('register', undefined, event.currentTarget)}
+                    >
+                      {t('cameraSetup.emptyStep2Action')}
+                    </button>
                     {canWriteZones && (
                       <button
                         type="button"
@@ -683,13 +690,6 @@ export function CameraSetupCatalog({
                         {t('cameraSetup.emptyStep1Action')}
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className={CAMERA_BUTTON_STYLES.primary}
-                      onClick={(event) => open('register', undefined, event.currentTarget)}
-                    >
-                      {t('cameraSetup.emptyStep2Action')}
-                    </button>
                   </div>
                 )}
               </div>

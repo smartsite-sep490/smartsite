@@ -112,10 +112,11 @@ describe('Camera Setup Queue 1 approved missing UI regressions', () => {
     );
 
     const emptyBox = await screen.findByTestId('camera-setup-empty-catalog');
-    const zoneStepBtn = within(emptyBox).getByRole('button', { name: 'Step 1 · Set up Zone PPE' });
+    const zoneStepBtn = within(emptyBox).getByRole('button', { name: 'Set up Zone PPE' });
     const regStepBtn = within(emptyBox).getByRole('button', {
-      name: 'Step 2 · Register camera',
+      name: 'Register camera',
     });
+    expect(within(emptyBox).getAllByRole('button')[0]).toBe(regStepBtn);
     fireEvent.click(zoneStepBtn);
     expect(open).toHaveBeenCalledWith('zones', undefined, zoneStepBtn);
     fireEvent.click(regStepBtn);

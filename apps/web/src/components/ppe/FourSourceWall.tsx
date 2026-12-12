@@ -398,9 +398,20 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
         : (overlayAlignment.overlay?.capturedAt ?? displayLiveFrame?.capturedAt ?? null)
       : rawCapturedAt;
   const errorStatus = usingLiveTransport ? liveMedia.errorStatus : snapshotErrorStatus;
-  const retry = usingLiveTransport ? liveMedia.retry : snapshotRetry;
+  const retry = () => {
+    // A selected live tile can be displaying a failed snapshot during reconnect.
+    // Let the media hook enforce its own cooldown and in-flight guard.
+    if (liveStreamRequested && !liveAccessDenied && !liveRateLimited) liveMedia.retry();
+    if (!usingLiveTransport) snapshotRetry();
+  };
   const effectiveErrorStatus =
     errorStatus === 401 || zonesState.errorStatus === 401 ? 401 : errorStatus;
+  const bothUnavailable =
+    (liveUnavailableForFallback || stickyFallbackActive) &&
+    !usingLiveTransport &&
+    effectiveErrorStatus !== 401 &&
+    effectiveErrorStatus !== 403 &&
+    effectiveErrorStatus !== 429;
   const retryDisabled =
     (!usingLiveTransport && isPolling) ||
     effectiveErrorStatus === 429 ||
@@ -641,7 +652,9 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
             <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
               {usingLiveTransport
                 ? trMonitor('monitor.wall.liveUnavailable')
-                : t('ppe.wall.snapshotUnavailable')}
+                : bothUnavailable
+                  ? t('ppe.wall.bothUnavailable')
+                  : t('ppe.wall.snapshotUnavailable')}
             </p>
             <span
               data-testid={`wall-failure-kind-${camera.id}`}
@@ -656,9 +669,11 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
             <p className="text-xs leading-relaxed text-slate-300 max-w-xs break-words [overflow-wrap:anywhere]">
               {telemetry.failureKind === 'ACCESS_RESTRICTED'
                 ? trMonitor('monitor.state.accessRestrictedHint')
-                : telemetry.failureKind === 'CAMERA_UNAVAILABLE'
-                  ? trMonitor('monitor.state.cameraUnavailableHint')
-                  : trMonitor('monitor.state.aiUnavailableHint')}
+                : bothUnavailable
+                  ? t('ppe.wall.bothUnavailableHelp')
+                  : telemetry.failureKind === 'CAMERA_UNAVAILABLE'
+                    ? trMonitor('monitor.state.cameraUnavailableHint')
+                    : trMonitor('monitor.state.aiUnavailableHint')}
             </p>
             {errorStatus === 429 && (
               <p role="status" aria-live="polite" className="text-xs text-slate-300">
