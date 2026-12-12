@@ -779,10 +779,10 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
       </QueryClientProvider>,
     );
 
-    // Live tile draws ONLY positive supplemental VI plain names (never Person or NO-Mask)
+    // Live tile draws ONLY positive supplemental VI plain names (never Person, NO-Mask or an untracked mask)
     const drawnTexts = context.fillText.mock.calls.map((c) => String(c[0]));
     expect(drawnTexts).toContain('Găng tay 81%');
-    expect(drawnTexts).toContain('Khẩu trang 86%');
+    expect(drawnTexts).not.toContain('Khẩu trang 86%');
     expect(drawnTexts).toContain('Dây đai toàn thân 72%');
     expect(drawnTexts).toContain('Móc dây an toàn 90%');
     expect(drawnTexts.some((t) => t.includes('Person') || t.includes('NO-Mask'))).toBe(false);

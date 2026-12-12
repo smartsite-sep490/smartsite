@@ -226,7 +226,8 @@ export function RawCameraMediaCanvas({
             : className === 'Goggles' || (classId === 10 && className === 'NO-Goggles')
               ? 'GOGGLES'
               : null;
-        if (!item) return false;
+        const mask = classId === 11 && className === 'Mask';
+        if (!item && !mask) return false;
         const x = (boundingBox.x1 + boundingBox.x2) / 2;
         const y = (boundingBox.y1 + boundingBox.y2) / 2;
         const owners = alignedOverlay.detections.filter(
@@ -234,16 +235,39 @@ export function RawCameraMediaCanvas({
         );
         const owner = owners[0];
         if (owners.length !== 1 || !owner) return false;
+        if (!item) {
+          // Mask is object-only on the current preview wire. Reject whole-face boxes.
+          const b = owner.boundingBox;
+          return (
+            !!b &&
+            y < b.y1 + (b.y2 - b.y1) * 0.5 &&
+            boundingBox.y2 - boundingBox.y1 <= (b.y2 - b.y1) * 0.35
+          );
+        }
         if (className.startsWith('NO-'))
           return owner.ppeStatus[item] === 'MISSING' && owner.confirmedMissingItems?.includes(item);
         return owner.ppeStatus[item] === 'PRESENT';
       }),
     };
   }, [alignedOverlay, isZoneMode, isPreliminaryOverlay, frame?.sequenceNumber, frame?.capturedAt]);
-  const trackedObjects =
-    showModelObjects && !isZoneMode && !isPreliminaryOverlay
-      ? alignedOverlay?.modelObjects
-      : matchedObjects;
+  const trackedObjects = useMemo(() => {
+    const objects = alignedOverlay?.modelObjects;
+    if (!showModelObjects || isZoneMode || isPreliminaryOverlay || !objects)
+      return (
+        matchedObjects && {
+          ...matchedObjects,
+          detections: matchedObjects.detections.filter((o) => o.className !== 'Mask'),
+        }
+      );
+    return {
+      ...objects,
+      detections: objects.detections.filter(
+        (o) =>
+          (o.className !== 'Mask' && o.className !== 'Goggles') ||
+          matchedObjects?.detections.includes(o),
+      ),
+    };
+  }, [showModelObjects, isZoneMode, isPreliminaryOverlay, alignedOverlay, matchedObjects]);
   const confirmedMissingBoxes = useMemo(
     () =>
       matchedObjects

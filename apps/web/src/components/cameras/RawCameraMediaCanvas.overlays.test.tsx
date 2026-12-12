@@ -155,10 +155,11 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
         ],
       },
     };
-    const draw = (data: AlignedLiveOverlayPayload) => (
+    const draw = (data: AlignedLiveOverlayPayload, all = false) => (
       <RawCameraMediaCanvas
         image={{ naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement}
         frame={{ ...overlay, width: 640, height: 360 }}
+        showModelObjects={all}
         alignedOverlay={data}
         observationMode="ppe"
       />
@@ -221,6 +222,35 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     }
     rerender(draw(eyes));
     expect(ctx.fillText.mock.calls.some(([label]) => label === 'Missing goggles 81%')).toBe(true);
+    for (const [classId, className] of [
+      [11, 'Mask'],
+      [9, 'Goggles'],
+    ] as const) {
+      for (const detections of [[], [person]]) {
+        ctx.fillText.mockClear();
+        rerender(
+          draw(
+            {
+              ...tracked,
+              detections,
+              modelObjects: {
+                ...tracked.modelObjects!,
+                detections: [
+                  {
+                    ...glove,
+                    classId,
+                    className,
+                    boundingBox: { ...glove.boundingBox, y1: 0.26, y2: 0.65 },
+                  },
+                ],
+              },
+            },
+            true,
+          ),
+        );
+        expect(ctx.fillText.mock.calls.some(([label]) => label === className + ' 81%')).toBe(false);
+      }
+    }
     for (const next of [
       { ...tracked, detections: overlay.detections },
       { ...tracked, sequenceNumber: '43' },
@@ -604,6 +634,19 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
 
     const overlayWithObjects: AlignedLiveOverlayPayload = {
       ...makeAlignedOverlay('ppe', 'EXACT'),
+      overlayStage: 'TRACKED_ANALYSIS',
+      detections: [
+        {
+          ...makeAlignedOverlay('ppe').detections[0]!,
+          boundingBox: { x1: 0.2, y1: 0.1, x2: 0.55, y2: 0.8 },
+          ppeStatus: {
+            HARD_HAT: 'MISSING',
+            SAFETY_VEST: 'PRESENT',
+
+            GOGGLES: 'PRESENT',
+          },
+        },
+      ],
       modelObjects: all15ModelObjects,
     };
 
