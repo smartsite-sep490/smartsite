@@ -14,7 +14,20 @@ import {
 } from '../access/permissions/zone-access-readiness';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 
+import { formatPpeLabel } from './zone-ppe-setup-helpers';
+import { registerZonePpeSetupCopy } from './zone-ppe-setup-copy';
+
+registerZonePpeSetupCopy();
+
 const en = {
+  'cameraZonePolicy.zonePpe': 'Zone PPE settings',
+  'cameraZonePolicy.zonePpeHelp': 'Check the PPE tab for the rules applied to each camera region.',
+  'cameraZonePolicy.hint.NONE':
+    'Entry alone does not trigger an intrusion alert. PPE rules still apply.',
+  'cameraZonePolicy.hint.AUTHORIZATION_REQUIRED':
+    'Access requires an active permission. Selecting a registered face does not grant access.',
+  'cameraZonePolicy.hint.PROHIBITED_FOR_ALL':
+    'Anyone entering this area triggers an alert once monitoring is active. No face registration is needed.',
   'cameraZonePolicy.newTitle': 'Create a new Zone',
   'cameraZonePolicy.workers': 'Worker access',
   'cameraZonePolicy.configured': 'Active permission for this Zone',
@@ -51,6 +64,15 @@ const en = {
     'Access policy saved. Link a camera region and apply the configuration to AI.',
 };
 const vi: Record<keyof typeof en, string> = {
+  'cameraZonePolicy.zonePpe': 'PPE của khu vực',
+  'cameraZonePolicy.zonePpeHelp':
+    'Mở Chính sách PPE để xem quy định áp dụng cho từng vùng trên camera.',
+  'cameraZonePolicy.hint.NONE':
+    'Không cảnh báo xâm nhập khi có người vào. Quy định PPE vẫn áp dụng.',
+  'cameraZonePolicy.hint.AUTHORIZATION_REQUIRED':
+    'Cần quyền còn hiệu lực để vào khu vực. Chọn công nhân đã đăng ký mặt không tự cấp quyền.',
+  'cameraZonePolicy.hint.PROHIBITED_FOR_ALL':
+    'Khi giám sát hoạt động, bất kỳ ai vào vùng đều bị cảnh báo. Không cần đăng ký khuôn mặt.',
   'cameraZonePolicy.newTitle': 'Tạo khu vực mới',
   'cameraZonePolicy.workers': 'Quyền của công nhân',
   'cameraZonePolicy.configured': 'Đã có quyền tại khu vực này',
@@ -287,6 +309,30 @@ export function CameraZonePolicyPanel({
           </div>
         )}
       </div>
+      {!mode && zone?.siteId === siteId && (
+        <div className="grid gap-3 text-xs sm:grid-cols-2">
+          <p
+            className={
+              zone.restrictionPolicy === 'PROHIBITED_FOR_ALL'
+                ? 'rounded-lg border border-rose-200 bg-rose-50 p-3 text-rose-900'
+                : 'rounded-lg border border-sky-200 bg-sky-50 p-3 text-sky-950'
+            }
+          >
+            {t(`cameraZonePolicy.hint.${zone.restrictionPolicy}`)}
+          </p>
+          <div className="rounded-lg border border-slate-200 bg-white p-3 text-slate-700">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <strong>{t('cameraZonePolicy.zonePpe')}</strong>
+              {zone.requiredPpe.map((item) => (
+                <span key={item} className="rounded bg-slate-100 px-2 py-1">
+                  {formatPpeLabel(item, t)}
+                </span>
+              ))}
+            </div>
+            <p className="mt-1">{t('cameraZonePolicy.zonePpeHelp')}</p>
+          </div>
+        </div>
+      )}
       {!mode && zone?.configurationLocked && (
         <p className="text-xs text-slate-600">{t('cameraZonePolicy.locked')}</p>
       )}

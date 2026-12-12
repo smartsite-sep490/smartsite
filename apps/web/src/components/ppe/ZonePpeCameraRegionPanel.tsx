@@ -94,6 +94,10 @@ function ZonePpeCameraRegionPanelContent(
     setPendingScopeSwitch(null);
     panel.handleCameraChange(cameraId);
   };
+  const requestBeforeDrawing =
+    !panel.canStartDrawing &&
+    panel.canRequestReference &&
+    Boolean(panel.selectedCamera && panel.selectedZone);
   const startDrawingHintKey = panel.canStartDrawing
     ? 'regionSetup.action.startDrawingHint'
     : zones.length === 0
@@ -297,15 +301,27 @@ function ZonePpeCameraRegionPanelContent(
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
-              onClick={panel.handleStartDrawing}
-              disabled={!panel.canStartDrawing}
+              onClick={requestBeforeDrawing ? panel.handleRequestAndDraw : panel.handleStartDrawing}
+              disabled={
+                (!panel.canStartDrawing && !requestBeforeDrawing) ||
+                panel.configReference.isLoading ||
+                Boolean(panel.pendingEditRegionId)
+              }
               className="rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
             >
-              {t('regionSetup.action.startDrawing')}
+              {t(
+                requestBeforeDrawing
+                  ? 'regionSetup.action.requestAndDraw'
+                  : 'regionSetup.action.startDrawing',
+              )}
             </button>
 
             <span data-testid="region-start-drawing-hint" className="text-xs text-slate-600">
-              {t(startDrawingHintKey)}
+              {t(
+                requestBeforeDrawing
+                  ? 'regionSetup.action.requestAndDrawHint'
+                  : startDrawingHintKey,
+              )}
             </span>
           </div>
         )}
