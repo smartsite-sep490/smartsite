@@ -375,7 +375,7 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
     });
   });
 
-  it('gives Site Managers mobile monitoring navigation preserving selected site/camera, status labels in quick camera selector, and numbered workspace step cues', async () => {
+  it('gives Site Managers mobile monitoring navigation preserving selected site/camera, status labels in quick camera selector, and independent workspace tabs', async () => {
     const nowIso = new Date().toISOString();
     mockUseManagementClient.mockReturnValue({
       listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
@@ -441,24 +441,25 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
     expect(options[0]).toMatch(/North Gate Camera.*CAM-01.*Enabled/);
     expect(options[1]).toMatch(/South Yard Camera.*CAM-02.*Disabled/);
 
-    // Mobile monitoring nav exists for Site Manager on active camera and preserves exact siteId & cameraId
-    const mobileMonitorNav = screen.getByTestId('selected-camera-mobile-monitor-nav');
-    expect(mobileMonitorNav.className.split(/\s+/)).toContain('sm:hidden');
+    // Monitoring shortcuts remain visible at desktop and mobile widths for Site Manager on active camera and preserves exact siteId & cameraId
+    const monitorNav = screen.getByTestId('selected-camera-monitor-nav');
+    expect(monitorNav.className.split(/\s+/)).not.toContain('sm:hidden');
     expect(
-      within(mobileMonitorNav)
+      within(monitorNav)
         .getByRole('link', { name: /PPE monitoring/i })
         .getAttribute('href'),
     ).toBe(`/ppe?siteId=${SITE_ID}&cameraId=${CAM_ACTIVE_ID}`);
     expect(
-      within(mobileMonitorNav)
+      within(monitorNav)
         .getByRole('link', { name: /Zone monitoring/i })
         .getAttribute('href'),
     ).toBe(`/zones?siteId=${SITE_ID}&cameraId=${CAM_ACTIVE_ID}`);
 
-    // Workspace task tabs show sequential step numbers inside visual badges
+    // Workspace tasks are independent destinations
     const tabsGroup = screen.getByTestId('camera-setup-task-tabs');
     const stepBadges = tabsGroup.querySelectorAll('[data-testid^="camera-workspace-step-"]');
-    expect(stepBadges.length).toBeGreaterThanOrEqual(2);
+    expect(stepBadges).toHaveLength(0);
+    expect(within(tabsGroup).getAllByRole('button').length).toBeGreaterThanOrEqual(2);
   });
 
   it('unblocks P0-3 fresh-site INACTIVE cameras: shows AI-host prerequisites and allows connection probe prep with explicit Disabled badge while blocking live apply/resume', async () => {

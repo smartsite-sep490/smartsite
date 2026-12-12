@@ -289,6 +289,7 @@ export function useZonePpeCameraRegionPanel({
     version: number;
     configurationVersion: number;
   } | null>(null);
+  const [pendingDrawVersion, setPendingDrawVersion] = useState<number | null>(null);
   const [pendingEditIntent, setPendingEditIntent] = useState<{
     regionId: string;
     zoneId: string;
@@ -298,6 +299,7 @@ export function useZonePpeCameraRegionPanel({
 
   const resetDrawingSession = () => {
     setDrawingScope(null);
+    setPendingDrawVersion(null);
     setIsCandidateReviewOpen(false);
     setLastSavedDraft(null);
     setSavedRegionInfo(null);
@@ -388,9 +390,8 @@ export function useZonePpeCameraRegionPanel({
     void configReference.request();
   };
 
-  const handleStartDrawing = () => {
+  const openNewRegion = () => {
     if (!canStartDrawing || !validHookReference) return;
-    if (isConfigurationReferenceExpiredAt(validHookReference, Date.now())) return;
     if (drawingScope?.editingRegion) {
       setLastSavedDraft(null);
     }
@@ -447,6 +448,42 @@ export function useZonePpeCameraRegionPanel({
     setLastSavedDraft(confirmedOnCurrentView ? JSON.stringify(initialPoints) : null);
     setSavedRegionInfo(null);
   };
+
+  const handleStartDrawing = () => {
+    if (!validHookReference || isConfigurationReferenceExpiredAt(validHookReference, Date.now()))
+      return;
+    openNewRegion();
+  };
+
+  const handleRequestAndDraw = () => {
+    if (
+      !canRequestReference ||
+      !selectedCamera ||
+      !selectedZone ||
+      drawingScope ||
+      configReference.isLoading ||
+      pendingEditIntent ||
+      pendingDrawVersion !== null
+    )
+      return;
+    setPendingDrawVersion(selectedCamera.configurationVersion);
+    handleRequestReference();
+  };
+
+  // The selection reset above retires the intent when Site, camera or Zone changes.
+  // Never open a draft for a stale revision or carry the intent through a failed request.
+  if (pendingDrawVersion !== null && !configReference.isLoading) {
+    setPendingDrawVersion(null);
+    if (
+      !configReference.error &&
+      !drawingScope &&
+      !pendingEditIntent &&
+      activeSelectionKey === currentSelectionKey &&
+      pendingDrawVersion === selectedCamera?.configurationVersion
+    ) {
+      openNewRegion();
+    }
+  }
 
   const handleStartEditingRegion = (region: RegionResponse, initialPoints: NormalizedPoint[]) => {
     if (!canStartDrawing || !validHookReference || !selectedCamera) return;
@@ -656,6 +693,7 @@ export function useZonePpeCameraRegionPanel({
     candidateReference,
     handleRequestReference,
     handleStartDrawing,
+    handleRequestAndDraw,
     handleStartEditingRegion,
     handleEditSavedRegion,
     handleAcceptCandidateReference,

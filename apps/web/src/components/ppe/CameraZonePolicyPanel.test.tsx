@@ -218,3 +218,10 @@ it.each([
   expect(Boolean(screen.queryByText('Active permission for this Zone'))).toBe(active);
   expect(screen.getByText('Workers with active permissions (' + Number(active) + ')')).toBeTruthy();
 });
+
+it('explains that deny-all applies to everyone and shows the separate Zone PPE settings', () => {
+  mount({ ...zone, restrictionPolicy: 'PROHIBITED_FOR_ALL' });
+  expect(screen.getByText('Hard Hat / Helmet')).toBeTruthy();
+  expect(screen.getByText(/Anyone entering this area triggers an alert/)).toBeTruthy();
+  expect(client.accessSetup).not.toHaveBeenCalled();
+});

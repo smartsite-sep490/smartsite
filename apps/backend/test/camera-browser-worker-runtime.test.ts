@@ -1977,3 +1977,40 @@ test('startupOnly progressCamera starts unowned scoped camera once, skips active
 
   await runtime.onModuleDestroy();
 });
+
+test('successful uploads reconcile an abandoned owner once when dispatch ticks and GET status stop', async () => {
+  const { state, runtime } = createRuntimeHarness();
+  state.candidates = [
+    { siteId: SITE_A, cameraId: CAM_1, cameraExternalId: 'cam-1', leaseId: LEASE_1 },
+  ];
+  state.authorizedLeases.set(CAM_1, { cameraExternalId: 'cam-1', leaseId: LEASE_1 });
+  const upload = (site = SITE_A) => runtime.progressCamera(site, CAM_1, { startupOnly: true });
+  await upload();
+  assert.equal(runtime.activeCount(), 1);
+  state.hostStateReplies.set(GEN_1, 'STOPPED');
+  state.nowMs += 3999;
+  await upload();
+  assert.equal(state.hostCalls.filter((c) => c.action === 'status').length, 0);
+  state.nowMs += 1;
+  await upload(SITE_B);
+  assert.equal(state.hostCalls.filter((c) => c.action === 'status').length, 0);
+  await Promise.all([upload(), upload(), upload()]);
+  await runtime.waitForIdle();
+  assert.equal(state.hostCalls.filter((c) => c.action === 'status').length, 1);
+  assert.deepEqual(
+    state.hostCalls.filter((c) => c.action === 'start').map((c) => c.generationId),
+    [GEN_1, GEN_2],
+  );
+  assert.ok(state.revokedGenerations.some((r) => r.generationId === GEN_1));
+  state.nowMs += 3000;
+  await runtime.progressCamera(SITE_A, CAM_1);
+  state.nowMs += 2000;
+  await upload();
+  assert.equal(state.hostCalls.filter((c) => c.action === 'status').length, 2);
+  state.authorizedLeases.delete(CAM_1);
+  state.nowMs += 4000;
+  await upload();
+  assert.equal(runtime.activeCount(), 0);
+  assert.equal(state.hostCalls.filter((c) => c.action === 'start').length, 2);
+  await runtime.onModuleDestroy();
+});

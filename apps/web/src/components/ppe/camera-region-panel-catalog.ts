@@ -62,6 +62,9 @@ const CAMERA_REGION_PANEL_EN = {
   'regionSetup.camera.error.default': 'Could not load cameras. Please try again.',
   'regionSetup.region.error.default': 'Could not load regions. Please try again.',
   'regionSetup.action.drawingActive': 'Drawing Active',
+  'regionSetup.action.requestAndDraw': 'Get image and draw region',
+  'regionSetup.action.requestAndDrawHint':
+    'The editor opens when a fresh image arrives. Nothing is saved until you confirm.',
   'regionSetup.action.startDrawing': 'Start Drawing Region',
   'regionSetup.action.startDrawingHint':
     'Click Start Drawing on camera frame to define observation area',
@@ -139,6 +142,9 @@ const CAMERA_REGION_PANEL_VI: Record<keyof typeof CAMERA_REGION_PANEL_EN, string
   'regionSetup.camera.error.default': 'Không thể tải danh sách camera. Vui lòng thử lại.',
   'regionSetup.region.error.default': 'Không thể tải danh sách vùng quan sát. Vui lòng thử lại.',
   'regionSetup.action.drawingActive': 'Đang vẽ vùng quan sát',
+  'regionSetup.action.requestAndDraw': 'Lấy ảnh và vẽ vùng',
+  'regionSetup.action.requestAndDrawHint':
+    'Trình vẽ sẽ mở khi có ảnh mới. Vùng chỉ được lưu khi bạn xác nhận.',
   'regionSetup.action.startDrawing': 'Bắt đầu vẽ vùng quan sát',
   'regionSetup.action.startDrawingHint':
     'Nhấn Bắt đầu vẽ vùng quan sát trên khung hình camera để xác định phạm vi quan sát',

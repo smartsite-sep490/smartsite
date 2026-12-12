@@ -22,16 +22,16 @@ export type CameraWorkspaceTask = 'source' | 'regions' | 'ppe';
 
 const en = {
   'cameraSetup.stagesDisclosureLabel': 'Four-stage setup reference',
-  'cameraSetup.stage1Title': 'Stage 1 · Per-Zone & Region PPE Policy',
+  'cameraSetup.stage1Title': 'Per-Zone & Region PPE Policy',
   'cameraSetup.stage1Body':
     'Zones define site areas; each camera default and region policy resolves effective PPE (Use camera default, Custom, or Disabled). Locked Zones allow rename only.',
-  'cameraSetup.stage2Title': 'Stage 2 · Register & Connect Camera',
+  'cameraSetup.stage2Title': 'Register & Connect Camera',
   'cameraSetup.stage2Body':
     'Save camera name, code, and connection ID, then use Connect camera to test a real video source. Do not paste RTSP URLs or passwords into registration; saving alone does not connect a stream.',
-  'cameraSetup.stage3Title': 'Stage 3 · Verify Reference Image',
+  'cameraSetup.stage3Title': 'Verify Reference Image',
   'cameraSetup.stage3Body':
     'Open Edit observation regions and click Get configuration image to confirm the edge source serves a 5-minute reference frame before drawing regions.',
-  'cameraSetup.stage4Title': 'Stage 4 · Regions, PPE & Worker Receipt',
+  'cameraSetup.stage4Title': 'Regions, PPE & Worker Receipt',
   'cameraSetup.stage4Body':
     'Save Zone boundaries and PPE rules. Saved/Enabled stores configuration version only — check worker status below to confirm applied revision.',
   'cameraSetup.catalogBreakdown': '{{active}} enabled · {{inactive}} disabled',
@@ -83,16 +83,16 @@ const en = {
 
 const vi: Record<keyof typeof en, string> = {
   'cameraSetup.stagesDisclosureLabel': 'Tham chiếu 4 bước thiết lập',
-  'cameraSetup.stage1Title': 'Bước 1 · Chính sách PPE theo khu vực & vùng',
+  'cameraSetup.stage1Title': 'Chính sách PPE theo khu vực & vùng',
   'cameraSetup.stage1Body':
     'Khu vực xác định các vùng công trường; mặc định camera và chính sách từng vùng quyết định PPE hiệu lực (Dùng mặc định camera, Tùy chỉnh hoặc Tắt). Khu vực đã khóa chỉ đổi tên.',
-  'cameraSetup.stage2Title': 'Bước 2 · Đăng ký & Kết nối camera',
+  'cameraSetup.stage2Title': 'Đăng ký & Kết nối camera',
   'cameraSetup.stage2Body':
     'Lưu tên, mã và mã kết nối camera, sau đó mở Kết nối camera để kiểm tra nguồn hình thực tế. Không dán địa chỉ RTSP hay mật khẩu khi đăng ký; thao tác lưu chưa tự mở luồng hình.',
-  'cameraSetup.stage3Title': 'Bước 3 · Kiểm tra ảnh tham chiếu',
+  'cameraSetup.stage3Title': 'Kiểm tra ảnh tham chiếu',
   'cameraSetup.stage3Body':
     'Mở Sửa vùng quan sát và nhấn Lấy ảnh cấu hình để xác nhận nguồn camera trả về khung hình tham chiếu (5 phút) trước khi vẽ vùng.',
-  'cameraSetup.stage4Title': 'Bước 4 · Vùng quan sát, PPE & Xác nhận áp dụng',
+  'cameraSetup.stage4Title': 'Vùng quan sát, PPE & Xác nhận áp dụng',
   'cameraSetup.stage4Body':
     'Lưu ranh giới khu vực và quy tắc PPE. Trạng thái Đã lưu/Đang bật chỉ ghi nhận phiên bản cấu hình — xem trạng thái áp dụng bên dưới để biết camera đã nhận bản mới hay chưa.',
   'cameraSetup.catalogBreakdown': '{{active}} đang bật · {{inactive}} đang tắt',
@@ -313,7 +313,7 @@ export function CameraSetupContextBar({
       (hasSourceTask || canManageCameras || Boolean(onOpenPpePolicy)),
     );
     const taskTabBase =
-      'inline-flex min-h-8 items-center justify-center rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer';
+      'inline-flex min-h-10 items-center justify-center rounded-lg px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer';
     const taskTabActive = `${taskTabBase} bg-[#0F172A] text-white shadow-2xs`;
     const taskTabIdle = `${taskTabBase} text-slate-700 hover:bg-white hover:text-slate-950`;
 
@@ -436,8 +436,8 @@ export function CameraSetupContextBar({
                     )}
                     {canManageCameras && canOpenMonitoring && Boolean(selectedMonitorQuery) && (
                       <div
-                        data-testid="selected-camera-mobile-monitor-nav"
-                        className="flex flex-wrap items-center gap-1.5 sm:hidden"
+                        data-testid="selected-camera-monitor-nav"
+                        className="flex flex-wrap items-center gap-1.5"
                       >
                         <Link
                           className="inline-flex min-h-8 items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-950"
@@ -518,95 +518,59 @@ export function CameraSetupContextBar({
                     aria-label={t('cameraSetup.workspaceTabsLabel')}
                     data-testid="camera-setup-task-tabs"
                     data-tour-anchor="camera-setup-regions"
-                    className="inline-flex min-w-0 flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-0.5"
+                    className="inline-flex min-w-0 flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1"
                   >
-                    {(() => {
-                      let stepNum = 0;
-                      const nextStep = () => ++stepNum;
-                      const sourceStep = hasSourceTask ? nextStep() : 0;
-                      const regionsStep = canManageCameras ? nextStep() : 0;
-                      const ppeStep = onOpenPpePolicy ? nextStep() : 0;
-                      const badgeClass = (isActive: boolean) =>
-                        `mr-1.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[11px] font-bold tabular-nums ${
-                          isActive ? 'bg-white/20 text-white' : 'bg-slate-200/90 text-slate-700'
-                        }`;
-                      return (
-                        <>
-                          {hasSourceTask && (
-                            <button
-                              type="button"
-                              data-testid="camera-workspace-tab-source"
-                              aria-pressed={activeTask === 'source'}
-                              className={activeTask === 'source' ? taskTabActive : taskTabIdle}
-                              onClick={(event) => onSelectTask?.('source', event.currentTarget)}
-                            >
-                              <span
-                                aria-hidden="true"
-                                data-testid="camera-workspace-step-source"
-                                className={badgeClass(activeTask === 'source')}
-                              >
-                                {sourceStep}
-                              </span>
-                              <span>{t('cameraSetup.tabSource')}</span>
-                            </button>
-                          )}
-                          {canManageCameras && (
-                            <button
-                              type="button"
-                              data-testid="camera-workspace-tab-regions"
-                              aria-label={t('cameraSetup.editSelectedRegions', {
-                                code: selectedCamera.code,
-                              })}
-                              aria-pressed={activeTask === 'regions'}
-                              className={activeTask === 'regions' ? taskTabActive : taskTabIdle}
-                              onClick={(event) => {
-                                if (onSelectTask) {
-                                  onSelectTask('regions', event.currentTarget);
-                                } else {
-                                  open('regions', selectedCamera.id, event.currentTarget);
-                                }
-                              }}
-                            >
-                              <span
-                                aria-hidden="true"
-                                data-testid="camera-workspace-step-regions"
-                                className={badgeClass(activeTask === 'regions')}
-                              >
-                                {regionsStep}
-                              </span>
-                              <span>{t('cameraSetup.tabRegions')}</span>
-                            </button>
-                          )}
-                          {onOpenPpePolicy && (
-                            <button
-                              type="button"
-                              data-testid="selected-camera-open-ppe"
-                              aria-label={t('cameraSetup.configureSelectedPpe', {
-                                code: selectedCamera.code,
-                              })}
-                              aria-pressed={activeTask === 'ppe'}
-                              className={activeTask === 'ppe' ? taskTabActive : taskTabIdle}
-                              onClick={(event) => {
-                                if (onSelectTask) {
-                                  onSelectTask('ppe', event.currentTarget);
-                                } else {
-                                  onOpenPpePolicy();
-                                }
-                              }}
-                            >
-                              <span
-                                aria-hidden="true"
-                                data-testid="camera-workspace-step-ppe"
-                                className={badgeClass(activeTask === 'ppe')}
-                              >
-                                {ppeStep}
-                              </span>
-                              <span>{t('cameraSetup.tabPpe')}</span>
-                            </button>
-                          )}
-                        </>
-                      );
-                    })()}
+                    {hasSourceTask && (
+                      <button
+                        type="button"
+                        data-testid="camera-workspace-tab-source"
+                        aria-pressed={activeTask === 'source'}
+                        className={activeTask === 'source' ? taskTabActive : taskTabIdle}
+                        onClick={(event) => onSelectTask?.('source', event.currentTarget)}
+                      >
+                        <span>{t('cameraSetup.tabSource')}</span>
+                      </button>
+                    )}
+                    {canManageCameras && (
+                      <button
+                        type="button"
+                        data-testid="camera-workspace-tab-regions"
+                        aria-label={t('cameraSetup.editSelectedRegions', {
+                          code: selectedCamera.code,
+                        })}
+                        aria-pressed={activeTask === 'regions'}
+                        className={activeTask === 'regions' ? taskTabActive : taskTabIdle}
+                        onClick={(event) => {
+                          if (onSelectTask) {
+                            onSelectTask('regions', event.currentTarget);
+                          } else {
+                            open('regions', selectedCamera.id, event.currentTarget);
+                          }
+                        }}
+                      >
+                        <span>{t('cameraSetup.tabRegions')}</span>
+                      </button>
+                    )}
+                    {onOpenPpePolicy && (
+                      <button
+                        type="button"
+                        data-testid="selected-camera-open-ppe"
+                        aria-label={t('cameraSetup.configureSelectedPpe', {
+                          code: selectedCamera.code,
+                        })}
+                        aria-pressed={activeTask === 'ppe'}
+                        className={activeTask === 'ppe' ? taskTabActive : taskTabIdle}
+                        onClick={(event) => {
+                          if (onSelectTask) {
+                            onSelectTask('ppe', event.currentTarget);
+                          } else {
+                            onOpenPpePolicy();
+                          }
+                        }}
+                      >
+                        <span>{t('cameraSetup.tabPpe')}</span>
+                      </button>
+                    )}
                   </div>
                 )}
 
