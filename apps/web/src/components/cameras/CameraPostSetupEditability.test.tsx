@@ -541,6 +541,57 @@ describe('Post-setup Camera PPE and Restricted Zone polygon editability', () => 
     expect(resume.mock.calls[1]?.[5]).toEqual(resume.mock.calls[0]?.[5]);
   });
 
+  it('guides review of active stale regions across Zones without saving or exposing other cameras', async () => {
+    const user = userEvent.setup();
+    const stale = {
+      ...SAVED_RESTRICTED_REGION,
+      geometryConfirmation: {
+        ...SAVED_RESTRICTED_REGION.geometryConfirmation,
+        status: 'NEEDS_REVALIDATION',
+      },
+    };
+    const items = [
+      { ...stale, id: 'inactive', isActive: false },
+      { ...stale, id: 'foreign', cameraId: CAM_B_ID },
+      { ...stale, id: 'unknown-zone', zoneId: 'unavailable' },
+      { ...SAVED_RESTRICTED_REGION, id: 'current', zoneId: ZONE_STD.id },
+      stale,
+    ];
+    const updateReferencePolygon = vi.fn();
+    const getCameraConfigurationReference = vi.fn().mockResolvedValue(buildRefEnvelope(4, 2, 4));
+    const client = {
+      listCameras: vi.fn().mockResolvedValue({ items: [CAM_A], total: 1 }),
+      getCamera: vi.fn().mockResolvedValue(CAM_A),
+      listRegions: vi.fn().mockResolvedValue({ items, total: items.length }),
+      getCameraConfigurationReference,
+      updateReferencePolygon,
+    } as unknown as SmartSiteManagementClient;
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queries}>
+        <ZonePpeCameraRegionPanel
+          embedded
+          apiUrl={API_URL}
+          client={client}
+          token="token-mgr"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          siteId={SITE_ID}
+          zones={[ZONE_STD, ZONE_RESTRICTED]}
+        />
+      </QueryClientProvider>,
+    );
+    const review = await screen.findByRole('region', { name: 'Review camera view' });
+    expect(within(review).getAllByRole('button')).toHaveLength(1);
+    await user.click(within(review).getByRole('button', { name: /High Voltage Substation/ }));
+    expect((await screen.findByTestId('polygon-authoring-context')).textContent).toContain(
+      'High Voltage Substation · Region v2',
+    );
+    expect(getCameraConfigurationReference).toHaveBeenCalledTimes(1);
+    expect(updateReferencePolygon).not.toHaveBeenCalled();
+    expect(screen.queryByRole('region', { name: 'Review camera view' })).toBeNull();
+  });
+
   it('surfaces a saved Restricted Zone polygon even when another zone is selected by default, supports one-click reference load & edit, saves v5, and shows consecutive-edit reload banner', async () => {
     const user = userEvent.setup();
     const onOpenApply = vi.fn();
