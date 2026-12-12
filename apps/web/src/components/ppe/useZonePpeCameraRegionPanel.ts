@@ -290,14 +290,17 @@ export function useZonePpeCameraRegionPanel({
     configurationVersion: number;
   } | null>(null);
   const [pendingDrawVersion, setPendingDrawVersion] = useState<number | null>(null);
+  const [interruptedEdit, setInterruptedEdit] = useState<string | null>(null);
   const [pendingEditIntent, setPendingEditIntent] = useState<{
     regionId: string;
     zoneId: string;
     cameraId: string;
-    initialPoints: NormalizedPoint[];
+    regionVersion: number;
+    configurationVersion: number;
   } | null>(null);
 
   const resetDrawingSession = () => {
+    setInterruptedEdit(null);
     setDrawingScope(null);
     setPendingDrawVersion(null);
     setIsCandidateReviewOpen(false);
@@ -492,7 +495,15 @@ export function useZonePpeCameraRegionPanel({
   };
 
   const handleEditSavedRegion = (region: RegionResponse, initialPoints: NormalizedPoint[]) => {
-    if (!selectedCamera || isCurrentScopeActive) return;
+    if (
+      !selectedCamera ||
+      isCurrentScopeActive ||
+      !canRequestReference ||
+      configReference.isLoading ||
+      region.cameraId !== selectedCameraId
+    )
+      return;
+    setInterruptedEdit(null);
     if (!zones.some((zone) => zone.id === region.zoneId)) return;
     const targetZoneId = region.zoneId;
     if (targetZoneId !== selectedZoneId) {
@@ -509,13 +520,13 @@ export function useZonePpeCameraRegionPanel({
       openRegionEditor(region, initialPoints, validHookReference, targetZoneId);
       return;
     }
-    if (!canRequestReference || configReference.isLoading) return;
     setSavedRegionInfo(null);
     setPendingEditIntent({
       regionId: region.id,
       zoneId: targetZoneId,
       cameraId: selectedCameraId,
-      initialPoints,
+      regionVersion: region.version,
+      configurationVersion: selectedCamera.configurationVersion,
     });
     void configReference.request();
   };
@@ -524,22 +535,29 @@ export function useZonePpeCameraRegionPanel({
     if (
       pendingEditIntent.cameraId !== selectedCameraId ||
       pendingEditIntent.zoneId !== selectedZoneId ||
-      activeMutationScopeError ||
+      !canRequestReference ||
+      isRegionBaseError ||
+      isCurrentScopeActive ||
       (configReference.error && !configReference.isLoading)
     ) {
       setPendingEditIntent(null);
     } else if (
       !configReference.isLoading &&
-      validHookReference &&
-      selectedCamera &&
-      validHookReference.configurationVersion === selectedCamera.configurationVersion
+      !regionsInfiniteQuery.isFetching &&
+      validHookReference
     ) {
-      const latestRegion = allFetchedRegions.find((r) => r.id === pendingEditIntent.regionId);
-      if (latestRegion) {
-        const latestPoints =
-          extractRegionPolygonCoordinates(latestRegion.polygon) ?? pendingEditIntent.initialPoints;
+      const latestRegion = visibleLinkedRegions.find((r) => r.id === pendingEditIntent.regionId);
+      const latestPoints = latestRegion && extractRegionPolygonCoordinates(latestRegion.polygon);
+      if (
+        latestRegion &&
+        latestPoints &&
+        latestRegion.version === pendingEditIntent.regionVersion &&
+        selectedCamera?.configurationVersion === pendingEditIntent.configurationVersion &&
+        validHookReference.configurationVersion === pendingEditIntent.configurationVersion
+      ) {
         openRegionEditor(latestRegion, latestPoints, validHookReference, pendingEditIntent.zoneId);
       } else {
+        setInterruptedEdit(selectedCameraId);
         setPendingEditIntent(null);
       }
     }
@@ -685,6 +703,7 @@ export function useZonePpeCameraRegionPanel({
     canRequestReference,
     canStartDrawing,
     pendingEditRegionId: pendingEditIntent?.regionId ?? null,
+    editInterrupted: interruptedEdit === selectedCameraId && !isCurrentScopeActive,
     successFeedback,
     savedRegionInfo,
     isCurrentScopeActive,

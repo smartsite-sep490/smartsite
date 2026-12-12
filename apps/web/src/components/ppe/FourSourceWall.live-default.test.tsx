@@ -10,6 +10,7 @@ import i18n, { LANGUAGE_STORAGE_KEY } from '../../i18n';
 import type { BrowserCameraUplinkController } from '../cameras/useBrowserCameraUplink';
 import { BrowserCaptureContext } from '../cameras/useSessionBrowserCameraUplink';
 import { FourSourceWall } from './FourSourceWall';
+import { FocusedCameraMedia } from './FocusedCameraMedia';
 
 const hooks = vi.hoisted(() => ({
   snapshot: vi.fn(),
@@ -839,6 +840,81 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
       }),
     );
   });
+
+  it.each(['grid', 'focus'])(
+    'keeps the latest raw pixels in %s after a Zone 409 invalidates a matched pair',
+    async (mode) => {
+      const context = mockCanvasContext();
+      vi.mocked(client.getCameraObservationZones).mockRejectedValue(
+        new ApiError('http', 'Conflict', 409),
+      );
+      const metadata = sampleOverlay();
+      const frame = {
+        cameraExternalId: CAM_1.externalId,
+        sessionId: SESSION_A,
+        sequenceNumber: '12',
+        capturedAt: metadata.capturedAt,
+        width: 640,
+        height: 480,
+      };
+      const image = { naturalWidth: 640, naturalHeight: 480, alt: 'latest' };
+      hooks.raw.mockReturnValue({
+        image,
+        frame: { ...frame, sequenceNumber: '15', capturedAt: '2026-11-22T16:10:00.100Z' },
+        overlayMetadata: metadata,
+        overlayCandidates: [metadata],
+        matchedPresentation: {
+          image: { ...image, alt: 'older' },
+          frame,
+          overlayMetadata: metadata,
+        },
+        hasMatchedPresentation: true,
+        status: 'LIVE',
+        errorStatus: null,
+        retry: vi.fn(),
+      });
+      const scope = {
+        apiUrl: 'http://127.0.0.1:3000',
+        client,
+        token: 'tok',
+        sessionScope: 'scope-1',
+        siteId: SITE_ID,
+      };
+      render(
+        <QueryClientProvider client={queryClient}>
+          {mode === 'grid' ? (
+            <FourSourceWall
+              {...scope}
+              credentialId={1}
+              selectedCameraId={CAM_1.id}
+              onSelectCamera={vi.fn()}
+              cameras={[CAM_1]}
+              enabled
+              showModelObjects
+              onTilePreviewUpdate={vi.fn()}
+            />
+          ) : (
+            <FocusedCameraMedia {...scope} camera={CAM_1} aiPaused={false} />
+          )}
+        </QueryClientProvider>,
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId('raw-camera-media-canvas')?.getAttribute('data-overlay-state'),
+        ).toBe('stale_geometry_revision'),
+      );
+      expect(
+        screen.getByTestId('raw-camera-media-canvas').getAttribute('data-media-sequence'),
+      ).toBe('15');
+      expect(
+        screen.getByTestId('raw-camera-media-canvas').hasAttribute('data-overlay-precision'),
+      ).toBe(false);
+      expect(
+        screen.getByTestId('raw-camera-media-canvas').hasAttribute('data-static-geometry-state'),
+      ).toBe(false);
+      expect(context.drawImage).toHaveBeenLastCalledWith(image, 0, 0, 640, 480);
+    },
+  );
 
   it('uses matchedPresentation buffered pixels for delayed metadata in Grid and withholds moving overlays on unmatched raw without 250ms approximate fallback', () => {
     const context = mockCanvasContext();
