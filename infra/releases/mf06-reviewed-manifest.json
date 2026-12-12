@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "834fd1365921f52dff6ec598e2f1401a499a6151",
+  "releaseCommit": "99c824ed14e861e5c1b88b8976c0ccfe0eff6a79",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -527,7 +527,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-browser-worker-runtime.ts",
-      "sha256": "e09427f48fd6f51652cee74e638b202c740d491ab18ba8d386672326d736fa81"
+      "sha256": "6b469f39af5babba400847baf04c3344a32183af2c2969b5916a78cec870f6c0"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-configuration-acknowledgement.ts",
@@ -2289,7 +2289,7 @@
     },
     {
       "path": "modules/cameras/camera-browser-worker-runtime.js",
-      "sha256": "7053b1af1e078b1a7f67a102bc7ce06a29dbb7b581daf2afea7f67e9b202100b"
+      "sha256": "322e1c696af30de28f6819e29c36b475a0b6d2b9f14e2f51d25760e84971c4fe"
     },
     {
       "path": "modules/cameras/camera-configuration-acknowledgement.js",
@@ -5069,8 +5069,8 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "834fd1365921f52dff6ec598e2f1401a499a6151",
-      "reviewer": "Root and independent read-only review; exact-head Linux qualification pending",
+      "sourceCommit": "99c824ed14e861e5c1b88b8976c0ccfe0eff6a79",
+      "reviewer": "Source diff reviewed for dispatch timing and scope. Linux qualification pending.",
       "sourcePackageReviewed": true,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
@@ -5724,6 +5724,24 @@
       "linuxRuntimeReproduced": false,
       "epochActivationApproved": false,
       "cameraActivationApproved": false
+    },
+    "browserDispatchRecoveryReview": {
+      "sourceCommit": "99c824ed14e861e5c1b88b8976c0ccfe0eff6a79",
+      "baselineMain": "f5bce2635c8c19ceae74b1e0f132fc36132c063f",
+      "changes": [
+        {
+          "path": "apps/backend/src/modules/cameras/camera-browser-worker-runtime.ts",
+          "before": "e09427f48fd6f51652cee74e638b202c740d491ab18ba8d386672326d736fa81",
+          "after": "6b469f39af5babba400847baf04c3344a32183af2c2969b5916a78cec870f6c0"
+        },
+        {
+          "path": "modules/cameras/camera-browser-worker-runtime.js",
+          "before": "7053b1af1e078b1a7f67a102bc7ce06a29dbb7b581daf2afea7f67e9b202100b",
+          "after": "322e1c696af30de28f6819e29c36b475a0b6d2b9f14e2f51d25760e84971c4fe"
+        }
+      ],
+      "scope": "Authenticated uploads recheck the same owner after two missed intervals. Existing site, camera, lock and supervisor checks retained.",
+      "operationalAcceptance": false
     }
   }
 }
