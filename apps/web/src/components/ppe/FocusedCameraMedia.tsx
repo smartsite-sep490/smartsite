@@ -503,9 +503,11 @@ export function FocusedCameraMedia({
       : trMonitor('monitor.state.liveLocalCamera')
     : hasVisibleAlignedLiveOverlay
       ? trMonitor('monitor.state.liveSynced')
-      : liveOverlayWithheldForLag
-        ? trMonitor('monitor.state.liveOverlayPausedLag')
-        : trMonitor('monitor.state.livePendingAi');
+      : rawReady && overlayAlignment.status === 'STALE_GEOMETRY_REVISION'
+        ? trMonitor('monitor.state.refreshZones')
+        : liveOverlayWithheldForLag
+          ? trMonitor('monitor.state.liveOverlayPausedLag')
+          : trMonitor('monitor.state.livePendingAi');
 
   const liveHintText = aiPaused
     ? null
@@ -513,19 +515,21 @@ export function FocusedCameraMedia({
       ? trMonitor('monitor.liveHint.local')
       : hasVisibleAlignedLiveOverlay
         ? trMonitor('monitor.liveHint.synced')
-        : liveOverlayWithheldForLag
-          ? trMonitor('monitor.liveHint.lag')
-          : present
-            ? trMonitor('monitor.liveHint.pending')
-            : pending
-              ? trMonitor('monitor.liveHint.connecting')
-              : denied
-                ? trMonitor('monitor.state.accessRestrictedHint')
-                : effectiveErrorStatus === 429
-                  ? tWall('ppe.viewport.snapshotCooldown429')
-                  : waitingForFreshLiveFrame
-                    ? trMonitor('monitor.liveHint.waitingFresh')
-                    : trMonitor('monitor.liveHint.unavailable');
+        : rawReady && overlayAlignment.status === 'STALE_GEOMETRY_REVISION'
+          ? trMonitor('monitor.liveHint.refreshZones')
+          : liveOverlayWithheldForLag
+            ? trMonitor('monitor.liveHint.lag')
+            : present
+              ? trMonitor('monitor.liveHint.pending')
+              : pending
+                ? trMonitor('monitor.liveHint.connecting')
+                : denied
+                  ? trMonitor('monitor.state.accessRestrictedHint')
+                  : effectiveErrorStatus === 429
+                    ? tWall('ppe.viewport.snapshotCooldown429')
+                    : waitingForFreshLiveFrame
+                      ? trMonitor('monitor.liveHint.waitingFresh')
+                      : trMonitor('monitor.liveHint.unavailable');
 
   return (
     <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#0B0F17] text-white shadow-2xs">

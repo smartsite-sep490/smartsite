@@ -2,6 +2,7 @@
 import React from 'react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useMonitorPages } from './useMonitorPages';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
@@ -101,6 +102,41 @@ describe('useCameraObservationZones auth, pagination, and cancellation boundarie
       { initialProps, wrapper },
     );
   }
+
+  it('reloads only the active monitor camera list on an explicit revision retry', async () => {
+    const read = vi.fn(async () => ({ items: [{ id: CAMERA_A }], total: 1 }));
+    const other = vi.fn(async () => ({ items: [{ id: CAMERA_B }], total: 1 }));
+    renderHook(
+      () => {
+        useMonitorPages('scope-a', 'cameras:' + SITE_ID, true, read);
+        useMonitorPages('scope-b', 'cameras:' + SITE_ID, true, other);
+        useMonitorPages('scope-a', 'cameras:another-site', true, other);
+      },
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    vi.spyOn(client, 'getCameraObservationZones').mockResolvedValue(
+      makeZonesPage({ configurationVersion: 2, items: [], total: 0 }),
+    );
+    const { result } = mountZonesHook({
+      apiUrl: API_URL,
+      client,
+      token: 'token-monitor',
+      sessionScope: 'scope-a',
+      credentialId: 1,
+      siteId: SITE_ID,
+      cameraId: CAMERA_A,
+      configurationVersion: 1,
+    });
+    await waitFor(() => expect(result.current.errorStatus).toBe(409));
+    expect(read).toHaveBeenCalledTimes(1);
+    act(() => result.current.retryBase());
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(other).toHaveBeenCalledTimes(2);
+  });
 
   it('suppresses cached old success and late 401 when token rotates under the same site, camera, credentialId, and sessionScope', async () => {
     const sessionExpiredEvents: Event[] = [];
@@ -226,6 +262,40 @@ describe('useCameraObservationZones auth, pagination, and cancellation boundarie
       unregisterSessionCredential('token-secret-new', 'scope-shared');
     }
   });
+
+  it.each(['conflict', 'changed version'])(
+    'drops stale pages after %s and recovers from page zero',
+    async (failure) => {
+      const spy = vi
+        .spyOn(client, 'getCameraObservationZones')
+        .mockImplementation(async (_token, _site, _camera, paging) => {
+          if (!paging?.offset) return makeZonesPage({ items: makeZoneRange(1, 20), total: 21 });
+          if (failure === 'conflict') throw new ApiError('http', 'Conflict', 409);
+          return makeZonesPage({ items: [makeZoneItem(21)], total: 21, configurationVersion: 2 });
+        });
+      const { result } = mountZonesHook({
+        apiUrl: API_URL,
+        client,
+        token: 'token-operator',
+        sessionScope: 'scope-operator',
+        credentialId: 1,
+        siteId: SITE_ID,
+        cameraId: CAMERA_A,
+        configurationVersion: 1,
+      });
+      await waitFor(() => expect(result.current.zones).toHaveLength(20));
+      act(() => result.current.loadMore());
+      await waitFor(() => expect(result.current.isBaseError).toBe(true));
+      expect(result.current.errorStatus).toBe(409);
+      expect(result.current.zones).toEqual([]);
+      expect(result.current.canLoadMore).toBe(false);
+      spy.mockResolvedValue(makeZonesPage({ items: [makeZoneItem(32)], total: 1 }));
+      act(() => result.current.retryBase());
+      await waitFor(() => expect(result.current.zones).toEqual([makeZoneItem(32)]));
+      expect(spy.mock.calls.at(-1)?.[3]?.offset).toBe(0);
+      expect(result.current.errorStatus).toBeNull();
+    },
+  );
 
   it('hides old zones on hard 403 next-page error, whereas 503 retains loaded zones and retries the exact same offset', async () => {
     let nextPageAttempt = 0;

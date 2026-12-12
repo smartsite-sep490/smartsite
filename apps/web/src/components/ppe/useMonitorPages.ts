@@ -13,6 +13,10 @@ export function shouldRetryMonitorPageError(failureCount: number, error: unknown
   return error instanceof ApiError && (error.code === 'timeout' || error.code === 'network');
 }
 
+export function monitorPagesKey(scope: string, kind: string) {
+  return ['ppe-monitor-pages', scope, kind] as const;
+}
+
 /** Raw page lengths advance offsets; appending never changes selected IDs. */
 export function useMonitorPages<T extends { id: string }>(
   scope: string,
@@ -21,7 +25,7 @@ export function useMonitorPages<T extends { id: string }>(
   read: (offset: number, signal: AbortSignal) => Promise<{ items: T[]; total: number }>,
 ) {
   const query = useInfiniteQuery({
-    queryKey: ['ppe-monitor-pages', scope, kind],
+    queryKey: monitorPagesKey(scope, kind),
     enabled,
     initialPageParam: 0,
     queryFn: async ({ pageParam, signal }) => {

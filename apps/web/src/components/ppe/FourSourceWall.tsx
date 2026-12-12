@@ -487,9 +487,11 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
       : trMonitor('monitor.state.liveLocalCamera')
     : hasAlignedLiveOverlay
       ? trMonitor('monitor.state.liveSynced')
-      : liveOverlayWithheldForLag
-        ? trMonitor('monitor.state.liveOverlayPausedLag')
-        : trMonitor('monitor.state.livePendingAi');
+      : liveRawReady && overlayAlignment.status === 'STALE_GEOMETRY_REVISION'
+        ? trMonitor('monitor.state.refreshZones')
+        : liveOverlayWithheldForLag
+          ? trMonitor('monitor.state.liveOverlayPausedLag')
+          : trMonitor('monitor.state.livePendingAi');
   const singleZoneDisplay =
     zonesState.zones.length === 1 ? formatSingleLinkedZoneChip(zonesState.zones[0]) : null;
   const linkedZoneSummary =

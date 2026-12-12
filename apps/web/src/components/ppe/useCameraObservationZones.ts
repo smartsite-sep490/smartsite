@@ -6,6 +6,8 @@ import {
   type CameraObservationZones,
 } from '@smartsite/contracts/camera-observation-zones';
 
+import { monitorPagesKey } from './useMonitorPages';
+
 const OBSERVATION_ZONES_PAGE_LIMIT = 20;
 const MAX_OBSERVATION_ZONES_TOTAL = 64;
 const MAX_OBSERVATION_ZONES_PAGES = 64;
@@ -27,7 +29,10 @@ function getOpaqueTokenNonce(queryClient: QueryClient, token: string): number {
   return assigned;
 }
 
+class ZoneRevisionConflict extends Error {}
+
 function extractErrorStatus(err: unknown): number | null {
+  if (err instanceof ZoneRevisionConflict) return 409;
   if (err instanceof ApiError && typeof err.status === 'number') {
     return err.status;
   }
@@ -166,8 +171,14 @@ export function useCameraObservationZones({
         }
 
         const page = parseCameraObservationZones(rawPage);
-        if (!isMatchingPageScope(page, siteId, cameraId, configurationVersion)) {
-          throw new Error('Observation zones scope or configurationVersion mismatch');
+        if (
+          page.siteId.toLowerCase() !== siteId.toLowerCase() ||
+          page.cameraId.toLowerCase() !== cameraId.toLowerCase()
+        ) {
+          throw new Error('Observation zones scope mismatch');
+        }
+        if (page.configurationVersion !== configurationVersion) {
+          throw new ZoneRevisionConflict('Observation zones configuration changed');
         }
         if (
           page.items.length > OBSERVATION_ZONES_PAGE_LIMIT ||
@@ -241,18 +252,19 @@ export function useCameraObservationZones({
       ? infiniteQuery.error
       : null;
   const errorStatus = activeError ? extractErrorStatus(activeError) : null;
-  const isHardAuthOrScopeError = errorStatus === 401 || errorStatus === 403 || errorStatus === 404;
+  const invalidatesAllPages =
+    errorStatus === 401 || errorStatus === 403 || errorStatus === 404 || errorStatus === 409;
 
   const isBaseError = Boolean(
     !hasValidRevision ||
     (activeError &&
-      (isHardAuthOrScopeError || !infiniteQuery.isFetchNextPageError || validPages.length === 0)),
+      (invalidatesAllPages || !infiniteQuery.isFetchNextPageError || validPages.length === 0)),
   );
 
   const isNextPageError = Boolean(
     hasValidRevision &&
     activeError &&
-    !isHardAuthOrScopeError &&
+    !invalidatesAllPages &&
     infiniteQuery.isFetchNextPageError &&
     validPages.length > 0,
   );
@@ -297,9 +309,21 @@ export function useCameraObservationZones({
   }, [canLoadMore, infiniteQuery]);
 
   const retryBase = useCallback(() => {
-    if (!queryEnabled || infiniteQuery.isFetching) return;
+    if (!queryEnabled || infiniteQuery.isFetching || activeScopeKeyRef.current !== activeScopeKey)
+      return;
+    if (errorStatus === 409) {
+      // Retrying just the Zone page would keep comparing against the obsolete camera revision.
+      void queryClient.refetchQueries(
+        {
+          queryKey: monitorPagesKey(sessionScope, `cameras:${siteId}`),
+          exact: true,
+          type: 'active',
+        },
+        { cancelRefetch: false },
+      );
+    }
     void infiniteQuery.refetch();
-  }, [queryEnabled, infiniteQuery]);
+  }, [queryEnabled, infiniteQuery, activeScopeKey, errorStatus, queryClient, sessionScope, siteId]);
 
   return {
     zones,

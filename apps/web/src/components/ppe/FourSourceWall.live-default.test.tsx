@@ -841,13 +841,28 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
     );
   });
 
-  it.each(['grid', 'focus'])(
-    'keeps the latest raw pixels in %s after a Zone 409 invalidates a matched pair',
-    async (mode) => {
+  it.each([
+    ['grid', 409],
+    ['focus', 409],
+    ['grid', 200],
+    ['focus', 200],
+  ] as const)(
+    'keeps the latest raw pixels in %s after a Zone conflict (HTTP %s) invalidates a matched pair',
+    async (mode, status) => {
       const context = mockCanvasContext();
-      vi.mocked(client.getCameraObservationZones).mockRejectedValue(
-        new ApiError('http', 'Conflict', 409),
-      );
+      if (status === 200)
+        vi.mocked(client.getCameraObservationZones).mockResolvedValue({
+          siteId: SITE_ID,
+          cameraId: CAM_1.id,
+          configurationVersion: 3,
+          items: [],
+          total: 0,
+          unresolvedRegionCount: 0,
+        });
+      else
+        vi.mocked(client.getCameraObservationZones).mockRejectedValue(
+          new ApiError('http', 'Conflict', 409),
+        );
       const metadata = sampleOverlay();
       const frame = {
         cameraExternalId: CAM_1.externalId,
@@ -913,6 +928,7 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
         screen.getByTestId('raw-camera-media-canvas').hasAttribute('data-static-geometry-state'),
       ).toBe(false);
       expect(context.drawImage).toHaveBeenLastCalledWith(image, 0, 0, 640, 480);
+      expect(screen.getByText(/Live video · refresh zones/)).toBeTruthy();
     },
   );
 
