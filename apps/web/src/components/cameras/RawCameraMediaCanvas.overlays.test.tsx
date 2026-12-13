@@ -121,6 +121,29 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     vi.restoreAllMocks();
   });
 
+  it.each(['ppe', 'zone'] as const)(
+    'rejects stale exact %s boxes without hiding live video',
+    (mode) => {
+      const overlay = makeAlignedOverlay(mode);
+      const image = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
+      const draw = (sequenceNumber: string, capturedAt: string) => (
+        <RawCameraMediaCanvas
+          image={image}
+          frame={{ ...overlay, sequenceNumber, capturedAt, width: 640, height: 360 }}
+          alignedOverlay={{ ...overlay, overlayStage: 'TRACKED_ANALYSIS' }}
+          observationMode={mode}
+        />
+      );
+      const { rerender } = render(draw('43', overlay.capturedAt));
+      expect(ctx.drawImage).toHaveBeenCalled();
+      expect(ctx.strokeRect).not.toHaveBeenCalled();
+      rerender(draw('42', '2026-11-26T10:00:00.000001Z'));
+      expect(ctx.strokeRect).not.toHaveBeenCalled();
+      rerender(draw('42', overlay.capturedAt));
+      expect(ctx.strokeRect).toHaveBeenCalled();
+    },
+  );
+
   it('shows only exact single-owner glove evidence without enabling all objects', () => {
     const overlay = makeAlignedOverlay('ppe');
     const person = {

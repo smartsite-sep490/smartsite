@@ -100,10 +100,11 @@ export function RawCameraMediaCanvas({
     frameMatchesBitmap &&
     alignedOverlay.cameraExternalId === frame.cameraExternalId &&
     alignedOverlay.sessionId === frame.sessionId &&
-    (alignedOverlay.overlayStage !== 'PRELIMINARY_OBJECT_PREVIEW' ||
-      (alignedOverlay.syncPrecision === 'EXACT' &&
-        alignedOverlay.sequenceNumber === frame.sequenceNumber &&
-        alignedOverlay.capturedAt === frame.capturedAt)) &&
+    (alignedOverlay.syncPrecision === 'EXACT'
+      ? alignedOverlay.sequenceNumber === frame.sequenceNumber &&
+        alignedOverlay.capturedAt === frame.capturedAt
+      : alignedOverlay.syncPrecision === 'APPROXIMATE' &&
+        alignedOverlay.overlayStage !== 'PRELIMINARY_OBJECT_PREVIEW') &&
     areLiveOverlayDimensionsAligned(
       resolvedTargetWidth,
       resolvedTargetHeight,
