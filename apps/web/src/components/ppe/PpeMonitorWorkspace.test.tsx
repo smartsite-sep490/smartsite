@@ -419,9 +419,12 @@ it('defaults supplemental PPE object overlays to OFF and keeps toggle state sync
   fireEvent.click(gridToggle);
   expect(gridToggle.getAttribute('aria-pressed')).toBe('true');
 
+  expect(gridToggle.textContent).toContain('Extra PPE boxes');
+  expect(screen.getByText(/cannot confirm whether a hook is attached/i)).toBeTruthy();
   // Toggle OFF in Grid -> wall receives showModelObjects=false
   fireEvent.click(gridToggle);
   expect(gridToggle.getAttribute('aria-pressed')).toBe('false');
+  expect(screen.queryByText(/cannot confirm whether a hook is attached/i)).toBeNull();
   expect(screen.getByTestId('wall').getAttribute('data-show-model-objects')).toBe('false');
 
   // Switch to Focus -> workspace toolbar toggle hides (no duplicate); FocusedCameraMedia keeps OFF state

@@ -1,3 +1,4 @@
+import { PpeBoxGuide } from './PpeBoxGuide';
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -44,9 +45,6 @@ registerFeatureCatalog({
     'focus.unavailable': 'This source is unavailable.',
     'focus.retry': 'Retry',
     'focus.paused': 'Camera media is disabled while AI work is paused.',
-    'focus.supplementalObjects.label': 'Show all PPE objects',
-    'focus.supplementalObjects.title':
-      'Show detected PPE object boxes (observation only; not a violation, compliance, or anchorage confirmation)',
   },
   vi: {
     'focus.context.camera': 'Camera',
@@ -58,9 +56,6 @@ registerFeatureCatalog({
     'focus.unavailable': 'Nguồn này chưa khả dụng.',
     'focus.retry': 'Thử lại',
     'focus.paused': 'Đang tạm dừng tác vụ AI; xem camera đã tắt.',
-    'focus.supplementalObjects.label': 'Hiện mọi vật thể PPE',
-    'focus.supplementalObjects.title':
-      'Hiển thị khung vật thể PPE phát hiện được (chỉ quan sát vật thể; không phải vi phạm hay xác nhận đeo/móc đúng)',
   },
 });
 
@@ -618,8 +613,8 @@ export function FocusedCameraMedia({
               type="button"
               data-testid="focused-supplemental-objects-toggle"
               aria-pressed={effectiveShowModelObjects}
-              title={t('focus.supplementalObjects.title')}
-              aria-label={`${t('focus.supplementalObjects.label')} — ${t('focus.supplementalObjects.title')}`}
+              title={t('ppeBoxes.title')}
+              aria-label={`${t('ppeBoxes.label')} — ${t('ppeBoxes.title')}`}
               onClick={handleToggleModelObjects}
               className="inline-flex min-h-9 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-white/20 bg-white/5 px-2.5 py-1.5 text-xs sm:text-sm font-medium text-slate-200 whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white aria-pressed:border-sky-400/70 aria-pressed:bg-sky-500/20 aria-pressed:font-semibold aria-pressed:text-sky-100 cursor-pointer"
             >
@@ -629,7 +624,7 @@ export function FocusedCameraMedia({
                   effectiveShowModelObjects ? 'bg-sky-400' : 'bg-slate-500'
                 }`}
               />
-              <span>{t('focus.supplementalObjects.label')}</span>
+              <span>{t('ppeBoxes.label')}</span>
             </button>
           )}
           {onOpenEvidence && (
@@ -740,6 +735,7 @@ export function FocusedCameraMedia({
         )}
       </div>
 
+      {showSupplementalObjectsOverlay && !aiPaused && !denied && <PpeBoxGuide />}
       {recentPacket && (
         <RecentPpe
           key={JSON.stringify([camera.id, recentPacket.sessionId])}

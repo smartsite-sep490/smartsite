@@ -757,7 +757,8 @@ it('requires opt-in to supplemental PPE objects for both Live and AI snapshot, d
   expect(context.fillText.mock.calls.map((c) => String(c[0]))).not.toContain('Mask 82%');
   fireEvent.click(toggle);
   expect(toggle.getAttribute('aria-pressed')).toBe('true');
-  expect(toggle.textContent).toContain('Show all PPE objects');
+  expect(toggle.textContent).toContain('Extra PPE boxes');
+  expect(screen.getByText(/Gloves, boots, goggles, masks, harnesses and hooks/i)).toBeTruthy();
   expect(toggle.getAttribute('title')).toMatch(/observation only/i);
 
   // Person count stays 0 despite 5 raw modelObjects (including raw Person/Mask/Harness/Hook)
@@ -781,6 +782,7 @@ it('requires opt-in to supplemental PPE objects for both Live and AI snapshot, d
     }),
   );
 
+  expect(screen.getByText(/cannot confirm whether a hook is attached/i)).toBeTruthy();
   // Toggling OFF disables supplemental objects on AI snapshot and Live
   fireEvent.click(screen.getByTestId('focused-supplemental-objects-toggle'));
   expect(
@@ -872,6 +874,7 @@ it('requires opt-in to supplemental PPE objects for both Live and AI snapshot, d
   });
   view.rerender(<FocusedCameraMedia {...props} observationMode="zone" />);
   expect(screen.queryByTestId('focused-supplemental-objects-toggle')).toBeNull();
+  expect(screen.queryByText(/cannot confirm whether a hook is attached/i)).toBeNull();
   const zoneTexts = context.fillText.mock.calls.map((c) => String(c[0]));
   expect(zoneTexts).toContain('Person 95%');
   expect(zoneTexts.some((t) => /Mask|Goggles|Hardhat|Safety Vest|Harness|Hook/i.test(t))).toBe(
