@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "99c824ed14e861e5c1b88b8976c0ccfe0eff6a79",
+  "releaseCommit": "9bbda5c1cdd34b30a80328171dac30e9ef958c9c",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -651,7 +651,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
-      "sha256": "9a99e09970b0324c2807cc93162bc66d6bc846b7103934b75bde0d0825290d1b"
+      "sha256": "24a8ef6274275ad3cca78ead1e4a42209b82b4c9e43d8002be192ad53aea8386"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-worker-generations.ts",
@@ -2413,7 +2413,7 @@
     },
     {
       "path": "modules/cameras/camera-v2-pair-buffer.js",
-      "sha256": "c520273dc1d354f8ff1205f47af36ea273fe3657cb2205bce81f843bc24499a1"
+      "sha256": "c1a1def6ff8f22c77ee5b6c2cd6cedf2f6d2752e3403e64ea05af45f1878d84d"
     },
     {
       "path": "modules/cameras/camera-worker-generations.js",
@@ -5741,6 +5741,24 @@
         }
       ],
       "scope": "Authenticated uploads recheck the same owner after two missed intervals. Existing site, camera, lock and supervisor checks retained.",
+      "operationalAcceptance": false
+    },
+    "liveFrameBurstReview": {
+      "sourceCommit": "9bbda5c1cdd34b30a80328171dac30e9ef958c9c",
+      "baselineMain": "5eb9430e67c6c31f7ac53ae58022baa5bb09b607",
+      "changes": [
+        {
+          "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
+          "before": "9a99e09970b0324c2807cc93162bc66d6bc846b7103934b75bde0d0825290d1b",
+          "after": "24a8ef6274275ad3cca78ead1e4a42209b82b4c9e43d8002be192ad53aea8386"
+        },
+        {
+          "path": "modules/cameras/camera-v2-pair-buffer.js",
+          "before": "c520273dc1d354f8ff1205f47af36ea273fe3657cb2205bce81f843bc24499a1",
+          "after": "c1a1def6ff8f22c77ee5b6c2cd6cedf2f6d2752e3403e64ea05af45f1878d84d"
+        }
+      ],
+      "scope": "Proposed short burst media delivery only. No authority writer, access policy or detector changes. Human release review pending.",
       "operationalAcceptance": false
     }
   }
