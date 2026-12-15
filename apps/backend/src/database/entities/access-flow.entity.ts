@@ -9,6 +9,7 @@ import { QrCredentialEntity, VisitorVisitEntity } from './qr-access.entity.js';
 import type { VisitorAttendanceResponse } from '@smartsite/contracts';
 
 @Entity({ name: 'access_attempt' })
+@Check('ck_attempt_purpose', "passage_purpose IN ('WORK','OTHER')")
 @Check('ck_attempt_subject', 'NOT (worker_id IS NOT NULL AND visit_id IS NOT NULL)')
 @Check(
   'ck_attempt_identity',
@@ -47,6 +48,8 @@ import type { VisitorAttendanceResponse } from '@smartsite/contracts';
   { name: 'fk_attempt_source_camera', onDelete: 'RESTRICT' },
 )
 export class AccessAttemptEntity {
+  @Column({ name: 'passage_purpose', type: 'varchar', length: 8, default: 'WORK' })
+  passagePurpose!: 'WORK' | 'OTHER';
   // FACE with no registered source is captured by the Security browser webcam.
   @Column({ name: 'source_camera_id', type: 'uuid', nullable: true }) sourceCameraId!:
     string | null;
@@ -96,6 +99,15 @@ export class AccessAttemptEntity {
 }
 
 @Entity({ name: 'gate_event' })
+@Check(
+  'ck_gate_event_purpose',
+  "passage_purpose IN ('WORK','OTHER') AND (passage_purpose <> 'OTHER' OR worker_id IS NOT NULL)",
+)
+@Check(
+  'ck_gate_event_entry',
+  "entry_event_id IS NULL OR (direction='OUT' AND passage_purpose='OTHER' AND entry_event_id<>id)",
+)
+@Index('uq_gate_event_entry', ['entryEventId'], { unique: true })
 @Index('uq_gate_event_attempt', ['accessAttemptId'], { unique: true })
 @Index('uq_gate_event_idempotency', ['idempotencyKey'], { unique: true })
 @Check('ck_gate_event_subject', '(worker_id IS NOT NULL) <> (visit_id IS NOT NULL)')
@@ -112,6 +124,11 @@ export class AccessAttemptEntity {
     AND (request_hash IS NULL OR request_hash ~ '^[0-9a-f]{64}$'))`,
 )
 export class GateEventEntity {
+  @Column({ name: 'passage_purpose', type: 'varchar', length: 8, default: 'WORK' })
+  passagePurpose!: 'WORK' | 'OTHER';
+  @Column({ name: 'entry_event_id', type: 'uuid', nullable: true })
+  @ForeignKey(() => GateEventEntity, { name: 'fk_gate_event_entry', onDelete: 'RESTRICT' })
+  entryEventId!: string | null;
   @Column({ type: 'integer', nullable: true }) count!: number | null;
   @Column({ type: 'jsonb', nullable: true }) attendees!: VisitorAttendanceResponse[] | null;
   @Column({ name: 'request_hash', type: 'varchar', length: 64, nullable: true }) requestHash!:

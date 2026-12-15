@@ -6,7 +6,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { WorkerAttendanceDetailPanel } from './WorkerAttendanceDetailPanel';
 import i18n from '../../../i18n';
 
-const api = vi.hoisted(() => ({ attendanceWorkers: vi.fn(), attendanceDayDetail: vi.fn() }));
+const api = vi.hoisted(() => ({
+  attendanceWorkers: vi.fn(),
+  attendanceDayDetail: vi.fn(),
+  nonWorkPassages: vi.fn(),
+}));
 vi.mock('@smartsite/api-client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@smartsite/api-client')>()),
   SmartSiteManagementClient: class {
@@ -26,6 +30,7 @@ afterEach(async () => {
 it.each([null, 0, 420])(
   'shows provisional hours until confirmed and respects confirmed=%s and zero exit allowance',
   async (confirmedMinutes) => {
+    api.nonWorkPassages.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 10 });
     api.attendanceWorkers.mockResolvedValue({
       items: [
         {
@@ -139,5 +144,28 @@ it.each([null, 0, 420])(
     expect(screen.queryByRole('button', { name: 'Hide details' })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Ẩn chi tiết' }));
     expect(screen.getByRole('button', { name: 'Xem chi tiết' })).toBeTruthy();
+    expect(api.nonWorkPassages).not.toHaveBeenCalled();
+    const views = screen.getByRole('group', { name: 'Các chế độ xem chấm công' });
+    expect(
+      within(views)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['Bản ghi chấm công', 'Chi tiết bảng công', 'Ra/vào ngoài công việc']);
+    await userEvent.click(within(views).getByRole('button', { name: 'Ra/vào ngoài công việc' }));
+    expect(
+      await screen.findByText('Không có phiên ngoài công việc trong khoảng ngày này.'),
+    ).toBeTruthy();
+    expect(api.nonWorkPassages).toHaveBeenCalledWith(
+      'synthetic',
+      'site',
+      expect.objectContaining({ workerId: 'worker' }),
+    );
+    expect(
+      within(views)
+        .getByRole('button', { name: 'Ra/vào ngoài công việc' })
+        .getAttribute('aria-pressed'),
+    ).toBe('true');
+    await userEvent.click(within(views).getByRole('button', { name: 'Bản ghi chấm công' }));
+    expect(screen.queryByRole('region', { name: 'Lịch sử ra/vào ngoài công việc' })).toBeNull();
   },
 );

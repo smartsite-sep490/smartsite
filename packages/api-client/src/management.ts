@@ -1,3 +1,4 @@
+import type { NonWorkPassagesResponse } from '@smartsite/contracts';
 import { validGate, parseGateSources, parsePublicGates } from './gate-response';
 import type {
   GatePageResponse,
@@ -925,6 +926,16 @@ export class SmartSiteManagementClient {
     return this.request<{ id: string }>(
       'POST',
       `/sites/${pathId(siteId)}/access-setup/${kind}-zone-permissions/${pathId(id)}/revoke`,
+      token,
+    );
+  }
+  nonWorkPassages(token: string, siteId: string, query: AttendanceWorkersQuery) {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query))
+      if (value !== undefined) params.set(key, String(value));
+    return this.request<NonWorkPassagesResponse>(
+      'GET',
+      `/sites/${pathId(siteId)}/non-work-passages?${params}`,
       token,
     );
   }

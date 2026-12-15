@@ -75,7 +75,7 @@ export async function attendanceZoneReviewContext(
   const [gates, events] = await Promise.all([
     manager.query<{ id: string; direction: string; occurredAt: Date }[]>(
       `SELECT g.id,g.direction,g.occurred_at AS "occurredAt" FROM gate_event g
-       WHERE g.site_id=$1 AND g.worker_id=$2 AND (
+       WHERE g.site_id=$1 AND g.worker_id=$2 AND g.passage_purpose='WORK' AND (
          EXISTS(SELECT 1 FROM attendance_event e WHERE e.gate_event_id=g.id AND e.site_id=g.site_id AND e.worker_id=g.worker_id AND e.shift_assignment_id=$3)
          OR (g.occurred_at BETWEEN $4 AND $5
            AND NOT EXISTS(SELECT 1 FROM attendance_event e WHERE e.gate_event_id=g.id AND e.site_id=g.site_id AND e.worker_id=g.worker_id AND e.shift_assignment_id IS NOT NULL AND e.shift_assignment_id<>$3))

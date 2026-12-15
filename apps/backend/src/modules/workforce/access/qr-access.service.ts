@@ -352,6 +352,13 @@ export class QrAccessService {
       if (existing) {
         if (existing.idempotencyKey !== value.idempotencyKey)
           conflict('Passage has already been confirmed');
+        if (
+          (attempt.direction === 'IN' &&
+            (existing.passagePurpose ?? 'WORK') !== (value.passagePurpose ?? 'WORK')) ||
+          (value.passagePurpose !== undefined &&
+            (attempt.reviewNote ?? null) !== (value.reviewNote ?? null))
+        )
+          conflict('Confirmation request was used for different passage details');
         return existing;
       }
       await requireActiveGate(manager, siteId, attempt.gateId);
@@ -401,6 +408,36 @@ export class QrAccessService {
       }
       if (evaluation.decision.authorization !== 'ALLOWED')
         conflict('Worker permission changed. Verify again');
+      const previous = await manager.getRepository(GateEventEntity).findOne({
+        where: { siteId, workerId: worker.id },
+        order: { occurredAt: 'DESC', createdAt: 'DESC', id: 'DESC' },
+      });
+      const personalEntry =
+        previous?.direction === 'IN' && previous.passagePurpose === 'OTHER' ? previous : null;
+      if (attempt.direction === 'IN' && personalEntry)
+        conflict('Record OUT for the non-work visit before starting a work passage');
+      if (attempt.direction === 'OUT' && value.passagePurpose !== undefined)
+        invalid('OUT inherits the purpose of its entry');
+      if (
+        attempt.direction === 'IN' &&
+        evaluation.scheduleStatus !== 'SCHEDULED' &&
+        value.passagePurpose === undefined
+      )
+        invalid('Select the purpose of entry outside a current shift');
+      const purpose =
+        attempt.direction === 'OUT'
+          ? personalEntry
+            ? 'OTHER'
+            : 'WORK'
+          : (value.passagePurpose ?? 'WORK');
+      if (purpose === 'OTHER' && attempt.direction === 'IN') {
+        if (evaluation.scheduleStatus === 'SCHEDULED')
+          invalid('A non-work visit must be confirmed outside a current shift');
+        if (!value.reviewNote || value.reviewNote.trim().length < 5)
+          invalid('Record a reason of at least 5 characters for a non-work visit');
+        if (previous?.direction === 'IN')
+          conflict('Record OUT for the current entry before starting a non-work visit');
+      }
       if (await this.repeatedPassage(manager, worker, attempt.direction, new Date())) {
         if (!value.separatePassage) {
           throw new PublicHttpException(HttpStatus.CONFLICT, {
@@ -420,8 +457,6 @@ export class QrAccessService {
       }
       if (attempt.direction === 'IN' && evaluation.scheduleStatus !== 'SCHEDULED') {
         requireSiteRole(actor, siteId, [UserRole.SECURITY_OFFICER]);
-        if (!value.reviewNote && !attempt.reviewNote)
-          invalid('Security must record a reason for entry without a current shift');
         attempt.reviewedBy = actor.id;
         attempt.reviewedAt = new Date();
         attempt.reviewNote = value.reviewNote ?? attempt.reviewNote;
@@ -442,6 +477,8 @@ export class QrAccessService {
       }
       const event = await manager.getRepository(GateEventEntity).save({
         id: randomUUID(),
+        passagePurpose: purpose,
+        entryEventId: purpose === 'OTHER' && attempt.direction === 'OUT' ? personalEntry!.id : null,
         accessAttemptId: attempt.id,
         siteId,
         workerId: worker.id,
@@ -452,6 +489,8 @@ export class QrAccessService {
         idempotencyKey: value.idempotencyKey,
         recordedBy: actor.id,
       });
+      attempt.passagePurpose = purpose;
+      if (value.reviewNote !== undefined) attempt.reviewNote = value.reviewNote;
       attempt.status = 'USED';
       attempt.usedAt = event.occurredAt;
       attempt.authorizationStatus = 'ALLOWED';
@@ -1524,10 +1563,8 @@ export class QrAccessService {
       if (!session) forbidden('QR does not belong to this gate fallback session');
       const credential = await this.credential(manager, value.token, fingerprint);
       if (credential.result) return credential.result as WorkerQrVerificationResponse;
-      if (credential.siteId !== siteId)
-        invalid('QR does not belong to this site');
-      if (credential.direction !== value.direction)
-        invalid('QR direction does not match');
+      if (credential.siteId !== siteId) invalid('QR does not belong to this site');
+      if (credential.direction !== value.direction) invalid('QR direction does not match');
       if (session.consumedAt || session.expiresAt.getTime() <= Date.now())
         conflict('Fallback session has expired or has been used');
       const worker = await manager

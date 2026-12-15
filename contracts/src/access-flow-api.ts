@@ -4,7 +4,25 @@ export interface AccessAttemptResponse {
   scheduleStatus: string;
   expiresAt: string;
 }
+export type WorkerPassagePurpose = 'WORK' | 'OTHER';
+export interface NonWorkPassageResponse {
+  entryId: string;
+  workerId: string;
+  enteredAt: string;
+  exitedAt: string | null;
+  reason: string;
+  confirmedByName: string;
+  gateName: string;
+}
+export interface NonWorkPassagesResponse {
+  items: NonWorkPassageResponse[];
+  total: number;
+  offset: number;
+  limit: number;
+}
 export interface ConfirmPassageCommand {
+  /** Required for IN outside a current shift; OUT inherits its entry purpose. */
+  passagePurpose?: WorkerPassagePurpose;
   idempotencyKey: string;
   reviewNote?: string;
   /** Explicitly confirm a distinct physical passage despite the same last direction. */
@@ -26,5 +44,6 @@ export interface GateEventResponse {
   direction: 'IN' | 'OUT';
   occurredAt: string;
   gateName: string;
+  passagePurpose?: WorkerPassagePurpose;
 }
 export type GateQrSessionReason = 'CAMERA_UNAVAILABLE' | 'OPERATOR_QR_SELECTED';

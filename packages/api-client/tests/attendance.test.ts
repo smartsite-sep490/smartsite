@@ -90,3 +90,26 @@ describe('MF03 client', () => {
     );
   });
 });
+
+it('reads scoped non-work history without changing QR tokens or attendance commands', async () => {
+  const fetchMock = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ items: [], total: 0, offset: 10, limit: 10 }), { status: 200 }),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  const client = new SmartSiteManagementClient('https://api.example.test');
+  await client.nonWorkPassages('synthetic-token', 'site/1', {
+    workerId: 'worker/1',
+    fromDate: '2026-12-13',
+    toDate: '2026-12-13',
+    timezone: 'Asia/Ho_Chi_Minh',
+    offset: 10,
+    limit: 10,
+  });
+  const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+  expect(calls[0]![0]).toContain('/sites/site%2F1/non-work-passages?');
+  const url = new URL(calls[0]![0]);
+  expect(url.searchParams.get('workerId')).toBe('worker/1');
+  expect(url.searchParams.get('offset')).toBe('10');
+  expect(calls[0]![1].headers).toMatchObject({ Authorization: 'Bearer synthetic-token' });
+});

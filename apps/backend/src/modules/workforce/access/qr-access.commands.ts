@@ -41,6 +41,9 @@ export class VisitorAttendanceCommand extends VisitorMemberCommand {
   @IsUUID() memberId!: string;
 }
 export class ConfirmPassageCommand {
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsIn(['WORK', 'OTHER'])
+  passagePurpose?: 'WORK' | 'OTHER';
   @IsUUID() idempotencyKey!: string;
   @IsOptional() @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(1000) reviewNote?: string;
   @ValidateIf((_object, value: unknown) => value !== undefined)

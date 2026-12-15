@@ -1,3 +1,4 @@
+import { NonWorkPassages } from './NonWorkPassages';
 import { useManagementClient } from '../../../features/auth/auth-session';
 import { GateAbsenceReviewCard } from './GateAbsenceReviewCard';
 import { ZoneAttendanceReviewCard } from './ZoneAttendanceReviewCard';
@@ -48,7 +49,7 @@ export function WorkerAttendanceDetailPanel({
 }) {
   useTranslation();
   const client = useManagementClient(apiUrl);
-  const [activeTab, setActiveTab] = useState<'records' | 'timesheet'>('records');
+  const [activeTab, setActiveTab] = useState<'records' | 'timesheet' | 'nonWork'>('records');
   const [expandedDayId, setExpandedDayId] = useState<string | null>(null);
 
   const workerQuery = useQuery({
@@ -307,28 +308,51 @@ export function WorkerAttendanceDetailPanel({
           {/* Bottom Table Section: Attendance Records / Timesheet Detail */}
           <div className="rounded-2xl border border-slate-200/80 bg-white shadow-xs overflow-hidden">
             {/* Tabs Header */}
-            <div className="flex items-center gap-6 px-6 pt-3 border-b border-slate-100">
+            <div
+              role="group"
+              aria-label={tr('attendance_report.views')}
+              className="flex items-center gap-6 overflow-x-auto px-6 pt-2 border-b border-slate-100"
+            >
               <button
+                type="button"
+                aria-pressed={activeTab === 'records'}
                 onClick={() => setActiveTab('records')}
-                className={`pb-3 text-xs font-bold transition-colors relative cursor-pointer ${
+                className={`min-h-11 shrink-0 whitespace-nowrap pb-3 pt-2 text-[13px] font-semibold transition-colors relative cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-orange-500 ${
                   activeTab === 'records'
-                    ? 'text-[#F66B17] border-b-2 border-[#F66B17]'
-                    : 'text-slate-400 hover:text-slate-700'
+                    ? 'text-orange-700 border-b-2 border-[#F66B17]'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 {tr('attendance_report.attendance_records')}
               </button>
               <button
+                type="button"
+                aria-pressed={activeTab === 'timesheet'}
                 onClick={() => setActiveTab('timesheet')}
-                className={`pb-3 text-xs font-bold transition-colors relative cursor-pointer ${
+                className={`min-h-11 shrink-0 whitespace-nowrap pb-3 pt-2 text-[13px] font-semibold transition-colors relative cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-orange-500 ${
                   activeTab === 'timesheet'
-                    ? 'text-[#F66B17] border-b-2 border-[#F66B17]'
-                    : 'text-slate-400 hover:text-slate-700'
+                    ? 'text-orange-700 border-b-2 border-[#F66B17]'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 {tr('attendance_report.timesheet_detail')}
               </button>
+              <button
+                type="button"
+                aria-pressed={activeTab === 'nonWork'}
+                onClick={() => setActiveTab('nonWork')}
+                className={`min-h-11 shrink-0 whitespace-nowrap pb-3 pt-2 text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-orange-500 ${activeTab === 'nonWork' ? 'border-b-2 border-[#F66B17] text-orange-700' : 'text-slate-500 hover:text-slate-800'}`}
+              >
+                {tr('nonWork.tab')}
+              </button>
             </div>
+
+            {activeTab === 'nonWork' && (
+              <NonWorkPassages
+                key={`${sessionScope}:${siteId}:${workerId}:${fromDate}:${toDate}:${timezone}`}
+                {...{ apiUrl, token, siteId, workerId, fromDate, toDate, timezone, sessionScope }}
+              />
+            )}
 
             {/* Tab 1: Attendance Records Table */}
             {activeTab === 'records' && (
@@ -464,7 +488,7 @@ export function WorkerAttendanceDetailPanel({
             )}
 
             {/* Expandable Session Detail Drawer */}
-            {expandedDayId && (
+            {expandedDayId && activeTab !== 'nonWork' && (
               <div className="p-5 bg-slate-50/80 border-t border-slate-200/80 space-y-3">
                 <div className="flex items-center justify-end">
                   {onSelectDayForCorrection && (
