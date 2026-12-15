@@ -2124,3 +2124,168 @@ it('keeps ready target scope visible, resets selected worker on Zone switch with
     (screen.getByRole('button', { name: 'Edit access policy' }) as HTMLButtonElement).disabled,
   ).toBe(true);
 });
+
+it('separates Face enrollment from server-backed Zone permission on the selected worker, blocks Grant worker access on mismatched participation IDs, and allows selecting Face-enrolled granted workers directly (EN/VI)', async () => {
+  const user = userEvent.setup();
+  const dates = { validFrom: '2020-01-01T00:00:00Z', validUntil: '2099-01-01T00:00:00Z' };
+
+  // 1) Mismatched siteContractorId: p-1 has contractor Zone permission, p-2 has APPROVED assignment for An
+  //    Server cannot link them -> must NOT suggest "Grant worker access" (must keep step 1 / contractor access)
+  //    AND must explicitly distinguish Face enrollment from server-backed Zone permission in EN and VI.
+  vi.mocked(client.accessSetup).mockResolvedValueOnce({
+    canReviewAssignments: true,
+    canGrantContractorZones: true,
+    canGrantWorkerZones: false,
+    zones: [{ id: 'zone-a', name: 'Assembly' }],
+    workers: [{ id: 'w-an', name: 'An', contractorId: 'c-1', faceRegistered: true }],
+    participations: [
+      { id: 'p-1', contractorId: 'c-1', name: 'Alpha Builder', ...dates },
+      { id: 'p-2', contractorId: 'c-1', name: 'Alpha Builder', ...dates },
+    ],
+    contractorPermissions: [
+      { id: 'cp-p1', zoneId: 'zone-a', siteContractorId: 'p-1', revokedAt: null, ...dates },
+    ],
+    assignments: [
+      {
+        id: 'a-p2',
+        workerId: 'w-an',
+        workerName: 'An',
+        siteContractorId: 'p-2',
+        status: 'APPROVED',
+        version: 1,
+        reviewNote: null,
+        ...dates,
+      },
+    ],
+    workerPermissions: [],
+  });
+
+  mount({ ...zone, id: 'zone-a', code: 'ZA-01', restrictionPolicy: 'AUTHORIZATION_REQUIRED' });
+  await user.selectOptions(await screen.findByRole('combobox'), 'w-an');
+
+  const factsNoAccess = screen.getByTestId('camera-zone-worker-status-facts');
+  expect(factsNoAccess.textContent).toMatch(/does not grant Zone access/i);
+  expect(factsNoAccess.textContent).toMatch(/No active configured access for this Zone/i);
+
+  const mismatchNext = screen.getByTestId('camera-zone-next-action');
+  expect(mismatchNext.textContent).not.toMatch(/can grant individual access/i);
+  expect(mismatchNext.textContent).toMatch(/same contractor participation/i);
+  const mismatchLinks = screen.getAllByRole('link');
+  expect(mismatchLinks).toHaveLength(1);
+  expect(mismatchLinks[0]?.textContent).toContain('Set up contractor access');
+  expect(mismatchLinks[0]?.getAttribute('href')).toBe(
+    '/zone-permissions?siteId=site-a&zoneId=zone-a&workerId=w-an',
+  );
+  const mismatchReqItems = within(
+    screen.getByRole('list', { name: 'Access requirements' }),
+  ).getAllByRole('listitem');
+  expect(mismatchReqItems[0]?.getAttribute('aria-current')).toBe('step');
+
+  await i18n.changeLanguage('vi');
+  expect(screen.getByTestId('camera-zone-worker-status-facts').textContent).toMatch(
+    /không tự cấp quyền vào khu vực/i,
+  );
+  expect(screen.getByTestId('camera-zone-worker-status-facts').textContent).toMatch(
+    /Chưa có quyền cấu hình còn hiệu lực tại khu vực này/i,
+  );
+  expect(screen.getByTestId('camera-zone-next-action').textContent).toMatch(
+    /cùng hồ sơ tham gia của nhà thầu/i,
+  );
+  expect(screen.getByTestId('camera-zone-worker-status-facts').textContent).not.toMatch(
+    /\bworker\b|\bBackend\b|\bv2\b|\bUUID\b/i,
+  );
+  await i18n.changeLanguage('en');
+
+  // 2) Granted list discoverability: clicking a Face-enrolled granted worker selects them into the
+  //    server-backed detail card (preserving Site/Zone/Worker scope), while non-Face granted workers stay non-selectable
+  cleanup();
+  vi.mocked(client.accessSetup).mockResolvedValueOnce({
+    canReviewAssignments: true,
+    canGrantContractorZones: true,
+    canGrantWorkerZones: false,
+    zones: [{ id: 'zone-a', name: 'Assembly' }],
+    workers: [
+      { id: 'w-an', name: 'An', contractorId: 'c-1', faceRegistered: true },
+      { id: 'w-binh', name: 'Binh', contractorId: 'c-1', faceRegistered: false },
+    ],
+    participations: [{ id: 'p-1', contractorId: 'c-1', name: 'Alpha Builder', ...dates }],
+    contractorPermissions: [
+      { id: 'cp-1', zoneId: 'zone-a', siteContractorId: 'p-1', revokedAt: null, ...dates },
+    ],
+    assignments: [
+      {
+        id: 'a-an',
+        workerId: 'w-an',
+        workerName: 'An',
+        siteContractorId: 'p-1',
+        status: 'APPROVED',
+        version: 1,
+        reviewNote: null,
+        ...dates,
+      },
+      {
+        id: 'a-binh',
+        workerId: 'w-binh',
+        workerName: 'Binh',
+        siteContractorId: 'p-1',
+        status: 'APPROVED',
+        version: 1,
+        reviewNote: null,
+        ...dates,
+      },
+    ],
+    workerPermissions: [
+      {
+        id: 'wp-an',
+        workerAssignmentId: 'a-an',
+        contractorZonePermissionId: 'cp-1',
+        revokedAt: null,
+        ...dates,
+      },
+      {
+        id: 'wp-binh',
+        workerAssignmentId: 'a-binh',
+        contractorZonePermissionId: 'cp-1',
+        revokedAt: null,
+        ...dates,
+      },
+    ],
+  });
+
+  mount({ ...zone, id: 'zone-a', code: 'ZA-01', restrictionPolicy: 'AUTHORIZATION_REQUIRED' });
+  const grantedList = await screen.findByRole('list', {
+    name: 'Workers with active permissions (2)',
+  });
+  const anBtn = within(grantedList).getByRole('button', { name: 'An' });
+  expect(within(grantedList).queryByRole('button', { name: /Binh/ })).toBeNull();
+  await user.click(anBtn);
+
+  expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('w-an');
+  const factsActive = screen.getByTestId('camera-zone-worker-status-facts');
+  expect(factsActive.textContent).toMatch(/does not grant Zone access/i);
+  expect(factsActive.textContent).toMatch(/verified by the server/i);
+  expect(screen.getByRole('link', { name: 'Manage access permissions' }).getAttribute('href')).toBe(
+    '/zone-permissions?siteId=site-a&zoneId=zone-a&workerId=w-an',
+  );
+
+  // 3) No Face enrollments yet: copy explicitly notes Face enrollment is separate and permissions remain manageable
+  cleanup();
+  vi.mocked(client.accessSetup).mockResolvedValueOnce({
+    canReviewAssignments: true,
+    canGrantContractorZones: true,
+    canGrantWorkerZones: false,
+    zones: [{ id: 'zone-a', name: 'Assembly' }],
+    workers: [{ id: 'w-binh', name: 'Binh', contractorId: 'c-1', faceRegistered: false }],
+    participations: [],
+    contractorPermissions: [],
+    assignments: [],
+    workerPermissions: [],
+  });
+  mount({ ...zone, id: 'zone-a', code: 'ZA-01', restrictionPolicy: 'AUTHORIZATION_REQUIRED' });
+  expect(
+    await screen.findByText(/Face enrollment is separate — you can still manage Zone permissions/i),
+  ).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Manage access permissions' }).getAttribute('href')).toBe(
+    '/zone-permissions?siteId=site-a&zoneId=zone-a',
+  );
+});

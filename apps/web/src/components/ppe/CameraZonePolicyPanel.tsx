@@ -111,6 +111,16 @@ const en = {
     'Grant {{contractor}} access to this Zone first. Then check the worker’s site assignment and individual access.',
   'cameraZonePolicy.grantContractorZoneReadyAssignmentManager':
     'Grant {{contractor}} access to this Zone now so the contractor representative can grant individual access.',
+  'cameraZonePolicy.unpairedParticipationManager':
+    'The approved assignment is under a different participation of {{contractor}}. Grant Zone access on that same contractor participation before individual access can be granted.',
+  'cameraZonePolicy.unpairedParticipation':
+    'The approved assignment does not share the same contractor participation as this Zone’s contractor access. The Site Manager must grant Zone access on that same contractor participation first.',
+  'cameraZonePolicy.faceEnrolledFact':
+    'Face enrollment: Active on file — identity only, does not grant Zone access.',
+  'cameraZonePolicy.serverAccessActiveFact':
+    'Zone permission (server): Active configured access for this Zone — actual entry is still verified by the server.',
+  'cameraZonePolicy.serverAccessMissingFact':
+    'Zone permission (server): No active configured access for this Zone.',
   'cameraZonePolicy.REQUEST_SITE_ASSIGNMENT':
     'The contractor representative must request a site assignment.',
   'cameraZonePolicy.AWAIT_MANAGER_APPROVAL':
@@ -145,7 +155,8 @@ const en = {
   'cameraZonePolicy.dismissNotice': 'Dismiss notice',
   'cameraZonePolicy.readyActionNote':
     'All access requirements are active for this Zone. Open Manage access permissions to review dates or revoke access.',
-  'cameraZonePolicy.none': 'No active Face enrollments are available at this Site.',
+  'cameraZonePolicy.none':
+    'No active Face enrollments are available at this Site. Face enrollment is separate — you can still manage Zone permissions below.',
   'cameraZonePolicy.grant': 'Manage access permissions',
   'cameraZonePolicy.locked':
     'This Zone policy is locked because a camera region is linked. Create another Zone to use a different policy.',
@@ -228,6 +239,16 @@ const vi: Record<keyof typeof en, string> = {
     'Cấp quyền khu vực này cho nhà thầu {{contractor}} trước. Sau đó kiểm tra phân công và quyền của công nhân.',
   'cameraZonePolicy.grantContractorZoneReadyAssignmentManager':
     'Cấp quyền khu vực này cho nhà thầu {{contractor}} ngay để đại diện nhà thầu có thể cấp quyền cá nhân.',
+  'cameraZonePolicy.unpairedParticipationManager':
+    'Phân công đã duyệt nằm trên hồ sơ tham gia khác của nhà thầu {{contractor}}. Hãy cấp quyền khu vực trên cùng hồ sơ tham gia của nhà thầu đó trước khi cấp quyền cá nhân.',
+  'cameraZonePolicy.unpairedParticipation':
+    'Phân công đã duyệt không nằm trên cùng hồ sơ tham gia của nhà thầu đang có quyền tại khu vực này. Quản lý công trường cần cấp quyền khu vực trên cùng hồ sơ tham gia của nhà thầu đó trước.',
+  'cameraZonePolicy.faceEnrolledFact':
+    'Đăng ký khuôn mặt: Đang hoạt động — chỉ phục vụ nhận diện, không tự cấp quyền vào khu vực.',
+  'cameraZonePolicy.serverAccessActiveFact':
+    'Quyền khu vực (máy chủ): Đã cấu hình quyền còn hiệu lực tại khu vực này — máy chủ vẫn kiểm tra thực tế khi vào.',
+  'cameraZonePolicy.serverAccessMissingFact':
+    'Quyền khu vực (máy chủ): Chưa có quyền cấu hình còn hiệu lực tại khu vực này.',
   'cameraZonePolicy.REQUEST_SITE_ASSIGNMENT':
     'Đại diện nhà thầu cần gửi đề nghị phân công công nhân vào công trường.',
   'cameraZonePolicy.AWAIT_MANAGER_APPROVAL': 'Đang chờ quản lý công trường duyệt phân công.',
@@ -261,7 +282,8 @@ const vi: Record<keyof typeof en, string> = {
   'cameraZonePolicy.dismissNotice': 'Đóng thông báo',
   'cameraZonePolicy.readyActionNote':
     'Các điều kiện quyền tại khu vực này đang có hiệu lực. Mở Quản lý quyền ra vào để xem thời hạn hoặc thu hồi quyền.',
-  'cameraZonePolicy.none': 'Chưa có công nhân có mẫu khuôn mặt đang hoạt động tại công trường này.',
+  'cameraZonePolicy.none':
+    'Chưa có công nhân có mẫu khuôn mặt đang hoạt động tại công trường này. Đăng ký khuôn mặt là bước riêng — bạn vẫn có thể quản lý quyền khu vực bên dưới.',
   'cameraZonePolicy.grant': 'Quản lý quyền ra vào',
   'cameraZonePolicy.locked':
     'Chính sách đã khóa vì khu vực đã liên kết với vùng camera. Tạo khu vực khác nếu cần đổi chính sách.',
@@ -454,6 +476,24 @@ export function CameraZonePolicyPanel({
         })
       : [];
   const hasActiveApprovedAssignment = activeApprovedAssignmentsNow.length > 0;
+  const activeContractorPermParticipationIds = new Set(
+    activeContractorPermsNow.map((cp) => cp.siteContractorId),
+  );
+  const hasPairedActiveAssignment = activeApprovedAssignmentsNow.some(
+    (a) =>
+      a.siteContractorId !== null && activeContractorPermParticipationIds.has(a.siteContractorId),
+  );
+  const hasUnpairedActiveAssignment = Boolean(
+    hasActiveContractorPerm && hasActiveApprovedAssignment && !hasPairedActiveAssignment,
+  );
+  const unpairedParticipation = hasUnpairedActiveAssignment
+    ? activeApprovedAssignmentsNow
+        .map((a) =>
+          a.siteContractorId ? activeParticipationById.get(a.siteContractorId) : undefined,
+        )
+        .find(Boolean)
+    : undefined;
+  const contractorStepActive = hasActiveContractorPerm && !hasUnpairedActiveAssignment;
   const selectedAssignments = new Set(
     scoped?.assignments
       .filter((a) => selected && a.workerId === selected.id && a.status === 'APPROVED')
@@ -558,6 +598,20 @@ export function CameraZonePolicyPanel({
             ? 'cameraZonePolicy.scheduledAssignment'
             : 'cameraZonePolicy.REQUEST_SITE_ASSIGNMENT',
         ),
+      } as const;
+    }
+    if (hasUnpairedActiveAssignment) {
+      const targetContractor = unpairedParticipation ?? contractor;
+      return {
+        step: 'contractorPermission',
+        owner: manager,
+        action: 'setupContractor',
+        message:
+          scoped.canGrantContractorZones && targetContractor
+            ? t('cameraZonePolicy.unpairedParticipationManager', {
+                contractor: targetContractor.name,
+              })
+            : t('cameraZonePolicy.unpairedParticipation'),
       } as const;
     }
     return {
@@ -860,6 +914,25 @@ export function CameraZonePolicyPanel({
                     : t('cameraZonePolicy.noAccess')}
                 </span>
               </div>
+              <div
+                data-testid="camera-zone-worker-status-facts"
+                className="space-y-0.5 text-xs leading-relaxed text-slate-600"
+              >
+                <p>{t('cameraZonePolicy.faceEnrolledFact')}</p>
+                <p
+                  className={
+                    readiness.hasActiveConfiguredPermission
+                      ? 'font-medium text-emerald-800'
+                      : 'text-slate-700'
+                  }
+                >
+                  {t(
+                    readiness.hasActiveConfiguredPermission
+                      ? 'cameraZonePolicy.serverAccessActiveFact'
+                      : 'cameraZonePolicy.serverAccessMissingFact',
+                  )}
+                </p>
+              </div>
               {isDuplicateSelectedWorker && (
                 <p
                   data-testid="camera-zone-duplicate-worker-notice"
@@ -955,12 +1028,12 @@ export function CameraZonePolicyPanel({
                   [
                     [
                       'contractorPermission',
-                      hasActiveContractorPerm
+                      contractorStepActive
                         ? 'available'
                         : hasFutureContractorPerm
                           ? 'scheduled'
                           : 'missing',
-                      hasActiveContractorPerm,
+                      contractorStepActive,
                     ],
                     [
                       'assignment',
@@ -1101,9 +1174,28 @@ export function CameraZonePolicyPanel({
                         key={w.id}
                         className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5 text-[13px] text-slate-900"
                       >
-                        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
-                          {workerLabel(w)}
-                        </span>
+                        {hasFace ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            aria-pressed={selected ? selected.id === w.id : false}
+                            className={`min-w-0 cursor-pointer rounded text-left font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50 [overflow-wrap:anywhere] ${
+                              selected && selected.id === w.id
+                                ? 'text-sky-800 underline'
+                                : 'text-slate-900'
+                            }`}
+                            onClick={() => {
+                              setClearedNoticeScope(null);
+                              setWorkerChoice({ scope: workerScope, id: w.id });
+                            }}
+                          >
+                            {workerLabel(w)}
+                          </button>
+                        ) : (
+                          <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
+                            {workerLabel(w)}
+                          </span>
+                        )}
                         {!hasFace && (
                           <>
                             {' '}
