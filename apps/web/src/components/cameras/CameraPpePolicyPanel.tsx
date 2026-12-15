@@ -1,5 +1,5 @@
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -375,7 +375,12 @@ export function PolicyFields({
   );
 }
 
-export type PolicyDraftState = { dirty: boolean; saving: boolean; hasError?: boolean };
+export type PolicyDraftState = {
+  dirty: boolean;
+  saving: boolean;
+  hasError?: boolean;
+  scopeKey?: string;
+};
 
 export function CameraPpePolicyPanel({
   onDraftStateChange,
@@ -405,21 +410,73 @@ export function CameraPpePolicyPanel({
   onOpenApply?: () => void;
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
-  const [manualOpen, setManualOpen] = useState(defaultOpen);
-  const [editor, setEditor] = useState<PolicyDraftState>({
-    dirty: false,
-    saving: false,
-    hasError: false,
-  });
-  const [confirmClose, setConfirmClose] = useState(false);
-  useLayoutEffect(() => {
-    onDraftStateChange?.(editor);
-  }, [editor, onDraftStateChange]);
-  useLayoutEffect(
-    () => () => onDraftStateChange?.({ dirty: false, saving: false, hasError: false }),
-    [onDraftStateChange],
+  const panelScopeKey = `${context.siteId}:${cameraId}`;
+  const [panelState, setPanelState] = useState<{
+    scope: string;
+    manualOpen: boolean;
+    editor: PolicyDraftState;
+    confirmClose: boolean;
+    dismissedSignal: number;
+  }>(() => ({
+    scope: panelScopeKey,
+    manualOpen: defaultOpen,
+    editor: { dirty: false, saving: false, hasError: false, scopeKey: panelScopeKey },
+    confirmClose: false,
+    dismissedSignal: 0,
+  }));
+  const scopedPanel =
+    panelState.scope === panelScopeKey
+      ? panelState
+      : {
+          scope: panelScopeKey,
+          manualOpen: defaultOpen,
+          editor: { dirty: false, saving: false, hasError: false, scopeKey: panelScopeKey },
+          confirmClose: false,
+          dismissedSignal: 0,
+        };
+  const { manualOpen, editor, confirmClose, dismissedSignal } = scopedPanel;
+  const handleEditorStateChange = useCallback(
+    (nextEditor: PolicyDraftState) => {
+      setPanelState((prev) => {
+        const base =
+          prev.scope === panelScopeKey
+            ? prev
+            : {
+                scope: panelScopeKey,
+                manualOpen: defaultOpen,
+                editor: { dirty: false, saving: false, hasError: false, scopeKey: panelScopeKey },
+                confirmClose: false,
+                dismissedSignal: 0,
+              };
+        if (
+          prev.scope === panelScopeKey &&
+          base.editor.dirty === nextEditor.dirty &&
+          base.editor.saving === nextEditor.saving &&
+          Boolean(base.editor.hasError) === Boolean(nextEditor.hasError)
+        ) {
+          return prev;
+        }
+        return {
+          ...base,
+          editor: { ...nextEditor, scopeKey: panelScopeKey },
+        };
+      });
+    },
+    [panelScopeKey, defaultOpen],
   );
-  const [dismissedSignal, setDismissedSignal] = useState(0);
+  useLayoutEffect(() => {
+    onDraftStateChange?.({ ...editor, scopeKey: panelScopeKey });
+  }, [editor, panelScopeKey, onDraftStateChange]);
+  useLayoutEffect(
+    () => () =>
+      onDraftStateChange?.({
+        dirty: false,
+        saving: false,
+        hasError: false,
+        scopeKey: panelScopeKey,
+      }),
+    [panelScopeKey, onDraftStateChange],
+  );
   const sectionRef = useRef<HTMLElement>(null);
   const open = manualOpen || (expandSignal > 0 && expandSignal !== dismissedSignal);
 
@@ -430,19 +487,25 @@ export function CameraPpePolicyPanel({
   }, [expandSignal, dismissedSignal]);
 
   const closeEditor = () => {
-    setConfirmClose(false);
-    setEditor({ dirty: false, saving: false, hasError: false });
-    setManualOpen(false);
-    setDismissedSignal(expandSignal);
+    setPanelState({
+      scope: panelScopeKey,
+      manualOpen: false,
+      editor: { dirty: false, saving: false, hasError: false, scopeKey: panelScopeKey },
+      confirmClose: false,
+      dismissedSignal: expandSignal,
+    });
     onOpenChange?.(false);
   };
   const toggleOpen = () => {
     if (open) {
       if (editor.saving) return;
-      if (editor.dirty) setConfirmClose(true);
-      else closeEditor();
+      if (editor.dirty) {
+        setPanelState({ ...scopedPanel, confirmClose: true });
+      } else {
+        closeEditor();
+      }
     } else {
-      setManualOpen(true);
+      setPanelState({ ...scopedPanel, manualOpen: true });
       onOpenChange?.(true);
     }
   };
@@ -480,13 +543,13 @@ export function CameraPpePolicyPanel({
       {open && confirmClose && editor.dirty && (
         <CameraDiscardBanner
           disabled={editor.saving}
-          onKeepEditing={() => setConfirmClose(false)}
+          onKeepEditing={() => setPanelState({ ...scopedPanel, confirmClose: false })}
           onDiscardChanges={closeEditor}
         />
       )}
       {open && (
         <PolicyEditor
-          onDraftStateChange={setEditor}
+          onDraftStateChange={handleEditorStateChange}
           key={JSON.stringify([context.siteId, cameraId, canWrite])}
           context={context}
           cameraId={cameraId}
@@ -530,8 +593,8 @@ function PolicyEditor({
   const cache = useQueryClient();
   const { client, token, siteId } = context;
   const key = useMemo(
-    () => [...context.setupKey, 'ppe-policy', cameraId],
-    [context.setupKey, cameraId],
+    () => [...context.setupKey, 'ppe-policy', siteId, cameraId],
+    [context.setupKey, siteId, cameraId],
   );
   const args = [token, siteId, cameraId] as const;
   const expanded = Boolean(
@@ -1014,7 +1077,9 @@ function PolicyEditor({
   };
 
   const freshHardDenialStatus =
-    readHardDenialStatus(camera.error) ?? readHardDenialStatus(regions.error);
+    readHardDenialStatus(camera.error) ??
+    readHardDenialStatus(regions.error) ??
+    (regionId ? readHardDenialStatus(selectedRegionQuery?.error) : null);
   if (freshHardDenialStatus !== null && !isScopeDenied) {
     setLatchedDenial({ scope: currentZoneScope, status: freshHardDenialStatus });
   }

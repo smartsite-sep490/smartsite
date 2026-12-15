@@ -1211,4 +1211,146 @@ describe('CameraPpePolicyPanel save error focus and keyboard accessibility', () 
     expect(screen.queryByTestId('camera-ppe-save-error-retry')).toBeNull();
     expect(vest400.checked).toBe(true);
   });
+
+  it('isolates PPE policy cache and error/confirm-close state across Site/camera switches and surfaces 403 permission denial on selected region policy (EN/VI)', async () => {
+    await i18n.changeLanguage('en');
+    const SITE_B_ID = '22222222-2222-4222-8222-222222222222';
+    const INACTIVE_REGION_ID = FOCUS_REGION_ID;
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+    const onDraftStateChange = vi.fn();
+
+    const readSavedPpePolicy = vi
+      .fn()
+      .mockImplementation(
+        async (_token: string, siteId: string, _camId: string, regId: string | null) => {
+          if (siteId === SITE_B_ID && regId === INACTIVE_REGION_ID) {
+            throw new ApiError('http', 'Forbidden', 403);
+          }
+          if (siteId === SITE_B_ID) {
+            return {
+              cameraId: FOCUS_CAMERA_ID,
+              regionId: null,
+              configurationVersion: 9,
+              savedRevision: 9,
+              policy: { mode: 'EXPLICIT' as const, requiredPpe: ['SAFETY_VEST' as const] },
+            };
+          }
+          return {
+            cameraId: FOCUS_CAMERA_ID,
+            regionId: regId,
+            configurationVersion: 4,
+            savedRevision: 4,
+            policy: regId
+              ? { mode: 'INHERIT' as const }
+              : { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+          };
+        },
+      );
+    const listRegions = vi.fn().mockResolvedValue({
+      items: [
+        {
+          id: INACTIVE_REGION_ID,
+          cameraId: FOCUS_CAMERA_ID,
+          zoneId: FOCUS_ZONE_ID,
+          polygon: {
+            coordinates: [
+              [0.1, 0.1],
+              [0.4, 0.1],
+              [0.4, 0.4],
+            ],
+          },
+          coordinateSpace: 'NORMALIZED_0_1' as const,
+          version: 1,
+          isActive: false,
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+      ],
+      total: 1,
+    });
+    const activateRegionWithPpePolicy = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('http', 'Service unavailable', 503));
+
+    const client: CameraPpeContext['client'] = {
+      readSavedPpePolicy,
+      listRegions,
+      initializePpePolicy: vi.fn(),
+      updateCameraPpePolicy: vi.fn(),
+      updateRegionPpePolicy: vi.fn(),
+      activateRegionWithPpePolicy,
+    };
+
+    const makeContext = (siteId: string): CameraPpeContext => ({
+      client,
+      token: 'test-token',
+      siteId,
+      setupKey: ['site-scope-isolation'],
+      onUnauthorized: vi.fn(),
+    });
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <CameraPpePolicyPanel
+          cameraId={FOCUS_CAMERA_ID}
+          canWrite
+          defaultOpen
+          onDraftStateChange={onDraftStateChange}
+          context={makeContext(FOCUS_SITE_ID)}
+        />
+      </QueryClientProvider>,
+    );
+
+    // 1) Site A: trigger clean-scope region activation 503 error, then dirty form + open discard prompt
+    const scopeSelect = (await screen.findByLabelText('Policy scope')) as HTMLSelectElement;
+    fireEvent.change(scopeSelect, { target: { value: INACTIVE_REGION_ID } });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Activate region with this policy' }),
+    );
+    await screen.findByTestId('camera-ppe-save-error-retry');
+
+    fireEvent.change(scopeSelect, { target: { value: '' } });
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Safety vest' }));
+    fireEvent.click(screen.getByRole('button', { name: /Camera PPE policy/i }));
+    expect(screen.getByRole('button', { name: 'Discard changes' })).toBeTruthy();
+
+    // 2) Switch to Site B (even without changing external React key):
+    //    must fetch Site B's own policy (not reuse Site A cache), clear discard prompt & prior errors
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraPpePolicyPanel
+          cameraId={FOCUS_CAMERA_ID}
+          canWrite
+          defaultOpen
+          onDraftStateChange={onDraftStateChange}
+          context={makeContext(SITE_B_ID)}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(readSavedPpePolicy).toHaveBeenCalledWith(
+        'test-token',
+        SITE_B_ID,
+        FOCUS_CAMERA_ID,
+        null,
+        expect.any(Object),
+      ),
+    );
+    expect(screen.queryByRole('button', { name: 'Discard changes' })).toBeNull();
+    expect(screen.queryByTestId('camera-ppe-save-error')).toBeNull();
+
+    // 3) On Site B, selecting a region whose policy read returns 403 must surface the permission denial alert (EN/VI)
+    const siteBScopeSelect = (await screen.findByLabelText('Policy scope')) as HTMLSelectElement;
+    fireEvent.change(siteBScopeSelect, { target: { value: INACTIVE_REGION_ID } });
+    const denialAlert = await screen.findByTestId('camera-ppe-denial-error');
+    expect(denialAlert.textContent).toMatch(/do not have permission/i);
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(screen.getByTestId('camera-ppe-denial-error').textContent).toMatch(/không có quyền/i);
+    });
+    await i18n.changeLanguage('en');
+  });
 });

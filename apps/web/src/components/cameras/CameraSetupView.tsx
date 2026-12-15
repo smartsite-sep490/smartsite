@@ -109,16 +109,40 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     task: CameraWorkspaceTask;
   } | null>(null);
   const [ppeExpandRequest, setPpeExpandRequest] = useState<{
+    siteId: string;
     cameraId: string;
     seq: number;
   } | null>(null);
   const [inlineRegionDraft, setInlineRegionDraft] = useState({ dirty: false, saving: false });
-  const [ppeDraft, setPpeDraft] = useState<PolicyDraftState>({
-    dirty: false,
-    saving: false,
-    hasError: false,
-  });
+  const [ppeDraftState, setPpeDraftState] = useState<{
+    scopeKey: string;
+    state: PolicyDraftState;
+  } | null>(null);
   const [ppeReset, setPpeReset] = useState(0);
+  const focusedCameraId =
+    site && focusSelection?.siteId === site.id && focusSelection.requestedId === requestedCameraId
+      ? focusSelection.cameraId
+      : null;
+  const siteRows = site ? rows.filter((row) => row.siteId === site.id) : rows;
+  const matchedRequestedCamera = requestedCameraId
+    ? (siteRows.find((row) => row.id === requestedCameraId) ?? null)
+    : null;
+  const catalogSelectedCamera =
+    (focusedCameraId ? siteRows.find((row) => row.id === focusedCameraId) : undefined) ??
+    matchedRequestedCamera ??
+    siteRows.find((row) => row.type === 'ZONE' && row.status === 'ACTIVE') ??
+    siteRows.find((row) => row.type === 'ZONE') ??
+    siteRows[0] ??
+    null;
+  const isSelectedZoneCamera = catalogSelectedCamera?.type === 'ZONE';
+  const activePpeScopeKey =
+    site && catalogSelectedCamera && catalogSelectedCamera.type !== 'GATE'
+      ? `${site.id}:${catalogSelectedCamera.id}`
+      : null;
+  const ppeDraft: PolicyDraftState =
+    activePpeScopeKey && ppeDraftState?.scopeKey === activePpeScopeKey
+      ? ppeDraftState.state
+      : { dirty: false, saving: false, hasError: false };
   const [pendingInlineExit, setPendingInlineExit] = useState<
     | { kind: 'close' }
     | { kind: 'focus'; cameraId: string }
@@ -152,8 +176,13 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     blockedRoute?.reset();
     setPendingInlineExit(null);
   };
-  const handlePpeDraft = useCallback((state: typeof ppeDraft) => {
-    setPpeDraft(state);
+  const handlePpeDraft = useCallback((state: PolicyDraftState) => {
+    const scopeKey = state.scopeKey ?? '';
+    if (!state.dirty && !state.saving && !state.hasError) {
+      setPpeDraftState((prev) => (!prev || prev.scopeKey === scopeKey ? null : prev));
+      return;
+    }
+    setPpeDraftState({ scopeKey, state });
     if (state.saving) setPendingInlineExit(null);
   }, []);
 
@@ -166,6 +195,9 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     if (!site) return;
     setParkedRegion(null);
     const switchingCamera = cameraId !== catalogSelectedCamera?.id;
+    if (switchingCamera) {
+      setPpeExpandRequest(null);
+    }
     setPendingInlineExit(null);
     setFocusSelection({
       siteId: site.id,
@@ -218,6 +250,10 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       if (site) invalidateRegionSetupCaches(site.id);
     }
     setPendingInlineExit(null);
+    setFocusSelection(null);
+    setTaskSelection(null);
+    setPpeExpandRequest(null);
+    setPpeDraftState(null);
     selectSite(nextSiteId);
   };
 
@@ -263,7 +299,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       ? rows.find((row) => row.id === restoredCameraId)
       : undefined;
     if (
-      ppeDraft.dirty &&
+      (ppeDraft.dirty || ppeDraft.hasError) &&
       restoredCameraId &&
       restoredCamera?.type === 'ZONE' &&
       restoredCamera.status === 'ACTIVE'
@@ -274,6 +310,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
         task: 'ppe',
       });
       setPpeExpandRequest((prev) => ({
+        siteId: site.id,
         cameraId: restoredCameraId,
         seq: (prev?.seq ?? 0) + 1,
       }));
@@ -296,18 +333,32 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     if (!site || editorDraft.saving) return;
     const pending = effectivePendingInlineExit;
     setParkedRegion(null);
-    if (pending && (!('kind' in pending) || pending.kind !== 'close') && ppeDraft.dirty)
+    if (
+      pending &&
+      (!('kind' in pending) || pending.kind !== 'close') &&
+      (ppeDraft.dirty || ppeDraft.hasError)
+    ) {
       setPpeReset((n) => n + 1);
+      setPpeDraftState(null);
+    }
     setInlineRegionDraft({ dirty: false, saving: false });
     setPendingInlineExit(null);
     if (pending && 'proceed' in pending) {
       invalidateRegionSetupCaches(site.id);
+      setFocusSelection(null);
+      setTaskSelection(null);
+      setPpeExpandRequest(null);
+      setPpeDraftState(null);
       close();
       pending.proceed();
       return;
     }
     if (pending?.kind === 'site') {
       invalidateRegionSetupCaches(site.id);
+      setFocusSelection(null);
+      setTaskSelection(null);
+      setPpeExpandRequest(null);
+      setPpeDraftState(null);
       selectSite(pending.siteId);
       return;
     }
@@ -360,29 +411,17 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
         const nextScopeKey = `${site.id}:${targetId}:${nextAction}:${nextMatchedId}`;
         setTaskSelection({ scopeKey: nextScopeKey, task: pending.task });
         if (pending.task === 'ppe') {
-          setPpeExpandRequest((prev) => ({ cameraId: targetId, seq: (prev?.seq ?? 0) + 1 }));
+          setPpeExpandRequest((prev) => ({
+            siteId: site.id,
+            cameraId: targetId,
+            seq: (prev?.seq ?? 0) + 1,
+          }));
         }
       }
       return;
     }
     closeInlineRegionsAndRestore(activeDialog?.cameraId);
   };
-  const focusedCameraId =
-    site && focusSelection?.siteId === site.id && focusSelection.requestedId === requestedCameraId
-      ? focusSelection.cameraId
-      : null;
-  const siteRows = site ? rows.filter((row) => row.siteId === site.id) : rows;
-  const matchedRequestedCamera = requestedCameraId
-    ? (siteRows.find((row) => row.id === requestedCameraId) ?? null)
-    : null;
-  const catalogSelectedCamera =
-    (focusedCameraId ? siteRows.find((row) => row.id === focusedCameraId) : undefined) ??
-    matchedRequestedCamera ??
-    siteRows.find((row) => row.type === 'ZONE' && row.status === 'ACTIVE') ??
-    siteRows.find((row) => row.type === 'ZONE') ??
-    siteRows[0] ??
-    null;
-  const isSelectedZoneCamera = catalogSelectedCamera?.type === 'ZONE';
   const deepLinkActionScope =
     site && matchedRequestedCamera && requestedAction
       ? `${site.id}:${matchedRequestedCamera.id}:${requestedAction}:${requestedRegionId ?? ''}`
@@ -473,6 +512,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     if (nextTask === 'ppe' && activeTask === 'ppe' && !switchingCamera) {
       setPendingInlineExit(null);
       setPpeExpandRequest((prev) => ({
+        siteId: site.id,
         cameraId: effectiveCameraId,
         seq: (prev?.seq ?? 0) + 1,
       }));
@@ -534,9 +574,12 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     setTaskSelection({ scopeKey: nextScopeKey, task: nextTask });
     if (nextTask === 'ppe') {
       setPpeExpandRequest((prev) => ({
+        siteId: site.id,
         cameraId: effectiveCameraId,
         seq: (prev?.seq ?? 0) + 1,
       }));
+    } else if (switchingCamera) {
+      setPpeExpandRequest(null);
     }
   };
 
@@ -817,7 +860,9 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           onSelectTask={handleSelectWorkspaceTask}
           ppeExpandSignal={
             ppeExpandRequest &&
+            site &&
             catalogSelectedCamera &&
+            ppeExpandRequest.siteId === site.id &&
             ppeExpandRequest.cameraId === catalogSelectedCamera.id
               ? ppeExpandRequest.seq
               : 0

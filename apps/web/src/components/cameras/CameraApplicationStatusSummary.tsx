@@ -152,8 +152,17 @@ export function CameraApplicationStatusSummary({
       : null;
   const actionGuidance = effectiveState !== 'LOADED' && actionKey ? t(actionKey) : null;
 
-  // The compact setup navigator already owns the reference-image recovery step.
-  const referenceInNavigation = taskNavigation && rawStatus.viewValidity === 'NEEDS_REVALIDATION';
+  // The compact setup navigator already owns source and reference-image blockers on active cameras.
+  const handledByTaskNavigation =
+    taskNavigation &&
+    camera.status === 'ACTIVE' &&
+    effectiveState !== 'LOADED' &&
+    (rawStatus.viewValidity === 'NEEDS_REVALIDATION' ||
+      rawStatus.viewValidity === 'UNAVAILABLE' ||
+      effectiveReasonCode === 'VIEW_UNAVAILABLE' ||
+      effectiveReasonCode === 'RECEIPT_CONTEXT_STALE' ||
+      effectiveReasonCode === 'NO_WORKER_GENERATION' ||
+      effectiveReasonCode === 'WORKER_GENERATION_STALE');
   const stateTone = STATE_TEXT_TONES[effectiveState];
   const viewValidityTone = VIEW_VALIDITY_TONES[rawStatus.viewValidity];
   const reasonGuidanceBlock =
@@ -323,8 +332,8 @@ export function CameraApplicationStatusSummary({
           </button>
         </div>
       </div>
-      {!referenceInNavigation && reasonGuidanceBlock}
-      {!referenceInNavigation && nextActions.length > 0 && (
+      {!handledByTaskNavigation && reasonGuidanceBlock}
+      {!handledByTaskNavigation && nextActions.length > 0 && (
         <div
           role="group"
           aria-label={t('cameraSetup.appStatus.nextActionsLabel')}

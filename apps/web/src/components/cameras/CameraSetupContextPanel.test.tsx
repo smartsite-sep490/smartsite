@@ -991,4 +991,121 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
       expect(screen.queryByTestId('camera-setup-nav-next-btn')).toBeNull();
     }
   });
+
+  it('suppresses duplicate recovery guidance and jump actions in CameraApplicationStatusSummary when CompactTaskNav already owns source or reference blockers (EN/VI)', async () => {
+    const nowIso = new Date().toISOString();
+    const onSelectTask = vi.fn();
+    const onOpenPpePolicy = vi.fn();
+    let currentStatus: CameraApplicationStatus = {
+      siteId: SITE_ID,
+      cameraId: ACTIVE_CAMERA.id,
+      desiredRevision: 3,
+      reportedRevision: null,
+      applicationState: 'UNCONFIRMED',
+      viewValidity: 'UNCONFIRMED',
+      reasonCode: 'NO_WORKER_GENERATION',
+      lastReceiptAt: null,
+      observedAt: nowIso,
+    };
+    const getCameraApplicationStatus = vi.fn().mockImplementation(async () => currentStatus);
+    const statusContext: CameraApplicationStatusContext = {
+      setupKey: ['camera-setup-dedup-actions'],
+      token: 'token-valid',
+      siteId: SITE_ID,
+      client: { getCameraApplicationStatus },
+      enabled: true,
+      onUnauthorized: vi.fn(),
+    };
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <CameraSetupContextBar
+          compact
+          siteId={SITE_ID}
+          siteCode="SITE-01"
+          siteName="North Yard"
+          rows={[ACTIVE_CAMERA]}
+          selectedCamera={ACTIVE_CAMERA}
+          canManageCameras={true}
+          canOpenMonitoring={false}
+          hasSourceTask={true}
+          activeTask="ppe"
+          onSelectTask={onSelectTask}
+          onOpenPpePolicy={onOpenPpePolicy}
+          open={vi.fn()}
+          statusContext={statusContext}
+        />
+      </QueryClientProvider>,
+    );
+
+    // 1) NO_WORKER_GENERATION on PPE tab -> CompactTaskNav owns the single source recovery button, no duplicate in status summary
+    const sourceJump = await screen.findByTestId('camera-setup-nav-next-btn');
+    expect(screen.queryByTestId('camera-application-next-actions')).toBeNull();
+    expect(screen.queryByTestId('camera-application-reason-guidance')).toBeNull();
+    fireEvent.click(sourceJump);
+    expect(onSelectTask).toHaveBeenCalledWith('source', sourceJump);
+
+    // 2) VIEW_UNAVAILABLE on Source tab -> CompactTaskNav owns the single regions recovery button (EN + VI), no duplicate
+    currentStatus = {
+      ...currentStatus,
+      viewValidity: 'UNAVAILABLE',
+      reasonCode: 'VIEW_UNAVAILABLE',
+    };
+    await queryClient.invalidateQueries();
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraSetupContextBar
+          compact
+          siteId={SITE_ID}
+          siteCode="SITE-01"
+          siteName="North Yard"
+          rows={[ACTIVE_CAMERA]}
+          selectedCamera={ACTIVE_CAMERA}
+          canManageCameras={true}
+          canOpenMonitoring={false}
+          hasSourceTask={true}
+          activeTask="source"
+          onSelectTask={onSelectTask}
+          onOpenPpePolicy={onOpenPpePolicy}
+          open={vi.fn()}
+          statusContext={statusContext}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('camera-setup-nav-guidance').textContent).toMatch(
+        /confirm a fresh reference image/i,
+      );
+    });
+    expect(screen.queryByTestId('camera-application-next-actions')).toBeNull();
+    expect(screen.queryByTestId('camera-application-reason-guidance')).toBeNull();
+    expect(screen.getAllByTestId('camera-setup-nav-next-btn')).toHaveLength(1);
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(screen.getByTestId('camera-setup-nav-guidance').textContent).toMatch(
+        /ảnh cấu hình mới/i,
+      );
+    });
+    expect(screen.queryByTestId('camera-application-next-actions')).toBeNull();
+    await i18n.changeLanguage('en');
+
+    // 3) RECEIPT_CONTEXT_STALE on Source tab -> also deduplicated
+    currentStatus = {
+      ...currentStatus,
+      viewValidity: 'UNCONFIRMED',
+      reasonCode: 'RECEIPT_CONTEXT_STALE',
+    };
+    await queryClient.invalidateQueries();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId('camera-workspace-tab-regions').getAttribute('data-tab-attention'),
+      ).toBe('true');
+    });
+    expect(screen.queryByTestId('camera-application-next-actions')).toBeNull();
+    expect(screen.queryByTestId('camera-application-reason-guidance')).toBeNull();
+    expect(screen.getAllByTestId('camera-setup-nav-next-btn')).toHaveLength(1);
+  });
 });
