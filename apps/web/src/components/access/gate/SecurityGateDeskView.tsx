@@ -192,6 +192,7 @@ function ScopedSecurityGateDeskView({
   const [lastDecision, setLastDecision] = useState<FaceGateDecisionResponse | null>(null);
   const [currentAttempt, setCurrentAttempt] = useState<AccessAttemptResponse | null>(null);
   const [reviewNote, setReviewNote] = useState('');
+  const [passagePurpose, setPassagePurpose] = useState<'' | 'WORK' | 'OTHER'>('');
   const [repeatNotice, setRepeatNotice] = useState('');
   const [separatePassage, setSeparatePassage] = useState(false);
   const [confirmedEvent, setConfirmedEvent] = useState<GateEventResponse | null>(null);
@@ -222,14 +223,13 @@ function ScopedSecurityGateDeskView({
       if (!currentAttempt) throw new Error(tr('security_gate_desk_view.verify_the_worker_first'));
       if (passageKey.current?.attemptId !== currentAttempt.id)
         passageKey.current = { attemptId: currentAttempt.id, idempotencyKey: crypto.randomUUID() };
-      const note =
-        reviewNote.trim() ||
-        (direction === 'IN' && currentAttempt.scheduleStatus !== 'SCHEDULED'
-          ? 'Xác nhận lượt vào ngoài ca'
-          : undefined);
+      const note = reviewNote.trim() || undefined;
       return client.confirmGatePassage(token!, selectedSiteId, currentAttempt.id, {
         idempotencyKey: passageKey.current.idempotencyKey,
         reviewNote: note,
+        ...(direction === 'IN' && currentAttempt.scheduleStatus !== 'SCHEDULED' && passagePurpose
+          ? { passagePurpose }
+          : {}),
         separatePassage: separatePassage || undefined,
       });
     },
@@ -305,6 +305,8 @@ function ScopedSecurityGateDeskView({
       setQrModalOpen(false);
       setCandidateWorker(r.worker);
       setCurrentAttempt(r.attempt ?? null);
+      setPassagePurpose('');
+      setReviewNote('');
       setScanMessage(
         r.authorization === 'ALLOWED'
           ? teamText('teamWeb.gateAwaitingShort')
@@ -483,7 +485,13 @@ function ScopedSecurityGateDeskView({
         setFallback(data.fallback ?? null);
         // Historical display only: unknown scans never inherit this worker's identity or access.
         setCandidateWorker((previous) => retainGateWorker(previous, data.worker));
-        if (data.decision?.authorization === 'ALLOWED' && data.attempt?.id) {
+        setPassagePurpose('');
+        setReviewNote('');
+        if (
+          data.decision?.authorization === 'ALLOWED' &&
+          data.attempt?.id &&
+          (direction === 'OUT' || data.attempt.scheduleStatus === 'SCHEDULED')
+        ) {
           try {
             if (passageKey.current?.attemptId !== data.attempt.id)
               passageKey.current = {
@@ -505,6 +513,7 @@ function ScopedSecurityGateDeskView({
             });
           } catch (error) {
             if (generation !== scanGeneration.current || !cameraMountedRef.current) return;
+            setScanMessage(error instanceof Error ? error.message : tr('errors.unexpected'));
             if (error instanceof ApiError && error.backendError?.code === 'WORKER_NO_SCHEDULE')
               handleNoScheduleDenial();
             if (
@@ -599,6 +608,7 @@ function ScopedSecurityGateDeskView({
     setConfirmedEvent(null);
     passageKey.current = null;
     setReviewNote('');
+    setPassagePurpose('');
     setRepeatNotice('');
     setSeparatePassage(false);
     setCandidateWorker(null);
@@ -1102,16 +1112,31 @@ function ScopedSecurityGateDeskView({
                     </div>
                   </div>
 
+                  {direction === 'IN' && currentAttempt.scheduleStatus !== 'SCHEDULED' && (
+                    <label className="block text-xs font-semibold text-slate-700">
+                      {tr('gatePurpose.label')}
+                      <select
+                        value={passagePurpose}
+                        onChange={(event) =>
+                          setPassagePurpose(event.target.value as '' | 'WORK' | 'OTHER')
+                        }
+                        className="mt-1 block w-full rounded-xl border border-slate-300 p-2 text-sm"
+                      >
+                        <option value="">{tr('gatePurpose.choose')}</option>
+                        <option value="WORK">{tr('gatePurpose.work')}</option>
+                        <option value="OTHER">{tr('gatePurpose.other')}</option>
+                      </select>
+                    </label>
+                  )}
                   {Boolean(
+                    passagePurpose === 'OTHER' ||
                     repeatNotice ||
                     separatePassage ||
                     (passage.error instanceof ApiError &&
                       passage.error.backendError?.code === 'GATE_PASSAGE_ALREADY_RECORDED'),
                   ) && (
                     <label className="block text-xs font-semibold text-slate-700">
-                      {tr(
-                        'security_gate_desk_view.security_review_reason_required_outside_a_shift_or_for_a_separate_passage',
-                      )}
+                      {tr('gatePurpose.reason')}
                       <input
                         className="mt-1 block w-full rounded-xl border border-slate-300 p-2 text-sm focus-visible:outline-2 focus-visible:outline-orange-500"
                         value={reviewNote}
@@ -1125,6 +1150,10 @@ function ScopedSecurityGateDeskView({
                     className="w-full sm:w-auto rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-white hover:bg-slate-800 transition-colors disabled:opacity-50 cursor-pointer shadow-xs"
                     disabled={
                       passage.isPending ||
+                      (direction === 'IN' &&
+                        currentAttempt.scheduleStatus !== 'SCHEDULED' &&
+                        (!passagePurpose ||
+                          (passagePurpose === 'OTHER' && reviewNote.trim().length < 5))) ||
                       (Boolean(
                         repeatNotice ||
                         (passage.error instanceof ApiError &&

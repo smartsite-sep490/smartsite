@@ -48,7 +48,7 @@ export async function attendanceGateAbsenceContext(
     `
     WITH bounds AS (SELECT $3::date AS work_date,$4::text AS timezone,GREATEST($6::timestamptz, COALESCE((SELECT max(o.ends_at) FROM overtime_request o WHERE o.schedule_id=$7 AND o.status='APPROVED'),$6::timestamptz)) AS required_end)
     SELECT
-      (SELECT count(*)::int FROM gate_event g WHERE g.site_id=$1 AND g.worker_id=$2
+      (SELECT count(*)::int FROM gate_event g WHERE g.site_id=$1 AND g.worker_id=$2 AND g.passage_purpose='WORK'
         AND (EXISTS(SELECT 1 FROM attendance_event e WHERE e.gate_event_id=g.id AND e.shift_assignment_id=$7)
           OR (g.occurred_at BETWEEN $5 AND (SELECT required_end FROM bounds)
             AND NOT EXISTS(SELECT 1 FROM attendance_event e WHERE e.gate_event_id=g.id AND e.shift_assignment_id IS NOT NULL AND e.shift_assignment_id<>$7)))) AS "gateEventCount",

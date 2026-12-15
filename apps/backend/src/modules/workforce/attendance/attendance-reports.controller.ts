@@ -27,6 +27,13 @@ export class AttendanceReportsController {
   ) {
     return this.reports.summary(req.user!, siteId, query);
   }
+  @Get('non-work-passages') nonWorkPassages(
+    @Req() req: AuthenticatedRequest,
+    @Param('siteId') siteId: string,
+    @Query() query: AttendanceWorkersDto,
+  ) {
+    return this.reports.nonWorkPassages(req.user!, siteId, query);
+  }
   @Get('attendance-workers') workers(
     @Req() req: AuthenticatedRequest,
     @Param('siteId') siteId: string,

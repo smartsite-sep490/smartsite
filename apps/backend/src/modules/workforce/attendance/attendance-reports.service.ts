@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, In, type EntityManager } from 'typeorm';
 import type {
+  NonWorkPassagesResponse,
   AttendanceSummaryResponse,
   AttendanceWorkersResponse,
   AttendanceWorkerReport,
@@ -320,6 +321,55 @@ export class AttendanceReportsService {
     };
   }
 
+  async nonWorkPassages(
+    actor: WorkforceActor,
+    siteValue: string,
+    input: AttendanceWorkersDto,
+  ): Promise<NonWorkPassagesResponse> {
+    const siteId = uuid(siteValue).toLowerCase();
+    const value = command(AttendanceWorkersDto, input);
+    const range = this.range(value, new Date());
+    const offset = value.offset ?? 0,
+      limit = value.limit ?? 20;
+    return this.source.transaction('REPEATABLE READ', async (manager) => {
+      const visible = await this.workers(manager, actor, siteId, value);
+      if (!visible.length) return { items: [], total: 0, offset, limit };
+      const parameters = [
+        siteId,
+        visible.map((w) => w.id),
+        range.fromDate,
+        range.toDate,
+        range.timezone,
+      ];
+      const filter = `e.site_id=$1 AND e.worker_id=ANY($2::uuid[]) AND e.direction='IN'
+        AND e.passage_purpose='OTHER' AND (e.occurred_at AT TIME ZONE $5)::date BETWEEN $3::date AND $4::date`;
+      const [count] = await manager.query<{ total: number }[]>(
+        `SELECT count(*)::int AS total FROM gate_event e WHERE ${filter}`,
+        parameters,
+      );
+      const items = await manager.query<NonWorkPassagesResponse['items']>(
+        `
+        SELECT e.id AS "entryId",e.worker_id AS "workerId",e.occurred_at AS "enteredAt",
+          o.occurred_at AS "exitedAt",a.review_note AS reason,
+          COALESCE(u.display_name,'') AS "confirmedByName",e.gate_name AS "gateName"
+        FROM gate_event e JOIN access_attempt a ON a.id=e.access_attempt_id AND a.site_id=e.site_id
+        LEFT JOIN gate_event o ON o.entry_event_id=e.id AND o.site_id=e.site_id AND o.worker_id=e.worker_id
+        LEFT JOIN app_user u ON u.id=e.recorded_by
+        WHERE ${filter} ORDER BY e.occurred_at DESC,e.id DESC OFFSET $6 LIMIT $7`,
+        [...parameters, offset, limit],
+      );
+      return {
+        items: items.map((row) => ({
+          ...row,
+          enteredAt: new Date(row.enteredAt).toISOString(),
+          exitedAt: row.exitedAt ? new Date(row.exitedAt).toISOString() : null,
+        })),
+        total: count?.total ?? 0,
+        offset,
+        limit,
+      };
+    });
+  }
   async summary(
     actor: WorkforceActor,
     siteValue: string,

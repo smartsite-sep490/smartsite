@@ -493,6 +493,8 @@ const automaticFaceOutcomes = [
   'schedule-removed',
   'no-schedule',
   'documents-invalid',
+  'outside-work',
+  'outside-other',
 ] as const;
 it.each(automaticFaceOutcomes)(
   'handles automatic Face outcome %s without adding another passage',
@@ -512,7 +514,11 @@ it.each(automaticFaceOutcomes)(
       attempt: {
         id: 'attempt-face',
         status: denied ? 'DENIED' : 'READY',
-        scheduleStatus: outcome === 'no-schedule' ? 'NO_SCHEDULE' : 'SCHEDULED',
+        scheduleStatus: outcome.startsWith('outside')
+          ? 'OUTSIDE_SHIFT'
+          : outcome === 'no-schedule'
+            ? 'NO_SCHEDULE'
+            : 'SCHEDULED',
         expiresAt: '2030-01-01T00:05:00Z',
       },
       worker: {
@@ -590,6 +596,7 @@ it.each(automaticFaceOutcomes)(
           sessionScope="test"
           selectedSiteId="site-1"
           sites={[{ id: 'site-1', name: 'Synthetic site' }]}
+          isSecurityOfficer={outcome.startsWith('outside')}
           onSelectSite={() => {}}
         />
       </QueryClientProvider>,
@@ -622,6 +629,38 @@ it.each(automaticFaceOutcomes)(
       expect(screen.queryByText(/Decision code:/)).toBeNull();
       expect(screen.queryByText(/Access denied by backend policy/)).toBeNull();
       expect(confirm).not.toHaveBeenCalled();
+      return;
+    }
+    if (outcome.startsWith('outside')) {
+      const purpose = await screen.findByLabelText(
+        'Purpose of entry outside shift',
+        {},
+        { timeout: 3000 },
+      );
+      expect(confirm).not.toHaveBeenCalled();
+      const button = screen.getByRole('button', { name: 'Confirm actual passage' });
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.change(purpose, {
+        target: { value: outcome === 'outside-work' ? 'WORK' : 'OTHER' },
+      });
+      if (outcome === 'outside-other') {
+        expect((button as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.change(screen.getByLabelText(/Reason \(required/), {
+          target: { value: 'Collect personal belongings' },
+        });
+      }
+      fireEvent.click(button);
+      await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+      expect(confirm.mock.calls[0]![3]).toMatchObject({
+        passagePurpose: outcome === 'outside-work' ? 'WORK' : 'OTHER',
+      });
+      expect(confirm.mock.calls[0]![3].reviewNote).toBe(
+        outcome === 'outside-work' ? undefined : 'Collect personal belongings',
+      );
+      expect((await screen.findAllByText('Passage recorded')).length).toBeGreaterThan(0);
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Confirm actual passage' })).toBeNull(),
+      );
       return;
     }
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1), { timeout: 3000 });
@@ -746,7 +785,7 @@ it('treats a repeated scan as already recorded and requires a separate-passage c
   expect(
     (screen.getByRole('button', { name: 'Confirm actual passage' }) as HTMLButtonElement).disabled,
   ).toBe(true);
-  fireEvent.change(screen.getByLabelText(/Security review reason/), {
+  fireEvent.change(screen.getByLabelText(/Reason \(required/), {
     target: { value: 'Confirmed a distinct passage with missing prior exit' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Confirm actual passage' }));

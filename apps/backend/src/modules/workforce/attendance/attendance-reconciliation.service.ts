@@ -290,6 +290,7 @@ export class AttendanceReconciliationService implements OnModuleInit, OnModuleDe
     await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
       `mf03:${worker.siteId}:${worker.id}`,
     ]);
+    if (passage.passagePurpose === 'OTHER') return;
     const existing = await manager
       .getRepository(AttendanceEventEntity)
       .findOneBy({ gateEventId: passage.id });

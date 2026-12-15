@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "9bbda5c1cdd34b30a80328171dac30e9ef958c9c",
+  "releaseCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -115,7 +115,7 @@
     },
     {
       "path": "apps/backend/src/database/entities/access-flow.entity.ts",
-      "sha256": "7645f70b2e51bcd5360361a175525d5944322aaaf11d6b2c0563cde42da89a55"
+      "sha256": "b3f582638da8a778ca4db987c18e18c268229f2db5ec2486a64cd3fc16aa26d5"
     },
     {
       "path": "apps/backend/src/database/entities/ai-observation-event.entity.ts",
@@ -867,7 +867,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/access/qr-access.service.ts",
-      "sha256": "a5d9dcc131801ca2993e5a35f2c3c1a8f984d1b2ff63ff77701c9cebc83c4af7"
+      "sha256": "ec006fc7bff4d7e1e975d69927e115a7ec1c37e0a4dbcf198184593e24e44c5c"
     },
     {
       "path": "apps/backend/src/modules/workforce/access/site-access-setup.controller.ts",
@@ -887,11 +887,11 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-gate-review.ts",
-      "sha256": "24444413f107203de7fc9ec38fd1010c49bf6129626712456b4a94143b2bcd8e"
+      "sha256": "a670947211d8e39385e343a8bea69833352fa881bdaca97c96060dbeeddc6f6d"
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-reconciliation.service.ts",
-      "sha256": "aba11c9128a7901f90cd376083c139b95b17efe9a3f62ec66d38167695aed0ee"
+      "sha256": "430da7baa0d4c9c31605294247ef4f92707cf4dfd1884b882612da567cc6aace"
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-review-policy.ts",
@@ -903,7 +903,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-zone-review.ts",
-      "sha256": "730a6dcbc2af76c901beb7b05b97ef43a693018323e5baa692b98e8fc491b970"
+      "sha256": "baa74fed3d54affcdd8342139ad2f66ccb6cacf964575a722e2b7daed36495f5"
     },
     {
       "path": "apps/backend/src/modules/workforce/directory/contractor-operations.controller.ts",
@@ -1475,7 +1475,7 @@
     },
     {
       "path": "contracts/src/access-flow-api.ts",
-      "sha256": "4e88a1c573900e2c8d6a70515ac5419e60fd956fc1e4e6cf0b2043086ad42810"
+      "sha256": "f644fac747ed702f00e3ee644385e78fc5075fe1548a2adbb436437a7755193c"
     },
     {
       "path": "contracts/src/access-setup-api.ts",
@@ -1877,7 +1877,7 @@
     },
     {
       "path": "database/entities/access-flow.entity.js",
-      "sha256": "b97263be8140316c103d278810c9117b3d57c5c497baecd7686878a578867e1d"
+      "sha256": "3becbd060b07332c1727e96ee6fece060c3268ddb20528ed5c3884d1411dd6c7"
     },
     {
       "path": "database/entities/ai-observation-event.entity.js",
@@ -2629,7 +2629,7 @@
     },
     {
       "path": "modules/workforce/access/qr-access.service.js",
-      "sha256": "5f95be40a102b42db6672ef47caf5d49acaf9153bf61e4ce3b6c09af93ea47d0"
+      "sha256": "868c2a528e605b4601d540a6d945fdb4fd724dfffba2221b248c936f34802547"
     },
     {
       "path": "modules/workforce/access/site-access-setup.controller.js",
@@ -2649,11 +2649,11 @@
     },
     {
       "path": "modules/workforce/attendance/attendance-gate-review.js",
-      "sha256": "80451ae89d9c3fd92b22158568d4db5e596e3490e79be205e3337021a828b85e"
+      "sha256": "6b07ae3026cac0d699de40343da299443c1a8ed96a4348e67bc63a57fdd0e3cc"
     },
     {
       "path": "modules/workforce/attendance/attendance-reconciliation.service.js",
-      "sha256": "5b1fc85f2689a40366605ca72d9a3516bce1aa23ccaa104f3403dbb4c2a188b0"
+      "sha256": "5be15da60a0205394e83b46dd12f61713e5130ad066939cede61626ffe9cfc88"
     },
     {
       "path": "modules/workforce/attendance/attendance-review-policy.js",
@@ -2665,7 +2665,7 @@
     },
     {
       "path": "modules/workforce/attendance/attendance-zone-review.js",
-      "sha256": "625f07f639d2e99d473231e790caf01f3831c1d2414e37b349587e34980e9bd5"
+      "sha256": "fb002c5fc3c47da3d95c18e4bd94ebecdcf3d4130ae636dc9b37591d19953df3"
     },
     {
       "path": "modules/workforce/directory/contractor-operations.controller.js",
@@ -4154,12 +4154,12 @@
       {
         "file": "modules/workforce/access/qr-access.service.ts",
         "method": "<module>",
-        "fileSha256": "a5d9dcc131801ca2993e5a35f2c3c1a8f984d1b2ff63ff77701c9cebc83c4af7",
-        "methodBodySha256": "c7631591831869699f083c9de19e1b8410daad1cfc2e278291e2e38ff588226c",
+        "fileSha256": "ec006fc7bff4d7e1e975d69927e115a7ec1c37e0a4dbcf198184593e24e44c5c",
+        "methodBodySha256": "0bbbd6fe3f99c70352fb203fdbc950f02a4b2c2c03b99036a327e67443479c1a",
         "classification": "OUTSIDE_MASK",
-        "rationale": "OUTSIDE_MASK_MODULE_HASH_UPDATED_WORKER_GATE_ERROR_SPLIT",
-        "callerAndOwner": "Reviewed in MAIN-DEPLOY-AUTHORITY-DELTA-REVIEW.md against Main85abb863",
-        "sourceReviewProvenance": "INHERITED_UNCHANGED_REVIEWED_BODY"
+        "rationale": "OUTSIDE_MASK_WORKER_PASSAGE_PURPOSE_AND_ATTENDANCE_SEPARATION",
+        "callerAndOwner": "Source e4ef85572689142334b61d16e3ce0c51dd895f73: engineering review of scoped Face/QR passage confirmation, purpose-bound retries, OTHER entry/exit pairing and attendance exclusion. Existing authentication, Site role, Worker permission and schedule checks remain enforced. This change grants no Site/Zone entitlement and writes no authority history. Human artifact review remains pending.",
+        "sourceReviewProvenance": "SOURCE_PACKAGE_REVIEWED_MODIFIED_NON_AUTHORITY_BODY"
       },
       {
         "file": "modules/workforce/access/site-access-setup.service.ts",
@@ -4194,7 +4194,7 @@
       {
         "file": "modules/workforce/attendance/attendance-reconciliation.service.ts",
         "method": "AttendanceReconciliationService.refresh",
-        "fileSha256": "aba11c9128a7901f90cd376083c139b95b17efe9a3f62ec66d38167695aed0ee",
+        "fileSha256": "430da7baa0d4c9c31605294247ef4f92707cf4dfd1884b882612da567cc6aace",
         "methodBodySha256": "5d4fc01d96c6f5f998761b782a3fbfff96d26bd42fc2813313a5a9585ea0f0e0",
         "classification": "OUTSIDE_MASK",
         "rationale": "OUTSIDE_MASK_NON_AUTHORITY_ATTENDANCE_PROJECTION_UPDATED",
@@ -4753,7 +4753,7 @@
       }
     ],
     "operationalAcceptance": false,
-    "reviewBasis": "Source-package candidate 23899957533806e779042f655c87a7d17275398c: preserves all175 exact reviewed authority method/file pins and sourceRegistryHash. Updates only the non-writer tracked authentication dependency and adds strict runtime-policy configuration/module dependencies. Root reviewed the coordinated implementation;7focused unit and5real PostgreSQL mixed-profile/fence/grouped-inbox cases pass. Linux reproduction and canonical target release remain separate; no inherited human artifact approval or epoch/camera/model activation. Source-package inventory reviewed and qualified for CI/integration under the existing task authorization. Exact Linux CI is mandatory before integration; runtime/target epoch activation is not granted by this inventory flag. Browser capture session generation dependency change at 361aa3a78c7d27f3fdcca2031d38faaaaa5b812b: three source/compiled-runtime pairs updated after independent Agy Hydrogen review, clock-headroom correction, real supervisor regression and PostgreSQL owner-session expiry checks. Existing175 writer bodies/classifications/source-index and registry are unchanged. New opt-in remains disabled by default. Source-package review does not authorize epoch rollover, runtime activation, model or business-policy changes. Browser worker request-progress dependency update at 296c8704b60fc6854e64f9d5b83d2954e9f09b8c: three source/compiled-runtime pairs reviewed independently; scoped status and stop await lifecycle completion, initial dispatch retains frame freshness, frame uploads remain independent. Existing writer methods/classifications/source index and registry are unchanged. Focused tests and PostgreSQL ownership/reader cases pass; no schema or business policy changes. This source qualification does not activate the candidate epoch or deploy runtime. Webcam continuity source 009b3138972b17c3540b144bf27668ac6a25527e: owner explicitly approved fourteen source/runtime pin updates and integration after CI via PR468-OWNER-SOURCE-APPROVAL-20261207.md. Independent Agy review, frozen checks and Linux compilation reproduced the source/runtime delta. All 175 writer method bodies/classifications and source registry remain unchanged. Source-package qualification only; no epoch activation, runtime/camera promotion, Face, model, DB or permission changes authorized. Preview WebSocket proposal at 2f3c21cb7e7c4eb3f2e291908daa2328d99dc02d; only the OUTSIDE_MASK CamerasModule registration may change its normalized module digest. Other inventoried bodies must match exactly. The historical source-index hash remains anchored; sourceIndexDelta records the exact supplemental module change. Bootstrap configure-app source/runtime is additionally pinned because it owns upgrade routing. No operational approval is inherited. Owner approved exact paired WebSocket source1f928e59 / Backend2f3c21cb and13pin inventory after independent reviews and Linux reproduction on2026-12-07. Source-package qualification only; actual CI-green integration and canonical epoch/runtime transfer remain guarded operational steps under the separate recorded conditional owner approval. No new business writer, model, Face, policy, migration or entitlement. Owner approved exact browser-camera session-continuity source193005d43989bdf7a7cafca94e21786e7e926e52 and four-pin inventory4d3cb913 after independent source/inventory reviews, full local gates, PostgreSQL tests and exact-tree Linux reproduction on2026-12-07. Source qualification only; CI-green integration and canonical epoch/runtime transfer remain conditional guarded steps recorded in SESSION-CONTINUITY-OWNER-APPROVAL-20261207.md and SESSION-CONTINUITY-PAIRED-RELEASE-REVIEW-20261207.md. All175 writer bodies in55 files and historical sourceIndexDelta remain unchanged. No schema, model, Face, policy or entitlement changes. Attendance candidate 6290860eeba7136e16391925287859605f54e8ca: five source and four runtime pins updated after root technical review and exact Linux Node v24.19.0 reproduction. One OUTSIDE_MASK attendance projection body changed; the other 174 reviewed bodies, all classifications and source registry remain unchanged. pnpm check and 858 PostgreSQL integration tests passed. Historical human artifact approval applies only to the prior candidate; independent human PR review is pending. Source-package qualification does not grant production acceptance, epoch rollover, camera activation or deployment. Proposed browser camera shape-recovery replacement for immutable source687de505b11fc939c79c9740e012d4fe2598808d. Five source and three runtime pins change, plus a new source/runtime helper pair. All175 inventoried authority bodies in55 files and historical source index remain unchanged. Windows full checks and isolated PostgreSQL tests passed; genuine Linux verification and human review remain required before merge. This proposed OPERATIONAL_REVIEWED inventory is staged only on a draft PR for packaging validation; it does not record human approval, epoch activation, camera activation or operational acceptance. Proposed tracked-episode concurrent-read replacement for immutable source bd5930cb6eb93eb88bb1178a03723b214f89d0e3. One source pin (apps/backend/src/modules/safety/alerts/tracked-episode-frame-query.ts) and one compiled runtime pin (modules/safety/alerts/tracked-episode-frame-query.js) change. All 175 inventoried authority bodies in 55 files, sourceRegistryHash, sourceIndexSha256, sourceIndexDelta, and 78 contractRuntimePins remain unchanged. Root source logic review and Hydrogen independent Windows synthetic inventory review passed; genuine Linux CI verification and human release review remain required before merge. This proposed OPERATIONAL_REVIEWED inventory is staged only on a draft PR for packaging validation; it does not record human approval, epoch activation, camera activation, or operational acceptance. Proposed browser-uplink unavailability reason replacement for immutable source 8fa90b8ab186df1482f1d88ecd08166e7efa96c3. Three source pins (contracts/src/browser-camera-uplink.ts, apps/backend/src/modules/cameras/camera-browser-uplink.controller.ts, apps/backend/src/modules/cameras/camera-browser-uplink.service.ts) and three compiled runtime pins (contracts/dist/browser-camera-uplink.js, modules/cameras/camera-browser-uplink.controller.js, modules/cameras/camera-browser-uplink.service.js) change. Explicit CORS-safelisted Accept opt-in preserves the exact legacy 12-key status payload for already-open old tabs. All 175 inventoried authority bodies in 55 files, sourceRegistryHash, sourceIndexSha256, and sourceIndexDelta remain unchanged. Root source review and Hydrogen p5 read-only audit passed; genuine Linux CI verification and operational review remain required before merge/activation. This proposed OPERATIONAL_REVIEWED inventory does not record human operational approval, epoch activation, camera activation, or deployment acceptance. Proposed enrollment URL / MF06 identity configuration replacement for immutable source 8cec468fc92b74b2c84f5789c08d8b15cee9b3df. Only two source/runtime pin pairs change: mf06-worker-environment and mf06-assessment-worker-runtime.service. SMARTSITE_AI_IDENTITY_URL serves enrollment without opting MF06 into Face identity; explicit MF06_FACE_MODEL_VERSION opts in, retaining HTTPS, evidence-root, token and fail-closed identity checks. All 175 inventoried writer bodies in 55 files, sourceRegistryHash, sourceIndexSha256, sourceIndexDelta and contractRuntimePins are unchanged. Local Windows compilation reproduces all other pins; Linux CI must verify the complete replacement inventory. This proposed inventory records no human artifact approval, operational acceptance, epoch activation, camera activation or deployment. PR488 d122ec06: owner-approved Face/Zone authority and explicit consent v2. Twenty-eight source/runtime pins updated, two OUTSIDE_MASK metadata method bodies reconciled; all other inventoried methods and classifications remain unchanged. Linux packaging/CI must pass before activation; no new migration, model, grant or consent backfill.",
+    "reviewBasis": "Source-package candidate 23899957533806e779042f655c87a7d17275398c: preserves all175 exact reviewed authority method/file pins and sourceRegistryHash. Updates only the non-writer tracked authentication dependency and adds strict runtime-policy configuration/module dependencies. Root reviewed the coordinated implementation;7focused unit and5real PostgreSQL mixed-profile/fence/grouped-inbox cases pass. Linux reproduction and canonical target release remain separate; no inherited human artifact approval or epoch/camera/model activation. Source-package inventory reviewed and qualified for CI/integration under the existing task authorization. Exact Linux CI is mandatory before integration; runtime/target epoch activation is not granted by this inventory flag. Browser capture session generation dependency change at 361aa3a78c7d27f3fdcca2031d38faaaaa5b812b: three source/compiled-runtime pairs updated after independent Agy Hydrogen review, clock-headroom correction, real supervisor regression and PostgreSQL owner-session expiry checks. Existing175 writer bodies/classifications/source-index and registry are unchanged. New opt-in remains disabled by default. Source-package review does not authorize epoch rollover, runtime activation, model or business-policy changes. Browser worker request-progress dependency update at 296c8704b60fc6854e64f9d5b83d2954e9f09b8c: three source/compiled-runtime pairs reviewed independently; scoped status and stop await lifecycle completion, initial dispatch retains frame freshness, frame uploads remain independent. Existing writer methods/classifications/source index and registry are unchanged. Focused tests and PostgreSQL ownership/reader cases pass; no schema or business policy changes. This source qualification does not activate the candidate epoch or deploy runtime. Webcam continuity source 009b3138972b17c3540b144bf27668ac6a25527e: owner explicitly approved fourteen source/runtime pin updates and integration after CI via PR468-OWNER-SOURCE-APPROVAL-20261207.md. Independent Agy review, frozen checks and Linux compilation reproduced the source/runtime delta. All 175 writer method bodies/classifications and source registry remain unchanged. Source-package qualification only; no epoch activation, runtime/camera promotion, Face, model, DB or permission changes authorized. Preview WebSocket proposal at 2f3c21cb7e7c4eb3f2e291908daa2328d99dc02d; only the OUTSIDE_MASK CamerasModule registration may change its normalized module digest. Other inventoried bodies must match exactly. The historical source-index hash remains anchored; sourceIndexDelta records the exact supplemental module change. Bootstrap configure-app source/runtime is additionally pinned because it owns upgrade routing. No operational approval is inherited. Owner approved exact paired WebSocket source1f928e59 / Backend2f3c21cb and13pin inventory after independent reviews and Linux reproduction on2026-12-07. Source-package qualification only; actual CI-green integration and canonical epoch/runtime transfer remain guarded operational steps under the separate recorded conditional owner approval. No new business writer, model, Face, policy, migration or entitlement. Owner approved exact browser-camera session-continuity source193005d43989bdf7a7cafca94e21786e7e926e52 and four-pin inventory4d3cb913 after independent source/inventory reviews, full local gates, PostgreSQL tests and exact-tree Linux reproduction on2026-12-07. Source qualification only; CI-green integration and canonical epoch/runtime transfer remain conditional guarded steps recorded in SESSION-CONTINUITY-OWNER-APPROVAL-20261207.md and SESSION-CONTINUITY-PAIRED-RELEASE-REVIEW-20261207.md. All175 writer bodies in55 files and historical sourceIndexDelta remain unchanged. No schema, model, Face, policy or entitlement changes. Attendance candidate 6290860eeba7136e16391925287859605f54e8ca: five source and four runtime pins updated after root technical review and exact Linux Node v24.19.0 reproduction. One OUTSIDE_MASK attendance projection body changed; the other 174 reviewed bodies, all classifications and source registry remain unchanged. pnpm check and 858 PostgreSQL integration tests passed. Historical human artifact approval applies only to the prior candidate; independent human PR review is pending. Source-package qualification does not grant production acceptance, epoch rollover, camera activation or deployment. Proposed browser camera shape-recovery replacement for immutable source687de505b11fc939c79c9740e012d4fe2598808d. Five source and three runtime pins change, plus a new source/runtime helper pair. All175 inventoried authority bodies in55 files and historical source index remain unchanged. Windows full checks and isolated PostgreSQL tests passed; genuine Linux verification and human review remain required before merge. This proposed OPERATIONAL_REVIEWED inventory is staged only on a draft PR for packaging validation; it does not record human approval, epoch activation, camera activation or operational acceptance. Proposed tracked-episode concurrent-read replacement for immutable source bd5930cb6eb93eb88bb1178a03723b214f89d0e3. One source pin (apps/backend/src/modules/safety/alerts/tracked-episode-frame-query.ts) and one compiled runtime pin (modules/safety/alerts/tracked-episode-frame-query.js) change. All 175 inventoried authority bodies in 55 files, sourceRegistryHash, sourceIndexSha256, sourceIndexDelta, and 78 contractRuntimePins remain unchanged. Root source logic review and Hydrogen independent Windows synthetic inventory review passed; genuine Linux CI verification and human release review remain required before merge. This proposed OPERATIONAL_REVIEWED inventory is staged only on a draft PR for packaging validation; it does not record human approval, epoch activation, camera activation, or operational acceptance. Proposed browser-uplink unavailability reason replacement for immutable source 8fa90b8ab186df1482f1d88ecd08166e7efa96c3. Three source pins (contracts/src/browser-camera-uplink.ts, apps/backend/src/modules/cameras/camera-browser-uplink.controller.ts, apps/backend/src/modules/cameras/camera-browser-uplink.service.ts) and three compiled runtime pins (contracts/dist/browser-camera-uplink.js, modules/cameras/camera-browser-uplink.controller.js, modules/cameras/camera-browser-uplink.service.js) change. Explicit CORS-safelisted Accept opt-in preserves the exact legacy 12-key status payload for already-open old tabs. All 175 inventoried authority bodies in 55 files, sourceRegistryHash, sourceIndexSha256, and sourceIndexDelta remain unchanged. Root source review and Hydrogen p5 read-only audit passed; genuine Linux CI verification and operational review remain required before merge/activation. This proposed OPERATIONAL_REVIEWED inventory does not record human operational approval, epoch activation, camera activation, or deployment acceptance. Proposed enrollment URL / MF06 identity configuration replacement for immutable source 8cec468fc92b74b2c84f5789c08d8b15cee9b3df. Only two source/runtime pin pairs change: mf06-worker-environment and mf06-assessment-worker-runtime.service. SMARTSITE_AI_IDENTITY_URL serves enrollment without opting MF06 into Face identity; explicit MF06_FACE_MODEL_VERSION opts in, retaining HTTPS, evidence-root, token and fail-closed identity checks. All 175 inventoried writer bodies in 55 files, sourceRegistryHash, sourceIndexSha256, sourceIndexDelta and contractRuntimePins are unchanged. Local Windows compilation reproduces all other pins; Linux CI must verify the complete replacement inventory. This proposed inventory records no human artifact approval, operational acceptance, epoch activation, camera activation or deployment. PR488 d122ec06: owner-approved Face/Zone authority and explicit consent v2. Twenty-eight source/runtime pins updated, two OUTSIDE_MASK metadata method bodies reconciled; all other inventoried methods and classifications remain unchanged. Linux packaging/CI must pass before activation; no new migration, model, grant or consent backfill. Gate passage purpose proposal e4ef85572689142334b61d16e3ce0c51dd895f73: six source and five Linux runtime pins change. The OUTSIDE_MASK QR module changes; the other 174 inventoried bodies, all classifications, source registry and historical source index remain unchanged. Attendance refresh retains its body digest and refreshes only its file digest. pnpm check and 921 PostgreSQL integration tests passed. Linux Node v24.19.0 reproduced the complete source/runtime inventory. Human release review and independent CI qualification remain pending. No operational acceptance, epoch activation, camera activation or deployment is authorized by this inventory.",
     "contractRuntimePins": [
       {
         "path": "contracts/dist/access-flow-api.js",
@@ -5069,83 +5069,99 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "99c824ed14e861e5c1b88b8976c0ccfe0eff6a79",
-      "reviewer": "Source diff reviewed for dispatch timing and scope. Linux qualification pending.",
+      "sourceCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
+      "reviewer": "Engineering source diff and exact Linux inventory reproduction; independent human artifact review pending",
       "sourcePackageReviewed": true,
       "sourcePackageQualified": false,
-      "linuxRuntimeReproduced": false,
+      "linuxRuntimeReproduced": true,
       "humanArtifactApprovalRecorded": false,
       "epochActivationApproved": false,
-      "cameraActivationApproved": false,
-      "conditionalActivation": "Existing user authorization permits conditional continuation; require green CI, exact package qualification, backup, current epoch transition and post-rollout checks."
+      "cameraActivationApproved": false
     },
     "sourceIndexDelta": {
       "baselineSourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",
-      "sourceCommit": "d6bb39893fb824015a1b9ffda4edcc6877cf4095",
+      "sourceCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
       "rows": [
         {
-          "file": "modules/safety/assessments/mf06-candidate-metadata.service.ts",
-          "method": "Mf06CandidateMetadataService.revalidate",
-          "fileSha256": "746df9f72ae3c21a4548f28a4e30fac17771f9dc4302f1b5a8fdaad4d17eda1d",
-          "methodBodySha256": "d3facfe0656ad1f30b09de52d7a67305cd0f94ec30de1d73dcb2fbb8034080a9",
+          "file": "modules/workforce/access/qr-access.service.ts",
+          "method": "<module>",
           "classification": "OUTSIDE_MASK",
-          "rationale": "SAVEPOINT/RELEASE/ROLLBACK TO; optional safety profile lookup read-only.",
-          "callerAndOwner": "Face493 engineering source review: complete-frame Face eligibility and finalization SELECT/locking only, no new business writes. Exact source d6bb39893fb824015a1b9ffda4edcc6877cf4095; human artifact review pending. PR488 approval is historical and does not approve this delta.",
-          "sourceReviewProvenance": "ENGINEERING_SOURCE_PACKAGE_QUALIFICATION_HUMAN_REVIEW_PENDING"
+          "before": "c7631591831869699f083c9de19e1b8410daad1cfc2e278291e2e38ff588226c",
+          "after": "0bbbd6fe3f99c70352fb203fdbc950f02a4b2c2c03b99036a327e67443479c1a",
+          "beforeFile": "a5d9dcc131801ca2993e5a35f2c3c1a8f984d1b2ff63ff77701c9cebc83c4af7",
+          "afterFile": "ec006fc7bff4d7e1e975d69927e115a7ec1c37e0a4dbcf198184593e24e44c5c"
         }
       ],
-      "sha256": "c278f93deaf3906482d51acf728fbaff2ad1c2d537f53ddbab519642156e0b7f",
+      "sha256": "2f4ab4fab30aa4c86122de8b9804cc21c70773e83c745aedffeaa92b2a33c051",
       "classificationsUnchanged": true,
       "previousDelta": {
         "baselineSourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",
-        "sourceCommit": "d122ec067576ee37147632539fa0097b8622166d",
+        "sourceCommit": "d6bb39893fb824015a1b9ffda4edcc6877cf4095",
         "rows": [
           {
             "file": "modules/safety/assessments/mf06-candidate-metadata.service.ts",
             "method": "Mf06CandidateMetadataService.revalidate",
+            "fileSha256": "746df9f72ae3c21a4548f28a4e30fac17771f9dc4302f1b5a8fdaad4d17eda1d",
+            "methodBodySha256": "d3facfe0656ad1f30b09de52d7a67305cd0f94ec30de1d73dcb2fbb8034080a9",
             "classification": "OUTSIDE_MASK",
-            "before": "29cfb85ef932eff7c3a500bd3bce3a17b6a7522131402faf8530781de2cbc32d",
-            "after": "095d7db1bb7d481b3d08c8ee4e452c0bc0ff3947af2fc42b99e613eed0c0d139",
-            "beforeFile": "f65c74df60261aa6adfc54ed8390da507ee71421d330c415480fc40b04bcbfb3",
-            "afterFile": "c6d82da475a8c6f2edac19b1d92ab7c77333d49e7b86191f05ab73ad2d92b9db"
-          },
-          {
-            "file": "modules/workforce/safety-face-profile.reader.ts",
-            "method": "SafetyFaceProfileMetadataReader.findCurrentForSafety",
-            "classification": "OUTSIDE_MASK",
-            "before": "7722b0e28936d075c47935d0716e3fe2dc10437952d32329198b52c6e60ccd38",
-            "after": "8cc49efa946283ecf9206aaee975944df7bf3cdc498389ba89cda4123b339fcd",
-            "beforeFile": "be44185e974b948cdf3be1fe6f0173c519c1b92a8a621809788197f106f52036",
-            "afterFile": "be44927ad428b157fb1b130d1d9de505a86f954bc0dcbcecfa501ed35a1cacc2"
+            "rationale": "SAVEPOINT/RELEASE/ROLLBACK TO; optional safety profile lookup read-only.",
+            "callerAndOwner": "Face493 engineering source review: complete-frame Face eligibility and finalization SELECT/locking only, no new business writes. Exact source d6bb39893fb824015a1b9ffda4edcc6877cf4095; human artifact review pending. PR488 approval is historical and does not approve this delta.",
+            "sourceReviewProvenance": "ENGINEERING_SOURCE_PACKAGE_QUALIFICATION_HUMAN_REVIEW_PENDING"
           }
         ],
-        "sha256": "8a775eaafbf544238f06746f4a331381719901ab922c6277921676b968beec02",
+        "sha256": "c278f93deaf3906482d51acf728fbaff2ad1c2d537f53ddbab519642156e0b7f",
         "classificationsUnchanged": true,
         "previousDelta": {
           "baselineSourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",
-          "sourceCommit": "6290860eeba7136e16391925287859605f54e8ca",
+          "sourceCommit": "d122ec067576ee37147632539fa0097b8622166d",
           "rows": [
             {
-              "file": "modules/cameras/cameras.module.ts",
-              "method": "<module>",
+              "file": "modules/safety/assessments/mf06-candidate-metadata.service.ts",
+              "method": "Mf06CandidateMetadataService.revalidate",
               "classification": "OUTSIDE_MASK",
-              "before": "e82a7a3f852e4afbe4d90372e727491e7e48db6bb208cb113c8aa826a3ba8c65",
-              "after": "27c0057f0afb018d1ad176e550aef1ca6af617979c4edc74b3850d33bdb789b7",
-              "beforeFile": "841d99c90520ee905483c835ed812af8ae08d68ae4379c63d6be6f9bf525482a",
-              "afterFile": "86f0192f515fd243b8ad4965abc8889ae499c9278c8ad6ad38b2006a660c74a0"
+              "before": "29cfb85ef932eff7c3a500bd3bce3a17b6a7522131402faf8530781de2cbc32d",
+              "after": "095d7db1bb7d481b3d08c8ee4e452c0bc0ff3947af2fc42b99e613eed0c0d139",
+              "beforeFile": "f65c74df60261aa6adfc54ed8390da507ee71421d330c415480fc40b04bcbfb3",
+              "afterFile": "c6d82da475a8c6f2edac19b1d92ab7c77333d49e7b86191f05ab73ad2d92b9db"
             },
             {
-              "file": "modules/workforce/attendance/attendance-reconciliation.service.ts",
-              "method": "AttendanceReconciliationService.refresh",
+              "file": "modules/workforce/safety-face-profile.reader.ts",
+              "method": "SafetyFaceProfileMetadataReader.findCurrentForSafety",
               "classification": "OUTSIDE_MASK",
-              "before": "bb62e7e4a50b1398807c11726c0e6a0487bf96a176b8442ce8d87a516b95d520",
-              "after": "5d4fc01d96c6f5f998761b782a3fbfff96d26bd42fc2813313a5a9585ea0f0e0",
-              "beforeFile": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3",
-              "afterFile": "aba11c9128a7901f90cd376083c139b95b17efe9a3f62ec66d38167695aed0ee"
+              "before": "7722b0e28936d075c47935d0716e3fe2dc10437952d32329198b52c6e60ccd38",
+              "after": "8cc49efa946283ecf9206aaee975944df7bf3cdc498389ba89cda4123b339fcd",
+              "beforeFile": "be44185e974b948cdf3be1fe6f0173c519c1b92a8a621809788197f106f52036",
+              "afterFile": "be44927ad428b157fb1b130d1d9de505a86f954bc0dcbcecfa501ed35a1cacc2"
             }
           ],
-          "sha256": "47200172a58295868233357442aef4854217922f3a10708c4781d0b875ec3092",
-          "classificationsUnchanged": true
+          "sha256": "8a775eaafbf544238f06746f4a331381719901ab922c6277921676b968beec02",
+          "classificationsUnchanged": true,
+          "previousDelta": {
+            "baselineSourceIndexSha256": "f6839c1c25055e3ed2a9e5e59c8d2b49b51eecd587369d9f85cd9cba9829d879",
+            "sourceCommit": "6290860eeba7136e16391925287859605f54e8ca",
+            "rows": [
+              {
+                "file": "modules/cameras/cameras.module.ts",
+                "method": "<module>",
+                "classification": "OUTSIDE_MASK",
+                "before": "e82a7a3f852e4afbe4d90372e727491e7e48db6bb208cb113c8aa826a3ba8c65",
+                "after": "27c0057f0afb018d1ad176e550aef1ca6af617979c4edc74b3850d33bdb789b7",
+                "beforeFile": "841d99c90520ee905483c835ed812af8ae08d68ae4379c63d6be6f9bf525482a",
+                "afterFile": "86f0192f515fd243b8ad4965abc8889ae499c9278c8ad6ad38b2006a660c74a0"
+              },
+              {
+                "file": "modules/workforce/attendance/attendance-reconciliation.service.ts",
+                "method": "AttendanceReconciliationService.refresh",
+                "classification": "OUTSIDE_MASK",
+                "before": "bb62e7e4a50b1398807c11726c0e6a0487bf96a176b8442ce8d87a516b95d520",
+                "after": "5d4fc01d96c6f5f998761b782a3fbfff96d26bd42fc2813313a5a9585ea0f0e0",
+                "beforeFile": "6c8e2da9363cb8888174fdc770e0573b1065600d17ea117ce89ebea848cea3c3",
+                "afterFile": "aba11c9128a7901f90cd376083c139b95b17efe9a3f62ec66d38167695aed0ee"
+              }
+            ],
+            "sha256": "47200172a58295868233357442aef4854217922f3a10708c4781d0b875ec3092",
+            "classificationsUnchanged": true
+          }
         }
       }
     },
@@ -5760,6 +5776,106 @@
       ],
       "scope": "Proposed short burst media delivery only. No authority writer, access policy or detector changes. Human release review pending.",
       "operationalAcceptance": false
+    },
+    "gatePassagePurposeReview": {
+      "sourceCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
+      "previousReleaseCommit": "9bbda5c1cdd34b30a80328171dac30e9ef958c9c",
+      "previousManifestSha256": "f081157e384131a9bfce07c3e6790323aeb8a693a6cd3bc358ba50702196957d",
+      "sourcePins": [
+        {
+          "path": "apps/backend/src/database/entities/access-flow.entity.ts",
+          "before": "7645f70b2e51bcd5360361a175525d5944322aaaf11d6b2c0563cde42da89a55",
+          "after": "b3f582638da8a778ca4db987c18e18c268229f2db5ec2486a64cd3fc16aa26d5"
+        },
+        {
+          "path": "apps/backend/src/modules/workforce/access/qr-access.service.ts",
+          "before": "a5d9dcc131801ca2993e5a35f2c3c1a8f984d1b2ff63ff77701c9cebc83c4af7",
+          "after": "ec006fc7bff4d7e1e975d69927e115a7ec1c37e0a4dbcf198184593e24e44c5c"
+        },
+        {
+          "path": "apps/backend/src/modules/workforce/attendance/attendance-gate-review.ts",
+          "before": "24444413f107203de7fc9ec38fd1010c49bf6129626712456b4a94143b2bcd8e",
+          "after": "a670947211d8e39385e343a8bea69833352fa881bdaca97c96060dbeeddc6f6d"
+        },
+        {
+          "path": "apps/backend/src/modules/workforce/attendance/attendance-reconciliation.service.ts",
+          "before": "aba11c9128a7901f90cd376083c139b95b17efe9a3f62ec66d38167695aed0ee",
+          "after": "430da7baa0d4c9c31605294247ef4f92707cf4dfd1884b882612da567cc6aace"
+        },
+        {
+          "path": "apps/backend/src/modules/workforce/attendance/attendance-zone-review.ts",
+          "before": "730a6dcbc2af76c901beb7b05b97ef43a693018323e5baa692b98e8fc491b970",
+          "after": "baa74fed3d54affcdd8342139ad2f66ccb6cacf964575a722e2b7daed36495f5"
+        },
+        {
+          "path": "contracts/src/access-flow-api.ts",
+          "before": "4e88a1c573900e2c8d6a70515ac5419e60fd956fc1e4e6cf0b2043086ad42810",
+          "after": "f644fac747ed702f00e3ee644385e78fc5075fe1548a2adbb436437a7755193c"
+        }
+      ],
+      "runtimePins": [
+        {
+          "path": "database/entities/access-flow.entity.js",
+          "before": "b97263be8140316c103d278810c9117b3d57c5c497baecd7686878a578867e1d",
+          "after": "3becbd060b07332c1727e96ee6fece060c3268ddb20528ed5c3884d1411dd6c7"
+        },
+        {
+          "path": "modules/workforce/access/qr-access.service.js",
+          "before": "5f95be40a102b42db6672ef47caf5d49acaf9153bf61e4ce3b6c09af93ea47d0",
+          "after": "868c2a528e605b4601d540a6d945fdb4fd724dfffba2221b248c936f34802547"
+        },
+        {
+          "path": "modules/workforce/attendance/attendance-gate-review.js",
+          "before": "80451ae89d9c3fd92b22158568d4db5e596e3490e79be205e3337021a828b85e",
+          "after": "6b07ae3026cac0d699de40343da299443c1a8ed96a4348e67bc63a57fdd0e3cc"
+        },
+        {
+          "path": "modules/workforce/attendance/attendance-reconciliation.service.js",
+          "before": "5b1fc85f2689a40366605ca72d9a3516bce1aa23ccaa104f3403dbb4c2a188b0",
+          "after": "5be15da60a0205394e83b46dd12f61713e5130ad066939cede61626ffe9cfc88"
+        },
+        {
+          "path": "modules/workforce/attendance/attendance-zone-review.js",
+          "before": "625f07f639d2e99d473231e790caf01f3831c1d2414e37b349587e34980e9bd5",
+          "after": "fb002c5fc3c47da3d95c18e4bd94ebecdcf3d4130ae636dc9b37591d19953df3"
+        }
+      ],
+      "writerDelta": {
+        "file": "modules/workforce/access/qr-access.service.ts",
+        "method": "<module>",
+        "classification": "OUTSIDE_MASK",
+        "before": "c7631591831869699f083c9de19e1b8410daad1cfc2e278291e2e38ff588226c",
+        "after": "0bbbd6fe3f99c70352fb203fdbc950f02a4b2c2c03b99036a327e67443479c1a",
+        "beforeFile": "a5d9dcc131801ca2993e5a35f2c3c1a8f984d1b2ff63ff77701c9cebc83c4af7",
+        "afterFile": "ec006fc7bff4d7e1e975d69927e115a7ec1c37e0a4dbcf198184593e24e44c5c"
+      },
+      "unchangedInventoriedBodies": 174,
+      "attendanceRefreshBodyUnchanged": true,
+      "sourceRegistryUnchanged": true,
+      "classificationsUnchanged": true,
+      "validation": {
+        "linuxNode": "v24.19.0",
+        "allSourceAndRuntimeBytesReproduced": true,
+        "pnpmCheckPassed": true,
+        "postgresIntegrationPassed": 921,
+        "postgresIntegrationFailed": 0,
+        "packagingTestsPassed": 5
+      },
+      "humanReviewPending": true,
+      "operationalAcceptance": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "gatePassagePurposePriorReleaseReview": {
+      "sourceCommit": "99c824ed14e861e5c1b88b8976c0ccfe0eff6a79",
+      "reviewer": "Source diff reviewed for dispatch timing and scope. Linux qualification pending.",
+      "sourcePackageReviewed": true,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false,
+      "conditionalActivation": "Existing user authorization permits conditional continuation; require green CI, exact package qualification, backup, current epoch transition and post-rollout checks."
     }
   }
 }

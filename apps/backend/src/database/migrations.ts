@@ -106,7 +106,9 @@ import { DirectWorkerQrSession1795651200003 } from './migrations/1795651200003-D
 import { MissingRollCallAbsence1795651200004 } from './migrations/1795651200004-MissingRollCallAbsence.js';
 
 // General application registration; reviewed MF06 profile migrations remain in their pinned profile.
+import { WorkerPassagePurpose1797120000000 } from './migrations/1797120000000-WorkerPassagePurpose.js';
 export const MIGRATIONS = [
+  WorkerPassagePurpose1797120000000,
   RetireLegacySafetyTasks1796256000001,
   SafetyIncidentChecklist1796256000000,
   CameraViewSourceDimensions1795950000000,
