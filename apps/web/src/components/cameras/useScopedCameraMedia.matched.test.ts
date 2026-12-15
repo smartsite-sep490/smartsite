@@ -77,9 +77,13 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       decode() {
         decodedImagesByUrl.set(this.src, this as unknown as HTMLImageElement);
         const manualKey = this.src;
+        if (manualKey.includes('four-three')) this.naturalHeight = 480;
         if (manualKey.includes('defer-decode')) {
-          return new Promise<void>((resolve) => {
-            deferredDecodes.set(manualKey, resolve);
+          return new Promise<void>((resolve, reject) => {
+            deferredDecodes.set(
+              manualKey,
+              manualKey.endsWith('-fail') ? () => reject(new Error('bad jpeg')) : resolve,
+            );
           });
         }
         return Promise.resolve();
@@ -99,7 +103,12 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     vi.restoreAllMocks();
   }
 
-  function createHarness(initialCameraId = 'cam-1', initialToken = 'tok-1', version: 1 | 2 = 1) {
+  function createHarness(
+    initialCameraId = 'cam-1',
+    initialToken = 'tok-1',
+    version: 1 | 2 = 1,
+    livePlayback = false,
+  ) {
     let nowMs = BASE_MS;
     const now = () => nowMs;
     const callbacks: {
@@ -150,6 +159,7 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
           isLive: true,
           enabled: true,
           overlayMetadataVersion: version,
+          livePlayback,
           now,
         }),
       { initialProps: { cameraId: initialCameraId, token: initialToken } },
@@ -167,26 +177,60 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     };
   }
 
+  const preliminary = (seq: string, time: number): CameraOverlayV2Frame => {
+    const { detections: _detections, zoneDetections: _zones, ...base } = makeOverlay(seq, time);
+    void _detections;
+    void _zones;
+    return {
+      ...base,
+      overlayVersion: 2,
+      overlayStage: 'PRELIMINARY_OBJECT_PREVIEW',
+      modelObjects: {
+        modelFamily: 'yolo11s',
+        experimental: true,
+        scope: 'OBJECT_DETECTION_ONLY',
+        artifactId: 'synthetic-preview',
+        artifactSha256: 'a'.repeat(64),
+        detections: [],
+      },
+    };
+  };
+  it('releases a queued exact preview after the tracked hold without waiting for another packet', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2);
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS));
+      h.callbacks.onOverlayV2?.({
+        ...makeOverlay('1', BASE_MS),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+        detections: [
+          {
+            trackId: 7,
+            confidence: 0.94,
+            active: true,
+            label: 'MISSING HARD HAT',
+            regionId: 'region-crane-01',
+            confirmedMissingItems: ['HARD_HAT'],
+            boundingBox: { x1: 0.25, y1: 0.25, x2: 0.5, y2: 0.75 },
+          },
+        ],
+      });
+    });
+    await act(async () => {
+      h.advanceClock(50);
+      h.callbacks.onFrame?.(makeMediaFrame('2', h.getNowMs()));
+      h.callbacks.onOverlayV2?.(preliminary('2', h.getNowMs()));
+    });
+    act(() => h.advanceClock(149));
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('1');
+    act(() => h.advanceClock(1));
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('2');
+    expect(h.hook.result.current.matchedPresentation?.overlayMetadata.detections).toEqual([]);
+    h.hook.unmount();
+  });
+
   it('keeps late tracked summaries separate from newer matched preliminary pixels and expires/reset both', async () => {
     const h = createHarness('cam-1', 'tok-1', 2);
-    const preliminary = (seq: string, time: number): CameraOverlayV2Frame => {
-      const { detections: _detections, zoneDetections: _zones, ...base } = makeOverlay(seq, time);
-      void _detections;
-      void _zones;
-      return {
-        ...base,
-        overlayVersion: 2,
-        overlayStage: 'PRELIMINARY_OBJECT_PREVIEW',
-        modelObjects: {
-          modelFamily: 'yolo11s',
-          experimental: true,
-          scope: 'OBJECT_DETECTION_ONLY',
-          artifactId: 'synthetic-preview',
-          artifactSha256: 'a'.repeat(64),
-          detections: [],
-        },
-      };
-    };
     await act(async () => {
       h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS));
       await Promise.resolve();
@@ -234,6 +278,126 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     await act(async () => denied.advanceClock(5000));
     expect(denied.streamCameraVideo).toHaveBeenCalledTimes(1);
     expect(denied.hook.result.current.status).toBe('HALTED');
+  });
+
+  it.each(['ok', 'fail'])(
+    'retires a pending legacy decode (%s) on source handoff',
+    async (outcome) => {
+      const h = createHarness();
+      const oldUrl = 'data:image/jpeg;base64,defer-decode-legacy-' + outcome;
+      const newUrl = 'data:image/jpeg;base64,defer-decode-replacement';
+      await act(async () => {
+        h.callbacks.onFrame?.(makeMediaFrame('1', h.getNowMs()));
+        await Promise.resolve();
+      });
+      act(() => {
+        h.callbacks.onFrame?.(makeMediaFrame('2', h.getNowMs(), { imageDataUrl: oldUrl }));
+        h.callbacks.onFrame?.(
+          makeMediaFrame('1', h.getNowMs(), {
+            sessionId: SESSION_2,
+            imageDataUrl: newUrl,
+          }),
+        );
+      });
+      await act(async () => {
+        deferredDecodes.get(oldUrl)?.();
+        await Promise.resolve();
+      });
+      expect(h.hook.result.current.frame?.sequenceNumber).toBe('1');
+      expect(deferredDecodes.has(newUrl)).toBe(true);
+      await act(async () => {
+        deferredDecodes.get(newUrl)?.();
+        await Promise.resolve();
+      });
+      expect(h.hook.result.current.frame?.sessionId).toBe(SESSION_2);
+      expect(h.streamCameraVideo).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('expires the legacy image without cancelling a fresh replacement or its overlay', async () => {
+    const h = createHarness();
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS));
+      await Promise.resolve();
+    });
+    const url = 'data:image/jpeg;base64,defer-decode-new-legacy';
+    act(() => {
+      h.advanceClock(1900);
+      h.callbacks.onFrame?.(
+        makeMediaFrame('1', h.getNowMs(), { sessionId: SESSION_2, imageDataUrl: url }),
+      );
+      h.callbacks.onOverlay?.(makeOverlay('1', h.getNowMs(), { sessionId: SESSION_2 }));
+      h.advanceClock(200);
+    });
+    expect(h.hook.result.current.frame).toBeNull();
+    await act(async () => {
+      deferredDecodes.get(url)?.();
+      await Promise.resolve();
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sessionId).toBe(SESSION_2);
+    expect(h.hook.result.current.overlayMetadata?.sessionId).toBe(SESSION_2);
+    expect(h.hook.result.current.overlayCandidates.map((p) => p.sessionId)).toEqual([SESSION_2]);
+  });
+
+  it('keeps raw video and retires old matched pixels on a same-session aspect change', async () => {
+    const h = createHarness();
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('1', BASE_MS));
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('1');
+    await act(async () => {
+      h.advanceClock(100);
+      h.callbacks.onFrame?.(
+        makeMediaFrame('2', h.getNowMs(), {
+          height: 480,
+          imageDataUrl: 'data:image/jpeg;base64,four-three',
+        }),
+      );
+      await Promise.resolve();
+    });
+    expect(h.hook.result.current.status).toBe('LIVE');
+    expect(h.hook.result.current.frame?.height).toBe(480);
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.overlayMetadata).toBeNull();
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('1', BASE_MS));
+    });
+    expect(h.hook.result.current.overlayMetadata).toBeNull();
+    await act(async () => {
+      h.callbacks.onOverlay?.(makeOverlay('2', h.getNowMs(), { height: 960 }));
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('2');
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains early v2 metadata for a resized frame and drops old tracked summaries', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2);
+    const tracked = (seq: string) => ({
+      ...makeOverlay(seq, BASE_MS),
+      overlayVersion: 2 as const,
+      overlayStage: 'TRACKED_ANALYSIS' as const,
+    });
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS));
+      await Promise.resolve();
+      h.callbacks.onOverlayV2?.(tracked('1'));
+    });
+    expect(h.hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('1');
+    const url = 'data:image/jpeg;base64,four-three-defer-decode';
+    await act(async () => {
+      h.advanceClock(100);
+      h.callbacks.onFrame?.(makeMediaFrame('3', h.getNowMs(), { height: 480, imageDataUrl: url }));
+      h.callbacks.onOverlayV2?.({ ...preliminary('3', h.getNowMs()), height: 960 });
+      deferredDecodes.get(url)?.();
+      await Promise.resolve();
+    });
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('3');
+    expect(h.hook.result.current.trackedOverlayMetadata).toBeNull();
+    act(() => h.callbacks.onOverlayV2?.(tracked('2')));
+    expect(h.hook.result.current.trackedOverlayMetadata).toBeNull();
+    expect(h.hook.result.current.overlayCandidates.map((row) => row.sequenceNumber)).toEqual(['3']);
   });
 
   it('does not let the old session expiry discard a still-fresh new-session decode', async () => {
@@ -351,6 +515,8 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       );
       h.callbacks.onOverlay?.(makeOverlay('1', s2CapturedMs, { sessionId: SESSION_2 }));
     });
+    expect(h.hook.result.current.overlayMetadata?.sessionId).toBe(SESSION_1);
+    expect(h.hook.result.current.overlayCandidates.map((o) => o.sessionId)).toEqual([SESSION_1]);
     // Not committed until frame 1 finishes decoding
     expect(h.hook.result.current.matchedPresentation?.frame.sessionId).toBe(SESSION_1);
 
@@ -414,6 +580,61 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     });
     // Must keep valid seq 3 instead of pairing mismatched dimensions on seq 4
     expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('3');
+  });
+
+  it('does not rewind raw video for the first late result of a session', async () => {
+    const h = createHarness('cam-1', 'tok-1', 1, true);
+    const start = h.getNowMs();
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', start));
+      await Promise.resolve();
+      h.advanceClock(100);
+      h.callbacks.onFrame?.(makeMediaFrame('2', start + 100));
+      await Promise.resolve();
+    });
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('2');
+    await act(async () => h.callbacks.onOverlay?.(makeOverlay('1', start)));
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    await act(async () => h.callbacks.onOverlay?.(makeOverlay('2', start + 100)));
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('2');
+  });
+
+  it('drops moving overlays on delayed AI and restores only the matching track', async () => {
+    const h = createHarness('cam-1', 'tok-1', 1, true);
+    const start = h.getNowMs();
+    const rawSequences: number[] = [];
+    for (const [seq, step] of [
+      [10, 0],
+      [11, 100],
+      [12, 151],
+    ] as const) {
+      await act(async () => {
+        h.advanceClock(step);
+        h.callbacks.onFrame?.(makeMediaFrame(String(seq), h.getNowMs()));
+        await Promise.resolve();
+        if (seq === 10) h.callbacks.onOverlay?.(makeOverlay('10', start));
+      });
+      rawSequences.push(Number(h.hook.result.current.frame?.sequenceNumber));
+      if (seq < 12)
+        expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('10');
+    }
+    expect(rawSequences).toEqual([10, 11, 12]);
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    await act(async () => h.callbacks.onOverlay?.(makeOverlay('11', start + 100)));
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    await act(async () => h.callbacks.onOverlay?.(makeOverlay('12', start + 251)));
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('12');
+    await act(async () => {
+      h.advanceClock(1);
+      h.callbacks.onFrame?.(
+        makeMediaFrame('13', h.getNowMs(), {
+          width: 640,
+          height: 480,
+          imageDataUrl: 'data:image/jpeg;base64,four-three',
+        }),
+      );
+    });
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
   });
 
   it('does not rewind recovered raw pixels for delayed analysis after matched expiry', async () => {
@@ -892,6 +1113,116 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h2.hook.result.current.status).toBe('LIVE');
     expect(h2.hook.result.current.frame?.sequenceNumber).toBe('3');
     expect(h2.hook.result.current.matchedPresentation).toBeNull();
+  });
+
+  it('shows connecting with no prior pixels until the replacement session decodes', async () => {
+    const h = createHarness('cam-1', 'tok-2', 2);
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('10', h.getNowMs()));
+    });
+    expect(h.hook.result.current.status).toBe('LIVE');
+    const imageDataUrl = 'data:image/jpeg;base64,defer-decode-replacement';
+    act(() => {
+      h.callbacks.onFrame?.(
+        makeMediaFrame('1', h.getNowMs(), { sessionId: SESSION_2, imageDataUrl }),
+      );
+    });
+    expect(h.hook.result.current.status).toBe('CONNECTING');
+    expect(h.hook.result.current.image).toBeNull();
+    expect(h.hook.result.current.frame).toBeNull();
+    await act(async () => {
+      deferredDecodes.get(imageDataUrl)?.();
+    });
+    expect(h.hook.result.current.status).toBe('LIVE');
+    expect(h.hook.result.current.frame?.sessionId).toBe(SESSION_2);
+    h.hook.unmount();
+  });
+
+  it('ignores expired session switches and delayed frames from the previous session', async () => {
+    const h = createHarness('cam-1', 'tok-2', 2);
+    const start = h.getNowMs();
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('10', start));
+    });
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', start - 2000, { sessionId: SESSION_2 }));
+    });
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('10');
+    await act(async () => {
+      h.advanceClock(50);
+      h.callbacks.onFrame?.(makeMediaFrame('1', h.getNowMs(), { sessionId: SESSION_2 }));
+    });
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('11', start + 20));
+    });
+    expect(h.hook.result.current.frame?.sessionId).toBe(SESSION_2);
+    h.hook.unmount();
+  });
+
+  it('rejects a retired source even after nine fast handoffs on one subscription', async () => {
+    const h = createHarness('cam-1', 'tok-2', 2);
+    await act(async () => h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS)));
+    for (let i = 2; i <= 10; i++) {
+      const sessionId = SESSION_2.slice(0, -2) + String(i).padStart(2, '0');
+      await act(async () => {
+        h.advanceClock(30);
+        h.callbacks.onFrame?.(makeMediaFrame('1', h.getNowMs(), { sessionId }));
+      });
+      expect(h.hook.result.current.frame?.sessionId).toBe(sessionId);
+    }
+    const active = h.hook.result.current.frame;
+    await act(async () => h.callbacks.onFrame?.(makeMediaFrame('2', BASE_MS + 20)));
+    expect(h.hook.result.current.frame).toBe(active);
+    h.hook.unmount();
+  });
+
+  it('recovers a corrupt live JPEG without manual retry and backs off repeated failures', async () => {
+    const h = createHarness('cam-1', 'tok-2', 2);
+    await act(async () => h.callbacks.onFrame?.(makeMediaFrame('1', h.getNowMs())));
+    expect(h.hook.result.current.status).toBe('LIVE');
+    for (const [attempt, delay] of [3000, 6000].entries()) {
+      const url = 'data:image/jpeg;base64,defer-decode-' + attempt + '-fail';
+      await act(async () => {
+        h.callbacks.onFrame?.(makeMediaFrame('2', h.getNowMs(), { imageDataUrl: url }));
+        deferredDecodes.get(url)!();
+      });
+      expect(h.hook.result.current.image).toBeNull();
+      expect(h.hook.result.current.matchedPresentation).toBeNull();
+      await act(async () => h.advanceClock(delay - 1));
+      expect(h.streamCameraVideo).toHaveBeenCalledTimes(attempt + 1);
+      await act(async () => h.advanceClock(1));
+      expect(h.streamCameraVideo).toHaveBeenCalledTimes(attempt + 2);
+    }
+    await act(async () => h.callbacks.onFrame?.(makeMediaFrame('3', h.getNowMs())));
+    expect(h.hook.result.current.status).toBe('LIVE');
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('3');
+    h.hook.unmount();
+  });
+
+  it('continues decoding a replacement session after a retired JPEG fails', async () => {
+    const h = createHarness('cam-1', 'tok-2', 2);
+    const url = 'data:image/jpeg;base64,defer-decode-old-fail';
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('10', h.getNowMs(), { imageDataUrl: url }));
+      h.advanceClock(80);
+      h.callbacks.onFrame?.(makeMediaFrame('1', h.getNowMs(), { sessionId: SESSION_2 }));
+      deferredDecodes.get(url)!();
+    });
+    expect(h.hook.result.current.frame?.sessionId).toBe(SESSION_2);
+    h.hook.unmount();
+  });
+
+  it('keeps the newest queued video when older packets arrive during decode', async () => {
+    const h = createHarness('cam-1', 'tok-2', 2);
+    const url = 'data:image/jpeg;base64,defer-decode-order';
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', h.getNowMs(), { imageDataUrl: url }));
+      h.callbacks.onFrame?.(makeMediaFrame('3', h.getNowMs()));
+      h.callbacks.onFrame?.(makeMediaFrame('2', h.getNowMs()));
+      deferredDecodes.get(url)!();
+    });
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('3');
+    h.hook.unmount();
   });
 
   it('keeps pendingTrackedFrame bounded to 1 newest tracked slot and clears it on session change or EOF', async () => {

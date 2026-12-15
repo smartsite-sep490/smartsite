@@ -17,6 +17,7 @@ export interface UseScopedCameraPreviewOptions {
   sessionScope?: string | null;
   siteId?: string | null;
   cameraId?: string | null;
+  cameraExternalId?: string | null;
   enabled?: boolean;
   now?: () => number;
   cadenceMs?: number;
@@ -102,6 +103,7 @@ export function useScopedCameraPreview({
   sessionScope,
   siteId,
   cameraId,
+  cameraExternalId,
   enabled = true,
   now,
   cadenceMs,
@@ -153,7 +155,7 @@ export function useScopedCameraPreview({
     retryDeadlineRef.current = 0;
     prevFetchingRef.current = false;
     completedQueryRef.current = { dataUpdatedAt: 0, errorUpdateCount: 0 };
-  }, [apiUrl, sessionScope, siteId, cameraId, token, enabled, managementClient]);
+  }, [apiUrl, sessionScope, siteId, cameraId, cameraExternalId, token, enabled, managementClient]);
 
   const credentialId = useMemo(
     () => authIdentity(queryClient, token ?? null),
@@ -173,8 +175,19 @@ export function useScopedCameraPreview({
       siteId ?? '',
       cameraId ?? '',
       injectedClientId,
+      cameraExternalId ?? null,
+      enabled,
     ],
-    [apiUrl, credentialId, sessionScope, siteId, cameraId, injectedClientId],
+    [
+      apiUrl,
+      credentialId,
+      sessionScope,
+      siteId,
+      cameraId,
+      injectedClientId,
+      cameraExternalId,
+      enabled,
+    ],
   );
   const [stateScope, setStateScope] = useState(queryKey);
   const scopeMatches = stateScope === queryKey;
@@ -221,6 +234,9 @@ export function useScopedCameraPreview({
 
       // Canonical validation of the wire frame
       const canonicalFrame = parseRealtimePreview(response.frame);
+      if (cameraExternalId != null && canonicalFrame.cameraExternalId !== cameraExternalId) {
+        throw new ApiError('invalid-response', 'Camera preview source does not match request');
+      }
 
       // Check timestamps: reject stale frames (>5s) and future frames (>30s)
       const currentTime = now ? now() : Date.now();
@@ -242,10 +258,20 @@ export function useScopedCameraPreview({
       const seq = BigInt(canonicalFrame.sequenceNumber);
       const currentSessionId = canonicalFrame.sessionId;
       const previous = queryClient.getQueryData<{
+        response: typeof response;
         canonicalFrame: RealtimePreview;
         receivedAt: number;
+        isDuplicate: boolean;
+        retiredSessions: readonly string[];
       }>(queryKey);
 
+      // Share the frontier between viewers of this exact scope. Late replies
+      // must not restore old pixels or refresh the replacement frame's TTL.
+      let retiredSessions = previous?.retiredSessions ?? [];
+      if (previous && retiredSessions.includes(currentSessionId)) return previous;
+      if (previous && previous.canonicalFrame.sessionId !== currentSessionId) {
+        retiredSessions = [...retiredSessions, previous.canonicalFrame.sessionId].slice(-8);
+      }
       let isDuplicate = false;
       if (previous?.canonicalFrame.sessionId === currentSessionId) {
         const previousSequence = BigInt(previous.canonicalFrame.sequenceNumber);
@@ -262,6 +288,7 @@ export function useScopedCameraPreview({
         response,
         canonicalFrame,
         isDuplicate,
+        retiredSessions,
         receivedAt: isDuplicate && previous ? previous.receivedAt : currentTime,
       };
     },
@@ -372,7 +399,10 @@ export function useScopedCameraPreview({
   ]);
 
   // Handle image decode when fresh query data arrives; query.isError cancels pending decode immediately
-  const responseData = query.data;
+  // A quick return to snapshot mode can reattach before gcTime: 0 runs.
+  // Wait for this subscription's fetch instead of decoding cached pixels.
+  const awaitingFreshRead = query.isFetching && !query.isFetchedAfterMount;
+  const responseData = awaitingFreshRead ? undefined : query.data;
   useEffect(() => {
     if (!responseData || !isScopeReady || query.isError) {
       return;
@@ -561,7 +591,11 @@ export function useScopedCameraPreview({
     return null;
   }, [isScopeReady, effectiveQueryError]);
 
-  const isInitialLoading = !hasSettled && query.isLoading && !activePreview;
+  const isInitialLoading =
+    isScopeReady &&
+    !activePreview &&
+    !effectiveQueryError &&
+    (awaitingFreshRead || (!hasSettled && query.isLoading));
 
   const status: ScopedPreviewStatus = useMemo(() => {
     if (!isScopeReady) return 'UNAVAILABLE';

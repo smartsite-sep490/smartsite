@@ -6,6 +6,7 @@ import { paintModelObjectOverlays } from './canvasOverlayPainter';
 import { registerScopedPreviewCanvasCatalog } from './scoped-preview-canvas-catalog';
 import {
   filterModelObjectDetections,
+  filterTrackedObjectConflicts,
   formatModelObjectLabel,
   isSupplementalPositiveFilter,
   type ScopedDecodedPreview,
@@ -69,11 +70,23 @@ export function ScopedRealtimePreviewCanvas({
     });
   }, [detections, mode, t, language]);
 
+  const visibleObjects = useMemo(() => {
+    const objects = preview.frame.modelObjects;
+    if (!objects || mode !== 'ppe' || !shouldPaintModelObjects) return null;
+    return effectiveSupplementalOnly ? filterTrackedObjectConflicts(objects, detections) : objects;
+  }, [
+    preview.frame.modelObjects,
+    mode,
+    shouldPaintModelObjects,
+    effectiveSupplementalOnly,
+    detections,
+  ]);
+
   const accessibleModelObjects = useMemo(() => {
     if (mode !== 'ppe' || !shouldPaintModelObjects) {
       return [];
     }
-    const filtered = filterModelObjectDetections(preview.frame.modelObjects, {
+    const filtered = filterModelObjectDetections(visibleObjects, {
       filterClasses,
       supplementalPositiveOnly: effectiveSupplementalOnly,
     });
@@ -89,7 +102,7 @@ export function ScopedRealtimePreviewCanvas({
       });
     });
   }, [
-    preview.frame.modelObjects,
+    visibleObjects,
     mode,
     shouldPaintModelObjects,
     filterClasses,
@@ -192,8 +205,8 @@ export function ScopedRealtimePreviewCanvas({
     }
 
     // 8. Draw supplemental/experimental modelObjects bounding boxes if toggled on in PPE mode
-    if (mode === 'ppe' && shouldPaintModelObjects && frame.modelObjects) {
-      paintModelObjectOverlays(context, frame.modelObjects, {
+    if (visibleObjects) {
+      paintModelObjectOverlays(context, visibleObjects, {
         canvasWidth: frame.width,
         canvasHeight: frame.height,
         locale: language,
@@ -205,7 +218,7 @@ export function ScopedRealtimePreviewCanvas({
     preview,
     mode,
     detections,
-    shouldPaintModelObjects,
+    visibleObjects,
     filterClasses,
     effectiveSupplementalOnly,
     language,

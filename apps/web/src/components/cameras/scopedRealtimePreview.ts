@@ -113,6 +113,48 @@ export function isSupplementalPositiveFilter(filterClasses?: readonly string[]):
   );
 }
 
+export function isCompactMask(
+  box: CameraPreviewModelObjectDetection['boundingBox'],
+  person: ScopedPreviewDetection['boundingBox'] | undefined,
+): boolean {
+  if (!person) return false;
+  const height = person.y2 - person.y1;
+  return (box.y1 + box.y2) / 2 < person.y1 + height * 0.5 && box.y2 - box.y1 <= height * 0.35;
+}
+
+/** Keep object-only proposals from contradicting the same frame's tracked status. */
+export function filterTrackedObjectConflicts(
+  objects: CameraPreviewModelObjects,
+  people: readonly ScopedPreviewDetection[],
+): CameraPreviewModelObjects {
+  return {
+    ...objects,
+    detections: objects.detections.filter(({ className, boundingBox: box }) => {
+      const item =
+        className === 'Gloves'
+          ? 'GLOVES'
+          : className === 'Goggles'
+            ? 'GOGGLES'
+            : className === 'Boots'
+              ? 'BOOTS'
+              : null;
+      if (!item && className !== 'Mask') return true;
+      const x = (box.x1 + box.x2) / 2;
+      const y = (box.y1 + box.y2) / 2;
+      const owners = people.filter(
+        ({ boundingBox: person }) =>
+          person && x >= person.x1 && x <= person.x2 && y >= person.y1 && y <= person.y2,
+      );
+      if (!item) return owners.length === 1 && isCompactMask(box, owners[0]?.boundingBox);
+      if (item === 'GOGGLES')
+        return owners.length === 1 && owners[0]?.ppeStatus.GOGGLES === 'PRESENT';
+      // Unassigned objects remain available in the explicit object-only view.
+      // Never suggest that one proposal belongs to two overlapping people.
+      return owners.length <= 1 && owners[0]?.ppeStatus[item] !== 'MISSING';
+    }),
+  };
+}
+
 export function filterModelObjectDetections(
   modelObjects: CameraPreviewModelObjects | null | undefined,
   options?: {

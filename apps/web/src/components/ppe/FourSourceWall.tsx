@@ -9,7 +9,12 @@ import { useScopedCameraMedia } from '../cameras/useScopedCameraMedia';
 import { ScopedRealtimePreviewCanvas as RealtimePreviewCanvas } from '../cameras/ScopedRealtimePreviewCanvas';
 import { RawCameraMediaCanvas } from '../cameras/RawCameraMediaCanvas';
 import { LocalBrowserMediaPreview } from '../cameras/LocalBrowserMediaPreview';
-import { resolveLiveOverlayAlignment, selectLivePixels } from '../cameras/liveOverlayAlignment';
+import {
+  matchesTrackingContext,
+  resolveLiveOverlayAlignment,
+  forLivePlayback,
+  selectLivePixels,
+} from '../cameras/liveOverlayAlignment';
 import {
   filterModelObjectDetections,
   SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES,
@@ -145,7 +150,9 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     browserCapture.controller.phase === 'uploading',
   );
   const localBrowserStream =
-    isSameBrowserCaptureUploading && browserCapture?.controller.stream
+    isSameBrowserCaptureUploading &&
+    !browserCapture?.controller.uplinkStalled &&
+    browserCapture?.controller.stream
       ? browserCapture.controller.stream
       : null;
   const startupUplinkReady = Boolean(
@@ -154,7 +161,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
 
   const [snapshotFallbackScope, setSnapshotFallbackScope] = useState<string | null>(null);
   const liveScopeKey = `${sessionScope}:${siteId}:${camera.id}:${camera.externalId}`;
-  const liveMedia = useScopedCameraMedia({
+  const transport = useScopedCameraMedia({
     apiUrl,
     client,
     token,
@@ -165,8 +172,10 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     enabled: liveStreamRequested,
     isLive: liveStreamRequested,
     overlayMetadataVersion: 2,
+    livePlayback: true,
     startupUplinkReady,
   });
+  const liveMedia = forLivePlayback(transport);
   const matchedPresentation = liveMedia.matchedPresentation ?? null;
   const isPresentationLatched = Boolean(liveMedia.hasMatchedPresentation);
   const presentationOverlayMetadata =
@@ -277,6 +286,11 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
       (overlayAlignment.timeDeltaMs ?? 0) > 0) ||
       overlayAlignment.status === 'PREVIEW_AHEAD_OF_RAW'),
   );
+  const hasPositiveAiLag = Boolean(
+    liveOverlayWithheldForLag &&
+    overlayAlignment.status === 'STALE_TIME_ALIGNMENT' &&
+    (overlayAlignment.timeDeltaMs ?? 0) > 0,
+  );
   // Fall back to snapshot polling on the selected tile ONLY when /video-stream is genuinely
   // unavailable/halted (e.g. REPLAY-only camera) and NOT auth-denied or rate-limited.
   // Keep fallback sticky across useScopedCameraMedia's 2s UNAVAILABLE -> CONNECTING retry cycle
@@ -320,6 +334,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     sessionScope,
     siteId,
     cameraId: camera.id,
+    cameraExternalId: camera.externalId,
     enabled: tileActive && useSnapshotFallback,
     cadenceMs: isSelected ? 500 : 1000,
   });
@@ -330,7 +345,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     if (!hasAlignedLiveOverlay || !displayLiveImage || !matchedOverlay) return null;
     if (matchedOverlay.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW') {
       const tracked = liveMedia.trackedPresentation;
-      if (!tracked) return null;
+      if (!tracked || !matchesTrackingContext(tracked.overlayMetadata, matchedOverlay)) return null;
       return {
         image: tracked.image,
         frame: {
@@ -416,6 +431,13 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     effectiveErrorStatus !== 401 &&
     effectiveErrorStatus !== 403 &&
     effectiveErrorStatus !== 429;
+  const waitingForFreshLiveFrame = Boolean(
+    usingLiveTransport &&
+    !liveAccessDenied &&
+    !liveRateLimited &&
+    (liveMedia.status === 'STALLED' ||
+      liveMedia.error === 'Camera connection did not supply a fresh video frame.'),
+  );
   const retryDisabled =
     (!usingLiveTransport && isPolling) ||
     effectiveErrorStatus === 429 ||
@@ -454,14 +476,18 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     };
   }, [camera.id, onTileUnmount]);
 
-  const isLive = usingLiveTransport
-    ? hasAlignedLiveOverlay
-    : status === 'LIVE' || sourceKind === 'LIVE';
   const isReplay = !usingLiveTransport && (status === 'REPLAY' || sourceKind === 'REPLAY');
   const isLiveUnaligned =
     usingLiveTransport && (showLocalFallback || (liveRawReady && !hasAlignedLiveOverlay));
   const effectiveFilterClasses = filterClasses ?? SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES;
   const detectionsCount = preview?.frame.detections.length ?? 0;
+  const preliminary =
+    hasAlignedLiveOverlay &&
+    overlayAlignment.overlay?.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW';
+  const trackingPending = preliminary && !preview;
+  const isLive = usingLiveTransport
+    ? hasAlignedLiveOverlay && !trackingPending
+    : status === 'LIVE' || sourceKind === 'LIVE';
   const modelObjectsCount = filterModelObjectDetections(preview?.frame.modelObjects, {
     filterClasses: effectiveFilterClasses,
     supplementalPositiveOnly: true,
@@ -486,7 +512,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
       ? trMonitor('monitor.state.liveLocalNoAi')
       : trMonitor('monitor.state.liveLocalCamera')
     : hasAlignedLiveOverlay
-      ? trMonitor('monitor.state.liveSynced')
+      ? trMonitor(trackingPending ? 'monitor.state.trackingPending' : 'monitor.state.liveSynced')
       : liveRawReady && overlayAlignment.status === 'STALE_GEOMETRY_REVISION'
         ? trMonitor('monitor.state.refreshZones')
         : liveOverlayWithheldForLag
@@ -556,7 +582,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
                 ? 'text-amber-200'
                 : isLive
                   ? 'text-emerald-300'
-                  : isReplay || isLiveUnaligned
+                  : isReplay || isLiveUnaligned || trackingPending
                     ? 'text-amber-200'
                     : 'text-slate-300'
             }`}
@@ -565,7 +591,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
               className={`w-2 h-2 rounded-full ${
                 isLive
                   ? 'bg-emerald-400'
-                  : isReplay || isAiWorkPaused || isLiveUnaligned
+                  : isReplay || isAiWorkPaused || isLiveUnaligned || trackingPending
                     ? 'bg-amber-400'
                     : 'bg-slate-400'
               }`}
@@ -668,7 +694,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
             >
               {telemetry.failureKind === 'ACCESS_RESTRICTED'
                 ? trMonitor('monitor.state.accessRestricted')
-                : telemetry.failureKind === 'CAMERA_UNAVAILABLE'
+                : telemetry.failureKind === 'CAMERA_UNAVAILABLE' || usingLiveTransport
                   ? trMonitor('monitor.state.cameraUnavailable')
                   : trMonitor('monitor.state.aiUnavailable')}
             </span>
@@ -677,10 +703,21 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
                 ? trMonitor('monitor.state.accessRestrictedHint')
                 : bothUnavailable
                   ? t('ppe.wall.bothUnavailableHelp')
-                  : telemetry.failureKind === 'CAMERA_UNAVAILABLE'
-                    ? trMonitor('monitor.state.cameraUnavailableHint')
-                    : trMonitor('monitor.state.aiUnavailableHint')}
+                  : waitingForFreshLiveFrame
+                    ? trMonitor('focus.waitingFreshSource')
+                    : telemetry.failureKind === 'CAMERA_UNAVAILABLE' || usingLiveTransport
+                      ? trMonitor('monitor.state.cameraUnavailableHint')
+                      : trMonitor('monitor.state.aiUnavailableHint')}
             </p>
+            {liveStreamRequested &&
+              ((liveMedia.status === 'UNAVAILABLE' && liveMedia.errorStatus === 503) ||
+                waitingForFreshLiveFrame) &&
+              telemetry.failureKind !== 'ACCESS_RESTRICTED' &&
+              errorStatus !== 429 && (
+                <p role="status" className="max-w-xs text-xs text-sky-200">
+                  {trMonitor('monitor.liveRetry')}
+                </p>
+              )}
             {errorStatus === 429 && (
               <p role="status" aria-live="polite" className="text-xs text-slate-300">
                 {t('ppe.viewport.snapshotCooldown429')}
@@ -718,25 +755,32 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
                   : 'text-amber-300'
             }`}
           >
-            {telemetry.peopleState.kind === 'ACTIVE_COUNT'
-              ? t('ppe.wall.personDetectionsCount', { count: telemetry.peopleState.count })
-              : telemetry.peopleState.kind === 'ZERO_CLEAR_FRAME'
-                ? t('ppe.wall.noPersonDetectionsDisclaimer')
-                : telemetry.peopleState.kind === 'PAUSED'
-                  ? trMonitor('monitor.people.paused')
-                  : telemetry.peopleState.kind === 'RAW_SOURCE_NO_AI'
-                    ? showLocalFallback
-                      ? liveSourceUnavailable
-                        ? trMonitor('monitor.people.liveLocalNoAi')
-                        : trMonitor('monitor.people.liveLocalSeparateAi')
-                      : liveOverlayWithheldForLag
-                        ? trMonitor('monitor.people.liveOverlayLag', {
-                            lagMs: Math.max(1, Math.round(overlayAlignment.timeDeltaMs ?? 0)),
-                          })
-                        : trMonitor('monitor.people.liveAwaitingAi')
-                    : telemetry.peopleState.kind === 'CONNECTING'
-                      ? trMonitor('monitor.people.connecting')
-                      : trMonitor('monitor.people.unavailable')}
+            {preliminary && preview && (
+              <span className="text-slate-300">{trMonitor('monitor.people.latest')} · </span>
+            )}
+            {preliminary && !preview
+              ? trMonitor('monitor.people.analyzing')
+              : telemetry.peopleState.kind === 'ACTIVE_COUNT'
+                ? t('ppe.wall.personDetectionsCount', { count: telemetry.peopleState.count })
+                : telemetry.peopleState.kind === 'ZERO_CLEAR_FRAME'
+                  ? t('ppe.wall.noPersonDetectionsDisclaimer')
+                  : telemetry.peopleState.kind === 'PAUSED'
+                    ? trMonitor('monitor.people.paused')
+                    : telemetry.peopleState.kind === 'RAW_SOURCE_NO_AI'
+                      ? showLocalFallback
+                        ? liveSourceUnavailable
+                          ? trMonitor('monitor.people.liveLocalNoAi')
+                          : trMonitor('monitor.people.liveLocalSeparateAi')
+                        : overlayAlignment.status === 'STALE_GEOMETRY_REVISION'
+                          ? trMonitor('monitor.liveHint.refreshZones')
+                          : hasPositiveAiLag
+                            ? trMonitor('monitor.people.liveOverlayLag', {
+                                lagMs: Math.max(1, Math.round(overlayAlignment.timeDeltaMs ?? 0)),
+                              })
+                            : trMonitor('monitor.people.liveAwaitingAi')
+                      : telemetry.peopleState.kind === 'CONNECTING'
+                        ? trMonitor('monitor.people.connecting')
+                        : trMonitor('monitor.people.unavailable')}
           </span>
           {linkedZoneSummary && (
             <span
@@ -748,6 +792,14 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
             </span>
           )}
         </div>
+        {usingLiveTransport && liveRawReady && !showLocalFallback && liveOverlayWithheldForLag && (
+          <p
+            data-testid={`wall-overlay-recovery-hint-${camera.id}`}
+            className="min-w-0 text-xs leading-relaxed text-slate-300 break-words [overflow-wrap:anywhere]"
+          >
+            {trMonitor('monitor.liveHint.lagGrid')}
+          </p>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 pointer-events-auto">
           <details
