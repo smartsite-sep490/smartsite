@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
+  "releaseCommit": "9a011ef2e20ab3abade73eb52fa2fe0b92a1c557",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -615,7 +615,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
-      "sha256": "a8d432d69478cd70daaffdbcd50ded080d587691c35f8d909386882e0c1ba56e"
+      "sha256": "d4025ed827373ff4df474a20269683e50358a420deec6cf190640aaa83489cab"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-region-revisions.ts",
@@ -651,7 +651,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
-      "sha256": "24a8ef6274275ad3cca78ead1e4a42209b82b4c9e43d8002be192ad53aea8386"
+      "sha256": "bbc48f0b39be64c62d485bf5b59080ddce6b371bd37c7ebb45f50ef677cde100"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-worker-generations.ts",
@@ -2377,7 +2377,7 @@
     },
     {
       "path": "modules/cameras/camera-preview.service.js",
-      "sha256": "615969f82084c35199ddf24f1c4503b886b337cbad18754417488a1f95055871"
+      "sha256": "0fd732273afaf6d9a552f0fe2dbd5b87c4634fe1f4b1aaaa5fd4472465b43029"
     },
     {
       "path": "modules/cameras/camera-region-revisions.js",
@@ -2413,7 +2413,7 @@
     },
     {
       "path": "modules/cameras/camera-v2-pair-buffer.js",
-      "sha256": "c1a1def6ff8f22c77ee5b6c2cd6cedf2f6d2752e3403e64ea05af45f1878d84d"
+      "sha256": "9ff16689673cb368268bb43dc1aa554b25db317c093ac39d239e2022b595fe0c"
     },
     {
       "path": "modules/cameras/camera-worker-generations.js",
@@ -5069,11 +5069,11 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
-      "reviewer": "Engineering source diff and exact Linux inventory reproduction; independent human artifact review pending",
-      "sourcePackageReviewed": true,
+      "sourceCommit": "9a011ef2e20ab3abade73eb52fa2fe0b92a1c557",
+      "reviewer": "Local Windows candidate only. Independent artifact and Linux review pending.",
+      "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
-      "linuxRuntimeReproduced": true,
+      "linuxRuntimeReproduced": false,
       "humanArtifactApprovalRecorded": false,
       "epochActivationApproved": false,
       "cameraActivationApproved": false
@@ -5876,6 +5876,43 @@
       "epochActivationApproved": false,
       "cameraActivationApproved": false,
       "conditionalActivation": "Existing user authorization permits conditional continuation; require green CI, exact package qualification, backup, current epoch transition and post-rollout checks."
+    },
+    "m1PriorReleaseReview": {
+      "sourceCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
+      "reviewer": "Engineering source diff and exact Linux inventory reproduction; independent human artifact review pending",
+      "sourcePackageReviewed": true,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": true,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "m1CameraSourceReview": {
+      "sourceCommit": "9a011ef2e20ab3abade73eb52fa2fe0b92a1c557",
+      "baselineMain": "658c8f68547306b17ff326668fc56705863e8dc6",
+      "changes": [
+        {
+          "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
+          "before": "a8d432d69478cd70daaffdbcd50ded080d587691c35f8d909386882e0c1ba56e",
+          "after": "d4025ed827373ff4df474a20269683e50358a420deec6cf190640aaa83489cab"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
+          "before": "24a8ef6274275ad3cca78ead1e4a42209b82b4c9e43d8002be192ad53aea8386",
+          "after": "bbc48f0b39be64c62d485bf5b59080ddce6b371bd37c7ebb45f50ef677cde100"
+        },
+        {
+          "path": "modules/cameras/camera-preview.service.js",
+          "before": "615969f82084c35199ddf24f1c4503b886b337cbad18754417488a1f95055871",
+          "after": "0fd732273afaf6d9a552f0fe2dbd5b87c4634fe1f4b1aaaa5fd4472465b43029"
+        },
+        {
+          "path": "modules/cameras/camera-v2-pair-buffer.js",
+          "before": "c1a1def6ff8f22c77ee5b6c2cd6cedf2f6d2752e3403e64ea05af45f1878d84d",
+          "after": "9ff16689673cb368268bb43dc1aa554b25db317c093ac39d239e2022b595fe0c"
+        }
+      ],
+      "scope": "Camera preview freshness and authorized streaming. No authority writer body or contract pin edits. Review pending."
     }
   }
 }
