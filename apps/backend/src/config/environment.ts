@@ -327,6 +327,10 @@ export const backendEnvironmentSchema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((v) => v === 'true'),
+    SMARTSITE_AI_PHYSICAL_RECOVERY_BACKGROUND: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((v) => v === 'true'),
     SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED: z
       .enum(['true', 'false'])
       .default('false')

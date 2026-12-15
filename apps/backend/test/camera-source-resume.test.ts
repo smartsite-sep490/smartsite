@@ -260,3 +260,67 @@ test('request-driven EXITED recovery never overlaps legacy autonomous SOURCE_GAP
   assert.equal(queries, 0);
   assert.equal(requests, 0);
 });
+
+test('backgroundRecoveryTargetsWithOrigin resolves configured host origins while keeping backgroundRecoveryTargets shape and 128 cap', async () => {
+  const site1 = '11111111-1111-4111-8111-111111111111';
+  const site2 = '22222222-2222-4222-8222-222222222222';
+  const cam1 = '33333333-3333-4333-8333-333333333333';
+  const cam2 = '44444444-4444-4444-8444-444444444444';
+  const cam3 = '55555555-5555-4555-8555-555555555555';
+
+  let rows: Array<{ siteId: string; cameraId: string; hostId?: string }> = [
+    { siteId: site1, cameraId: cam1, hostId: 'edge-1' },
+    { siteId: site2, cameraId: cam2, hostId: 'edge-2' },
+    { siteId: site2, cameraId: cam3 },
+  ];
+  const config = new ConfigService<BackendEnvironment, true>({
+    SMARTSITE_AI_PHYSICAL_RECOVERY_BACKGROUND: true,
+    SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED: true,
+    SMARTSITE_AI_SOURCE_APPLY_ENABLED: true,
+    AI_TRACKED_FRAME_RUNTIME_ENABLED: true,
+    AI_TRACKED_FRAME_RUNTIME_POLICY: {
+      recovery: { intervalMs: 50, maxFramesPerCamera: 8 },
+    },
+    SMARTSITE_AI_SOURCE_HOSTS: JSON.stringify([
+      { id: 'edge-1', label: 'Edge 1', siteIds: [site1], origin: 'https://edge1.example.test' },
+      { id: 'edge-2', label: 'Edge 2', siteIds: ['*'], origin: 'https://edge2.example.test' },
+    ]),
+  });
+  const database = {
+    query: async () => rows,
+  } as unknown as DataSource;
+  const service = new CameraSourceService(
+    config,
+    {} as AuthService,
+    {} as CameraConfigurationService,
+    (async () => {
+      throw new Error('unexpected remote fetch');
+    }) as typeof fetch,
+    database,
+  );
+
+  assert.deepEqual(await service.backgroundRecoveryTargetsWithOrigin(), [
+    { siteId: site1, cameraId: cam1, origin: 'https://edge1.example.test' },
+    { siteId: site2, cameraId: cam2, origin: 'https://edge2.example.test' },
+    { siteId: site2, cameraId: cam3 },
+  ]);
+  assert.deepEqual(await service.backgroundRecoveryTargets(), [
+    { siteId: site1, cameraId: cam1 },
+    { siteId: site2, cameraId: cam2 },
+    { siteId: site2, cameraId: cam3 },
+  ]);
+
+  rows = Array.from({ length: 129 }, (_unused, index) => ({
+    siteId: site1,
+    cameraId: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    hostId: 'edge-1',
+  }));
+  await assert.rejects(
+    service.backgroundRecoveryTargetsWithOrigin(),
+    /Physical recovery scope exceeds capacity/,
+  );
+  await assert.rejects(
+    service.backgroundRecoveryTargets(),
+    /Physical recovery scope exceeds capacity/,
+  );
+});
