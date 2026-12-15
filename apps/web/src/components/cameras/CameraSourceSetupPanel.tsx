@@ -2,7 +2,9 @@ import { isValidRtspEndpoint } from './rtspEndpoint';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
+import { IconArrowRight, IconEye } from '../icons';
 import { CAMERA_BUTTON_STYLES, CAMERA_FIELD_STYLES } from './camera-dialog-styles';
 import {
   browserCameraUplinkClient,
@@ -34,12 +36,14 @@ export interface CameraSourceSetupProps {
   siteId: string;
   camera: {
     id: string;
+    siteId?: string;
     name: string;
     configurationVersion?: number;
     status?: 'ACTIVE' | 'INACTIVE';
   };
   setupKey: readonly unknown[];
   canWrite: boolean;
+  watchLiveHref?: string;
   onUnauthorized: () => void;
   onOpenRegions?: () => void;
   client?: CameraSourceClient;
@@ -47,6 +51,42 @@ export interface CameraSourceSetupProps {
   browserUplinkFrameEncoder?: BrowserCameraFrameEncoder;
   embedded?: boolean;
   resumeController?: CameraSourceResumeController;
+}
+
+function resolveScopedWatchLiveHref({
+  watchLiveHref,
+  siteId,
+  cameraId,
+  cameraSiteId,
+  isCameraInactive,
+  blockedByAuth,
+}: {
+  watchLiveHref?: string;
+  siteId: string;
+  cameraId: string;
+  cameraSiteId?: string;
+  isCameraInactive: boolean;
+  blockedByAuth: boolean;
+}): string | null {
+  if (
+    !watchLiveHref ||
+    isCameraInactive ||
+    blockedByAuth ||
+    !siteId.trim() ||
+    !cameraId.trim() ||
+    (cameraSiteId !== undefined && cameraSiteId !== siteId)
+  ) {
+    return null;
+  }
+  if (!watchLiveHref.startsWith('/ppe?') && !watchLiveHref.startsWith('/zones?')) {
+    return null;
+  }
+  const queryStart = watchLiveHref.indexOf('?');
+  const params = new URLSearchParams(watchLiveHref.slice(queryStart + 1));
+  if (params.get('siteId') !== siteId || params.get('cameraId') !== cameraId) {
+    return null;
+  }
+  return watchLiveHref;
 }
 
 function readNowMs(): number {
@@ -69,6 +109,7 @@ function SourceWorkspace({
   camera,
   setupKey,
   canWrite,
+  watchLiveHref,
   onUnauthorized,
   onOpenRegions,
   client = cameraSourceClient,
@@ -79,6 +120,7 @@ function SourceWorkspace({
 }: CameraSourceSetupProps) {
   const { t } = useTranslation(SAFETY_NAMESPACE),
     id = useId();
+  const inRouterContext = useInRouterContext();
   const [kind, setKind] = useState<CameraSourceKind | 'BROWSER'>('WEBCAM');
   const [userSelectedKind, setUserSelectedKind] = useState(false);
   const [device, setDevice] = useState(''),
@@ -505,7 +547,11 @@ function SourceWorkspace({
         setPassword('');
         setError('cameraSource.forbidden');
         if (status === 401) onUnauthorized();
-      } else setError(status === 409 ? 'cameraSource.busy' : 'cameraSource.error');
+      } else if (status === 409) setError('cameraSource.busy');
+      else if (status === 400 && draft.kind === 'RTSP') setError('cameraSource.rtspRejected');
+      else if (status === 504 && draft.kind === 'RTSP') setError('cameraSource.rtspTimeout');
+      else if (status === 503) setError('cameraSource.probeUnavailable');
+      else setError('cameraSource.error');
     } finally {
       if (operation.current.version === version) setPending(false);
     }
@@ -726,6 +772,58 @@ function SourceWorkspace({
     canWrite &&
     !applying.isSuccess,
   );
+
+  const safeWatchLiveHref = resolveScopedWatchLiveHref({
+    watchLiveHref,
+    siteId,
+    cameraId: camera.id,
+    cameraSiteId: camera.siteId,
+    isCameraInactive,
+    blockedByAuth: revoked || hostAccessDenied || browserUplinkAccessDenied,
+  });
+
+  const renderWatchLiveLink = (priority: 'primary' | 'secondary') => {
+    if (!safeWatchLiveHref) return null;
+    const className = `${
+      priority === 'primary' ? CAMERA_BUTTON_STYLES.primary : CAMERA_BUTTON_STYLES.secondary
+    } min-h-11 sm:min-h-9 gap-1.5 w-full sm:w-auto`;
+    const content = (
+      <>
+        <IconEye className="h-4 w-4 shrink-0" />
+        <span>{t('cameraSource.watchLive')}</span>
+        <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
+      </>
+    );
+    return inRouterContext ? (
+      <Link data-testid="camera-source-watch-live" className={className} to={safeWatchLiveHref}>
+        {content}
+      </Link>
+    ) : (
+      <a data-testid="camera-source-watch-live" className={className} href={safeWatchLiveHref}>
+        {content}
+      </a>
+    );
+  };
+
+  const showBoundPhysicalWatchBanner = Boolean(
+    browserUplinkUnavailableReason === 'PHYSICAL_SOURCE_BOUND' &&
+    effectiveKind !== 'BROWSER' &&
+    !applying.isSuccess &&
+    safeWatchLiveHref,
+  );
+
+  const boundWatchBanner = showBoundPhysicalWatchBanner ? (
+    <div
+      role="status"
+      data-testid="camera-source-connected-watch"
+      className="flex flex-col gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/75 px-3.5 py-2.5 text-xs sm:text-sm text-emerald-950 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+    >
+      <p className="min-w-0 flex-1 leading-relaxed">{t('cameraSource.connectedWatchBody')}</p>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {renderWatchLiveLink(hasLiveApplyCta ? 'secondary' : 'primary')}
+      </div>
+    </div>
+  ) : null;
 
   const openConnectionDetailsAndFocus = () => {
     if (detailsRef.current) {
@@ -1314,7 +1412,8 @@ function SourceWorkspace({
                     )}
                   </p>
                   {browserUplinkUnavailableReason === 'PHYSICAL_SOURCE_BOUND' && (
-                    <div className="pt-0.5">
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {!applying.isSuccess && renderWatchLiveLink('primary')}
                       <button
                         type="button"
                         data-testid="camera-source-view-physical-btn"
@@ -1368,6 +1467,7 @@ function SourceWorkspace({
             ) : !hasUsableHost ? (
               <>
                 {physicalHostPrerequisite}
+                {boundWatchBanner}
                 {effectiveKind === 'RTSP' && rtspFormSection}
               </>
             ) : (
@@ -1411,6 +1511,7 @@ function SourceWorkspace({
                       {t('cameraSource.unsupported')}
                     </p>
                   )}
+                {boundWatchBanner}
                 {effectiveKind === 'RTSP'
                   ? rtspFormSection
                   : supported && (
@@ -1752,18 +1853,27 @@ function SourceWorkspace({
         {applying.isSuccess && (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 text-sm font-medium text-emerald-950"
+            className="flex flex-col gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 text-sm font-medium text-emerald-950 sm:flex-row sm:items-center sm:justify-between"
           >
             <p className="min-w-0 flex-1 leading-relaxed">{t('cameraSource.running')}</p>
-            {onOpenRegions && (
-              <button
-                type="button"
-                data-testid="camera-source-next-regions"
-                className={CAMERA_BUTTON_STYLES.primary}
-                onClick={onOpenRegions}
-              >
-                {t('cameraSource.nextConfigureRegions')}
-              </button>
+            {(safeWatchLiveHref || onOpenRegions) && (
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {renderWatchLiveLink('primary')}
+                {onOpenRegions && (
+                  <button
+                    type="button"
+                    data-testid="camera-source-next-regions"
+                    className={`${
+                      safeWatchLiveHref
+                        ? CAMERA_BUTTON_STYLES.secondary
+                        : CAMERA_BUTTON_STYLES.primary
+                    } min-h-11 sm:min-h-9 w-full sm:w-auto`}
+                    onClick={onOpenRegions}
+                  >
+                    {t('cameraSource.nextConfigureRegions')}
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}

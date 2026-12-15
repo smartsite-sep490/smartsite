@@ -1,5 +1,5 @@
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -20,6 +20,7 @@ import type { CameraResponse } from '@smartsite/contracts/management';
 import { PPE_FAMILY_CATALOG } from '@smartsite/contracts/ppe-items';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { CAMERA_BUTTON_STYLES, CAMERA_FIELD_STYLES } from './camera-dialog-styles';
+import { CameraDiscardBanner } from './CameraDialogPrimitives';
 import {
   CameraDefaultImpactCard,
   CameraDefaultSummaryCard,
@@ -80,6 +81,7 @@ export interface CameraPpeContext {
   siteId: string;
   setupKey: readonly unknown[];
   onUnauthorized: () => void;
+  onPolicySaved?: (cameraId: string) => void;
 }
 
 const empty: PpePolicyDraft = { mode: '' };
@@ -113,7 +115,9 @@ export function PolicyFields({
   readOnly = false,
   scopeKey,
   allowMask = false,
+  focusTarget,
 }: {
+  focusTarget?: React.Ref<HTMLFieldSetElement>;
   value: PpePolicyDraft;
   onChange: (draft: PpePolicyDraft) => void;
   allowInherit: boolean;
@@ -172,14 +176,16 @@ export function PolicyFields({
 
   return (
     <fieldset
+      ref={focusTarget}
+      tabIndex={focusTarget ? -1 : undefined}
       aria-describedby={activeFieldsetErrorId}
-      className="grid gap-2.5 rounded-xl border border-slate-200 bg-white p-3 min-w-0"
+      className="grid scroll-mt-28 gap-2.5 rounded-xl border border-slate-200 bg-white p-3 min-w-0 focus:outline-2 focus:outline-offset-2 focus:outline-slate-900"
     >
       <legend className="px-1 text-xs font-semibold text-slate-600">{label}</legend>
       <label className="grid gap-1 text-xs font-semibold text-slate-700">
         <span>{t('cameraPpe.mode')}</span>
         <SmartNativeSelect
-          className={CAMERA_FIELD_STYLES.input}
+          className={`${CAMERA_FIELD_STYLES.input} h-auto min-h-11 sm:min-h-10`}
           value={value.mode}
           onChange={(event) => {
             const nextMode = event.target.value;
@@ -219,9 +225,10 @@ export function PolicyFields({
             role="group"
             aria-label={t('cameraPpe.requiredItemsGroup')}
             aria-describedby={explicitGroupDescribedBy}
-            className="flex flex-wrap gap-1.5 min-w-0"
+            className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2 sm:flex sm:flex-wrap min-w-0"
           >
             {selectableCatalog.map(({ item }) => {
+              const isChecked = value.requiredPpe?.includes(item) ?? false;
               const itemDescribedBy = [
                 readinessGuidanceId,
                 isExplicitEmpty ? explicitErrorId : null,
@@ -229,29 +236,33 @@ export function PolicyFields({
                 .filter(Boolean)
                 .join(' ');
               return (
-                <div
+                <label
                   key={item}
-                  className="inline-flex min-h-8 flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/40 px-2.5 py-1 min-w-0"
+                  className={`inline-flex min-h-11 sm:min-h-9 w-full sm:w-auto items-center gap-2 rounded-lg border px-3 py-2 sm:py-1.5 text-sm font-medium cursor-pointer transition-colors min-w-0 ${
+                    isChecked
+                      ? 'border-slate-900 bg-slate-900/[0.05] text-slate-950'
+                      : 'border-slate-200 bg-slate-50/50 text-slate-800 hover:border-slate-300 hover:bg-slate-50'
+                  }`}
                 >
-                  <label className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-slate-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 rounded border-slate-300"
-                      checked={value.requiredPpe?.includes(item) ?? false}
-                      aria-invalid={isExplicitEmpty ? 'true' : undefined}
-                      aria-describedby={itemDescribedBy}
-                      onChange={(event) =>
-                        onChange({
-                          mode: 'EXPLICIT',
-                          requiredPpe: event.target.checked
-                            ? [...(value.requiredPpe ?? []), item]
-                            : (value.requiredPpe ?? []).filter((entry) => entry !== item),
-                        })
-                      }
-                    />
-                    <span>{t(PPE_ITEM_LABEL_KEY[item])}</span>
-                  </label>
-                </div>
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 shrink-0 rounded border-slate-300 accent-slate-900"
+                    checked={isChecked}
+                    aria-invalid={isExplicitEmpty ? 'true' : undefined}
+                    aria-describedby={itemDescribedBy}
+                    onChange={(event) =>
+                      onChange({
+                        mode: 'EXPLICIT',
+                        requiredPpe: event.target.checked
+                          ? [...(value.requiredPpe ?? []), item]
+                          : (value.requiredPpe ?? []).filter((entry) => entry !== item),
+                      })
+                    }
+                  />
+                  <span className="min-w-0 break-words leading-snug">
+                    {t(PPE_ITEM_LABEL_KEY[item])}
+                  </span>
+                </label>
               );
             })}
           </div>
@@ -276,7 +287,7 @@ export function PolicyFields({
               data-testid="ppe-catalog-not-selectable"
               className="group min-w-0 rounded-lg border border-dashed border-slate-300 bg-slate-50/70 px-3 py-2 text-xs text-slate-600"
             >
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium text-slate-700 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
+              <summary className="flex min-h-10 sm:min-h-7 cursor-pointer list-none items-center justify-between gap-2 py-0.5 font-medium text-slate-700 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
                 <span className="min-w-0 break-words">
                   {t('cameraPpe.catalogUnsupportedSummary', {
                     unsupportedCount: nonSelectableCatalog.length,
@@ -341,7 +352,7 @@ export function PolicyFields({
           <label className="grid gap-1 text-sm font-medium text-slate-800">
             <span>{t('cameraPpe.reason')}</span>
             <input
-              className={CAMERA_FIELD_STYLES.input}
+              className={`${CAMERA_FIELD_STYLES.input} min-h-11 sm:min-h-10`}
               value={value.reason ?? ''}
               maxLength={500}
               aria-invalid={disabledValidationKey ? 'true' : undefined}
@@ -364,7 +375,15 @@ export function PolicyFields({
   );
 }
 
+export type PolicyDraftState = {
+  dirty: boolean;
+  saving: boolean;
+  hasError?: boolean;
+  scopeKey?: string;
+};
+
 export function CameraPpePolicyPanel({
+  onDraftStateChange,
   context,
   cameraId,
   canWrite,
@@ -383,6 +402,7 @@ export function CameraPpePolicyPanel({
   camera?: CameraResponse;
   statusContext?: CameraApplicationStatusContext;
   expandSignal?: number;
+  onDraftStateChange?: (state: PolicyDraftState) => void;
   defaultOpen?: boolean;
   embeddedInTab?: boolean;
   onOpenChange?: (isOpen: boolean) => void;
@@ -390,8 +410,73 @@ export function CameraPpePolicyPanel({
   onOpenApply?: () => void;
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
-  const [manualOpen, setManualOpen] = useState(defaultOpen);
-  const [dismissedSignal, setDismissedSignal] = useState(0);
+  const panelScopeKey = `${context.siteId}:${cameraId}`;
+  const [panelState, setPanelState] = useState<{
+    scope: string;
+    manualOpen: boolean;
+    editor: PolicyDraftState;
+    confirmClose: boolean;
+    dismissedSignal: number;
+  }>(() => ({
+    scope: panelScopeKey,
+    manualOpen: defaultOpen,
+    editor: { dirty: false, saving: false, hasError: false, scopeKey: panelScopeKey },
+    confirmClose: false,
+    dismissedSignal: 0,
+  }));
+  const scopedPanel =
+    panelState.scope === panelScopeKey
+      ? panelState
+      : {
+          scope: panelScopeKey,
+          manualOpen: defaultOpen,
+          editor: { dirty: false, saving: false, hasError: false, scopeKey: panelScopeKey },
+          confirmClose: false,
+          dismissedSignal: 0,
+        };
+  const { manualOpen, editor, confirmClose, dismissedSignal } = scopedPanel;
+  const handleEditorStateChange = useCallback(
+    (nextEditor: PolicyDraftState) => {
+      setPanelState((prev) => {
+        const base =
+          prev.scope === panelScopeKey
+            ? prev
+            : {
+                scope: panelScopeKey,
+                manualOpen: defaultOpen,
+                editor: { dirty: false, saving: false, hasError: false, scopeKey: panelScopeKey },
+                confirmClose: false,
+                dismissedSignal: 0,
+              };
+        if (
+          prev.scope === panelScopeKey &&
+          base.editor.dirty === nextEditor.dirty &&
+          base.editor.saving === nextEditor.saving &&
+          Boolean(base.editor.hasError) === Boolean(nextEditor.hasError)
+        ) {
+          return prev;
+        }
+        return {
+          ...base,
+          editor: { ...nextEditor, scopeKey: panelScopeKey },
+        };
+      });
+    },
+    [panelScopeKey, defaultOpen],
+  );
+  useLayoutEffect(() => {
+    onDraftStateChange?.({ ...editor, scopeKey: panelScopeKey });
+  }, [editor, panelScopeKey, onDraftStateChange]);
+  useLayoutEffect(
+    () => () =>
+      onDraftStateChange?.({
+        dirty: false,
+        saving: false,
+        hasError: false,
+        scopeKey: panelScopeKey,
+      }),
+    [panelScopeKey, onDraftStateChange],
+  );
   const sectionRef = useRef<HTMLElement>(null);
   const open = manualOpen || (expandSignal > 0 && expandSignal !== dismissedSignal);
 
@@ -401,13 +486,26 @@ export function CameraPpePolicyPanel({
     }
   }, [expandSignal, dismissedSignal]);
 
+  const closeEditor = () => {
+    setPanelState({
+      scope: panelScopeKey,
+      manualOpen: false,
+      editor: { dirty: false, saving: false, hasError: false, scopeKey: panelScopeKey },
+      confirmClose: false,
+      dismissedSignal: expandSignal,
+    });
+    onOpenChange?.(false);
+  };
   const toggleOpen = () => {
     if (open) {
-      setManualOpen(false);
-      setDismissedSignal(expandSignal);
-      onOpenChange?.(false);
+      if (editor.saving) return;
+      if (editor.dirty) {
+        setPanelState({ ...scopedPanel, confirmClose: true });
+      } else {
+        closeEditor();
+      }
     } else {
-      setManualOpen(true);
+      setPanelState({ ...scopedPanel, manualOpen: true });
       onOpenChange?.(true);
     }
   };
@@ -428,7 +526,8 @@ export function CameraPpePolicyPanel({
           <button
             type="button"
             aria-expanded={open}
-            className="inline-flex min-h-9 items-center gap-2 rounded-lg text-left text-base font-bold tracking-tight text-slate-950 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer"
+            disabled={editor.saving}
+            className="inline-flex min-h-11 sm:min-h-9 items-center gap-2 rounded-lg text-left text-base font-bold tracking-tight text-slate-950 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer"
             onClick={toggleOpen}
           >
             <span>{t('cameraPpe.title')}</span>
@@ -441,14 +540,24 @@ export function CameraPpePolicyPanel({
           )}
         </div>
       </div>
+      {open && confirmClose && editor.dirty && (
+        <CameraDiscardBanner
+          disabled={editor.saving}
+          onKeepEditing={() => setPanelState({ ...scopedPanel, confirmClose: false })}
+          onDiscardChanges={closeEditor}
+        />
+      )}
       {open && (
         <PolicyEditor
+          onDraftStateChange={handleEditorStateChange}
+          key={JSON.stringify([context.siteId, cameraId, canWrite])}
           context={context}
           cameraId={cameraId}
           canWrite={canWrite}
           camera={camera}
           statusContext={statusContext}
           embeddedInTab={embeddedInTab}
+          returnFocusSignal={open ? expandSignal : 0}
           onOpenReference={onOpenReference}
           onOpenApply={onOpenApply}
         />
@@ -458,21 +567,25 @@ export function CameraPpePolicyPanel({
 }
 
 function PolicyEditor({
+  onDraftStateChange,
   context,
   cameraId,
   canWrite,
   camera: cameraRecord,
   statusContext,
   embeddedInTab = false,
+  returnFocusSignal = 0,
   onOpenReference,
   onOpenApply,
 }: {
+  onDraftStateChange: (state: PolicyDraftState) => void;
   context: CameraPpeContext;
   cameraId: string;
   canWrite: boolean;
   camera?: CameraResponse;
   statusContext?: CameraApplicationStatusContext;
   embeddedInTab?: boolean;
+  returnFocusSignal?: number;
   onOpenReference?: (trigger: HTMLButtonElement) => void;
   onOpenApply?: () => void;
 }) {
@@ -480,8 +593,8 @@ function PolicyEditor({
   const cache = useQueryClient();
   const { client, token, siteId } = context;
   const key = useMemo(
-    () => [...context.setupKey, 'ppe-policy', cameraId],
-    [context.setupKey, cameraId],
+    () => [...context.setupKey, 'ppe-policy', siteId, cameraId],
+    [context.setupKey, siteId, cameraId],
   );
   const args = [token, siteId, cameraId] as const;
   const expanded = Boolean(
@@ -492,14 +605,67 @@ function PolicyEditor({
     client.activateRegionWithPpePolicyV21,
   );
   const [regionId, setRegionId] = useState('');
-  const [draft, setDraft] = useState<PpePolicyDraft>();
+  const [cameraDraft, setCameraDraft] = useState<PpePolicyDraft>();
+  // Anchor each editable scope to the version the operator actually saw.
+  const [draftVersions, setDraftVersions] = useState<Record<string, number>>({});
   const [bindings, setBindings] = useState<Record<string, PpePolicyDraft>>({});
+  const draft = regionId ? bindings[regionId] : cameraDraft;
+  const otherDraftCount = Object.keys(bindings).filter((id) => id !== regionId).length;
+  const firstIncomplete = useRef<HTMLFieldSetElement>(null);
+  const saveButtonRef = useRef<HTMLButtonElement>(null);
+  const saveErrorAlertRef = useRef<HTMLDivElement>(null);
+  const reviewAlertRef = useRef<HTMLDivElement>(null);
+  const denialAlertRef = useRef<HTMLDivElement>(null);
+  const restoreFocusAfterReviewRef = useRef(false);
+  const saveErrorSeqRef = useRef(0);
+  const [saveErrorFocus, setSaveErrorFocus] = useState<{
+    seq: number;
+    kind: 'mutation' | 'conflict' | 'denial';
+  } | null>(null);
+  const lastFocusedSaveErrorRef = useRef<{
+    seq: number;
+    target: 'denial' | 'review' | 'mutation';
+  } | null>(null);
+  const prevReturnFocusSignalRef = useRef(returnFocusSignal);
+  const saveHintId = useId();
+  const reviewAlertId = useId();
+  const saveErrorId = useId();
+  const queueSaveErrorFocus = (kind: 'mutation' | 'conflict' | 'denial') => {
+    saveErrorSeqRef.current += 1;
+    setSaveErrorFocus({ seq: saveErrorSeqRef.current, kind });
+  };
+  const focusErrorRegion = (element: HTMLElement | null) => {
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    element.scrollIntoView?.({ block: 'nearest' });
+  };
+  const clearDraft = ({ regionId, initial }: { regionId: string; initial: boolean }) => {
+    setDraftVersions((prev) => {
+      if (initial) return {};
+      const remaining = { ...prev };
+      delete remaining[regionId];
+      return remaining;
+    });
+    if (!regionId) setCameraDraft(undefined);
+    if (initial) setBindings({});
+    else if (regionId)
+      setBindings((prev) => {
+        const next = { ...prev };
+        delete next[regionId];
+        return next;
+      });
+  };
   const [receipt, setReceipt] = useState<number>();
   const [latchedDenial, setLatchedDenial] = useState<{
     scope: string;
     status: 401 | 403 | 404;
   } | null>(null);
-  const selectRef = useRef<HTMLSelectElement>(null);
+  const editorHeading = useRef<HTMLHeadingElement>(null);
+  const scopeHintId = useId();
+  const focusEditor = () => {
+    editorHeading.current?.focus({ preventScroll: true });
+    editorHeading.current?.scrollIntoView?.({ block: 'start' });
+  };
   const submittingRef = useRef(false);
   const currentZoneScope = `${siteId.trim().toLowerCase()}::${cameraId.trim().toLowerCase()}::${token}`;
   const activeZoneScopeRef = useRef(currentZoneScope);
@@ -551,6 +717,7 @@ function PolicyEditor({
   useLayoutEffect(() => {
     activeZoneScopeRef.current = currentZoneScope;
     submittingRef.current = false;
+    lastFocusedSaveErrorRef.current = null;
     return () => {
       activeZoneScopeRef.current = '';
       submittingRef.current = false;
@@ -829,18 +996,9 @@ function PolicyEditor({
     onSuccess: async (result) => {
       const lastSubmit = submittedModeRef.current;
       if (activeZoneScopeRef.current !== lastSubmit.scope) return;
+      setSaveErrorFocus(null);
       setReceipt(result.configurationVersion);
-      setDraft(undefined);
-      if (lastSubmit.initial) {
-        setBindings({});
-      } else if (lastSubmit.regionId) {
-        setBindings((prev) => {
-          if (!Object.hasOwn(prev, lastSubmit.regionId)) return prev;
-          const next = { ...prev };
-          delete next[lastSubmit.regionId];
-          return next;
-        });
-      }
+      clearDraft(lastSubmit);
       setAttempt(undefined);
       // setupKey already includes the nested policy queries. Refetching key
       // afterward restarts their loading state after the first refresh settles.
@@ -851,6 +1009,7 @@ function PolicyEditor({
       ) {
         await cache.invalidateQueries({ queryKey: statusContext.setupKey });
       }
+      context.onPolicySaved?.(cameraId);
     },
     onError: (error) => {
       if (activeZoneScopeRef.current !== submittedModeRef.current.scope) return;
@@ -859,10 +1018,14 @@ function PolicyEditor({
       if (hardStatus !== null) {
         setAttempt(undefined);
         setReceipt(undefined);
+        if (hardStatus === 403 || hardStatus === 404) {
+          queueSaveErrorFocus('denial');
+        }
         setLatchedDenial({ scope: currentZoneScope, status: hardStatus });
         return;
       }
       if (error instanceof ApiError && error.status === 409) {
+        queueSaveErrorFocus('conflict');
         setAttempt(undefined);
         void cache.invalidateQueries({ queryKey: context.setupKey });
         if (
@@ -871,35 +1034,52 @@ function PolicyEditor({
         ) {
           void cache.invalidateQueries({ queryKey: statusContext.setupKey });
         }
+        return;
       }
+      queueSaveErrorFocus('mutation');
     },
   });
 
   const [attempt, setAttempt] = useState<() => ReturnType<typeof submit>>();
+  const rememberVersion = (scope = regionId) => {
+    if (!saved) return;
+    setDraftVersions((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      if (next[scope] === undefined) {
+        next[scope] = saved.configurationVersion;
+        changed = true;
+      }
+      if (initial && scope !== '' && next[''] === undefined) {
+        next[''] = saved.configurationVersion;
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+  };
   const changeDraft = (next: PpePolicyDraft) => {
-    setDraft(next);
-    if (regionId) {
-      setBindings((prev) => (Object.hasOwn(prev, regionId) ? { ...prev, [regionId]: next } : prev));
-    }
+    rememberVersion();
+    if (regionId) setBindings((prev) => ({ ...prev, [regionId]: next }));
+    else setCameraDraft(next);
     setAttempt(undefined);
     setReceipt(undefined);
+    setSaveErrorFocus(null);
     mutation.reset();
   };
   const selectTarget = (nextRegionId: string) => {
-    const nextBindings =
-      regionId && draft !== undefined ? { ...bindings, [regionId]: draft } : bindings;
-    if (nextBindings !== bindings) {
-      setBindings(nextBindings);
-    }
+    if (initial || mutation.isPending || nextRegionId === regionId) return;
+    restoreFocusAfterReviewRef.current = false;
     setRegionId(nextRegionId);
-    setDraft(nextRegionId ? nextBindings[nextRegionId] : undefined);
     setAttempt(undefined);
     setReceipt(undefined);
+    setSaveErrorFocus(null);
     mutation.reset();
   };
 
   const freshHardDenialStatus =
-    readHardDenialStatus(camera.error) ?? readHardDenialStatus(regions.error);
+    readHardDenialStatus(camera.error) ??
+    readHardDenialStatus(regions.error) ??
+    (regionId ? readHardDenialStatus(selectedRegionQuery?.error) : null);
   if (freshHardDenialStatus !== null && !isScopeDenied) {
     setLatchedDenial({ scope: currentZoneScope, status: freshHardDenialStatus });
   }
@@ -971,6 +1151,133 @@ function PolicyEditor({
   });
 
   const initialCameraDraftPolicy = initial ? parseCameraPpePolicy(policy) : cameraPolicyParsed;
+  const missingRegion =
+    initial && policy ? active.find((_, index) => !choices[index]?.policy) : undefined;
+  const incompleteScope = !policy ? selected : missingRegion;
+  const incompleteLabel = incompleteScope
+    ? formatScopedRegionLabel(incompleteScope, regionIndexById.get(incompleteScope.id) ?? 1)
+    : t('cameraPpe.camera');
+  const needsInput = !policy || Boolean(missingRegion);
+  // Mask adoption republishes every active policy. A newer camera revision
+  // cannot protect an older region snapshot from being written back.
+  const refreshingUpgrade =
+    upgrading &&
+    (camera.isFetching ||
+      regions.isFetching ||
+      active.some((row) => regionQueryById.get(row.id)?.isFetching));
+  const inconsistentUpgrade =
+    upgrading &&
+    active.some((row) => {
+      const query = regionQueryById.get(row.id);
+      return (
+        !query?.isSuccess || query.data.configurationVersion !== camera.data?.configurationVersion
+      );
+    });
+  const upgradeBlocked =
+    refreshingUpgrade ||
+    inconsistentUpgrade ||
+    (upgrading && upgradeBindings.some((choice) => !choice.policy));
+  const dirtyScope = draft !== undefined || (initial && Object.keys(bindings).length > 0);
+  const draftVersion = draftVersions[regionId];
+  // An uncertain retry must replay the exact original command, even after refetch.
+  const needsReview =
+    dirtyScope &&
+    !attempt &&
+    draftVersion !== undefined &&
+    saved !== undefined &&
+    draftVersion !== saved.configurationVersion;
+  useEffect(() => {
+    if (!restoreFocusAfterReviewRef.current || needsReview) return;
+    restoreFocusAfterReviewRef.current = false;
+    if (saveButtonRef.current && !saveButtonRef.current.disabled) {
+      saveButtonRef.current.focus();
+    } else {
+      editorHeading.current?.focus({ preventScroll: true });
+    }
+  }, [needsReview]);
+  const versionConflict = mutation.error instanceof ApiError && mutation.error.status === 409;
+  const referenceRequired =
+    canWrite &&
+    onOpenReference &&
+    (applicationStatus.verifiedPayload?.status.viewValidity === 'UNAVAILABLE' ||
+      applicationStatus.verifiedPayload?.status.viewValidity === 'NEEDS_REVALIDATION');
+  // Once the newer policy is visible, review replaces a redundant reload prompt.
+  const showMutationError =
+    mutation.isError &&
+    activeDenialStatus === null &&
+    !(versionConflict && needsReview && !referenceRequired && ready && !failed);
+  useEffect(() => {
+    if (!saveErrorFocus || mutation.isPending) return;
+    let target: 'denial' | 'review' | 'mutation' | null = null;
+    let element: HTMLElement | null = null;
+    if (
+      saveErrorFocus.kind === 'denial' &&
+      (activeDenialStatus === 403 || activeDenialStatus === 404)
+    ) {
+      target = 'denial';
+      element = denialAlertRef.current;
+    } else if (showMutationError) {
+      target = 'mutation';
+      element = saveErrorAlertRef.current;
+    } else if (saveErrorFocus.kind === 'conflict' && needsReview && saved) {
+      target = 'review';
+      element = reviewAlertRef.current;
+    }
+    if (!target || !element) return;
+    const prev = lastFocusedSaveErrorRef.current;
+    if (prev && prev.seq === saveErrorFocus.seq && prev.target === target) return;
+    lastFocusedSaveErrorRef.current = { seq: saveErrorFocus.seq, target };
+    focusErrorRegion(element);
+  }, [
+    saveErrorFocus,
+    mutation.isPending,
+    activeDenialStatus,
+    showMutationError,
+    needsReview,
+    saved,
+  ]);
+  useEffect(() => {
+    const prev = prevReturnFocusSignalRef.current;
+    prevReturnFocusSignalRef.current = returnFocusSignal;
+    if (returnFocusSignal <= 0 || returnFocusSignal === prev || mutation.isPending) return;
+    let element: HTMLElement | null = null;
+    if (activeDenialStatus === 403 || activeDenialStatus === 404) {
+      element = denialAlertRef.current;
+    } else if (showMutationError) {
+      element = saveErrorAlertRef.current;
+    } else if (needsReview && saved) {
+      element = reviewAlertRef.current;
+    }
+    if (element) focusErrorRegion(element);
+  }, [
+    returnFocusSignal,
+    mutation.isPending,
+    activeDenialStatus,
+    showMutationError,
+    needsReview,
+    saved,
+  ]);
+  const saveButtonDescribedBy = [
+    needsReview && saved
+      ? reviewAlertId
+      : needsInput || upgradeBlocked
+        ? saveHintId
+        : saveHintId + '-target',
+    showMutationError ? saveErrorId : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const hasDraft = canWrite && (cameraDraft !== undefined || Object.keys(bindings).length > 0);
+  const hasActiveSaveError = Boolean(
+    showMutationError || activeDenialStatus === 403 || activeDenialStatus === 404,
+  );
+  useLayoutEffect(() => {
+    onDraftStateChange({
+      dirty: hasDraft,
+      saving: mutation.isPending,
+      hasError: hasActiveSaveError,
+    });
+  }, [hasDraft, mutation.isPending, hasActiveSaveError, onDraftStateChange]);
   const editingCameraDraftPolicy =
     !initial && !regionId
       ? (parseCameraPpePolicy(policy) ?? cameraPolicyParsed)
@@ -979,12 +1286,63 @@ function PolicyEditor({
     !initial && regionId && value.mode
       ? resolveDraftEffectivePreview(cameraPolicyParsed, policy)
       : null;
+  const selectedScopeLabel = selected
+    ? formatScopedRegionLabel(selected, regionIndexById.get(selected.id) ?? 1)
+    : regionId
+      ? t('cameraPpe.region')
+      : t('cameraPpe.camera');
+  const editingScopeKind: 'initial' | 'region' | 'camera' = initial
+    ? 'initial'
+    : regionId
+      ? 'region'
+      : 'camera';
+  const inheritingRegionCount = initial
+    ? active.filter((row) => bindings[row.id]?.mode === 'INHERIT').length
+    : regionOverviewItems.filter((item) => item.saved?.policy?.mode === 'INHERIT').length;
+  const saveTargetText = initial
+    ? active.length > 0
+      ? t('cameraPpe.saveTargetInitial', { count: active.length })
+      : t('cameraPpe.saveTargetInitialCameraOnly')
+    : regionId
+      ? !selected?.isActive
+        ? t('cameraPpe.saveTargetActivateRegion', { scope: selectedScopeLabel })
+        : dirtyScope
+          ? t('cameraPpe.saveTargetRegionDraft', { scope: selectedScopeLabel })
+          : t('cameraPpe.saveTargetRegionClean', { scope: selectedScopeLabel })
+      : dirtyScope
+        ? t('cameraPpe.saveTargetCameraDraft')
+        : t('cameraPpe.saveTargetCameraClean');
   const denialCopyKey: CameraPpeCopyKey =
     activeDenialStatus === 403
       ? 'cameraPpe.failed403'
       : activeDenialStatus === 404
         ? 'cameraPpe.failed404'
         : 'cameraPpe.error';
+  const canSubmitSave = Boolean(
+    canWrite &&
+    saved &&
+    !needsReview &&
+    !mutation.isPending &&
+    !needsInput &&
+    !upgradeBlocked &&
+    (!regionId || Boolean(selected)),
+  );
+  const mutationErrorStatus = readHttpStatus(mutation.error);
+  const canRetrySaveInErrorAlert = Boolean(
+    canSubmitSave && !versionConflict && mutationErrorStatus !== 400 && mutationErrorStatus !== 422,
+  );
+  const handleSavePolicy = () => {
+    if (!canSubmitSave || !saved || submittingRef.current) return;
+    submittingRef.current = true;
+    submittedModeRef.current = { initial, regionId, scope: currentZoneScope };
+    const payload = {
+      commandId: crypto.randomUUID(),
+      expectedConfigurationVersion: saved.configurationVersion,
+    };
+    const send = attempt ?? (() => submit(payload));
+    setAttempt(() => send);
+    mutation.mutate(send);
+  };
 
   return (
     <div
@@ -994,15 +1352,19 @@ function PolicyEditor({
     >
       {activeDenialStatus !== null ? (
         <div
+          ref={denialAlertRef}
+          tabIndex={-1}
           role="alert"
-          className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-900 flex flex-wrap items-center justify-between gap-2"
+          data-testid="camera-ppe-denial-error"
+          className="scroll-mt-28 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-900 flex flex-wrap items-center justify-between gap-2 focus:outline-2 focus:outline-offset-2 focus:outline-slate-900"
         >
           <span>{t(denialCopyKey)}</span>
           {activeDenialStatus !== 401 && (
             <button
               type="button"
-              className={CAMERA_BUTTON_STYLES.compactSecondary}
+              className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
               onClick={() => {
+                setSaveErrorFocus(null);
                 mutation.reset();
                 setLatchedDenial(null);
               }}
@@ -1016,10 +1378,13 @@ function PolicyEditor({
           role="alert"
           className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-900 flex flex-wrap items-center gap-2"
         >
-          <span>{t('cameraPpe.error')}</span>
+          <span>
+            {t('cameraPpe.error')}
+            {hasDraft ? ` ${t('cameraPpe.draftPreservedHint')}` : ''}
+          </span>
           <button
             type="button"
-            className={CAMERA_BUTTON_STYLES.compactSecondary}
+            className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
             onClick={() => void cache.invalidateQueries({ queryKey: key })}
           >
             {t('cameraPpe.retry')}
@@ -1088,7 +1453,7 @@ function PolicyEditor({
               {canWrite && onOpenReference && (
                 <button
                   type="button"
-                  className={CAMERA_BUTTON_STYLES.compactSecondary}
+                  className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
                   onClick={(event) => onOpenReference(event.currentTarget)}
                 >
                   {t('cameraPpe.openReference')}
@@ -1097,17 +1462,28 @@ function PolicyEditor({
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,0.9fr)_minmax(21rem,1.1fr)] items-start">
-            <div className="space-y-3 min-w-0">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,0.92fr)_minmax(22rem,1.08fr)] items-start">
+            <div
+              data-testid="camera-ppe-saved-overview"
+              className="rounded-xl border border-slate-200 bg-slate-50/40 p-3 space-y-3 min-w-0"
+            >
+              <div className="space-y-0.5">
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                  {t('cameraPpe.savedOverviewHeading')}
+                </h4>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {t('cameraPpe.savedOverviewHint')}
+                </p>
+              </div>
               {camera.data && (
                 <CameraDefaultSummaryCard
                   cameraSaved={camera.data}
                   cameraPolicy={cameraPolicyParsed}
-                  canEdit={canWrite}
+                  canEdit={canWrite && !initial && !mutation.isPending}
                   isEditingCamera={regionId === ''}
                   onSelectCameraDefault={() => {
                     selectTarget('');
-                    selectRef.current?.focus();
+                    focusEditor();
                   }}
                 />
               )}
@@ -1115,10 +1491,10 @@ function PolicyEditor({
               <RegionEffectivePolicyList
                 items={regionOverviewItems}
                 savedVsApplied={savedVsApplied}
-                canEdit={canWrite}
+                canEdit={canWrite && !initial && !mutation.isPending}
                 onSelectRegion={(targetRegionId) => {
                   selectTarget(targetRegionId);
-                  selectRef.current?.focus();
+                  focusEditor();
                 }}
                 onRetryRegion={(targetRegionId) => {
                   void regionQueryById.get(targetRegionId)?.refetch();
@@ -1126,19 +1502,43 @@ function PolicyEditor({
               />
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-3 space-y-2.5 min-w-0">
+            <div
+              data-testid="camera-ppe-editor-pane"
+              data-draft-state={canWrite && dirtyScope ? 'unsaved' : 'saved'}
+              className={`xl:sticky xl:top-4 rounded-xl border p-3 sm:p-3.5 space-y-3 min-w-0 transition-colors ${
+                canWrite && dirtyScope
+                  ? 'border-amber-300 bg-white ring-1 ring-amber-200/70'
+                  : 'border-slate-300 bg-white'
+              }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="text-sm font-semibold text-slate-950">
+                  <h4
+                    ref={editorHeading}
+                    tabIndex={-1}
+                    aria-describedby={scopeHintId}
+                    className="scroll-mt-28 rounded text-sm font-semibold text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2"
+                  >
                     {t('cameraPpe.editorHeading')}
                   </h4>
-                  {canWrite && (draft !== undefined || Object.keys(bindings).length > 0) && (
+                  {canWrite && dirtyScope ? (
                     <span
                       data-testid="camera-ppe-unsaved-draft"
-                      className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900"
+                      className="rounded-md border border-amber-300 bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-950"
                     >
                       {t('cameraPpe.unsavedDraftBadge')}
                     </span>
+                  ) : (
+                    canWrite &&
+                    !initial &&
+                    saved?.savedRevision && (
+                      <span
+                        data-testid="camera-ppe-saved-match-badge"
+                        className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
+                      >
+                        {t('cameraPpe.draftMatchesSaved')}
+                      </span>
+                    )
                   )}
                 </div>
                 <p className="text-xs font-mono text-slate-600 tabular-nums">
@@ -1148,28 +1548,83 @@ function PolicyEditor({
                 </p>
               </div>
 
+              <div
+                id={scopeHintId}
+                data-testid="camera-ppe-editor-scope-badge"
+                data-editing-scope={editingScopeKind}
+                className={`rounded-xl border px-3 py-2 text-xs leading-relaxed space-y-0.5 ${
+                  editingScopeKind === 'region'
+                    ? 'border-sky-200 bg-sky-50/90 text-sky-950'
+                    : editingScopeKind === 'initial'
+                      ? 'border-amber-200 bg-amber-50/80 text-amber-950'
+                      : 'border-slate-200 bg-slate-100/80 text-slate-900'
+                }`}
+              >
+                <p className="font-semibold break-words">
+                  {editingScopeKind === 'initial'
+                    ? t('cameraPpe.scopeBannerInitial')
+                    : editingScopeKind === 'region'
+                      ? t('cameraPpe.scopeBannerRegion', { scope: selectedScopeLabel })
+                      : t('cameraPpe.scopeBannerCamera')}
+                </p>
+                <p className="opacity-90 break-words">
+                  {editingScopeKind === 'initial'
+                    ? t('cameraPpe.scopeBannerInitialHint')
+                    : editingScopeKind === 'region'
+                      ? t('cameraPpe.scopeBannerRegionHint')
+                      : t('cameraPpe.scopeBannerCameraHint')}
+                </p>
+              </div>
+
               {!canWrite && (
-                <p className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">
+                <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
                   {t('cameraPpe.readOnlyNotice')}
                 </p>
               )}
 
-              {!initial && canWrite && Object.keys(bindings).length > 0 && (
-                <p
+              {canWrite && regionId && cameraDraft && (
+                <div
+                  role="status"
+                  data-testid="camera-ppe-parked-camera-notice"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950"
+                >
+                  <p className="min-w-0 flex-1 break-words">{t('cameraPpe.parkedCamera')}</p>
+                  <button
+                    type="button"
+                    data-testid="camera-ppe-switch-camera-draft"
+                    disabled={mutation.isPending}
+                    className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9 shrink-0`}
+                    onClick={() => {
+                      selectTarget('');
+                      focusEditor();
+                    }}
+                  >
+                    {t('cameraPpe.switchToCameraDraft')}
+                  </button>
+                </div>
+              )}
+              {!initial && canWrite && otherDraftCount > 0 && (
+                <div
                   role="status"
                   data-testid="camera-ppe-preserved-region-drafts"
-                  className="rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-sm font-medium text-amber-950"
+                  className="rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-sm text-amber-950 space-y-1"
                 >
-                  {t('cameraPpe.preservedRegionDrafts', { count: Object.keys(bindings).length })}
-                </p>
+                  <p className="font-medium break-words">
+                    {t('cameraPpe.preservedRegionDrafts', { count: otherDraftCount })}
+                  </p>
+                  {!regionId && (
+                    <p className="text-xs leading-relaxed text-amber-900 break-words">
+                      {t('cameraPpe.parkedRegionsSaveNote')}
+                    </p>
+                  )}
+                </div>
               )}
 
               {!initial && (
                 <label className="grid gap-1 text-xs font-semibold text-slate-700">
                   <span>{t('cameraPpe.target')}</span>
                   <SmartNativeSelect
-                    ref={selectRef}
-                    className={CAMERA_FIELD_STYLES.input}
+                    className={`${CAMERA_FIELD_STYLES.input} h-auto min-h-11 sm:min-h-10`}
                     value={regionId}
                     disabled={mutation.isPending}
                     onChange={(event) => selectTarget(event.target.value)}
@@ -1178,6 +1633,9 @@ function PolicyEditor({
                     {regionRows.map((row, idx) => (
                       <option key={row.id} value={row.id}>
                         {formatScopedRegionLabel(row, idx + 1)}
+                        {canWrite && bindings[row.id] && row.id !== regionId
+                          ? ` · ${t('cameraPpe.unsavedDraftBadge')}`
+                          : ''}
                       </option>
                     ))}
                   </SmartNativeSelect>
@@ -1191,7 +1649,7 @@ function PolicyEditor({
                       data-testid="camera-ppe-editor-tech"
                       className="text-xs text-slate-500"
                     >
-                      <summary className="inline-flex min-h-8 cursor-pointer items-center select-none font-medium text-slate-600 hover:text-slate-900">
+                      <summary className="inline-flex min-h-10 sm:min-h-8 cursor-pointer items-center rounded select-none font-medium text-slate-600 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
                         {t('cameraPpe.technicalIdsSummary')}
                       </summary>
                       <div className="mt-1 space-y-0.5 font-mono text-xs text-slate-600 break-all">
@@ -1207,15 +1665,10 @@ function PolicyEditor({
 
               <fieldset disabled={!canWrite || mutation.isPending} className="grid gap-3 min-w-0">
                 <PolicyFields
+                  focusTarget={!policy ? firstIncomplete : undefined}
                   key={`${cameraId}:${regionId || 'camera'}:${saved?.configurationVersion ?? 0}:${saved?.savedRevision ?? 'none'}`}
                   scopeKey={`${cameraId}:${regionId || 'camera'}:${saved?.configurationVersion ?? 0}:${saved?.savedRevision ?? 'none'}`}
-                  label={
-                    selected
-                      ? formatScopedRegionLabel(selected, regionIndexById.get(selected.id) ?? 1)
-                      : regionId
-                        ? t('cameraPpe.region')
-                        : t('cameraPpe.camera')
-                  }
+                  label={selectedScopeLabel}
                   value={value}
                   onChange={changeDraft}
                   allowMask={
@@ -1225,6 +1678,25 @@ function PolicyEditor({
                   allowInherit={Boolean(regionId)}
                   readOnly={!canWrite}
                 />
+                {canWrite && value.mode === 'DISABLED' && (
+                  <p
+                    role="note"
+                    data-testid="camera-ppe-disable-impact-warning"
+                    className={`rounded-xl border px-3 py-2 text-xs leading-relaxed break-words ${
+                      regionId
+                        ? 'border-sky-200 bg-sky-50/70 text-sky-950'
+                        : 'border-amber-300 bg-amber-50 text-amber-950 font-medium'
+                    }`}
+                  >
+                    {regionId
+                      ? t('cameraPpe.disableImpactRegion')
+                      : inheritingRegionCount > 0
+                        ? t('cameraPpe.disableImpactCameraWithCount', {
+                            count: inheritingRegionCount,
+                          })
+                        : t('cameraPpe.disableImpactCamera')}
+                  </p>
+                )}
                 {!initial && !regionId && regionOverviewItems.length > 0 && (
                   <CameraDefaultImpactCard
                     items={regionOverviewItems}
@@ -1245,65 +1717,161 @@ function PolicyEditor({
                     return (
                       <div key={row.id} className="grid gap-2">
                         <PolicyFields
+                          focusTarget={missingRegion?.id === row.id ? firstIncomplete : undefined}
                           label={formatScopedRegionLabel(row, regionIndexById.get(row.id) ?? 1)}
                           allowMask={expanded}
                           allowInherit
                           value={draftEntry}
                           onChange={(next) => {
-                            setBindings({ ...bindings, [row.id]: next });
+                            rememberVersion(row.id);
+                            setBindings((prev) => ({ ...prev, [row.id]: next }));
                             setAttempt(undefined);
+                            setReceipt(undefined);
+                            setSaveErrorFocus(null);
+                            mutation.reset();
                           }}
                         />
                         {draftEntry.mode && <EffectivePpePreviewBox effective={preview} />}
                       </div>
                     );
                   })}
-                {canWrite && (
-                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                    <button
-                      type="button"
-                      className={`${CAMERA_BUTTON_STYLES.primary} justify-self-start`}
-                      disabled={
-                        !policy ||
-                        (initial && choices.some((choice) => !choice.policy)) ||
-                        (upgrading && upgradeBindings.some((choice) => !choice.policy)) ||
-                        (Boolean(regionId) && !selected)
-                      }
-                      onClick={() => {
-                        if (!saved || submittingRef.current || mutation.isPending) return;
-                        submittingRef.current = true;
-                        submittedModeRef.current = { initial, regionId, scope: currentZoneScope };
-                        const payload = {
-                          commandId: crypto.randomUUID(),
-                          expectedConfigurationVersion: saved.configurationVersion,
-                        };
-                        const send = attempt ?? (() => submit(payload));
-                        setAttempt(() => send);
-                        mutation.mutate(send);
-                      }}
-                    >
+                {canWrite && (needsInput || upgradeBlocked) && (
+                  <div
+                    data-testid="camera-ppe-save-blocker"
+                    className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950"
+                  >
+                    <p id={saveHintId} role="status">
                       {t(
-                        initial
-                          ? 'cameraPpe.initialize'
-                          : regionId && !selected?.isActive
-                            ? 'cameraPpe.activation'
-                            : 'cameraPpe.save',
+                        needsInput
+                          ? 'cameraPpe.saveBlocked'
+                          : refreshingUpgrade
+                            ? 'cameraPpe.checkingVersions'
+                            : inconsistentUpgrade
+                              ? 'cameraPpe.versionMismatch'
+                              : 'cameraPpe.upgradeBlocked',
                       )}
-                    </button>
-                    {(draft !== undefined || Object.keys(bindings).length > 0) && (
+                    </p>
+                    {!needsInput && inconsistentUpgrade && !refreshingUpgrade && (
                       <button
                         type="button"
-                        className={CAMERA_BUTTON_STYLES.secondary}
-                        onClick={() => {
-                          setDraft(undefined);
-                          setBindings({});
-                          setAttempt(undefined);
-                          mutation.reset();
-                        }}
+                        className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
+                        onClick={() => void cache.invalidateQueries({ queryKey: key })}
                       >
-                        {t('cameraPpe.resetDraft')}
+                        {t('cameraPpe.reloadPolicies')}
                       </button>
                     )}
+                    {needsInput && (
+                      <button
+                        type="button"
+                        className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
+                        onClick={() => firstIncomplete.current?.focus()}
+                      >
+                        {t('cameraPpe.completePolicy', { scope: incompleteLabel })}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {canWrite && (
+                  <div
+                    data-testid="camera-ppe-save-bar"
+                    className={`${dirtyScope || initial ? '[@media(min-height:720px)]:sticky bottom-0 z-10' : ''} -mx-3 -mb-3 sm:-mx-3.5 sm:-mb-3.5 mt-1 rounded-b-xl border-t border-slate-200 bg-white px-3 py-3 sm:px-3.5 shadow-[0_-4px_12px_rgba(15,23,42,0.06)] space-y-2`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p
+                        id={saveHintId + '-target'}
+                        data-testid="camera-ppe-save-target"
+                        className="text-xs font-medium text-slate-700 leading-relaxed break-words"
+                      >
+                        {saveTargetText}
+                      </p>
+                      {mutation.isPending && (
+                        <span role="status" className="text-xs font-semibold text-slate-900">
+                          {t('cameraPpe.savingInProgress')}
+                        </span>
+                      )}
+                    </div>
+                    {needsReview && saved && (
+                      <div
+                        ref={reviewAlertRef}
+                        id={reviewAlertId}
+                        tabIndex={-1}
+                        role="alert"
+                        data-testid="camera-ppe-review-alert"
+                        className="scroll-mt-28 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950 focus:outline-2 focus:outline-offset-2 focus:outline-slate-900"
+                      >
+                        <p>
+                          {t('cameraPpe.versionChanged', {
+                            from: draftVersion,
+                            to: saved.configurationVersion,
+                          })}
+                        </p>
+                        <button
+                          type="button"
+                          className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
+                          disabled={
+                            mutation.isPending ||
+                            camera.isFetching ||
+                            selectedRegionQuery?.isFetching
+                          }
+                          onClick={() => {
+                            setSaveErrorFocus(null);
+                            restoreFocusAfterReviewRef.current = true;
+                            setDraftVersions((prev) => {
+                              if (initial) {
+                                const next: Record<string, number> = {
+                                  ...prev,
+                                  '': saved.configurationVersion,
+                                };
+                                for (const id of Object.keys(bindings)) {
+                                  next[id] = saved.configurationVersion;
+                                }
+                                return next;
+                              }
+                              return {
+                                ...prev,
+                                [regionId]: saved.configurationVersion,
+                              };
+                            });
+                            mutation.reset();
+                          }}
+                        >
+                          {t('cameraPpe.keepAfterReview', { version: saved.configurationVersion })}
+                        </button>
+                      </div>
+                    )}
+                    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                      <button
+                        ref={saveButtonRef}
+                        type="button"
+                        aria-busy={mutation.isPending || undefined}
+                        className={`${CAMERA_BUTTON_STYLES.primary} min-h-11 w-full sm:min-h-10 sm:w-auto justify-center`}
+                        aria-describedby={saveButtonDescribedBy}
+                        disabled={!canSubmitSave}
+                        onClick={handleSavePolicy}
+                      >
+                        {t(
+                          initial
+                            ? 'cameraPpe.initialize'
+                            : regionId && !selected?.isActive
+                              ? 'cameraPpe.activation'
+                              : 'cameraPpe.save',
+                        )}
+                      </button>
+                      {dirtyScope && (
+                        <button
+                          type="button"
+                          className={`${CAMERA_BUTTON_STYLES.secondary} min-h-11 w-full sm:min-h-10 sm:w-auto justify-center`}
+                          onClick={() => {
+                            clearDraft({ regionId, initial });
+                            setAttempt(undefined);
+                            setSaveErrorFocus(null);
+                            mutation.reset();
+                          }}
+                        >
+                          {t('cameraPpe.resetDraft')}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </fieldset>
@@ -1319,39 +1887,54 @@ function PolicyEditor({
           {t('cameraPpe.saved', { revision: receipt })}
         </p>
       )}
-      {mutation.isError && activeDenialStatus === null && (
+      {showMutationError && (
         <div
+          ref={saveErrorAlertRef}
+          id={saveErrorId}
+          tabIndex={-1}
           role="alert"
-          className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm font-medium text-rose-900 space-y-2"
+          data-testid="camera-ppe-save-error"
+          className="scroll-mt-28 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm font-medium text-rose-900 space-y-2 focus:outline-2 focus:outline-offset-2 focus:outline-slate-900"
         >
           <p>{t(resolvePpeMutationErrorKey(mutation.error))}</p>
-          {mutation.error instanceof ApiError && mutation.error.status === 409 && (
+          {canRetrySaveInErrorAlert && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="camera-ppe-save-error-retry"
+                disabled={mutation.isPending}
+                aria-busy={mutation.isPending || undefined}
+                className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
+                onClick={handleSavePolicy}
+              >
+                {t('cameraPpe.retrySave')}
+              </button>
+            </div>
+          )}
+          {versionConflict && (
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 data-testid="camera-ppe-409-reload-policy"
-                className={CAMERA_BUTTON_STYLES.compactSecondary}
+                className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
                 onClick={() => {
+                  setSaveErrorFocus(null);
                   mutation.reset();
-                  void cache.invalidateQueries({ queryKey: context.setupKey });
+                  void cache.invalidateQueries({ queryKey: key });
                 }}
               >
                 {t('cameraPpe.retry')}
               </button>
-              {canWrite &&
-                onOpenReference &&
-                (applicationStatus.verifiedPayload?.status.viewValidity === 'UNAVAILABLE' ||
-                  applicationStatus.verifiedPayload?.status.viewValidity ===
-                    'NEEDS_REVALIDATION') && (
-                  <button
-                    type="button"
-                    data-testid="camera-ppe-409-open-reference"
-                    className={CAMERA_BUTTON_STYLES.compactSecondary}
-                    onClick={(event) => onOpenReference(event.currentTarget)}
-                  >
-                    {t('cameraPpe.openReference')}
-                  </button>
-                )}
+              {referenceRequired && (
+                <button
+                  type="button"
+                  data-testid="camera-ppe-409-open-reference"
+                  className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
+                  onClick={(event) => onOpenReference(event.currentTarget)}
+                >
+                  {t('cameraPpe.openReference')}
+                </button>
+              )}
             </div>
           )}
         </div>

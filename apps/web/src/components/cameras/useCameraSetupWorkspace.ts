@@ -237,7 +237,10 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
       : dialog.kind === 'manage'
         ? Boolean(selectedCamera && canManageCameras)
         : dialog.kind === 'regions'
-          ? canManageCameras
+          ? canManageCameras &&
+            (!dialog.cameraId ||
+              (dialog.cameraId === requestedCameraId &&
+                (!selectedCamera || selectedCamera.status === 'ACTIVE')))
           : canReadZones || capabilities.canManageZones)
       ? dialog
       : null;
@@ -268,7 +271,11 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
     }
   };
 
-  const syncCameraSelection = (cameraId?: string, stripActionParams = false) => {
+  const syncCameraSelection = (
+    cameraId?: string,
+    stripActionParams = false,
+    action?: 'ppe' | 'regions',
+  ) => {
     if (!site) {
       return;
     }
@@ -277,6 +284,7 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
       { siteId: site.id, cameraId },
       stripActionParams ? ['action', 'regionId'] : [],
     );
+    if (action) nextParams.set('action', action);
     if (nextParams.toString() !== params.toString()) {
       setParams(nextParams, { replace: true });
     }
@@ -291,18 +299,26 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
       return;
     }
     setSelectedRegionCamera({ siteId: site.id, cameraId });
-    const nextParams = new URLSearchParams(params);
-    nextParams.set('siteId', site.id);
-    nextParams.set('cameraId', cameraId);
-    setParams(nextParams, { replace: true });
+    // Keep the inline picker and the route scoped to the same camera on Back/Forward.
+    setDialog((current) =>
+      current?.kind === 'regions' && current.siteId === site.id && current.cameraId !== cameraId
+        ? { ...current, cameraId }
+        : current,
+    );
+    syncCameraSelection(
+      cameraId,
+      cameraId !== requestedCameraId || params.get('action') !== 'regions',
+      'regions',
+    );
   };
 
   const open: CameraSetupOpenHandler = (kind, cameraId, trigger) => {
     if (!site) return;
+    const targetCamera = cameraId ? rows.find((row) => row.id === cameraId) : undefined;
     if (
-      (kind === 'regions' || kind === 'manage') &&
-      cameraId &&
-      rows.some((row) => row.id === cameraId && row.type === 'GATE')
+      targetCamera &&
+      ((kind === 'regions' && (targetCamera.type === 'GATE' || targetCamera.status !== 'ACTIVE')) ||
+        (kind === 'manage' && targetCamera.type === 'GATE'))
     ) {
       return;
     }

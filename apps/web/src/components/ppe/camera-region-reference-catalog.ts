@@ -25,8 +25,7 @@ const CAMERA_REGION_REFERENCE_EN = {
   'regionSetup.reference.viewMeta': 'View v{viewRevision}',
   'regionSetup.reference.revisionBadge': 'Config v{version}',
   'regionSetup.reference.expiredBadge': 'Expired',
-  'regionSetup.reference.noneLoadedHint':
-    'Request a configuration image for the selected active camera before drawing or editing a region.',
+  'regionSetup.reference.noneLoadedHint': 'Check the camera view without opening the editor.',
   'regionSetup.reference.expiredHint':
     'The configuration reference image has expired. Request a fresh configuration image to continue.',
   'regionSetup.reference.revisionChangedHint':
@@ -51,9 +50,11 @@ const CAMERA_REGION_REFERENCE_EN = {
     'Camera configuration changed while loading the reference image. Please request a fresh image.',
   'regionSetup.reference.error.429':
     'Too many configuration image requests. Please wait before trying again.',
+  'regionSetup.reference.retryBtn': 'Try again',
   'regionSetup.reference.error.503':
-    'Camera configuration image source is currently unavailable. Verify that the capture observer is active and try again.',
-  'regionSetup.reference.error.timeout': 'Configuration image request timed out. Please try again.',
+    'Camera video source is temporarily unavailable. Check the connection in Connect camera and try again — keep this saved camera record. Live video recovery is separate from applied AI rules.',
+  'regionSetup.reference.error.timeout':
+    'Camera source timed out before returning a frame. Keep this saved camera record, check the connection, and try again.',
   'regionSetup.reference.error.default':
     'Could not load camera configuration image. Please try again.',
 } as const;
@@ -83,8 +84,7 @@ const CAMERA_REGION_REFERENCE_VI: Record<keyof typeof CAMERA_REGION_REFERENCE_EN
   'regionSetup.reference.viewMeta': 'Khung nhìn v{viewRevision}',
   'regionSetup.reference.revisionBadge': 'Cấu hình v{version}',
   'regionSetup.reference.expiredBadge': 'Đã hết hạn',
-  'regionSetup.reference.noneLoadedHint':
-    'Hãy lấy ảnh cấu hình cho camera đang hoạt động đã chọn trước khi vẽ hoặc sửa vùng quan sát.',
+  'regionSetup.reference.noneLoadedHint': 'Chỉ kiểm tra góc camera, chưa mở trình vẽ.',
   'regionSetup.reference.expiredHint':
     'Ảnh tham chiếu cấu hình đã hết hạn. Hãy lấy ảnh cấu hình mới để tiếp tục.',
   'regionSetup.reference.revisionChangedHint':
@@ -107,10 +107,11 @@ const CAMERA_REGION_REFERENCE_VI: Record<keyof typeof CAMERA_REGION_REFERENCE_EN
     'Cấu hình camera đã thay đổi trong lúc tải ảnh tham chiếu. Vui lòng yêu cầu lại ảnh mới.',
   'regionSetup.reference.error.429':
     'Quá nhiều yêu cầu tải ảnh cấu hình. Vui lòng chờ trước khi thử lại.',
+  'regionSetup.reference.retryBtn': 'Thử lại',
   'regionSetup.reference.error.503':
-    'Nguồn ảnh cấu hình camera hiện không khả dụng. Hãy kiểm tra tiến trình thu hình và thử lại.',
+    'Ảnh tạm thời không khả dụng. Giữ nguyên hồ sơ camera và thử lại. Bạn có thể xem video trước khi thiết lập AI.',
   'regionSetup.reference.error.timeout':
-    'Yêu cầu tải ảnh cấu hình đã quá thời gian chờ. Vui lòng thử lại.',
+    'Đã hết thời gian chờ ảnh. Kiểm tra kết nối camera rồi thử lại.',
   'regionSetup.reference.error.default': 'Không thể tải ảnh cấu hình camera. Vui lòng thử lại.',
 };
 

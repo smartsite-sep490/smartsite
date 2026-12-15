@@ -716,4 +716,58 @@ describe('Scoped Face and Zone permission workflow (#496)', () => {
       await within(card).findByText(/not available in the current site contractor scope/i),
     ).toBeTruthy();
   });
+
+  it('clears both zoneId and workerId from URL and setup state when switching Sites so the previous Site zone does not bleed into the new Site', async () => {
+    const user = userEvent.setup();
+    authState.user = makeUser([
+      { role: 'SITE_MANAGER', siteId: 'site-alpha' },
+      { role: 'SITE_MANAGER', siteId: 'site-beta' },
+    ]);
+    vi.mocked(SmartSiteManagementClient.prototype.accessSetup).mockImplementation(
+      async (_token, requestedSite) =>
+        requestedSite === 'site-beta'
+          ? makeSetup({
+              zones: [{ id: 'zone-beta-1', name: 'Beta Crane Zone' }],
+              workers: [
+                {
+                  id: 'worker-beta-1',
+                  name: 'Tran Thi B',
+                  contractorId: 'contractor-beta',
+                  faceRegistered: true,
+                },
+              ],
+            })
+          : makeSetup(),
+    );
+    function LocationProbe() {
+      const loc = useLocation();
+      return <output data-testid="zp-loc-site-switch">{loc.search}</output>;
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter
+          initialEntries={['/zone-permissions?siteId=site-alpha&zoneId=zone-1&workerId=worker-1']}
+        >
+          <AccessControlView apiUrl="https://api.example.test" section="zone-permissions" />
+          <LocationProbe />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      ((await screen.findByRole('combobox', { name: 'Zone' })) as HTMLSelectElement).value,
+    ).toBe('zone-1');
+    expect((screen.getByRole('combobox', { name: 'Worker' }) as HTMLSelectElement).value).toBe(
+      'worker-1',
+    );
+
+    await user.selectOptions(screen.getByLabelText(/Active Managed Site/i), 'site-beta');
+    await waitFor(() =>
+      expect(screen.getByTestId('zp-loc-site-switch').textContent).toBe('?siteId=site-beta'),
+    );
+    expect(await screen.findByRole('option', { name: 'Beta Crane Zone' })).toBeTruthy();
+    expect((screen.getByRole('combobox', { name: 'Zone' }) as HTMLSelectElement).value).toBe('');
+    expect((screen.getByRole('combobox', { name: 'Worker' }) as HTMLSelectElement).value).toBe('');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });

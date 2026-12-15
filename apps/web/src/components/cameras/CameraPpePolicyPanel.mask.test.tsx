@@ -111,6 +111,35 @@ it('reloads an adopted Mask policy without falling back to the downgrade-denied 
   expect(client.updateCameraPpePolicy).not.toHaveBeenCalled();
 });
 
+it('blocks mixed revisions on mask upgrade and retains the draft while reloading region rules', async () => {
+  const client = clientFixture();
+  let stale = true;
+  const read = client.readSavedPpePolicy.getMockImplementation()!;
+  client.readSavedPpePolicy.mockImplementation(async (token, site, camera, region) => {
+    const result = await read(token, site, camera, region);
+    return region && stale ? { ...result, configurationVersion: 3 } : result;
+  });
+  await show(client);
+  const mask = await screen.findByRole('checkbox', { name: 'Mask' });
+  await screen.findByTestId(`camera-ppe-region-card-${regionId}`);
+  fireEvent.click(mask);
+  const save = screen.getByRole('button', { name: 'Save PPE policy' }) as HTMLButtonElement;
+  await waitFor(() => expect(save.disabled).toBe(true));
+  fireEvent.click(save);
+  expect(client.initializePpePolicyV21).not.toHaveBeenCalled();
+  stale = false;
+  fireEvent.click(await screen.findByRole('button', { name: 'Reload PPE policies' }));
+  await waitFor(() => expect(save.disabled).toBe(false));
+  expect((screen.getByRole('checkbox', { name: 'Mask' }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(save);
+  await waitFor(() => expect(client.initializePpePolicyV21).toHaveBeenCalledTimes(1));
+  expect(client.initializePpePolicyV21.mock.calls[0]?.[3]).toMatchObject({
+    expectedConfigurationVersion: 4,
+    policy: { mode: 'EXPLICIT', requiredPpe: ['HARD_HAT', 'MASK'] },
+    regionPolicies: [{ regionId, policy: { mode: 'EXPLICIT', requiredPpe: ['GOGGLES'] } }],
+  });
+});
+
 it('upgrades only on explicit save and retains every active Region policy', async () => {
   const client = clientFixture();
   await show(client);

@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type SmartSiteManagementClient, type ZoneResponse } from '@smartsite/api-client';
 import type { CameraResponse } from '@smartsite/contracts';
 import i18n, { LANGUAGE_STORAGE_KEY } from '../../i18n';
+import type { EditingRegionScope } from './cameraRegionReferenceUtils';
 import { classifyRegionSaveConflict } from './region-save-conflict';
 import type { CameraConfigurationReference } from './useCameraConfigurationReference';
 import { ZonePpeCameraRegionDrawer } from './ZonePpeCameraRegionDrawer';
@@ -677,5 +679,1331 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
     await confirmAndSave();
 
     await waitFor(() => expect(onScopeRevoked).toHaveBeenCalledWith(403));
+  });
+
+  it('blocks blind re-submit and updates readiness hint on 409 version/reference conflict until a fresh reference is reviewed (EN/VI)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onRequestFreshReference = vi.fn();
+    const camera = makeCamera(1);
+    const mockClient = {
+      getCamera: vi.fn().mockResolvedValue(camera),
+      readSavedPpePolicy: vi.fn().mockResolvedValue({
+        cameraId: CAMERA_ID,
+        regionId: null,
+        configurationVersion: 1,
+        savedRevision: null,
+        policy: null,
+      }),
+      createReferenceRegion: vi
+        .fn()
+        .mockRejectedValue(makeConflictError('Camera configuration reference is no longer valid')),
+    } as unknown as SmartSiteManagementClient;
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ZonePpeCameraRegionDrawer
+          apiUrl={API_URL}
+          client={mockClient}
+          token="token-mgr"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          internalNonce={1}
+          siteId={SITE_ID}
+          selectedCamera={camera}
+          selectedZone={ZONE_1}
+          frozenReference={makeFrozenReference(1, 2)}
+          candidateReference={null}
+          lastSavedDraft={null}
+          onRequestFreshReference={onRequestFreshReference}
+          onAcceptCandidateReference={vi.fn()}
+          onCancelCandidateReview={vi.fn()}
+          onScopeRevoked={vi.fn()}
+          onSaveSuccess={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(mockClient.readSavedPpePolicy).toHaveBeenCalledTimes(1));
+    addFourPolygonPoints();
+    await confirmAndSave();
+
+    const errorAlert = await screen.findByTestId('polygon-server-error');
+    expect(errorAlert.getAttribute('data-conflict-kind')).toBe('REFERENCE_INVALID');
+    const saveBtn = screen.getByRole('button', { name: 'Save Region' }) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+    expect(screen.queryByText(/Ready to save/i)).toBeNull();
+    expect(screen.getByText(/review your preserved draft before saving again/i)).toBeTruthy();
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+    expect(onRequestFreshReference).not.toHaveBeenCalled();
+    expect(mockClient.createReferenceRegion).toHaveBeenCalledTimes(1);
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(screen.getByText(/rà soát bản nháp đã giữ trước khi lưu lại/i)).toBeTruthy();
+    });
+  });
+
+  it('handles save timeout and HTTP 504 without auto-retry or draft loss, requiring explicit saved-status check before saving again (EN/VI)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const camRegionsKey = [
+      'ppe-monitoring',
+      API_URL,
+      'mgr-scope',
+      1,
+      SITE_ID,
+      'cameras',
+      CAMERA_ID,
+      'regions',
+    ];
+    queryClient.setQueryData(camRegionsKey, []);
+    const onRequestFreshReference = vi.fn();
+    const onSaveSuccess = vi.fn();
+    const camera = makeCamera(1);
+    const mockClient = {
+      getCamera: vi.fn().mockResolvedValue(camera),
+      readSavedPpePolicy: vi.fn().mockResolvedValue({
+        cameraId: CAMERA_ID,
+        regionId: null,
+        configurationVersion: 1,
+        savedRevision: null,
+        policy: null,
+      }),
+      createReferenceRegion: vi
+        .fn()
+        .mockRejectedValue(new ApiError('timeout', 'Request timed out', 0)),
+    } as unknown as SmartSiteManagementClient;
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ZonePpeCameraRegionDrawer
+          apiUrl={API_URL}
+          client={mockClient}
+          token="token-mgr"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          internalNonce={1}
+          siteId={SITE_ID}
+          selectedCamera={camera}
+          selectedZone={ZONE_1}
+          frozenReference={makeFrozenReference(1, 2)}
+          candidateReference={null}
+          lastSavedDraft={null}
+          onRequestFreshReference={onRequestFreshReference}
+          onAcceptCandidateReference={vi.fn()}
+          onCancelCandidateReview={vi.fn()}
+          onScopeRevoked={vi.fn()}
+          onSaveSuccess={onSaveSuccess}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(mockClient.readSavedPpePolicy).toHaveBeenCalledTimes(1));
+    addFourPolygonPoints();
+    await confirmAndSave();
+
+    const errorAlert = await screen.findByTestId('polygon-server-error');
+    expect(errorAlert.getAttribute('data-error-kind')).toBe('SAVE_TIMEOUT');
+    expect(errorAlert.textContent).toMatch(/timed out/i);
+    expect(errorAlert.textContent).toMatch(/may already be saved/i);
+    expect(errorAlert.textContent).toMatch(/polygon draft is preserved/i);
+    expect(errorAlert.textContent).toMatch(
+      /not retried automatically|nothing was retried automatically/i,
+    );
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    // Save button stays disabled until user explicitly checks saved status; no automatic retry or invalidation
+    const saveBtn = screen.getByRole('button', { name: 'Save Region' }) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+    expect(screen.queryByText(/Ready to save/i)).toBeNull();
+    expect(mockClient.createReferenceRegion).toHaveBeenCalledTimes(1);
+    expect(onRequestFreshReference).not.toHaveBeenCalled();
+    expect(onSaveSuccess).not.toHaveBeenCalled();
+    expect(queryClient.getQueryState(camRegionsKey)?.isInvalidated).toBe(false);
+
+    // Vietnamese parity before clicking check saved status
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      const viAlert = screen.getByTestId('polygon-server-error');
+      expect(viAlert.textContent).toMatch(/quá thời gian chờ/i);
+      expect(viAlert.textContent).toMatch(/Bản nháp đa giác vẫn được giữ nguyên/i);
+      expect(viAlert.textContent).toMatch(/không tự thử lại/i);
+    });
+    expect(screen.getByTestId('polygon-timeout-check-saved').textContent).toMatch(
+      /Kiểm tra trạng thái đã lưu/i,
+    );
+
+    await i18n.changeLanguage('en');
+
+    // Manual read-only check invalidates saved queries, preserves draft, never retries write automatically
+    const checkBtn = screen.getByTestId('polygon-timeout-check-saved');
+    vi.mocked(mockClient.getCamera).mockRejectedValueOnce(new ApiError('http', 'Unavailable', 503));
+    fireEvent.click(checkBtn);
+    await screen.findByTestId('polygon-timeout-check-failed');
+    expect(saveBtn.disabled).toBe(true);
+    expect(screen.queryByTestId('polygon-timeout-checked-note')).toBeNull();
+    fireEvent.click(checkBtn);
+    await waitFor(() => {
+      expect(queryClient.getQueryState(camRegionsKey)?.isInvalidated).toBe(true);
+    });
+    expect((await screen.findByTestId('polygon-timeout-checked-note')).textContent).toMatch(
+      /without overwriting your draft/i,
+    );
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+    expect(mockClient.createReferenceRegion).toHaveBeenCalledTimes(1);
+    expect(saveBtn.disabled).toBe(false);
+
+    // Edit mode HTTP 504 also classifies as SAVE_TIMEOUT and preserves draft without auto-overwrite
+    cleanup();
+    const editQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const editCamera = makeCamera(2);
+    const editClient = {
+      getCamera: vi.fn().mockResolvedValue(editCamera),
+      updateReferencePolygon: vi
+        .fn()
+        .mockRejectedValue(new ApiError('http', 'Gateway Timeout', 504)),
+    } as unknown as SmartSiteManagementClient;
+
+    render(
+      <QueryClientProvider client={editQueryClient}>
+        <ZonePpeCameraRegionDrawer
+          apiUrl={API_URL}
+          client={editClient}
+          token="token-mgr"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          internalNonce={1}
+          siteId={SITE_ID}
+          selectedCamera={editCamera}
+          selectedZone={ZONE_1}
+          frozenReference={makeFrozenReference(2, 2)}
+          candidateReference={null}
+          editingRegion={{
+            id: REGION_ID,
+            version: 1,
+            expectedConfigurationVersion: 2,
+            initialPoints: [
+              [0.1, 0.1],
+              [0.5, 0.1],
+              [0.5, 0.5],
+            ],
+          }}
+          lastSavedDraft={null}
+          onRequestFreshReference={vi.fn()}
+          onAcceptCandidateReference={vi.fn()}
+          onCancelCandidateReview={vi.fn()}
+          onScopeRevoked={vi.fn()}
+          onSaveSuccess={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await confirmAndSave();
+    const editAlert = await screen.findByTestId('polygon-server-error');
+    expect(editAlert.getAttribute('data-error-kind')).toBe('SAVE_TIMEOUT');
+    expect(editAlert.textContent).toMatch(/geometry update may already be saved/i);
+    expect(editAlert.textContent).toMatch(/nothing was retried or overwritten automatically/i);
+    expect(editClient.updateReferencePolygon).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Points: 3 / 32')).toBeTruthy();
+  });
+
+  it('clearly shows retained edit draft and reconfirmation requirement after accepting a fresh reference following 409 (EN/VI)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const updateReferencePolygon = vi
+      .fn()
+      .mockRejectedValueOnce(makeConflictError('Configuration version changed'));
+    const mockClient = {
+      getCamera: vi.fn().mockResolvedValueOnce(makeCamera(2)).mockResolvedValueOnce(makeCamera(3)),
+      updateReferencePolygon,
+    } as unknown as SmartSiteManagementClient;
+
+    const initialRef = makeFrozenReference(2, 2);
+    const freshRef = makeFrozenReference(3, 3);
+
+    function EditConflictHarness() {
+      const [camera, setCamera] = useState<CameraResponse>(() => makeCamera(2));
+      const [frozenRef, setFrozenRef] = useState<CameraConfigurationReference>(initialRef);
+      const [candidateRef, setCandidateRef] = useState<CameraConfigurationReference | null>(null);
+      const [editingRegion, setEditingRegion] = useState<EditingRegionScope>({
+        id: REGION_ID,
+        version: 1,
+        expectedConfigurationVersion: 2,
+        initialPoints: [
+          [0.1, 0.1],
+          [0.5, 0.1],
+          [0.5, 0.5],
+        ],
+      });
+
+      return (
+        <QueryClientProvider client={queryClient}>
+          <ZonePpeCameraRegionDrawer
+            apiUrl={API_URL}
+            client={mockClient}
+            token="token-mgr"
+            sessionScope="mgr-scope"
+            credentialId={1}
+            internalNonce={1}
+            siteId={SITE_ID}
+            selectedCamera={camera}
+            selectedZone={ZONE_1}
+            frozenReference={frozenRef}
+            candidateReference={candidateRef}
+            editingRegion={editingRegion}
+            lastSavedDraft={null}
+            onRequestFreshReference={() => {
+              setCamera(makeCamera(3));
+              setCandidateRef(freshRef);
+            }}
+            onAcceptCandidateReference={(candidate) => {
+              setFrozenRef(candidate);
+              setCandidateRef(null);
+              setEditingRegion((prev) => ({
+                ...prev,
+                draftBaseVersion: prev.draftBaseVersion ?? prev.version,
+                version: 2,
+                expectedConfigurationVersion: candidate.configurationVersion,
+              }));
+            }}
+            onCancelCandidateReview={() => setCandidateRef(null)}
+            onScopeRevoked={vi.fn()}
+            onSaveSuccess={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>
+      );
+    }
+
+    render(<EditConflictHarness />);
+
+    // Add a 4th point so the edited draft differs from initialPoints
+    fireEvent.change(screen.getByLabelText('Point X (0–1)'), { target: { value: '0.1' } });
+    fireEvent.change(screen.getByLabelText('Point Y (0–1)'), { target: { value: '0.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Point' }));
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    await confirmAndSave();
+
+    const errorAlert = await screen.findByTestId('polygon-server-error');
+    expect(errorAlert.getAttribute('data-conflict-kind')).toBe('VERSION_CONFLICT');
+    fireEvent.click(screen.getByTestId('polygon-conflict-reload-reference'));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Use new reference' }));
+
+    // Draft is preserved, consent was cleared, save remains disabled, and EN notice + readiness explain reconfirmation
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+    const consentCheckbox = within(screen.getByTestId('region-reference-view-consent')).getByRole(
+      'checkbox',
+    ) as HTMLInputElement;
+    expect(consentCheckbox.checked).toBe(false);
+    const saveBtn = screen.getByRole('button', { name: 'Save Region' }) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+    expect(updateReferencePolygon).toHaveBeenCalledTimes(1);
+
+    const enNotice = screen.getByTestId('polygon-post-conflict-reconfirm-notice');
+    expect(enNotice.getAttribute('role')).toBe('status');
+    expect(enNotice.textContent).toMatch(/v3/i);
+    expect(enNotice.textContent).toMatch(/edited draft retained|unsaved polygon edits are kept/i);
+    expect(enNotice.textContent).toMatch(/not been saved yet/i);
+    expect(enNotice.textContent).toMatch(/reconfirm the checkbox below/i);
+    expect(screen.getByTestId('polygon-save-readiness').textContent).toMatch(
+      /retained on v3.*reconfirm/i,
+    );
+
+    // Vietnamese parity while waiting for reconfirmation
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      const viNotice = screen.getByTestId('polygon-post-conflict-reconfirm-notice');
+      expect(viNotice.textContent).toMatch(/v3/i);
+      expect(viNotice.textContent).toMatch(/bản nháp đang sửa.*giữ/i);
+      expect(viNotice.textContent).toMatch(/chưa được lưu/i);
+      expect(viNotice.textContent).toMatch(/xác nhận lại/i);
+    });
+    expect(screen.getByTestId('polygon-save-readiness').textContent).toMatch(/v3.*xác nhận lại/i);
+
+    // Once user reconfirms on v3, notice clears and Save Region becomes enabled
+    await i18n.changeLanguage('en');
+    fireEvent.click(consentCheckbox);
+    await waitFor(() => expect(saveBtn.disabled).toBe(false));
+    expect(screen.queryByTestId('polygon-post-conflict-reconfirm-notice')).toBeNull();
+    expect(screen.getByTestId('polygon-save-readiness').textContent).toMatch(/Ready to save/i);
+
+    // A second concurrent edit must use the new version and the original
+    // four points, then block retries again if the server rejects it.
+    updateReferencePolygon.mockRejectedValueOnce(
+      makeConflictError('Configuration version changed'),
+    );
+    fireEvent.click(saveBtn);
+    await screen.findByTestId('polygon-server-error');
+    expect(updateReferencePolygon).toHaveBeenCalledTimes(2);
+    const retry = updateReferencePolygon.mock.calls[1]!;
+    expect(retry.slice(1, 4)).toEqual([SITE_ID, makeCamera(3).id, REGION_ID]);
+    expect(retry[4]).toMatchObject({
+      expectedConfigurationVersion: 3,
+      referenceId: freshRef.issuedReference.referenceId,
+      viewRevision: freshRef.issuedReference.viewRevision,
+      confirmReferenceView: true,
+      polygon: {
+        coordinates: [
+          [0.1, 0.1],
+          [0.5, 0.1],
+          [0.5, 0.5],
+          [0.1, 0.5],
+        ],
+      },
+    });
+    expect(saveBtn.disabled).toBe(true);
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+  });
+
+  it('does not show post-conflict reconfirmation notice after a routine non-conflict reference refresh in edit mode', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const mockClient = {
+      getCamera: vi.fn().mockResolvedValue(makeCamera(3)),
+      updateReferencePolygon: vi.fn(),
+    } as unknown as SmartSiteManagementClient;
+
+    const initialRef = makeFrozenReference(2, 2);
+    const freshRef = makeFrozenReference(3, 3);
+
+    function RoutineRefreshHarness() {
+      const [camera, setCamera] = useState<CameraResponse>(() => makeCamera(2));
+      const [frozenRef, setFrozenRef] = useState<CameraConfigurationReference>(initialRef);
+      const [candidateRef, setCandidateRef] = useState<CameraConfigurationReference | null>(
+        freshRef,
+      );
+      const [editingRegion, setEditingRegion] = useState<EditingRegionScope>({
+        id: REGION_ID,
+        version: 1,
+        expectedConfigurationVersion: 2,
+        initialPoints: [
+          [0.1, 0.1],
+          [0.5, 0.1],
+          [0.5, 0.5],
+        ],
+      });
+
+      return (
+        <QueryClientProvider client={queryClient}>
+          <ZonePpeCameraRegionDrawer
+            apiUrl={API_URL}
+            client={mockClient}
+            token="token-mgr"
+            sessionScope="mgr-scope"
+            credentialId={1}
+            internalNonce={1}
+            siteId={SITE_ID}
+            selectedCamera={camera}
+            selectedZone={ZONE_1}
+            frozenReference={frozenRef}
+            candidateReference={candidateRef}
+            editingRegion={editingRegion}
+            lastSavedDraft={null}
+            onRequestFreshReference={vi.fn()}
+            onAcceptCandidateReference={(candidate) => {
+              setCamera(makeCamera(3));
+              setFrozenRef(candidate);
+              setCandidateRef(null);
+              setEditingRegion((prev) => ({
+                ...prev,
+                draftBaseVersion: prev.draftBaseVersion ?? prev.version,
+                version: 2,
+                expectedConfigurationVersion: candidate.configurationVersion,
+              }));
+            }}
+            onCancelCandidateReview={() => setCandidateRef(null)}
+            onScopeRevoked={vi.fn()}
+            onSaveSuccess={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>
+      );
+    }
+
+    render(<RoutineRefreshHarness />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Use new reference' }));
+
+    expect(screen.queryByTestId('polygon-post-conflict-reconfirm-notice')).toBeNull();
+    expect(screen.getByTestId('polygon-save-readiness').textContent).toMatch(
+      /Confirm the reference-image checkbox above/i,
+    );
+  });
+
+  it('moves keyboard focus to the server error alert on 409 conflict and SAVE_TIMEOUT transitions without dropping focus or vertices', async () => {
+    // Case A: 409 conflict focuses polygon-server-error and does not steal focus back on language change
+    const queryClientA = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const clientA = {
+      getCamera: vi.fn().mockResolvedValue(makeCamera(1)),
+      readSavedPpePolicy: vi.fn().mockResolvedValue({
+        cameraId: CAMERA_ID,
+        regionId: null,
+        configurationVersion: 1,
+        savedRevision: null,
+        policy: null,
+      }),
+      createReferenceRegion: vi
+        .fn()
+        .mockRejectedValueOnce(makeConflictError('Configuration version changed')),
+    } as unknown as SmartSiteManagementClient;
+
+    render(
+      <QueryClientProvider client={queryClientA}>
+        <ZonePpeCameraRegionDrawer
+          apiUrl={API_URL}
+          client={clientA}
+          token="token-mgr"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          internalNonce={1}
+          siteId={SITE_ID}
+          selectedCamera={makeCamera(1)}
+          selectedZone={ZONE_1}
+          frozenReference={makeFrozenReference(1, 2)}
+          candidateReference={null}
+          lastSavedDraft={null}
+          onRequestFreshReference={vi.fn()}
+          onAcceptCandidateReference={vi.fn()}
+          onCancelCandidateReview={vi.fn()}
+          onScopeRevoked={vi.fn()}
+          onSaveSuccess={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(clientA.readSavedPpePolicy).toHaveBeenCalledTimes(1));
+    addFourPolygonPoints();
+    await confirmAndSave();
+
+    const conflictAlert = await screen.findByTestId('polygon-server-error');
+    expect(conflictAlert.getAttribute('tabindex')).toBe('-1');
+    await waitFor(() => expect(document.activeElement).toBe(conflictAlert));
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    // Moving focus to the Reload button and switching language must NOT steal focus back to the alert
+    const reloadBtn = screen.getByTestId('polygon-conflict-reload-reference');
+    reloadBtn.focus();
+    expect(document.activeElement).toBe(reloadBtn);
+    await i18n.changeLanguage('vi');
+    expect(document.activeElement).toBe(reloadBtn);
+
+    // Case B: SAVE_TIMEOUT focuses alert, then Check saved status finding v2 keeps focus on the 409 alert
+    cleanup();
+    await i18n.changeLanguage('en');
+    const queryClientB = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const clientB = {
+      getCamera: vi.fn().mockResolvedValueOnce(makeCamera(1)).mockResolvedValueOnce(makeCamera(2)),
+      readSavedPpePolicy: vi.fn().mockResolvedValue({
+        cameraId: CAMERA_ID,
+        regionId: null,
+        configurationVersion: 1,
+        savedRevision: null,
+        policy: null,
+      }),
+      createReferenceRegion: vi
+        .fn()
+        .mockRejectedValueOnce(new ApiError('timeout', 'Request timed out')),
+    } as unknown as SmartSiteManagementClient;
+
+    render(
+      <QueryClientProvider client={queryClientB}>
+        <ZonePpeCameraRegionDrawer
+          apiUrl={API_URL}
+          client={clientB}
+          token="token-mgr"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          internalNonce={1}
+          siteId={SITE_ID}
+          selectedCamera={makeCamera(1)}
+          selectedZone={ZONE_1}
+          frozenReference={makeFrozenReference(1, 2)}
+          candidateReference={null}
+          lastSavedDraft={null}
+          onRequestFreshReference={vi.fn()}
+          onAcceptCandidateReference={vi.fn()}
+          onCancelCandidateReview={vi.fn()}
+          onScopeRevoked={vi.fn()}
+          onSaveSuccess={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(clientB.readSavedPpePolicy).toHaveBeenCalledTimes(1));
+    addFourPolygonPoints();
+    await confirmAndSave();
+
+    const timeoutAlert = await screen.findByTestId('polygon-server-error');
+    expect(timeoutAlert.getAttribute('data-error-kind')).toBe('SAVE_TIMEOUT');
+    expect(timeoutAlert.getAttribute('tabindex')).toBe('-1');
+    await waitFor(() => expect(document.activeElement).toBe(timeoutAlert));
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    const checkSavedBtn = screen.getByTestId('polygon-timeout-check-saved');
+    checkSavedBtn.focus();
+    fireEvent.click(checkSavedBtn);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('polygon-server-error').getAttribute('data-conflict-kind')).toBe(
+        'VERSION_CONFLICT',
+      ),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('polygon-server-error')),
+    );
+    expect(screen.getByTestId('polygon-conflict-reload-reference')).toBeTruthy();
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    // Case C: SAVE_TIMEOUT -> Check saved status confirms unchanged v1 (button unmounts) -> focus returns to alert, not body
+    cleanup();
+    const queryClientC = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const clientC = {
+      getCamera: vi.fn().mockResolvedValue(makeCamera(1)),
+      readSavedPpePolicy: vi.fn().mockResolvedValue({
+        cameraId: CAMERA_ID,
+        regionId: null,
+        configurationVersion: 1,
+        savedRevision: null,
+        policy: null,
+      }),
+      createReferenceRegion: vi
+        .fn()
+        .mockRejectedValueOnce(new ApiError('timeout', 'Request timed out')),
+    } as unknown as SmartSiteManagementClient;
+
+    render(
+      <QueryClientProvider client={queryClientC}>
+        <ZonePpeCameraRegionDrawer
+          apiUrl={API_URL}
+          client={clientC}
+          token="token-mgr"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          internalNonce={1}
+          siteId={SITE_ID}
+          selectedCamera={makeCamera(1)}
+          selectedZone={ZONE_1}
+          frozenReference={makeFrozenReference(1, 2)}
+          candidateReference={null}
+          lastSavedDraft={null}
+          onRequestFreshReference={vi.fn()}
+          onAcceptCandidateReference={vi.fn()}
+          onCancelCandidateReview={vi.fn()}
+          onScopeRevoked={vi.fn()}
+          onSaveSuccess={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(clientC.readSavedPpePolicy).toHaveBeenCalledTimes(1));
+    addFourPolygonPoints();
+    await confirmAndSave();
+
+    const checkBtnC = await screen.findByTestId('polygon-timeout-check-saved');
+    checkBtnC.focus();
+    fireEvent.click(checkBtnC);
+
+    await screen.findByTestId('polygon-timeout-checked-note');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('polygon-server-error')),
+    );
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+  });
+
+  it('avoids duplicate stale-revision readiness warnings in the inspector when creating a region on a stale reference while preserving vertices', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const mockClient = {
+      getCamera: vi.fn().mockResolvedValue(makeCamera(2)),
+      readSavedPpePolicy: vi.fn().mockResolvedValue({
+        cameraId: CAMERA_ID,
+        regionId: null,
+        configurationVersion: 2,
+        savedRevision: 2,
+        policy: { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+      }),
+    } as unknown as SmartSiteManagementClient;
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <ZonePpeCameraRegionDrawer
+          apiUrl={API_URL}
+          client={mockClient}
+          token="token-mgr"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          internalNonce={1}
+          siteId={SITE_ID}
+          selectedCamera={makeCamera(2)}
+          selectedZone={ZONE_1}
+          frozenReference={makeFrozenReference(1, 2)}
+          candidateReference={null}
+          lastSavedDraft={null}
+          onRequestFreshReference={vi.fn()}
+          onAcceptCandidateReference={vi.fn()}
+          onCancelCandidateReview={vi.fn()}
+          onScopeRevoked={vi.fn()}
+          onSaveSuccess={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(mockClient.readSavedPpePolicy).toHaveBeenCalledTimes(1));
+    addFourPolygonPoints();
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    const inspector = document.querySelector(
+      '[data-tour-anchor="polygon-frozen-reference"]',
+    ) as HTMLElement;
+    expect(inspector).not.toBeNull();
+    expect(within(inspector).getByTestId('polygon-stale-revision-banner')).toBeTruthy();
+    expect(
+      within(inspector).getAllByText(/Reference image is on v1 while camera is on v2/i),
+    ).toHaveLength(1);
+    expect(within(inspector).queryByRole('alert')).toBeNull();
+    expect(
+      (screen.getByRole('button', { name: 'Save Region' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    // Vietnamese parity: still exactly one stale-revision warning in the inspector
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(
+        within(inspector).getAllByText(/Ảnh tham chiếu đang ở v1 trong khi camera đã ở v2/i),
+      ).toHaveLength(1);
+    });
+    expect(screen.getByText('Số điểm: 4 / 32')).toBeTruthy();
+
+    // Without onRequestFreshReference, the fallback policy stale alert still renders once
+    await i18n.changeLanguage('en');
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <ZonePpeCameraRegionDrawer
+          apiUrl={API_URL}
+          client={mockClient}
+          token="token-mgr"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          internalNonce={1}
+          siteId={SITE_ID}
+          selectedCamera={makeCamera(2)}
+          selectedZone={ZONE_1}
+          frozenReference={makeFrozenReference(1, 2)}
+          candidateReference={null}
+          lastSavedDraft={null}
+          onAcceptCandidateReference={vi.fn()}
+          onCancelCandidateReview={vi.fn()}
+          onScopeRevoked={vi.fn()}
+          onSaveSuccess={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(within(inspector).queryByTestId('polygon-stale-revision-banner')).toBeNull();
+    expect(
+      within(inspector).getAllByText(/Reference image is on v1 while camera is on v2/i),
+    ).toHaveLength(1);
+    expect(within(inspector).getByRole('alert')).toBeTruthy();
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+  });
+
+  it('retains edited polygon vertices on network loss, requires explicit saved-status check before retrying, and prevents duplicate submits when server already committed (EN/VI)', async () => {
+    const initialPoints: [number, number][] = [
+      [0.1, 0.1],
+      [0.5, 0.1],
+      [0.5, 0.5],
+    ];
+    const editedPoints: [number, number][] = [...initialPoints, [0.1, 0.5]];
+    const frozenRefV2 = makeFrozenReference(2, 2);
+
+    // Scenario 1: Network drops during polygon edit save, check fails while offline, then succeeds when uncommitted -> single clean retry succeeds
+    const queryClient1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onSaveSuccess1 = vi.fn();
+    const updateReferencePolygon1 = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('network', 'Could not connect to the backend.'))
+      .mockImplementationOnce(async (_tok, _site, _cam, _reg, command) => ({
+        configurationVersion: 3,
+        region: {
+          id: REGION_ID,
+          cameraId: CAMERA_ID,
+          zoneId: ZONE_ID,
+          polygon: command.polygon,
+          coordinateSpace: 'NORMALIZED_0_1',
+          version: 2,
+          isActive: true,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          geometryConfirmation: {
+            status: 'MANUALLY_CONFIRMED',
+            referenceId: command.referenceId,
+            viewRevision: command.viewRevision,
+            confirmedByUserId: '99999999-9999-4999-8999-999999999999',
+            confirmedAt: '2026-12-15T09:00:00.000Z',
+          },
+        },
+      }));
+    const client1 = {
+      getCamera: vi
+        .fn()
+        // Preflight for 1st save
+        .mockResolvedValueOnce(makeCamera(2))
+        // 1st Check saved status while still offline
+        .mockRejectedValueOnce(new ApiError('network', 'Offline'))
+        // 2nd Check saved status after reconnect (still v2 -> not committed)
+        .mockResolvedValueOnce(makeCamera(2))
+        // Preflight for verified retry save
+        .mockResolvedValueOnce(makeCamera(2)),
+      updateReferencePolygon: updateReferencePolygon1,
+    } as unknown as SmartSiteManagementClient;
+
+    render(
+      <QueryClientProvider client={queryClient1}>
+        <ZonePpeCameraRegionDrawer
+          apiUrl={API_URL}
+          client={client1}
+          token="token-mgr"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          internalNonce={1}
+          siteId={SITE_ID}
+          selectedCamera={makeCamera(2)}
+          selectedZone={ZONE_1}
+          frozenReference={frozenRefV2}
+          candidateReference={null}
+          editingRegion={{
+            id: REGION_ID,
+            version: 1,
+            expectedConfigurationVersion: 2,
+            initialPoints,
+          }}
+          lastSavedDraft={null}
+          onRequestFreshReference={vi.fn()}
+          onAcceptCandidateReference={vi.fn()}
+          onCancelCandidateReview={vi.fn()}
+          onScopeRevoked={vi.fn()}
+          onSaveSuccess={onSaveSuccess1}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('Point X (0–1)'), { target: { value: '0.1' } });
+    fireEvent.change(screen.getByLabelText('Point Y (0–1)'), { target: { value: '0.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Point' }));
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    await confirmAndSave();
+
+    const networkAlert = await screen.findByTestId('polygon-server-error');
+    expect(networkAlert.getAttribute('data-error-kind')).toBe('SAVE_NETWORK_LOST');
+    expect(networkAlert.getAttribute('tabindex')).toBe('-1');
+    expect(networkAlert.textContent).toMatch(/Connection lost/i);
+    expect(networkAlert.textContent).toMatch(/draft is preserved/i);
+    await waitFor(() => expect(document.activeElement).toBe(networkAlert));
+
+    const saveBtn1 = screen.getByRole('button', { name: 'Save Region' }) as HTMLButtonElement;
+    expect(saveBtn1.disabled).toBe(true);
+    expect(screen.getByTestId('polygon-save-readiness').textContent).toMatch(/Connection lost/i);
+    fireEvent.click(saveBtn1);
+    expect(updateReferencePolygon1).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    // Vietnamese copy parity while blocked on network loss
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      const viAlert = screen.getByTestId('polygon-server-error');
+      expect(viAlert.textContent).toMatch(/Mất kết nối mạng/i);
+      expect(screen.getByTestId('polygon-save-readiness').textContent).toMatch(/Mất kết nối mạng/i);
+      expect(screen.getByTestId('polygon-timeout-check-saved').textContent).toMatch(
+        /Kiểm tra trạng thái đã lưu/i,
+      );
+    });
+    expect(screen.getByText('Số điểm: 4 / 32')).toBeTruthy();
+
+    // Still offline when checking saved status -> keeps Save locked and retains all 4 vertices
+    await i18n.changeLanguage('en');
+    fireEvent.click(await screen.findByTestId('polygon-timeout-check-saved'));
+    await screen.findByTestId('polygon-timeout-check-failed');
+    expect(saveBtn1.disabled).toBe(true);
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    // Reconnected & verified unchanged v2 -> unlocks Save and submits retained 4 vertices cleanly
+    fireEvent.click(screen.getByTestId('polygon-timeout-check-saved'));
+    await screen.findByTestId('polygon-timeout-checked-note');
+    await waitFor(() => expect(saveBtn1.disabled).toBe(false));
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    fireEvent.click(saveBtn1);
+    await waitFor(() => expect(updateReferencePolygon1).toHaveBeenCalledTimes(2));
+    expect(updateReferencePolygon1.mock.calls[1]?.[4]).toMatchObject({
+      expectedConfigurationVersion: 2,
+      polygon: { coordinates: editedPoints },
+    });
+    await waitFor(() => expect(onSaveSuccess1).toHaveBeenCalledTimes(1));
+
+    // Scenario 2: Network dropped AFTER server committed v2 -> v3 -> Check saved status blocks duplicate submit and prompts v3 reload
+    cleanup();
+    const queryClient2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const updateReferencePolygon2 = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('network', 'Connection reset by peer'));
+    const client2 = {
+      getCamera: vi.fn().mockResolvedValueOnce(makeCamera(2)).mockResolvedValueOnce(makeCamera(3)),
+      updateReferencePolygon: updateReferencePolygon2,
+    } as unknown as SmartSiteManagementClient;
+
+    render(
+      <QueryClientProvider client={queryClient2}>
+        <ZonePpeCameraRegionDrawer
+          apiUrl={API_URL}
+          client={client2}
+          token="token-mgr"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          internalNonce={1}
+          siteId={SITE_ID}
+          selectedCamera={makeCamera(2)}
+          selectedZone={ZONE_1}
+          frozenReference={frozenRefV2}
+          candidateReference={null}
+          editingRegion={{
+            id: REGION_ID,
+            version: 1,
+            expectedConfigurationVersion: 2,
+            initialPoints,
+          }}
+          lastSavedDraft={null}
+          onRequestFreshReference={vi.fn()}
+          onAcceptCandidateReference={vi.fn()}
+          onCancelCandidateReview={vi.fn()}
+          onScopeRevoked={vi.fn()}
+          onSaveSuccess={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('Point X (0–1)'), { target: { value: '0.1' } });
+    fireEvent.change(screen.getByLabelText('Point Y (0–1)'), { target: { value: '0.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Point' }));
+    await confirmAndSave();
+
+    await screen.findByTestId('polygon-timeout-check-saved');
+    fireEvent.click(screen.getByTestId('polygon-timeout-check-saved'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('polygon-server-error').getAttribute('data-conflict-kind')).toBe(
+        'VERSION_CONFLICT',
+      ),
+    );
+    const saveBtn2 = screen.getByRole('button', { name: 'Save Region' }) as HTMLButtonElement;
+    expect(saveBtn2.disabled).toBe(true);
+    expect(screen.getByTestId('polygon-conflict-reload-reference')).toBeTruthy();
+    expect(updateReferencePolygon2).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+  });
+
+  it('prevents accidental duplicate submits on rapid double-click of Save Region during polygon editing', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const deferredWrite: { reject: ((error: Error) => void) | null } = { reject: null };
+    const updateReferencePolygon = vi.fn().mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          deferredWrite.reject = reject;
+        }),
+    );
+    const getCamera = vi.fn().mockResolvedValue(makeCamera(2));
+    const mockClient = {
+      getCamera,
+      updateReferencePolygon,
+    } as unknown as SmartSiteManagementClient;
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ZonePpeCameraRegionDrawer
+          apiUrl={API_URL}
+          client={mockClient}
+          token="token-mgr"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          internalNonce={1}
+          siteId={SITE_ID}
+          selectedCamera={makeCamera(2)}
+          selectedZone={ZONE_1}
+          frozenReference={makeFrozenReference(2, 2)}
+          candidateReference={null}
+          editingRegion={{
+            id: REGION_ID,
+            version: 1,
+            expectedConfigurationVersion: 2,
+            initialPoints: [
+              [0.1, 0.1],
+              [0.5, 0.1],
+              [0.5, 0.5],
+            ],
+          }}
+          lastSavedDraft={null}
+          onRequestFreshReference={vi.fn()}
+          onAcceptCandidateReference={vi.fn()}
+          onCancelCandidateReview={vi.fn()}
+          onScopeRevoked={vi.fn()}
+          onSaveSuccess={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('Point X (0–1)'), { target: { value: '0.1' } });
+    fireEvent.change(screen.getByLabelText('Point Y (0–1)'), { target: { value: '0.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Point' }));
+    fireEvent.click(
+      within(screen.getByTestId('region-reference-view-consent')).getByRole('checkbox'),
+    );
+
+    const saveBtn = screen.getByRole('button', { name: 'Save Region' }) as HTMLButtonElement;
+    await waitFor(() => expect(saveBtn.disabled).toBe(false));
+
+    // Rapid synchronous double-click before React re-renders isPending=true must submit only once
+    act(() => {
+      saveBtn.click();
+      saveBtn.click();
+    });
+
+    await waitFor(() => expect(updateReferencePolygon).toHaveBeenCalledTimes(1));
+    expect(getCamera).toHaveBeenCalledTimes(1);
+
+    // Rejecting with network loss keeps draft intact and blocks re-submit until verified
+    deferredWrite.reject?.(new ApiError('network', 'Network down'));
+    const errorAlert = await screen.findByTestId('polygon-server-error');
+    expect(errorAlert.getAttribute('data-error-kind')).toBe('SAVE_NETWORK_LOST');
+    expect(saveBtn.disabled).toBe(true);
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+  });
+
+  it('offers an immediate in-alert Retry save button after verified network/timeout checks and 500 errors, plus fresh-reference reload when reference expires mid-save (EN/VI)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const camerasKey = [
+      'ppe-monitoring',
+      API_URL,
+      'mgr-scope',
+      1,
+      SITE_ID,
+      'cameras-for-region',
+    ] as const;
+    queryClient.setQueryData(camerasKey, { items: [makeCamera(1)], total: 1 });
+    const onSaveSuccess = vi.fn();
+    const createReferenceRegion = vi
+      .fn()
+      // 1) Transient 500 server error -> immediate Retry save inside alert
+      .mockRejectedValueOnce(new ApiError('http', 'Internal Server Error', 500))
+      // 2) Timeout -> Check saved status confirms unchanged v1 -> immediate Retry save inside alert
+      .mockRejectedValueOnce(new ApiError('timeout', 'Request timed out'))
+      // 3) Retry from in-alert button succeeds with exact 4 retained vertices
+      .mockImplementationOnce(async (_tok, _site, _cam, command) => ({
+        configurationVersion: 2,
+        region: {
+          id: REGION_ID,
+          cameraId: CAMERA_ID,
+          zoneId: ZONE_ID,
+          polygon: command.polygon,
+          coordinateSpace: 'NORMALIZED_0_1',
+          version: 1,
+          isActive: true,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          geometryConfirmation: {
+            status: 'MANUALLY_CONFIRMED',
+            referenceId: command.referenceId,
+            viewRevision: command.viewRevision,
+            confirmedByUserId: '99999999-9999-4999-8999-999999999999',
+            confirmedAt: '2026-12-15T09:00:00.000Z',
+          },
+        },
+      }));
+    const mockClient = {
+      getCamera: vi.fn().mockResolvedValue(makeCamera(1)),
+      readSavedPpePolicy: vi.fn().mockResolvedValue({
+        cameraId: CAMERA_ID,
+        regionId: null,
+        configurationVersion: 1,
+        savedRevision: null,
+        policy: null,
+      }),
+      createReferenceRegion,
+    } as unknown as SmartSiteManagementClient;
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ZonePpeCameraRegionDrawer
+          apiUrl={API_URL}
+          client={mockClient}
+          token="token-mgr"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          internalNonce={1}
+          siteId={SITE_ID}
+          selectedCamera={makeCamera(1)}
+          selectedZone={ZONE_1}
+          frozenReference={makeFrozenReference(1, 2)}
+          candidateReference={null}
+          lastSavedDraft={null}
+          onRequestFreshReference={vi.fn()}
+          onAcceptCandidateReference={vi.fn()}
+          onCancelCandidateReview={vi.fn()}
+          onScopeRevoked={vi.fn()}
+          onSaveSuccess={onSaveSuccess}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(mockClient.readSavedPpePolicy).toHaveBeenCalledTimes(1));
+    addFourPolygonPoints();
+    await confirmAndSave();
+
+    // Case 1: 500 error focuses alert, reassures draft is preserved, and offers immediate Retry save (EN + VI)
+    const serverError500 = await screen.findByTestId('polygon-server-error');
+    expect(serverError500.textContent).toMatch(/draft is preserved/i);
+    const retryBtn500 = within(serverError500).getByTestId('polygon-error-retry-save');
+    expect(retryBtn500.textContent).toMatch(/Retry save/i);
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(screen.getByTestId('polygon-server-error').textContent).toMatch(
+        /Bản nháp đa giác vẫn được giữ nguyên/i,
+      );
+      expect(screen.getByTestId('polygon-error-retry-save').textContent).toMatch(/Thử lưu lại/i);
+    });
+    await i18n.changeLanguage('en');
+
+    // Clicking in-alert Retry save triggers the 2nd attempt (which times out)
+    fireEvent.click(screen.getByTestId('polygon-error-retry-save'));
+    await waitFor(() => expect(createReferenceRegion).toHaveBeenCalledTimes(2));
+    const checkSavedBtn = await screen.findByTestId('polygon-timeout-check-saved');
+    expect(screen.queryByTestId('polygon-error-retry-save')).toBeNull();
+
+    // Case 2: Check saved status confirms unchanged v1 -> does NOT invalidate cameras-for-region unnecessarily,
+    // and exposes an immediate in-alert Retry save button + retry-ready hint
+    fireEvent.click(checkSavedBtn);
+    await screen.findByTestId('polygon-timeout-checked-note');
+    expect(queryClient.getQueryState(camerasKey)?.isInvalidated).toBe(false);
+    const retryAfterCheck = screen.getByTestId('polygon-error-retry-save');
+    expect(retryAfterCheck.textContent).toMatch(/Retry save/i);
+    expect(screen.getByTestId('polygon-save-readiness').textContent).toMatch(/Retry save/i);
+
+    fireEvent.click(retryAfterCheck);
+    await waitFor(() => expect(createReferenceRegion).toHaveBeenCalledTimes(3));
+    expect(createReferenceRegion.mock.calls[2]?.[3]?.polygon?.coordinates).toHaveLength(4);
+    await waitFor(() => expect(onSaveSuccess).toHaveBeenCalledTimes(1));
+
+    // Case 3: Reference expires mid-save while getCamera is in flight -> alert keeps draft & offers fresh-reference reload button
+    cleanup();
+    const onRequestFreshRef = vi.fn();
+    const soonExpiringRef = makeFrozenReference(1, 2);
+    const originalNow = Date.now;
+    let nowValue = Date.parse(soonExpiringRef.referenceExpiresAt) - 5_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => nowValue);
+    try {
+      const midSaveClient = {
+        getCamera: vi.fn().mockImplementation(async () => {
+          // Reference expires before getCamera resolves
+          nowValue = Date.parse(soonExpiringRef.referenceExpiresAt) + 1_000;
+          return makeCamera(1);
+        }),
+        readSavedPpePolicy: vi.fn().mockResolvedValue({
+          cameraId: CAMERA_ID,
+          regionId: null,
+          configurationVersion: 1,
+          savedRevision: null,
+          policy: null,
+        }),
+        createReferenceRegion: vi.fn(),
+      } as unknown as SmartSiteManagementClient;
+
+      render(
+        <QueryClientProvider
+          client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        >
+          <ZonePpeCameraRegionDrawer
+            apiUrl={API_URL}
+            client={midSaveClient}
+            token="token-mgr"
+            sessionScope="mgr-scope"
+            credentialId={1}
+            internalNonce={1}
+            siteId={SITE_ID}
+            selectedCamera={makeCamera(1)}
+            selectedZone={ZONE_1}
+            frozenReference={soonExpiringRef}
+            candidateReference={null}
+            lastSavedDraft={null}
+            onRequestFreshReference={onRequestFreshRef}
+            onAcceptCandidateReference={vi.fn()}
+            onCancelCandidateReview={vi.fn()}
+            onScopeRevoked={vi.fn()}
+            onSaveSuccess={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => expect(midSaveClient.readSavedPpePolicy).toHaveBeenCalledTimes(1));
+      addFourPolygonPoints();
+      await confirmAndSave();
+
+      const expiredAlert = await screen.findByTestId('polygon-server-error');
+      expect(expiredAlert.textContent).toMatch(/draft is preserved/i);
+      const reloadFreshBtn = within(expiredAlert).getByTestId('polygon-conflict-reload-reference');
+      fireEvent.click(reloadFreshBtn);
+      expect(onRequestFreshRef).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+      expect(midSaveClient.createReferenceRegion).not.toHaveBeenCalled();
+    } finally {
+      Date.now = originalNow;
+    }
+  });
+
+  it('recovers from a stale camera revision (e.g. PPE saved v1->v2 after a 500 or PPE_POLICY_CONFLICT region save failure) by surfacing reference reload inside the error alert while preserving vertices (EN/VI)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onRequestFreshReference = vi.fn();
+    const onSaveSuccess = vi.fn();
+    let currentVersion = 1;
+    const createReferenceRegion = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('http', 'Internal Server Error', 500))
+      .mockImplementationOnce(async (_tok, _site, _cam, command) => ({
+        configurationVersion: 3,
+        region: {
+          id: REGION_ID,
+          cameraId: CAMERA_ID,
+          zoneId: ZONE_ID,
+          polygon: command.polygon,
+          coordinateSpace: 'NORMALIZED_0_1',
+          version: 1,
+          isActive: true,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          geometryConfirmation: {
+            status: 'MANUALLY_CONFIRMED',
+            referenceId: command.referenceId,
+            viewRevision: command.viewRevision,
+            confirmedByUserId: '99999999-9999-4999-8999-999999999999',
+            confirmedAt: '2026-12-15T10:00:00.000Z',
+          },
+        },
+      }));
+    const mockClient = {
+      getCamera: vi.fn().mockImplementation(async () => makeCamera(currentVersion)),
+      readSavedPpePolicy: vi.fn().mockImplementation(async () => ({
+        cameraId: CAMERA_ID,
+        regionId: null,
+        configurationVersion: currentVersion,
+        savedRevision: currentVersion,
+        policy: null,
+      })),
+      createReferenceRegion,
+    } as unknown as SmartSiteManagementClient;
+
+    const frozenV1 = makeFrozenReference(1, 2);
+    const candidateV2 = makeFrozenReference(2, 3);
+
+    function Harness({
+      cameraVersion,
+      frozen,
+      candidate,
+      onAccept,
+    }: {
+      cameraVersion: number;
+      frozen: CameraConfigurationReference;
+      candidate: CameraConfigurationReference | null;
+      onAccept: (ref: CameraConfigurationReference) => void;
+    }) {
+      return (
+        <QueryClientProvider client={queryClient}>
+          <ZonePpeCameraRegionDrawer
+            apiUrl={API_URL}
+            client={mockClient}
+            token="token-mgr"
+            sessionScope="mgr-scope"
+            credentialId={1}
+            internalNonce={1}
+            siteId={SITE_ID}
+            selectedCamera={makeCamera(cameraVersion)}
+            selectedZone={ZONE_1}
+            frozenReference={frozen}
+            candidateReference={candidate}
+            lastSavedDraft={null}
+            onRequestFreshReference={onRequestFreshReference}
+            onAcceptCandidateReference={onAccept}
+            onCancelCandidateReview={vi.fn()}
+            onScopeRevoked={vi.fn()}
+            onSaveSuccess={onSaveSuccess}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>
+      );
+    }
+
+    const onAccept = vi.fn();
+    const { rerender } = render(
+      <Harness cameraVersion={1} frozen={frozenV1} candidate={null} onAccept={onAccept} />,
+    );
+
+    await waitFor(() => expect(mockClient.readSavedPpePolicy).toHaveBeenCalledTimes(1));
+    addFourPolygonPoints();
+    await confirmAndSave();
+
+    // Initial 500 failure on v1 offers Retry save
+    await screen.findByTestId('polygon-error-retry-save');
+
+    // User switches to PPE tab and saves PPE -> camera advances v1 -> v2 while drawer stays parked
+    currentVersion = 2;
+    rerender(<Harness cameraVersion={2} frozen={frozenV1} candidate={null} onAccept={onAccept} />);
+
+    // Returning to drawer must NOT dead-end: error alert surfaces v2 reference reload + explanatory note, keeping 4 points
+    const errorAlert = screen.getByTestId('polygon-server-error');
+    expect(within(errorAlert).queryByTestId('polygon-error-retry-save')).toBeNull();
+    const staleNote = within(errorAlert).getByTestId('polygon-error-stale-recovery-note');
+    expect(staleNote.textContent).toMatch(/v2.*v1|updated to v2/i);
+    const reloadV2Btn = within(errorAlert).getByTestId('polygon-conflict-reload-reference');
+    expect(reloadV2Btn.textContent).toBe('Load latest reference (v2) & keep draft');
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(screen.getByTestId('polygon-error-stale-recovery-note').textContent).toMatch(/v2/);
+      expect(screen.getByTestId('polygon-conflict-reload-reference').textContent).toMatch(
+        /Tải ảnh mới nhất \(v2\)/i,
+      );
+    });
+    await i18n.changeLanguage('en');
+
+    fireEvent.click(screen.getByTestId('polygon-conflict-reload-reference'));
+    expect(onRequestFreshReference).toHaveBeenCalledTimes(1);
+
+    // Accepting v2 candidate clears stale error, keeps 4 points, and allows clean retry save on v2
+    rerender(
+      <Harness cameraVersion={2} frozen={frozenV1} candidate={candidateV2} onAccept={onAccept} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Use new reference' }));
+    expect(onAccept).toHaveBeenCalledWith(candidateV2);
+
+    rerender(
+      <Harness cameraVersion={2} frozen={candidateV2} candidate={null} onAccept={onAccept} />,
+    );
+    await waitFor(() => expect(mockClient.readSavedPpePolicy).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('polygon-server-error')).toBeNull();
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    await confirmAndSave();
+    await waitFor(() => expect(createReferenceRegion).toHaveBeenCalledTimes(2));
+    expect(createReferenceRegion.mock.calls[1]?.[3]).toMatchObject({
+      expectedConfigurationVersion: 2,
+    });
+    await waitFor(() => expect(onSaveSuccess).toHaveBeenCalledTimes(1));
   });
 });

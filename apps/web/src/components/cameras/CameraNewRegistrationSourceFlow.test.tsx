@@ -680,4 +680,105 @@ describe('New camera registration and hostless source setup flow', () => {
       });
     }
   });
+
+  it('wires immediate SPA Watch live video in CameraSetupView for a connected RTSP camera with zero Zones or PPE while preserving exact Site and camera context', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
+    const user = userEvent.setup();
+    const nowIso = new Date().toISOString();
+
+    const transport = {
+      listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
+        items: [
+          { id: SITE_A_ID, code: 'SITE-A', name: 'Alpha Site', createdAt: nowIso },
+          { id: SITE_B_ID, code: 'SITE-B', name: 'Beta Site', createdAt: nowIso },
+        ],
+        total: 2,
+      } satisfies Page<SiteResponse>),
+      listCameras: vi
+        .fn<SmartSiteManagementClient['listCameras']>()
+        .mockImplementation(async (_token, siteId) => ({
+          items: siteId === SITE_A_ID ? [CAM_EXISTING] : [],
+          total: siteId === SITE_A_ID ? 1 : 0,
+        })),
+      getCamera: vi.fn<SmartSiteManagementClient['getCamera']>().mockResolvedValue(CAM_EXISTING),
+      getCameraApplicationStatus: vi
+        .fn<SmartSiteManagementClient['getCameraApplicationStatus']>()
+        .mockResolvedValue({
+          siteId: SITE_A_ID,
+          cameraId: CAM_EXISTING_ID,
+          desiredRevision: 2,
+          reportedRevision: null,
+          applicationState: 'PENDING',
+          viewValidity: 'UNCONFIRMED',
+          reasonCode: 'CONFIGURATION_NOT_ISSUED',
+          lastReceiptAt: null,
+          observedAt: nowIso,
+        } satisfies CameraApplicationStatus),
+      listZones: vi.fn<SmartSiteManagementClient['listZones']>().mockResolvedValue({
+        items: [],
+        total: 0,
+      } satisfies Page<ZoneResponse>),
+      listRegions: vi.fn<SmartSiteManagementClient['listRegions']>().mockResolvedValue({
+        items: [],
+        total: 0,
+      } satisfies Page<RegionResponse>),
+      getCameraConfigurationReference: vi
+        .fn<SmartSiteManagementClient['getCameraConfigurationReference']>()
+        .mockRejectedValue({ status: 404 }),
+      readSavedPpePolicy: vi
+        .fn<SmartSiteManagementClient['readSavedPpePolicy']>()
+        .mockResolvedValue({
+          cameraId: CAM_EXISTING_ID,
+          regionId: null,
+          configurationVersion: 2,
+          savedRevision: null,
+          policy: null,
+        }),
+    };
+    mockUseManagementClient.mockReturnValue(transport);
+    mockCameraSourceHosts.mockResolvedValue([
+      {
+        id: 'rtsp-edge-a',
+        label: 'Alpha RTSP Host',
+        available: true,
+        capabilities: {
+          sourceKinds: ['RTSP'],
+          webcams: [],
+          videos: [],
+          browserCameraSupported: false,
+          applySupported: true,
+          sourceRevision: 2,
+        },
+      },
+    ]);
+    mockBrowserUplinkStatus.mockResolvedValue({
+      ...makeBrowserStatus(SITE_A_ID, CAM_EXISTING_ID, false),
+      unsupportedReason: 'PHYSICAL_SOURCE_BOUND',
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[`/camera-setup?siteId=${SITE_A_ID}`]}>
+          <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+          <LocationProbe />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const sourcePanel = await screen.findByTestId('camera-source-setup-panel');
+    const watchLink = await within(sourcePanel).findByTestId('camera-source-watch-live');
+    expect(watchLink.getAttribute('href')).toBe(
+      `/ppe?siteId=${SITE_A_ID}&cameraId=${CAM_EXISTING_ID}`,
+    );
+    // Preserves single Open monitoring nav landmark (no duplicate monitoring nav)
+    expect(screen.getAllByRole('navigation', { name: 'Open monitoring' })).toHaveLength(1);
+
+    // Clicking Watch live navigates via SPA router preserving exact Site and camera context
+    await user.click(watchLink);
+    await waitFor(() =>
+      expect(screen.getByTestId('location-probe').textContent).toBe(
+        `/ppe?siteId=${SITE_A_ID}&cameraId=${CAM_EXISTING_ID}`,
+      ),
+    );
+  });
 });

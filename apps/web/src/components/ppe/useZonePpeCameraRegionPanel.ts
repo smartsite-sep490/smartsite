@@ -136,10 +136,18 @@ export function useZonePpeCameraRegionPanel({
       camerasInfiniteQuery.isFetchNextPageError,
       allFetchedCameras.length,
     );
+  const [drawingScope, setDrawingScope] = useState<DrawingScope | null>(null);
+  const preserveCamerasDuringDraft = Boolean(
+    drawingScope &&
+    cameraError &&
+    !isAuthOrScopeError(cameraError) &&
+    activeCameras.some((cam) => cam.id === drawingScope.cameraId),
+  );
+  const effectiveCameraBaseError = isCameraBaseError && !preserveCamerasDuringDraft;
 
   const visibleActiveCameras = useMemo(
-    () => (isCameraBaseError ? [] : activeCameras),
-    [isCameraBaseError, activeCameras],
+    () => (effectiveCameraBaseError ? [] : activeCameras),
+    [effectiveCameraBaseError, activeCameras],
   );
 
   const [requestedCameraId, setSelectedCameraId] = useState<string>(() => initialCameraId ?? '');
@@ -229,7 +237,7 @@ export function useZonePpeCameraRegionPanel({
       !activeMutationScopeError &&
       selectedCamera &&
       selectedCamera.status === 'ACTIVE' &&
-      !isCameraBaseError &&
+      !effectiveCameraBaseError &&
       !isAuthOrScopeError(regionsInfiniteQuery.error),
     ),
   });
@@ -238,9 +246,11 @@ export function useZonePpeCameraRegionPanel({
     activeMutationScopeError || isAuthOrScopeError(configReference.error),
   );
   const visibleAllCameraRegions =
-    isCameraBaseError || isRegionBaseError || hasReferenceOrMutationDenial ? [] : allFetchedRegions;
+    effectiveCameraBaseError || isRegionBaseError || hasReferenceOrMutationDenial
+      ? []
+      : allFetchedRegions;
   const visibleLinkedRegions =
-    isCameraBaseError || isRegionBaseError || hasReferenceOrMutationDenial
+    effectiveCameraBaseError || isRegionBaseError || hasReferenceOrMutationDenial
       ? []
       : existingLinkedRegions;
 
@@ -254,6 +264,7 @@ export function useZonePpeCameraRegionPanel({
   if (
     !hasManualZoneSelection &&
     initialRegionTarget &&
+    initialRegionTarget.cameraId === selectedCameraId &&
     initialRegionTarget.zoneId !== requestedZoneId &&
     zones.some((zone) => zone.id === initialRegionTarget.zoneId)
   ) {
@@ -281,7 +292,6 @@ export function useZonePpeCameraRegionPanel({
     queryClient.removeQueries({ queryKey: regionsPagesKey });
   }, [activeMutationScopeError, queryClient, regionsPagesKey, selectedCameraId]);
 
-  const [drawingScope, setDrawingScope] = useState<DrawingScope | null>(null);
   const [isCandidateReviewOpen, setIsCandidateReviewOpen] = useState(false);
   const [lastSavedDraft, setLastSavedDraft] = useState<string | null>(null);
   const [savedRegionInfo, setSavedRegionInfo] = useState<{
@@ -323,7 +333,7 @@ export function useZonePpeCameraRegionPanel({
     siteId &&
     selectedCamera &&
     selectedCamera.status === 'ACTIVE' &&
-    !isCameraBaseError &&
+    !effectiveCameraBaseError &&
     !isAuthOrScopeError(regionsInfiniteQuery.error) &&
     !isAuthOrScopeError(configReference.error),
   );
@@ -334,6 +344,22 @@ export function useZonePpeCameraRegionPanel({
     selectedZone &&
     validHookReference.configurationVersion === selectedCamera?.configurationVersion,
   );
+
+  // Another editor can publish a new revision between listCameras and capture.
+  // Refresh only for a newer, in-scope image. Never replace a draft or open it
+  // automatically across revisions. The user can start once the versions match.
+  const refreshForReference =
+    !drawingScope &&
+    canRequestReference &&
+    selectedCamera &&
+    validHookReference &&
+    validHookReference.configurationVersion > selectedCamera.configurationVersion
+      ? validHookReference.issuedReference.referenceId
+      : null;
+  const refetchCameras = camerasInfiniteQuery.refetch;
+  useEffect(() => {
+    if (refreshForReference) void refetchCameras({ cancelRefetch: false });
+  }, [refreshForReference, refetchCameras]);
 
   const successFeedback = savedRegionInfo
     ? t('regionSetup.feedback.saved', { id: savedRegionInfo.id, version: savedRegionInfo.version })
@@ -395,6 +421,7 @@ export function useZonePpeCameraRegionPanel({
 
   const openNewRegion = () => {
     if (!canStartDrawing || !validHookReference) return;
+    setHasManualZoneSelection(true);
     if (drawingScope?.editingRegion) {
       setLastSavedDraft(null);
     }
@@ -469,6 +496,8 @@ export function useZonePpeCameraRegionPanel({
       pendingDrawVersion !== null
     )
       return;
+    // A delayed deep link must not replace the Zone chosen for this draft.
+    setHasManualZoneSelection(true);
     setPendingDrawVersion(selectedCamera.configurationVersion);
     handleRequestReference();
   };
@@ -506,8 +535,8 @@ export function useZonePpeCameraRegionPanel({
     setInterruptedEdit(null);
     if (!zones.some((zone) => zone.id === region.zoneId)) return;
     const targetZoneId = region.zoneId;
+    setHasManualZoneSelection(true);
     if (targetZoneId !== selectedZoneId) {
-      setHasManualZoneSelection(true);
       setSelectedZoneId(targetZoneId);
       setActiveSelectionKey(`${siteId}:${targetZoneId}:${selectedCameraId}`);
     }
@@ -582,6 +611,7 @@ export function useZonePpeCameraRegionPanel({
         editingRegion: prev.editingRegion
           ? {
               ...prev.editingRegion,
+              draftBaseVersion: prev.editingRegion.draftBaseVersion ?? prev.editingRegion.version,
               version: latestRegionVersion ?? prev.editingRegion.version,
               expectedConfigurationVersion: candidate.configurationVersion,
               needsViewRevalidation: latestRegion
@@ -635,12 +665,15 @@ export function useZonePpeCameraRegionPanel({
     resetDrawingSession();
   };
 
-  const handleCameraChange = (cameraId: string) => {
+  const handleCameraChange = (cameraId: string): boolean => {
+    if (
+      visibleActiveCameras.some((camera) => camera.id === cameraId) &&
+      onSelectCamera?.(cameraId) === false
+    )
+      return false;
     setSelectedCameraId(cameraId);
     resetDrawingSession();
-    if (visibleActiveCameras.some((camera) => camera.id === cameraId)) {
-      onSelectCamera?.(cameraId);
-    }
+    return true;
   };
 
   const handleScopeRevoked = (status: number) => {

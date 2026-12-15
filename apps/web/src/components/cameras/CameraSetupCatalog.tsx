@@ -15,7 +15,11 @@ import {
 } from './CameraSetupContextPanel';
 import { CameraSetupChecklist } from './CameraSetupTour';
 import { CameraSetupWorkflow, type CameraSetupOpenHandler } from './CameraSetupWorkflow';
-import { CameraPpePolicyPanel, type CameraPpeContext } from './CameraPpePolicyPanel';
+import {
+  CameraPpePolicyPanel,
+  type CameraPpeContext,
+  type PolicyDraftState,
+} from './CameraPpePolicyPanel';
 import { CameraGateBoundaryCard } from './CameraGateBoundaryCard';
 import {
   buildGateConfigurationHref,
@@ -23,6 +27,15 @@ import {
 } from './camera-gate-boundary-copy';
 
 registerCameraGateBoundaryCopy();
+
+// A probe belongs to the camera, not to the visible tab. Do not start new
+// source work when a deep link opens only a region or PPE policy.
+function SourceTask({ visible, children }: { visible: boolean; children: ReactNode }) {
+  const [visited, setVisited] = useState(visible);
+  if (visible && !visited) setVisited(true);
+  if (!visited && !visible) return null;
+  return <div hidden={!visible}>{children}</div>;
+}
 
 export function CameraSetupCatalog({
   siteId,
@@ -48,6 +61,10 @@ export function CameraSetupCatalog({
   onSelectTask,
   ppeExpandSignal: controlledPpeExpandSignal,
   autoExpandPpeCameraId = null,
+  regionDraft,
+  ppeDraft,
+  ppeReset = 0,
+  onPpeDraftChange,
   onOpenApply,
 }: {
   siteId?: string;
@@ -77,6 +94,10 @@ export function CameraSetupCatalog({
   ) => void;
   ppeExpandSignal?: number;
   autoExpandPpeCameraId?: string | null;
+  regionDraft?: PolicyDraftState;
+  ppeDraft?: PolicyDraftState;
+  ppeReset?: number;
+  onPpeDraftChange?: (state: PolicyDraftState) => void;
   onOpenApply?: () => void;
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
@@ -107,6 +128,7 @@ export function CameraSetupCatalog({
   };
   const canManageCameras = capabilities.canManageRegions && !cameras.baseError;
   const canWriteZones = capabilities.canManageZones || canManageCameras;
+  const isDraftSaving = Boolean(ppeDraft?.saving || regionDraft?.saving);
   const hasLoadedCameraPages = Boolean(cameras.data?.pages.length) && !cameras.baseError;
   const scopedRows = siteId ? rows.filter((row) => row.siteId === siteId) : rows;
   const enabledCount = scopedRows.filter((row) => row.status === 'ACTIVE').length;
@@ -125,6 +147,7 @@ export function CameraSetupCatalog({
     scopedRows[0] ??
     null;
   const isSelectedGateCamera = selectedCamera?.type === 'GATE';
+  const isSelectedDisabled = Boolean(selectedCamera && selectedCamera.status !== 'ACTIVE');
   const effectiveActiveTask: CameraWorkspaceTask | null = isSelectedGateCamera
     ? null
     : controlledActiveTask !== undefined
@@ -149,8 +172,8 @@ export function CameraSetupCatalog({
     }
     const cameraId = targetCameraId ?? selectedCamera?.id;
     if (!cameraId) return;
-    if (targetCameraId && targetCameraId !== selectedCamera?.id) {
-      setFocusedCameraId(targetCameraId);
+    if (!focusedCameraId || (targetCameraId && targetCameraId !== selectedCamera?.id)) {
+      setFocusedCameraId(cameraId);
     }
     if (task === 'regions') {
       open('regions', cameraId, trigger);
@@ -345,7 +368,8 @@ export function CameraSetupCatalog({
                             {isGateCamera ? (
                               <button
                                 type="button"
-                                className="cursor-pointer rounded-md text-left underline decoration-slate-300 underline-offset-4 hover:decoration-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F172A]"
+                                disabled={!isSelectedCamera && isDraftSaving}
+                                className="cursor-pointer rounded-md text-left underline decoration-slate-300 underline-offset-4 hover:decoration-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
                                 onClick={() => setFocusedCameraId(row.id)}
                               >
                                 {row.name}
@@ -353,15 +377,16 @@ export function CameraSetupCatalog({
                             ) : canManageCameras ? (
                               <button
                                 type="button"
+                                disabled={(!isSelectedCamera || !isEnabled) && isDraftSaving}
                                 aria-haspopup={!isEnabled ? 'dialog' : undefined}
-                                className="cursor-pointer rounded-md text-left underline decoration-slate-300 underline-offset-4 hover:decoration-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F172A]"
+                                className="cursor-pointer rounded-md text-left underline decoration-slate-300 underline-offset-4 hover:decoration-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
                                 onClick={(event) => {
+                                  if (isEnabled) {
+                                    handleSelectTask('regions', event.currentTarget, row.id);
+                                    return;
+                                  }
                                   setFocusedCameraId(row.id);
-                                  open(
-                                    isEnabled ? 'regions' : 'manage',
-                                    row.id,
-                                    event.currentTarget,
-                                  );
+                                  open('manage', row.id, event.currentTarget);
                                 }}
                               >
                                 {row.name}
@@ -390,10 +415,11 @@ export function CameraSetupCatalog({
                               <button
                                 type="button"
                                 aria-pressed={isSelectedCamera}
+                                disabled={!isSelectedCamera && isDraftSaving}
                                 className={
                                   isSelectedCamera
                                     ? 'inline-flex min-h-7 items-center rounded-lg bg-[#0F172A] px-2 py-0.5 text-xs font-semibold text-white cursor-pointer'
-                                    : 'inline-flex min-h-7 items-center rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer'
+                                    : 'inline-flex min-h-7 items-center rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer'
                                 }
                                 onClick={() => setFocusedCameraId(row.id)}
                               >
@@ -416,11 +442,11 @@ export function CameraSetupCatalog({
                                     {isEnabled && (
                                       <button
                                         type="button"
-                                        className={railInlineAction}
+                                        disabled={!isSelectedCamera && isDraftSaving}
+                                        className={`${railInlineAction} disabled:cursor-not-allowed disabled:opacity-50`}
                                         aria-describedby={nameId}
                                         onClick={(event) => {
-                                          setFocusedCameraId(row.id);
-                                          open('regions', row.id, event.currentTarget);
+                                          handleSelectTask('regions', event.currentTarget, row.id);
                                         }}
                                       >
                                         {t('cameraSetup.regionsAction')}
@@ -429,7 +455,8 @@ export function CameraSetupCatalog({
                                     {isEnabled && policyContext && (
                                       <button
                                         type="button"
-                                        className={railInlineAction}
+                                        disabled={!isSelectedCamera && isDraftSaving}
+                                        className={`${railInlineAction} disabled:cursor-not-allowed disabled:opacity-50`}
                                         aria-describedby={nameId}
                                         onClick={(event) => {
                                           handleSelectTask('ppe', event.currentTarget, row.id);
@@ -440,7 +467,8 @@ export function CameraSetupCatalog({
                                     )}
                                     <button
                                       type="button"
-                                      className={`${railInlineAction} shrink-0`}
+                                      disabled={isDraftSaving}
+                                      className={`${railInlineAction} shrink-0 disabled:cursor-not-allowed disabled:opacity-50`}
                                       aria-label={t('cameraSetup.manage', { name: row.name })}
                                       aria-describedby={!isEnabled ? hintId : undefined}
                                       onClick={(event) => {
@@ -523,6 +551,8 @@ export function CameraSetupCatalog({
                 onSelectCamera={scopedRows.length > 1 ? setFocusedCameraId : undefined}
                 hasSourceTask={!isSelectedGateCamera && Boolean(sourceSetupStage)}
                 activeTask={effectiveActiveTask}
+                regionDraft={regionDraft}
+                ppeDraft={ppeDraft}
                 onSelectTask={handleSelectTask}
                 onOpenPpePolicy={
                   policyContext && selectedCamera && !isSelectedGateCamera
@@ -545,81 +575,101 @@ export function CameraSetupCatalog({
               />
               {selectedCamera && isSelectedGateCamera ? (
                 <CameraGateBoundaryCard camera={selectedCamera} siteId={siteId} />
-              ) : selectedCamera && selectedCamera.status !== 'ACTIVE' ? (
+              ) : selectedCamera ? (
                 <>
-                  <div
-                    data-testid="camera-setup-disabled-stage"
-                    className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-3.5 py-2.5"
-                  >
-                    <p className="min-w-0 flex-1 text-xs sm:text-sm leading-snug text-slate-700 break-words [overflow-wrap:anywhere]">
-                      <span className="font-semibold text-slate-900">
-                        {t('cameraSetup.disabledStageHeading')}:{' '}
-                      </span>
-                      {t(
-                        canManageCameras
-                          ? 'cameraSetup.disabledStageBody'
-                          : 'cameraSetup.disabledStageReadOnlyBody',
-                        {
-                          name: selectedCamera.name,
-                          code: selectedCamera.code,
-                          version: selectedCamera.configurationVersion,
-                        },
+                  {isSelectedDisabled && (
+                    <div
+                      data-testid="camera-setup-disabled-stage"
+                      className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-3.5 py-2.5"
+                    >
+                      <p className="min-w-0 flex-1 text-xs sm:text-sm leading-snug text-slate-700 break-words [overflow-wrap:anywhere]">
+                        <span className="font-semibold text-slate-900">
+                          {t('cameraSetup.disabledStageHeading')}:{' '}
+                        </span>
+                        {t(
+                          canManageCameras
+                            ? 'cameraSetup.disabledStageBody'
+                            : 'cameraSetup.disabledStageReadOnlyBody',
+                          {
+                            name: selectedCamera.name,
+                            code: selectedCamera.code,
+                            version: selectedCamera.configurationVersion,
+                          },
+                        )}
+                      </p>
+                      {canManageCameras && (
+                        <button
+                          type="button"
+                          disabled={isDraftSaving}
+                          className={CAMERA_BUTTON_STYLES.compactSecondary}
+                          onClick={(event) =>
+                            open('manage', selectedCamera.id, event.currentTarget)
+                          }
+                        >
+                          {t('cameraSetup.disabledStageAction', { code: selectedCamera.code })}
+                        </button>
                       )}
-                    </p>
-                    {canManageCameras && (
-                      <button
-                        type="button"
-                        className={CAMERA_BUTTON_STYLES.compactSecondary}
-                        onClick={(event) => open('manage', selectedCamera.id, event.currentTarget)}
-                      >
-                        {t('cameraSetup.disabledStageAction', { code: selectedCamera.code })}
-                      </button>
-                    )}
-                  </div>
-                  {sourceSetupStage}
-                  {policyContext && (
-                    <CameraPpePolicyPanel
-                      key={selectedCamera.id}
-                      cameraId={selectedCamera.id}
-                      camera={selectedCamera}
-                      context={policyContext}
-                      statusContext={statusContext}
-                      canWrite={canManageCameras}
-                      embeddedInTab
-                      defaultOpen={false}
-                      onOpenReference={(trigger) => open('regions', selectedCamera.id, trigger)}
-                      onOpenApply={onOpenApply}
-                    />
+                    </div>
                   )}
+                  {!isSelectedDisabled && inlineRegionStage && (
+                    <div hidden={effectiveActiveTask !== 'regions'}>{inlineRegionStage}</div>
+                  )}
+                  {sourceSetupStage && (
+                    <SourceTask
+                      key={`${siteId ?? selectedCamera.siteId}:${selectedCamera.id}`}
+                      visible={isSelectedDisabled || effectiveActiveTask === 'source'}
+                    >
+                      {sourceSetupStage}
+                    </SourceTask>
+                  )}
+                  {policyContext &&
+                  (isSelectedDisabled ||
+                    effectiveActiveTask === 'ppe' ||
+                    ppeDraft?.dirty ||
+                    ppeDraft?.saving ||
+                    ppeDraft?.hasError ||
+                    (!sourceSetupStage && effectiveActiveTask === null)) ? (
+                    <div
+                      hidden={
+                        !isSelectedDisabled &&
+                        effectiveActiveTask !== 'ppe' &&
+                        (Boolean(sourceSetupStage) || effectiveActiveTask !== null)
+                      }
+                    >
+                      <CameraPpePolicyPanel
+                        onDraftStateChange={onPpeDraftChange}
+                        key={`${siteId ?? selectedCamera.siteId}:${selectedCamera.id}:${ppeReset}`}
+                        cameraId={selectedCamera.id}
+                        camera={selectedCamera}
+                        context={policyContext}
+                        statusContext={statusContext}
+                        canWrite={canManageCameras}
+                        embeddedInTab
+                        defaultOpen={
+                          !isSelectedDisabled &&
+                          (effectiveActiveTask === 'ppe' ||
+                            autoExpandPpeCameraId === selectedCamera.id)
+                        }
+                        onOpenChange={
+                          !isSelectedDisabled
+                            ? (isOpen) => {
+                                if (isOpen && effectiveActiveTask !== 'ppe') {
+                                  handleSelectTask('ppe', undefined, selectedCamera.id);
+                                }
+                              }
+                            : undefined
+                        }
+                        onOpenReference={
+                          !isSelectedDisabled
+                            ? (trigger) => open('regions', selectedCamera.id, trigger)
+                            : undefined
+                        }
+                        onOpenApply={onOpenApply}
+                        expandSignal={activePpeExpandSignal}
+                      />
+                    </div>
+                  ) : null}
                 </>
-              ) : effectiveActiveTask === 'regions' && inlineRegionStage ? (
-                inlineRegionStage
-              ) : effectiveActiveTask === 'source' && sourceSetupStage ? (
-                sourceSetupStage
-              ) : selectedCamera &&
-                policyContext &&
-                (effectiveActiveTask === 'ppe' ||
-                  (!sourceSetupStage && effectiveActiveTask === null)) ? (
-                <CameraPpePolicyPanel
-                  key={selectedCamera.id}
-                  cameraId={selectedCamera.id}
-                  camera={selectedCamera}
-                  context={policyContext}
-                  statusContext={statusContext}
-                  canWrite={canManageCameras}
-                  embeddedInTab
-                  defaultOpen={
-                    effectiveActiveTask === 'ppe' || autoExpandPpeCameraId === selectedCamera.id
-                  }
-                  onOpenChange={(isOpen) => {
-                    if (isOpen && effectiveActiveTask !== 'ppe') {
-                      handleSelectTask('ppe', undefined, selectedCamera.id);
-                    }
-                  }}
-                  onOpenReference={(trigger) => open('regions', selectedCamera.id, trigger)}
-                  onOpenApply={onOpenApply}
-                  expandSignal={activePpeExpandSignal}
-                />
               ) : null}
             </div>
           </div>

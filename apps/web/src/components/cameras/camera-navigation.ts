@@ -49,7 +49,7 @@ export function buildCameraTabTarget(
 
 /**
  * Updates URL search params for an interactive Site/Camera selection while
- * preserving unrelated route parameters unless explicitly stripped.
+ * preserving unrelated route parameters. A region belongs to one camera and site.
  */
 export function buildCameraSelectionSearch(
   currentSearch: string,
@@ -61,6 +61,13 @@ export function buildCameraSelectionSearch(
     nextParams.delete(key);
   }
   const safeSelection = sanitizeCameraSelection(selection);
+  if (
+    !safeSelection.cameraId ||
+    safeSelection.siteId !== nextParams.get('siteId') ||
+    safeSelection.cameraId !== nextParams.get('cameraId')
+  ) {
+    nextParams.delete('regionId');
+  }
   if (!safeSelection.siteId) {
     nextParams.delete('siteId');
     nextParams.delete('cameraId');

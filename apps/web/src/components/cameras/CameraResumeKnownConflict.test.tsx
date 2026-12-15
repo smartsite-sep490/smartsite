@@ -237,7 +237,7 @@ describe('Camera resume known 409 conflict vs uncertain error recovery', () => {
     expect(screen.queryByTestId('camera-resume-known-conflict')).toBeNull();
   });
 
-  it('handles known conflict in CameraApplySavedBar, issues a new commandId on Apply current configuration, and keeps honest ACK copy', async () => {
+  it.each([false, true, 'background'])('host recovery %s', async (retryHost) => {
     const user = userEvent.setup();
     const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const nowIso = new Date().toISOString();
@@ -294,14 +294,23 @@ describe('Camera resume known 409 conflict vs uncertain error recovery', () => {
       </QueryClientProvider>,
     );
 
-    const stickyBtn = await screen.findByTestId('camera-sticky-apply-btn');
+    let stickyBtn = await screen.findByTestId('camera-sticky-apply-btn');
+    if (retryHost) hosts.mockRejectedValueOnce(new SourceSetupError(503));
     await user.click(stickyBtn);
+    if (retryHost) {
+      const retry = await screen.findByTestId('camera-recheck-ai-host');
+      if (retryHost === 'background')
+        await cache.refetchQueries({ queryKey: ['sticky-conflict-test', 'camera-source-hosts'] });
+      else await user.click(retry);
+      stickyBtn = await screen.findByTestId('camera-sticky-apply-btn');
+      expect(resume).toHaveBeenCalledTimes(1);
+    }
 
     const alert = await screen.findByTestId('camera-resume-known-conflict');
     expect(alert.getAttribute('data-conflict-kind')).toBe('STALE_CONFIGURATION_OR_OWNER');
     expect(stickyBtn.textContent).toBe('Apply current configuration');
     expect(screen.queryByText(/result was not confirmed/i)).toBeNull();
-    await waitFor(() => expect(hosts).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(hosts).toHaveBeenCalledTimes(retryHost ? 3 : 2));
 
     await waitFor(() => expect((stickyBtn as HTMLButtonElement).disabled).toBe(false));
     await user.click(stickyBtn);
@@ -487,5 +496,146 @@ describe('Camera resume known 409 conflict vs uncertain error recovery', () => {
       </QueryClientProvider>,
     );
     expect(screen.queryByTestId('camera-resume-known-conflict')).toBeNull();
+  });
+
+  it('surfaces saved-vs-applied version difference and actionable next-step shortcuts for unfinished setup and known conflicts without mutating camera state (EN/VI)', async () => {
+    const user = userEvent.setup();
+    const nowIso = new Date().toISOString();
+    const onOpenRegions = vi.fn();
+    const onOpenPpe = vi.fn();
+    const onOpenSource = vi.fn();
+    const resume = vi
+      .fn<NonNullable<CameraSourceClient['resume']>>()
+      .mockRejectedValueOnce(makeConflictError('Camera PPE policy initialization is required'))
+      .mockRejectedValueOnce(
+        makeConflictError(
+          'Camera has an active browser uplink session; stop it before resuming a physical source',
+        ),
+      );
+
+    // 1) CONFIGURATION_NOT_ISSUED: shows honest not-yet-confirmed badge + direct Regions/PPE buttons
+    const unfinishedCache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const firstView = render(
+      <QueryClientProvider client={unfinishedCache}>
+        <CameraApplySavedBar
+          apiUrl="http://localhost"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{ id: CAM_ID, siteId: SITE_ID, name: 'Test camera', configurationVersion: 7 }}
+          setupKey={['unfinished-next-actions']}
+          canWrite
+          onOpenRegions={onOpenRegions}
+          onOpenPpe={onOpenPpe}
+          onUnauthorized={vi.fn()}
+          client={{ hosts: async () => [makeHost()], probe: vi.fn(), resume }}
+          statusContext={{
+            setupKey: ['unfinished-next-actions'],
+            token: 'test-token',
+            siteId: SITE_ID,
+            enabled: true,
+            onUnauthorized: vi.fn(),
+            client: {
+              getCameraApplicationStatus: async () =>
+                ({
+                  siteId: SITE_ID,
+                  cameraId: CAM_ID,
+                  desiredRevision: 7,
+                  reportedRevision: null,
+                  applicationState: 'PENDING',
+                  viewValidity: 'UNCONFIRMED',
+                  reasonCode: 'CONFIGURATION_NOT_ISSUED',
+                  lastReceiptAt: null,
+                  observedAt: nowIso,
+                }) satisfies CameraApplicationStatus,
+            },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    const notConfirmedBadge = await screen.findByTestId('camera-apply-saved-vs-reported');
+    expect(notConfirmedBadge.textContent).toBe('Not yet confirmed by AI');
+    const openRegionsBtn = screen.getByTestId('camera-apply-open-regions');
+    const openPpeBtn = screen.getByTestId('camera-apply-open-ppe');
+    await user.click(openRegionsBtn);
+    await user.click(openPpeBtn);
+    expect(onOpenRegions).toHaveBeenCalledWith(openRegionsBtn);
+    expect(onOpenPpe).toHaveBeenCalledWith(openPpeBtn);
+    expect(resume).not.toHaveBeenCalled();
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(screen.getByTestId('camera-apply-saved-vs-reported').textContent).toBe(
+        'AI chưa xác nhận',
+      );
+      expect(screen.getByTestId('camera-apply-open-regions').textContent).toBe('Mở vùng quan sát');
+      expect(screen.getByTestId('camera-apply-open-ppe').textContent).toBe('Mở chính sách PPE');
+    });
+    await i18n.changeLanguage('en');
+    firstView.unmount();
+
+    // 2) Saved v7 vs AI reported v5 + PPE_POLICY_REQUIRED and BROWSER_UPLINK_ACTIVE conflict shortcuts
+    onOpenPpe.mockReset();
+    onOpenSource.mockReset();
+    const diffCache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={diffCache}>
+        <CameraApplySavedBar
+          apiUrl="http://localhost"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{ id: CAM_ID, siteId: SITE_ID, name: 'Test camera', configurationVersion: 7 }}
+          setupKey={['diff-conflict-next-actions']}
+          canWrite
+          onOpenPpe={onOpenPpe}
+          onOpenSource={onOpenSource}
+          onUnauthorized={vi.fn()}
+          client={{ hosts: async () => [makeHost()], probe: vi.fn(), resume }}
+          statusContext={{
+            setupKey: ['diff-conflict-next-actions'],
+            token: 'test-token',
+            siteId: SITE_ID,
+            enabled: true,
+            onUnauthorized: vi.fn(),
+            client: {
+              getCameraApplicationStatus: async () =>
+                ({
+                  siteId: SITE_ID,
+                  cameraId: CAM_ID,
+                  desiredRevision: 7,
+                  reportedRevision: 5,
+                  applicationState: 'PENDING',
+                  viewValidity: 'UNCONFIRMED',
+                  reasonCode: 'DESIRED_CONFIGURATION_PENDING',
+                  lastReceiptAt: nowIso,
+                  observedAt: nowIso,
+                }) satisfies CameraApplicationStatus,
+            },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    const diffBadge = await screen.findByTestId('camera-apply-saved-vs-reported');
+    expect(diffBadge.textContent).toBe('AI last reported v5');
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(screen.getByTestId('camera-apply-saved-vs-reported').textContent).toBe(
+        'AI đang báo cáo v5',
+      );
+    });
+    await i18n.changeLanguage('en');
+
+    const applyBtn = await screen.findByTestId('camera-sticky-apply-btn');
+    await user.click(applyBtn);
+    const conflictPpeBtn = await screen.findByTestId('camera-conflict-open-ppe');
+    await user.click(conflictPpeBtn);
+    expect(onOpenPpe).toHaveBeenCalledWith(conflictPpeBtn);
+
+    await waitFor(() => expect((applyBtn as HTMLButtonElement).disabled).toBe(false));
+    await user.click(applyBtn);
+    const conflictSourceBtn = await screen.findByTestId('camera-conflict-open-source');
+    await user.click(conflictSourceBtn);
+    expect(onOpenSource).toHaveBeenCalledWith(conflictSourceBtn);
   });
 });

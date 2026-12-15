@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type SmartSiteManagementClient } from '@smartsite/api-client';
@@ -687,5 +687,411 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
     } finally {
       globalThis.Image = origImage;
     }
+  });
+
+  it('keeps monitoring immediately discoverable on mobile and desktop without duplicating header monitoring links when the active camera strip is visible, and removes forced stage ordering from the setup guide', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[`/camera-setup?siteId=${SITE_ID}`]}>
+          <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const detailPane = await screen.findByTestId('camera-setup-detail-pane');
+    const header = document.querySelector('[data-tour-anchor="camera-setup-scope"]') as HTMLElement;
+    expect(header).toBeTruthy();
+
+    // Active ZONE camera: single monitoring landmark lives in LiveMonitoringStrip (not duplicated in header)
+    const activeMonitorNavs = screen.getAllByRole('navigation', { name: 'Open monitoring' });
+    expect(activeMonitorNavs).toHaveLength(1);
+    expect(detailPane.contains(activeMonitorNavs[0]!)).toBe(true);
+    expect(within(header).queryByRole('navigation', { name: 'Open monitoring' })).toBeNull();
+    expect(activeMonitorNavs[0]!.className.split(/\s+/)).not.toContain('hidden');
+
+    // Setup guide is accessible on mobile too (no hidden class) and uses unordered independent items
+    const setupGuideSummary = screen.getByText('Setup guide').closest('summary');
+    const setupGuideDetails = setupGuideSummary?.closest('details');
+    expect(setupGuideDetails).not.toBeNull();
+    expect(setupGuideDetails!.className.split(/\s+/)).not.toContain('hidden');
+    const stagesDisclosure = within(setupGuideDetails!).getByTestId(
+      'camera-setup-stages-disclosure',
+    );
+    expect(within(stagesDisclosure).getByRole('list').tagName).toBe('UL');
+    expect(stagesDisclosure.textContent).not.toMatch(/Four-stage/i);
+
+    // Switching to disabled camera removes camera monitoring strip and surfaces header monitoring immediately on mobile & desktop
+    const sourceRail = screen.getByTestId('camera-setup-source-rail');
+    fireEvent.click(within(sourceRail).getByRole('button', { name: 'Select CAM-02' }));
+    await screen.findByTestId('camera-setup-disabled-stage');
+    expect(screen.queryByTestId('camera-setup-live-monitoring')).toBeNull();
+
+    const disabledMonitorNavs = screen.getAllByRole('navigation', { name: 'Open monitoring' });
+    expect(disabledMonitorNavs).toHaveLength(1);
+    expect(header.contains(disabledMonitorNavs[0]!)).toBe(true);
+    expect(disabledMonitorNavs[0]!.className.split(/\s+/)).not.toContain('hidden');
+    expect(
+      within(disabledMonitorNavs[0]!)
+        .getByRole('link', { name: 'PPE monitoring' })
+        .getAttribute('href'),
+    ).toBe(`/ppe?siteId=${SITE_ID}`);
+
+    // Switching to empty Site B also keeps header monitoring immediately discoverable on mobile & desktop
+    fireEvent.change(screen.getByLabelText('Site', { selector: 'select#camera-setup-site' }), {
+      target: { value: SITE_B_ID },
+    });
+    await screen.findByTestId('camera-setup-empty-catalog');
+    const emptySiteMonitorNavs = screen.getAllByRole('navigation', { name: 'Open monitoring' });
+    expect(emptySiteMonitorNavs).toHaveLength(1);
+    expect(header.contains(emptySiteMonitorNavs[0]!)).toBe(true);
+    expect(emptySiteMonitorNavs[0]!.className.split(/\s+/)).not.toContain('hidden');
+    expect(
+      within(emptySiteMonitorNavs[0]!)
+        .getByRole('link', { name: 'PPE monitoring' })
+        .getAttribute('href'),
+    ).toBe(`/ppe?siteId=${SITE_B_ID}`);
+  });
+
+  it('preserves unsaved PPE draft on a disabled camera across camera switch, manage enable, and site change, and hides Regions reference shortcut while disabled', async () => {
+    const currentMock = mockUseManagementClient();
+    mockUseManagementClient.mockReturnValue({
+      ...currentMock,
+      readSavedPpePolicy: vi
+        .fn<SmartSiteManagementClient['readSavedPpePolicy']>()
+        .mockImplementation(async (_tok, _site, cameraId, regionId = null) => ({
+          cameraId,
+          regionId,
+          configurationVersion: cameraId === CAM_INACTIVE_ID ? 1 : 2,
+          savedRevision: cameraId === CAM_INACTIVE_ID ? null : 2,
+          policy:
+            cameraId === CAM_INACTIVE_ID
+              ? null
+              : { mode: 'EXPLICIT', requiredPpe: ['HARD_HAT', 'SAFETY_VEST'] },
+        })),
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter
+          initialEntries={[`/camera-setup?siteId=${SITE_ID}&cameraId=${CAM_INACTIVE_ID}`]}
+        >
+          <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const disabledStage = await screen.findByTestId('camera-setup-disabled-stage');
+    expect(disabledStage).toBeTruthy();
+
+    // Open PPE editor on the disabled camera
+    const ppePanel = screen.getByTestId('camera-ppe-policy-panel');
+    fireEvent.click(within(ppePanel).getByRole('button', { name: 'Camera PPE policy' }));
+    const modeSelect = (await within(ppePanel).findByLabelText('Policy mode')) as HTMLSelectElement;
+
+    // Disabled camera must not expose a Regions reference-image shortcut that opens a hidden Regions stage
+    expect(within(ppePanel).queryByRole('button', { name: 'Set up reference image' })).toBeNull();
+
+    // Author an unsaved PPE draft on the disabled camera
+    fireEvent.change(modeSelect, { target: { value: 'EXPLICIT' } });
+    const hardHat = (await within(ppePanel).findByRole('checkbox', {
+      name: 'Hard hat',
+    })) as HTMLInputElement;
+    fireEvent.click(hardHat);
+    expect(hardHat.checked).toBe(true);
+
+    // 1) Attempting to switch to CAM-01 is guarded and Keep editing preserves the draft
+    const sourceRail = screen.getByTestId('camera-setup-source-rail');
+    fireEvent.click(within(sourceRail).getByRole('button', { name: 'Select CAM-01' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    expect(screen.getByTestId('camera-setup-disabled-stage')).toBeTruthy();
+    expect(
+      (
+        within(screen.getByTestId('camera-ppe-policy-panel')).getByRole('checkbox', {
+          name: 'Hard hat',
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+
+    // 2) Attempting to open Manage (to enable the camera) is also guarded so toggling status cannot silently unmount the draft
+    fireEvent.click(
+      within(disabledStage).getByRole('button', { name: 'Enable camera in settings (CAM-02)' }),
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(
+      (
+        within(screen.getByTestId('camera-ppe-policy-panel')).getByRole('checkbox', {
+          name: 'Hard hat',
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+
+    // 3) Attempting to switch Site is guarded and Keep editing preserves the draft
+    const siteSelect = screen.getByLabelText('Site', {
+      selector: 'select#camera-setup-site',
+    }) as HTMLSelectElement;
+    fireEvent.change(siteSelect, { target: { value: SITE_B_ID } });
+    expect(siteSelect.value).toBe(SITE_ID);
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    expect(siteSelect.value).toBe(SITE_ID);
+    expect(
+      (
+        within(screen.getByTestId('camera-ppe-policy-panel')).getByRole('checkbox', {
+          name: 'Hard hat',
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+
+    // 4) Confirming Discard changes resets the disabled camera PPE draft cleanly and opens Manage
+    fireEvent.click(
+      within(screen.getByTestId('camera-setup-disabled-stage')).getByRole('button', {
+        name: 'Enable camera in settings (CAM-02)',
+      }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    const manageDialog = await screen.findByRole('dialog');
+    expect(manageDialog).toBeTruthy();
+    fireEvent.click(within(manageDialog).getByRole('button', { name: /Close/i }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // Draft was cleared on discard (panel resets to collapsed default with no stale unsaved draft)
+    expect(
+      within(screen.getByTestId('camera-ppe-policy-panel'))
+        .getByRole('button', { name: 'Camera PPE policy' })
+        .getAttribute('aria-expanded'),
+    ).toBe('false');
+  });
+
+  it('blocks unsafe camera, site, and manage switches while saving PPE on a disabled camera', async () => {
+    const deferredSave: { resolve: ((value: unknown) => void) | null } = { resolve: null };
+    const updateCameraPpePolicy = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          deferredSave.resolve = resolve;
+        }),
+    );
+    const currentMock = mockUseManagementClient();
+    mockUseManagementClient.mockReturnValue({
+      ...currentMock,
+      updateCameraPpePolicy,
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter
+          initialEntries={[`/camera-setup?siteId=${SITE_ID}&cameraId=${CAM_INACTIVE_ID}`]}
+        >
+          <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const disabledStage = await screen.findByTestId('camera-setup-disabled-stage');
+    const ppePanel = screen.getByTestId('camera-ppe-policy-panel');
+    fireEvent.click(within(ppePanel).getByRole('button', { name: 'Camera PPE policy' }));
+    const vest = (await within(ppePanel).findByRole('checkbox', {
+      name: 'Safety vest',
+    })) as HTMLInputElement;
+    fireEvent.click(vest);
+    fireEvent.click(within(ppePanel).getByRole('button', { name: 'Save PPE policy' }));
+
+    await waitFor(() => expect(updateCameraPpePolicy).toHaveBeenCalledTimes(1));
+
+    const siteSelect = screen.getByLabelText('Site', {
+      selector: 'select#camera-setup-site',
+    }) as HTMLSelectElement;
+    const quickSelect = screen.getByTestId('camera-setup-quick-select') as HTMLSelectElement;
+    const selectCam1Btn = within(screen.getByTestId('camera-setup-source-rail')).getByRole(
+      'button',
+      { name: 'Select CAM-01' },
+    ) as HTMLButtonElement;
+    const enableManageBtn = within(disabledStage).getByRole('button', {
+      name: 'Enable camera in settings (CAM-02)',
+    }) as HTMLButtonElement;
+    const headerEnableBtn = screen.getByRole('button', {
+      name: 'Open Manage to enable (CAM-02)',
+    }) as HTMLButtonElement;
+
+    // While saving is in flight, unsafe switches are blocked and controls reflect disabled state
+    expect(siteSelect.disabled).toBe(true);
+    expect(quickSelect.disabled).toBe(true);
+    expect(selectCam1Btn.disabled).toBe(true);
+    expect(enableManageBtn.disabled).toBe(true);
+    expect(headerEnableBtn.disabled).toBe(true);
+    fireEvent.click(selectCam1Btn);
+    fireEvent.click(enableManageBtn);
+    expect(screen.getByTestId('camera-setup-disabled-stage')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Discard changes' })).toBeNull();
+
+    // Once the save settles, switching cameras works normally without stale guard lock
+    deferredSave.resolve?.({
+      cameraId: CAM_INACTIVE_ID,
+      commandId: 'cmd-disabled-save-1',
+      configurationVersion: 3,
+      viewRevision: 1,
+      bundleSha256: 'd'.repeat(64),
+      replayed: false,
+    });
+    await waitFor(() => expect(selectCam1Btn.disabled).toBe(false));
+    fireEvent.click(selectCam1Btn);
+    await waitFor(() => expect(screen.queryByTestId('camera-setup-disabled-stage')).toBeNull());
+  });
+
+  it('preserves an active camera PPE draft when background refresh disables the camera while maintaining camera and site isolation', async () => {
+    const CAM_OTHER_ACTIVE_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const CAM_OTHER_ACTIVE: CameraResponse = {
+      type: 'ZONE',
+      gateId: null,
+      id: CAM_OTHER_ACTIVE_ID,
+      siteId: SITE_ID,
+      code: 'CAM-03',
+      name: 'East Crane Camera',
+      externalId: 'prov-east-03',
+      status: 'ACTIVE',
+      configurationVersion: 2,
+      createdAt: '2026-03-02T12:00:00.000Z',
+    };
+    const SITE_B_CAM_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const SITE_B_CAM: CameraResponse = {
+      type: 'ZONE',
+      gateId: null,
+      id: SITE_B_CAM_ID,
+      siteId: SITE_B_ID,
+      code: 'CAM-B1',
+      name: 'Beta Yard Camera',
+      externalId: 'prov-beta-01',
+      status: 'ACTIVE',
+      configurationVersion: 1,
+      createdAt: '2026-03-03T00:00:00.000Z',
+    };
+    let cam1Status: 'ACTIVE' | 'INACTIVE' = 'ACTIVE';
+    let cam1Version = 2;
+
+    const currentMock = mockUseManagementClient();
+    mockUseManagementClient.mockReturnValue({
+      ...currentMock,
+      listCameras: vi
+        .fn<SmartSiteManagementClient['listCameras']>()
+        .mockImplementation(async (_tok, targetSiteId) =>
+          targetSiteId === SITE_ID
+            ? ({
+                items: [
+                  { ...CAM_ACTIVE, status: cam1Status, configurationVersion: cam1Version },
+                  CAM_INACTIVE,
+                  CAM_OTHER_ACTIVE,
+                ],
+                total: 3,
+              } satisfies Page<CameraResponse>)
+            : ({ items: [SITE_B_CAM], total: 1 } satisfies Page<CameraResponse>),
+        ),
+      readSavedPpePolicy: vi
+        .fn<SmartSiteManagementClient['readSavedPpePolicy']>()
+        .mockImplementation(async (_tok, _site, cameraId, regionId = null) => ({
+          cameraId,
+          regionId,
+          configurationVersion: cameraId === CAM_ACTIVE_ID ? cam1Version : 2,
+          savedRevision: cameraId === CAM_ACTIVE_ID ? cam1Version : 2,
+          policy: { mode: 'EXPLICIT', requiredPpe: ['HARD_HAT', 'SAFETY_VEST'] },
+        })),
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[`/camera-setup?siteId=${SITE_ID}`]}>
+          <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    // Open PPE editor on ACTIVE CAM-01 via the workspace CTA (expandSignal path) and make an unsaved edit
+    fireEvent.click(await screen.findByTestId('selected-camera-open-ppe'));
+    const ppePanel = screen.getByTestId('camera-ppe-policy-panel');
+    const vest = (await within(ppePanel).findByRole('checkbox', {
+      name: 'Safety vest',
+    })) as HTMLInputElement;
+    expect(vest.checked).toBe(true);
+    fireEvent.click(vest);
+    expect(vest.checked).toBe(false);
+    expect(within(ppePanel).getByTestId('camera-ppe-unsaved-draft')).toBeTruthy();
+
+    // Background refresh flips CAM-01 from ACTIVE -> INACTIVE (v2 -> v3)
+    cam1Status = 'INACTIVE';
+    cam1Version = 3;
+    await act(async () => {
+      await queryClient.invalidateQueries();
+    });
+
+    // Disabled banner appears for CAM-01, while the exact PPE panel stays open and preserves the unsaved draft
+    const disabledStage = await screen.findByTestId('camera-setup-disabled-stage');
+    expect(disabledStage.textContent).toContain('CAM-01');
+    const retainedPpePanel = screen.getByTestId('camera-ppe-policy-panel');
+    expect(
+      within(retainedPpePanel)
+        .getByRole('button', { name: 'Camera PPE policy' })
+        .getAttribute('aria-expanded'),
+    ).toBe('true');
+    const retainedVest = within(retainedPpePanel).getByRole('checkbox', {
+      name: 'Safety vest',
+    }) as HTMLInputElement;
+    expect(retainedVest.checked).toBe(false);
+    expect(within(retainedPpePanel).getByTestId('camera-ppe-unsaved-draft')).toBeTruthy();
+    expect(
+      within(retainedPpePanel).queryByRole('button', { name: 'Set up reference image' }),
+    ).toBeNull();
+
+    // Camera switch and Site switch remain guarded after background disable
+    const sourceRail = screen.getByTestId('camera-setup-source-rail');
+    fireEvent.click(within(sourceRail).getByRole('button', { name: 'Select CAM-02' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    expect(
+      (
+        within(screen.getByTestId('camera-ppe-policy-panel')).getByRole('checkbox', {
+          name: 'Safety vest',
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(false);
+
+    const siteSelect = screen.getByLabelText('Site', {
+      selector: 'select#camera-setup-site',
+    }) as HTMLSelectElement;
+    fireEvent.change(siteSelect, { target: { value: SITE_B_ID } });
+    expect(siteSelect.value).toBe(SITE_ID);
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    expect(siteSelect.value).toBe(SITE_ID);
+
+    // Camera isolation: discarding and switching to CAM-02 shows CAM-02's own saved policy, never CAM-01's draft
+    fireEvent.click(within(sourceRail).getByRole('button', { name: 'Select CAM-02' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('camera-setup-disabled-stage').textContent).toContain('CAM-02'),
+    );
+    const cam2PpePanel = screen.getByTestId('camera-ppe-policy-panel');
+    expect(
+      within(cam2PpePanel)
+        .getByRole('button', { name: 'Camera PPE policy' })
+        .getAttribute('aria-expanded'),
+    ).toBe('false');
+    fireEvent.click(within(cam2PpePanel).getByRole('button', { name: 'Camera PPE policy' }));
+    const cam2Vest = (await within(cam2PpePanel).findByRole('checkbox', {
+      name: 'Safety vest',
+    })) as HTMLInputElement;
+    expect(cam2Vest.checked).toBe(true);
+    expect(within(cam2PpePanel).queryByTestId('camera-ppe-unsaved-draft')).toBeNull();
+
+    // Site isolation: switching to Site B shows CAM-B1's own clean saved policy
+    fireEvent.change(siteSelect, { target: { value: SITE_B_ID } });
+    await waitFor(() => expect(siteSelect.value).toBe(SITE_B_ID));
+    fireEvent.click(await screen.findByTestId('selected-camera-open-ppe'));
+    const siteBPpePanel = screen.getByTestId('camera-ppe-policy-panel');
+    const siteBVest = (await within(siteBPpePanel).findByRole('checkbox', {
+      name: 'Safety vest',
+    })) as HTMLInputElement;
+    expect(siteBVest.checked).toBe(true);
+    expect(within(siteBPpePanel).queryByTestId('camera-ppe-unsaved-draft')).toBeNull();
   });
 });
