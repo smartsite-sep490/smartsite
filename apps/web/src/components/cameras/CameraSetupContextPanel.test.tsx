@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CameraApplicationStatus } from '@smartsite/contracts/camera-application-status';
 import type { CameraResponse } from '@smartsite/contracts/management';
@@ -52,7 +53,7 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
     vi.restoreAllMocks();
   });
 
-  it('renders four-stage setup reference and per-row saved configuration metadata', () => {
+  it('renders order-independent setup overview (not forced numbered stages) and per-row saved configuration metadata (EN/VI)', async () => {
     render(
       <div>
         <CameraSetupStageCards />
@@ -61,14 +62,26 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
     );
 
     const disclosure = screen.getByTestId('camera-setup-stages-disclosure');
-    const stageList = within(disclosure).getByRole('list', {
-      name: /Four-stage setup reference/i,
+    const overviewList = within(disclosure).getByRole('list', {
+      name: /Independent setup overview/i,
     });
-    expect(within(stageList).getAllByRole('listitem')).toHaveLength(4);
+    expect(overviewList.tagName).toBe('UL');
+    const items = within(overviewList).getAllByRole('listitem');
+    expect(items).toHaveLength(4);
+    expect(items[0]?.textContent).toMatch(/Register & connect camera/i);
+    expect(items[1]?.textContent).toMatch(/Open live monitoring anytime/i);
+    expect(disclosure.textContent).not.toMatch(/Four-stage/i);
     expect(screen.getByText('Enabled')).toBeTruthy();
     expect(screen.getByText('CAM-101')).toBeTruthy();
     expect(screen.getByText('Saved config version')).toBeTruthy();
     expect(screen.getByText('v3')).toBeTruthy();
+
+    await i18n.changeLanguage('vi');
+    expect(
+      within(disclosure).getByRole('list', { name: /Tổng quan thiết lập độc lập/i }),
+    ).toBeTruthy();
+    expect(disclosure.textContent).toMatch(/Mở giám sát trực tiếp bất cứ lúc nào/i);
+    expect(disclosure.textContent).not.toMatch(/4 bước|\bworker\b|\bBackend\b|\bv2\b/i);
   });
 
   it('clearly distinguishes saved-only metadata from worker-applied status in EN and VI for manager and read-only scopes without unavailable actions', async () => {
@@ -272,5 +285,521 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
     ) as HTMLDetailsElement;
     diagnostics.open = true;
     expect(within(diagnostics).getByTestId('expanded-diagnostics-slot')).toBeTruthy();
+  });
+
+  it('routes CONFIGURATION_NOT_ISSUED to Regions and PPE only for authorized managers on active cameras and never for read-only users', async () => {
+    const nowIso = new Date().toISOString();
+    const onSelectTask = vi.fn();
+    const onOpenPpePolicy = vi.fn();
+    const getCameraApplicationStatus = vi.fn().mockResolvedValue({
+      siteId: SITE_ID,
+      cameraId: ACTIVE_CAMERA.id,
+      desiredRevision: 3,
+      reportedRevision: null,
+      applicationState: 'PENDING',
+      viewValidity: 'UNCONFIRMED',
+      reasonCode: 'CONFIGURATION_NOT_ISSUED',
+      lastReceiptAt: null,
+      observedAt: nowIso,
+    } satisfies CameraApplicationStatus);
+
+    const statusContext: CameraApplicationStatusContext = {
+      setupKey: ['camera-setup-not-issued-routing'],
+      token: 'token-valid',
+      siteId: SITE_ID,
+      client: { getCameraApplicationStatus },
+      enabled: true,
+      onUnauthorized: vi.fn(),
+    };
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <CameraSetupContextBar
+          compact
+          siteId={SITE_ID}
+          siteCode="SITE-01"
+          siteName="North Yard"
+          rows={[ACTIVE_CAMERA]}
+          selectedCamera={ACTIVE_CAMERA}
+          canManageCameras={true}
+          canOpenMonitoring={false}
+          hasSourceTask={true}
+          activeTask="source"
+          onSelectTask={onSelectTask}
+          onOpenPpePolicy={onOpenPpePolicy}
+          open={vi.fn()}
+          statusContext={statusContext}
+        />
+      </QueryClientProvider>,
+    );
+
+    const statusBox = await screen.findByTestId('camera-application-status');
+    const openRegionsBtn = await within(statusBox).findByRole('button', {
+      name: 'Open observation regions',
+    });
+    const reviewPpeBtn = within(statusBox).getByRole('button', { name: 'Review PPE policy' });
+    fireEvent.click(openRegionsBtn);
+    expect(onSelectTask).toHaveBeenCalledWith('regions', openRegionsBtn);
+    fireEvent.click(reviewPpeBtn);
+    expect(onSelectTask).toHaveBeenCalledWith('ppe', reviewPpeBtn);
+
+    // Already on PPE tab -> hides redundant Review PPE policy button while keeping Open observation regions
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraSetupContextBar
+          compact
+          siteId={SITE_ID}
+          siteCode="SITE-01"
+          siteName="North Yard"
+          rows={[ACTIVE_CAMERA]}
+          selectedCamera={ACTIVE_CAMERA}
+          canManageCameras={true}
+          canOpenMonitoring={false}
+          hasSourceTask={true}
+          activeTask="ppe"
+          onSelectTask={onSelectTask}
+          onOpenPpePolicy={onOpenPpePolicy}
+          open={vi.fn()}
+          statusContext={statusContext}
+        />
+      </QueryClientProvider>,
+    );
+    expect(within(statusBox).queryByRole('button', { name: 'Review PPE policy' })).toBeNull();
+    expect(
+      within(statusBox).getByRole('button', { name: 'Open observation regions' }),
+    ).toBeTruthy();
+
+    // Read-only user -> no unauthorized task routing buttons inside status summary
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraSetupContextBar
+          compact
+          siteId={SITE_ID}
+          siteCode="SITE-01"
+          siteName="North Yard"
+          rows={[ACTIVE_CAMERA]}
+          selectedCamera={ACTIVE_CAMERA}
+          canManageCameras={false}
+          canOpenMonitoring={false}
+          hasSourceTask={true}
+          activeTask="source"
+          onSelectTask={onSelectTask}
+          onOpenPpePolicy={onOpenPpePolicy}
+          open={vi.fn()}
+          statusContext={statusContext}
+        />
+      </QueryClientProvider>,
+    );
+    expect(within(statusBox).queryByTestId('camera-application-next-actions')).toBeNull();
+  });
+
+  it('highlights blocked reasons and next task across connection, Zone, and PPE navigation cleanly for narrow and desktop screens (EN/VI)', async () => {
+    const nowIso = new Date().toISOString();
+    const onSelectTask = vi.fn();
+    const onOpenPpePolicy = vi.fn();
+    const getCameraApplicationStatus = vi
+      .fn()
+      .mockResolvedValueOnce({
+        siteId: SITE_ID,
+        cameraId: ACTIVE_CAMERA.id,
+        desiredRevision: 3,
+        reportedRevision: 2,
+        applicationState: 'PENDING',
+        viewValidity: 'NEEDS_REVALIDATION',
+        reasonCode: 'CONFIGURATION_NOT_ISSUED',
+        lastReceiptAt: nowIso,
+        observedAt: nowIso,
+      } satisfies CameraApplicationStatus)
+      .mockResolvedValueOnce({
+        siteId: SITE_ID,
+        cameraId: ACTIVE_CAMERA.id,
+        desiredRevision: 3,
+        reportedRevision: null,
+        applicationState: 'UNCONFIRMED',
+        viewValidity: 'UNCONFIRMED',
+        reasonCode: 'NO_WORKER_GENERATION',
+        lastReceiptAt: null,
+        observedAt: nowIso,
+      } satisfies CameraApplicationStatus);
+
+    const statusContext: CameraApplicationStatusContext = {
+      setupKey: ['camera-setup-nav-ux'],
+      token: 'token-valid',
+      siteId: SITE_ID,
+      client: { getCameraApplicationStatus },
+      enabled: true,
+      onUnauthorized: vi.fn(),
+    };
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <CameraSetupContextBar
+          compact
+          siteId={SITE_ID}
+          siteCode="SITE-01"
+          siteName="North Yard"
+          rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+          selectedCamera={ACTIVE_CAMERA}
+          canManageCameras={true}
+          canOpenMonitoring={false}
+          hasSourceTask={true}
+          activeTask="source"
+          onSelectTask={onSelectTask}
+          onOpenPpePolicy={onOpenPpePolicy}
+          open={vi.fn()}
+          statusContext={statusContext}
+        />
+      </QueryClientProvider>,
+    );
+
+    // 1) Flat Linear-style tab list (no bg-slate-100 pill box, no step badges) + attention on Regions tab
+    const tabs = screen.getByTestId('camera-setup-task-tabs');
+    expect(tabs.className).toContain('divide-y');
+    expect(tabs.className).not.toContain('bg-slate-100');
+    expect(tabs.querySelectorAll('[data-testid^="camera-workspace-step-"]')).toHaveLength(0);
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId('camera-workspace-tab-regions').getAttribute('data-tab-attention'),
+      ).toBe('true');
+    });
+
+    const guidance = screen.getByTestId('camera-setup-nav-guidance');
+    expect(guidance.getAttribute('data-nav-state')).toBe('blocked');
+    expect(guidance.textContent).toMatch(/confirm a fresh reference image/i);
+    expect(screen.queryByTestId('camera-application-next-actions')).toBeNull();
+    expect(screen.queryByTestId('camera-application-reason-guidance')).toBeNull();
+    const jumpBtn = within(guidance).getByTestId('camera-setup-nav-next-btn');
+    expect(jumpBtn.className).toContain('min-h-11');
+    fireEvent.click(jumpBtn);
+    expect(onSelectTask).toHaveBeenCalledWith('regions', jumpBtn);
+
+    // Vietnamese parity without internal jargon
+    await i18n.changeLanguage('vi');
+    expect(screen.getByTestId('camera-setup-nav-guidance').textContent).toMatch(
+      /ảnh cấu hình mới/i,
+    );
+    expect(screen.getByTestId('camera-setup-nav-guidance').textContent).not.toMatch(
+      /\bworker\b|\bBackend\b|\bv2\b/i,
+    );
+    await i18n.changeLanguage('en');
+
+    // Already on Regions tab -> hides redundant jump button while keeping blocked explanation
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraSetupContextBar
+          compact
+          siteId={SITE_ID}
+          siteCode="SITE-01"
+          siteName="North Yard"
+          rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+          selectedCamera={ACTIVE_CAMERA}
+          canManageCameras={true}
+          canOpenMonitoring={false}
+          hasSourceTask={true}
+          activeTask="regions"
+          onSelectTask={onSelectTask}
+          onOpenPpePolicy={onOpenPpePolicy}
+          open={vi.fn()}
+          statusContext={statusContext}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId('camera-setup-nav-next-btn')).toBeNull();
+    expect(screen.getByTestId('camera-setup-nav-guidance').getAttribute('data-nav-state')).toBe(
+      'blocked',
+    );
+
+    // 2) Disabled camera clearly explains why Zone & PPE tabs are blocked (manager & read-only)
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraSetupContextBar
+          compact
+          siteId={SITE_ID}
+          siteCode="SITE-01"
+          siteName="North Yard"
+          rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+          selectedCamera={INACTIVE_CAMERA}
+          canManageCameras={true}
+          canOpenMonitoring={false}
+          hasSourceTask={true}
+          activeTask={null}
+          onSelectTask={onSelectTask}
+          onOpenPpePolicy={onOpenPpePolicy}
+          open={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId('camera-setup-task-tabs')).toBeNull();
+    const disabledGuidance = screen.getByTestId('camera-setup-nav-guidance');
+    expect(disabledGuidance.getAttribute('data-nav-state')).toBe('blocked');
+    expect(disabledGuidance.textContent).toMatch(/disabled in configuration/i);
+
+    // 3) Source blocker on PPE tab routes manager directly to Connect camera, and hides jump for read-only
+    await queryClient.invalidateQueries();
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraSetupContextBar
+          compact
+          siteId={SITE_ID}
+          siteCode="SITE-01"
+          siteName="North Yard"
+          rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+          selectedCamera={ACTIVE_CAMERA}
+          canManageCameras={true}
+          canOpenMonitoring={false}
+          hasSourceTask={true}
+          activeTask="ppe"
+          onSelectTask={onSelectTask}
+          onOpenPpePolicy={onOpenPpePolicy}
+          open={vi.fn()}
+          statusContext={statusContext}
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByTestId('camera-workspace-tab-source').getAttribute('data-tab-attention'),
+      ).toBe('true');
+    });
+    const sourceJump = screen.getByTestId('camera-setup-nav-next-btn');
+    const sourceGuidance = screen.getByTestId('camera-setup-nav-guidance');
+    expect(sourceGuidance.textContent).toMatch(/temporarily unavailable/i);
+    expect(sourceGuidance.textContent).toMatch(/separate from applied AI/i);
+    expect(sourceGuidance.textContent).toMatch(/keep this saved camera/i);
+    expect(sourceGuidance.textContent).not.toMatch(/re-register|register a new/i);
+    fireEvent.click(sourceJump);
+    expect(onSelectTask).toHaveBeenCalledWith('source', sourceJump);
+
+    await i18n.changeLanguage('vi');
+    const viSourceGuidance = screen.getByTestId('camera-setup-nav-guidance').textContent ?? '';
+    expect(viSourceGuidance).toMatch(/tạm thời không khả dụng/i);
+    expect(viSourceGuidance).toMatch(/xem video trước khi thiết lập AI/i);
+    expect(viSourceGuidance).not.toMatch(/đăng ký lại|\bworker\b|\bBackend\b|\bv2\b/i);
+    await i18n.changeLanguage('en');
+
+    // Read-only user on active camera sees read-only blocked reason, no unauthorized jump button
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraSetupContextBar
+          compact
+          siteId={SITE_ID}
+          siteCode="SITE-01"
+          siteName="North Yard"
+          rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+          selectedCamera={ACTIVE_CAMERA}
+          canManageCameras={false}
+          canOpenMonitoring={false}
+          hasSourceTask={false}
+          activeTask="ppe"
+          onSelectTask={onSelectTask}
+          onOpenPpePolicy={onOpenPpePolicy}
+          open={vi.fn()}
+          statusContext={statusContext}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId('camera-setup-nav-next-btn')).toBeNull();
+  });
+
+  it('makes live monitoring immediately discoverable for active Zone cameras before Zone/PPE completion without promising live video or adding fake actions', async () => {
+    const nowIso = new Date().toISOString();
+    const getCameraApplicationStatus = vi.fn().mockResolvedValue({
+      siteId: SITE_ID,
+      cameraId: ACTIVE_CAMERA.id,
+      desiredRevision: 3,
+      reportedRevision: null,
+      applicationState: 'PENDING',
+      viewValidity: 'UNCONFIRMED',
+      reasonCode: 'CONFIGURATION_NOT_ISSUED',
+      lastReceiptAt: null,
+      observedAt: nowIso,
+    } satisfies CameraApplicationStatus);
+
+    const statusContext: CameraApplicationStatusContext = {
+      setupKey: ['live-monitoring-discoverable'],
+      token: 'token-valid',
+      siteId: SITE_ID,
+      client: { getCameraApplicationStatus },
+      enabled: true,
+      onUnauthorized: vi.fn(),
+    };
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onSelectTask = vi.fn();
+    const onOpenPpePolicy = vi.fn();
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <CameraSetupContextBar
+            compact
+            siteId={SITE_ID}
+            siteCode="SITE-01"
+            siteName="North Yard"
+            rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+            selectedCamera={ACTIVE_CAMERA}
+            canManageCameras={true}
+            canOpenMonitoring={true}
+            hasSourceTask={true}
+            activeTask="source"
+            onSelectTask={onSelectTask}
+            onOpenPpePolicy={onOpenPpePolicy}
+            open={vi.fn()}
+            statusContext={statusContext}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    const liveStrip = screen.getByTestId('camera-setup-live-monitoring');
+    expect(liveStrip.textContent).toMatch(/live monitoring/i);
+    expect(liveStrip.textContent).toMatch(/optional.*independent/i);
+    expect(liveStrip.textContent).toMatch(/depends on an active video source/i);
+    expect(liveStrip.textContent).not.toMatch(/stream is live|video is live|already streaming/i);
+
+    const monitorNav = within(liveStrip).getByRole('navigation', { name: /Open monitoring/i });
+    expect(monitorNav.getAttribute('data-testid')).toBe('selected-camera-monitor-nav');
+    const ppeLink = within(monitorNav).getByRole('link', { name: /PPE monitoring/i });
+    const zoneLink = within(monitorNav).getByRole('link', { name: /Zone monitoring/i });
+    expect(ppeLink.getAttribute('href')).toBe(
+      `/ppe?siteId=${SITE_ID}&cameraId=${ACTIVE_CAMERA.id}`,
+    );
+    expect(zoneLink.getAttribute('href')).toBe(
+      `/zones?siteId=${SITE_ID}&cameraId=${ACTIVE_CAMERA.id}`,
+    );
+    expect(screen.getAllByRole('link', { name: /PPE monitoring/i })).toHaveLength(1);
+    expect(screen.getAllByRole('link', { name: /Zone monitoring/i })).toHaveLength(1);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('camera-setup-nav-guidance').textContent).toMatch(
+        /optional setup/i,
+      );
+    });
+    expect(screen.getByTestId('camera-setup-nav-guidance').textContent).toMatch(/independently/i);
+    // Optional unconfigured setup must not force sequential tab attention or duplicate a single-order jump CTA
+    expect(
+      screen.getByTestId('camera-workspace-tab-source').getAttribute('data-tab-attention'),
+    ).toBeNull();
+    expect(
+      screen.getByTestId('camera-workspace-tab-regions').getAttribute('data-tab-attention'),
+    ).toBeNull();
+    expect(
+      screen.getByTestId('selected-camera-open-ppe').getAttribute('data-tab-attention'),
+    ).toBeNull();
+    expect(screen.queryByTestId('camera-setup-nav-next-btn')).toBeNull();
+
+    // Vietnamese copy stays natural, explains optional independent setup, and never promises source is live
+    await i18n.changeLanguage('vi');
+    const viStripText = screen.getByTestId('camera-setup-live-monitoring').textContent ?? '';
+    expect(viStripText).toMatch(/Giám sát trực tiếp/i);
+    expect(viStripText).toMatch(/độc lập/i);
+    expect(viStripText).toMatch(/tùy chọn/i);
+    expect(viStripText).toMatch(/khi có hình từ camera/i);
+    expect(viStripText).not.toMatch(/\bworker\b|\bBackend\b|\bv2\b|đang phát trực tiếp/i);
+    expect(screen.getByTestId('camera-setup-nav-guidance').textContent).toMatch(/tùy chọn/i);
+    expect(screen.getByTestId('camera-setup-nav-guidance').textContent).not.toMatch(
+      /\bworker\b|\bBackend\b|\bv2\b/i,
+    );
+    await i18n.changeLanguage('en');
+
+    // Read-only authorized observer still gets immediate real monitoring links without edit actions
+    rerender(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <CameraSetupContextBar
+            compact
+            siteId={SITE_ID}
+            siteCode="SITE-01"
+            siteName="North Yard"
+            rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+            selectedCamera={ACTIVE_CAMERA}
+            canManageCameras={false}
+            canOpenMonitoring={true}
+            hasSourceTask={false}
+            activeTask={null}
+            open={vi.fn()}
+            statusContext={statusContext}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    const readOnlyStrip = screen.getByTestId('camera-setup-live-monitoring');
+    expect(
+      within(readOnlyStrip).getByTestId('selected-camera-monitor-ppe').getAttribute('href'),
+    ).toBe(`/ppe?siteId=${SITE_ID}&cameraId=${ACTIVE_CAMERA.id}`);
+    expect(
+      within(readOnlyStrip).getByTestId('selected-camera-monitor-zones').getAttribute('href'),
+    ).toBe(`/zones?siteId=${SITE_ID}&cameraId=${ACTIVE_CAMERA.id}`);
+    expect(within(readOnlyStrip).queryByRole('button')).toBeNull();
+
+    // Non-compact mode also surfaces the same discoverable monitoring section without duplicating links
+    rerender(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <CameraSetupContextBar
+            siteId={SITE_ID}
+            siteCode="SITE-01"
+            siteName="North Yard"
+            rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+            selectedCamera={ACTIVE_CAMERA}
+            canManageCameras={true}
+            canOpenMonitoring={true}
+            open={vi.fn()}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    const fullStrip = screen.getByTestId('camera-setup-live-monitoring');
+    expect(within(fullStrip).getByTestId('selected-camera-monitor-ppe').getAttribute('href')).toBe(
+      `/ppe?siteId=${SITE_ID}&cameraId=${ACTIVE_CAMERA.id}`,
+    );
+    expect(
+      within(fullStrip).getByTestId('selected-camera-monitor-zones').getAttribute('href'),
+    ).toBe(`/zones?siteId=${SITE_ID}&cameraId=${ACTIVE_CAMERA.id}`);
+    expect(screen.getAllByTestId('selected-camera-monitor-ppe')).toHaveLength(1);
+    expect(screen.getAllByTestId('selected-camera-monitor-zones')).toHaveLength(1);
+
+    // Fail-closed / no fake buttons: INACTIVE camera, GATE camera, canOpenMonitoring=false, or missing siteId
+    const activeGateCamera: CameraResponse = {
+      ...ACTIVE_CAMERA,
+      id: '00000000-0000-4000-8000-000000000199',
+      code: 'GATE-01',
+      type: 'GATE',
+      gateId: '00000000-0000-4000-8000-000000000299',
+    };
+
+    for (const props of [
+      { selectedCamera: INACTIVE_CAMERA, canOpenMonitoring: true, siteId: SITE_ID },
+      { selectedCamera: activeGateCamera, canOpenMonitoring: true, siteId: SITE_ID },
+      { selectedCamera: ACTIVE_CAMERA, canOpenMonitoring: false, siteId: SITE_ID },
+      { selectedCamera: ACTIVE_CAMERA, canOpenMonitoring: true, siteId: undefined },
+    ]) {
+      rerender(
+        <MemoryRouter>
+          <QueryClientProvider client={queryClient}>
+            <CameraSetupContextBar
+              compact
+              siteId={props.siteId}
+              siteCode="SITE-01"
+              siteName="North Yard"
+              rows={[ACTIVE_CAMERA, INACTIVE_CAMERA, activeGateCamera]}
+              selectedCamera={props.selectedCamera}
+              canManageCameras={true}
+              canOpenMonitoring={props.canOpenMonitoring}
+              hasSourceTask={true}
+              activeTask="source"
+              open={vi.fn()}
+            />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
+      expect(screen.queryByTestId('camera-setup-live-monitoring')).toBeNull();
+      expect(screen.queryByTestId('selected-camera-monitor-nav')).toBeNull();
+      expect(screen.queryByTestId('selected-camera-monitor-ppe')).toBeNull();
+      expect(screen.queryByTestId('selected-camera-monitor-zones')).toBeNull();
+    }
   });
 });

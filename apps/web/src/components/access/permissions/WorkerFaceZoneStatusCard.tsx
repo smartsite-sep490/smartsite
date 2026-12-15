@@ -29,6 +29,7 @@ export interface WorkerFaceZoneStatusCardProps {
   mode: 'enrollment' | 'permissions';
   canReadFaceProfile: boolean;
   setupData?: AccessSetupResponse;
+  selectedZoneName?: string;
 }
 
 function SafeAppLink({ to, label }: { to: string; label: string }) {
@@ -120,6 +121,7 @@ export function WorkerFaceZoneStatusCard({
   mode,
   canReadFaceProfile,
   setupData,
+  selectedZoneName,
 }: WorkerFaceZoneStatusCardProps) {
   useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
@@ -242,6 +244,15 @@ export function WorkerFaceZoneStatusCard({
           <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
             {tSafety('zoneAccessWorkflow.zoneColumnTitle')}
           </p>
+          {selectedZoneName ? (
+            <p className="text-xs font-medium text-slate-700 [overflow-wrap:anywhere]">
+              {tSafety('zoneAccessWorkflow.selectedZoneScope', { zone: selectedZoneName })}
+            </p>
+          ) : mode === 'permissions' ? (
+            <p className="text-xs text-slate-600">
+              {tSafety('zoneAccessWorkflow.allZonesScopeHint')}
+            </p>
+          ) : null}
 
           {setupData === undefined && setupQuery.isPending ? (
             <p role="status" className="text-xs text-slate-600">

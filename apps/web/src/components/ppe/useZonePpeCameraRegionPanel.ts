@@ -254,6 +254,7 @@ export function useZonePpeCameraRegionPanel({
   if (
     !hasManualZoneSelection &&
     initialRegionTarget &&
+    initialRegionTarget.cameraId === selectedCameraId &&
     initialRegionTarget.zoneId !== requestedZoneId &&
     zones.some((zone) => zone.id === initialRegionTarget.zoneId)
   ) {
@@ -335,6 +336,22 @@ export function useZonePpeCameraRegionPanel({
     validHookReference.configurationVersion === selectedCamera?.configurationVersion,
   );
 
+  // Another editor can publish a new revision between listCameras and capture.
+  // Refresh only for a newer, in-scope image. Never replace a draft or open it
+  // automatically across revisions. The user can start once the versions match.
+  const refreshForReference =
+    !drawingScope &&
+    canRequestReference &&
+    selectedCamera &&
+    validHookReference &&
+    validHookReference.configurationVersion > selectedCamera.configurationVersion
+      ? validHookReference.issuedReference.referenceId
+      : null;
+  const refetchCameras = camerasInfiniteQuery.refetch;
+  useEffect(() => {
+    if (refreshForReference) void refetchCameras({ cancelRefetch: false });
+  }, [refreshForReference, refetchCameras]);
+
   const successFeedback = savedRegionInfo
     ? t('regionSetup.feedback.saved', { id: savedRegionInfo.id, version: savedRegionInfo.version })
     : null;
@@ -395,6 +412,7 @@ export function useZonePpeCameraRegionPanel({
 
   const openNewRegion = () => {
     if (!canStartDrawing || !validHookReference) return;
+    setHasManualZoneSelection(true);
     if (drawingScope?.editingRegion) {
       setLastSavedDraft(null);
     }
@@ -469,6 +487,8 @@ export function useZonePpeCameraRegionPanel({
       pendingDrawVersion !== null
     )
       return;
+    // A delayed deep link must not replace the Zone chosen for this draft.
+    setHasManualZoneSelection(true);
     setPendingDrawVersion(selectedCamera.configurationVersion);
     handleRequestReference();
   };
@@ -506,8 +526,8 @@ export function useZonePpeCameraRegionPanel({
     setInterruptedEdit(null);
     if (!zones.some((zone) => zone.id === region.zoneId)) return;
     const targetZoneId = region.zoneId;
+    setHasManualZoneSelection(true);
     if (targetZoneId !== selectedZoneId) {
-      setHasManualZoneSelection(true);
       setSelectedZoneId(targetZoneId);
       setActiveSelectionKey(`${siteId}:${targetZoneId}:${selectedCameraId}`);
     }
@@ -582,6 +602,7 @@ export function useZonePpeCameraRegionPanel({
         editingRegion: prev.editingRegion
           ? {
               ...prev.editingRegion,
+              draftBaseVersion: prev.editingRegion.draftBaseVersion ?? prev.editingRegion.version,
               version: latestRegionVersion ?? prev.editingRegion.version,
               expectedConfigurationVersion: candidate.configurationVersion,
               needsViewRevalidation: latestRegion
@@ -635,12 +656,15 @@ export function useZonePpeCameraRegionPanel({
     resetDrawingSession();
   };
 
-  const handleCameraChange = (cameraId: string) => {
+  const handleCameraChange = (cameraId: string): boolean => {
+    if (
+      visibleActiveCameras.some((camera) => camera.id === cameraId) &&
+      onSelectCamera?.(cameraId) === false
+    )
+      return false;
     setSelectedCameraId(cameraId);
     resetDrawingSession();
-    if (visibleActiveCameras.some((camera) => camera.id === cameraId)) {
-      onSelectCamera?.(cameraId);
-    }
+    return true;
   };
 
   const handleScopeRevoked = (status: number) => {

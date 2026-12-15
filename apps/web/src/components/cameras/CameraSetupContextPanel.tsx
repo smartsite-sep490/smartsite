@@ -1,5 +1,13 @@
+import {
+  IconAlertTriangle,
+  IconArrowRight,
+  IconEye,
+  IconGrid,
+  IconHardHat,
+  IconRadio,
+} from '../icons';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import type { CameraResponse } from '@smartsite/contracts/management';
@@ -10,10 +18,12 @@ import {
   CameraApplicationStatusSummary,
   type CameraApplicationStatusContext,
 } from './CameraApplicationStatusSummary';
+import { useCameraApplicationStatus } from './useCameraApplicationStatus';
 import {
   buildGateConfigurationHref,
   registerCameraGateBoundaryCopy,
 } from './camera-gate-boundary-copy';
+import './camera-setup-workspace-copy';
 import type { CameraSetupOpenHandler } from './CameraSetupWorkflow';
 
 registerCameraGateBoundaryCopy();
@@ -21,19 +31,21 @@ registerCameraGateBoundaryCopy();
 export type CameraWorkspaceTask = 'source' | 'regions' | 'ppe';
 
 const en = {
-  'cameraSetup.stagesDisclosureLabel': 'Four-stage setup reference',
-  'cameraSetup.stage1Title': 'Per-Zone & Region PPE Policy',
+  'cameraSetup.taskUnsaved': 'Unsaved',
+  'cameraSetup.taskSaving': 'Saving…',
+  'cameraSetup.stagesDisclosureLabel': 'Independent setup overview',
+  'cameraSetup.stage1Title': 'Register & connect camera',
   'cameraSetup.stage1Body':
-    'Zones define site areas; each camera default and region policy resolves effective PPE (Use camera default, Custom, or Disabled). Locked Zones allow rename only.',
-  'cameraSetup.stage2Title': 'Register & Connect Camera',
+    'Save the camera name, code and connection ID. Open Connect camera to start the stream. Keep RTSP URLs and passwords out of the registration form.',
+  'cameraSetup.stage2Title': 'Open live monitoring anytime',
   'cameraSetup.stage2Body':
-    'Save camera name, code, and connection ID, then use Connect camera to test a real video source. Do not paste RTSP URLs or passwords into registration; saving alone does not connect a stream.',
-  'cameraSetup.stage3Title': 'Verify Reference Image',
+    'Open PPE or Zone monitoring as soon as video starts. You can draw areas and set PPE rules later.',
+  'cameraSetup.stage3Title': 'Monitoring areas & reference image (optional)',
   'cameraSetup.stage3Body':
-    'Open Edit observation regions and click Get configuration image to confirm the edge source serves a 5-minute reference frame before drawing regions.',
-  'cameraSetup.stage4Title': 'Regions, PPE & Worker Receipt',
+    'In Monitoring areas, select Get configuration image. Confirm the view and draw the boundary within five minutes.',
+  'cameraSetup.stage4Title': 'PPE policy & applied status (optional)',
   'cameraSetup.stage4Body':
-    'Save Zone boundaries and PPE rules. Saved/Enabled stores configuration version only — check worker status below to confirm applied revision.',
+    'Set a camera default or choose rules for each area. Check the applied status to see whether the AI has received your changes.',
   'cameraSetup.catalogBreakdown': '{{active}} enabled · {{inactive}} disabled',
   'cameraSetup.scopeReadOnlyReason':
     'Read-only catalog scope: only the assigned Site Manager can register cameras, change status, or edit Zone and region policies.',
@@ -61,7 +73,7 @@ const en = {
   'cameraSetup.metadataDisclosureLabel': 'Configuration & revision details',
   'cameraSetup.selectedHeading': 'Selected camera',
   'cameraSetup.selectedActiveNext':
-    'Next: connect a video source in Connect camera, open Edit observation regions → Get configuration image to draw boundaries, then set Camera PPE policy. Once applied, this Zone camera serves both PPE Monitoring and Restricted Zone Monitoring. Enabled in configuration does not mean connected or applied — check configuration status below.',
+    'Open PPE or Zone monitoring independently whenever a video source is active. Monitoring areas and Camera PPE policy are optional, independent setup steps — Enabled in configuration does not mean connected or applied; check configuration status below.',
   'cameraSetup.selectedInactiveNext':
     'Disabled in configuration — this camera will not run monitoring until enabled. Open Manage to enable it, then verify its source and reference image in Regions.',
   'cameraSetup.editSelectedRegions': 'Edit observation regions ({{code}})',
@@ -79,22 +91,41 @@ const en = {
   'cameraSetup.disabledStageReadOnlyBody':
     '{{name}} ({{code}}, v{{version}}) is disabled. Only the Site Manager can enable it.',
   'cameraSetup.disabledStageAction': 'Enable camera in settings ({{code}})',
+  'cameraSetup.navTabAttention': 'Needs attention',
+  'cameraSetup.navBlockedDisabledManager':
+    'Monitoring areas and PPE policy are blocked while this camera is disabled in configuration.',
+  'cameraSetup.navBlockedDisabledReadOnly':
+    'This camera is disabled in configuration. Only the assigned Site Manager can enable it.',
+  'cameraSetup.navBlockedReference':
+    'Blocked: confirm a fresh reference image in Monitoring areas before applying AI rules (check Connect camera if the video source is temporarily unavailable; keep this saved camera record).',
+  'cameraSetup.navBlockedSource':
+    'Source temporarily unavailable: check or reconnect the video source in Connect camera and refresh — keep this saved camera record. Live video is separate from applied AI rules.',
+  'cameraSetup.navBlockedNotIssued':
+    'Optional setup: save Monitoring areas or PPE policy independently whenever you want automated rules applied — live monitoring can be opened independently when a video source is active.',
+  'cameraSetup.liveMonitoringTitle': 'Live monitoring',
+  'cameraSetup.liveMonitoringHint':
+    'Live video depends on an active video source. Areas and PPE rules are optional and can be set independently.',
+  'cameraSetup.navGoSource': 'Go to Connect camera',
+  'cameraSetup.navGoRegions': 'Go to Monitoring areas',
+  'cameraSetup.navGoPpe': 'Go to PPE policy',
 };
 
 const vi: Record<keyof typeof en, string> = {
-  'cameraSetup.stagesDisclosureLabel': 'Tham chiếu 4 bước thiết lập',
-  'cameraSetup.stage1Title': 'Chính sách PPE theo khu vực & vùng',
+  'cameraSetup.taskUnsaved': 'Chưa lưu',
+  'cameraSetup.taskSaving': 'Đang lưu…',
+  'cameraSetup.stagesDisclosureLabel': 'Tổng quan thiết lập độc lập',
+  'cameraSetup.stage1Title': 'Đăng ký & kết nối camera',
   'cameraSetup.stage1Body':
-    'Khu vực xác định các vùng công trường; mặc định camera và chính sách từng vùng quyết định PPE hiệu lực (Dùng mặc định camera, Tùy chỉnh hoặc Tắt). Khu vực đã khóa chỉ đổi tên.',
-  'cameraSetup.stage2Title': 'Đăng ký & Kết nối camera',
+    'Lưu tên, mã camera và mã kết nối. Mở Kết nối camera để bật video. Không nhập địa chỉ RTSP hoặc mật khẩu vào mẫu đăng ký.',
+  'cameraSetup.stage2Title': 'Mở giám sát trực tiếp bất cứ lúc nào',
   'cameraSetup.stage2Body':
-    'Lưu tên, mã và mã kết nối camera, sau đó mở Kết nối camera để kiểm tra nguồn hình thực tế. Không dán địa chỉ RTSP hay mật khẩu khi đăng ký; thao tác lưu chưa tự mở luồng hình.',
-  'cameraSetup.stage3Title': 'Kiểm tra ảnh tham chiếu',
+    'Khi có hình, mở Giám sát bảo hộ hoặc Khu vực hạn chế để xem ngay. Bạn có thể vẽ vùng và đặt quy định PPE sau.',
+  'cameraSetup.stage3Title': 'Vùng giám sát & ảnh tham chiếu (tùy chọn)',
   'cameraSetup.stage3Body':
-    'Mở Sửa vùng quan sát và nhấn Lấy ảnh cấu hình để xác nhận nguồn camera trả về khung hình tham chiếu (5 phút) trước khi vẽ vùng.',
-  'cameraSetup.stage4Title': 'Vùng quan sát, PPE & Xác nhận áp dụng',
+    'Trong Vùng giám sát, chọn Lấy ảnh cấu hình. Kiểm tra góc nhìn rồi vẽ vùng trong vòng 5 phút.',
+  'cameraSetup.stage4Title': 'Chính sách PPE & trạng thái áp dụng (tùy chọn)',
   'cameraSetup.stage4Body':
-    'Lưu ranh giới khu vực và quy tắc PPE. Trạng thái Đã lưu/Đang bật chỉ ghi nhận phiên bản cấu hình — xem trạng thái áp dụng bên dưới để biết camera đã nhận bản mới hay chưa.',
+    'Đặt quy định chung cho camera hoặc chọn riêng cho từng vùng. Sau khi lưu, xem trạng thái áp dụng để biết máy AI đã nhận thay đổi chưa.',
   'cameraSetup.catalogBreakdown': '{{active}} đang bật · {{inactive}} đang tắt',
   'cameraSetup.scopeReadOnlyReason':
     'Phạm vi xem danh mục: chỉ Quản lý công trường được phân công mới được đăng ký camera, đổi trạng thái hoặc sửa khu vực và vùng quan sát.',
@@ -122,7 +153,7 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSetup.metadataDisclosureLabel': 'Chi tiết cấu hình & phiên bản',
   'cameraSetup.selectedHeading': 'Camera đang chọn',
   'cameraSetup.selectedActiveNext':
-    'Tiếp theo: nối nguồn hình tại Kết nối camera, mở Sửa vùng quan sát → Lấy ảnh cấu hình để vẽ ranh giới, sau đó đặt Chính sách PPE. Khi đã áp dụng, camera khu vực này dùng chung cho cả Giám sát PPE và Giám sát khu vực hạn chế. Đang bật trong cấu hình không đồng nghĩa đã kết nối hay đã áp dụng — hãy xem trạng thái áp dụng bên dưới.',
+    'Bạn có thể mở giám sát PPE hoặc khu vực độc lập bất cứ lúc nào khi nguồn hình đang hoạt động. Vùng quan sát và Chính sách PPE là các bước thiết lập tùy chọn, độc lập — Đang bật trong cấu hình không đồng nghĩa đã kết nối hay đã áp dụng; hãy xem trạng thái áp dụng bên dưới.',
   'cameraSetup.selectedInactiveNext':
     'Đang tắt trong cấu hình — camera này sẽ chưa chạy giám sát cho đến khi bật lại. Mở Quản lý để bật, rồi kiểm tra kết nối nguồn và ảnh cấu hình tại Vùng quan sát.',
   'cameraSetup.editSelectedRegions': 'Sửa vùng quan sát ({{code}})',
@@ -140,9 +171,384 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSetup.disabledStageReadOnlyBody':
     '{{name}} ({{code}}, v{{version}}) đang tắt. Chỉ Quản lý công trường mới có thể bật.',
   'cameraSetup.disabledStageAction': 'Bật camera trong cài đặt ({{code}})',
+  'cameraSetup.navTabAttention': 'Cần xử lý',
+  'cameraSetup.navBlockedDisabledManager':
+    'Cấu hình vùng giám sát và chính sách PPE đang bị chặn vì camera này đang tắt trong cấu hình.',
+  'cameraSetup.navBlockedDisabledReadOnly':
+    'Camera này đang tắt trong cấu hình. Chỉ Quản lý công trường được phân công mới có thể bật.',
+  'cameraSetup.navBlockedReference':
+    'Xác nhận ảnh cấu hình mới trong Cấu hình vùng giám sát để áp dụng quy tắc AI.',
+  'cameraSetup.navBlockedSource':
+    'Nguồn hình tạm thời không khả dụng. Kiểm tra kết nối camera. Bạn có thể xem video trước khi thiết lập AI.',
+  'cameraSetup.navBlockedNotIssued':
+    'Thiết lập tùy chọn: bạn có thể lưu riêng Vùng giám sát hoặc Chính sách PPE khi cần áp dụng quy tắc tự động — vẫn có thể mở giám sát trực tiếp độc lập khi nguồn hình đang hoạt động.',
+  'cameraSetup.liveMonitoringTitle': 'Giám sát trực tiếp',
+  'cameraSetup.liveMonitoringHint':
+    'Có thể xem ngay khi có hình từ camera. Vùng giám sát và PPE là hai tùy chọn độc lập, có thể thiết lập sau.',
+  'cameraSetup.navGoSource': 'Mở Kết nối camera',
+  'cameraSetup.navGoRegions': 'Mở Cấu hình vùng giám sát',
+  'cameraSetup.navGoPpe': 'Mở Chính sách PPE',
 };
 
 registerFeatureCatalog({ en, vi });
+
+type CameraNavGuidance = {
+  state: 'blocked' | 'next';
+  messageKey: keyof typeof en;
+  attentionTask: CameraWorkspaceTask | null;
+  targetTask: CameraWorkspaceTask | null;
+};
+
+function resolveCameraNavGuidance(params: {
+  isSelectedActive: boolean;
+  canManageCameras: boolean;
+  hasSourceTask: boolean;
+  activeTask: CameraWorkspaceTask | null;
+  effectiveState?: string;
+  effectiveReasonCode?: string | null;
+  viewValidity?: string;
+}): CameraNavGuidance | null {
+  const {
+    isSelectedActive,
+    canManageCameras,
+    hasSourceTask,
+    activeTask,
+    effectiveState,
+    effectiveReasonCode,
+    viewValidity,
+  } = params;
+  if (!isSelectedActive) {
+    return {
+      state: 'blocked',
+      messageKey: canManageCameras
+        ? 'cameraSetup.navBlockedDisabledManager'
+        : 'cameraSetup.navBlockedDisabledReadOnly',
+      attentionTask: null,
+      targetTask: null,
+    };
+  }
+  if (!effectiveState || effectiveState === 'LOADED') {
+    return null;
+  }
+  if (
+    viewValidity === 'NEEDS_REVALIDATION' ||
+    viewValidity === 'UNAVAILABLE' ||
+    effectiveReasonCode === 'VIEW_UNAVAILABLE' ||
+    effectiveReasonCode === 'RECEIPT_CONTEXT_STALE'
+  ) {
+    return {
+      state: 'blocked',
+      messageKey: 'cameraSetup.navBlockedReference',
+      attentionTask: canManageCameras ? 'regions' : null,
+      targetTask: canManageCameras && activeTask !== 'regions' ? 'regions' : null,
+    };
+  }
+  if (
+    effectiveReasonCode === 'NO_WORKER_GENERATION' ||
+    effectiveReasonCode === 'WORKER_GENERATION_STALE'
+  ) {
+    return {
+      state: 'blocked',
+      messageKey: 'cameraSetup.navBlockedSource',
+      attentionTask: canManageCameras && hasSourceTask ? 'source' : null,
+      targetTask: canManageCameras && hasSourceTask && activeTask !== 'source' ? 'source' : null,
+    };
+  }
+  if (effectiveReasonCode === 'CONFIGURATION_NOT_ISSUED') {
+    return {
+      state: 'next',
+      messageKey: 'cameraSetup.navBlockedNotIssued',
+      attentionTask: null,
+      targetTask: null,
+    };
+  }
+  return null;
+}
+
+interface CompactTaskNavProps {
+  taskId: string;
+  selectedCamera: CameraResponse;
+  isSelectedActive: boolean;
+  canManageCameras: boolean;
+  hasSourceTask: boolean;
+  activeTask: CameraWorkspaceTask | null;
+  regionDraft?: { dirty: boolean; saving: boolean };
+  ppeDraft?: { dirty: boolean; saving: boolean };
+  onSelectTask?: (task: CameraWorkspaceTask, trigger?: HTMLButtonElement) => void;
+  onOpenPpePolicy?: () => void;
+  open: CameraSetupOpenHandler;
+  effectiveState?: string;
+  effectiveReasonCode?: string | null;
+  viewValidity?: string;
+}
+
+function CompactTaskNavBody({
+  taskId,
+  selectedCamera,
+  isSelectedActive,
+  canManageCameras,
+  hasSourceTask,
+  activeTask,
+  regionDraft,
+  ppeDraft,
+  onSelectTask,
+  onOpenPpePolicy,
+  open,
+  effectiveState,
+  effectiveReasonCode,
+  viewValidity,
+}: CompactTaskNavProps) {
+  const { t } = useTranslation(SAFETY_NAMESPACE);
+  const showTaskSwitcher = Boolean(
+    isSelectedActive && (hasSourceTask || canManageCameras || Boolean(onOpenPpePolicy)),
+  );
+  const visibleTabCount =
+    Number(hasSourceTask) + Number(canManageCameras) + Number(Boolean(onOpenPpePolicy));
+  const guidance = resolveCameraNavGuidance({
+    isSelectedActive,
+    canManageCameras,
+    hasSourceTask,
+    activeTask,
+    effectiveState,
+    effectiveReasonCode,
+    viewValidity,
+  });
+
+  const taskTabBase =
+    'group flex min-h-11 min-w-0 items-start gap-2.5 px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-slate-900 cursor-pointer';
+  const taskTabActive = `${taskTabBase} border-l-2 border-l-slate-900 bg-slate-50/95 text-slate-950 sm:border-l-0 sm:border-b-2 sm:border-b-slate-900`;
+  const taskTabIdle = `${taskTabBase} bg-white text-slate-700 hover:bg-slate-50/70 hover:text-slate-950`;
+  const gridColsClass =
+    visibleTabCount >= 3
+      ? 'sm:grid-cols-3'
+      : visibleTabCount === 2
+        ? 'sm:grid-cols-2'
+        : 'sm:grid-cols-1';
+
+  const triggerTask = (task: CameraWorkspaceTask, trigger: HTMLButtonElement) => {
+    if (onSelectTask) {
+      onSelectTask(task, trigger);
+      return;
+    }
+    if (task === 'regions') {
+      open('regions', selectedCamera.id, trigger);
+      return;
+    }
+    if (task === 'ppe') {
+      onOpenPpePolicy?.();
+    }
+  };
+
+  const targetActionLabelKey: keyof typeof en | null =
+    guidance?.targetTask === 'source'
+      ? 'cameraSetup.navGoSource'
+      : guidance?.targetTask === 'regions'
+        ? 'cameraSetup.navGoRegions'
+        : guidance?.targetTask === 'ppe'
+          ? 'cameraSetup.navGoPpe'
+          : null;
+
+  return (
+    <div className="space-y-2">
+      {showTaskSwitcher && (
+        <div
+          role="group"
+          aria-label={t('cameraSetup.workspaceTabsLabel')}
+          data-testid="camera-setup-task-tabs"
+          data-tour-anchor="camera-setup-regions"
+          className={`grid w-full min-w-0 grid-cols-1 divide-y divide-slate-200/80 overflow-hidden rounded-lg border border-slate-200 bg-white sm:divide-x sm:divide-y-0 ${gridColsClass}`}
+        >
+          {hasSourceTask && (
+            <button
+              type="button"
+              data-testid="camera-workspace-tab-source"
+              data-tab-attention={guidance?.attentionTask === 'source' ? 'true' : undefined}
+              aria-label={t('cameraSetup.tabSource')}
+              aria-describedby={`${taskId}-source`}
+              aria-pressed={activeTask === 'source'}
+              className={activeTask === 'source' ? taskTabActive : taskTabIdle}
+              onClick={(event) => triggerTask('source', event.currentTarget)}
+            >
+              <IconRadio
+                className={`mt-0.5 h-4 w-4 shrink-0 ${
+                  activeTask === 'source' ? 'text-slate-900' : 'text-slate-400'
+                }`}
+              />
+              <span className="min-w-0 flex-1 space-y-0.5">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-semibold leading-snug">
+                  <span>{t('cameraSetup.tabSource')}</span>
+                  {guidance?.attentionTask === 'source' && (
+                    <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-900">
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+                      />
+                      {t('cameraSetup.navTabAttention')}
+                    </span>
+                  )}
+                </span>
+                <span
+                  id={`${taskId}-source`}
+                  className="block text-xs font-normal leading-snug text-slate-500"
+                >
+                  {t('cameraSetup.sourceHelp')}
+                </span>
+              </span>
+            </button>
+          )}
+          {canManageCameras && (
+            <button
+              type="button"
+              data-testid="camera-workspace-tab-regions"
+              data-tab-attention={guidance?.attentionTask === 'regions' ? 'true' : undefined}
+              aria-describedby={`${taskId}-regions`}
+              aria-label={t('cameraSetup.editSelectedRegions', {
+                code: selectedCamera.code,
+              })}
+              aria-pressed={activeTask === 'regions'}
+              className={activeTask === 'regions' ? taskTabActive : taskTabIdle}
+              onClick={(event) => triggerTask('regions', event.currentTarget)}
+            >
+              <IconGrid
+                className={`mt-0.5 h-4 w-4 shrink-0 ${
+                  activeTask === 'regions' ? 'text-slate-900' : 'text-slate-400'
+                }`}
+              />
+              <span className="min-w-0 flex-1 space-y-0.5">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-semibold leading-snug">
+                  <span>{t('cameraSetup.tabRegions')}</span>
+                  {regionDraft?.dirty || regionDraft?.saving ? (
+                    <span
+                      role="status"
+                      className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-950"
+                    >
+                      {t(regionDraft.saving ? 'cameraSetup.taskSaving' : 'cameraSetup.taskUnsaved')}
+                    </span>
+                  ) : (
+                    guidance?.attentionTask === 'regions' && (
+                      <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-900">
+                        <span
+                          aria-hidden="true"
+                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+                        />
+                        {t('cameraSetup.navTabAttention')}
+                      </span>
+                    )
+                  )}
+                </span>
+                <span
+                  id={`${taskId}-regions`}
+                  className="block text-xs font-normal leading-snug text-slate-500"
+                >
+                  {t('cameraSetup.regionHelp')}
+                </span>
+              </span>
+            </button>
+          )}
+          {onOpenPpePolicy && (
+            <button
+              type="button"
+              data-testid="selected-camera-open-ppe"
+              data-tab-attention={guidance?.attentionTask === 'ppe' ? 'true' : undefined}
+              aria-describedby={`${taskId}-ppe`}
+              aria-label={t('cameraSetup.configureSelectedPpe', {
+                code: selectedCamera.code,
+              })}
+              aria-pressed={activeTask === 'ppe'}
+              className={activeTask === 'ppe' ? taskTabActive : taskTabIdle}
+              onClick={(event) => triggerTask('ppe', event.currentTarget)}
+            >
+              <IconHardHat
+                className={`mt-0.5 h-4 w-4 shrink-0 ${
+                  activeTask === 'ppe' ? 'text-slate-900' : 'text-slate-400'
+                }`}
+              />
+              <span className="min-w-0 flex-1 space-y-0.5">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-semibold leading-snug">
+                  <span>{t('cameraSetup.tabPpe')}</span>
+                  {(ppeDraft?.dirty || ppeDraft?.saving) && (
+                    <span
+                      role="status"
+                      className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-950"
+                    >
+                      {t(ppeDraft.saving ? 'cameraSetup.taskSaving' : 'cameraSetup.taskUnsaved')}
+                    </span>
+                  )}
+                  {guidance?.attentionTask === 'ppe' && !ppeDraft?.dirty && !ppeDraft?.saving && (
+                    <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-900">
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+                      />
+                      {t('cameraSetup.navTabAttention')}
+                    </span>
+                  )}
+                </span>
+                <span
+                  id={`${taskId}-ppe`}
+                  className="block text-xs font-normal leading-snug text-slate-500"
+                >
+                  {t('cameraSetup.ppeHelp')}
+                </span>
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+      {guidance && (
+        <div
+          data-testid="camera-setup-nav-guidance"
+          data-nav-state={guidance.state}
+          className={`flex flex-col gap-2 rounded-lg px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
+            guidance.state === 'blocked'
+              ? 'bg-amber-50/75 text-amber-950 ring-1 ring-inset ring-amber-200/80'
+              : 'bg-slate-50/90 text-slate-800 ring-1 ring-inset ring-slate-200/90'
+          }`}
+        >
+          <div className="flex min-w-0 items-start gap-2">
+            {guidance.state === 'blocked' ? (
+              <IconAlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+            ) : (
+              <span
+                aria-hidden="true"
+                className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-900"
+              />
+            )}
+            <p className="min-w-0 leading-relaxed font-medium [overflow-wrap:anywhere]">
+              {t(guidance.messageKey)}
+            </p>
+          </div>
+          {guidance.targetTask && targetActionLabelKey && (
+            <button
+              type="button"
+              data-testid="camera-setup-nav-next-btn"
+              className="inline-flex min-h-11 w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:min-h-8 sm:w-auto"
+              onClick={(event) => triggerTask(guidance.targetTask!, event.currentTarget)}
+            >
+              <span>{t(targetActionLabelKey)}</span>
+              <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CompactTaskNavWithStatus({
+  statusContext,
+  ...props
+}: CompactTaskNavProps & { statusContext: CameraApplicationStatusContext }) {
+  const statusResult = useCameraApplicationStatus(props.selectedCamera, statusContext);
+  return (
+    <CompactTaskNavBody
+      {...props}
+      effectiveState={statusResult.effectiveState}
+      effectiveReasonCode={statusResult.effectiveReasonCode}
+      viewValidity={statusResult.verifiedPayload?.status.viewValidity}
+    />
+  );
+}
 
 const STAGE_KEYS = [
   ['cameraSetup.stage1Title', 'cameraSetup.stage1Body'],
@@ -158,7 +564,7 @@ export function CameraSetupStageCards() {
       <p className="mb-2.5 text-sm font-semibold text-slate-900">
         {t('cameraSetup.stagesDisclosureLabel')}
       </p>
-      <ol
+      <ul
         aria-label={t('cameraSetup.stagesDisclosureLabel')}
         className="grid gap-2.5 sm:grid-cols-2"
       >
@@ -175,7 +581,7 @@ export function CameraSetupStageCards() {
             </p>
           </li>
         ))}
-      </ol>
+      </ul>
     </div>
   );
 }
@@ -251,6 +657,84 @@ export function CameraSetupRowMetadata(props: { row: CameraResponse; isEnabled: 
   );
 }
 
+function LiveMonitoringStrip({
+  selectedCamera,
+  monitorQuery,
+  canManageCameras,
+  compact,
+}: {
+  selectedCamera: CameraResponse;
+  monitorQuery: string;
+  canManageCameras: boolean;
+  compact: boolean;
+}) {
+  const { t } = useTranslation(SAFETY_NAMESPACE);
+  const monitorLinkClass =
+    'inline-flex min-h-11 sm:min-h-8 max-w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 transition-colors hover:border-slate-400 hover:bg-slate-100/80 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 whitespace-normal text-center';
+
+  return (
+    <div
+      data-testid="camera-setup-live-monitoring"
+      className={
+        compact
+          ? 'flex min-w-0 flex-col gap-2.5 bg-slate-50/70 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4'
+          : 'flex min-w-0 flex-col gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3'
+      }
+    >
+      <div className="flex min-w-0 items-start gap-2.5">
+        <IconEye className="mt-0.5 h-4 w-4 shrink-0 text-slate-700" />
+        <div className="min-w-0 space-y-0.5">
+          <p className="text-xs font-semibold text-slate-950">
+            {t('cameraSetup.liveMonitoringTitle')}
+          </p>
+          <p className="min-w-0 break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-slate-600">
+            {t('cameraSetup.liveMonitoringHint')}
+          </p>
+        </div>
+      </div>
+
+      {compact && canManageCameras ? (
+        <nav
+          aria-label={t('cameraSetup.monitor')}
+          data-testid="selected-camera-monitor-nav"
+          className="flex shrink-0 flex-wrap items-center gap-1.5"
+        >
+          <Link className={monitorLinkClass} to={`/ppe?${monitorQuery}`}>
+            <span>{t('cameraSetup.monitorPpe')}</span>
+            <IconArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+          </Link>
+          <Link className={monitorLinkClass} to={`/zones?${monitorQuery}`}>
+            <span>{t('cameraSetup.monitorZones')}</span>
+            <IconArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+          </Link>
+        </nav>
+      ) : (
+        <nav
+          aria-label={t('cameraSetup.monitor')}
+          className="flex shrink-0 flex-wrap items-center gap-1.5"
+        >
+          <Link
+            data-testid="selected-camera-monitor-ppe"
+            className={monitorLinkClass}
+            to={`/ppe?${monitorQuery}`}
+          >
+            <span>{t('cameraSetup.openSelectedMonitorPpe', { code: selectedCamera.code })}</span>
+            <IconArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+          </Link>
+          <Link
+            data-testid="selected-camera-monitor-zones"
+            className={monitorLinkClass}
+            to={`/zones?${monitorQuery}`}
+          >
+            <span>{t('cameraSetup.openSelectedMonitorZones', { code: selectedCamera.code })}</span>
+            <IconArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+          </Link>
+        </nav>
+      )}
+    </div>
+  );
+}
+
 export interface CameraSetupContextBarProps {
   siteId?: string;
   siteCode?: string;
@@ -266,6 +750,8 @@ export interface CameraSetupContextBarProps {
   compact?: boolean;
   hasSourceTask?: boolean;
   activeTask?: CameraWorkspaceTask | null;
+  regionDraft?: { dirty: boolean; saving: boolean };
+  ppeDraft?: { dirty: boolean; saving: boolean };
   onSelectTask?: (task: CameraWorkspaceTask, trigger?: HTMLButtonElement) => void;
   applySlot?: ReactNode;
   diagnosticsSlot?: ReactNode;
@@ -286,16 +772,20 @@ export function CameraSetupContextBar({
   compact = false,
   hasSourceTask = false,
   activeTask = null,
+  regionDraft,
+  ppeDraft,
   onSelectTask,
   applySlot,
   diagnosticsSlot,
 }: CameraSetupContextBarProps) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
+  const taskId = useId();
   const activeCount = rows.filter((row) => row.status === 'ACTIVE').length;
   const inactiveCount = rows.length - activeCount;
   const siteBadge = siteCode && siteName ? `${siteCode} · ${siteName}` : (siteName ?? siteCode);
   const isSelectedActive = selectedCamera?.status === 'ACTIVE';
   const isSelectedGate = selectedCamera?.type === 'GATE';
+  const isDraftSaving = Boolean(ppeDraft?.saving || regionDraft?.saving);
   const selectedGateConfigHref =
     selectedCamera && isSelectedGate
       ? buildGateConfigurationHref(siteId || selectedCamera.siteId, selectedCamera.gateId)
@@ -306,24 +796,13 @@ export function CameraSetupContextBar({
       : '';
 
   if (compact) {
-    const showTaskSwitcher = Boolean(
-      selectedCamera &&
-      isSelectedActive &&
-      !isSelectedGate &&
-      (hasSourceTask || canManageCameras || Boolean(onOpenPpePolicy)),
-    );
-    const taskTabBase =
-      'inline-flex min-h-10 items-center justify-center rounded-lg px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer';
-    const taskTabActive = `${taskTabBase} bg-[#0F172A] text-white shadow-2xs`;
-    const taskTabIdle = `${taskTabBase} text-slate-700 hover:bg-white hover:text-slate-950`;
-
     return (
       <div
         data-testid="camera-setup-sticky-header"
-        className="min-w-0 space-y-2 bg-white/95 text-sm text-slate-700 lg:pb-1"
+        className="min-w-0 space-y-2 bg-white text-sm text-slate-700 lg:pb-1"
       >
         {!canManageCameras && (
-          <p className="min-w-0 break-words [overflow-wrap:anywhere] rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs leading-relaxed text-slate-700">
+          <p className="min-w-0 break-words [overflow-wrap:anywhere] rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs leading-relaxed text-slate-700">
             {t('cameraSetup.scopeReadOnlyReason')}
           </p>
         )}
@@ -333,317 +812,291 @@ export function CameraSetupContextBar({
             role="region"
             aria-label={t('cameraSetup.selectedHeading')}
             data-tour-anchor="camera-setup-save"
-            className={`min-w-0 space-y-1.5 sm:space-y-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 sm:px-3.5 sm:py-2.5 border-l-[3px] shadow-2xs ${
-              isSelectedActive ? 'border-l-[#0F172A]' : 'border-l-slate-400'
-            }`}
+            className="min-w-0 divide-y divide-slate-200/80 rounded-xl border border-slate-200 bg-white"
           >
-            {rows.length > 1 && onSelectCamera && (
-              <div className="flex min-w-0 flex-col gap-1 border-b border-slate-100 pb-2 sm:flex-row sm:items-center sm:gap-2 lg:hidden">
-                <label
-                  htmlFor="camera-setup-quick-select"
-                  className="shrink-0 text-xs font-semibold text-slate-700"
-                >
-                  {t('cameraSetup.chooseCamera')}
-                </label>
-                <div className="min-w-0 w-full max-w-full flex-1 overflow-hidden">
-                  <SmartNativeSelect
-                    id="camera-setup-quick-select"
-                    data-testid="camera-setup-quick-select"
-                    aria-label={t('cameraSetup.chooseCamera')}
-                    value={selectedCamera.id}
-                    onChange={(event) => onSelectCamera(event.target.value)}
-                    className="min-h-8 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-900 hover:border-slate-400 focus-visible:border-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
+            <div className="space-y-2 px-3 py-2.5 sm:px-4 sm:py-3">
+              {rows.length > 1 && onSelectCamera && (
+                <div className="flex min-w-0 flex-col gap-1 border-b border-slate-100 pb-2 sm:flex-row sm:items-center sm:gap-2 lg:hidden">
+                  <label
+                    htmlFor="camera-setup-quick-select"
+                    className="shrink-0 text-xs font-semibold text-slate-700"
                   >
-                    {rows.map((row) => (
-                      <option key={row.id} value={row.id}>
-                        {`${row.name} (${row.code}${row.type === 'GATE' ? ` · ${t('cameraSetup.gateBadge')}` : ''} · ${t(row.status === 'ACTIVE' ? 'cameraSetup.enabled' : 'cameraSetup.disabled')})`}
-                      </option>
-                    ))}
-                  </SmartNativeSelect>
+                    {t('cameraSetup.chooseCamera')}
+                  </label>
+                  <div className="min-w-0 w-full max-w-full flex-1 overflow-hidden">
+                    <SmartNativeSelect
+                      id="camera-setup-quick-select"
+                      data-testid="camera-setup-quick-select"
+                      aria-label={t('cameraSetup.chooseCamera')}
+                      disabled={isDraftSaving}
+                      value={selectedCamera.id}
+                      onChange={(event) => onSelectCamera(event.target.value)}
+                      className="min-h-11 sm:min-h-9 h-auto w-full min-w-0 max-w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 hover:border-slate-300 focus-visible:border-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+                    >
+                      {rows.map((row) => (
+                        <option key={row.id} value={row.id}>
+                          {`${row.name} (${row.code}${row.type === 'GATE' ? ` · ${t('cameraSetup.gateBadge')}` : ''} · ${t(row.status === 'ACTIVE' ? 'cameraSetup.enabled' : 'cameraSetup.disabled')})`}
+                        </option>
+                      ))}
+                    </SmartNativeSelect>
+                  </div>
                 </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <p
+                    title={`${selectedCamera.name} · ${selectedCamera.code}`}
+                    className={`${
+                      rows.length > 1 && onSelectCamera ? 'hidden lg:block ' : ''
+                    }min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-sm sm:text-base font-semibold tracking-tight text-slate-950 tabular-nums`}
+                  >
+                    {`${selectedCamera.name} · ${selectedCamera.code}`}
+                  </p>
+                  {isSelectedGate && (
+                    <span
+                      data-testid="selected-camera-type-gate"
+                      className="inline-flex items-center rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
+                    >
+                      {t('cameraSetup.gateCameraBadge')}
+                    </span>
+                  )}
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-xs font-medium tabular-nums ${
+                      isSelectedActive ? 'text-emerald-700' : 'text-slate-600'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        isSelectedActive ? 'bg-emerald-600' : 'bg-slate-400'
+                      }`}
+                    />
+                    {t(isSelectedActive ? 'cameraSetup.enabled' : 'cameraSetup.disabled')} · v
+                    {selectedCamera.configurationVersion}
+                  </span>
+                </div>
+
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  {isSelectedGate ? (
+                    <Link
+                      data-testid="selected-gate-camera-config-link"
+                      className={CAMERA_BUTTON_STYLES.compactSecondary}
+                      to={selectedGateConfigHref}
+                    >
+                      {t('cameraSetup.gateOpenConfigAction')}
+                    </Link>
+                  ) : (
+                    <>
+                      {canManageCameras && (
+                        <span
+                          data-tour-anchor={!isSelectedActive ? 'camera-setup-regions' : undefined}
+                          className="inline-flex"
+                        >
+                          <button
+                            type="button"
+                            disabled={isDraftSaving}
+                            className={
+                              isSelectedActive
+                                ? 'inline-flex min-h-11 sm:min-h-8 max-w-full items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer whitespace-normal text-center'
+                                : 'inline-flex min-h-11 sm:min-h-8 max-w-full items-center justify-center rounded-lg bg-slate-900 px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer whitespace-normal text-center'
+                            }
+                            onClick={(event) =>
+                              open('manage', selectedCamera.id, event.currentTarget)
+                            }
+                          >
+                            {t(
+                              isSelectedActive
+                                ? 'cameraSetup.editSelectedManage'
+                                : 'cameraSetup.enableSelectedManage',
+                              { code: selectedCamera.code },
+                            )}
+                          </button>
+                        </span>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {!isSelectedGate &&
+                (statusContext ? (
+                  <CameraApplicationStatusSummary
+                    camera={selectedCamera}
+                    context={statusContext}
+                    taskNavigation
+                    onReviewRegions={
+                      canManageCameras && isSelectedActive && activeTask !== 'regions'
+                        ? (trigger) => {
+                            if (onSelectTask) onSelectTask('regions', trigger);
+                            else open('regions', selectedCamera.id, trigger);
+                          }
+                        : undefined
+                    }
+                    onReviewSource={
+                      canManageCameras &&
+                      isSelectedActive &&
+                      hasSourceTask &&
+                      onSelectTask &&
+                      activeTask !== 'source'
+                        ? (trigger) => onSelectTask('source', trigger)
+                        : undefined
+                    }
+                    onReviewPpe={
+                      canManageCameras &&
+                      isSelectedActive &&
+                      Boolean(onOpenPpePolicy) &&
+                      activeTask !== 'ppe'
+                        ? (trigger) => {
+                            if (onSelectTask) onSelectTask('ppe', trigger);
+                            else onOpenPpePolicy?.();
+                          }
+                        : undefined
+                    }
+                    compact
+                  />
+                ) : (
+                  <div
+                    data-testid="camera-saved-config-summary"
+                    data-application-state="SAVED_METADATA_ONLY"
+                    className="min-w-0 space-y-0.5 border-t border-slate-100 pt-2 text-xs text-slate-600"
+                  >
+                    <p className="min-w-0 break-words [overflow-wrap:anywhere] font-semibold text-slate-900">
+                      {t('cameraSetup.savedConfigVersionStatus', {
+                        version: selectedCamera.configurationVersion,
+                      })}
+                    </p>
+                    <p className="min-w-0 break-words [overflow-wrap:anywhere] leading-relaxed text-slate-600">
+                      {t(
+                        canManageCameras
+                          ? isSelectedActive
+                            ? 'cameraSetup.savedMetadataOnlyActiveHint'
+                            : 'cameraSetup.savedMetadataOnlyInactiveHint'
+                          : isSelectedActive
+                            ? 'cameraSetup.savedMetadataOnlyReadOnlyActiveHint'
+                            : 'cameraSetup.savedMetadataOnlyReadOnlyInactiveHint',
+                      )}
+                    </p>
+                  </div>
+                ))}
+
+              {!isSelectedGate && applySlot}
+            </div>
+
+            {!isSelectedGate && canOpenMonitoring && Boolean(selectedMonitorQuery) && (
+              <LiveMonitoringStrip
+                selectedCamera={selectedCamera}
+                monitorQuery={selectedMonitorQuery}
+                canManageCameras={canManageCameras}
+                compact
+              />
+            )}
+
+            {!isSelectedGate && (
+              <div className="px-3 py-2.5 sm:px-4">
+                {statusContext ? (
+                  <CompactTaskNavWithStatus
+                    statusContext={statusContext}
+                    taskId={taskId}
+                    selectedCamera={selectedCamera}
+                    isSelectedActive={isSelectedActive}
+                    canManageCameras={canManageCameras}
+                    hasSourceTask={hasSourceTask}
+                    activeTask={activeTask}
+                    regionDraft={regionDraft}
+                    ppeDraft={ppeDraft}
+                    onSelectTask={onSelectTask}
+                    onOpenPpePolicy={onOpenPpePolicy}
+                    open={open}
+                  />
+                ) : (
+                  <CompactTaskNavBody
+                    taskId={taskId}
+                    selectedCamera={selectedCamera}
+                    isSelectedActive={isSelectedActive}
+                    canManageCameras={canManageCameras}
+                    hasSourceTask={hasSourceTask}
+                    activeTask={activeTask}
+                    regionDraft={regionDraft}
+                    ppeDraft={ppeDraft}
+                    onSelectTask={onSelectTask}
+                    onOpenPpePolicy={onOpenPpePolicy}
+                    open={open}
+                  />
+                )}
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                <p
-                  title={`${selectedCamera.name} · ${selectedCamera.code}`}
-                  className={`${
-                    rows.length > 1 && onSelectCamera ? 'hidden lg:block ' : ''
-                  }min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-base font-bold tracking-tight text-slate-950 tabular-nums`}
-                >
-                  {`${selectedCamera.name} · ${selectedCamera.code}`}
-                </p>
-                {isSelectedGate && (
-                  <span
-                    data-testid="selected-camera-type-gate"
-                    className="inline-flex items-center rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700"
-                  >
-                    {t('cameraSetup.gateCameraBadge')}
-                  </span>
-                )}
-                <span
-                  className={`inline-flex items-center gap-1.5 text-xs font-semibold tabular-nums ${
-                    isSelectedActive ? 'text-emerald-800' : 'text-slate-600'
-                  }`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`h-2 w-2 rounded-full ${
-                      isSelectedActive ? 'bg-emerald-600' : 'bg-slate-400'
-                    }`}
-                  />
-                  {t(isSelectedActive ? 'cameraSetup.enabled' : 'cameraSetup.disabled')} · v
-                  {selectedCamera.configurationVersion}
-                </span>
-              </div>
-
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                {isSelectedGate ? (
-                  <Link
-                    data-testid="selected-gate-camera-config-link"
-                    className={CAMERA_BUTTON_STYLES.compactSecondary}
-                    to={selectedGateConfigHref}
-                  >
-                    {t('cameraSetup.gateOpenConfigAction')}
-                  </Link>
-                ) : (
-                  <>
-                    {canManageCameras && (
-                      <span
-                        data-tour-anchor={!isSelectedActive ? 'camera-setup-regions' : undefined}
-                        className="inline-flex"
-                      >
-                        <button
-                          type="button"
-                          className={
-                            isSelectedActive
-                              ? 'inline-flex min-h-8 max-w-full items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer whitespace-normal text-center'
-                              : 'inline-flex min-h-8 max-w-full items-center justify-center rounded-lg bg-[#0F172A] px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer whitespace-normal text-center'
-                          }
-                          onClick={(event) =>
-                            open('manage', selectedCamera.id, event.currentTarget)
-                          }
-                        >
-                          {t(
-                            isSelectedActive
-                              ? 'cameraSetup.editSelectedManage'
-                              : 'cameraSetup.enableSelectedManage',
-                            { code: selectedCamera.code },
-                          )}
-                        </button>
-                      </span>
-                    )}
-                    {canManageCameras && canOpenMonitoring && Boolean(selectedMonitorQuery) && (
-                      <div
-                        data-testid="selected-camera-monitor-nav"
-                        className="flex flex-wrap items-center gap-1.5"
-                      >
-                        <Link
-                          className="inline-flex min-h-8 items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-950"
-                          to={`/ppe?${selectedMonitorQuery}`}
-                        >
-                          {t('cameraSetup.monitorPpe')}
-                        </Link>
-                        <Link
-                          className="inline-flex min-h-8 items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-950"
-                          to={`/zones?${selectedMonitorQuery}`}
-                        >
-                          {t('cameraSetup.monitorZones')}
-                        </Link>
-                      </div>
-                    )}
-                    {!canManageCameras && canOpenMonitoring && Boolean(selectedMonitorQuery) && (
-                      <>
-                        <Link
-                          data-testid="selected-camera-monitor-ppe"
-                          className={CAMERA_BUTTON_STYLES.compactSecondary}
-                          to={`/ppe?${selectedMonitorQuery}`}
-                        >
-                          {t('cameraSetup.openSelectedMonitorPpe', { code: selectedCamera.code })}
-                        </Link>
-                        <Link
-                          data-testid="selected-camera-monitor-zones"
-                          className={CAMERA_BUTTON_STYLES.compactSecondary}
-                          to={`/zones?${selectedMonitorQuery}`}
-                        >
-                          {t('cameraSetup.openSelectedMonitorZones', { code: selectedCamera.code })}
-                        </Link>
-                      </>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-
-            {!isSelectedGate &&
-              (statusContext ? (
-                <CameraApplicationStatusSummary
-                  camera={selectedCamera}
-                  context={statusContext}
-                  compact
-                />
-              ) : (
-                <div
-                  data-testid="camera-saved-config-summary"
-                  data-application-state="SAVED_METADATA_ONLY"
-                  className="min-w-0 space-y-0.5 border-t border-slate-100 pt-1.5 text-xs text-slate-700"
-                >
-                  <p className="min-w-0 break-words [overflow-wrap:anywhere] font-semibold text-slate-900">
-                    {t('cameraSetup.savedConfigVersionStatus', {
-                      version: selectedCamera.configurationVersion,
-                    })}
-                  </p>
-                  <p className="min-w-0 break-words [overflow-wrap:anywhere] leading-relaxed text-slate-600">
-                    {t(
-                      canManageCameras
-                        ? isSelectedActive
-                          ? 'cameraSetup.savedMetadataOnlyActiveHint'
-                          : 'cameraSetup.savedMetadataOnlyInactiveHint'
-                        : isSelectedActive
-                          ? 'cameraSetup.savedMetadataOnlyReadOnlyActiveHint'
-                          : 'cameraSetup.savedMetadataOnlyReadOnlyInactiveHint',
-                    )}
-                  </p>
-                </div>
-              ))}
-
-            {!isSelectedGate && applySlot}
-
             {!isSelectedGate && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
-                {showTaskSwitcher && (
-                  <div
-                    role="group"
-                    aria-label={t('cameraSetup.workspaceTabsLabel')}
-                    data-testid="camera-setup-task-tabs"
-                    data-tour-anchor="camera-setup-regions"
-                    className="inline-flex min-w-0 flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1"
-                  >
-                    {hasSourceTask && (
-                      <button
-                        type="button"
-                        data-testid="camera-workspace-tab-source"
-                        aria-pressed={activeTask === 'source'}
-                        className={activeTask === 'source' ? taskTabActive : taskTabIdle}
-                        onClick={(event) => onSelectTask?.('source', event.currentTarget)}
-                      >
-                        <span>{t('cameraSetup.tabSource')}</span>
-                      </button>
-                    )}
-                    {canManageCameras && (
-                      <button
-                        type="button"
-                        data-testid="camera-workspace-tab-regions"
-                        aria-label={t('cameraSetup.editSelectedRegions', {
-                          code: selectedCamera.code,
-                        })}
-                        aria-pressed={activeTask === 'regions'}
-                        className={activeTask === 'regions' ? taskTabActive : taskTabIdle}
-                        onClick={(event) => {
-                          if (onSelectTask) {
-                            onSelectTask('regions', event.currentTarget);
-                          } else {
-                            open('regions', selectedCamera.id, event.currentTarget);
-                          }
-                        }}
-                      >
-                        <span>{t('cameraSetup.tabRegions')}</span>
-                      </button>
-                    )}
-                    {onOpenPpePolicy && (
-                      <button
-                        type="button"
-                        data-testid="selected-camera-open-ppe"
-                        aria-label={t('cameraSetup.configureSelectedPpe', {
-                          code: selectedCamera.code,
-                        })}
-                        aria-pressed={activeTask === 'ppe'}
-                        className={activeTask === 'ppe' ? taskTabActive : taskTabIdle}
-                        onClick={(event) => {
-                          if (onSelectTask) {
-                            onSelectTask('ppe', event.currentTarget);
-                          } else {
-                            onOpenPpePolicy();
-                          }
-                        }}
-                      >
-                        <span>{t('cameraSetup.tabPpe')}</span>
-                      </button>
-                    )}
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 bg-slate-50/50 px-3 py-1.5 text-xs text-slate-600 sm:px-4">
+                <details
+                  data-testid="camera-setup-diagnostics-disclosure"
+                  className="group relative min-w-0"
+                >
+                  <summary className="inline-flex min-h-9 sm:min-h-7 cursor-pointer list-none items-center gap-1 rounded-md py-0.5 font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
+                    <span>{t('cameraSetup.diagnosticsDisclosure')}</span>
+                    <span
+                      aria-hidden="true"
+                      className="text-xs text-slate-400 transition-transform duration-150 group-open:rotate-180"
+                    >
+                      ▾
+                    </span>
+                  </summary>
+                  <div className="mt-2 min-w-0 space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-600 shadow-lg lg:absolute lg:left-0 lg:z-20 lg:w-[26rem]">
+                    {diagnosticsSlot}
+                    <div className="space-y-1 border-t border-slate-200/80 pt-2">
+                      {siteBadge && rows.length > 0 && (
+                        <p className="font-medium text-slate-700">
+                          {siteBadge} ·{' '}
+                          {t('cameraSetup.catalogBreakdown', {
+                            active: activeCount,
+                            inactive: inactiveCount,
+                          })}
+                        </p>
+                      )}
+                      <p className="break-words [overflow-wrap:anywhere]">
+                        {t(
+                          canManageCameras
+                            ? 'cameraSetup.revisionDistinctionDisclosure'
+                            : 'cameraSetup.revisionDistinctionReadOnlyDisclosure',
+                        )}
+                      </p>
+                      <p className="break-words [overflow-wrap:anywhere]">
+                        {t(
+                          canManageCameras
+                            ? 'cameraSetup.sourceIdDisclosure'
+                            : 'cameraSetup.sourceIdReadOnlyDisclosure',
+                        )}
+                      </p>
+                      {canManageCameras && (
+                        <p className="break-words [overflow-wrap:anywhere]">
+                          {t(
+                            isSelectedActive
+                              ? 'cameraSetup.selectedActiveNext'
+                              : 'cameraSetup.selectedInactiveNext',
+                          )}
+                        </p>
+                      )}
+                    </div>
                   </div>
-                )}
+                </details>
 
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600">
-                  <details
-                    data-testid="camera-setup-diagnostics-disclosure"
-                    className="group relative min-w-0"
-                  >
-                    <summary className="inline-flex min-h-7 cursor-pointer list-none items-center gap-1 rounded-md py-0.5 font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
-                      <span>{t('cameraSetup.diagnosticsDisclosure')}</span>
-                      <span
-                        aria-hidden="true"
-                        className="text-xs text-slate-400 transition-transform duration-150 group-open:rotate-180"
-                      >
-                        ▾
+                <details className="min-w-0">
+                  <summary className="inline-flex min-h-9 sm:min-h-7 cursor-pointer select-none items-center gap-1 rounded-md px-1 py-0.5 font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
+                    <span>{t('cameraSetup.technicalSourceDetails')}</span>
+                  </summary>
+                  <div className="mt-1 pb-1">
+                    <span
+                      data-testid="selected-camera-source-id"
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs font-medium text-slate-700 break-all"
+                    >
+                      <span>{t('cameraSetup.field.externalId')}:</span>
+                      <span className="font-semibold text-slate-900">
+                        {selectedCamera.externalId}
                       </span>
-                    </summary>
-                    <div className="mt-2 min-w-0 space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-600 shadow-lg lg:absolute lg:right-0 lg:z-20 lg:w-[26rem]">
-                      {diagnosticsSlot}
-                      <div className="space-y-1 border-t border-slate-200/80 pt-2">
-                        {siteBadge && rows.length > 0 && (
-                          <p className="font-medium text-slate-700">
-                            {siteBadge} ·{' '}
-                            {t('cameraSetup.catalogBreakdown', {
-                              active: activeCount,
-                              inactive: inactiveCount,
-                            })}
-                          </p>
-                        )}
-                        <p className="break-words [overflow-wrap:anywhere]">
-                          {t(
-                            canManageCameras
-                              ? 'cameraSetup.revisionDistinctionDisclosure'
-                              : 'cameraSetup.revisionDistinctionReadOnlyDisclosure',
-                          )}
-                        </p>
-                        <p className="break-words [overflow-wrap:anywhere]">
-                          {t(
-                            canManageCameras
-                              ? 'cameraSetup.sourceIdDisclosure'
-                              : 'cameraSetup.sourceIdReadOnlyDisclosure',
-                          )}
-                        </p>
-                        {canManageCameras && (
-                          <p className="break-words [overflow-wrap:anywhere]">
-                            {t(
-                              isSelectedActive
-                                ? 'cameraSetup.selectedActiveNext'
-                                : 'cameraSetup.selectedInactiveNext',
-                            )}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </details>
-
-                  <details className="min-w-0">
-                    <summary className="inline-flex min-h-7 cursor-pointer select-none items-center gap-1 rounded-md px-1 py-0.5 font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
-                      <span>{t('cameraSetup.technicalSourceDetails')}</span>
-                    </summary>
-                    <div className="mt-1">
-                      <span
-                        data-testid="selected-camera-source-id"
-                        className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs font-medium text-slate-700 break-all"
-                      >
-                        <span>{t('cameraSetup.field.externalId')}:</span>
-                        <span className="font-semibold text-slate-900">
-                          {selectedCamera.externalId}
-                        </span>
-                      </span>
-                    </div>
-                  </details>
-                </div>
+                    </span>
+                  </div>
+                </details>
               </div>
             )}
           </div>
@@ -798,7 +1251,20 @@ export function CameraSetupContextBar({
 
             {!isSelectedGate &&
               (statusContext ? (
-                <CameraApplicationStatusSummary camera={selectedCamera} context={statusContext} />
+                <CameraApplicationStatusSummary
+                  camera={selectedCamera}
+                  context={statusContext}
+                  onReviewRegions={
+                    canManageCameras && isSelectedActive
+                      ? (trigger) => open('regions', selectedCamera.id, trigger)
+                      : undefined
+                  }
+                  onReviewPpe={
+                    canManageCameras && isSelectedActive && Boolean(onOpenPpePolicy)
+                      ? () => onOpenPpePolicy?.()
+                      : undefined
+                  }
+                />
               ) : (
                 <div
                   data-testid="camera-saved-config-summary"
@@ -824,6 +1290,15 @@ export function CameraSetupContextBar({
                 </div>
               ))}
 
+            {!isSelectedGate && canOpenMonitoring && Boolean(selectedMonitorQuery) && (
+              <LiveMonitoringStrip
+                selectedCamera={selectedCamera}
+                monitorQuery={selectedMonitorQuery}
+                canManageCameras={canManageCameras}
+                compact={false}
+              />
+            )}
+
             {isSelectedGate ? (
               <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
                 <Link
@@ -835,69 +1310,46 @@ export function CameraSetupContextBar({
                 </Link>
               </div>
             ) : (
-              (canManageCameras || Boolean(canOpenMonitoring && selectedMonitorQuery)) && (
+              canManageCameras && (
                 <div
                   data-tour-anchor="camera-setup-regions"
                   className="flex min-w-0 max-w-full flex-wrap items-center gap-2 border-t border-slate-100 pt-3"
                 >
-                  {canManageCameras &&
-                    (isSelectedActive ? (
-                      <>
-                        <button
-                          type="button"
-                          className={`${CAMERA_BUTTON_STYLES.primary} min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
-                          onClick={(event) =>
-                            open('regions', selectedCamera.id, event.currentTarget)
-                          }
-                        >
-                          {t('cameraSetup.editSelectedRegions', { code: selectedCamera.code })}
-                        </button>
-                        {onOpenPpePolicy && (
-                          <button
-                            type="button"
-                            data-testid="selected-camera-open-ppe"
-                            className={`${CAMERA_BUTTON_STYLES.secondary} min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
-                            onClick={onOpenPpePolicy}
-                          >
-                            {t('cameraSetup.configureSelectedPpe', { code: selectedCamera.code })}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className={`${CAMERA_BUTTON_STYLES.secondary} min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
-                          onClick={(event) =>
-                            open('manage', selectedCamera.id, event.currentTarget)
-                          }
-                        >
-                          {t('cameraSetup.editSelectedManage', { code: selectedCamera.code })}
-                        </button>
-                      </>
-                    ) : (
+                  {isSelectedActive ? (
+                    <>
                       <button
                         type="button"
                         className={`${CAMERA_BUTTON_STYLES.primary} min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
+                        onClick={(event) => open('regions', selectedCamera.id, event.currentTarget)}
+                      >
+                        {t('cameraSetup.editSelectedRegions', { code: selectedCamera.code })}
+                      </button>
+                      {onOpenPpePolicy && (
+                        <button
+                          type="button"
+                          data-testid="selected-camera-open-ppe"
+                          className={`${CAMERA_BUTTON_STYLES.secondary} min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
+                          onClick={onOpenPpePolicy}
+                        >
+                          {t('cameraSetup.configureSelectedPpe', { code: selectedCamera.code })}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={`${CAMERA_BUTTON_STYLES.secondary} min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
                         onClick={(event) => open('manage', selectedCamera.id, event.currentTarget)}
                       >
-                        {t('cameraSetup.enableSelectedManage', { code: selectedCamera.code })}
+                        {t('cameraSetup.editSelectedManage', { code: selectedCamera.code })}
                       </button>
-                    ))}
-                  {canOpenMonitoring && Boolean(selectedMonitorQuery) && (
-                    <>
-                      <Link
-                        data-testid="selected-camera-monitor-ppe"
-                        className={`${CAMERA_BUTTON_STYLES.secondary} min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
-                        to={`/ppe?${selectedMonitorQuery}`}
-                      >
-                        {t('cameraSetup.openSelectedMonitorPpe', { code: selectedCamera.code })}
-                      </Link>
-                      <Link
-                        data-testid="selected-camera-monitor-zones"
-                        className={`${CAMERA_BUTTON_STYLES.secondary} min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
-                        to={`/zones?${selectedMonitorQuery}`}
-                      >
-                        {t('cameraSetup.openSelectedMonitorZones', { code: selectedCamera.code })}
-                      </Link>
                     </>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`${CAMERA_BUTTON_STYLES.primary} min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
+                      onClick={(event) => open('manage', selectedCamera.id, event.currentTarget)}
+                    >
+                      {t('cameraSetup.enableSelectedManage', { code: selectedCamera.code })}
+                    </button>
                   )}
                 </div>
               )

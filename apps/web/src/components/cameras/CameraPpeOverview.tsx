@@ -81,7 +81,11 @@ export function EffectivePpeDetails({
       <div className="flex flex-wrap items-center gap-2 text-sm text-rose-800">
         <span>{t('cameraPpe.effectiveError')}</span>
         {onRetry && (
-          <button type="button" className={CAMERA_BUTTON_STYLES.compactSecondary} onClick={onRetry}>
+          <button
+            type="button"
+            className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
+            onClick={onRetry}
+          >
             {t('cameraPpe.retry')}
           </button>
         )}
@@ -231,7 +235,7 @@ export function SavedVsAppliedBanner({
               type="button"
               data-testid="camera-ppe-refresh-worker-status"
               disabled={isRefreshingStatus}
-              className={CAMERA_BUTTON_STYLES.compactSecondary}
+              className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
               onClick={onRefreshStatus}
             >
               {t('cameraPpe.refreshWorkerStatus')}
@@ -241,7 +245,7 @@ export function SavedVsAppliedBanner({
             <button
               type="button"
               data-testid="camera-ppe-jump-to-apply"
-              className={CAMERA_BUTTON_STYLES.compactSecondary}
+              className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
               onClick={onOpenApply}
             >
               {t('cameraPpe.jumpToApplyWorker')}
@@ -301,10 +305,10 @@ export function CameraDefaultSummaryCard({
                   configVersion: cameraSaved.configurationVersion,
                 })}
           </span>
-          {canEdit && !isEditingCamera && cameraPolicy !== null && (
+          {canEdit && cameraPolicy !== null && (
             <button
               type="button"
-              className={CAMERA_BUTTON_STYLES.compactSecondary}
+              className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9 ${isEditingCamera ? 'xl:hidden' : ''}`}
               onClick={onSelectCameraDefault}
             >
               {t('cameraPpe.editCameraDefault')}
@@ -471,32 +475,19 @@ export function RegionEffectivePolicyList({
                         </span>
                         <span className="text-xs tabular-nums text-slate-500">
                           {zone && !needsRegionDisambiguator ? `${regionBadge} · ` : ''}
-                          {t('cameraPpe.regionVersionMeta', { version: region.version })} ·{' '}
+
                           {t(
                             region.isActive ? 'cameraPpe.regionActive' : 'cameraPpe.regionInactive',
                           )}
                         </span>
                       </div>
-                      <details
-                        data-testid={`camera-ppe-region-tech-${region.id}`}
-                        className="text-xs text-slate-500"
-                      >
-                        <summary className="inline-flex min-h-7 cursor-pointer select-none items-center font-medium text-slate-600 hover:text-slate-900">
-                          {t('cameraPpe.technicalIdsSummary')}
-                        </summary>
-                        <div className="mt-1 space-y-0.5 font-mono text-xs text-slate-600 break-all">
-                          {zone && <p>{t('cameraPpe.technicalZoneCode', { code: zone.code })}</p>}
-                          <p>{t('cameraPpe.technicalRegionId', { id: region.id })}</p>
-                          <p>{t('cameraPpe.technicalZoneId', { id: region.zoneId })}</p>
-                        </div>
-                      </details>
                     </div>
 
                     {canEdit && (
                       <button
                         type="button"
                         aria-label={t('cameraPpe.editRegionAria', { target: targetLabel })}
-                        className={CAMERA_BUTTON_STYLES.compactSecondary}
+                        className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
                         onClick={() => onSelectRegion(region.id)}
                       >
                         {t('cameraPpe.editRegion')}
@@ -510,25 +501,39 @@ export function RegionEffectivePolicyList({
                   />
 
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-sm">
-                    {effective.kind !== 'loading' && effective.kind !== 'error' && (
-                      <span className="font-mono text-xs text-slate-500 tabular-nums">
-                        {saved?.savedRevision != null
-                          ? t('cameraPpe.savedConfigMeta', {
-                              configVersion: saved.configurationVersion,
-                              revision: saved.savedRevision,
-                            })
-                          : saved
-                            ? t('cameraPpe.savedConfigOnlyMeta', {
-                                configVersion: saved.configurationVersion,
-                              })
-                            : t('cameraPpe.absent')}
-                      </span>
-                    )}
                     <span className={`${regionSync.tone} tabular-nums`}>
                       {regionSync.version !== undefined
                         ? t(regionSync.key, { version: regionSync.version })
                         : t(regionSync.key)}
-                    </span>
+                    </span>{' '}
+                    <details
+                      data-testid={`camera-ppe-region-tech-${region.id}`}
+                      className="min-w-0 text-xs text-slate-500"
+                    >
+                      <summary className="list-item min-h-11 sm:min-h-7 content-center cursor-pointer select-none items-center font-medium text-slate-600 hover:text-slate-900">
+                        {t('cameraPpe.technicalIdsSummary')}
+                      </summary>
+                      <div className="mt-1 space-y-0.5 font-mono text-xs text-slate-600 break-all">
+                        <p>{t('cameraPpe.regionVersionMeta', { version: region.version })}</p>{' '}
+                        {effective.kind !== 'loading' && effective.kind !== 'error' && (
+                          <span className="font-mono text-xs text-slate-500 tabular-nums">
+                            {saved?.savedRevision != null
+                              ? t('cameraPpe.savedConfigMeta', {
+                                  configVersion: saved.configurationVersion,
+                                  revision: saved.savedRevision,
+                                })
+                              : saved
+                                ? t('cameraPpe.savedConfigOnlyMeta', {
+                                    configVersion: saved.configurationVersion,
+                                  })
+                                : t('cameraPpe.absent')}
+                          </span>
+                        )}
+                        {zone && <p>{t('cameraPpe.technicalZoneCode', { code: zone.code })}</p>}
+                        <p>{t('cameraPpe.technicalRegionId', { id: region.id })}</p>
+                        <p>{t('cameraPpe.technicalZoneId', { id: region.zoneId })}</p>
+                      </div>
+                    </details>
                   </div>
                 </li>
               );

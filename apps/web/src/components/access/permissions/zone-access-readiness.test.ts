@@ -5,6 +5,7 @@ import {
   buildZonePermissionsHref,
   classifyFaceProfileReadiness,
   evaluateWorkerZoneAccessReadiness,
+  summarizeRegisteredWorkersZoneAccess,
 } from './zone-access-readiness';
 
 const NOW = new Date('2026-12-10T10:00:00.000Z');
@@ -543,6 +544,80 @@ describe('classifyFaceProfileReadiness', () => {
       consentVersion: 'v2.0-2026',
       zoneConsentStatus: 'UNAVAILABLE',
     });
+  });
+});
+
+describe('summarizeRegisteredWorkersZoneAccess', () => {
+  it('scopes Face-registered workers to the requested zone and excludes non-enrolled workers', () => {
+    const setup = makeSetup({
+      workers: [
+        { id: 'worker-1', name: 'Lan', contractorId: 'contractor-1', faceRegistered: true },
+        { id: 'worker-2', name: 'Minh', contractorId: 'contractor-1', faceRegistered: true },
+        { id: 'worker-3', name: 'NoFace', contractorId: 'contractor-1', faceRegistered: false },
+      ],
+      contractorPermissions: [
+        {
+          id: 'cp-1',
+          siteContractorId: 'part-1',
+          zoneId: 'zone-1',
+          validFrom: '2026-12-05T00:00:00.000Z',
+          validUntil: '2026-12-20T00:00:00.000Z',
+          revokedAt: null,
+        },
+      ],
+      assignments: [
+        {
+          id: 'asg-1',
+          workerId: 'worker-1',
+          workerName: 'Lan',
+          siteContractorId: 'part-1',
+          status: 'APPROVED',
+          validFrom: '2026-12-05T00:00:00.000Z',
+          validUntil: '2026-12-20T00:00:00.000Z',
+          version: 1,
+          reviewNote: null,
+        },
+        {
+          id: 'asg-2',
+          workerId: 'worker-2',
+          workerName: 'Minh',
+          siteContractorId: 'part-1',
+          status: 'APPROVED',
+          validFrom: '2026-12-05T00:00:00.000Z',
+          validUntil: '2026-12-20T00:00:00.000Z',
+          version: 1,
+          reviewNote: null,
+        },
+      ],
+      workerPermissions: [
+        {
+          id: 'wp-1',
+          workerAssignmentId: 'asg-1',
+          contractorZonePermissionId: 'cp-1',
+          validFrom: '2026-12-06T00:00:00.000Z',
+          validUntil: '2026-12-15T00:00:00.000Z',
+          revokedAt: null,
+        },
+      ],
+    });
+
+    const zone1 = summarizeRegisteredWorkersZoneAccess(setup, 'zone-1', NOW);
+    expect(zone1.enrolledCount).toBe(2);
+    expect(zone1.configuredCount).toBe(1);
+    expect(zone1.needsSetupCount).toBe(1);
+    expect(zone1.entries.map((entry) => [entry.worker.id, entry.readiness.nextAction])).toEqual([
+      ['worker-1', 'CONFIGURED_ZONE_PERMISSIONS'],
+      ['worker-2', 'GRANT_WORKER_ZONE'],
+    ]);
+
+    const zone2 = summarizeRegisteredWorkersZoneAccess(setup, 'zone-2', NOW);
+    expect(zone2.enrolledCount).toBe(2);
+    expect(zone2.configuredCount).toBe(0);
+    expect(zone2.needsSetupCount).toBe(2);
+    expect(zone2.entries.map((entry) => entry.readiness.nextAction)).toEqual([
+      'AWAIT_CONTRACTOR_ZONE',
+      'AWAIT_CONTRACTOR_ZONE',
+    ]);
   });
 });
 

@@ -24,8 +24,8 @@ export function CameraSetupWorkflow({
   const showZonesAction = canWriteZones || canReadZones;
   return (
     <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
-      <details className="group relative hidden sm:block text-xs text-slate-600">
-        <summary className="inline-flex min-h-8 cursor-pointer list-none items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
+      <details className="group relative text-xs text-slate-600">
+        <summary className="inline-flex min-h-11 sm:min-h-8 cursor-pointer list-none items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
           <span>{t('cameraSetup.help')}</span>
           <span
             aria-hidden="true"
@@ -34,7 +34,7 @@ export function CameraSetupWorkflow({
             ▾
           </span>
         </summary>
-        <div className="mt-1.5 sm:absolute sm:right-0 sm:z-20 sm:w-[34rem] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-3 text-left text-sm text-slate-700 shadow-lg">
+        <div className="mt-1.5 w-full sm:absolute sm:right-0 sm:z-20 sm:w-[34rem] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-3 text-left text-sm text-slate-700 shadow-lg">
           <CameraSetupStageCards />
         </div>
       </details>

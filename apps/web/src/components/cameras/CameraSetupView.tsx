@@ -1,9 +1,10 @@
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { CameraApplySavedBar } from './CameraApplySavedBar';
+import { useCameraDraftNavigation } from './useCameraDraftNavigation';
 import { CameraSourceSetupPanel } from './CameraSourceSetupPanel';
 import type { CameraWorkspaceTask } from './CameraSetupContextPanel';
 import { useCameraSourceResumeController } from './useCameraSourceResumeController';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -18,6 +19,8 @@ import { ZonePpeSetupDialog } from '../ppe/ZonePpeSetupDialog';
 import { ZonePpeSetupPanel, type ZonePpeSetupPanelProps } from '../ppe/ZonePpeSetupPanel';
 import { CameraDiscardBanner } from './CameraDialogPrimitives';
 import { CAMERA_BUTTON_STYLES } from './camera-dialog-styles';
+import { buildCameraSelectionSearch } from './camera-navigation';
+import { invalidateScopedRegionCaches } from './camera-setup-cache';
 import './camera-setup-catalog-copy';
 import './camera-setup-workspace-copy';
 import { CameraManagementDialog } from './CameraManagementDialog';
@@ -109,6 +112,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     seq: number;
   } | null>(null);
   const [inlineRegionDraft, setInlineRegionDraft] = useState({ dirty: false, saving: false });
+  const [ppeDraft, setPpeDraft] = useState({ dirty: false, saving: false });
+  const [ppeReset, setPpeReset] = useState(0);
   const [pendingInlineExit, setPendingInlineExit] = useState<
     | { kind: 'close' }
     | { kind: 'focus'; cameraId: string }
@@ -123,11 +128,29 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       }
     | null
   >(null);
-  const isInlineRegionsOpen = Boolean(site && activeDialog?.kind === 'regions' && canManageCameras);
-  const effectiveRegionDraft = isInlineRegionsOpen
-    ? inlineRegionDraft
-    : { dirty: false, saving: false };
-  const effectivePendingInlineExit = isInlineRegionsOpen ? pendingInlineExit : null;
+  const [parkedRegion, setParkedRegion] = useState<string | null>(null);
+  const hasRegionEditor = Boolean(site && activeDialog?.kind === 'regions' && canManageCameras);
+  const isInlineRegionsOpen = hasRegionEditor && activeDialog?.cameraId !== parkedRegion;
+  const hasEditor = hasRegionEditor || ppeDraft.dirty || ppeDraft.saving;
+  const editorDraft = {
+    dirty: ppeDraft.dirty || (hasRegionEditor && inlineRegionDraft.dirty),
+    saving: ppeDraft.saving || (hasRegionEditor && inlineRegionDraft.saving),
+  };
+  const navigation = useCameraDraftNavigation(editorDraft);
+  const blockedRoute =
+    navigation?.state === 'blocked' && editorDraft.dirty && !editorDraft.saving ? navigation : null;
+  const effectivePendingInlineExit =
+    hasEditor && editorDraft.dirty && !editorDraft.saving
+      ? (blockedRoute ?? pendingInlineExit)
+      : null;
+  const keepEditing = () => {
+    blockedRoute?.reset();
+    setPendingInlineExit(null);
+  };
+  const handlePpeDraft = useCallback((state: typeof ppeDraft) => {
+    setPpeDraft(state);
+    if (state.saving) setPendingInlineExit(null);
+  }, []);
 
   const invalidateRegionSetupCaches = (targetSiteId: string) => {
     void cache.invalidateQueries({ queryKey: [...key, 'ppe-policy'] });
@@ -136,6 +159,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
 
   const applyCameraFocusSwitch = (cameraId: string) => {
     if (!site) return;
+    setParkedRegion(null);
     const switchingCamera = cameraId !== catalogSelectedCamera?.id;
     setPendingInlineExit(null);
     setFocusSelection({
@@ -143,7 +167,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       requestedId: cameraId,
       cameraId,
     });
-    if (activeDialog?.kind === 'regions') {
+    if (isInlineRegionsOpen) {
       const nextCam = rows.find((row) => row.id === cameraId);
       if (nextCam?.status === 'INACTIVE' || nextCam?.type === 'GATE') {
         invalidateRegionSetupCaches(site.id);
@@ -152,12 +176,20 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       } else if (
         nextCam?.status === 'ACTIVE' &&
         nextCam.type === 'ZONE' &&
-        cameraId !== activeDialog.cameraId
+        cameraId !== activeDialog?.cameraId
       ) {
         open('regions', cameraId);
+      } else if (!nextCam && cameraId !== activeDialog?.cameraId) {
+        syncActiveRegionCameraParam(cameraId, true);
       } else {
         syncCameraSelection(cameraId, switchingCamera);
       }
+      return;
+    }
+    if (activeDialog?.kind === 'regions') {
+      invalidateRegionSetupCaches(site.id);
+      close();
+      syncCameraSelection(cameraId, true);
       return;
     }
     syncCameraSelection(cameraId, switchingCamera);
@@ -165,9 +197,16 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
 
   const guardedSelectSite = (nextSiteId: string) => {
     if (!nextSiteId || nextSiteId === site?.id) return;
-    if (isInlineRegionsOpen) {
-      if (effectiveRegionDraft.saving) return;
-      if (effectiveRegionDraft.dirty) {
+    if (hasEditor) {
+      if (editorDraft.saving) return;
+      if (editorDraft.dirty) {
+        // Let the data router own this transition so one confirmation can resume it.
+        if (navigation) {
+          void navigate({
+            search: buildCameraSelectionSearch('', { siteId: nextSiteId }).toString(),
+          });
+          return;
+        }
         setPendingInlineExit({ kind: 'site', siteId: nextSiteId });
         return;
       }
@@ -179,23 +218,29 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
 
   const guardedOpen: CameraSetupOpenHandler = (openKind, cameraId, trigger) => {
     if (!site) return;
+    const targetCamera = cameraId ? rows.find((row) => row.id === cameraId) : undefined;
     if (
-      (openKind === 'regions' || openKind === 'manage') &&
-      cameraId &&
-      rows.some((row) => row.id === cameraId && row.type === 'GATE')
+      targetCamera &&
+      ((openKind === 'regions' &&
+        (targetCamera.type === 'GATE' || targetCamera.status !== 'ACTIVE')) ||
+        (openKind === 'manage' && targetCamera.type === 'GATE'))
     ) {
       return;
     }
-    if (isInlineRegionsOpen) {
-      if (effectiveRegionDraft.saving) return;
-      if (openKind === 'regions' && cameraId === activeDialog?.cameraId) {
+    if (hasEditor) {
+      if (editorDraft.saving) return;
+      if (openKind === 'regions' && cameraId && cameraId === catalogSelectedCamera?.id) {
+        setParkedRegion(null);
+        if (!hasRegionEditor) open('regions', cameraId, trigger);
+        else syncCameraSelection(cameraId, true, 'regions');
         return;
       }
-      if (effectiveRegionDraft.dirty) {
+      if (editorDraft.dirty) {
         setPendingInlineExit({ kind: 'open', openKind, cameraId, trigger });
         return;
       }
       if (openKind !== 'regions') {
+        setParkedRegion(null);
         invalidateRegionSetupCaches(site.id);
       }
     }
@@ -203,22 +248,59 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     open(openKind, cameraId, trigger);
   };
 
+  const closeInlineRegionsAndRestore = (targetCameraId?: string) => {
+    if (!site) return;
+    setParkedRegion(null);
+    invalidateRegionSetupCaches(site.id);
+    close();
+    const restoredCameraId = targetCameraId ?? catalogSelectedCamera?.id;
+    const restoredCamera = restoredCameraId
+      ? rows.find((row) => row.id === restoredCameraId)
+      : undefined;
+    if (
+      ppeDraft.dirty &&
+      restoredCameraId &&
+      restoredCamera?.type === 'ZONE' &&
+      restoredCamera.status === 'ACTIVE'
+    ) {
+      syncCameraSelection(restoredCameraId, true, 'ppe');
+      setTaskSelection({
+        scopeKey: `${site.id}:${restoredCameraId}:ppe:${restoredCameraId}`,
+        task: 'ppe',
+      });
+      setPpeExpandRequest((prev) => ({
+        cameraId: restoredCameraId,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+      return;
+    }
+    syncCameraSelection(targetCameraId, true);
+  };
+
   const requestCloseInlineRegions = () => {
-    if (!isCurrentDialog() || !site || effectiveRegionDraft.saving) return;
-    if (effectiveRegionDraft.dirty) {
+    if (!isCurrentDialog() || !site || editorDraft.saving) return;
+    if (inlineRegionDraft.dirty) {
       setPendingInlineExit({ kind: 'close' });
       return;
     }
     setPendingInlineExit(null);
-    invalidateRegionSetupCaches(site.id);
-    close();
+    closeInlineRegionsAndRestore(activeDialog?.cameraId);
   };
 
-  const confirmDiscardInlineRegions = () => {
-    if (!site || effectiveRegionDraft.saving) return;
+  const confirmDiscardEditor = () => {
+    if (!site || editorDraft.saving) return;
     const pending = effectivePendingInlineExit;
+    setParkedRegion(null);
+    if (pending && (!('kind' in pending) || pending.kind !== 'close') && ppeDraft.dirty)
+      setPpeReset((n) => n + 1);
     setInlineRegionDraft({ dirty: false, saving: false });
     setPendingInlineExit(null);
+    if (pending && 'proceed' in pending) {
+      invalidateRegionSetupCaches(site.id);
+      close();
+      pending.proceed();
+      return;
+    }
     if (pending?.kind === 'site') {
       invalidateRegionSetupCaches(site.id);
       selectSite(pending.siteId);
@@ -265,8 +347,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
             cameraId: targetId,
           });
         }
-        syncCameraSelection(targetId, switchingCamera);
-        const nextAction = switchingCamera ? '' : (requestedAction ?? '');
+        const nextAction = pending.task === 'ppe' ? 'ppe' : '';
+        syncCameraSelection(targetId, true, nextAction || undefined);
         const nextMatchedId = rows.some((row) => row.id === targetId)
           ? targetId
           : (matchedRequestedCamera?.id ?? '');
@@ -278,8 +360,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       }
       return;
     }
-    invalidateRegionSetupCaches(site.id);
-    close();
+    closeInlineRegionsAndRestore(activeDialog?.cameraId);
   };
   const focusedCameraId =
     site && focusSelection?.siteId === site.id && focusSelection.requestedId === requestedCameraId
@@ -382,11 +463,21 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     if (!site) return;
     const effectiveCameraId = targetCameraId ?? catalogSelectedCamera?.id;
     if (!effectiveCameraId) return;
+    if (editorDraft.saving) return;
+    const switchingCamera = effectiveCameraId !== catalogSelectedCamera?.id;
+    if (nextTask === 'ppe' && activeTask === 'ppe' && !switchingCamera) {
+      setPendingInlineExit(null);
+      setPpeExpandRequest((prev) => ({
+        cameraId: effectiveCameraId,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+      return;
+    }
     if (nextTask === 'regions') {
       if (effectiveCameraId !== catalogSelectedCamera?.id) {
-        if (isInlineRegionsOpen) {
-          if (effectiveRegionDraft.saving) return;
-          if (effectiveRegionDraft.dirty) {
+        if (hasEditor) {
+          if (editorDraft.saving) return;
+          if (editorDraft.dirty) {
             setPendingInlineExit({
               kind: 'open',
               openKind: 'regions',
@@ -401,20 +492,27 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           requestedId: effectiveCameraId,
           cameraId: effectiveCameraId,
         });
+      } else {
+        setPendingInlineExit(null);
       }
       guardedOpen('regions', effectiveCameraId, trigger);
       return;
     }
-    if (isInlineRegionsOpen) {
-      if (effectiveRegionDraft.saving) return;
-      if (effectiveRegionDraft.dirty) {
+    if (hasEditor && switchingCamera) {
+      if (editorDraft.dirty) {
         setPendingInlineExit({ kind: 'task', task: nextTask, cameraId: effectiveCameraId });
         return;
       }
+      setParkedRegion(null);
       invalidateRegionSetupCaches(site.id);
       close();
     }
-    const switchingCamera = effectiveCameraId !== catalogSelectedCamera?.id;
+    if (!switchingCamera) {
+      setPendingInlineExit(null);
+    }
+    if (hasRegionEditor && !switchingCamera) {
+      setParkedRegion(effectiveCameraId);
+    }
     if (switchingCamera) {
       setFocusSelection({
         siteId: site.id,
@@ -422,8 +520,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
         cameraId: effectiveCameraId,
       });
     }
-    syncCameraSelection(effectiveCameraId, switchingCamera);
-    const nextAction = switchingCamera ? '' : (requestedAction ?? '');
+    const nextAction = nextTask === 'ppe' ? 'ppe' : '';
+    syncCameraSelection(effectiveCameraId, true, nextAction || undefined);
     const nextMatchedId = rows.some((row) => row.id === effectiveCameraId)
       ? effectiveCameraId
       : (matchedRequestedCamera?.id ?? '');
@@ -494,9 +592,21 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     catalogSelectedCamera.status === 'ACTIVE'
   ) {
     headerReturnParams.set('cameraId', catalogSelectedCamera.id);
-  } else if (catalogSelectedCamera?.type === 'GATE') {
+  } else if (
+    catalogSelectedCamera?.type === 'GATE' ||
+    (catalogSelectedCamera && catalogSelectedCamera.status !== 'ACTIVE')
+  ) {
     headerReturnParams.delete('cameraId');
   }
+  const hasSelectedCameraMonitorStrip = Boolean(
+    site &&
+    canReadCameras &&
+    !sites.baseError &&
+    !cameras.baseError &&
+    catalogSelectedCamera &&
+    catalogSelectedCamera.type === 'ZONE' &&
+    catalogSelectedCamera.status === 'ACTIVE',
+  );
 
   const errorNotice = (catalog: typeof sites | typeof cameras) =>
     catalog.error && (
@@ -539,7 +649,13 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
               ? requestedRegionId
               : undefined,
           onSelectCamera: (cameraId) => {
-            if (isCurrentDialog()) syncActiveRegionCameraParam(cameraId, true);
+            if (!isCurrentDialog() || editorDraft.saving) return false;
+            if (editorDraft.dirty && cameraId !== catalogSelectedCamera?.id) {
+              setPendingInlineExit({ kind: 'focus', cameraId });
+              return false;
+            }
+            syncActiveRegionCameraParam(cameraId, true);
+            return true;
           },
           onOpenApply: handleJumpToApplyWorker,
           canReadZones,
@@ -554,7 +670,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     <div
       className="mx-auto w-full min-w-0 max-w-[90rem] space-y-3 pb-8"
       onClickCapture={(event) => {
-        if (!isInlineRegionsOpen || (!effectiveRegionDraft.dirty && !effectiveRegionDraft.saving)) {
+        if (!editorDraft.dirty && !editorDraft.saving) {
           return;
         }
         if (
@@ -571,10 +687,14 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
         const anchor = event.target.closest('a[href]');
         if (!anchor || anchor.getAttribute('target') === '_blank') return;
         const href = anchor.getAttribute('href');
-        if (!href || !href.startsWith('/')) return;
+        if (!href || !href.startsWith('/') || href.startsWith('//')) return;
         event.preventDefault();
         event.stopPropagation();
-        if (effectiveRegionDraft.saving) return;
+        if (editorDraft.saving) return;
+        if (navigation) {
+          void navigate(href);
+          return;
+        }
         setPendingInlineExit({ kind: 'navigate', to: href });
       }}
     >
@@ -596,7 +716,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
                 <SmartNativeSelect
                   id="camera-setup-site"
                   value={site?.id ?? ''}
-                  disabled={sites.baseError || sites.isPending || effectiveRegionDraft.saving}
+                  disabled={sites.baseError || sites.isPending || editorDraft.saving}
                   className="min-h-8 sm:min-h-9 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs sm:text-sm font-medium text-slate-900 shadow-2xs transition-colors hover:border-slate-400 focus-visible:border-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                   onChange={(event) => {
                     guardedSelectSite(event.target.value);
@@ -634,19 +754,19 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
               canAccessZones={canAccessTourZones}
               selectedCamera={catalogSelectedCamera}
             />
-            {canOpenMonitoring && (
+            {canOpenMonitoring && !hasSelectedCameraMonitorStrip && (
               <nav
-                className="hidden sm:flex flex-wrap items-center gap-1.5"
+                className="flex flex-wrap items-center gap-1.5"
                 aria-label={t('cameraSetup.monitor')}
               >
                 <Link
-                  className={CAMERA_BUTTON_STYLES.compactSecondary}
+                  className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-8`}
                   to={site ? `/ppe?${headerReturnParams}` : '/ppe'}
                 >
                   {t('cameraSetup.monitorPpe')}
                 </Link>
                 <Link
-                  className={CAMERA_BUTTON_STYLES.compactSecondary}
+                  className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-8`}
                   to={site ? `/zones?${headerReturnParams}` : '/zones'}
                 >
                   {t('cameraSetup.monitorZones')}
@@ -674,8 +794,19 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           </p>
         )}
       </header>
+      {site && !isInlineRegionsOpen && effectivePendingInlineExit && (
+        <CameraDiscardBanner
+          disabled={editorDraft.saving}
+          onKeepEditing={keepEditing}
+          onDiscardChanges={confirmDiscardEditor}
+        />
+      )}
       {site && (
         <CameraSetupCatalog
+          regionDraft={inlineRegionDraft}
+          ppeDraft={ppeDraft}
+          onPpeDraftChange={handlePpeDraft}
+          ppeReset={ppeReset}
           key={site.id}
           activeTask={activeTask}
           onSelectTask={handleSelectWorkspaceTask}
@@ -709,6 +840,21 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
                 canWrite={canManageCameras}
                 controller={sharedResumeController}
                 alwaysShowWhenSupported={activeTask === 'source'}
+                onOpenRegions={
+                  activeTask !== 'regions'
+                    ? (trigger) => handleSelectWorkspaceTask('regions', trigger)
+                    : undefined
+                }
+                onOpenPpe={
+                  canReadCameras && activeTask !== 'ppe'
+                    ? (trigger) => handleSelectWorkspaceTask('ppe', trigger)
+                    : undefined
+                }
+                onOpenSource={
+                  activeTask !== 'source'
+                    ? (trigger) => handleSelectWorkspaceTask('source', trigger)
+                    : undefined
+                }
                 statusContext={{
                   setupKey: key,
                   token: session.accessToken,
@@ -736,6 +882,21 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
                 setupKey={key}
                 canWrite={canManageCameras}
                 resumeController={sharedResumeController}
+                watchLiveHref={
+                  canOpenMonitoring &&
+                  !sites.baseError &&
+                  !cameras.baseError &&
+                  catalogSelectedCamera.type === 'ZONE' &&
+                  catalogSelectedCamera.status === 'ACTIVE' &&
+                  catalogSelectedCamera.siteId === site.id &&
+                  site.id.trim() &&
+                  catalogSelectedCamera.id.trim()
+                    ? `/ppe?${new URLSearchParams({
+                        siteId: site.id,
+                        cameraId: catalogSelectedCamera.id,
+                      }).toString()}`
+                    : undefined
+                }
                 onOpenRegions={
                   canManageCameras && catalogSelectedCamera.status === 'ACTIVE'
                     ? () => handleSelectWorkspaceTask('regions')
@@ -757,10 +918,10 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           requestedCameraId={requestedCameraId}
           focusedCameraId={focusedCameraId}
           onFocusCamera={(cameraId) => {
-            if (!site) return;
-            if (isInlineRegionsOpen) {
-              if (effectiveRegionDraft.saving) return;
-              if (effectiveRegionDraft.dirty && cameraId !== activeDialog?.cameraId) {
+            if (!site || cameraId === catalogSelectedCamera?.id) return;
+            if (hasEditor) {
+              if (editorDraft.saving) return;
+              if (editorDraft.dirty) {
                 setPendingInlineExit({ kind: 'focus', cameraId });
                 return;
               }
@@ -774,10 +935,11 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
               <InlineRegionSetupStage
                 key={`regions:${activeDialog?.cameraId ?? ''}:${getZonePpeScopeKey(cache, inlineRegionPanelProps)}`}
                 panelProps={inlineRegionPanelProps}
-                confirmDiscard={Boolean(effectivePendingInlineExit)}
-                saving={effectiveRegionDraft.saving}
-                onKeepEditing={() => setPendingInlineExit(null)}
-                onDiscardChanges={confirmDiscardInlineRegions}
+                visible={isInlineRegionsOpen}
+                confirmDiscard={isInlineRegionsOpen && Boolean(effectivePendingInlineExit)}
+                saving={editorDraft.saving}
+                onKeepEditing={keepEditing}
+                onDiscardChanges={confirmDiscardEditor}
               />
             ) : undefined
           }
@@ -793,6 +955,14 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
                   siteId: site.id,
                   client,
                   onUnauthorized: () => handleStatusUnauthorized(site.id),
+                  onPolicySaved: (savedCameraId) =>
+                    invalidateScopedRegionCaches(
+                      cache,
+                      apiUrl,
+                      session.sessionScope,
+                      site.id,
+                      savedCameraId,
+                    ),
                 }
               : undefined
           }
@@ -887,12 +1057,14 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
 
 function InlineRegionSetupStage({
   panelProps,
+  visible,
   confirmDiscard,
   saving,
   onKeepEditing,
   onDiscardChanges,
 }: {
   panelProps: ZonePpeSetupPanelProps;
+  visible: boolean;
   confirmDiscard: boolean;
   saving: boolean;
   onKeepEditing: () => void;
@@ -900,6 +1072,7 @@ function InlineRegionSetupStage({
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const stageRef = useRef<HTMLElement>(null);
+  const wasVisibleRef = useRef(visible);
   const onDraftStateChange = panelProps.onDraftStateChange;
   useLayoutEffect(() => {
     return () => {
@@ -910,6 +1083,20 @@ function InlineRegionSetupStage({
   useEffect(() => {
     stageRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   }, [confirmDiscard]);
+
+  useEffect(() => {
+    const wasVisible = wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (!wasVisible && visible) {
+      const errorAlert = stageRef.current?.querySelector<HTMLElement>(
+        '[role="alert"][tabindex="-1"]',
+      );
+      if (errorAlert) {
+        errorAlert.focus({ preventScroll: true });
+        errorAlert.scrollIntoView?.({ block: 'nearest' });
+      }
+    }
+  }, [visible]);
 
   return (
     <section

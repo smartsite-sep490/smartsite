@@ -2,14 +2,64 @@ import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { useTranslation } from 'react-i18next';
 import type { ZoneResponse } from '@smartsite/api-client';
 import type { CameraResponse } from '@smartsite/contracts';
+import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
-import { IconAlertTriangle } from '../icons';
+import { IconAlertTriangle, IconChevronRight } from '../icons';
 import {
   getSafePublicErrorMessage,
   registerCameraRegionPanelCatalog,
 } from './camera-region-panel-catalog';
 
-registerCameraRegionPanelCatalog();
+const SELECTION_EN = {
+  'regionSetup.selection.unnamedZone': 'Zone #{{index}}',
+  'regionSetup.selection.noZonesOption': 'No Zones available',
+} as const;
+
+const SELECTION_VI: Record<keyof typeof SELECTION_EN, string> = {
+  'regionSetup.selection.unnamedZone': 'Khu vực #{{index}}',
+  'regionSetup.selection.noZonesOption': 'Chưa có khu vực',
+};
+
+function registerSelectionCatalog(): void {
+  registerCameraRegionPanelCatalog();
+  registerFeatureCatalog({ en: SELECTION_EN, vi: SELECTION_VI });
+}
+
+registerSelectionCatalog();
+
+const GENERATED_TECHNICAL_ID_RE =
+  /^(?:(?:ZONE|CAM|CAMERA)[-_])?(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
+
+function normalizeLabelKey(value: string): string {
+  return value.normalize().trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function cleanDisplayText(value: string): string {
+  return value.trim().replace(/\s+/g, ' ');
+}
+
+function isGeneratedTechnicalId(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed.length > 0 && GENERATED_TECHNICAL_ID_RE.test(trimmed);
+}
+
+// Number ties by stable ID without changing the operator's list order.
+function duplicateRanks(entries: { id: string; key: string }[]) {
+  const groups = new Map<string, string[]>();
+  for (const { id, key } of entries) {
+    const group = groups.get(key);
+    if (group) group.push(id);
+    else groups.set(key, [id]);
+  }
+  const ranks = new Map<string, number>();
+  for (const ids of groups.values()) {
+    if (ids.length > 1) ids.sort().forEach((id, index) => ranks.set(id, index + 1));
+  }
+  return ranks;
+}
+
+const SELECT_TRIGGER_CLASS =
+  'w-full min-w-0 max-w-full h-auto min-h-11 sm:min-h-10 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 sm:py-2 text-sm sm:text-xs font-medium text-slate-900 outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-50 truncate';
 
 export interface CameraRegionSelectionControlsProps {
   zones: ZoneResponse[];
@@ -50,24 +100,76 @@ export function CameraRegionSelectionControls({
   onRetryInitialCameras,
   onFetchNextCameras,
 }: CameraRegionSelectionControlsProps) {
-  registerCameraRegionPanelCatalog();
+  registerSelectionCatalog();
   const { t } = useTranslation(SAFETY_NAMESPACE);
-  const zoneNameCounts = new Map<string, number>();
-  for (const zone of zones) {
-    const normalized = zone.name.trim().toLowerCase();
-    zoneNameCounts.set(normalized, (zoneNameCounts.get(normalized) ?? 0) + 1);
+
+  const zoneBaseEntries = zones.map((zone, index) => {
+    const cleanedName = cleanDisplayText(zone.name);
+    const baseName =
+      cleanedName && !isGeneratedTechnicalId(cleanedName)
+        ? cleanedName
+        : t('regionSetup.selection.unnamedZone', { index: index + 1 });
+    return { zone, baseName, nameKey: normalizeLabelKey(baseName) };
+  });
+  const zoneRanks = duplicateRanks(
+    zoneBaseEntries.map(({ zone, nameKey }) => ({ id: zone.id, key: nameKey })),
+  );
+  const zoneGroupCodeCounts = new Map<string, Map<string, number>>();
+  for (const entry of zoneBaseEntries) {
+    const trimmedCode = cleanDisplayText(entry.zone.code);
+    if (trimmedCode && !isGeneratedTechnicalId(trimmedCode)) {
+      const codeKey = normalizeLabelKey(trimmedCode);
+      const codeMap = zoneGroupCodeCounts.get(entry.nameKey) ?? new Map<string, number>();
+      codeMap.set(codeKey, (codeMap.get(codeKey) ?? 0) + 1);
+      zoneGroupCodeCounts.set(entry.nameKey, codeMap);
+    }
   }
-  const selectedZone = zones.find((zone) => zone.id === selectedZoneId) ?? null;
-  const selectedCamera =
-    visibleActiveCameras.find((camera) => camera.id === selectedCameraId) ?? null;
-  const selectedCameraTitle = selectedCamera
-    ? selectedCamera.name.trim() && selectedCamera.name.trim() !== selectedCamera.code.trim()
-      ? `${selectedCamera.name} (${selectedCamera.code})`
-      : selectedCamera.code
-    : undefined;
+  const zoneOptions = zoneBaseEntries.map(({ zone, baseName, nameKey }) => {
+    const duplicateRank = zoneRanks.get(zone.id);
+    const trimmedCode = cleanDisplayText(zone.code);
+    const fullTitle = `${zone.name.trim() ? zone.name : baseName} (${zone.code})`;
+    if (!duplicateRank) {
+      return { zone, optionLabel: baseName, fullTitle };
+    }
+    const hasUniqueHumanCode = Boolean(
+      trimmedCode &&
+      !isGeneratedTechnicalId(trimmedCode) &&
+      (zoneGroupCodeCounts.get(nameKey)?.get(normalizeLabelKey(trimmedCode)) ?? 0) === 1,
+    );
+    const optionLabel = hasUniqueHumanCode
+      ? `${baseName} (${trimmedCode})`
+      : `${baseName} (#${duplicateRank})`;
+    return { zone, optionLabel, fullTitle };
+  });
+
+  const cameraBaseEntries = visibleActiveCameras.map((camera) => {
+    const cleanedName = cleanDisplayText(camera.name);
+    const cleanedCode = cleanDisplayText(camera.code);
+    const baseLabel =
+      cleanedName && cleanedName !== cleanedCode
+        ? isGeneratedTechnicalId(cleanedCode)
+          ? cleanedName
+          : `${cleanedName} (${cleanedCode})`
+        : cleanedCode || cleanedName;
+    return { camera, baseLabel, labelKey: normalizeLabelKey(baseLabel) };
+  });
+  const cameraRanks = duplicateRanks(
+    cameraBaseEntries.map(({ camera, labelKey }) => ({ id: camera.id, key: labelKey })),
+  );
+  const cameraOptions = cameraBaseEntries.map(({ camera, baseLabel }) => {
+    const rank = cameraRanks.get(camera.id);
+    if (!rank) return { camera, label: baseLabel };
+    return { camera, label: `${baseLabel} (#${rank})` };
+  });
+
+  const selectedZoneEntry = zoneOptions.find((entry) => entry.zone.id === selectedZoneId) ?? null;
+  const selectedZone = selectedZoneEntry?.zone ?? null;
+  const selectedCameraEntry =
+    cameraOptions.find((entry) => entry.camera.id === selectedCameraId) ?? null;
+  const selectedCameraTitle = selectedCameraEntry?.label;
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0 w-full max-w-full">
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 min-w-0 w-full max-w-full">
       <div className="min-w-0 w-full space-y-1.5">
         <label htmlFor="select-zone-link" className="block text-xs font-semibold text-slate-700">
           {t('regionSetup.field.selectZone')}
@@ -75,29 +177,37 @@ export function CameraRegionSelectionControls({
         <SmartNativeSelect
           id="select-zone-link"
           aria-label={t('regionSetup.field.selectZone')}
-          title={selectedZone ? `${selectedZone.name} (${selectedZone.code})` : undefined}
+          title={selectedZoneEntry?.fullTitle}
           value={selectedZoneId}
           onChange={(e) => onZoneChange(e.target.value)}
           disabled={zones.length === 0 || isSaving}
-          className="w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-800 outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-50 truncate"
+          className={SELECT_TRIGGER_CLASS}
         >
-          {zones.map((zone) => {
-            const hasDuplicateName = (zoneNameCounts.get(zone.name.trim().toLowerCase()) ?? 0) > 1;
-            const fullTitle = `${zone.name} (${zone.code})`;
-            const optionLabel = hasDuplicateName ? fullTitle : zone.name;
-            return (
-              <option key={zone.id} value={zone.id} title={fullTitle}>
-                {optionLabel}
-              </option>
-            );
-          })}
+          {zones.length === 0 && (
+            <option value="">{t('regionSetup.selection.noZonesOption')}</option>
+          )}
+          {zones.length > 0 && !selectedZone && (
+            <option value="">{t('regionSetup.field.selectZone')}</option>
+          )}
+          {zoneOptions.map(({ zone, optionLabel, fullTitle }) => (
+            <option key={zone.id} value={zone.id} title={fullTitle}>
+              {optionLabel}
+            </option>
+          ))}
         </SmartNativeSelect>
         {selectedZone && (
-          <details data-testid="region-zone-selection-tech" className="text-[11px] text-slate-500">
-            <summary className="cursor-pointer select-none font-medium text-slate-500 hover:text-slate-800">
+          <details
+            data-testid="region-zone-selection-tech"
+            className="group/tech text-xs sm:text-[11px] text-slate-500"
+          >
+            <summary className="inline-flex min-h-11 sm:min-h-8 cursor-pointer select-none items-center rounded-lg px-2 py-1 font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
+              <IconChevronRight
+                aria-hidden="true"
+                className="mr-1 h-4 w-4 group-open/tech:rotate-90"
+              />
               {t('regionSetup.list.technicalIdSummary')}
             </summary>
-            <div className="mt-0.5 space-y-0.5 font-mono text-[11px] text-slate-600 break-all">
+            <div className="mt-1 space-y-0.5 rounded-lg border border-slate-200/80 bg-slate-50/70 px-2.5 py-1.5 font-mono text-[11px] text-slate-600 break-all">
               <p className="select-all">
                 {t('regionSetup.list.technicalZoneCode', { code: selectedZone.code })}
               </p>
@@ -135,20 +245,14 @@ export function CameraRegionSelectionControls({
           value={selectedCameraId}
           onChange={(e) => onCameraChange(e.target.value)}
           disabled={visibleActiveCameras.length === 0 || isSaving}
-          className="w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-800 outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-50 truncate"
+          className={SELECT_TRIGGER_CLASS}
         >
           {!selectedCameraId && <option value="">{t('regionSetup.field.selectCamera')}</option>}
-          {visibleActiveCameras.map((camera) => {
-            const cameraLabel =
-              camera.name.trim() && camera.name.trim() !== camera.code.trim()
-                ? `${camera.name} (${camera.code})`
-                : camera.code;
-            return (
-              <option key={camera.id} value={camera.id} title={cameraLabel}>
-                {cameraLabel}
-              </option>
-            );
-          })}
+          {cameraOptions.map(({ camera, label }) => (
+            <option key={camera.id} value={camera.id} title={label}>
+              {label}
+            </option>
+          ))}
         </SmartNativeSelect>
 
         {isCamerasInitialLoading && (
@@ -168,13 +272,16 @@ export function CameraRegionSelectionControls({
         )}
 
         {(isCameraBaseError || isTransientNextCameraError || hasNextCameraPage) && (
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <div
+            aria-busy={isFetchingCameras ? 'true' : 'false'}
+            className="flex flex-wrap items-center gap-2 pt-0.5"
+          >
             {isCameraBaseError && (
               <button
                 type="button"
                 onClick={onRetryInitialCameras}
                 disabled={isFetchingCameras}
-                className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600"
+                className="inline-flex min-h-11 sm:min-h-9 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 sm:py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600"
               >
                 {isFetchingCameras
                   ? t('regionSetup.camera.retrying')
@@ -187,7 +294,7 @@ export function CameraRegionSelectionControls({
                 type="button"
                 onClick={onFetchNextCameras}
                 disabled={isFetchingCameras}
-                className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600"
+                className="inline-flex min-h-11 sm:min-h-9 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 sm:py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600"
               >
                 {isFetchingCameras
                   ? t('regionSetup.camera.retryingMore')
@@ -200,7 +307,7 @@ export function CameraRegionSelectionControls({
                 type="button"
                 onClick={onFetchNextCameras}
                 disabled={isFetchingCameras}
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+                className="inline-flex min-h-11 sm:min-h-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 sm:py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
               >
                 {isFetchingCameras
                   ? t('regionSetup.camera.loadingMore')

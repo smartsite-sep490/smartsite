@@ -143,6 +143,7 @@ function RouterLocationSearchBridge({
     const next = new URLSearchParams(searchParams);
     next.set('siteId', nextSiteId);
     next.delete('workerId');
+    next.delete('zoneId');
     setSearchParams(next, { replace: true });
   };
   return <>{children(location.search, onSelectSiteInRouter)}</>;
@@ -201,9 +202,11 @@ function AccessControlViewInner({
   const currentUserQuery = useCurrentUser(apiUrl);
   const initialSearchParams = new URLSearchParams(locationSearch);
   const requestedWorkerId = initialSearchParams.get('workerId') ?? '';
+  const requestedZoneId = initialSearchParams.get('zoneId') ?? '';
   const [requestedSiteId, setRequestedSiteId] = useState(
     () => initialSearchParams.get('siteId') ?? '',
   );
+  const [siteSwitchedManually, setSiteSwitchedManually] = useState(false);
   const [accessSubTab, setAccessSubTab] = useState<AccessSubTab | null>(() =>
     section === 'zone-permissions'
       ? 'zone-permissions'
@@ -213,6 +216,7 @@ function AccessControlViewInner({
   );
 
   const handleSelectSite = (nextSiteId: string) => {
+    setSiteSwitchedManually(true);
     setRequestedSiteId(nextSiteId);
     onSiteUrlChange?.(nextSiteId);
   };
@@ -592,8 +596,8 @@ function AccessControlViewInner({
                   siteId={siteId}
                   sessionScope={sessionScope}
                   siteRoles={siteRoles}
-                  initialWorkerId={requestedWorkerId}
-                  initialZoneId={initialSearchParams.get('zoneId') ?? ''}
+                  initialWorkerId={siteSwitchedManually ? '' : requestedWorkerId}
+                  initialZoneId={siteSwitchedManually ? '' : requestedZoneId}
                 />
               ) : (
                 <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6">

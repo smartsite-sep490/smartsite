@@ -45,7 +45,7 @@ function parseMs(iso: string | null | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function isWindowActive(
+export function isWindowActive(
   validFrom: string,
   validUntil: string | null,
   revokedAt: string | null | undefined,
@@ -85,7 +85,58 @@ function isNotExpiredAndNotRevoked(
   return true;
 }
 
-function isContained(
+type Participation = AccessSetupResponse['participations'][number];
+
+export function createWorkerLabel(data?: AccessSetupResponse) {
+  const names = new Set<string>();
+  const duplicates = new Set<string>();
+  const suffixes = new Set<string>();
+  const collisions = new Set<string>();
+  const normalizeName = (name: string) =>
+    name.normalize().trim().replace(/\s+/g, ' ').toLowerCase();
+  for (const worker of data?.workers ?? []) {
+    const name = normalizeName(worker.name);
+    const suffix = worker.id.slice(-8);
+    if (names.has(name)) duplicates.add(name);
+    if (suffixes.has(suffix)) collisions.add(suffix);
+    names.add(name);
+    suffixes.add(suffix);
+  }
+  const now = new Date().getTime();
+  const contractors = new Map<string, string>();
+  for (const p of data?.participations ?? []) {
+    if (
+      isActionableParticipation(p, now) &&
+      (!contractors.has(p.contractorId) || isActiveParticipation(p, now))
+    ) {
+      contractors.set(p.contractorId, p.name);
+    }
+  }
+  return (worker: AccessSetupResponse['workers'][number]) => {
+    if (!duplicates.has(normalizeName(worker.name))) return worker.name;
+    const company = worker.contractorId && contractors.get(worker.contractorId);
+    const suffix = worker.id.slice(-8);
+    return [worker.name, company, collisions.has(suffix) ? worker.id : suffix]
+      .filter(Boolean)
+      .join(' · ');
+  };
+}
+
+export function isActionableParticipation(p: Participation, atMs: number): boolean {
+  return isNotExpiredAndNotRevoked(p.validFrom, p.validUntil, null, atMs);
+}
+
+export function isActiveParticipation(p: Participation, atMs: number): boolean {
+  return isWindowActive(p.validFrom, p.validUntil, null, atMs);
+}
+
+export function isExpiredParticipation(p: Participation, atMs: number): boolean {
+  const from = parseMs(p.validFrom);
+  const until = parseMs(p.validUntil);
+  return from !== null && until !== null && until > from && until <= atMs;
+}
+
+export function isContained(
   childFrom: string,
   childUntil: string,
   parentFrom: string,
@@ -323,5 +374,40 @@ export function scopeAccessSetupToZone(
   return {
     ...data,
     contractorPermissions: data.contractorPermissions.filter((p) => p.zoneId === zoneId),
+  };
+}
+
+export interface RegisteredWorkerZoneStatus {
+  worker: AccessSetupResponse['workers'][number];
+  readiness: WorkerZoneAccessReadiness;
+}
+
+export interface RegisteredWorkersZoneSummary {
+  enrolledCount: number;
+  configuredCount: number;
+  needsSetupCount: number;
+  entries: readonly RegisteredWorkerZoneStatus[];
+}
+
+export function summarizeRegisteredWorkersZoneAccess(
+  setup: AccessSetupResponse,
+  zoneId: string,
+  now: Date = new Date(),
+): RegisteredWorkersZoneSummary {
+  const scopedSetup = zoneId ? scopeAccessSetupToZone(setup, zoneId) : setup;
+  const entries: RegisteredWorkerZoneStatus[] = setup.workers
+    .filter((worker) => worker.faceRegistered === true)
+    .map((worker) => ({
+      worker,
+      readiness: evaluateWorkerZoneAccessReadiness(scopedSetup, worker.id, now),
+    }));
+  const configuredCount = entries.filter(
+    (entry) => entry.readiness.hasActiveConfiguredPermission,
+  ).length;
+  return {
+    enrolledCount: entries.length,
+    configuredCount,
+    needsSetupCount: entries.length - configuredCount,
+    entries,
   };
 }
