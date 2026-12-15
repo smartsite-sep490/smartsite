@@ -16,6 +16,7 @@ import {
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_HEIGHT,
   BROWSER_CAMERA_UPLINK_DEFAULT_MAX_WIDTH,
   BROWSER_CAMERA_UPLINK_MIN_INTERVAL_MS,
+  BROWSER_CAMERA_UPLINK_START_LEASE_TTL_MS,
   type BrowserCameraUplinkStartResponse,
   type BrowserCameraUplinkStopReason,
 } from '@smartsite/contracts/browser-camera-uplink';
@@ -159,6 +160,7 @@ export function useBrowserCameraUplink({
   const generationRef = useRef(0);
   const startingRef = useRef(false);
   const sequenceRef = useRef(0);
+  const serverEpochRef = useRef(0);
   const lastCapturedAtMsRef = useRef(0);
   const inFlightRef = useRef(false);
   const httpInFlightRef = useRef<{ promise: Promise<void>; startedAtMonotonicMs: number } | null>(
@@ -283,7 +285,10 @@ export function useBrowserCameraUplink({
   };
 
   const nextCapturedAtIso = useCallback(() => {
-    const capturedMs = Math.max(Date.now(), lastCapturedAtMsRef.current);
+    const capturedMs = Math.max(
+      Math.floor(serverEpochRef.current + nowMonotonicMs()),
+      lastCapturedAtMsRef.current,
+    );
     lastCapturedAtMsRef.current = capturedMs;
     return new Date(capturedMs).toISOString();
   }, []);
@@ -877,6 +882,7 @@ export function useBrowserCameraUplink({
         targetIntervalMs: BROWSER_CAMERA_UPLINK_DEFAULT_INTERVAL_MS,
       };
       const startAttemptToken = tokenRef.current;
+      let startSentAt = nowMonotonicMs();
       let started: BrowserCameraUplinkStartResponse;
       try {
         started = await client.start(
@@ -911,6 +917,7 @@ export function useBrowserCameraUplink({
             return;
           }
           if (refreshed.outcome === 'refreshed') {
+            startSentAt = nowMonotonicMs();
             started = await client.start(
               apiUrl,
               refreshed.token,
@@ -961,6 +968,10 @@ export function useBrowserCameraUplink({
         track.addEventListener('ended', handleTrackEnded);
       }
 
+      // Anchor both transports to the server-issued lease and elapsed time on this device.
+      const midpoint = (startSentAt + nowMonotonicMs()) / 2;
+      serverEpochRef.current =
+        Date.parse(started.leaseExpiresAt) - BROWSER_CAMERA_UPLINK_START_LEASE_TTL_MS - midpoint;
       leaseRef.current = started;
       let hasConnectedWssForLease = false;
       let bootstrapProbesUsed = 0;

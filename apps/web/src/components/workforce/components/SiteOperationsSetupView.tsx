@@ -1,3 +1,7 @@
+import {
+  formatParticipationDate,
+  getParticipationStatus,
+} from '../utils/participation-presentation';
 import { SmartNativeSelect } from '../../ui/SmartNativeSelect';
 import { loadAllPages } from '../load-all-pages';
 import { SiteGatesPanel } from './SiteGatesPanel';
@@ -57,46 +61,6 @@ function getContractorInitials(name: string): string {
   }
   const second = parts[1];
   return ((first[0] ?? '') + (second?.[0] ?? '')).toUpperCase();
-}
-
-/** Format ISO participation timestamps into clean readable date/time (without noisy seconds) */
-function formatParticipationDate(iso: string, locale: string): string {
-  try {
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return iso;
-    const dateStr = d.toLocaleDateString(locale, {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
-    const hours = d.getHours();
-    const minutes = d.getMinutes();
-    if (hours !== 0 || minutes !== 0) {
-      const timeStr = d.toLocaleTimeString(locale, {
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      });
-      return `${dateStr}, ${timeStr}`;
-    }
-    return dateStr;
-  } catch {
-    return iso;
-  }
-}
-
-/** Real-time participation status */
-function getParticipationStatus(
-  validFrom: string,
-  validUntil: string | null,
-): 'ACTIVE' | 'UPCOMING' | 'EXPIRED' {
-  const now = Date.now();
-  const start = new Date(validFrom).getTime();
-  const end = validUntil ? new Date(validUntil).getTime() : null;
-
-  if (start > now) return 'UPCOMING';
-  if (end !== null && end < now) return 'EXPIRED';
-  return 'ACTIVE';
 }
 
 /* ── Section header with accent bar ────────────────────────── */

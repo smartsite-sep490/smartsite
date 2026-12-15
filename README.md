@@ -19,6 +19,33 @@ Computer-vision and AI workloads live in the companion repository: [smartsite-se
 
 Before contributing or using a coding assistant, read [AGENTS.md](AGENTS.md) for the mandatory architecture, security, testing, Git, and code-quality rules, then follow [CONTRIBUTING.md](CONTRIBUTING.md) for the team workflow.
 
+## Request-driven physical camera recovery
+
+`SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED` defaults to `false`. Enable only after the
+paired host supports authenticated `runtime-status`, guarded EXITED preparation
+and a reviewed memory-admission threshold. The host's threshold is capacity
+configuration, not a universal guarantee against native allocation failures.
+
+Authorized visible video/preview reads can recover a known exited physical child.
+Two identical EXITED/resource-ready observations must span at least 30 seconds;
+reads coalesce and host inspection runs at most once per five seconds per camera.
+The Backend rechecks current Site/Camera/source/configuration and obtains a fresh
+generation through normal source resume. It never restarts from a preview503 or
+reuses a consumed generation. Manual stop, unknown ownership, insufficient memory,
+expired authority and changed configuration do not trigger recovery.
+
+This path stays disabled while the legacy autonomous SOURCE_GAP recovery policy
+is configured, preventing overlapping restart budgets. There are no idle polling timers. At most three starts per camera are attempted in
+one Backend process, with 128 physical camera entries and one startup allocation
+per host origin in that process. Negative/nonphysical entries can be evicted;
+physical restart budgets are retained. Multiple Backend instances do not share
+this in-memory budget; multi-instance startup admission requires separately
+coordinated host capacity. Lost/uncertain prepare or commit commands require
+manual reconciliation; this release never retries them with a new command. This
+opt-in does not prove model accuracy or full deployed PPE/Face/Zone acceptance.
+
+Canonical protocol: [source runtime status](contracts/source-runtime-status.md).
+
 ## Experimental camera source connection workspace
 
 `VITE_SMARTSITE_ENABLE_SOURCE_SETUP=true` enables source-specific connection
@@ -347,6 +374,36 @@ For the face-enrollment transport demo, Compose wires the Backend's
 service token. It accepts three authenticated JPEG uploads. Completion remains
 honestly `AI_UNAVAILABLE` until a reviewed face model and private template store
 exist; it never creates a simulated biometric profile or grants access.
+
+Safety camera identity suggestions additionally require
+`SMARTSITE_AI_IDENTITY_MODEL_VERSION` to match the enrollment model exactly and
+the Worker's separate PPE and/or Zone consent. Apply migrations
+`SafetyFacePurposeConsent1796774400000` and `AutomaticSafetyFaceJobs1796774400001`
+before serving this Backend. New tracked findings enqueue one durable recognition
+job per continuous case and purpose. The AI camera runner opts into
+`SMARTSITE_AI_AUTO_FACE_JOB_DRAIN=true` once for all its cameras and polls
+`POST /api/v1/integrations/ai/safety-face/jobs/drain` using its service token and
+current camera-generation secret. One request processes at most one job; matching
+reads a verified original PERSON crop outside database transactions, independently
+of camera capture/inference. Failed jobs have at most three attempts with expiring
+leases. Camera frames and repeated alert delivery do not enqueue duplicate jobs.
+
+Face matching checks the selected PERSON against every detected PERSON in the
+verified complete frame, including subjects delivered in other frame parts.
+Overlapping person boxes or incomplete/invalid person geometry make Face
+unavailable; this conservative check cannot exclude an undetected background
+person. Finalization rechecks the complete-frame context before saving a match.
+This does not change PPE evidence or turn an unknown identity into a Zone denial.
+
+The frame inbox returns cached `cases[].faceSuggestions` before anyone opens a
+case. The scoped `POST .../face-suggestion` only reads this cache; opening a case
+never starts recognition. Every read rechecks active Worker, profile revision,
+purpose consent and human decisions. Conflicting PPE/Zone matches are hidden.
+Suggestions never create another alert/unread notification, resolve identity or
+grant Zone access. Missing configuration, consent, a usable face or a match remains
+unavailable. Existing manual identity-card responses stay unchanged. The legacy
+MF06 access-assessment Face adapter remains separately controlled by
+`MF06_FACE_MODEL_VERSION`; enabling suggestions does not enable that adapter.
 
 ### Worker onboarding and document review
 

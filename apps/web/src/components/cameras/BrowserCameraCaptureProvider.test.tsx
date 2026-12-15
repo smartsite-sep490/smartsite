@@ -58,6 +58,7 @@ async function startCapture() {
       state: 'IDLE',
     })),
     start: vi.fn().mockResolvedValue({
+      leaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
       leaseId: 'lease',
       recommendedIntervalMs: 667,
       maxWidth: 640,
@@ -276,6 +277,7 @@ it('polls browser-uplink/status every 2s only when uploading with >=1 frame, sta
         });
       }),
       start: vi.fn().mockResolvedValue({
+        leaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
         leaseId: 'lease-poll',
         recommendedIntervalMs: 667,
         maxWidth: 640,
@@ -461,6 +463,7 @@ it('rotates accessToken via latest ref without stopping or restarting the lease,
       state: 'ACTIVE',
     })),
     start: vi.fn().mockResolvedValue({
+      leaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
       leaseId: 'lease-jwt',
       recommendedIntervalMs: 120,
       maxWidth: 640,
@@ -611,6 +614,7 @@ it('revokes immediately on 403 without attempting token refresh', async () => {
       state: 'IDLE',
     }),
     start: vi.fn().mockResolvedValue({
+      leaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
       leaseId: 'lease-403',
       recommendedIntervalMs: 120,
       maxWidth: 640,
@@ -739,6 +743,7 @@ it('P1-1: never calls onRevoked or expires Account B when a stale status/upload 
       throw new BrowserCameraUplinkError(401, 'UNAUTHORIZED');
     }),
     start: vi.fn().mockResolvedValue({
+      leaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
       leaseId: 'lease-a',
       recommendedIntervalMs: 5000,
       maxWidth: 640,
@@ -839,6 +844,7 @@ it('P1-1: never calls onRevoked or expires Account B when a stale status/upload 
       throw new BrowserCameraUplinkError(401, 'UNAUTHORIZED');
     }),
     start: vi.fn().mockResolvedValue({
+      leaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
       leaseId: 'lease-b',
       recommendedIntervalMs: 5000,
       maxWidth: 640,
@@ -905,6 +911,7 @@ it('P1-1: never calls onRevoked or expires Account B when a stale status/upload 
       state: 'IDLE',
     }),
     start: vi.fn().mockResolvedValue({
+      leaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
       leaseId: 'lease-c',
       recommendedIntervalMs: 5000,
       maxWidth: 640,
@@ -990,6 +997,7 @@ it('P1-2: stale late-resolving refresh never overwrites a newer token (tok-B) or
       state: 'ACTIVE',
     }),
     start: vi.fn().mockResolvedValue({
+      leaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
       leaseId: 'lease-p12',
       recommendedIntervalMs: 80,
       maxWidth: 640,
@@ -1075,6 +1083,7 @@ it('P1-2: stale late-resolving refresh never overwrites a newer token (tok-B) or
       state: 'IDLE',
     }),
     start: vi.fn().mockResolvedValue({
+      leaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
       leaseId: 'lease-logout',
       recommendedIntervalMs: 80,
       maxWidth: 640,
@@ -1190,6 +1199,7 @@ it('P2-1 & P2-2: normal stop refreshes once on 401 before retrying POST /stop, a
       state: 'ACTIVE',
     }),
     start: vi.fn().mockResolvedValue({
+      leaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
       leaseId: 'lease-p2',
       recommendedIntervalMs: 500,
       maxWidth: 640,
@@ -1389,6 +1399,7 @@ async function setupProactiveProviderHarness(opts: {
       state: 'ACTIVE',
     }),
     start: vi.fn().mockResolvedValue({
+      leaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
       leaseId: 'lease-proactive',
       recommendedIntervalMs: captureIntervalMs,
       maxWidth: 640,

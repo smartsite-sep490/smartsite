@@ -125,6 +125,8 @@ export const MAIN_AUTHORITY_CUTOVER_RELEASE_FILES = [
   'modules/zones/zone-access-management.service.ts',
   'modules/zones/zone-access.controller.ts',
   'modules/cameras/camera-configuration.service.ts',
+  'modules/cameras/camera-physical-view-continuity.ts',
+  'modules/cameras/camera-region-reference-write.ts',
   'modules/cameras/cameras.controller.ts',
   'modules/auth/auth.service.ts',
   'modules/zones/main-authority-cutover.service.ts',

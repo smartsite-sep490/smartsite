@@ -1,6 +1,5 @@
 import { notifyWorkflowSuccess, notifyWorkflowFailure } from '../../ui/form-feedback';
 import { localizedError } from '../../../i18n/messages';
-import { uiLocale } from '../../../i18n';
 import { translate as tr } from '../../../i18n';
 import { useTranslation } from 'react-i18next';
 import { SiteZoneSetup } from './SiteZoneSetup';
@@ -10,8 +9,6 @@ import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useManagementClient, useAuth, useCurrentUser } from '../../../features/auth/auth-session';
 import {
-  IconBuilding,
-  IconBuilding2,
   IconPlus,
   IconAlertCircle,
   IconLoader,
@@ -19,9 +16,7 @@ import {
   IconShield,
   IconUser,
   IconKey,
-  IconSearch,
   IconX,
-  IconChevronRight,
   IconUsers,
 } from '../../icons';
 import { SmartDatePicker, SmartInput, SmartSelect, toast } from '../../ui';
@@ -32,11 +27,9 @@ import {
   addSiteManagerAssignment,
   getAssignableRepresentatives,
   getAssignableSiteManagers,
-  getContractorRepresentativeUserIds,
   getSiteManagers,
-  getReadySiteManagers,
 } from '../utils/site-setup-helpers';
-import { SiteOperationsSetupView } from './SiteOperationsSetupView';
+import { SiteContractorDirectory } from './SiteContractorDirectory';
 import { SiteGatesPanel } from './SiteGatesPanel';
 import { loadAllPages } from '../load-all-pages';
 
@@ -69,10 +62,8 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
     contractorId: string;
   } | null>(null);
   const [activeTab, setActiveTab] = useState<
-    'contractors' | 'representatives' | 'zones' | 'zone-assignments'
+    'contractors' | 'representatives' | 'zones' | 'zone-assignments' | 'gates'
   >('contractors');
-  const [siteSearchQuery, setSiteSearchQuery] = useState('');
-  const [contractorSearchQuery, setContractorSearchQuery] = useState('');
 
   // Modal open states
   const [showCreateSiteModal, setShowCreateSiteModal] = useState(false);
@@ -213,9 +204,6 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
     [allUsers, activeSiteId, isAdmin, currentUser],
   );
 
-  const readySiteManagers = activeSiteId
-    ? getReadySiteManagers(isAdmin ? allUsers : currentUser ? [currentUser] : [], activeSiteId)
-    : [];
   const managersLoaded = usersQuery.isSuccess;
 
   const assignableSiteManagers = useMemo(
@@ -232,24 +220,6 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
       ),
     [siteRepresentatives, representativeAssignments, assignRepContractorId],
   );
-
-  // Filtered sites for search
-  const filteredSites = useMemo(() => {
-    if (!siteSearchQuery.trim()) return sites;
-    const q = siteSearchQuery.toLowerCase();
-    return sites.filter(
-      (s) => s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q),
-    );
-  }, [sites, siteSearchQuery]);
-
-  // Filtered contractors for search
-  const filteredContractors = useMemo(() => {
-    if (!contractorSearchQuery.trim()) return contractors;
-    const q = contractorSearchQuery.toLowerCase();
-    return contractors.filter(
-      (c) => c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q),
-    );
-  }, [contractors, contractorSearchQuery]);
 
   // ── Mutations ───────────────────────────────────────────────────────────────
   const createSiteMutation = useMutation({
@@ -610,6 +580,62 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
     });
   };
 
+  const siteWritePending =
+    createSiteMutation.isPending ||
+    renameSiteMutation.isPending ||
+    createRepresentativeMutation.isPending ||
+    assignExistingRepresentativeMutation.isPending ||
+    assignSiteManagerMutation.isPending ||
+    revokeSiteManagerMutation.isPending ||
+    createSiteManagerMutation.isPending ||
+    renameProfile.isPending;
+
+  const refreshSetup = () => {
+    void sitesQuery.refetch();
+    if (isAdmin || isManager) void usersQuery.refetch();
+    if (isManager && activeSiteId) {
+      void contractorsQuery.refetch();
+      void representativeAssignmentsQuery.refetch();
+      void queryClient.invalidateQueries({
+        queryKey: [...setupKey, 'participations', activeSiteId],
+      });
+    }
+  };
+
+  const selectSite = (siteId: string) => {
+    if (siteId === activeSiteId || siteWritePending) return;
+    setSelectedSiteId(siteId);
+    setDetailContractor(null);
+    setRenameSite(null);
+    setEditProfile(null);
+    setShowCreateSiteModal(false);
+    setShowCreateRepModal(false);
+    setShowAssignRepModal(false);
+    setShowAssignManagerModal(false);
+    setShowCreateManagerModal(false);
+    setRepUsername('');
+    setRepDisplayName('');
+    setRepPassword('');
+    setShowRepPassword(false);
+    setRepContractorId('');
+    setRepNewContractorName('');
+    setPreselectedContractorId('');
+    setRepStartDate(new Date().toLocaleDateString('en-CA'));
+    setRepEndDate('');
+    setExistingRepId('');
+    setAssignRepContractorId('');
+    setSelectedManagerId('');
+    setManagerUsername('');
+    setManagerDisplayName('');
+    setManagerPassword('');
+    setShowManagerPassword(false);
+    setRevokeManagerId(null);
+    setRepError(null);
+    setAssignRepError(null);
+    setManagerError(null);
+    setCreateManagerError(null);
+  };
+
   return (
     <div className="space-y-5 animate-in fade-in duration-300">
       {isManager && detailContractor && detailContractor.siteId === activeSiteId && (
@@ -621,533 +647,391 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
           onClose={() => setDetailContractor(null)}
         />
       )}
-      {/* 1. Header & Quick Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200/80">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-[#041D2E]">
+            {tr('common.site_setup')}
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">{tr('siteSetup.subtitle')}</p>
+        </div>
         {isAdmin && (
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="min-w-0">
-              <h1 className="text-xl font-bold tracking-tight text-[#041D2E]">
-                {tr('common.site_setup')}
-              </h1>
-            </div>
-          </div>
-        )}
-
-        <div className="ml-auto flex items-center gap-2.5">
           <Button
             variant="outline"
-            isLoading={
-              sitesQuery.isFetching || contractorsQuery.isFetching || usersQuery.isFetching
-            }
-            leftIcon={<IconRefreshCw className="h-3.5 w-3.5" />}
-            type="button"
+            leftIcon={<IconPlus className="h-4 w-4" />}
             onClick={() => {
-              sitesQuery.refetch();
-              if (isManager && activeSiteId) contractorsQuery.refetch();
-              usersQuery.refetch();
-              if (isManager && activeSiteId) representativeAssignmentsQuery.refetch();
+              setSiteError(null);
+              setSiteName('');
+              setSiteCode('');
+              setShowCreateSiteModal(true);
             }}
-            disabled={sitesQuery.isFetching || contractorsQuery.isFetching}
-            className="min-h-10"
-            title={tr('site_setup_view.refresh_sites_and_contractors_data')}
           >
-            <span>{tr('common.refresh')}</span>
+            {tr('common.new_site')}
           </Button>
-
-          {isAdmin && (
-            <Button
-              variant="primary"
-              leftIcon={<IconPlus className="h-3.5 w-3.5" />}
-              type="button"
-              onClick={() => {
-                setSiteError(null);
-                setSiteName('');
-                setSiteCode('');
-                setShowCreateSiteModal(true);
-              }}
-              className="min-h-10"
-            >
-              <span>{tr('common.new_site')}</span>
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* Success Notification Banners & Participation Directory */}
-      {isManager && (
-        <SiteOperationsSetupView
-          apiUrl={apiUrl}
-          participationOnly
-          siteId={activeSiteId ?? undefined}
-        />
-      )}
-      {selectedSiteId &&
-        sitesQuery.isSuccess &&
-        !sites.some((site) => site.id === selectedSiteId) && (
-          <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
-            {tr('admin_sites.invalid_selection')}
-          </p>
         )}
-      {(sitesQuery.isError ||
-        usersQuery.isError ||
-        contractorsQuery.isError ||
-        representativeAssignmentsQuery.isError) && (
-        <div
-          role="alert"
-          className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs"
-        >
-          {tr(
-            'site_setup_view.could_not_load_complete_site_setup_data_use_refresh_to_try_again_manager_readiness',
-          )}
-        </div>
-      )}
-
-      {/* 2. Top Summary Metrics */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-        {/* Total Sites */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs hover:shadow-xs transition-shadow flex items-center justify-between">
-          <div className="space-y-0.5">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              {tr('common.total_sites')}
-            </span>
-            <p className="text-2xl font-black tracking-tight text-[#041D2E]">{sites.length}</p>
-          </div>
-          <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-200/60 flex items-center justify-center text-[#F66B17] shrink-0">
-            <IconBuilding className="w-4.5 h-4.5" />
-          </div>
-        </div>
-
-        {/* Contractors / Managers */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs hover:shadow-xs transition-shadow flex items-center justify-between">
-          <div className="space-y-0.5">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              {isAdmin ? tr('common.site_managers') : tr('common.contractors_on_site')}
-            </span>
-            <p className="text-2xl font-black tracking-tight text-[#041D2E]">
-              {isAdmin ? (
-                usersQuery.isPending ? (
-                  <span className="text-slate-300 text-lg">—</span>
-                ) : (
-                  siteManagers.length
-                )
-              ) : contractorsQuery.isPending ? (
-                <span className="text-slate-300 text-lg">—</span>
-              ) : (
-                contractors.length
-              )}
-            </p>
-          </div>
-          <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-200/60 flex items-center justify-center text-[#F66B17] shrink-0">
-            <IconBuilding2 className="w-4.5 h-4.5" />
-          </div>
-        </div>
-
-        {/* Representatives / Manager Status */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs hover:shadow-xs transition-shadow flex items-center justify-between">
-          <div className="space-y-0.5">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              {isAdmin ? tr('common.manager_status') : tr('common.representatives')}
-            </span>
-            <p className="text-2xl font-black tracking-tight text-[#041D2E]">
-              {usersQuery.isPending ? (
-                <span className="text-slate-300 text-lg">—</span>
-              ) : isAdmin ? (
-                usersQuery.isError ? (
-                  <span className="text-rose-500 text-sm font-bold">
-                    {tr('common.unavailable')}
-                  </span>
-                ) : readySiteManagers.length ? (
-                  <span className="text-emerald-600 text-sm font-bold">{tr('common.ready')}</span>
-                ) : (
-                  <span className="text-amber-600 text-sm font-bold">{tr('common.not_ready')}</span>
-                )
-              ) : (
-                siteRepresentatives.length
-              )}
-            </p>
-          </div>
-          <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-200/60 flex items-center justify-center text-blue-600 shrink-0">
-            <IconUsers className="w-4.5 h-4.5" />
-          </div>
-        </div>
       </div>
 
-      {/* 3. Main Master-Detail Hub */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left Column: Sites Navigator (4 cols) */}
-        <div className="lg:col-span-4 rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden flex flex-col">
-          {/* Nav header */}
-          <div className="p-3.5 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <h2 className="text-xs font-bold tracking-wider text-slate-800 uppercase">
-                {tr('common.sites')}
-              </h2>
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-700">
-                {sites.length}
-              </span>
-            </div>
-          </div>
+      <div className="flex flex-wrap items-center gap-4 rounded-lg border border-slate-200 bg-white p-4">
+        <label htmlFor="setup-site" className="text-sm font-semibold text-slate-700">
+          {tr('siteOps.siteLabel')}
+        </label>
+        <div className="min-w-0 flex-1 sm:max-w-xl">
+          <SmartSelect
+            id="setup-site"
+            className="h-10! rounded-lg! bg-white! py-2! font-medium!"
+            searchable
+            value={activeSiteId ?? ''}
+            disabled={sitesQuery.isPending || siteWritePending}
+            placeholder={
+              sitesQuery.isPending ? tr('common.loading_sites') : tr('common.no_site_selected')
+            }
+            searchPlaceholder={tr('site_setup_view.search_site_name_or_code')}
+            options={sites.map((site) => ({
+              value: site.id,
+              label: `${site.name} · ${site.code}`,
+            }))}
+            onChange={selectSite}
+          />
+        </div>
+        <Button
+          variant="outline"
+          className="ml-auto min-h-10"
+          isLoading={sitesQuery.isFetching || contractorsQuery.isFetching || usersQuery.isFetching}
+          leftIcon={<IconRefreshCw className="h-4 w-4" />}
+          onClick={refreshSetup}
+        >
+          {tr('common.refresh')}
+        </Button>
+      </div>
 
-          {/* Search input */}
-          <div className="p-2.5 border-b border-slate-100 bg-white">
-            <div className="relative">
-              <IconSearch className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={siteSearchQuery}
-                onChange={(e) => setSiteSearchQuery(e.target.value)}
-                placeholder={tr('site_setup_view.search_site_name_or_code')}
-                className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-[#F66B17] focus:bg-white transition-colors"
-              />
-              {siteSearchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSiteSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                >
-                  <IconX className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-          </div>
+      {selectedSiteId && sitesQuery.isSuccess && !selectedSite && (
+        <p
+          role="alert"
+          className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+        >
+          {tr('admin_sites.invalid_selection')}
+        </p>
+      )}
+      {sitesQuery.isError && (
+        <p
+          role="alert"
+          className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
+        >
+          {tr('siteSetup.directoryError')}{' '}
+          <button type="button" className="underline" onClick={() => void sitesQuery.refetch()}>
+            {tr('common.retry')}
+          </button>
+        </p>
+      )}
+      {sitesQuery.isPending ? (
+        <p role="status" className="py-12 text-center text-sm text-slate-500">
+          {tr('common.loading_sites')}
+        </p>
+      ) : sitesQuery.isError ? null : !selectedSite ? (
+        <div className="rounded-lg border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+          {sites.length ? tr('common.no_site_selected') : tr('siteSetup.noSites')}
+        </div>
+      ) : (
+        <>
+          {isAdmin && (
+            <section className="rounded-lg border border-slate-200 bg-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-semibold text-[#041D2E]">{selectedSite.name}</h2>
+                  <p className="mt-1 text-xs text-slate-500">{selectedSite.code}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      renameSiteMutation.reset();
+                      setRenameSite({ id: selectedSite.id, name: selectedSite.name });
+                    }}
+                  >
+                    {tr('admin_sites.rename')}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    disabled={!managersLoaded}
+                    onClick={openAssignSiteManagerModal}
+                    leftIcon={<IconShield className="h-4 w-4" />}
+                  >
+                    {siteManagers.length === 0
+                      ? tr('common.assign_site_manager')
+                      : tr('common.manage_site_managers')}
+                  </Button>
+                </div>
+              </div>
+              <div className="mt-5 border-t border-slate-100 pt-4 text-sm">
+                <h3 className="font-medium text-slate-700">{tr('common.site_manager')}</h3>
+                {!managersLoaded ? (
+                  <p role={usersQuery.isError ? 'alert' : 'status'} className="mt-2 text-amber-800">
+                    {usersQuery.isError
+                      ? tr('common.account_data_unavailable')
+                      : tr('common.loading_accounts')}
+                  </p>
+                ) : siteManagers.length ? (
+                  <ul className="mt-2 space-y-2">
+                    {siteManagers.map((manager) => (
+                      <li key={manager.id} className="flex flex-wrap items-center gap-3">
+                        <span className="font-medium">
+                          {manager.displayName || `@${manager.username}`}
+                        </span>
+                        <span className="text-xs text-slate-500">@{manager.username}</span>
+                        <span
+                          className={`rounded px-2 py-1 text-xs ${manager.isActive && !manager.mustChangePassword ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}
+                        >
+                          {!manager.isActive
+                            ? tr('common.disabled')
+                            : manager.mustChangePassword
+                              ? tr('common.password_change_required')
+                              : tr('common.ready_to_approve')}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-amber-800">{tr('common.not_assigned_yet')}</p>
+                )}
+                {!isManager && (
+                  <p className="mt-3 text-sm text-slate-500">{tr('siteSetup.managerHint')}</p>
+                )}
+              </div>
+            </section>
+          )}
 
-          {/* Sites list on white background */}
-          <div className="bg-white flex-1 p-2 space-y-1 max-h-[520px] overflow-y-auto custom-scrollbar">
-            {sitesQuery.isLoading ? (
-              <div className="py-10 space-y-2 px-2">
-                {[1, 2, 3].map((i) => (
-                  <div key={i} className="skeleton h-10 rounded-xl" />
+          {isManager && activeSiteId && accessToken && currentUser && (
+            <>
+              <div
+                role="tablist"
+                aria-label={tr('siteSetup.tasks')}
+                className="flex overflow-x-auto border-b border-slate-200"
+                onKeyDown={(event) => {
+                  const tabs = Array.from(
+                    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+                  );
+                  const index = tabs.indexOf(event.target as HTMLButtonElement);
+                  if (index < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key))
+                    return;
+                  event.preventDefault();
+                  const next =
+                    event.key === 'Home'
+                      ? 0
+                      : event.key === 'End'
+                        ? tabs.length - 1
+                        : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) %
+                          tabs.length;
+                  tabs[next]?.focus();
+                  tabs[next]?.click();
+                }}
+              >
+                {(
+                  ['contractors', 'representatives', 'zones', 'zone-assignments', 'gates'] as const
+                ).map((tab) => (
+                  <button
+                    key={tab}
+                    id={`setup-tab-${tab}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === tab}
+                    aria-controls={`setup-panel-${tab}`}
+                    tabIndex={activeTab === tab ? 0 : -1}
+                    onClick={() => setActiveTab(tab)}
+                    className={`flex shrink-0 items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[#F66B17] ${activeTab === tab ? 'border-[#F66B17] text-[#041D2E]' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+                  >
+                    {tr(tab === 'zone-assignments' ? 'siteSetup.assignments' : `siteSetup.${tab}`)}
+                    {(tab === 'contractors' || tab === 'representatives') && (
+                      <span
+                        aria-hidden="true"
+                        className="rounded bg-slate-100 px-1.5 text-xs font-medium text-slate-600"
+                      >
+                        {(tab === 'contractors' ? contractorsQuery.isSuccess : usersQuery.isSuccess)
+                          ? tab === 'contractors'
+                            ? contractors.length
+                            : siteRepresentatives.length
+                          : '—'}
+                      </span>
+                    )}
+                  </button>
                 ))}
               </div>
-            ) : filteredSites.length === 0 ? (
-              <div className="py-10 px-4 text-center space-y-2">
-                <p className="text-xs text-slate-500">
-                  {tr('site_setup_view.no_sites_match_your_filter')}
-                </p>
-                {siteSearchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSiteSearchQuery('')}
-                    className="text-xs font-bold text-[#F66B17] hover:underline cursor-pointer"
-                  >
-                    {tr('common.clear_search')}
-                  </button>
-                )}
-              </div>
-            ) : (
-              filteredSites.map((site) => {
-                const isSelected = site.id === activeSiteId;
-                const initials = site.name.substring(0, 2).toUpperCase();
-                return (
-                  <button
-                    key={site.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedSiteId(site.id);
+              <div
+                id={`setup-panel-${activeTab}`}
+                role="tabpanel"
+                aria-labelledby={`setup-tab-${activeTab}`}
+                tabIndex={0}
+                className="min-w-0 focus-visible:outline-2 focus-visible:outline-[#F66B17]"
+              >
+                {activeTab === 'contractors' && (
+                  <SiteContractorDirectory
+                    key={activeSiteId}
+                    apiUrl={apiUrl}
+                    token={accessToken}
+                    userId={currentUser.id}
+                    siteId={activeSiteId}
+                    contractors={contractors}
+                    representatives={siteRepresentatives}
+                    assignments={representativeAssignments}
+                    loading={
+                      contractorsQuery.isPending ||
+                      usersQuery.isPending ||
+                      representativeAssignmentsQuery.isPending
+                    }
+                    error={
+                      contractorsQuery.isError ||
+                      usersQuery.isError ||
+                      representativeAssignmentsQuery.isError
+                    }
+                    onRetry={refreshSetup}
+                    onCreate={() => openRepModalForContractor('')}
+                    onAssign={openAssignExistingRepModal}
+                    onEdit={(contractor) => {
+                      renameProfile.reset();
+                      setEditProfile({
+                        kind: 'contractor',
+                        id: contractor.id,
+                        name: contractor.name,
+                        expectedName: contractor.name,
+                      });
                     }}
-                    className={`w-full text-left px-3 py-2.5 rounded-xl transition-all duration-150 flex items-center gap-3 cursor-pointer group ${
-                      isSelected
-                        ? 'bg-[#041D2E] text-white shadow-xs'
-                        : 'hover:bg-slate-50 text-slate-700'
-                    }`}
-                  >
-                    {/* Avatar initial badge */}
-                    <div
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center text-[10px] font-black shrink-0 ${
-                        isSelected ? 'bg-[#F66B17] text-white' : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {initials}
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <h3
-                        className={`text-xs font-bold truncate ${
-                          isSelected ? 'text-white' : 'text-slate-900'
-                        }`}
-                      >
-                        {site.name}
-                      </h3>
-                      <span
-                        className={`text-[9px] font-mono tracking-wider ${
-                          isSelected ? 'text-white/50' : 'text-slate-400'
-                        }`}
-                      >
-                        {site.code}
-                      </span>
-                    </div>
-
-                    {isSelected ? (
-                      <div className="w-1.5 h-1.5 rounded-full bg-[#F66B17] shrink-0" />
-                    ) : (
-                      <IconChevronRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-slate-500 transition-colors shrink-0" />
-                    )}
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        {/* Right Column: Site Hub & Operations (8 cols) */}
-        <div className="lg:col-span-8 space-y-4">
-          {!selectedSite ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-3 shadow-xs">
-              <div className="w-12 h-12 rounded-xl bg-slate-50 border border-slate-100 mx-auto flex items-center justify-center text-slate-400">
-                <IconBuilding2 className="w-6 h-6" />
-              </div>
-              <h3 className="text-sm font-bold text-slate-900">{tr('common.no_site_selected')}</h3>
-              <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                {tr(
-                  'site_setup_view.select_a_site_from_the_left_navigation_or_click_quot_new_site_quot_to_create_one',
+                    onDetails={(contractorId) =>
+                      setDetailContractor({ siteId: activeSiteId, contractorId })
+                    }
+                  />
                 )}
-              </p>
-            </div>
-          ) : (
-            <>
-              {/* Site Header Banner */}
-              <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-xs space-y-4">
-                <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_auto] gap-4 items-center pb-4 border-b border-slate-100">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-[#041D2E] text-white flex items-center justify-center shrink-0 shadow-xs">
-                        <IconBuilding2 className="w-5 h-5 text-[#F66B17]" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className="text-[9px] font-mono font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 tracking-wider">
-                            {selectedSite.code}
-                          </span>
-                          <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-widest text-emerald-600">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            {tr('common.active_site_c51689')}
-                          </span>
-                        </div>
-                        <h2 className="text-lg font-extrabold text-[#041D2E] truncate tracking-tight">
-                          {selectedSite.name}
-                        </h2>
-                      </div>
-                    </div>
 
-                    <div
-                      className={`mt-3 inline-flex max-w-full items-center gap-2.5 rounded-xl border px-3 py-2 ${
-                        managersLoaded && readySiteManagers.length > 0
-                          ? 'border-emerald-100 bg-emerald-50/70'
-                          : 'border-amber-100 bg-amber-50/70'
-                      }`}
-                    >
-                      <div
-                        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                          managersLoaded && readySiteManagers.length > 0
-                            ? 'bg-white text-emerald-600'
-                            : 'bg-white text-amber-600'
-                        }`}
-                      >
-                        <IconShield className="w-3.5 h-3.5" />
-                      </div>
-                      <div className="min-w-0 leading-tight">
-                        <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">
-                          {tr('common.site_manager')}
-                        </div>
-                        {!managersLoaded ? (
-                          <div className="text-xs font-bold text-amber-700">
-                            {usersQuery.isError
-                              ? tr('common.account_data_unavailable')
-                              : tr('common.loading_accounts')}
-                          </div>
-                        ) : siteManagers.length > 0 ? (
-                          <div className="text-xs font-bold text-slate-800 truncate">
-                            {siteManagers
-                              .map(
-                                (manager) =>
-                                  `${manager.displayName || `@${manager.username}`} (${!manager.isActive ? tr('common.disabled') : manager.mustChangePassword ? tr('common.password_change_required') : tr('common.ready_to_approve')})`,
-                              )
-                              .join(', ')}
-                          </div>
-                        ) : (
-                          <div className="text-xs font-bold text-amber-700">
-                            {tr('common.not_assigned_yet')}
-                          </div>
-                        )}
-                      </div>
-                      <span
-                        className={`ml-1 w-2 h-2 rounded-full shrink-0 ${
-                          managersLoaded && readySiteManagers.length > 0
-                            ? 'bg-emerald-500'
-                            : 'bg-amber-500'
-                        }`}
-                        aria-hidden="true"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Actions Bar */}
-                  <div className="flex flex-wrap items-center justify-start xl:justify-end gap-2">
-                    {isAdmin && (
-                      <Button
-                        variant="outline"
-                        type="button"
-                        className="min-h-10"
-                        onClick={() => {
-                          renameSiteMutation.reset();
-                          setRenameSite({ id: selectedSite.id, name: selectedSite.name });
-                        }}
-                      >
-                        {tr('admin_sites.rename')}
-                      </Button>
-                    )}
-                    {isAdmin && (
+                {activeTab === 'representatives' && (
+                  <section className="rounded-lg border border-slate-200 bg-white">
+                    <div className="flex flex-wrap items-center justify-between gap-4 p-5">
+                      <h2 className="text-lg font-semibold text-[#041D2E]">
+                        {tr('siteSetup.representatives')}
+                      </h2>
                       <Button
                         variant="primary"
-                        leftIcon={<IconShield className="h-3.5 w-3.5" />}
-                        type="button"
-                        disabled={!managersLoaded}
-                        onClick={openAssignSiteManagerModal}
-                        className="min-h-10"
-                      >
-                        <span>
-                          {siteManagers.length === 0
-                            ? tr('common.assign_site_manager')
-                            : tr('common.manage_site_managers')}
-                        </span>
-                      </Button>
-                    )}
-
-                    {isManager && (
-                      <button
-                        type="button"
                         onClick={() => openRepModalForContractor('')}
-                        className="inline-flex items-center gap-1.5 min-h-10 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer shadow-xs disabled:opacity-40 disabled:cursor-not-allowed"
-                        title={tr('site_setup_view.create_contractor_representative_login')}
+                        leftIcon={<IconPlus className="h-4 w-4" />}
                       >
-                        <IconUser className="w-3.5 h-3.5 text-slate-600" />
-                        <span>{tr('common.create_representative')}</span>
-                      </button>
-                    )}
-                    {isManager && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('zones')}
-                          className="inline-flex items-center gap-1.5 min-h-10 px-3.5 rounded-xl border border-orange-200 bg-orange-50 text-xs font-bold text-[#C6530E]"
-                        >
-                          <IconPlus className="w-3.5 h-3.5" />
-                          {tr('common.new_zone')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('zone-assignments')}
-                          className="inline-flex items-center gap-1.5 min-h-10 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800"
-                        >
-                          <IconShield className="w-3.5 h-3.5" />
-                          {tr('common.assign_zone')}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {isManager && (
-                  <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
-                    {/* Pill-island tab track */}
-                    <div className="flex flex-wrap items-center gap-1 rounded-full bg-slate-100 p-1 border border-slate-200/50">
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('contractors')}
-                        className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition-all duration-200 cursor-pointer ${
-                          activeTab === 'contractors'
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-500 hover:text-slate-800'
-                        }`}
-                      >
-                        <IconBuilding2 className="w-3.5 h-3.5 text-[#F66B17]" />
-                        <span>
-                          {tr('common.contractors_value', { value1: contractors.length })}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('representatives')}
-                        className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition-all duration-200 cursor-pointer ${
-                          activeTab === 'representatives'
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-500 hover:text-slate-800'
-                        }`}
-                      >
-                        <IconUsers className="w-3.5 h-3.5 text-blue-600" />
-                        <span>
-                          {tr('common.representatives_value', {
-                            value1: siteRepresentatives.length,
-                          })}
-                        </span>
-                      </button>
-
-                      {(['zones', 'zone-assignments'] as const).map((tab) => (
-                        <button
-                          key={tab}
-                          type="button"
-                          aria-pressed={activeTab === tab}
-                          onClick={() => setActiveTab(tab)}
-                          className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition-all duration-200 cursor-pointer ${
-                            activeTab === tab
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          <IconShield className="w-3.5 h-3.5 text-[#F66B17]" />
-                          <span>
-                            {tab === 'zones'
-                              ? tr('common.zones')
-                              : tr('common.contractor_zone_assignments')}
-                          </span>
-                        </button>
-                      ))}
+                        {tr('common.create_representative')}
+                      </Button>
                     </div>
-
-                    {/* Inline contractor search */}
-                    {activeTab === 'contractors' && contractors.length > 3 && (
-                      <div className="w-44 relative hidden sm:block">
-                        <IconSearch className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={contractorSearchQuery}
-                          onChange={(e) => setContractorSearchQuery(e.target.value)}
-                          placeholder={tr('common.filter_contractors')}
-                          className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-8 pr-2.5 py-1 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-[#F66B17] focus:bg-white transition-all duration-200"
-                        />
+                    {usersQuery.isError ||
+                    representativeAssignmentsQuery.isError ||
+                    contractorsQuery.isError ? (
+                      <div
+                        role="alert"
+                        className="m-5 rounded-lg bg-rose-50 p-4 text-sm text-rose-800"
+                      >
+                        {tr('siteSetup.directoryError')}{' '}
+                        <Button variant="outline" onClick={refreshSetup}>
+                          {tr('common.retry')}
+                        </Button>
+                      </div>
+                    ) : usersQuery.isPending ||
+                      representativeAssignmentsQuery.isPending ||
+                      contractorsQuery.isPending ? (
+                      <p role="status" className="p-8 text-center text-sm text-slate-500">
+                        {tr('common.loading_representative_accounts')}
+                      </p>
+                    ) : !siteRepresentatives.length ? (
+                      <div className="p-10 text-center">
+                        <h3 className="font-medium">{tr('common.no_representatives_found')}</h3>
+                        <p className="mt-2 text-sm text-slate-500">
+                          {tr(
+                            'site_setup_view.no_contractor_representative_accounts_are_linked_to_this_site_yet',
+                          )}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[640px] text-left text-sm">
+                          <thead className="border-y border-slate-200 bg-slate-50 text-xs text-slate-600">
+                            <tr>
+                              <th scope="col" className="px-5 py-3">
+                                {tr('siteSetup.representatives')}
+                              </th>
+                              <th scope="col" className="px-5 py-3">
+                                {tr('siteSetup.contractors')}
+                              </th>
+                              <th scope="col" className="px-5 py-3">
+                                {tr('common.status')}
+                              </th>
+                              <th scope="col" className="px-5 py-3">
+                                {tr('common.action')}
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {siteRepresentatives.map((rep) => {
+                              const linkedContractors = contractors.filter((contractor) =>
+                                representativeAssignments.some(
+                                  (assignment) =>
+                                    assignment.userId === rep.id &&
+                                    assignment.contractorId === contractor.id,
+                                ),
+                              );
+                              return (
+                                <tr key={rep.id} className="align-top">
+                                  <th scope="row" className="break-words px-5 py-4 font-medium">
+                                    {rep.displayName}
+                                    <span className="mt-1 block text-xs font-normal text-slate-500">
+                                      @{rep.username}
+                                    </span>
+                                  </th>
+                                  <td className="px-5 py-4">
+                                    {linkedContractors.length ? (
+                                      linkedContractors.map((contractor) => (
+                                        <p key={contractor.id}>{contractor.name}</p>
+                                      ))
+                                    ) : (
+                                      <span className="text-slate-500">
+                                        {tr('common.not_linked')}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-5 py-4">
+                                    <span
+                                      className={`rounded px-2 py-1 text-xs ${rep.isActive ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}
+                                    >
+                                      {rep.isActive
+                                        ? tr('common.active')
+                                        : tr('common.inactive_ac7c94')}
+                                    </span>
+                                  </td>
+                                  <td className="px-5 py-4">
+                                    <button
+                                      type="button"
+                                      className="text-sm text-[#C6530E] hover:underline focus-visible:outline-2"
+                                      onClick={() => {
+                                        renameProfile.reset();
+                                        setEditProfile({
+                                          kind: 'representative',
+                                          id: rep.id,
+                                          name: rep.displayName,
+                                          expectedName: rep.displayName,
+                                        });
+                                      }}
+                                    >
+                                      {tr('contractor_profile.edit_representative')}
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
                       </div>
                     )}
-                  </div>
+                  </section>
                 )}
-              </div>
-
-              {isManager && activeSiteId && accessToken && currentUser && (
-                <SiteGatesPanel
-                  key={activeSiteId}
-                  client={client}
-                  apiUrl={apiUrl}
-                  token={accessToken}
-                  siteId={activeSiteId}
-                  sessionScope={currentUser.id}
-                  canManage={isManager}
-                />
-              )}
-
-              {isManager && activeSiteId && accessToken && currentUser && activeTab === 'zones' && (
-                <SiteZoneSetup
-                  key={activeSiteId}
-                  apiUrl={apiUrl}
-                  token={accessToken}
-                  siteId={activeSiteId}
-                  userId={currentUser.id}
-                />
-              )}
-              {isManager &&
-                activeSiteId &&
-                accessToken &&
-                currentUser &&
-                activeTab === 'zone-assignments' && (
+                {activeTab === 'zones' && (
+                  <SiteZoneSetup
+                    key={activeSiteId}
+                    apiUrl={apiUrl}
+                    token={accessToken}
+                    siteId={activeSiteId}
+                    userId={currentUser.id}
+                  />
+                )}
+                {activeTab === 'zone-assignments' && (
                   <ContractorZoneSetup
                     key={activeSiteId}
                     apiUrl={apiUrl}
@@ -1156,286 +1040,22 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
                     userId={currentUser.id}
                   />
                 )}
-
-              {/* TAB 1: Contractors List Table */}
-              {isManager && activeTab === 'contractors' && (
-                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-                  {contractorsQuery.isLoading ? (
-                    <div className="py-16 text-center text-xs text-slate-400 flex flex-col items-center justify-center gap-2">
-                      <IconLoader className="w-5 h-5 animate-spin text-slate-500" />
-                      <span>{tr('common.loading_contractors_8c3d92')}</span>
-                    </div>
-                  ) : contractors.length === 0 ? (
-                    <div className="p-5 sm:p-7 bg-slate-50/50">
-                      <div className="flex flex-col sm:flex-row sm:items-center gap-4 max-w-2xl">
-                        <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-600 shrink-0">
-                          <IconBuilding2 className="w-6 h-6" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="text-sm font-bold text-slate-900">
-                              {tr('common.no_subcontractors_registered')}
-                            </h3>
-                            <span className="text-[9px] font-bold uppercase tracking-[0.12em] text-amber-700 bg-amber-100/80 px-2 py-1 rounded-md">
-                              {tr('common.setup_required')}
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-500 max-w-xl mt-1 leading-relaxed">
-                            {tr(
-                              'site_setup_view.register_a_contractor_for_this_site_before_adding_representatives_or_assigning_wor',
-                            )}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="p-4 space-y-2.5">
-                      {/* Card-row list — replaces the flat table */}
-                      {filteredContractors.map((contractor) => {
-                        const linkedRepresentativeIds = getContractorRepresentativeUserIds(
-                          representativeAssignments,
-                          contractor.id,
-                        );
-                        const linkedRepresentatives = siteRepresentatives.filter((representative) =>
-                          linkedRepresentativeIds.includes(representative.id),
-                        );
-                        const hasReps = linkedRepresentativeIds.length > 0;
-                        return (
-                          <div
-                            key={contractor.id}
-                            className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-2xs hover:shadow-xs hover:border-slate-300 transition-all"
-                          >
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                              {/* Left: contractor info */}
-                              <div className="flex items-center gap-3 min-w-0">
-                                {/* Avatar initial */}
-                                <div className="w-9 h-9 rounded-xl bg-[#041D2E] text-white flex items-center justify-center text-[11px] font-black shrink-0">
-                                  {contractor.name.substring(0, 2).toUpperCase()}
-                                </div>
-                                <div className="min-w-0">
-                                  <p className="text-sm font-bold text-slate-900 truncate">
-                                    {contractor.name}
-                                  </p>
-                                  <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                                    {/* Created date */}
-                                    <span className="text-[10px] text-slate-400">
-                                      {new Date(contractor.createdAt).toLocaleDateString(
-                                        uiLocale(),
-                                      )}
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* Right: rep info + actions */}
-                              <div className="flex items-center gap-3 flex-wrap shrink-0">
-                                {/* Representatives */}
-                                {representativeAssignmentsQuery.isLoading ? (
-                                  <div className="skeleton h-5 w-20 rounded" />
-                                ) : hasReps ? (
-                                  <div className="text-right">
-                                    {linkedRepresentatives.length > 0
-                                      ? linkedRepresentatives.map((rep) => (
-                                          <div key={rep.id} className="text-right">
-                                            <p className="text-xs font-semibold text-slate-800">
-                                              {rep.displayName}
-                                            </p>
-                                            <p className="text-[10px] font-mono text-slate-400">
-                                              @{rep.username}
-                                            </p>
-                                          </div>
-                                        ))
-                                      : null}
-                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                                      {tr('common.assigned')}
-                                    </span>
-                                  </div>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => openAssignExistingRepModal(contractor.id)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#F66B17]/30 text-[#F66B17] text-[11px] font-semibold hover:bg-orange-50 hover:border-[#F66B17]/60 transition-all duration-200 cursor-pointer"
-                                  >
-                                    <IconPlus className="w-3 h-3" />
-                                    <span>{tr('common.assign_existing_rep')}</span>
-                                  </button>
-                                )}
-
-                                <button
-                                  type="button"
-                                  className="rounded-lg border px-3 py-2 text-xs font-semibold"
-                                  onClick={() => {
-                                    renameProfile.reset();
-                                    setEditProfile({
-                                      kind: 'contractor',
-                                      id: contractor.id,
-                                      name: contractor.name,
-                                      expectedName: contractor.name,
-                                    });
-                                  }}
-                                >
-                                  {tr('contractor_profile.edit_contractor')}
-                                </button>
-                                {/* View Details */}
-                                {isManager && (
-                                  <button
-                                    type="button"
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#041D2E] text-white text-[11px] font-bold hover:bg-[#072A42] transition-all duration-200 cursor-pointer active:scale-[0.97]"
-                                    onClick={() =>
-                                      setDetailContractor({
-                                        siteId: activeSiteId!,
-                                        contractorId: contractor.id,
-                                      })
-                                    }
-                                  >
-                                    <span>{tr('common.view_details_90789c')}</span>
-                                    <IconChevronRight className="w-3 h-3 text-[#F66B17]" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 2: Representatives Directory */}
-              {isManager && activeTab === 'representatives' && (
-                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-                  {usersQuery.isLoading ? (
-                    <div className="py-16 text-center text-xs text-slate-400 flex flex-col items-center justify-center gap-2">
-                      <IconLoader className="w-5 h-5 animate-spin text-slate-500" />
-                      <span>{tr('common.loading_representative_accounts')}</span>
-                    </div>
-                  ) : siteRepresentatives.length === 0 ? (
-                    <div className="py-14 px-4 text-center space-y-3">
-                      <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-100 mx-auto flex items-center justify-center text-blue-600">
-                        <IconUsers className="w-6 h-6" />
-                      </div>
-                      <div>
-                        <h3 className="text-sm font-bold text-slate-900">
-                          {tr('common.no_representatives_found')}
-                        </h3>
-                        <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1">
-                          {tr(
-                            'site_setup_view.no_contractor_representative_accounts_are_linked_to_this_site_yet',
-                          )}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => openRepModalForContractor('')}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#041D2E] text-white text-xs font-bold hover:bg-[#072A42] transition-all cursor-pointer shadow-xs disabled:opacity-50"
-                      >
-                        <IconPlus className="w-3.5 h-3.5 text-[#F66B17]" />
-                        <span>{tr('common.create_representative')}</span>
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="p-4 space-y-2.5">
-                      {/* Card-row list — replaces flat table */}
-                      {siteRepresentatives.map((rep) => {
-                        const linkedContractors = representativeAssignments
-                          .filter((assignment) => assignment.userId === rep.id)
-                          .map((assignment) =>
-                            contractors.find(
-                              (contractor) => contractor.id === assignment.contractorId,
-                            ),
-                          )
-                          .filter((contractor): contractor is (typeof contractors)[number] =>
-                            Boolean(contractor),
-                          );
-                        return (
-                          <div
-                            key={rep.id}
-                            className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-2xs hover:shadow-xs hover:border-slate-300 transition-all"
-                          >
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                              {/* Left: Rep info */}
-                              <div className="flex items-center gap-3 min-w-0">
-                                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 ring-1 ring-blue-200/50 flex items-center justify-center text-xs font-black shrink-0 uppercase">
-                                  {rep.displayName.charAt(0) || 'R'}
-                                </div>
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <p className="text-sm font-bold text-slate-900 truncate">
-                                      {rep.displayName}
-                                    </p>
-                                    <span className="font-mono text-xs text-slate-400">
-                                      @{rep.username}
-                                    </span>
-                                  </div>
-                                  {/* Linked contractors */}
-                                  <div className="flex items-center gap-2 mt-1 flex-wrap">
-                                    {linkedContractors.length > 0 ? (
-                                      linkedContractors.map((c) => (
-                                        <span
-                                          key={c.id}
-                                          className="inline-flex items-center gap-1 font-mono text-[9px] font-bold bg-slate-100 border border-slate-200 text-slate-700 px-2 py-0.5 rounded-md"
-                                        >
-                                          <span>{c.name}</span>
-                                        </span>
-                                      ))
-                                    ) : (
-                                      <span className="text-[11px] font-semibold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200/60">
-                                        {tr('common.not_linked')}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* Right: Role & Status */}
-                              <div className="flex items-center gap-2.5 shrink-0 self-end sm:self-center">
-                                <button
-                                  type="button"
-                                  className="rounded-lg border px-3 py-2 text-xs font-semibold"
-                                  onClick={() => {
-                                    renameProfile.reset();
-                                    setEditProfile({
-                                      kind: 'representative',
-                                      id: rep.id,
-                                      name: rep.displayName,
-                                      expectedName: rep.displayName,
-                                    });
-                                  }}
-                                >
-                                  {tr('contractor_profile.edit_representative')}
-                                </button>
-                                <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-700">
-                                  {tr('common.contractor_representative')}
-                                </span>
-                                <span
-                                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-full ${
-                                    rep.isActive
-                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                      : 'bg-slate-100 text-slate-600 border border-slate-200'
-                                  }`}
-                                >
-                                  <span
-                                    className={`w-1.5 h-1.5 rounded-full ${rep.isActive ? 'bg-emerald-500' : 'bg-slate-400'}`}
-                                  />
-                                  {rep.isActive
-                                    ? tr('common.active')
-                                    : tr('common.inactive_ac7c94')}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
+                {activeTab === 'gates' && (
+                  <SiteGatesPanel
+                    key={activeSiteId}
+                    client={client}
+                    apiUrl={apiUrl}
+                    token={accessToken}
+                    siteId={activeSiteId}
+                    sessionScope={currentUser.id}
+                    canManage
+                  />
+                )}
+              </div>
             </>
           )}
-        </div>
-      </div>
+        </>
+      )}
 
       {/* ── MODAL 1: Assign Site Manager Modal ───────────────────────────────── */}
       <Dialog

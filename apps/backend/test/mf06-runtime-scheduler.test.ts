@@ -1,11 +1,11 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { ConfigService } from '@nestjs/config';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { BackendEnvironment } from '../src/config/environment.js';
@@ -18,6 +18,10 @@ import type { Mf06ReleaseAdmissionService } from '../src/modules/zones/mf06-rele
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+const syntheticRoots: string[] = [];
+after(async () => {
+  for (const root of syntheticRoots) await rm(root, { recursive: true, force: true });
+});
 async function waitFor(predicate: () => boolean) {
   const deadline = Date.now() + 4000;
   while (!predicate()) {
@@ -29,6 +33,7 @@ async function syntheticRelease(omitPath?: string, omitRuntimePath?: string) {
   const runs = tmpdir();
   await mkdir(runs, { recursive: true });
   const root = await mkdtemp(join(runs, 'mf06-synthetic-runtime-'));
+  syntheticRoots.push(root);
   const releaseRoot = join(root, 'release');
   const runtimeRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
   const files = [];
@@ -183,6 +188,19 @@ test('production worker checks the release after database readiness passes', asy
   try {
     await assert.rejects(runtime.onModuleInit(), /Synthetic cutover release is test-only/);
     assert.equal(db.count(), 1);
+  } finally {
+    await runtime.onModuleDestroy();
+  }
+});
+
+test('runtime schedules MF06 work with an enrollment URL and no MF06 face model', async () => {
+  const release = await syntheticRelease();
+  release.config.set('SMARTSITE_AI_IDENTITY_URL', 'https://identity.example.invalid');
+  const db = idleDatabase();
+  const runtime = new Mf06AssessmentWorkerRuntime(db.db, release.config);
+  try {
+    await runtime.onModuleInit();
+    await waitFor(() => db.count() >= 1);
   } finally {
     await runtime.onModuleDestroy();
   }
@@ -354,5 +372,51 @@ test('a throwing admission dependency pauses and retries instead of losing the s
     await waitFor(() => db.count() > 0);
   } finally {
     await runtime.onModuleDestroy();
+  }
+});
+
+test('object-storage MF06 identity mode fails closed without privateFrameReader and starts when injected without EVIDENCE_LOCAL_ROOT', async () => {
+  const release = await syntheticRelease();
+  const db = idleDatabase();
+  const admission = {
+    async check() {
+      return { ready: true as const };
+    },
+  } as Mf06ReleaseAdmissionService;
+  const objectStorageConfig = new ConfigService<BackendEnvironment, true>({
+    NODE_ENV: 'test',
+    MF06_WORKER_ENABLED: true,
+    MF06_CUTOVER_MANIFEST_PATH: release.config.get('MF06_CUTOVER_MANIFEST_PATH', { infer: true }),
+    MF06_CUTOVER_MANIFEST_SHA256: release.config.get('MF06_CUTOVER_MANIFEST_SHA256', {
+      infer: true,
+    }),
+    MF06_CUTOVER_RELEASE_ROOT: release.config.get('MF06_CUTOVER_RELEASE_ROOT', { infer: true }),
+    MF06_CUTOVER_RELEASE_COMMIT: release.config.get('MF06_CUTOVER_RELEASE_COMMIT', {
+      infer: true,
+    }),
+    SMARTSITE_AI_IDENTITY_URL: 'https://identity.example.invalid',
+    SMARTSITE_AI_SERVICE_TOKEN: 's'.repeat(40),
+    MF06_FACE_MODEL_VERSION: 'arcface-r100-v1',
+    AI_EVIDENCE_OBJECT_STORAGE_ENABLED: true,
+  });
+
+  const missingReader = new Mf06AssessmentWorkerRuntime(db.db, objectStorageConfig, admission);
+  try {
+    await assert.rejects(missingReader.onModuleInit(), /MF06_PARTIAL_IDENTITY_CONFIG/);
+  } finally {
+    await missingReader.onModuleDestroy();
+  }
+
+  const withReader = new Mf06AssessmentWorkerRuntime(
+    db.db,
+    objectStorageConfig,
+    admission,
+    async () => null,
+  );
+  try {
+    await withReader.onModuleInit();
+    await waitFor(() => db.count() > 0 && db.active() === 0);
+  } finally {
+    await withReader.onModuleDestroy();
   }
 });

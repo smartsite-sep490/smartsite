@@ -54,10 +54,7 @@ const en = {
   'item.FULL_BODY_HARNESS': 'Full-body harness',
   'item.LANYARD_HOOK': 'Lanyard hook',
   requiredItemsGroup: 'Required PPE items',
-  readinessCoreBadge: 'Core',
-  readinessExperimentalBadge: 'Experimental',
-  readinessGuidanceNote:
-    'Hard hat, vest: baseline; gloves, boots, goggles: experimental. Saved changes apply once camera confirms.',
+  readinessGuidanceNote: 'Saved changes apply once the camera confirms the updated configuration.',
   catalogUnsupportedSummary:
     'Compliance check not supported ({{unsupportedCount}} of {{totalCount}}): {{names}}',
   catalogSemanticsPresentOnly: 'Presence only',
@@ -195,10 +192,7 @@ const vi: Record<keyof typeof en, string> = {
   'item.FULL_BODY_HARNESS': 'Dây đai an toàn toàn thân',
   'item.LANYARD_HOOK': 'Móc dây an toàn',
   requiredItemsGroup: 'Các hạng mục PPE bắt buộc',
-  readinessCoreBadge: 'Cơ bản',
-  readinessExperimentalBadge: 'Thử nghiệm',
-  readinessGuidanceNote:
-    'Mũ, áo: cơ bản; găng, giày, kính: thử nghiệm. Bản đã lưu chỉ áp dụng sau khi camera xác nhận.',
+  readinessGuidanceNote: 'Bản đã lưu chỉ áp dụng sau khi camera xác nhận cấu hình mới.',
   catalogUnsupportedSummary:
     'Chưa hỗ trợ xác nhận tuân thủ ({{unsupportedCount}} / {{totalCount}}): {{names}}',
   catalogSemanticsPresentOnly: 'Chỉ ghi nhận trang bị',
@@ -310,12 +304,6 @@ export const PPE_UNSUPPORTED_REASON_KEY: Record<PpeCatalogUnsupportedReasonCode,
     NOT_IN_POLICY_CONTRACT: 'cameraPpe.catalogReason.NOT_IN_POLICY_CONTRACT',
     PRESENT_ONLY_SAFETY_BOUNDARY: 'cameraPpe.catalogReason.PRESENT_ONLY_SAFETY_BOUNDARY',
   };
-
-const CORE_BASELINE_PPE_ITEMS: ReadonlySet<PpeItem> = new Set<PpeItem>(['HARD_HAT', 'SAFETY_VEST']);
-
-export function isCoreBaselinePpeItem(item: PpeItem): boolean {
-  return CORE_BASELINE_PPE_ITEMS.has(item);
-}
 
 let registered = false;
 

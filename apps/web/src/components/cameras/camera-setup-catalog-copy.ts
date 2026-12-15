@@ -18,11 +18,11 @@ const en = {
   'cameraSetup.manageAction': 'Manage',
   'cameraSetup.noCameras': 'No cameras registered for this Site yet.',
   'cameraSetup.emptyStepFlowManager':
-    'Step 1: create site work areas (Zones) and PPE rules. Step 2: register a camera to save its record (do not paste RTSP URLs or passwords). Next, open Connect camera to test and connect a video source, then draw monitoring areas.',
+    'Register a camera or set up Zone PPE in either order. Enter RTSP credentials only in Connect camera.',
   'cameraSetup.emptyStepFlowReadOnly':
     'Only the assigned Site Manager can register cameras and configure observation regions for this Site.',
-  'cameraSetup.emptyStep1Action': 'Step 1 · Set up Zone PPE',
-  'cameraSetup.emptyStep2Action': 'Step 2 · Register camera',
+  'cameraSetup.emptyStep1Action': 'Set up Zone PPE',
+  'cameraSetup.emptyStep2Action': 'Register camera',
   'cameraSetup.linkedCameraMore':
     'The requested camera is not in the loaded pages yet. Load more cameras to locate it.',
   'cameraSetup.linkedCameraUnavailable': 'The requested camera was not found in this Site catalog.',
@@ -79,11 +79,11 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSetup.manageAction': 'Quản lý',
   'cameraSetup.noCameras': 'Chưa có camera nào được đăng ký cho công trường này.',
   'cameraSetup.emptyStepFlowManager':
-    'Bước 1: tạo các khu vực làm việc và quy định PPE. Bước 2: đăng ký camera để lưu hồ sơ (không dán địa chỉ RTSP hay mật khẩu). Tiếp theo, mở Kết nối camera để kiểm tra và nối nguồn hình, rồi vẽ vùng giám sát.',
+    'Bạn có thể đăng ký camera hoặc thiết lập PPE khu vực trước. Chỉ nhập tài khoản RTSP trong mục Kết nối camera.',
   'cameraSetup.emptyStepFlowReadOnly':
     'Chỉ Quản lý công trường được phân công mới được đăng ký camera và cấu hình vùng quan sát cho công trường này.',
-  'cameraSetup.emptyStep1Action': 'Bước 1 · Thiết lập PPE Khu vực',
-  'cameraSetup.emptyStep2Action': 'Bước 2 · Đăng ký camera',
+  'cameraSetup.emptyStep1Action': 'Thiết lập PPE Khu vực',
+  'cameraSetup.emptyStep2Action': 'Đăng ký camera',
   'cameraSetup.linkedCameraMore':
     'Camera được yêu cầu chưa nằm trong các trang đã tải. Tải thêm camera để tìm.',
   'cameraSetup.linkedCameraUnavailable':

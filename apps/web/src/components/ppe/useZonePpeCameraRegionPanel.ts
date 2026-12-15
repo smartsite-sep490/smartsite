@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { ApiError, SmartSiteManagementClient } from '@smartsite/api-client';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError, SmartSiteManagementClient, type ZoneResponse } from '@smartsite/api-client';
 import type { RegionResponse, RegionMutationResponse } from '@smartsite/contracts';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import {
@@ -41,7 +41,7 @@ export function useZonePpeCameraRegionPanel({
   siteId,
   initialCameraId,
   initialRegionId,
-  zones,
+  zones: loadedZones,
   onSelectCamera,
   onUnauthorized,
   internalNonce,
@@ -50,19 +50,53 @@ export function useZonePpeCameraRegionPanel({
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const queryClient = useQueryClient();
 
-  const [requestedZoneId, setSelectedZoneId] = useState<string>(() => zones[0]?.id ?? '');
+  const fallbackClient = useMemo(() => new SmartSiteManagementClient(apiUrl), [apiUrl]);
+  const client = providedClient ?? fallbackClient;
+  const [requestedZoneId, setSelectedZoneId] = useState<string>(() => loadedZones[0]?.id ?? '');
+  const [savedZoneId, setSavedZoneId] = useState('');
+  const savedZoneKey = (id: string) => [
+    'ppe-monitoring',
+    apiUrl,
+    sessionScope,
+    credentialId,
+    internalNonce,
+    siteId,
+    'saved-zone',
+    id,
+  ];
+  const savedZoneQuery = useQuery({
+    queryKey: savedZoneKey(savedZoneId),
+    queryFn: async () => {
+      const zone = await client.getZone(token, siteId, savedZoneId);
+      if (zone.siteId !== siteId || zone.id !== savedZoneId)
+        throw new ApiError('invalid-response', 'Zone response scope mismatch');
+      return zone;
+    },
+    enabled: Boolean(token && sessionScope && savedZoneId),
+    retry: false,
+    gcTime: 0,
+  });
+  const savedZone =
+    !savedZoneQuery.isError && savedZoneQuery.data?.siteId === siteId ? savedZoneQuery.data : null;
+  const zones = useMemo(
+    () =>
+      savedZone
+        ? [...loadedZones.filter((zone) => zone.id !== savedZone.id), savedZone]
+        : loadedZones,
+    [loadedZones, savedZone],
+  );
   const [hasManualZoneSelection, setHasManualZoneSelection] = useState(false);
-  const selectedZoneId = zones.some((zone) => zone.id === requestedZoneId)
-    ? requestedZoneId
-    : (zones[0]?.id ?? '');
+  const selectedZoneId =
+    savedZoneQuery.isError && requestedZoneId === savedZoneId
+      ? ''
+      : zones.some((zone) => zone.id === requestedZoneId)
+        ? requestedZoneId
+        : (zones[0]?.id ?? '');
 
   const selectedZone = useMemo(
     () => zones.find((z) => z.id === selectedZoneId) ?? null,
     [zones, selectedZoneId],
   );
-
-  const fallbackClient = useMemo(() => new SmartSiteManagementClient(apiUrl), [apiUrl]);
-  const client = providedClient ?? fallbackClient;
 
   const camerasInfiniteQuery = useInfiniteQuery({
     queryKey: buildCamerasPagesQueryKey(apiUrl, sessionScope, internalNonce, siteId),
@@ -255,15 +289,20 @@ export function useZonePpeCameraRegionPanel({
     version: number;
     configurationVersion: number;
   } | null>(null);
+  const [pendingDrawVersion, setPendingDrawVersion] = useState<number | null>(null);
+  const [interruptedEdit, setInterruptedEdit] = useState<string | null>(null);
   const [pendingEditIntent, setPendingEditIntent] = useState<{
     regionId: string;
     zoneId: string;
     cameraId: string;
-    initialPoints: NormalizedPoint[];
+    regionVersion: number;
+    configurationVersion: number;
   } | null>(null);
 
   const resetDrawingSession = () => {
+    setInterruptedEdit(null);
     setDrawingScope(null);
+    setPendingDrawVersion(null);
     setIsCandidateReviewOpen(false);
     setLastSavedDraft(null);
     setSavedRegionInfo(null);
@@ -333,7 +372,10 @@ export function useZonePpeCameraRegionPanel({
       isAuthOrScopeError(regionsInfiniteQuery.error)),
   );
 
-  if (requestedZoneId !== selectedZoneId) {
+  if (
+    requestedZoneId !== selectedZoneId &&
+    !(savedZoneQuery.isError && requestedZoneId === savedZoneId)
+  ) {
     setSelectedZoneId(selectedZoneId);
   }
   if (requestedCameraId !== selectedCameraId && requestedCameraId !== initialCameraId) {
@@ -351,9 +393,8 @@ export function useZonePpeCameraRegionPanel({
     void configReference.request();
   };
 
-  const handleStartDrawing = () => {
+  const openNewRegion = () => {
     if (!canStartDrawing || !validHookReference) return;
-    if (isConfigurationReferenceExpiredAt(validHookReference, Date.now())) return;
     if (drawingScope?.editingRegion) {
       setLastSavedDraft(null);
     }
@@ -411,6 +452,42 @@ export function useZonePpeCameraRegionPanel({
     setSavedRegionInfo(null);
   };
 
+  const handleStartDrawing = () => {
+    if (!validHookReference || isConfigurationReferenceExpiredAt(validHookReference, Date.now()))
+      return;
+    openNewRegion();
+  };
+
+  const handleRequestAndDraw = () => {
+    if (
+      !canRequestReference ||
+      !selectedCamera ||
+      !selectedZone ||
+      drawingScope ||
+      configReference.isLoading ||
+      pendingEditIntent ||
+      pendingDrawVersion !== null
+    )
+      return;
+    setPendingDrawVersion(selectedCamera.configurationVersion);
+    handleRequestReference();
+  };
+
+  // The selection reset above retires the intent when Site, camera or Zone changes.
+  // Never open a draft for a stale revision or carry the intent through a failed request.
+  if (pendingDrawVersion !== null && !configReference.isLoading) {
+    setPendingDrawVersion(null);
+    if (
+      !configReference.error &&
+      !drawingScope &&
+      !pendingEditIntent &&
+      activeSelectionKey === currentSelectionKey &&
+      pendingDrawVersion === selectedCamera?.configurationVersion
+    ) {
+      openNewRegion();
+    }
+  }
+
   const handleStartEditingRegion = (region: RegionResponse, initialPoints: NormalizedPoint[]) => {
     if (!canStartDrawing || !validHookReference || !selectedCamera) return;
     if (isConfigurationReferenceExpiredAt(validHookReference, Date.now())) return;
@@ -418,7 +495,15 @@ export function useZonePpeCameraRegionPanel({
   };
 
   const handleEditSavedRegion = (region: RegionResponse, initialPoints: NormalizedPoint[]) => {
-    if (!selectedCamera || isCurrentScopeActive) return;
+    if (
+      !selectedCamera ||
+      isCurrentScopeActive ||
+      !canRequestReference ||
+      configReference.isLoading ||
+      region.cameraId !== selectedCameraId
+    )
+      return;
+    setInterruptedEdit(null);
     if (!zones.some((zone) => zone.id === region.zoneId)) return;
     const targetZoneId = region.zoneId;
     if (targetZoneId !== selectedZoneId) {
@@ -435,13 +520,13 @@ export function useZonePpeCameraRegionPanel({
       openRegionEditor(region, initialPoints, validHookReference, targetZoneId);
       return;
     }
-    if (!canRequestReference || configReference.isLoading) return;
     setSavedRegionInfo(null);
     setPendingEditIntent({
       regionId: region.id,
       zoneId: targetZoneId,
       cameraId: selectedCameraId,
-      initialPoints,
+      regionVersion: region.version,
+      configurationVersion: selectedCamera.configurationVersion,
     });
     void configReference.request();
   };
@@ -450,22 +535,29 @@ export function useZonePpeCameraRegionPanel({
     if (
       pendingEditIntent.cameraId !== selectedCameraId ||
       pendingEditIntent.zoneId !== selectedZoneId ||
-      activeMutationScopeError ||
+      !canRequestReference ||
+      isRegionBaseError ||
+      isCurrentScopeActive ||
       (configReference.error && !configReference.isLoading)
     ) {
       setPendingEditIntent(null);
     } else if (
       !configReference.isLoading &&
-      validHookReference &&
-      selectedCamera &&
-      validHookReference.configurationVersion === selectedCamera.configurationVersion
+      !regionsInfiniteQuery.isFetching &&
+      validHookReference
     ) {
-      const latestRegion = allFetchedRegions.find((r) => r.id === pendingEditIntent.regionId);
-      if (latestRegion) {
-        const latestPoints =
-          extractRegionPolygonCoordinates(latestRegion.polygon) ?? pendingEditIntent.initialPoints;
+      const latestRegion = visibleLinkedRegions.find((r) => r.id === pendingEditIntent.regionId);
+      const latestPoints = latestRegion && extractRegionPolygonCoordinates(latestRegion.polygon);
+      if (
+        latestRegion &&
+        latestPoints &&
+        latestRegion.version === pendingEditIntent.regionVersion &&
+        selectedCamera?.configurationVersion === pendingEditIntent.configurationVersion &&
+        validHookReference.configurationVersion === pendingEditIntent.configurationVersion
+      ) {
         openRegionEditor(latestRegion, latestPoints, validHookReference, pendingEditIntent.zoneId);
       } else {
+        setInterruptedEdit(selectedCameraId);
         setPendingEditIntent(null);
       }
     }
@@ -576,6 +668,13 @@ export function useZonePpeCameraRegionPanel({
 
   return {
     client,
+    zones,
+    handleZoneSaved: (zone: ZoneResponse) => {
+      if (zone.siteId !== siteId) return;
+      queryClient.setQueryData(savedZoneKey(zone.id), zone);
+      setSavedZoneId(zone.id);
+      handleZoneChange(zone.id);
+    },
     selectedZoneId,
     selectedZone,
     selectedCameraId,
@@ -604,6 +703,7 @@ export function useZonePpeCameraRegionPanel({
     canRequestReference,
     canStartDrawing,
     pendingEditRegionId: pendingEditIntent?.regionId ?? null,
+    editInterrupted: interruptedEdit === selectedCameraId && !isCurrentScopeActive,
     successFeedback,
     savedRegionInfo,
     isCurrentScopeActive,
@@ -612,6 +712,7 @@ export function useZonePpeCameraRegionPanel({
     candidateReference,
     handleRequestReference,
     handleStartDrawing,
+    handleRequestAndDraw,
     handleStartEditingRegion,
     handleEditSavedRegion,
     handleAcceptCandidateReference,

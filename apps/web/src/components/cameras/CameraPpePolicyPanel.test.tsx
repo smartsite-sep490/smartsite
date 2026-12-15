@@ -210,8 +210,8 @@ it('replays the original initialization when the server committed but the respon
   await screen.findByText('Saved revision 5. Check worker status separately.');
 });
 
-describe('FE-2 human PPE labels, compact Core/Experimental badges, and field-linked validation', () => {
-  it('renders localized human PPE labels with compact Core/Experimental badges and a single concise operational guidance note in EN and VI', async () => {
+describe('FE-2 human PPE labels, tier-free selection, and field-linked validation', () => {
+  it('renders localized human PPE labels without Core/Experimental/Cơ bản/Thử nghiệm badges in visible text or aria-describedby in EN and VI', async () => {
     await i18n.changeLanguage('en');
     const cameraId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
     const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -276,46 +276,46 @@ describe('FE-2 human PPE labels, compact Core/Experimental badges, and field-lin
     expect(bootsBox.checked).toBe(false);
     expect(gogglesBox.checked).toBe(false);
 
-    // Compact badges only (2 Core, 3 Experimental) without repeated per-item disclaimer prose or internal Hold jargon
-    const coreBadges = screen.getAllByText('Core');
-    const experimentalBadges = screen.getAllByText('Experimental');
-    expect(coreBadges).toHaveLength(2);
-    expect(experimentalBadges).toHaveLength(3);
-    expect(ppeGroup.textContent).not.toMatch(/Hold|readiness claim|accuracy claim/i);
+    // Zero tier badges (Core / Experimental / Cơ bản / Thử nghiệm) or internal Hold jargon
+    expect(screen.queryByText('Core')).toBeNull();
+    expect(screen.queryByText('Experimental')).toBeNull();
+    expect(ppeGroup.querySelector('[data-readiness-tier]')).toBeNull();
+    expect(ppeGroup.textContent).not.toMatch(
+      /Core|Experimental|Cơ bản|Thử nghiệm|Hold|readiness claim|accuracy claim/i,
+    );
 
-    // One concise operational guidance note covering baseline vs experimental and camera confirmation
+    // One concise configuration-application guidance note without baseline/experimental tier split
     const guidanceNote = screen.getByTestId('ppe-readiness-guidance');
-    expect(guidanceNote.textContent).toMatch(/Hard hat, vest: baseline/i);
-    expect(guidanceNote.textContent).toMatch(/gloves, boots, goggles: experimental/i);
-    expect(guidanceNote.textContent).toMatch(/Saved changes apply once camera confirms/i);
-    expect(guidanceNote.textContent).not.toMatch(/Hold|model readiness claim/i);
+    expect(guidanceNote.textContent).toMatch(/Saved changes apply once the camera confirms/i);
+    expect(guidanceNote.textContent).not.toMatch(
+      /\bCore\b|\bExperimental\b|\bbaseline\b|Hold|model readiness claim/i,
+    );
 
-    // Accessible descriptions bind each checkbox to its compact badge and the concise guidance note
-    expect(resolveDescribedByText(hardHatBox)).toContain('Core');
-    expect(resolveDescribedByText(hardHatBox)).toContain(guidanceNote.textContent ?? '');
-    expect(resolveDescribedByText(glovesBox)).toContain('Experimental');
-    expect(resolveDescribedByText(glovesBox)).toContain(guidanceNote.textContent ?? '');
-    resolveDescribedByText(vestBox);
-    resolveDescribedByText(bootsBox);
-    resolveDescribedByText(gogglesBox);
+    // Accessible descriptions bind each checkbox to the concise guidance note with zero tier labels
+    for (const checkbox of [hardHatBox, vestBox, glovesBox, bootsBox, gogglesBox]) {
+      const described = resolveDescribedByText(checkbox);
+      expect(described).toContain(guidanceNote.textContent ?? '');
+      expect(described).not.toMatch(/\bCore\b|\bExperimental\b|\bbaseline\b|Cơ bản|Thử nghiệm/i);
+    }
 
-    // Vietnamese human labels, proper accented badges (Cơ bản / Thử nghiệm), and concise operational note
+    // Vietnamese human labels without Cơ bản / Thử nghiệm badges in visible text or aria-describedby
     await i18n.changeLanguage('vi');
     await waitFor(() => {
       const viHardHat = screen.getByRole('checkbox', { name: 'Mũ bảo hộ' });
+      const viVest = screen.getByRole('checkbox', { name: 'Áo phản quang' });
       const viGloves = screen.getByRole('checkbox', { name: 'Găng tay' });
-      expect(screen.getByRole('checkbox', { name: 'Áo phản quang' })).toBeTruthy();
-      expect(screen.getByRole('checkbox', { name: 'Giày bảo hộ' })).toBeTruthy();
-      expect(screen.getByRole('checkbox', { name: 'Kính bảo hộ' })).toBeTruthy();
-      expect(screen.getAllByText('Cơ bản')).toHaveLength(2);
-      expect(screen.getAllByText('Thử nghiệm')).toHaveLength(3);
-      expect(resolveDescribedByText(viHardHat)).toContain('Cơ bản');
-      expect(resolveDescribedByText(viGloves)).toContain('Thử nghiệm');
+      const viBoots = screen.getByRole('checkbox', { name: 'Giày bảo hộ' });
+      const viGoggles = screen.getByRole('checkbox', { name: 'Kính bảo hộ' });
+      expect(screen.queryByText('Cơ bản')).toBeNull();
+      expect(screen.queryByText('Thử nghiệm')).toBeNull();
       const viGuidance = screen.getByTestId('ppe-readiness-guidance');
-      expect(viGuidance.textContent).toMatch(/Mũ, áo: cơ bản/i);
-      expect(viGuidance.textContent).toMatch(/găng, giày, kính: thử nghiệm/i);
       expect(viGuidance.textContent).toMatch(/Bản đã lưu chỉ áp dụng sau khi camera xác nhận/i);
-      expect(viGuidance.textContent).not.toMatch(/Tạm giữ/i);
+      expect(viGuidance.textContent).not.toMatch(/Cơ bản|Thử nghiệm|Tạm giữ/i);
+      for (const checkbox of [viHardHat, viVest, viGloves, viBoots, viGoggles]) {
+        const described = resolveDescribedByText(checkbox);
+        expect(described).toContain(viGuidance.textContent ?? '');
+        expect(described).not.toMatch(/Cơ bản|Thử nghiệm|\bCore\b|\bExperimental\b/i);
+      }
     });
 
     // Switch back to EN, toggle Safety vest by human label, and verify canonical enum payload is preserved
@@ -515,8 +515,8 @@ describe('FE-2 human PPE labels, compact Core/Experimental badges, and field-lin
 
     fireEvent.change(modeSelect, { target: { value: 'EXPLICIT' } });
     expect(screen.getByTestId('ppe-policy-explicit-validation')).toBeTruthy();
-    expect(screen.getAllByText('Core')).toHaveLength(2);
-    expect(screen.getAllByText('Experimental')).toHaveLength(3);
+    expect(screen.queryByText('Core')).toBeNull();
+    expect(screen.queryByText('Experimental')).toBeNull();
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Boots' }));
     expect(screen.queryByTestId('ppe-policy-explicit-validation')).toBeNull();

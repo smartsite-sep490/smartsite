@@ -64,7 +64,8 @@ it('shows Site Operations Configuration in the manager header', () => {
     </MemoryRouter>,
   );
   const header = within(screen.getByRole('banner'));
-  expect(header.getByRole('heading', { name: 'Site Operations Configuration' })).toBeTruthy();
+  expect(header.getByText('Site Operations Configuration')).toBeTruthy();
+  expect(header.queryByRole('heading', { level: 1 })).toBeNull();
 });
 
 it('renders the complete Schedule Setup heading cluster in the global top header and localizes it', async () => {
@@ -142,7 +143,9 @@ it.each([
   ['/schedule-setup', 'SITE_MANAGER', 'common.schedule_setup'],
   ['/access', 'SITE_MANAGER', 'access.tabs.attendance.label'],
   ['/access', 'SECURITY_OFFICER', 'shell.access'],
-  ['/live-monitoring', 'SAFETY_OFFICER', 'shell.live'],
+  ['/zone-permissions', 'SITE_MANAGER', 'access.tabs.zone-permissions.label'],
+  ['/zone-permissions', 'CONTRACTOR_REPRESENTATIVE', 'access.tabs.zone-permissions.label'],
+  ['/zone-permissions', 'SAFETY_OFFICER', 'access.tabs.zone-permissions.label'],
   ['/camera-setup', 'SITE_MANAGER', 'shell.cameraSetup'],
   ['/ppe', 'SAFETY_OFFICER', 'shell.ppe'],
   ['/zones', 'SAFETY_OFFICER', 'shell.zones'],
@@ -276,7 +279,7 @@ it('keeps Safety navigation scoped and opens the password action from main', asy
   expect(navigation.getAllByRole('button')).toHaveLength(6);
   for (const name of [
     'Dashboard',
-    'Live Monitoring',
+    'Zone Permissions',
     'PPE Monitoring',
     'Restricted Zones',
     'Safety Operations',
@@ -284,6 +287,8 @@ it('keeps Safety navigation scoped and opens the password action from main', asy
   ]) {
     expect(navigation.getByRole('button', { name })).toBeTruthy();
   }
+  expect(navigation.queryByRole('button', { name: 'Attendance' })).toBeNull();
+  expect(navigation.queryByRole('button', { name: 'Site Access' })).toBeNull();
   expect(screen.getByText('Safety Officer')).toBeTruthy();
   await userEvent
     .setup()
@@ -305,6 +310,17 @@ it.each(['WORKER', 'CONTRACTOR_REPRESENTATIVE', 'SECURITY_OFFICER'])(
       expect(navigation.queryByRole('button', { name })).toBeNull();
     }
     expect(screen.queryByText('Safety', { exact: true })).toBeNull();
+  },
+);
+
+it.each(['ADMIN', 'WORKER', 'SECURITY_OFFICER'])(
+  'hides Zone Permissions navigation from %s',
+  (role) => {
+    expect(
+      navigationFor([role]).queryByRole('button', {
+        name: i18n.t('access.tabs.zone-permissions.label'),
+      }),
+    ).toBeNull();
   },
 );
 

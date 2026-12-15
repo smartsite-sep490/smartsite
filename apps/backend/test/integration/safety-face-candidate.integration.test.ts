@@ -154,6 +154,31 @@ test(
     const runRead = (model = SYNTHETIC_MODEL) =>
       reader.readForSafety(siteId, model, new AbortController().signal);
 
+    // Enrollment and Zone consent must never become PPE consent implicitly.
+    assert.deepEqual(
+      await reader.readForSafety(
+        siteId,
+        SYNTHETIC_MODEL,
+        new AbortController().signal,
+        'SAFETY_MF05',
+      ),
+      { status: 'AVAILABLE', candidates: [] },
+    );
+    assert.deepEqual(
+      await new SafetyFaceProfileMetadataReader().findCurrentForSafety(
+        db.manager,
+        siteId,
+        {
+          profileReferenceHash: HASH_ELIGIBLE,
+          profileRevision: initialRevision,
+          modelVersion: SYNTHETIC_MODEL,
+        },
+        false,
+        'SAFETY_MF05',
+      ),
+      { state: 'UNAVAILABLE' },
+    );
+
     // 1. Only the same-Site profile with active SAFETY_MF06 consent is returned.
     assert.deepEqual(await runRead(), {
       status: 'AVAILABLE',

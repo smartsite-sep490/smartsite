@@ -1,3 +1,4 @@
+import { isValidRtspEndpoint } from './rtspEndpoint';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -50,15 +51,6 @@ export interface CameraSourceSetupProps {
 
 function readNowMs(): number {
   return Date.now();
-}
-
-function isValidRtspEndpoint(raw: string): boolean {
-  if (!raw || /[\s\p{Cc}]/u.test(raw)) return false;
-  const match = /^rtsps?:\/\/([^/?#]+)/i.exec(raw);
-  if (!match) return false;
-  const authority = match[1] ?? '';
-  if (!authority || authority.includes('@')) return false;
-  return true;
 }
 
 export function CameraSourceSetupPanel(props: CameraSourceSetupProps) {
@@ -203,6 +195,12 @@ function SourceWorkspace({
     onUnauthorized();
   }, [markRevoked, onUnauthorized]);
 
+  const browserUplinkPolicyKnown =
+    (!browserUplinkStatus.isPending &&
+      (!browserUplinkStatus.isError || browserUplinkAccessDenied)) ||
+    revoked ||
+    hostAccessDenied;
+
   const browserUplink = useSessionBrowserCameraUplink(
     {
       apiUrl,
@@ -217,7 +215,7 @@ function SourceWorkspace({
       client: resolvedBrowserUplinkClient,
       frameEncoder: browserUplinkFrameEncoder,
     },
-    !browserUplinkStatus.isPending || revoked || hostAccessDenied,
+    browserUplinkPolicyKnown,
   );
 
   const hasAvailableHost = availableHosts.length > 0;

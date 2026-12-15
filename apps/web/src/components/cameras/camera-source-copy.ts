@@ -1,5 +1,7 @@
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 const en = {
+  'cameraSource.applyExplanation':
+    'After saving the source, apply this configuration to start AI. You can edit regions and PPE separately.',
   'cameraSource.savedConfiguration': 'Saved monitoring configuration',
   'cameraSource.completeSetupFirst': 'Complete monitoring areas and PPE policy before applying.',
   'cameraSource.resume': 'Apply saved configuration',
@@ -168,7 +170,7 @@ const en = {
   'cameraSource.username': 'Camera username',
   'cameraSource.password': 'Camera password',
   'cameraSource.rtspValidationError':
-    'Enter a valid rtsp:// or rtsps:// URL without embedded username or password. Put credentials in the separate fields below.',
+    'Enter rtsp:// or rtsps:// with the camera IP, port and stream path. This connection currently requires an IP address. Enter the camera account in the fields below.',
   'cameraSource.credentialHelp':
     'The processing service must be able to reach this camera network — a private LAN camera is not automatically reachable from cloud. Credentials are sent only for testing and are never included in camera names or alerts.',
   'cameraSource.test': 'Test connection',
@@ -264,6 +266,8 @@ const en = {
 };
 const vi: Record<keyof typeof en, string> = {
   'cameraSource.endpointExample': 'rtsp://192.168.1.50:554/stream1',
+  'cameraSource.applyExplanation':
+    'Đã lưu nguồn hình? Chọn “Áp dụng cấu hình đã lưu” để chạy AI. Bạn có thể chỉnh vùng và PPE riêng.',
   'cameraSource.savedConfiguration': 'Cấu hình giám sát đã lưu',
   'cameraSource.completeSetupFirst': 'Hoàn tất vùng giám sát và PPE trước khi áp dụng.',
   'cameraSource.resume': 'Áp dụng cấu hình đã lưu',
@@ -430,7 +434,7 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.username': 'Tài khoản camera',
   'cameraSource.password': 'Mật khẩu camera',
   'cameraSource.rtspValidationError':
-    'Nhập địa chỉ rtsp:// hoặc rtsps:// hợp lệ và không gắn tài khoản/mật khẩu trong URL. Hãy nhập riêng vào hai ô bên dưới.',
+    'Nhập rtsp:// hoặc rtsps:// với IP camera, cổng và đường dẫn luồng. Kết nối này hiện cần địa chỉ IP. Nhập tài khoản camera vào hai ô bên dưới.',
   'cameraSource.credentialHelp':
     'Dịch vụ xử lý phải truy cập được mạng của camera — camera trong mạng LAN nội bộ không tự kết nối được từ cloud. Tài khoản chỉ gửi khi kiểm tra, không đưa vào tên camera hay cảnh báo.',
   'cameraSource.test': 'Kiểm tra kết nối',

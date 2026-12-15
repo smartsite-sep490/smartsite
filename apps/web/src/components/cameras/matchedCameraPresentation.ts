@@ -270,6 +270,7 @@ export function findNewestExactMatchedPresentation(
     previousMatched?: {
       sessionId: string;
       sequence: bigint;
+      matchedAt?: number;
       overlayStage?: CameraPresentationOverlay['overlayStage'];
     } | null;
   },
@@ -285,6 +286,16 @@ export function findNewestExactMatchedPresentation(
     if (options.expectedSessionId && overlay.sessionId !== options.expectedSessionId) {
       continue;
     }
+    // Hold the exact tracked image and its boxes together across short preliminary gaps.
+    const previous = options.previousMatched;
+    if (
+      previous?.sessionId === overlay.sessionId &&
+      previous.overlayStage === 'TRACKED_ANALYSIS' &&
+      previous.matchedAt !== undefined &&
+      options.nowMs - previous.matchedAt < 200 &&
+      overlay.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW'
+    )
+      continue;
     const seq = parseNonNegativeSequence(overlay.sequenceNumber);
     if (seq === null) {
       continue;

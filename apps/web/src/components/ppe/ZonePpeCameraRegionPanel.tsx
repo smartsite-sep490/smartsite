@@ -9,8 +9,11 @@ import {
   type ZonePpeCameraRegionPanelProps,
 } from './camera-region-panel-catalog';
 import { CameraRegionList } from './CameraRegionList';
+import { doesRegionNeedViewRevalidation } from './cameraRegionReferenceUtils';
+import { extractRegionPolygonCoordinates } from './region-polygon-geometry';
 import { CameraRegionReferenceStatusCard } from './CameraRegionReferenceControls';
 import { CameraRegionSelectionControls } from './CameraRegionSelectionControls';
+import { CameraZonePolicyPanel } from './CameraZonePolicyPanel';
 import { regionPolygonEditorCatalog } from './region-polygon-editor-catalog';
 import { useZonePpeCameraRegionPanel } from './useZonePpeCameraRegionPanel';
 import { ZonePpeCameraRegionDrawer } from './ZonePpeCameraRegionDrawer';
@@ -55,7 +58,6 @@ function ZonePpeCameraRegionPanelContent(
     sessionScope,
     credentialId,
     siteId,
-    zones,
     tourUserId,
     onDraftStateChange,
     onClose,
@@ -63,6 +65,7 @@ function ZonePpeCameraRegionPanelContent(
   } = props;
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const panel = useZonePpeCameraRegionPanel(props);
+  const zones = panel.zones;
   const [drawerDraft, setDrawerDraft] = useState({ dirty: false, saving: false });
   const [pendingScopeSwitch, setPendingScopeSwitch] = useState<
     { kind: 'zone'; id: string } | { kind: 'camera'; id: string } | null
@@ -93,6 +96,21 @@ function ZonePpeCameraRegionPanelContent(
     setPendingScopeSwitch(null);
     panel.handleCameraChange(cameraId);
   };
+  const viewRevision = panel.statusCardReference?.issuedReference.viewRevision ?? null;
+  const reviewRegions = panel.visibleAllCameraRegions.flatMap((region) => {
+    if (
+      !region.isActive ||
+      !doesRegionNeedViewRevalidation(region.geometryConfirmation, viewRevision)
+    )
+      return [];
+    const zone = zones.find((item) => item.id === region.zoneId);
+    const points = extractRegionPolygonCoordinates(region.polygon);
+    return zone && points ? [{ region, zone, points }] : [];
+  });
+  const requestBeforeDrawing =
+    !panel.canStartDrawing &&
+    panel.canRequestReference &&
+    Boolean(panel.selectedCamera && panel.selectedZone);
   const startDrawingHintKey = panel.canStartDrawing
     ? 'regionSetup.action.startDrawingHint'
     : zones.length === 0
@@ -165,7 +183,7 @@ function ZonePpeCameraRegionPanelContent(
           </div>
           {panel.savedRegionInfo && (panel.canRequestReference || props.onOpenApply) && (
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {props.onOpenApply && (
+              {props.onOpenApply && reviewRegions.length === 0 && (
                 <button
                   type="button"
                   data-testid="region-saved-jump-to-apply"
@@ -217,6 +235,55 @@ function ZonePpeCameraRegionPanelContent(
           if (panel.camerasInfiniteQuery.isFetching) return;
           void panel.camerasInfiniteQuery.fetchNextPage({ cancelRefetch: false });
         }}
+      />
+
+      {panel.editInterrupted && (
+        <p role="alert" className="text-sm text-amber-900">
+          {t('regionSetup.review.interrupted')}
+        </p>
+      )}
+      {!panel.isCurrentScopeActive && panel.canRequestReference && reviewRegions.length > 0 && (
+        <section
+          aria-label={t('regionSetup.review.title')}
+          className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
+        >
+          <h3 className="font-semibold">
+            {t('regionSetup.review.title')} ({reviewRegions.length})
+          </h3>
+          <p className="mt-1">{t('regionSetup.review.hint')}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {reviewRegions.map(({ region, zone, points }, index) => (
+              <button
+                key={region.id}
+                type="button"
+                className="min-h-11 max-w-full break-words rounded-lg border border-amber-600 bg-white px-3 py-2 font-semibold hover:bg-amber-100 disabled:opacity-60"
+                disabled={
+                  drawerDraft.dirty ||
+                  drawerDraft.saving ||
+                  panel.configReference.isLoading ||
+                  panel.regionsInfiniteQuery.isFetching
+                }
+                onClick={() => panel.handleEditSavedRegion(region, points)}
+              >
+                {panel.pendingEditRegionId === region.id && panel.configReference.isLoading
+                  ? t('regionSetup.list.loadingReferenceForEdit')
+                  : t('regionSetup.review.action', { zone: zone.name, index: index + 1 })}
+              </button>
+            ))}
+          </div>
+          {panel.regionsInfiniteQuery.hasNextPage && <p>{t('regionSetup.review.more')}</p>}
+        </section>
+      )}
+
+      <CameraZonePolicyPanel
+        key={`${siteId}:${panel.selectedZoneId}`}
+        client={panel.client}
+        token={token}
+        siteId={siteId}
+        zone={panel.selectedZone}
+        disabled={drawerDraft.saving || drawerDraft.dirty}
+        credentialNonce={internalNonce}
+        onSaved={panel.handleZoneSaved}
       />
 
       {pendingScopeSwitch && panel.isCurrentScopeActive && drawerDraft.dirty && (
@@ -285,15 +352,27 @@ function ZonePpeCameraRegionPanelContent(
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
-              onClick={panel.handleStartDrawing}
-              disabled={!panel.canStartDrawing}
+              onClick={requestBeforeDrawing ? panel.handleRequestAndDraw : panel.handleStartDrawing}
+              disabled={
+                (!panel.canStartDrawing && !requestBeforeDrawing) ||
+                panel.configReference.isLoading ||
+                Boolean(panel.pendingEditRegionId)
+              }
               className="rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
             >
-              {t('regionSetup.action.startDrawing')}
+              {t(
+                requestBeforeDrawing
+                  ? 'regionSetup.action.requestAndDraw'
+                  : 'regionSetup.action.startDrawing',
+              )}
             </button>
 
             <span data-testid="region-start-drawing-hint" className="text-xs text-slate-600">
-              {t(startDrawingHintKey)}
+              {t(
+                requestBeforeDrawing
+                  ? 'regionSetup.action.requestAndDrawHint'
+                  : startDrawingHintKey,
+              )}
             </span>
           </div>
         )}
@@ -339,7 +418,7 @@ function ZonePpeCameraRegionPanelContent(
         selectedCameraId={panel.selectedCameraId}
         selectedZone={panel.selectedZone}
         zones={zones}
-        currentViewRevision={panel.statusCardReference?.issuedReference.viewRevision ?? null}
+        currentViewRevision={viewRevision}
         isCameraBaseError={panel.isCameraBaseError}
         isLoadingCameras={panel.camerasInfiniteQuery.isLoading}
         allFetchedRegions={panel.allFetchedRegions}

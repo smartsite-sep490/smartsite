@@ -97,6 +97,23 @@ describe('matchedCameraPresentation helper', () => {
       findNewestExactMatchedPresentation(entries, [tracked], options)?.presentation.overlayMetadata,
     ).toBe(tracked);
     expect(findNewestExactMatchedPresentation(entries, [preliminary], options)).toBeNull();
+    const recent = {
+      ...options,
+      previousMatched: {
+        sessionId: SESSION_A,
+        sequence: 4n,
+        overlayStage: tracked.overlayStage,
+        matchedAt: BASE_MS,
+      },
+    };
+    expect(findNewestExactMatchedPresentation(entries, [preliminary], recent)).toBeNull();
+    expect(findNewestExactMatchedPresentation(entries, [tracked], recent)?.sequence).toBe(5n);
+    expect(
+      findNewestExactMatchedPresentation(entries, [preliminary], {
+        ...recent,
+        nowMs: BASE_MS + 200,
+      })?.sequence,
+    ).toBe(5n);
     expect(
       findNewestExactMatchedPresentation(entries, [tracked], {
         ...options,

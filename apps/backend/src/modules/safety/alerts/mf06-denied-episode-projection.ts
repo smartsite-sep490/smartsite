@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { enqueueSafetyFace } from '../identity/enqueue-safety-face.js';
 import type { DataSource, EntityManager } from 'typeorm';
 import { Mf06AssessmentStore } from '../assessments/mf06-assessment-store.service.js';
 import {
@@ -175,6 +176,7 @@ export class Mf06DeniedEpisodeProjection {
        ON CONFLICT(alert_id,event_id) DO NOTHING RETURNING alert_id`,
       [alertId, a.eventId, request.personObservationIndex],
     );
+    await enqueueSafetyFace(manager, a.siteId, episodeId, 'SAFETY_MF06');
     if (!newFinding && !mappings.length) {
       return {
         state: 'REPLAY',

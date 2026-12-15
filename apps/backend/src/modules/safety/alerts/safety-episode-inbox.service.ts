@@ -6,6 +6,10 @@ import {
   safetyInboxAlertStatuses,
 } from '@smartsite/contracts/safety-episodes';
 import type { SafetyEpisodeInboxPage, SafetyEpisodeReadResponse } from '@smartsite/contracts';
+import {
+  readCachedSafetyFace,
+  readConfirmedSafetyIdentities,
+} from '../identity/safety-face-job-store.js';
 import type {
   SafetyEpisodeInboxSummary,
   SafetyEpisodeInboxOptions,
@@ -289,7 +293,7 @@ export class SafetyEpisodeInboxService {
                AND media.value->>'kind'='FRAME' AND media.ordinality<=256
              ORDER BY media.ordinality, a.id LIMIT 1) AS frame_evidence,
             coalesce((SELECT jsonb_agg(jsonb_build_object(
-              'requestId', q.request_id, 'zoneId', q.zone_id,
+              'requestId', q.request_id, 'zoneId', q.zone_id, 'zoneName', qz.name,
               'status', CASE WHEN a.provenance='SYNTHETIC_TEST' THEN 'UNAVAILABLE'
                 ELSE coalesce(a.outcome, 'PENDING') END,
               'reasonCode', CASE WHEN a.provenance='SYNTHETIC_TEST' THEN 'AUTHORITY_UNAVAILABLE'
@@ -301,6 +305,7 @@ export class SafetyEpisodeInboxService {
                 AND to_jsonb(qo)->>'tracking_scope_sha256'=to_jsonb(o)->>'tracking_scope_sha256', false)
             ) ORDER BY q.captured_at, q.zone_observation_index, q.request_id)
             FROM ${schema}.zone_entry_assessment_request q
+            LEFT JOIN ${schema}.zone qz ON qz.id=q.zone_id AND qz.site_id=q.site_id
             JOIN ${schema}.ai_observation_event qo ON qo.event_id=q.event_id
               AND qo.resolved_camera_id=q.camera_id AND qo.payload_hash=q.payload_hash
             LEFT JOIN ${schema}.zone_entry_assessment a
@@ -308,14 +313,16 @@ export class SafetyEpisodeInboxService {
                 AND a.event_id=q.event_id AND a.binding_hash=q.binding_hash
             WHERE q.site_id=e.site_id AND q.camera_id=e.camera_id
               AND ((q.event_id=e.event_id AND q.person_observation_index=e.person_observation_index)
-                OR (a.outcome='DENIED' AND a.provenance='TRUSTED_SERVICE' AND EXISTS(
+                OR ((a.outcome='DENIED' OR (a.outcome='UNAVAILABLE' AND a.reason_code='IDENTITY_UNAVAILABLE'))
+                  AND a.provenance='TRUSTED_SERVICE' AND EXISTS(
                   SELECT 1 FROM ${schema}.safety_alert z
                   JOIN ${schema}.alert_detection_mapping m ON m.alert_id=z.id
                   WHERE z.episode_id=e.id AND z.site_id=e.site_id AND z.zone_id=q.zone_id
                     AND z.alert_type='RESTRICTED_ZONE_INTRUSION'
                     AND z.candidate_subtype=CASE a.reason_code
                       WHEN 'POLICY_PROHIBITED' THEN 'ZONE_ENTRY_PROHIBITED'
-                      WHEN 'UNAUTHORIZED' THEN 'ZONE_ENTRY_UNAUTHORIZED' END
+                      WHEN 'UNAUTHORIZED' THEN 'ZONE_ENTRY_UNAUTHORIZED'
+                      WHEN 'IDENTITY_UNAVAILABLE' THEN 'ZONE_ENTRY_AUTHORIZATION_UNAVAILABLE' END
                     AND m.event_id=q.event_id AND m.person_observation_index=q.person_observation_index)))
               AND q.requested_purpose='INITIAL_OBSERVATION_ASSESSMENT'),
             '[]'::jsonb) AS zone_entries
@@ -386,6 +393,29 @@ export class SafetyEpisodeInboxService {
         ],
       );
       if (!result) throw new Error('SAFETY_FRAME_INBOX_UNAVAILABLE');
+      const frames = result.items.filter(
+        (item): item is SafetyFrameInboxPage['items'][number] => 'cases' in item,
+      );
+      for (const site of new Set(frames.map((frame) => frame.siteId))) {
+        const siteFrames = frames.filter((frame) => frame.siteId === site);
+        const cached = await readCachedSafetyFace(
+          manager,
+          site,
+          siteFrames.flatMap((frame) => frame.cases.map((item) => item.episodeId)),
+        );
+        const confirmed = await readConfirmedSafetyIdentities(
+          manager,
+          site,
+          siteFrames.flatMap((frame) => frame.cases),
+        );
+        for (const frame of siteFrames)
+          for (const item of frame.cases) {
+            const suggestions = cached.get(item.episodeId);
+            const identity = confirmed.get(item.episodeId);
+            if (identity) item.confirmedIdentity = identity;
+            else if (suggestions?.length) item.faceSuggestions = suggestions;
+          }
+      }
       return result;
     });
   }

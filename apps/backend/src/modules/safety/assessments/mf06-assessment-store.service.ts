@@ -62,7 +62,8 @@ export type Mf06AssessmentStoreResult =
   | { state: 'STALE' | 'CONFLICT' | 'UNAVAILABLE'; reason: string };
 export interface Mf06NotificationDenial {
   assessment: Mf06RecordedAssessment;
-  candidateSubtype: 'ZONE_ENTRY_PROHIBITED' | 'ZONE_ENTRY_UNAUTHORIZED';
+  candidateSubtype:
+    'ZONE_ENTRY_PROHIBITED' | 'ZONE_ENTRY_UNAUTHORIZED' | 'ZONE_ENTRY_AUTHORIZATION_UNAVAILABLE';
 }
 
 type Row = Record<string, unknown>;
@@ -368,7 +369,10 @@ export class Mf06AssessmentStore {
     const assessment = await this.readRecordedInTransaction(manager, siteId, assessmentId);
     if (
       !assessment ||
-      assessment.outcome !== 'DENIED' ||
+      (assessment.outcome !== 'DENIED' &&
+        !(
+          assessment.outcome === 'UNAVAILABLE' && assessment.reasonCode === 'IDENTITY_UNAVAILABLE'
+        )) ||
       assessment.provenance !== 'TRUSTED_SERVICE' ||
       assessment.purpose !== 'INITIAL_OBSERVATION_ASSESSMENT' ||
       !assessment.authorityArtifact
@@ -385,6 +389,17 @@ export class Mf06AssessmentStore {
           row.site_id.toLowerCase() === assessment.siteId,
       );
     if (zones.length !== 1) return null;
+    if (
+      assessment.outcome === 'UNAVAILABLE' &&
+      assessment.reasonCode === 'IDENTITY_UNAVAILABLE' &&
+      assessment.workerId === null &&
+      assessment.profileRevision === null &&
+      zones[0]!.restriction_policy === 'AUTHORIZATION_REQUIRED'
+    )
+      return Object.freeze({
+        assessment,
+        candidateSubtype: 'ZONE_ENTRY_AUTHORIZATION_UNAVAILABLE',
+      });
     if (
       assessment.reasonCode === 'POLICY_PROHIBITED' &&
       zones[0]!.restriction_policy === 'PROHIBITED_FOR_ALL'
@@ -423,7 +438,9 @@ export class Mf06AssessmentStore {
     const result = await this.append(manager, input, commandHash(input));
     if (
       (result.state === 'RECORDED' || result.state === 'REPLAY') &&
-      result.assessment.outcome === 'DENIED' &&
+      (result.assessment.outcome === 'DENIED' ||
+        (result.assessment.outcome === 'UNAVAILABLE' &&
+          result.assessment.reasonCode === 'IDENTITY_UNAVAILABLE')) &&
       result.assessment.provenance === 'TRUSTED_SERVICE' &&
       result.assessment.purpose === 'INITIAL_OBSERVATION_ASSESSMENT'
     )

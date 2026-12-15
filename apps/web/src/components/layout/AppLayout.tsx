@@ -44,7 +44,8 @@ export type ActiveTab =
   | 'accounts'
   | 'schedule-setup'
   | 'access'
-  | 'live-monitoring'
+  | 'zone-permissions'
+  | 'visitor-passes'
   | 'camera-setup'
   | 'ppe'
   | 'zones'
@@ -103,11 +104,11 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
     roles.includes('SAFETY_OFFICER') &&
     [
       'dashboard',
-      'live-monitoring',
       'ppe',
       'zones',
       'incidents',
       'worker-documents',
+      'zone-permissions',
       'account/password',
     ].includes(activeTab);
   const allowedTabs = workspaceTabs(currentUser?.roleAssignments ?? []);
@@ -160,6 +161,11 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
           icon: attendanceWorkspace && !workerOnly ? IconCalendar : IconKey,
         },
         {
+          id: 'zone-permissions',
+          label: t('access.tabs.zone-permissions.label'),
+          icon: IconShield,
+        },
+        {
           id: 'visitor-passes',
           label: t('access.tabs.visitor-passes.label'),
           icon: IconKey,
@@ -169,7 +175,6 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
     {
       label: t('shell.safety'),
       items: [
-        { id: 'live-monitoring', label: t('shell.live'), icon: IconCamera },
         { id: 'camera-setup', label: t('shell.cameraSetup'), icon: IconCamera },
         { id: 'ppe', label: t('shell.ppe'), icon: IconHardHat },
         { id: 'zones', label: t('shell.zones'), icon: IconShield },
@@ -254,11 +259,11 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
     activeTab === 'workforce' && workforceTabs.showReview && workforceTab === 'review';
   const attendanceHeader = activeTab === 'access' && attendanceWorkspace;
   const HeaderTitle =
-    siteOperationsHeader ||
     contractorReviewHeader ||
     (activeTab === 'workforce' && workforceTab === 'schedule') ||
     activeTab === 'schedule-setup' ||
     activeTab === 'worker-documents' ||
+    activeTab === 'zone-permissions' ||
     attendanceHeader
       ? 'h1'
       : 'span';

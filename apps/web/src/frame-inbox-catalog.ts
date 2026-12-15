@@ -35,6 +35,11 @@ export const FRAME_INBOX_EXTRA_EN = {
   'frameInbox.filtersToggle': 'Filters',
   'frameInbox.filtersToggleActive': 'Filters ({{count}})',
   'frameInbox.hideFilters': 'Hide filters',
+  'frameInbox.ppeSection': 'PPE protection',
+  'frameInbox.areaAccessSection': 'Area access',
+  'frameInbox.unnamedZone': 'Area name unavailable',
+  'frameInbox.laterFrameBadge': 'Later frame',
+  'frameInbox.zoneReasonMissing': 'Assessment reason unavailable.',
 } as const;
 
 export type FrameInboxExtraKey = keyof typeof FRAME_INBOX_EXTRA_EN;
@@ -74,6 +79,11 @@ export const FRAME_INBOX_EXTRA_VI: Record<FrameInboxExtraKey, string> = {
   'frameInbox.filtersToggle': 'Bộ lọc',
   'frameInbox.filtersToggleActive': 'Bộ lọc ({{count}})',
   'frameInbox.hideFilters': 'Ẩn bộ lọc',
+  'frameInbox.ppeSection': 'Bảo hộ PPE',
+  'frameInbox.areaAccessSection': 'Quyền vào khu vực',
+  'frameInbox.unnamedZone': 'Chưa có tên khu vực',
+  'frameInbox.laterFrameBadge': 'Khung sau',
+  'frameInbox.zoneReasonMissing': 'Chưa có thông tin lý do.',
 };
 
 export function registerFrameInboxExtraCatalog(): void {

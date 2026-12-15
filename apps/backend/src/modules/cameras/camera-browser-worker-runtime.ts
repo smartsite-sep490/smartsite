@@ -126,6 +126,7 @@ interface ActiveDispatchOwner {
   readonly lock: BrowserDispatchLock;
   readonly supervisor: BrowserWorkerSupervisor;
   activeWorker?: RemoteOwnedWorker;
+  lastProgressAt: number;
   consecutiveStatusFailures: number;
   fenceReason: OwnerFenceReason | null;
 }
@@ -407,7 +408,12 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
     cameraId = cameraId.toLowerCase();
     const startupOnly = options?.startupOnly === true;
     const owner = this.owners.get(cameraId);
-    if (owner && (startupOnly || owner.siteId !== siteId)) return;
+    if (owner && owner.siteId !== siteId) return;
+    // On request-based runtimes the background tick can be suspended. A successful
+    // upload must not assume an old owner handle proves the worker is still alive.
+    // Skip normal uploads and use the existing scoped supervisor only after two
+    // missed dispatch intervals. Pending tasks still coalesce without blocking ACKs.
+    if (owner && startupOnly && this.clock() - owner.lastProgressAt < 2 * this.intervalMs) return;
     const pending = this.cameraTasks.get(cameraId);
     if (pending) {
       if (startupOnly) return;
@@ -584,6 +590,7 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
     owner: ActiveDispatchOwner,
     runtimeConfig: ValidatedRuntimeConfiguration | null,
   ): Promise<void> {
+    owner.lastProgressAt = this.clock();
     if (this.shuttingDown || owner.fenceReason !== null || !runtimeConfig) {
       await this.closeOwner(owner);
       return;
@@ -841,6 +848,7 @@ export class CameraBrowserWorkerRuntime implements OnApplicationBootstrap, OnMod
       hostOrigin: chosenHost.origin,
       lock,
       supervisor,
+      lastProgressAt: this.clock(),
       consecutiveStatusFailures: 0,
       fenceReason: null,
     };

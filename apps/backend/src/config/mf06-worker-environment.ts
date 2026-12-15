@@ -38,6 +38,7 @@ export interface Mf06RefinementInput {
   readonly SMARTSITE_AI_SERVICE_TOKEN?: string;
   readonly SMARTSITE_AI_IDENTITY_URL?: string;
   readonly EVIDENCE_LOCAL_ROOT?: string;
+  readonly AI_EVIDENCE_OBJECT_STORAGE_ENABLED?: boolean;
   readonly MF06_WORKER_ENABLED: boolean;
   readonly MF06_CUTOVER_MANIFEST_PATH?: string;
   readonly MF06_CUTOVER_MANIFEST_SHA256?: string;
@@ -68,11 +69,11 @@ export function refineMf06Environment(
       });
     }
   }
-  const hasIdentityUrl = config.SMARTSITE_AI_IDENTITY_URL !== undefined;
-  const hasFaceModelVersion = config.MF06_FACE_MODEL_VERSION !== undefined;
-  if (!hasIdentityUrl && !hasFaceModelVersion) {
+  // The shared URL also serves enrollment; only an explicit model enables MF06 face identity.
+  if (config.MF06_FACE_MODEL_VERSION === undefined) {
     return;
   }
+  const hasIdentityUrl = config.SMARTSITE_AI_IDENTITY_URL !== undefined;
   if (!hasIdentityUrl) {
     context.addIssue({
       code: 'custom',
@@ -100,17 +101,13 @@ export function refineMf06Environment(
       /* Field-level SMARTSITE_AI_IDENTITY_URL refinement already reports invalid URLs without leaking input. */
     }
   }
-  if (config.EVIDENCE_LOCAL_ROOT === undefined) {
+  if (
+    config.EVIDENCE_LOCAL_ROOT === undefined &&
+    config.AI_EVIDENCE_OBJECT_STORAGE_ENABLED !== true
+  ) {
     context.addIssue({
       code: 'custom',
       path: ['EVIDENCE_LOCAL_ROOT'],
-      message: 'must be explicitly set when MF06 worker face identity is configured',
-    });
-  }
-  if (!hasFaceModelVersion) {
-    context.addIssue({
-      code: 'custom',
-      path: ['MF06_FACE_MODEL_VERSION'],
       message: 'must be explicitly set when MF06 worker face identity is configured',
     });
   }

@@ -44,8 +44,10 @@ import { CameraConfigurationService } from './camera-configuration.service.js';
 import {
   isCameraUpstreamSourceCurrent,
   resolveCameraUpstreamSource,
+  verifyContinuousIngestCameraSnapshot,
   type ActiveCameraUpstreamSource,
   type AssignedPhysicalPreviewSource,
+  type ContinuousIngestCameraSnapshotStatus,
 } from './camera-assigned-preview-source.js';
 import { CURRENT_BROWSER_CAPTURE_SQL } from './camera-source-ownership.js';
 import { retireMismatchedBrowserView } from './camera-browser-view-dimensions.js';
@@ -53,6 +55,32 @@ import { retireMismatchedBrowserView } from './camera-browser-view-dimensions.js
 export const CAMERA_CONTINUOUS_INGEST_CLOCK = Symbol('CAMERA_CONTINUOUS_INGEST_CLOCK');
 export const CAMERA_CONTINUOUS_INGEST_WS_FACTORY = Symbol('CAMERA_CONTINUOUS_INGEST_WS_FACTORY');
 export const CAMERA_CONTINUOUS_INGEST_SLEEP = Symbol('CAMERA_CONTINUOUS_INGEST_SLEEP');
+export const CAMERA_CONTINUOUS_INGEST_TELEMETRY = Symbol('CAMERA_CONTINUOUS_INGEST_TELEMETRY');
+
+export type ContinuousIngestFrameOutcome = 'ACK' | BrowserCameraContinuousErrorCode | 'CLOSED';
+
+export interface ContinuousIngestFrameStageSample {
+  readonly ingressValidateMs: number;
+  readonly pacingWaitMs: number;
+  readonly phase1TotalMs: number;
+  readonly phase2PostAuthMs: number;
+  readonly waitedOnPrior: boolean;
+  readonly fifoWaitMs: number;
+  readonly fifoRecheckTotalMs: number;
+  readonly viewCheckMs: number;
+  readonly heartbeatMs: number;
+  readonly upstreamSendToAckMs: number;
+  readonly totalBackendAckMs: number;
+  readonly width: number;
+  readonly height: number;
+  readonly jpegBytes: number;
+  readonly inFlightAtIngress: number;
+  readonly outcome: ContinuousIngestFrameOutcome;
+}
+
+export type ContinuousIngestFrameTelemetryObserver = (
+  sample: ContinuousIngestFrameStageSample,
+) => void;
 
 export type UpstreamWsFactory = (url: string, headers: Record<string, string>) => WebSocket;
 export type ContinuousIngestSleep = (ms: number, signal: AbortSignal) => Promise<void>;
@@ -301,6 +329,9 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
     @Optional()
     @Inject(CAMERA_CONTINUOUS_INGEST_SLEEP)
     private readonly sleep: ContinuousIngestSleep = defaultAbortableSleep,
+    @Optional()
+    @Inject(CAMERA_CONTINUOUS_INGEST_TELEMETRY)
+    private readonly telemetry?: ContinuousIngestFrameTelemetryObserver,
   ) {}
 
   attachToServer(server: HttpServer, delegatedUpgrade?: DelegatedUpgradeHandler): void {
@@ -998,6 +1029,8 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
     };
 
     const handleBinaryFrame = async (raw: RawData, isBinary: boolean) => {
+      const observer = this.telemetry;
+      const frameStartMs = observer ? performance.now() : 0;
       if (!isBinary) {
         failAndClose('INVALID_FRAME', 'Continuous ingest expects binary JPEG frames after auth');
         return;
@@ -1045,6 +1078,18 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
       // ordered upstream send gate, and server-side sustained pacing reservation before any await.
       lastAcceptedIngressSequence = header.sequence;
       inFlightCount += 1;
+      const inFlightAtIngress = inFlightCount;
+      const ingressValidateMs = observer ? performance.now() - frameStartMs : 0;
+      let measuredPacingWaitMs = 0;
+      let phase1TotalMs = 0;
+      let phase2PostAuthMs = 0;
+      let waitedOnPrior = false;
+      let fifoWaitMs = 0;
+      let fifoRecheckTotalMs = 0;
+      let viewCheckMs = 0;
+      let heartbeatMs = 0;
+      let upstreamSendToAckMs = 0;
+      let frameOutcome: ContinuousIngestFrameOutcome = 'CLOSED';
       const priorSendGate = sendGateTail;
       let priorSendGateSettled = false;
       void priorSendGate.then(() => {
@@ -1084,6 +1129,7 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
         // Bounded server-side sustained pacing floor BEFORE DB/auth verification so
         // burst spam cannot drive more than 1 / MIN_INTERVAL_MS auth cycles/sec.
         if (pacingWaitMs > 0) {
+          const pacingStartMs = observer ? performance.now() : 0;
           const controller = new AbortController();
           activePacingControllers.add(controller);
           try {
@@ -1095,12 +1141,14 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
             throw sleepErr;
           } finally {
             activePacingControllers.delete(controller);
+            if (observer) measuredPacingWaitMs = performance.now() - pacingStartMs;
           }
           if (isClosed() || controller.signal.aborted) {
             return;
           }
           nowMs = this.clock();
           if (!isFreshBrowserUplinkTimestamp(header.capturedAt, nowMs)) {
+            frameOutcome = 'FRAME_STALE';
             failAndClose('FRAME_STALE', 'Frame timestamp became stale during pacing wait');
             return;
           }
@@ -1108,30 +1156,25 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
 
         // Phase 1: strictly READ-ONLY fail-closed verification in parallel (ZERO permission timer
         // caching, ZERO DB mutations before auth + camera + lease + generation all pass).
-        const [principalResult, cameraResult, leaseResult, sourceResult] = await Promise.allSettled(
-          [
-            this.authorizeSiteManager(token, scope.siteId),
-            this.requireScopedCamera(scope.siteId, scope.cameraId),
-            this.verifyLeaseReadOnly(
-              scope.siteId,
-              scope.cameraId,
-              scope.leaseId,
-              ownerUserId,
-              ownerSessionId,
-              nowMs,
-            ),
-            assignedSource
-              ? isCameraUpstreamSourceCurrent(
-                  this.config,
-                  this.database,
-                  scope.siteId,
-                  scope.cameraId,
-                  cameraExternalId,
-                  assignedSource,
-                )
-              : Promise.resolve(false),
-          ],
-        );
+        const phase1StartMs = observer ? performance.now() : 0;
+        const [principalResult, snapshotResult] = await Promise.allSettled([
+          this.authorizeSiteManager(token, scope.siteId),
+          assignedSource
+            ? verifyContinuousIngestCameraSnapshot(this.config, this.database, {
+                siteId: scope.siteId,
+                cameraId: scope.cameraId,
+                expectedCameraExternalId: cameraExternalId,
+                leaseId: scope.leaseId,
+                ownerUserId,
+                ownerSessionId,
+                nowMs,
+                expectedSource: assignedSource,
+              })
+            : Promise.resolve<ContinuousIngestCameraSnapshotStatus>({
+                status: 'SOURCE_UNAVAILABLE',
+              }),
+        ]);
+        if (observer) phase1TotalMs = performance.now() - phase1StartMs;
         if (isClosed()) return;
 
         if (principalResult.status === 'rejected') {
@@ -1141,31 +1184,41 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
           principalResult.value.userId !== ownerUserId ||
           principalResult.value.sessionId !== ownerSessionId
         ) {
+          frameOutcome = 'REVOKED';
           failAndClose('REVOKED', 'Session binding changed during frame verification');
           return;
         }
-        if (cameraResult.status === 'rejected') {
+        if (snapshotResult.status === 'rejected') {
+          frameOutcome = 'UNAVAILABLE';
+          failAndClose('UNAVAILABLE', 'Camera authority verification failed');
+          return;
+        }
+        if (snapshotResult.value.status === 'CAMERA_UNAVAILABLE') {
+          frameOutcome = 'UNAVAILABLE';
           failAndClose('UNAVAILABLE', 'Camera is no longer active for continuous ingest');
           return;
         }
-        if (cameraResult.value.externalId !== cameraExternalId) {
+        if (snapshotResult.value.status === 'CAMERA_EXTERNAL_ID_CHANGED') {
+          frameOutcome = 'REVOKED';
           failAndClose('REVOKED', 'Camera external binding changed');
           return;
         }
-        if (leaseResult.status === 'rejected') {
-          failAndClose('UNAVAILABLE', 'Lease verification failed');
-          return;
-        }
-        if (!leaseResult.value) {
+        if (snapshotResult.value.status === 'LEASE_EXPIRED') {
+          frameOutcome = 'LEASE_EXPIRED';
           failAndClose('LEASE_EXPIRED', 'Browser capture lease expired or stopped');
           return;
         }
+        if (snapshotResult.value.status === 'UNAVAILABLE') {
+          frameOutcome = 'UNAVAILABLE';
+          failAndClose('UNAVAILABLE', 'Lease verification failed');
+          return;
+        }
         if (
-          sourceResult.status === 'rejected' ||
-          !sourceResult.value ||
+          snapshotResult.value.status !== 'OK' ||
           !upstream ||
           upstream.readyState !== WebSocket.OPEN
         ) {
+          frameOutcome = 'CONTINUOUS_INGEST_UNAVAILABLE';
           failAndClose(
             'CONTINUOUS_INGEST_UNAVAILABLE',
             'Assigned AI worker generation is no longer active',
@@ -1175,44 +1228,47 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
 
         // Phase 2: Per-frame post-I/O revocation bracket runs concurrently within the bounded
         // 3-in-flight window (never serialized behind prior frames' post-auth or AI ACK RTT).
+        const phase2StartMs = observer ? performance.now() : 0;
         const postPrincipal = await this.authorizeSiteManager(token, scope.siteId);
+        if (observer) phase2PostAuthMs = performance.now() - phase2StartMs;
         if (isClosed()) return;
 
         if (postPrincipal.userId !== ownerUserId || postPrincipal.sessionId !== ownerSessionId) {
+          frameOutcome = 'REVOKED';
           failAndClose('REVOKED', 'Session binding changed during frame verification');
           return;
         }
 
         // Ordered FIFO upstream send gate: preserves strict monotonic sequence writes to AI
         // without blocking on prior frames' upstream AI ACKs.
-        const waitedOnPrior = !priorSendGateSettled;
+        waitedOnPrior = !priorSendGateSettled;
         if (waitedOnPrior) {
+          const fifoStartMs = observer ? performance.now() : 0;
           await priorSendGate;
+          if (observer) fifoWaitMs = performance.now() - fifoStartMs;
           if (isClosed()) return;
 
           // If this frame waited behind a slower earlier frame, Phase 1/2 authority may have
-          // drifted during the wait — fail-closed revalidate auth, lease, and source before commit.
-          const [recheckPrincipal, recheckLease, recheckSource] = await Promise.allSettled([
+          // drifted during the wait — fail-closed revalidate auth, camera, lease, and source before commit.
+          const recheckStartMs = observer ? performance.now() : 0;
+          const [recheckPrincipal, recheckSnapshot] = await Promise.allSettled([
             this.authorizeSiteManager(token, scope.siteId),
-            this.verifyLeaseReadOnly(
-              scope.siteId,
-              scope.cameraId,
-              scope.leaseId,
-              ownerUserId,
-              ownerSessionId,
-              this.clock(),
-            ),
             assignedSource
-              ? isCameraUpstreamSourceCurrent(
-                  this.config,
-                  this.database,
-                  scope.siteId,
-                  scope.cameraId,
-                  cameraExternalId,
-                  assignedSource,
-                )
-              : Promise.resolve(false),
+              ? verifyContinuousIngestCameraSnapshot(this.config, this.database, {
+                  siteId: scope.siteId,
+                  cameraId: scope.cameraId,
+                  expectedCameraExternalId: cameraExternalId,
+                  leaseId: scope.leaseId,
+                  ownerUserId,
+                  ownerSessionId,
+                  nowMs: this.clock(),
+                  expectedSource: assignedSource,
+                })
+              : Promise.resolve<ContinuousIngestCameraSnapshotStatus>({
+                  status: 'SOURCE_UNAVAILABLE',
+                }),
           ]);
+          if (observer) fifoRecheckTotalMs = performance.now() - recheckStartMs;
           if (isClosed()) return;
 
           if (recheckPrincipal.status === 'rejected') {
@@ -1222,18 +1278,34 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
             recheckPrincipal.value.userId !== ownerUserId ||
             recheckPrincipal.value.sessionId !== ownerSessionId
           ) {
+            frameOutcome = 'REVOKED';
             failAndClose('REVOKED', 'Session binding changed while waiting to forward frame');
             return;
           }
-          if (recheckLease.status === 'rejected') {
-            failAndClose('UNAVAILABLE', 'Lease revalidation failed before forwarding frame');
+          if (
+            recheckSnapshot.status === 'rejected' ||
+            recheckSnapshot.value.status === 'UNAVAILABLE' ||
+            recheckSnapshot.value.status === 'CAMERA_UNAVAILABLE'
+          ) {
+            frameOutcome = 'UNAVAILABLE';
+            failAndClose(
+              'UNAVAILABLE',
+              'Camera or lease revalidation failed before forwarding frame',
+            );
             return;
           }
-          if (!recheckLease.value) {
+          if (recheckSnapshot.value.status === 'CAMERA_EXTERNAL_ID_CHANGED') {
+            frameOutcome = 'REVOKED';
+            failAndClose('REVOKED', 'Camera external binding changed before forwarding frame');
+            return;
+          }
+          if (recheckSnapshot.value.status === 'LEASE_EXPIRED') {
+            frameOutcome = 'LEASE_EXPIRED';
             failAndClose('LEASE_EXPIRED', 'Browser capture lease expired before forwarding frame');
             return;
           }
-          if (recheckSource.status === 'rejected' || !recheckSource.value) {
+          if (recheckSnapshot.value.status !== 'OK') {
+            frameOutcome = 'CONTINUOUS_INGEST_UNAVAILABLE';
             failAndClose(
               'CONTINUOUS_INGEST_UNAVAILABLE',
               'Assigned AI worker generation changed before forwarding frame',
@@ -1245,6 +1317,7 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
         // Re-check capture freshness post-I/O so delayed frames are never forwarded stale.
         const postIoNowMs = this.clock();
         if (!isFreshBrowserUplinkTimestamp(header.capturedAt, postIoNowMs)) {
+          frameOutcome = 'FRAME_STALE';
           failAndClose('FRAME_STALE', 'Frame timestamp became stale during verification');
           return;
         }
@@ -1255,6 +1328,7 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
           lastCheckedDimensions?.width !== header.width ||
           lastCheckedDimensions?.height !== header.height
         ) {
+          const viewStartMs = observer ? performance.now() : 0;
           const changed = await retireMismatchedBrowserView(this.database, {
             siteId: scope.siteId,
             cameraId: scope.cameraId,
@@ -1265,8 +1339,10 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
             height: header.height,
             nowMs: postIoNowMs,
           });
+          if (observer) viewCheckMs = performance.now() - viewStartMs;
           if (isClosed()) return;
           if (changed) {
+            frameOutcome = 'VIEW_DIMENSIONS_CHANGED';
             failAndClose(
               'VIEW_DIMENSIONS_CHANGED',
               'Camera image dimensions changed. Capture a fresh reference image and confirm observation areas before monitoring.',
@@ -1275,6 +1351,7 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
           }
           lastCheckedDimensions = { width: header.width, height: header.height };
           if (!isFreshBrowserUplinkTimestamp(header.capturedAt, this.clock())) {
+            frameOutcome = 'FRAME_STALE';
             failAndClose('FRAME_STALE', 'Frame timestamp became stale during view verification');
             return;
           }
@@ -1284,6 +1361,7 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
         const shouldRenewLease =
           postIoNowMs - lastLeaseRenewMs >= BROWSER_CAMERA_CONTINUOUS_LEASE_RENEW_INTERVAL_MS;
         if (shouldRenewLease) {
+          const heartbeatStartMs = observer ? performance.now() : 0;
           const renewed = await this.renewLeaseHeartbeat(
             scope.siteId,
             scope.cameraId,
@@ -1299,8 +1377,10 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
               byteLength: jpegBytes.byteLength,
             },
           );
+          if (observer) heartbeatMs = performance.now() - heartbeatStartMs;
           if (isClosed()) return;
           if (!renewed) {
+            frameOutcome = 'LEASE_EXPIRED';
             failAndClose('LEASE_EXPIRED', 'Browser capture lease expired during renewal');
             return;
           }
@@ -1308,10 +1388,12 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
         }
 
         if (!upstream || upstream.readyState !== WebSocket.OPEN) {
+          frameOutcome = 'CONTINUOUS_INGEST_UNAVAILABLE';
           failAndClose('CONTINUOUS_INGEST_UNAVAILABLE', 'Assigned AI ingest host closed stream');
           return;
         }
         if (pendingUpstreamAcks.length >= BROWSER_CAMERA_CONTINUOUS_MAX_IN_FLIGHT) {
+          frameOutcome = 'RATE_LIMITED';
           failAndClose('RATE_LIMITED', 'Upstream AI in-flight frame limit exceeded');
           return;
         }
@@ -1343,28 +1425,57 @@ export class CameraBrowserContinuousIngestService implements OnModuleDestroy {
         // Prevent unhandled rejection if upstream.send throws before awaiting ackPromise.
         void ackPromise.catch(() => undefined);
 
+        const sendStartMs = observer ? performance.now() : 0;
         upstream.send(buffer);
         // Release ordered send gate immediately after upstream write so subsequent frames in
         // the bounded window can overlap upstream AI ACK RTT.
         finishSendGate();
 
         const ack = await ackPromise;
+        if (observer) upstreamSendToAckMs = performance.now() - sendStartMs;
         if (isClosed()) return;
         if (ack.type !== 'ack' || ack.sequence !== header.sequence) {
+          frameOutcome = 'UNAVAILABLE';
           failAndClose('UNAVAILABLE', 'AI ingest host acknowledged mismatched frame sequence');
           return;
         }
+        frameOutcome = 'ACK';
       } catch (err) {
         if (!isClosed()) {
           const code =
             err instanceof Error && err.message === 'ACK_TIMEOUT'
               ? 'CONTINUOUS_INGEST_UNAVAILABLE'
               : classifySessionRecheckError(err);
+          frameOutcome = code;
           failAndClose(code, 'Continuous ingest frame verification failed');
         }
       } finally {
         finishSendGate();
         inFlightCount = Math.max(0, inFlightCount - 1);
+        if (observer) {
+          try {
+            observer({
+              ingressValidateMs,
+              pacingWaitMs: measuredPacingWaitMs,
+              phase1TotalMs,
+              phase2PostAuthMs,
+              waitedOnPrior,
+              fifoWaitMs,
+              fifoRecheckTotalMs,
+              viewCheckMs,
+              heartbeatMs,
+              upstreamSendToAckMs,
+              totalBackendAckMs: performance.now() - frameStartMs,
+              width: header.width,
+              height: header.height,
+              jpegBytes: jpegBytes.byteLength,
+              inFlightAtIngress,
+              outcome: frameOutcome,
+            });
+          } catch {
+            // Optional observer errors must never disrupt authentication, ACK, or teardown.
+          }
+        }
       }
     };
 

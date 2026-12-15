@@ -355,10 +355,12 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
       policy: { mode: 'EXPLICIT', requiredPpe: ['GLOVES', 'HARD_HAT'] },
     });
 
-    // Vietnamese parity on policy scope, readiness guidance, save receipt, and collapsed unsupported families (no worker/ACK/contract jargon)
+    // Vietnamese parity on policy scope, concise apply guidance (without tier badges), save receipt, and collapsed unsupported families (no worker/ACK/contract jargon)
     await i18n.changeLanguage('vi');
     await waitFor(() => {
-      expect(screen.getByTestId('ppe-readiness-guidance').textContent).toMatch(/Mũ, áo: cơ bản/);
+      const viGuidanceText = screen.getByTestId('ppe-readiness-guidance').textContent ?? '';
+      expect(viGuidanceText).toMatch(/Bản đã lưu chỉ áp dụng sau khi camera xác nhận/);
+      expect(viGuidanceText).not.toMatch(/Cơ bản|Thử nghiệm/i);
       const viUnsupported = screen.getByTestId('ppe-catalog-not-selectable');
       expect(viUnsupported.textContent).toMatch(/Chưa hỗ trợ xác nhận tuân thủ \(3 \/ 8\)/);
       expect(viUnsupported.textContent).toMatch(
@@ -367,11 +369,13 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
       expect(viUnsupported.textContent).not.toMatch(/hợp đồng|cứu sinh|ranh giới/i);
       const panelText = screen.getByTestId('camera-ppe-policy-panel').textContent ?? '';
       expect(panelText).toMatch(/Đã lưu phiên bản 5\. Xem riêng trạng thái áp dụng\./);
-      expect(panelText).not.toMatch(/\bworker\b|\bACK\b|máy AI/i);
+      expect(panelText).not.toMatch(
+        /\bworker\b|\bACK\b|máy AI|Cơ bản|Thử nghiệm|\bCore\b|\bExperimental\b/i,
+      );
     });
   });
 
-  it('gives Site Managers mobile monitoring navigation preserving selected site/camera, status labels in quick camera selector, and numbered workspace step cues', async () => {
+  it('gives Site Managers mobile monitoring navigation preserving selected site/camera, status labels in quick camera selector, and independent workspace tabs', async () => {
     const nowIso = new Date().toISOString();
     mockUseManagementClient.mockReturnValue({
       listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
@@ -437,24 +441,25 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
     expect(options[0]).toMatch(/North Gate Camera.*CAM-01.*Enabled/);
     expect(options[1]).toMatch(/South Yard Camera.*CAM-02.*Disabled/);
 
-    // Mobile monitoring nav exists for Site Manager on active camera and preserves exact siteId & cameraId
-    const mobileMonitorNav = screen.getByTestId('selected-camera-mobile-monitor-nav');
-    expect(mobileMonitorNav.className.split(/\s+/)).toContain('sm:hidden');
+    // Monitoring shortcuts remain visible at desktop and mobile widths for Site Manager on active camera and preserves exact siteId & cameraId
+    const monitorNav = screen.getByTestId('selected-camera-monitor-nav');
+    expect(monitorNav.className.split(/\s+/)).not.toContain('sm:hidden');
     expect(
-      within(mobileMonitorNav)
+      within(monitorNav)
         .getByRole('link', { name: /PPE monitoring/i })
         .getAttribute('href'),
     ).toBe(`/ppe?siteId=${SITE_ID}&cameraId=${CAM_ACTIVE_ID}`);
     expect(
-      within(mobileMonitorNav)
+      within(monitorNav)
         .getByRole('link', { name: /Zone monitoring/i })
         .getAttribute('href'),
     ).toBe(`/zones?siteId=${SITE_ID}&cameraId=${CAM_ACTIVE_ID}`);
 
-    // Workspace task tabs show sequential step numbers inside visual badges
+    // Workspace tasks are independent destinations
     const tabsGroup = screen.getByTestId('camera-setup-task-tabs');
     const stepBadges = tabsGroup.querySelectorAll('[data-testid^="camera-workspace-step-"]');
-    expect(stepBadges.length).toBeGreaterThanOrEqual(2);
+    expect(stepBadges).toHaveLength(0);
+    expect(within(tabsGroup).getAllByRole('button').length).toBeGreaterThanOrEqual(2);
   });
 
   it('unblocks P0-3 fresh-site INACTIVE cameras: shows AI-host prerequisites and allows connection probe prep with explicit Disabled badge while blocking live apply/resume', async () => {

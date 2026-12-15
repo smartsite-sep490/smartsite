@@ -16,3 +16,20 @@ it('reads own face status with the selected Site and no Worker or biometric payl
   expect(new Headers(init.headers).get('Authorization')).toBe('Bearer synthetic-token');
   expect(init.body).toBeUndefined();
 });
+
+it('sends only the Worker-selected Safety Face purposes during personal confirmation', async () => {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 'session-one' })));
+  vi.stubGlobal('fetch', fetchMock);
+  const client = new SmartSiteManagementClient('https://api.example.test');
+  await Reflect.apply(client.confirmWorkerFaceConsent, client, [
+    'session-one',
+    'a'.repeat(64),
+    ['SAFETY_MF05'],
+  ]);
+  const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  expect(JSON.parse(init.body as string)).toEqual({
+    consentToken: 'a'.repeat(64),
+    workerConfirmed: true,
+    safetyPurposes: ['SAFETY_MF05'],
+  });
+});

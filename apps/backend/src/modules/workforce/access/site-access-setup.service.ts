@@ -5,7 +5,8 @@ import {
 import { PublicHttpException } from '../../../common/http/public-http-exception.js';
 import { Injectable } from '@nestjs/common';
 import { IsISO8601, IsUUID, IsString, MaxLength, Matches } from 'class-validator';
-import { DataSource, In, type EntityManager } from 'typeorm';
+import { DataSource, In, IsNull, type EntityManager } from 'typeorm';
+import { databaseErrorCode } from '../../../common/database-errors.js';
 import type { AccessSetupResponse } from '@smartsite/contracts';
 import {
   command,
@@ -25,6 +26,8 @@ import {
   WorkerSiteZoneAssignmentEntity,
   ZoneEntity,
   UserRole,
+  FaceProfileEntity,
+  FaceProfileStatus,
 } from '../../../database/entities/index.js';
 import type { WorkforceActor } from '../directory/contractor-operations.service.js';
 import { requireSiteRole } from './qr-access.service.js';
@@ -133,6 +136,25 @@ export class SiteAccessSetupService {
     const scopedWorkers = siteManager
       ? workers
       : workers.filter((w) => participations.some((p) => p.contractorId === w.contractorId));
+    const enrolledWorkers = new Set<string>();
+    const activeWorkerIds = scopedWorkers.filter((w) => w.isActive).map((w) => w.id);
+    if (activeWorkerIds.length) {
+      try {
+        const profiles = await this.source.getRepository(FaceProfileEntity).find({
+          select: { workerId: true },
+          where: {
+            workerId: In(activeWorkerIds),
+            status: FaceProfileStatus.ACTIVE,
+            revokedAt: IsNull(),
+            deletedAt: IsNull(),
+          },
+        });
+        for (const profile of profiles) enrolledWorkers.add(profile.workerId);
+      } catch (error) {
+        // Older database profiles have no Face tables; they cannot claim enrollment.
+        if (!['42P01', '42703'].includes(databaseErrorCode(error) ?? '')) throw error;
+      }
+    }
     const assignments = (
       await this.source.getRepository(WorkerSiteZoneAssignmentEntity).findBy({ siteId })
     ).filter((a) => scopedWorkers.some((w) => w.id === a.workerId));
@@ -165,6 +187,7 @@ export class SiteAccessSetupService {
         id: w.id,
         name: w.displayName,
         contractorId: w.contractorId,
+        faceRegistered: enrolledWorkers.has(w.id),
       })),
       zones: (await this.source.getRepository(ZoneEntity).findBy({ siteId })).map((z) => ({
         id: z.id,

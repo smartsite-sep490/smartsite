@@ -1,3 +1,7 @@
+import { buildMigrationOptions } from '../../src/database/typeorm.migration-profile.js';
+import { resolveTestDatabaseUrl } from '../support/test-environment.js';
+import { MaskPolicyStorage1795046400017 } from '../../src/database/migrations/1795046400017-MaskPolicyStorage.js';
+import type { CameraPolicyConfigurationBundleV21 } from '@smartsite/contracts/camera-policy-configuration-bundle-v21';
 import 'reflect-metadata';
 import type { PhysicalSourceAssignment } from '../../src/modules/cameras/camera-worker-generations.js';
 import assert from 'node:assert/strict';
@@ -35,15 +39,22 @@ import { TrackedPpeInboxProjection } from '../../src/modules/safety/alerts/track
 import { createLoggerParams } from '../../src/observability/logger.js';
 import { createTestConfig } from '../support/config.js';
 import { createIsolatedTestDatabase } from '../support/isolated-test-database.js';
-import { resolveTestDatabaseUrl } from '../support/test-environment.js';
 import { seedTrackedFrameFixture } from '../support/tracked-frame-fixture.js';
 
 test('source resume coordinates an accepted configuration without replacing source/view', async (t) => {
   const owned = createIsolatedTestDatabase(),
     db = owned.dataSource;
+  db.setOptions(
+    buildMigrationOptions(
+      { DATABASE_URL: resolveTestDatabaseUrl() },
+      { profile: 'tracked-v17-identification-ppe', schema: db.driver.schema!, runtime: true },
+    ),
+  );
   try {
     await owned.initialize();
-    await db.transaction((tx) => new CameraPpePolicyStorage1795046400010().up(tx.queryRunner!));
+    await db.transaction(async (tx) => {
+      await new MaskPolicyStorage1795046400017().up(tx.queryRunner!);
+    });
     async function setup(
       mode:
         | 'success'
@@ -54,12 +65,15 @@ test('source resume coordinates an accepted configuration without replacing sour
         | 'legacy404'
         | 'gate'
         | 'ownerMismatch'
-        | 'scope404' = 'success',
+        | 'scope404'
+        | 'guardStopped' = 'success',
       assignment?: PhysicalSourceAssignment,
       allowCamera = true,
       prepareRunning = false,
       generationLeaseMs = 120000,
       knownRunning = false,
+      wireVersion: '2.0.0' | '2.1.0' = '2.0.0',
+      physicalRecovery = false,
     ) {
       const f = await seedTrackedFrameFixture(
         db,
@@ -68,7 +82,7 @@ test('source resume coordinates an accepted configuration without replacing sour
         undefined,
         generationLeaseMs,
       );
-      await issueV2PolicyFixture(db, f);
+      await issueV2PolicyFixture(db, f, wireVersion);
       let permitted = true;
       const calls: string[] = [];
       let activeCommand: string | undefined;
@@ -83,6 +97,8 @@ test('source resume coordinates an accepted configuration without replacing sour
         NODE_ENV: 'test',
         SMARTSITE_AI_SERVICE_TOKEN: 'synthetic-service-token',
         SMARTSITE_AI_SOURCE_APPLY_ENABLED: true,
+        SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED: physicalRecovery,
+        AI_TRACKED_FRAME_RUNTIME_ENABLED: physicalRecovery,
         AI_CONFIGURATION_CAMERA_IDS: allowCamera ? [f.cameraId] : [],
         SMARTSITE_AI_SOURCE_HOSTS: JSON.stringify([
           {
@@ -140,9 +156,24 @@ test('source resume coordinates an accepted configuration without replacing sour
             browserCameraSupported: false,
             applySupported: true,
             configurationResumeSupported: mode !== 'unsupported',
+            ...(physicalRecovery ? { runtimeStatusSupported: true } : {}),
             sourceRevision: 4,
           });
         const body = JSON.parse(String(init?.body));
+        if (path.endsWith('/runtime-status')) {
+          assert.deepEqual(body.generationBinding, activeBinding);
+          assert.equal(body.expectedRevision, 4);
+          assert.equal(new Headers(init?.headers).get('X-SmartSite-Camera-Id'), f.cameraId);
+          return Response.json({
+            schemaVersion: '1.0.0',
+            sourceRevision: 4,
+            generationBinding: activeBinding,
+            state: 'EXITED',
+            admissionConfigured: true,
+            resourcesReady: true,
+            resourceReason: 'READY',
+          });
+        }
         if (path.endsWith('/resume-status')) {
           if (knownRunning)
             return Response.json({
@@ -173,6 +204,9 @@ test('source resume coordinates an accepted configuration without replacing sour
           return Response.json(completed.get(body.commandId));
         }
         if (path.endsWith('/prepare-resume')) {
+          if (physicalRecovery) assert.equal(body.expectedRuntimeState, 'EXITED');
+          if (mode === 'guardStopped')
+            return Response.json({ code: 'SOURCE_RUNTIME_CHANGED' }, { status: 409 });
           assert.deepEqual(body.generationBinding, activeBinding);
           preparedBinding = { ...activeBinding };
           assert.deepEqual(body.configuration, {
@@ -236,6 +270,105 @@ test('source resume coordinates an accepted configuration without replacing sour
         service: new CameraSourceService(config, auth, cameras, fetcher, db),
       };
     }
+    await t.test(
+      'request-driven owned-exit recovery uses exact status pins and guarded fresh generation',
+      async () => {
+        const assignment: PhysicalSourceAssignment = {
+          hostId: 'edge',
+          sourceKind: 'LIVE',
+          sourceRevision: 4,
+          probeReceiptId: randomUUID(),
+          activationCommandId: randomUUID(),
+        };
+        const f = await setup('success', assignment, false, false, 120000, false, '2.1.0', true);
+        const candidate = await f.service.physicalRuntimeCandidate(f.siteId, f.cameraId);
+        assert.equal(candidate?.status.state, 'EXITED');
+        assert.equal(candidate?.status.resourcesReady, true);
+        assert.equal(
+          candidate?.status.generationBinding.workerGenerationId,
+          f.generation.workerGenerationId,
+        );
+        assert.equal(await f.service.physicalRuntimeCandidate(randomUUID(), f.cameraId), null);
+        assert.equal(f.calls.filter((value) => value === 'runtime-status').length, 1);
+        const source = {
+          cameraId: f.cameraId,
+          generationId: f.generation.workerGenerationId,
+          streamSessionId: f.generation.streamSessionId,
+        };
+        await assert.rejects(f.service.resumeAfterRuntimeExit(source, async () => false));
+        assert.equal(f.calls.filter((value) => value === 'prepare-resume').length, 0);
+        const resumed = await f.service.resumeAfterRuntimeExit(source, async () => true);
+        assert.notEqual(resumed.currentGenerationId, f.generation.workerGenerationId);
+        assert.equal(f.calls.filter((value) => value === 'prepare-resume').length, 1);
+        assert.equal(f.calls.filter((value) => value === 'commit-resume').length, 1);
+        const rows = await db.query(
+          'SELECT id FROM camera_worker_generation WHERE camera_id=$1 AND is_current',
+          [f.cameraId],
+        );
+        assert.deepEqual(
+          rows.map((row: { id: string }) => row.id),
+          [resumed.currentGenerationId],
+        );
+        await db.query("UPDATE camera SET status='INACTIVE' WHERE id=$1", [f.cameraId]);
+        assert.equal(await f.service.physicalRuntimeCandidate(f.siteId, f.cameraId), null);
+      },
+    );
+
+    await t.test(
+      'manual stop racing before guarded preparation cannot issue a generation',
+      async () => {
+        const assignment: PhysicalSourceAssignment = {
+          hostId: 'edge',
+          sourceKind: 'LIVE',
+          sourceRevision: 4,
+          probeReceiptId: randomUUID(),
+          activationCommandId: randomUUID(),
+        };
+        const f = await setup(
+          'guardStopped',
+          assignment,
+          false,
+          false,
+          120000,
+          false,
+          '2.1.0',
+          true,
+        );
+        await assert.rejects(
+          f.service.resumeAfterRuntimeExit(
+            {
+              cameraId: f.cameraId,
+              generationId: f.generation.workerGenerationId,
+              streamSessionId: f.generation.streamSessionId,
+            },
+            async () => true,
+          ),
+          (error) => error instanceof PublicHttpException && error.getStatus() === 409,
+        );
+        assert.equal(f.calls.filter((value) => value === 'prepare-resume').length, 1);
+        assert.equal(f.calls.filter((value) => value === 'commit-resume').length, 0);
+        const rows = await db.query(
+          'SELECT id FROM camera_worker_generation WHERE camera_id=$1 AND is_current',
+          [f.cameraId],
+        );
+        assert.deepEqual(
+          rows.map((row: { id: string }) => row.id),
+          [f.generation.workerGenerationId],
+        );
+      },
+    );
+
+    await t.test('resume accepts retained policy v2.1', async () => {
+      const f = await setup('success', undefined, true, false, 120000, false, '2.1.0');
+      const result = await f.service.resume(
+        'synthetic-user-token',
+        f.siteId,
+        f.cameraId,
+        'edge',
+        f.command,
+      );
+      assert.equal(result.state, 'STARTED');
+    });
     await t.test(
       'expired current owner is renewed after stopped proof without replacing view',
       async () => {
@@ -1308,6 +1441,7 @@ test('resumeAfterSourceGap transitions active heads/pending via canonical renewa
 async function issueV2PolicyFixture(
   db: DataSource,
   fixture: Awaited<ReturnType<typeof seedTrackedFrameFixture>>,
+  wireVersion: '2.0.0' | '2.1.0' = '2.0.0',
 ) {
   const base = await db.transaction((tx) =>
     readHistoricalIssuedCameraBundleInTransaction(tx, {
@@ -1318,8 +1452,11 @@ async function issueV2PolicyFixture(
   );
   if (!base || base.schemaVersion !== '1.0.0') throw new Error('Legacy fixture missing');
   const nextVersion = base.configurationVersion + 1;
-  const content: Omit<CameraPolicyConfigurationBundle, 'bundleSha256'> = {
-    schemaVersion: '2.0.0',
+  const content: Omit<
+    CameraPolicyConfigurationBundle | CameraPolicyConfigurationBundleV21,
+    'bundleSha256'
+  > = {
+    schemaVersion: wireVersion,
     cameraId: fixture.cameraId,
     cameraExternalId: fixture.cameraId,
     configurationVersion: nextVersion,
@@ -1336,10 +1473,10 @@ async function issueV2PolicyFixture(
       ppePolicy: { mode: 'EXPLICIT', requiredPpe: ['HARD_HAT'] },
     })),
   };
-  const bundle: CameraPolicyConfigurationBundle = {
+  const bundle = {
     ...content,
     bundleSha256: computeCanonicalPayloadHash(content),
-  };
+  } as CameraPolicyConfigurationBundle | CameraPolicyConfigurationBundleV21;
   await db.transaction(async (tx) => {
     await tx.query('SELECT id FROM camera WHERE id=$1 FOR UPDATE', [fixture.cameraId]);
     await tx.query('UPDATE camera SET configuration_version=$2 WHERE id=$1', [

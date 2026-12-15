@@ -261,6 +261,8 @@ export interface WorkerSiteZoneAssignmentResponse {
 export type FaceEnrollmentSessionStatus =
   'PENDING' | 'COLLECTING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
 
+export type SafetyFacePurpose = 'SAFETY_MF05' | 'SAFETY_MF06';
+
 export interface FaceEnrollmentSessionResponse {
   consentToken?: string;
   consentedAt?: string | null;

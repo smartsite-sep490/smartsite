@@ -32,6 +32,7 @@ async function fixture(
     synthetic?: boolean;
     wrongBinding?: boolean;
     noAssessment?: boolean;
+    unknown?: boolean;
   } = {},
 ) {
   const f = await seedTrackedFrameFixture(db, ['HARD_HAT']);
@@ -133,7 +134,9 @@ async function fixture(
                   {
                     id: zoneId,
                     site_id: f.siteId,
-                    restriction_policy: 'PROHIBITED_FOR_ALL',
+                    restriction_policy: options.unknown
+                      ? 'AUTHORIZATION_REQUIRED'
+                      : 'PROHIBITED_FOR_ALL',
                     required_ppe: [],
                     configuration_locked: true,
                   },
@@ -151,8 +154,8 @@ async function fixture(
         siteId: f.siteId,
         bindingHash,
         evaluatorVersion: '1.0.0',
-        outcome: 'DENIED',
-        reasonCode: 'POLICY_PROHIBITED',
+        outcome: options.unknown ? 'UNAVAILABLE' : 'DENIED',
+        reasonCode: options.unknown ? 'IDENTITY_UNAVAILABLE' : 'POLICY_PROHIBITED',
         provenance: options.synthetic ? 'SYNTHETIC_TEST' : 'TRUSTED_SERVICE',
         workerId: null,
         profileRevision: null,
@@ -178,7 +181,7 @@ async function fixture(
     payloadHash,
     personIndex: 0,
     zoneId,
-    subtype: 'ZONE_ENTRY_PROHIBITED',
+    subtype: options.unknown ? 'ZONE_ENTRY_AUTHORIZATION_UNAVAILABLE' : 'ZONE_ENTRY_PROHIBITED',
     bundle,
   };
 }
@@ -215,4 +218,20 @@ test('Zone evidence refuses missing, synthetic and mechanically mismatched asses
       rejected,
     );
   }
+});
+
+test('unidentified-person notice serves original PERSON and Zone evidence without inventing a denial', async () => {
+  const input = await fixture({ unknown: true });
+  assert.deepEqual(
+    await db.transaction('REPEATABLE READ', (manager) =>
+      readTrackedZoneFindingIndexes(db, manager, input),
+    ),
+    [1],
+  );
+  await assert.rejects(
+    db.transaction('REPEATABLE READ', (manager) =>
+      readTrackedZoneFindingIndexes(db, manager, { ...input, subtype: 'ZONE_ENTRY_UNAUTHORIZED' }),
+    ),
+    rejected,
+  );
 });

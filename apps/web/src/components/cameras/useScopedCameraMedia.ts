@@ -428,9 +428,11 @@ export function useScopedCameraMedia({
     let lastMatched: {
       sessionId: string;
       sequence: bigint;
+      matchedAt?: number;
       overlayStage?: CameraPresentationOverlay['overlayStage'];
     } | null = null;
     let matchedSessionId: string | null = null;
+    let recoverySequenceFloor: bigint | null = null;
 
     const clearOverlayState = () => {
       pendingTrackedFrame = null;
@@ -449,6 +451,7 @@ export function useScopedCameraMedia({
     const clearMatchedState = () => {
       retainedRawFrames = [];
       lastMatched = null;
+      recoverySequenceFloor = null;
       if (matchedTtlTimerRef.current) {
         clearTimeout(matchedTtlTimerRef.current);
         matchedTtlTimerRef.current = null;
@@ -465,6 +468,7 @@ export function useScopedCameraMedia({
         MAX_MATCHED_PRESENTATION_AGE_MS - (referenceTimeMs - capturedMs),
       );
       if (remainingMatchedTtlMs <= 0) {
+        recoverySequenceFloor = retainedRawFrames.at(-1)?.sequence ?? null;
         setCommittedState((prev) => {
           if (prev.scopeKey !== currentScopeKey || prev.matchedPresentation === null) return prev;
           return { ...prev, matchedPresentation: null };
@@ -476,6 +480,7 @@ export function useScopedCameraMedia({
           return;
         }
         matchedTtlTimerRef.current = null;
+        recoverySequenceFloor = retainedRawFrames.at(-1)?.sequence ?? null;
         setCommittedState((prev) => {
           if (prev.scopeKey !== currentScopeKey || prev.matchedPresentation === null) return prev;
           return { ...prev, matchedPresentation: null };
@@ -498,8 +503,15 @@ export function useScopedCameraMedia({
         },
       );
       if (!exactMatch) return undefined;
+      // Raw pixels resume after expiry; delayed analysis must not rewind that recovery.
+      if (recoverySequenceFloor !== null && exactMatch.sequence < recoverySequenceFloor)
+        return undefined;
+      recoverySequenceFloor = null;
       matchedSessionId = exactMatch.presentation.frame.sessionId;
       lastMatched = {
+        matchedAt: exactMatch.presentation.overlayMetadata.detections.length
+          ? currentTime
+          : undefined,
         sessionId: exactMatch.presentation.frame.sessionId,
         sequence: exactMatch.sequence,
         overlayStage: exactMatch.presentation.overlayMetadata.overlayStage,
@@ -653,6 +665,9 @@ export function useScopedCameraMedia({
             { expectedCameraExternalId: cameraExternalId, nowMs: currentTime },
           );
           const remainingTtlMs = Math.max(0, 2000 - ageMs);
+          if (recoverySequenceFloor !== null) {
+            recoverySequenceFloor = BigInt(frameToProcess.sequenceNumber);
+          }
           const matchedFromFrame =
             remainingTtlMs > 0
               ? resolveExactMatchForSession(frameToProcess.sessionId, currentTime)

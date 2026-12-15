@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -50,6 +50,7 @@ function manager(id: string, isActive = true, mustChangePassword = false): Accou
 
 function setup(
   sites = [{ id: 'site-a', code: 'A', name: 'Alpha', createdAt: new Date().toISOString() }],
+  configure: () => void = () => {},
 ) {
   vi.spyOn(SmartSiteManagementClient.prototype, 'listSites').mockResolvedValue({
     items: sites,
@@ -86,6 +87,7 @@ function setup(
     contractorPermissions: [],
     workerPermissions: [],
   });
+  configure();
   const cache = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -185,6 +187,7 @@ it('lets the assigned manager create a gate from the actual Site setup page', as
       return gate;
     });
   const { user, cache } = setup();
+  await user.click(await screen.findByRole('tab', { name: 'Gates' }));
   await screen.findByRole('heading', { name: 'Site gates' });
   expect(screen.queryByLabelText('Gate code')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Create gate' }));
@@ -225,9 +228,11 @@ it('reloads the gate catalog and clears the draft when the selected site changes
     { id: 'site-a', code: 'A', name: 'Alpha', createdAt: '2026-01-01T00:00:00Z' },
     { id: 'site-b', code: 'B', name: 'Beta', createdAt: '2026-01-01T00:00:00Z' },
   ]);
+  await user.click(await screen.findByRole('tab', { name: 'Gates' }));
   await user.click(await screen.findByRole('button', { name: 'Create gate' }));
   await user.type(screen.getByLabelText('Gate name'), 'UNSAVED');
-  await user.click(screen.getByRole('button', { name: /Beta/ }));
+  await user.click(screen.getByLabelText('Site'));
+  await user.click(screen.getByRole('option', { name: /Beta/ }));
   await waitFor(() =>
     expect(catalog).toHaveBeenLastCalledWith('manager-token', 'site-b', undefined),
   );
@@ -256,7 +261,8 @@ it('confirms and revokes the selected Site Manager, then allows a new assignment
       users.mockResolvedValue({ items: [], total: 0 });
     });
   const { user, cache } = setup();
-  await screen.findByText('old-manager (Ready to approve)');
+  await screen.findByText('old-manager', { exact: true });
+  expect(screen.getByText('Ready to approve')).toBeTruthy();
   await user.click(screen.getByRole('button', { name: 'Manage Site Managers' }));
   await user.click(screen.getByRole('button', { name: 'Revoke Site Manager' }));
   expect(revoke).not.toHaveBeenCalled();
@@ -286,7 +292,8 @@ it('renders a manager returned after the first account page', async () => {
       total: records.length,
     }));
   const { cache } = setup();
-  await screen.findByText('later-manager (Ready to approve)');
+  await screen.findByText('later-manager', { exact: true });
+  expect(screen.getByText('Ready to approve')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Add Contractor' })).toBeNull();
   expect(users).toHaveBeenCalledWith('admin-token', { offset: 100, limit: 100 });
   cache.clear();
@@ -303,7 +310,8 @@ it.each([
       total: 1,
     });
     const { cache, user } = setup();
-    await screen.findByText(`unavailable-manager (${status})`);
+    await screen.findByText('unavailable-manager', { exact: true });
+    expect(screen.getByText(status, { exact: true })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Manage Site Managers' }));
     expect(
       screen.getByRole('button', { name: '+ Create New Site Manager' }).hasAttribute('disabled'),
@@ -319,9 +327,7 @@ it('reports unavailable account data instead of claiming no manager is assigned'
   );
   const { cache } = setup();
   await screen.findByText('Account data unavailable');
-  expect(screen.getByRole('alert').textContent).toContain(
-    'Could not load complete site setup data',
-  );
+  expect(screen.getByRole('alert').textContent).toContain('Account data unavailable');
   expect(screen.getByRole('button', { name: 'Assign Site Manager' }).hasAttribute('disabled')).toBe(
     true,
   );
@@ -355,7 +361,204 @@ it('creates a manager scoped to the selected site and confirms the account is re
       roleAssignments: [{ role: 'SITE_MANAGER', siteId: 'site-a' }],
     }),
   );
-  await screen.findByText('new-manager (Ready to approve)');
+  await screen.findByText('new-manager', { exact: true });
+  expect(screen.getByText('Ready to approve')).toBeTruthy();
   expect(screen.getByText(/The account is ready to sign in/)).not.toBeNull();
+  cache.clear();
+});
+
+it('keeps site selection above five task tabs and mounts gates only in their tab', async () => {
+  session.user = manager('manager');
+  const { user, cache } = setup();
+  const tabs = await screen.findByRole('tablist', { name: 'Site setup tasks' });
+  expect(tabs.querySelectorAll('[role="tab"]')).toHaveLength(5);
+  expect(screen.getByRole('tab', { name: 'Contractors' }).getAttribute('aria-selected')).toBe(
+    'true',
+  );
+  expect(screen.getByLabelText('Site')).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: 'Site gates' })).toBeNull();
+  expect(SmartSiteManagementClient.prototype.listAllSiteGates).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('tab', { name: 'Gates' }));
+  expect(await screen.findByRole('heading', { name: 'Site gates' })).toBeTruthy();
+  await user.click(screen.getByRole('tab', { name: 'Representatives' }));
+  expect(screen.queryByRole('heading', { name: 'Site gates' })).toBeNull();
+  cache.clear();
+});
+
+it('joins participation by contractor ID and preserves participation IDs for scoped counts', async () => {
+  session.user = manager('manager');
+  const { user, cache } = setup(undefined, () => {
+    vi.mocked(SmartSiteManagementClient.prototype.listContractors).mockResolvedValue({
+      items: [
+        {
+          id: 'contractor-one',
+          siteId: 'site-a',
+          code: 'MP',
+          name: 'Minh Phat',
+          isActive: true,
+          createdAt: '',
+        },
+        {
+          id: 'contractor-two',
+          siteId: 'site-a',
+          code: 'AK',
+          name: 'An Khang',
+          isActive: true,
+          createdAt: '',
+        },
+      ],
+      total: 2,
+    });
+    vi.mocked(SmartSiteManagementClient.prototype.listSiteRepresentatives).mockResolvedValue({
+      items: [
+        {
+          ...manager('rep'),
+          displayName: 'Minh Anh',
+          roleAssignments: [{ role: 'CONTRACTOR_REPRESENTATIVE', siteId: 'site-a' }],
+        },
+      ],
+      total: 1,
+    });
+    vi.mocked(
+      SmartSiteManagementClient.prototype.listContractorRepresentativeAssignments,
+    ).mockResolvedValue({
+      items: [
+        {
+          id: 'link',
+          siteId: 'site-a',
+          contractorId: 'contractor-one',
+          userId: 'rep',
+          createdAt: '',
+        },
+      ],
+      total: 1,
+    });
+    vi.mocked(SmartSiteManagementClient.prototype.accessSetup).mockResolvedValue({
+      canReviewAssignments: true,
+      canGrantContractorZones: true,
+      canGrantWorkerZones: false,
+      participations: [
+        {
+          id: 'participation-two',
+          contractorId: 'contractor-two',
+          name: 'An Khang',
+          validFrom: '2000-01-01T00:00:00Z',
+          validUntil: '2001-01-01T00:00:00Z',
+        },
+        {
+          id: 'participation-one',
+          contractorId: 'contractor-one',
+          name: 'Minh Phat',
+          validFrom: '2000-01-01T00:00:00Z',
+          validUntil: null,
+        },
+      ],
+      zones: [],
+      workers: [],
+      assignments: [],
+      workerPermissions: [],
+      contractorPermissions: [
+        {
+          id: 'permission',
+          siteContractorId: 'participation-one',
+          zoneId: 'zone',
+          validFrom: '2000-01-01T00:00:00Z',
+          validUntil: '2099-01-01T00:00:00Z',
+          revokedAt: null,
+        },
+      ],
+    });
+  });
+  await screen.findByText('Minh Anh');
+  const row = within(screen.getByRole('rowheader', { name: /Minh Phat/ }).closest('tr')!);
+  expect(row.getByText('Active')).toBeTruthy();
+  expect(row.getByText(/1 zones/)).toBeTruthy();
+  expect(row.queryByText('Expired')).toBeNull();
+  const other = within(screen.getByRole('rowheader', { name: /An Khang/ }).closest('tr')!);
+  expect(other.getByText('Expired')).toBeTruthy();
+  expect(other.getByText('No representative assigned')).toBeTruthy();
+  await user.type(
+    screen.getByRole('searchbox', { name: 'Filter contractors...' }),
+    'nothing-matches',
+  );
+  expect(screen.getByText('No contractors match your search.')).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Clear search' }));
+  expect(screen.getByText('Minh Anh')).toBeTruthy();
+  cache.clear();
+});
+
+it('does not claim a participation status when that API fails and supports retry', async () => {
+  session.user = manager('manager');
+  const { user, cache } = setup(undefined, () => {
+    vi.mocked(SmartSiteManagementClient.prototype.listContractors).mockResolvedValue({
+      items: [
+        {
+          id: 'contractor',
+          siteId: 'site-a',
+          code: 'MP',
+          name: 'Minh Phat',
+          isActive: true,
+          createdAt: '',
+        },
+      ],
+      total: 1,
+    });
+    vi.mocked(SmartSiteManagementClient.prototype.accessSetup).mockRejectedValue(
+      new Error('offline'),
+    );
+  });
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(screen.getByText('Participation information is unavailable.')).toBeTruthy();
+  expect(screen.queryByText('Active', { exact: true })).toBeNull();
+  vi.mocked(SmartSiteManagementClient.prototype.accessSetup).mockResolvedValue({
+    canReviewAssignments: true,
+    canGrantContractorZones: true,
+    canGrantWorkerZones: false,
+    participations: [],
+    zones: [],
+    workers: [],
+    assignments: [],
+    contractorPermissions: [],
+    workerPermissions: [],
+  });
+  await user.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('No participation configured')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+  cache.clear();
+});
+
+it('keeps operational setup scoped to the selected site for a mixed Admin/Manager', async () => {
+  session.user = {
+    id: 'mixed',
+    roleAssignments: [
+      { role: 'ADMIN', siteId: null },
+      { role: 'SITE_MANAGER', siteId: 'site-b' },
+    ],
+  };
+  const { user, cache } = setup(
+    [
+      { id: 'site-a', code: 'A', name: 'Alpha', createdAt: '' },
+      { id: 'site-b', code: 'B', name: 'Beta', createdAt: '' },
+    ],
+    () => {
+      vi.spyOn(SmartSiteManagementClient.prototype, 'listUsers').mockResolvedValue({
+        items: [],
+        total: 0,
+      });
+    },
+  );
+  await screen.findByRole('heading', { name: 'Alpha' });
+  expect(screen.queryByRole('tablist')).toBeNull();
+  expect(SmartSiteManagementClient.prototype.listContractors).not.toHaveBeenCalled();
+  expect(SmartSiteManagementClient.prototype.accessSetup).not.toHaveBeenCalled();
+  await user.click(screen.getByLabelText('Site'));
+  await user.click(screen.getByRole('option', { name: /Beta/ }));
+  expect(await screen.findByRole('tablist')).toBeTruthy();
+  await waitFor(() =>
+    expect(SmartSiteManagementClient.prototype.accessSetup).toHaveBeenCalledWith(
+      'mixed-token',
+      'site-b',
+    ),
+  );
   cache.clear();
 });

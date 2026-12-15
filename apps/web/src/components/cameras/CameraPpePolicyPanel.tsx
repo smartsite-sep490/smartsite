@@ -37,7 +37,6 @@ import {
   PPE_FAMILY_LABEL_KEY,
   PPE_ITEM_LABEL_KEY,
   PPE_UNSUPPORTED_REASON_KEY,
-  isCoreBaselinePpeItem,
   registerCameraPpePolicyCopy,
   type CameraPpeCopyKey,
 } from './camera-ppe-policy-copy';
@@ -223,10 +222,7 @@ export function PolicyFields({
             className="flex flex-wrap gap-1.5 min-w-0"
           >
             {selectableCatalog.map(({ item }) => {
-              const isCore = isCoreBaselinePpeItem(item);
-              const itemBadgeId = `${fieldId}-badge-${item.toLowerCase()}`;
               const itemDescribedBy = [
-                itemBadgeId,
                 readinessGuidanceId,
                 isExplicitEmpty ? explicitErrorId : null,
               ]
@@ -235,7 +231,6 @@ export function PolicyFields({
               return (
                 <div
                   key={item}
-                  data-readiness-tier={isCore ? 'core' : 'experimental'}
                   className="inline-flex min-h-8 flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/40 px-2.5 py-1 min-w-0"
                 >
                   <label className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-slate-800 cursor-pointer">
@@ -256,24 +251,6 @@ export function PolicyFields({
                     />
                     <span>{t(PPE_ITEM_LABEL_KEY[item])}</span>
                   </label>
-                  <span
-                    id={itemBadgeId}
-                    className={`inline-flex items-center gap-1.5 text-xs font-medium ${
-                      isCore ? 'text-emerald-800' : 'text-slate-600'
-                    }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        isCore ? 'bg-emerald-600' : 'bg-teal-600'
-                      }`}
-                    />
-                    {t(
-                      isCore
-                        ? 'cameraPpe.readinessCoreBadge'
-                        : 'cameraPpe.readinessExperimentalBadge',
-                    )}
-                  </span>
                 </div>
               );
             })}

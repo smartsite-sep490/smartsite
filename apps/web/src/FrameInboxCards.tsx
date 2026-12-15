@@ -20,6 +20,8 @@ import './components/safety-episodes/tracked-episode-workspace-catalog';
 import { FrameMissingEvidenceNotice, FramePhoto, type FrameCase } from './FrameInboxMedia';
 import { FrameInboxSubjectRow } from './FrameInboxSubjectRow';
 import { SafetyInboxContext } from './components/safety-episodes/safety-inbox-context';
+import { FrameCachedFaceSuggestionsSummary } from './components/safety-episodes/TrackedFaceSuggestionBadge';
+import { collectCachedFrameFaceSuggestions } from './components/safety-episodes/tracked-face-suggestion-catalog';
 
 const FRAME_INBOX_SCOPE_KEY = 'frameInbox.scopeCountNote';
 
@@ -369,6 +371,10 @@ export function FrameInboxCards({
                       : 'unifiedInbox.matchingCount',
                     { count: frame.matchedAlertCount },
                   );
+            const cachedFrameSuggestions = collectCachedFrameFaceSuggestions(
+              frame.cases,
+              frame.siteId,
+            );
             const summaryAriaLabel = [
               frame.cameraName,
               frame.siteName,
@@ -391,6 +397,13 @@ export function FrameInboxCards({
                 : []),
               ...(unavailableZoneCount > 0
                 ? [tSafety('frameInbox.zoneUnavailableCount', { count: unavailableZoneCount })]
+                : []),
+              ...(cachedFrameSuggestions.length > 0
+                ? [
+                    `${tSafety('trackedFaceSuggestion.label')}: ${cachedFrameSuggestions
+                      .map((item) => `${item.worker.displayName} (${item.worker.externalId})`)
+                      .join(', ')} (${tSafety('trackedFaceSuggestion.unverifiedShort')})`,
+                  ]
                 : []),
               t(expanded ? 'frameInbox.hideBreakdown' : 'frameInbox.showBreakdown'),
             ].join(' · ');
@@ -518,6 +531,11 @@ export function FrameInboxCards({
                         >
                           {t('frameInbox.people', { count: frame.cases.length })}
                         </span>
+                        <FrameCachedFaceSuggestionsSummary
+                          cases={frame.cases}
+                          siteId={frame.siteId}
+                          testId="frame-summary-face-suggestions"
+                        />
                       </div>
 
                       {/* Col 4: Observations Needing Attention */}

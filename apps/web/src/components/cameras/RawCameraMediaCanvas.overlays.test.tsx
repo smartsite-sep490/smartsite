@@ -122,6 +122,170 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
   });
 
   it.each(['ppe', 'zone'] as const)(
+    'rejects stale exact %s boxes without hiding live video',
+    (mode) => {
+      const overlay = makeAlignedOverlay(mode);
+      const image = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
+      const draw = (sequenceNumber: string, capturedAt: string) => (
+        <RawCameraMediaCanvas
+          image={image}
+          frame={{ ...overlay, sequenceNumber, capturedAt, width: 640, height: 360 }}
+          alignedOverlay={{ ...overlay, overlayStage: 'TRACKED_ANALYSIS' }}
+          observationMode={mode}
+        />
+      );
+      const { rerender } = render(draw('43', overlay.capturedAt));
+      expect(ctx.drawImage).toHaveBeenCalled();
+      expect(ctx.strokeRect).not.toHaveBeenCalled();
+      rerender(draw('42', '2026-11-26T10:00:00.000001Z'));
+      expect(ctx.strokeRect).not.toHaveBeenCalled();
+      rerender(draw('42', overlay.capturedAt));
+      expect(ctx.strokeRect).toHaveBeenCalled();
+    },
+  );
+
+  it('shows only exact single-owner glove evidence without enabling all objects', () => {
+    const overlay = makeAlignedOverlay('ppe');
+    const person = {
+      ...overlay.detections[0]!,
+      ppeStatus: { ...overlay.detections[0]!.ppeStatus, GLOVES: 'PRESENT' as const },
+    };
+    const glove = {
+      classId: 5,
+      className: 'Gloves' as const,
+      confidence: 0.81,
+      boundingBox: {
+        x1: 0.31,
+        y1: 0.51,
+        x2: 0.35,
+        y2: 0.55,
+        coordinateSpace: 'NORMALIZED_0_1' as const,
+      },
+    };
+    const tracked: AlignedLiveOverlayPayload = {
+      ...overlay,
+      detections: [person],
+      overlayStage: 'TRACKED_ANALYSIS',
+      modelObjects: {
+        modelFamily: 'yolo11s',
+        experimental: true,
+        scope: 'OBJECT_DETECTION_ONLY',
+        artifactId: 'synthetic',
+        artifactSha256: 'a'.repeat(64),
+        detections: [
+          glove,
+          { ...glove, confidence: 0.78, boundingBox: { ...glove.boundingBox, x1: 0.8, x2: 0.85 } },
+        ],
+      },
+    };
+    const draw = (data: AlignedLiveOverlayPayload, all = false) => (
+      <RawCameraMediaCanvas
+        image={{ naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement}
+        frame={{ ...overlay, width: 640, height: 360 }}
+        showModelObjects={all}
+        alignedOverlay={data}
+        observationMode="ppe"
+      />
+    );
+    const { rerender } = render(draw(tracked));
+    expect(ctx.strokeRect.mock.calls.some(([x]) => x === 198)).toBe(true);
+    expect(ctx.strokeRect.mock.calls.some(([x]) => x === 512)).toBe(false);
+    const bare: AlignedLiveOverlayPayload = {
+      ...tracked,
+      modelObjects: {
+        ...tracked.modelObjects!,
+        detections: [{ ...glove, classId: 6, className: 'NO-Gloves' }],
+      },
+      detections: [
+        {
+          ...person,
+          ppeStatus: { ...person.ppeStatus, GLOVES: 'MISSING' },
+          confirmedMissingItems: ['GLOVES'],
+        },
+      ],
+    };
+    ctx.fillText.mockClear();
+    rerender(draw(bare));
+    expect(ctx.fillText.mock.calls.some(([label]) => label === 'Bare hand 81%')).toBe(true);
+    ctx.fillText.mockClear();
+    rerender(
+      draw({ ...bare, detections: [{ ...bare.detections[0]!, confirmedMissingItems: [] }] }),
+    );
+    expect(ctx.fillText.mock.calls.some(([label]) => label === 'Bare hand 81%')).toBe(false);
+    const eyes: AlignedLiveOverlayPayload = {
+      ...tracked,
+      modelObjects: {
+        ...tracked.modelObjects!,
+        detections: [
+          {
+            ...glove,
+            classId: 10,
+            className: 'NO-Goggles',
+            boundingBox: { ...glove.boundingBox, x1: 0.32, y1: 0.24, x2: 0.4, y2: 0.28 },
+          },
+        ],
+      },
+      detections: [
+        {
+          ...person,
+          ppeStatus: { ...person.ppeStatus, GOGGLES: 'MISSING' },
+          confirmedMissingItems: ['GOGGLES'],
+        },
+      ],
+    };
+    for (const invalid of [
+      { ...eyes, detections: [{ ...eyes.detections[0]!, confirmedMissingItems: [] }] },
+      { ...eyes, sequenceNumber: '43' },
+      { ...eyes, detections: [...eyes.detections, { ...person, trackId: 9 }] },
+    ]) {
+      rerender(draw(invalid));
+      expect(ctx.fillText.mock.calls.some(([label]) => label === 'Missing goggles 81%')).toBe(
+        false,
+      );
+    }
+    rerender(draw(eyes));
+    expect(ctx.fillText.mock.calls.some(([label]) => label === 'Missing goggles 81%')).toBe(true);
+    for (const [classId, className] of [
+      [11, 'Mask'],
+      [9, 'Goggles'],
+    ] as const) {
+      for (const detections of [[], [person]]) {
+        ctx.fillText.mockClear();
+        rerender(
+          draw(
+            {
+              ...tracked,
+              detections,
+              modelObjects: {
+                ...tracked.modelObjects!,
+                detections: [
+                  {
+                    ...glove,
+                    classId,
+                    className,
+                    boundingBox: { ...glove.boundingBox, y1: 0.26, y2: 0.65 },
+                  },
+                ],
+              },
+            },
+            true,
+          ),
+        );
+        expect(ctx.fillText.mock.calls.some(([label]) => label === className + ' 81%')).toBe(false);
+      }
+    }
+    for (const next of [
+      { ...tracked, detections: overlay.detections },
+      { ...tracked, sequenceNumber: '43' },
+      { ...tracked, syncPrecision: 'APPROXIMATE' as const },
+      { ...tracked, detections: [person, { ...person, trackId: 9 }] },
+    ]) {
+      ctx.strokeRect.mockClear();
+      rerender(draw(next));
+      expect(ctx.strokeRect.mock.calls.some(([x]) => x === 198)).toBe(false);
+    }
+  });
+  it.each(['ppe', 'zone'] as const)(
     'paints preliminary Person objects without track/violation labels in %s',
     (mode) => {
       const overlay = makeAlignedOverlay(mode);
@@ -178,6 +342,109 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
       expect(ctx.fillText).not.toHaveBeenCalled();
     },
   );
+
+  it('never paints raw PPE modelObjects (Mask, Goggles, Hardhat, Safety Vest) in Zone PRELIMINARY_OBJECT_PREVIEW even if showModelObjects is true, while preserving Person boxes and same-frame zone polygons', () => {
+    const overlay = makeAlignedOverlay('zone');
+    render(
+      <RawCameraMediaCanvas
+        image={{ naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement}
+        frame={{ ...overlay, width: 640, height: 480 }}
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={{
+          ...overlay,
+          width: 640,
+          height: 480,
+          overlayStage: 'PRELIMINARY_OBJECT_PREVIEW',
+          modelObjects: {
+            modelFamily: 'yolo11s',
+            experimental: true,
+            scope: 'OBJECT_DETECTION_ONLY',
+            artifactId: 'person-anchored-ppe',
+            artifactSha256: 'b'.repeat(64),
+            detections: [
+              {
+                classId: 0,
+                className: 'Person',
+                confidence: 0.92,
+                boundingBox: {
+                  x1: 0.4,
+                  y1: 0.1,
+                  x2: 0.85,
+                  y2: 0.95,
+                  coordinateSpace: 'NORMALIZED_0_1',
+                },
+              },
+              {
+                classId: 1,
+                className: 'Hardhat',
+                confidence: 0.9,
+                boundingBox: {
+                  x1: 0.5,
+                  y1: 0.1,
+                  x2: 0.7,
+                  y2: 0.25,
+                  coordinateSpace: 'NORMALIZED_0_1',
+                },
+              },
+              {
+                classId: 3,
+                className: 'Safety Vest',
+                confidence: 0.85,
+                boundingBox: {
+                  x1: 0.45,
+                  y1: 0.4,
+                  x2: 0.8,
+                  y2: 0.8,
+                  coordinateSpace: 'NORMALIZED_0_1',
+                },
+              },
+              {
+                classId: 9,
+                className: 'Goggles',
+                confidence: 0.34,
+                boundingBox: {
+                  x1: 0.52,
+                  y1: 0.22,
+                  x2: 0.68,
+                  y2: 0.3,
+                  coordinateSpace: 'NORMALIZED_0_1',
+                },
+              },
+              {
+                classId: 11,
+                className: 'Mask',
+                confidence: 0.81,
+                boundingBox: {
+                  x1: 0.48,
+                  y1: 0.2,
+                  x2: 0.74,
+                  y2: 0.65,
+                  coordinateSpace: 'NORMALIZED_0_1',
+                },
+              },
+            ],
+          },
+        }}
+        observationMode="zone"
+        showModelObjects
+      />,
+    );
+    const painted = ctx.fillText.mock.calls.map(([label]) => String(label));
+    expect(painted).toContain('Person 92%');
+    expect(
+      painted.some((label) =>
+        /Mask|Goggles|Hardhat|Safety Vest|Gloves|Boots|Harness|Hook|Khẩu trang|Kính|Mũ|Áo/i.test(
+          label,
+        ),
+      ),
+    ).toBe(false);
+    // Same-frame zone polygon preserved
+    expect(ctx.stroke).toHaveBeenCalledTimes(1);
+    const srText =
+      screen.getByRole('list', { name: 'Current frame observations' }).textContent ?? '';
+    expect(srText).toContain('Person (92%)');
+    expect(srText).not.toMatch(/Mask|Goggles|Hardhat|Safety Vest/i);
+  });
 
   it('paints exact/approximate PPE boxes on smooth 640x360 video, then keeps static validated zone geometry when moving boxes drop for >250ms lag', () => {
     const frame1Image = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
@@ -390,6 +657,19 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
 
     const overlayWithObjects: AlignedLiveOverlayPayload = {
       ...makeAlignedOverlay('ppe', 'EXACT'),
+      overlayStage: 'TRACKED_ANALYSIS',
+      detections: [
+        {
+          ...makeAlignedOverlay('ppe').detections[0]!,
+          boundingBox: { x1: 0.2, y1: 0.1, x2: 0.55, y2: 0.8 },
+          ppeStatus: {
+            HARD_HAT: 'MISSING',
+            SAFETY_VEST: 'PRESENT',
+
+            GOGGLES: 'PRESENT',
+          },
+        },
+      ],
       modelObjects: all15ModelObjects,
     };
 

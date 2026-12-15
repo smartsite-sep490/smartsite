@@ -15,7 +15,7 @@ const grantSchema = z.strictObject({
   ...receiptFields,
   profileId: z.uuid(),
   profileRevision: z.uuid(),
-  purpose: z.literal('SAFETY_MF06'),
+  purpose: z.enum(['SAFETY_MF05', 'SAFETY_MF06']),
   consentVersion: z.string().trim().min(1).max(64),
 });
 const revocationSchema = z.strictObject({ ...receiptFields, consentId: z.uuid() });

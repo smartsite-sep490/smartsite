@@ -27,6 +27,16 @@ access. Web enables automatic testing only when the Backend advertises
 `automaticRtspProbeSupported` on an available host. An older Backend retains the
 existing explicit-source test flow.
 
+Automatic testing rejects malformed URLs and unpaired credentials before host
+I/O. A valid RTSP target outside one host's network policy, or that host's source
+test timeout, can fall through to another approved host within the same deadline.
+Only the exact bounded `SOURCE_NOT_ALLOWED` and `SOURCE_TEST_TIMEOUT` probe errors
+qualify; unrelated malformed responses, host authentication errors and ownership
+conflicts stop the attempt. User/Site authorization remains mandatory. Failed
+probes create no source activation or reusable apply receipt; only the successful
+host's receipt and revision can be applied. Manual host probes preserve their
+existing public status codes.
+
 The workspace separates a host webcam/USB device, an IP camera with RTSP and
 separate credentials, an approved recorded video (REPLAY), and this browser's
 camera. Browser capture requires Backend `BROWSER_CAMERA_UPLINK_ENABLED=true` and

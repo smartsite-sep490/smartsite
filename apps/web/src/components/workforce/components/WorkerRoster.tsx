@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import type { SmartSiteManagementClient, WorkerResponse } from '@smartsite/api-client';
 import { translate as tr } from '../../../i18n';
 import { WorkerEnrollmentView } from '../../access/enrollment/WorkerEnrollmentView';
+import { WorkerFaceZoneStatusCard } from '../../access/permissions/WorkerFaceZoneStatusCard';
 import { SmartNativeSelect } from '../../ui/SmartNativeSelect';
 import { loadAllPages } from '../load-all-pages';
 import { DocumentRequestError, documentButton, documentField } from './DocumentAttachmentInput';
@@ -216,15 +217,28 @@ export function WorkerRoster(p: {
               </>
             )}
             {section === 'face' && (
-              <WorkerEnrollmentView
-                key={active.id}
-                apiUrl={p.apiUrl}
-                token={p.token}
-                siteId={p.siteId}
-                sessionScope={p.scope}
-                canManageAccounts={false}
-                worker={active}
-              />
+              <div className="space-y-4">
+                <WorkerFaceZoneStatusCard
+                  key={`${active.id}:zone-status`}
+                  apiUrl={p.apiUrl}
+                  token={p.token}
+                  siteId={p.siteId}
+                  sessionScope={p.scope}
+                  workerId={active.id}
+                  workerName={active.displayName}
+                  mode="enrollment"
+                  canReadFaceProfile={active.isActive && active.contractorId !== null}
+                />
+                <WorkerEnrollmentView
+                  key={active.id}
+                  apiUrl={p.apiUrl}
+                  token={p.token}
+                  siteId={p.siteId}
+                  sessionScope={p.scope}
+                  canManageAccounts={false}
+                  worker={active}
+                />
+              </div>
             )}
           </div>
         )}

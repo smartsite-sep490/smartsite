@@ -60,6 +60,12 @@ test('MF06 worker requires all four trusted cutover release fields when enabled,
   assert.equal(enabledWithoutIdentity.MF06_FACE_MODEL_VERSION, undefined);
   assert.equal(enabledWithoutIdentity.SMARTSITE_AI_IDENTITY_URL, undefined);
   assert.equal(enabledWithoutIdentity.MF06_ENQUEUE_ENABLED, false);
+  const automaticSuggestions = validateEnvironment({
+    ...validWorkerEnv,
+    SMARTSITE_AI_IDENTITY_URL: 'https://identity.example.invalid',
+    SMARTSITE_AI_IDENTITY_MODEL_VERSION: 'synthetic-v1',
+  });
+  assert.equal(automaticSuggestions.MF06_FACE_MODEL_VERSION, undefined);
 
   const evidenceRoot = path.resolve('runtime', 'evidence');
   const enabledWithIdentity = validateEnvironment({
@@ -72,21 +78,36 @@ test('MF06 worker requires all four trusted cutover release fields when enabled,
   assert.equal(enabledWithIdentity.EVIDENCE_LOCAL_ROOT, evidenceRoot);
   assert.equal(enabledWithIdentity.MF06_FACE_MODEL_VERSION, 'arcface-r100-v1');
 
+  const enabledWithObjectStorageIdentity = validateEnvironment({
+    ...validWorkerEnv,
+    SMARTSITE_AI_IDENTITY_URL: 'https://identity.example.invalid',
+    AI_EVIDENCE_OBJECT_STORAGE_ENABLED: 'true',
+    MF06_FACE_MODEL_VERSION: 'arcface-r100-v1',
+  });
+  assert.equal(enabledWithObjectStorageIdentity.AI_EVIDENCE_OBJECT_STORAGE_ENABLED, true);
+  assert.equal(enabledWithObjectStorageIdentity.EVIDENCE_LOCAL_ROOT, undefined);
+  assert.equal(enabledWithObjectStorageIdentity.MF06_FACE_MODEL_VERSION, 'arcface-r100-v1');
+
+  const automaticSuggestionsWithObjectStorage = validateEnvironment({
+    ...validWorkerEnv,
+    SMARTSITE_AI_IDENTITY_URL: 'https://identity.example.invalid',
+    SMARTSITE_AI_IDENTITY_MODEL_VERSION: 'synthetic-v1',
+    AI_EVIDENCE_OBJECT_STORAGE_ENABLED: 'true',
+  });
+  assert.equal(automaticSuggestionsWithObjectStorage.MF06_FACE_MODEL_VERSION, undefined);
+
   assert.throws(
     () =>
       validateEnvironment({
         ...validWorkerEnv,
-        SMARTSITE_AI_IDENTITY_URL: 'http://127.0.0.1:8000',
+        SMARTSITE_AI_IDENTITY_URL: 'https://identity.example.invalid',
+        MF06_FACE_MODEL_VERSION: 'arcface-r100-v1',
       }),
     (error: unknown) => {
       assert.ok(error instanceof EnvironmentValidationError);
       assert.match(
         error.message,
         /EVIDENCE_LOCAL_ROOT must be explicitly set when MF06 worker face identity is configured/,
-      );
-      assert.match(
-        error.message,
-        /MF06_FACE_MODEL_VERSION must be explicitly set when MF06 worker face identity is configured/,
       );
       return true;
     },
@@ -144,6 +165,31 @@ test('MF06 worker requires all four trusted cutover release fields when enabled,
       new RegExp(`${missingField} must be explicitly set when MF06 worker is enabled`),
     );
   }
+});
+
+test('MF06 worker accepts a preconfigured enrollment URL without enabling MF06 face identity', () => {
+  const config = validateEnvironment({
+    NODE_ENV: 'production',
+    DATABASE_URL: 'postgresql://demo:demo@db.example.invalid:5432/smartsite?sslmode=require',
+    CORS_ORIGINS: 'https://web.example.invalid',
+    AUTH_JWT_SECRET: 'a'.repeat(64),
+    SMARTSITE_AI_SERVICE_TOKEN: 'b'.repeat(64),
+    MF06_WORKER_ENABLED: 'true',
+    MF06_CUTOVER_MANIFEST_PATH: path.resolve('releases', 'mf06-cutover-manifest.json'),
+    MF06_CUTOVER_MANIFEST_SHA256: 'c'.repeat(64),
+    MF06_CUTOVER_RELEASE_ROOT: path.resolve('releases', 'current'),
+    MF06_CUTOVER_RELEASE_COMMIT: 'd'.repeat(40),
+    SMARTSITE_AI_IDENTITY_URL: 'https://identity.example.invalid',
+    STORAGE_PROVIDER: 'R2',
+    R2_ENDPOINT: 'https://synthetic.r2.cloudflarestorage.com',
+    R2_BUCKET: 'synthetic-test',
+    R2_ACCESS_KEY_ID: 'synthetic-access-key',
+    R2_SECRET_ACCESS_KEY: 'synthetic-secret-key',
+  });
+  assert.equal(config.MF06_WORKER_ENABLED, true);
+  assert.equal(config.SMARTSITE_AI_IDENTITY_URL, 'https://identity.example.invalid');
+  assert.equal(config.MF06_FACE_MODEL_VERSION, undefined);
+  assert.equal(config.EVIDENCE_LOCAL_ROOT, undefined);
 });
 
 test('MF06 worker rejects invalid secret-bearing SMARTSITE_AI_IDENTITY_URL with EnvironmentValidationError and never retains raw .input or .cause', () => {

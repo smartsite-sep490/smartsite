@@ -112,10 +112,11 @@ describe('Camera Setup Queue 1 approved missing UI regressions', () => {
     );
 
     const emptyBox = await screen.findByTestId('camera-setup-empty-catalog');
-    const zoneStepBtn = within(emptyBox).getByRole('button', { name: 'Step 1 · Set up Zone PPE' });
+    const zoneStepBtn = within(emptyBox).getByRole('button', { name: 'Set up Zone PPE' });
     const regStepBtn = within(emptyBox).getByRole('button', {
-      name: 'Step 2 · Register camera',
+      name: 'Register camera',
     });
+    expect(within(emptyBox).getAllByRole('button')[0]).toBe(regStepBtn);
     fireEvent.click(zoneStepBtn);
     expect(open).toHaveBeenCalledWith('zones', undefined, zoneStepBtn);
     fireEvent.click(regStepBtn);
@@ -801,13 +802,12 @@ describe('Camera Setup Queue 1 approved missing UI regressions', () => {
         </QueryClientProvider>,
       );
 
-      const getRefBtn = await screen.findByRole('button', { name: 'Get configuration image' });
-      await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
-      fireEvent.click(getRefBtn);
-
-      const startDrawBtn = await screen.findByRole('button', { name: 'Start Drawing Region' });
-      await waitFor(() => expect((startDrawBtn as HTMLButtonElement).disabled).toBe(false));
-      fireEvent.click(startDrawBtn);
+      const draw = await screen.findByRole('button', { name: 'Get image and draw region' });
+      await waitFor(() => expect((draw as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(draw);
+      await waitFor(() =>
+        expect(mockClient.getCameraConfigurationReference).toHaveBeenCalledTimes(1),
+      );
 
       const xInput = await screen.findByLabelText('Point X (0–1)');
       const yInput = screen.getByLabelText('Point Y (0–1)');

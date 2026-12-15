@@ -19,6 +19,9 @@ export const FOUR_SOURCE_WALL_EN_CATALOG = {
   'ppe.viewport.applyingTitle': 'Applying Demo Region...',
   'ppe.wall.awaitingSnapshot': 'Awaiting fresh camera snapshot...',
   'ppe.wall.connectingSnapshot': 'Connecting ({cadence} snapshot)...',
+  'ppe.wall.bothUnavailable': 'Live video and AI snapshot unavailable',
+  'ppe.wall.bothUnavailableHelp':
+    'Retry the video. For a browser camera, keep the sharing tab open. For RTSP, check the source and applied configuration in Camera setup.',
   'ppe.wall.snapshotUnavailable': 'Snapshot Unavailable',
   'ppe.wall.noActiveSnapshot': 'No active camera snapshot available.',
   'ppe.viewport.snapshotCooldown429': 'Automatic retry resumes after server cooldown.',
@@ -56,6 +59,9 @@ export const FOUR_SOURCE_WALL_VI_CATALOG: Record<FourSourceWallTranslationKey, s
   'ppe.viewport.applyingTitle': 'Đang áp dụng vùng quan sát demo...',
   'ppe.wall.awaitingSnapshot': 'Đang chờ ảnh chụp camera mới...',
   'ppe.wall.connectingSnapshot': 'Đang kết nối (ảnh chụp {cadence})...',
+  'ppe.wall.bothUnavailable': 'Chưa có video trực tiếp và ảnh AI',
+  'ppe.wall.bothUnavailableHelp':
+    'Thử kết nối lại. Với webcam, giữ mở tab đang chia sẻ camera. Với RTSP, kiểm tra nguồn hình và trạng thái áp dụng trong Thiết lập camera.',
   'ppe.wall.snapshotUnavailable': 'Ảnh chụp không khả dụng',
   'ppe.wall.noActiveSnapshot': 'Không có ảnh chụp camera đang hoạt động.',
   'ppe.viewport.snapshotCooldown429': 'Tự động thử lại sau thời gian chờ của máy chủ.',

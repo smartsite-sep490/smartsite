@@ -1,3 +1,4 @@
+import { PpeBoxGuide } from './PpeBoxGuide';
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -9,7 +10,7 @@ import { useScopedCameraMedia } from '../cameras/useScopedCameraMedia';
 import { ScopedRealtimePreviewCanvas } from '../cameras/ScopedRealtimePreviewCanvas';
 import { RawCameraMediaCanvas } from '../cameras/RawCameraMediaCanvas';
 import { LocalBrowserMediaPreview } from '../cameras/LocalBrowserMediaPreview';
-import { resolveLiveOverlayAlignment } from '../cameras/liveOverlayAlignment';
+import { resolveLiveOverlayAlignment, selectLivePixels } from '../cameras/liveOverlayAlignment';
 import {
   SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES,
   toScopedOverlayMetadataPreview,
@@ -23,6 +24,7 @@ import { IconShield } from '../icons';
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { CameraObservationZones } from './CameraObservationZones';
+import { RecentPpe } from './RecentPpe';
 import { useFourSourceWallTranslate } from './four-source-wall-catalog';
 import type { ScopedWallSnapshot } from './FourSourceWall';
 import {
@@ -43,9 +45,6 @@ registerFeatureCatalog({
     'focus.unavailable': 'This source is unavailable.',
     'focus.retry': 'Retry',
     'focus.paused': 'Camera media is disabled while AI work is paused.',
-    'focus.supplementalObjects.label': 'Show PPE objects',
-    'focus.supplementalObjects.title':
-      'Show detected PPE object boxes (observation only; not a violation, compliance, or anchorage confirmation)',
   },
   vi: {
     'focus.context.camera': 'Camera',
@@ -57,9 +56,6 @@ registerFeatureCatalog({
     'focus.unavailable': 'Nguồn này chưa khả dụng.',
     'focus.retry': 'Thử lại',
     'focus.paused': 'Đang tạm dừng tác vụ AI; xem camera đã tắt.',
-    'focus.supplementalObjects.label': 'Hiện vật thể PPE',
-    'focus.supplementalObjects.title':
-      'Hiển thị khung vật thể PPE phát hiện được (chỉ quan sát vật thể; không phải vi phạm hay xác nhận đeo/móc đúng)',
   },
 });
 
@@ -160,7 +156,7 @@ export function FocusedCameraMedia({
   );
   const [zonesErrorStatus, setZonesErrorStatus] = useState<number | null>(null);
   const [mode, setMode] = useState<'live' | 'ai'>('live');
-  const [internalShowModelObjects, setInternalShowModelObjects] = useState(true);
+  const [internalShowModelObjects, setInternalShowModelObjects] = useState(false);
   const effectiveShowModelObjects = showModelObjects ?? internalShowModelObjects;
   const handleToggleModelObjects =
     onToggleModelObjects ?? (() => setInternalShowModelObjects((prev) => !prev));
@@ -215,8 +211,6 @@ export function FocusedCameraMedia({
 
   const matchedPresentation = raw.matchedPresentation ?? null;
   const isPresentationLatched = Boolean(raw.hasMatchedPresentation);
-  const fallbackLiveImage = isPresentationLatched ? null : raw.image;
-  const fallbackLiveFrame = isPresentationLatched ? null : raw.frame;
   const presentationOverlayMetadata = matchedPresentation?.overlayMetadata ?? raw.overlayMetadata;
   const liveOverlayFrame = useMemo(
     () =>
@@ -225,8 +219,8 @@ export function FocusedCameraMedia({
         : null,
     [presentationOverlayMetadata],
   );
-  const presentationImage = matchedPresentation?.image ?? fallbackLiveImage;
-  const presentationFrame = matchedPresentation?.frame ?? fallbackLiveFrame;
+  const presentationImage = matchedPresentation?.image ?? raw.image;
+  const presentationFrame = matchedPresentation?.frame ?? raw.frame;
   const overlayAlignment = useMemo(
     () =>
       resolveLiveOverlayAlignment({
@@ -268,8 +262,9 @@ export function FocusedCameraMedia({
   );
   const hasAlignedLiveOverlay =
     !aiPaused && mode === 'live' && overlayAlignment.status === 'ALIGNED_EXACT';
-  const displayLiveImage = hasAlignedLiveOverlay ? presentationImage : fallbackLiveImage;
-  const displayLiveFrame = hasAlignedLiveOverlay ? presentationFrame : fallbackLiveFrame;
+  const pixels = selectLivePixels(raw, camera.externalId, overlayAlignment, hasAlignedLiveOverlay);
+  const displayLiveImage = pixels?.image ?? null;
+  const displayLiveFrame = pixels?.frame ?? null;
   const rawReady = !aiPaused && mode === 'live' && Boolean(displayLiveImage);
   const rawHasAiMultiplexed = Boolean(
     rawReady &&
@@ -289,6 +284,20 @@ export function FocusedCameraMedia({
     !rawHasAiMultiplexed &&
     !isPresentationLatched,
   );
+  const recentPacket =
+    zonesErrorStatus !== 409 &&
+    observationMode === 'ppe' &&
+    mode === 'live' &&
+    !aiPaused &&
+    !denied &&
+    !showLocalFallback &&
+    raw.status === 'LIVE' &&
+    raw.trackedOverlayMetadata &&
+    raw.trackedOverlayMetadata.cameraExternalId === camera.externalId &&
+    raw.trackedOverlayMetadata.sessionId === raw.frame?.sessionId &&
+    raw.trackedOverlayMetadata.overlayStage === 'TRACKED_ANALYSIS'
+      ? raw.trackedOverlayMetadata
+      : null;
   const hasVisibleAlignedLiveOverlay = hasAlignedLiveOverlay && !showLocalFallback;
   const pending =
     mode === 'ai'
@@ -489,9 +498,11 @@ export function FocusedCameraMedia({
       : trMonitor('monitor.state.liveLocalCamera')
     : hasVisibleAlignedLiveOverlay
       ? trMonitor('monitor.state.liveSynced')
-      : liveOverlayWithheldForLag
-        ? trMonitor('monitor.state.liveOverlayPausedLag')
-        : trMonitor('monitor.state.livePendingAi');
+      : rawReady && overlayAlignment.status === 'STALE_GEOMETRY_REVISION'
+        ? trMonitor('monitor.state.refreshZones')
+        : liveOverlayWithheldForLag
+          ? trMonitor('monitor.state.liveOverlayPausedLag')
+          : trMonitor('monitor.state.livePendingAi');
 
   const liveHintText = aiPaused
     ? null
@@ -499,19 +510,21 @@ export function FocusedCameraMedia({
       ? trMonitor('monitor.liveHint.local')
       : hasVisibleAlignedLiveOverlay
         ? trMonitor('monitor.liveHint.synced')
-        : liveOverlayWithheldForLag
-          ? trMonitor('monitor.liveHint.lag')
-          : present
-            ? trMonitor('monitor.liveHint.pending')
-            : pending
-              ? trMonitor('monitor.liveHint.connecting')
-              : denied
-                ? trMonitor('monitor.state.accessRestrictedHint')
-                : effectiveErrorStatus === 429
-                  ? tWall('ppe.viewport.snapshotCooldown429')
-                  : waitingForFreshLiveFrame
-                    ? trMonitor('monitor.liveHint.waitingFresh')
-                    : trMonitor('monitor.liveHint.unavailable');
+        : rawReady && overlayAlignment.status === 'STALE_GEOMETRY_REVISION'
+          ? trMonitor('monitor.liveHint.refreshZones')
+          : liveOverlayWithheldForLag
+            ? trMonitor('monitor.liveHint.lag')
+            : present
+              ? trMonitor('monitor.liveHint.pending')
+              : pending
+                ? trMonitor('monitor.liveHint.connecting')
+                : denied
+                  ? trMonitor('monitor.state.accessRestrictedHint')
+                  : effectiveErrorStatus === 429
+                    ? tWall('ppe.viewport.snapshotCooldown429')
+                    : waitingForFreshLiveFrame
+                      ? trMonitor('monitor.liveHint.waitingFresh')
+                      : trMonitor('monitor.liveHint.unavailable');
 
   return (
     <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#0B0F17] text-white shadow-2xs">
@@ -600,8 +613,8 @@ export function FocusedCameraMedia({
               type="button"
               data-testid="focused-supplemental-objects-toggle"
               aria-pressed={effectiveShowModelObjects}
-              title={t('focus.supplementalObjects.title')}
-              aria-label={`${t('focus.supplementalObjects.label')} — ${t('focus.supplementalObjects.title')}`}
+              title={t('ppeBoxes.title')}
+              aria-label={`${t('ppeBoxes.label')} — ${t('ppeBoxes.title')}`}
               onClick={handleToggleModelObjects}
               className="inline-flex min-h-9 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-white/20 bg-white/5 px-2.5 py-1.5 text-xs sm:text-sm font-medium text-slate-200 whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white aria-pressed:border-sky-400/70 aria-pressed:bg-sky-500/20 aria-pressed:font-semibold aria-pressed:text-sky-100 cursor-pointer"
             >
@@ -611,7 +624,7 @@ export function FocusedCameraMedia({
                   effectiveShowModelObjects ? 'bg-sky-400' : 'bg-slate-500'
                 }`}
               />
-              <span>{t('focus.supplementalObjects.label')}</span>
+              <span>{t('ppeBoxes.label')}</span>
             </button>
           )}
           {onOpenEvidence && (
@@ -679,9 +692,12 @@ export function FocusedCameraMedia({
               frame={displayLiveFrame}
               staticGeometry={overlayAlignment.staticGeometry}
               alignedOverlay={hasVisibleAlignedLiveOverlay ? overlayAlignment.overlay : null}
+              compactTrack={Boolean(
+                recentPacket && recentPacket.sessionId === displayLiveFrame?.sessionId,
+              )}
               overlayStatus={overlayAlignment.status}
               observationMode={observationMode}
-              showModelObjects={effectiveShowModelObjects}
+              showModelObjects={showSupplementalObjectsOverlay}
               filterClasses={
                 observationMode === 'ppe' ? SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES : undefined
               }
@@ -719,6 +735,13 @@ export function FocusedCameraMedia({
         )}
       </div>
 
+      {showSupplementalObjectsOverlay && !aiPaused && !denied && <PpeBoxGuide />}
+      {recentPacket && (
+        <RecentPpe
+          key={JSON.stringify([camera.id, recentPacket.sessionId])}
+          packet={recentPacket}
+        />
+      )}
       <div
         data-testid="focused-telemetry-strip"
         className="flex min-w-0 flex-wrap items-start sm:items-center justify-between gap-x-4 gap-y-2 border-t border-white/10 bg-slate-950/95 px-3.5 sm:px-4 py-2 text-sm text-slate-200"

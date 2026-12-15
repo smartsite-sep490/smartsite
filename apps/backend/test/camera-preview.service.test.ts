@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { queryObjects } from 'node:v8';
 import { UnauthorizedException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { BackendEnvironment } from '../src/config/environment.js';
@@ -132,6 +133,136 @@ function buildFixture() {
 
   return { state, service: new CameraPreviewService(config, auth, cameras, fetcher) };
 }
+
+test('live video releases consumed upstream chunks before the viewer disconnects', async () => {
+  class MediaChunk extends Uint8Array {}
+  const f = buildFixture();
+  const fixture = f.service as unknown as {
+    config: ConfigService<BackendEnvironment, true>;
+    auth: AuthService;
+    cameras: CameraConfigurationService;
+  };
+  let produced = 0;
+  let markProduced!: () => void;
+  const allProduced = new Promise<void>((resolve) => {
+    markProduced = resolve;
+  });
+  const fetcher: typeof fetch = async () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (produced === 256) {
+            markProduced();
+            return;
+          }
+          const line = JSON.stringify({
+            type: 'media-frame',
+            mediaVersion: 1,
+            cameraExternalId: 'camera-a',
+            sessionId: SESSION_ID,
+            sequenceNumber: String(++produced),
+            capturedAt: new Date().toISOString(),
+            width: 640,
+            height: 480,
+            imageDataUrl: 'data:image/jpeg;base64,AA==',
+          });
+          controller.enqueue(new MediaChunk(new TextEncoder().encode(line + '\n')));
+        },
+      }),
+      { headers: { 'content-type': 'application/x-ndjson' } },
+    );
+  const service = new CameraPreviewService(fixture.config, fixture.auth, fixture.cameras, fetcher);
+  const abort = new AbortController();
+  const stream = service.video('token', SITE_A, CAMERA_ID, abort.signal);
+  try {
+    assert.equal((await stream.next()).done, false);
+    await allProduced;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    // queryObjects performs full GC; a live abort waiter must not retain old JPEG chunks.
+    const retained = queryObjects(MediaChunk, { format: 'count' });
+    assert.ok(retained <= 2, `Consumed stream chunks still reachable: ${retained}`);
+    assert.equal(abort.signal.aborted, false);
+  } finally {
+    abort.abort();
+    await stream.return(undefined);
+    await service.onModuleDestroy();
+  }
+});
+
+test('video frames and EOF cannot race past an uninstalled consumer wake wait', async () => {
+  for (let phase = 0; phase < 9; phase++) {
+    const f = buildFixture();
+    const fixture = f.service as unknown as {
+      config: ConfigService<BackendEnvironment, true>;
+      auth: AuthService;
+      cameras: CameraConfigurationService;
+    };
+    const frame = (sequence: number) =>
+      new TextEncoder().encode(
+        JSON.stringify({
+          type: 'media-frame',
+          mediaVersion: 1,
+          cameraExternalId: 'camera-a',
+          sessionId: SESSION_ID,
+          sequenceNumber: String(sequence),
+          capturedAt: new Date().toISOString(),
+          width: 640,
+          height: 480,
+          imageDataUrl: 'data:image/jpeg;base64,AA==',
+        }) + '\n',
+      );
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const fetcher: typeof fetch = async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            source = controller;
+            controller.enqueue(frame(1));
+          },
+        }),
+        { headers: { 'content-type': 'application/x-ndjson' } },
+      );
+    const service = new CameraPreviewService(
+      fixture.config,
+      fixture.auth,
+      fixture.cameras,
+      fetcher,
+    );
+    const abort = new AbortController();
+    const stream = service.video('token', SITE_A, CAMERA_ID, abort.signal);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      assert.equal((await stream.next()).value?.sequenceNumber, '1');
+      const eof = phase === 8;
+      if (eof) {
+        source.close();
+        await Promise.resolve();
+        await Promise.resolve();
+      } else source.enqueue(frame(2));
+      const next = new Promise<Awaited<ReturnType<typeof stream.next>>>((resolve, reject) => {
+        const resume = (remaining: number) => {
+          if (remaining > 0) queueMicrotask(() => resume(remaining - 1));
+          else void stream.next().then(resolve, reject);
+        };
+        if (eof) void stream.next().then(resolve, reject);
+        else queueMicrotask(() => resume(phase));
+      });
+      const result = await Promise.race([
+        next,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error(`Lost frame wake at phase ${phase}`)), 250);
+        }),
+      ]);
+      if (eof) assert.equal(result.done, true);
+      else assert.equal(result.value?.sequenceNumber, '2');
+    } finally {
+      clearTimeout(timer);
+      abort.abort();
+      await stream.return(undefined);
+      await service.onModuleDestroy();
+    }
+  }
+});
 
 test('CameraPreviewService allows assigned same-site SITE_MANAGER and SAFETY_OFFICER across monitoring endpoints', async () => {
   for (const role of [UserRole.SITE_MANAGER, UserRole.SAFETY_OFFICER] as const) {

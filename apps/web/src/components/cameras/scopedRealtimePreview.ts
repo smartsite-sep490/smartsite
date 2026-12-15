@@ -78,7 +78,16 @@ export function filterPreliminaryModelObjects(
   modelObjects: CameraPreviewModelObjects,
   showSupplemental: boolean,
   filterClasses?: readonly string[],
+  observationMode: 'ppe' | 'zone' = 'ppe',
 ): CameraPreviewModelObjects {
+  if (observationMode === 'zone') {
+    return {
+      ...modelObjects,
+      detections: modelObjects.detections.filter(
+        (obj) => obj.classId === 0 && obj.className === 'Person',
+      ),
+    };
+  }
   const core: Readonly<Record<number, string>> = { 0: 'Person', 1: 'Hardhat', 3: 'Safety Vest' };
   return {
     ...modelObjects,
@@ -144,6 +153,10 @@ export function formatModelObjectLabel(
   supplementalPositiveOnly = true,
 ): string {
   if (!supplementalPositiveOnly) {
+    if (obj.classId === 6 && obj.className === 'NO-Gloves')
+      return locale === 'vi' ? 'Tay trần' : 'Bare hand';
+    if (obj.classId === 10 && obj.className === 'NO-Goggles')
+      return locale === 'vi' ? 'Thiếu kính bảo hộ' : 'Missing goggles';
     const core = {
       0: { className: 'Person', en: 'Person', vi: 'Người' },
       1: { className: 'Hardhat', en: 'Hardhat', vi: 'Mũ bảo hộ' },

@@ -65,6 +65,32 @@ describe('Camera resume known 409 conflict vs uncertain error recovery', () => {
     vi.restoreAllMocks();
   });
 
+  it('refreshes an offline host without issuing a camera command', async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hosts = vi
+      .fn<CameraSourceClient['hosts']>()
+      .mockResolvedValueOnce([{ ...makeHost(), available: false }])
+      .mockResolvedValue([makeHost()]);
+    const resume = vi.fn<NonNullable<CameraSourceClient['resume']>>();
+    render(
+      <QueryClientProvider client={cache}>
+        <CameraApplySavedBar
+          apiUrl="http://localhost"
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{ id: CAM_ID, siteId: SITE_ID, name: 'Test camera', configurationVersion: 5 }}
+          setupKey={['offline-host']}
+          canWrite
+          onUnauthorized={vi.fn()}
+          client={{ hosts, probe: vi.fn(), resume }}
+        />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(await screen.findByTestId('camera-recheck-ai-host'));
+    expect(await screen.findByTestId('camera-sticky-apply-btn')).toBeTruthy();
+    expect(resume).not.toHaveBeenCalled();
+  });
+
   it.each(['en', 'vi'])(
     'guides unfinished setup instead of offering a failing Apply action (%s)',
     async (language) => {

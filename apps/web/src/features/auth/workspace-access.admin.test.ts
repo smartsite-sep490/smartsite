@@ -21,3 +21,13 @@ describe('administrative workspace boundary', () => {
     expect(workspaceTabs([{ role: 'ADMIN', siteId: 'site-a' }])).toEqual([]);
   });
 });
+
+it.each(['SITE_MANAGER', 'SAFETY_OFFICER'] as const)(
+  'removes the demo live workspace for %s',
+  (role) => {
+    const tabs = workspaceTabs([{ role, siteId: 'site-a' }]);
+    expect(tabs).not.toContain('live-monitoring');
+    expect(tabs).toContain('ppe');
+    expect(tabs).toContain('zones');
+  },
+);

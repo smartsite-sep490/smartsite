@@ -1,9 +1,6 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
 import type { CameraResponse } from '@smartsite/contracts/management';
-import {
-  CAMERA_OVERLAY_METADATA_VERSION,
-  type SmartSiteManagementClient,
-} from '@smartsite/api-client';
+import type { SmartSiteManagementClient } from '@smartsite/api-client';
 import {
   useScopedCameraPreview,
   type ScopedPreviewStatus,
@@ -12,7 +9,7 @@ import { useScopedCameraMedia } from '../cameras/useScopedCameraMedia';
 import { ScopedRealtimePreviewCanvas as RealtimePreviewCanvas } from '../cameras/ScopedRealtimePreviewCanvas';
 import { RawCameraMediaCanvas } from '../cameras/RawCameraMediaCanvas';
 import { LocalBrowserMediaPreview } from '../cameras/LocalBrowserMediaPreview';
-import { resolveLiveOverlayAlignment } from '../cameras/liveOverlayAlignment';
+import { resolveLiveOverlayAlignment, selectLivePixels } from '../cameras/liveOverlayAlignment';
 import {
   filterModelObjectDetections,
   SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES,
@@ -167,13 +164,11 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     cameraExternalId: camera.externalId,
     enabled: liveStreamRequested,
     isLive: liveStreamRequested,
-    overlayMetadataVersion: CAMERA_OVERLAY_METADATA_VERSION,
+    overlayMetadataVersion: 2,
     startupUplinkReady,
   });
   const matchedPresentation = liveMedia.matchedPresentation ?? null;
   const isPresentationLatched = Boolean(liveMedia.hasMatchedPresentation);
-  const fallbackLiveImage = isPresentationLatched ? null : liveMedia.image;
-  const fallbackLiveFrame = isPresentationLatched ? null : liveMedia.frame;
   const presentationOverlayMetadata =
     matchedPresentation?.overlayMetadata ?? liveMedia.overlayMetadata;
   const liveOverlayFrame = useMemo(
@@ -183,8 +178,8 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
         : null,
     [presentationOverlayMetadata],
   );
-  const presentationImage = matchedPresentation?.image ?? fallbackLiveImage;
-  const presentationFrame = matchedPresentation?.frame ?? fallbackLiveFrame;
+  const presentationImage = matchedPresentation?.image ?? liveMedia.image;
+  const presentationFrame = matchedPresentation?.frame ?? liveMedia.frame;
   const zonesState = useCameraObservationZones({
     apiUrl,
     client,
@@ -249,8 +244,14 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
   const exactLiveOverlayReady = Boolean(
     liveStreamRequested && overlayAlignment.status === 'ALIGNED_EXACT',
   );
-  const displayLiveImage = exactLiveOverlayReady ? presentationImage : fallbackLiveImage;
-  const displayLiveFrame = exactLiveOverlayReady ? presentationFrame : fallbackLiveFrame;
+  const pixels = selectLivePixels(
+    liveMedia,
+    camera.externalId,
+    overlayAlignment,
+    exactLiveOverlayReady,
+  );
+  const displayLiveImage = pixels?.image ?? null;
+  const displayLiveFrame = pixels?.frame ?? null;
   const liveRawReady = Boolean(liveStreamRequested && displayLiveImage);
   const liveHasAiMultiplexed = Boolean(
     liveRawReady &&
@@ -327,6 +328,17 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     const matchedOverlay =
       overlayAlignment.status === 'ALIGNED_EXACT' ? overlayAlignment.overlay : null;
     if (!hasAlignedLiveOverlay || !displayLiveImage || !matchedOverlay) return null;
+    if (matchedOverlay.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW') {
+      const tracked = liveMedia.trackedPresentation;
+      if (!tracked) return null;
+      return {
+        image: tracked.image,
+        frame: {
+          ...toScopedOverlayMetadataPreview(tracked.overlayMetadata),
+          imageDataUrl: tracked.frame.imageDataUrl,
+        },
+      };
+    }
     return {
       image: displayLiveImage,
       frame: {
@@ -344,7 +356,13 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
         ...(matchedOverlay.modelObjects ? { modelObjects: matchedOverlay.modelObjects } : {}),
       },
     };
-  }, [hasAlignedLiveOverlay, displayLiveImage, displayLiveFrame?.imageDataUrl, overlayAlignment]);
+  }, [
+    hasAlignedLiveOverlay,
+    displayLiveImage,
+    displayLiveFrame?.imageDataUrl,
+    overlayAlignment,
+    liveMedia.trackedPresentation,
+  ]);
 
   const usingLiveTransport = Boolean(liveStreamRequested && !useSnapshotFallback);
   const {
@@ -384,9 +402,20 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
         : (overlayAlignment.overlay?.capturedAt ?? displayLiveFrame?.capturedAt ?? null)
       : rawCapturedAt;
   const errorStatus = usingLiveTransport ? liveMedia.errorStatus : snapshotErrorStatus;
-  const retry = usingLiveTransport ? liveMedia.retry : snapshotRetry;
+  const retry = () => {
+    // A selected live tile can be displaying a failed snapshot during reconnect.
+    // Let the media hook enforce its own cooldown and in-flight guard.
+    if (liveStreamRequested && !liveAccessDenied && !liveRateLimited) liveMedia.retry();
+    if (!usingLiveTransport) snapshotRetry();
+  };
   const effectiveErrorStatus =
     errorStatus === 401 || zonesState.errorStatus === 401 ? 401 : errorStatus;
+  const bothUnavailable =
+    (liveUnavailableForFallback || stickyFallbackActive) &&
+    !usingLiveTransport &&
+    effectiveErrorStatus !== 401 &&
+    effectiveErrorStatus !== 403 &&
+    effectiveErrorStatus !== 429;
   const retryDisabled =
     (!usingLiveTransport && isPolling) ||
     effectiveErrorStatus === 429 ||
@@ -458,9 +487,11 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
       : trMonitor('monitor.state.liveLocalCamera')
     : hasAlignedLiveOverlay
       ? trMonitor('monitor.state.liveSynced')
-      : liveOverlayWithheldForLag
-        ? trMonitor('monitor.state.liveOverlayPausedLag')
-        : trMonitor('monitor.state.livePendingAi');
+      : liveRawReady && overlayAlignment.status === 'STALE_GEOMETRY_REVISION'
+        ? trMonitor('monitor.state.refreshZones')
+        : liveOverlayWithheldForLag
+          ? trMonitor('monitor.state.liveOverlayPausedLag')
+          : trMonitor('monitor.state.livePendingAi');
   const singleZoneDisplay =
     zonesState.zones.length === 1 ? formatSingleLinkedZoneChip(zonesState.zones[0]) : null;
   const linkedZoneSummary =
@@ -627,7 +658,9 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
             <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
               {usingLiveTransport
                 ? trMonitor('monitor.wall.liveUnavailable')
-                : t('ppe.wall.snapshotUnavailable')}
+                : bothUnavailable
+                  ? t('ppe.wall.bothUnavailable')
+                  : t('ppe.wall.snapshotUnavailable')}
             </p>
             <span
               data-testid={`wall-failure-kind-${camera.id}`}
@@ -642,9 +675,11 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
             <p className="text-xs leading-relaxed text-slate-300 max-w-xs break-words [overflow-wrap:anywhere]">
               {telemetry.failureKind === 'ACCESS_RESTRICTED'
                 ? trMonitor('monitor.state.accessRestrictedHint')
-                : telemetry.failureKind === 'CAMERA_UNAVAILABLE'
-                  ? trMonitor('monitor.state.cameraUnavailableHint')
-                  : trMonitor('monitor.state.aiUnavailableHint')}
+                : bothUnavailable
+                  ? t('ppe.wall.bothUnavailableHelp')
+                  : telemetry.failureKind === 'CAMERA_UNAVAILABLE'
+                    ? trMonitor('monitor.state.cameraUnavailableHint')
+                    : trMonitor('monitor.state.aiUnavailableHint')}
             </p>
             {errorStatus === 429 && (
               <p role="status" aria-live="polite" className="text-xs text-slate-300">

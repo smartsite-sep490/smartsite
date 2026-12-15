@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { CameraSourceController } from './camera-source.controller.js';
 import { CameraSourceService } from './camera-source.service.js';
+import { CameraPhysicalRecoveryService } from './camera-physical-recovery.service.js';
 import { CameraBrowserUplinkController } from './camera-browser-uplink.controller.js';
 import { CameraBrowserFrameReaderController } from './camera-browser-frame-reader.controller.js';
 import { CameraBrowserUplinkService } from './camera-browser-uplink.service.js';
@@ -45,6 +46,7 @@ import { CameraApplicationStatusService } from './camera-application-status.serv
   ],
   providers: [
     CameraSourceService,
+    CameraPhysicalRecoveryService,
     CameraBrowserUplinkService,
     CameraBrowserContinuousIngestService,
     CameraBrowserWorkerRuntime,

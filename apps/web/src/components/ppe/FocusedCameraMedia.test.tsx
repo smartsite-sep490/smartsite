@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { updateSeen } from './recentPpeState';
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -68,6 +69,52 @@ const ZONE_POLYGONS = [
     ] as [number, number][],
   },
 ];
+
+it('requires sustained vest evidence, bridges brief gaps and clears on missing or track change', () => {
+  const frame = sampleOverlayMetadata();
+  const person = frame.detections[0]!;
+  function packet(ms: number, status: 'PRESENT' | 'UNKNOWN' | 'MISSING', trackId = 1) {
+    return {
+      ...frame,
+      overlayStage: 'TRACKED_ANALYSIS' as const,
+      capturedAt: new Date(ms).toISOString(),
+      detections: [
+        {
+          ...person,
+          confirmedMissingItems: [],
+          active: false,
+          trackId,
+          ppeStatus: { ...person.ppeStatus, SAFETY_VEST: status },
+        },
+      ],
+    };
+  }
+  const missing = packet(0, 'MISSING');
+  const confirmed = updateSeen(
+    {},
+    {
+      ...missing,
+      detections: [
+        { ...missing.detections[0]!, active: true, confirmedMissingItems: ['SAFETY_VEST'] },
+      ],
+    },
+    0,
+  );
+  expect(confirmed['1/SAFETY_VEST']?.missing).toBe(true);
+  expect(updateSeen(confirmed, packet(800, 'UNKNOWN'), 800)).toEqual(confirmed);
+  expect(updateSeen(confirmed, packet(800, 'PRESENT'), 800)['1/SAFETY_VEST']?.confirmed).toBe(
+    false,
+  );
+  expect(updateSeen(confirmed, packet(1200, 'UNKNOWN'), 1200)).toEqual({});
+  const first = updateSeen({}, packet(0, 'PRESENT'), 0);
+  expect(first['1/SAFETY_VEST']?.confirmed).toBe(false);
+  const held = updateSeen(first, packet(350, 'PRESENT'), 350);
+  expect(held['1/SAFETY_VEST']?.confirmed).toBe(true);
+  expect(updateSeen(held, packet(550, 'UNKNOWN'), 550)).toEqual(held);
+  expect(updateSeen(held, packet(550, 'MISSING'), 550)).toEqual({});
+  expect(updateSeen(held, packet(550, 'UNKNOWN', 2), 550)).toEqual({});
+  expect(updateSeen(held, packet(1550, 'UNKNOWN'), 1550)).toEqual({});
+});
 
 function sampleOverlayMetadata(
   overrides: Partial<CameraOverlayMetadataFrame> = {},
@@ -587,7 +634,7 @@ it('uses native local srcObject ONLY as a labeled fallback while waiting/no AI, 
   expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(true);
 });
 
-it('defaults supplemental PPE object toggle ON for both Live and AI snapshot, draws ONLY positive IDs 5/7/9/11/13/14, keeps Person count strictly from tracked subjects, blocks stale/foreign modelObjects, and stays off in Zone mode', () => {
+it('requires opt-in to supplemental PPE objects for both Live and AI snapshot, draws ONLY positive IDs 5/7/9/11/13/14, keeps Person count strictly from tracked subjects, blocks stale/foreign modelObjects, and stays off in Zone mode', () => {
   rawCanvasMock.useReal = true;
   scopedCanvasMock.props.mockReset();
   const context = mockCanvasContext();
@@ -706,16 +753,20 @@ it('defaults supplemental PPE object toggle ON for both Live and AI snapshot, dr
 
   const view = render(<FocusedCameraMedia {...props} />);
   const toggle = screen.getByTestId('focused-supplemental-objects-toggle');
+  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  expect(context.fillText.mock.calls.map((c) => String(c[0]))).not.toContain('Mask 82%');
+  fireEvent.click(toggle);
   expect(toggle.getAttribute('aria-pressed')).toBe('true');
-  expect(toggle.textContent).toContain('Show PPE objects');
+  expect(toggle.textContent).toContain('Extra PPE boxes');
+  expect(screen.getByText(/Gloves, boots, goggles, masks, harnesses and hooks/i)).toBeTruthy();
   expect(toggle.getAttribute('title')).toMatch(/observation only/i);
 
   // Person count stays 0 despite 5 raw modelObjects (including raw Person/Mask/Harness/Hook)
   expect(screen.getByTestId('focused-people-state').textContent).toContain('No Person detections');
 
-  // Live canvas paints ONLY positive Mask/Harness/Hook and excludes Person/NO-Mask
+  // Live canvas paints Harness/Hook without an untracked mask and excludes Person/NO-Mask
   const liveTexts = context.fillText.mock.calls.map((c) => String(c[0]));
-  expect(liveTexts).toContain('Mask 82%');
+  expect(liveTexts).not.toContain('Mask 82%');
   expect(liveTexts).toContain('Full-body harness 67%');
   expect(liveTexts).toContain('Lanyard hook 88%');
   expect(liveTexts.some((t) => t.includes('Person'))).toBe(false);
@@ -731,6 +782,7 @@ it('defaults supplemental PPE object toggle ON for both Live and AI snapshot, dr
     }),
   );
 
+  expect(screen.getByText(/cannot confirm whether a hook is attached/i)).toBeTruthy();
   // Toggling OFF disables supplemental objects on AI snapshot and Live
   fireEvent.click(screen.getByTestId('focused-supplemental-objects-toggle'));
   expect(
@@ -767,9 +819,68 @@ it('defaults supplemental PPE object toggle ON for both Live and AI snapshot, dr
   expect(context.fillText).not.toHaveBeenCalled();
   expect(context.strokeRect).not.toHaveBeenCalled();
 
-  // Zone mode hides PPE supplemental object toggle and never forwards showModelObjects=true
+  // Zone mode hides PPE supplemental object toggle and never paints raw PPE labels even on PRELIMINARY_OBJECT_PREVIEW
+  context.fillText.mockClear();
+  context.stroke.mockClear();
+  const zonePreliminaryOverlay = {
+    ...sampleOverlayMetadata({
+      zonePolygons: [
+        {
+          regionId: 'region-kv-ap',
+          geometryVersion: 4,
+          coordinates: [
+            [0.05, 0.1],
+            [0.95, 0.1],
+            [0.95, 0.95],
+            [0.05, 0.95],
+          ],
+        },
+      ],
+      detections: [],
+      modelObjects: {
+        ...modelObjects,
+        detections: [
+          ...modelObjects.detections,
+          {
+            classId: 9,
+            className: 'Goggles' as const,
+            confidence: 0.34,
+            boundingBox: {
+              x1: 0.2,
+              y1: 0.2,
+              x2: 0.3,
+              y2: 0.26,
+              coordinateSpace: 'NORMALIZED_0_1' as const,
+            },
+          },
+        ],
+      },
+    }),
+    overlayStage: 'PRELIMINARY_OBJECT_PREVIEW' as const,
+  };
+  hooks.raw.mockReturnValue({
+    image: rawImage,
+    frame: rawFrame,
+    overlayMetadata: zonePreliminaryOverlay,
+    overlayCandidates: [zonePreliminaryOverlay],
+    matchedPresentation: {
+      image: rawImage,
+      frame: rawFrame,
+      overlayMetadata: zonePreliminaryOverlay,
+    },
+    status: 'LIVE',
+    errorStatus: null,
+    retry: vi.fn(),
+  });
   view.rerender(<FocusedCameraMedia {...props} observationMode="zone" />);
   expect(screen.queryByTestId('focused-supplemental-objects-toggle')).toBeNull();
+  expect(screen.queryByText(/cannot confirm whether a hook is attached/i)).toBeNull();
+  const zoneTexts = context.fillText.mock.calls.map((c) => String(c[0]));
+  expect(zoneTexts).toContain('Person 95%');
+  expect(zoneTexts.some((t) => /Mask|Goggles|Hardhat|Safety Vest|Harness|Hook/i.test(t))).toBe(
+    false,
+  );
+  expect(context.stroke).toHaveBeenCalledTimes(1);
 });
 
 it('paints delayed metadata onto its exact buffered frame pixels (PPE and Zone) instead of newer raw pixels, and withholds moving overlays on unmatched raw without 250ms approximate fallback', () => {
@@ -913,7 +1024,7 @@ it('paints delayed metadata onto its exact buffered frame pixels (PPE and Zone) 
   expect(context.fillText).not.toHaveBeenCalled();
 
   // 3) Latched session (hasMatchedPresentation: true) where matched pair expired (matchedPresentation: null):
-  // MUST NOT fall back to drawing latestImage15 raw pixels (prevents raw/matched sequence regression flicker!)
+  // Keep fresh raw pixels visible without reusing the expired moving boxes or evidence.
   context.drawImage.mockClear();
   context.clearRect.mockClear();
   context.stroke.mockClear();
@@ -938,14 +1049,15 @@ it('paints delayed metadata onto its exact buffered frame pixels (PPE and Zone) 
       onAiSnapshotUpdate={onAiSnapshotUpdate}
     />,
   );
-  expect(context.drawImage).not.toHaveBeenCalled();
+  expect(context.drawImage).toHaveBeenCalledWith(latestImage15, 0, 0, 640, 480);
   expect(context.strokeRect).not.toHaveBeenCalled();
   expect(context.fillText).not.toHaveBeenCalled();
-  expect(
-    screen.getByTestId('raw-camera-media-canvas').getAttribute('data-media-sequence'),
-  ).toBeNull();
+  expect(screen.getByTestId('raw-camera-media-canvas').getAttribute('data-media-sequence')).toBe(
+    '15',
+  );
   expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
-  expect(screen.getByRole('status').textContent).toContain('Connecting');
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(onAiSnapshotUpdate.mock.lastCall?.[0].preview).toBeNull();
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
 });
 

@@ -72,6 +72,7 @@ function CameraApplySavedBarView({
 
   const {
     hosts,
+    availableHosts,
     hostAccessDenied,
     browserUplinkAccessDenied,
     resumableHosts,
@@ -208,6 +209,32 @@ function CameraApplySavedBarView({
   );
   const hasMultipleResumableHosts = resumableHosts.length > 1;
 
+  if (hosts.isError || (hosts.isSuccess && !availableHosts.length)) {
+    return (
+      <div
+        role="status"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+      >
+        <span>
+          {t(
+            hosts.isError || hosts.data?.length
+              ? 'cameraSource.agentUnavailableHeading'
+              : 'cameraSource.noHostsHeading',
+          )}
+        </span>
+        <button
+          type="button"
+          data-testid="camera-recheck-ai-host"
+          className="rounded-lg border border-amber-400 bg-white px-3 py-2 font-semibold hover:bg-amber-100 disabled:opacity-60"
+          disabled={hosts.isFetching || sourceBusy}
+          onClick={() => void hosts.refetch()}
+        >
+          {t(hosts.isFetching ? 'cameraSource.statusChecking' : 'cameraSource.retryHosts')}
+        </button>
+      </div>
+    );
+  }
+
   if (!supportsResumeOnSelected && !hasMultipleResumableHosts) {
     return null;
   }
@@ -306,7 +333,14 @@ function CameraApplySavedBarView({
           )}
         </div>
       </div>
-      {resuming.isSuccess && (
+      {!isWorkerLoadedCurrent &&
+        !needsSetup &&
+        !resuming.isSuccess &&
+        !resuming.isPending &&
+        !resuming.isError && (
+          <p className="mt-1 text-sm text-slate-700">{t('cameraSource.applyExplanation')}</p>
+        )}
+      {resuming.isSuccess && !isWorkerLoadedCurrent && (
         <p role="status" className="mt-1 text-xs font-medium text-teal-900">
           {t('cameraSource.resumeStarted')}
         </p>

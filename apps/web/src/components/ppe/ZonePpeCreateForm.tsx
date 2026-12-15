@@ -1,6 +1,5 @@
 import type React from 'react';
 import { PPE_FAMILY_CATALOG } from '@smartsite/contracts/ppe-items';
-import { isCoreBaselinePpeItem } from '../cameras/camera-ppe-policy-copy';
 import { IconAlertTriangle, IconCheck } from '../icons';
 import {
   ZONE_PPE_FAMILY_LABEL_KEY,
@@ -159,7 +158,6 @@ export function ZonePpeCreateForm({
           </legend>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
             {SELECTABLE_ZONE_PPE_CATALOG.map((entry, index) => {
-              const isCore = isCoreBaselinePpeItem(entry.item);
               const inputId = `ppe-item-${entry.item.toLowerCase().replace(/_/g, '-')}`;
               return (
                 <label
@@ -179,19 +177,7 @@ export function ZonePpeCreateForm({
                     className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
                   />
                   <span className="text-xs font-medium text-slate-800">
-                    {t(ZONE_PPE_FAMILY_LABEL_KEY[entry.item])}{' '}
-                    <span
-                      className={`text-[10px] font-bold ${
-                        isCore ? 'text-emerald-700' : 'text-sky-700'
-                      }`}
-                    >
-                      {t(isCore ? 'zoneSetup.ppe.coreTag' : 'zoneSetup.ppe.experimentalTag')}
-                    </span>
-                    {!isCore && (
-                      <span className="text-[10px] text-slate-500 block">
-                        {t('zoneSetup.ppe.experimentalNote')}
-                      </span>
-                    )}
+                    {t(ZONE_PPE_FAMILY_LABEL_KEY[entry.item])}
                   </span>
                 </label>
               );

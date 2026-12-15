@@ -250,7 +250,6 @@ for (const language of ['en', 'vi']) {
         '/schedule-setup',
         '/workforce',
         '/access',
-        '/live-monitoring',
         '/ppe',
         '/zones',
         '/incidents',
@@ -304,14 +303,7 @@ const roleRoutes: Record<string, string[]> = {
     '/workforce',
     '/access',
   ],
-  SAFETY_OFFICER: [
-    '/dashboard',
-    '/live-monitoring',
-    '/incidents',
-    '/ppe',
-    '/zones',
-    '/account/password',
-  ],
+  SAFETY_OFFICER: ['/dashboard', '/incidents', '/ppe', '/zones', '/account/password'],
   SECURITY_OFFICER: ['/access'],
   WORKER: ['/worker-summary', '/workforce', '/access'],
 };

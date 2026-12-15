@@ -330,6 +330,17 @@ it('opens a rep record, filters expiring certificates and enrolls the selected w
   const face = vi
     .spyOn(SmartSiteManagementClient.prototype, 'getFaceProfile')
     .mockResolvedValue(null as never);
+  vi.spyOn(SmartSiteManagementClient.prototype, 'accessSetup').mockResolvedValue({
+    canReviewAssignments: false,
+    canGrantContractorZones: false,
+    canGrantWorkerZones: true,
+    participations: [],
+    workers: [{ id: 'worker-1', name: compliance.displayName, contractorId: 'contractor-1' }],
+    zones: [],
+    assignments: [],
+    contractorPermissions: [],
+    workerPermissions: [],
+  });
   mount('/worker-documents?siteId=site-a');
   await screen.findByRole('heading', { name: tr('workerIntake.recordTitle') });
   fireEvent.change(screen.getByRole('combobox', { name: tr('documents.submissionFilter') }), {

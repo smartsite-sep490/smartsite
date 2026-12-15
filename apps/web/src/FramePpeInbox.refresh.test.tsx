@@ -271,7 +271,8 @@ it('opens an exact Bell target directly and sends its Site and frame filters', a
       .getAttribute('aria-expanded'),
   ).toBe('true');
   expect(screen.queryByText(/0 phát hiện PPE/)).toBeNull();
-  expect(screen.getByText('Vùng hạn chế (khung sau) · Không được phép')).toBeTruthy();
+  expect(screen.getByText('Khung sau')).toBeTruthy();
+  expect(screen.getAllByText('Không được phép')).toHaveLength(2);
   await act(async () => {
     await i18n.changeLanguage('en');
   });
@@ -284,7 +285,8 @@ it('opens an exact Bell target directly and sends its Site and frame filters', a
       .getAttribute('aria-expanded'),
   ).toBe('true');
   expect(screen.getByText('1 Zone denial in a later frame')).toBeTruthy();
-  expect(screen.getByText('Restricted Zone (later frame) · Denied')).toBeTruthy();
+  expect(screen.getByText('Later frame')).toBeTruthy();
+  expect(screen.getAllByText('Denied')).toHaveLength(2);
   expect(screen.getByRole('link', { name: 'Open case for person 1' })).toBeTruthy();
   expect(screen.getByRole('checkbox', { name: 'Unread only' })).toBeTruthy();
   expect(screen.getByText('1 unread frame')).toBeTruthy();

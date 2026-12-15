@@ -16,6 +16,8 @@ import {
   parseTrackedEpisodeMediaSource,
   parseTrackedObservationIdentity,
   parseTrackedObservationIdentityCard,
+  parseTrackedFaceSuggestion,
+  type TrackedFaceSuggestion,
   type TrackedEpisodeDetail,
   type TrackedObservationIdentity,
   type TrackedObservationIdentityCard,
@@ -209,6 +211,7 @@ import type {
   ContractorRepresentativeGrantResponse,
   WorkerSiteZoneAssignmentResponse,
   FaceEnrollmentSessionResponse,
+  SafetyFacePurpose,
   FaceEnrollmentQualityResponse,
   FaceProfileResponse,
   WorkerFaceStatusResponse,
@@ -2105,6 +2108,35 @@ export class SmartSiteManagementClient {
   }
 
   /** Exact-observation identity plus current scoped Worker directory metadata. */
+  async getTrackedFaceSuggestion(
+    token: string,
+    siteId: string,
+    episodeId: string,
+    input: TrackedEpisodeMediaSource,
+    options?: RequestOptions,
+  ): Promise<TrackedFaceSuggestion> {
+    const source = parseTrackedEpisodeMediaSource(input);
+    if (!source) throw new ApiError('invalid-response', 'Invalid original identity source.');
+    const query = new URLSearchParams({
+      personObservationIndex: String(source.personObservationIndex),
+      evidenceIndex: String(source.evidenceIndex),
+    });
+    const payload = await this.request<unknown>(
+      'POST',
+      `/sites/${pathId(siteId)}/safety-episodes/${pathId(episodeId)}/findings/${source.alertId}/events/${source.eventId}/face-suggestion?${query}`,
+      token,
+      undefined,
+      undefined,
+      options,
+      { cache: 'no-store', redirect: 'error' },
+      16384,
+    );
+    const result = parseTrackedFaceSuggestion(payload, siteId);
+    if (!result)
+      throw new ApiError('invalid-response', 'Backend returned inconsistent Face suggestion.');
+    return result;
+  }
+
   async getTrackedObservationIdentityCard(
     token: string,
     siteId: string,
@@ -3160,12 +3192,20 @@ export class SmartSiteManagementClient {
       { expectedVersion, reviewNote },
     );
   }
-  confirmWorkerFaceConsent(sessionId: string, consentToken: string) {
+  confirmWorkerFaceConsent(
+    sessionId: string,
+    consentToken: string,
+    safetyPurposes?: readonly SafetyFacePurpose[],
+  ) {
     return this.request<FaceEnrollmentSessionResponse>(
       'POST',
       `/face-consent/${pathId(sessionId)}`,
       undefined,
-      { consentToken, workerConfirmed: true },
+      {
+        consentToken,
+        workerConfirmed: true,
+        ...(safetyPurposes === undefined ? {} : { safetyPurposes }),
+      },
     );
   }
 
@@ -3500,7 +3540,7 @@ export class SmartSiteManagementClient {
       token,
       undefined,
       undefined,
-      { ...options, timeoutMs: options?.timeoutMs ?? 3000 },
+      { ...options, timeoutMs: options?.timeoutMs ?? 8000 },
       { cache: 'no-store', redirect: 'error' },
       MAX_CONFIGURATION_IMAGE_RESPONSE_BYTES,
     );
@@ -3519,7 +3559,8 @@ export class SmartSiteManagementClient {
       token,
       undefined,
       undefined,
-      { ...options, timeoutMs: options?.timeoutMs ?? 3000 },
+      // Cloud authoring also performs scoped authorization and persists a reference.
+      { ...options, timeoutMs: options?.timeoutMs ?? 8000 },
       { cache: 'no-store', redirect: 'error' },
       MAX_CONFIGURATION_REFERENCE_RESPONSE_BYTES,
     );

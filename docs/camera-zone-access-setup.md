@@ -1,0 +1,74 @@
+# Camera Zone access setup
+
+Camera setup exposes the selected Zone's effective policy: unrestricted,
+permission required, or prohibited for everyone. Editing an unlocked policy
+preserves its PPE requirements. Linked policies stay locked; create a separately
+named Zone and link the correct camera polygon when changing that policy.
+Saving the Zone policy is separate from saving geometry and receiving the AI
+worker's configuration acknowledgement.
+
+For a permission-required Zone, Camera Setup lets the operator select a Worker
+with active Face enrollment at the same Site. During creation, save the Zone
+before opening permissions. The shortcut preselects that Worker in the saved
+Zone and keeps the enrollment filter enabled. Selection alone grants no access.
+
+The permission shortcut opens the exact Site and Zone and is disabled while a
+polygon has unsaved changes or is saving. A saved Zone outside the first list page
+is retained through a scoped server query. A failed detail read clears selection
+and prevents drawing against another Zone.
+
+Access setup initially filters Workers to active Face enrollments. This metadata
+does not disclose templates and is not a verified identity, Safety Face consent,
+or an access grant. Existing roles remain authoritative: Manager approves
+assignments and Contractor permissions; Contractor Representative grants access
+to individual assigned Workers. Changing Worker, Zone, assignment or parent
+permission clears dependent selections before another command can be sent.
+Worker deep links preserve status inspection, including unregistered or restricted
+profiles, by opening the full scoped Worker list. The filter is a usability choice,
+not an authorization boundary.
+
+## Safety observations
+
+- Prohibited for everyone: entry can produce a prohibited-entry finding without
+  Face identity.
+- Permission required, verified and allowed: no intrusion finding. PPE findings
+  remain independent.
+- Permission required, verified but unauthorized: unauthorized-entry finding.
+- Permission required, identity unavailable: Safety receives "Người lạ vào khu
+  vực, chưa xác minh được danh tính". The assessment stays `UNAVAILABLE`, with no
+  Worker or profile revision assigned. Existing Safety/Contractor review remains
+  available; unknown identity never becomes an access grant or a named Worker.
+
+Unknown notices require a trusted initial assessment, its archived Site/Zone
+authority with permission-required policy, and sealed frame evidence. Synthetic,
+retrospective, invalid-binding and unrestricted-policy assessments cannot create
+this notice. Projection and delivery reuse existing episode deduplication and
+Site-scoped Safety recipients.
+
+## Verification boundary
+
+Regression tests cover policy/PPE preservation, dirty-draft navigation, selection
+of a newly created 21st Zone, unavailable detail reads, dependent grant selections,
+scoped active-enrollment metadata, and PostgreSQL UNKNOWN/DENIED/ALLOWED projection
+through the actual Safety inbox and original-frame evidence lookup.
+
+These checks do not establish a real enrolled person's camera identity or physical
+entry acceptance. Those cases remain deferred until the participant is ready.
+Manager/Safety sessions on one test computer do not establish two-device testing.
+The AI detector and its per-item camera accuracy are validated separately.
+
+## Identity names in collapsed notifications
+
+The frame inbox optionally includes `confirmedIdentity` alongside its existing
+cached `faceSuggestions`. It contains the active same-Site Worker and `MANUAL`
+verification label only for a current `RESOLVE` on that case's exact original
+source. The notification bell and collapsed frame list display that name without
+opening a case or starting Face inference. A cleared/superseded decision, inactive
+Worker, different observation, invalid subject snapshot or evidence digest leaves
+this field absent; a nearby tracked frame never inherits the manual name.
+
+Automatic Face matches retain their separate **Gợi ý danh tính · Chưa xác minh**
+label and current consent/profile checks. Neither displayed name grants Zone
+access or suppresses PPE findings. Servers omitting the optional field remain
+compatible. This HTTP presentation addition does not change AI event schemas,
+model inputs, raw evidence or persistence schema.

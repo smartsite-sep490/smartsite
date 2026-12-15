@@ -39,6 +39,9 @@ export const MONITOR_READABILITY_EN = {
   'monitor.state.rawNoAi': 'Raw source only (AI overlay off)',
   'monitor.state.liveSynced': 'Live · AI synced',
   'monitor.state.liveApprox': 'Live · AI ~{lagMs}ms',
+  'monitor.state.refreshZones': 'Live video · refresh zones',
+  'monitor.liveHint.refreshZones':
+    'Zone settings changed. AI overlays are hidden. Reload zones or refresh the camera list to load the latest settings.',
   'monitor.state.livePendingAi': 'Live video · awaiting AI',
   'monitor.state.liveOverlayPausedLag': 'Live video · AI overlays paused',
   'monitor.state.liveLocalCamera': 'Live local fallback · awaiting AI',
@@ -138,6 +141,9 @@ export const MONITOR_READABILITY_VI: Record<MonitorReadabilityKey, string> = {
   'monitor.state.rawNoAi': 'Nguồn gốc trực tiếp (tắt lớp phủ AI)',
   'monitor.state.liveSynced': 'Trực tiếp · Đồng bộ AI',
   'monitor.state.liveApprox': 'Trực tiếp · AI trễ ~{lagMs}ms',
+  'monitor.state.refreshZones': 'Video trực tiếp · cần tải lại khu vực',
+  'monitor.liveHint.refreshZones':
+    'Cấu hình vùng đã thay đổi. Lớp AI đang tạm ẩn. Tải lại khu vực hoặc làm mới danh sách camera để nhận cấu hình mới.',
   'monitor.state.livePendingAi': 'Video trực tiếp · chờ AI',
   'monitor.state.liveOverlayPausedLag': 'Video trực tiếp · tạm ẩn lớp phủ AI',
   'monitor.state.liveLocalCamera': 'Xem trực tiếp từ máy · chờ AI',

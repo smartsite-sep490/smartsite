@@ -42,6 +42,7 @@ export interface RawCameraMediaCanvasProps {
   alignedOverlay?: AlignedLiveOverlayPayload | null;
   overlayStatus?: LiveOverlayAlignmentReason;
   observationMode?: 'ppe' | 'zone';
+  compactTrack?: boolean;
   showModelObjects?: boolean;
   filterClasses?: readonly string[];
   width?: number;
@@ -70,6 +71,7 @@ export function RawCameraMediaCanvas({
   alignedOverlay = null,
   overlayStatus,
   observationMode,
+  compactTrack = false,
   showModelObjects = false,
   filterClasses,
   width = 640,
@@ -98,10 +100,11 @@ export function RawCameraMediaCanvas({
     frameMatchesBitmap &&
     alignedOverlay.cameraExternalId === frame.cameraExternalId &&
     alignedOverlay.sessionId === frame.sessionId &&
-    (alignedOverlay.overlayStage !== 'PRELIMINARY_OBJECT_PREVIEW' ||
-      (alignedOverlay.syncPrecision === 'EXACT' &&
-        alignedOverlay.sequenceNumber === frame.sequenceNumber &&
-        alignedOverlay.capturedAt === frame.capturedAt)) &&
+    (alignedOverlay.syncPrecision === 'EXACT'
+      ? alignedOverlay.sequenceNumber === frame.sequenceNumber &&
+        alignedOverlay.capturedAt === frame.capturedAt
+      : alignedOverlay.syncPrecision === 'APPROXIMATE' &&
+        alignedOverlay.overlayStage !== 'PRELIMINARY_OBJECT_PREVIEW') &&
     areLiveOverlayDimensionsAligned(
       resolvedTargetWidth,
       resolvedTargetHeight,
@@ -190,40 +193,114 @@ export function RawCameraMediaCanvas({
     });
   }, [isOverlayRenderable, alignedOverlay, activeDetections, t, language]);
 
+  const isZoneMode = observationMode === 'zone' || alignedOverlay?.mode === 'zone';
   const isPreliminaryOverlay = alignedOverlay?.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW';
   const preliminaryObjects = useMemo(
     () =>
       isPreliminaryOverlay && alignedOverlay?.modelObjects
         ? filterPreliminaryModelObjects(
             alignedOverlay.modelObjects,
-            showModelObjects,
+            showModelObjects && !isZoneMode,
             filterClasses,
+            isZoneMode ? 'zone' : 'ppe',
           )
         : null,
-    [isPreliminaryOverlay, alignedOverlay, showModelObjects, filterClasses],
+    [isPreliminaryOverlay, alignedOverlay, showModelObjects, isZoneMode, filterClasses],
+  );
+  const matchedObjects = useMemo(() => {
+    const objects = alignedOverlay?.modelObjects;
+    if (!objects || isZoneMode || isPreliminaryOverlay) return null;
+
+    if (
+      alignedOverlay.syncPrecision !== 'EXACT' ||
+      frame?.sequenceNumber !== alignedOverlay.sequenceNumber ||
+      frame?.capturedAt !== alignedOverlay.capturedAt ||
+      alignedOverlay.overlayStage !== 'TRACKED_ANALYSIS'
+    )
+      return null;
+    return {
+      ...objects,
+      detections: objects.detections.filter(({ classId, className, boundingBox }) => {
+        const item =
+          className === 'Gloves' || (classId === 6 && className === 'NO-Gloves')
+            ? 'GLOVES'
+            : className === 'Goggles' || (classId === 10 && className === 'NO-Goggles')
+              ? 'GOGGLES'
+              : null;
+        const mask = classId === 11 && className === 'Mask';
+        if (!item && !mask) return false;
+        const x = (boundingBox.x1 + boundingBox.x2) / 2;
+        const y = (boundingBox.y1 + boundingBox.y2) / 2;
+        const owners = alignedOverlay.detections.filter(
+          ({ boundingBox: b }) => b && x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2,
+        );
+        const owner = owners[0];
+        if (owners.length !== 1 || !owner) return false;
+        if (!item) {
+          // Mask is object-only on the current preview wire. Reject whole-face boxes.
+          const b = owner.boundingBox;
+          return (
+            !!b &&
+            y < b.y1 + (b.y2 - b.y1) * 0.5 &&
+            boundingBox.y2 - boundingBox.y1 <= (b.y2 - b.y1) * 0.35
+          );
+        }
+        if (className.startsWith('NO-'))
+          return owner.ppeStatus[item] === 'MISSING' && owner.confirmedMissingItems?.includes(item);
+        return owner.ppeStatus[item] === 'PRESENT';
+      }),
+    };
+  }, [alignedOverlay, isZoneMode, isPreliminaryOverlay, frame?.sequenceNumber, frame?.capturedAt]);
+  const trackedObjects = useMemo(() => {
+    const objects = alignedOverlay?.modelObjects;
+    if (!showModelObjects || isZoneMode || isPreliminaryOverlay || !objects)
+      return (
+        matchedObjects && {
+          ...matchedObjects,
+          detections: matchedObjects.detections.filter((o) => o.className !== 'Mask'),
+        }
+      );
+    return {
+      ...objects,
+      detections: objects.detections.filter(
+        (o) =>
+          (o.className !== 'Mask' && o.className !== 'Goggles') ||
+          matchedObjects?.detections.includes(o),
+      ),
+    };
+  }, [showModelObjects, isZoneMode, isPreliminaryOverlay, alignedOverlay, matchedObjects]);
+  const confirmedMissingBoxes = useMemo(
+    () =>
+      matchedObjects
+        ? {
+            ...matchedObjects,
+            detections: matchedObjects.detections.filter(
+              (o) =>
+                o.className.startsWith('NO-') &&
+                (!filterClasses?.length || filterClasses.includes(o.className.slice(3))),
+            ),
+          }
+        : null,
+    [matchedObjects, filterClasses],
   );
   const accessibleModelObjects = useMemo(() => {
-    if (
-      !isOverlayRenderable ||
-      !alignedOverlay ||
-      (!isPreliminaryOverlay &&
-        (alignedOverlay.mode !== 'ppe' || observationMode === 'zone' || !showModelObjects)) ||
-      !alignedOverlay.modelObjects
-    ) {
-      return [];
-    }
-    return filterModelObjectDetections(preliminaryObjects ?? alignedOverlay.modelObjects, {
+    if (!isOverlayRenderable) return [];
+    const labels = filterModelObjectDetections(preliminaryObjects ?? trackedObjects, {
       filterClasses: isPreliminaryOverlay ? undefined : filterClasses,
       supplementalPositiveOnly: !isPreliminaryOverlay,
     }).map(
       (obj) =>
         `${formatModelObjectLabel(obj, language, !isPreliminaryOverlay)} (${Math.round(obj.confidence * 100)}%).`,
     );
+    return labels.concat(
+      (confirmedMissingBoxes?.detections ?? []).map((o) =>
+        formatModelObjectLabel(o, language, false),
+      ),
+    );
   }, [
+    confirmedMissingBoxes,
     isOverlayRenderable,
-    alignedOverlay,
-    observationMode,
-    showModelObjects,
+    trackedObjects,
     filterClasses,
     language,
     preliminaryObjects,
@@ -273,12 +350,20 @@ export function RawCameraMediaCanvas({
               });
             } else {
               paintDetectionOverlays(context, alignedOverlay.detections, 'ppe', {
+                compactTrack,
                 canvasWidth: targetWidth,
                 canvasHeight: targetHeight,
                 locale: language,
               });
-              if (observationMode !== 'zone' && showModelObjects && alignedOverlay.modelObjects) {
-                paintModelObjectOverlays(context, alignedOverlay.modelObjects, {
+              if (confirmedMissingBoxes)
+                paintModelObjectOverlays(context, confirmedMissingBoxes, {
+                  canvasWidth: targetWidth,
+                  canvasHeight: targetHeight,
+                  locale: language,
+                  supplementalPositiveOnly: false,
+                });
+              if (trackedObjects) {
+                paintModelObjectOverlays(context, trackedObjects, {
                   canvasWidth: targetWidth,
                   canvasHeight: targetHeight,
                   locale: language,
@@ -297,13 +382,15 @@ export function RawCameraMediaCanvas({
     }
   }, [
     image,
+    compactTrack,
     width,
     height,
     validatedPolygons,
     alignedOverlay,
     isOverlayRenderable,
     observationMode,
-    showModelObjects,
+    confirmedMissingBoxes,
+    trackedObjects,
     filterClasses,
     language,
     preliminaryObjects,

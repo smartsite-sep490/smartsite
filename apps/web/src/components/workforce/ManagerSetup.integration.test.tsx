@@ -160,7 +160,7 @@ async function setupManager(linkRepresentative = false) {
       <SiteSetupView apiUrl="https://api.example.test" />
     </QueryClientProvider>,
   );
-  await screen.findByRole('button', { name: 'New Zone' });
+  await screen.findByRole('button', { name: 'Create Representative' });
   expect(screen.queryByRole('heading', { name: 'Contractor & Zone Setup' })).toBeNull();
   expect(screen.queryByRole('heading', { name: 'Site Operations Configuration' })).toBeNull();
   expect(screen.queryByText('Site b')).toBeNull();
@@ -190,7 +190,7 @@ it('shows contractor names without contractor codes in the contractor and repres
   const { user, cache } = await setupManager(true);
   await screen.findAllByText('Contractor A');
   expect(screen.queryByText('CTR-PRIVATE-123')).toBeNull();
-  await user.click(screen.getByRole('button', { name: /^Representatives/ }));
+  await user.click(screen.getByRole('tab', { name: /^Representatives/ }));
   await screen.findAllByText('Contractor A');
   expect(screen.queryByText(/CTR-PRIVATE-123/)).toBeNull();
   cache.clear();
@@ -200,7 +200,8 @@ it('manager creates contractors and configures scoped Zones', async () => {
   const { user, cache, createContractor, createZone, grantZone, attendance } = await setupManager();
   expect(screen.queryByRole('button', { name: 'Add Contractor' })).toBeNull();
   expect(createContractor).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('button', { name: 'New Zone' }));
+  await user.click(screen.getByRole('tab', { name: 'Zones' }));
+  await screen.findByRole('heading', { name: 'Create Zone' });
   expect(screen.queryByLabelText('Zone code')).toBeNull();
   await user.type(screen.getByLabelText('Zone name'), 'Work area');
   await user.selectOptions(screen.getByLabelText('Access policy'), 'AUTHORIZATION_REQUIRED');
@@ -213,7 +214,7 @@ it('manager creates contractors and configures scoped Zones', async () => {
       requiredPpe: [],
     }),
   );
-  await user.click(screen.getByRole('button', { name: 'Contractor Zone Assignments' }));
+  await user.click(screen.getByRole('tab', { name: /Contractor zone assignments/i }));
   await screen.findByRole('heading', { name: 'Assign Zone to Contractor' });
   expect(screen.queryByText('Worker Zone permissions')).toBeNull();
   expect(screen.queryByText('Daily Work Hours')).toBeNull();
@@ -256,7 +257,7 @@ it('manager can correct contractor and representative names', async () => {
       expectedName: 'Contractor A',
     }),
   );
-  await user.click(screen.getByRole('button', { name: /^Representatives/ }));
+  await user.click(screen.getByRole('tab', { name: /^Representatives/ }));
   await user.click(await screen.findByRole('button', { name: 'Edit Representative' }));
   await user.clear(screen.getByLabelText(/Display name/i));
   await user.type(screen.getByLabelText(/Display name/i), 'Corrected representative');
@@ -267,7 +268,7 @@ it('manager can correct contractor and representative names', async () => {
       expectedName: 'Representative A',
     }),
   );
-  await user.click(screen.getByRole('button', { name: /^Contractors/ }));
+  await user.click(screen.getByRole('tab', { name: /^Contractors/ }));
   cache.clear();
 });
 

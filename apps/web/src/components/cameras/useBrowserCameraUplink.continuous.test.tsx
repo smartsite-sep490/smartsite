@@ -160,6 +160,7 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
   });
 
   it('falls back seamlessly to HTTP POST /frames when WSS is unavailable and preserves monotonic sequence on mid-stream failover', async () => {
+    const stamps: string[] = [];
     let closed = false;
     let calls = 0;
     const session: BrowserCameraContinuousStreamSession = {
@@ -175,6 +176,7 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       },
       closeError: null,
       sendFrame: vi.fn(async (frame) => {
+        stamps.push(frame.capturedAt);
         calls += 1;
         if (calls === 1) {
           return {
@@ -201,6 +203,7 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       status: vi.fn(),
       start: vi.fn().mockResolvedValue(makeLeaseStart()),
       uploadFrame: vi.fn(async (_api, _tok, _site, _cam, frame) => {
+        stamps.push(frame.capturedAt);
         httpSeqs.push(frame.sequence);
         return {
           schemaVersion: '1.0.0' as const,
@@ -247,6 +250,12 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
     expect(result.current.transportMode).toBe('http-fallback');
     // Seq 1 succeeded on WSS, seq 2 failed on WSS, HTTP fallback continues strictly monotonically (seq >= 3)
     expect(httpSeqs[0]).toBeGreaterThanOrEqual(3);
+    const serverStart = Date.parse('2026-12-01T12:00:00.000Z');
+    expect(stamps.length).toBeGreaterThanOrEqual(3);
+    for (const stamp of stamps) {
+      expect(Date.parse(stamp)).toBeGreaterThanOrEqual(serverStart);
+      expect(Date.parse(stamp)).toBeLessThan(serverStart + 15_000);
+    }
     unmount();
   });
 
@@ -4162,7 +4171,7 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
   });
 
   it('prevents concurrent HTTP+WSS uploaders when server commits an in-flight HTTP frame and preserves monotonic capturedAt across backward clock steps at handover', async () => {
-    vi.useFakeTimers({ now: Date.parse('2026-12-08T16:45:00.000Z') });
+    vi.useFakeTimers({ now: Date.parse('2026-12-01T12:00:00.000Z') });
     try {
       installFakeWebcam();
       let resolveInFlightHttp!: () => void;
@@ -4314,7 +4323,7 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       expect(httpSignal?.aborted).toBe(false);
       expect(wssSession.sendFrame).not.toHaveBeenCalled();
 
-      // Once HTTP frame 8 commits, WSS immediately takes over with strictly monotonic sequence and clamped capturedAt
+      // Once HTTP frame 8 commits, WSS immediately takes over with strictly monotonic sequence and elapsed time independent of wall-clock rollback
       await act(async () => {
         resolveInFlightHttp();
         await Promise.resolve();
@@ -4329,7 +4338,8 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
       const wssFrames = recorded.filter((item) => item.transport === 'wss');
       expect(httpFrames.map((item) => item.sequence)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
       expect(wssFrames[0]!.sequence).toBe(9);
-      expect(wssFrames[0]!.capturedAtMs).toBe(httpFrames[7]!.capturedAtMs);
+      expect(wssFrames[0]!.capturedAtMs).toBeGreaterThan(httpFrames[7]!.capturedAtMs);
+      expect(wssFrames[0]!.capturedAtMs).toBe(Date.parse('2026-12-01T12:00:05.000Z'));
       expect(wssFrames[0]!.capturedAtMs).toBeGreaterThan(Date.now());
       expect(httpUploadCount).toBe(8);
 

@@ -7,11 +7,6 @@ import {
   type SafetyAlertType,
 } from '@smartsite/api-client';
 import { AppLayout, type ActiveTab } from './components/layout/AppLayout';
-const LiveMonitoringView = lazy(() =>
-  import('./components/live/LiveMonitoringView').then((module) => ({
-    default: module.LiveMonitoringView,
-  })),
-);
 const RestrictedZoneView = lazy(() =>
   import('./components/zones/RestrictedZoneView').then((module) => ({
     default: module.RestrictedZoneView,
@@ -160,6 +155,15 @@ function ProtectedRoutes({
         </button>
       </main>
     );
+  }
+  if (
+    location.pathname === '/access' &&
+    incidentLink.get('tab') === 'zone-permissions' &&
+    allowedTabs.includes('zone-permissions')
+  ) {
+    const next = new URLSearchParams(incidentLink);
+    next.delete('tab');
+    return <Navigate to={`/zone-permissions${next.size > 0 ? `?${next}` : ''}`} replace />;
   }
   if (
     location.pathname !== '/account/password' &&
@@ -385,21 +389,15 @@ function ProtectedRoutes({
             element={<AccessControlView key={location.search} apiUrl={apiUrl} />}
           />
           <Route
-            path="/visitor-passes"
+            path="/zone-permissions"
             element={
-              <AccessControlView
-                key={location.search}
-                apiUrl={apiUrl}
-                section="visitor-passes"
-              />
+              <AccessControlView key={location.search} apiUrl={apiUrl} section="zone-permissions" />
             }
           />
           <Route
-            path="/live-monitoring"
+            path="/visitor-passes"
             element={
-              <SafetyRouteBoundary>
-                <LiveMonitoringView onNavigate={(tab) => onNavigate(tab)} />
-              </SafetyRouteBoundary>
+              <AccessControlView key={location.search} apiUrl={apiUrl} section="visitor-passes" />
             }
           />
           <Route

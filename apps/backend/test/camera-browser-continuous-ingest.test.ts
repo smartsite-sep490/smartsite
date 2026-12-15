@@ -252,6 +252,27 @@ async function createTestRig(options?: {
         state.leaseRenewUpdates += 1;
         return state.leaseActive ? [[{ lease_id: LEASE_ID }], 1] : [[], 0];
       }
+      if (sql.includes('AS "leaseActive"') && sql.includes('AS "generations"')) {
+        if (state.failLeaseQuery) throw new Error('PG transient read error');
+        return [
+          {
+            externalId: 'CAM-BROWSER-01',
+            status: CameraStatus.ACTIVE,
+            type: 'ZONE',
+            leaseActive: state.leaseActive,
+            generations: state.assignedActive
+              ? [
+                  {
+                    generationId: GENERATION_ID,
+                    streamSessionId: state.assignedStreamSessionId,
+                    hostId: 'ai-host-1',
+                    active: true,
+                  },
+                ]
+              : [],
+          },
+        ];
+      }
       if (sql.includes('FROM camera c')) {
         return state.assignedActive
           ? [
@@ -2351,6 +2372,46 @@ test('same-site multi-laptop browser streams coexist independently alongside RTS
           return [[{ lease_id: leaseId }], 1];
         }
         return [[], 0];
+      }
+      if (sql.includes('AS "leaseActive"') && sql.includes('AS "generations"')) {
+        const ownerId = String(params?.[4] ?? '');
+        if (camId === CAMERA_A) {
+          return [
+            {
+              externalId: 'CAM-LAPTOP-01',
+              status: CameraStatus.ACTIVE,
+              type: 'ZONE',
+              leaseActive: leaseId === LEASE_A && ownerId === USER_A,
+              generations: [
+                {
+                  generationId: GEN_A,
+                  streamSessionId: LEASE_A,
+                  hostId: 'ai-host-1',
+                  active: true,
+                },
+              ],
+            },
+          ];
+        }
+        if (camId === CAMERA_B) {
+          return [
+            {
+              externalId: 'CAM-LAPTOP-02',
+              status: CameraStatus.ACTIVE,
+              type: 'ZONE',
+              leaseActive: leaseId === LEASE_B && ownerId === USER_B,
+              generations: [
+                {
+                  generationId: GEN_B,
+                  streamSessionId: LEASE_B,
+                  hostId: 'ai-host-1',
+                  active: true,
+                },
+              ],
+            },
+          ];
+        }
+        return [];
       }
       if (sql.includes('FROM camera c')) {
         if (camId === CAMERA_A) {
