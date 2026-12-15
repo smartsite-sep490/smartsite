@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { SmartSiteManagementClient } from '@smartsite/api-client';
+import { ApiError, type SmartSiteManagementClient } from '@smartsite/api-client';
 import type { RegionResponse, ZoneResponse } from '@smartsite/contracts/management';
 import i18n from '../../i18n';
 import { ZonePpeCameraRegionPanel } from './ZonePpeCameraRegionPanel';
@@ -152,3 +152,177 @@ it.each([
     );
   },
 );
+
+it('preserves the drawn polygon and selected camera when background camera refresh fails transiently after a 409 save error, while still closing on 403 denial', async () => {
+  const cam2Id = '00000000-0000-4000-8000-000000000102';
+  const cam1 = {
+    id: cameraId,
+    siteId,
+    code: 'CAM-01',
+    name: 'North Gate Camera',
+    externalId: 'cam-1',
+    createdAt: zone.createdAt,
+    status: 'ACTIVE' as const,
+    type: 'ZONE' as const,
+    gateId: null,
+    configurationVersion: 1,
+  };
+  const cam2 = {
+    ...cam1,
+    id: cam2Id,
+    code: 'CAM-02',
+    name: 'South Yard Camera',
+    externalId: 'cam-2',
+  };
+  const nowIso = new Date().toISOString();
+  const expIso = new Date(Date.now() + 240_000).toISOString();
+  const sha = 'b'.repeat(64);
+  const tinyJpegBytes = new Uint8Array([
+    0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x01, 0x68, 0x02, 0x80, 0x01, 0x01, 0x11, 0x00, 0xff,
+    0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x00, 0xff, 0xd9,
+  ]);
+  const tinyJpeg = `data:image/jpeg;base64,${btoa(String.fromCharCode(...tinyJpegBytes))}`;
+  const origImage = globalThis.Image;
+  globalThis.Image = class MockImg {
+    naturalWidth = 640;
+    naturalHeight = 360;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    decode = () => Promise.resolve();
+    set src(_v: string) {
+      queueMicrotask(() => this.onload?.());
+    }
+  } as unknown as typeof Image;
+
+  try {
+    const listCameras = vi
+      .fn()
+      // Initial load returns both CAM-01 and CAM-02
+      .mockResolvedValueOnce({ items: [cam1, cam2], total: 2 })
+      // Background refetch triggered by 409 fails transiently with 503
+      .mockRejectedValueOnce(new ApiError('http', 'Service Unavailable', 503))
+      // Later manual retry returns 403 hard scope denial
+      .mockRejectedValueOnce(new ApiError('http', 'Forbidden', 403));
+
+    const getCameraConfigurationReference = vi.fn().mockResolvedValue({
+      viewValidity: 'UNCONFIRMED',
+      image: {
+        schemaVersion: 1,
+        purpose: 'REGION_CONFIGURATION',
+        sourceKind: 'LIVE',
+        siteId,
+        cameraId: cam2Id,
+        configurationVersion: 1,
+        referenceExpiresAt: expIso,
+        frame: {
+          cameraExternalId: cam2.externalId,
+          sessionId: 'ffffffff-ffff-4fff-8fff-fffffffffff2',
+          sequenceNumber: '1',
+          capturedAt: nowIso,
+          width: 640,
+          height: 360,
+          imageDataUrl: tinyJpeg,
+          imageSha256: sha,
+        },
+      },
+      reference: {
+        schemaVersion: '1.0.0',
+        purpose: 'REGION_CONFIGURATION',
+        sourceKind: 'LIVE',
+        referenceId: '66666666-6666-4666-8666-666666666602',
+        siteId,
+        cameraId: cam2Id,
+        sessionId: 'ffffffff-ffff-4fff-8fff-fffffffffff2',
+        imageSha256: sha,
+        width: 640,
+        height: 360,
+        capturedAt: nowIso,
+        issuedAt: nowIso,
+        expiresAt: expIso,
+        configurationVersion: 1,
+        viewRevision: 1,
+      },
+    });
+
+    const client = {
+      listCameras,
+      listRegions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      getCamera: vi.fn().mockResolvedValue(cam2),
+      getCameraConfigurationReference,
+      readSavedPpePolicy: vi.fn().mockResolvedValue({
+        cameraId: cam2Id,
+        regionId: null,
+        configurationVersion: 1,
+        savedRevision: null,
+        policy: null,
+      }),
+      createReferenceRegion: vi
+        .fn()
+        .mockRejectedValueOnce(new ApiError('http', 'Configuration version changed', 409)),
+    } as unknown as SmartSiteManagementClient;
+
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ZonePpeCameraRegionPanel
+          embedded
+          apiUrl="http://localhost"
+          client={client}
+          token="token"
+          sessionScope="scope"
+          credentialId={1}
+          siteId={siteId}
+          initialCameraId={cam2Id}
+          zones={[zone]}
+        />
+      </QueryClientProvider>,
+    );
+
+    const cameraPicker = (await screen.findByLabelText('Select Camera')) as HTMLSelectElement;
+    await waitFor(() => expect(cameraPicker.value).toBe(cam2Id));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Get image and draw region' }));
+    await screen.findByTestId('polygon-authoring-context');
+
+    // Draw 4 vertices on CAM-02
+    const xInput = screen.getByLabelText('Point X (0–1)');
+    const yInput = screen.getByLabelText('Point Y (0–1)');
+    const addBtn = screen.getByRole('button', { name: 'Add Point' });
+    for (const [x, y] of [
+      ['0.15', '0.20'],
+      ['0.75', '0.20'],
+      ['0.75', '0.80'],
+      ['0.15', '0.80'],
+    ] as const) {
+      fireEvent.change(xInput, { target: { value: x } });
+      fireEvent.change(yInput, { target: { value: y } });
+      fireEvent.click(addBtn);
+    }
+    fireEvent.click(
+      within(screen.getByTestId('region-reference-view-consent')).getByRole('checkbox'),
+    );
+    const saveBtn = screen.getByRole('button', { name: 'Save Region' }) as HTMLButtonElement;
+    await waitFor(() => expect(saveBtn.disabled).toBe(false));
+    fireEvent.click(saveBtn);
+
+    // 409 triggers background listCameras refetch which fails transiently with 503
+    await waitFor(() => expect(listCameras).toHaveBeenCalledTimes(2));
+
+    // Must KEEP selected CAM-02, KEEP the 4-point polygon draft, and KEEP the 409 recovery alert + reload action
+    expect(cameraPicker.value).toBe(cam2Id);
+    expect(screen.getByTestId('polygon-server-error')).toBeTruthy();
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+    const reloadRefBtn = screen.getByTestId(
+      'polygon-conflict-reload-reference',
+    ) as HTMLButtonElement;
+    expect(reloadRefBtn.disabled).toBe(false);
+
+    // Hard 403 scope denial on retry must still fail closed and revoke the drawing session
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading cameras' }));
+    await waitFor(() => expect(listCameras).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByTestId('polygon-authoring-context')).toBeNull());
+  } finally {
+    globalThis.Image = origImage;
+  }
+});

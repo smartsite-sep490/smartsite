@@ -54,8 +54,11 @@ const en = {
   save: 'Save PPE policy',
   loading: 'Loading saved PPE policy…',
   error: 'Could not load the PPE policy.',
+  draftPreservedHint: 'Your unsaved PPE changes are still kept.',
   retry: 'Retry',
-  failed: 'Could not save the PPE policy. Retry or refresh the configuration.',
+  retrySave: 'Retry save',
+  failed:
+    'Could not save the PPE policy. Your unsaved changes are kept — click Retry save or refresh the configuration.',
   failed400:
     'Invalid PPE policy input. Verify the selected PPE items or disable reason and try again.',
   failed403: 'You do not have permission to modify PPE policies for this Site.',
@@ -63,7 +66,8 @@ const en = {
     'Target camera or observation region was not found. Refresh the catalog and try again.',
   failed409:
     'Could not save: the configuration changed or the camera view needs confirmation. Check the reference image and latest policy, then try again. Your draft is preserved.',
-  failed429: 'Too many policy save requests. Wait a moment before trying again.',
+  failed429:
+    'Too many policy save requests. Your unsaved changes are kept — wait a moment, then click Retry save.',
   unsavedDraftBadge: 'Unsaved draft',
   parkedCamera:
     'The camera default has unsaved changes. This region still uses the saved default when inheriting.',
@@ -231,8 +235,11 @@ const vi: Record<keyof typeof en, string> = {
   save: 'Lưu chính sách PPE',
   loading: 'Đang tải chính sách PPE…',
   error: 'Không tải được chính sách PPE.',
+  draftPreservedHint: 'Các thay đổi PPE chưa lưu vẫn được giữ nguyên.',
   retry: 'Thử lại',
-  failed: 'Không lưu được chính sách PPE. Hãy thử lại hoặc tải lại cấu hình.',
+  retrySave: 'Thử lưu lại',
+  failed:
+    'Không lưu được chính sách PPE. Các thay đổi chưa lưu vẫn được giữ nguyên — hãy bấm Thử lưu lại hoặc tải lại cấu hình.',
   failed400:
     'Dữ liệu chính sách PPE chưa hợp lệ. Hãy kiểm tra danh sách PPE đã chọn hoặc lý do tắt rồi thử lại.',
   failed403: 'Bạn không có quyền thay đổi chính sách PPE tại công trường này.',
@@ -240,7 +247,8 @@ const vi: Record<keyof typeof en, string> = {
     'Không tìm thấy camera hoặc vùng quan sát mục tiêu. Vui lòng làm mới danh mục và thử lại.',
   failed409:
     'Chưa lưu được: cấu hình đã thay đổi hoặc góc nhìn camera cần xác nhận. Kiểm tra ảnh tham chiếu và chính sách mới nhất rồi thử lại. Bản nháp được giữ nguyên.',
-  failed429: 'Quá nhiều yêu cầu lưu chính sách. Vui lòng chờ giây lát rồi thử lại.',
+  failed429:
+    'Quá nhiều yêu cầu lưu chính sách. Các thay đổi chưa lưu vẫn được giữ nguyên — hãy chờ giây lát rồi bấm Thử lưu lại.',
   unsavedDraftBadge: 'Bản nháp chưa lưu',
   parkedCamera:
     'Mặc định của camera có thay đổi chưa lưu. Vùng kế thừa vẫn dùng chính sách đã lưu.',

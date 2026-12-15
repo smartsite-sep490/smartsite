@@ -5,7 +5,7 @@ import type { RegionPolygonValidationKey } from './region-polygon-geometry';
 const REGION_POLYGON_DRAWER_EN = {
   'regionSetup.validation.alreadySaved': 'This polygon draft has already been saved.',
   'regionSetup.error.referenceExpired':
-    'Configuration reference image has expired. Review and accept a new reference image before saving.',
+    'Configuration reference image has expired. Your polygon draft is preserved — load and accept a fresh reference image before saving.',
   'regionSetup.error.cancelled': 'Operation cancelled.',
   'regionSetup.error.cameraChangedOrInactive':
     'Camera metadata changed or became inactive. Operation cancelled.',
@@ -47,7 +47,10 @@ const REGION_POLYGON_DRAWER_EN = {
   'regionSetup.error.timeoutCheckFailed':
     'Could not verify the camera version. Your draft is intact. Check again before saving.',
   'regionSetup.error.timeoutCheckedNote':
-    'Camera version checked without overwriting your draft. Review the saved regions before retrying.',
+    'Camera version checked without overwriting your draft. Review the saved regions, then click Retry save if this region is not saved yet.',
+  'regionSetup.error.retrySaveBtn': 'Retry save',
+  'regionSetup.error.readinessRetryNow':
+    'Saved status checked — your draft is preserved. Click Retry save or Save Region.',
   'regionSetup.error.readinessTimeoutCheck':
     'Save timed out — check saved status above before saving again (draft preserved).',
   'regionSetup.error.readinessNetworkCheck':
@@ -55,13 +58,13 @@ const REGION_POLYGON_DRAWER_EN = {
   'regionSetup.error.readinessConflictReload':
     'Load and accept a fresh reference image above to review your preserved draft before saving again.',
   'regionSetup.error.saveDefault':
-    'Failed to save observation region. Please verify your inputs and try again.',
+    'Failed to save observation region. Your polygon draft is preserved — verify your inputs and click Retry save.',
 } as const;
 
 const REGION_POLYGON_DRAWER_VI: Record<keyof typeof REGION_POLYGON_DRAWER_EN, string> = {
   'regionSetup.validation.alreadySaved': 'Bản nháp đa giác này đã được lưu trước đó.',
   'regionSetup.error.referenceExpired':
-    'Ảnh tham chiếu cấu hình đã hết hạn. Vui lòng xem xét và xác nhận ảnh tham chiếu mới trước khi lưu.',
+    'Ảnh tham chiếu cấu hình đã hết hạn. Bản nháp đa giác vẫn được giữ nguyên — hãy tải và chấp nhận ảnh tham chiếu mới trước khi lưu.',
   'regionSetup.error.cancelled': 'Đã hủy thao tác.',
   'regionSetup.error.cameraChangedOrInactive':
     'Siêu dữ liệu camera đã thay đổi hoặc camera ngừng hoạt động. Đã hủy thao tác.',
@@ -104,7 +107,10 @@ const REGION_POLYGON_DRAWER_VI: Record<keyof typeof REGION_POLYGON_DRAWER_EN, st
   'regionSetup.error.timeoutCheckFailed':
     'Chưa kiểm tra được phiên bản camera. Bản nháp vẫn còn. Hãy kiểm tra lại trước khi lưu.',
   'regionSetup.error.timeoutCheckedNote':
-    'Phiên bản camera chưa đổi. Bản nháp vẫn còn. Hãy kiểm tra các vùng đã lưu trước khi thử lại.',
+    'Phiên bản camera chưa đổi. Bản nháp vẫn còn. Hãy xem lại các vùng đã lưu rồi bấm Thử lưu lại nếu vùng này chưa được lưu.',
+  'regionSetup.error.retrySaveBtn': 'Thử lưu lại',
+  'regionSetup.error.readinessRetryNow':
+    'Đã kiểm tra trạng thái lưu — bản vẽ vẫn được giữ nguyên. Bấm Thử lưu lại hoặc Lưu vùng quan sát.',
   'regionSetup.error.readinessTimeoutCheck':
     'Lưu quá thời gian chờ — hãy kiểm tra trạng thái đã lưu phía trên trước khi lưu lại (bản nháp vẫn được giữ nguyên).',
   'regionSetup.error.readinessNetworkCheck':
@@ -112,7 +118,7 @@ const REGION_POLYGON_DRAWER_VI: Record<keyof typeof REGION_POLYGON_DRAWER_EN, st
   'regionSetup.error.readinessConflictReload':
     'Hãy tải và chấp nhận ảnh tham chiếu mới phía trên để rà soát bản nháp đã giữ trước khi lưu lại.',
   'regionSetup.error.saveDefault':
-    'Không thể lưu vùng quan sát. Vui lòng kiểm tra dữ liệu và thử lại.',
+    'Không thể lưu vùng quan sát. Bản nháp đa giác vẫn được giữ nguyên — hãy kiểm tra lại rồi bấm Thử lưu lại.',
 };
 
 export type RegionPolygonDrawerCatalogKey = keyof typeof REGION_POLYGON_DRAWER_EN;

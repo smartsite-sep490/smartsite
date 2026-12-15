@@ -136,10 +136,18 @@ export function useZonePpeCameraRegionPanel({
       camerasInfiniteQuery.isFetchNextPageError,
       allFetchedCameras.length,
     );
+  const [drawingScope, setDrawingScope] = useState<DrawingScope | null>(null);
+  const preserveCamerasDuringDraft = Boolean(
+    drawingScope &&
+    cameraError &&
+    !isAuthOrScopeError(cameraError) &&
+    activeCameras.some((cam) => cam.id === drawingScope.cameraId),
+  );
+  const effectiveCameraBaseError = isCameraBaseError && !preserveCamerasDuringDraft;
 
   const visibleActiveCameras = useMemo(
-    () => (isCameraBaseError ? [] : activeCameras),
-    [isCameraBaseError, activeCameras],
+    () => (effectiveCameraBaseError ? [] : activeCameras),
+    [effectiveCameraBaseError, activeCameras],
   );
 
   const [requestedCameraId, setSelectedCameraId] = useState<string>(() => initialCameraId ?? '');
@@ -229,7 +237,7 @@ export function useZonePpeCameraRegionPanel({
       !activeMutationScopeError &&
       selectedCamera &&
       selectedCamera.status === 'ACTIVE' &&
-      !isCameraBaseError &&
+      !effectiveCameraBaseError &&
       !isAuthOrScopeError(regionsInfiniteQuery.error),
     ),
   });
@@ -238,9 +246,11 @@ export function useZonePpeCameraRegionPanel({
     activeMutationScopeError || isAuthOrScopeError(configReference.error),
   );
   const visibleAllCameraRegions =
-    isCameraBaseError || isRegionBaseError || hasReferenceOrMutationDenial ? [] : allFetchedRegions;
+    effectiveCameraBaseError || isRegionBaseError || hasReferenceOrMutationDenial
+      ? []
+      : allFetchedRegions;
   const visibleLinkedRegions =
-    isCameraBaseError || isRegionBaseError || hasReferenceOrMutationDenial
+    effectiveCameraBaseError || isRegionBaseError || hasReferenceOrMutationDenial
       ? []
       : existingLinkedRegions;
 
@@ -282,7 +292,6 @@ export function useZonePpeCameraRegionPanel({
     queryClient.removeQueries({ queryKey: regionsPagesKey });
   }, [activeMutationScopeError, queryClient, regionsPagesKey, selectedCameraId]);
 
-  const [drawingScope, setDrawingScope] = useState<DrawingScope | null>(null);
   const [isCandidateReviewOpen, setIsCandidateReviewOpen] = useState(false);
   const [lastSavedDraft, setLastSavedDraft] = useState<string | null>(null);
   const [savedRegionInfo, setSavedRegionInfo] = useState<{
@@ -324,7 +333,7 @@ export function useZonePpeCameraRegionPanel({
     siteId &&
     selectedCamera &&
     selectedCamera.status === 'ACTIVE' &&
-    !isCameraBaseError &&
+    !effectiveCameraBaseError &&
     !isAuthOrScopeError(regionsInfiniteQuery.error) &&
     !isAuthOrScopeError(configReference.error),
   );

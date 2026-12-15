@@ -1242,6 +1242,31 @@ function PolicyEditor({
       : activeDenialStatus === 404
         ? 'cameraPpe.failed404'
         : 'cameraPpe.error';
+  const canSubmitSave = Boolean(
+    canWrite &&
+    saved &&
+    !needsReview &&
+    !mutation.isPending &&
+    !needsInput &&
+    !upgradeBlocked &&
+    (!regionId || Boolean(selected)),
+  );
+  const mutationErrorStatus = readHttpStatus(mutation.error);
+  const canRetrySaveInErrorAlert = Boolean(
+    canSubmitSave && !versionConflict && mutationErrorStatus !== 400 && mutationErrorStatus !== 422,
+  );
+  const handleSavePolicy = () => {
+    if (!canSubmitSave || !saved || submittingRef.current) return;
+    submittingRef.current = true;
+    submittedModeRef.current = { initial, regionId, scope: currentZoneScope };
+    const payload = {
+      commandId: crypto.randomUUID(),
+      expectedConfigurationVersion: saved.configurationVersion,
+    };
+    const send = attempt ?? (() => submit(payload));
+    setAttempt(() => send);
+    mutation.mutate(send);
+  };
 
   return (
     <div
@@ -1277,7 +1302,10 @@ function PolicyEditor({
           role="alert"
           className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-900 flex flex-wrap items-center gap-2"
         >
-          <span>{t('cameraPpe.error')}</span>
+          <span>
+            {t('cameraPpe.error')}
+            {hasDraft ? ` ${t('cameraPpe.draftPreservedHint')}` : ''}
+          </span>
           <button
             type="button"
             className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
@@ -1742,26 +1770,8 @@ function PolicyEditor({
                         aria-busy={mutation.isPending || undefined}
                         className={`${CAMERA_BUTTON_STYLES.primary} min-h-11 w-full sm:min-h-10 sm:w-auto justify-center`}
                         aria-describedby={saveButtonDescribedBy}
-                        disabled={
-                          needsReview ||
-                          mutation.isPending ||
-                          needsInput ||
-                          upgradeBlocked ||
-                          (Boolean(regionId) && !selected)
-                        }
-                        onClick={() => {
-                          if (!saved || needsReview || submittingRef.current || mutation.isPending)
-                            return;
-                          submittingRef.current = true;
-                          submittedModeRef.current = { initial, regionId, scope: currentZoneScope };
-                          const payload = {
-                            commandId: crypto.randomUUID(),
-                            expectedConfigurationVersion: saved.configurationVersion,
-                          };
-                          const send = attempt ?? (() => submit(payload));
-                          setAttempt(() => send);
-                          mutation.mutate(send);
-                        }}
+                        disabled={!canSubmitSave}
+                        onClick={handleSavePolicy}
                       >
                         {t(
                           initial
@@ -1811,6 +1821,20 @@ function PolicyEditor({
           className="scroll-mt-28 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm font-medium text-rose-900 space-y-2 focus:outline-2 focus:outline-offset-2 focus:outline-slate-900"
         >
           <p>{t(resolvePpeMutationErrorKey(mutation.error))}</p>
+          {canRetrySaveInErrorAlert && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="camera-ppe-save-error-retry"
+                disabled={mutation.isPending}
+                aria-busy={mutation.isPending || undefined}
+                className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
+                onClick={handleSavePolicy}
+              >
+                {t('cameraPpe.retrySave')}
+              </button>
+            </div>
+          )}
           {versionConflict && (
             <div className="flex flex-wrap items-center gap-2">
               <button

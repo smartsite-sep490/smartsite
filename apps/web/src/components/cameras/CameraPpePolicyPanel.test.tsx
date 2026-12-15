@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@smartsite/api-client';
 import { parseRegionPpePolicy } from '@smartsite/contracts/camera-ppe-policy';
@@ -1129,5 +1129,86 @@ describe('CameraPpePolicyPanel save error focus and keyboard accessibility', () 
     const openRefBtn = await screen.findByTestId('camera-ppe-409-open-reference');
     fireEvent.click(openRefBtn);
     expect(onOpenReference).toHaveBeenCalledWith(openRefBtn);
+  });
+
+  it('offers an immediate in-alert Retry save button on transient PPE save errors (preserving draft and commandId without double-submits) while withholding it on 400 validation errors (EN/VI)', async () => {
+    await i18n.changeLanguage('en');
+    const deferredRetry: {
+      resolve: ((value: unknown) => void) | null;
+    } = { resolve: null };
+    const updateCameraPpePolicy = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('http', 'Service unavailable', 503))
+      .mockImplementationOnce(
+        async (_token, _site, _camera, command) =>
+          new Promise((resolve) => {
+            deferredRetry.resolve = () =>
+              resolve({
+                cameraId: FOCUS_CAMERA_ID,
+                commandId: command.commandId,
+                configurationVersion: 5,
+                viewRevision: 1,
+                bundleSha256: 'd'.repeat(64),
+                replayed: false,
+              });
+          }),
+      );
+
+    renderSaveErrorPanel({
+      setupKey: ['save-error-inline-retry-transient'],
+      client: { updateCameraPpePolicy },
+    });
+
+    const vest = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Safety vest' });
+    fireEvent.click(vest);
+    fireEvent.click(screen.getByRole('button', { name: 'Save PPE policy' }));
+
+    const errorAlert = await screen.findByTestId('camera-ppe-save-error');
+    expect(errorAlert.textContent).toMatch(/unsaved changes are kept/i);
+    const retryBtn = within(errorAlert).getByTestId(
+      'camera-ppe-save-error-retry',
+    ) as HTMLButtonElement;
+    expect(retryBtn.textContent).toMatch(/Retry save/i);
+    expect(vest.checked).toBe(true);
+
+    // Vietnamese copy parity
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      const viAlert = screen.getByTestId('camera-ppe-save-error');
+      expect(viAlert.textContent).toMatch(/thay đổi chưa lưu vẫn được giữ nguyên/i);
+      expect(within(viAlert).getByTestId('camera-ppe-save-error-retry').textContent).toMatch(
+        /Thử lưu lại/i,
+      );
+    });
+
+    // Rapid double-click on in-alert Retry save sends only one idempotent replay with the same commandId
+    await i18n.changeLanguage('en');
+    const inAlertRetry = await screen.findByTestId('camera-ppe-save-error-retry');
+    fireEvent.click(inAlertRetry);
+    fireEvent.click(inAlertRetry);
+    await waitFor(() => expect(updateCameraPpePolicy).toHaveBeenCalledTimes(2));
+    expect(updateCameraPpePolicy.mock.calls[1]?.[3]).toEqual(
+      updateCameraPpePolicy.mock.calls[0]?.[3],
+    );
+
+    deferredRetry.resolve?.(undefined);
+    await waitFor(() => expect(screen.queryByTestId('camera-ppe-save-error')).toBeNull());
+
+    // 400 validation error keeps draft for user correction and must NOT show a blind Retry save button
+    cleanup();
+    renderSaveErrorPanel({
+      setupKey: ['save-error-inline-retry-400'],
+      client: {
+        updateCameraPpePolicy: vi
+          .fn()
+          .mockRejectedValueOnce(new ApiError('http', 'Bad Request', 400)),
+      },
+    });
+    const vest400 = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Safety vest' });
+    fireEvent.click(vest400);
+    fireEvent.click(screen.getByRole('button', { name: 'Save PPE policy' }));
+    await screen.findByTestId('camera-ppe-save-error');
+    expect(screen.queryByTestId('camera-ppe-save-error-retry')).toBeNull();
+    expect(vest400.checked).toBe(true);
   });
 });

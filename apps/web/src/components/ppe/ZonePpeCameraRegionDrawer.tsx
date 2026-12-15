@@ -528,8 +528,8 @@ function ZonePpeCameraRegionDrawerContent(
         queueServerErrorFocus();
         return;
       }
-      invalidateRegionMutationQueries(queryClient, props);
       if (fresh.configurationVersion !== frozenReference.configurationVersion) {
+        invalidateRegionMutationQueries(queryClient, props);
         const conflict = classifyRegionSaveConflict(
           new ApiError('http', 'Configuration version conflict', 409),
           Boolean(editingRegion),
@@ -540,6 +540,18 @@ function ZonePpeCameraRegionDrawerContent(
         queueServerErrorFocus();
         return;
       }
+      queryClient.invalidateQueries({
+        queryKey: [
+          'ppe-monitoring',
+          props.apiUrl,
+          props.sessionScope,
+          props.internalNonce,
+          siteId,
+          'cameras',
+          selectedCamera.id,
+          'regions',
+        ],
+      });
       if (!editingRegion) await savedPolicy.refetch({ throwOnError: true });
       if (isMountedRef.current && !controller.signal.aborted) {
         setTimeoutChecked(true);
@@ -648,9 +660,29 @@ function ZonePpeCameraRegionDrawerContent(
   const geometryErrorKey = draftPoints.length >= 3 ? validatePolygonGeometry(draftPoints) : null;
   const isConsentDisabled =
     createRegionMutation.isPending || isReferenceExpired || !isReferenceScopeValid;
-  const canReloadReferenceForServerError = Boolean(serverConflict?.allowReferenceReload);
+  const canReloadReferenceForServerError = Boolean(
+    serverConflict?.allowReferenceReload || serverErrorKey === 'regionSetup.error.referenceExpired',
+  );
   const showReloadInServerErrorAlert = Boolean(
     onRequestFreshReference && !candidateReference && canReloadReferenceForServerError,
+  );
+  const canSavePolygon =
+    isReferenceViewConfirmed &&
+    policyReady &&
+    !isReferenceRevisionStale &&
+    !geometryErrorKey &&
+    !isBlockedByConflictReload &&
+    !isBlockedByUncertainSave &&
+    !checkingSave;
+  const showRetrySaveInServerErrorAlert = Boolean(
+    canSavePolygon &&
+    draftPoints.length >= 3 &&
+    !isReferenceExpired &&
+    currentDraftKey !== lastSavedDraft &&
+    ((isUncertainSaveError && timeoutChecked) ||
+      (!serverConflict &&
+        !isUncertainSaveError &&
+        serverErrorKey === 'regionSetup.error.saveDefault')),
   );
   const showStaleRevisionBanner = Boolean(
     !serverError && isReferenceRevisionStale && onRequestFreshReference && !candidateReference,
@@ -708,7 +740,9 @@ function ZonePpeCameraRegionDrawerContent(
                     : t('regionSetup.drawer.readinessConfirmView')
                   : !policyReady
                     ? t('regionSetup.drawer.readinessPolicy')
-                    : t('regionSetup.drawer.readinessReady');
+                    : isUncertainSaveError && timeoutChecked
+                      ? t('regionSetup.error.readinessRetryNow')
+                      : t('regionSetup.drawer.readinessReady');
 
   const cameraDisplayLabel =
     selectedCamera.name.trim() && selectedCamera.name.trim() !== selectedCamera.code.trim()
@@ -810,15 +844,7 @@ function ZonePpeCameraRegionDrawerContent(
         frame={canvasFrame}
         isImageStale={isReferenceExpired}
         isSaving={createRegionMutation.isPending}
-        canSave={
-          isReferenceViewConfirmed &&
-          policyReady &&
-          !isReferenceRevisionStale &&
-          !geometryErrorKey &&
-          !isBlockedByConflictReload &&
-          !isBlockedByUncertainSave &&
-          !checkingSave
-        }
+        canSave={canSavePolygon}
         saveReadinessHint={saveReadinessHint}
         inspectorSlot={
           <div data-tour-anchor="polygon-frozen-reference" className="min-w-0 space-y-2.5">
@@ -882,6 +908,20 @@ function ZonePpeCameraRegionDrawerContent(
                       className="inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-900 hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-900 transition-colors cursor-pointer disabled:opacity-50"
                     >
                       {t('regionSetup.error.timeoutCheckBtn')}
+                    </button>
+                  </div>
+                )}
+                {showRetrySaveInServerErrorAlert && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      data-testid="polygon-error-retry-save"
+                      disabled={createRegionMutation.isPending || checkingSave}
+                      aria-busy={createRegionMutation.isPending || undefined}
+                      onClick={handleSaveRegion}
+                      className="inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-900 hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-900 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {t('regionSetup.error.retrySaveBtn')}
                     </button>
                   </div>
                 )}
