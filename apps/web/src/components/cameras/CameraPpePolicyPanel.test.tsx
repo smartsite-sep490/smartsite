@@ -1353,4 +1353,55 @@ describe('CameraPpePolicyPanel save error focus and keyboard accessibility', () 
     });
     await i18n.changeLanguage('en');
   });
+
+  it('stacks SavedVsAppliedBanner above capability note on narrow screens and keeps camera-ppe-save-bar in normal flow (non-sticky) when dirty', async () => {
+    await i18n.changeLanguage('en');
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client: CameraPpeContext['client'] = {
+      readSavedPpePolicy: vi.fn().mockResolvedValue({
+        cameraId: FOCUS_CAMERA_ID,
+        regionId: null,
+        configurationVersion: 5,
+        savedRevision: 5,
+        policy: { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+      }),
+      listRegions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      initializePpePolicy: vi.fn(),
+      updateCameraPpePolicy: vi.fn(),
+      updateRegionPpePolicy: vi.fn(),
+      activateRegionWithPpePolicy: vi.fn(),
+    };
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CameraPpePolicyPanel
+          cameraId={FOCUS_CAMERA_ID}
+          canWrite
+          defaultOpen
+          embeddedInTab
+          context={{
+            client,
+            token: 'test-token',
+            siteId: FOCUS_SITE_ID,
+            setupKey: ['mobile-layout-non-sticky'],
+            onUnauthorized: vi.fn(),
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    const syncStatus = await screen.findByTestId('camera-ppe-sync-status');
+    const syncWrapper = syncStatus.parentElement as HTMLElement;
+    const headerRow = syncWrapper.parentElement as HTMLElement;
+    expect(headerRow.className).toContain('flex-col');
+    expect(headerRow.className).toContain('sm:flex-row');
+    expect(syncWrapper.className).toContain('w-full');
+    expect(syncWrapper.className).toContain('sm:min-w-[16rem]');
+
+    // Make draft dirty -> save bar must stay in normal flow (never sticky bottom-0 covering checkboxes)
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Safety vest' }));
+    const saveBar = screen.getByTestId('camera-ppe-save-bar');
+    expect(saveBar.className).not.toContain('sticky');
+    expect(saveBar.className).not.toContain('bottom-0');
+  });
 });

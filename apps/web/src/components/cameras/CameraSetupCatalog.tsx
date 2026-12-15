@@ -78,7 +78,7 @@ export function CameraSetupCatalog({
   rows: CameraResponse[];
   requestedCameraId?: string | null;
   focusedCameraId?: string | null;
-  onFocusCamera?: (cameraId: string) => void;
+  onFocusCamera?: (cameraId: string, trigger?: HTMLElement) => void;
   cameraError: ReactNode;
   open: CameraSetupOpenHandler;
   statusContext?: CameraApplicationStatusContext;
@@ -122,9 +122,9 @@ export function CameraSetupCatalog({
   const internalFocusedCameraId = lastRequestedId === requestedCameraId ? focusOverrideId : null;
   const focusedCameraId =
     controlledFocusedCameraId !== undefined ? controlledFocusedCameraId : internalFocusedCameraId;
-  const setFocusedCameraId = (cameraId: string) => {
+  const setFocusedCameraId = (cameraId: string, trigger?: HTMLElement) => {
     setInternalFocusedCameraId(cameraId);
-    onFocusCamera?.(cameraId);
+    onFocusCamera?.(cameraId, trigger);
   };
   const canManageCameras = capabilities.canManageRegions && !cameras.baseError;
   const canWriteZones = capabilities.canManageZones || canManageCameras;
@@ -370,7 +370,7 @@ export function CameraSetupCatalog({
                                 type="button"
                                 disabled={!isSelectedCamera && isDraftSaving}
                                 className="cursor-pointer rounded-md text-left underline decoration-slate-300 underline-offset-4 hover:decoration-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
-                                onClick={() => setFocusedCameraId(row.id)}
+                                onClick={(event) => setFocusedCameraId(row.id, event.currentTarget)}
                               >
                                 {row.name}
                               </button>
@@ -385,7 +385,7 @@ export function CameraSetupCatalog({
                                     handleSelectTask('regions', event.currentTarget, row.id);
                                     return;
                                   }
-                                  setFocusedCameraId(row.id);
+                                  setFocusedCameraId(row.id, event.currentTarget);
                                   open('manage', row.id, event.currentTarget);
                                 }}
                               >
@@ -421,7 +421,7 @@ export function CameraSetupCatalog({
                                     ? 'inline-flex min-h-7 items-center rounded-lg bg-[#0F172A] px-2 py-0.5 text-xs font-semibold text-white cursor-pointer'
                                     : 'inline-flex min-h-7 items-center rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer'
                                 }
-                                onClick={() => setFocusedCameraId(row.id)}
+                                onClick={(event) => setFocusedCameraId(row.id, event.currentTarget)}
                               >
                                 {t(
                                   isSelectedCamera
@@ -472,7 +472,7 @@ export function CameraSetupCatalog({
                                       aria-label={t('cameraSetup.manage', { name: row.name })}
                                       aria-describedby={!isEnabled ? hintId : undefined}
                                       onClick={(event) => {
-                                        setFocusedCameraId(row.id);
+                                        setFocusedCameraId(row.id, event.currentTarget);
                                         open('manage', row.id, event.currentTarget);
                                       }}
                                     >

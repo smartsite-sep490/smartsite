@@ -796,7 +796,7 @@ export interface CameraSetupContextBarProps {
   canManageCameras: boolean;
   canOpenMonitoring: boolean;
   open: CameraSetupOpenHandler;
-  onSelectCamera?: (cameraId: string) => void;
+  onSelectCamera?: (cameraId: string, trigger?: HTMLElement) => void;
   onOpenPpePolicy?: () => void;
   statusContext?: CameraApplicationStatusContext;
   compact?: boolean;
@@ -882,7 +882,7 @@ export function CameraSetupContextBar({
                       aria-label={t('cameraSetup.chooseCamera')}
                       disabled={isDraftSaving}
                       value={selectedCamera.id}
-                      onChange={(event) => onSelectCamera(event.target.value)}
+                      onChange={(event) => onSelectCamera(event.target.value, event.currentTarget)}
                       className="min-h-11 sm:min-h-9 h-auto w-full min-w-0 max-w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 hover:border-slate-300 focus-visible:border-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                     >
                       {rows.map((row) => (

@@ -7,6 +7,7 @@ import { createMemoryRouter, Link, MemoryRouter, RouterProvider } from 'react-ro
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
+  cameraSourceClient,
   SourceSetupError,
   type CameraSourceClient,
   type SmartSiteManagementClient,
@@ -2951,6 +2952,212 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       await i18n.changeLanguage('en');
     } finally {
       await i18n.changeLanguage('en');
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('prioritizes restoring focus to the triggering control after Keep editing, falls back strictly inside the workspace with working Tab order, enforces 44px mobile discard buttons, and preserves host warnings whenever the Source panel is hidden', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
+    const user = userEvent.setup();
+    const CAM_2_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+    const CAM_2: CameraResponse = {
+      ...CAM_ACTIVE,
+      id: CAM_2_ID,
+      code: 'CAM-02',
+      name: 'South Yard Camera',
+      externalId: 'cam-south-02',
+    };
+    const nowIso = new Date().toISOString();
+    const hostsSpy = vi
+      .spyOn(cameraSourceClient, 'hosts')
+      .mockRejectedValue(new SourceSetupError(503));
+
+    try {
+      mockUseManagementClient.mockReturnValue({
+        listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
+          items: [
+            {
+              id: SITE_ID,
+              code: 'SITE-01',
+              name: 'Alpha Site',
+              createdAt: '2026-11-01T00:00:00.000Z',
+            },
+          ],
+          total: 1,
+        } satisfies Page<SiteResponse>),
+        listCameras: vi.fn<SmartSiteManagementClient['listCameras']>().mockResolvedValue({
+          items: [CAM_ACTIVE, CAM_2],
+          total: 2,
+        }),
+        getCamera: vi.fn<SmartSiteManagementClient['getCamera']>().mockResolvedValue(CAM_ACTIVE),
+        getCameraApplicationStatus: vi
+          .fn<SmartSiteManagementClient['getCameraApplicationStatus']>()
+          .mockResolvedValue({
+            siteId: SITE_ID,
+            cameraId: CAM_ID,
+            desiredRevision: 5,
+            reportedRevision: 5,
+            applicationState: 'LOADED',
+            viewValidity: 'UNCONFIRMED',
+            reasonCode: null,
+            lastReceiptAt: nowIso,
+            observedAt: nowIso,
+          }),
+        listZones: vi.fn<SmartSiteManagementClient['listZones']>().mockResolvedValue({
+          items: [],
+          total: 0,
+        }),
+        listRegions: vi.fn<SmartSiteManagementClient['listRegions']>().mockResolvedValue({
+          items: [],
+          total: 0,
+        }),
+        readSavedPpePolicy: vi.fn().mockResolvedValue({
+          cameraId: CAM_ID,
+          regionId: null,
+          configurationVersion: 5,
+          savedRevision: 5,
+          policy: { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+        }),
+      });
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const router = createMemoryRouter(
+        [
+          {
+            path: '/camera-setup',
+            element: (
+              <div>
+                <button type="button" data-testid="outside-workspace-control">
+                  Outside nav
+                </button>
+                <div data-testid="workspace-shell">
+                  <CameraDraftNavigation>
+                    <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+                  </CameraDraftNavigation>
+                </div>
+              </div>
+            ),
+          },
+          { path: '/ppe', element: <div>PPE monitor</div> },
+        ],
+        { initialEntries: [`/camera-setup?siteId=${SITE_ID}&cameraId=${CAM_ID}`] },
+      );
+      const rendered = render(
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+
+      const workspaceShell = screen.getByTestId('workspace-shell');
+
+      // 1) On Connect camera tab with failing hosts: CameraSourceSetupPanel renders the error card,
+      //    and CameraApplySavedBar must NOT render a duplicate camera-recheck-ai-host notice above it.
+      await screen.findByTestId('camera-source-host-prerequisite');
+      expect(screen.queryByTestId('camera-recheck-ai-host')).toBeNull();
+
+      // 2) Switch to Monitoring areas tab: Source panel is hidden, so host warning IS preserved.
+      await user.click(screen.getByTestId('camera-workspace-tab-regions'));
+      await screen.findByTestId('camera-setup-inline-region-stage');
+      expect(await screen.findByTestId('camera-recheck-ai-host')).toBeTruthy();
+
+      // 3) Switch to PPE policy tab: Source panel is still hidden, so host warning IS preserved.
+      await user.click(screen.getByTestId('selected-camera-open-ppe'));
+      expect(await screen.findByTestId('camera-recheck-ai-host')).toBeTruthy();
+
+      // 4) Edit PPE draft and click Select CAM-02 -> discard banner opens with >=44px mobile buttons.
+      //    Clicking Keep editing restores focus to THAT exact triggering button (still visible),
+      //    and pressing Tab moves cleanly to the next control inside the workspace.
+      const ppePanel = await screen.findByTestId('camera-ppe-policy-panel');
+      await user.click(await within(ppePanel).findByRole('checkbox', { name: 'Safety vest' }));
+      const rail = screen.getByTestId('camera-setup-source-list');
+      const cam2Row = within(rail).getByRole('listitem', { name: /South Yard Camera/i });
+      const selectCam2Btn = within(cam2Row).getByRole('button', { name: /Select CAM-02/i });
+      await user.click(selectCam2Btn);
+
+      const keepBtn = await screen.findByRole('button', { name: 'Keep editing' });
+      const discardBtn = screen.getByRole('button', { name: 'Discard changes' });
+      expect(keepBtn.className).toContain('min-h-11');
+      expect(discardBtn.className).toContain('min-h-11');
+      expect(document.activeElement).toBe(keepBtn);
+
+      await user.click(keepBtn);
+      await waitFor(() => {
+        expect(document.activeElement).toBe(selectCam2Btn);
+      });
+      await user.tab();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement).not.toBe(selectCam2Btn);
+      expect(workspaceShell.contains(document.activeElement)).toBe(true);
+      expect(
+        (within(ppePanel).getByRole('checkbox', { name: 'Safety vest' }) as HTMLInputElement)
+          .checked,
+      ).toBe(true);
+
+      // 5) When the triggering control becomes hidden before Keep editing (e.g. responsive hide),
+      //    focus falls back strictly inside the workspace (active PPE editor) and Tab advances cleanly.
+      await user.click(selectCam2Btn);
+      const keepBtn2 = await screen.findByRole('button', { name: 'Keep editing' });
+      rail.setAttribute('hidden', '');
+      await user.click(keepBtn2);
+      const editorPane = screen.getByTestId('camera-ppe-editor-pane');
+      await waitFor(() => {
+        expect(document.activeElement).not.toBe(document.body);
+        expect(workspaceShell.contains(document.activeElement)).toBe(true);
+        expect(editorPane.contains(document.activeElement)).toBe(true);
+      });
+      const fallbackFocused = document.activeElement;
+      await user.tab();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement).not.toBe(fallbackFocused);
+      expect(editorPane.contains(document.activeElement)).toBe(true);
+      rail.removeAttribute('hidden');
+
+      // 6) When navigation is blocked while focus is outside the workspace, Keep editing falls back
+      //    strictly inside the workspace (never back outside or to document.body) and Tab works.
+      const outsideBtn = screen.getByTestId('outside-workspace-control');
+      outsideBtn.focus();
+      expect(document.activeElement).toBe(outsideBtn);
+      await router.navigate('/ppe');
+      const keepBtn3 = await screen.findByRole('button', { name: 'Keep editing' });
+      expect(document.activeElement).toBe(keepBtn3);
+      await user.keyboard('{Escape}');
+      await waitFor(() => {
+        expect(document.activeElement).not.toBe(document.body);
+        expect(document.activeElement).not.toBe(outsideBtn);
+        expect(workspaceShell.contains(document.activeElement)).toBe(true);
+        expect(editorPane.contains(document.activeElement)).toBe(true);
+      });
+      await user.tab();
+      expect(editorPane.contains(document.activeElement)).toBe(true);
+
+      // 7) Deep-linking directly to PPE policy (Source panel never mounted) MUST still show host warning.
+      rendered.unmount();
+      const deepLinkQueryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const deepLinkRouter = createMemoryRouter(
+        [
+          {
+            path: '/camera-setup',
+            element: (
+              <CameraDraftNavigation>
+                <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+              </CameraDraftNavigation>
+            ),
+          },
+        ],
+        { initialEntries: [`/camera-setup?siteId=${SITE_ID}&cameraId=${CAM_ID}&action=ppe`] },
+      );
+      render(
+        <QueryClientProvider client={deepLinkQueryClient}>
+          <RouterProvider router={deepLinkRouter} />
+        </QueryClientProvider>,
+      );
+      await screen.findByTestId('camera-ppe-policy-panel');
+      expect(screen.queryByTestId('camera-source-setup-panel')).toBeNull();
+      expect(await screen.findByTestId('camera-recheck-ai-host')).toBeTruthy();
+    } finally {
+      hostsSpy.mockRestore();
       vi.unstubAllEnvs();
     }
   });

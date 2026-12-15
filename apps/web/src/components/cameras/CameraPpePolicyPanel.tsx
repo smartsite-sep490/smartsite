@@ -1398,10 +1398,18 @@ function PolicyEditor({
         <>
           <div
             className={
-              embeddedInTab ? 'flex flex-wrap items-center justify-between gap-2' : 'grid gap-2.5'
+              embeddedInTab
+                ? 'flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between'
+                : 'grid gap-2.5'
             }
           >
-            <div className="min-w-0 flex-1">
+            <div
+              className={
+                embeddedInTab
+                  ? 'min-w-0 w-full sm:w-auto sm:flex-1 sm:min-w-[16rem]'
+                  : 'min-w-0 flex-1'
+              }
+            >
               <SavedVsAppliedBanner
                 compact={embeddedInTab}
                 state={savedVsApplied}
@@ -1418,7 +1426,7 @@ function PolicyEditor({
             </div>
             <details
               data-testid="camera-ppe-capability-note"
-              className="group min-w-0 rounded-lg border border-slate-200 bg-slate-50/50 px-2.5 py-1.5 text-xs text-slate-600"
+              className="group min-w-0 w-full sm:w-auto rounded-lg border border-slate-200 bg-slate-50/50 px-2.5 py-1.5 text-xs text-slate-600"
             >
               <summary className="inline-flex cursor-pointer list-none items-center gap-1 font-medium text-slate-700 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
                 <span>{t('cameraPpe.capabilityNoteSummary')}</span>
@@ -1774,7 +1782,7 @@ function PolicyEditor({
                 {canWrite && (
                   <div
                     data-testid="camera-ppe-save-bar"
-                    className={`${dirtyScope || initial ? '[@media(min-height:720px)]:sticky bottom-0 z-10' : ''} -mx-3 -mb-3 sm:-mx-3.5 sm:-mb-3.5 mt-1 rounded-b-xl border-t border-slate-200 bg-white px-3 py-3 sm:px-3.5 shadow-[0_-4px_12px_rgba(15,23,42,0.06)] space-y-2`}
+                    className="-mx-3 -mb-3 sm:-mx-3.5 sm:-mb-3.5 mt-1 rounded-b-xl border-t border-slate-200 bg-slate-50/70 px-3 py-3 sm:px-3.5 space-y-2"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p

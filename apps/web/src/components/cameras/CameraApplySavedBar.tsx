@@ -121,6 +121,7 @@ export interface CameraApplySavedBarProps {
   browserUplinkClient?: BrowserCameraUplinkClient;
   controller?: CameraSourceResumeController;
   alwaysShowWhenSupported?: boolean;
+  suppressHostUnavailableNotice?: boolean;
   onOpenRegions?: (trigger: HTMLButtonElement) => void;
   onOpenPpe?: (trigger: HTMLButtonElement) => void;
   onOpenSource?: (trigger: HTMLButtonElement) => void;
@@ -191,6 +192,7 @@ function CameraApplySavedBarView({
   client = cameraSourceClient,
   controller,
   alwaysShowWhenSupported = false,
+  suppressHostUnavailableNotice = false,
   onOpenRegions,
   onOpenPpe,
   onOpenSource,
@@ -494,6 +496,9 @@ function CameraApplySavedBarView({
   const hasMultipleResumableHosts = resumableHosts.length > 1;
 
   if (hosts.isError || (hosts.isSuccess && !availableHosts.length)) {
+    if (suppressHostUnavailableNotice) {
+      return null;
+    }
     const unavailableHosts = hosts.data?.filter((entry) => !entry.available) ?? [];
     const hostUnavailableState = hosts.isError
       ? ({ state: 'error', headingKey: 'cameraSource.hostFetchErrorHeading' } as const)

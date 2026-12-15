@@ -12,27 +12,40 @@ registerCameraDialogPrimitivesCopy();
 
 export interface CameraDiscardBannerProps {
   disabled?: boolean;
+  onBeforeFocus?: (previousFocus: HTMLElement | null) => void;
   onKeepEditing: () => void;
   onDiscardChanges: () => void;
 }
 
 export function CameraDiscardBanner({
   disabled = false,
+  onBeforeFocus,
   onKeepEditing,
   onDiscardChanges,
 }: CameraDiscardBannerProps) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const promptId = useId();
+  const bannerRef = useRef<HTMLDivElement>(null);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
+  const capturedReturnFocusRef = useRef(false);
 
   useLayoutEffect(() => {
     if (!disabled) {
+      if (!capturedReturnFocusRef.current) {
+        capturedReturnFocusRef.current = true;
+        const active =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        if (active && !bannerRef.current?.contains(active)) {
+          onBeforeFocus?.(active);
+        }
+      }
       keepEditingRef.current?.focus();
     }
-  }, [disabled]);
+  }, [disabled, onBeforeFocus]);
 
   return (
     <div
+      ref={bannerRef}
       onKeyDown={(event) => {
         if (!disabled && event.key === 'Escape') {
           event.preventDefault();
@@ -52,7 +65,7 @@ export function CameraDiscardBanner({
           aria-describedby={promptId}
           disabled={disabled}
           onClick={onKeepEditing}
-          className={CAMERA_BUTTON_STYLES.secondary}
+          className={`${CAMERA_BUTTON_STYLES.secondary} min-h-11 sm:min-h-10`}
         >
           {t('zoneSetup.dialog.keepEditing')}
         </button>
@@ -61,7 +74,7 @@ export function CameraDiscardBanner({
           aria-describedby={promptId}
           disabled={disabled}
           onClick={onDiscardChanges}
-          className={CAMERA_BUTTON_STYLES.primary}
+          className={`${CAMERA_BUTTON_STYLES.primary} min-h-11 sm:min-h-10`}
         >
           {t('zoneSetup.dialog.discardChanges')}
         </button>

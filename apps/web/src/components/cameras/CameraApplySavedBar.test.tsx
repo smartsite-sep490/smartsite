@@ -868,4 +868,56 @@ describe('CameraApplySavedBar duplicate-apply prevention and recovery guidance',
       /\bworker\b|\bBackend\b|\bv2\b/i,
     );
   });
+
+  it('suppresses duplicate host-unavailable notice when suppressHostUnavailableNotice is true (Connect camera tab) while keeping it when false', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const failingClient: CameraSourceClient = {
+      hosts: async () => {
+        throw new Error('Hosts unreachable');
+      },
+      probe: vi.fn(),
+      resume: vi.fn(),
+    };
+
+    const camera = { id: CAM_ID, siteId: SITE_ID, name: 'North Gate', configurationVersion: 5 };
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <CameraApplySavedBar
+          apiUrl={API_URL}
+          token="test-token"
+          siteId={SITE_ID}
+          camera={camera}
+          setupKey={['dedup-host-unavailable']}
+          canWrite
+          suppressHostUnavailableNotice
+          onUnauthorized={vi.fn()}
+          client={failingClient}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('camera-recheck-ai-host')).toBeNull();
+      expect(screen.queryByTestId('camera-host-recovery-hint')).toBeNull();
+    });
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraApplySavedBar
+          apiUrl={API_URL}
+          token="test-token"
+          siteId={SITE_ID}
+          camera={camera}
+          setupKey={['dedup-host-unavailable']}
+          canWrite
+          suppressHostUnavailableNotice={false}
+          onUnauthorized={vi.fn()}
+          client={failingClient}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByTestId('camera-recheck-ai-host')).toBeTruthy();
+    expect(screen.getByTestId('camera-host-recovery-hint')).toBeTruthy();
+  });
 });
