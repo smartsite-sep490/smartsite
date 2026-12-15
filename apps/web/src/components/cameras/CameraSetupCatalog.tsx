@@ -381,12 +381,12 @@ export function CameraSetupCatalog({
                                 aria-haspopup={!isEnabled ? 'dialog' : undefined}
                                 className="cursor-pointer rounded-md text-left underline decoration-slate-300 underline-offset-4 hover:decoration-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
                                 onClick={(event) => {
+                                  if (isEnabled) {
+                                    handleSelectTask('regions', event.currentTarget, row.id);
+                                    return;
+                                  }
                                   setFocusedCameraId(row.id);
-                                  open(
-                                    isEnabled ? 'regions' : 'manage',
-                                    row.id,
-                                    event.currentTarget,
-                                  );
+                                  open('manage', row.id, event.currentTarget);
                                 }}
                               >
                                 {row.name}
@@ -446,8 +446,7 @@ export function CameraSetupCatalog({
                                         className={`${railInlineAction} disabled:cursor-not-allowed disabled:opacity-50`}
                                         aria-describedby={nameId}
                                         onClick={(event) => {
-                                          setFocusedCameraId(row.id);
-                                          open('regions', row.id, event.currentTarget);
+                                          handleSelectTask('regions', event.currentTarget, row.id);
                                         }}
                                       >
                                         {t('cameraSetup.regionsAction')}

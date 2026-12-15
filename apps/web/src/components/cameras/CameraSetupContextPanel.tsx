@@ -108,6 +108,12 @@ const en = {
   'cameraSetup.navGoSource': 'Go to Connect camera',
   'cameraSetup.navGoRegions': 'Go to Monitoring areas',
   'cameraSetup.navGoPpe': 'Go to PPE policy',
+  'cameraSetup.navResumeRegionDraft':
+    'Unsaved area changes on {{code}}. Return to save or discard.',
+  'cameraSetup.navResumePpeDraft': 'Unsaved PPE changes on {{code}}. Return to save or reset.',
+  'cameraSetup.navResumeBothDrafts': 'Unsaved area and PPE changes on {{code}}. Return to save.',
+  'cameraSetup.navResumeRegionsBtn': 'Resume areas',
+  'cameraSetup.navResumePpeBtn': 'Resume PPE',
 };
 
 const vi: Record<keyof typeof en, string> = {
@@ -188,6 +194,13 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSetup.navGoSource': 'Mở Kết nối camera',
   'cameraSetup.navGoRegions': 'Mở Cấu hình vùng giám sát',
   'cameraSetup.navGoPpe': 'Mở Chính sách PPE',
+  'cameraSetup.navResumeRegionDraft': 'Có vùng chưa lưu trên {{code}}. Quay lại để lưu hoặc hủy.',
+  'cameraSetup.navResumePpeDraft':
+    'Có chính sách PPE chưa lưu trên {{code}}. Quay lại để lưu hoặc đặt lại.',
+  'cameraSetup.navResumeBothDrafts':
+    'Có vùng và chính sách PPE chưa lưu trên {{code}}. Quay lại để lưu.',
+  'cameraSetup.navResumeRegionsBtn': 'Mở lại vùng',
+  'cameraSetup.navResumePpeBtn': 'Mở lại PPE',
 };
 
 registerFeatureCatalog({ en, vi });
@@ -197,13 +210,18 @@ type CameraNavGuidance = {
   messageKey: keyof typeof en;
   attentionTask: CameraWorkspaceTask | null;
   targetTask: CameraWorkspaceTask | null;
+  targetActionLabelKey?: keyof typeof en;
+  draftResumeTask?: 'regions' | 'ppe';
 };
 
 function resolveCameraNavGuidance(params: {
   isSelectedActive: boolean;
   canManageCameras: boolean;
   hasSourceTask: boolean;
+  hasPpeTask: boolean;
   activeTask: CameraWorkspaceTask | null;
+  regionDraft?: { dirty: boolean; saving: boolean };
+  ppeDraft?: { dirty: boolean; saving: boolean };
   effectiveState?: string;
   effectiveReasonCode?: string | null;
   viewValidity?: string;
@@ -212,7 +230,10 @@ function resolveCameraNavGuidance(params: {
     isSelectedActive,
     canManageCameras,
     hasSourceTask,
+    hasPpeTask,
     activeTask,
+    regionDraft,
+    ppeDraft,
     effectiveState,
     effectiveReasonCode,
     viewValidity,
@@ -227,34 +248,60 @@ function resolveCameraNavGuidance(params: {
       targetTask: null,
     };
   }
-  if (!effectiveState || effectiveState === 'LOADED') {
-    return null;
+  if (effectiveState && effectiveState !== 'LOADED') {
+    if (
+      viewValidity === 'NEEDS_REVALIDATION' ||
+      viewValidity === 'UNAVAILABLE' ||
+      effectiveReasonCode === 'VIEW_UNAVAILABLE' ||
+      effectiveReasonCode === 'RECEIPT_CONTEXT_STALE'
+    ) {
+      return {
+        state: 'blocked',
+        messageKey: 'cameraSetup.navBlockedReference',
+        attentionTask: canManageCameras ? 'regions' : null,
+        targetTask: canManageCameras && activeTask !== 'regions' ? 'regions' : null,
+      };
+    }
+    if (
+      effectiveReasonCode === 'NO_WORKER_GENERATION' ||
+      effectiveReasonCode === 'WORKER_GENERATION_STALE'
+    ) {
+      return {
+        state: 'blocked',
+        messageKey: 'cameraSetup.navBlockedSource',
+        attentionTask: canManageCameras && hasSourceTask ? 'source' : null,
+        targetTask: canManageCameras && hasSourceTask && activeTask !== 'source' ? 'source' : null,
+      };
+    }
+  }
+  if (canManageCameras && !regionDraft?.saving && !ppeDraft?.saving) {
+    const parkedRegionDirty = Boolean(regionDraft?.dirty && activeTask !== 'regions');
+    const parkedPpeDirty = Boolean(ppeDraft?.dirty && hasPpeTask && activeTask !== 'ppe');
+    if (parkedRegionDirty || parkedPpeDirty) {
+      const resumeTask: 'regions' | 'ppe' = parkedRegionDirty ? 'regions' : 'ppe';
+      return {
+        state: 'next',
+        messageKey:
+          parkedRegionDirty && parkedPpeDirty
+            ? 'cameraSetup.navResumeBothDrafts'
+            : parkedRegionDirty
+              ? 'cameraSetup.navResumeRegionDraft'
+              : 'cameraSetup.navResumePpeDraft',
+        attentionTask: null,
+        targetTask: resumeTask,
+        targetActionLabelKey:
+          resumeTask === 'regions'
+            ? 'cameraSetup.navResumeRegionsBtn'
+            : 'cameraSetup.navResumePpeBtn',
+        draftResumeTask: resumeTask,
+      };
+    }
   }
   if (
-    viewValidity === 'NEEDS_REVALIDATION' ||
-    viewValidity === 'UNAVAILABLE' ||
-    effectiveReasonCode === 'VIEW_UNAVAILABLE' ||
-    effectiveReasonCode === 'RECEIPT_CONTEXT_STALE'
+    effectiveState &&
+    effectiveState !== 'LOADED' &&
+    effectiveReasonCode === 'CONFIGURATION_NOT_ISSUED'
   ) {
-    return {
-      state: 'blocked',
-      messageKey: 'cameraSetup.navBlockedReference',
-      attentionTask: canManageCameras ? 'regions' : null,
-      targetTask: canManageCameras && activeTask !== 'regions' ? 'regions' : null,
-    };
-  }
-  if (
-    effectiveReasonCode === 'NO_WORKER_GENERATION' ||
-    effectiveReasonCode === 'WORKER_GENERATION_STALE'
-  ) {
-    return {
-      state: 'blocked',
-      messageKey: 'cameraSetup.navBlockedSource',
-      attentionTask: canManageCameras && hasSourceTask ? 'source' : null,
-      targetTask: canManageCameras && hasSourceTask && activeTask !== 'source' ? 'source' : null,
-    };
-  }
-  if (effectiveReasonCode === 'CONFIGURATION_NOT_ISSUED') {
     return {
       state: 'next',
       messageKey: 'cameraSetup.navBlockedNotIssued',
@@ -308,7 +355,10 @@ function CompactTaskNavBody({
     isSelectedActive,
     canManageCameras,
     hasSourceTask,
+    hasPpeTask: Boolean(onOpenPpePolicy),
     activeTask,
+    regionDraft,
+    ppeDraft,
     effectiveState,
     effectiveReasonCode,
     viewValidity,
@@ -340,13 +390,14 @@ function CompactTaskNavBody({
   };
 
   const targetActionLabelKey: keyof typeof en | null =
-    guidance?.targetTask === 'source'
+    guidance?.targetActionLabelKey ??
+    (guidance?.targetTask === 'source'
       ? 'cameraSetup.navGoSource'
       : guidance?.targetTask === 'regions'
         ? 'cameraSetup.navGoRegions'
         : guidance?.targetTask === 'ppe'
           ? 'cameraSetup.navGoPpe'
-          : null;
+          : null);
 
   return (
     <div className="space-y-2">
@@ -499,6 +550,7 @@ function CompactTaskNavBody({
         <div
           data-testid="camera-setup-nav-guidance"
           data-nav-state={guidance.state}
+          data-draft-resume-task={guidance.draftResumeTask}
           className={`flex flex-col gap-2 rounded-lg px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
             guidance.state === 'blocked'
               ? 'bg-amber-50/75 text-amber-950 ring-1 ring-inset ring-amber-200/80'
@@ -515,7 +567,7 @@ function CompactTaskNavBody({
               />
             )}
             <p className="min-w-0 leading-relaxed font-medium [overflow-wrap:anywhere]">
-              {t(guidance.messageKey)}
+              {t(guidance.messageKey, { code: selectedCamera.code })}
             </p>
           </div>
           {guidance.targetTask && targetActionLabelKey && (

@@ -2185,4 +2185,212 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       globalThis.Image = origImage;
     }
   });
+
+  it('offers one-click Resume areas/PPE on a saved LOADED camera across tab switches and guards rail Regions switch cleanly (EN/VI)', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
+    const CAM_2_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+    const CAM_2: CameraResponse = {
+      ...CAM_ACTIVE,
+      id: CAM_2_ID,
+      code: 'CAM-02',
+      name: 'South Yard Camera',
+      externalId: 'edge-south-02',
+      configurationVersion: 5,
+    };
+    const nowIso = new Date().toISOString();
+    const expIso = new Date(Date.now() + 240_000).toISOString();
+    const sha = 'b'.repeat(64);
+    const tinyJpegBytes = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x01, 0x68, 0x02, 0x80, 0x01, 0x01, 0x11, 0x00,
+      0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x00, 0xff, 0xd9,
+    ]);
+    const tinyJpeg = `data:image/jpeg;base64,${btoa(String.fromCharCode(...tinyJpegBytes))}`;
+    const origImage = globalThis.Image;
+    globalThis.Image = class MockImg {
+      naturalWidth = 640;
+      naturalHeight = 360;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      decode = () => Promise.resolve();
+      set src(_v: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    } as unknown as typeof Image;
+
+    try {
+      mockUseManagementClient.mockReturnValue({
+        listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
+          items: [
+            {
+              id: SITE_ID,
+              code: 'SITE-01',
+              name: 'Alpha Site',
+              createdAt: '2026-11-01T00:00:00.000Z',
+            },
+          ],
+          total: 1,
+        } satisfies Page<SiteResponse>),
+        listCameras: vi.fn<SmartSiteManagementClient['listCameras']>().mockResolvedValue({
+          items: [CAM_ACTIVE, CAM_2],
+          total: 2,
+        } satisfies Page<CameraResponse>),
+        getCamera: vi
+          .fn<SmartSiteManagementClient['getCamera']>()
+          .mockImplementation(async (_tok, _siteId, camId) =>
+            camId === CAM_2_ID ? CAM_2 : CAM_ACTIVE,
+          ),
+        getCameraApplicationStatus: vi
+          .fn<SmartSiteManagementClient['getCameraApplicationStatus']>()
+          .mockImplementation(async (_tok, siteId, cameraId) => ({
+            siteId,
+            cameraId,
+            desiredRevision: 5,
+            reportedRevision: 5,
+            applicationState: 'LOADED',
+            viewValidity: 'UNCONFIRMED',
+            reasonCode: null,
+            lastReceiptAt: nowIso,
+            observedAt: nowIso,
+          })),
+        listZones: vi.fn<SmartSiteManagementClient['listZones']>().mockResolvedValue({
+          items: [
+            {
+              id: ZONE_ID,
+              siteId: SITE_ID,
+              code: 'Z-01',
+              name: 'Excavation Area',
+              type: 'STANDARD',
+              restrictionPolicy: 'NONE',
+              requiredPpe: ['HARD_HAT'],
+              configurationLocked: false,
+              createdAt: '2026-11-01T00:00:00.000Z',
+            },
+          ],
+          total: 1,
+        } satisfies Page<ZoneResponse>),
+        listRegions: vi.fn<SmartSiteManagementClient['listRegions']>().mockResolvedValue({
+          items: [],
+          total: 0,
+        } satisfies Page<RegionResponse>),
+        getCameraConfigurationReference: vi.fn().mockResolvedValue({
+          viewValidity: 'UNCONFIRMED',
+          image: {
+            schemaVersion: 1,
+            purpose: 'REGION_CONFIGURATION',
+            sourceKind: 'LIVE',
+            siteId: SITE_ID,
+            cameraId: CAM_2_ID,
+            configurationVersion: 5,
+            referenceExpiresAt: expIso,
+            frame: {
+              cameraExternalId: CAM_2.externalId,
+              sessionId: 'ffffffff-ffff-4fff-8fff-fffffffffff9',
+              sequenceNumber: '1',
+              capturedAt: nowIso,
+              width: 640,
+              height: 360,
+              imageDataUrl: tinyJpeg,
+              imageSha256: sha,
+            },
+          },
+          reference: {
+            schemaVersion: '1.0.0',
+            purpose: 'REGION_CONFIGURATION',
+            sourceKind: 'LIVE',
+            referenceId: '66666666-6666-4666-8666-666666666629',
+            siteId: SITE_ID,
+            cameraId: CAM_2_ID,
+            sessionId: 'ffffffff-ffff-4fff-8fff-fffffffffff9',
+            imageSha256: sha,
+            width: 640,
+            height: 360,
+            capturedAt: nowIso,
+            issuedAt: nowIso,
+            expiresAt: expIso,
+            configurationVersion: 5,
+            viewRevision: 1,
+          },
+        }),
+        readSavedPpePolicy: vi.fn().mockImplementation(async (_tok, _siteId, cameraId) => ({
+          cameraId,
+          regionId: null,
+          configurationVersion: 5,
+          savedRevision: 5,
+          policy: { mode: 'EXPLICIT', requiredPpe: ['HARD_HAT'] },
+        })),
+      });
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const router = createMemoryRouter(
+        [
+          {
+            path: '/camera-setup',
+            element: (
+              <CameraDraftNavigation>
+                <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+              </CameraDraftNavigation>
+            ),
+          },
+        ],
+        // Return directly to saved CAM-02
+        { initialEntries: [`/camera-setup?siteId=${SITE_ID}&cameraId=${CAM_2_ID}`] },
+      );
+      render(
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+
+      // 1) Open Monitoring areas on saved CAM-02 and draw 1 unsaved vertex
+      fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
+      const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
+      const getRefBtn = await within(inlineStage).findByRole('button', {
+        name: 'Get configuration image',
+      });
+      await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(getRefBtn);
+      const startDrawBtn = await within(inlineStage).findByRole('button', {
+        name: 'Start Drawing Region',
+      });
+      await waitFor(() => expect((startDrawBtn as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(startDrawBtn);
+      fireEvent.change(await within(inlineStage).findByLabelText('Point X (0–1)'), {
+        target: { value: '0.2' },
+      });
+      fireEvent.change(within(inlineStage).getByLabelText('Point Y (0–1)'), {
+        target: { value: '0.3' },
+      });
+      fireEvent.click(within(inlineStage).getByRole('button', { name: 'Add Point' }));
+      expect(within(inlineStage).getByText(/Points:\s*1\s*\/\s*32/i)).toBeTruthy();
+
+      // 2) Switch to Connect camera on CAM-02 -> concise Resume areas primary button appears (EN + VI)
+      fireEvent.click(screen.getByTestId('camera-workspace-tab-source'));
+      const guidance = await screen.findByTestId('camera-setup-nav-guidance');
+      expect(guidance.textContent).toContain('CAM-02');
+      const resumeBtn = within(guidance).getByTestId('camera-setup-nav-next-btn');
+      expect(resumeBtn.textContent).toContain('Resume areas');
+
+      await i18n.changeLanguage('vi');
+      expect(screen.getByTestId('camera-setup-nav-next-btn').textContent).toContain('Mở lại vùng');
+      await i18n.changeLanguage('en');
+
+      // Clicking Resume areas returns directly to CAM-02 Monitoring areas with the drawn point preserved
+      fireEvent.click(screen.getByTestId('camera-setup-nav-next-btn'));
+      expect(inlineStage.closest('[hidden]')).toBeNull();
+      expect(new URLSearchParams(router.state.location.search).get('cameraId')).toBe(CAM_2_ID);
+      expect(within(inlineStage).getByText(/Points:\s*1\s*\/\s*32/i)).toBeTruthy();
+
+      // 3) Clicking CAM-01 Regions on the source rail triggers a single discard guard and Keep editing preserves CAM-02 + draft
+      const rail = screen.getByTestId('camera-setup-source-rail');
+      const cam1Row = within(rail).getByRole('listitem', { name: /North Gate Camera/i });
+      fireEvent.click(within(cam1Row).getByRole('button', { name: 'Regions' }));
+      expect(screen.getAllByRole('button', { name: 'Discard changes' })).toHaveLength(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+      expect(new URLSearchParams(router.state.location.search).get('cameraId')).toBe(CAM_2_ID);
+      expect(within(inlineStage).getByText(/Points:\s*1\s*\/\s*32/i)).toBeTruthy();
+    } finally {
+      vi.unstubAllEnvs();
+      globalThis.Image = origImage;
+    }
+  });
 });

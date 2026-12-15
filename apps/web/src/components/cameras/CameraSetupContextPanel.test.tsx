@@ -802,4 +802,193 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
       expect(screen.queryByTestId('selected-camera-monitor-zones')).toBeNull();
     }
   });
+
+  it('surfaces a concise scoped primary action to resume parked Zone or PPE drafts when returning to a saved camera, without bypassing blockers or read-only scope (EN/VI)', async () => {
+    const nowIso = new Date().toISOString();
+    const getCameraApplicationStatus = vi.fn().mockResolvedValue({
+      siteId: SITE_ID,
+      cameraId: ACTIVE_CAMERA.id,
+      desiredRevision: 3,
+      reportedRevision: 3,
+      applicationState: 'LOADED',
+      viewValidity: 'UNCONFIRMED',
+      reasonCode: null,
+      lastReceiptAt: nowIso,
+      observedAt: nowIso,
+    } satisfies CameraApplicationStatus);
+
+    const statusContext: CameraApplicationStatusContext = {
+      setupKey: ['resume-parked-draft-nav'],
+      token: 'token-valid',
+      siteId: SITE_ID,
+      client: { getCameraApplicationStatus },
+      enabled: true,
+      onUnauthorized: vi.fn(),
+    };
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onSelectTask = vi.fn();
+    const onOpenPpePolicy = vi.fn();
+
+    // 1) Saved LOADED camera on Connect camera tab with parked region draft -> concise Resume areas CTA scoped to CAM-01
+    const { rerender } = render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <CameraSetupContextBar
+            compact
+            siteId={SITE_ID}
+            siteCode="SITE-01"
+            siteName="North Yard"
+            rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+            selectedCamera={ACTIVE_CAMERA}
+            canManageCameras={true}
+            canOpenMonitoring={false}
+            hasSourceTask={true}
+            activeTask="source"
+            regionDraft={{ dirty: true, saving: false }}
+            ppeDraft={{ dirty: false, saving: false }}
+            onSelectTask={onSelectTask}
+            onOpenPpePolicy={onOpenPpePolicy}
+            open={vi.fn()}
+            statusContext={statusContext}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    const regionGuidance = await screen.findByTestId('camera-setup-nav-guidance');
+    expect(regionGuidance.getAttribute('data-nav-state')).toBe('next');
+    expect(regionGuidance.getAttribute('data-draft-resume-task')).toBe('regions');
+    expect(regionGuidance.textContent).toContain(ACTIVE_CAMERA.code);
+    const resumeRegionsBtn = within(regionGuidance).getByTestId('camera-setup-nav-next-btn');
+    expect(resumeRegionsBtn.textContent).toContain('Resume areas');
+    fireEvent.click(resumeRegionsBtn);
+    expect(onSelectTask).toHaveBeenCalledWith('regions', resumeRegionsBtn);
+
+    await i18n.changeLanguage('vi');
+    expect(screen.getByTestId('camera-setup-nav-guidance').textContent).toContain(
+      ACTIVE_CAMERA.code,
+    );
+    expect(screen.getByTestId('camera-setup-nav-next-btn').textContent).toContain('Mở lại vùng');
+    expect(screen.getByTestId('camera-setup-nav-guidance').textContent).not.toMatch(
+      /\bworker\b|\bBackend\b|\bv2\b/i,
+    );
+    await i18n.changeLanguage('en');
+
+    // 2) Parked PPE draft while viewing Monitoring areas -> concise Resume PPE CTA
+    rerender(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <CameraSetupContextBar
+            compact
+            siteId={SITE_ID}
+            siteCode="SITE-01"
+            siteName="North Yard"
+            rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+            selectedCamera={ACTIVE_CAMERA}
+            canManageCameras={true}
+            canOpenMonitoring={false}
+            hasSourceTask={true}
+            activeTask="regions"
+            regionDraft={{ dirty: false, saving: false }}
+            ppeDraft={{ dirty: true, saving: false }}
+            onSelectTask={onSelectTask}
+            onOpenPpePolicy={onOpenPpePolicy}
+            open={vi.fn()}
+            statusContext={statusContext}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    const ppeGuidance = screen.getByTestId('camera-setup-nav-guidance');
+    expect(ppeGuidance.getAttribute('data-draft-resume-task')).toBe('ppe');
+    expect(ppeGuidance.textContent).toContain(ACTIVE_CAMERA.code);
+    const resumePpeBtn = within(ppeGuidance).getByTestId('camera-setup-nav-next-btn');
+    expect(resumePpeBtn.textContent).toContain('Resume PPE');
+    fireEvent.click(resumePpeBtn);
+    expect(onSelectTask).toHaveBeenCalledWith('ppe', resumePpeBtn);
+
+    await i18n.changeLanguage('vi');
+    expect(screen.getByTestId('camera-setup-nav-next-btn').textContent).toContain('Mở lại PPE');
+    await i18n.changeLanguage('en');
+
+    // 3) Both parked drafts while on Connect camera -> mentions both and offers single Resume areas action
+    rerender(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <CameraSetupContextBar
+            compact
+            siteId={SITE_ID}
+            siteCode="SITE-01"
+            siteName="North Yard"
+            rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+            selectedCamera={ACTIVE_CAMERA}
+            canManageCameras={true}
+            canOpenMonitoring={false}
+            hasSourceTask={true}
+            activeTask="source"
+            regionDraft={{ dirty: true, saving: false }}
+            ppeDraft={{ dirty: true, saving: false }}
+            onSelectTask={onSelectTask}
+            onOpenPpePolicy={onOpenPpePolicy}
+            open={vi.fn()}
+            statusContext={statusContext}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId('camera-setup-nav-guidance').textContent).toMatch(
+      /Unsaved area and PPE changes/i,
+    );
+    expect(screen.getAllByTestId('camera-setup-nav-next-btn')).toHaveLength(1);
+
+    // 4) Already on the dirty tab, currently saving, or read-only user -> no resume CTA shown (no bypass/new authority)
+    for (const props of [
+      {
+        canManageCameras: true,
+        activeTask: 'ppe' as const,
+        regionDraft: { dirty: false, saving: false },
+        ppeDraft: { dirty: true, saving: false },
+      },
+      {
+        canManageCameras: true,
+        activeTask: 'source' as const,
+        regionDraft: { dirty: true, saving: true },
+        ppeDraft: { dirty: false, saving: false },
+      },
+      {
+        canManageCameras: false,
+        activeTask: 'source' as const,
+        regionDraft: { dirty: true, saving: false },
+        ppeDraft: { dirty: true, saving: false },
+      },
+    ]) {
+      rerender(
+        <MemoryRouter>
+          <QueryClientProvider client={queryClient}>
+            <CameraSetupContextBar
+              compact
+              siteId={SITE_ID}
+              siteCode="SITE-01"
+              siteName="North Yard"
+              rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+              selectedCamera={ACTIVE_CAMERA}
+              canManageCameras={props.canManageCameras}
+              canOpenMonitoring={false}
+              hasSourceTask={true}
+              activeTask={props.activeTask}
+              regionDraft={props.regionDraft}
+              ppeDraft={props.ppeDraft}
+              onSelectTask={onSelectTask}
+              onOpenPpePolicy={onOpenPpePolicy}
+              open={vi.fn()}
+              statusContext={statusContext}
+            />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
+      expect(screen.queryByTestId('camera-setup-nav-next-btn')).toBeNull();
+    }
+  });
 });
