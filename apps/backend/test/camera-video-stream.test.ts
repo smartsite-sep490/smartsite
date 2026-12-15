@@ -81,6 +81,35 @@ test('v2 HTTP negotiation emits exact raw and tracked metadata and retains scope
   }
 });
 
+test('v2 skips an exact pair that expires during authorization when fresh pixels are queued', async () => {
+  const h = createHarness();
+  const originalNow = Date.now;
+  let now = originalNow();
+  Date.now = () => now;
+  const first = mediaFrame({ capturedAt: new Date(now - 1900).toISOString() });
+  const newer = mediaFrame({ sequenceNumber: '2', capturedAt: new Date(now).toISOString() });
+  const tracked = {
+    ...overlayFrame({ capturedAt: first.capturedAt }),
+    overlayVersion: 2,
+    overlayStage: 'TRACKED_ANALYSIS',
+  };
+  h.state.handler = () =>
+    new Response([first, tracked, newer].map((v) => JSON.stringify(v) + '\n').join(''), {
+      headers: { 'Content-Type': 'application/x-ndjson' },
+    });
+  h.state.onAuthCheck = (count) => {
+    if (count === 3) now += 150;
+  };
+  const stream = h.service.videoV2Emissions('token', SITE_A, CAM_1);
+  try {
+    assert.deepEqual((await stream.next()).value, [newer]);
+    assert.equal((await stream.next()).done, true);
+  } finally {
+    Date.now = originalNow;
+    await stream.return(undefined);
+  }
+});
+
 test('v2 discards a late summary expiring during authorization and continues fresh raw', async () => {
   const h = createHarness();
   const originalNow = Date.now;
@@ -330,6 +359,8 @@ function createHarness() {
     } as Record<string, string>,
     browserUplinkEnabled: false,
     browserFrameActive: false,
+    browserLeaseWaiting: false,
+    onBrowserRead: undefined as (() => void) | undefined,
     browserFrameSeq: 1,
     roleAssignments: [
       { role: UserRole.SITE_MANAGER, siteId: SITE_A },
@@ -398,7 +429,19 @@ function createHarness() {
         sql.includes('FROM camera_browser_uplink_frame') &&
         !sql.includes('JOIN camera_worker_generation')
       ) {
+        if (state.browserLeaseWaiting && params.length === 2 && params[0] === CAM_BROWSER) {
+          state.browserFrameActive = true;
+          return [
+            {
+              state: 'ACTIVE',
+              lease_id: BROWSER_LEASE,
+              lease_expires_at: new Date(state.now + 10_000),
+              sequence: 0,
+            },
+          ];
+        }
         if (!state.browserFrameActive) return [];
+        state.onBrowserRead?.();
         const [camId, sId] = [String(params[0] ?? ''), String(params[1] ?? '')];
         if (camId !== CAM_BROWSER || sId !== SITE_A) return [];
         const afterSeq = Number(params[4] ?? 0);
@@ -1077,6 +1120,50 @@ test('rechecks scope, auth, revocation and source mapping before yielding any ov
     });
     assert.equal(packetsSent, 1);
     assert.ok(readerCancelled || h.state.fetchCalls[0]?.init?.signal?.aborted);
+  }
+});
+
+test('disconnect during the first browser upload releases the slot without reporting a source failure', async () => {
+  const h = createHarness();
+  h.state.browserUplinkEnabled = true;
+  h.state.browserLeaseWaiting = true;
+  const controller = new AbortController();
+  h.state.onBrowserRead = () => controller.abort();
+  const stream = h.service.video('token', SITE_A, CAM_BROWSER, controller.signal);
+  assert.equal((await stream.next()).done, true);
+  h.state.onBrowserRead = undefined;
+  const viewers = [1, 2].map(() => h.service.video('token', SITE_A, CAM_BROWSER));
+  try {
+    for (const viewer of viewers) assert.equal((await viewer.next()).value?.type, 'media-frame');
+  } finally {
+    for (const viewer of viewers) await viewer.return(undefined);
+  }
+});
+
+test('revoking viewer access before the first browser upload prevents delivery', async () => {
+  const h = createHarness();
+  h.state.browserUplinkEnabled = true;
+  h.state.browserLeaseWaiting = true;
+  h.state.onAuthCheck = () => {
+    if (h.state.browserFrameActive) h.state.revoked = true;
+  };
+  const stream = h.service.video('token', SITE_A, CAM_BROWSER);
+  await assert.rejects(stream.next(), UnauthorizedException);
+  assert.equal(h.state.fetchCalls.length, 0);
+});
+
+test('active browser publisher may upload its first JPEG after the viewer connects', async () => {
+  const h = createHarness();
+  h.state.browserUplinkEnabled = true;
+  h.state.browserLeaseWaiting = true;
+  const stream = h.service.video('token', SITE_A, CAM_BROWSER);
+  try {
+    const first = await stream.next();
+    assert.equal(first.value?.type, 'media-frame');
+    assert.equal(first.value?.sessionId, BROWSER_LEASE);
+    assert.equal(h.state.fetchCalls.length, 0);
+  } finally {
+    await stream.return(undefined);
   }
 });
 
