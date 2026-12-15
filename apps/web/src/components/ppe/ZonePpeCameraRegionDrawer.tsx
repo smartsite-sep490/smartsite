@@ -617,7 +617,9 @@ function ZonePpeCameraRegionDrawerContent(
       return;
     }
     const acceptedAfterEditConflict = Boolean(
-      editingRegion && serverConflict?.allowReferenceReload,
+      editingRegion &&
+      (serverConflict?.allowReferenceReload ||
+        (Boolean(serverError) && (isReferenceRevisionStale || isReferenceExpired))),
     );
     const acceptedRefIdentity = getConfigurationReferenceIdentity(candidateReference);
     setConfirmedConsentKey(null);
@@ -660,11 +662,27 @@ function ZonePpeCameraRegionDrawerContent(
   const geometryErrorKey = draftPoints.length >= 3 ? validatePolygonGeometry(draftPoints) : null;
   const isConsentDisabled =
     createRegionMutation.isPending || isReferenceExpired || !isReferenceScopeValid;
+  const canRecoverByReferenceReload =
+    !isBlockedByUncertainSave &&
+    serverConflict?.kind !== 'GATE_CAMERA_UNSUPPORTED' &&
+    serverConflict?.kind !== 'MAX_ACTIVE_REGIONS' &&
+    serverConflict?.kind !== 'ZONE_POLICY_HISTORY_UNAVAILABLE';
+  const needsReferenceReloadAfterError = Boolean(
+    canRecoverByReferenceReload && (isReferenceRevisionStale || isReferenceExpired),
+  );
   const canReloadReferenceForServerError = Boolean(
-    serverConflict?.allowReferenceReload || serverErrorKey === 'regionSetup.error.referenceExpired',
+    serverConflict?.allowReferenceReload ||
+    serverErrorKey === 'regionSetup.error.referenceExpired' ||
+    needsReferenceReloadAfterError,
   );
   const showReloadInServerErrorAlert = Boolean(
     onRequestFreshReference && !candidateReference && canReloadReferenceForServerError,
+  );
+  const showStaleRecoveryNoteInServerError = Boolean(
+    showReloadInServerErrorAlert &&
+    !serverConflict?.allowReferenceReload &&
+    serverErrorKey !== 'regionSetup.error.referenceExpired' &&
+    needsReferenceReloadAfterError,
   );
   const canSavePolygon =
     isReferenceViewConfirmed &&
@@ -685,7 +703,10 @@ function ZonePpeCameraRegionDrawerContent(
         serverErrorKey === 'regionSetup.error.saveDefault')),
   );
   const showStaleRevisionBanner = Boolean(
-    !serverError && isReferenceRevisionStale && onRequestFreshReference && !candidateReference,
+    !serverError &&
+    (isReferenceRevisionStale || isReferenceExpired) &&
+    onRequestFreshReference &&
+    !candidateReference,
   );
   const isPostConflictReconfirmPending = Boolean(
     editingRegion &&
@@ -925,6 +946,20 @@ function ZonePpeCameraRegionDrawerContent(
                     </button>
                   </div>
                 )}
+                {showStaleRecoveryNoteInServerError && (
+                  <p
+                    role="status"
+                    data-testid="polygon-error-stale-recovery-note"
+                    className="rounded-md border border-red-200/80 bg-white/80 px-2 py-1.5 text-xs text-slate-700 break-words"
+                  >
+                    {isReferenceRevisionStale
+                      ? t('regionSetup.error.staleRevisionRecoveryNote', {
+                          refVersion: frozenReference.configurationVersion,
+                          camVersion: targetCameraVersion,
+                        })
+                      : t('regionSetup.error.expiredReferenceRecoveryNote')}
+                  </p>
+                )}
                 {showReloadInServerErrorAlert && (
                   <div className="flex justify-end">
                     <button
@@ -947,10 +982,12 @@ function ZonePpeCameraRegionDrawerContent(
                 className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-950 space-y-2"
               >
                 <p className="min-w-0 break-words">
-                  {t('regionSetup.drawer.readinessRevisionStale', {
-                    refVersion: frozenReference.configurationVersion,
-                    camVersion: targetCameraVersion,
-                  })}
+                  {isReferenceRevisionStale
+                    ? t('regionSetup.drawer.readinessRevisionStale', {
+                        refVersion: frozenReference.configurationVersion,
+                        camVersion: targetCameraVersion,
+                      })
+                    : t('regionSetup.drawer.readinessExpired')}
                 </p>
                 <div className="flex justify-end">
                   <button

@@ -2393,4 +2393,298 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       globalThis.Image = origImage;
     }
   });
+
+  it('preserves failed clean-scope PPE region activation error and idempotent commandId across tab switches and recovers Zone 500 after PPE bumps camera version (EN/VI)', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
+    const INACTIVE_REGION_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1';
+    const nowIso = new Date().toISOString();
+    const expIso = new Date(Date.now() + 240_000).toISOString();
+    const sha = 'e'.repeat(64);
+    const tinyJpegBytes = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x01, 0x68, 0x02, 0x80, 0x01, 0x01, 0x11, 0x00,
+      0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x00, 0xff, 0xd9,
+    ]);
+    const tinyJpeg = `data:image/jpeg;base64,${btoa(String.fromCharCode(...tinyJpegBytes))}`;
+    const origImage = globalThis.Image;
+    globalThis.Image = class MockImg {
+      naturalWidth = 640;
+      naturalHeight = 360;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      decode = () => Promise.resolve();
+      set src(_v: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    } as unknown as typeof Image;
+
+    try {
+      let currentCamVersion = 5;
+      let regionActive = false;
+      const activateRegionWithPpePolicy = vi
+        .fn()
+        .mockRejectedValueOnce(new ApiError('http', 'Service Unavailable', 503))
+        .mockImplementationOnce(async (_tok, _site, _cam, _regId, command) => {
+          currentCamVersion = 6;
+          regionActive = true;
+          return {
+            cameraId: CAM_ID,
+            regionId: INACTIVE_REGION_ID,
+            commandId: command.commandId,
+            configurationVersion: 6,
+            viewRevision: 1,
+            bundleSha256: sha,
+            replayed: false,
+          };
+        });
+      const createPolicyReferenceRegion = vi
+        .fn()
+        .mockRejectedValueOnce(new ApiError('http', 'Server Error', 500));
+
+      mockUseManagementClient.mockReturnValue({
+        listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
+          items: [
+            {
+              id: SITE_ID,
+              code: 'SITE-01',
+              name: 'Alpha Site',
+              createdAt: '2026-11-01T00:00:00.000Z',
+            },
+          ],
+          total: 1,
+        } satisfies Page<SiteResponse>),
+        listCameras: vi
+          .fn<SmartSiteManagementClient['listCameras']>()
+          .mockImplementation(async () => ({
+            items: [{ ...CAM_ACTIVE, configurationVersion: currentCamVersion }],
+            total: 1,
+          })),
+        getCamera: vi.fn<SmartSiteManagementClient['getCamera']>().mockImplementation(async () => ({
+          ...CAM_ACTIVE,
+          configurationVersion: currentCamVersion,
+        })),
+        getCameraApplicationStatus: vi
+          .fn<SmartSiteManagementClient['getCameraApplicationStatus']>()
+          .mockImplementation(async () => ({
+            siteId: SITE_ID,
+            cameraId: CAM_ID,
+            desiredRevision: currentCamVersion,
+            reportedRevision: currentCamVersion,
+            applicationState: 'LOADED',
+            viewValidity: 'UNCONFIRMED',
+            reasonCode: null,
+            lastReceiptAt: nowIso,
+            observedAt: nowIso,
+          })),
+        listZones: vi.fn<SmartSiteManagementClient['listZones']>().mockResolvedValue({
+          items: [
+            {
+              id: ZONE_ID,
+              siteId: SITE_ID,
+              code: 'Z-01',
+              name: 'Excavation Area',
+              type: 'STANDARD',
+              restrictionPolicy: 'NONE',
+              requiredPpe: ['HARD_HAT'],
+              configurationLocked: false,
+              createdAt: '2026-11-01T00:00:00.000Z',
+            },
+          ],
+          total: 1,
+        } satisfies Page<ZoneResponse>),
+        listRegions: vi
+          .fn<SmartSiteManagementClient['listRegions']>()
+          .mockImplementation(async () => ({
+            items: [
+              {
+                id: INACTIVE_REGION_ID,
+                cameraId: CAM_ID,
+                zoneId: ZONE_ID,
+                polygon: {
+                  coordinates: [
+                    [0.1, 0.1],
+                    [0.4, 0.1],
+                    [0.4, 0.4],
+                  ],
+                },
+                coordinateSpace: 'NORMALIZED_0_1',
+                version: 1,
+                isActive: regionActive,
+                createdAt: '2026-11-01T00:00:00.000Z',
+              },
+            ],
+            total: 1,
+          })),
+        getCameraConfigurationReference: vi.fn().mockImplementation(async () => ({
+          viewValidity: 'UNCONFIRMED',
+          image: {
+            schemaVersion: 1,
+            purpose: 'REGION_CONFIGURATION',
+            sourceKind: 'LIVE',
+            siteId: SITE_ID,
+            cameraId: CAM_ID,
+            configurationVersion: currentCamVersion,
+            referenceExpiresAt: expIso,
+            frame: {
+              cameraExternalId: CAM_ACTIVE.externalId,
+              sessionId: 'ffffffff-ffff-4fff-8fff-fffffffffff7',
+              sequenceNumber: String(currentCamVersion),
+              capturedAt: nowIso,
+              width: 640,
+              height: 360,
+              imageDataUrl: tinyJpeg,
+              imageSha256: sha,
+            },
+          },
+          reference: {
+            schemaVersion: '1.0.0',
+            purpose: 'REGION_CONFIGURATION',
+            sourceKind: 'LIVE',
+            referenceId: `66666666-6666-4666-8666-66666666660${currentCamVersion}`,
+            siteId: SITE_ID,
+            cameraId: CAM_ID,
+            sessionId: 'ffffffff-ffff-4fff-8fff-fffffffffff7',
+            imageSha256: sha,
+            width: 640,
+            height: 360,
+            capturedAt: nowIso,
+            issuedAt: nowIso,
+            expiresAt: expIso,
+            configurationVersion: currentCamVersion,
+            viewRevision: currentCamVersion,
+          },
+        })),
+        readSavedPpePolicy: vi
+          .fn()
+          .mockImplementation(async (_tok, _siteId, _camId, regionId: string | null) => ({
+            cameraId: CAM_ID,
+            regionId,
+            configurationVersion: currentCamVersion,
+            savedRevision: currentCamVersion,
+            policy: regionId
+              ? { mode: 'INHERIT' as const }
+              : { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+          })),
+        activateRegionWithPpePolicy,
+        createPolicyReferenceRegion,
+      });
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const router = createMemoryRouter(
+        [
+          {
+            path: '/camera-setup',
+            element: (
+              <CameraDraftNavigation>
+                <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+              </CameraDraftNavigation>
+            ),
+          },
+        ],
+        { initialEntries: [`/camera-setup?siteId=${SITE_ID}&cameraId=${CAM_ID}`] },
+      );
+      render(
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+
+      // 1) Start in Monitoring areas on v5, draw 4 points, choose Inherit PPE, and hit a 500 save failure
+      fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
+      const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
+      const getRefBtn = await within(inlineStage).findByRole('button', {
+        name: 'Get configuration image',
+      });
+      await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(getRefBtn);
+      const startDrawBtn = await within(inlineStage).findByRole('button', {
+        name: 'Start Drawing Region',
+      });
+      await waitFor(() => expect((startDrawBtn as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(startDrawBtn);
+      for (const [x, y] of [
+        ['0.15', '0.20'],
+        ['0.75', '0.20'],
+        ['0.75', '0.80'],
+        ['0.15', '0.80'],
+      ] as const) {
+        fireEvent.change(await within(inlineStage).findByLabelText('Point X (0–1)'), {
+          target: { value: x },
+        });
+        fireEvent.change(within(inlineStage).getByLabelText('Point Y (0–1)'), {
+          target: { value: y },
+        });
+        fireEvent.click(within(inlineStage).getByRole('button', { name: 'Add Point' }));
+      }
+      const drawerModeSelect = (await within(inlineStage).findByLabelText(
+        'Policy mode',
+      )) as HTMLSelectElement;
+      fireEvent.change(drawerModeSelect, { target: { value: 'INHERIT' } });
+      fireEvent.click(
+        within(within(inlineStage).getByTestId('region-reference-view-consent')).getByRole(
+          'checkbox',
+        ),
+      );
+      const saveRegionBtn = within(inlineStage).getByRole('button', {
+        name: 'Save Region',
+      }) as HTMLButtonElement;
+      await waitFor(() => expect(saveRegionBtn.disabled).toBe(false));
+      fireEvent.click(saveRegionBtn);
+      await within(inlineStage).findByTestId('polygon-error-retry-save');
+
+      // 2) Switch to PPE policy, select the inactive region WITHOUT editing any field (hasDraft=false),
+      //    click Activate region -> fails with 503
+      fireEvent.click(screen.getByTestId('selected-camera-open-ppe'));
+      const ppePanel = await screen.findByTestId('camera-ppe-policy-panel');
+      const scopeSelect = (await within(ppePanel).findByLabelText(
+        'Policy scope',
+      )) as HTMLSelectElement;
+      fireEvent.change(scopeSelect, { target: { value: INACTIVE_REGION_ID } });
+      const activateBtn = await within(ppePanel).findByRole('button', {
+        name: 'Activate region with this policy',
+      });
+      fireEvent.click(activateBtn);
+      await within(ppePanel).findByTestId('camera-ppe-save-error-retry');
+
+      // 3) Switch away to Connect camera and return to PPE policy ->
+      //    selected region, save error alert, and idempotent commandId MUST survive (panel not unmounted!)
+      //    without triggering a false discard prompt since no form field was edited.
+      fireEvent.click(screen.getByTestId('camera-workspace-tab-source'));
+      expect(screen.queryByRole('button', { name: 'Discard changes' })).toBeNull();
+      fireEvent.click(screen.getByTestId('selected-camera-open-ppe'));
+      const returnedPpePanel = await screen.findByTestId('camera-ppe-policy-panel');
+      expect(
+        (within(returnedPpePanel).getByLabelText('Policy scope') as HTMLSelectElement).value,
+      ).toBe(INACTIVE_REGION_ID);
+      const retryPpeBtn = within(returnedPpePanel).getByTestId('camera-ppe-save-error-retry');
+      fireEvent.click(retryPpeBtn);
+      await waitFor(() => expect(activateRegionWithPpePolicy).toHaveBeenCalledTimes(2));
+      expect(activateRegionWithPpePolicy.mock.calls[1]?.[4]?.commandId).toBe(
+        activateRegionWithPpePolicy.mock.calls[0]?.[4]?.commandId,
+      );
+
+      // 4) Return to Monitoring areas after PPE bumped camera v5 -> v6 ->
+      //    error alert must offer Load latest reference (v6) & keep draft instead of dead-ending (EN + VI)
+      fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
+      const reloadV6Btn = await within(inlineStage).findByTestId(
+        'polygon-conflict-reload-reference',
+      );
+      expect(reloadV6Btn.textContent).toBe('Load latest reference (v6) & keep draft');
+      expect(within(inlineStage).getByText(/Points:\s*4\s*\/\s*32/i)).toBeTruthy();
+
+      await i18n.changeLanguage('vi');
+      await waitFor(() => {
+        expect(
+          within(inlineStage).getByTestId('polygon-error-stale-recovery-note').textContent,
+        ).toMatch(/v6.*v5|lên v6/i);
+        expect(
+          within(inlineStage).getByTestId('polygon-conflict-reload-reference').textContent,
+        ).toMatch(/Tải ảnh mới nhất \(v6\)/i);
+      });
+      await i18n.changeLanguage('en');
+    } finally {
+      await i18n.changeLanguage('en');
+      vi.unstubAllEnvs();
+      globalThis.Image = origImage;
+    }
+  });
 });

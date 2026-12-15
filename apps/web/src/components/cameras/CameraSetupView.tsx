@@ -26,6 +26,7 @@ import './camera-setup-workspace-copy';
 import { CameraManagementDialog } from './CameraManagementDialog';
 import { CameraRegistrationDialog } from './CameraRegistrationDialog';
 import { CameraSetupCatalog } from './CameraSetupCatalog';
+import type { PolicyDraftState } from './CameraPpePolicyPanel';
 import { CameraSetupTour } from './CameraSetupTour';
 import type { CameraSetupOpenHandler, CameraSetupOpenKind } from './CameraSetupWorkflow';
 import { useCameraSetupWorkspace } from './useCameraSetupWorkspace';
@@ -112,7 +113,11 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     seq: number;
   } | null>(null);
   const [inlineRegionDraft, setInlineRegionDraft] = useState({ dirty: false, saving: false });
-  const [ppeDraft, setPpeDraft] = useState({ dirty: false, saving: false });
+  const [ppeDraft, setPpeDraft] = useState<PolicyDraftState>({
+    dirty: false,
+    saving: false,
+    hasError: false,
+  });
   const [ppeReset, setPpeReset] = useState(0);
   const [pendingInlineExit, setPendingInlineExit] = useState<
     | { kind: 'close' }

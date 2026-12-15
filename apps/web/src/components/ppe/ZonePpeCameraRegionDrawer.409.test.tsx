@@ -1867,4 +1867,143 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
       Date.now = originalNow;
     }
   });
+
+  it('recovers from a stale camera revision (e.g. PPE saved v1->v2 after a 500 or PPE_POLICY_CONFLICT region save failure) by surfacing reference reload inside the error alert while preserving vertices (EN/VI)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onRequestFreshReference = vi.fn();
+    const onSaveSuccess = vi.fn();
+    let currentVersion = 1;
+    const createReferenceRegion = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('http', 'Internal Server Error', 500))
+      .mockImplementationOnce(async (_tok, _site, _cam, command) => ({
+        configurationVersion: 3,
+        region: {
+          id: REGION_ID,
+          cameraId: CAMERA_ID,
+          zoneId: ZONE_ID,
+          polygon: command.polygon,
+          coordinateSpace: 'NORMALIZED_0_1',
+          version: 1,
+          isActive: true,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          geometryConfirmation: {
+            status: 'MANUALLY_CONFIRMED',
+            referenceId: command.referenceId,
+            viewRevision: command.viewRevision,
+            confirmedByUserId: '99999999-9999-4999-8999-999999999999',
+            confirmedAt: '2026-12-15T10:00:00.000Z',
+          },
+        },
+      }));
+    const mockClient = {
+      getCamera: vi.fn().mockImplementation(async () => makeCamera(currentVersion)),
+      readSavedPpePolicy: vi.fn().mockImplementation(async () => ({
+        cameraId: CAMERA_ID,
+        regionId: null,
+        configurationVersion: currentVersion,
+        savedRevision: currentVersion,
+        policy: null,
+      })),
+      createReferenceRegion,
+    } as unknown as SmartSiteManagementClient;
+
+    const frozenV1 = makeFrozenReference(1, 2);
+    const candidateV2 = makeFrozenReference(2, 3);
+
+    function Harness({
+      cameraVersion,
+      frozen,
+      candidate,
+      onAccept,
+    }: {
+      cameraVersion: number;
+      frozen: CameraConfigurationReference;
+      candidate: CameraConfigurationReference | null;
+      onAccept: (ref: CameraConfigurationReference) => void;
+    }) {
+      return (
+        <QueryClientProvider client={queryClient}>
+          <ZonePpeCameraRegionDrawer
+            apiUrl={API_URL}
+            client={mockClient}
+            token="token-mgr"
+            sessionScope="mgr-scope"
+            credentialId={1}
+            internalNonce={1}
+            siteId={SITE_ID}
+            selectedCamera={makeCamera(cameraVersion)}
+            selectedZone={ZONE_1}
+            frozenReference={frozen}
+            candidateReference={candidate}
+            lastSavedDraft={null}
+            onRequestFreshReference={onRequestFreshReference}
+            onAcceptCandidateReference={onAccept}
+            onCancelCandidateReview={vi.fn()}
+            onScopeRevoked={vi.fn()}
+            onSaveSuccess={onSaveSuccess}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>
+      );
+    }
+
+    const onAccept = vi.fn();
+    const { rerender } = render(
+      <Harness cameraVersion={1} frozen={frozenV1} candidate={null} onAccept={onAccept} />,
+    );
+
+    await waitFor(() => expect(mockClient.readSavedPpePolicy).toHaveBeenCalledTimes(1));
+    addFourPolygonPoints();
+    await confirmAndSave();
+
+    // Initial 500 failure on v1 offers Retry save
+    await screen.findByTestId('polygon-error-retry-save');
+
+    // User switches to PPE tab and saves PPE -> camera advances v1 -> v2 while drawer stays parked
+    currentVersion = 2;
+    rerender(<Harness cameraVersion={2} frozen={frozenV1} candidate={null} onAccept={onAccept} />);
+
+    // Returning to drawer must NOT dead-end: error alert surfaces v2 reference reload + explanatory note, keeping 4 points
+    const errorAlert = screen.getByTestId('polygon-server-error');
+    expect(within(errorAlert).queryByTestId('polygon-error-retry-save')).toBeNull();
+    const staleNote = within(errorAlert).getByTestId('polygon-error-stale-recovery-note');
+    expect(staleNote.textContent).toMatch(/v2.*v1|updated to v2/i);
+    const reloadV2Btn = within(errorAlert).getByTestId('polygon-conflict-reload-reference');
+    expect(reloadV2Btn.textContent).toBe('Load latest reference (v2) & keep draft');
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(screen.getByTestId('polygon-error-stale-recovery-note').textContent).toMatch(/v2/);
+      expect(screen.getByTestId('polygon-conflict-reload-reference').textContent).toMatch(
+        /Tải ảnh mới nhất \(v2\)/i,
+      );
+    });
+    await i18n.changeLanguage('en');
+
+    fireEvent.click(screen.getByTestId('polygon-conflict-reload-reference'));
+    expect(onRequestFreshReference).toHaveBeenCalledTimes(1);
+
+    // Accepting v2 candidate clears stale error, keeps 4 points, and allows clean retry save on v2
+    rerender(
+      <Harness cameraVersion={2} frozen={frozenV1} candidate={candidateV2} onAccept={onAccept} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Use new reference' }));
+    expect(onAccept).toHaveBeenCalledWith(candidateV2);
+
+    rerender(
+      <Harness cameraVersion={2} frozen={candidateV2} candidate={null} onAccept={onAccept} />,
+    );
+    await waitFor(() => expect(mockClient.readSavedPpePolicy).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('polygon-server-error')).toBeNull();
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    await confirmAndSave();
+    await waitFor(() => expect(createReferenceRegion).toHaveBeenCalledTimes(2));
+    expect(createReferenceRegion.mock.calls[1]?.[3]).toMatchObject({
+      expectedConfigurationVersion: 2,
+    });
+    await waitFor(() => expect(onSaveSuccess).toHaveBeenCalledTimes(1));
+  });
 });

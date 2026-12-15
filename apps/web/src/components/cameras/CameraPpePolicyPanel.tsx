@@ -375,7 +375,7 @@ export function PolicyFields({
   );
 }
 
-export type PolicyDraftState = { dirty: boolean; saving: boolean };
+export type PolicyDraftState = { dirty: boolean; saving: boolean; hasError?: boolean };
 
 export function CameraPpePolicyPanel({
   onDraftStateChange,
@@ -406,13 +406,17 @@ export function CameraPpePolicyPanel({
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const [manualOpen, setManualOpen] = useState(defaultOpen);
-  const [editor, setEditor] = useState<PolicyDraftState>({ dirty: false, saving: false });
+  const [editor, setEditor] = useState<PolicyDraftState>({
+    dirty: false,
+    saving: false,
+    hasError: false,
+  });
   const [confirmClose, setConfirmClose] = useState(false);
   useLayoutEffect(() => {
     onDraftStateChange?.(editor);
   }, [editor, onDraftStateChange]);
   useLayoutEffect(
-    () => () => onDraftStateChange?.({ dirty: false, saving: false }),
+    () => () => onDraftStateChange?.({ dirty: false, saving: false, hasError: false }),
     [onDraftStateChange],
   );
   const [dismissedSignal, setDismissedSignal] = useState(0);
@@ -427,7 +431,7 @@ export function CameraPpePolicyPanel({
 
   const closeEditor = () => {
     setConfirmClose(false);
-    setEditor({ dirty: false, saving: false });
+    setEditor({ dirty: false, saving: false, hasError: false });
     setManualOpen(false);
     setDismissedSignal(expandSignal);
     onOpenChange?.(false);
@@ -1199,9 +1203,16 @@ function PolicyEditor({
     .filter(Boolean)
     .join(' ');
   const hasDraft = canWrite && (cameraDraft !== undefined || Object.keys(bindings).length > 0);
+  const hasActiveSaveError = Boolean(
+    showMutationError || activeDenialStatus === 403 || activeDenialStatus === 404,
+  );
   useLayoutEffect(() => {
-    onDraftStateChange({ dirty: hasDraft, saving: mutation.isPending });
-  }, [hasDraft, mutation.isPending, onDraftStateChange]);
+    onDraftStateChange({
+      dirty: hasDraft,
+      saving: mutation.isPending,
+      hasError: hasActiveSaveError,
+    });
+  }, [hasDraft, mutation.isPending, hasActiveSaveError, onDraftStateChange]);
   const editingCameraDraftPolicy =
     !initial && !regionId
       ? (parseCameraPpePolicy(policy) ?? cameraPolicyParsed)

@@ -627,6 +627,7 @@ export function CameraSetupCatalog({
                     effectiveActiveTask === 'ppe' ||
                     ppeDraft?.dirty ||
                     ppeDraft?.saving ||
+                    ppeDraft?.hasError ||
                     (!sourceSetupStage && effectiveActiveTask === null)) ? (
                     <div
                       hidden={

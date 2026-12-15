@@ -59,6 +59,10 @@ const REGION_POLYGON_DRAWER_EN = {
     'Load and accept a fresh reference image above to review your preserved draft before saving again.',
   'regionSetup.error.saveDefault':
     'Failed to save observation region. Your polygon draft is preserved — verify your inputs and click Retry save.',
+  'regionSetup.error.staleRevisionRecoveryNote':
+    'Camera configuration updated to v{camVersion} (reference is v{refVersion}). Load and accept the latest reference image below to keep your draft and retry saving.',
+  'regionSetup.error.expiredReferenceRecoveryNote':
+    'This reference image has expired. Load and accept a fresh reference image below to keep your draft and retry saving.',
 } as const;
 
 const REGION_POLYGON_DRAWER_VI: Record<keyof typeof REGION_POLYGON_DRAWER_EN, string> = {
@@ -119,6 +123,10 @@ const REGION_POLYGON_DRAWER_VI: Record<keyof typeof REGION_POLYGON_DRAWER_EN, st
     'Hãy tải và chấp nhận ảnh tham chiếu mới phía trên để rà soát bản nháp đã giữ trước khi lưu lại.',
   'regionSetup.error.saveDefault':
     'Không thể lưu vùng quan sát. Bản nháp đa giác vẫn được giữ nguyên — hãy kiểm tra lại rồi bấm Thử lưu lại.',
+  'regionSetup.error.staleRevisionRecoveryNote':
+    'Cấu hình camera đã cập nhật lên v{camVersion} (ảnh tham chiếu đang ở v{refVersion}). Hãy tải và chấp nhận ảnh tham chiếu mới bên dưới để giữ bản vẽ và thử lưu lại.',
+  'regionSetup.error.expiredReferenceRecoveryNote':
+    'Ảnh tham chiếu này đã hết hạn. Hãy tải và chấp nhận ảnh tham chiếu mới bên dưới để giữ bản vẽ và thử lưu lại.',
 };
 
 export type RegionPolygonDrawerCatalogKey = keyof typeof REGION_POLYGON_DRAWER_EN;
