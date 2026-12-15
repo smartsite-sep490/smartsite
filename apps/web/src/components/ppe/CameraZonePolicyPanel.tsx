@@ -115,12 +115,8 @@ const en = {
     'The approved assignment is under a different participation of {{contractor}}. Grant Zone access on that same contractor participation before individual access can be granted.',
   'cameraZonePolicy.unpairedParticipation':
     'The approved assignment does not share the same contractor participation as this Zone’s contractor access. The Site Manager must grant Zone access on that same contractor participation first.',
-  'cameraZonePolicy.faceEnrolledFact':
-    'Face enrollment: Active on file — identity only, does not grant Zone access.',
-  'cameraZonePolicy.serverAccessActiveFact':
-    'Zone permission (server): Active configured access for this Zone — actual entry is still verified by the server.',
-  'cameraZonePolicy.serverAccessMissingFact':
-    'Zone permission (server): No active configured access for this Zone.',
+  'cameraZonePolicy.faceEnrolledFact': 'Face enrollment is active. It does not grant Zone access.',
+  'cameraZonePolicy.serverAccessActiveFact': 'Entry is still verified by the server.',
   'cameraZonePolicy.REQUEST_SITE_ASSIGNMENT':
     'The contractor representative must request a site assignment.',
   'cameraZonePolicy.AWAIT_MANAGER_APPROVAL':
@@ -244,11 +240,9 @@ const vi: Record<keyof typeof en, string> = {
   'cameraZonePolicy.unpairedParticipation':
     'Phân công đã duyệt không nằm trên cùng hồ sơ tham gia của nhà thầu đang có quyền tại khu vực này. Quản lý công trường cần cấp quyền khu vực trên cùng hồ sơ tham gia của nhà thầu đó trước.',
   'cameraZonePolicy.faceEnrolledFact':
-    'Đăng ký khuôn mặt: Đang hoạt động — chỉ phục vụ nhận diện, không tự cấp quyền vào khu vực.',
+    'Đã đăng ký khuôn mặt. Việc này không tự cấp quyền vào khu vực.',
   'cameraZonePolicy.serverAccessActiveFact':
-    'Quyền khu vực (máy chủ): Đã cấu hình quyền còn hiệu lực tại khu vực này — máy chủ vẫn kiểm tra thực tế khi vào.',
-  'cameraZonePolicy.serverAccessMissingFact':
-    'Quyền khu vực (máy chủ): Chưa có quyền cấu hình còn hiệu lực tại khu vực này.',
+    'Hệ thống vẫn kiểm tra quyền khi công nhân vào khu vực.',
   'cameraZonePolicy.REQUEST_SITE_ASSIGNMENT':
     'Đại diện nhà thầu cần gửi đề nghị phân công công nhân vào công trường.',
   'cameraZonePolicy.AWAIT_MANAGER_APPROVAL': 'Đang chờ quản lý công trường duyệt phân công.',
@@ -919,19 +913,9 @@ export function CameraZonePolicyPanel({
                 className="space-y-0.5 text-xs leading-relaxed text-slate-600"
               >
                 <p>{t('cameraZonePolicy.faceEnrolledFact')}</p>
-                <p
-                  className={
-                    readiness.hasActiveConfiguredPermission
-                      ? 'font-medium text-emerald-800'
-                      : 'text-slate-700'
-                  }
-                >
-                  {t(
-                    readiness.hasActiveConfiguredPermission
-                      ? 'cameraZonePolicy.serverAccessActiveFact'
-                      : 'cameraZonePolicy.serverAccessMissingFact',
-                  )}
-                </p>
+                {readiness.hasActiveConfiguredPermission && (
+                  <p>{t('cameraZonePolicy.serverAccessActiveFact')}</p>
+                )}
               </div>
               {isDuplicateSelectedWorker && (
                 <p

@@ -2165,7 +2165,7 @@ it('separates Face enrollment from server-backed Zone permission on the selected
 
   const factsNoAccess = screen.getByTestId('camera-zone-worker-status-facts');
   expect(factsNoAccess.textContent).toMatch(/does not grant Zone access/i);
-  expect(factsNoAccess.textContent).toMatch(/No active configured access for this Zone/i);
+  expect(screen.getByText('No active permission')).toBeTruthy();
 
   const mismatchNext = screen.getByTestId('camera-zone-next-action');
   expect(mismatchNext.textContent).not.toMatch(/can grant individual access/i);
@@ -2185,9 +2185,7 @@ it('separates Face enrollment from server-backed Zone permission on the selected
   expect(screen.getByTestId('camera-zone-worker-status-facts').textContent).toMatch(
     /không tự cấp quyền vào khu vực/i,
   );
-  expect(screen.getByTestId('camera-zone-worker-status-facts').textContent).toMatch(
-    /Chưa có quyền cấu hình còn hiệu lực tại khu vực này/i,
-  );
+  expect(screen.getByText('Chưa có quyền còn hiệu lực')).toBeTruthy();
   expect(screen.getByTestId('camera-zone-next-action').textContent).toMatch(
     /cùng hồ sơ tham gia của nhà thầu/i,
   );
