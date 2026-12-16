@@ -16,7 +16,7 @@ img.src = original.toDataURL('image/jpeg');
 await img.decode();
 const root = createRoot(document.getElementById('root')!);
 document.body.style.margin = '0';
-function paint(seq: number, dy: number, lag: number) {
+function paint(seq: number, dy: number, lag: number, rawOnly = false) {
   const capturedAt = new Date(1760000000000 + seq * 80).toISOString();
   const frame = {
     cameraExternalId: 'test',
@@ -63,7 +63,7 @@ function paint(seq: number, dy: number, lag: number) {
       React.createElement(Canvas, {
         image: img,
         frame,
-        alignedOverlay: overlay,
+        alignedOverlay: rawOnly ? null : overlay,
         observationMode: 'ppe',
       }),
     ),
@@ -84,4 +84,5 @@ function paint(seq: number, dy: number, lag: number) {
 // Simulate steady horizontal motion with small orthogonal detector noise.
 const samples = Array.from({ length: 11 }, (_, i) => paint(i + 1, i === 0 ? 0 : i % 2 ? 2 : -2, 0));
 samples.push(paint(12, 0, 250), paint(13, 0, 251), paint(14, 0, 0));
+samples.push(paint(15, 0, 0, true), paint(16, 2, 0));
 document.body.dataset.samples = JSON.stringify(samples);

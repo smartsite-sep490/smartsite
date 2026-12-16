@@ -29,6 +29,8 @@ for (const width of [390, 1366]) {
       expect(samples[11]![0]).toBeGreaterThan(0);
       expect(samples[12]).toEqual([-1, -1, width]);
       expect(samples[13]![0]).toBe(left + 8 * 13);
+      expect(samples[14]).toEqual([-1, -1, width]);
+      expect(samples[15]).toEqual([left + 8 * 15, top, width]);
     },
   );
 }

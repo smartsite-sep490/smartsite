@@ -37,6 +37,10 @@ const EMPTY_POLYGONS: CameraPreviewFrame['zonePolygons'] = [];
 type Person = AlignedLiveOverlayPayload['detections'][number];
 type PaintHistory = {
   scope: string;
+  camera: string;
+  session: string;
+  width: number;
+  height: number;
   time: number;
   boxes: Map<number, Person['boundingBox']>;
 };
@@ -88,7 +92,18 @@ function steadyPeople(
     boxes.set(id, box);
     return person;
   });
-  return { detections, history: { scope, time, boxes } };
+  return {
+    detections,
+    history: {
+      scope,
+      time,
+      boxes,
+      camera: overlay.cameraExternalId,
+      session: overlay.sessionId,
+      width,
+      height,
+    },
+  };
 }
 
 export type RawCameraMediaLineage = Pick<
@@ -425,7 +440,24 @@ export function RawCameraMediaCanvas({
             paintHistory.current,
           )
         : null;
-    paintHistory.current = steady?.history ?? null;
+    // Raw video can outpace inference. Keep only the last edge positions,
+    // never the labels or a drawable detection, across a short raw-only gap.
+    const prior = paintHistory.current;
+    const gap = frame && prior ? Date.parse(frame.capturedAt) - prior.time : NaN;
+    const keepEdges =
+      !alignedOverlay &&
+      image &&
+      frame &&
+      frameMatchesBitmap &&
+      observationMode === 'ppe' &&
+      prior &&
+      prior.camera === frame.cameraExternalId &&
+      prior.session === frame.sessionId &&
+      prior.width === resolvedTargetWidth &&
+      prior.height === resolvedTargetHeight &&
+      gap >= 0 &&
+      gap <= DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
+    paintHistory.current = steady?.history ?? (keepEdges ? prior : null);
 
     if (image) {
       const targetWidth = image.naturalWidth || width;
@@ -502,6 +534,8 @@ export function RawCameraMediaCanvas({
   }, [
     image,
     compactTrack,
+    frame,
+    frameMatchesBitmap,
     resolvedTargetWidth,
     resolvedTargetHeight,
     width,
