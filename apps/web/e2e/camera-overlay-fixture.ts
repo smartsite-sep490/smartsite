@@ -17,7 +17,9 @@ await img.decode();
 const root = createRoot(document.getElementById('root')!);
 document.body.style.margin = '0';
 function paint(seq: number, dy: number, lag: number, rawOnly = false) {
-  const capturedAt = new Date(1760000000000 + seq * 80).toISOString();
+  // Final cycle models a 300 ms detector interval with raw video in between.
+  const timestamp = 1760000000000 + seq * 80 + (seq === 15 ? 190 : seq === 16 ? 140 : 0);
+  const capturedAt = new Date(timestamp).toISOString();
   const frame = {
     cameraExternalId: 'test',
     sessionId: '11111111-1111-4111-8111-111111111111',

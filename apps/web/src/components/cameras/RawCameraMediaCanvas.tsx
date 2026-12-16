@@ -35,6 +35,7 @@ registerScopedPreviewCanvasCatalog();
 const EMPTY_POLYGONS: CameraPreviewFrame['zonePolygons'] = [];
 
 type Person = AlignedLiveOverlayPayload['detections'][number];
+type PersonBox = NonNullable<Person['boundingBox']>;
 type PaintHistory = {
   scope: string;
   camera: string;
@@ -42,8 +43,12 @@ type PaintHistory = {
   width: number;
   height: number;
   time: number;
-  boxes: Map<number, Person['boundingBox']>;
+  boxes: Map<number, { observed: PersonBox; painted: PersonBox }>;
 };
+
+// The detector can sample at ~3 Hz. History only informs a new exact match,
+// never extends the time a detection can remain visible on newer video.
+const EDGE_HISTORY_MS = 500;
 
 // Display-only deadband. Compare to the last painted edges so slow motion
 // accumulates and catches up. Never carry an absent track or its PPE state.
@@ -64,9 +69,7 @@ function steadyPeople(
   ]);
   const time = Date.parse(overlay.capturedAt);
   const prior =
-    previous?.scope === scope &&
-    time >= previous.time &&
-    time - previous.time <= DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+    previous?.scope === scope && time >= previous.time && time - previous.time <= EDGE_HISTORY_MS
       ? previous.boxes
       : null;
   const boxes: PaintHistory['boxes'] = new Map();
@@ -74,7 +77,20 @@ function steadyPeople(
     const id = person.trackId;
     const box = person.boundingBox;
     if (typeof id !== 'number' || !box) return person;
-    const last = prior?.get(id);
+    const entry = prior?.get(id);
+    const last = entry?.painted;
+    // Repainting identical input (e.g. locale change) is not a new motion sample.
+    if (
+      entry &&
+      previous?.time === time &&
+      entry.observed.x1 === box.x1 &&
+      entry.observed.x2 === box.x2 &&
+      entry.observed.y1 === box.y1 &&
+      entry.observed.y2 === box.y2
+    ) {
+      boxes.set(id, entry);
+      return { ...person, boundingBox: entry.painted };
+    }
     const dx = Math.min(2 / width, (box.x2 - box.x1) * 0.02) + Number.EPSILON;
     const dy = Math.min(2 / height, (box.y2 - box.y1) * 0.02) + Number.EPSILON;
     if (last) {
@@ -86,10 +102,22 @@ function steadyPeople(
         y1: Math.abs(last.y1 - box.y1) <= dy ? last.y1 : box.y1,
         y2: Math.abs(last.y2 - box.y2) <= dy ? last.y2 : box.y2,
       };
-      boxes.set(id, painted);
+      // A moving person's leading edge can briefly collapse towards the torso.
+      // Limit small width contractions only when the center moves.
+      const shrink = last.x2 - last.x1 - (box.x2 - box.x1);
+      const extent = box.x2 - box.x1;
+      if (shrink > dx && shrink < extent * 0.1) {
+        const correction = Math.min(shrink * 0.6, 4 / width, extent * 0.025);
+        if (box.x1 - last.x1 > dx && box.x2 - last.x2 > -shrink / 2) {
+          painted.x2 = Math.min(1, box.x2 + correction);
+        } else if (last.x2 - box.x2 > dx && last.x1 - box.x1 > -shrink / 2) {
+          painted.x1 = Math.max(0, box.x1 - correction);
+        }
+      }
+      boxes.set(id, { observed: box, painted });
       return { ...person, boundingBox: painted };
     }
-    boxes.set(id, box);
+    boxes.set(id, { observed: box, painted: box });
     return person;
   });
   return {
@@ -456,7 +484,7 @@ export function RawCameraMediaCanvas({
       prior.width === resolvedTargetWidth &&
       prior.height === resolvedTargetHeight &&
       gap >= 0 &&
-      gap <= DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
+      gap <= EDGE_HISTORY_MS;
     paintHistory.current = steady?.history ?? (keepEdges ? prior : null);
 
     if (image) {
