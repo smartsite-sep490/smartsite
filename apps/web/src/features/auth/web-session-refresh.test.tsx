@@ -2,7 +2,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { LoginResponse } from '@smartsite/api-client';
+import { ApiError, type LoginResponse } from '@smartsite/api-client';
 import { AuthContext } from './auth-session';
 import { WebSession } from './web-session';
 import { WorkerAbsenceSummary } from '../../components/workforce/components/WorkerAbsenceSummary';
@@ -100,4 +100,42 @@ it.each([401, 503])('handles refresh HTTP %s without retrying indefinitely', asy
   expect(manager.getSnapshot()).toMatchObject(
     status === 401 ? { token: null, expired: true } : { token: 'expired-access', expired: false },
   );
+});
+
+it('shares refresh cooldown across reloads and restores only after Retry-After', async () => {
+  let now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+  const refresh = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError('http', 'busy', 429, undefined, 10))
+    .mockResolvedValue(response);
+  try {
+    const manager = new WebSession(apiUrl, { refresh } as never);
+    await expect(manager.restore()).rejects.toMatchObject({ status: 429, retryAt: now + 10000 });
+    now += 2000;
+    const reloaded = new WebSession(apiUrl, { refresh } as never);
+    await expect(reloaded.restore()).rejects.toMatchObject({ status: 429, retryAfterSeconds: 8 });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(localStorage)).not.toContain(response.accessToken);
+    now += 8100;
+    await expect(reloaded.restore()).resolves.toEqual(response);
+    expect(refresh).toHaveBeenCalledTimes(2);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('does not retry signed-out or other sessions during a refresh cooldown', async () => {
+  const refresh = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError('http', 'busy', 429))
+    .mockResolvedValue(response);
+  const manager = new WebSession(apiUrl, { refresh } as never);
+  await expect(manager.restore()).rejects.toMatchObject({ status: 429, retryAfterSeconds: 60 });
+  manager.signOutLocally();
+  expect(await manager.restore()).toBeNull();
+  await expect(
+    new WebSession('https://other.test', { refresh } as never).restore(),
+  ).resolves.toEqual(response);
+  expect(refresh).toHaveBeenCalledTimes(2);
 });
