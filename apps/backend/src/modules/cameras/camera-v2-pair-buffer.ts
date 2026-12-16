@@ -52,6 +52,10 @@ export class CameraV2PairBuffer {
   get retainedFrameCount() {
     return this.raw.size;
   }
+  hasFreshFrame(now: number): boolean {
+    this.prune(now);
+    return this.raw.size > 0;
+  }
   get retainedBytes() {
     return this.bytes;
   }

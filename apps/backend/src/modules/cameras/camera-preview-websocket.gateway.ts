@@ -337,6 +337,7 @@ export class CameraPreviewWebSocketGateway implements OnModuleDestroy {
               scope.siteId,
               scope.cameraId,
               controller.signal,
+              { allowRawOnUnsupportedQuery: true },
             )
           : this.previews.video(accessToken, scope.siteId, scope.cameraId, controller.signal, {
               overlayVersion: 1,
