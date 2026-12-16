@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "9a011ef2e20ab3abade73eb52fa2fe0b92a1c557",
+  "releaseCommit": "60bfff45c536a5b9b0f29d0901ee04f4c47074d4",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -607,7 +607,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview-websocket.gateway.ts",
-      "sha256": "84de3e4e5766cce75c0e5e7bfacb751ba9d45cb1d010942804ef23cd4334ed4b"
+      "sha256": "db0c9758e4a2b535be09da506cb1fc39b622531ab3bef9bbab445aca4d4a4533"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview.controller.ts",
@@ -615,7 +615,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
-      "sha256": "d4025ed827373ff4df474a20269683e50358a420deec6cf190640aaa83489cab"
+      "sha256": "9bd391ca33f76d6de17630d6b337d9b3bb04b83afa46ad2975d22ec2cc5e2952"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-region-revisions.ts",
@@ -2369,7 +2369,7 @@
     },
     {
       "path": "modules/cameras/camera-preview-websocket.gateway.js",
-      "sha256": "afc5d37813dc4af2b76060e48bd1a1b80723315a4400aa92af0a9f225b6910bf"
+      "sha256": "7c927d5e1a9f362ec66a078ed7eadee708df9cb724c6c2db5df1a0ad32d6927e"
     },
     {
       "path": "modules/cameras/camera-preview.controller.js",
@@ -2377,7 +2377,7 @@
     },
     {
       "path": "modules/cameras/camera-preview.service.js",
-      "sha256": "0fd732273afaf6d9a552f0fe2dbd5b87c4634fe1f4b1aaaa5fd4472465b43029"
+      "sha256": "f3dd6b661b760d04ab02ddacbec7c502ea8be3130b51cc14ed76a1d9b8bee18b"
     },
     {
       "path": "modules/cameras/camera-region-revisions.js",
@@ -5069,7 +5069,7 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "9a011ef2e20ab3abade73eb52fa2fe0b92a1c557",
+      "sourceCommit": "60bfff45c536a5b9b0f29d0901ee04f4c47074d4",
       "reviewer": "Local Windows candidate only. Independent artifact and Linux review pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
@@ -5888,13 +5888,13 @@
       "cameraActivationApproved": false
     },
     "m1CameraSourceReview": {
-      "sourceCommit": "9a011ef2e20ab3abade73eb52fa2fe0b92a1c557",
+      "sourceCommit": "60bfff45c536a5b9b0f29d0901ee04f4c47074d4",
       "baselineMain": "658c8f68547306b17ff326668fc56705863e8dc6",
       "changes": [
         {
           "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
           "before": "a8d432d69478cd70daaffdbcd50ded080d587691c35f8d909386882e0c1ba56e",
-          "after": "d4025ed827373ff4df474a20269683e50358a420deec6cf190640aaa83489cab"
+          "after": "9bd391ca33f76d6de17630d6b337d9b3bb04b83afa46ad2975d22ec2cc5e2952"
         },
         {
           "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
@@ -5904,15 +5904,25 @@
         {
           "path": "modules/cameras/camera-preview.service.js",
           "before": "615969f82084c35199ddf24f1c4503b886b337cbad18754417488a1f95055871",
-          "after": "0fd732273afaf6d9a552f0fe2dbd5b87c4634fe1f4b1aaaa5fd4472465b43029"
+          "after": "f3dd6b661b760d04ab02ddacbec7c502ea8be3130b51cc14ed76a1d9b8bee18b"
         },
         {
           "path": "modules/cameras/camera-v2-pair-buffer.js",
           "before": "c1a1def6ff8f22c77ee5b6c2cd6cedf2f6d2752e3403e64ea05af45f1878d84d",
           "after": "9ff16689673cb368268bb43dc1aa554b25db317c093ac39d239e2022b595fe0c"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/camera-preview-websocket.gateway.ts",
+          "before": "84de3e4e5766cce75c0e5e7bfacb751ba9d45cb1d010942804ef23cd4334ed4b",
+          "after": "db0c9758e4a2b535be09da506cb1fc39b622531ab3bef9bbab445aca4d4a4533"
+        },
+        {
+          "path": "modules/cameras/camera-preview-websocket.gateway.js",
+          "before": "afc5d37813dc4af2b76060e48bd1a1b80723315a4400aa92af0a9f225b6910bf",
+          "after": "7c927d5e1a9f362ec66a078ed7eadee708df9cb724c6c2db5df1a0ad32d6927e"
         }
       ],
-      "scope": "Camera preview freshness and authorized streaming. No authority writer body or contract pin edits. Review pending."
+      "scope": "Camera preview freshness and authorized raw video on explicit unsupported overlay query. No authority writer body or contract pin edits. Review pending."
     }
   }
 }
