@@ -102,6 +102,11 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
     const { rect, text } = item.badge;
     const { style } = item;
 
+    if (item.badge.leader) {
+      const { x, top, bottom } = item.badge.leader;
+      context.fillStyle = style.boxStroke;
+      context.fillRect(Math.round(x), top, 1, bottom - top);
+    }
     context.fillStyle = style.badgeBg;
     context.fillRect(rect.left, rect.top, rect.width, rect.height);
 
@@ -115,6 +120,18 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
   }
 
   return overlays;
+}
+
+export function occupiedTrackLabels(
+  overlays: readonly PlacedDetectionOverlay<OverlayDetection>[],
+): PlacedBadge['rect'][] {
+  return overlays.flatMap(({ badge }) => {
+    if (!badge) return [];
+    const line = badge.leader;
+    return line
+      ? [badge.rect, { left: line.x - 2, top: line.top, width: 4, height: line.bottom - line.top }]
+      : [badge.rect];
+  });
 }
 
 const MODEL_OBJECT_TAG_FONT = 'bold 9px sans-serif';

@@ -518,6 +518,31 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     }
   });
 
+  it('anchors a crowded label above adjacent shoulders instead of dropping it', () => {
+    const result = computeOverlayLabels(
+      (
+        [
+          [1, 68, 90, 136, 300],
+          [2, 144, 90, 213, 300],
+          [3, 115, 112, 165, 285],
+        ] as const
+      ).map(([trackId, left, top, right, bottom]) =>
+        createMockDetection({
+          trackId,
+          boundingBox: {
+            x1: left / 320,
+            y1: top / 360,
+            x2: right / 320,
+            y2: bottom / 360,
+          },
+        }),
+      ),
+      'ppe',
+      { canvasWidth: 320, canvasHeight: 360, measureTextWidth: dummyMeasure, compactTrack: true },
+    );
+    expect(result[2]!.badge?.leader?.x).toBe(140);
+  });
+
   it('staggers adjacent persons and enforces strict rectangle nonintersection across all placed badges', () => {
     const det1 = createMockDetection({
       trackId: 1,

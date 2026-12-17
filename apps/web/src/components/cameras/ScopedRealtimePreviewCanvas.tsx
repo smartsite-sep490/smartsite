@@ -2,7 +2,11 @@ import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { translate as tr } from '../../i18n';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
-import { paintModelObjectOverlays } from './canvasOverlayPainter';
+import {
+  paintModelObjectOverlays,
+  paintDetectionOverlays,
+  occupiedTrackLabels,
+} from './canvasOverlayPainter';
 import { registerScopedPreviewCanvasCatalog } from './scoped-preview-canvas-catalog';
 import {
   filterModelObjectDetections,
@@ -10,14 +14,8 @@ import {
   formatModelObjectLabel,
   isSupplementalPositiveFilter,
   type ScopedDecodedPreview,
-  type ScopedPreviewDetection,
 } from './scopedRealtimePreview';
-import {
-  computeOverlayLabels,
-  formatPpeCompactLabel,
-  type OverlayLabelLocale,
-  type PlacedDetectionOverlay,
-} from './overlayLayoutUtils';
+import { formatPpeCompactLabel, type OverlayLabelLocale } from './overlayLayoutUtils';
 
 registerScopedPreviewCanvasCatalog();
 
@@ -159,55 +157,16 @@ export function ScopedRealtimePreviewCanvas({
       }
     }
 
-    // 5. Compute deterministic collision-avoiding label placements on exact-frame coordinates
-    const overlays: PlacedDetectionOverlay<ScopedPreviewDetection>[] = computeOverlayLabels(
-      detections,
-      mode,
-      {
-        canvasWidth: frame.width,
-        canvasHeight: frame.height,
-        measureTextWidth: (text) => context.measureText(text).width,
-        badgeHeight: 18,
-        paddingX: 6,
-        margin: 4,
-        locale: language,
-      },
-    );
-
-    // 6. Draw exact Person bounding boxes (no lerp, no child PPE boxes fabricated)
-    // All valid Person boxes are stroked even when badge is omitted due to crowding
-    for (const item of overlays) {
-      const { boxPx, style } = item;
-      context.lineWidth = style.lineWidth;
-      context.strokeStyle = style.boxStroke;
-      context.strokeRect(boxPx.left, boxPx.top, boxPx.width, boxPx.height);
-    }
-
-    // 7. Draw neutral compact badges if collision-free slot was available
-    for (const item of overlays) {
-      if (!item.badge) continue;
-      const { rect, text } = item.badge;
-      const { style } = item;
-
-      // Badge pill background
-      context.fillStyle = style.badgeBg;
-      context.fillRect(rect.left, rect.top, rect.width, rect.height);
-
-      // Badge border
-      context.strokeStyle = style.badgeBorder;
-      context.lineWidth = 1;
-      context.strokeRect(rect.left, rect.top, rect.width, rect.height);
-
-      // Badge text
-      context.fillStyle = style.badgeText;
-      context.font = renderFont;
-      context.fillText(text, rect.left + 6, Math.round(rect.top + rect.height / 2));
-    }
+    const overlays = paintDetectionOverlays(context, detections, mode, {
+      canvasWidth: frame.width,
+      canvasHeight: frame.height,
+      locale: language,
+    });
 
     // 8. Draw supplemental/experimental modelObjects bounding boxes if toggled on in PPE mode
     if (visibleObjects) {
       paintModelObjectOverlays(context, visibleObjects, {
-        occupiedLabels: overlays.flatMap((item) => (item.badge ? [item.badge.rect] : [])),
+        occupiedLabels: occupiedTrackLabels(overlays),
         canvasWidth: frame.width,
         canvasHeight: frame.height,
         locale: language,

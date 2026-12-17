@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { CameraMediaFrame, CameraPreviewFrame } from '@smartsite/contracts/camera-preview';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import {
+  occupiedTrackLabels,
   paintDetectionOverlays,
   paintModelObjectOverlays,
   paintZoneAnchors,
@@ -557,9 +558,7 @@ export function RawCameraMediaCanvas({
                   locale: language,
                 },
               );
-              const occupiedLabels = overlays.flatMap((item) =>
-                item.badge ? [item.badge.rect] : [],
-              );
+              const occupiedLabels = occupiedTrackLabels(overlays);
               if (confirmedMissingBoxes)
                 paintModelObjectOverlays(context, confirmedMissingBoxes, {
                   occupiedLabels,
