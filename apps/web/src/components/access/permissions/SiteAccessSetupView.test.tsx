@@ -537,3 +537,26 @@ it('does not suggest an expired contractor permission for one-click selection al
   ).toBe('');
   expect(grantButton().disabled).toBe(true);
 });
+
+it('only lists contractor grants that intersect the selected worker assignment', async () => {
+  vi.mocked(client.accessSetup).mockResolvedValue({
+    ...data,
+    contractorPermissions: [
+      ...data.contractorPermissions,
+      {
+        ...data.contractorPermissions[0]!,
+        id: 'later',
+        validFrom: windowBounds.validUntil,
+        validUntil: '2040-01-04T00:00:00Z',
+      },
+      { ...data.contractorPermissions[0]!, id: 'short', validUntil: '2040-01-01T09:00:00Z' },
+    ],
+  });
+  const user = mount();
+  await user.selectOptions(await selectAssignment(), 'assignment');
+  const select = screen.getByRole('combobox', {
+    name: 'Contractor Zone permission',
+  }) as HTMLSelectElement;
+  expect(Array.from(select.options, (item) => item.value)).toEqual(['', 'grant', 'short']);
+  expect(select.options[1]!.text).not.toEqual(select.options[2]!.text);
+});

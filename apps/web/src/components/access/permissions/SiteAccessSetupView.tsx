@@ -128,11 +128,8 @@ function localTime(timestamp: number) {
   const date = new Date(timestamp);
   return new Date(+date - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
-function grantWindow(
-  nowMs: number,
-  ...windows: { validFrom: string; validUntil: string | null }[]
-) {
-  if (!Number.isFinite(nowMs)) return null;
+type GrantPeriod = { validFrom: string; validUntil: string | null };
+function intersectGrantPeriods(...windows: GrantPeriod[]) {
   // Round inward because the form has minute precision.
   const from = Math.ceil(Math.max(...windows.map((w) => Date.parse(w.validFrom))) / 60000) * 60000;
   const until =
@@ -141,7 +138,12 @@ function grantWindow(
         ...windows.map((w) => (w.validUntil === null ? Infinity : Date.parse(w.validUntil))),
       ) / 60000,
     ) * 60000;
-  return from < until && until > nowMs ? { from, until } : null;
+  return from < until ? { from, until } : null;
+}
+function grantWindow(nowMs: number, ...windows: GrantPeriod[]) {
+  if (!Number.isFinite(nowMs)) return null;
+  const range = intersectGrantPeriods(...windows);
+  return range && range.until > nowMs ? range : null;
 }
 export function SiteAccessSetupView({
   apiUrl,
@@ -266,7 +268,12 @@ export function SiteAccessSetupView({
   const contractor = data?.participations.find((p) => p.id === assignment?.siteContractorId);
   const matchingContractorPermissions =
     data?.contractorPermissions.filter(
-      (p) => !p.revokedAt && p.zoneId === zoneId && p.siteContractorId === contractor?.id,
+      (p) =>
+        assignment &&
+        !p.revokedAt &&
+        p.zoneId === zoneId &&
+        p.siteContractorId === contractor?.id &&
+        intersectGrantPeriods(assignment, p) !== null,
     ) ?? [];
   const permission = matchingContractorPermissions.find((p) => p.id === permissionId);
   const participation = grantable.find(
