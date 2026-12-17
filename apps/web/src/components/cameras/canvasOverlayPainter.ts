@@ -5,6 +5,8 @@ import type {
 } from '@smartsite/contracts/camera-preview';
 import {
   computeOverlayLabels,
+  doRectanglesIntersect,
+  type PlacedBadge,
   type OverlayDetection,
   type OverlayLabelLocale,
   type PlacedDetectionOverlay,
@@ -118,6 +120,8 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
 const MODEL_OBJECT_TAG_FONT = 'bold 9px sans-serif';
 
 export interface PaintModelObjectOverlaysOptions {
+  /** Shared by all passes on this frame only. */
+  occupiedLabels?: PlacedBadge['rect'][];
   canvasWidth: number;
   canvasHeight: number;
   locale: OverlayLabelLocale;
@@ -148,7 +152,7 @@ export function paintModelObjectOverlays(
     context.font = MODEL_OBJECT_TAG_FONT;
     context.textBaseline = 'middle';
 
-    const tags: Array<{ left: number; right: number; top: number }> = [];
+    const tags = options.occupiedLabels ?? [];
     for (const obj of filtered) {
       const isPositivePpe =
         supplementalOnly ||
@@ -177,9 +181,10 @@ export function paintModelObjectOverlays(
       const tagText = `${label} ${Math.round(obj.confidence * 100)}%`;
       context.font = MODEL_OBJECT_TAG_FONT;
       const textWidth = context.measureText(tagText).width;
-      const tagWidth = Math.min(textWidth + 6, options.canvasWidth);
+      const tagWidth = Math.ceil(textWidth + 6);
+      if (tagWidth > options.canvasWidth) continue;
       const tagHeight = 14;
-      const tagLeft =
+      const preferredLeft =
         left + tagWidth <= options.canvasWidth
           ? Math.max(0, left)
           : Math.max(0, options.canvasWidth - tagWidth);
@@ -187,16 +192,31 @@ export function paintModelObjectOverlays(
       const above = top - tagHeight - 2;
       const below = top + height + 2;
       const step = tagHeight + 2;
-      const tagTop =
-        [above, below, above - step, below + step, above - 2 * step, below + 2 * step].find(
-          (y) =>
-            y >= 0 &&
-            y + tagHeight <= options.canvasHeight &&
-            !tags.some(
-              (t) => t.right > tagLeft && t.left < tagLeft + tagWidth && Math.abs(t.top - y) < step,
-            ),
-        ) ?? Math.max(0, Math.min(above, options.canvasHeight - tagHeight));
-      tags.push({ left: tagLeft, right: tagLeft + tagWidth, top: tagTop });
+      const rows = [above, below, above - step, below + step, above - 2 * step, below + 2 * step];
+      const candidates = rows.flatMap((y) =>
+        [preferredLeft, left + width - tagWidth].map((x) => ({ x, y })),
+      );
+      for (const y of [top, top + height - tagHeight, top + (height - tagHeight) / 2]) {
+        candidates.push({ x: left + width + 2, y }, { x: left - tagWidth - 2, y });
+      }
+      const slot = candidates.find(
+        ({ x, y }) =>
+          x >= 0 &&
+          x + tagWidth <= options.canvasWidth &&
+          y >= 0 &&
+          y + tagHeight <= options.canvasHeight &&
+          !tags.some((r) =>
+            doRectanglesIntersect(r, {
+              left: x - 1,
+              top: y - 2,
+              width: tagWidth + 2,
+              height: tagHeight + 4,
+            }),
+          ),
+      );
+      if (!slot) continue;
+      const { x: tagLeft, y: tagTop } = slot;
+      tags.push({ left: tagLeft, top: tagTop, width: tagWidth, height: tagHeight });
 
       context.fillStyle = isPositivePpe
         ? 'rgba(2, 132, 199, 0.85)'

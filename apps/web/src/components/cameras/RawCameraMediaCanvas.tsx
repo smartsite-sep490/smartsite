@@ -546,7 +546,7 @@ export function RawCameraMediaCanvas({
                 locale: language,
               });
             } else {
-              paintDetectionOverlays(
+              const overlays = paintDetectionOverlays(
                 context,
                 steady?.detections ?? alignedOverlay.detections,
                 'ppe',
@@ -557,8 +557,12 @@ export function RawCameraMediaCanvas({
                   locale: language,
                 },
               );
+              const occupiedLabels = overlays.flatMap((item) =>
+                item.badge ? [item.badge.rect] : [],
+              );
               if (confirmedMissingBoxes)
                 paintModelObjectOverlays(context, confirmedMissingBoxes, {
+                  occupiedLabels,
                   canvasWidth: targetWidth,
                   canvasHeight: targetHeight,
                   locale: language,
@@ -566,6 +570,7 @@ export function RawCameraMediaCanvas({
                 });
               if (trackedObjects) {
                 paintModelObjectOverlays(context, trackedObjects, {
+                  occupiedLabels,
                   canvasWidth: targetWidth,
                   canvasHeight: targetHeight,
                   locale: language,

@@ -30,7 +30,10 @@ export type LabelSlot =
   | 'top-left-inside'
   | 'top-right-outside'
   | 'top-right-inside'
+  | 'bottom-right-outside'
   | 'bottom-left-outside'
+  | 'left-outside'
+  | 'right-outside'
   | 'bottom-left-inside';
 
 export interface PlacedBadge {
@@ -421,7 +424,20 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       d.boundingBox.y1 < d.boundingBox.y2,
   );
 
-  const orderedDetections = [...validDetections];
+  // Allocate slots by stable track priority, then restore the caller's drawing order.
+  const people = validDetections.map((det, index) => {
+    const box = det.boundingBox!;
+    const boxPx: BoundingBoxPixels = {
+      left: box.x1 * canvasWidth,
+      top: box.y1 * canvasHeight,
+      right: box.x2 * canvasWidth,
+      bottom: box.y2 * canvasHeight,
+      width: (box.x2 - box.x1) * canvasWidth,
+      height: (box.y2 - box.y1) * canvasHeight,
+    };
+    return { det, index, boxPx };
+  });
+  people.sort((a, b) => (a.det.trackId ?? Infinity) - (b.det.trackId ?? Infinity));
 
   const occupiedRects: Array<{ left: number; top: number; width: number; height: number }> = [];
   const results: PlacedDetectionOverlay<T>[] = [];
@@ -432,17 +448,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
     valid: boolean;
   }
 
-  for (const det of orderedDetections) {
-    const box = det.boundingBox!;
-    const boxPx: BoundingBoxPixels = {
-      left: box.x1 * canvasWidth,
-      top: box.y1 * canvasHeight,
-      right: box.x2 * canvasWidth,
-      bottom: box.y2 * canvasHeight,
-      width: (box.x2 - box.x1) * canvasWidth,
-      height: (box.y2 - box.y1) * canvasHeight,
-    };
-
+  for (const { det, index, boxPx } of people) {
     const style = resolveDetectionVisualStyle(det, mode);
 
     let fullText: string;
@@ -507,25 +513,38 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       const slotBottomLeftOut = makeSlot('bottom-left-outside', leftOut, botOutY, botOutValid);
       const slotBottomLeftIn = makeSlot('bottom-left-inside', leftIn, botInY, botInValid);
 
-      if (boxPx.top - badgeHeight - margin < margin) {
-        return [
-          slotTopLeftIn,
-          slotTopRightIn,
-          slotBottomLeftOut,
-          slotBottomLeftIn,
-          slotTopLeftOut,
-          slotTopRightOut,
-        ];
-      }
-
-      return [
+      const inside = [slotTopLeftIn, slotTopRightIn, slotBottomLeftIn];
+      const sideSlots = [
+        makeSlot('left-outside', boxPx.left - badgeW - margin, boxPx.top, true),
+        makeSlot('right-outside', boxPx.right + margin, boxPx.top, true),
+      ];
+      // A slight vertical offset clears the adjacent person's stroke near a frame edge.
+      const offset = badgeHeight / 2;
+      const outside = [
         slotTopLeftOut,
         slotTopRightOut,
-        slotTopLeftIn,
-        slotTopRightIn,
         slotBottomLeftOut,
-        slotBottomLeftIn,
+        makeSlot('bottom-right-outside', rightOut, botOutY, botOutValid),
+        // Keep the inner edge attached to the subject's centre when a taller
+        // neighbour blocks the outer edge of this box.
+        makeSlot(
+          'bottom-right-outside',
+          boxPx.left + boxPx.width / 2 - badgeW,
+          botOutY,
+          botOutValid,
+        ),
+        makeSlot('bottom-left-outside', boxPx.left + boxPx.width / 2, botOutY, botOutValid),
+        makeSlot('top-left-outside', leftOut, topOutY - offset, topOutY - offset >= margin),
+        makeSlot(
+          'bottom-left-outside',
+          leftOut,
+          botOutY + offset,
+          botOutY + offset + badgeHeight <= canvasHeight - margin,
+        ),
+        ...sideSlots,
       ];
+      if (people.length > 1) return outside;
+      return topOutY < margin ? [...inside, ...outside] : [...outside, ...inside];
     };
 
     const isStrictlyInFrame = (r: { left: number; top: number; width: number; height: number }) =>
@@ -541,7 +560,12 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
     ): PlacedBadge | null => {
       for (const cand of generateSlots(badgeW)) {
         if (!cand.valid || !isStrictlyInFrame(cand.rect)) continue;
-        if (!occupiedRects.some((r) => doRectanglesIntersect(cand.rect, r))) {
+        // Include the badge and box strokes in the clearance, even for unplaced tracks.
+        const { left, top, width, height } = cand.rect;
+        const padded = { left: left - 2, top: top - 2, width: width + 4, height: height + 4 };
+        if (people.length > 1 && people.some((other) => doRectanglesIntersect(padded, other.boxPx)))
+          continue;
+        if (!occupiedRects.some((r) => doRectanglesIntersect(padded, r))) {
           return { text, isShort, rect: cand.rect, slot: cand.slot };
         }
       }
@@ -556,7 +580,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       occupiedRects.push(chosenBadge.rect);
     }
 
-    results.push({
+    results[index] = {
       trackId: det.trackId,
       detection: det,
       boxPx,
@@ -569,7 +593,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
         : isEn
           ? `${accessibleSummary} [Badge hidden due to crowding or narrow frame]`
           : `${accessibleSummary} [Nhãn bị ẩn do mật độ cao hoặc khung hình hẹp]`,
-    });
+    };
   }
 
   return results;

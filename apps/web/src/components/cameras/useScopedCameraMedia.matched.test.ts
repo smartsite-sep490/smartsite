@@ -263,7 +263,35 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.trackedOverlayMetadata).toBeNull();
   });
 
-  it('falls back to v1 only for the explicit unsupported-v2 error, never on access denial', async () => {
+  it('probes v1 after repeated pre-frame WebSocket 503s and restores v2 if it fails', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2);
+    const fail = () => h.callbacks.rejectStream?.(new ApiError('http', 'Unavailable', 503));
+    await act(async () => fail());
+    await act(async () => h.advanceClock(1999));
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(1);
+    await act(async () => h.advanceClock(1));
+    expect(h.streamCameraVideo.mock.lastCall?.[4]?.overlayMetadataVersion).toBe(2);
+    await act(async () => fail());
+    await act(async () => h.advanceClock(4000));
+    expect(h.streamCameraVideo.mock.lastCall?.[4]).toMatchObject({ transport: 'websocket' });
+    expect(h.streamCameraVideo.mock.lastCall?.[4]?.overlayMetadataVersion).toBe(1);
+    await act(async () => fail());
+    await act(async () => h.advanceClock(8000));
+    expect(h.streamCameraVideo.mock.lastCall?.[4]?.overlayMetadataVersion).toBe(2);
+  });
+
+  it('keeps v2 on a 503 after media has already started', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2);
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS));
+    });
+    await act(async () => h.callbacks.rejectStream?.(new ApiError('http', 'Unavailable', 503)));
+    await act(async () => h.advanceClock(2000));
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+    expect(h.streamCameraVideo.mock.lastCall?.[4]?.overlayMetadataVersion).toBe(2);
+  });
+
+  it('pins v1 for the explicit unsupported-v2 error, never on access denial', async () => {
     const h = createHarness('cam-1', 'tok-1', 2);
     await act(async () =>
       h.callbacks.rejectStream?.(

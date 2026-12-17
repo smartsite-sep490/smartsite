@@ -182,6 +182,7 @@ export function useScopedCameraMedia({
     errorStatus: number | null;
   } | null>(null);
   const startupUplinkReadyRef = useRef<boolean>(startupUplinkReady);
+  const probeLegacyScopeRef = useRef<typeof accessScope | null>(null);
   const legacyMetadataScopeRef = useRef<typeof accessScope | null>(null);
 
   const generationRef = useRef<number>(0);
@@ -1164,9 +1165,12 @@ export function useScopedCameraMedia({
     };
 
     const requestedMetadataVersion =
-      overlayMetadataVersion === 2 && legacyMetadataScopeRef.current === accessScope
+      overlayMetadataVersion === 2 &&
+      (legacyMetadataScopeRef.current === accessScope ||
+        probeLegacyScopeRef.current === accessScope)
         ? 1
         : overlayMetadataVersion;
+    probeLegacyScopeRef.current = null;
     armFirstFrameDeadline();
     managementClient
       .streamCameraVideo(token, siteId, cameraId, onFrame, {
@@ -1302,6 +1306,15 @@ export function useScopedCameraMedia({
           const is503 = err.status === 503;
           let retryDelayMs = 2000;
           if (is503) {
+            // The WS gateway maps unsupported v2 queries to 503. Try v1 on the
+            // scheduled retry only. A generic failure must not pin a downgrade.
+            if (
+              requestedMetadataVersion === 2 &&
+              receivedSessionId === null &&
+              policy.repeated503Attempts + policy.startupWarmup503Attempts > 0
+            ) {
+              probeLegacyScopeRef.current = accessScope;
+            }
             const nowMs = Date.now();
             policy.last503At = nowMs;
             if (

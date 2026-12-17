@@ -207,6 +207,7 @@ export function ScopedRealtimePreviewCanvas({
     // 8. Draw supplemental/experimental modelObjects bounding boxes if toggled on in PPE mode
     if (visibleObjects) {
       paintModelObjectOverlays(context, visibleObjects, {
+        occupiedLabels: overlays.flatMap((item) => (item.badge ? [item.badge.rect] : [])),
         canvasWidth: frame.width,
         canvasHeight: frame.height,
         locale: language,

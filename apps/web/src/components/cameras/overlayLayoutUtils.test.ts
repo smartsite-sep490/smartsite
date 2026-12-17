@@ -391,6 +391,79 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(item.badge!.rect.left).toBeGreaterThanOrEqual(200);
   });
 
+  it('keeps crossing labels clear of all people regardless of detector order', () => {
+    const people = (
+      [
+        [1, 316, 149],
+        [2, 340, 187],
+        [15, 313, 153],
+      ] as const
+    ).map(([trackId, x, y]) =>
+      createMockDetection({
+        trackId,
+        boundingBox: { x1: x / 640, y1: y / 480, x2: (x + 25) / 640, y2: (y + 70) / 480 },
+      }),
+    );
+    const layout = (rows: typeof people) =>
+      computeOverlayLabels(rows, 'ppe', {
+        canvasWidth: 640,
+        canvasHeight: 480,
+        measureTextWidth: dummyMeasure,
+      });
+    const result = layout(people);
+    const reversed = layout([...people].reverse());
+    for (const item of result) {
+      expect(item.badge).not.toBeNull();
+      expect(result.some((other) => doRectanglesIntersect(item.badge!.rect, other.boxPx))).toBe(
+        false,
+      );
+      expect(item.badge).toEqual(reversed.find((other) => other.trackId === item.trackId)?.badge);
+    }
+  });
+
+  it('fits both tracks near the right edge with room for the box stroke', () => {
+    const result = computeOverlayLabels(
+      [
+        createMockDetection({
+          trackId: 7,
+          boundingBox: { x1: 554 / 640, y1: 222 / 480, x2: 588 / 640, y2: 312 / 480 },
+        }),
+        createMockDetection({
+          trackId: 10,
+          boundingBox: { x1: 586 / 640, y1: 219 / 480, x2: 617 / 640, y2: 305 / 480 },
+        }),
+      ],
+      'ppe',
+      { canvasWidth: 640, canvasHeight: 480, measureTextWidth: dummyMeasure },
+    );
+    for (const item of result) {
+      expect(item.badge).not.toBeNull();
+      const r = item.badge!.rect;
+      const padded = { left: r.left - 2, top: r.top - 2, width: r.width + 4, height: r.height + 4 };
+      expect(result.some((other) => doRectanglesIntersect(padded, other.boxPx))).toBe(false);
+    }
+  });
+
+  it('keeps the middle track labelled between two overlapping neighbours', () => {
+    const result = computeOverlayLabels(
+      (
+        [
+          [1, 328, 152, 350, 219],
+          [15, 312, 149, 337, 216],
+          [16, 345, 131, 373, 236],
+        ] as const
+      ).map(([trackId, left, top, right, bottom]) =>
+        createMockDetection({
+          trackId,
+          boundingBox: { x1: left / 640, y1: top / 480, x2: right / 640, y2: bottom / 480 },
+        }),
+      ),
+      'ppe',
+      { canvasWidth: 640, canvasHeight: 480, measureTextWidth: dummyMeasure },
+    );
+    expect(result.filter((item) => item.badge)).toHaveLength(3);
+  });
+
   it('staggers adjacent persons and enforces strict rectangle nonintersection across all placed badges', () => {
     const det1 = createMockDetection({
       trackId: 1,
