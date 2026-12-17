@@ -494,6 +494,30 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     }
   });
 
+  it('uses the free lower side of a tall person when both ends and shoulders are crowded', () => {
+    const detections = (
+      [
+        [1, 140, 64, 170, 265],
+        [2, 60, 30, 246, 108],
+        [3, 80, 252, 230, 310],
+      ] as const
+    ).map(([trackId, left, top, right, bottom]) =>
+      createMockDetection({
+        trackId,
+        boundingBox: { x1: left / 320, y1: top / 320, x2: right / 320, y2: bottom / 320 },
+      }),
+    );
+    const placed = computeOverlayLabels(detections, 'ppe', {
+      canvasWidth: 320,
+      canvasHeight: 320,
+      measureTextWidth: dummyMeasure,
+    });
+    expect(placed[0]!.badge).not.toBeNull();
+    for (const person of placed) {
+      expect(doRectanglesIntersect(placed[0]!.badge!.rect, person.boxPx)).toBe(false);
+    }
+  });
+
   it('staggers adjacent persons and enforces strict rectangle nonintersection across all placed badges', () => {
     const det1 = createMockDetection({
       trackId: 1,

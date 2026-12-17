@@ -547,7 +547,31 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
         makeSlot('left-outside', boxPx.left - badgeW - badgeHeight, boxPx.top, true),
         makeSlot('right-outside', boxPx.right + badgeHeight, boxPx.top, true),
       ];
-      if (people.length > 1) return outside;
+      if (people.length > 1) {
+        // Use free space along the body before hiding a crowded track.
+        // Keep these slots attached to the box and prefer short identifiers.
+        if (badgeW === badgeWShort && boxPx.height >= 2 * badgeHeight) {
+          // Try both corners even when a neighbouring head is taller.
+          for (const x of [
+            boxPx.left - badgeW + margin,
+            boxPx.right - margin,
+            boxPx.left + (boxPx.width - badgeW) / 2,
+          ]) {
+            outside.push(
+              makeSlot('top-left-outside', x, topOutY, topOutY >= margin),
+              makeSlot('bottom-left-outside', x, botOutY, botOutValid),
+            );
+          }
+          for (const fraction of [0.5, 0.25, 0.75, 1]) {
+            const y = boxPx.top + fraction * (boxPx.height - badgeHeight);
+            outside.push(
+              makeSlot('left-outside', boxPx.left - badgeW - margin, y, true),
+              makeSlot('right-outside', boxPx.right + margin, y, true),
+            );
+          }
+        }
+        return outside;
+      }
       return topOutY < margin ? [...inside, ...outside] : [...outside, ...inside];
     };
 
