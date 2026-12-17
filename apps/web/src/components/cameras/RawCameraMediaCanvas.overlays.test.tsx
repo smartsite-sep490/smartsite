@@ -204,6 +204,56 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     rerender(draw(1800, 18));
     expect(edges()[0]).toBe(178);
   });
+  it.each([false, true])(
+    'damps a clipped seated box without trailing an exit (mirror %s)',
+    (mirror) => {
+      const overlay = makeAlignedOverlay('ppe');
+      const image = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
+      const draw = (seq: number, extent: number, bottom: number, top = 90, trackId = 7) => {
+        const frame = {
+          ...overlay,
+          sequenceNumber: String(seq),
+          capturedAt: new Date(Date.parse(overlay.capturedAt) + seq * 350).toISOString(),
+        };
+        return (
+          <RawCameraMediaCanvas
+            image={image}
+            observationMode="ppe"
+            frame={{ ...frame, width: 640, height: 360 }}
+            alignedOverlay={{
+              ...frame,
+              overlayStage: 'TRACKED_ANALYSIS',
+              detections: [
+                {
+                  ...overlay.detections[0]!,
+                  trackId,
+                  boundingBox: {
+                    x1: mirror ? 1 - extent / 640 : 0,
+                    x2: mirror ? 1 : extent / 640,
+                    y1: top / 360,
+                    y2: bottom / 360,
+                  },
+                },
+              ],
+            }}
+          />
+        );
+      };
+      const { rerender } = render(draw(0, 115, 205));
+      const rect = () => ctx.strokeRect.mock.calls.filter((c) => c[3] > 50).at(-1)!;
+      rerender(draw(1, 123, 215));
+      expect(rect()[2]).toBeLessThan(123);
+      expect(rect()[2]).toBeGreaterThanOrEqual(117);
+      expect(rect()[3]).toBeLessThan(125);
+      rerender(draw(2, 121, 212, 75));
+      expect(rect()[1]).toBeCloseTo(75);
+      expect(rect()[3]).toBeCloseTo(137);
+      rerender(draw(3, 114, 207, 75, 8));
+      expect(rect()[2]).toBeCloseTo(114);
+      rerender(draw(4, 50, 202, 75, 8));
+      expect(rect()[2]).toBeCloseTo(50);
+    },
+  );
   it('steadies tiny person-box jitter without trailing movement or carrying a lost track', () => {
     const overlay = makeAlignedOverlay('ppe');
     const person = overlay.detections[0]!;

@@ -50,6 +50,16 @@ type PaintHistory = {
 // never extends the time a detection can remain visible on newer video.
 const EDGE_HISTORY_MS = 500;
 
+// A partly visible person may share a silhouette with a seat. Dampen small
+// extent changes while the head and clipped side stay fixed. Bound the error
+// in both pixels and person-relative units, and follow large changes immediately.
+function clippedEdge(current: number, previous: number, extent: number, pixels: number) {
+  const delta = previous - current;
+  if (Math.abs(delta) > extent * 0.25) return current;
+  const limit = Math.min(6 / pixels, extent * 0.05);
+  return current + Math.max(-limit, Math.min(limit, delta * 0.65));
+}
+
 // Display-only deadband. Compare to the last painted edges so slow motion
 // accumulates and catches up. Never carry an absent track or its PPE state.
 function steadyPeople(
@@ -112,6 +122,19 @@ function steadyPeople(
           painted.x2 = Math.min(1, box.x2 + correction);
         } else if (last.x2 - box.x2 > dx && last.x1 - box.x1 > -shrink / 2) {
           painted.x1 = Math.max(0, box.x1 - correction);
+        }
+      }
+      const clippedLeft = Math.max(box.x1, last.x1) * width <= 1;
+      const clippedRight = (1 - Math.min(box.x2, last.x2)) * width <= 1;
+      if (clippedLeft !== clippedRight && Math.abs(box.y1 - last.y1) <= dy) {
+        if (clippedLeft && painted.x2 !== last.x2) {
+          painted.x2 = clippedEdge(box.x2, last.x2, extent, width);
+        }
+        if (clippedRight && painted.x1 !== last.x1) {
+          painted.x1 = clippedEdge(box.x1, last.x1, extent, width);
+        }
+        if (painted.y2 !== last.y2) {
+          painted.y2 = clippedEdge(box.y2, last.y2, box.y2 - box.y1, height);
         }
       }
       boxes.set(id, { observed: box, painted });
