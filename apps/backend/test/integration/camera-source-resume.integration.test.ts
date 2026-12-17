@@ -75,6 +75,7 @@ test('source resume coordinates an accepted configuration without replacing sour
       knownRunning = false,
       wireVersion: '2.0.0' | '2.1.0' = '2.0.0',
       physicalRecovery = false,
+      running = false,
     ) {
       const f = await seedTrackedFrameFixture(
         db,
@@ -172,10 +173,10 @@ test('source resume coordinates an accepted configuration without replacing sour
             schemaVersion: '1.0.0',
             sourceRevision: 4,
             generationBinding: activeBinding,
-            state: 'EXITED',
+            state: running ? 'RUNNING' : 'EXITED',
             admissionConfigured: true,
-            resourcesReady: true,
-            resourceReason: 'READY',
+            resourcesReady: !running,
+            resourceReason: running ? 'NOT_CHECKED' : 'READY',
           });
         }
         if (path.endsWith('/resume-status')) {
@@ -208,7 +209,9 @@ test('source resume coordinates an accepted configuration without replacing sour
           return Response.json(completed.get(body.commandId));
         }
         if (path.endsWith('/prepare-resume')) {
-          if (physicalRecovery) assert.equal(body.expectedRuntimeState, 'EXITED');
+          if (physicalRecovery)
+            assert.equal(body.expectedRuntimeState, running ? 'RUNNING' : 'EXITED');
+          if (running) assert.equal(body.purpose, 'LEASE_RENEWAL');
           if (mode === 'guardStopped')
             return Response.json({ code: 'SOURCE_RUNTIME_CHANGED' }, { status: 409 });
           assert.deepEqual(body.generationBinding, activeBinding);
@@ -279,6 +282,58 @@ test('source resume coordinates an accepted configuration without replacing sour
         service: new CameraSourceService(config, auth, cameras, fetcher, db),
       };
     }
+    await t.test('rotate only expiring active physical leases, even without a viewer', async () => {
+      for (const mode of ['success', 'capture'] as const) {
+        const f = await setup(
+          mode,
+          {
+            hostId: 'edge',
+            sourceKind: 'LIVE',
+            sourceRevision: 4,
+            probeReceiptId: randomUUID(),
+            activationCommandId: randomUUID(),
+          },
+          false,
+          false,
+          240000,
+          false,
+          '2.1.0',
+          true,
+          true,
+        );
+        if (mode === 'capture')
+          await db.query(
+            'UPDATE camera_view_revision SET is_current=false,retired_at=clock_timestamp() WHERE camera_id=$1',
+            [f.cameraId],
+          );
+        const renew = () => f.service.renewPhysicalLease(f.siteId, f.cameraId, () => true);
+        const target = (await f.service.backgroundRecoveryTargetsWithOrigin()).find(
+          (row) => row.cameraId === f.cameraId,
+        );
+        assert.equal(target?.renewalDue, true);
+        assert.equal(await f.service.renewPhysicalLease(f.siteId, f.cameraId, () => false), false);
+        assert.equal(
+          await f.service.renewPhysicalLease(randomUUID(), f.cameraId, () => true),
+          false,
+        );
+        let checks = 0;
+        await assert.rejects(
+          f.service.renewPhysicalLease(f.siteId, f.cameraId, () => ++checks < 3),
+        );
+        assert.ok(!f.calls.includes('prepare-resume'));
+        assert.equal(await renew(), true);
+        assert.equal(await renew(), false);
+        const rows = await db.query(
+          "SELECT id,expires_at>clock_timestamp()+interval '11 hours' AS fresh FROM camera_worker_generation WHERE camera_id=$1 AND is_current",
+          [f.cameraId],
+        );
+        assert.equal(rows.length, 1);
+        assert.notEqual(rows[0].id, f.generation.workerGenerationId);
+        assert.equal(rows[0].fresh, true);
+        assert.equal(f.calls.filter((v) => v === 'commit-resume').length, 1);
+        await db.query("UPDATE camera SET status='INACTIVE' WHERE id=$1", [f.cameraId]);
+      }
+    });
     await t.test(
       'background recovery rotates the capture owner without a current view or policy',
       async () => {

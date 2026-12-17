@@ -17,6 +17,13 @@ export interface SourceRuntimeExitPrepare extends SourceRuntimeStatusRequest {
   configuration: { configurationVersion: number; viewRevision: number; bundleSha256: string };
 }
 
+export interface SourceLeaseRenewalPrepare extends SourceRuntimeStatusRequest {
+  commandId: string;
+  expectedRuntimeState: 'RUNNING';
+  purpose: 'LEASE_RENEWAL';
+  configuration: SourceRuntimeExitPrepare['configuration'] | { mode: 'CAPTURE_ONLY' };
+}
+
 export interface SourceRuntimeStatus {
   schemaVersion: '1.0.0';
   sourceRevision: number;

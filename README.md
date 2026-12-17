@@ -201,8 +201,14 @@ While polling is active, preview and video reads skip recovery probes. Otherwise
 authorized reads drive recovery. Each previously observed host occupies one
 check slot and processes its cameras in turn. New cameras are probed
 independently. Host hints never replace a fresh authority check.
-Only a confirmed EXITED generation with repeated positive resource checks can
-be replaced. Manual stops, expired assignments, browser uploads, ambiguous
+Crash recovery requires confirmed EXITED and repeated positive resource checks.
+Background lease rotation is separate. With a paired renewal-capable host and
+memory admission configured, the sweep prepares a controlled handoff when more
+than 90 seconds and at most five minutes remain on a running physical lease.
+It uses a fresh session and generation (12 hours) without a viewer. A brief
+reader interruption is possible. Check PHYSICAL_LEASE_RENEWED or
+PHYSICAL_LEASE_RENEWAL_UNAVAILABLE. A failed or uncertain handoff requires
+checking the authoritative owner before manual reconciliation. Manual stops, expired assignments, browser uploads, ambiguous
 ownership and unreachable hosts do not trigger restarts.
 
 Before Zone/PPE setup, an eligible physical camera may have no current view

@@ -55,6 +55,10 @@ const recoveryJoins = `LEFT JOIN camera_view_revision v ON v.camera_id=c.id AND 
  LEFT JOIN camera_configuration_bundle b ON b.camera_id=c.id AND b.site_id=c.site_id
  AND b.configuration_version=c.configuration_version AND b.view_revision=v.revision`;
 
+// Reserve time for scoped preflight, drain and commit. Never rotate an expired lease.
+const renewalWindow =
+  "(g.expires_at > clock_timestamp()+interval '90 seconds' AND g.expires_at <= clock_timestamp()+interval '5 minutes')";
+
 // Discovery never authorizes a start.
 const physicalAssignmentScope = `FROM camera c JOIN camera_worker_generation g ON g.camera_id=c.id AND g.site_id=c.site_id
        ${recoveryJoins}
@@ -488,7 +492,7 @@ export class CameraSourceService {
   }
 
   async backgroundRecoveryTargetsWithOrigin(): Promise<
-    Array<{ siteId: string; cameraId: string; origin?: string }>
+    Array<{ siteId: string; cameraId: string; origin?: string; renewalDue?: boolean }>
   > {
     if (!this.backgroundRecoveryEnabled() || !this.database) return [];
     const hosts = this.configuredHosts();
@@ -498,9 +502,9 @@ export class CameraSourceService {
     );
     if (!scopes.length) return [];
     const targets = await this.database.query<
-      Array<{ siteId: string; cameraId: string; hostId?: string }>
+      Array<{ siteId: string; cameraId: string; hostId?: string; renewalDue: boolean }>
     >(
-      `SELECT DISTINCT c.site_id AS "siteId", c.id AS "cameraId", to_jsonb(g)->>'physical_host_id' AS "hostId"
+      `SELECT DISTINCT c.site_id AS "siteId", c.id AS "cameraId", to_jsonb(g)->>'physical_host_id' AS "hostId", ${renewalWindow} AS "renewalDue"
        ${physicalAssignmentScope}
        AND EXISTS (SELECT 1 FROM jsonb_to_recordset($1::jsonb) AS h(host text,site text)
          WHERE h.host=to_jsonb(g)->>'physical_host_id' AND (h.site='*' OR h.site=c.site_id::text))
@@ -508,15 +512,46 @@ export class CameraSourceService {
       [JSON.stringify(scopes)],
     );
     if (targets.length > 128) throw new Error('Physical recovery scope exceeds capacity');
-    return targets.map(({ siteId, cameraId, hostId }) => {
+    return targets.map(({ siteId, cameraId, hostId, renewalDue }) => {
       const origin = hostId ? originsByHost.get(hostId) : undefined;
-      return origin ? { siteId, cameraId, origin } : { siteId, cameraId };
+      return origin
+        ? { siteId, cameraId, origin, ...(renewalDue ? { renewalDue: true } : {}) }
+        : { siteId, cameraId };
     });
+  }
+
+  async renewPhysicalLease(
+    siteId: string,
+    cameraId: string,
+    stillScheduled: () => boolean,
+  ): Promise<boolean> {
+    const enabled = () => stillScheduled() && this.backgroundRecoveryEnabled();
+    if (!enabled()) return false;
+    const candidate = await this.physicalRuntimeCandidate(siteId, cameraId, true);
+    if (
+      !candidate ||
+      candidate.status.state !== 'RUNNING' ||
+      !candidate.status.admissionConfigured ||
+      !enabled()
+    )
+      return false;
+    const binding = candidate.status.generationBinding;
+    await this.resumeAfterFailure(
+      {
+        cameraId,
+        generationId: binding.workerGenerationId,
+        streamSessionId: binding.streamSessionId,
+      },
+      async () => enabled(),
+      'renew',
+    );
+    return true;
   }
 
   async physicalRuntimeCandidate(
     siteValue: string,
     cameraValue: string,
+    expiringOnly = false,
   ): Promise<PhysicalRecoveryCandidate | null> {
     if (!this.physicalRecoveryEnabled() || !this.database) return null;
     const siteId = uuid(siteValue),
@@ -536,7 +571,7 @@ export class CameraSourceService {
       `SELECT c.external_id AS "externalId", to_jsonb(g)->>'physical_host_id' AS "hostId",
        to_jsonb(g)->>'physical_source_revision' AS "sourceRevision",g.id AS "generationId",g.stream_session_id AS "streamSessionId",
        c.configuration_version AS "configurationVersion",v.revision AS "viewRevision",b.bundle_sha256 AS "bundleSha256"
-       ${physicalAssignmentScope} AND c.id=$1 AND c.site_id=$2`,
+       ${physicalAssignmentScope} AND c.id=$1 AND c.site_id=$2 ${expiringOnly ? `AND ${renewalWindow}` : ''}`,
       [cameraId, siteId],
     );
     if (rows.length !== 1) return null;
@@ -597,7 +632,7 @@ export class CameraSourceService {
     source: Readonly<{ cameraId: string; generationId: string; streamSessionId: string }>,
     gapStillCurrent: () => Promise<boolean>,
   ): Promise<SourceConfigurationResumeResult> {
-    const result = await this.resumeAfterFailure(source, gapStillCurrent, false);
+    const result = await this.resumeAfterFailure(source, gapStillCurrent, 'gap');
     if ('mode' in result) return unavailable();
     return result;
   }
@@ -606,14 +641,15 @@ export class CameraSourceService {
     source: Readonly<{ cameraId: string; generationId: string; streamSessionId: string }>,
     stillExited: () => Promise<boolean>,
   ): Promise<RuntimeResumeResult> {
-    return this.resumeAfterFailure(source, stillExited, true);
+    return this.resumeAfterFailure(source, stillExited, 'exit');
   }
 
   private async resumeAfterFailure(
     source: Readonly<{ cameraId: string; generationId: string; streamSessionId: string }>,
     failureStillCurrent: () => Promise<boolean>,
-    runtimeExit: boolean,
+    reason: 'gap' | 'exit' | 'renew',
   ): Promise<RuntimeResumeResult> {
+    const background = reason !== 'gap';
     const cameraId = uuid(source.cameraId),
       owner = {
         generationId: uuid(source.generationId),
@@ -626,7 +662,7 @@ export class CameraSourceService {
       return (
         this.config.get('AI_TRACKED_FRAME_RUNTIME_ENABLED', { infer: true }) === true &&
         this.config.get('SMARTSITE_AI_SOURCE_APPLY_ENABLED', { infer: true }) === true &&
-        (runtimeExit
+        (background
           ? assigned &&
             this.config.get('SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED', { infer: true }) === true &&
             current?.recovery.automaticResume === undefined
@@ -639,7 +675,7 @@ export class CameraSourceService {
                 ))))
       );
     };
-    if ((!automatic && !runtimeExit) || !enabled(true) || !this.database) return unavailable();
+    if ((!automatic && !background) || !enabled(true) || !this.database) return unavailable();
     const database = this.database!;
     const rows = await database.query<
       Array<{
@@ -668,7 +704,7 @@ export class CameraSourceService {
          AND g.expires_at>clock_timestamp() AND g.issued_at<=clock_timestamp()
          AND to_jsonb(g)->>'browser_reader_sha256' IS NULL
          AND (g.observation_route_mode='EPISODE_TRACKED' OR ($4::boolean AND g.observation_route_mode IS NULL))`,
-      [cameraId, owner.generationId, owner.streamSessionId, runtimeExit],
+      [cameraId, owner.generationId, owner.streamSessionId, background],
     );
     const snapshot = rows[0];
     if (rows.length !== 1 || !snapshot) conflict('Camera recovery source changed');
@@ -731,14 +767,14 @@ export class CameraSourceService {
           snapshot!.view_revision,
           snapshot!.bundle_sha256,
           snapshot!.external_id,
-          renewed || runtimeExit,
+          renewed || background,
           assigned,
           hostId,
           snapshot.physical_source_revision,
           snapshot.physical_probe_receipt_id,
         ],
       );
-      if (matches.length !== 1 || (!runtimeExit && !renewed && !(await failureStillCurrent())))
+      if (matches.length !== 1 || (!background && !renewed && !(await failureStillCurrent())))
         conflict('Camera recovery source or configuration changed');
     };
     await authorize();
@@ -779,12 +815,31 @@ export class CameraSourceService {
         renewed = true;
       },
       assigned,
-      runtimeExit
-        ? async () => {
-            if (!(await failureStillCurrent())) conflict('Camera runtime recovery state changed');
+      background
+        ? {
+            state: reason === 'renew' ? 'RUNNING' : 'EXITED',
+            recheck: async () => {
+              if (!(await failureStillCurrent())) conflict('Camera runtime recovery state changed');
+              if (reason === 'renew') {
+                const checked = await this.physicalRuntimeCandidate(siteId, cameraId, true);
+                if (
+                  !checked ||
+                  checked.origin !== host.origin ||
+                  checked.hostId !== hostId ||
+                  checked.status.state !== 'RUNNING' ||
+                  !checked.status.admissionConfigured ||
+                  checked.status.generationBinding.workerGenerationId !== owner.generationId ||
+                  checked.status.generationBinding.streamSessionId !== owner.streamSessionId ||
+                  checked.configurationVersion !== Number(snapshot.configuration_version) ||
+                  checked.bundleSha256 !== snapshot.bundle_sha256 ||
+                  !(await failureStillCurrent())
+                )
+                  conflict('Camera renewal target changed');
+              }
+            },
           }
         : undefined,
-      runtimeExit && snapshot.bundle_sha256 === null,
+      background && snapshot.bundle_sha256 === null,
     );
   }
 
@@ -797,7 +852,7 @@ export class CameraSourceService {
     expectedSource?: { generationId: string; streamSessionId: string },
     onIssued?: () => void,
     assignedRecovery = false,
-    requireRuntimeExit?: () => Promise<void>,
+    guard?: { state: 'RUNNING' | 'EXITED'; recheck: () => Promise<void> },
     captureOnly = false,
   ): Promise<RuntimeResumeResult> {
     const siteId = uuid(siteValue),
@@ -854,7 +909,7 @@ export class CameraSourceService {
         });
       if (
         captureOnly &&
-        (!assignedRecovery || !requireRuntimeExit || capabilities.captureResumeSupported !== true)
+        (!assignedRecovery || !guard || capabilities.captureResumeSupported !== true)
       )
         unavailable();
       const { expected, policyBundle } = await database.transaction(
@@ -1039,9 +1094,13 @@ export class CameraSourceService {
       const running = await resumeAcceptedCameraSource(command.data, expected.generation_id, {
         authorize: reauthorize,
         prepare: async () => {
-          await requireRuntimeExit?.();
+          await guard?.recheck();
           const prepared = await remote('/prepare-resume', {
-            ...(requireRuntimeExit ? { expectedRuntimeState: 'EXITED' } : {}),
+            ...(guard?.state === 'RUNNING'
+              ? { expectedRuntimeState: 'RUNNING', purpose: 'LEASE_RENEWAL' }
+              : guard
+                ? { expectedRuntimeState: 'EXITED' }
+                : {}),
             commandId: command.data.commandId,
             expectedRevision: command.data.expectedRevision,
             generationBinding: {

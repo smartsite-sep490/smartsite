@@ -122,6 +122,26 @@ export class CameraPhysicalRecoveryService implements OnApplicationBootstrap, On
     for (const target of group) {
       if (this.stopping || revision !== this.revision || !this.sources.backgroundRecoveryEnabled())
         return;
+      if (target.renewalDue) {
+        try {
+          if (
+            await this.sources.renewPhysicalLease(
+              target.siteId,
+              target.cameraId,
+              () => !this.stopping && revision === this.revision,
+            )
+          ) {
+            this.logger.log({ event: 'PHYSICAL_LEASE_RENEWED', cameraId: target.cameraId });
+            continue;
+          }
+        } catch {
+          this.logger.warn({
+            event: 'PHYSICAL_LEASE_RENEWAL_UNAVAILABLE',
+            cameraId: target.cameraId,
+          });
+          continue;
+        }
+      }
       await this.recovery.progress(target.siteId, target.cameraId, 'background');
     }
   }

@@ -1423,3 +1423,34 @@ test('recovers a capture-only generation without viewers and fences the previous
     await service.onModuleDestroy();
   }
 });
+
+test('sweep renews due owners only, with no viewer and no starts after shutdown', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls: string[] = [];
+  const service = new CameraPhysicalRecoveryService({
+    backgroundRecoveryEnabled: () => true,
+    backgroundRecoveryTargetsWithOrigin: async () =>
+      ['due', 'healthy'].map((cameraId) => ({
+        cameraId,
+        siteId: 'site',
+        origin: 'edge',
+        renewalDue: cameraId === 'due',
+      })),
+    renewPhysicalLease: async (site: string, id: string, current: () => boolean) => {
+      assert.equal(site, 'site');
+      assert.ok(current());
+      calls.push('renew ' + id);
+      return true;
+    },
+    physicalRuntimeCandidate: async (_: string, id: string) => {
+      calls.push('probe ' + id);
+      return null;
+    },
+  } as unknown as CameraSourceService);
+  service.onApplicationBootstrap();
+  t.mock.timers.tick(30000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await service.onModuleDestroy();
+  t.mock.timers.tick(60000);
+  assert.deepEqual(calls, ['renew due', 'probe healthy']);
+});
