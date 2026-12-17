@@ -256,6 +256,10 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     });
     await act(async () => {
       h.advanceClock(200);
+    });
+    expect(h.hook.result.current.frame).toBeNull();
+    expect(h.hook.result.current.image).toBeNull();
+    await act(async () => {
       deferredDecodes.get(url)?.();
       await Promise.resolve();
     });

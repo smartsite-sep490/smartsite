@@ -1,4 +1,5 @@
 import { CameraPhysicalRecoveryService } from './camera-physical-recovery.service.js';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import {
   HttpStatus,
@@ -29,6 +30,8 @@ import { PublicHttpException } from '../../common/http/public-http-exception.js'
 import { CameraStatus } from '../../database/entities/enums.js';
 import { AuthService } from '../auth/auth.service.js';
 import {
+  type ActiveCameraUpstreamSource,
+  isPhysicalPreviewRenewal,
   hasMatchingWorkerGenerationHeader,
   isCameraUpstreamSourceCurrent,
   resolveCameraUpstreamSource,
@@ -297,10 +300,6 @@ export class CameraPreviewService implements OnModuleDestroy {
       return;
     }
     if (this.shuttingDown) unavailable();
-    const assigned = resolved.kind === 'ASSIGNED' ? resolved.assignment : null;
-    const origin = resolved.kind === 'STATIC' ? resolved.origin : resolved.assignment.origin;
-    const serviceToken = this.config.get('SMARTSITE_AI_SERVICE_TOKEN', { infer: true });
-    if (!serviceToken) unavailable();
     const count = this.mediaViewers.get(cameraId) ?? 0;
     if (count >= 2 || [...this.mediaViewers.values()].reduce((a, b) => a + b, 0) >= 4) {
       throw new PublicHttpException(HttpStatus.TOO_MANY_REQUESTS, {
@@ -309,6 +308,97 @@ export class CameraPreviewService implements OnModuleDestroy {
       });
     }
     this.mediaViewers.set(cameraId, count + 1);
+    try {
+      // A worker lease owns one upstream HTTP response, not the viewer socket.
+      // Rebuild decoder/sequence state on rotation without extending viewer lifetime.
+      const deadline = Date.now() + 600_000;
+      let source: ActiveCameraUpstreamSource = resolved;
+      while (!signal?.aborted && !this.shuttingDown && Date.now() < deadline) {
+        const stale = yield* this.readGeneration(
+          token,
+          siteId,
+          cameraId,
+          camera,
+          source,
+          signal,
+          overlayVersion,
+          deadline,
+        );
+        if (
+          source.kind !== 'ASSIGNED' ||
+          signal?.aborted ||
+          this.shuttingDown ||
+          Date.now() >= deadline
+        )
+          return;
+        await this.authorize(token, siteId);
+        const current = await this.camera(siteId, cameraId);
+        if (current.externalId !== camera.externalId) unavailable();
+        const lookup = () =>
+          resolveCameraUpstreamSource(
+            this.config,
+            this.database,
+            siteId,
+            cameraId,
+            camera.externalId,
+          );
+        let next = await lookup();
+        // PREPARE closes the old response before ISSUE commits in PostgreSQL.
+        // Wait only on clean EOF while the very same owner is still current.
+        for (const ms of [50, 100, 200, 400]) {
+          if (
+            stale ||
+            next.kind !== 'ASSIGNED' ||
+            next.assignment.generationId !== source.assignment.generationId
+          )
+            break;
+          if (this.shuttingDown || Date.now() + ms >= deadline) return;
+          try {
+            await delay(ms, undefined, { signal });
+          } catch (error) {
+            if (signal?.aborted) return;
+            throw error;
+          }
+          next = await lookup();
+        }
+        if (
+          next.kind !== 'ASSIGNED' ||
+          !(await isPhysicalPreviewRenewal(
+            this.database,
+            siteId,
+            cameraId,
+            source.assignment,
+            next.assignment,
+          ))
+        ) {
+          if (stale) unavailable();
+          return;
+        }
+        await this.authorize(token, siteId);
+        source = next;
+      }
+    } finally {
+      const remaining = (this.mediaViewers.get(cameraId) ?? 1) - 1;
+      if (remaining > 0) this.mediaViewers.set(cameraId, remaining);
+      else this.mediaViewers.delete(cameraId);
+    }
+  }
+
+  private async *readGeneration(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    camera: { externalId: string },
+    resolved: ActiveCameraUpstreamSource,
+    signal: AbortSignal | undefined,
+    overlayVersion: CameraOverlayMetadataVersion | 2 | null,
+    deadlineAt: number,
+  ): AsyncGenerator<StreamEmission, 'superseded' | undefined> {
+    if (this.shuttingDown) unavailable();
+    const assigned = resolved.kind === 'ASSIGNED' ? resolved.assignment : null;
+    const origin = resolved.kind === 'STATIC' ? resolved.origin : resolved.assignment.origin;
+    const serviceToken = this.config.get('SMARTSITE_AI_SERVICE_TOKEN', { infer: true });
+    if (!serviceToken) unavailable();
     const controller = new AbortController();
     this.activeMediaControllers.add(controller);
     const abort = () => controller.abort();
@@ -338,7 +428,7 @@ export class CameraPreviewService implements OnModuleDestroy {
       });
       return unavailable();
     };
-    const deadline = setTimeout(abort, 600_000);
+    const deadline = setTimeout(abort, deadlineAt - Date.now());
     let idle = setTimeout(abortOnIdle, 2000);
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let pump: Promise<void> | undefined;
@@ -613,14 +703,18 @@ export class CameraPreviewService implements OnModuleDestroy {
         const age = Date.now() - Date.parse(packet.capturedAt);
         if (
           currentCamera.value.externalId !== camera.externalId ||
-          sourceCurrent.status === 'rejected' ||
-          !sourceCurrent.value ||
           !Number.isFinite(age) ||
           age < -1000 ||
           controller.signal.aborted
         )
           unavailable();
         if (failed) unavailable();
+        // A buffered packet may outlive its generation. Never forward it.
+        if (sourceCurrent.status === 'rejected') return unavailable();
+        if (!sourceCurrent.value) {
+          if (assigned) return 'superseded';
+          unavailable();
+        }
         if (packet.sessionId.toLowerCase() !== mediaSession) continue;
         if (age >= 2000) {
           if (
@@ -654,9 +748,6 @@ export class CameraPreviewService implements OnModuleDestroy {
       signal?.removeEventListener('abort', abort);
       void reader?.cancel().catch(() => {});
       await pump;
-      const remaining = (this.mediaViewers.get(cameraId) ?? 1) - 1;
-      if (remaining > 0) this.mediaViewers.set(cameraId, remaining);
-      else this.mediaViewers.delete(cameraId);
     }
   }
 

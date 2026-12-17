@@ -385,6 +385,10 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
     envState.SMARTSITE_AI_SOURCE_HOSTS = savedHosts;
 
     // 4. Superseded generation -> old header fails 503, new generation succeeds.
+    upstreamResponder.generationHeader = gen1.workerGenerationId;
+    upstreamResponder.sessionId = gen1.streamSessionId;
+    const replaced = previewService.video('tok-manager-a', siteA, camAssigned);
+    assert.equal((await replaced.next()).value?.sessionId, gen1.streamSessionId);
     const cmd2 = randomUUID();
     const gen2 = await renewCameraWorkerGeneration(
       db,
@@ -409,9 +413,33 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
     upstreamResponder.calls.length = 0;
     upstreamResponder.generationHeader = gen2.workerGenerationId;
     upstreamResponder.sessionId = gen2.streamSessionId;
+    assert.equal((await replaced.next()).done, true);
     const imgGen2 = await imageService.read('tok-manager-a', siteA, camAssigned);
     assert.equal(imgGen2.frame.sessionId, gen2.streamSessionId);
     assert.equal(new URL(upstreamResponder.calls[0]!.url).origin, 'http://127.0.0.1:62035');
+
+    // A lease rotation must continue delivering frames on the open viewer.
+    const viewer = previewService.video('tok-manager-a', siteA, camAssigned);
+    assert.equal((await viewer.next()).value?.sessionId, gen2.streamSessionId);
+    // EOF arrives during PREPARE, before the database transaction commits.
+    const following = viewer.next();
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    const renewalId = randomUUID();
+    const renewed = await renewCameraWorkerGeneration(
+      db,
+      camAssigned,
+      [camAssigned],
+      60_000,
+      undefined,
+      gen2.workerGenerationId,
+      renewalId,
+      undefined,
+      { ...assignment1, hostId: 'edge-a', sourceRevision: 2, activationCommandId: renewalId },
+    );
+    upstreamResponder.generationHeader = renewed.workerGenerationId;
+    upstreamResponder.sessionId = renewed.streamSessionId;
+    assert.equal((await following).value?.sessionId, renewed.streamSessionId);
+    await viewer.return(undefined);
 
     // 5. Expired assignment never falls back to stale static 8090.
     const cmdShort = randomUUID();
@@ -421,7 +449,7 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
       [camAssigned],
       1000,
       undefined,
-      gen2.workerGenerationId,
+      renewed.workerGenerationId,
       cmdShort,
       undefined,
       {

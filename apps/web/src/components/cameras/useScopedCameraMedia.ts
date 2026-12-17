@@ -751,7 +751,17 @@ export function useScopedCameraMedia({
               if (generationRef.current !== streamGeneration || controller.signal.aborted) {
                 return;
               }
-              // TTL invalidates any in-flight decoding and queued pending frames
+              // Expire the old pixels without cancelling a replacement session's
+              // fresh decode or its pending metadata.
+              if (receivedSessionId !== committedSessionId) {
+                setCommittedState((prev) => ({
+                  ...prev,
+                  image: null,
+                  frame: null,
+                  status: 'STALLED',
+                }));
+                return;
+              }
               inFlightDecodeGeneration++;
               pendingFrame = null;
               pendingTrackedFrame = null;
@@ -792,18 +802,14 @@ export function useScopedCameraMedia({
       ) {
         armFirstFrameDeadline();
         trackedFrontier = -1n;
-        if (stallTimerRef.current) {
-          clearTimeout(stallTimerRef.current);
-          stallTimerRef.current = null;
-        }
+        // Keep only the last raw pixels until replacement decode. The original
+        // capture TTL still clears them if the new session stalls.
         inFlightDecodeGeneration++;
         clearOverlayState();
         clearMatchedState();
         matchedSessionId = null;
         setCommittedState((prev) => ({
           ...prev,
-          image: null,
-          frame: null,
           overlayMetadata: null,
           overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
           matchedPresentation: null,
