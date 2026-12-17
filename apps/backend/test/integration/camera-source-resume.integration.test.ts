@@ -321,16 +321,35 @@ test('source resume coordinates an accepted configuration without replacing sour
           f.service.renewPhysicalLease(f.siteId, f.cameraId, () => ++checks < 3),
         );
         assert.ok(!f.calls.includes('prepare-resume'));
-        assert.equal(await renew(), true);
-        assert.equal(await renew(), false);
-        const rows = await db.query(
-          "SELECT id,expires_at>clock_timestamp()+interval '11 hours' AS fresh FROM camera_worker_generation WHERE camera_id=$1 AND is_current",
-          [f.cameraId],
-        );
-        assert.equal(rows.length, 1);
-        assert.notEqual(rows[0].id, f.generation.workerGenerationId);
-        assert.equal(rows[0].fresh, true);
-        assert.equal(f.calls.filter((v) => v === 'commit-resume').length, 1);
+        const seen = new Set([f.generation.workerGenerationId]);
+        for (let cycle = 1; cycle <= 3; cycle++) {
+          // In this isolated schema only, shorten two leases at issuance. Issued
+          // credentials remain immutable, and the final lease uses the real TTL.
+          if (cycle === 1) {
+            await db.query(`
+              CREATE OR REPLACE FUNCTION short_test_lease() RETURNS trigger LANGUAGE plpgsql AS $$
+              BEGIN
+                NEW.expires_at := NEW.issued_at + interval '4 minutes';
+                RETURN NEW;
+              END $$;
+              CREATE TRIGGER short_test_lease BEFORE INSERT ON camera_worker_generation
+              FOR EACH ROW EXECUTE FUNCTION short_test_lease();
+            `);
+          }
+          if (cycle === 3)
+            await db.query('DROP TRIGGER short_test_lease ON camera_worker_generation');
+          assert.equal(await renew(), true);
+          const rows = await db.query(
+            "SELECT id,expires_at>clock_timestamp()+interval '11 hours' AS fresh FROM camera_worker_generation WHERE camera_id=$1 AND is_current",
+            [f.cameraId],
+          );
+          assert.equal(rows.length, 1);
+          assert.equal(rows[0].fresh, cycle === 3);
+          if (cycle === 3) assert.equal(await renew(), false);
+          seen.add(rows[0].id);
+          assert.equal(seen.size, cycle + 1);
+          assert.equal(f.calls.filter((v) => v === 'commit-resume').length, cycle);
+        }
         await db.query("UPDATE camera SET status='INACTIVE' WHERE id=$1", [f.cameraId]);
       }
     });
