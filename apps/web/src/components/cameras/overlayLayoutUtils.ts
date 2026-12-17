@@ -602,41 +602,43 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
     };
 
     // For a tall, partly hidden track, reserve a short clear path from
-    // the centre of the box edge. Never route a line over a different person.
+    // the centre or either shoulder of the box. Never route a line over a different person.
     const linkedBadge = (): PlacedBadge | null => {
       if (boxPx.height < 3 * badgeHeight || badgeWShort + 2 * margin > canvasWidth) return null;
-      const x = boxPx.left + boxPx.width / 2;
-      const left = clamp(x - badgeWShort / 2, margin, canvasWidth - margin - badgeWShort);
-      for (const direction of [-1, 1]) {
-        const edge = direction < 0 ? boxPx.top : boxPx.bottom;
-        for (const rows of [1, 2]) {
-          const length = rows * (badgeHeight + margin) + margin;
-          const end = edge + direction * length;
-          const top = direction < 0 ? end - badgeHeight : end;
-          const rect = { left, top, width: badgeWShort, height: badgeHeight };
-          if (!isStrictlyInFrame(rect)) continue;
-          const padded = {
-            left: left - 2,
-            top: top - 2,
-            width: badgeWShort + 4,
-            height: badgeHeight + 4,
-          };
-          const path = { left: x - 2, top: Math.min(edge, end), width: 4, height: length };
-          const blocked = (other: typeof rect) =>
-            doRectanglesIntersect(padded, other) || doRectanglesIntersect(path, other);
-          if (
-            people.some((other) => other.index !== index && blocked(other.boxPx)) ||
-            occupiedRects.some(blocked)
-          )
-            continue;
-          occupiedRects.push(path);
-          return {
-            rect,
-            text: shortText,
-            isShort: true,
-            slot: direction < 0 ? 'top-left-outside' : 'bottom-left-outside',
-            leader: { x, top: path.top, bottom: path.top + length },
-          };
+      for (const fraction of [0.5, 0.3, 0.7]) {
+        const x = boxPx.left + boxPx.width * fraction;
+        const left = clamp(x - badgeWShort / 2, margin, canvasWidth - margin - badgeWShort);
+        for (const direction of [-1, 1]) {
+          const edge = direction < 0 ? boxPx.top : boxPx.bottom;
+          for (const rows of [1, 2]) {
+            const length = rows * (badgeHeight + margin) + margin;
+            const end = edge + direction * length;
+            const top = direction < 0 ? end - badgeHeight : end;
+            const rect = { left, top, width: badgeWShort, height: badgeHeight };
+            if (!isStrictlyInFrame(rect)) continue;
+            const padded = {
+              left: left - 2,
+              top: top - 2,
+              width: badgeWShort + 4,
+              height: badgeHeight + 4,
+            };
+            const path = { left: x - 2, top: Math.min(edge, end), width: 4, height: length };
+            const blocked = (other: typeof rect) =>
+              doRectanglesIntersect(padded, other) || doRectanglesIntersect(path, other);
+            if (
+              people.some((other) => other.index !== index && blocked(other.boxPx)) ||
+              occupiedRects.some(blocked)
+            )
+              continue;
+            occupiedRects.push(path);
+            return {
+              rect,
+              text: shortText,
+              isShort: true,
+              slot: direction < 0 ? 'top-left-outside' : 'bottom-left-outside',
+              leader: { x, top: path.top, bottom: path.top + length },
+            };
+          }
         }
       }
       return null;
