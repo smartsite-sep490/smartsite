@@ -259,6 +259,71 @@ describe('useBrowserCameraUplink continuous WSS transport', () => {
     unmount();
   });
 
+  it('expires monitor fallback while HTTP is stuck and recovers on the same capture', async () => {
+    vi.useFakeTimers();
+    try {
+      const { track } = installFakeWebcam();
+      let release!: () => void;
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const client: BrowserCameraUplinkClient = {
+        status: vi.fn(),
+        start: vi.fn().mockResolvedValue(makeLeaseStart()),
+        stop: vi.fn().mockResolvedValue(undefined),
+        uploadFrame: vi.fn(async (_api, _token, _site, _camera, frame) => {
+          if (frame.sequence > 1) await blocked;
+          return {
+            schemaVersion: '1.0.0' as const,
+            leaseId: LEASE_ID,
+            sequence: frame.sequence,
+            acceptedAt: '2026-12-01T10:00:00.500Z',
+            leaseExpiresAt: '2026-12-01T10:00:10.500Z',
+            width: frame.width,
+            height: frame.height,
+            byteLength: frame.jpegBytes.byteLength,
+            recommendedIntervalMs: 667,
+          };
+        }),
+      };
+      const { result, unmount } = renderHook(() =>
+        useBrowserCameraUplink({
+          apiUrl: 'https://api.smartsite.test',
+          token: 'tok',
+          siteId: SITE_ID,
+          cameraId: CAMERA_ID,
+          supported: true,
+          canWrite: true,
+          cameraInactive: false,
+          onRevoked: vi.fn(),
+          client,
+          frameEncoder: async () => ({ width: 320, height: 240, jpegBytes: SAMPLE_JPEG }),
+        }),
+      );
+      result.current.videoRef.current = document.createElement('video');
+      await act(async () => {
+        await result.current.start();
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(result.current.framesUploaded).toBe(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10001);
+      });
+      expect(result.current.uplinkStalled).toBe(true);
+      expect(track.stop).not.toHaveBeenCalled();
+      await act(async () => {
+        release();
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(result.current.framesUploaded).toBeGreaterThan(1);
+      expect(result.current.uplinkStalled).toBe(false);
+      expect(client.start).toHaveBeenCalledTimes(1);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([false, true])(
     'retries continuous WSS after FRAME_STALE on the same lease unless stopped (%s)',
     async (stopBeforeRetry) => {

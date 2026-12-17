@@ -144,6 +144,221 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     },
   );
 
+  it('stabilizes fresh tracked boxes at 300ms cadence across intervening raw frames', () => {
+    const overlay = makeAlignedOverlay('ppe');
+    const image = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
+    const draw = (ms: number, offset: number, shrink = 0, raw = false) => {
+      const frame = {
+        ...overlay,
+        sequenceNumber: String(ms),
+        capturedAt: new Date(Date.parse(overlay.capturedAt) + ms).toISOString(),
+      };
+      return (
+        <RawCameraMediaCanvas
+          image={image}
+          observationMode="ppe"
+          frame={{ ...frame, width: 640, height: 360 }}
+          alignedOverlay={
+            raw
+              ? null
+              : {
+                  ...frame,
+                  overlayStage: 'TRACKED_ANALYSIS',
+                  detections: [
+                    {
+                      ...overlay.detections[0]!,
+                      boundingBox: {
+                        x1: (160 + offset) / 640,
+                        x2: (320 + offset - shrink) / 640,
+                        y1: 0.25,
+                        y2: 0.75,
+                      },
+                    },
+                  ],
+                }
+          }
+        />
+      );
+    };
+    const { rerender } = render(draw(0, 0));
+    const edges = () => ctx.strokeRect.mock.calls.filter((call) => call[3] > 100).at(-1)!;
+    ctx.strokeRect.mockClear();
+    rerender(draw(270, 0, 0, true));
+    expect(ctx.strokeRect).not.toHaveBeenCalled();
+    rerender(draw(300, 2));
+    expect(edges()[0]).toBe(160);
+    rerender(draw(600, 9, 12));
+    expect(edges()[0]).toBe(169);
+    expect(edges()[0] + edges()[2]).toBeGreaterThan(317);
+    expect(edges()[0] + edges()[2]).toBeLessThanOrEqual(321);
+    const firstPaint = edges();
+    rerender(draw(600, 9, 12));
+    expect(edges()).toEqual(firstPaint);
+    rerender(draw(900, 16));
+    expect(edges()[0]).toBe(176);
+    expect(edges()[2]).toBe(160);
+    rerender(draw(1200, 19, 12));
+    expect(edges()[0]).toBeLessThan(179);
+    expect(edges()[0]).toBeGreaterThanOrEqual(175);
+    expect(edges()[0] + edges()[2]).toBe(327);
+    rerender(draw(1800, 18));
+    expect(edges()[0]).toBe(178);
+  });
+  it.each([false, true])(
+    'damps a clipped seated box without trailing an exit (mirror %s)',
+    (mirror) => {
+      const overlay = makeAlignedOverlay('ppe');
+      const image = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
+      const draw = (seq: number, extent: number, bottom: number, top = 90, trackId = 7) => {
+        const frame = {
+          ...overlay,
+          sequenceNumber: String(seq),
+          capturedAt: new Date(Date.parse(overlay.capturedAt) + seq * 350).toISOString(),
+        };
+        return (
+          <RawCameraMediaCanvas
+            image={image}
+            observationMode="ppe"
+            frame={{ ...frame, width: 640, height: 360 }}
+            alignedOverlay={{
+              ...frame,
+              overlayStage: 'TRACKED_ANALYSIS',
+              detections: [
+                {
+                  ...overlay.detections[0]!,
+                  trackId,
+                  boundingBox: {
+                    x1: mirror ? 1 - extent / 640 : 0,
+                    x2: mirror ? 1 : extent / 640,
+                    y1: top / 360,
+                    y2: bottom / 360,
+                  },
+                },
+              ],
+            }}
+          />
+        );
+      };
+      const { rerender } = render(draw(0, 115, 205));
+      const rect = () => ctx.strokeRect.mock.calls.filter((c) => c[3] > 50).at(-1)!;
+      rerender(draw(1, 123, 215));
+      expect(rect()[2]).toBeLessThan(123);
+      expect(rect()[2]).toBeGreaterThanOrEqual(117);
+      expect(rect()[3]).toBeLessThan(125);
+      rerender(draw(2, 121, 212, 75));
+      expect(rect()[1]).toBeCloseTo(75);
+      expect(rect()[3]).toBeCloseTo(137);
+      rerender(draw(3, 114, 207, 75, 8));
+      expect(rect()[2]).toBeCloseTo(114);
+      rerender(draw(4, 50, 202, 75, 8));
+      expect(rect()[2]).toBeCloseTo(50);
+    },
+  );
+  it('steadies tiny person-box jitter without trailing movement or carrying a lost track', () => {
+    const overlay = makeAlignedOverlay('ppe');
+    const person = overlay.detections[0]!;
+    const image = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
+    const draw = (
+      seq: number,
+      offset: number,
+      trackId = 7,
+      sessionId = SESSION_A,
+      vertical = 0,
+      stretch = 0,
+    ) => {
+      const frame = {
+        ...overlay,
+        sessionId,
+        sequenceNumber: String(seq),
+        capturedAt: new Date(Date.parse(overlay.capturedAt) + seq * 80).toISOString(),
+      };
+      return (
+        <RawCameraMediaCanvas
+          image={image}
+          frame={{ ...frame, width: 640, height: 360 }}
+          observationMode="ppe"
+          alignedOverlay={{
+            ...frame,
+            overlayStage: 'TRACKED_ANALYSIS',
+            detections: trackId
+              ? [
+                  {
+                    ...person,
+                    trackId,
+                    boundingBox: {
+                      y1: (90 + vertical) / 360,
+                      y2: (270 + vertical) / 360,
+                      x1: (160 + offset) / 640,
+                      x2: (320 + offset + stretch) / 640,
+                    },
+                  },
+                ]
+              : [],
+          }}
+        />
+      );
+    };
+    const { rerender } = render(draw(1, 0));
+    const left = () => ctx.strokeRect.mock.calls.filter((call) => call[3] > 100).at(-1)?.[0];
+    expect(left()).toBe(160);
+    const rawOnly = (seq: number, sessionId = SESSION_A) => (
+      <RawCameraMediaCanvas
+        image={image}
+        observationMode="ppe"
+        frame={{
+          ...overlay,
+          sessionId,
+          width: 640,
+          height: 360,
+          sequenceNumber: String(seq),
+          capturedAt: new Date(Date.parse(overlay.capturedAt) + seq * 80).toISOString(),
+        }}
+      />
+    );
+    ctx.strokeRect.mockClear();
+    rerender(rawOnly(2));
+    expect(left()).toBeUndefined();
+    rerender(draw(3, 2));
+    expect(left()).toBe(160);
+    rerender(rawOnly(4, 'foreign'));
+    rerender(draw(5, 2));
+    expect(left()).toBe(162);
+    rerender(draw(1, 0));
+    expect(left()).toBe(160);
+    rerender(draw(2, 2));
+    expect(left()).toBe(160);
+    rerender(draw(3, 3));
+    expect(left()).toBe(163);
+    rerender(draw(4, 20));
+    expect(left()).toBe(180);
+    rerender(draw(5, 21, 8));
+    expect(left()).toBe(181);
+    ctx.strokeRect.mockClear();
+    rerender(draw(6, 0, 0));
+    expect(ctx.strokeRect).not.toHaveBeenCalled();
+    rerender(draw(7, 23, 8));
+    expect(left()).toBe(183);
+    rerender(draw(8, 22, 8, 'other'));
+    expect(left()).toBe(182);
+    rerender(draw(19, 24, 8, 'other'));
+    expect(left()).toBe(184);
+    // Linear motion in one axis must not reintroduce detector wobble in the other.
+    for (let step = 1; step <= 10; step++) {
+      rerender(draw(19 + step, 24 + 8 * step, 8, 'other', step % 2 ? 2 : -2));
+      const edges = ctx.strokeRect.mock.calls.filter((call) => call[3] > 100).at(-1);
+      expect(edges?.[0]).toBe(184 + 8 * step);
+      expect(edges?.[1]).toBe(90);
+    }
+    rerender(draw(30, 105, 8, 'other', 12));
+    expect(left()).toBe(264);
+    expect(ctx.strokeRect.mock.calls.filter((call) => call[3] > 100).at(-1)?.[1]).toBe(102);
+    // Reaching sideways changes only one edge of the person box.
+    rerender(draw(31, 106, 8, 'other', 12, 24));
+    const stretched = ctx.strokeRect.mock.calls.filter((call) => call[3] > 100).at(-1)!;
+    expect(stretched[0]).toBe(264);
+    expect(stretched[0] + stretched[2]).toBe(450);
+  });
+
   it('shows only exact single-owner glove evidence without enabling all objects', () => {
     const overlay = makeAlignedOverlay('ppe');
     const person = {
@@ -188,8 +403,40 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
       />
     );
     const { rerender } = render(draw(tracked));
+    const gear = {
+      ...tracked,
+      modelObjects: {
+        ...tracked.modelObjects!,
+        detections: [
+          glove,
+          { ...glove, classId: 13, className: 'fullbody-Harness' as const },
+          { ...glove, classId: 14, className: 'Lanyard-Hook' as const },
+        ],
+      },
+    };
+    ctx.strokeRect.mockClear();
+    rerender(draw({ ...gear, syncPrecision: 'APPROXIMATE', timeDeltaMs: 150 }, true));
+    expect(ctx.strokeRect.mock.calls.some(([x]) => x === 198)).toBe(false);
+    expect(ctx.drawImage).toHaveBeenCalled();
+    rerender(draw(tracked));
     expect(ctx.strokeRect.mock.calls.some(([x]) => x === 198)).toBe(true);
     expect(ctx.strokeRect.mock.calls.some(([x]) => x === 512)).toBe(false);
+    for (const invalid of [
+      { ...gear, sequenceNumber: '43' },
+      { ...tracked, detections: [person, { ...person, trackId: 22 }] },
+      {
+        ...tracked,
+        modelObjects: {
+          ...tracked.modelObjects!,
+          detections: [{ ...glove, classId: 7, className: 'Boots' as const }],
+        },
+        detections: [{ ...person, ppeStatus: { ...person.ppeStatus, BOOTS: 'MISSING' as const } }],
+      },
+    ]) {
+      ctx.strokeRect.mockClear();
+      rerender(draw(invalid, true));
+      expect(ctx.strokeRect.mock.calls.some(([x]) => x === 198)).toBe(false);
+    }
     const bare: AlignedLiveOverlayPayload = {
       ...tracked,
       modelObjects: {
@@ -207,6 +454,21 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     ctx.fillText.mockClear();
     rerender(draw(bare));
     expect(ctx.fillText.mock.calls.some(([label]) => label === 'Bare hand 81%')).toBe(true);
+    ctx.fillText.mockClear();
+    rerender(
+      draw(
+        {
+          ...bare,
+          modelObjects: {
+            ...bare.modelObjects!,
+            detections: [...bare.modelObjects!.detections, glove],
+          },
+        },
+        true,
+      ),
+    );
+    expect(ctx.fillText.mock.calls.map(([label]) => label)).not.toContain('Gloves 81%');
+    expect(ctx.fillText.mock.calls.map(([label]) => label)).toContain('Bare hand 81%');
     ctx.fillText.mockClear();
     rerender(
       draw({ ...bare, detections: [{ ...bare.detections[0]!, confirmedMissingItems: [] }] }),
@@ -444,6 +706,33 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
       screen.getByRole('list', { name: 'Current frame observations' }).textContent ?? '';
     expect(srText).toContain('Person (92%)');
     expect(srText).not.toMatch(/Mask|Goggles|Hardhat|Safety Vest/i);
+  });
+
+  it.each([250, 251, -50, -51])('rechecks approximate lag %i against painted pixels', (lag) => {
+    const overlay = makeAlignedOverlay('ppe', 'APPROXIMATE');
+    const frame = {
+      ...overlay,
+      width: 640,
+      height: 360,
+      sequenceNumber: lag < 0 ? '41' : '43',
+      capturedAt: new Date(Date.parse(overlay.capturedAt) + lag).toISOString(),
+    };
+    render(
+      <RawCameraMediaCanvas
+        image={{ naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement}
+        frame={frame}
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={overlay}
+      />,
+    );
+    expect(ctx.drawImage).toHaveBeenCalled();
+    expect(ctx.stroke).toHaveBeenCalled();
+    if (lag > 250 || lag < -50) {
+      expect(ctx.strokeRect).not.toHaveBeenCalled();
+      expect(ctx.fillText).not.toHaveBeenCalled();
+    } else {
+      expect(ctx.strokeRect).toHaveBeenCalled();
+    }
   });
 
   it('paints exact/approximate PPE boxes on smooth 640x360 video, then keeps static validated zone geometry when moving boxes drop for >250ms lag', () => {

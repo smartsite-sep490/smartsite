@@ -201,6 +201,7 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
       </QueryClientProvider>,
     );
     expect(screen.getByText('Live video and AI snapshot unavailable')).toBeTruthy();
+    expect(screen.getByText(/Live video will retry automatically/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(retryLive).toHaveBeenCalledTimes(1);
   });
@@ -381,6 +382,12 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
     );
     expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(true);
     expect(hooks.snapshot.mock.lastCall?.[0].enabled).toBe(false);
+
+    Object.assign(captureCtx.controller, { uplinkStalled: true });
+    view.rerender(renderWall('Stalled'));
+    expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
+    expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(true);
+    Object.assign(captureCtx.controller, { uplinkStalled: false });
 
     // 2. Raw + aligned metadata ready -> automatically transitions to RawCameraMediaCanvas AI!
     hooks.raw.mockReturnValue({
@@ -1009,6 +1016,30 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
     expect(context.drawImage).not.toHaveBeenCalledWith(latestImage15, 0, 0, 640, 480);
     expect(context.strokeRect).toHaveBeenCalled();
 
+    // The buffered pair matches itself, but the live source keeps advancing.
+    for (const lag of [250, 251]) {
+      context.strokeRect.mockClear();
+      hooks.raw.mockReturnValue({
+        image: { ...latestImage15, alt: 'boundary-' + lag },
+        frame: {
+          ...frame15,
+          capturedAt: new Date(Date.parse(frame12.capturedAt) + lag).toISOString(),
+        },
+        overlayMetadata: meta12,
+        matchedPresentation: { frame: frame12, image: olderImage12, overlayMetadata: meta12 },
+        hasMatchedPresentation: true,
+        status: 'LIVE',
+        errorStatus: null,
+        retry: vi.fn(),
+      });
+      view.rerender(renderWall(String(lag)));
+      expect(
+        screen.getByTestId('raw-camera-media-canvas').getAttribute('data-media-sequence'),
+      ).toBe(lag === 250 ? '12' : '15');
+      if (lag === 251) {
+        expect(context.strokeRect).not.toHaveBeenCalled();
+      }
+    }
     // Unmatched raw (matchedPresentation: null, 100ms behind -> within old 250ms approx window):
     // draws latestImage15 with static polygon only and ZERO moving overlays!
     context.drawImage.mockClear();
@@ -1134,9 +1165,25 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
     });
     view.rerender(wall());
     expect(update.mock.lastCall?.[0].preview.image).toBe(trackedImage);
+    expect(screen.getByTestId(`wall-people-state-${CAM_1.id}`).textContent).toContain(
+      'Latest analysis',
+    );
     expect(update.mock.lastCall?.[0].preview.frame.sequenceNumber).toBe('11');
     expect(update.mock.lastCall?.[0].preview.frame.imageDataUrl).toBe(
       'data:image/jpeg;base64,TRACKED',
+    );
+    hooks.raw.mockReturnValue({
+      ...raw,
+      trackedPresentation: {
+        image: trackedImage,
+        frame: { ...frame, sequenceNumber: '11' },
+        overlayMetadata: { ...trackedMetadata, zonePolygons: [] },
+      },
+    });
+    view.rerender(wall());
+    expect(update.mock.lastCall?.[0].preview).toBeNull();
+    expect(screen.getByTestId(`wall-source-badge-${CAM_1.id}`).textContent).toContain(
+      'Live · Tracking pending',
     );
     expect(screen.getByTestId('raw-camera-media-canvas').getAttribute('data-media-sequence')).toBe(
       '12',
@@ -1246,5 +1293,153 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
       </QueryClientProvider>,
     );
     expect(latestArgsFor(CAM_1.id)?.startupUplinkReady).toBe(false);
+  });
+
+  it('shows truthful stale-frame, zone-refresh, and AI-recovery status on live grid tiles without blaming AI snapshot or fabricating 1ms lag (EN/VI)', async () => {
+    const rawImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+    const rawFrame = {
+      cameraExternalId: CAM_1.externalId,
+      sessionId: SESSION_A,
+      sequenceNumber: '12',
+      capturedAt: '2026-11-22T16:10:00.000Z',
+      width: 640,
+      height: 480,
+    };
+
+    const renderWall = (siteName: string) => (
+      <QueryClientProvider client={queryClient}>
+        <FourSourceWall
+          apiUrl="http://127.0.0.1:3000"
+          client={client}
+          token="tok"
+          sessionScope="scope-1"
+          credentialId={1}
+          siteId={SITE_ID}
+          siteName={siteName}
+          selectedCameraId={CAM_1.id}
+          onSelectCamera={vi.fn()}
+          cameras={[CAM_1]}
+          enabled
+          showModelObjects={false}
+        />
+      </QueryClientProvider>
+    );
+
+    // 1) STALLED live stream (no fresh frame, errorStatus=null):
+    // must classify as Camera source unavailable (not AI snapshot unavailable) with fresh-frame + auto-retry guidance
+    hooks.raw.mockReturnValue({
+      image: null,
+      frame: null,
+      overlayMetadata: null,
+      overlayCandidates: [],
+      status: 'STALLED',
+      error: 'Camera connection did not supply a fresh video frame.',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    const view = render(renderWall('Stalled'));
+    expect(screen.getByTestId(`wall-failure-kind-${CAM_1.id}`).textContent).toBe(
+      'Camera source unavailable',
+    );
+    expect(screen.getByTestId(`wall-video-viewport-${CAM_1.id}`).textContent).toMatch(
+      /Waiting for a fresh camera image/i,
+    );
+    expect(screen.getByTestId(`wall-video-viewport-${CAM_1.id}`).textContent).toMatch(
+      /Live video will retry automatically/i,
+    );
+
+    await i18n.changeLanguage('vi');
+    expect(screen.getByTestId(`wall-failure-kind-${CAM_1.id}`).textContent).toBe(
+      'Nguồn camera không khả dụng',
+    );
+    expect(screen.getByTestId(`wall-video-viewport-${CAM_1.id}`).textContent).toMatch(
+      /Đang chờ hình ảnh mới từ camera/i,
+    );
+    expect(screen.getByTestId(`wall-video-viewport-${CAM_1.id}`).textContent).toMatch(
+      /tự kết nối lại video/i,
+    );
+    await i18n.changeLanguage('en');
+
+    // 2) STALE_TIME_ALIGNMENT (600ms lag): keeps live video, reports real 600ms lag + automatic catch-up recovery hint
+    const olderMeta = sampleOverlay();
+    const laggedFrame = {
+      ...rawFrame,
+      sequenceNumber: '15',
+      capturedAt: '2026-11-22T16:10:00.600Z',
+    };
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: laggedFrame,
+      overlayMetadata: olderMeta,
+      overlayCandidates: [olderMeta],
+      matchedPresentation: null,
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(renderWall('Lag600'));
+    expect(screen.getByTestId(`wall-people-state-${CAM_1.id}`).textContent).toContain(
+      'AI lag 600ms',
+    );
+    expect(screen.getByTestId(`wall-overlay-recovery-hint-${CAM_1.id}`).textContent).toMatch(
+      /moving boxes resume when AI catches up/i,
+    );
+
+    // 3) PREVIEW_AHEAD_OF_RAW (metadata newer than raw frame): must NOT fabricate "AI lag 1ms"
+    const aheadMeta = sampleOverlay();
+    aheadMeta.sequenceNumber = '18';
+    aheadMeta.capturedAt = '2026-11-22T16:10:00.900Z';
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: rawFrame,
+      overlayMetadata: aheadMeta,
+      overlayCandidates: [aheadMeta],
+      matchedPresentation: null,
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(renderWall('Ahead'));
+    expect(screen.getByTestId(`wall-people-state-${CAM_1.id}`).textContent).not.toMatch(
+      /AI lag 1ms/i,
+    );
+    expect(screen.getByTestId(`wall-people-state-${CAM_1.id}`).textContent).toMatch(
+      /waiting for matching AI overlays/i,
+    );
+    expect(screen.getByTestId(`wall-overlay-recovery-hint-${CAM_1.id}`).textContent).toMatch(
+      /moving boxes resume when AI catches up/i,
+    );
+
+    // 4) STALE_GEOMETRY_REVISION (zones 409): bottom status explains zone settings changed rather than generic awaiting AI
+    vi.mocked(client.getCameraObservationZones).mockRejectedValue(
+      new ApiError('http', 'Conflict', 409),
+    );
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: laggedFrame,
+      overlayMetadata: olderMeta,
+      overlayCandidates: [olderMeta],
+      matchedPresentation: {
+        image: rawImage,
+        frame: rawFrame,
+        overlayMetadata: olderMeta,
+      },
+      hasMatchedPresentation: true,
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    queryClient.clear();
+    view.rerender(renderWall('StaleZones'));
+    await waitFor(() => {
+      expect(screen.getByTestId(`wall-people-state-${CAM_1.id}`).textContent).toMatch(
+        /Zone settings changed/i,
+      );
+    });
+    await i18n.changeLanguage('vi');
+    expect(screen.getByTestId(`wall-people-state-${CAM_1.id}`).textContent).toMatch(
+      /Cấu hình vùng đã thay đổi/i,
+    );
+    await i18n.changeLanguage('en');
   });
 });

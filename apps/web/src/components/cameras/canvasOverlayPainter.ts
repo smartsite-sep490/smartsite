@@ -148,6 +148,7 @@ export function paintModelObjectOverlays(
     context.font = MODEL_OBJECT_TAG_FONT;
     context.textBaseline = 'middle';
 
+    const tags: Array<{ left: number; right: number; top: number }> = [];
     for (const obj of filtered) {
       const isPositivePpe =
         supplementalOnly ||
@@ -176,13 +177,26 @@ export function paintModelObjectOverlays(
       const tagText = `${label} ${Math.round(obj.confidence * 100)}%`;
       context.font = MODEL_OBJECT_TAG_FONT;
       const textWidth = context.measureText(tagText).width;
-      const tagWidth = textWidth + 6;
+      const tagWidth = Math.min(textWidth + 6, options.canvasWidth);
       const tagHeight = 14;
-      const tagTop = Math.max(0, top - tagHeight - 2);
       const tagLeft =
         left + tagWidth <= options.canvasWidth
           ? Math.max(0, left)
           : Math.max(0, options.canvasWidth - tagWidth);
+      // Try nearby rows on both sides of the object without moving its evidence box.
+      const above = top - tagHeight - 2;
+      const below = top + height + 2;
+      const step = tagHeight + 2;
+      const tagTop =
+        [above, below, above - step, below + step, above - 2 * step, below + 2 * step].find(
+          (y) =>
+            y >= 0 &&
+            y + tagHeight <= options.canvasHeight &&
+            !tags.some(
+              (t) => t.right > tagLeft && t.left < tagLeft + tagWidth && Math.abs(t.top - y) < step,
+            ),
+        ) ?? Math.max(0, Math.min(above, options.canvasHeight - tagHeight));
+      tags.push({ left: tagLeft, right: tagLeft + tagWidth, top: tagTop });
 
       context.fillStyle = isPositivePpe
         ? 'rgba(2, 132, 199, 0.85)'

@@ -8,6 +8,7 @@ import { areLiveOverlayDimensionsAligned, parseNonNegativeSequence } from './liv
 export const MAX_RETAINED_DECODED_FRAMES = 16;
 export const MAX_RETAINED_PIXEL_BYTES = 20 * 1024 * 1024;
 export const MAX_MATCHED_PRESENTATION_AGE_MS = 2000;
+export const TRACKED_HOLD_MS = 200;
 // Preserve original pixels for metadata arriving within the existing presentation lifetime.
 export const MAX_RETAINED_FRAME_AGE_MS = MAX_MATCHED_PRESENTATION_AGE_MS;
 export const MAX_FUTURE_CAPTURE_SKEW_MS = 1000;
@@ -292,7 +293,7 @@ export function findNewestExactMatchedPresentation(
       previous?.sessionId === overlay.sessionId &&
       previous.overlayStage === 'TRACKED_ANALYSIS' &&
       previous.matchedAt !== undefined &&
-      options.nowMs - previous.matchedAt < 200 &&
+      options.nowMs - previous.matchedAt < TRACKED_HOLD_MS &&
       overlay.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW'
     )
       continue;

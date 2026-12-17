@@ -149,6 +149,13 @@ describe('useScopedCameraMedia opt-in overlayMetadataVersion=1', () => {
       onOverlayCb?.(makeOverlay('1', new Date(nowMs - 500).toISOString(), SESSION_2));
     });
     expect(result.current.overlayMetadata?.sequenceNumber).toBe('1');
+    // A late packet from the retired stream must not evict the current
+    // candidate or extend its capture deadline, even with a higher sequence.
+    await act(async () => {
+      onOverlayCb?.(makeOverlay('99', new Date(nowMs).toISOString(), SESSION_1));
+    });
+    expect(result.current.overlayCandidates.map((item) => item.sessionId)).toEqual([SESSION_2]);
+    expect(result.current.overlayMetadata?.sessionId).toBe(SESSION_2);
     await act(async () => {
       nowMs += 1500;
       vi.advanceTimersByTime(1500);

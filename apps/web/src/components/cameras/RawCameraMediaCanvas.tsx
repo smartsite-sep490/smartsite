@@ -10,6 +10,10 @@ import {
 } from './canvasOverlayPainter';
 import {
   areLiveOverlayDimensionsAligned,
+  DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
+  DEFAULT_MAX_PREVIEW_AHEAD_MS,
+  parseNonNegativeSequence,
+  zonePolygonsRevisionSignature,
   type AlignedLiveOverlayPayload,
   type LiveOverlayAlignmentReason,
   type ValidatedStaticZoneGeometry,
@@ -20,6 +24,8 @@ import { registerScopedPreviewCanvasCatalog } from './scoped-preview-canvas-cata
 import {
   filterModelObjectDetections,
   filterPreliminaryModelObjects,
+  filterTrackedObjectConflicts,
+  isCompactMask,
   formatModelObjectLabel,
 } from './scopedRealtimePreview';
 
@@ -28,11 +34,155 @@ registerScopedPreviewCanvasCatalog();
 
 const EMPTY_POLYGONS: CameraPreviewFrame['zonePolygons'] = [];
 
+type Person = AlignedLiveOverlayPayload['detections'][number];
+type PersonBox = NonNullable<Person['boundingBox']>;
+type PaintHistory = {
+  scope: string;
+  camera: string;
+  session: string;
+  width: number;
+  height: number;
+  time: number;
+  boxes: Map<number, { observed: PersonBox; painted: PersonBox }>;
+};
+
+// The detector can sample at ~3 Hz. History only informs a new exact match,
+// never extends the time a detection can remain visible on newer video.
+const EDGE_HISTORY_MS = 500;
+
+// A partly visible person may share a silhouette with a seat. Dampen small
+// extent changes while the head and clipped side stay fixed. Bound the error
+// in both pixels and person-relative units, and follow large changes immediately.
+function clippedEdge(current: number, previous: number, extent: number, pixels: number) {
+  const delta = previous - current;
+  if (Math.abs(delta) > extent * 0.25) return current;
+  const limit = Math.min(6 / pixels, extent * 0.05);
+  return current + Math.max(-limit, Math.min(limit, delta * 0.65));
+}
+
+// Display-only deadband. Compare to the last painted edges so slow motion
+// accumulates and catches up. Never carry an absent track or its PPE state.
+function steadyPeople(
+  overlay: AlignedLiveOverlayPayload,
+  width: number,
+  height: number,
+  previous: PaintHistory | null,
+) {
+  const scope = JSON.stringify([
+    overlay.cameraExternalId,
+    overlay.sessionId,
+    width,
+    height,
+    overlay.width,
+    overlay.height,
+    zonePolygonsRevisionSignature(overlay.zonePolygons),
+  ]);
+  const time = Date.parse(overlay.capturedAt);
+  const prior =
+    previous?.scope === scope && time >= previous.time && time - previous.time <= EDGE_HISTORY_MS
+      ? previous.boxes
+      : null;
+  const boxes: PaintHistory['boxes'] = new Map();
+  const detections = overlay.detections.map((person) => {
+    const id = person.trackId;
+    const box = person.boundingBox;
+    if (typeof id !== 'number' || !box) return person;
+    const entry = prior?.get(id);
+    const last = entry?.painted;
+    // Repainting identical input (e.g. locale change) is not a new motion sample.
+    if (
+      entry &&
+      previous?.time === time &&
+      entry.observed.x1 === box.x1 &&
+      entry.observed.x2 === box.x2 &&
+      entry.observed.y1 === box.y1 &&
+      entry.observed.y2 === box.y2
+    ) {
+      boxes.set(id, entry);
+      return { ...person, boundingBox: entry.painted };
+    }
+    const dx = Math.min(2 / width, (box.x2 - box.x1) * 0.02) + Number.EPSILON;
+    const dy = Math.min(2 / height, (box.y2 - box.y1) * 0.02) + Number.EPSILON;
+    if (last) {
+      // A reaching hand can expand one side without moving the opposite edge.
+      const painted = {
+        ...box,
+        x1: Math.abs(last.x1 - box.x1) <= dx ? last.x1 : box.x1,
+        x2: Math.abs(last.x2 - box.x2) <= dx ? last.x2 : box.x2,
+        y1: Math.abs(last.y1 - box.y1) <= dy ? last.y1 : box.y1,
+        y2: Math.abs(last.y2 - box.y2) <= dy ? last.y2 : box.y2,
+      };
+      // A moving person's leading edge can briefly collapse towards the torso.
+      // Limit small width contractions only when the center moves.
+      const shrink = last.x2 - last.x1 - (box.x2 - box.x1);
+      const extent = box.x2 - box.x1;
+      if (shrink > dx && shrink < extent * 0.1) {
+        const correction = Math.min(shrink * 0.6, 4 / width, extent * 0.025);
+        if (box.x1 - last.x1 > dx && box.x2 - last.x2 > -shrink / 2) {
+          painted.x2 = Math.min(1, box.x2 + correction);
+        } else if (last.x2 - box.x2 > dx && last.x1 - box.x1 > -shrink / 2) {
+          painted.x1 = Math.max(0, box.x1 - correction);
+        }
+      }
+      const clippedLeft = Math.max(box.x1, last.x1) * width <= 1;
+      const clippedRight = (1 - Math.min(box.x2, last.x2)) * width <= 1;
+      if (clippedLeft !== clippedRight && Math.abs(box.y1 - last.y1) <= dy) {
+        if (clippedLeft && painted.x2 !== last.x2) {
+          painted.x2 = clippedEdge(box.x2, last.x2, extent, width);
+        }
+        if (clippedRight && painted.x1 !== last.x1) {
+          painted.x1 = clippedEdge(box.x1, last.x1, extent, width);
+        }
+        if (painted.y2 !== last.y2) {
+          painted.y2 = clippedEdge(box.y2, last.y2, box.y2 - box.y1, height);
+        }
+      }
+      boxes.set(id, { observed: box, painted });
+      return { ...person, boundingBox: painted };
+    }
+    boxes.set(id, { observed: box, painted: box });
+    return person;
+  });
+  return {
+    detections,
+    history: {
+      scope,
+      time,
+      boxes,
+      camera: overlay.cameraExternalId,
+      session: overlay.sessionId,
+      width,
+      height,
+    },
+  };
+}
+
 export type RawCameraMediaLineage = Pick<
   CameraMediaFrame,
   'cameraExternalId' | 'sessionId' | 'sequenceNumber' | 'capturedAt'
 > &
   Partial<Pick<CameraMediaFrame, 'width' | 'height'>>;
+
+// The raw image can advance after alignment. Recheck the actual paint timestamps.
+function approximateTimingFailure(
+  frame: RawCameraMediaLineage,
+  overlay: AlignedLiveOverlayPayload,
+): LiveOverlayAlignmentReason | undefined {
+  const lag = Date.parse(frame.capturedAt) - Date.parse(overlay.capturedAt);
+  if (!Number.isFinite(lag) || lag > DEFAULT_MAX_MOVING_OVERLAY_LAG_MS)
+    return 'STALE_TIME_ALIGNMENT';
+  if (lag < -DEFAULT_MAX_PREVIEW_AHEAD_MS) return 'PREVIEW_AHEAD_OF_RAW';
+  const rawSeq = parseNonNegativeSequence(frame.sequenceNumber);
+  const overlaySeq = parseNonNegativeSequence(overlay.sequenceNumber);
+  if (
+    rawSeq === null ||
+    overlaySeq === null ||
+    (lag > 0 && rawSeq <= overlaySeq) ||
+    (lag < 0 && rawSeq >= overlaySeq)
+  )
+    return 'REGRESSING_SEQUENCE';
+  return undefined;
+}
 
 export interface RawCameraMediaCanvasProps {
   image: HTMLImageElement | null;
@@ -85,6 +235,7 @@ export function RawCameraMediaCanvas({
     ? 'vi'
     : 'en';
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const paintHistory = useRef<PaintHistory | null>(null);
 
   const resolvedTargetWidth = image ? image.naturalWidth || width : width;
   const resolvedTargetHeight = image ? image.naturalHeight || height : height;
@@ -92,12 +243,17 @@ export function RawCameraMediaCanvas({
     (frame?.width === undefined || resolvedTargetWidth === frame.width) &&
     (frame?.height === undefined || resolvedTargetHeight === frame.height);
 
+  const timingFailure =
+    frame && alignedOverlay?.syncPrecision === 'APPROXIMATE'
+      ? approximateTimingFailure(frame, alignedOverlay)
+      : undefined;
   const isOverlayRenderable = Boolean(
     image &&
     alignedOverlay &&
     frame?.cameraExternalId &&
     frame.sessionId &&
     frameMatchesBitmap &&
+    !timingFailure &&
     alignedOverlay.cameraExternalId === frame.cameraExternalId &&
     alignedOverlay.sessionId === frame.sessionId &&
     (alignedOverlay.syncPrecision === 'EXACT'
@@ -134,7 +290,7 @@ export function RawCameraMediaCanvas({
       ? 'ALIGNED_EXACT'
       : 'ALIGNED_APPROXIMATE'
     : alignedOverlay
-      ? 'MISMATCH_DIMENSIONS'
+      ? (timingFailure ?? 'MISMATCH_DIMENSIONS')
       : overlayStatus;
 
   const hasMatchingLegacyGeometry = Boolean(
@@ -200,7 +356,7 @@ export function RawCameraMediaCanvas({
       isPreliminaryOverlay && alignedOverlay?.modelObjects
         ? filterPreliminaryModelObjects(
             alignedOverlay.modelObjects,
-            showModelObjects && !isZoneMode,
+            showModelObjects && !isZoneMode && alignedOverlay.syncPrecision === 'EXACT',
             filterClasses,
             isZoneMode ? 'zone' : 'ppe',
           )
@@ -238,12 +394,7 @@ export function RawCameraMediaCanvas({
         if (owners.length !== 1 || !owner) return false;
         if (!item) {
           // Mask is object-only on the current preview wire. Reject whole-face boxes.
-          const b = owner.boundingBox;
-          return (
-            !!b &&
-            y < b.y1 + (b.y2 - b.y1) * 0.5 &&
-            boundingBox.y2 - boundingBox.y1 <= (b.y2 - b.y1) * 0.35
-          );
+          return isCompactMask(boundingBox, owner.boundingBox);
         }
         if (className.startsWith('NO-'))
           return owner.ppeStatus[item] === 'MISSING' && owner.confirmedMissingItems?.includes(item);
@@ -253,6 +404,13 @@ export function RawCameraMediaCanvas({
   }, [alignedOverlay, isZoneMode, isPreliminaryOverlay, frame?.sequenceNumber, frame?.capturedAt]);
   const trackedObjects = useMemo(() => {
     const objects = alignedOverlay?.modelObjects;
+    // Small gear can move off the wearer between adjacent video frames.
+    if (
+      alignedOverlay?.syncPrecision !== 'EXACT' ||
+      frame?.sequenceNumber !== alignedOverlay.sequenceNumber ||
+      frame?.capturedAt !== alignedOverlay.capturedAt
+    )
+      return null;
     if (!showModelObjects || isZoneMode || isPreliminaryOverlay || !objects)
       return (
         matchedObjects && {
@@ -260,15 +418,24 @@ export function RawCameraMediaCanvas({
           detections: matchedObjects.detections.filter((o) => o.className !== 'Mask'),
         }
       );
+    const consistent = filterTrackedObjectConflicts(objects, alignedOverlay.detections);
     return {
-      ...objects,
-      detections: objects.detections.filter(
+      ...consistent,
+      detections: consistent.detections.filter(
         (o) =>
           (o.className !== 'Mask' && o.className !== 'Goggles') ||
           matchedObjects?.detections.includes(o),
       ),
     };
-  }, [showModelObjects, isZoneMode, isPreliminaryOverlay, alignedOverlay, matchedObjects]);
+  }, [
+    showModelObjects,
+    isZoneMode,
+    isPreliminaryOverlay,
+    alignedOverlay,
+    matchedObjects,
+    frame?.sequenceNumber,
+    frame?.capturedAt,
+  ]);
   const confirmedMissingBoxes = useMemo(
     () =>
       matchedObjects
@@ -312,6 +479,36 @@ export function RawCameraMediaCanvas({
     if (!canvas) return;
     const context = canvas.getContext('2d');
     if (!context) return;
+    const steady =
+      isOverlayRenderable &&
+      alignedOverlay?.mode === 'ppe' &&
+      alignedOverlay.syncPrecision === 'EXACT' &&
+      alignedOverlay.overlayStage === 'TRACKED_ANALYSIS'
+        ? steadyPeople(
+            alignedOverlay,
+            resolvedTargetWidth,
+            resolvedTargetHeight,
+            paintHistory.current,
+          )
+        : null;
+    // Raw video can outpace inference. Keep only the last edge positions,
+    // never the labels or a drawable detection, across a short raw-only gap.
+    const prior = paintHistory.current;
+    const gap = frame && prior ? Date.parse(frame.capturedAt) - prior.time : NaN;
+    const keepEdges =
+      !alignedOverlay &&
+      image &&
+      frame &&
+      frameMatchesBitmap &&
+      observationMode === 'ppe' &&
+      prior &&
+      prior.camera === frame.cameraExternalId &&
+      prior.session === frame.sessionId &&
+      prior.width === resolvedTargetWidth &&
+      prior.height === resolvedTargetHeight &&
+      gap >= 0 &&
+      gap <= EDGE_HISTORY_MS;
+    paintHistory.current = steady?.history ?? (keepEdges ? prior : null);
 
     if (image) {
       const targetWidth = image.naturalWidth || width;
@@ -349,12 +546,17 @@ export function RawCameraMediaCanvas({
                 locale: language,
               });
             } else {
-              paintDetectionOverlays(context, alignedOverlay.detections, 'ppe', {
-                compactTrack,
-                canvasWidth: targetWidth,
-                canvasHeight: targetHeight,
-                locale: language,
-              });
+              paintDetectionOverlays(
+                context,
+                steady?.detections ?? alignedOverlay.detections,
+                'ppe',
+                {
+                  compactTrack,
+                  canvasWidth: targetWidth,
+                  canvasHeight: targetHeight,
+                  locale: language,
+                },
+              );
               if (confirmedMissingBoxes)
                 paintModelObjectOverlays(context, confirmedMissingBoxes, {
                   canvasWidth: targetWidth,
@@ -383,6 +585,10 @@ export function RawCameraMediaCanvas({
   }, [
     image,
     compactTrack,
+    frame,
+    frameMatchesBitmap,
+    resolvedTargetWidth,
+    resolvedTargetHeight,
     width,
     height,
     validatedPolygons,
