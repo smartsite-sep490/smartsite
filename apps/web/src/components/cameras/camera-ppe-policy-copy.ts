@@ -56,6 +56,7 @@ const en = {
   error: 'Could not load the PPE policy.',
   draftPreservedHint: 'Your unsaved PPE changes are still kept.',
   retry: 'Retry',
+  retrying: 'Retrying…',
   retrySave: 'Retry save',
   failed:
     'Could not save the PPE policy. Your unsaved changes are kept — click Retry save or refresh the configuration.',
@@ -237,6 +238,7 @@ const vi: Record<keyof typeof en, string> = {
   error: 'Không tải được chính sách PPE.',
   draftPreservedHint: 'Các thay đổi PPE chưa lưu vẫn được giữ nguyên.',
   retry: 'Thử lại',
+  retrying: 'Đang thử lại…',
   retrySave: 'Thử lưu lại',
   failed:
     'Không lưu được chính sách PPE. Các thay đổi chưa lưu vẫn được giữ nguyên — hãy bấm Thử lưu lại hoặc tải lại cấu hình.',

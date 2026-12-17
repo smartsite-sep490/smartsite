@@ -2006,4 +2006,128 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
     });
     await waitFor(() => expect(onSaveSuccess).toHaveBeenCalledTimes(1));
   });
+
+  it('tracks region-create PPE policy drafts as dirty, reports saving while checking timeout status, and locks the savedPolicy retry button while refetching (EN/VI)', async () => {
+    await i18n.changeLanguage('en');
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onDraftStateChange = vi.fn();
+    const deferredPolicyRetry: { resolve: (() => void) | null } = { resolve: null };
+    const deferredCheck: { resolve: (() => void) | null } = { resolve: null };
+    const frozenV1 = makeFrozenReference(1, 1);
+
+    const savedV1Policy = {
+      cameraId: CAMERA_ID,
+      regionId: null,
+      configurationVersion: 1,
+      savedRevision: 1,
+      policy: { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+    };
+
+    const readSavedPpePolicy = vi
+      .fn()
+      // 1st call succeeds on initial drawer open
+      .mockResolvedValueOnce(savedV1Policy)
+      // 2nd call (during handleCheckTimeoutSavedStatus) fails transiently with 503
+      .mockRejectedValueOnce(new ApiError('http', 'PPE policy temporarily unavailable', 503))
+      // 3rd call (manual Retry button in savedPolicy alert) stays pending until resolved
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            deferredPolicyRetry.resolve = () => resolve(savedV1Policy);
+          }),
+      );
+
+    const getCamera = vi
+      .fn()
+      // Preflight for 1st save
+      .mockResolvedValueOnce(makeCamera(1))
+      // In-flight check saved status after timeout
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            deferredCheck.resolve = () => resolve(makeCamera(1));
+          }),
+      );
+
+    const createPolicyReferenceRegion = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('timeout', 'Request timed out'));
+
+    const mockClient = {
+      getCamera,
+      readSavedPpePolicy,
+      createPolicyReferenceRegion,
+    } as unknown as SmartSiteManagementClient;
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ZonePpeCameraRegionDrawer
+          apiUrl={API_URL}
+          client={mockClient}
+          token="token-mgr"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          internalNonce={1}
+          siteId={SITE_ID}
+          selectedCamera={makeCamera(1)}
+          selectedZone={ZONE_1}
+          frozenReference={frozenV1}
+          candidateReference={null}
+          lastSavedDraft={null}
+          onRequestFreshReference={vi.fn()}
+          onAcceptCandidateReference={vi.fn()}
+          onCancelCandidateReview={vi.fn()}
+          onScopeRevoked={vi.fn()}
+          onSaveSuccess={vi.fn()}
+          onDraftStateChange={onDraftStateChange}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    // 1) Choosing a PPE policy mode BEFORE drawing any points marks the drawer dirty
+    const policyMode = (await screen.findByLabelText('Policy mode')) as HTMLSelectElement;
+    expect(onDraftStateChange).toHaveBeenLastCalledWith({ dirty: false, saving: false });
+    fireEvent.change(policyMode, { target: { value: 'INHERIT' } });
+    await waitFor(() =>
+      expect(onDraftStateChange).toHaveBeenLastCalledWith({ dirty: true, saving: false }),
+    );
+
+    // 2) Trigger save timeout, then click Check saved status -> onDraftStateChange reports saving: true while check is in flight
+    addFourPolygonPoints();
+    await confirmAndSave();
+    const checkSavedBtn = await screen.findByTestId('polygon-timeout-check-saved');
+    fireEvent.click(checkSavedBtn);
+
+    await waitFor(() =>
+      expect(onDraftStateChange).toHaveBeenLastCalledWith({ dirty: true, saving: true }),
+    );
+
+    // 3) Check finishes getCamera, then savedPolicy.refetch fails with 503 -> Retry button locks & shows Retrying... while refetching (EN/VI)
+    deferredCheck.resolve?.();
+    const retryPolicyBtn = (await screen.findByRole('button', {
+      name: 'Retry',
+    })) as HTMLButtonElement;
+    await waitFor(() =>
+      expect(onDraftStateChange).toHaveBeenLastCalledWith({ dirty: true, saving: false }),
+    );
+
+    fireEvent.click(retryPolicyBtn);
+    await waitFor(() => {
+      expect(retryPolicyBtn.disabled).toBe(true);
+      expect(retryPolicyBtn.getAttribute('aria-busy')).toBe('true');
+      expect(retryPolicyBtn.textContent).toMatch(/Retrying/i);
+    });
+    fireEvent.click(retryPolicyBtn);
+    expect(readSavedPpePolicy).toHaveBeenCalledTimes(3);
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => expect(retryPolicyBtn.textContent).toMatch(/Đang thử lại/i));
+    await i18n.changeLanguage('en');
+
+    deferredPolicyRetry.resolve?.();
+    const restoredPolicyMode = (await screen.findByLabelText('Policy mode')) as HTMLSelectElement;
+    expect(restoredPolicyMode.value).toBe('INHERIT');
+    expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+  });
 });

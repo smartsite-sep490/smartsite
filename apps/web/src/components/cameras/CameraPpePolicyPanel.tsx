@@ -1036,6 +1036,10 @@ function PolicyEditor({
         }
         return;
       }
+      const errorStatus = readHttpStatus(error);
+      if (errorStatus === 400 || errorStatus === 422) {
+        setAttempt(undefined);
+      }
       queueSaveErrorFocus('mutation');
     },
   });
@@ -1102,6 +1106,8 @@ function PolicyEditor({
   const failed =
     activeDenialStatus === null &&
     (camera.isError || regions.isError || Boolean(regionId && selectedRegionQuery?.isError));
+  const isRetryingPolicies =
+    camera.isFetching || regions.isFetching || Boolean(regionId && selectedRegionQuery?.isFetching);
   const ready = Boolean(activeDenialStatus === null && saved && regions.data);
 
   const cameraPolicyParsed = parseSavedCameraPolicy(camera.data);
@@ -1384,10 +1390,15 @@ function PolicyEditor({
           </span>
           <button
             type="button"
+            disabled={isRetryingPolicies}
+            aria-busy={isRetryingPolicies || undefined}
             className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
-            onClick={() => void cache.invalidateQueries({ queryKey: key })}
+            onClick={() => {
+              if (isRetryingPolicies) return;
+              void cache.invalidateQueries({ queryKey: key });
+            }}
           >
-            {t('cameraPpe.retry')}
+            {t(isRetryingPolicies ? 'cameraPpe.retrying' : 'cameraPpe.retry')}
           </button>
         </div>
       ) : !ready ? (

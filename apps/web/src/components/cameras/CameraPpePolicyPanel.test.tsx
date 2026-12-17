@@ -1404,4 +1404,136 @@ describe('CameraPpePolicyPanel save error focus and keyboard accessibility', () 
     expect(saveBar.className).not.toContain('sticky');
     expect(saveBar.className).not.toContain('bottom-0');
   });
+
+  it('clears latched attempt on definitive 400 validation failure so subsequent version changes surface review alert, and locks fetch Retry button while reloading (EN/VI)', async () => {
+    await i18n.changeLanguage('en');
+    let revision = 4;
+    let shouldFailFetch = false;
+    const deferredFetchRetry: { resolve: (() => void) | null } = { resolve: null };
+
+    const readSavedPpePolicy = vi.fn().mockImplementation(async () => {
+      if (shouldFailFetch) {
+        shouldFailFetch = false;
+        throw new ApiError('http', 'Policy read unavailable', 503);
+      }
+      if (deferredFetchRetry.resolve === null && revision === 5) {
+        return new Promise((resolve) => {
+          deferredFetchRetry.resolve = () =>
+            resolve({
+              cameraId: FOCUS_CAMERA_ID,
+              regionId: null,
+              configurationVersion: revision,
+              savedRevision: revision,
+              policy: { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+            });
+        });
+      }
+      return {
+        cameraId: FOCUS_CAMERA_ID,
+        regionId: null,
+        configurationVersion: revision,
+        savedRevision: revision,
+        policy: { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+      };
+    });
+
+    const updateCameraPpePolicy = vi
+      .fn()
+      // 1st attempt: transient 503 -> latches attempt (v4, cmd-1)
+      .mockRejectedValueOnce(new ApiError('http', 'Service unavailable', 503))
+      // 2nd attempt (retry): definitive 400 validation rejection -> MUST clear attempt!
+      .mockRejectedValueOnce(new ApiError('http', 'Invalid PPE payload', 400))
+      // 3rd attempt (after v5 review): succeeds with fresh commandId & expectedConfigurationVersion 5
+      .mockImplementationOnce(async (_tok, _site, _cam, cmd) => ({
+        cameraId: FOCUS_CAMERA_ID,
+        commandId: cmd.commandId,
+        configurationVersion: 6,
+        viewRevision: 1,
+        bundleSha256: 'f'.repeat(64),
+        replayed: false,
+      }));
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const setupKey = ['ppe-retry-400-and-fetch-lock'];
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CameraPpePolicyPanel
+          cameraId={FOCUS_CAMERA_ID}
+          canWrite
+          defaultOpen
+          embeddedInTab
+          context={{
+            client: {
+              readSavedPpePolicy,
+              listRegions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+              initializePpePolicy: vi.fn(),
+              updateCameraPpePolicy,
+              updateRegionPpePolicy: vi.fn(),
+              activateRegionWithPpePolicy: vi.fn(),
+            },
+            token: 'test-token',
+            siteId: FOCUS_SITE_ID,
+            setupKey,
+            onUnauthorized: vi.fn(),
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    const vest = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Safety vest' });
+    fireEvent.click(vest);
+    const saveBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Save PPE policy' });
+
+    // 1) Initial save fails 503 -> Retry save replays exact commandId -> backend returns definitive 400
+    fireEvent.click(saveBtn);
+    const retrySaveBtn = await screen.findByTestId('camera-ppe-save-error-retry');
+    fireEvent.click(retrySaveBtn);
+    await waitFor(() => expect(updateCameraPpePolicy).toHaveBeenCalledTimes(2));
+    expect(updateCameraPpePolicy.mock.calls[1]?.[3]).toEqual(
+      updateCameraPpePolicy.mock.calls[0]?.[3],
+    );
+    await waitFor(() => expect(screen.queryByTestId('camera-ppe-save-error-retry')).toBeNull());
+
+    // 2) Background policy refetch fails 503, then user clicks Retry -> button disables with Retrying... (EN/VI) while pending
+    shouldFailFetch = true;
+    await queryClient.invalidateQueries({ queryKey: setupKey });
+    const fetchRetryBtn = (await screen.findByRole('button', {
+      name: 'Retry',
+    })) as HTMLButtonElement;
+    expect(fetchRetryBtn.closest('[role="alert"]')?.textContent).toMatch(
+      /unsaved PPE changes are still kept/i,
+    );
+
+    revision = 5;
+    fireEvent.click(fetchRetryBtn);
+    await waitFor(() => {
+      expect(fetchRetryBtn.disabled).toBe(true);
+      expect(fetchRetryBtn.getAttribute('aria-busy')).toBe('true');
+      expect(fetchRetryBtn.textContent).toMatch(/Retrying/i);
+    });
+    await i18n.changeLanguage('vi');
+    await waitFor(() => expect(fetchRetryBtn.textContent).toMatch(/Đang thử lại/i));
+    await i18n.changeLanguage('en');
+
+    // Resolve retry with v5 -> because 400 cleared the stale v4 attempt, version review alert MUST appear!
+    deferredFetchRetry.resolve?.();
+    const keepV5Btn = await screen.findByRole('button', { name: 'Keep draft against version 5' });
+    expect(screen.getByTestId('camera-ppe-review-alert')).toBeTruthy();
+
+    // After accepting review on v5, saving sends a NEW commandId with expectedConfigurationVersion: 5
+    fireEvent.click(keepV5Btn);
+    const saveAfterReviewBtn = await screen.findByRole<HTMLButtonElement>('button', {
+      name: 'Save PPE policy',
+    });
+    await waitFor(() => expect(saveAfterReviewBtn.disabled).toBe(false));
+    fireEvent.click(saveAfterReviewBtn);
+    await waitFor(() => expect(updateCameraPpePolicy).toHaveBeenCalledTimes(3));
+    expect(updateCameraPpePolicy.mock.calls[2]?.[3]).toMatchObject({
+      expectedConfigurationVersion: 5,
+    });
+    expect(updateCameraPpePolicy.mock.calls[2]?.[3].commandId).not.toBe(
+      updateCameraPpePolicy.mock.calls[0]?.[3].commandId,
+    );
+  });
 });

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { parseRegionPpePolicy } from '@smartsite/contracts/camera-ppe-policy';
+import { CAMERA_BUTTON_STYLES } from '../cameras/camera-dialog-styles';
 import { EffectivePpePreviewBox } from '../cameras/CameraPpeOverview';
 import { PolicyFields } from '../cameras/CameraPpePolicyPanel';
 import {
@@ -633,12 +634,17 @@ function ZonePpeCameraRegionDrawerContent(
   };
 
   const { width, height, imageDataUrl } = frozenReference.frame;
+  const hasPolicyDraft = Boolean(!editingRegion && usesV2 && policyDraft.mode !== '');
   const isDirty =
-    currentDraftKey !== JSON.stringify(initialPoints) && currentDraftKey !== lastSavedDraft;
+    (currentDraftKey !== JSON.stringify(initialPoints) && currentDraftKey !== lastSavedDraft) ||
+    hasPolicyDraft;
   useEffect(() => {
     onDraftStateChangeRef.current = onDraftStateChange;
-    onDraftStateChange?.({ dirty: isDirty, saving: createRegionMutation.isPending });
-  }, [isDirty, createRegionMutation.isPending, onDraftStateChange]);
+    onDraftStateChange?.({
+      dirty: isDirty,
+      saving: createRegionMutation.isPending || checkingSave,
+    });
+  }, [isDirty, createRegionMutation.isPending, checkingSave, onDraftStateChange]);
   const canvasFrame = useMemo(
     () => ({ width, height, imageDataUrl }),
     [height, imageDataUrl, width],
@@ -1009,10 +1015,22 @@ function ZonePpeCameraRegionDrawerContent(
             )}
             {!editingRegion &&
               (savedPolicy.isError ? (
-                <div role="alert">
-                  {t('cameraPpe.error')}{' '}
-                  <button type="button" onClick={() => void savedPolicy.refetch()}>
-                    {t('cameraPpe.retry')}
+                <div
+                  role="alert"
+                  className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-900 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>{t('cameraPpe.error')}</span>
+                  <button
+                    type="button"
+                    disabled={savedPolicy.isFetching}
+                    aria-busy={savedPolicy.isFetching || undefined}
+                    className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-8`}
+                    onClick={() => {
+                      if (savedPolicy.isFetching) return;
+                      void savedPolicy.refetch();
+                    }}
+                  >
+                    {t(savedPolicy.isFetching ? 'cameraPpe.retrying' : 'cameraPpe.retry')}
                   </button>
                 </div>
               ) : savedPolicy.isPending ? (
