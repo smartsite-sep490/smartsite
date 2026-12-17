@@ -1454,3 +1454,53 @@ test('sweep renews due owners only, with no viewer and no starts after shutdown'
   t.mock.timers.tick(60000);
   assert.deepEqual(calls, ['renew due', 'probe healthy']);
 });
+
+test('slow renewal survives unchanged discovery but loses authority permanently on scope change', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let origin = 'edge';
+  let current: (() => boolean) | undefined;
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let renewals = 0;
+  let probes = 0;
+  const service = new CameraPhysicalRecoveryService({
+    backgroundRecoveryEnabled: () => true,
+    backgroundRecoveryTargetsWithOrigin: async () => [
+      { cameraId: 'A', siteId: 'site', origin, renewalDue: true },
+    ],
+    renewPhysicalLease: async (_site: string, _id: string, guard: () => boolean) => {
+      if (++renewals > 1) return true;
+      current = guard;
+      await wait;
+      return false;
+    },
+    physicalRuntimeCandidate: async () => {
+      probes++;
+      return null;
+    },
+  } as unknown as CameraSourceService);
+  const tick = async () => {
+    t.mock.timers.tick(30000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  service.onApplicationBootstrap();
+  try {
+    await tick();
+    await tick();
+    assert.equal(renewals, 1);
+    assert.equal(current?.(), true);
+    origin = 'other';
+    await tick();
+    assert.equal(current?.(), false);
+    origin = 'edge';
+    await tick();
+    assert.equal(current?.(), false);
+  } finally {
+    release();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await service.onModuleDestroy();
+  }
+  assert.equal(probes, 0);
+});

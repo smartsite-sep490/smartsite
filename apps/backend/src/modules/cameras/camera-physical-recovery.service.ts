@@ -19,6 +19,7 @@ export class CameraPhysicalRecoveryService implements OnApplicationBootstrap, On
   private pending: Targets[] = [];
   private readonly running = new Map<string, Promise<void>>();
   private revision = 0;
+  private readonly renewing = new Set<Targets[number]>();
   private stopping = false;
   constructor(private readonly sources: CameraSourceService) {
     this.recovery = new PhysicalRuntimeRecovery(
@@ -70,6 +71,7 @@ export class CameraPhysicalRecoveryService implements OnApplicationBootstrap, On
       this.sweep = this.runSweep()
         .catch(() => {
           this.revision++;
+          this.renewing.clear();
           this.pending = [];
           this.recovery.retainScope([]);
           this.logger.warn({ event: 'PHYSICAL_RECOVERY_DISCOVERY_UNAVAILABLE' });
@@ -87,6 +89,22 @@ export class CameraPhysicalRecoveryService implements OnApplicationBootstrap, On
     if (this.stopping) return;
     this.revision++;
     this.pending = [];
+    // A slow preflight may span several sweeps. Only continuous ownership
+    // may finish it. Removing this specific object cancels it even if a
+    // later discovery restores the same site/camera/host combination.
+    for (const active of this.renewing) {
+      if (
+        !targets.some(
+          (item) =>
+            item.renewalDue &&
+            item.siteId === active.siteId &&
+            item.cameraId === active.cameraId &&
+            item.origin === active.origin,
+        )
+      ) {
+        this.renewing.delete(active);
+      }
+    }
     this.recovery.retainScope(targets);
     // Bounded concurrency keeps an unavailable host from blocking unrelated sites.
     // The host gate admits one restart at a time. A fixed DB order lets two
@@ -123,12 +141,13 @@ export class CameraPhysicalRecoveryService implements OnApplicationBootstrap, On
       if (this.stopping || revision !== this.revision || !this.sources.backgroundRecoveryEnabled())
         return;
       if (target.renewalDue) {
+        this.renewing.add(target);
         try {
           if (
             await this.sources.renewPhysicalLease(
               target.siteId,
               target.cameraId,
-              () => !this.stopping && revision === this.revision,
+              () => !this.stopping && this.renewing.has(target),
             )
           ) {
             this.logger.log({ event: 'PHYSICAL_LEASE_RENEWED', cameraId: target.cameraId });
@@ -140,7 +159,15 @@ export class CameraPhysicalRecoveryService implements OnApplicationBootstrap, On
             cameraId: target.cameraId,
           });
           continue;
+        } finally {
+          this.renewing.delete(target);
         }
+        if (
+          this.stopping ||
+          revision !== this.revision ||
+          !this.sources.backgroundRecoveryEnabled()
+        )
+          return;
       }
       await this.recovery.progress(target.siteId, target.cameraId, 'background');
     }
