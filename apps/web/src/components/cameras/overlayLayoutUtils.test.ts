@@ -464,6 +464,36 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(result.filter((item) => item.badge)).toHaveLength(3);
   });
 
+  it('keeps a clipped third track visible beside a pair with both vertical slots blocked', () => {
+    const result = computeOverlayLabels(
+      (
+        [
+          [1, 334, 153, 353, 219],
+          [3, 315, 149, 333, 217],
+          [7, 394, 173, 426, 248],
+          [8, 428, 172, 457, 243],
+          [9, 525, 200, 553, 291],
+          [10, 325, 142, 340, 191],
+        ] as const
+      ).map(([trackId, left, top, right, bottom]) =>
+        createMockDetection({
+          trackId,
+          boundingBox: { x1: left / 640, y1: top / 480, x2: right / 640, y2: bottom / 480 },
+        }),
+      ),
+      'ppe',
+      { canvasWidth: 640, canvasHeight: 480, measureTextWidth: () => 97 },
+    );
+    expect(result.every((person) => person.badge)).toBe(true);
+    for (const person of result) {
+      for (const other of result) {
+        expect(doRectanglesIntersect(person.badge!.rect, other.boxPx)).toBe(false);
+        if (person !== other)
+          expect(doRectanglesIntersect(person.badge!.rect, other.badge!.rect)).toBe(false);
+      }
+    }
+  });
+
   it('staggers adjacent persons and enforces strict rectangle nonintersection across all placed badges', () => {
     const det1 = createMockDetection({
       trackId: 1,

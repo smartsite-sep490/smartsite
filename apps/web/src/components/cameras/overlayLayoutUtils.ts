@@ -542,6 +542,10 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
           botOutY + offset + badgeHeight <= canvasHeight - margin,
         ),
         ...sideSlots,
+        // A partly occluded shoulder may have a neighbour on either side.
+        // Keep the fallback within one badge height of its own box.
+        makeSlot('left-outside', boxPx.left - badgeW - badgeHeight, boxPx.top, true),
+        makeSlot('right-outside', boxPx.right + badgeHeight, boxPx.top, true),
       ];
       if (people.length > 1) return outside;
       return topOutY < margin ? [...inside, ...outside] : [...outside, ...inside];
