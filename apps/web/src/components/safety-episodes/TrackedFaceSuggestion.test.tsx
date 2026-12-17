@@ -403,8 +403,8 @@ describe('FrameInboxCards & FrameInboxSubjectRow — cached faceSuggestions in c
   });
 });
 
-describe('PpeInboxBellPreview — cached faceSuggestions visible in collapsed notification bell rows', () => {
-  it('renders cached worker suggestion directly in bell preview rows without inference or sub-12px text', async () => {
+describe('PpeInboxBellPreview — verified names in collapsed notification bell rows', () => {
+  it('limits bell names to verified cases and keeps unverified previews anonymous in EN/VI', async () => {
     const frameWithSuggestion = makeTrackedFrameItem('tracked:bell-frame-1', [
       makeCaseEntry(EPISODE_1, ALERT_1, EVENT_1, [SUGGESTED_MF05]),
     ]);
@@ -452,9 +452,7 @@ describe('PpeInboxBellPreview — cached faceSuggestions visible in collapsed no
     const rows = screen.getAllByTestId('notification-bell-ppe-frame');
     expect(rows).toHaveLength(3);
     const bellBadge = within(rows[0]!).getByTestId('bell-frame-face-suggestions');
-    expect(bellBadge.textContent).toContain('Suggested identity');
-    expect(bellBadge.textContent).toContain('Nguyen Van Minh');
-    expect(bellBadge.textContent).toContain('W-042');
+    expect(rows[0]!.innerHTML).not.toMatch(/Nguyen Van Minh|W-042/);
     expect(bellBadge.textContent).toContain('Unverified');
     expect(within(rows[1]!).queryByTestId('bell-frame-face-suggestions')).toBeNull();
     const confirmedBadge = within(rows[2]!).getByTestId('bell-frame-face-suggestions-confirmed');
@@ -466,9 +464,8 @@ describe('PpeInboxBellPreview — cached faceSuggestions visible in collapsed no
     await act(async () => {
       await i18n.changeLanguage('vi');
     });
-    expect(within(rows[0]!).getByTestId('bell-frame-face-suggestions').textContent).toContain(
-      'Gợi ý danh tính',
-    );
+    expect(bellBadge.textContent).toContain('Chưa xác minh');
+    expect(rows[0]!.innerHTML).not.toMatch(/Nguyen Van Minh|W-042/);
     expect(confirmedBadge.textContent).toContain('Đã xác minh thủ công');
   });
 });

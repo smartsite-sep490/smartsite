@@ -104,6 +104,7 @@ export interface FrameCachedFaceSuggestionsSummaryProps {
   >;
   siteId: string;
   testId: string;
+  hideUnverifiedNames?: boolean;
 }
 
 const MAX_COLLAPSED_WORKERS = 2;
@@ -116,6 +117,7 @@ export function FrameCachedFaceSuggestionsSummary({
   cases,
   siteId,
   testId,
+  hideUnverifiedNames = false,
 }: FrameCachedFaceSuggestionsSummaryProps) {
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const confirmed = new Map<
@@ -165,7 +167,12 @@ export function FrameCachedFaceSuggestionsSummary({
           )}
         </div>
       )}
-      {visible.length > 0 && (
+      {visible.length > 0 && hideUnverifiedNames && (
+        <span data-testid={testId} className="mt-1 inline-block text-xs font-medium text-amber-900">
+          {tSafety('trackedFaceSuggestion.unverifiedShort')}
+        </span>
+      )}
+      {visible.length > 0 && !hideUnverifiedNames && (
         <div
           data-testid={testId}
           title={tSafety('trackedFaceSuggestion.unverifiedDisclaimer')}

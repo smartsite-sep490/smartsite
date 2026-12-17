@@ -179,6 +179,7 @@ export function PpeInboxBellPreview({
                       <FrameCachedFaceSuggestionsSummary
                         cases={cases}
                         siteId={siteId}
+                        hideUnverifiedNames
                         testId="bell-frame-face-suggestions"
                       />
                     </div>
