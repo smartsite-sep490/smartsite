@@ -593,20 +593,18 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
     ): PlacedBadge | null => {
       const candidates = generateSlots(badgeW);
       const previous = det.trackId == null ? undefined : options.previousOffsets?.get(det.trackId);
-      if (people.length > 1 && previous?.width === badgeW) {
-        // Prefer the last nearby slot only. Never replay a badge or bypass collision checks.
-        const nearest = candidates.findIndex(
-          ({ rect, valid }) =>
-            valid &&
-            Math.abs(rect.left - boxPx.left - previous.x) <= margin &&
-            Math.abs(rect.top - boxPx.top - previous.y) <= margin,
-        );
-        if (nearest > 0) {
-          reordered = true;
-          candidates.unshift(...candidates.splice(nearest, 1));
-        }
-      }
+      // Prefer a valid nearby corner even if the box changes size. Check all
+      // obstacles first. A blocked old slot must not force a jump across the box.
+      const remember = people.length > 1 && previous?.width === badgeW;
+      let chosen: CandidateSlot | undefined;
+      let closest = badgeHeight ** 2;
+
       for (const cand of candidates) {
+        const distance = remember
+          ? (cand.rect.left - boxPx.left - previous.x) ** 2 +
+            (cand.rect.top - boxPx.top - previous.y) ** 2
+          : Infinity;
+        if (chosen && distance >= closest) continue;
         if (!cand.valid || !isStrictlyInFrame(cand.rect)) continue;
         // Include the badge and box strokes in the clearance, even for unplaced tracks.
         const { left, top, width, height } = cand.rect;
@@ -614,10 +612,13 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
         if (people.length > 1 && people.some((other) => doRectanglesIntersect(padded, other.boxPx)))
           continue;
         if (!occupiedRects.some((r) => doRectanglesIntersect(padded, r))) {
-          return { text, isShort, rect: cand.rect, slot: cand.slot };
+          if (chosen) reordered = true;
+          chosen = cand;
+          if (!remember || distance === 0) break;
+          closest = Math.min(closest, distance);
         }
       }
-      return null;
+      return chosen ? { text, isShort, rect: chosen.rect, slot: chosen.slot } : null;
     };
 
     // For a tall, partly hidden track, reserve a short clear path from

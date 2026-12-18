@@ -316,6 +316,23 @@ describe('overlayLayoutUtils - Label formatting and neutral semantics', () => {
 describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', () => {
   const dummyMeasure = (text: string): number => text.length * 8;
 
+  it('prefers a nearby safe bottom corner after the box grows by more than the margin', () => {
+    const subject = createMockDetection();
+    const neighbour = createMockDetection({
+      trackId: 2,
+      boundingBox: { x1: 0.65, x2: 0.85, y1: 0.2, y2: 0.6 },
+    });
+    // The box used to be 120 by 152 px, now 128 by 160 px.
+    const [target] = computeOverlayLabels([subject, neighbour], 'ppe', {
+      canvasWidth: 640,
+      canvasHeight: 400,
+      measureTextWidth: dummyMeasure,
+      compactTrack: true,
+      previousOffsets: new Map([[1, { x: 92, y: 156, width: 28 }]]),
+    });
+    expect(target?.badge?.slot).toBe('bottom-right-outside');
+  });
+
   it('keeps the previous clear corner when a neighbour moves away but yields when blocked', () => {
     const target = createMockDetection();
     const neighbour = (y1: number) =>
