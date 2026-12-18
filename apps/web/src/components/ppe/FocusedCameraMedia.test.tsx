@@ -117,6 +117,20 @@ it('requires sustained vest evidence, bridges brief gaps and clears on missing o
   expect(updateSeen(held, packet(550, 'MISSING'), 550)).toEqual({});
   expect(updateSeen(held, packet(550, 'UNKNOWN', 2), 550)).toEqual({});
   expect(updateSeen(held, packet(1550, 'UNKNOWN'), 1550)).toEqual({});
+
+  const moving = (at: number, x1: number) => {
+    const next = packet(at, 'UNKNOWN');
+    next.detections[0]!.boundingBox = {
+      ...next.detections[0]!.boundingBox,
+      x1,
+      x2: x1 + 0.3,
+    };
+    return next;
+  };
+  const step = updateSeen(held, moving(600, 0.3), 600);
+  const moved = updateSeen(step, moving(800, 0.5), 800);
+  expect(moved['1/SAFETY_VEST']?.confirmed).toBe(true);
+  expect(updateSeen(moved, moving(1550, 0.5), 1550)).toEqual({});
 });
 
 it('keeps a confirmed missing item when another packet arrives before paint, then expires it', () => {
@@ -149,7 +163,7 @@ it('keeps a confirmed missing item when another packet arrives before paint, the
   }
 });
 
-it.each(['region', 'width', 'height'] as const)(
+it.each(['region', 'width', 'height', 'position'] as const)(
   'clears PPE for a reused track on a change of %s before repaint',
   (change) => {
     vi.useFakeTimers();
@@ -167,10 +181,15 @@ it.each(['region', 'width', 'height'] as const)(
         capturedAt: new Date().toISOString(),
         ...(change === 'region'
           ? { zonePolygons: [{ ...ZONE_POLYGONS[0]!, geometryVersion: 2 }] }
-          : { [change]: packet[change] / 2 }),
+          : change === 'position'
+            ? {}
+            : { [change]: packet[change] / 2 }),
         detections: [
           {
             ...packet.detections[0]!,
+            ...(change === 'position'
+              ? { boundingBox: { ...packet.detections[0]!.boundingBox, x1: 0.6, x2: 0.9 } }
+              : {}),
             confirmedMissingItems: [],
             ppeStatus: { HARD_HAT: 'UNKNOWN' as const, SAFETY_VEST: 'UNKNOWN' as const },
           },

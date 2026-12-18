@@ -4,7 +4,7 @@ import { PPE_ITEMS, type PpeItem } from '@smartsite/contracts/ppe-items';
 import type { CameraPresentationOverlay } from '../cameras/matchedCameraPresentation';
 import { formatItemName } from '../cameras/overlayLayoutUtils';
 import { zonePolygonsRevisionSignature } from '../cameras/liveOverlayAlignment';
-import { updateSeen, type Seen } from './recentPpeState';
+import { recentForPerson, updateSeen, type Seen } from './recentPpeState';
 
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
@@ -37,6 +37,7 @@ export function RecentPpe({ packet }: { packet: CameraPresentationOverlay }) {
 
 function ScopedRecentPpe({ packet }: { packet: CameraPresentationOverlay }) {
   const { t, i18n } = useTranslation(SAFETY_NAMESPACE);
+  const at = Date.parse(packet.capturedAt);
   const vi = i18n.language.startsWith('vi');
   const [seen, setSeen] = useState<Seen>({});
   const accumulated = useRef<Seen>({});
@@ -77,7 +78,7 @@ function ScopedRecentPpe({ packet }: { packet: CameraPresentationOverlay }) {
         if (person.trackId == null) return null;
         const names = (missing: boolean) =>
           PPE_ITEMS.filter((item: PpeItem) => {
-            const state = seen[person.trackId + '/' + item];
+            const state = recentForPerson(seen, person, item, at);
             return (
               (missing
                 ? person.confirmedMissingItems?.includes(item) || state?.missing
@@ -93,7 +94,7 @@ function ScopedRecentPpe({ packet }: { packet: CameraPresentationOverlay }) {
           (item) =>
             person.ppeStatus?.[item] === 'MISSING' &&
             !person.confirmedMissingItems?.includes(item) &&
-            !seen[person.trackId + '/' + item]?.missing,
+            !recentForPerson(seen, person, item, at)?.missing,
         )
           .map((item) => formatItemName(item, vi ? 'vi' : 'en'))
           .join(', ');
