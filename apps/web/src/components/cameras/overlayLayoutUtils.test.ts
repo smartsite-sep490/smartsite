@@ -599,30 +599,44 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     }
   });
 
-  it('anchors a crowded label above adjacent shoulders instead of dropping it', () => {
-    const result = computeOverlayLabels(
-      (
-        [
-          [1, 68, 90, 136, 300],
-          [2, 144, 90, 213, 300],
-          [3, 115, 112, 165, 285],
-        ] as const
-      ).map(([trackId, left, top, right, bottom]) =>
-        createMockDetection({
-          trackId,
-          boundingBox: {
-            x1: left / 320,
-            y1: top / 360,
-            x2: right / 320,
-            y2: bottom / 360,
-          },
-        }),
-      ),
-      'ppe',
-      { canvasWidth: 320, canvasHeight: 360, measureTextWidth: dummyMeasure, compactTrack: true },
-    );
-    expect(result[2]!.badge?.leader?.x).toBe(140);
-  });
+  it.each([
+    [false, 90],
+    [true, 90],
+    [true, 150],
+  ] as const)(
+    'keeps a clear badge on its previous side (below=%s, neighbour top=%i)',
+    (below, top) => {
+      const result = computeOverlayLabels(
+        (
+          [
+            [1, 68, top, 136, 300],
+            [2, 144, top, 213, 300],
+            [3, 115, 112, 165, 285],
+          ] as const
+        ).map(([trackId, left, top, right, bottom]) =>
+          createMockDetection({
+            trackId,
+            boundingBox: {
+              x1: left / 320,
+              y1: top / 360,
+              x2: right / 320,
+              y2: bottom / 360,
+            },
+          }),
+        ),
+        'ppe',
+        {
+          canvasWidth: 320,
+          canvasHeight: 360,
+          measureTextWidth: dummyMeasure,
+          compactTrack: true,
+          previousOffsets: below ? new Map([[3, { x: 11, y: 199, width: 28 }]]) : undefined,
+        },
+      );
+      expect(result[2]!.badge?.leader?.x).toBe(140);
+      expect(result[2]!.badge!.rect.top > 285).toBe(below);
+    },
+  );
 
   it('uses a clear narrow gap near the outside shoulder', () => {
     const result = computeOverlayLabels(

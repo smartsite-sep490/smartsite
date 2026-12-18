@@ -570,7 +570,6 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
           }
           // A fractional anchor moves as the detector changes box height.
           // Also try the prior offset, keeping the label on the current edge.
-
           if (previous?.width === badgeW && Number.isFinite(previous.y)) {
             if (previous.y >= 0 && previous.y < boxPx.height) {
               const y = clamp(boxPx.top + previous.y, boxPx.top, boxPx.bottom - badgeHeight);
@@ -650,15 +649,26 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
 
     // For a tall, partly hidden track, reserve a short clear path from
     // the centre or either shoulder of the box. Never route a line over a different person.
-    const linkedBadge = (): PlacedBadge | null => {
+    const linkedBadge = (near?: BadgeOffset): PlacedBadge | null => {
       if (boxPx.height < 2 * badgeHeight || badgeWShort + 2 * margin > canvasWidth) return null;
+      // Rebuild the leader from this frame only, favouring the last clear edge.
+      const below = previous?.width === badgeWShort && previous.y > boxPx.height / 2;
       for (const fraction of [0.5, 0.3, 0.7, 0.15, 0.85]) {
         if (boxPx.width * Math.min(fraction, 1 - fraction) < 2) continue;
         const x = boxPx.left + boxPx.width * fraction;
 
-        for (const direction of [-1, 1]) {
+        for (const direction of below ? [1, -1] : [-1, 1]) {
           const edge = direction < 0 ? boxPx.top : boxPx.bottom;
-          for (const rows of [0.5, 1, 1.5, 2]) {
+          const priorGap =
+            previous && previous.width === badgeWShort
+              ? direction < 0
+                ? -previous.y - badgeHeight
+                : previous.y - boxPx.height
+              : 0;
+          const priorRows = (priorGap - margin) / (badgeHeight + margin);
+          const rowsToTry =
+            priorRows >= 0.5 && priorRows <= 2 ? [priorRows, 0.5, 1, 1.5, 2] : [0.5, 1, 1.5, 2];
+          for (const rows of rowsToTry) {
             const length = rows * (badgeHeight + margin) + margin;
             const end = edge + direction * length;
             const top = direction < 0 ? end - badgeHeight : end;
@@ -670,7 +680,11 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
               ) || occupiedRects.some((other) => doRectanglesIntersect(area, other));
             if (blocked(path)) continue;
             // Slide the badge along its edge, keeping the stem attached to the same person.
-            for (const anchor of [0.5, 0.2, 0.8]) {
+            const priorAnchor =
+              previous?.width === badgeWShort ? (x - boxPx.left - previous.x) / badgeWShort : -1;
+            for (const anchor of priorAnchor >= 0.1 && priorAnchor <= 0.9
+              ? [priorAnchor, 0.5, 0.2, 0.8]
+              : [0.5, 0.2, 0.8]) {
               const left = clamp(
                 x - badgeWShort * anchor,
                 margin,
@@ -685,6 +699,11 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
                   width: badgeWShort + 4,
                   height: badgeHeight + 4,
                 })
+              )
+                continue;
+              if (
+                near &&
+                Math.hypot(left - boxPx.left - near.x, top - boxPx.top - near.y) > badgeHeight
               )
                 continue;
               occupiedRects.push(path);
@@ -702,11 +721,21 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       return null;
     };
 
-    const chosenBadge =
+    const direct =
       pickAvailableBadge(badgeWFull, fullText, false) ??
-      pickAvailableBadge(badgeWShort, shortText, true) ??
-      (people.length > 1 ? linkedBadge() : null);
-
+      pickAvailableBadge(badgeWShort, shortText, true);
+    // A nearby, unobstructed stem is preferable to flipping the same badge across the person.
+    const crossing =
+      direct &&
+      previous?.width === badgeWShort &&
+      direct.rect.width === badgeWShort &&
+      Math.abs(direct.rect.top - boxPx.top - previous.y) >
+        Math.max(2 * badgeHeight, boxPx.height / 2);
+    const linked =
+      people.length > 1 && (!direct || crossing)
+        ? linkedBadge(direct ? previous : undefined)
+        : null;
+    const chosenBadge = linked ?? direct;
     if (chosenBadge) {
       occupiedRects.push(chosenBadge.rect);
     }

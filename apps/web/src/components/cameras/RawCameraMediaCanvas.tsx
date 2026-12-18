@@ -568,7 +568,7 @@ export function RawCameraMediaCanvas({
               );
               if (steady) {
                 for (const { trackId, badge, boxPx } of overlays) {
-                  if (trackId == null || !badge || badge.leader) continue;
+                  if (trackId == null || !badge) continue;
                   steady.history.offsets.set(trackId, {
                     x: badge.rect.left - boxPx.left,
                     y: badge.rect.top - boxPx.top,
