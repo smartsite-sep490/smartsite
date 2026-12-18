@@ -315,6 +315,31 @@ describe('overlayLayoutUtils - Label formatting and neutral semantics', () => {
 
 describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', () => {
   const dummyMeasure = (text: string): number => text.length * 8;
+
+  it('keeps the previous clear corner when a neighbour moves away but yields when blocked', () => {
+    const target = createMockDetection();
+    const neighbour = (y1: number) =>
+      createMockDetection({
+        trackId: 2,
+        boundingBox: { x1: 0.19, x2: 0.41, y1, y2: y1 + 0.11 },
+      });
+    const opts = {
+      canvasWidth: 640,
+      canvasHeight: 400,
+      measureTextWidth: dummyMeasure,
+      compactTrack: true,
+    };
+    const first = computeOverlayLabels([target, neighbour(0.07)], 'ppe', opts)[0]!;
+    const rect = first.badge!.rect;
+    const previousOffsets = new Map([
+      [1, { x: rect.left - first.boxPx.left, y: rect.top - first.boxPx.top, width: rect.width }],
+    ]);
+    const next = (y: number) =>
+      computeOverlayLabels([target, neighbour(y)], 'ppe', { ...opts, previousOffsets })[0]!.badge!
+        .rect;
+    expect(next(0.8)).toEqual(rect);
+    expect(next(0.605)).not.toEqual(rect);
+  });
   it('keeps a stable live track badge as vest status changes while retaining accessible detail', () => {
     const options = {
       canvasWidth: 1000,

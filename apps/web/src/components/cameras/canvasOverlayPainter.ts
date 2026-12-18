@@ -6,6 +6,7 @@ import type {
 import {
   computeOverlayLabels,
   doRectanglesIntersect,
+  type BadgeOffset,
   type PlacedBadge,
   type OverlayDetection,
   type OverlayLabelLocale,
@@ -67,6 +68,7 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
   detections: readonly T[],
   mode: 'ppe' | 'zone',
   options: {
+    previousOffsets?: ReadonlyMap<number, BadgeOffset>;
     compactTrack?: boolean;
     canvasWidth: number;
     canvasHeight: number;
@@ -84,6 +86,7 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
     badgeHeight: 18,
     paddingX: 6,
     margin: 4,
+    previousOffsets: options.previousOffsets,
     compactTrack: options.compactTrack,
     locale: options.locale,
   });

@@ -60,7 +60,10 @@ export interface PlacedDetectionOverlay<T extends OverlayDetection = VideoTestDe
 
 export type OverlayLabelLocale = 'en' | 'vi';
 
+export type BadgeOffset = { x: number; y: number; width: number };
+
 export interface LabelPlacementOptions {
+  previousOffsets?: ReadonlyMap<number, BadgeOffset>;
   compactTrack?: boolean;
   canvasWidth: number;
   canvasHeight: number;
@@ -441,6 +444,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
   people.sort((a, b) => (a.det.trackId ?? Infinity) - (b.det.trackId ?? Infinity));
 
   const occupiedRects: Array<{ left: number; top: number; width: number; height: number }> = [];
+  let reordered = false;
   const results: PlacedDetectionOverlay<T>[] = [];
 
   interface CandidateSlot {
@@ -587,7 +591,22 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       text: string,
       isShort: boolean,
     ): PlacedBadge | null => {
-      for (const cand of generateSlots(badgeW)) {
+      const candidates = generateSlots(badgeW);
+      const previous = det.trackId == null ? undefined : options.previousOffsets?.get(det.trackId);
+      if (people.length > 1 && previous?.width === badgeW) {
+        // Prefer the last nearby slot only. Never replay a badge or bypass collision checks.
+        const nearest = candidates.findIndex(
+          ({ rect, valid }) =>
+            valid &&
+            Math.abs(rect.left - boxPx.left - previous.x) <= margin &&
+            Math.abs(rect.top - boxPx.top - previous.y) <= margin,
+        );
+        if (nearest > 0) {
+          reordered = true;
+          candidates.unshift(...candidates.splice(nearest, 1));
+        }
+      }
+      for (const cand of candidates) {
         if (!cand.valid || !isStrictlyInFrame(cand.rect)) continue;
         // Include the badge and box strokes in the clearance, even for unplaced tracks.
         const { left, top, width, height } = cand.rect;
@@ -680,5 +699,14 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
     };
   }
 
+  // A prior slot can block a later track. Retry once without history if a
+  // badge would disappear, preferring the more complete layout.
+  if (reordered && results.some((item) => !item.badge)) {
+    const fresh = computeOverlayLabels(detections, mode, {
+      ...options,
+      previousOffsets: undefined,
+    });
+    if (fresh.filter((x) => x.badge).length > results.filter((x) => x.badge).length) return fresh;
+  }
   return results;
 }

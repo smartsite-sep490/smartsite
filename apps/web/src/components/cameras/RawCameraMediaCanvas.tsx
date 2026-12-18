@@ -19,7 +19,11 @@ import {
   type LiveOverlayAlignmentReason,
   type ValidatedStaticZoneGeometry,
 } from './liveOverlayAlignment';
-import { formatPpeCompactLabel, type OverlayLabelLocale } from './overlayLayoutUtils';
+import {
+  formatPpeCompactLabel,
+  type BadgeOffset,
+  type OverlayLabelLocale,
+} from './overlayLayoutUtils';
 import { registerRawCameraMediaCanvasCatalog } from './raw-camera-media-canvas-catalog';
 import { registerScopedPreviewCanvasCatalog } from './scoped-preview-canvas-catalog';
 import {
@@ -44,6 +48,7 @@ type PaintHistory = {
   width: number;
   height: number;
   time: number;
+  offsets: Map<number, BadgeOffset>;
   boxes: Map<number, { observed: PersonBox; painted: PersonBox }>;
 };
 
@@ -146,7 +151,9 @@ function steadyPeople(
   });
   return {
     detections,
+    previousOffsets: prior ? previous?.offsets : undefined,
     history: {
+      offsets: new Map<number, BadgeOffset>(),
       scope,
       time,
       boxes,
@@ -552,12 +559,23 @@ export function RawCameraMediaCanvas({
                 steady?.detections ?? alignedOverlay.detections,
                 'ppe',
                 {
+                  previousOffsets: steady?.previousOffsets,
                   compactTrack,
                   canvasWidth: targetWidth,
                   canvasHeight: targetHeight,
                   locale: language,
                 },
               );
+              if (steady) {
+                for (const { trackId, badge, boxPx } of overlays) {
+                  if (trackId == null || !badge || badge.leader) continue;
+                  steady.history.offsets.set(trackId, {
+                    x: badge.rect.left - boxPx.left,
+                    y: badge.rect.top - boxPx.top,
+                    width: badge.rect.width,
+                  });
+                }
+              }
               const occupiedLabels = occupiedTrackLabels(overlays);
               if (confirmedMissingBoxes)
                 paintModelObjectOverlays(context, confirmedMissingBoxes, {
