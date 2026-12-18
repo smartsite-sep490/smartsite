@@ -543,6 +543,32 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(result[2]!.badge?.leader?.x).toBe(140);
   });
 
+  it('uses a clear narrow gap near the outside shoulder', () => {
+    const result = computeOverlayLabels(
+      (
+        [
+          [1, 68, 90, 119, 300],
+          [2, 126, 90, 213, 300],
+          [3, 115, 112, 165, 285],
+        ] as const
+      ).map(([trackId, left, top, right, bottom]) =>
+        createMockDetection({
+          trackId,
+          boundingBox: {
+            x1: left / 320,
+            y1: top / 360,
+            x2: right / 320,
+            y2: bottom / 360,
+          },
+        }),
+      ),
+      'ppe',
+      { canvasWidth: 320, canvasHeight: 360, measureTextWidth: dummyMeasure, compactTrack: true },
+    );
+    expect(result[2]!.badge?.leader?.x).toBeGreaterThanOrEqual(121);
+    expect(result[2]!.badge?.leader?.x).toBeLessThanOrEqual(124);
+  });
+
   it('routes the label through a clear off-centre shoulder gap', () => {
     const result = computeOverlayLabels(
       (
