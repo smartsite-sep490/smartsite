@@ -159,6 +159,15 @@ export class PhysicalRuntimeRecovery {
     mode: 'interactive' | 'background',
   ): Promise<void> {
     const entry = this.entries.get(key)!;
+    // The sweep timer starts before host I/O finishes. A faster second probe
+    // can otherwise miss the cooldown by milliseconds and cost a full sweep.
+    if (mode === 'background' && entry.observed) {
+      const remaining = Math.ceil(entry.since + this.cooldownMs - this.now());
+      if (remaining > 0 && remaining <= 1_000) {
+        await new Promise<void>((resolve) => setTimeout(resolve, remaining));
+        if (this.stopping || entry.scopeLost) return;
+      }
+    }
     const candidate = await this.inspect(siteId, cameraId);
     entry.lastOrigin = candidate?.origin;
     if (this.stopping || entry.scopeLost || !ready(candidate, siteId, cameraId)) {

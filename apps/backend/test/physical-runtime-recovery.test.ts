@@ -1504,3 +1504,52 @@ test('slow renewal survives unchanged discovery but loses authority permanently 
   }
   assert.equal(probes, 0);
 });
+
+test('an early second sweep waits out probe jitter without losing another polling period', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  let starts = 0;
+  const recovery = new PhysicalRuntimeRecovery(
+    async () => {
+      if (!now) now = 180;
+      return candidate();
+    },
+    async (_, recheck) => {
+      if (await recheck()) starts++;
+    },
+    () => now,
+  );
+  await recovery.progress('site', 'camera', 'background');
+  now = 30_000;
+  const second = recovery.progress('site', 'camera', 'background');
+  now += 179;
+  t.mock.timers.tick(179);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(starts, 0);
+  now++;
+  t.mock.timers.tick(1);
+  await second;
+  assert.equal(starts, 1);
+});
+
+test('scope loss during probe jitter cancels the deferred host inspection', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 200;
+  let probes = 0;
+  const recovery = new PhysicalRuntimeRecovery(
+    async () => {
+      probes++;
+      return candidate();
+    },
+    async () => assert.fail('cannot resume after removal'),
+    () => now,
+  );
+  await recovery.progress('site', 'camera', 'background');
+  now = 30_000;
+  const second = recovery.progress('site', 'camera', 'background');
+  recovery.retainScope([]);
+  now += 200;
+  t.mock.timers.tick(200);
+  await second;
+  assert.equal(probes, 1);
+});

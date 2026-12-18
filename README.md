@@ -29,6 +29,9 @@ configuration, not a universal guarantee against native allocation failures.
 Authorized visible video/preview reads can recover a known exited physical child.
 Two identical EXITED/resource-ready observations must span at least 30 seconds;
 reads coalesce and host inspection runs at most once per five seconds per camera.
+If a background sweep reaches a pending confirmation up to one second early,
+it waits out the remaining cooldown before inspecting the host again. Removing
+the camera from scope or shutting down cancels that confirmation.
 The Backend rechecks current Site/Camera/source/configuration and obtains a fresh
 generation through normal source resume. It never restarts from a preview503 or
 reuses a consumed generation. Manual stop, unknown ownership, insufficient memory,
