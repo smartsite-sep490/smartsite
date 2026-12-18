@@ -418,6 +418,7 @@ export function useScopedCameraMedia({
     let pendingFrame: CameraMediaFrame | null = null;
     let pendingTrackedFrame: CameraMediaFrame | null = null;
     let lastCommittedSeq = -1n;
+    let rawExpiresAt = 0;
     let committedSessionId: string | null = null;
     let inFlightDecodeGeneration = 0;
     let retainedOverlaySessionId: string | null = null;
@@ -657,6 +658,7 @@ export function useScopedCameraMedia({
             }
             clearMatchedState();
           }
+          rawExpiresAt = capturedTime + 2000;
           lastCommittedSeq = seq;
           committedSessionId = frameToProcess.sessionId;
           retainedRawFrames = retainDecodedRawFrame(
@@ -981,19 +983,39 @@ export function useScopedCameraMedia({
         ? 1
         : overlayMetadataVersion;
     armFirstFrameDeadline();
-    managementClient
-      .streamCameraVideo(token, siteId, cameraId, onFrame, {
-        signal: controller.signal,
-        expectedCameraExternalId: cameraExternalId,
-        now,
-        ...(requestedMetadataVersion !== undefined
-          ? {
-              transport: 'websocket' as const,
-              overlayMetadataVersion: requestedMetadataVersion,
-              ...(requestedMetadataVersion === 2 ? { onOverlayV2Metadata } : { onOverlayMetadata }),
-            }
-          : {}),
-      })
+    // The Backend caps each viewer at ten minutes. Re-open an authenticated
+    // socket on scheduled EOF only. Do not extend the last frame's stall timer.
+    const watchViewer = async () => {
+      for (;;) {
+        const openedAt = now ? now() : Date.now();
+        await managementClient.streamCameraVideo(token, siteId, cameraId, onFrame, {
+          signal: controller.signal,
+          expectedCameraExternalId: cameraExternalId,
+          now,
+          ...(requestedMetadataVersion !== undefined
+            ? {
+                transport: 'websocket' as const,
+                overlayMetadataVersion: requestedMetadataVersion,
+                ...(requestedMetadataVersion === 2
+                  ? { onOverlayV2Metadata }
+                  : { onOverlayMetadata }),
+              }
+            : {}),
+        });
+        const endedAt = now ? now() : Date.now();
+        if (
+          requestedMetadataVersion !== 2 ||
+          generationRef.current !== streamGeneration ||
+          controller.signal.aborted ||
+          document.hidden ||
+          endedAt - openedAt < 599_000 ||
+          endedAt >= rawExpiresAt
+        )
+          return;
+        armFirstFrameDeadline();
+      }
+    };
+    void watchViewer()
       .then(() => {
         // Graceful stream EOF reached
         if (generationRef.current !== streamGeneration || controller.signal.aborted) {
