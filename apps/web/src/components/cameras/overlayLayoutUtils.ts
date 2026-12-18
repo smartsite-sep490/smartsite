@@ -597,7 +597,8 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       // obstacles first. A blocked old slot must not force a jump across the box.
       const remember = people.length > 1 && previous?.width === badgeW;
       let chosen: CandidateSlot | undefined;
-      let closest = badgeHeight ** 2;
+      // Allow detector box growth while bounding how far a previous corner can influence placement.
+      let closest = (3 * badgeHeight) ** 2;
 
       for (const cand of candidates) {
         const distance = remember
