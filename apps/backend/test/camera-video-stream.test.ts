@@ -1557,3 +1557,27 @@ test('static source metadataVersion=1 per-packet recheck overlaps auth and camer
     }
   }
 });
+
+test('ten-minute viewer deadline ends cleanly even during an upstream read', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const h = createHarness();
+  let feed!: ReadableStreamDefaultController<Uint8Array>;
+  h.state.handler = () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          feed = controller;
+          controller.enqueue(encoder.encode(JSON.stringify(mediaFrame()) + '\n'));
+        },
+      }),
+      { headers: { 'Content-Type': 'application/x-ndjson' } },
+    );
+  const stream = h.service.video('token', SITE_A, CAM_1);
+  assert.equal((await stream.next()).done, false);
+  t.mock.timers.setTime(Date.now() + 599_500);
+  feed.enqueue(encoder.encode(JSON.stringify(mediaFrame({ sequenceNumber: '2' })) + '\n'));
+  assert.equal((await stream.next()).done, false);
+  const last = stream.next();
+  t.mock.timers.tick(500);
+  assert.equal((await last).done, true);
+});

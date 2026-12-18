@@ -428,7 +428,12 @@ export class CameraPreviewService implements OnModuleDestroy {
       });
       return unavailable();
     };
-    const deadline = setTimeout(abort, deadlineAt - Date.now());
+    // Viewer lifetime expiry is a normal EOF, not a transport failure.
+    let viewerExpired = false;
+    const deadline = setTimeout(() => {
+      viewerExpired = true;
+      abort();
+    }, deadlineAt - Date.now());
     let idle = setTimeout(abortOnIdle, 2000);
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let pump: Promise<void> | undefined;
@@ -495,6 +500,7 @@ export class CameraPreviewService implements OnModuleDestroy {
             } catch {
               if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
               if (signal?.aborted || this.shuttingDown) return unavailable();
+              if (viewerExpired) return;
               return rejectStream('READ_ERROR');
             } finally {
               clearTimeout(idle);
@@ -655,6 +661,7 @@ export class CameraPreviewService implements OnModuleDestroy {
               controller.signal,
             );
           } catch {
+            if (viewerExpired) return;
             return unavailable();
           }
           continue;
@@ -700,6 +707,7 @@ export class CameraPreviewService implements OnModuleDestroy {
         if (currentCamera.status === 'rejected') {
           throw currentCamera.reason instanceof Error ? currentCamera.reason : unavailable();
         }
+        if (viewerExpired) return;
         const age = Date.now() - Date.parse(packet.capturedAt);
         if (
           currentCamera.value.externalId !== camera.externalId ||
