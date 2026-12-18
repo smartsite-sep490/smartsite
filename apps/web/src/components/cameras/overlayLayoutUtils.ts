@@ -480,6 +480,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
     const badgeWFull = Math.ceil(measureTextWidth(fullText) + paddingX * 2);
     const badgeWShort = Math.ceil(measureTextWidth(shortText) + paddingX * 2);
 
+    const previous = det.trackId == null ? undefined : options.previousOffsets?.get(det.trackId);
     const generateSlots = (badgeW: number): CandidateSlot[] => {
       if (badgeW > canvasWidth - margin * 2 || badgeHeight > canvasHeight - margin * 2) {
         return [];
@@ -567,6 +568,31 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
               makeSlot('bottom-left-outside', x, botOutY, botOutValid),
             );
           }
+          // A fractional anchor moves as the detector changes box height.
+          // Also try the prior offset, keeping the label on the current edge.
+
+          if (previous?.width === badgeW && Number.isFinite(previous.y)) {
+            if (previous.y >= 0 && previous.y < boxPx.height) {
+              const y = clamp(boxPx.top + previous.y, boxPx.top, boxPx.bottom - badgeHeight);
+              outside.push(
+                makeSlot('left-outside', boxPx.left - badgeW - margin, y, true),
+                makeSlot('right-outside', boxPx.right + margin, y, true),
+              );
+            } else if (Number.isFinite(previous.x) && boxPx.width >= 2 * margin) {
+              // Slide by half a label before moving to a different edge.
+              for (const dx of [0, -badgeW / 2, badgeW / 2]) {
+                const x = clamp(
+                  boxPx.left + previous.x + dx,
+                  boxPx.left - badgeW + margin,
+                  boxPx.right - margin,
+                );
+                outside.push(
+                  makeSlot('top-left-outside', x, topOutY, topOutY >= margin),
+                  makeSlot('bottom-left-outside', x, botOutY, botOutValid),
+                );
+              }
+            }
+          }
           for (const fraction of [0.5, 0.25, 0.75, 1]) {
             const y = boxPx.top + fraction * (boxPx.height - badgeHeight);
             outside.push(
@@ -592,7 +618,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       isShort: boolean,
     ): PlacedBadge | null => {
       const candidates = generateSlots(badgeW);
-      const previous = det.trackId == null ? undefined : options.previousOffsets?.get(det.trackId);
+
       // Prefer a valid nearby corner even if the box changes size. Check all
       // obstacles first. A blocked old slot must not force a jump across the box.
       const remember = people.length > 1 && previous?.width === badgeW;

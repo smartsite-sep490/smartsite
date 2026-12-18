@@ -333,6 +333,45 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(target?.badge?.slot).toBe('bottom-right-outside');
   });
 
+  it('keeps a side label attached without sliding when the bottom of a track changes', () => {
+    const [target] = computeOverlayLabels(
+      [
+        createMockDetection(),
+        createMockDetection({ trackId: 2, boundingBox: { x1: 0.7, x2: 0.9, y1: 0.2, y2: 0.6 } }),
+      ],
+      'ppe',
+      {
+        canvasWidth: 640,
+        canvasHeight: 400,
+        measureTextWidth: dummyMeasure,
+        compactTrack: true,
+        previousOffsets: new Map([[1, { x: -32, y: 61, width: 28 }]]),
+      },
+    );
+    expect(target?.badge?.rect).toMatchObject({ left: 96, top: 141 });
+  });
+
+  it('slides along the same edge when a neighbour crowds the previous corner', () => {
+    const [target] = computeOverlayLabels(
+      [
+        createMockDetection(),
+        createMockDetection({
+          trackId: 2,
+          boundingBox: { x1: 0.1, x2: 0.215, y1: 0.08, y2: 0.18 },
+        }),
+      ],
+      'ppe',
+      {
+        canvasWidth: 640,
+        canvasHeight: 400,
+        measureTextWidth: dummyMeasure,
+        compactTrack: true,
+        previousOffsets: new Map([[1, { x: 0, y: -22, width: 28 }]]),
+      },
+    );
+    expect(target?.badge?.rect).toMatchObject({ left: 142, top: 58 });
+  });
+
   it('keeps the previous clear corner when a neighbour moves away but yields when blocked', () => {
     const target = createMockDetection();
     const neighbour = (y1: number) =>
