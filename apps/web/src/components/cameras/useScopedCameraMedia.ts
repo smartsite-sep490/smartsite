@@ -158,6 +158,7 @@ export function useScopedCameraMedia({
     scope: typeof accessScope;
     halted: boolean;
     hasCommittedValidFrame: boolean;
+    nextTransportRecoveryAt: number;
     retryAt: number;
     strictRetryAt: number;
     last503At: number;
@@ -298,6 +299,7 @@ export function useScopedCameraMedia({
         scope: accessScope,
         halted: false,
         hasCommittedValidFrame: false,
+        nextTransportRecoveryAt: 0,
         retryAt: 0,
         strictRetryAt: 0,
         last503At: 0,
@@ -984,24 +986,46 @@ export function useScopedCameraMedia({
         : overlayMetadataVersion;
     armFirstFrameDeadline();
     // The Backend caps each viewer at ten minutes. Re-open an authenticated
-    // socket on scheduled EOF only. Do not extend the last frame's stall timer.
+    // socket on scheduled EOF or one live transport failure. Do not extend the last frame's stall timer.
     const watchViewer = async () => {
       for (;;) {
         const openedAt = now ? now() : Date.now();
-        await managementClient.streamCameraVideo(token, siteId, cameraId, onFrame, {
-          signal: controller.signal,
-          expectedCameraExternalId: cameraExternalId,
-          now,
-          ...(requestedMetadataVersion !== undefined
-            ? {
-                transport: 'websocket' as const,
-                overlayMetadataVersion: requestedMetadataVersion,
-                ...(requestedMetadataVersion === 2
-                  ? { onOverlayV2Metadata }
-                  : { onOverlayMetadata }),
-              }
-            : {}),
-        });
+        try {
+          await managementClient.streamCameraVideo(token, siteId, cameraId, onFrame, {
+            signal: controller.signal,
+            expectedCameraExternalId: cameraExternalId,
+            now,
+            ...(requestedMetadataVersion !== undefined
+              ? {
+                  transport: 'websocket' as const,
+                  overlayMetadataVersion: requestedMetadataVersion,
+                  ...(requestedMetadataVersion === 2
+                    ? { onOverlayV2Metadata }
+                    : { onOverlayMetadata }),
+                }
+              : {}),
+          });
+        } catch (err) {
+          // A suspended renderer can lose a live socket. Do not add two more
+          // seconds of blackout after the renderer resumes. Only retry a
+          // previously productive stream, never an HTTP or protocol rejection.
+          const failedAt = now ? now() : Date.now();
+          if (
+            !(err instanceof ApiError) ||
+            err.code !== 'network' ||
+            err.status !== undefined ||
+            requestedMetadataVersion !== 2 ||
+            generationRef.current !== streamGeneration ||
+            controller.signal.aborted ||
+            document.hidden ||
+            rawExpiresAt === 0 ||
+            failedAt < policy.nextTransportRecoveryAt
+          )
+            throw err;
+          policy.nextTransportRecoveryAt = failedAt + 10_000;
+          armFirstFrameDeadline();
+          continue;
+        }
         const endedAt = now ? now() : Date.now();
         if (
           requestedMetadataVersion !== 2 ||

@@ -236,6 +236,38 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(denied.hook.result.current.status).toBe('HALTED');
   });
 
+  it('reopens once immediately after a live v2 transport loss even if the tab paused past TTL', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2);
+    await act(async () => h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS)));
+    act(() => h.advanceClock(5990));
+    expect(h.hook.result.current.image).toBeNull();
+    const disconnect = () => h.callbacks.rejectStream?.(new ApiError('network', 'socket lost'));
+    await act(async () => disconnect());
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+    expect(h.hook.result.current.image).toBeNull();
+    await act(async () => disconnect());
+    act(() => h.advanceClock(1999));
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+    act(() => h.advanceClock(1));
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(3);
+    h.hook.unmount();
+  });
+
+  it('keeps the original TTL on a live transport retry and honours access denial', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2);
+    await act(async () => h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS)));
+    act(() => h.advanceClock(1500));
+    await act(async () => h.callbacks.rejectStream?.(new ApiError('network', 'socket lost')));
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('1');
+    act(() => h.advanceClock(500));
+    expect(h.hook.result.current.image).toBeNull();
+    await act(async () => h.callbacks.rejectStream?.(new ApiError('http', 'Forbidden', 403)));
+    act(() => h.advanceClock(5000));
+    expect(h.hook.result.current.status).toBe('HALTED');
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+    h.hook.unmount();
+  });
   it('reauthenticates at scheduled viewer EOF while fresh pixels expire on their original deadline', async () => {
     const h = createHarness('cam-1', 'tok-1', 2);
     await act(async () => {
