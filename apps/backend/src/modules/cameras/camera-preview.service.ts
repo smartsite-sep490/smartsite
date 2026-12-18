@@ -500,7 +500,8 @@ export class CameraPreviewService implements OnModuleDestroy {
             } catch {
               if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
               if (signal?.aborted || this.shuttingDown) return unavailable();
-              if (viewerExpired) return;
+              // Generator cleanup cancels pending reads when the viewer leaves.
+              if (controller.signal.aborted) return;
               return rejectStream('READ_ERROR');
             } finally {
               clearTimeout(idle);
