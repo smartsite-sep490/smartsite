@@ -888,42 +888,33 @@ function placeLabels<T extends OverlayDetection>(
 
     const full = pickAvailableBadge(badgeWFull, fullText, false);
     let direct = full ?? pickAvailableBadge(badgeWShort, shortText, true);
-    // Do not move a compact ID across a person just to expand "unclear".
+    // Keep an unclear label full until it would jump. Once compact, expand it
+    // only within stroke clearance or when the short ID would move farther.
     // New PPE evidence and Zone labels always retain full-text priority.
+    const movement = (badge: PlacedBadge) =>
+      previous
+        ? Math.hypot(
+            badge.rect.left - boxPx.left - previous.x,
+            badge.rect.top - boxPx.top - previous.y,
+          )
+        : 0;
+    const jump = 1.5 * badgeHeight;
     if (
       full &&
       previous &&
-      (previous.width === badgeWShort ||
-        Math.abs(full.rect.left - boxPx.left - previous.x) > badgeWFull) &&
       people.length > 1 &&
       mode === 'ppe' &&
       badgeWShort < badgeWFull &&
       det.alertState === 'UNKNOWN' &&
       !det.confirmedMissingItems?.length &&
       Object.values(det.ppeStatus ?? {}).every((state) => state === 'UNKNOWN') &&
-      Math.hypot(full.rect.left - boxPx.left - previous.x, full.rect.top - boxPx.top - previous.y) >
-        1.5 * badgeHeight
+      movement(full) > (previous.width === badgeWShort ? 4 : jump)
     ) {
       const compact = pickAvailableBadge(badgeWShort, shortText, true);
-      if (
-        compact &&
-        Math.hypot(
-          compact.rect.left - boxPx.left - previous.x,
-          compact.rect.top - boxPx.top - previous.y,
-        ) <= (previous.width === badgeWShort ? 1.5 * badgeHeight : 4)
-      ) {
-        direct = compact;
-      }
+      if (compact && movement(compact) < Math.min(jump, movement(full))) direct = compact;
     }
     // A nearby, unobstructed stem is preferable to flipping the same badge across the person.
-    const crossing =
-      direct &&
-      previous &&
-      Math.hypot(
-        direct.rect.left - boxPx.left - previous.x,
-        direct.rect.top - boxPx.top - previous.y,
-      ) >
-        1.5 * badgeHeight;
+    const crossing = direct && movement(direct) > jump;
     // When a short ID would jump across the subject, first try preserving
     // the full text within three quarters of a row of its previous anchor.
     const retained =
