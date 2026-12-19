@@ -634,7 +634,9 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
             // Clear a grazing two-pixel stroke before jumping by half a label.
             const step = Math.min(badgeW / 2, badgeHeight);
             const nudges = options.compactTrack ? [-2, 2] : [];
-            for (const dx of [0, ...nudges, -step, step, -1.5 * step, 1.5 * step]) {
+            // Try a full compact badge width along the same edge before flipping sides.
+            const slide = options.compactTrack ? [-2 * step, 2 * step] : [];
+            for (const dx of [0, ...nudges, -step, step, ...slide, -1.5 * step, 1.5 * step]) {
               const x = clamp(
                 boxPx.left + previous.x + dx,
                 boxPx.left - badgeW + margin,

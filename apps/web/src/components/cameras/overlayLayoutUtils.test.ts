@@ -608,6 +608,7 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
   it.each([
     [0.2, 130],
     [0.215, 142],
+    [0.238, 156],
   ] as const)('slides along the same edge past a neighbour ending at %f', (x2, left) => {
     const [target] = computeOverlayLabels(
       [
