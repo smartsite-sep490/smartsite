@@ -406,6 +406,28 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(target?.badge?.rect).toMatchObject({ left: 69, top: 167 });
   });
 
+  it('slides a full side badge just above a neighbour instead of flipping across the person', () => {
+    const [target] = computeOverlayLabels(
+      [
+        createMockDetection({ boundingBox: { x1: 0.3, x2: 0.4, y1: 0.25, y2: 0.625 } }),
+        createMockDetection({
+          trackId: 2,
+          boundingBox: { x1: 0.48, x2: 0.56, y1: 0.45, y2: 0.65 },
+        }),
+      ],
+      'ppe',
+      {
+        canvasWidth: 600,
+        canvasHeight: 400,
+        measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+        previousOffsets: new Map([[1, { x: 64, y: 70, width: 96 }]]),
+      },
+    );
+    expect(target?.badge?.rect.left).toBe(244);
+    expect(target?.badge?.rect.top).toBe(160);
+    expect(target?.badge?.rect.width).toBe(96);
+    expect(target!.badge!.rect.top + target!.badge!.rect.height).toBeLessThan(180);
+  });
   it('keeps a wide badge on the closest free edge when the tracked box narrows', () => {
     const [target] = computeOverlayLabels(
       [

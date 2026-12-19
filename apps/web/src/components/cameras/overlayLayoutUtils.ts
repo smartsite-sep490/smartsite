@@ -556,7 +556,11 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       if (people.length > 1) {
         // Use free space along the body before hiding a crowded track.
         // Keep these slots attached to the box and prefer short identifiers.
-        if (badgeW === badgeWShort && boxPx.height >= 2 * badgeHeight) {
+        // When a neighbour blocks a full side label, let it slide along
+        // the same person before changing edges or dropping its PPE text.
+        const wasBeside =
+          previous?.width === badgeW && previous.y >= 0 && previous.y < boxPx.height;
+        if ((badgeW === badgeWShort || wasBeside) && boxPx.height >= 2 * badgeHeight) {
           // Try both corners even when a neighbouring head is taller.
           for (const x of [
             boxPx.left - badgeW + margin,
@@ -568,7 +572,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
               makeSlot('bottom-left-outside', x, botOutY, botOutValid),
             );
           }
-          for (const fraction of [0.5, 0.25, 0.75, 1, 0.125, 0.875]) {
+          for (const fraction of [0.5, 0.25, 0.75, 1, 0.125, 0.875, 0.375, 0.625]) {
             const y = boxPx.top + fraction * (boxPx.height - badgeHeight);
             outside.push(
               makeSlot('left-outside', boxPx.left - badgeW - margin, y, true),
@@ -585,6 +589,30 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
         ) {
           if (previous.y >= 0 && previous.y < boxPx.height) {
             const y = clamp(boxPx.top + previous.y, boxPx.top, boxPx.bottom - badgeHeight);
+            // Find the smallest vertical clearance on the current side. Add
+            // at most two slots even in a crowd, then recheck every obstacle.
+            const leftSide = previous.x < 0;
+            const left = leftSide ? boxPx.left - badgeW - margin : boxPx.right + margin;
+            const area = { left: left - 2, top: y - 2, width: badgeW + 4, height: badgeHeight + 4 };
+            let above = y;
+            let below = y;
+            for (const obstacle of [...people.map((p) => p.boxPx), ...occupiedRects]) {
+              if (!doRectanglesIntersect(area, obstacle)) continue;
+              above = Math.min(above, obstacle.top - 2 - badgeHeight);
+              below = Math.max(below, obstacle.top + obstacle.height + 2);
+            }
+            for (const top of [above, below]) {
+              if (
+                top !== y &&
+                Math.abs(top - y) <= badgeHeight &&
+                top >= boxPx.top &&
+                top + badgeHeight <= boxPx.bottom
+              ) {
+                outside.push(
+                  makeSlot(leftSide ? 'left-outside' : 'right-outside', left, top, true),
+                );
+              }
+            }
             // Give an existing side label a little horizontal clearance before swapping edges.
             if (previous.x < 0 || previous.x >= boxPx.width) {
               const gap = 1.5 * badgeHeight;
