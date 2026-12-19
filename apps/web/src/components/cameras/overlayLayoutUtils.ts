@@ -670,10 +670,11 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
 
     // For a tall, partly hidden track, reserve a short clear path from
     // the centre or either shoulder of the box. Never route a line over a different person.
-    const linkedBadge = (near?: BadgeOffset): PlacedBadge | null => {
-      if (boxPx.height < 2 * badgeHeight || badgeWShort + 2 * margin > canvasWidth) return null;
+    const linkedBadge = (near?: BadgeOffset, label?: PlacedBadge): PlacedBadge | null => {
+      const labelWidth = label?.rect.width ?? badgeWShort;
+      if (boxPx.height < 2 * badgeHeight || labelWidth + 2 * margin > canvasWidth) return null;
       // Rebuild the leader from this frame only, favouring the last clear edge.
-      const below = previous?.width === badgeWShort && previous.y > boxPx.height / 2;
+      const below = previous?.width === labelWidth && previous.y > boxPx.height / 2;
       let best:
         | {
             badge: PlacedBadge;
@@ -688,14 +689,16 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
         for (const direction of below ? [1, -1] : [-1, 1]) {
           const edge = direction < 0 ? boxPx.top : boxPx.bottom;
           const priorGap =
-            previous && previous.width === badgeWShort
+            previous && previous.width === labelWidth
               ? direction < 0
                 ? -previous.y - badgeHeight
                 : previous.y - boxPx.height
               : 0;
           const priorRows = (priorGap - margin) / (badgeHeight + margin);
           const rowsToTry =
-            priorRows >= 0.5 && priorRows <= 2 ? [priorRows, 0.5, 1, 1.5, 2] : [0.5, 1, 1.5, 2];
+            priorRows >= 0.5 && priorRows <= 2
+              ? [priorRows, 0.5, 0.75, 1, 1.5, 2]
+              : [0.5, 0.75, 1, 1.5, 2];
           for (const rows of rowsToTry) {
             const length = rows * (badgeHeight + margin) + margin;
             const end = edge + direction * length;
@@ -709,29 +712,29 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
             if (blocked(path)) continue;
             // Slide the badge along its edge, keeping the stem attached to the same person.
             const priorAnchor =
-              previous?.width === badgeWShort ? (x - boxPx.left - previous.x) / badgeWShort : -1;
+              previous?.width === labelWidth ? (x - boxPx.left - previous.x) / labelWidth : -1;
             for (const anchor of priorAnchor >= 0.1 && priorAnchor <= 0.9
               ? [priorAnchor, 0.5, 0.2, 0.8]
               : [0.5, 0.2, 0.8]) {
               const left = clamp(
-                x - badgeWShort * anchor,
+                x - labelWidth * anchor,
                 margin,
-                canvasWidth - margin - badgeWShort,
+                canvasWidth - margin - labelWidth,
               );
-              if (x < left || x > left + badgeWShort) continue;
-              const rect = { left, top, width: badgeWShort, height: badgeHeight };
+              if (x < left || x > left + labelWidth) continue;
+              const rect = { left, top, width: labelWidth, height: badgeHeight };
               if (
                 blocked({
                   left: left - 2,
                   top: top - 2,
-                  width: badgeWShort + 4,
+                  width: labelWidth + 4,
                   height: badgeHeight + 4,
                 })
               )
                 continue;
               if (
                 near &&
-                Math.hypot(left - boxPx.left - near.x, top - boxPx.top - near.y) > badgeHeight
+                Math.hypot(left - boxPx.left - near.x, top - boxPx.top - near.y) > 1.4 * badgeHeight
               )
                 continue;
               const distance = previous
@@ -743,8 +746,8 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
                 path,
                 badge: {
                   rect,
-                  text: shortText,
-                  isShort: true,
+                  text: label?.text ?? shortText,
+                  isShort: label?.isShort ?? true,
                   slot: direction < 0 ? 'top-left-outside' : 'bottom-left-outside',
                   leader: { x, top: path.top, bottom: path.top + length },
                 },
@@ -767,8 +770,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
     // A nearby, unobstructed stem is preferable to flipping the same badge across the person.
     const crossing =
       direct &&
-      previous?.width === badgeWShort &&
-      direct.rect.width === badgeWShort &&
+      previous &&
       Math.hypot(
         direct.rect.left - boxPx.left - previous.x,
         direct.rect.top - boxPx.top - previous.y,
@@ -776,7 +778,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
         1.5 * badgeHeight;
     const linked =
       people.length > 1 && (!direct || crossing)
-        ? linkedBadge(direct ? previous : undefined)
+        ? linkedBadge(direct ? previous : undefined, direct ?? undefined)
         : null;
     const chosenBadge = linked ?? direct;
     if (chosenBadge) {

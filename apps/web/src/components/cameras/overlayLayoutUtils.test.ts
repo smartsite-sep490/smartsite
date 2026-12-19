@@ -425,6 +425,29 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     );
     expect(target?.badge?.rect.top).toBe(244);
   });
+  it('uses the clear gap above the same person without shortening or flipping the PPE label', () => {
+    const people = (
+      [
+        [1, 155, 112, 185, 235],
+        [2, 40, 100, 166, 215],
+        [3, 174, 100, 310, 215],
+      ] as const
+    ).map(([trackId, left, top, right, bottom]) =>
+      createMockDetection({
+        trackId,
+        boundingBox: { x1: left / 360, x2: right / 360, y1: top / 320, y2: bottom / 320 },
+      }),
+    );
+    const [first] = computeOverlayLabels(people, 'ppe', {
+      canvasWidth: 360,
+      canvasHeight: 320,
+      measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+      previousOffsets: new Map([[1, { x: -33, y: -33, width: 96 }]]),
+    });
+    expect(first?.badge?.isShort).toBe(false);
+    expect(first?.badge?.rect).toMatchObject({ left: 122, top: 79, width: 96 });
+    expect(first?.badge?.leader?.x).toBe(170);
+  });
   it('keeps the bottom edge as a PPE status change widens the full label', () => {
     const [target] = computeOverlayLabels(
       [
