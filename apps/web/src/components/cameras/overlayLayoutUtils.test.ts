@@ -673,6 +673,141 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     }
   });
 
+  it.each([-22, 164])('keeps the same attachment as a warning grows at offset %i', (y) => {
+    const person = createMockDetection({
+      alertState: 'CONFIRMED',
+      ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'UNKNOWN' },
+      confirmedMissingItems: ['HARD_HAT'],
+    });
+    const [target] = computeOverlayLabels(
+      [
+        person,
+        createMockDetection({ trackId: 2, boundingBox: { x1: 0.7, x2: 0.8, y1: 0.2, y2: 0.6 } }),
+      ],
+      'ppe',
+      {
+        canvasWidth: 640,
+        canvasHeight: 400,
+        measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+        previousOffsets: new Map([[1, { x: 62, y, width: 28 }]]),
+      },
+    );
+    expect(target?.badge?.rect).toMatchObject({ left: 190, top: 80 + y, width: 96 });
+    expect(target?.badge?.text).toContain('Thiếu');
+  });
+
+  it('retains a compact uncertain ID when moving neighbours briefly free up space', () => {
+    const person = createMockDetection({
+      alertState: 'UNKNOWN',
+      ppeStatus: { HARD_HAT: 'UNKNOWN', SAFETY_VEST: 'UNKNOWN' },
+    });
+    const neighbour = createMockDetection({
+      trackId: 2,
+      boundingBox: { x1: 0.7, x2: 0.85, y1: 0.1, y2: 0.6 },
+    });
+    const options = {
+      canvasWidth: 640,
+      canvasHeight: 400,
+      measureTextWidth: (text: string) => (text.length > 3 ? 84 : 16),
+      previousOffsets: new Map([[1, { x: 0, y: -22, width: 28 }]]),
+    };
+    const [uncertain] = computeOverlayLabels([person, neighbour], 'ppe', options);
+    expect(uncertain?.badge?.text).toBe('#1');
+    expect(uncertain?.accessibleSummary).toContain('Track #1');
+    expect(computeOverlayLabels([person], 'ppe', options)[0]?.badge?.text).toContain('Chưa rõ');
+    const warning = createMockDetection({
+      alertState: 'CONFIRMED',
+      ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'UNKNOWN' },
+      confirmedMissingItems: ['HARD_HAT'],
+    });
+    const [, confirmed] = computeOverlayLabels([neighbour, warning], 'ppe', options);
+    expect(confirmed?.badge?.text).toBe('#1 · Thiếu Mũ');
+    expect(confirmed?.badge?.rect.left).toBe(128);
+    expect(confirmed?.accessibleSummary).toContain('Track #1');
+  });
+
+  it('uses the space saved by dropping the Track prefix to show the missing item in a crowd', () => {
+    const warning = createMockDetection({
+      boundingBox: { x1: 0.1, x2: 0.45, y1: 0.2, y2: 0.4 },
+      alertState: 'CONFIRMED',
+      ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'UNKNOWN' },
+      confirmedMissingItems: ['HARD_HAT'],
+    });
+    const [item] = computeOverlayLabels(
+      [
+        warning,
+        createMockDetection({
+          trackId: 2,
+          boundingBox: { x1: 0.6, x2: 0.9, y1: 0.6, y2: 0.9 },
+        }),
+      ],
+      'ppe',
+      { canvasWidth: 132, canvasHeight: 400, measureTextWidth: (s) => s.length * 8 },
+    );
+    expect(item?.badge?.text).toBe('#1 · Thiếu Mũ');
+    expect(item?.badge?.isShort).toBe(false);
+    expect(item?.accessibleSummary).toContain('Thiếu Mũ');
+  });
+
+  it('does not flip a neutral ID below a person when restoring other crowded badges', () => {
+    const crowd = [
+      [0.5, 0.25],
+      [0.1, 0.25],
+      [0.2, 0.05],
+      [0.1, 0.27],
+    ] as const;
+    const detections = crowd.map(([x1, y1], index) =>
+      createMockDetection({
+        trackId: index + 1,
+        alertState: 'UNKNOWN',
+        ppeStatus: { HARD_HAT: 'UNKNOWN', SAFETY_VEST: 'UNKNOWN' },
+        boundingBox: { x1, y1, x2: x1 + 0.4, y2: y1 + 0.4 },
+      }),
+    );
+    for (const input of [detections, [...detections].reverse()]) {
+      const overlays = computeOverlayLabels(input, 'ppe', {
+        canvasWidth: 200,
+        canvasHeight: 200,
+        measureTextWidth: (text) => (text.length > 3 ? 80 : 16),
+        previousOffsets: new Map([[1, { x: 0, y: -22, width: 28 }]]),
+      });
+      expect(overlays.every((item) => item.badge)).toBe(true);
+      const subject = overlays.find((item) => item.trackId === 1)!;
+      expect(subject.badge?.rect.top).toBe(28);
+      expect(subject.badge?.text).toBe('#1');
+      expect(subject.accessibleSummary).toContain('Chưa đủ bằng chứng');
+    }
+  });
+
+  it('does not let an existing uncertain badge displace a new confirmed PPE warning', () => {
+    const warning = createMockDetection({
+      boundingBox: { x1: 110 / 208, x2: 204 / 208, y1: 0.26, y2: 1 },
+      alertState: 'CONFIRMED',
+      ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'PRESENT' },
+      confirmedMissingItems: ['HARD_HAT'],
+    });
+    const neutral = createMockDetection({
+      trackId: 2,
+      boundingBox: { x1: 4 / 208, x2: 100 / 208, y1: 0.26, y2: 1 },
+      alertState: 'UNKNOWN',
+      ppeStatus: { HARD_HAT: 'UNKNOWN', SAFETY_VEST: 'UNKNOWN' },
+    });
+    for (const input of [
+      [warning, neutral],
+      [neutral, warning],
+    ]) {
+      const items = computeOverlayLabels(input, 'ppe', {
+        canvasWidth: 208,
+        canvasHeight: 100,
+        paddingX: 4,
+        measureTextWidth: (text) => text.length * 8,
+        previousOffsets: new Map([[2, { x: 0, y: -22, width: 156 }]]),
+      });
+      expect(items.find((item) => item.trackId === 1)?.badge?.text).toBe('#1 · Thiếu Mũ');
+      expect(items.find((item) => item.trackId === 2)?.badge).toBeTruthy();
+    }
+  });
+
   it('keeps the bottom edge as a PPE status change widens the full label', () => {
     const [target] = computeOverlayLabels(
       [

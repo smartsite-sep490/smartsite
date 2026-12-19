@@ -435,14 +435,30 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
   let saved = 0;
   for (const [i, item] of layout.entries()) {
     const next = alternate[i]!;
-    if (item.badge && (!next.badge || item.badge.isShort !== next.badge.isShort)) return layout;
+    // A shorter neutral ID is acceptable only without current or historical PPE evidence.
+    if (
+      item.badge &&
+      (!next.badge ||
+        (!item.badge.isShort &&
+          next.badge.isShort &&
+          (mode !== 'ppe' || !isUncertain(item.detection))))
+    )
+      return layout;
     const before = movement(item);
     const after = movement(next);
-    // Never trade a jump for a new movement larger than the stroke clearance.
-    if (after > Math.max(4, before)) return layout;
+    // Permit a nearby track to slide at most one row to prevent a larger jump.
+    if (after > Math.max(limit, before)) return layout;
     saved += before - after;
   }
   return saved > limit / 2 ? alternate : layout;
+}
+
+function isUncertain(det: OverlayDetection): boolean {
+  return (
+    det.alertState === 'UNKNOWN' &&
+    !det.confirmedMissingItems?.length &&
+    Object.values(det.ppeStatus ?? {}).every((state) => state === 'UNKNOWN')
+  );
 }
 
 function placeLabels<T extends OverlayDetection>(
@@ -491,6 +507,11 @@ function placeLabels<T extends OverlayDetection>(
       (priority == null
         ? 0
         : Number(b.det.trackId === priority) - Number(a.det.trackId === priority)) ||
+      (mode === 'ppe' && !options.compactTrack
+        ? Number(b.det.alertState === 'CONFIRMED') - Number(a.det.alertState === 'CONFIRMED')
+        : 0) ||
+      Number(b.det.trackId != null && options.previousOffsets?.has(b.det.trackId) === true) -
+        Number(a.det.trackId != null && options.previousOffsets?.has(a.det.trackId) === true) ||
       (a.det.trackId ?? Infinity) - (b.det.trackId ?? Infinity),
   );
 
@@ -523,7 +544,13 @@ function placeLabels<T extends OverlayDetection>(
     } else {
       const ppeLabel = formatPpeCompactLabel(det, locale);
       const fixed = options.compactTrack && det.trackId != null;
-      fullText = fixed ? '#' + det.trackId : ppeLabel.full;
+      // Keep the track number and every PPE item. In a crowd the redundant
+      // prefix alone can displace a warning or force it to an ID-only badge.
+      fullText = fixed
+        ? '#' + det.trackId
+        : people.length > 1
+          ? ppeLabel.full.replace(/^Track #/, '#')
+          : ppeLabel.full;
       shortText = fixed ? fullText : ppeLabel.short;
       accessibleSummary = ppeLabel.accessibleSummary;
     }
@@ -636,9 +663,9 @@ function placeLabels<T extends OverlayDetection>(
         if (
           boxPx.height >= 2 * badgeHeight &&
           previous &&
-          // Shorter text still fits its old top/bottom anchor. Side labels
-          // must be repositioned against the current box width.
-          previous.width >= badgeW &&
+          // A wider warning can still fit at the previous attachment.
+          // Recheck the new rectangle against this frame before moving it.
+          (previous.width >= badgeW || det.alertState === 'CONFIRMED') &&
           Number.isFinite(previous.y)
         ) {
           if (previous.y >= 0 && previous.y < boxPx.height) {
@@ -888,9 +915,8 @@ function placeLabels<T extends OverlayDetection>(
 
     const full = pickAvailableBadge(badgeWFull, fullText, false);
     let direct = full ?? pickAvailableBadge(badgeWShort, shortText, true);
-    // Keep an unclear label full until it would jump. Once compact, expand it
-    // only within stroke clearance or when the short ID would move farther.
-    // New PPE evidence and Zone labels always retain full-text priority.
+    // Avoid expanding and shrinking the same uncertain ID as gaps open
+    // and close. New PPE evidence and Zone labels retain full-text priority.
     const movement = (badge: PlacedBadge) =>
       previous
         ? Math.hypot(
@@ -905,13 +931,16 @@ function placeLabels<T extends OverlayDetection>(
       people.length > 1 &&
       mode === 'ppe' &&
       badgeWShort < badgeWFull &&
-      det.alertState === 'UNKNOWN' &&
-      !det.confirmedMissingItems?.length &&
-      Object.values(det.ppeStatus ?? {}).every((state) => state === 'UNKNOWN') &&
-      movement(full) > (previous.width === badgeWShort ? 4 : jump)
+      isUncertain(det) &&
+      (previous.width === badgeWShort || movement(full) > 4)
     ) {
       const compact = pickAvailableBadge(badgeWShort, shortText, true);
-      if (compact && movement(compact) < Math.min(jump, movement(full))) direct = compact;
+      if (
+        compact &&
+        (movement(compact) < Math.min(jump, movement(full)) ||
+          (previous.width === badgeWShort && movement(compact) <= movement(full)))
+      )
+        direct = compact;
     }
     // A nearby, unobstructed stem is preferable to flipping the same badge across the person.
     const crossing = direct && movement(direct) > jump;
@@ -976,7 +1005,7 @@ function placeLabels<T extends OverlayDetection>(
           !badge ||
           det.trackId == null ||
           !options.previousOffsets?.has(det.trackId) ||
-          (badge.isShort && fallback && !fallback.isShort)
+          (badge.isShort && fallback && !fallback.isShort && (mode !== 'ppe' || !isUncertain(det)))
         )
           continue;
         const blocked = footprint(badge).some(({ left, top, width, height }) => {

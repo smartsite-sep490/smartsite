@@ -79,12 +79,13 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
   context.font = OVERLAY_RENDER_FONT;
   context.textBaseline = 'middle';
 
+  const paddingX = detections.length > 1 && mode === 'ppe' && !options.compactTrack ? 4 : 6;
   const overlays = computeOverlayLabels([...detections], mode, {
     canvasWidth: options.canvasWidth,
     canvasHeight: options.canvasHeight,
     measureTextWidth: (text) => context.measureText(text).width,
     badgeHeight: 18,
-    paddingX: 6,
+    paddingX,
     margin: 4,
     previousOffsets: options.previousOffsets,
     compactTrack: options.compactTrack,
@@ -119,7 +120,7 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
 
     context.fillStyle = style.badgeText;
     context.font = OVERLAY_RENDER_FONT;
-    context.fillText(text, rect.left + 6, Math.round(rect.top + rect.height / 2));
+    context.fillText(text, rect.left + paddingX, Math.round(rect.top + rect.height / 2));
   }
 
   return overlays;
