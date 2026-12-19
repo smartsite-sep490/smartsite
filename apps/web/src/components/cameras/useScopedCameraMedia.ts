@@ -364,6 +364,7 @@ export function useScopedCameraMedia({
   }, [isScopeReady, accessScope, committedState, currentScopeKey]);
 
   const { manager, epoch } = useAuth();
+  const viewerSocket = useRef<AbortController | null>(null);
   const warm = useRef<ReturnType<typeof prepareViewer> | null>(null);
   // Cancel speculative work on any scope change except the token itself.
   useLayoutEffect(
@@ -404,6 +405,9 @@ export function useScopedCameraMedia({
     return manager.watchViewer(token, async (next, client) => {
       if (document.hidden || controllerRef.current?.signal.aborted !== false) return;
       warm.current?.close();
+      // Free this viewer's slot before opening the replacement. Keep the
+      // capture TTL and scope cleanup active until the credential commit.
+      viewerSocket.current?.abort();
       const pending = prepareViewer(client, next, siteId, cameraId, cameraExternalId);
       warm.current = pending;
       await pending.prepared;
@@ -1142,6 +1146,9 @@ export function useScopedCameraMedia({
     armFirstFrameDeadline();
     // The Backend caps each viewer at ten minutes. Re-open an authenticated
     // socket on scheduled EOF or one live transport failure. Do not extend the last frame's stall timer.
+    const socket = new AbortController();
+    viewerSocket.current = socket;
+    const transportSignal = AbortSignal.any([controller.signal, socket.signal]);
     const watchViewer = async () => {
       for (;;) {
         const openedAt = now ? now() : Date.now();
@@ -1149,11 +1156,11 @@ export function useScopedCameraMedia({
           const pending = warm.current;
           warm.current = null;
           if (pending && pending.token === token && requestedMetadataVersion === 2) {
-            await pending.adopt(controller.signal, onFrame, onOverlayV2Metadata);
+            await pending.adopt(transportSignal, onFrame, onOverlayV2Metadata);
           } else {
             pending?.close();
             await managementClient.streamCameraVideo(token, siteId, cameraId, onFrame, {
-              signal: controller.signal,
+              signal: transportSignal,
               expectedCameraExternalId: cameraExternalId,
               now,
               ...(requestedMetadataVersion !== undefined
@@ -1178,7 +1185,7 @@ export function useScopedCameraMedia({
             err.status !== undefined ||
             requestedMetadataVersion !== 2 ||
             generationRef.current !== streamGeneration ||
-            controller.signal.aborted ||
+            transportSignal.aborted ||
             document.hidden ||
             rawExpiresAt === 0 ||
             failedAt < policy.nextTransportRecoveryAt
@@ -1192,7 +1199,7 @@ export function useScopedCameraMedia({
         if (
           requestedMetadataVersion !== 2 ||
           generationRef.current !== streamGeneration ||
-          controller.signal.aborted ||
+          transportSignal.aborted ||
           document.hidden ||
           endedAt - openedAt < 599_000 ||
           endedAt >= rawExpiresAt
@@ -1204,7 +1211,7 @@ export function useScopedCameraMedia({
     void watchViewer()
       .then(() => {
         // Graceful stream EOF reached
-        if (generationRef.current !== streamGeneration || controller.signal.aborted) {
+        if (generationRef.current !== streamGeneration || transportSignal.aborted) {
           return;
         }
         clearFirstFrameDeadline();
@@ -1235,7 +1242,7 @@ export function useScopedCameraMedia({
         scheduleReconnect(1000);
       })
       .catch((err: unknown) => {
-        if (generationRef.current !== streamGeneration || controller.signal.aborted) {
+        if (generationRef.current !== streamGeneration || transportSignal.aborted) {
           return;
         }
         clearFirstFrameDeadline();

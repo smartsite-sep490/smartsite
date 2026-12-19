@@ -180,6 +180,9 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
   it('adopts the predecoded frame on proactive renewal and closes both sockets on teardown', async () => {
     const streamCameraVideo = vi.fn<SmartSiteManagementClient['streamCameraVideo']>(
       (token, _site, _camera, onFrame) => {
+        if (token === 'new' && !streamCameraVideo.mock.calls[0]![4]?.signal?.aborted) {
+          return Promise.reject(new ApiError('http', 'Viewer capacity reached', 429));
+        }
         onFrame(makeMediaFrame(token === 'old' ? '1' : '2', Date.now()));
         return new Promise<void>(() => {});
       },
