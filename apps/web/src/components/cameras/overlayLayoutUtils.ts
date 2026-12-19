@@ -776,7 +776,34 @@ function placeLabels<T extends OverlayDetection>(
       // A neighbouring box can leave only a few clear pixels at a shoulder.
       // Try a fixed inset of one leader width, still testing the whole path.
       const inset = Math.min(0.5, 4 / boxPx.width);
-      for (const fraction of [0.5, 0.3, 0.7, 0.15, 0.85, 0.075, 0.925, inset, 1 - inset]) {
+      // A narrow opening between two neighbours can miss all fixed anchors.
+      // Use only real gaps where a 4px leader fits. Keep the full collision test.
+      const fractions = [0.5, 0.3, 0.7, 0.15, 0.85, 0.075, 0.925, inset, 1 - inset];
+      if (near || !options.previousOffsets)
+        for (const edge of [boxPx.top, boxPx.bottom]) {
+          const overlaps = people
+            .filter(
+              (p) =>
+                p.index !== index &&
+                p.boxPx.top <= edge &&
+                p.boxPx.bottom >= edge &&
+                p.boxPx.right > boxPx.left &&
+                p.boxPx.left < boxPx.right,
+            )
+            .sort((a, b) => a.boxPx.left - b.boxPx.left);
+          let right = boxPx.left;
+          for (const other of overlaps) {
+            if (
+              right > boxPx.left &&
+              other.boxPx.left - right >= 4 &&
+              other.boxPx.left - right <= badgeHeight / 2
+            ) {
+              fractions.push(((right + other.boxPx.left) / 2 - boxPx.left) / boxPx.width);
+            }
+            right = Math.max(right, other.boxPx.right);
+          }
+        }
+      for (const fraction of fractions) {
         if (boxPx.width * Math.min(fraction, 1 - fraction) < 2) continue;
         const x = boxPx.left + boxPx.width * fraction;
 

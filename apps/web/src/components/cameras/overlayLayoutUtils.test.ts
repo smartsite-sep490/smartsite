@@ -563,6 +563,22 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(target?.badge?.leader?.x).toBeCloseTo(124);
   });
 
+  it('routes a short ID through the narrow interior gap without touching a neighbour', () => {
+    const people = [
+      createMockDetection({ boundingBox: { x1: 0.3, x2: 0.55, y1: 0.5, y2: 0.95 } }),
+      createMockDetection({ trackId: 2, boundingBox: { x1: 0.05, x2: 0.395, y1: 0.42, y2: 0.99 } }),
+      createMockDetection({ trackId: 3, boundingBox: { x1: 0.41, x2: 0.9, y1: 0.42, y2: 0.99 } }),
+    ];
+    const [target] = computeOverlayLabels(people, 'ppe', {
+      canvasWidth: 400,
+      canvasHeight: 400,
+      measureTextWidth: dummyMeasure,
+      compactTrack: true,
+    });
+    expect(target?.badge?.leader?.x).toBeGreaterThanOrEqual(160);
+    expect(target?.badge?.leader?.x).toBeLessThanOrEqual(162);
+  });
+
   it('keeps an unclear ID at its clear anchor but expands new PPE warnings', () => {
     const people = [
       createMockDetection({
