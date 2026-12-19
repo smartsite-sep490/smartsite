@@ -1312,6 +1312,56 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
   );
 
   it.each([
+    {
+      reason: 'route a new warning through the only clear shoulder gap',
+      boxes: [
+        [68, 90, 118, 300],
+        [123, 90, 213, 300],
+        [115, 112, 165, 285],
+      ],
+      remembered: 1,
+      offset: 0,
+      text: '#3',
+      leaderX: 120.5,
+    },
+    {
+      reason: 'retain a full warning one row above a blocked anchor',
+      boxes: [
+        [20, 85, 135, 280],
+        [210, 75, 260, 295],
+        [105, 100, 185, 260],
+      ],
+      remembered: 3,
+      offset: -50,
+      text: '#3 · Thiếu Mũ',
+      leaderX: 145,
+    },
+  ] as const)('can $reason', ({ boxes, remembered, offset, text, leaderX }) => {
+    const people = boxes.map(([l, t, r, b], i) =>
+      createMockDetection({
+        trackId: i + 1,
+        alertState: 'CONFIRMED',
+        confirmedMissingItems: ['HARD_HAT'],
+        ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'PRESENT' },
+        boundingBox: { x1: l / 320, y1: t / 360, x2: r / 320, y2: b / 360 },
+      }),
+    );
+    const layout = computeOverlayLabels(people, 'ppe', {
+      canvasWidth: 320,
+      canvasHeight: 360,
+      measureTextWidth: dummyMeasure,
+      previousOffsets: new Map([[remembered, { x: offset, y: -22, width: 116 }]]),
+    });
+    const badge = layout[2]!.badge;
+    expect(badge?.text).toBe(text);
+    expect(badge?.leader?.x).toBeCloseTo(leaderX);
+    for (const other of layout.slice(0, 2)) {
+      expect(doRectanglesIntersect(badge!.rect, other.boxPx)).toBe(false);
+      if (other.badge) expect(doRectanglesIntersect(badge!.rect, other.badge.rect)).toBe(false);
+    }
+  });
+
+  it.each([
     [119, 126],
     [116, 122],
   ])('uses a clear shoulder gap from %i to %i', (start, end) => {

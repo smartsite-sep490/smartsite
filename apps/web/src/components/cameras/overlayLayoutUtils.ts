@@ -931,10 +931,20 @@ function placeLabels<T extends OverlayDetection>(
       // A neighbouring box can leave only a few clear pixels at a shoulder.
       // Try a fixed inset of one leader width, still testing the whole path.
       const inset = Math.min(0.5, 4 / boxPx.width);
+      // Keep a full warning within one row. The trigger for a large movement
+      // also bounds a substitute leader, so it cannot introduce another jump.
+      const reach =
+        mode === 'ppe' && !options.compactTrack
+          ? retainFull
+            ? Math.min(jump, badgeHeight + margin)
+            : jump
+          : (retainFull ? 0.75 : 1.4) * badgeHeight;
       // A narrow opening between two neighbours can miss all fixed anchors.
       // Use only real gaps where a 4px leader fits. Keep the full collision test.
       const fractions = [0.5, 0.3, 0.7, 0.15, 0.85, 0.075, 0.925, inset, 1 - inset];
-      if (near || !options.previousOffsets)
+      // Other tracks can already have history on a warning's first frame.
+      // Search real openings even when this person has no previous anchor.
+      if (near || !options.previousOffsets || (mode === 'ppe' && det.alertState === 'CONFIRMED'))
         for (const edge of [boxPx.top, boxPx.bottom]) {
           const overlaps = people
             .filter(
@@ -1011,11 +1021,7 @@ function placeLabels<T extends OverlayDetection>(
                 })
               )
                 continue;
-              if (
-                near &&
-                Math.hypot(left - boxPx.left - near.x, top - boxPx.top - near.y) >
-                  (retainFull ? 0.75 : 1.4) * badgeHeight
-              )
+              if (near && Math.hypot(left - boxPx.left - near.x, top - boxPx.top - near.y) > reach)
                 continue;
               const distance = previous
                 ? Math.hypot(left - boxPx.left - previous.x, top - boxPx.top - previous.y)
