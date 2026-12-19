@@ -582,13 +582,16 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(target?.badge?.rect).toMatchObject({ left: 146, top: 58 });
   });
 
-  it('slides along the same edge when a neighbour crowds the previous corner', () => {
+  it.each([
+    [0.2, 130],
+    [0.215, 142],
+  ] as const)('slides along the same edge past a neighbour ending at %f', (x2, left) => {
     const [target] = computeOverlayLabels(
       [
         createMockDetection(),
         createMockDetection({
           trackId: 2,
-          boundingBox: { x1: 0.1, x2: 0.215, y1: 0.08, y2: 0.18 },
+          boundingBox: { x1: 0.1, x2, y1: 0.08, y2: 0.18 },
         }),
       ],
       'ppe',
@@ -600,7 +603,7 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
         previousOffsets: new Map([[1, { x: 0, y: -22, width: 28 }]]),
       },
     );
-    expect(target?.badge?.rect).toMatchObject({ left: 142, top: 58 });
+    expect(target?.badge?.rect).toMatchObject({ left, top: 58 });
   });
 
   it('keeps the previous clear corner when a neighbour moves away but yields when blocked', () => {

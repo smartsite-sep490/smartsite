@@ -631,9 +631,10 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
               makeSlot('right-outside', boxPx.right + margin, y, true),
             );
           } else if (Number.isFinite(previous.x) && boxPx.width >= 2 * margin) {
-            // Slide by half a label before moving to a different edge.
+            // Clear a grazing two-pixel stroke before jumping by half a label.
             const step = Math.min(badgeW / 2, badgeHeight);
-            for (const dx of [0, -step, step, -1.5 * step, 1.5 * step]) {
+            const nudges = options.compactTrack ? [-2, 2] : [];
+            for (const dx of [0, ...nudges, -step, step, -1.5 * step, 1.5 * step]) {
               const x = clamp(
                 boxPx.left + previous.x + dx,
                 boxPx.left - badgeW + margin,
