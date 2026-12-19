@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useLayoutEffect } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type SmartSiteManagementClient } from '@smartsite/api-client';
@@ -166,6 +167,47 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       getNowMs: () => nowMs,
     };
   }
+
+  it('starts fresh authentication before the first cleared paint on a managed token change', async () => {
+    const streamCameraVideo = vi.fn<SmartSiteManagementClient['streamCameraVideo']>(
+      () => new Promise<void>(() => {}),
+    );
+    const client = { streamCameraVideo } as unknown as SmartSiteManagementClient;
+    const paints: Array<[string | undefined, string | undefined]> = [];
+    const hook = renderHook(
+      ({ token }) => {
+        const media = useScopedCameraMedia({
+          client,
+          token,
+          sessionScope: 'sess',
+          siteId: 'site-1',
+          cameraId: 'cam-1',
+          cameraExternalId: 'cam-ext-1',
+          enabled: true,
+          isLive: true,
+          overlayMetadataVersion: 2,
+          now: clock,
+        });
+        useLayoutEffect(() => {
+          paints.push([streamCameraVideo.mock.calls.at(-1)?.[0], media.frame?.sequenceNumber]);
+        }, [token, media.frame]);
+        return media;
+      },
+      { initialProps: { token: 'first' } },
+    );
+    function clock() {
+      return BASE_MS;
+    }
+    const first = streamCameraVideo.mock.calls[0]!;
+    await act(async () => first[3](makeMediaFrame('1', BASE_MS)));
+    expect(hook.result.current.frame?.sequenceNumber).toBe('1');
+    paints.length = 0;
+    hook.rerender({ token: 'fresh' });
+    expect(first[4]?.signal?.aborted).toBe(true);
+    expect(paints[0]).toEqual(['fresh', undefined]);
+    expect(streamCameraVideo).toHaveBeenCalledTimes(2);
+    hook.unmount();
+  });
 
   it('keeps late tracked summaries separate from newer matched preliminary pixels and expires/reset both', async () => {
     const h = createHarness('cam-1', 'tok-1', 2);

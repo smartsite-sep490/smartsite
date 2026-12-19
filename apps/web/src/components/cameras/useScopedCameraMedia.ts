@@ -272,7 +272,9 @@ export function useScopedCameraMedia({
     setRetryTrigger((c) => c + 1);
   }, [isScopeReady, accessScope, committedState, currentScopeKey]);
 
-  useEffect(() => {
+  // Begin reauthentication during the same commit that clears previous pixels.
+  // Never keep a previous credential's frame while the new socket authenticates.
+  useLayoutEffect(() => {
     const generation = generationRef;
     const streamGeneration = ++generation.current;
 
