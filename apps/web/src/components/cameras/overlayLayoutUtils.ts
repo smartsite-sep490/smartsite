@@ -804,9 +804,35 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       return best?.badge ?? null;
     };
 
-    const direct =
-      pickAvailableBadge(badgeWFull, fullText, false) ??
-      pickAvailableBadge(badgeWShort, shortText, true);
+    const full = pickAvailableBadge(badgeWFull, fullText, false);
+    let direct = full ?? pickAvailableBadge(badgeWShort, shortText, true);
+    // Do not move a compact ID across a person just to expand "unclear".
+    // New PPE evidence and Zone labels always retain full-text priority.
+    if (
+      full &&
+      previous?.width === badgeWShort &&
+      (previous.y < 0 || previous.y + badgeHeight >= boxPx.height) &&
+      people.length > 1 &&
+      mode === 'ppe' &&
+      badgeWShort < badgeWFull &&
+      det.alertState === 'UNKNOWN' &&
+      !det.confirmedMissingItems?.length &&
+      Object.values(det.ppeStatus ?? {}).every((state) => state === 'UNKNOWN') &&
+      Math.hypot(full.rect.left - boxPx.left - previous.x, full.rect.top - boxPx.top - previous.y) >
+        1.5 * badgeHeight
+    ) {
+      const compact = pickAvailableBadge(badgeWShort, shortText, true);
+      if (
+        compact &&
+        Math.hypot(
+          compact.rect.left - boxPx.left - previous.x,
+          compact.rect.top - boxPx.top - previous.y,
+        ) <=
+          1.5 * badgeHeight
+      ) {
+        direct = compact;
+      }
+    }
     // A nearby, unobstructed stem is preferable to flipping the same badge across the person.
     const crossing =
       direct &&

@@ -494,6 +494,29 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(first?.badge?.rect).toMatchObject({ left: 156, top: 79, width: 28 });
     expect(first?.badge?.leader?.x).toBe(170);
   });
+  it('keeps an unclear ID at its clear anchor but expands new PPE warnings', () => {
+    const people = [
+      createMockDetection({
+        active: true,
+        alertState: 'UNKNOWN',
+        ppeStatus: { HARD_HAT: 'UNKNOWN', SAFETY_VEST: 'UNKNOWN' },
+        boundingBox: { x1: 0.45, x2: 0.55, y1: 0.4, y2: 0.7 },
+      }),
+      createMockDetection({ trackId: 2, boundingBox: { x1: 0.1, x2: 0.44, y1: 0.1, y2: 0.67 } }),
+      createMockDetection({ trackId: 3, boundingBox: { x1: 0.56, x2: 0.9, y1: 0.1, y2: 0.67 } }),
+    ];
+    const opts = {
+      canvasWidth: 400,
+      canvasHeight: 400,
+      measureTextWidth: (text: string) => (text.length > 3 ? 84 : 16),
+      previousOffsets: new Map([[1, { x: 6, y: -22, width: 28 }]]),
+    };
+    const badge = () => computeOverlayLabels(people, 'ppe', opts)[0]?.badge;
+    expect(badge()?.rect).toMatchObject({ left: 186, top: 138, width: 28 });
+    people[0]!.ppeStatus.HARD_HAT = 'MISSING';
+    expect(badge()?.isShort).toBe(false);
+    expect(badge()?.text).toContain('Chờ xác nhận');
+  });
   it('retains a nearby full label when the only direct slot forces a displaced short ID', () => {
     const people = (
       [
