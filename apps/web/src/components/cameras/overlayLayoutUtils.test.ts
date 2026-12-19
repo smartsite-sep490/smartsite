@@ -351,6 +351,27 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(target?.badge?.rect).toMatchObject({ left: 96, top: 141 });
   });
 
+  it('keeps the bottom edge as a PPE status change widens the full label', () => {
+    const [target] = computeOverlayLabels(
+      [
+        createMockDetection(),
+        createMockDetection({
+          trackId: 2,
+          boundingBox: { x1: 0.7, x2: 0.85, y1: 0.1, y2: 0.6 },
+        }),
+      ],
+      'ppe',
+      {
+        canvasWidth: 640,
+        canvasHeight: 400,
+        measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+        previousOffsets: new Map([[1, { x: 0, y: 164, width: 84 }]]),
+      },
+    );
+    expect(target?.badge?.rect).toMatchObject({ left: 128, top: 244, width: 96 });
+    expect(target?.badge?.isShort).toBe(false);
+  });
+
   it('slides a full-width label along the same edge when a neighbour crowds the previous corner', () => {
     const [target] = computeOverlayLabels(
       [
@@ -659,12 +680,15 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     },
   );
 
-  it('uses a clear narrow gap near the outside shoulder', () => {
+  it.each([
+    [119, 126],
+    [116, 122],
+  ])('uses a clear shoulder gap from %i to %i', (start, end) => {
     const result = computeOverlayLabels(
       (
         [
-          [1, 68, 90, 119, 300],
-          [2, 126, 90, 213, 300],
+          [1, 68, 90, start, 300],
+          [2, end, 90, 213, 300],
           [3, 115, 112, 165, 285],
         ] as const
       ).map(([trackId, left, top, right, bottom]) =>
@@ -681,8 +705,8 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
       'ppe',
       { canvasWidth: 320, canvasHeight: 360, measureTextWidth: dummyMeasure, compactTrack: true },
     );
-    expect(result[2]!.badge?.leader?.x).toBeGreaterThanOrEqual(121);
-    expect(result[2]!.badge?.leader?.x).toBeLessThanOrEqual(124);
+    expect(result[2]!.badge?.leader?.x).toBeGreaterThanOrEqual(start + 2);
+    expect(result[2]!.badge?.leader?.x).toBeLessThanOrEqual(end - 2);
   });
 
   it('routes the label through a clear off-centre shoulder gap', () => {

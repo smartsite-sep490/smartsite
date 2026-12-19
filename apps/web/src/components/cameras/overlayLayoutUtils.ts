@@ -625,7 +625,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
 
       // Prefer a valid nearby corner even if the box changes size. Check all
       // obstacles first. A blocked old slot must not force a jump across the box.
-      const remember = people.length > 1 && previous?.width === badgeW;
+      const remember = people.length > 1 && previous !== undefined;
       let chosen: CandidateSlot | undefined;
       // Allow detector box growth while bounding how far a previous corner can influence placement.
       let closest = (3 * badgeHeight) ** 2;
@@ -658,7 +658,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       if (boxPx.height < 2 * badgeHeight || badgeWShort + 2 * margin > canvasWidth) return null;
       // Rebuild the leader from this frame only, favouring the last clear edge.
       const below = previous?.width === badgeWShort && previous.y > boxPx.height / 2;
-      for (const fraction of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+      for (const fraction of [0.5, 0.3, 0.7, 0.15, 0.85, 0.075, 0.925]) {
         if (boxPx.width * Math.min(fraction, 1 - fraction) < 2) continue;
         const x = boxPx.left + boxPx.width * fraction;
 
@@ -734,8 +734,11 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       direct &&
       previous?.width === badgeWShort &&
       direct.rect.width === badgeWShort &&
-      Math.abs(direct.rect.top - boxPx.top - previous.y) >
-        Math.max(2 * badgeHeight, boxPx.height / 2);
+      Math.hypot(
+        direct.rect.left - boxPx.left - previous.x,
+        direct.rect.top - boxPx.top - previous.y,
+      ) >
+        1.5 * badgeHeight;
     const linked =
       people.length > 1 && (!direct || crossing)
         ? linkedBadge(direct ? previous : undefined)
