@@ -526,6 +526,43 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
       expect(badge()?.isShort).toBe(false);
     },
   );
+  it('keeps a clear side ID when unknown text would move up to the head', () => {
+    const people = [
+      createMockDetection({
+        active: true,
+        alertState: 'UNKNOWN',
+        ppeStatus: { HARD_HAT: 'UNKNOWN', SAFETY_VEST: 'UNKNOWN' },
+        boundingBox: { x1: 0.35, x2: 0.5, y1: 0.4, y2: 0.7 },
+      }),
+      createMockDetection({ trackId: 2, boundingBox: { x1: 0.59, x2: 0.9, y1: 0.4, y2: 0.99 } }),
+    ];
+    const opts = {
+      canvasWidth: 400,
+      canvasHeight: 400,
+      measureTextWidth: (text: string) => (text.length > 3 ? 84 : 16),
+      previousOffsets: new Map([[1, { x: 64, y: 60, width: 28 }]]),
+    };
+    const badge = () => computeOverlayLabels(people, 'ppe', opts)[0]?.badge;
+    expect(badge()?.rect).toMatchObject({ left: 204, top: 220, width: 28 });
+    people[0]!.ppeStatus.HARD_HAT = 'MISSING';
+    expect(badge()?.isShort).toBe(false);
+  });
+
+  it('routes a short ID through the only clear shoulder without touching a neighbour', () => {
+    const people = [
+      createMockDetection({ boundingBox: { x1: 0.3, x2: 0.55, y1: 0.5, y2: 0.95 } }),
+      createMockDetection({ trackId: 2, boundingBox: { x1: 0.05, x2: 0.3, y1: 0.42, y2: 0.99 } }),
+      createMockDetection({ trackId: 3, boundingBox: { x1: 0.3175, x2: 0.9, y1: 0.42, y2: 0.99 } }),
+    ];
+    const [target] = computeOverlayLabels(people, 'ppe', {
+      canvasWidth: 400,
+      canvasHeight: 400,
+      measureTextWidth: dummyMeasure,
+      compactTrack: true,
+    });
+    expect(target?.badge?.leader?.x).toBeCloseTo(124);
+  });
+
   it('keeps an unclear ID at its clear anchor but expands new PPE warnings', () => {
     const people = [
       createMockDetection({

@@ -773,7 +773,10 @@ function placeLabels<T extends OverlayDetection>(
             distance: number;
           }
         | undefined;
-      for (const fraction of [0.5, 0.3, 0.7, 0.15, 0.85, 0.075, 0.925]) {
+      // A neighbouring box can leave only a few clear pixels at a shoulder.
+      // Try a fixed inset of one leader width, still testing the whole path.
+      const inset = Math.min(0.5, 4 / boxPx.width);
+      for (const fraction of [0.5, 0.3, 0.7, 0.15, 0.85, 0.075, 0.925, inset, 1 - inset]) {
         if (boxPx.width * Math.min(fraction, 1 - fraction) < 2) continue;
         const x = boxPx.left + boxPx.width * fraction;
 
@@ -805,8 +808,8 @@ function placeLabels<T extends OverlayDetection>(
             const priorAnchor =
               previous?.width === labelWidth ? (x - boxPx.left - previous.x) / labelWidth : -1;
             for (const anchor of priorAnchor >= 0.1 && priorAnchor <= 0.9
-              ? [priorAnchor, 0.5, 0.2, 0.8]
-              : [0.5, 0.2, 0.8]) {
+              ? [priorAnchor, 0.5, 0.2, 0.8, 0.1, 0.9]
+              : [0.5, 0.2, 0.8, 0.1, 0.9]) {
               const left = clamp(
                 x - labelWidth * anchor,
                 margin,
@@ -863,8 +866,7 @@ function placeLabels<T extends OverlayDetection>(
     if (
       full &&
       previous &&
-      ((previous.width === badgeWShort &&
-        (previous.y < 0 || previous.y + badgeHeight >= boxPx.height)) ||
+      (previous.width === badgeWShort ||
         Math.abs(full.rect.left - boxPx.left - previous.x) > badgeWFull) &&
       people.length > 1 &&
       mode === 'ppe' &&
