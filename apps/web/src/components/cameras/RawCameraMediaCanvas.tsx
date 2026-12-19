@@ -42,6 +42,7 @@ const EMPTY_POLYGONS: CameraPreviewFrame['zonePolygons'] = [];
 type Person = AlignedLiveOverlayPayload['detections'][number];
 type PersonBox = NonNullable<Person['boundingBox']>;
 type PaintHistory = {
+  mode: AlignedLiveOverlayPayload['mode'];
   scope: string;
   camera: string;
   session: string;
@@ -68,6 +69,8 @@ function clippedEdge(current: number, previous: number, extent: number, pixels: 
 
 function paintScope(overlay: AlignedLiveOverlayPayload, width: number, height: number) {
   return JSON.stringify([
+    overlay.mode,
+    overlay.zoneAnchor,
     overlay.cameraExternalId,
     overlay.sessionId,
     width,
@@ -93,7 +96,7 @@ function steadyPeople(
       ? previous.boxes
       : null;
   const boxes: PaintHistory['boxes'] = new Map();
-  const detections = overlay.detections.map((person) => {
+  const steadyPpe = (person: Person) => {
     const id = person.trackId;
     const box = person.boundingBox;
     if (typeof id !== 'number' || !box) return person;
@@ -152,11 +155,14 @@ function steadyPeople(
     }
     boxes.set(id, { observed: box, painted: box });
     return person;
-  });
+  };
   return {
-    detections,
+    // Zone anchors and boxes use exact current coordinates. Only the label layout has memory.
+    detections:
+      overlay.mode === 'zone' ? overlay.zoneDetections : overlay.detections.map(steadyPpe),
     previousOffsets: prior ? previous?.offsets : undefined,
     history: {
+      mode: overlay.mode,
       offsets: new Map<number, BadgeOffset>(),
       scope,
       time,
@@ -493,8 +499,7 @@ export function RawCameraMediaCanvas({
     if (!context) return;
     const steady =
       isOverlayRenderable &&
-      alignedOverlay?.mode === 'ppe' &&
-      alignedOverlay.syncPrecision === 'EXACT' &&
+      alignedOverlay?.syncPrecision === 'EXACT' &&
       alignedOverlay.overlayStage === 'TRACKED_ANALYSIS'
         ? steadyPeople(
             alignedOverlay,
@@ -518,8 +523,8 @@ export function RawCameraMediaCanvas({
       image &&
       frame &&
       frameMatchesBitmap &&
-      observationMode === 'ppe' &&
       prior &&
+      observationMode === prior.mode &&
       prior.camera === frame.cameraExternalId &&
       prior.session === frame.sessionId &&
       prior.width === resolvedTargetWidth &&
@@ -550,27 +555,25 @@ export function RawCameraMediaCanvas({
                 locale: language,
                 supplementalPositiveOnly: false,
               });
-            } else if (alignedOverlay.mode === 'zone') {
-              paintZoneAnchors(
-                context,
-                alignedOverlay.detections,
-                alignedOverlay.zoneAnchor,
-                targetWidth,
-                targetHeight,
-              );
-              paintDetectionOverlays(context, alignedOverlay.zoneDetections, 'zone', {
-                canvasWidth: targetWidth,
-                canvasHeight: targetHeight,
-                locale: language,
-              });
             } else {
+              const zone = alignedOverlay.mode === 'zone';
+              if (zone) {
+                paintZoneAnchors(
+                  context,
+                  alignedOverlay.detections,
+                  alignedOverlay.zoneAnchor,
+                  targetWidth,
+                  targetHeight,
+                );
+              }
               const overlays = paintDetectionOverlays(
                 context,
-                steady?.detections ?? alignedOverlay.detections,
-                'ppe',
+                steady?.detections ??
+                  (zone ? alignedOverlay.zoneDetections : alignedOverlay.detections),
+                alignedOverlay.mode,
                 {
                   previousOffsets: steady?.previousOffsets,
-                  compactTrack,
+                  compactTrack: !zone && compactTrack,
                   canvasWidth: targetWidth,
                   canvasHeight: targetHeight,
                   locale: language,
@@ -586,24 +589,26 @@ export function RawCameraMediaCanvas({
                   });
                 }
               }
-              const occupiedLabels = occupiedTrackLabels(overlays);
-              if (confirmedMissingBoxes)
-                paintModelObjectOverlays(context, confirmedMissingBoxes, {
-                  occupiedLabels,
-                  canvasWidth: targetWidth,
-                  canvasHeight: targetHeight,
-                  locale: language,
-                  supplementalPositiveOnly: false,
-                });
-              if (trackedObjects) {
-                paintModelObjectOverlays(context, trackedObjects, {
-                  occupiedLabels,
-                  canvasWidth: targetWidth,
-                  canvasHeight: targetHeight,
-                  locale: language,
-                  filterClasses,
-                  supplementalPositiveOnly: true,
-                });
+              if (!zone) {
+                const occupiedLabels = occupiedTrackLabels(overlays);
+                if (confirmedMissingBoxes)
+                  paintModelObjectOverlays(context, confirmedMissingBoxes, {
+                    occupiedLabels,
+                    canvasWidth: targetWidth,
+                    canvasHeight: targetHeight,
+                    locale: language,
+                    supplementalPositiveOnly: false,
+                  });
+                if (trackedObjects) {
+                  paintModelObjectOverlays(context, trackedObjects, {
+                    occupiedLabels,
+                    canvasWidth: targetWidth,
+                    canvasHeight: targetHeight,
+                    locale: language,
+                    filterClasses,
+                    supplementalPositiveOnly: true,
+                  });
+                }
               }
             }
           }

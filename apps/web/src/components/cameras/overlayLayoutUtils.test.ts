@@ -316,6 +316,56 @@ describe('overlayLayoutUtils - Label formatting and neutral semantics', () => {
 describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', () => {
   const dummyMeasure = (text: string): number => text.length * 8;
 
+  it.each(['ppe', 'zone'] as const)(
+    'keeps the %s label below the last remaining person when an obstruction exits',
+    (mode) => {
+      const person = createMockDetection();
+      const obstruction = createMockDetection({
+        trackId: 2,
+        boundingBox: { x1: 0.12, x2: 0.5, y1: 0, y2: 0.2 },
+      });
+      const options = { canvasWidth: 640, canvasHeight: 400, measureTextWidth: dummyMeasure };
+      const [first] = computeOverlayLabels([person, obstruction], mode, options);
+      const prior = first!.badge!.rect;
+      expect(prior.top).toBeGreaterThan(first!.boxPx.bottom);
+      const [remaining] = computeOverlayLabels([person], mode, {
+        ...options,
+        previousOffsets: new Map([
+          [
+            1,
+            {
+              x: prior.left - first!.boxPx.left,
+              y: prior.top - first!.boxPx.top,
+              width: prior.width,
+            },
+          ],
+        ]),
+      });
+      expect(remaining!.badge!.rect.top).toBe(prior.top);
+      expect(remaining!.badge!.isShort).toBe(false);
+    },
+  );
+
+  it('keeps the previous clear vertical gap when the tracked PPE warning changes', () => {
+    const person = createMockDetection({
+      alertState: 'CONFIRMED',
+      confirmedMissingItems: ['HARD_HAT'],
+      ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'PRESENT' },
+    });
+    const neighbour = createMockDetection({
+      trackId: 2,
+      boundingBox: { x1: 0.65, x2: 0.85, y1: 0.2, y2: 0.6 },
+    });
+    const [placed] = computeOverlayLabels([person, neighbour], 'ppe', {
+      canvasWidth: 640,
+      canvasHeight: 400,
+      measureTextWidth: dummyMeasure,
+      previousOffsets: new Map([[1, { x: 0, y: -33, width: 28 }]]),
+    });
+    expect(placed!.badge!.text).toContain('Thiếu Mũ');
+    expect(placed!.badge!.rect.top).toBe(placed!.boxPx.top - 33);
+  });
+
   it.each([8, 28])('retains a clear bottom corner after %i px vertical growth', (growth) => {
     const subject = createMockDetection();
     const neighbour = createMockDetection({

@@ -144,6 +144,72 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     },
   );
 
+  it('keeps a Zone label on its clear edge across raw frames without moving the Zone target', () => {
+    const overlay = makeAlignedOverlay('zone');
+    const image = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
+    const draw = (ms: number, raw = false, revision = 2) => {
+      const frame = {
+        ...overlay,
+        sequenceNumber: String(ms),
+        capturedAt: new Date(Date.parse(overlay.capturedAt) + ms).toISOString(),
+      };
+      const person = overlay.zoneDetections[0]!;
+      const x = ms === 0 ? 160 : 161;
+      const obstacle = ms === 0 ? 128 : 400;
+      return (
+        <RawCameraMediaCanvas
+          image={image}
+          observationMode="zone"
+          frame={{ ...frame, width: 640, height: 360 }}
+          alignedOverlay={
+            raw
+              ? null
+              : {
+                  ...frame,
+                  overlayStage: 'TRACKED_ANALYSIS',
+                  zonePolygons: overlay.zonePolygons.map((p) => ({
+                    ...p,
+                    geometryVersion: revision,
+                  })),
+                  zoneDetections: [
+                    {
+                      ...person,
+                      boundingBox: { x1: x / 640, x2: (x + 160) / 640, y1: 0.25, y2: 0.75 },
+                    },
+                    {
+                      ...person,
+                      trackId: 8,
+                      boundingBox: {
+                        x1: obstacle / 640,
+                        x2: (obstacle + 100) / 640,
+                        y1: 0.05,
+                        y2: 0.25,
+                      },
+                    },
+                  ],
+                }
+          }
+        />
+      );
+    };
+    const { rerender } = render(draw(0));
+    const labelY = () => ctx.fillText.mock.calls.find(([text]) => String(text).includes('#7'))?.[2];
+    const first = labelY();
+    expect(first).toBeGreaterThan(200);
+    ctx.fillText.mockClear();
+    rerender(draw(100, true));
+    expect(labelY()).toBeUndefined();
+    ctx.strokeRect.mockClear();
+    rerender(draw(300));
+    expect(ctx.strokeRect.mock.calls.some(([left, , width]) => left === 161 && width === 160)).toBe(
+      true,
+    );
+    expect(labelY()).toBeCloseTo(first);
+    ctx.fillText.mockClear();
+    rerender(draw(400, false, 3));
+    expect(labelY()).toBeLessThan(200);
+  });
+
   it('stabilizes fresh tracked boxes at 300ms cadence across intervening raw frames', () => {
     const overlay = makeAlignedOverlay('ppe');
     const image = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;

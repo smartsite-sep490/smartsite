@@ -868,7 +868,8 @@ function placeLabels<T extends OverlayDetection>(
 
       // Prefer a valid nearby corner even if the box changes size. Check all
       // obstacles first. A blocked old slot must not force a jump across the box.
-      const remember = people.length > 1 && previous !== undefined;
+      // The last person in view can still have a clear corner from the previous crowd.
+      const remember = previous !== undefined;
       let chosen: CandidateSlot | undefined;
       // Wide labels may move more than three rows as the box narrows. Keep the compact cap.
       let closest = badgeW === badgeWShort ? (3 * badgeHeight) ** 2 : Infinity;
@@ -895,6 +896,15 @@ function placeLabels<T extends OverlayDetection>(
       return chosen ? { text, isShort, rect: chosen.rect, slot: chosen.slot } : null;
     };
 
+    const movement = (badge: PlacedBadge) =>
+      previous
+        ? Math.hypot(
+            badge.rect.left - boxPx.left - previous.x,
+            badge.rect.top - boxPx.top - previous.y,
+          )
+        : 0;
+    const jump = 1.5 * badgeHeight;
+
     // For a tall, partly hidden track, reserve a short clear path from
     // the centre or either shoulder of the box. Never route a line over a different person.
     const linkedBadge = (
@@ -902,6 +912,9 @@ function placeLabels<T extends OverlayDetection>(
       label?: PlacedBadge,
       retainFull = false,
     ): PlacedBadge | null => {
+      // For small shifts only accept the exact previous anchor. A large
+      // displacement may still benefit from a nearby clear path.
+      const exact = near && label && movement(label) <= jump;
       const labelWidth = retainFull ? badgeWFull : (label?.rect.width ?? badgeWShort);
       // A compact ID can stay attached to a small target by its existing clear stem.
       const minHeight = previous && options.compactTrack ? badgeHeight : 2 * badgeHeight;
@@ -967,6 +980,7 @@ function placeLabels<T extends OverlayDetection>(
             const end = edge + direction * length;
             const top = direction < 0 ? end - badgeHeight : end;
             if (top < 0 || top + badgeHeight > canvasHeight) continue;
+            if (exact && Math.abs(top - boxPx.top - near.y) > 0.001) continue;
             const path = { left: x - 2, top: Math.min(edge, end), width: 4, height: length };
             const blocked = (area: typeof path) =>
               people.some(
@@ -975,7 +989,9 @@ function placeLabels<T extends OverlayDetection>(
             if (blocked(path)) continue;
             // Slide the badge along its edge, keeping the stem attached to the same person.
             const priorAnchor =
-              previous?.width === labelWidth ? (x - boxPx.left - previous.x) / labelWidth : -1;
+              previous && (previous.width === labelWidth || exact)
+                ? (x - boxPx.left - previous.x) / labelWidth
+                : -1;
             for (const anchor of priorAnchor >= 0.1 && priorAnchor <= 0.9
               ? [priorAnchor, 0.5, 0.2, 0.8, 0.1, 0.9]
               : [0.5, 0.2, 0.8, 0.1, 0.9]) {
@@ -1004,6 +1020,7 @@ function placeLabels<T extends OverlayDetection>(
               const distance = previous
                 ? Math.hypot(left - boxPx.left - previous.x, top - boxPx.top - previous.y)
                 : 0;
+              if (exact && distance > 0.001) continue;
               if (best && best.distance <= distance) continue;
               best = {
                 distance,
@@ -1032,14 +1049,6 @@ function placeLabels<T extends OverlayDetection>(
     let direct = full ?? pickAvailableBadge(badgeWShort, shortText, true);
     // Avoid expanding and shrinking the same uncertain ID as gaps open
     // and close. New PPE evidence and Zone labels retain full-text priority.
-    const movement = (badge: PlacedBadge) =>
-      previous
-        ? Math.hypot(
-            badge.rect.left - boxPx.left - previous.x,
-            badge.rect.top - boxPx.top - previous.y,
-          )
-        : 0;
-    const jump = 1.5 * badgeHeight;
     if (
       full &&
       previous &&
@@ -1070,9 +1079,23 @@ function placeLabels<T extends OverlayDetection>(
       badgeWFull > badgeWShort
         ? linkedBadge(previous, direct, true)
         : null;
+    // A clear short leader may have held the badge between rows. Rebuild
+    // the whole path with the current text before moving it to a fixed slot.
+    const priorGap = previous
+      ? previous.y < 0
+        ? -previous.y - badgeHeight
+        : previous.y - boxPx.height
+      : 0;
+    const keepStem =
+      priorGap > margin + badgeHeight / 2 &&
+      direct &&
+      movement(direct) > 0 &&
+      mode === 'ppe' &&
+      !options.compactTrack &&
+      !isUncertain(det);
     const linked =
       retained ??
-      (people.length > 1 && (!direct || crossing)
+      (people.length > 1 && (!direct || crossing || keepStem)
         ? linkedBadge(direct ? previous : undefined, direct ?? undefined)
         : null);
     const chosenBadge = linked ?? direct;
