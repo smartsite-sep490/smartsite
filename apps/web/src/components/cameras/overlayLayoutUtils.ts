@@ -643,8 +643,8 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       // obstacles first. A blocked old slot must not force a jump across the box.
       const remember = people.length > 1 && previous !== undefined;
       let chosen: CandidateSlot | undefined;
-      // Allow detector box growth while bounding how far a previous corner can influence placement.
-      let closest = (3 * badgeHeight) ** 2;
+      // Wide labels may move more than three rows as the box narrows. Keep the compact cap.
+      let closest = badgeW === badgeWShort ? (3 * badgeHeight) ** 2 : Infinity;
 
       for (const cand of candidates) {
         const distance = remember
@@ -674,6 +674,13 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       if (boxPx.height < 2 * badgeHeight || badgeWShort + 2 * margin > canvasWidth) return null;
       // Rebuild the leader from this frame only, favouring the last clear edge.
       const below = previous?.width === badgeWShort && previous.y > boxPx.height / 2;
+      let best:
+        | {
+            badge: PlacedBadge;
+            path: { left: number; top: number; width: number; height: number };
+            distance: number;
+          }
+        | undefined;
       for (const fraction of [0.5, 0.3, 0.7, 0.15, 0.85, 0.075, 0.925]) {
         if (boxPx.width * Math.min(fraction, 1 - fraction) < 2) continue;
         const x = boxPx.left + boxPx.width * fraction;
@@ -727,19 +734,31 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
                 Math.hypot(left - boxPx.left - near.x, top - boxPx.top - near.y) > badgeHeight
               )
                 continue;
-              occupiedRects.push(path);
-              return {
-                rect,
-                text: shortText,
-                isShort: true,
-                slot: direction < 0 ? 'top-left-outside' : 'bottom-left-outside',
-                leader: { x, top: path.top, bottom: path.top + length },
+              const distance = previous
+                ? Math.hypot(left - boxPx.left - previous.x, top - boxPx.top - previous.y)
+                : 0;
+              if (best && best.distance <= distance) continue;
+              best = {
+                distance,
+                path,
+                badge: {
+                  rect,
+                  text: shortText,
+                  isShort: true,
+                  slot: direction < 0 ? 'top-left-outside' : 'bottom-left-outside',
+                  leader: { x, top: path.top, bottom: path.top + length },
+                },
               };
+              if (distance === 0) {
+                occupiedRects.push(path);
+                return best.badge;
+              }
             }
           }
         }
       }
-      return null;
+      if (best) occupiedRects.push(best.path);
+      return best?.badge ?? null;
     };
 
     const direct =

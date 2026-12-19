@@ -406,6 +406,25 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(target?.badge?.rect).toMatchObject({ left: 69, top: 167 });
   });
 
+  it('keeps a wide badge on the closest free edge when the tracked box narrows', () => {
+    const [target] = computeOverlayLabels(
+      [
+        createMockDetection(),
+        createMockDetection({
+          trackId: 2,
+          boundingBox: { x1: 0.75, x2: 0.85, y1: 0.12, y2: 0.44 },
+        }),
+      ],
+      'ppe',
+      {
+        canvasWidth: 640,
+        canvasHeight: 400,
+        measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+        previousOffsets: new Map([[1, { x: 200, y: 164, width: 96 }]]),
+      },
+    );
+    expect(target?.badge?.rect.top).toBe(244);
+  });
   it('keeps the bottom edge as a PPE status change widens the full label', () => {
     const [target] = computeOverlayLabels(
       [
