@@ -702,9 +702,15 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
 
     // For a tall, partly hidden track, reserve a short clear path from
     // the centre or either shoulder of the box. Never route a line over a different person.
-    const linkedBadge = (near?: BadgeOffset, label?: PlacedBadge): PlacedBadge | null => {
-      const labelWidth = label?.rect.width ?? badgeWShort;
-      if (boxPx.height < 2 * badgeHeight || labelWidth + 2 * margin > canvasWidth) return null;
+    const linkedBadge = (
+      near?: BadgeOffset,
+      label?: PlacedBadge,
+      retainFull = false,
+    ): PlacedBadge | null => {
+      const labelWidth = retainFull ? badgeWFull : (label?.rect.width ?? badgeWShort);
+      // A compact ID can stay attached to a small target by its existing clear stem.
+      const minHeight = previous && options.compactTrack ? badgeHeight : 2 * badgeHeight;
+      if (boxPx.height < minHeight || labelWidth + 2 * margin > canvasWidth) return null;
       // Rebuild the leader from this frame only, favouring the last clear edge.
       const below = previous?.width === labelWidth && previous.y > boxPx.height / 2;
       let best:
@@ -766,7 +772,8 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
                 continue;
               if (
                 near &&
-                Math.hypot(left - boxPx.left - near.x, top - boxPx.top - near.y) > 1.4 * badgeHeight
+                Math.hypot(left - boxPx.left - near.x, top - boxPx.top - near.y) >
+                  (retainFull ? 0.75 : 1.4) * badgeHeight
               )
                 continue;
               const distance = previous
@@ -778,8 +785,8 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
                 path,
                 badge: {
                   rect,
-                  text: label?.text ?? shortText,
-                  isShort: label?.isShort ?? true,
+                  text: retainFull ? fullText : (label?.text ?? shortText),
+                  isShort: retainFull ? false : (label?.isShort ?? true),
                   slot: direction < 0 ? 'top-left-outside' : 'bottom-left-outside',
                   leader: { x, top: path.top, bottom: path.top + length },
                 },
@@ -808,10 +815,21 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
         direct.rect.top - boxPx.top - previous.y,
       ) >
         1.5 * badgeHeight;
-    const linked =
-      people.length > 1 && (!direct || crossing)
-        ? linkedBadge(direct ? previous : undefined, direct ?? undefined)
+    // When a short ID would jump across the subject, first try preserving
+    // the full text within three quarters of a row of its previous anchor.
+    const retained =
+      people.length > 1 &&
+      crossing &&
+      direct?.isShort &&
+      previous?.width === badgeWFull &&
+      badgeWFull > badgeWShort
+        ? linkedBadge(previous, direct, true)
         : null;
+    const linked =
+      retained ??
+      (people.length > 1 && (!direct || crossing)
+        ? linkedBadge(direct ? previous : undefined, direct ?? undefined)
+        : null);
     const chosenBadge = linked ?? direct;
     if (chosenBadge) {
       occupiedRects.push(chosenBadge.rect);

@@ -470,6 +470,53 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(first?.badge?.rect).toMatchObject({ left: 122, top: 79, width: 96 });
     expect(first?.badge?.leader?.x).toBe(170);
   });
+  it('keeps compact labels above a distant person when both shoulders are blocked', () => {
+    const people = (
+      [
+        [1, 155, 112, 185, 137],
+        [2, 40, 100, 166, 125],
+        [3, 174, 100, 310, 125],
+      ] as const
+    ).map(([trackId, left, top, right, bottom]) =>
+      createMockDetection({
+        trackId,
+        boundingBox: { x1: left / 360, x2: right / 360, y1: top / 320, y2: bottom / 320 },
+      }),
+    );
+    const [first] = computeOverlayLabels(people, 'ppe', {
+      compactTrack: true,
+      canvasWidth: 360,
+      canvasHeight: 320,
+      measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+      previousOffsets: new Map([[1, { x: 1, y: -33, width: 28 }]]),
+    });
+    expect(first?.badge?.isShort).toBe(false);
+    expect(first?.badge?.rect).toMatchObject({ left: 156, top: 79, width: 28 });
+    expect(first?.badge?.leader?.x).toBe(170);
+  });
+  it('retains a nearby full label when the only direct slot forces a displaced short ID', () => {
+    const people = (
+      [
+        [1, 155, 112, 185, 235],
+        [2, 40, 98, 152, 302],
+        [3, 188, 98, 310, 302],
+      ] as const
+    ).map(([trackId, left, top, right, bottom]) =>
+      createMockDetection({
+        trackId,
+        boundingBox: { x1: left / 360, x2: right / 360, y1: top / 320, y2: bottom / 320 },
+      }),
+    );
+    const [first] = computeOverlayLabels(people, 'ppe', {
+      canvasWidth: 360,
+      canvasHeight: 320,
+      measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+      previousOffsets: new Map([[1, { x: -33, y: -33, width: 96 }]]),
+    });
+    expect(first?.badge?.isShort).toBe(false);
+    expect(first?.badge?.rect).toMatchObject({ left: 122, top: 73.5, width: 96 });
+    expect(first?.badge?.leader?.x).toBe(170);
+  });
   it('preserves the anchor of a shrinking PPE label on a clear horizontal edge', () => {
     for (const y of [-22, 164]) {
       const [target] = computeOverlayLabels(
