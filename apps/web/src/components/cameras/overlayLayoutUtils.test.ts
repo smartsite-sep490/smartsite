@@ -630,6 +630,34 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(target?.badge?.rect).toMatchObject({ left, top: 58 });
   });
 
+  it('keeps a visible ID in its slot when a new lower ID can use the opposite corner', () => {
+    const a = createMockDetection({
+      trackId: 1,
+      boundingBox: { x1: 0.21, x2: 0.5, y1: 0.2, y2: 0.7 },
+    });
+    const b = createMockDetection({
+      trackId: 2,
+      boundingBox: { x1: 0.2, x2: 0.26, y1: 0.2, y2: 0.5 },
+    });
+    for (const group of [
+      [a, b],
+      [b, a],
+    ]) {
+      const result = computeOverlayLabels(group, 'ppe', {
+        canvasWidth: 640,
+        canvasHeight: 400,
+        measureTextWidth: dummyMeasure,
+        compactTrack: true,
+        previousOffsets: new Map([[2, { x: 0, y: -22, width: 28 }]]),
+      });
+      expect(result.find((x) => x.trackId === 2)?.badge?.rect).toMatchObject({
+        left: 128,
+        top: 58,
+      });
+      expect(result.every((x) => x.badge)).toBe(true);
+    }
+  });
+
   it('keeps the previous clear corner when a neighbour moves away but yields when blocked', () => {
     const target = createMockDetection();
     const neighbour = (y1: number) =>

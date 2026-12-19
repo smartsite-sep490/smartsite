@@ -406,6 +406,51 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
   mode: 'ppe' | 'zone',
   options: LabelPlacementOptions,
 ): PlacedDetectionOverlay<T>[] {
+  const layout = placeLabels(detections, mode, options);
+  const prior = options.previousOffsets;
+  if (!prior?.size || layout.length < 2) return layout;
+  // Try one alternate allocation when an earlier track displaces a badge.
+  // Recompute against current obstacles without carrying any old rectangles.
+  const movement = ({ trackId, badge, boxPx }: PlacedDetectionOverlay<T>) => {
+    const old = trackId == null ? undefined : prior.get(trackId);
+    return old && badge
+      ? Math.hypot(badge.rect.left - boxPx.left - old.x, badge.rect.top - boxPx.top - old.y)
+      : 0;
+  };
+  const limit = options.badgeHeight ?? 18;
+  let worst = limit;
+  let priority: number | undefined;
+  for (const item of layout) {
+    const distance = movement(item);
+    if (
+      item.trackId != null &&
+      (distance > worst || (distance === worst && priority != null && item.trackId < priority))
+    ) {
+      priority = item.trackId;
+      worst = distance;
+    }
+  }
+  if (priority == null) return layout;
+  const alternate = placeLabels(detections, mode, options, priority);
+  let saved = 0;
+  for (const [i, item] of layout.entries()) {
+    const next = alternate[i]!;
+    if (item.badge && (!next.badge || item.badge.isShort !== next.badge.isShort)) return layout;
+    const before = movement(item);
+    const after = movement(next);
+    // Never trade a jump for a new movement larger than the stroke clearance.
+    if (after > Math.max(4, before)) return layout;
+    saved += before - after;
+  }
+  return saved > limit / 2 ? alternate : layout;
+}
+
+function placeLabels<T extends OverlayDetection>(
+  detections: T[],
+  mode: 'ppe' | 'zone',
+  options: LabelPlacementOptions,
+  priority?: number,
+): PlacedDetectionOverlay<T>[] {
   const {
     canvasWidth,
     canvasHeight,
@@ -441,7 +486,13 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
     };
     return { det, index, boxPx };
   });
-  people.sort((a, b) => (a.det.trackId ?? Infinity) - (b.det.trackId ?? Infinity));
+  people.sort(
+    (a, b) =>
+      (priority == null
+        ? 0
+        : Number(b.det.trackId === priority) - Number(a.det.trackId === priority)) ||
+      (a.det.trackId ?? Infinity) - (b.det.trackId ?? Infinity),
+  );
 
   const occupiedRects: Array<{ left: number; top: number; width: number; height: number }> = [];
   let reordered = false;
@@ -883,7 +934,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
   // A prior slot can block a later track. Retry once without history if a
   // badge would disappear, preferring the more complete layout.
   if (reordered && results.some((item) => !item.badge)) {
-    const fresh = computeOverlayLabels(detections, mode, {
+    const fresh = placeLabels(detections, mode, {
       ...options,
       previousOffsets: undefined,
     });
