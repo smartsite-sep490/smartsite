@@ -1,5 +1,14 @@
 // @vitest-environment jsdom
-import { useLayoutEffect } from 'react';
+import { AuthContext } from '../../features/auth/auth-session';
+import { WebSession } from '../../features/auth/web-session';
+import type { LoginResponse } from '@smartsite/api-client';
+import {
+  createElement,
+  useContext,
+  useSyncExternalStore,
+  type ReactNode,
+  useLayoutEffect,
+} from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type SmartSiteManagementClient } from '@smartsite/api-client';
@@ -168,6 +177,72 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     };
   }
 
+  it('adopts the predecoded frame on proactive renewal and closes both sockets on teardown', async () => {
+    const streamCameraVideo = vi.fn<SmartSiteManagementClient['streamCameraVideo']>(
+      (token, _site, _camera, onFrame) => {
+        onFrame(makeMediaFrame(token === 'old' ? '1' : '2', Date.now()));
+        return new Promise<void>(() => {});
+      },
+    );
+    const old: LoginResponse = {
+      accessToken: 'old',
+      tokenType: 'Bearer',
+      accessTokenExpiresAt: new Date(Date.now() + 3000).toISOString(),
+      refreshTokenExpiresAt: new Date(Date.now() + 600000).toISOString(),
+      user: {
+        id: '1',
+        username: 'viewer',
+        displayName: 'Viewer',
+        isActive: true,
+        mustChangePassword: false,
+        roleAssignments: [{ role: 'SITE_MANAGER', siteId: 'site-1' }],
+      },
+    };
+    const client = {
+      streamCameraVideo,
+      refresh: async () => ({ ...old, accessToken: 'new' }),
+    } as unknown as SmartSiteManagementClient;
+    const manager = new WebSession('http://localhost:3000', client);
+    manager.accept(old);
+    const Wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(
+        AuthContext.Provider,
+        { value: { ...useContext(AuthContext), manager, epoch: 0 } },
+        children,
+      );
+    const hook = renderHook(
+      () => {
+        const { token } = useSyncExternalStore(manager.subscribe, manager.getSnapshot);
+        return useScopedCameraMedia({
+          client,
+          token,
+          sessionScope: 'sess',
+          siteId: 'site-1',
+          cameraId: 'cam-1',
+          cameraExternalId: 'cam-ext-1',
+          isLive: true,
+          overlayMetadataVersion: 2,
+        });
+      },
+      { wrapper: Wrapper },
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(hook.result.current.frame?.sequenceNumber).toBe('1');
+    for (let n = 0; n < 2; n++) {
+      await act(async () => {
+        streamCameraVideo.mock.calls[0]![3](makeMediaFrame(String(n + 3), Date.now()));
+        await vi.advanceTimersByTimeAsync(750);
+      });
+    }
+    expect(hook.result.current.frame?.sequenceNumber).toBe('2');
+    expect(streamCameraVideo.mock.calls.map((call) => call[0])).toEqual(['old', 'new']);
+    expect(streamCameraVideo.mock.calls[0]![4]?.signal?.aborted).toBe(true);
+    expect(streamCameraVideo.mock.calls[1]![4]?.signal?.aborted).toBe(false);
+    hook.unmount();
+    expect(streamCameraVideo.mock.calls[1]![4]?.signal?.aborted).toBe(true);
+  });
   it('starts fresh authentication before the first cleared paint on a managed token change', async () => {
     const streamCameraVideo = vi.fn<SmartSiteManagementClient['streamCameraVideo']>(
       () => new Promise<void>(() => {}),

@@ -5,6 +5,7 @@ import type {
 } from '@smartsite/contracts/camera-preview';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, SmartSiteManagementClient } from '@smartsite/api-client';
+import { useAuth } from '../../features/auth/auth-session';
 import { parseNonNegativeSequence } from './liveOverlayAlignment';
 import {
   findNewestExactMatchedPresentation,
@@ -69,6 +70,96 @@ export interface UseScopedCameraMediaResult {
   errorStatus: number | null;
   isStreaming: boolean;
   retry: () => void;
+}
+
+// Pre-decode only the first newly authorised frame. Adopt this same socket
+// at commit so rotation neither reuses old pixels nor opens a third viewer.
+function prepareViewer(
+  client: SmartSiteManagementClient,
+  token: string,
+  site: string,
+  camera: string,
+  external: string,
+) {
+  const controller = new AbortController();
+  let ready!: () => void;
+  const prepared = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  let seed: CameraMediaFrame | undefined;
+  let image: HTMLImageElement | undefined;
+  let metadata: CameraOverlayV2Frame | undefined;
+  let sink: ((frame: CameraMediaFrame) => void) | undefined;
+  let overlaySink: ((packet: CameraOverlayV2Frame) => void) | undefined;
+  let ended = false;
+  const done = client.streamCameraVideo(
+    token,
+    site,
+    camera,
+    (frame) => {
+      if (sink) {
+        sink(frame);
+        return;
+      }
+      if (seed || frame.cameraExternalId !== external) return;
+      seed = frame;
+      void decodeMediaImage(frame).then(
+        (decoded) => {
+          if (!sink && !controller.signal.aborted) image = decoded;
+          ready();
+        },
+        () => {
+          ready();
+        },
+      );
+    },
+    {
+      signal: controller.signal,
+      expectedCameraExternalId: external,
+      transport: 'websocket',
+      overlayMetadataVersion: 2,
+      onOverlayV2Metadata(packet) {
+        if (overlaySink) overlaySink(packet);
+        else if (
+          seed &&
+          packet.sessionId === seed.sessionId &&
+          packet.sequenceNumber === seed.sequenceNumber
+        )
+          metadata = packet;
+      },
+    },
+  );
+  const finish = () => {
+    ended = true;
+    ready();
+  };
+  void done.then(finish, finish);
+  const close = () => {
+    controller.abort();
+    ready();
+  };
+  return {
+    token,
+    prepared,
+    close,
+    adopt(
+      signal: AbortSignal,
+      frame: (f: CameraMediaFrame, img?: HTMLImageElement) => void,
+      overlay: (p: CameraOverlayV2Frame) => void,
+    ) {
+      signal.addEventListener('abort', close, { once: true });
+      sink = frame;
+      overlaySink = overlay;
+      if (seed && !ended && !controller.signal.aborted) {
+        frame(seed, image);
+        if (metadata) overlay(metadata);
+      }
+      seed = undefined;
+      image = undefined;
+      metadata = undefined;
+      return done.finally(() => signal.removeEventListener('abort', close));
+    },
+  };
 }
 
 async function decodeMediaImage(frame: CameraMediaFrame): Promise<HTMLImageElement> {
@@ -271,6 +362,64 @@ export function useScopedCameraMedia({
     }
     setRetryTrigger((c) => c + 1);
   }, [isScopeReady, accessScope, committedState, currentScopeKey]);
+
+  const { manager, epoch } = useAuth();
+  const warm = useRef<ReturnType<typeof prepareViewer> | null>(null);
+  // Cancel speculative work on any scope change except the token itself.
+  useLayoutEffect(
+    () => () => {
+      warm.current?.close();
+      warm.current = null;
+    },
+    [
+      manager,
+      epoch,
+      managementClient,
+      apiUrl,
+      sessionScope,
+      siteId,
+      cameraId,
+      cameraExternalId,
+      isLive,
+      enabled,
+      isDocumentVisible,
+      overlayMetadataVersion,
+    ],
+  );
+
+  useEffect(() => {
+    if (
+      !manager ||
+      !token ||
+      !siteId ||
+      !cameraId ||
+      !cameraExternalId ||
+      overlayMetadataVersion !== 2 ||
+      committedState.status !== 'LIVE' ||
+      committedState.scopeKey !== currentScopeKey ||
+      manager.getSnapshot().epoch !== epoch ||
+      manager.getSnapshot().token !== token
+    )
+      return;
+    return manager.watchViewer(token, async (next, client) => {
+      if (document.hidden || controllerRef.current?.signal.aborted !== false) return;
+      warm.current?.close();
+      const pending = prepareViewer(client, next, siteId, cameraId, cameraExternalId);
+      warm.current = pending;
+      await pending.prepared;
+    });
+  }, [
+    manager,
+    epoch,
+    token,
+    siteId,
+    cameraId,
+    cameraExternalId,
+    overlayMetadataVersion,
+    committedState.status,
+    committedState.scopeKey,
+    currentScopeKey,
+  ]);
 
   // Begin reauthentication during the same commit that clears previous pixels.
   // Never keep a previous credential's frame while the new socket authenticates.
@@ -561,7 +710,10 @@ export function useScopedCameraMedia({
       return next;
     };
 
-    const runDecodeLoop = async (initialFrame: CameraMediaFrame) => {
+    const runDecodeLoop = async (
+      initialFrame: CameraMediaFrame,
+      initialImage?: HTMLImageElement,
+    ) => {
       isDecoding = true;
       let nextToDecode: CameraMediaFrame | null = initialFrame;
 
@@ -578,7 +730,8 @@ export function useScopedCameraMedia({
 
           let decodedImg: HTMLImageElement;
           try {
-            decodedImg = await decodeMediaImage(frameToProcess);
+            decodedImg = initialImage ?? (await decodeMediaImage(frameToProcess));
+            initialImage = undefined;
           } catch (decodeErr) {
             if (generationRef.current !== streamGeneration || controller.signal.aborted) {
               break;
@@ -797,7 +950,7 @@ export function useScopedCameraMedia({
       }
     };
 
-    const onFrame = (incomingFrame: CameraMediaFrame) => {
+    const onFrame = (incomingFrame: CameraMediaFrame, decoded?: HTMLImageElement) => {
       if (generationRef.current !== streamGeneration || controller.signal.aborted) {
         return;
       }
@@ -835,7 +988,7 @@ export function useScopedCameraMedia({
         // Retain ONLY newest pending frame, dropping older queued ones
         pendingFrame = incomingFrame;
       } else {
-        runDecodeLoop(incomingFrame);
+        runDecodeLoop(incomingFrame, decoded);
       }
     };
 
@@ -993,20 +1146,27 @@ export function useScopedCameraMedia({
       for (;;) {
         const openedAt = now ? now() : Date.now();
         try {
-          await managementClient.streamCameraVideo(token, siteId, cameraId, onFrame, {
-            signal: controller.signal,
-            expectedCameraExternalId: cameraExternalId,
-            now,
-            ...(requestedMetadataVersion !== undefined
-              ? {
-                  transport: 'websocket' as const,
-                  overlayMetadataVersion: requestedMetadataVersion,
-                  ...(requestedMetadataVersion === 2
-                    ? { onOverlayV2Metadata }
-                    : { onOverlayMetadata }),
-                }
-              : {}),
-          });
+          const pending = warm.current;
+          warm.current = null;
+          if (pending && pending.token === token && requestedMetadataVersion === 2) {
+            await pending.adopt(controller.signal, onFrame, onOverlayV2Metadata);
+          } else {
+            pending?.close();
+            await managementClient.streamCameraVideo(token, siteId, cameraId, onFrame, {
+              signal: controller.signal,
+              expectedCameraExternalId: cameraExternalId,
+              now,
+              ...(requestedMetadataVersion !== undefined
+                ? {
+                    transport: 'websocket' as const,
+                    overlayMetadataVersion: requestedMetadataVersion,
+                    ...(requestedMetadataVersion === 2
+                      ? { onOverlayV2Metadata }
+                      : { onOverlayMetadata }),
+                  }
+                : {}),
+            });
+          }
         } catch (err) {
           // A suspended renderer can lose a live socket. Do not add two more
           // seconds of blackout after the renderer resumes. Only retry a

@@ -86,6 +86,7 @@ export class WebSession {
     return operation();
   }
   clear(expired: boolean) {
+    this.viewers.clear();
     this.controller.abort();
     this.controller = new AbortController();
     this.pendingRefresh = undefined;
@@ -163,7 +164,77 @@ export class WebSession {
       throw error;
     }
   }
-  private refresh(): Promise<LoginResponse> {
+  private viewers = new Set<(next: string, client: SmartSiteManagementClient) => Promise<void>>();
+
+  // Schedule only while a live viewer exists. Multiple cameras share the same refresh lock.
+  watchViewer(
+    token: string,
+    prepare: (next: string, client: SmartSiteManagementClient) => Promise<void>,
+  ) {
+    const { response, epoch } = this.snapshot;
+    const remaining = Date.parse(response?.accessTokenExpiresAt ?? '') - Date.now();
+    if (
+      !response ||
+      response.accessToken !== token ||
+      !Number.isFinite(remaining) ||
+      remaining < 1500
+    )
+      return () => {};
+    if (!response.user.isActive || response.user.mustChangePassword) return () => {};
+    this.viewers.add(prepare);
+    const timer = setTimeout(
+      () => {
+        if (
+          this.snapshot.epoch === epoch &&
+          this.snapshot.token === token &&
+          this.viewers.has(prepare)
+        ) {
+          // Keep the normal API-driven refresh path if proactive renewal fails.
+          void this.refresh(true).catch((error: unknown) => {
+            if (
+              error instanceof ApiError &&
+              (error.status === 401 || error.status === 403) &&
+              this.snapshot.epoch === epoch &&
+              this.snapshot.token === token
+            )
+              this.adapter(epoch).onUnauthorized(token);
+          });
+        }
+      },
+      Math.max(remaining - 30000, remaining * 0.5),
+    );
+    return () => {
+      clearTimeout(timer);
+      this.viewers.delete(prepare);
+    };
+  }
+
+  private async prepareViewers(old: LoginResponse, next: LoginResponse) {
+    // Never delay revocation, an account change or the expiry of the original credential.
+    const budget = Math.min(400, Date.parse(old.accessTokenExpiresAt) - Date.now() - 100);
+    if (
+      !(budget > 0) ||
+      !next.user.isActive ||
+      next.user.mustChangePassword ||
+      JSON.stringify(old.user) !== JSON.stringify(next.user) ||
+      !this.viewers.size
+    )
+      return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled(
+          Array.from(this.viewers, async (prepare) => prepare(next.accessToken, this.client)),
+        ),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, budget);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  private refresh(proactive = false): Promise<LoginResponse> {
     if (this.pendingRefresh) return this.pendingRefresh;
     const epoch = this.snapshot.epoch;
     const pending = this.lock(async () => {
@@ -177,6 +248,12 @@ export class WebSession {
       if (this.snapshot.response && response.user.id !== this.snapshot.response.user.id) {
         this.clear(false);
         throw cancelled();
+      }
+      if (proactive && this.snapshot.response) {
+        const old = this.snapshot.response;
+        await this.prepareViewers(old, response);
+        this.assertEpoch(epoch);
+        if (this.signedOut() || this.snapshot.response !== old) throw cancelled();
       }
       this.accept(response);
       return response;
