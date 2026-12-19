@@ -466,6 +466,7 @@ function placeLabels<T extends OverlayDetection>(
   mode: 'ppe' | 'zone',
   options: LabelPlacementOptions,
   priority?: number,
+  order: 'warnings-first' | 'track-id' = 'warnings-first',
 ): PlacedDetectionOverlay<T>[] {
   const {
     canvasWidth,
@@ -507,7 +508,7 @@ function placeLabels<T extends OverlayDetection>(
       (priority == null
         ? 0
         : Number(b.det.trackId === priority) - Number(a.det.trackId === priority)) ||
-      (mode === 'ppe' && !options.compactTrack
+      (order === 'warnings-first' && mode === 'ppe' && !options.compactTrack
         ? Number(b.det.alertState === 'CONFIRMED') - Number(a.det.alertState === 'CONFIRMED')
         : 0) ||
       Number(b.det.trackId != null && options.previousOffsets?.has(b.det.trackId) === true) -
@@ -983,11 +984,29 @@ function placeLabels<T extends OverlayDetection>(
   // A prior slot can block a later track. Retry once without history if a
   // badge would disappear, preferring the more complete layout.
   if (reordered && results.some((item) => !item.badge)) {
-    const fresh = placeLabels(detections, mode, {
-      ...options,
-      previousOffsets: undefined,
-    });
-    if (fresh.filter((x) => x.badge).length > results.filter((x) => x.badge).length) {
+    const fresh = placeLabels(
+      detections,
+      mode,
+      {
+        ...options,
+        previousOffsets: undefined,
+      },
+      undefined,
+      'track-id',
+    );
+    // More IDs are not useful if the fallback removes a confirmed warning.
+    const losesWarning =
+      mode === 'ppe' &&
+      !options.compactTrack &&
+      results.some((item, i) => {
+        if (item.detection.alertState !== 'CONFIRMED' || !item.badge) return false;
+        const replacement = fresh[i]!.badge;
+        return !replacement || (!item.badge.isShort && replacement.isShort);
+      });
+    if (
+      !losesWarning &&
+      fresh.filter((x) => x.badge).length > results.filter((x) => x.badge).length
+    ) {
       // Keep the extra labels, but avoid resetting unrelated tracks. Both
       // layouts already cleared every person in this frame.
       const footprint = ({ rect, leader }: PlacedBadge) =>

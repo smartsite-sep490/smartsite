@@ -808,6 +808,32 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     }
   });
 
+  it('does not replace a full warning with a number to squeeze in an extra neutral ID', () => {
+    const crowd = [
+      [0.15, 0.1],
+      [0.05, 0.5],
+      [0.55, 0.05],
+    ] as const;
+    const input = crowd.map(([x1, y1], i) =>
+      createMockDetection({
+        trackId: i + 1,
+        boundingBox: { x1, y1, x2: x1 + 0.4, y2: y1 + 0.4 },
+        alertState: i === 0 ? 'CONFIRMED' : 'UNKNOWN',
+        confirmedMissingItems: i === 0 ? ['HARD_HAT'] : [],
+        ppeStatus: { HARD_HAT: i === 0 ? 'MISSING' : 'UNKNOWN', SAFETY_VEST: 'UNKNOWN' },
+      }),
+    );
+    const items = computeOverlayLabels(input, 'ppe', {
+      canvasWidth: 200,
+      canvasHeight: 200,
+      measureTextWidth: (text) => (text.length > 3 ? 80 : 16),
+      previousOffsets: new Map([[1, { x: 48, y: -22, width: 92 }]]),
+    });
+    expect(items[0]?.badge?.text).toBe('#1 · Thiếu Mũ');
+    expect(items.every((item) => item.accessibleSummary.includes('#' + item.trackId))).toBe(true);
+    expect(items).toHaveLength(3);
+  });
+
   it('keeps the bottom edge as a PPE status change widens the full label', () => {
     const [target] = computeOverlayLabels(
       [
