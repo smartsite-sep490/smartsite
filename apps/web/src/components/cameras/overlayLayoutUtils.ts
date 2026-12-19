@@ -734,6 +734,44 @@ function placeLabels<T extends OverlayDetection>(
             }
           }
         }
+
+        // A longer PPE label can still fit between two shoulders. Check the
+        // nearest clearances on the previous edge before switching sides.
+        if (
+          mode === 'ppe' &&
+          !options.compactTrack &&
+          previous &&
+          previous.width < badgeW &&
+          !isUncertain(det) &&
+          (previous.y < 0 || previous.y >= boxPx.height)
+        ) {
+          const above = previous.y < 0;
+          const top = above ? topOutY : botOutY;
+          const low = Math.max(margin, boxPx.left - badgeW + margin);
+          const high = Math.min(maxLeft, boxPx.right - margin);
+          const x = clamp(boxPx.left + previous.x, low, high);
+          const area = { left: x - 2, top: top - 2, width: badgeW + 4, height: badgeHeight + 4 };
+          let left = x;
+          let right = x;
+          for (const obstacle of [...people.map((p) => p.boxPx), ...occupiedRects]) {
+            if (!doRectanglesIntersect(area, obstacle)) continue;
+            left = Math.min(left, obstacle.left - badgeW - 2);
+            right = Math.max(right, obstacle.left + obstacle.width + 2);
+          }
+          // Keep the item at the end of the text over its own person. The
+          // normal placement pass rechecks both candidates against everyone.
+          for (const start of left === right ? [x] : [left, right]) {
+            if (start < low || start > high || start + badgeW > boxPx.right) continue;
+            outside.push(
+              makeSlot(
+                above ? 'top-left-outside' : 'bottom-left-outside',
+                start,
+                top,
+                above ? topOutY >= margin : botOutValid,
+              ),
+            );
+          }
+        }
         return outside;
       }
       return topOutY < margin ? [...inside, ...outside] : [...outside, ...inside];

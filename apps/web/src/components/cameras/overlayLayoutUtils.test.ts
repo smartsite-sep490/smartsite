@@ -855,6 +855,34 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(target?.badge?.isShort).toBe(false);
   });
 
+  it('uses a narrow shoulder gap when a pending label expands from a short ID', () => {
+    const [target] = computeOverlayLabels(
+      [
+        createMockDetection({
+          alertState: 'PENDING_CONFIRMATION',
+          ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'PRESENT' },
+        }),
+        createMockDetection({
+          trackId: 2,
+          boundingBox: { x1: 0.1, x2: 136 / 640, y1: 0.04, y2: 0.18 },
+        }),
+        createMockDetection({
+          trackId: 3,
+          boundingBox: { x1: 236.5 / 640, x2: 0.5, y1: 0.04, y2: 0.18 },
+        }),
+      ],
+      'ppe',
+      {
+        canvasWidth: 640,
+        canvasHeight: 400,
+        measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+        previousOffsets: new Map([[1, { x: 0, y: -22, width: 28 }]]),
+      },
+    );
+    expect(target?.badge?.text).toContain('Chờ xác nhận');
+    expect(target?.badge?.rect).toMatchObject({ left: 138, top: 58, width: 96 });
+  });
+
   it('slides a full-width label along the same edge when a neighbour crowds the previous corner', () => {
     const [target] = computeOverlayLabels(
       [
