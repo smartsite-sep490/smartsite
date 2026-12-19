@@ -73,6 +73,14 @@ export interface UseScopedCameraMediaResult {
   retry: () => void;
 }
 
+type ViewerFrontier = { sessionId: string; sequence: bigint };
+
+function repeatsViewerFrame(frame: CameraMediaFrame, frontier: ViewerFrontier | null) {
+  return (
+    frontier?.sessionId === frame.sessionId && BigInt(frame.sequenceNumber) <= frontier.sequence
+  );
+}
+
 // Pre-decode only the first newly authorised frame. Adopt this same socket
 // at commit so rotation neither reuses old pixels nor opens a third viewer.
 function prepareViewer(
@@ -81,6 +89,7 @@ function prepareViewer(
   site: string,
   camera: string,
   external: string,
+  frontier: ViewerFrontier | null,
 ) {
   const controller = new AbortController();
   let ready!: () => void;
@@ -102,7 +111,8 @@ function prepareViewer(
         sink(frame);
         return;
       }
-      if (seed || frame.cameraExternalId !== external) return;
+      if (seed || frame.cameraExternalId !== external || repeatsViewerFrame(frame, frontier))
+        return;
       seed = frame;
       void decodeMediaImage(frame).then(
         (decoded) => {
@@ -391,11 +401,14 @@ export function useScopedCameraMedia({
   const { manager, epoch } = useAuth();
   const viewerSocket = useRef<AbortController | null>(null);
   const warm = useRef<ReturnType<typeof prepareViewer> | null>(null);
+  // Only the position survives token renewal. Reauthenticate and decode all pixels anew.
+  const viewerFrontier = useRef<ViewerFrontier | null>(null);
   // Cancel speculative work on any scope change except the token itself.
   useLayoutEffect(
     () => () => {
       warm.current?.close();
       warm.current = null;
+      viewerFrontier.current = null;
     },
     [
       manager,
@@ -433,7 +446,14 @@ export function useScopedCameraMedia({
       // Free this viewer's slot before opening the replacement. Keep the
       // capture TTL and scope cleanup active until the credential commit.
       viewerSocket.current?.abort();
-      const pending = prepareViewer(client, next, siteId, cameraId, cameraExternalId);
+      const pending = prepareViewer(
+        client,
+        next,
+        siteId,
+        cameraId,
+        cameraExternalId,
+        viewerFrontier.current,
+      );
       warm.current = pending;
       await pending.prepared;
     });
@@ -599,7 +619,6 @@ export function useScopedCameraMedia({
     let isDecoding = false;
     let pendingFrame: CameraMediaFrame | null = null;
     let pendingTrackedFrame: CameraMediaFrame | null = null;
-    let lastCommittedSeq = -1n;
     let rawExpiresAt = 0;
     let committedSessionId: string | null = null;
     let inFlightDecodeGeneration = 0;
@@ -814,13 +833,10 @@ export function useScopedCameraMedia({
 
           // 3. Monotonic sequence check AFTER decode (within same sessionId)
           const seq = BigInt(frameToProcess.sequenceNumber);
-          if (frameToProcess.sessionId === committedSessionId) {
-            if (seq <= lastCommittedSeq) {
-              // Older slow decode must NEVER overwrite newer frame!
-              releaseMediaImage(decodedImg);
-              nextToDecode = takeNextPendingFrame();
-              continue;
-            }
+          if (repeatsViewerFrame(frameToProcess, viewerFrontier.current)) {
+            releaseMediaImage(decodedImg);
+            nextToDecode = takeNextPendingFrame();
+            continue;
           }
 
           // 4. Recheck capturedAt age (<2000ms / future <= 1000ms) AFTER decode
@@ -851,7 +867,7 @@ export function useScopedCameraMedia({
             clearMatchedState();
           }
           rawExpiresAt = capturedTime + 2000;
-          lastCommittedSeq = seq;
+          viewerFrontier.current = { sessionId: frameToProcess.sessionId, sequence: seq };
           committedSessionId = frameToProcess.sessionId;
           if ('close' in decodedImg) bitmaps.add(decodedImg);
           retainedRawFrames = retainDecodedRawFrame(

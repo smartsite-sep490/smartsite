@@ -245,7 +245,9 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
         if (token === 'new' && !streamCameraVideo.mock.calls[0]![4]?.signal?.aborted) {
           return Promise.reject(new ApiError('http', 'Viewer capacity reached', 429));
         }
+        // The replacement socket can replay an older exact packet before its live edge.
         onFrame(makeMediaFrame(token === 'old' ? '1' : '2', Date.now()));
+        if (token === 'new') onFrame(makeMediaFrame('5', Date.now()));
         return new Promise<void>(() => {});
       },
     );
@@ -301,7 +303,7 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
         await vi.advanceTimersByTimeAsync(750);
       });
     }
-    expect(hook.result.current.frame?.sequenceNumber).toBe('2');
+    expect(hook.result.current.frame?.sequenceNumber).toBe('5');
     expect(streamCameraVideo.mock.calls.map((call) => call[0])).toEqual(['old', 'new']);
     expect(streamCameraVideo.mock.calls[0]![4]?.signal?.aborted).toBe(true);
     expect(streamCameraVideo.mock.calls[1]![4]?.signal?.aborted).toBe(false);
@@ -346,6 +348,14 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(first[4]?.signal?.aborted).toBe(true);
     expect(paints[0]).toEqual(['fresh', undefined]);
     expect(streamCameraVideo).toHaveBeenCalledTimes(2);
+    const replacement = streamCameraVideo.mock.calls[1]![3];
+    await act(async () => replacement(makeMediaFrame('0', BASE_MS)));
+    expect(hook.result.current.frame).toBeNull();
+    await act(async () => replacement(makeMediaFrame('2', BASE_MS)));
+    expect(hook.result.current.frame?.sequenceNumber).toBe('2');
+    await act(async () => replacement(makeMediaFrame('0', BASE_MS, { sessionId: SESSION_2 })));
+    expect(hook.result.current.frame?.sequenceNumber).toBe('0');
+    expect(hook.result.current.frame?.sessionId).toBe(SESSION_2);
     hook.unmount();
   });
 
