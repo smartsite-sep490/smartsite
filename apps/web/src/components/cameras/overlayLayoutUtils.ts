@@ -638,8 +638,7 @@ function placeLabels<T extends OverlayDetection>(
           previous &&
           // Shorter text still fits its old top/bottom anchor. Side labels
           // must be repositioned against the current box width.
-          (previous.width === badgeW ||
-            (previous.width > badgeW && (previous.y < 0 || previous.y >= boxPx.height))) &&
+          previous.width >= badgeW &&
           Number.isFinite(previous.y)
         ) {
           if (previous.y >= 0 && previous.y < boxPx.height) {
@@ -863,9 +862,9 @@ function placeLabels<T extends OverlayDetection>(
     // New PPE evidence and Zone labels always retain full-text priority.
     if (
       full &&
-      previous?.width === badgeWShort &&
-      (previous.y < 0 ||
-        previous.y + badgeHeight >= boxPx.height ||
+      previous &&
+      ((previous.width === badgeWShort &&
+        (previous.y < 0 || previous.y + badgeHeight >= boxPx.height)) ||
         Math.abs(full.rect.left - boxPx.left - previous.x) > badgeWFull) &&
       people.length > 1 &&
       mode === 'ppe' &&
@@ -882,8 +881,7 @@ function placeLabels<T extends OverlayDetection>(
         Math.hypot(
           compact.rect.left - boxPx.left - previous.x,
           compact.rect.top - boxPx.top - previous.y,
-        ) <=
-          1.5 * badgeHeight
+        ) <= (previous.width === badgeWShort ? 1.5 * badgeHeight : 4)
       ) {
         direct = compact;
       }

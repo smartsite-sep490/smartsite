@@ -494,29 +494,38 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(first?.badge?.rect).toMatchObject({ left: 156, top: 79, width: 28 });
     expect(first?.badge?.leader?.x).toBe(170);
   });
-  it('keeps a side ID when expanding unclear text would move over a full badge width', () => {
-    const people = [
-      createMockDetection({
-        active: true,
-        alertState: 'UNKNOWN',
-        ppeStatus: { HARD_HAT: 'UNKNOWN', SAFETY_VEST: 'UNKNOWN' },
-        boundingBox: { x1: 0.35, x2: 0.55, y1: 0.4, y2: 0.7 },
-      }),
-      createMockDetection({ trackId: 2, boundingBox: { x1: 0.64, x2: 0.9, y1: 0.1, y2: 0.99 } }),
-      createMockDetection({ trackId: 3, boundingBox: { x1: 0.45, x2: 0.58, y1: 0.05, y2: 0.39 } }),
-      createMockDetection({ trackId: 4, boundingBox: { x1: 0.45, x2: 0.58, y1: 0.71, y2: 0.99 } }),
-    ];
-    const opts = {
-      canvasWidth: 400,
-      canvasHeight: 400,
-      measureTextWidth: (text: string) => (text.length > 3 ? 84 : 16),
-      previousOffsets: new Map([[1, { x: 84, y: 30, width: 28 }]]),
-    };
-    const badge = () => computeOverlayLabels(people, 'ppe', opts)[0]?.badge;
-    expect(badge()?.rect).toMatchObject({ left: expect.closeTo(224), top: 190, width: 28 });
-    people[0]!.ppeStatus.HARD_HAT = 'MISSING';
-    expect(badge()?.isShort).toBe(false);
-  });
+  it.each([28, 96])(
+    'stays beside the person when unclear text would flip (prior width %i)',
+    (width) => {
+      const people = [
+        createMockDetection({
+          active: true,
+          alertState: 'UNKNOWN',
+          ppeStatus: { HARD_HAT: 'UNKNOWN', SAFETY_VEST: 'UNKNOWN' },
+          boundingBox: { x1: 0.35, x2: 0.55, y1: 0.4, y2: 0.7 },
+        }),
+        createMockDetection({ trackId: 2, boundingBox: { x1: 0.64, x2: 0.9, y1: 0.1, y2: 0.99 } }),
+        createMockDetection({
+          trackId: 3,
+          boundingBox: { x1: 0.45, x2: 0.58, y1: 0.05, y2: 0.39 },
+        }),
+        createMockDetection({
+          trackId: 4,
+          boundingBox: { x1: 0.45, x2: 0.58, y1: 0.71, y2: 0.99 },
+        }),
+      ];
+      const opts = {
+        canvasWidth: 400,
+        canvasHeight: 400,
+        measureTextWidth: (text: string) => (text.length > 3 ? 84 : 16),
+        previousOffsets: new Map([[1, { x: 84, y: 30, width }]]),
+      };
+      const badge = () => computeOverlayLabels(people, 'ppe', opts)[0]?.badge;
+      expect(badge()?.rect).toMatchObject({ left: expect.closeTo(224), top: 190, width: 28 });
+      people[0]!.ppeStatus.HARD_HAT = 'MISSING';
+      expect(badge()?.isShort).toBe(false);
+    },
+  );
   it('keeps an unclear ID at its clear anchor but expands new PPE warnings', () => {
     const people = [
       createMockDetection({
