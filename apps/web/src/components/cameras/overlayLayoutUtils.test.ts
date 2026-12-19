@@ -351,6 +351,61 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(target?.badge?.rect).toMatchObject({ left: 96, top: 141 });
   });
 
+  it('keeps an isolated label below its person while a distant group needs a fresh layout', () => {
+    const boxes = [
+      [20, 60, 70, 160],
+      [238, 42, 310, 148],
+      [273, 63, 323, 209],
+      [273, 35, 334, 189],
+      [267, 48, 315, 162],
+    ] as const;
+    const placed = computeOverlayLabels(
+      boxes.map(([left, top, right, bottom], i) =>
+        createMockDetection({
+          trackId: i + 1,
+          boundingBox: { x1: left / 400, y1: top / 240, x2: right / 400, y2: bottom / 240 },
+        }),
+      ),
+      'ppe',
+      {
+        canvasWidth: 400,
+        canvasHeight: 240,
+        measureTextWidth: () => 16,
+        compactTrack: true,
+        previousOffsets: new Map(
+          boxes.map(
+            ([, top, , bottom], i) => [i + 1, { x: 0, y: bottom - top + 4, width: 28 }] as const,
+          ),
+        ),
+      },
+    );
+    expect(placed.every((item) => item.badge)).toBe(true);
+    expect(placed[0]!.badge?.rect.top).toBe(164);
+  });
+  it('avoids a vertical flip when a neighbour slightly crowds a side badge', () => {
+    const [target] = computeOverlayLabels(
+      [
+        createMockDetection({
+          trackId: 1,
+          boundingBox: { x1: 133 / 768, y1: 167 / 576, x2: 165 / 768, y2: 236 / 576 },
+        }),
+        createMockDetection({
+          trackId: 2,
+          boundingBox: { x1: 114 / 768, y1: 141 / 576, x2: 135 / 768, y2: 210 / 576 },
+        }),
+      ],
+      'ppe',
+      {
+        canvasWidth: 768,
+        canvasHeight: 576,
+        compactTrack: true,
+        measureTextWidth: () => 25,
+        previousOffsets: new Map([[1, { x: -55, y: 0, width: 37 }]]),
+      },
+    );
+    expect(target?.badge?.rect).toMatchObject({ left: 69, top: 167 });
+  });
+
   it('keeps the bottom edge as a PPE status change widens the full label', () => {
     const [target] = computeOverlayLabels(
       [

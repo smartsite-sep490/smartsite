@@ -585,6 +585,15 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
         ) {
           if (previous.y >= 0 && previous.y < boxPx.height) {
             const y = clamp(boxPx.top + previous.y, boxPx.top, boxPx.bottom - badgeHeight);
+            // Give an existing side label a little horizontal clearance before swapping edges.
+            if (previous.x < 0 || previous.x >= boxPx.width) {
+              const gap = 1.5 * badgeHeight;
+              outside.push(
+                previous.x < 0
+                  ? makeSlot('left-outside', boxPx.left - badgeW - gap, y, true)
+                  : makeSlot('right-outside', boxPx.right + gap, y, true),
+              );
+            }
             outside.push(
               makeSlot('left-outside', boxPx.left - badgeW - margin, y, true),
               makeSlot('right-outside', boxPx.right + margin, y, true),
@@ -600,6 +609,13 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
               );
               outside.push(
                 makeSlot('top-left-outside', x, topOutY, topOutY >= margin),
+                makeSlot('top-left-outside', x, topOutY - offset, topOutY - offset >= margin),
+                makeSlot(
+                  'bottom-left-outside',
+                  x,
+                  botOutY + offset,
+                  botOutY + offset + badgeHeight <= canvasHeight - margin,
+                ),
                 makeSlot('bottom-left-outside', x, botOutY, botOutValid),
               );
             }
@@ -771,7 +787,40 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       ...options,
       previousOffsets: undefined,
     });
-    if (fresh.filter((x) => x.badge).length > results.filter((x) => x.badge).length) return fresh;
+    if (fresh.filter((x) => x.badge).length > results.filter((x) => x.badge).length) {
+      // Keep the extra labels, but avoid resetting unrelated tracks. Both
+      // layouts already cleared every person in this frame.
+      const footprint = ({ rect, leader }: PlacedBadge) =>
+        leader
+          ? [
+              rect,
+              { left: leader.x - 2, top: leader.top, width: 4, height: leader.bottom - leader.top },
+            ]
+          : [rect];
+      for (const { index, det } of people) {
+        const candidate = results[index]!;
+        const badge = candidate.badge;
+        const fallback = fresh[index]!.badge;
+        if (
+          !badge ||
+          det.trackId == null ||
+          !options.previousOffsets?.has(det.trackId) ||
+          (badge.isShort && fallback && !fallback.isShort)
+        )
+          continue;
+        const blocked = footprint(badge).some(({ left, top, width, height }) => {
+          const padded = { left: left - 2, top: top - 2, width: width + 4, height: height + 4 };
+          return fresh.some(
+            (other, j) =>
+              j !== index &&
+              other.badge &&
+              footprint(other.badge).some((area) => doRectanglesIntersect(padded, area)),
+          );
+        });
+        if (!blocked) fresh[index] = candidate;
+      }
+      return fresh;
+    }
   }
   return results;
 }
