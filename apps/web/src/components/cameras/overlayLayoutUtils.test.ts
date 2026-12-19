@@ -470,6 +470,29 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(first?.badge?.rect).toMatchObject({ left: 122, top: 79, width: 96 });
     expect(first?.badge?.leader?.x).toBe(170);
   });
+  it('preserves the anchor of a shrinking PPE label on a clear horizontal edge', () => {
+    for (const y of [-22, 164]) {
+      const [target] = computeOverlayLabels(
+        [
+          createMockDetection(),
+          createMockDetection({
+            trackId: 2,
+            boundingBox: { x1: 0.7, x2: 0.85, y1: 0.1, y2: 0.6 },
+          }),
+        ],
+        'ppe',
+        {
+          canvasWidth: 640,
+          canvasHeight: 400,
+          measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+          previousOffsets: new Map([[1, { x: 42, y, width: 120 }]]),
+        },
+      );
+      expect(target?.badge?.rect).toMatchObject({ left: 170, top: 80 + y, width: 96 });
+      expect(target?.badge?.isShort).toBe(false);
+    }
+  });
+
   it('keeps the bottom edge as a PPE status change widens the full label', () => {
     const [target] = computeOverlayLabels(
       [

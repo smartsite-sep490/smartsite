@@ -301,6 +301,43 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     const { rerender } = render(draw(1, 0));
     const left = () => ctx.strokeRect.mock.calls.filter((call) => call[3] > 100).at(-1)?.[0];
     expect(left()).toBe(160);
+    const preview = (seq: number, sessionId = SESSION_A) => {
+      const frame = {
+        ...overlay,
+        sessionId,
+        width: 640,
+        height: 360,
+        sequenceNumber: String(seq),
+        capturedAt: new Date(Date.parse(overlay.capturedAt) + seq * 80).toISOString(),
+      };
+      return (
+        <RawCameraMediaCanvas
+          image={image}
+          frame={frame}
+          observationMode="ppe"
+          alignedOverlay={{
+            ...frame,
+            width: overlay.width,
+            height: overlay.height,
+            overlayStage: 'PRELIMINARY_OBJECT_PREVIEW',
+            detections: [],
+          }}
+        />
+      );
+    };
+    ctx.strokeRect.mockClear();
+    rerender(preview(2));
+    expect(left()).toBeUndefined();
+    rerender(draw(3, 2));
+    expect(left()).toBe(160);
+    rerender(preview(4, 'foreign'));
+    rerender(draw(5, 2));
+    expect(left()).toBe(162);
+    rerender(preview(9));
+    rerender(preview(11));
+    rerender(draw(12, 0));
+    expect(left()).toBe(160);
+    rerender(draw(1, 0));
     const rawOnly = (seq: number, sessionId = SESSION_A) => (
       <RawCameraMediaCanvas
         image={image}

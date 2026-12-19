@@ -66,15 +66,8 @@ function clippedEdge(current: number, previous: number, extent: number, pixels: 
   return current + Math.max(-limit, Math.min(limit, delta * 0.65));
 }
 
-// Display-only deadband. Compare to the last painted edges so slow motion
-// accumulates and catches up. Never carry an absent track or its PPE state.
-function steadyPeople(
-  overlay: AlignedLiveOverlayPayload,
-  width: number,
-  height: number,
-  previous: PaintHistory | null,
-) {
-  const scope = JSON.stringify([
+function paintScope(overlay: AlignedLiveOverlayPayload, width: number, height: number) {
+  return JSON.stringify([
     overlay.cameraExternalId,
     overlay.sessionId,
     width,
@@ -83,6 +76,17 @@ function steadyPeople(
     overlay.height,
     zonePolygonsRevisionSignature(overlay.zonePolygons),
   ]);
+}
+
+// Display-only deadband. Compare to the last painted edges so slow motion
+// accumulates and catches up. Never carry an absent track or its PPE state.
+function steadyPeople(
+  overlay: AlignedLiveOverlayPayload,
+  width: number,
+  height: number,
+  previous: PaintHistory | null,
+) {
+  const scope = paintScope(overlay, width, height);
   const time = Date.parse(overlay.capturedAt);
   const prior =
     previous?.scope === scope && time >= previous.time && time - previous.time <= EDGE_HISTORY_MS
@@ -500,11 +504,17 @@ export function RawCameraMediaCanvas({
           )
         : null;
     // Raw video can outpace inference. Keep only the last edge positions,
-    // never the labels or a drawable detection, across a short raw-only gap.
+    // never the labels or a drawable detection, during raw or preliminary frames.
     const prior = paintHistory.current;
     const gap = frame && prior ? Date.parse(frame.capturedAt) - prior.time : NaN;
     const keepEdges =
-      !alignedOverlay &&
+      (!alignedOverlay ||
+        (isOverlayRenderable &&
+          isPreliminaryOverlay &&
+          alignedOverlay.mode === 'ppe' &&
+          alignedOverlay.syncPrecision === 'EXACT' &&
+          prior?.scope ===
+            paintScope(alignedOverlay, resolvedTargetWidth, resolvedTargetHeight))) &&
       image &&
       frame &&
       frameMatchesBitmap &&

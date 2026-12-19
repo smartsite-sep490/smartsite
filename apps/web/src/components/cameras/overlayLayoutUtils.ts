@@ -584,7 +584,11 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
         // Also try the prior offset, keeping the label on the current edge.
         if (
           boxPx.height >= 2 * badgeHeight &&
-          previous?.width === badgeW &&
+          previous &&
+          // Shorter text still fits its old top/bottom anchor. Side labels
+          // must be repositioned against the current box width.
+          (previous.width === badgeW ||
+            (previous.width > badgeW && (previous.y < 0 || previous.y >= boxPx.height))) &&
           Number.isFinite(previous.y)
         ) {
           if (previous.y >= 0 && previous.y < boxPx.height) {
