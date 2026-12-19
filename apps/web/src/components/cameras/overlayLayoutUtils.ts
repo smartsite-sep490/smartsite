@@ -568,36 +568,41 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
               makeSlot('bottom-left-outside', x, botOutY, botOutValid),
             );
           }
-          // A fractional anchor moves as the detector changes box height.
-          // Also try the prior offset, keeping the label on the current edge.
-          if (previous?.width === badgeW && Number.isFinite(previous.y)) {
-            if (previous.y >= 0 && previous.y < boxPx.height) {
-              const y = clamp(boxPx.top + previous.y, boxPx.top, boxPx.bottom - badgeHeight);
-              outside.push(
-                makeSlot('left-outside', boxPx.left - badgeW - margin, y, true),
-                makeSlot('right-outside', boxPx.right + margin, y, true),
-              );
-            } else if (Number.isFinite(previous.x) && boxPx.width >= 2 * margin) {
-              // Slide by half a label before moving to a different edge.
-              for (const dx of [0, -badgeW / 2, badgeW / 2]) {
-                const x = clamp(
-                  boxPx.left + previous.x + dx,
-                  boxPx.left - badgeW + margin,
-                  boxPx.right - margin,
-                );
-                outside.push(
-                  makeSlot('top-left-outside', x, topOutY, topOutY >= margin),
-                  makeSlot('bottom-left-outside', x, botOutY, botOutValid),
-                );
-              }
-            }
-          }
-          for (const fraction of [0.5, 0.25, 0.75, 1]) {
+          for (const fraction of [0.5, 0.25, 0.75, 1, 0.125, 0.875]) {
             const y = boxPx.top + fraction * (boxPx.height - badgeHeight);
             outside.push(
               makeSlot('left-outside', boxPx.left - badgeW - margin, y, true),
               makeSlot('right-outside', boxPx.right + margin, y, true),
             );
+          }
+        }
+        // A fractional anchor moves as the detector changes box height.
+        // Also try the prior offset, keeping the label on the current edge.
+        if (
+          boxPx.height >= 2 * badgeHeight &&
+          previous?.width === badgeW &&
+          Number.isFinite(previous.y)
+        ) {
+          if (previous.y >= 0 && previous.y < boxPx.height) {
+            const y = clamp(boxPx.top + previous.y, boxPx.top, boxPx.bottom - badgeHeight);
+            outside.push(
+              makeSlot('left-outside', boxPx.left - badgeW - margin, y, true),
+              makeSlot('right-outside', boxPx.right + margin, y, true),
+            );
+          } else if (Number.isFinite(previous.x) && boxPx.width >= 2 * margin) {
+            // Slide by half a label before moving to a different edge.
+            const step = Math.min(badgeW / 2, badgeHeight);
+            for (const dx of [0, -step, step, -1.5 * step, 1.5 * step]) {
+              const x = clamp(
+                boxPx.left + previous.x + dx,
+                boxPx.left - badgeW + margin,
+                boxPx.right - margin,
+              );
+              outside.push(
+                makeSlot('top-left-outside', x, topOutY, topOutY >= margin),
+                makeSlot('bottom-left-outside', x, botOutY, botOutValid),
+              );
+            }
           }
         }
         return outside;

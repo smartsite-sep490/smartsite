@@ -351,6 +351,27 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(target?.badge?.rect).toMatchObject({ left: 96, top: 141 });
   });
 
+  it('slides a full-width label along the same edge when a neighbour crowds the previous corner', () => {
+    const [target] = computeOverlayLabels(
+      [
+        createMockDetection(),
+        createMockDetection({
+          trackId: 2,
+          boundingBox: { x1: 0.1, x2: 0.215, y1: 0.08, y2: 0.18 },
+        }),
+      ],
+      'ppe',
+      {
+        canvasWidth: 640,
+        canvasHeight: 400,
+        measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+        compactTrack: false,
+        previousOffsets: new Map([[1, { x: 0, y: -22, width: 96 }]]),
+      },
+    );
+    expect(target?.badge?.rect).toMatchObject({ left: 146, top: 58 });
+  });
+
   it('slides along the same edge when a neighbour crowds the previous corner', () => {
     const [target] = computeOverlayLabels(
       [
