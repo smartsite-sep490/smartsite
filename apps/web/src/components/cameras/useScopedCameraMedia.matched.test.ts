@@ -448,6 +448,10 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     });
     await act(async () => {
       h.advanceClock(200);
+    });
+    expect(h.hook.result.current.frame).toBeNull();
+    expect(h.hook.result.current.image).toBeNull();
+    await act(async () => {
       deferredDecodes.get(url)?.();
       await Promise.resolve();
     });
@@ -1143,7 +1147,7 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h2.hook.result.current.matchedPresentation).toBeNull();
   });
 
-  it('shows connecting with no prior pixels until the replacement session decodes', async () => {
+  it('holds only fresh raw pixels until the replacement session decodes', async () => {
     const h = createHarness('cam-1', 'tok-2', 2);
     await act(async () => {
       h.callbacks.onFrame?.(makeMediaFrame('10', h.getNowMs()));
@@ -1155,9 +1159,11 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
         makeMediaFrame('1', h.getNowMs(), { sessionId: SESSION_2, imageDataUrl }),
       );
     });
-    expect(h.hook.result.current.status).toBe('CONNECTING');
-    expect(h.hook.result.current.image).toBeNull();
-    expect(h.hook.result.current.frame).toBeNull();
+    expect(h.hook.result.current.status).toBe('LIVE');
+    expect(h.hook.result.current.image).not.toBeNull();
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('10');
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.trackedPresentation).toBeNull();
     await act(async () => {
       deferredDecodes.get(imageDataUrl)?.();
     });

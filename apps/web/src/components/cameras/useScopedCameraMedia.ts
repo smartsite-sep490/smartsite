@@ -901,6 +901,17 @@ export function useScopedCameraMedia({
               // Expire the visible pair, not a new session still decoding.
               // Its own frame age is checked again before commit.
               const handoff = receivedSessionId !== frameToProcess.sessionId;
+              if (handoff && overlayMetadataVersion === 2) {
+                // Expiry belongs to the old image. New metadata and the
+                // pending decode have their own freshness checks.
+                setCommittedState((prev) => ({
+                  ...prev,
+                  frame: null,
+                  image: null,
+                  status: 'STALLED',
+                }));
+                return;
+              }
               if (!handoff) {
                 inFlightDecodeGeneration++;
                 pendingFrame = null;
@@ -972,20 +983,13 @@ export function useScopedCameraMedia({
         receivedSessionId !== incomingFrame.sessionId
       ) {
         trackedFrontier = -1n;
-        if (stallTimerRef.current) {
-          clearTimeout(stallTimerRef.current);
-          stallTimerRef.current = null;
-        }
+        // A replacement session in this scope can reuse the last raw image
+        // only until its original deadline. Never retain the old AI layer.
         clearOverlayState();
         clearMatchedState();
         matchedSessionId = null;
         setCommittedState((prev) => ({
           ...prev,
-          status: 'CONNECTING',
-          error: null,
-          errorStatus: null,
-          image: null,
-          frame: null,
           overlayMetadata: null,
           overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
           matchedPresentation: null,
