@@ -636,7 +636,7 @@ describe('useScopedCameraMedia', () => {
     );
     const replacement = new SmartSiteManagementClient('http://localhost:3000');
     vi.spyOn(replacement, 'streamCameraVideo').mockImplementation(() => new Promise(() => {}));
-    const renderedImages: (HTMLImageElement | null)[] = [];
+    const renderedImages: ReturnType<typeof useScopedCameraMedia>['image'][] = [];
     const { result, rerender } = renderHook(
       ({ client }) => {
         const media = useScopedCameraMedia({

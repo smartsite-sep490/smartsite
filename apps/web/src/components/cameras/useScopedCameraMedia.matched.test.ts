@@ -177,6 +177,68 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     };
   }
 
+  it('decodes bounded JPEG bitmaps and releases discarded frames', async () => {
+    const images = Array.from({ length: 19 }, () => ({ width: 640, height: 360, close: vi.fn() }));
+    let n = 0;
+    const decode = vi.fn(async (blob: Blob) => {
+      expect(blob.type).toBe('image/jpeg');
+      return images[n++];
+    });
+    vi.stubGlobal('createImageBitmap', decode);
+    const h = createHarness();
+    try {
+      for (let i = 0; i < 19; i++) {
+        await act(async () => {
+          h.callbacks.onFrame?.(
+            makeMediaFrame(String(i + 1), h.getNowMs(), {
+              imageDataUrl: 'data:image/jpeg;base64,/9j/2Q==',
+            }),
+          );
+        });
+      }
+      expect(decode).toHaveBeenCalledTimes(19);
+      expect(decode.mock.calls[0]?.[0]).toMatchObject({ type: 'image/jpeg', size: 4 });
+      expect(decodedImagesByUrl.size).toBe(0);
+      expect(h.hook.result.current.image).toBe(images[18]);
+      expect(images[0]?.close).toHaveBeenCalledOnce();
+      expect(images[18]?.close).not.toHaveBeenCalled();
+    } finally {
+      h.hook.unmount();
+      vi.unstubAllGlobals();
+    }
+    for (const image of images) expect(image.close).toHaveBeenCalledOnce();
+  });
+
+  it('closes bitmaps rejected by dimensions or by unmount during decode', async () => {
+    for (const stale of [false, true]) {
+      const image = { width: stale ? 640 : 1280, height: 360, close: vi.fn() };
+      let finish!: () => void;
+      const pending = new Promise<typeof image>((resolve) => {
+        finish = () => resolve(image);
+      });
+      vi.stubGlobal('createImageBitmap', () => pending);
+      const h = createHarness();
+      try {
+        act(() => {
+          h.callbacks.onFrame?.(
+            makeMediaFrame('1', h.getNowMs(), {
+              imageDataUrl: 'data:image/jpeg;base64,/9j/2Q==',
+            }),
+          );
+        });
+        if (stale) h.hook.unmount();
+        await act(async () => {
+          finish();
+        });
+        expect(image.close).toHaveBeenCalledOnce();
+        expect(h.hook.result.current.image).toBeNull();
+      } finally {
+        if (!stale) h.hook.unmount();
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+
   it('adopts the predecoded frame on proactive renewal and closes both sockets on teardown', async () => {
     const streamCameraVideo = vi.fn<SmartSiteManagementClient['streamCameraVideo']>(
       (token, _site, _camera, onFrame) => {

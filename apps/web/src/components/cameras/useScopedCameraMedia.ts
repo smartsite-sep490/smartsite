@@ -1,3 +1,4 @@
+import { decodeMediaImage, releaseMediaImage, type CameraMediaImage } from './cameraMediaImage';
 import type {
   CameraMediaFrame,
   CameraOverlayMetadataFrame,
@@ -56,7 +57,7 @@ export interface UseScopedCameraMediaOptions {
 }
 
 export interface UseScopedCameraMediaResult {
-  image: HTMLImageElement | null;
+  image: CameraMediaImage | null;
   frame: CameraMediaFrame | null;
   overlayMetadata: CameraPresentationOverlay | null;
   trackedOverlayMetadata?: CameraPresentationOverlay | null;
@@ -87,7 +88,7 @@ function prepareViewer(
     ready = resolve;
   });
   let seed: CameraMediaFrame | undefined;
-  let image: HTMLImageElement | undefined;
+  let image: CameraMediaImage | undefined;
   let metadata: CameraOverlayV2Frame | undefined;
   let sink: ((frame: CameraMediaFrame) => void) | undefined;
   let overlaySink: ((packet: CameraOverlayV2Frame) => void) | undefined;
@@ -105,7 +106,8 @@ function prepareViewer(
       seed = frame;
       void decodeMediaImage(frame).then(
         (decoded) => {
-          if (!sink && !controller.signal.aborted) image = decoded;
+          if (!sink && !ended && !controller.signal.aborted) image = decoded;
+          else releaseMediaImage(decoded);
           ready();
         },
         () => {
@@ -129,13 +131,21 @@ function prepareViewer(
       },
     },
   );
+  const discardSeed = () => {
+    releaseMediaImage(image);
+    image = undefined;
+    seed = undefined;
+    metadata = undefined;
+  };
   const finish = () => {
     ended = true;
+    discardSeed();
     ready();
   };
   void done.then(finish, finish);
   const close = () => {
     controller.abort();
+    discardSeed();
     ready();
   };
   return {
@@ -144,14 +154,16 @@ function prepareViewer(
     close,
     adopt(
       signal: AbortSignal,
-      frame: (f: CameraMediaFrame, img?: HTMLImageElement) => void,
+      frame: (f: CameraMediaFrame, img?: CameraMediaImage) => void,
       overlay: (p: CameraOverlayV2Frame) => void,
     ) {
       signal.addEventListener('abort', close, { once: true });
       sink = frame;
       overlaySink = overlay;
       if (seed && !ended && !controller.signal.aborted) {
-        frame(seed, image);
+        const preparedImage = image;
+        image = undefined;
+        frame(seed, preparedImage);
         if (metadata) overlay(metadata);
       }
       seed = undefined;
@@ -160,18 +172,6 @@ function prepareViewer(
       return done.finally(() => signal.removeEventListener('abort', close));
     },
   };
-}
-
-async function decodeMediaImage(frame: CameraMediaFrame): Promise<HTMLImageElement> {
-  const image = new Image();
-  image.src = frame.imageDataUrl;
-  await image.decode();
-  if (image.naturalWidth !== frame.width || image.naturalHeight !== frame.height) {
-    throw new Error(
-      `Decoded media image dimensions (${image.naturalWidth}x${image.naturalHeight}) do not match metadata (${frame.width}x${frame.height})`,
-    );
-  }
-  return image;
 }
 
 /**
@@ -312,7 +312,7 @@ export function useScopedCameraMedia({
 
   const [committedState, setCommittedState] = useState<{
     scopeKey: typeof currentScopeKey;
-    image: HTMLImageElement | null;
+    image: CameraMediaImage | null;
     frame: CameraMediaFrame | null;
     overlayMetadata: CameraPresentationOverlay | null;
     trackedOverlayMetadata?: CameraPresentationOverlay | null;
@@ -334,6 +334,31 @@ export function useScopedCameraMedia({
     error: null,
     errorStatus: null,
   });
+
+  // Release only after React has painted the replacement. Raw, exact and
+  // tracked presentations may hold different frames across a token handover.
+  const [bitmaps] = useState(() => new Set<ImageBitmap>());
+  const frameRing = useRef<readonly DecodedRawFrameEntry[]>([]);
+  useLayoutEffect(() => {
+    for (const bitmap of bitmaps) {
+      if (
+        bitmap !== committedState.image &&
+        bitmap !== committedState.matchedPresentation?.image &&
+        bitmap !== committedState.trackedPresentation?.image &&
+        !frameRing.current.some((entry) => entry.image === bitmap)
+      ) {
+        bitmaps.delete(bitmap);
+        bitmap.close();
+      }
+    }
+  }, [bitmaps, committedState]);
+  useLayoutEffect(
+    () => () => {
+      for (const bitmap of bitmaps) bitmap.close();
+      bitmaps.clear();
+    },
+    [bitmaps],
+  );
 
   const [retryTrigger, setRetryTrigger] = useState<number>(0);
 
@@ -608,6 +633,7 @@ export function useScopedCameraMedia({
 
     const clearMatchedState = () => {
       retainedRawFrames = [];
+      frameRing.current = retainedRawFrames;
       lastMatched = null;
       recoverySequenceFloor = null;
       if (matchedTtlTimerRef.current) {
@@ -716,7 +742,7 @@ export function useScopedCameraMedia({
 
     const runDecodeLoop = async (
       initialFrame: CameraMediaFrame,
-      initialImage?: HTMLImageElement,
+      initialImage?: CameraMediaImage,
     ) => {
       isDecoding = true;
       let nextToDecode: CameraMediaFrame | null = initialFrame;
@@ -732,7 +758,7 @@ export function useScopedCameraMedia({
 
           const thisDecodeGen = ++inFlightDecodeGeneration;
 
-          let decodedImg: HTMLImageElement;
+          let decodedImg: CameraMediaImage;
           try {
             decodedImg = initialImage ?? (await decodeMediaImage(frameToProcess));
             initialImage = undefined;
@@ -774,12 +800,14 @@ export function useScopedCameraMedia({
 
           // 1. Scope / abort check after decode
           if (generationRef.current !== streamGeneration || controller.signal.aborted) {
+            releaseMediaImage(decodedImg);
             break;
           }
 
           // 2. In-flight TTL invalidation check
           if (thisDecodeGen !== inFlightDecodeGeneration) {
             // Invalidate in-flight decoding when TTL expired or superseded
+            releaseMediaImage(decodedImg);
             nextToDecode = takeNextPendingFrame();
             continue;
           }
@@ -789,6 +817,7 @@ export function useScopedCameraMedia({
           if (frameToProcess.sessionId === committedSessionId) {
             if (seq <= lastCommittedSeq) {
               // Older slow decode must NEVER overwrite newer frame!
+              releaseMediaImage(decodedImg);
               nextToDecode = takeNextPendingFrame();
               continue;
             }
@@ -798,6 +827,7 @@ export function useScopedCameraMedia({
           const currentTime = now ? now() : Date.now();
           const capturedTime = Date.parse(frameToProcess.capturedAt);
           if (!Number.isFinite(capturedTime)) {
+            releaseMediaImage(decodedImg);
             nextToDecode = takeNextPendingFrame();
             continue;
           }
@@ -805,6 +835,7 @@ export function useScopedCameraMedia({
           const futureMs = capturedTime - currentTime;
           if (ageMs >= 2000 || futureMs > 1000) {
             // Frame became stale during decoding!
+            releaseMediaImage(decodedImg);
             nextToDecode = takeNextPendingFrame();
             continue;
           }
@@ -822,11 +853,13 @@ export function useScopedCameraMedia({
           rawExpiresAt = capturedTime + 2000;
           lastCommittedSeq = seq;
           committedSessionId = frameToProcess.sessionId;
+          if ('close' in decodedImg) bitmaps.add(decodedImg);
           retainedRawFrames = retainDecodedRawFrame(
             retainedRawFrames,
             { image: decodedImg, frame: frameToProcess },
             { expectedCameraExternalId: cameraExternalId, nowMs: currentTime },
           );
+          frameRing.current = retainedRawFrames;
           const remainingTtlMs = Math.max(0, 2000 - ageMs);
           if (recoverySequenceFloor !== null) {
             recoverySequenceFloor = BigInt(frameToProcess.sequenceNumber);
@@ -954,8 +987,9 @@ export function useScopedCameraMedia({
       }
     };
 
-    const onFrame = (incomingFrame: CameraMediaFrame, decoded?: HTMLImageElement) => {
+    const onFrame = (incomingFrame: CameraMediaFrame, decoded?: CameraMediaImage) => {
       if (generationRef.current !== streamGeneration || controller.signal.aborted) {
+        releaseMediaImage(decoded);
         return;
       }
       if (
@@ -990,6 +1024,7 @@ export function useScopedCameraMedia({
       receivedSessionId = incomingFrame.sessionId;
       if (isDecoding) {
         // Retain ONLY newest pending frame, dropping older queued ones
+        releaseMediaImage(decoded);
         pendingFrame = incomingFrame;
       } else {
         runDecodeLoop(incomingFrame, decoded);
@@ -1048,6 +1083,7 @@ export function useScopedCameraMedia({
         expectedSessionId: activeSessionForMatch,
         nowMs: currentTime,
       });
+      frameRing.current = retainedRawFrames;
       const exactMatch = resolveExactMatchForSession(activeSessionForMatch, currentTime);
 
       setCommittedState((prev) => {
@@ -1405,6 +1441,7 @@ export function useScopedCameraMedia({
       }
     };
   }, [
+    bitmaps,
     managementClient,
     accessScope,
     currentScopeKey,

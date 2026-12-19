@@ -1,3 +1,4 @@
+import { mediaWidth, mediaHeight } from './cameraMediaImage';
 import type {
   CameraMediaFrame,
   CameraPreviewFrame,
@@ -163,7 +164,7 @@ export interface LiveOverlayAlignmentInput {
   observationMode: 'ppe' | 'zone';
   expectedCameraExternalId?: string | null;
   rawStatus: ScopedMediaStatus;
-  rawImage: Pick<HTMLImageElement, 'naturalWidth' | 'naturalHeight'> | null;
+  rawImage: Pick<HTMLImageElement, 'naturalWidth' | 'naturalHeight'> | ImageBitmap | null;
   rawFrame: LiveRawFrameMetadata | null;
   preview: ScopedDecodedPreview | null;
   /** Optional pixel-free canonical overlay-metadata packet from the multiplexed stream. */
@@ -413,15 +414,15 @@ export function resolveLiveOverlayAlignment(
     return { status: 'MISMATCH_DIMENSIONS', overlay: null, staticGeometry: null };
   }
 
-  if (rawImage.naturalWidth !== rawFrame.width || rawImage.naturalHeight !== rawFrame.height) {
+  if (mediaWidth(rawImage) !== rawFrame.width || mediaHeight(rawImage) !== rawFrame.height) {
     return { status: 'MISMATCH_DIMENSIONS', overlay: null, staticGeometry: null };
   }
 
   if (
     previewImage &&
-    (previewImage.naturalWidth > 0 || previewImage.naturalHeight > 0) &&
-    (previewImage.naturalWidth !== previewFrame.width ||
-      previewImage.naturalHeight !== previewFrame.height)
+    (mediaWidth(previewImage) > 0 || mediaHeight(previewImage) > 0) &&
+    (mediaWidth(previewImage) !== previewFrame.width ||
+      mediaHeight(previewImage) !== previewFrame.height)
   ) {
     return { status: 'MISMATCH_DIMENSIONS', overlay: null, staticGeometry: null };
   }
