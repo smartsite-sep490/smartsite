@@ -488,6 +488,26 @@ function isUncertain(det: OverlayDetection): boolean {
   );
 }
 
+function hasOnlyPresentItems(det: OverlayDetection): boolean {
+  const states = Object.values(det.ppeStatus ?? {});
+  return (
+    det.alertState === 'COMPLIANT' &&
+    !det.confirmedMissingItems?.length &&
+    states.length > 0 &&
+    states.every((state) => state === 'PRESENT')
+  );
+}
+
+// Keep the spoken label intact. In dense views compact only the prefix and
+// the list of items. Never remove separators between different decisions.
+function crowdText(det: OverlayDetection, full: string, locale: OverlayLabelLocale) {
+  const label = full.replace(' · ', ' ').replaceAll(' & ', ', ');
+  if (det.alertState !== 'PENDING_CONFIRMATION' || det.confirmedMissingItems?.length) return label;
+  return locale === 'en'
+    ? label.replace('Pending confirmation (', 'Pending (')
+    : label.replace('Chờ xác nhận (', 'Chờ (');
+}
+
 function placeLabels<T extends OverlayDetection>(
   detections: T[],
   mode: 'ppe' | 'zone',
@@ -583,7 +603,19 @@ function placeLabels<T extends OverlayDetection>(
       accessibleSummary = ppeLabel.accessibleSummary;
     }
 
-    const badgeWFull = Math.ceil(measureTextWidth(fullText) + paddingX * 2);
+    const dense = people.length > 1 && mode === 'ppe' && !options.compactTrack;
+    let badgeWFull = Math.ceil(measureTextWidth(fullText) + paddingX * 2);
+    // A pending label is normally the widest state. Use one consistent
+    // wording while pending instead of expanding it whenever space opens.
+    const pending = dense && det.alertState === 'PENDING_CONFIRMATION';
+    if (pending) {
+      const text = crowdText(det, fullText, locale);
+      const width = Math.ceil(measureTextWidth(text) + paddingX * 2);
+      if (width < badgeWFull) {
+        fullText = text;
+        badgeWFull = width;
+      }
+    }
     const badgeWShort = Math.ceil(measureTextWidth(shortText) + paddingX * 2);
 
     const previous = det.trackId == null ? undefined : options.previousOffsets?.get(det.trackId);
@@ -1051,17 +1083,25 @@ function placeLabels<T extends OverlayDetection>(
       return best?.badge ?? null;
     };
 
-    const full = pickAvailableBadge(badgeWFull, fullText, false);
+    let full = pickAvailableBadge(badgeWFull, fullText, false);
+    if (dense && !pending && !isUncertain(det) && (!full || movement(full) > jump)) {
+      const text = crowdText(det, fullText, locale);
+      const width = Math.ceil(measureTextWidth(text) + paddingX * 2);
+      if (width < badgeWFull) {
+        const tight = pickAvailableBadge(width, text, false);
+        if (tight && (!full || movement(tight) <= jump)) full = tight;
+      }
+    }
     let direct = full ?? pickAvailableBadge(badgeWShort, shortText, true);
-    // Avoid expanding and shrinking the same uncertain ID as gaps open
-    // and close. New PPE evidence and Zone labels retain full-text priority.
+    // Only collapse an all-present description if it would cross the box.
+    // Pending, partial and confirmed evidence still have full-text priority.
     if (
       full &&
       previous &&
       people.length > 1 &&
       mode === 'ppe' &&
       badgeWShort < badgeWFull &&
-      isUncertain(det) &&
+      (isUncertain(det) || (movement(full) > jump && hasOnlyPresentItems(det))) &&
       (previous.width === badgeWShort || movement(full) > 4)
     ) {
       const compact = pickAvailableBadge(badgeWShort, shortText, true);

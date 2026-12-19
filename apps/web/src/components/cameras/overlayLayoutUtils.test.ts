@@ -1555,4 +1555,56 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
       'Track #8: MF05 ZONE MONITORING. [Nhãn: MF05 ZONE MONITORING · #8]',
     );
   });
+  it.each(['vi', 'en'] as const)(
+    'keeps a pending item visible in a narrow crowd (%s)',
+    (locale) => {
+      const [pending] = computeOverlayLabels(
+        [
+          createMockDetection({
+            active: true,
+            alertState: 'PENDING_CONFIRMATION',
+            ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'PRESENT' },
+            boundingBox: { x1: 0.1, x2: 0.4, y1: 0.2, y2: 0.4 },
+          }),
+          createMockDetection({
+            trackId: 2,
+            boundingBox: { x1: 0.65, x2: 0.9, y1: 0.55, y2: 0.68 },
+          }),
+          createMockDetection({
+            trackId: 3,
+            boundingBox: { x1: 0.1, x2: 0.35, y1: 0.75, y2: 0.9 },
+          }),
+        ],
+        'ppe',
+        { canvasWidth: 172, canvasHeight: 400, measureTextWidth: (s) => s.length * 7, locale },
+      );
+      expect(pending?.badge?.text).toContain(locale === 'en' ? 'Pending (Hard hat)' : 'Chờ (Mũ)');
+      expect(pending?.badge?.isShort).toBe(false);
+      expect(pending?.accessibleSummary).toContain(
+        locale === 'en' ? 'Pending confirmation' : 'Chờ xác nhận',
+      );
+    },
+  );
+
+  it('keeps the present-only ID at the nearby slot when a longer description would jump', () => {
+    const [person] = computeOverlayLabels(
+      [
+        createMockDetection({
+          active: true,
+          boundingBox: { x1: 0.45, x2: 0.55, y1: 0.4, y2: 0.7 },
+        }),
+        createMockDetection({ trackId: 2, boundingBox: { x1: 0.1, x2: 0.44, y1: 0.1, y2: 0.67 } }),
+        createMockDetection({ trackId: 3, boundingBox: { x1: 0.56, x2: 0.9, y1: 0.1, y2: 0.67 } }),
+      ],
+      'ppe',
+      {
+        canvasWidth: 400,
+        canvasHeight: 400,
+        measureTextWidth: (s) => (s.length > 3 ? 84 : 16),
+        previousOffsets: new Map([[1, { x: 6, y: -22, width: 28 }]]),
+      },
+    );
+    expect(person?.badge?.rect).toMatchObject({ left: 186, top: 138 });
+    expect(person?.accessibleSummary).toContain('Mũ và Áo');
+  });
 });
