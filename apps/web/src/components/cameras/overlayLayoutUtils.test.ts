@@ -855,6 +855,31 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(target?.badge?.isShort).toBe(false);
   });
 
+  it('fits the previous compact ID into an exact stroke-width gap instead of flipping edges', () => {
+    const [target] = computeOverlayLabels(
+      [
+        createMockDetection(),
+        createMockDetection({
+          trackId: 2,
+          boundingBox: { x1: 0.1, x2: 136 / 640, y1: 0.04, y2: 0.18 },
+        }),
+        createMockDetection({
+          trackId: 3,
+          boundingBox: { x1: 168 / 640, x2: 0.5, y1: 0.04, y2: 0.18 },
+        }),
+      ],
+      'ppe',
+      {
+        canvasWidth: 640,
+        canvasHeight: 400,
+        measureTextWidth: () => 16,
+        compactTrack: true,
+        previousOffsets: new Map([[1, { x: 0, y: -22, width: 28 }]]),
+      },
+    );
+    expect(target?.badge?.rect).toMatchObject({ left: 138, top: 58, width: 28 });
+  });
+
   it('uses a narrow shoulder gap when a pending label expands from a short ID', () => {
     const [target] = computeOverlayLabels(
       [

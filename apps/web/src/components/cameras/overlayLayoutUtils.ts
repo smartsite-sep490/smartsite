@@ -393,6 +393,33 @@ export function doRectanglesIntersect(
   );
 }
 
+// Sweep the edge in order. Only the closest free point in each interval
+// can win. Return one candidate regardless of the number of neighbours.
+function nearestClearStart(
+  blockers: PlacedBadge['rect'][],
+  horizontal: boolean,
+  span: number,
+  anchor: number,
+  low: number,
+  high: number,
+) {
+  const from = (obstacle: PlacedBadge['rect']) => (horizontal ? obstacle.left : obstacle.top);
+  let next = low;
+  let best: number | undefined;
+  const consider = (until: number) => {
+    if (next > until) return;
+    const point = clamp(anchor, next, until);
+    if (best === undefined || Math.abs(point - anchor) < Math.abs(best - anchor)) best = point;
+  };
+  for (const obstacle of blockers.sort((a, b) => from(a) - from(b))) {
+    consider(Math.min(high, from(obstacle) - span - 2));
+    next = Math.max(next, from(obstacle) + (horizontal ? obstacle.width : obstacle.height) + 2);
+    if (next > high) break;
+  }
+  consider(high);
+  return best;
+}
+
 function clamp(value: number, min: number, max: number): number {
   if (min > max) return min;
   return Math.max(min, Math.min(value, max));
@@ -770,6 +797,55 @@ function placeLabels<T extends OverlayDetection>(
                 above ? topOutY >= margin : botOutValid,
               ),
             );
+          }
+        }
+        // Keep the previous anchor in a narrow gap. A fixed horizontal or vertical
+        // step can miss the only place with clearance for both strokes.
+        if (
+          previous &&
+          (previous.width >= badgeW || det.alertState === 'CONFIRMED') &&
+          Number.isFinite(previous.x) &&
+          Number.isFinite(previous.y)
+        ) {
+          const px = boxPx.left + previous.x;
+          const py = boxPx.top + previous.y;
+          const obstacles = [...people.map((p) => p.boxPx), ...occupiedRects];
+          const addEdge = (horizontal: boolean, fixed: number, slot: LabelSlot) => {
+            const span = horizontal ? badgeW : badgeHeight;
+            const low = Math.max(margin, (horizontal ? boxPx.left : boxPx.top) - span + margin);
+            const high = Math.min(
+              (horizontal ? canvasWidth : canvasHeight) - span - margin,
+              (horizontal ? boxPx.right : boxPx.bottom) - margin,
+            );
+            if (high < low || Math.abs(fixed - (horizontal ? py : px)) > badgeHeight * 1.5) return;
+            const start = clamp(horizontal ? px : py, low, high);
+            const across = horizontal ? badgeHeight : badgeW;
+            const blockers = obstacles.filter((o) => {
+              const from = horizontal ? o.top : o.left;
+              return (
+                from < fixed + across + 2 && from + (horizontal ? o.height : o.width) > fixed - 2
+              );
+            });
+            // Ordinary corners and compact IDs already have fixed steps on open rows.
+            // Only refine them when there are obstructions on both sides.
+            if (
+              horizontal &&
+              (options.compactTrack || previous.x === 0) &&
+              (!blockers.some((o) => o.left + o.width <= start + badgeHeight * 1.5) ||
+                !blockers.some((o) => o.left >= start + badgeW - badgeHeight * 1.5))
+            )
+              return;
+            const best = nearestClearStart(blockers, horizontal, span, start, low, high);
+            if (best !== undefined)
+              outside.push(
+                makeSlot(slot, horizontal ? best : fixed, horizontal ? fixed : best, true),
+              );
+          };
+          for (const distance of [margin, 2]) {
+            addEdge(true, boxPx.top - badgeHeight - distance, 'top-left-outside');
+            addEdge(true, boxPx.bottom + distance, 'bottom-left-outside');
+            addEdge(false, boxPx.left - badgeW - distance, 'left-outside');
+            addEdge(false, boxPx.right + distance, 'right-outside');
           }
         }
         return outside;
