@@ -605,7 +605,10 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
       expect(badge()?.text).toContain('Chờ xác nhận');
     },
   );
-  it('retains a nearby full label when the only direct slot forces a displaced short ID', () => {
+  it.each([
+    { x: -33, y: -33, width: 96 },
+    { x: 1, y: -66, width: 28 },
+  ])('uses a clear nearby leader instead of displacing a $width px badge', (prior) => {
     const people = (
       [
         [1, 155, 112, 185, 235],
@@ -614,6 +617,13 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
       ] as const
     ).map(([trackId, left, top, right, bottom]) =>
       createMockDetection({
+        ...(trackId === 1 && prior.width === 28
+          ? {
+              alertState: 'CONFIRMED' as const,
+              confirmedMissingItems: ['HARD_HAT' as const],
+              ppeStatus: { HARD_HAT: 'MISSING' as const, SAFETY_VEST: 'PRESENT' as const },
+            }
+          : {}),
         trackId,
         boundingBox: { x1: left / 360, x2: right / 360, y1: top / 320, y2: bottom / 320 },
       }),
@@ -622,11 +632,14 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
       canvasWidth: 360,
       canvasHeight: 320,
       measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
-      previousOffsets: new Map([[1, { x: -33, y: -33, width: 96 }]]),
+      previousOffsets: new Map([[1, prior]]),
     });
     expect(first?.badge?.isShort).toBe(false);
-    expect(first?.badge?.rect).toMatchObject({ left: 122, top: 73.5, width: 96 });
-    expect(first?.badge?.leader?.x).toBe(170);
+    if (prior.width === 28) expect(first?.badge?.text).toContain('Thiếu Mũ');
+    expect(first?.badge?.rect).toMatchObject({ top: prior.width === 96 ? 73.5 : 46, width: 96 });
+    expect(Math.abs(first!.badge!.rect.left - 155 - prior.x)).toBeLessThan(6);
+    if (prior.width === 96) expect(first?.badge?.rect.left).toBe(122);
+    expect(first?.badge?.leader?.x).toBeCloseTo(prior.width === 96 ? 170 : 176);
   });
   it('does not shift a compact ID merely to expand unknown text by a few pixels', () => {
     const [target] = computeOverlayLabels(

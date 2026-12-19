@@ -1059,13 +1059,14 @@ function placeLabels<T extends OverlayDetection>(
     }
     // A nearby, unobstructed stem is preferable to flipping the same badge across the person.
     const crossing = direct && movement(direct) > jump;
-    // When a short ID would jump across the subject, first try preserving
-    // the full text within three quarters of a row of its previous anchor.
+    // When even the short ID would jump, try fitting
+    // current PPE text near its last anchor, even if only the ID fit before.
     const retained =
       people.length > 1 &&
       crossing &&
       direct?.isShort &&
-      previous?.width === badgeWFull &&
+      previous &&
+      (previous.width === badgeWFull || (mode === 'ppe' && det.alertState === 'CONFIRMED')) &&
       badgeWFull > badgeWShort
         ? linkedBadge(previous, direct, true)
         : null;
