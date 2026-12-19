@@ -864,7 +864,9 @@ function placeLabels<T extends OverlayDetection>(
     if (
       full &&
       previous?.width === badgeWShort &&
-      (previous.y < 0 || previous.y + badgeHeight >= boxPx.height) &&
+      (previous.y < 0 ||
+        previous.y + badgeHeight >= boxPx.height ||
+        Math.abs(full.rect.left - boxPx.left - previous.x) > badgeWFull) &&
       people.length > 1 &&
       mode === 'ppe' &&
       badgeWShort < badgeWFull &&
