@@ -642,7 +642,10 @@ function placeLabels<T extends OverlayDetection>(
         topInY + badgeHeight <= boxPx.bottom - margin &&
         topInY >= margin &&
         topInY + badgeHeight <= canvasHeight - margin;
-      const botOutValid = botOutY + badgeHeight <= canvasHeight - margin;
+      // On the retry, spend the outer gutter before displacing another label.
+      // Keep the full clearance from the person and all collision checks.
+      const edgeInset = priority == null ? margin : 0;
+      const botOutValid = botOutY + badgeHeight <= canvasHeight - edgeInset;
       const botInValid =
         botInY >= boxPx.top + margin &&
         botInY >= margin &&
@@ -653,9 +656,14 @@ function placeLabels<T extends OverlayDetection>(
       const rightOut = clamp(boxPx.right - badgeW, margin, maxLeft);
       const rightIn = clamp(boxPx.right - badgeW - margin, margin, maxLeft);
 
-      const slotTopLeftOut = makeSlot('top-left-outside', leftOut, topOutY, topOutY >= margin);
+      const slotTopLeftOut = makeSlot('top-left-outside', leftOut, topOutY, topOutY >= edgeInset);
       const slotTopLeftIn = makeSlot('top-left-inside', leftIn, topInY, topInValid);
-      const slotTopRightOut = makeSlot('top-right-outside', rightOut, topOutY, topOutY >= margin);
+      const slotTopRightOut = makeSlot(
+        'top-right-outside',
+        rightOut,
+        topOutY,
+        topOutY >= edgeInset,
+      );
       const slotTopRightIn = makeSlot('top-right-inside', rightIn, topInY, topInValid);
       const slotBottomLeftOut = makeSlot('bottom-left-outside', leftOut, botOutY, botOutValid);
       const slotBottomLeftIn = makeSlot('bottom-left-inside', leftIn, botInY, botInValid);
@@ -712,7 +720,7 @@ function placeLabels<T extends OverlayDetection>(
             boxPx.left + (boxPx.width - badgeW) / 2,
           ]) {
             outside.push(
-              makeSlot('top-left-outside', x, topOutY, topOutY >= margin),
+              makeSlot('top-left-outside', x, topOutY, topOutY >= edgeInset),
               makeSlot('bottom-left-outside', x, botOutY, botOutValid),
             );
           }
@@ -792,7 +800,7 @@ function placeLabels<T extends OverlayDetection>(
                 boxPx.right - margin,
               );
               outside.push(
-                makeSlot('top-left-outside', x, topOutY, topOutY >= margin),
+                makeSlot('top-left-outside', x, topOutY, topOutY >= edgeInset),
                 makeSlot('top-left-outside', x, topOutY - offset, topOutY - offset >= margin),
                 makeSlot(
                   'bottom-left-outside',
@@ -810,7 +818,7 @@ function placeLabels<T extends OverlayDetection>(
         if (dense && displaced && previous && previous.width < badgeW && previous.y < 0) {
           const x = boxPx.left + previous.x;
           if (Number.isFinite(x) && x < boxPx.right - margin && x + badgeW > boxPx.left + margin)
-            outside.push(makeSlot('top-left-outside', x, topOutY, topOutY >= margin));
+            outside.push(makeSlot('top-left-outside', x, topOutY, topOutY >= edgeInset));
         }
         // A longer PPE label can still fit between two shoulders. Check the
         // nearest clearances on the previous edge before switching sides.

@@ -1772,3 +1772,48 @@ it('slides a narrow neighbour along its edge to keep all three warnings attached
     ).toBe(false);
   }
 });
+
+it('keeps three existing labels in place when a newcomer fits at the canvas edge', () => {
+  const boxes = [
+    [97, 67, 145, 120],
+    [59, 24, 95, 77],
+    [33, 34, 58, 89],
+    [133, 80, 176, 137],
+  ] as const;
+  const detections = boxes.map(([left, top, right, bottom], index) =>
+    createMockDetection({
+      trackId: ((index + 1) % 4) + 1,
+      alertState: index === 0 ? 'COMPLIANT' : 'UNKNOWN',
+      ppeStatus:
+        index === 0
+          ? { HARD_HAT: 'PRESENT', SAFETY_VEST: 'PRESENT' }
+          : { HARD_HAT: 'UNKNOWN', SAFETY_VEST: 'UNKNOWN' },
+      boundingBox: { x1: left / 200, y1: top / 160, x2: right / 200, y2: bottom / 160 },
+    }),
+  );
+  const opts = {
+    canvasWidth: 200,
+    canvasHeight: 160,
+    measureTextWidth: (text: string) => (text.length > 3 ? 64 : 16),
+  };
+  const prior = computeOverlayLabels(detections.slice(0, 3), 'ppe', opts);
+  const previousOffsets = new Map(
+    prior.map(({ trackId, badge, boxPx }) => [
+      trackId!,
+      {
+        x: badge!.rect.left - boxPx.left,
+        y: badge!.rect.top - boxPx.top,
+        width: badge!.rect.width,
+      },
+    ]),
+  );
+  const current = computeOverlayLabels(detections, 'ppe', { ...opts, previousOffsets });
+  for (const [i, item] of current.entries()) {
+    const rect = item.badge!.rect;
+    expect(rect.top + rect.height).toBeLessThanOrEqual(160);
+    expect(
+      current.some((other) => other !== item && doRectanglesIntersect(rect, other.badge!.rect)),
+    ).toBe(false);
+    if (i < 3) expect(rect).toEqual(prior[i]!.badge!.rect);
+  }
+});
