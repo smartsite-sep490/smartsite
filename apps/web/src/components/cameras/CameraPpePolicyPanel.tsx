@@ -498,7 +498,8 @@ export function CameraPpePolicyPanel({
 
   useEffect(() => {
     if (expandSignal > 0 && expandSignal !== dismissedSignal) {
-      sectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      // A tall panel can span the viewport. Nearest then leaves the heading offscreen.
+      sectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     }
   }, [expandSignal, dismissedSignal]);
 
@@ -533,8 +534,8 @@ export function CameraPpePolicyPanel({
       data-tour-anchor="camera-setup-ppe-policy"
       className={
         embeddedInTab
-          ? 'rounded-xl border border-slate-200 bg-white p-3.5 min-w-0'
-          : 'rounded-xl border border-slate-200 bg-white p-4 sm:p-5 min-w-0'
+          ? 'min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-3.5'
+          : 'min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4 sm:p-5'
       }
     >
       <div className="flex flex-wrap items-center justify-between gap-3">

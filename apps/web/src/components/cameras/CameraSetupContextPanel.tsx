@@ -886,14 +886,14 @@ export function CameraSetupContextBar({
           >
             <div className="space-y-1.5 px-3 py-2 sm:px-3.5 sm:py-2.5">
               {rows.length > 1 && onSelectCamera && (
-                <div className="flex min-w-0 items-center gap-2 border-b border-slate-100 pb-1.5 lg:hidden">
+                <div className="flex min-w-0 flex-col gap-1 border-b border-slate-100 pb-2 sm:flex-row sm:items-center sm:gap-2 sm:pb-1.5 lg:hidden">
                   <label
                     htmlFor="camera-setup-quick-select"
                     className="shrink-0 text-xs font-semibold text-slate-700"
                   >
                     {t('cameraSetup.chooseCamera')}
                   </label>
-                  <div className="min-w-0 flex-1 overflow-hidden">
+                  <div className="min-w-0 w-full sm:flex-1 overflow-hidden">
                     <SmartNativeSelect
                       id="camera-setup-quick-select"
                       data-testid="camera-setup-quick-select"
@@ -901,7 +901,7 @@ export function CameraSetupContextBar({
                       disabled={isDraftSaving}
                       value={selectedCamera.id}
                       onChange={(event) => onSelectCamera(event.target.value, event.currentTarget)}
-                      className="min-h-9 h-auto w-full min-w-0 max-w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 hover:border-slate-300 focus-visible:border-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+                      className="min-h-11 sm:min-h-9 h-auto w-full min-w-0 max-w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 hover:border-slate-300 focus-visible:border-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                     >
                       {rows.map((row) => (
                         <option key={row.id} value={row.id}>

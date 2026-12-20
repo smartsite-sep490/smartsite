@@ -798,7 +798,10 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
     // 1) Attempting to switch to CAM-01 is guarded and Keep editing preserves the draft
     const sourceRail = screen.getByTestId('camera-setup-source-rail');
     fireEvent.click(within(sourceRail).getByRole('button', { name: 'Select CAM-01' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    const keepEditingBtn = await screen.findByRole('button', { name: 'Keep editing' });
+    expect(keepEditingBtn.closest('div')?.parentElement?.className).toContain('scroll-mt-20');
+    expect(keepEditingBtn.className).toContain('scroll-mt-28');
+    fireEvent.click(keepEditingBtn);
     expect(screen.getByTestId('camera-setup-disabled-stage')).toBeTruthy();
     expect(
       (

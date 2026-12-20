@@ -1109,4 +1109,43 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
     expect(screen.queryByTestId('camera-application-reason-guidance')).toBeNull();
     expect(screen.getAllByTestId('camera-setup-nav-next-btn')).toHaveLength(1);
   });
+
+  it('stacks the mobile camera quick-select label above a full-width 44px touch target so camera names and codes stay legible on narrow screens (EN/VI)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onSelectCamera = vi.fn();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CameraSetupContextBar
+          compact
+          siteId={SITE_ID}
+          siteCode="SITE-02"
+          siteName="South Wing Expansion"
+          rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+          selectedCamera={ACTIVE_CAMERA}
+          canManageCameras={true}
+          canOpenMonitoring={false}
+          hasSourceTask={true}
+          activeTask="regions"
+          onSelectCamera={onSelectCamera}
+          open={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const quickSelect = screen.getByTestId('camera-setup-quick-select') as HTMLSelectElement;
+    const selectTrigger = document.querySelector('[data-select-for="camera-setup-quick-select"]');
+    const pickerRow = screen.getByText('Choose a camera').parentElement;
+    expect(pickerRow).not.toBeNull();
+    expect(pickerRow?.className).toContain('flex-col');
+    expect(pickerRow?.className).toContain('sm:flex-row');
+    expect(selectTrigger?.className).toContain('min-h-11');
+    expect(selectTrigger?.className).toContain('sm:min-h-9');
+
+    fireEvent.change(quickSelect, { target: { value: INACTIVE_CAMERA.id } });
+    expect(onSelectCamera).toHaveBeenCalledWith(INACTIVE_CAMERA.id, quickSelect);
+
+    await i18n.changeLanguage('vi');
+    expect(screen.getByText('Chọn camera').parentElement?.className).toContain('flex-col');
+    await i18n.changeLanguage('en');
+  });
 });

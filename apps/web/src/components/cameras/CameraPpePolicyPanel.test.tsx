@@ -1719,4 +1719,84 @@ describe('CameraPpePolicyPanel save error focus and keyboard accessibility', () 
     );
     await i18n.changeLanguage('en');
   });
+
+  it('applies sticky-header scroll margins on CameraPpePolicyPanel and CameraDiscardBanner so expand scroll and focus stay clear of the h-16 top bar', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const context = {
+      client: {
+        listRegions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+        readSavedPpePolicy: vi.fn().mockResolvedValue({
+          cameraId: FOCUS_CAMERA_ID,
+          regionId: null,
+          configurationVersion: 2,
+          savedRevision: 2,
+          policy: { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+        }),
+        initializePpePolicy: vi.fn(),
+        updateCameraPpePolicy: vi.fn(),
+        updateRegionPpePolicy: vi.fn(),
+        activateRegionWithPpePolicy: vi.fn(),
+      },
+      token: 'test-token',
+      siteId: FOCUS_SITE_ID,
+      setupKey: ['camera-ppe-scroll-margin'],
+      onUnauthorized: vi.fn(),
+    };
+
+    const scroll = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scroll,
+    });
+    try {
+      const { rerender } = render(
+        <QueryClientProvider client={queryClient}>
+          <CameraPpePolicyPanel
+            cameraId={FOCUS_CAMERA_ID}
+            canWrite
+            defaultOpen
+            embeddedInTab
+            expandSignal={1}
+            context={context}
+          />
+        </QueryClientProvider>,
+      );
+
+      const embeddedPanel = await screen.findByTestId('camera-ppe-policy-panel');
+      expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: 'start' }));
+      expect(embeddedPanel.className).toContain('scroll-mt-20');
+
+      // Make draft dirty and trigger CameraDiscardBanner
+      const vestCheckbox = await within(embeddedPanel).findByRole('checkbox', {
+        name: 'Safety vest',
+      });
+      fireEvent.click(vestCheckbox);
+      fireEvent.click(within(embeddedPanel).getByRole('button', { name: /Camera PPE policy/i }));
+
+      const keepBtn = await within(embeddedPanel).findByRole('button', { name: 'Keep editing' });
+      const discardBtn = within(embeddedPanel).getByRole('button', { name: 'Discard changes' });
+      const bannerContainer = keepBtn.closest('div')?.parentElement;
+      expect(bannerContainer?.className).toContain('scroll-mt-20');
+      expect(keepBtn.className).toContain('scroll-mt-28');
+      expect(discardBtn.className).toContain('scroll-mt-28');
+
+      // Standalone (non-embedded) panel also preserves scroll-mt-20
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <CameraPpePolicyPanel
+            cameraId={FOCUS_CAMERA_ID}
+            canWrite
+            defaultOpen
+            embeddedInTab={false}
+            context={context}
+          />
+        </QueryClientProvider>,
+      );
+      expect(screen.getByTestId('camera-ppe-policy-panel').className).toContain('scroll-mt-20');
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+  });
 });

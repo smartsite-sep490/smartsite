@@ -4700,10 +4700,11 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
         expect(
           (within(returnedStage).getByLabelText('Select Zone') as HTMLSelectElement).value,
         ).toBe(ZONE_RESTRICTED_ID);
+        // The camera catalog and zone list resolve independently on remount.
+        expect(
+          (within(returnedStage).getByLabelText('Select Camera') as HTMLSelectElement).value,
+        ).toBe(CAM_S2_ID);
       });
-      expect(
-        (within(returnedStage).getByLabelText('Select Camera') as HTMLSelectElement).value,
-      ).toBe(CAM_S2_ID);
 
       // 4) Switch to Connect camera (parks regions and clears action=regions), then navigate/go back
       //    to action=regions within the same mounted CameraSetupView -> Monitoring areas MUST unpark cleanly.

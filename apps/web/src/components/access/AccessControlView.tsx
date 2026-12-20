@@ -4,7 +4,7 @@ import { loadAllPages } from '../workforce/load-all-pages';
 import { userErrorMessage } from '../../i18n/messages';
 import { translate as tr } from '../../i18n';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useInRouterContext, useLocation, useSearchParams } from 'react-router-dom';
 import {
@@ -134,22 +134,33 @@ function errorMessage(error: unknown): string {
   return userErrorMessage(error);
 }
 
-function RouterLocationSearchBridge({
-  children,
-}: {
-  children: (search: string, onSelectSiteInRouter: (nextSiteId: string) => void) => React.ReactNode;
-}) {
+function RoutedAccessControlView(props: AccessControlViewProps) {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const onSelectSiteInRouter = (nextSiteId: string) => {
+  const restoreSiteFocus = useRef(false);
+  useEffect(() => {
+    if (!restoreSiteFocus.current) return;
+    restoreSiteFocus.current = false;
+    document.getElementById('access-site-select')?.focus({ preventScroll: true });
+  }, [location.search]);
+  const onSelectSiteInRouter = (nextSiteId: string, tab?: AccessSubTab) => {
+    restoreSiteFocus.current = document.activeElement?.id === 'access-site-select';
     const next = new URLSearchParams(searchParams);
     next.set('siteId', nextSiteId);
+    if (tab) next.set('tab', tab);
     next.delete('workerId');
     next.delete('zoneId');
     next.delete('cameraId');
     setSearchParams(next, { replace: true });
   };
-  return <>{children(location.search, onSelectSiteInRouter)}</>;
+  return (
+    <AccessControlViewInner
+      key={`${props.section ?? 'access'}:${location.search}`}
+      {...props}
+      locationSearch={location.search}
+      onSiteUrlChange={onSelectSiteInRouter}
+    />
+  );
 }
 
 function SafetyScopedActionLink({
@@ -184,20 +195,7 @@ function SafetyScopedActionLink({
 
 export function AccessControlView(props: AccessControlViewProps) {
   const inRouter = useInRouterContext();
-  if (inRouter) {
-    return (
-      <RouterLocationSearchBridge>
-        {(search, onSelectSiteInRouter) => (
-          <AccessControlViewInner
-            key={`${props.section ?? 'access'}:${search}`}
-            {...props}
-            locationSearch={search}
-            onSiteUrlChange={onSelectSiteInRouter}
-          />
-        )}
-      </RouterLocationSearchBridge>
-    );
-  }
+  if (inRouter) return <RoutedAccessControlView {...props} />;
   return <AccessControlViewInner {...props} locationSearch={window.location.search} />;
 }
 
@@ -208,7 +206,7 @@ function AccessControlViewInner({
   onSiteUrlChange,
 }: AccessControlViewProps & {
   locationSearch: string;
-  onSiteUrlChange?: (nextSiteId: string) => void;
+  onSiteUrlChange?: (nextSiteId: string, tab?: AccessSubTab) => void;
 }) {
   const { t } = useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
@@ -246,7 +244,7 @@ function AccessControlViewInner({
     setSiteSwitchedManually(true);
     setReturnZoneOverride({ hasChanged: false, zoneId: '' });
     setRequestedSiteId(nextSiteId);
-    onSiteUrlChange?.(nextSiteId);
+    onSiteUrlChange?.(nextSiteId, section === 'access' ? (accessSubTab ?? undefined) : undefined);
   };
 
   // Site Access uses the authenticated app session. It must not create a second

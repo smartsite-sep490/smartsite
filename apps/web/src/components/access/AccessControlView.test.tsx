@@ -2,6 +2,7 @@ import { SiteAccessSetupView } from './permissions/SiteAccessSetupView';
 import { ZoneDecisionHistory } from './permissions/ZoneDecisionHistory';
 // @vitest-environment jsdom
 import React from 'react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { render, screen, cleanup, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -235,6 +236,48 @@ describe('Site Access ERD integration', () => {
     await waitFor(() =>
       expect((screen.getByLabelText(/^Site$/) as HTMLSelectElement).value).toBe('site-beta'),
     );
+  });
+  it('keeps the current access tab and keyboard focus while clearing linked IDs on Site switch', async () => {
+    authSessionMock.user = {
+      ...mockAdminLoginResponse.user,
+      roleAssignments: [
+        { role: 'SITE_MANAGER', siteId: 'site-alpha' },
+        { role: 'SITE_MANAGER', siteId: 'site-beta' },
+      ],
+    };
+    const user = userEvent.setup();
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/access',
+          element: <AccessControlView apiUrl="https://api.example.test" section="access" />,
+        },
+      ],
+      {
+        initialEntries: [
+          '/access?siteId=site-alpha&tab=attendance&workerId=worker-1&cameraId=camera-1&zoneId=zone-1',
+        ],
+      },
+    );
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    await user.click(await screen.findByTestId('access-tab-zone-permissions'));
+    const select = document.getElementById('access-site-select') as HTMLSelectElement;
+    await user.selectOptions(select, 'site-beta');
+    await waitFor(() =>
+      expect(screen.getByTestId('access-tab-zone-permissions').getAttribute('aria-current')).toBe(
+        'page',
+      ),
+    );
+    const params = new URLSearchParams(router.state.location.search);
+    expect(params.get('siteId')).toBe('site-beta');
+    for (const key of ['cameraId', 'zoneId', 'workerId']) expect(params.has(key)).toBe(false);
+    expect(document.activeElement?.id).toBe('access-site-select');
   });
   it('selects only the explicit site for a mixed Admin and Site Manager', async () => {
     authSessionMock.user = {
