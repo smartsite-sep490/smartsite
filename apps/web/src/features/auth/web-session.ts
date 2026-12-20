@@ -5,6 +5,11 @@ import {
   type ManagementSession,
 } from '@smartsite/api-client';
 
+const REFRESH_TIMEOUT_MS = 15_000;
+const DEFAULT_COOLDOWN_SECONDS = 60;
+// Reserve both requests, the server backoff and time to prepare the replacement socket.
+const VIEWER_RENEWAL_LEAD_MS = 2 * REFRESH_TIMEOUT_MS + DEFAULT_COOLDOWN_SECONDS * 1000 + 2_000;
+
 export class RefreshCooldown extends ApiError {
   constructor(readonly retryAt: number) {
     super(
@@ -189,10 +194,10 @@ export class WebSession {
     }
     if (this.refreshAfter > now) throw new RefreshCooldown(this.refreshAfter);
     try {
-      return await this.client.refresh('WEB', undefined, { timeoutMs: 15_000 });
+      return await this.client.refresh('WEB', undefined, { timeoutMs: REFRESH_TIMEOUT_MS });
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 429) throw error;
-      const seconds = error.retryAfterSeconds ?? 60;
+      const seconds = error.retryAfterSeconds ?? DEFAULT_COOLDOWN_SECONDS;
       this.refreshAfter = Date.now() + seconds * 1000;
       try {
         localStorage.setItem(key, String(this.refreshAfter));
@@ -282,7 +287,10 @@ export class WebSession {
         }
       });
     };
-    let timer = setTimeout(() => renew(true), Math.max(remaining - 30000, remaining * 0.5));
+    let timer = setTimeout(
+      () => renew(true),
+      Math.max(remaining - VIEWER_RENEWAL_LEAD_MS, remaining * 0.5),
+    );
     return () => {
       clearTimeout(timer);
       this.viewers.delete(prepare);

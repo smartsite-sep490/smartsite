@@ -19,6 +19,37 @@ const result = (token: string): LoginResponse => ({
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Web session ownership', () => {
+  it('leaves room for a full refresh cooldown and warms both cameras before expiry', async () => {
+    vi.useFakeTimers();
+    try {
+      const expires = Date.now() + 180_000;
+      const refresh = vi
+        .fn()
+        .mockRejectedValueOnce(new ApiError('http', 'busy', 429))
+        .mockResolvedValue(result('new'));
+      const session = new WebSession('https://api.example.test', { refresh } as never);
+      session.accept({ ...result('old'), accessTokenExpiresAt: new Date(expires).toISOString() });
+      const first = vi.fn();
+      const second = vi.fn();
+      const closeFirst = session.watchViewer('old', first);
+      const closeSecond = session.watchViewer('old', second);
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(refresh).toHaveBeenCalledOnce();
+      expect(first).not.toHaveBeenCalled();
+      expect(second).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(refresh).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(29_001);
+      expect(session.getSnapshot().token).toBe('new');
+      expect(refresh).toHaveBeenCalledTimes(2);
+      expect(first).toHaveBeenCalledOnce();
+      expect(second).toHaveBeenCalledOnce();
+      closeFirst();
+      closeSecond();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it.each([
     [5, false, 2],
     [5, true, 1],
