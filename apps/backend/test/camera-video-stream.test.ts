@@ -1644,3 +1644,39 @@ test('static source metadataVersion=1 per-packet recheck overlaps auth and camer
     }
   }
 });
+
+test('raw fallback inherits the original viewer deadline after v2 negotiation', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const h = createHarness();
+  let feed!: ReadableStreamDefaultController<Uint8Array>;
+  h.state.handler = (url) => {
+    if (new URL(url).searchParams.get('metadataVersion') === '2') {
+      t.mock.timers.setTime(Date.now() + 1000);
+      return Response.json({ detail: { code: 'INVALID_PREVIEW_QUERY' } }, { status: 400 });
+    }
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          feed = controller;
+          controller.enqueue(encoder.encode(JSON.stringify(mediaFrame()) + '\n'));
+        },
+      }),
+      { headers: { 'Content-Type': 'application/x-ndjson' } },
+    );
+  };
+  const stream = h.service.videoV2Emissions('token', SITE_A, CAM_1, undefined, {
+    allowRawOnUnsupportedQuery: true,
+  });
+  assert.equal((await stream.next()).done, false);
+  t.mock.timers.setTime(Date.now() + 598_500);
+  feed.enqueue(encoder.encode(JSON.stringify(mediaFrame({ sequenceNumber: '2' })) + '\n'));
+  assert.equal((await stream.next()).done, false);
+  let finished = false;
+  const last = stream.next().then((packet) => {
+    finished = !!packet.done;
+  });
+  t.mock.timers.tick(500);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(finished, true);
+  await last;
+});
