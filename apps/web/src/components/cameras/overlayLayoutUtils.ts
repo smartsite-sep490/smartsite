@@ -1115,7 +1115,7 @@ function placeLabels<T extends OverlayDetection>(
               : 0;
           const priorRows = (priorGap - margin) / (badgeHeight + margin);
           const rowsToTry =
-            priorRows >= 0.5 && priorRows <= 2
+            priorRows >= 0.25 && priorRows <= 2
               ? [priorRows, 0.5, 0.75, 1, 1.5, 2]
               : [0.5, 0.75, 1, 1.5, 2];
           // A confirmed warning can fit between two rows when a half-row

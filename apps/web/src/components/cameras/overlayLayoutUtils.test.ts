@@ -2178,3 +2178,35 @@ it('does not let a 0.25-row confirmed warning stem seal off an occluded newcomer
     }
   }
 });
+
+it('keeps a clear quarter-row stem when a warning clears beside a taller neighbour', () => {
+  const boxes = [
+    [120, 100, 160, 200],
+    [134, 42, 190, 93],
+    [84, 120, 143, 229],
+  ] as const;
+  const detections = boxes.map(([l, t, r, b], i) =>
+    createMockDetection({
+      trackId: i + 1,
+      alertState: i ? 'CONFIRMED' : 'COMPLIANT',
+      confirmedMissingItems: i ? ['HARD_HAT'] : [],
+      ppeStatus: { HARD_HAT: i ? 'MISSING' : 'PRESENT', SAFETY_VEST: 'PRESENT' },
+      boundingBox: { x1: l / 320, y1: t / 300, x2: r / 320, y2: b / 300 },
+    }),
+  );
+  const placed = computeOverlayLabels(detections, 'ppe', {
+    canvasWidth: 320,
+    canvasHeight: 300,
+    margin: 4,
+    paddingX: 3,
+    locale: 'vi',
+    measureTextWidth: (s) => (s.length <= 3 ? 25 : 75),
+    previousOffsets: new Map([
+      [1, { x: 0, y: 109.5, width: 81, slot: 'bottom-left-outside' as const }],
+    ]),
+  });
+  const badge = placed[0]!.badge!;
+  expect(badge.rect.top).toBeCloseTo(209.5);
+  expect(badge.leader?.x).toBeGreaterThan(143);
+  expect(badge.isShort).toBe(false);
+});
