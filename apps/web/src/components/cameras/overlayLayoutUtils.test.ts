@@ -1703,3 +1703,34 @@ it('keeps an expanded pending warning over the same shoulder when its old positi
   expect(owner?.badge?.text).toContain('Mũ');
   expect(owner?.badge?.text).toContain('Áo');
 });
+
+it('keeps a new badge visible when a prior track takes its only slot', () => {
+  const people = [
+    [4, 26, 30, 56],
+    [26, 26, 60, 56],
+    [0, 58, 160, 78],
+  ] as const;
+  const result = computeOverlayLabels(
+    people.map(([left, top, right, bottom], index) =>
+      createMockDetection({
+        trackId: index + 1,
+        boundingBox: { x1: left / 160, y1: top / 80, x2: right / 160, y2: bottom / 80 },
+      }),
+    ),
+    'ppe',
+    {
+      canvasWidth: 160,
+      canvasHeight: 80,
+      locale: 'vi',
+      compactTrack: true,
+      measureTextWidth: (text) => text.length * 6.5,
+      previousOffsets: new Map([[2, { x: 0, y: -22, width: 25 }]]),
+    },
+  );
+  expect(result.filter((item) => item.badge)).toHaveLength(3);
+  for (const [i, item] of result.entries()) {
+    for (const other of result.slice(i + 1)) {
+      expect(doRectanglesIntersect(item.badge!.rect, other.badge!.rect)).toBe(false);
+    }
+  }
+});

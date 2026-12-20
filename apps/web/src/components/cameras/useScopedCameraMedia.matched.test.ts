@@ -110,7 +110,7 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     livePlayback = false,
   ) {
     let nowMs = BASE_MS;
-    const now = () => nowMs;
+    const now = vi.fn(() => nowMs);
     const callbacks: {
       onFrame: ((frame: CameraMediaFrame) => void) | null;
       onOverlay: ((frame: CameraOverlayMetadataFrame) => void) | null;
@@ -173,6 +173,7 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
         nowMs += deltaMs;
         vi.advanceTimersByTime(deltaMs);
       },
+      now,
       getNowMs: () => nowMs,
     };
   }
@@ -195,6 +196,29 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       },
     };
   };
+  it('expires tracked evidence when the general overlay timer wins by one millisecond', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2);
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS));
+    });
+    act(() => {
+      h.now.mockReturnValueOnce(BASE_MS).mockReturnValueOnce(BASE_MS + 1);
+      h.callbacks.onOverlayV2?.({
+        ...makeOverlay('1', BASE_MS),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+      });
+    });
+    expect(h.hook.result.current.trackedPresentation).not.toBeNull();
+    await act(async () => {
+      h.advanceClock(1500);
+      h.callbacks.onFrame?.(makeMediaFrame('2', h.getNowMs()));
+    });
+    act(() => h.advanceClock(501));
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('2');
+    expect(h.hook.result.current.trackedOverlayMetadata).toBeNull();
+    expect(h.hook.result.current.trackedPresentation).toBeNull();
+  });
   it('releases a queued exact preview after the tracked hold without waiting for another packet', async () => {
     const h = createHarness('cam-1', 'tok-1', 2);
     await act(async () => {

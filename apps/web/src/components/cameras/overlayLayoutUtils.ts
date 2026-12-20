@@ -567,7 +567,6 @@ function placeLabels<T extends OverlayDetection>(
   );
 
   const occupiedRects: Array<{ left: number; top: number; width: number; height: number }> = [];
-  let reordered = false;
   const results: PlacedDetectionOverlay<T>[] = [];
 
   interface CandidateSlot {
@@ -942,7 +941,6 @@ function placeLabels<T extends OverlayDetection>(
         if (people.length > 1 && people.some((other) => doRectanglesIntersect(padded, other.boxPx)))
           continue;
         if (!occupiedRects.some((r) => doRectanglesIntersect(padded, r))) {
-          if (chosen) reordered = true;
           chosen = cand;
           if (!remember || distance === 0) break;
           closest = Math.min(closest, distance);
@@ -1197,7 +1195,14 @@ function placeLabels<T extends OverlayDetection>(
 
   // A prior slot can block a later track. Retry once without history if a
   // badge would disappear, preferring the more complete layout.
-  if (reordered && results.some((item) => !item.badge)) {
+  // History can change the order of people even when each badge chose
+  // its first slot. A newcomer may have lost its only available position.
+  const prior = options.previousOffsets;
+  if (
+    prior?.size &&
+    results.some((item) => !item.badge) &&
+    results.some(({ trackId }) => trackId != null && prior.has(trackId))
+  ) {
     const fresh = placeLabels(
       detections,
       mode,

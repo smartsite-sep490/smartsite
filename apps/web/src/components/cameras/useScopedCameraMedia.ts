@@ -477,18 +477,24 @@ export function useScopedCameraMedia({
       releaseTimer = undefined;
     };
 
-    const clearOverlayState = () => {
-      pendingTrackedFrame = null;
-      if (trackedTtlTimerRef.current) {
-        clearTimeout(trackedTtlTimerRef.current);
-        trackedTtlTimerRef.current = null;
-      }
+    // Preliminary candidates and tracked evidence have independent deadlines.
+    // Expiring the candidate ring must not cancel the tracked expiry callback.
+    const clearOverlayCandidates = () => {
       retainedOverlaySessionId = null;
       retainedOverlayCandidates = [];
       if (overlayTtlTimerRef.current) {
         clearTimeout(overlayTtlTimerRef.current);
         overlayTtlTimerRef.current = null;
       }
+    };
+
+    const clearOverlayState = () => {
+      pendingTrackedFrame = null;
+      if (trackedTtlTimerRef.current) {
+        clearTimeout(trackedTtlTimerRef.current);
+        trackedTtlTimerRef.current = null;
+      }
+      clearOverlayCandidates();
     };
 
     const clearMatchedState = () => {
@@ -1099,7 +1105,7 @@ export function useScopedCameraMedia({
         if (generationRef.current !== streamGeneration || controller.signal.aborted) {
           return;
         }
-        clearOverlayState();
+        clearOverlayCandidates();
         setCommittedState((prev) => {
           if (prev.scopeKey !== currentScopeKey || prev.overlayMetadata === null) {
             return prev;
