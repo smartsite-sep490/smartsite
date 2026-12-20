@@ -881,8 +881,9 @@ export function CameraSetupContextBar({
           <div
             role="region"
             aria-label={t('cameraSetup.selectedHeading')}
+            tabIndex={-1}
             data-tour-anchor="camera-setup-save"
-            className="min-w-0 divide-y divide-slate-200/80 rounded-xl border border-slate-200 bg-white"
+            className="min-w-0 scroll-mt-20 divide-y divide-slate-200/80 rounded-xl border border-slate-200 bg-white focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
           >
             <div className="space-y-1.5 px-3 py-2 sm:px-3.5 sm:py-2.5">
               {rows.length > 1 && onSelectCamera && (

@@ -1222,7 +1222,7 @@ function SourceWorkspace({
   return (
     <section
       data-testid="camera-source-setup-panel"
-      className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white"
+      className="min-w-0 scroll-mt-20 overflow-hidden rounded-xl border border-slate-200 bg-white"
       aria-labelledby={`${id}-heading`}
     >
       <header
@@ -1239,10 +1239,11 @@ function SourceWorkspace({
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h2
               id={`${id}-heading`}
+              tabIndex={-1}
               className={
                 embedded
-                  ? 'text-sm sm:text-base font-bold tracking-tight text-slate-950'
-                  : 'mt-0.5 text-lg font-bold tracking-tight text-slate-950'
+                  ? 'scroll-mt-20 text-sm sm:text-base font-bold tracking-tight text-slate-950 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900'
+                  : 'mt-0.5 scroll-mt-20 text-lg font-bold tracking-tight text-slate-950 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900'
               }
             >
               {t('cameraSource.title')}

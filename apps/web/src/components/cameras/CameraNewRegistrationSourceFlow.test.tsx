@@ -781,4 +781,366 @@ describe('New camera registration and hostless source setup flow', () => {
       ),
     );
   });
+
+  it('moves focus to Connect camera heading with scroll-mt-20 and 44px mobile workflow hit areas after registering the first camera (0 -> 1) without stealing focus later', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
+    const user = userEvent.setup();
+    const nowIso = new Date().toISOString();
+    const cameras: CameraResponse[] = [];
+    const scrollSpy = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: scrollSpy,
+    });
+
+    const createCamera = vi
+      .fn<SmartSiteManagementClient['createCamera']>()
+      .mockImplementation(async (_token, siteId, body) => {
+        const created: CameraResponse = {
+          type: 'ZONE',
+          gateId: null,
+          id: CAM_NEW_ID,
+          siteId,
+          code: body.code,
+          name: body.name,
+          externalId: body.externalId ?? '',
+          status: 'ACTIVE',
+          configurationVersion: 1,
+          createdAt: nowIso,
+        };
+        cameras.push(created);
+        return created;
+      });
+
+    const transport = {
+      listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
+        items: [{ id: SITE_A_ID, code: 'SITE-A', name: 'Alpha Site', createdAt: nowIso }],
+        total: 1,
+      } satisfies Page<SiteResponse>),
+      listCameras: vi
+        .fn<SmartSiteManagementClient['listCameras']>()
+        .mockImplementation(async () => ({ items: [...cameras], total: cameras.length })),
+      createCamera,
+      getCameraApplicationStatus: vi
+        .fn<SmartSiteManagementClient['getCameraApplicationStatus']>()
+        .mockImplementation(async (_token, siteId, cameraId) => ({
+          siteId,
+          cameraId,
+          desiredRevision: 1,
+          reportedRevision: null,
+          applicationState: 'UNCONFIRMED',
+          viewValidity: 'UNCONFIRMED',
+          reasonCode: 'CONFIGURATION_NOT_ISSUED',
+          lastReceiptAt: null,
+          observedAt: nowIso,
+        })),
+      listZones: vi
+        .fn<SmartSiteManagementClient['listZones']>()
+        .mockResolvedValue({ items: [], total: 0 }),
+      listRegions: vi
+        .fn<SmartSiteManagementClient['listRegions']>()
+        .mockResolvedValue({ items: [], total: 0 }),
+      getCameraConfigurationReference: vi
+        .fn<SmartSiteManagementClient['getCameraConfigurationReference']>()
+        .mockRejectedValue({ status: 404 }),
+      readSavedPpePolicy: vi
+        .fn<SmartSiteManagementClient['readSavedPpePolicy']>()
+        .mockImplementation(async (_token, _siteId, cameraId, regionId = null) => ({
+          cameraId,
+          regionId,
+          configurationVersion: 1,
+          savedRevision: null,
+          policy: null,
+        })),
+    };
+    mockUseManagementClient.mockReturnValue(transport);
+    mockCameraSourceHosts.mockResolvedValue([
+      {
+        id: 'edge-01',
+        label: 'Site Edge Box',
+        available: true,
+        capabilities: {
+          sourceKinds: ['RTSP', 'WEBCAM'],
+          webcams: [{ id: 'cam0', label: 'USB Site Cam' }],
+          videos: [],
+          browserCameraSupported: true,
+          applySupported: true,
+          sourceRevision: 1,
+        },
+      },
+    ]);
+    mockBrowserUplinkStatus.mockImplementation(async (_api, _tok, siteId, cameraId) =>
+      makeBrowserStatus(siteId, cameraId, true),
+    );
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[`/camera-setup?siteId=${SITE_A_ID}`]}>
+          <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    // Top workflow actions meet 44px mobile touch targets (min-h-11 sm:min-h-8)
+    const workflowGroup = await screen.findByRole('group', { name: 'Camera setup actions' });
+    for (const btn of within(workflowGroup).getAllByRole('button')) {
+      expect(btn.className).toContain('min-h-11');
+      expect(btn.className).toContain('sm:min-h-8');
+    }
+
+    // Open Register camera from empty-site onboarding card (button unmounts once camera is created)
+    const emptyBox = await screen.findByTestId('camera-setup-empty-catalog');
+    await user.click(within(emptyBox).getByRole('button', { name: 'Register camera' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Register camera' });
+    await user.type(within(dialog).getByLabelText('Camera name'), 'First Yard Cam');
+    await user.type(within(dialog).getByLabelText('Camera code'), 'CAM-FIRST-01');
+    await user.click(within(dialog).getByRole('button', { name: 'Register camera' }));
+
+    const sourcePanel = await screen.findByTestId('camera-source-setup-panel');
+    const sourceHeading = within(sourcePanel).getByRole('heading', { name: 'Connect camera' });
+    expect(sourceHeading.getAttribute('tabindex')).toBe('-1');
+    expect(sourceHeading.className).toContain('scroll-mt-20');
+    await waitFor(() => expect(document.activeElement).toBe(sourceHeading));
+    expect(scrollSpy).toHaveBeenCalled();
+
+    // Moving focus elsewhere and refreshing cameras must NOT steal focus back to Connect camera
+    const siteSelect = screen.getByLabelText('Site', { selector: 'select#camera-setup-site' });
+    siteSelect.focus();
+    expect(document.activeElement).toBe(siteSelect);
+    await queryClient.invalidateQueries();
+    await waitFor(() => expect(transport.listCameras.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(document.activeElement).toBe(siteSelect);
+  });
+
+  it('moves focus from Register camera to Connect camera on an existing site and still restores Register camera on cancel', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
+    const user = userEvent.setup();
+    const nowIso = new Date().toISOString();
+    const cameras: CameraResponse[] = [CAM_EXISTING];
+
+    const createCamera = vi
+      .fn<SmartSiteManagementClient['createCamera']>()
+      .mockImplementation(async (_token, siteId, body) => {
+        const created: CameraResponse = {
+          type: 'ZONE',
+          gateId: null,
+          id: cameras.length === 1 ? CAM_NEW_ID : 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+          siteId,
+          code: body.code,
+          name: body.name,
+          externalId: body.externalId ?? '',
+          status: 'ACTIVE',
+          configurationVersion: 1,
+          createdAt: nowIso,
+        };
+        cameras.push(created);
+        return created;
+      });
+
+    const transport = {
+      listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
+        items: [{ id: SITE_A_ID, code: 'SITE-A', name: 'Alpha Site', createdAt: nowIso }],
+        total: 1,
+      } satisfies Page<SiteResponse>),
+      listCameras: vi
+        .fn<SmartSiteManagementClient['listCameras']>()
+        .mockImplementation(async () => ({ items: [...cameras], total: cameras.length })),
+      createCamera,
+      getCameraApplicationStatus: vi
+        .fn<SmartSiteManagementClient['getCameraApplicationStatus']>()
+        .mockImplementation(async (_token, siteId, cameraId) => ({
+          siteId,
+          cameraId,
+          desiredRevision: cameraId === CAM_NEW_ID ? 1 : 2,
+          reportedRevision: cameraId === CAM_NEW_ID ? null : 2,
+          applicationState: cameraId === CAM_NEW_ID ? 'UNCONFIRMED' : 'LOADED',
+          viewValidity: 'UNCONFIRMED',
+          reasonCode: cameraId === CAM_NEW_ID ? 'CONFIGURATION_NOT_ISSUED' : null,
+          lastReceiptAt: cameraId === CAM_NEW_ID ? null : nowIso,
+          observedAt: nowIso,
+        })),
+      listZones: vi
+        .fn<SmartSiteManagementClient['listZones']>()
+        .mockResolvedValue({ items: [], total: 0 }),
+      listRegions: vi
+        .fn<SmartSiteManagementClient['listRegions']>()
+        .mockResolvedValue({ items: [], total: 0 }),
+      getCameraConfigurationReference: vi
+        .fn<SmartSiteManagementClient['getCameraConfigurationReference']>()
+        .mockRejectedValue({ status: 404 }),
+      readSavedPpePolicy: vi
+        .fn<SmartSiteManagementClient['readSavedPpePolicy']>()
+        .mockImplementation(async (_token, _siteId, cameraId, regionId = null) => ({
+          cameraId,
+          regionId,
+          configurationVersion: cameraId === CAM_NEW_ID ? 1 : 2,
+          savedRevision: null,
+          policy: null,
+        })),
+    };
+    mockUseManagementClient.mockReturnValue(transport);
+    mockCameraSourceHosts.mockResolvedValue([
+      {
+        id: 'edge-01',
+        label: 'Site Edge Box',
+        available: true,
+        capabilities: {
+          sourceKinds: ['RTSP', 'WEBCAM'],
+          webcams: [{ id: 'cam0', label: 'USB Site Cam' }],
+          videos: [],
+          browserCameraSupported: true,
+          applySupported: true,
+          sourceRevision: 1,
+        },
+      },
+    ]);
+    mockBrowserUplinkStatus.mockImplementation(async (_api, _tok, siteId, cameraId) =>
+      makeBrowserStatus(siteId, cameraId, true),
+    );
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter
+          initialEntries={[
+            `/camera-setup?siteId=${SITE_A_ID}&cameraId=${CAM_EXISTING_ID}&action=ppe`,
+          ]}
+        >
+          <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText('Existing Entrance Camera');
+    const workflowGroup = screen.getByRole('group', { name: 'Camera setup actions' });
+    const registerBtn = within(workflowGroup).getByRole('button', { name: 'Register camera' });
+
+    // Canceling dialog without creating keeps standard modal focus restoration on Register camera
+    await user.click(registerBtn);
+    await screen.findByRole('dialog', { name: 'Register camera' });
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(registerBtn);
+
+    // Submitting registration moves focus directly to Connect camera heading (not Register camera)
+    await user.click(registerBtn);
+    const dialog = await screen.findByRole('dialog', { name: 'Register camera' });
+    await user.type(within(dialog).getByLabelText('Camera name'), 'West Crane Entry');
+    await user.type(within(dialog).getByLabelText('Camera code'), 'CAM-B3');
+    await user.click(within(dialog).getByRole('button', { name: 'Register camera' }));
+
+    const sourcePanel = await screen.findByTestId('camera-source-setup-panel');
+    const sourceHeading = within(sourcePanel).getByRole('heading', { name: 'Connect camera' });
+    await waitFor(() => expect(document.activeElement).toBe(sourceHeading));
+
+    // Switching focus to Monitoring areas tab and refetches must NOT pull focus back
+    const regionsTab = screen.getByTestId('camera-workspace-tab-regions');
+    regionsTab.focus();
+    await queryClient.invalidateQueries();
+    expect(document.activeElement).toBe(regionsTab);
+
+    // A task change cancels the old request. A second creation is independent.
+    await user.click(regionsTab);
+    await user.click(screen.getByRole('button', { name: 'Register camera' }));
+    const second = await screen.findByRole('dialog', { name: 'Register camera' });
+    await user.type(within(second).getByLabelText('Camera name'), 'Second Crane Entry');
+    await user.type(within(second).getByLabelText('Camera code'), 'CAM-B4');
+    await user.click(within(second).getByRole('button', { name: 'Register camera' }));
+    await waitFor(() => expect(createCamera).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(sourceHeading.isConnected).toBe(false));
+    const nextPanel = await screen.findByTestId('camera-source-setup-panel');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(nextPanel).getByRole('heading', { name: 'Connect camera' }),
+      ),
+    );
+  });
+
+  it('falls back focus to the Selected camera region when source setup is disabled after registering the first camera (0 -> 1)', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'false');
+    const user = userEvent.setup();
+    const nowIso = new Date().toISOString();
+    const cameras: CameraResponse[] = [];
+
+    const transport = {
+      listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
+        items: [{ id: SITE_A_ID, code: 'SITE-A', name: 'Alpha Site', createdAt: nowIso }],
+        total: 1,
+      } satisfies Page<SiteResponse>),
+      listCameras: vi
+        .fn<SmartSiteManagementClient['listCameras']>()
+        .mockImplementation(async () => ({ items: [...cameras], total: cameras.length })),
+      createCamera: vi
+        .fn<SmartSiteManagementClient['createCamera']>()
+        .mockImplementation(async (_token, siteId, body) => {
+          const created: CameraResponse = {
+            type: 'ZONE',
+            gateId: null,
+            id: CAM_NEW_ID,
+            siteId,
+            code: body.code,
+            name: body.name,
+            externalId: body.externalId ?? '',
+            status: 'ACTIVE',
+            configurationVersion: 1,
+            createdAt: nowIso,
+          };
+          cameras.push(created);
+          return created;
+        }),
+      getCameraApplicationStatus: vi
+        .fn<SmartSiteManagementClient['getCameraApplicationStatus']>()
+        .mockImplementation(async (_token, siteId, cameraId) => ({
+          siteId,
+          cameraId,
+          desiredRevision: 1,
+          reportedRevision: null,
+          applicationState: 'UNCONFIRMED',
+          viewValidity: 'UNCONFIRMED',
+          reasonCode: 'CONFIGURATION_NOT_ISSUED',
+          lastReceiptAt: null,
+          observedAt: nowIso,
+        })),
+      listZones: vi
+        .fn<SmartSiteManagementClient['listZones']>()
+        .mockResolvedValue({ items: [], total: 0 }),
+      listRegions: vi
+        .fn<SmartSiteManagementClient['listRegions']>()
+        .mockResolvedValue({ items: [], total: 0 }),
+      getCameraConfigurationReference: vi
+        .fn<SmartSiteManagementClient['getCameraConfigurationReference']>()
+        .mockRejectedValue({ status: 404 }),
+      readSavedPpePolicy: vi
+        .fn<SmartSiteManagementClient['readSavedPpePolicy']>()
+        .mockImplementation(async (_token, _siteId, cameraId, regionId = null) => ({
+          cameraId,
+          regionId,
+          configurationVersion: 1,
+          savedRevision: null,
+          policy: null,
+        })),
+    };
+    mockUseManagementClient.mockReturnValue(transport);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[`/camera-setup?siteId=${SITE_A_ID}`]}>
+          <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const emptyBox = await screen.findByTestId('camera-setup-empty-catalog');
+    await user.click(within(emptyBox).getByRole('button', { name: 'Register camera' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Register camera' });
+    await user.type(within(dialog).getByLabelText('Camera name'), 'Offline Flag Cam');
+    await user.type(within(dialog).getByLabelText('Camera code'), 'CAM-FLAG-01');
+    await user.click(within(dialog).getByRole('button', { name: 'Register camera' }));
+
+    const stickyHeader = await screen.findByTestId('camera-setup-sticky-header');
+    const selectedRegion = within(stickyHeader).getByRole('region', { name: 'Selected camera' });
+    expect(selectedRegion.getAttribute('tabindex')).toBe('-1');
+    expect(selectedRegion.className).toContain('scroll-mt-20');
+    await waitFor(() => expect(document.activeElement).toBe(selectedRegion));
+  });
 });

@@ -399,6 +399,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
   const applyCameraFocusSwitch = (cameraId: string) => {
     if (!site) return;
     setParkedRegion(null);
+    setCreatedFocusRequest(null);
     const switchingCamera = cameraId !== catalogSelectedCamera?.id;
     if (switchingCamera) {
       setPpeExpandRequest(null);
@@ -461,6 +462,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     setTaskSelection(null);
     setPpeExpandRequest(null);
     setPpeDraftState(null);
+    setCreatedFocusRequest(null);
     selectSite(nextSiteId);
   };
 
@@ -742,6 +744,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     targetCameraId?: string,
   ) => {
     if (!site) return;
+    setCreatedFocusRequest(null);
     const effectiveCameraId = targetCameraId ?? catalogSelectedCamera?.id;
     if (!effectiveCameraId) return;
     if (editorDraft.saving) return;
@@ -824,6 +827,75 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
 
   const [applyFocusRequestSeq, setApplyFocusRequestSeq] = useState(0);
   const handledApplyFocusSeqRef = useRef(0);
+  const [createdFocusRequest, setCreatedFocusRequest] = useState<{
+    siteId: string;
+    cameraId: string;
+  } | null>(null);
+  const handledCreation = useRef<typeof createdFocusRequest>(null);
+  const pendingPostCreateScrollRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    // Each creation has its own request, even after a tab switch cancels one.
+    if (!createdFocusRequest || activeDialog || site?.id !== createdFocusRequest.siteId) {
+      handledCreation.current = createdFocusRequest;
+      pendingPostCreateScrollRef.current = null;
+      return;
+    }
+    if (createdFocusRequest === handledCreation.current) return;
+    if (catalogSelectedCamera?.id !== createdFocusRequest.cameraId) return;
+    const root = workspaceRootRef.current;
+    if (!root) return;
+    const active = document.activeElement;
+    const focusIsOwned =
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      root.contains(active);
+    if (!focusIsOwned) {
+      handledCreation.current = createdFocusRequest;
+      pendingPostCreateScrollRef.current = null;
+      return;
+    }
+    const sourceHeading = isSourceSetupVisible
+      ? root.querySelector<HTMLElement>(
+          '[data-testid="camera-source-setup-panel"] h2[tabindex="-1"]',
+        )
+      : null;
+    const fallbackRegion = root.querySelector<HTMLElement>(
+      '[data-testid="camera-setup-sticky-header"] [role="region"][tabindex="-1"]',
+    );
+    const target =
+      sourceHeading && isElementVisibleInRoot(sourceHeading, root)
+        ? sourceHeading
+        : fallbackRegion && isElementVisibleInRoot(fallbackRegion, root)
+          ? fallbackRegion
+          : null;
+    if (!target) return;
+    handledCreation.current = createdFocusRequest;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView?.({ behavior: 'auto', block: 'start' });
+    pendingPostCreateScrollRef.current =
+      sourceHeading && target === sourceHeading && sharedResumeController.hosts.isPending
+        ? target
+        : null;
+  }, [
+    activeDialog,
+    catalogSelectedCamera?.id,
+    createdFocusRequest,
+    isSourceSetupVisible,
+    sharedResumeController.hosts.isPending,
+    site?.id,
+    workspaceRootRef,
+  ]);
+
+  useEffect(() => {
+    const target = pendingPostCreateScrollRef.current;
+    if (!target || sharedResumeController.hosts.isPending) return;
+    pendingPostCreateScrollRef.current = null;
+    if (target.isConnected && document.activeElement === target) {
+      target.scrollIntoView?.({ behavior: 'auto', block: 'start' });
+    }
+  }, [sharedResumeController.hosts.isPending, sharedResumeController.hosts.data]);
 
   useEffect(() => {
     if (
@@ -1342,10 +1414,15 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
             }
             if (createdCamera) {
               rememberCreatedCamera(createdCamera);
+              setParkedRegion(null);
               setTaskSelection(null);
               setFocusSelection({
                 siteId: site.id,
                 requestedId: createdCamera.id,
+                cameraId: createdCamera.id,
+              });
+              setCreatedFocusRequest({
+                siteId: site.id,
                 cameraId: createdCamera.id,
               });
               syncCameraSelection(createdCamera.id, true);
