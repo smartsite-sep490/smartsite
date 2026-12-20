@@ -4,6 +4,8 @@ import { translate as tr } from '../../i18n';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import {
   paintModelObjectOverlays,
+  EDGE_HISTORY_MS,
+  labelOffsets,
   paintDetectionOverlays,
   occupiedTrackLabels,
 } from './canvasOverlayPainter';
@@ -16,6 +18,8 @@ import {
   type ScopedDecodedPreview,
 } from './scopedRealtimePreview';
 import { formatPpeCompactLabel, type OverlayLabelLocale } from './overlayLayoutUtils';
+
+import { parseNonNegativeSequence, zonePolygonsRevisionSignature } from './liveOverlayAlignment';
 
 registerScopedPreviewCanvasCatalog();
 
@@ -42,6 +46,12 @@ export function ScopedRealtimePreviewCanvas({
     ? 'vi'
     : 'en';
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const labelHistory = useRef<{
+    scope: string;
+    time: number;
+    sequence: bigint;
+    offsets: ReturnType<typeof labelOffsets>;
+  } | null>(null);
   const shouldPaintModelObjects = Boolean(showModelObjects);
   const effectiveSupplementalOnly =
     modelObjectMode === 'supplemental-positive'
@@ -157,11 +167,34 @@ export function ScopedRealtimePreviewCanvas({
       }
     }
 
+    const scope = JSON.stringify([
+      mode,
+      frame.cameraExternalId,
+      frame.sessionId,
+      frame.width,
+      frame.height,
+      frame.zoneAnchor,
+      zonePolygonsRevisionSignature(frame.zonePolygons),
+    ]);
+    const sequence = parseNonNegativeSequence(frame.sequenceNumber);
+    const time = Date.parse(frame.capturedAt);
+    const prior = labelHistory.current;
+    const previousOffsets =
+      prior?.scope === scope &&
+      sequence !== null &&
+      sequence >= prior.sequence &&
+      time >= prior.time &&
+      time - prior.time <= EDGE_HISTORY_MS
+        ? prior.offsets
+        : undefined;
     const overlays = paintDetectionOverlays(context, detections, mode, {
       canvasWidth: frame.width,
       canvasHeight: frame.height,
       locale: language,
+      previousOffsets,
     });
+    labelHistory.current =
+      sequence === null ? null : { scope, time, sequence, offsets: labelOffsets(overlays) };
 
     // 8. Draw supplemental/experimental modelObjects bounding boxes if toggled on in PPE mode
     if (visibleObjects) {

@@ -4,6 +4,8 @@ import type { CameraMediaFrame, CameraPreviewFrame } from '@smartsite/contracts/
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import {
   occupiedTrackLabels,
+  EDGE_HISTORY_MS,
+  labelOffsets,
   paintDetectionOverlays,
   paintModelObjectOverlays,
   paintZoneAnchors,
@@ -55,7 +57,6 @@ type PaintHistory = {
 
 // The detector can sample at ~3 Hz. History only informs a new exact match,
 // never extends the time a detection can remain visible on newer video.
-const EDGE_HISTORY_MS = 500;
 
 // A partly visible person may share a silhouette with a seat. Dampen small
 // extent changes while the head and clipped side stay fixed. Bound the error
@@ -500,7 +501,10 @@ export function RawCameraMediaCanvas({
     const steady =
       isOverlayRenderable &&
       alignedOverlay?.syncPrecision === 'EXACT' &&
-      alignedOverlay.overlayStage === 'TRACKED_ANALYSIS'
+      // Earlier Zone payloads omit the stage. Only label offsets are retained
+      // for Zone, never detection geometry or access decisions.
+      (alignedOverlay.overlayStage === 'TRACKED_ANALYSIS' ||
+        (alignedOverlay.mode === 'zone' && alignedOverlay.overlayStage === undefined))
         ? steadyPeople(
             alignedOverlay,
             resolvedTargetWidth,
@@ -516,7 +520,7 @@ export function RawCameraMediaCanvas({
       (!alignedOverlay ||
         (isOverlayRenderable &&
           isPreliminaryOverlay &&
-          alignedOverlay.mode === 'ppe' &&
+          alignedOverlay.mode === observationMode &&
           alignedOverlay.syncPrecision === 'EXACT' &&
           prior?.scope ===
             paintScope(alignedOverlay, resolvedTargetWidth, resolvedTargetHeight))) &&
@@ -579,17 +583,7 @@ export function RawCameraMediaCanvas({
                   locale: language,
                 },
               );
-              if (steady) {
-                for (const { trackId, badge, boxPx } of overlays) {
-                  if (trackId == null || !badge) continue;
-                  steady.history.offsets.set(trackId, {
-                    x: badge.rect.left - boxPx.left,
-                    y: badge.rect.top - boxPx.top,
-                    width: badge.rect.width,
-                    slot: badge.slot,
-                  });
-                }
-              }
+              if (steady) steady.history.offsets = labelOffsets(overlays);
               if (!zone) {
                 const occupiedLabels = occupiedTrackLabels(overlays);
                 if (confirmedMissingBoxes)

@@ -285,6 +285,50 @@ describe('ScopedRealtimePreviewCanvas software draw-call and accessible DOM boun
     vi.restoreAllMocks();
   });
 
+  it.each(['ppe', 'zone'] as const)(
+    'holds the clear edge in %s snapshots without borrowing a previous session or stale frame',
+    (mode) => {
+      const draw = (time: number, session = false) => {
+        const preview = makePreviewFixture({
+          height: 360,
+          sequenceNumber: String(time),
+          ...(session ? { sessionId: '22222222-2222-4222-8222-222222222222' } : {}),
+        });
+        const key = mode === 'ppe' ? 'detections' : 'zoneDetections';
+        const person = preview.frame[key][0]!;
+        const left = time === 0 ? 128 : 400;
+        const frame = {
+          ...preview.frame,
+          capturedAt: new Date(Date.parse(preview.frame.capturedAt) + time).toISOString(),
+          [key]: [
+            { ...person, trackId: 7, boundingBox: { x1: 0.25, x2: 0.5, y1: 0.25, y2: 0.75 } },
+            {
+              ...person,
+              trackId: 8,
+              boundingBox: { x1: left / 640, x2: (left + 210) / 640, y1: 0.05, y2: 0.25 },
+            },
+          ],
+        };
+        return <ScopedRealtimePreviewCanvas preview={{ ...preview, frame }} mode={mode} />;
+      };
+      const { rerender } = render(draw(0));
+      const labelY = () =>
+        mockCtx.fillText.mock.calls.find(([text]) => String(text).includes('#7'))?.[2];
+      const first = labelY();
+      expect(first).toBeGreaterThan(200);
+      mockCtx.fillText.mockClear();
+      rerender(draw(300));
+      expect(labelY()).toBeCloseTo(first);
+      mockCtx.fillText.mockClear();
+      rerender(draw(400, true));
+      expect(labelY()).toBeLessThan(200);
+      rerender(draw(0));
+      mockCtx.fillText.mockClear();
+      rerender(draw(1000));
+      expect(labelY()).toBeLessThan(200);
+    },
+  );
+
   it('resets canvas dimensions per frame, draws synchronized image and person overlays, and strokes zone polygons only in zone mode', () => {
     const firstPreview = makePreviewFixture();
     const { rerender } = render(<ScopedRealtimePreviewCanvas preview={firstPreview} mode="ppe" />);

@@ -63,6 +63,26 @@ export function paintZoneAnchors(
   }
 }
 
+export const EDGE_HISTORY_MS = 500;
+
+// Store only offsets relative to the current person. No pixels, PPE state
+// or missing tracks survive into a later observation.
+export function labelOffsets<T extends OverlayDetection>(
+  overlays: readonly PlacedDetectionOverlay<T>[],
+) {
+  const offsets = new Map<number, BadgeOffset>();
+  for (const { trackId, badge, boxPx } of overlays) {
+    if (trackId == null || !badge) continue;
+    offsets.set(trackId, {
+      x: badge.rect.left - boxPx.left,
+      y: badge.rect.top - boxPx.top,
+      width: badge.rect.width,
+      slot: badge.slot,
+    });
+  }
+  return offsets;
+}
+
 export function paintDetectionOverlays<T extends OverlayDetection>(
   context: CanvasRenderingContext2D,
   detections: readonly T[],
