@@ -1,6 +1,37 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { CameraResponse } from '@smartsite/contracts/management';
 
+export function invalidateScopedRegionCaches(
+  cache: QueryClient,
+  apiUrl: string,
+  sessionScope: string,
+  siteId: string,
+  cameraId?: string,
+): void {
+  void cache
+    .invalidateQueries({
+      // Region metadata owns a separate opaque credential nonce.
+      // Invalidate the exact Site/session family rather than guessing that nonce.
+      predicate: ({ queryKey: qk }) =>
+        (qk[0] === 'ppe-monitoring' &&
+          qk[1] === apiUrl &&
+          qk[2] === sessionScope &&
+          qk[4] === siteId &&
+          (qk[5] === 'cameras-for-region' ||
+            qk[5] === 'zones' ||
+            (qk[5] === 'cameras' &&
+              (qk.length === 6 ||
+                qk[6] === 'pages' ||
+                (Boolean(cameraId) && qk[6] === cameraId && qk[7] === 'regions'))))) ||
+        (qk[0] === 'region-create-policy' &&
+          qk[1] === apiUrl &&
+          qk[2] === sessionScope &&
+          qk[5] === siteId &&
+          (!cameraId || qk[6] === cameraId)),
+    })
+    .catch(() => undefined);
+}
+
 export function refreshCameraSetupCaches(
   cache: QueryClient,
   setupKey: readonly unknown[],
@@ -18,23 +49,7 @@ export function refreshCameraSetupCaches(
   void cache
     .resetQueries({ queryKey: [...setupKey, siteId, 'application-status'] })
     .catch(() => undefined);
-  void cache
-    .invalidateQueries({
-      // Region metadata owns a separate opaque credential nonce.
-      // Invalidate the exact Site/session family rather than guessing that nonce.
-      predicate: ({ queryKey: qk }) =>
-        qk[0] === 'ppe-monitoring' &&
-        qk[1] === apiUrl &&
-        qk[2] === sessionScope &&
-        qk[4] === siteId &&
-        (qk[5] === 'cameras-for-region' ||
-          qk[5] === 'zones' ||
-          (qk[5] === 'cameras' &&
-            (qk.length === 6 ||
-              qk[6] === 'pages' ||
-              (Boolean(cameraId) && qk[6] === cameraId && qk[7] === 'regions')))),
-    })
-    .catch(() => undefined);
+  invalidateScopedRegionCaches(cache, apiUrl, sessionScope, siteId, cameraId);
   void cache
     .invalidateQueries({
       queryKey: ['zone-admin', apiUrl, sessionScope, siteId],

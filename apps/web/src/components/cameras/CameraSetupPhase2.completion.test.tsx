@@ -411,154 +411,179 @@ describe('Camera Setup Phase 2 completion regressions', () => {
     expect(screen.queryByTestId(`camera-ppe-region-card-${REG_1_ID}`)).toBeNull();
   });
 
-  it('offers one-click fresh-reference recovery retaining draft points on 409 conflict and hides cached regions on 403/401', async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    let currentVersion = 3;
-    let refSeq = 1;
-    let failNextSaveWith403 = false;
-    const onUnauthorized = vi.fn();
+  it.each(['create', 'edit'])(
+    'keeps %s draft points after a 409 revision change and hides regions on 403',
+    async (mode) => {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      let currentVersion = 3;
+      let refSeq = 1;
+      let failNextSaveWith403 = false;
+      const onUnauthorized = vi.fn();
 
-    const existingRegion: RegionResponse = {
-      id: REG_2_ID,
-      cameraId: CAM_ID,
-      zoneId: ZONE_1_ID,
-      polygon: {
-        coordinates: [
-          [0.6, 0.6],
-          [0.85, 0.6],
-          [0.75, 0.85],
-        ],
-      },
-      coordinateSpace: 'NORMALIZED_0_1',
-      version: 1,
-      isActive: true,
-      createdAt: '2026-11-01T00:00:00.000Z',
-    };
-
-    const createReferenceRegion = vi
-      .fn()
-      .mockImplementationOnce(async () => {
-        currentVersion = 4;
-        throw new ApiError('http', 'Version conflict', 409);
-      })
-      .mockImplementationOnce(async (_tok, _site, _cam, cmd) => {
-        if (failNextSaveWith403) {
-          throw new ApiError('http', 'Forbidden', 403);
-        }
-        currentVersion = 5;
-        return {
-          configurationVersion: 5,
-          region: {
-            id: REG_1_ID,
-            cameraId: CAM_ID,
-            zoneId: ZONE_1_ID,
-            polygon: cmd.polygon,
-            coordinateSpace: 'NORMALIZED_0_1',
-            version: 1,
-            isActive: true,
-            createdAt: new Date().toISOString(),
-            geometryConfirmation: {
-              status: 'MANUALLY_CONFIRMED',
-              referenceId: cmd.referenceId,
-              viewRevision: cmd.viewRevision,
-              confirmedByUserId: '99999999-9999-4999-8999-999999999999',
-              confirmedAt: new Date().toISOString(),
-            },
-          },
-        };
-      });
-
-    const mockClient = {
-      listCameras: vi.fn().mockImplementation(async () => ({
-        items: [{ ...CAM_101, configurationVersion: currentVersion }],
-        total: 1,
-      })),
-      getCamera: vi.fn().mockImplementation(async () => ({
-        ...CAM_101,
-        configurationVersion: currentVersion,
-      })),
-      listRegions: vi.fn().mockResolvedValue({ items: [existingRegion], total: 1 }),
-      readSavedPpePolicy: vi.fn().mockImplementation(async () => ({
+      const existingRegion = {
+        id: REG_2_ID,
         cameraId: CAM_ID,
-        regionId: null,
-        configurationVersion: currentVersion,
-        savedRevision: null,
-        policy: null,
-      })),
-      getCameraConfigurationReference: vi.fn().mockImplementation(async () =>
-        buildRefEnvelope({
-          configVersion: currentVersion,
-          viewRevision: currentVersion,
-          sourceKind: 'LIVE',
-          seq: refSeq++,
-        }),
-      ),
-      createReferenceRegion,
-    } as unknown as SmartSiteManagementClient;
+        zoneId: ZONE_1_ID,
+        polygon: {
+          coordinates: [
+            [0.6, 0.6],
+            [0.85, 0.6],
+            [0.75, 0.85],
+          ],
+        },
+        coordinateSpace: 'NORMALIZED_0_1',
+        version: 1,
+        isActive: true,
+        createdAt: '2026-11-01T00:00:00.000Z',
+      } satisfies RegionResponse;
 
-    render(
-      <QueryClientProvider client={queryClient}>
-        <ZonePpeCameraRegionPanel
-          embedded
-          apiUrl={API_URL}
-          client={mockClient}
-          token="token-mgr"
-          sessionScope="mgr-scope-409"
-          credentialId={2}
-          siteId={SITE_ID}
-          zones={[ZONE_1]}
-          onUnauthorized={onUnauthorized}
-        />
-      </QueryClientProvider>,
-    );
+      const createReferenceRegion = vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          currentVersion = 4;
+          throw new ApiError('http', 'Version conflict', 409);
+        })
+        .mockImplementationOnce(async (_tok, _site, _cam, cmd) => {
+          if (failNextSaveWith403) {
+            throw new ApiError('http', 'Forbidden', 403);
+          }
+          currentVersion = 5;
+          return {
+            configurationVersion: 5,
+            region: {
+              id: REG_1_ID,
+              cameraId: CAM_ID,
+              zoneId: ZONE_1_ID,
+              polygon: cmd.polygon,
+              coordinateSpace: 'NORMALIZED_0_1',
+              version: 1,
+              isActive: true,
+              createdAt: new Date().toISOString(),
+              geometryConfirmation: {
+                status: 'MANUALLY_CONFIRMED',
+                referenceId: cmd.referenceId,
+                viewRevision: cmd.viewRevision,
+                confirmedByUserId: '99999999-9999-4999-8999-999999999999',
+                confirmedAt: new Date().toISOString(),
+              },
+            },
+          };
+        });
 
-    const getRefBtn = await screen.findByRole('button', { name: 'Get configuration image' });
-    await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(getRefBtn);
+      const mockClient = {
+        listCameras: vi.fn().mockImplementation(async () => ({
+          items: [{ ...CAM_101, configurationVersion: currentVersion }],
+          total: 1,
+        })),
+        getCamera: vi.fn().mockImplementation(async () => ({
+          ...CAM_101,
+          configurationVersion: currentVersion,
+        })),
+        listRegions: vi.fn().mockImplementation(async () => ({
+          items: [{ ...existingRegion, version: currentVersion - 2 }],
+          total: 1,
+        })),
+        readSavedPpePolicy: vi.fn().mockImplementation(async () => ({
+          cameraId: CAM_ID,
+          regionId: null,
+          configurationVersion: currentVersion,
+          savedRevision: null,
+          policy: null,
+        })),
+        getCameraConfigurationReference: vi.fn().mockImplementation(async () =>
+          buildRefEnvelope({
+            configVersion: currentVersion,
+            viewRevision: currentVersion,
+            sourceKind: 'LIVE',
+            seq: refSeq++,
+          }),
+        ),
+        createReferenceRegion,
+        updateReferencePolygon: createReferenceRegion,
+      } as unknown as SmartSiteManagementClient;
 
-    const startDrawBtn = await screen.findByRole('button', { name: 'Start Drawing Region' });
-    await waitFor(() => expect((startDrawBtn as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(startDrawBtn);
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ZonePpeCameraRegionPanel
+            embedded
+            apiUrl={API_URL}
+            client={mockClient}
+            token="token-mgr"
+            sessionScope="mgr-scope-409"
+            credentialId={2}
+            siteId={SITE_ID}
+            zones={[ZONE_1]}
+            onUnauthorized={onUnauthorized}
+          />
+        </QueryClientProvider>,
+      );
 
-    const xInput = await screen.findByLabelText('Point X (0–1)');
-    const yInput = screen.getByLabelText('Point Y (0–1)');
-    const addBtn = screen.getByRole('button', { name: 'Add Point' });
-    for (const [x, y] of [
-      ['0.12', '0.18'],
-      ['0.38', '0.18'],
-      ['0.25', '0.44'],
-    ] as const) {
-      fireEvent.change(xInput, { target: { value: x } });
-      fireEvent.change(yInput, { target: { value: y } });
-      fireEvent.click(addBtn);
-    }
+      const getRefBtn = await screen.findByRole('button', { name: 'Get configuration image' });
+      await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(getRefBtn);
 
-    fireEvent.click(
-      within(screen.getByTestId('region-reference-view-consent')).getByRole('checkbox'),
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Save Region' }));
+      const startDrawBtn = await screen.findByRole('button', {
+        name: mode === 'edit' ? /Revalidate|Edit Geometry/i : 'Start Drawing Region',
+      });
+      await waitFor(() => expect((startDrawBtn as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(startDrawBtn);
 
-    // 409 conflict retains 3 draft points and offers one-click reload of latest reference (v4)
-    const reloadConflictBtn = await screen.findByTestId('polygon-conflict-reload-reference');
-    expect(screen.getByText('Points: 3 / 32')).toBeTruthy();
-    fireEvent.click(reloadConflictBtn);
+      const xInput = await screen.findByLabelText('Point X (0–1)');
+      const yInput = screen.getByLabelText('Point Y (0–1)');
+      const addBtn = screen.getByRole('button', { name: 'Add Point' });
+      for (const [x, y] of mode === 'edit'
+        ? [['0.6', '0.8']]
+        : ([
+            ['0.12', '0.18'],
+            ['0.38', '0.18'],
+            ['0.25', '0.44'],
+          ] as const)) {
+        fireEvent.change(xInput, { target: { value: x } });
+        fireEvent.change(yInput, { target: { value: y } });
+        fireEvent.click(addBtn);
+      }
 
-    const useNewBtn = await screen.findByRole('button', { name: 'Use new reference' });
-    fireEvent.click(useNewBtn);
+      fireEvent.click(
+        within(screen.getByTestId('region-reference-view-consent')).getByRole('checkbox'),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Save Region' }));
 
-    // Draft points are still 3/32 on v4; now trigger 403 to verify cached regions are hidden
-    expect(screen.getByText('Points: 3 / 32')).toBeTruthy();
-    failNextSaveWith403 = true;
-    fireEvent.click(
-      within(screen.getByTestId('region-reference-view-consent')).getByRole('checkbox'),
-    );
-    const retrySaveBtn = screen.getByRole('button', { name: 'Save Region' }) as HTMLButtonElement;
-    await waitFor(() => expect(retrySaveBtn.disabled).toBe(false));
-    fireEvent.click(retrySaveBtn);
+      const count = mode === 'edit' ? 'Points: 4 / 32' : 'Points: 3 / 32';
+      const reloadConflictBtn = await screen.findByTestId('polygon-conflict-reload-reference');
+      expect(screen.getByText(count)).toBeTruthy();
+      fireEvent.click(reloadConflictBtn);
 
-    await waitFor(() =>
-      expect(screen.getByText('You do not have permission to perform this action.')).toBeTruthy(),
-    );
-    expect(screen.queryByRole('button', { name: /Edit Geometry|Revalidate/i })).toBeNull();
-  });
+      const useNewBtn = await screen.findByRole('button', { name: 'Use new reference' });
+      fireEvent.click(useNewBtn);
+
+      expect(screen.getByText(count)).toBeTruthy();
+      expect(
+        (
+          within(screen.getByTestId('region-reference-view-consent')).getByRole(
+            'checkbox',
+          ) as HTMLInputElement
+        ).checked,
+      ).toBe(false);
+      failNextSaveWith403 = true;
+      fireEvent.click(
+        within(screen.getByTestId('region-reference-view-consent')).getByRole('checkbox'),
+      );
+      const retrySaveBtn = screen.getByRole('button', { name: 'Save Region' }) as HTMLButtonElement;
+      await waitFor(() => expect(retrySaveBtn.disabled).toBe(false));
+      fireEvent.click(retrySaveBtn);
+
+      await waitFor(() =>
+        expect(screen.getByText('You do not have permission to perform this action.')).toBeTruthy(),
+      );
+      if (mode === 'edit') {
+        expect(createReferenceRegion.mock.calls[1]?.[3]).toBe(REG_2_ID);
+        expect(createReferenceRegion.mock.calls[1]?.[4]).toMatchObject({
+          expectedConfigurationVersion: 4,
+          viewRevision: 4,
+          polygon: { coordinates: [...existingRegion.polygon.coordinates, [0.6, 0.8]] },
+        });
+      }
+      expect(screen.queryByRole('button', { name: /Edit Geometry|Revalidate/i })).toBeNull();
+    },
+  );
 });

@@ -42,10 +42,12 @@ const CAMERA_ROWS: [CameraResponse, CameraResponse] = [
 
 function CatalogHarness({
   open,
+  task,
   canOpenMonitoring = true,
   requestedCameraId = null,
 }: {
   open: CameraSetupOpenHandler;
+  task?: 'source' | 'regions';
   canOpenMonitoring?: boolean;
   requestedCameraId?: string | null;
 }) {
@@ -56,6 +58,8 @@ function CatalogHarness({
   );
   return (
     <CameraSetupCatalog
+      activeTask={task}
+      sourceSetupStage={task ? <input aria-label="Source draft" /> : undefined}
       siteId={SITE_ID}
       siteCode="SITE-A"
       siteName="Alpha Site"
@@ -80,6 +84,32 @@ describe('CameraSetupCatalog row hierarchy and action semantics', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it('retains a visited source only within the same camera and starts lazily', async () => {
+    const cache = new QueryClient();
+    const view = (task: 'source' | 'regions', id = CAM_ACTIVE_ID) => (
+      <QueryClientProvider client={cache}>
+        <MemoryRouter>
+          <CatalogHarness open={vi.fn()} task={task} requestedCameraId={id} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view('regions'));
+    await screen.findByRole('listitem', { name: CAMERA_ROWS[0].name });
+    expect(screen.queryByLabelText('Source draft')).toBeNull();
+    rerender(view('source'));
+    const input = screen.getByLabelText<HTMLInputElement>('Source draft');
+    fireEvent.change(input, { target: { value: 'test draft' } });
+    rerender(view('regions'));
+    expect(input.closest('[hidden]')).toBeTruthy();
+    rerender(view('source'));
+    expect(screen.getByLabelText('Source draft')).toBe(input);
+    expect(input.value).toBe('test draft');
+    rerender(view('regions', CAM_INACTIVE_ID));
+    expect(input.isConnected).toBe(false);
+    rerender(view('source'));
+    expect(screen.getByLabelText<HTMLInputElement>('Source draft').value).toBe('');
   });
 
   it('distinguishes selected camera row, orders setup actions ahead of monitoring links, and preserves selection and dialog callbacks', async () => {

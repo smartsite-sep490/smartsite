@@ -3,6 +3,34 @@ import type { CameraPolicyPpeItemV21 as PpeItem } from '@smartsite/contracts/cam
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 
 const en = {
+  savedOverviewHeading: 'Saved effective PPE',
+  savedOverviewHint: 'Currently saved rules on this camera and its regions.',
+  scopeBannerCamera: 'Editing camera default',
+  scopeBannerCameraHint:
+    'Changes here apply to regions using the camera default (and unzoned view).',
+  scopeBannerRegion: 'Editing region override: {{scope}}',
+  scopeBannerRegionHint:
+    'Changes here affect this region only; the camera default stays unchanged.',
+  scopeBannerInitial: 'Initial setup: Camera default + active regions',
+  scopeBannerInitialHint: 'Set the camera default and each active region before saving.',
+  draftMatchesSaved: 'Matches saved policy',
+  switchToCameraDraft: 'Switch to camera default draft',
+  parkedRegionsSaveNote:
+    'Saving now writes the camera default only. Review each parked region draft separately to save it.',
+  disableImpactCamera:
+    'Warning: Disabling the camera default turns off PPE checks for unzoned views and every region that uses the camera default.',
+  disableImpactCameraWithCount:
+    'Warning: Disabling the camera default turns off PPE checks for {{count}} inheriting region(s) and unzoned views.',
+  disableImpactRegion:
+    'Disabling PPE here turns off checks for this region only. The camera default and other regions are unchanged.',
+  saveTargetCameraDraft: 'Saves unsaved changes to Camera default only.',
+  saveTargetCameraClean: 'Saves to Camera default (matches saved revision).',
+  saveTargetRegionDraft: 'Saves unsaved changes to {{scope}} only.',
+  saveTargetRegionClean: 'Saves to {{scope}} (matches saved revision).',
+  saveTargetActivateRegion: 'Activates {{scope}} and saves this PPE policy.',
+  saveTargetInitial: 'Initializes Camera default and {{count}} active region(s) together.',
+  saveTargetInitialCameraOnly: 'Initializes Camera default PPE policy.',
+  savingInProgress: 'Saving policy…',
   title: 'Camera PPE policy',
   subtitle: 'Set camera or region PPE rules and compare saved vs applied state.',
   referenceRequired:
@@ -26,8 +54,12 @@ const en = {
   save: 'Save PPE policy',
   loading: 'Loading saved PPE policy…',
   error: 'Could not load the PPE policy.',
+  draftPreservedHint: 'Your unsaved PPE changes are still kept.',
   retry: 'Retry',
-  failed: 'Could not save the PPE policy. Retry or refresh the configuration.',
+  retrying: 'Retrying…',
+  retrySave: 'Retry save',
+  failed:
+    'Could not save the PPE policy. Your unsaved changes are kept — click Retry save or refresh the configuration.',
   failed400:
     'Invalid PPE policy input. Verify the selected PPE items or disable reason and try again.',
   failed403: 'You do not have permission to modify PPE policies for this Site.',
@@ -35,11 +67,24 @@ const en = {
     'Target camera or observation region was not found. Refresh the catalog and try again.',
   failed409:
     'Could not save: the configuration changed or the camera view needs confirmation. Check the reference image and latest policy, then try again. Your draft is preserved.',
-  failed429: 'Too many policy save requests. Wait a moment before trying again.',
+  failed429:
+    'Too many policy save requests. Your unsaved changes are kept — wait a moment, then click Retry save.',
   unsavedDraftBadge: 'Unsaved draft',
+  parkedCamera:
+    'The camera default has unsaved changes. This region still uses the saved default when inheriting.',
+  completePolicy: 'Complete {{scope}}',
+  saveBlocked: 'Choose a policy and fill in the required fields before saving.',
+  checkingVersions: 'Checking camera and region policies…',
+  versionMismatch: 'Reload the camera and region policies before saving. Your draft will be kept.',
+  reloadPolicies: 'Reload PPE policies',
+  upgradeBlocked:
+    'Each active region needs a saved policy before adding masks. Review the region list.',
   preservedRegionDrafts:
-    '{{count}} per-region draft(s) preserved after reload — select each region in Policy scope to review and save, or click Reset draft.',
+    '{{count}} region drafts kept. Choose a region to review and save its changes separately.',
   resetDraft: 'Reset draft',
+  versionChanged:
+    'The saved policy changed from version {{from}} to {{to}}. Compare your draft with the saved settings above. Keeping the draft does not save it.',
+  keepAfterReview: 'Keep draft against version {{version}}',
   saved: 'Saved revision {{revision}}. Check worker status separately.',
   current: 'Saved revision {{revision}}',
   absent: 'No saved v2 policy for this scope.',
@@ -71,7 +116,7 @@ const en = {
     'Enter a valid reason (up to 500 characters, without control characters) before saving.',
   'modeBadge.INHERIT': 'Use camera default',
   'modeBadge.EXPLICIT': 'Custom',
-  'modeBadge.DISABLED': 'Disabled',
+  'modeBadge.DISABLED': 'PPE off',
   'modeBadge.UNCONFIGURED': 'Not configured',
   cameraSummaryHeading: 'Camera default policy',
   cameraUninitializedNote:
@@ -100,8 +145,8 @@ const en = {
     'No active regions currently inherit the camera default (applies outside region overrides).',
   impactUnaffected: 'Keeps custom or disabled rule ({{count}}): {{names}}',
   impactPreviewEffective: 'Effective PPE for inheriting regions & unzoned camera area:',
-  regionActive: 'Active',
-  regionInactive: 'Inactive',
+  regionActive: 'Region active',
+  regionInactive: 'Region inactive',
   regionVersionMeta: 'Region v{{version}}',
   regionNumberBadge: 'Region #{{index}}',
   regionUnresolvedLabel: 'Observation region #{{index}}',
@@ -141,6 +186,33 @@ const en = {
 } as const;
 
 const vi: Record<keyof typeof en, string> = {
+  savedOverviewHeading: 'Quy định PPE đã lưu',
+  savedOverviewHint: 'Xem trạng thái xác nhận để biết camera đã áp dụng quy định nào.',
+  scopeBannerCamera: 'Đang sửa mặc định camera',
+  scopeBannerCameraHint: 'Áp dụng cho các vùng dùng mặc định và phần hình ảnh ngoài vùng.',
+  scopeBannerRegion: 'Đang sửa riêng vùng: {{scope}}',
+  scopeBannerRegionHint: 'Chỉ vùng này thay đổi. Các vùng khác giữ nguyên.',
+  scopeBannerInitial: 'Thiết lập lần đầu: Mặc định camera và các vùng đang hoạt động',
+  scopeBannerInitialHint:
+    'Chọn quy tắc cho mặc định camera và từng vùng đang hoạt động trước khi lưu.',
+  draftMatchesSaved: 'Khớp bản đã lưu',
+  switchToCameraDraft: 'Mở bản nháp mặc định camera',
+  parkedRegionsSaveNote:
+    'Lưu lúc này chỉ ghi mặc định camera. Chọn từng vùng có bản nháp để xem lại và lưu riêng.',
+  disableImpactCamera:
+    'Lưu ý: Tắt mặc định camera sẽ tắt kiểm tra PPE cho phần ngoài vùng và mọi vùng đang dùng mặc định camera.',
+  disableImpactCameraWithCount:
+    'Lưu ý: Tắt mặc định camera sẽ tắt kiểm tra PPE cho {{count}} vùng đang dùng mặc định camera và phần ngoài vùng.',
+  disableImpactRegion:
+    'Tắt PPE tại đây chỉ áp dụng cho riêng vùng này. Mặc định camera và các vùng khác giữ nguyên.',
+  saveTargetCameraDraft: 'Chỉ lưu quy định mặc định của camera.',
+  saveTargetCameraClean: 'Quy định mặc định của camera chưa thay đổi.',
+  saveTargetRegionDraft: 'Chỉ lưu thay đổi cho {{scope}}.',
+  saveTargetRegionClean: 'Quy định cho {{scope}} chưa thay đổi.',
+  saveTargetActivateRegion: 'Kích hoạt {{scope}} và lưu quy tắc PPE này.',
+  saveTargetInitial: 'Khởi tạo cùng lúc Mặc định camera và {{count}} vùng đang hoạt động.',
+  saveTargetInitialCameraOnly: 'Khởi tạo quy tắc PPE cho Mặc định camera.',
+  savingInProgress: 'Đang lưu quy tắc…',
   title: 'Chính sách PPE',
   subtitle: 'Cấu hình PPE cho camera hoặc vùng, đối chiếu trạng thái đã áp dụng.',
   referenceRequired:
@@ -164,8 +236,12 @@ const vi: Record<keyof typeof en, string> = {
   save: 'Lưu chính sách PPE',
   loading: 'Đang tải chính sách PPE…',
   error: 'Không tải được chính sách PPE.',
+  draftPreservedHint: 'Các thay đổi PPE chưa lưu vẫn được giữ nguyên.',
   retry: 'Thử lại',
-  failed: 'Không lưu được chính sách PPE. Hãy thử lại hoặc tải lại cấu hình.',
+  retrying: 'Đang thử lại…',
+  retrySave: 'Thử lưu lại',
+  failed:
+    'Không lưu được chính sách PPE. Các thay đổi chưa lưu vẫn được giữ nguyên — hãy bấm Thử lưu lại hoặc tải lại cấu hình.',
   failed400:
     'Dữ liệu chính sách PPE chưa hợp lệ. Hãy kiểm tra danh sách PPE đã chọn hoặc lý do tắt rồi thử lại.',
   failed403: 'Bạn không có quyền thay đổi chính sách PPE tại công trường này.',
@@ -173,11 +249,24 @@ const vi: Record<keyof typeof en, string> = {
     'Không tìm thấy camera hoặc vùng quan sát mục tiêu. Vui lòng làm mới danh mục và thử lại.',
   failed409:
     'Chưa lưu được: cấu hình đã thay đổi hoặc góc nhìn camera cần xác nhận. Kiểm tra ảnh tham chiếu và chính sách mới nhất rồi thử lại. Bản nháp được giữ nguyên.',
-  failed429: 'Quá nhiều yêu cầu lưu chính sách. Vui lòng chờ giây lát rồi thử lại.',
+  failed429:
+    'Quá nhiều yêu cầu lưu chính sách. Các thay đổi chưa lưu vẫn được giữ nguyên — hãy chờ giây lát rồi bấm Thử lưu lại.',
   unsavedDraftBadge: 'Bản nháp chưa lưu',
-  preservedRegionDrafts:
-    'Đã giữ nguyên {{count}} bản nháp theo vùng sau khi tải lại — hãy chọn từng vùng tại Phạm vi chính sách để xem và lưu, hoặc nhấn Đặt lại bản nháp.',
+  parkedCamera:
+    'Mặc định của camera có thay đổi chưa lưu. Vùng kế thừa vẫn dùng chính sách đã lưu.',
+  completePolicy: 'Hoàn tất {{scope}}',
+  saveBlocked: 'Chọn chính sách và điền đủ thông tin bắt buộc để lưu.',
+  checkingVersions: 'Đang kiểm tra chính sách của camera và các vùng…',
+  versionMismatch:
+    'Cần tải lại chính sách của camera và các vùng trước khi lưu. Bản nháp sẽ được giữ lại.',
+  reloadPolicies: 'Tải lại chính sách PPE',
+  upgradeBlocked:
+    'Cần có chính sách đã lưu cho từng vùng đang bật trước khi thêm khẩu trang. Hãy kiểm tra danh sách vùng.',
+  preservedRegionDrafts: 'Đã giữ {{count}} bản nháp theo vùng. Chọn từng vùng để xem và lưu riêng.',
   resetDraft: 'Đặt lại bản nháp',
+  versionChanged:
+    'Cấu hình đã đổi từ phiên bản {{from}} sang {{to}}. Hãy đối chiếu bản nháp với cấu hình đã lưu ở trên. Giữ bản nháp chưa ghi thay đổi lên máy chủ.',
+  keepAfterReview: 'Giữ bản nháp trên phiên bản {{version}}',
   saved: 'Đã lưu phiên bản {{revision}}. Xem riêng trạng thái áp dụng.',
   current: 'Phiên bản đã lưu {{revision}}',
   absent: 'Phạm vi này chưa có chính sách PPE đã lưu.',
@@ -209,7 +298,7 @@ const vi: Record<keyof typeof en, string> = {
     'Nhập lý do hợp lệ (tối đa 500 ký tự, không chứa ký tự điều khiển) trước khi lưu.',
   'modeBadge.INHERIT': 'Dùng mặc định camera',
   'modeBadge.EXPLICIT': 'Tùy chỉnh',
-  'modeBadge.DISABLED': 'Tắt',
+  'modeBadge.DISABLED': 'Tắt PPE',
   'modeBadge.UNCONFIGURED': 'Chưa cấu hình',
   cameraSummaryHeading: 'Chính sách mặc định của camera',
   cameraUninitializedNote:
@@ -237,8 +326,8 @@ const vi: Record<keyof typeof en, string> = {
     'Hiện chưa có vùng đang bật nào kế thừa mặc định camera (áp dụng ngoài các vùng ghi đè).',
   impactUnaffected: 'Giữ quy tắc tùy chỉnh hoặc tắt riêng ({{count}}): {{names}}',
   impactPreviewEffective: 'PPE hiệu lực cho vùng kế thừa & phần khung hình ngoài vùng:',
-  regionActive: 'Đang bật',
-  regionInactive: 'Đang tắt',
+  regionActive: 'Vùng đang hoạt động',
+  regionInactive: 'Vùng chưa hoạt động',
   regionVersionMeta: 'Vùng v{{version}}',
   regionNumberBadge: 'Vùng #{{index}}',
   regionUnresolvedLabel: 'Vùng quan sát #{{index}}',

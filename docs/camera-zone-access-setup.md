@@ -17,6 +17,38 @@ polygon has unsaved changes or is saving. A saved Zone outside the first list pa
 is retained through a scoped server query. A failed detail read clears selection
 and prevents drawing against another Zone.
 
+## Drawing and checking the result
+
+Choose the camera and Zone, then use **Get image and draw region** to open
+the editor with a current reference. **Get configuration image** checks the
+camera view separately. Neither action saves geometry. When a reference is
+newer than the camera list, the panel refreshes that list and waits for an
+explicit start on the matching revision. A late region lookup cannot redirect
+a drawing request. Switching Site or camera drops the previous region ID.
+
+The Worker picker shows the prerequisite that needs attention and who can
+act on it. If a Worker lacks a contractor, check the profile first. The
+permission screen remains scoped to the selected Site, Zone and Worker.
+
+After sending a saved configuration to a physical camera host, use **Refresh
+AI status** to read its receipt again. This action sends no apply command.
+A rejection takes precedence over the earlier request acknowledgement.
+Check video freshness separately even when the revision is confirmed.
+
+## Leaving Camera Setup
+
+An unsaved polygon or camera PPE policy prompts the operator to keep editing
+or discard changes when leaving through the app or its browser history.
+Navigation attempted during a save is cancelled. It is never queued for
+later. Reloading or closing the page uses the browser's own warning when
+available. Drafts do not persist across reloads. Mandatory sign-in takes
+priority over draft protection.
+
+When the AI host list fails to refresh after a revision conflict, retrying
+only refreshes the available hosts. After the refresh succeeds, check the
+current configuration and apply it explicitly. A successful background
+refresh also clears the failed lookup state for that camera.
+
 Access setup initially filters Workers to active Face enrollments. This metadata
 does not disclose templates and is not a verified identity, Safety Face consent,
 or an access grant. Existing roles remain authoritative: Manager approves

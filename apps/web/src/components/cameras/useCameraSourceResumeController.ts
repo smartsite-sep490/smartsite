@@ -134,7 +134,6 @@ export function useCameraSourceResumeController({
 
   const revoked = revokedScope === scopeKey;
   const sourceBusy = sourceBusyState.scope === scopeKey ? sourceBusyState.busy : false;
-  const refreshingCaps = capsRefreshState.scope === scopeKey && capsRefreshState.status !== 'idle';
 
   const sourceBusyRef = useRef(false);
   const refreshingCapsRef = useRef(false);
@@ -160,6 +159,13 @@ export function useCameraSourceResumeController({
     enabled: Boolean(enabled && siteId && cameraId && !revoked),
     queryFn: ({ signal }) => client.hosts(apiUrl, token, siteId, cameraId, signal),
   });
+
+  // A focus/reconnect refetch can recover the same scoped host query without
+  // going through refreshHosts. Keep the lock only while the failure persists.
+  const refreshingCaps =
+    capsRefreshState.scope === scopeKey &&
+    (capsRefreshState.status === 'refreshing' ||
+      (capsRefreshState.status === 'failed' && !hosts.isSuccess));
 
   const hostAccessDenied =
     hosts.error instanceof SourceSetupError && [401, 403].includes(hosts.error.status);

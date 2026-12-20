@@ -134,16 +134,22 @@ export function useZonePpeSetupPanel({
     return zonesQuery.isFetchNextPageError && Boolean(rawPages?.length);
   }, [zonesQuery.isError, zonesQuery.isFetchNextPageError, zonesQuery.error, rawPages]);
 
+  const [regionDraft, setRegionDraft] = useState({ dirty: false, saving: false });
+
   const isInitialError = useMemo(() => {
     if (!zonesQuery.isError) return false;
     if (isAuthOrScopeError(zonesQuery.error)) return false;
     return !isTransientNextPageError;
   }, [zonesQuery.isError, zonesQuery.error, isTransientNextPageError]);
 
+  const preserveZonesDuringDraft = Boolean(
+    (regionDraft.dirty || regionDraft.saving) && isInitialError && allZones.length > 0,
+  );
+
   const scopedZones = useMemo(() => {
-    if (isAuthRevoked || isInitialError) return [];
+    if (isAuthRevoked || (isInitialError && !preserveZonesDuringDraft)) return [];
     return allZones;
-  }, [isAuthRevoked, isInitialError, allZones]);
+  }, [isAuthRevoked, isInitialError, preserveZonesDuringDraft, allZones]);
 
   const isZonesSettledEmpty =
     zonesQuery.isSuccess &&
@@ -241,7 +247,6 @@ export function useZonePpeSetupPanel({
     },
   });
 
-  const [regionDraft, setRegionDraft] = useState({ dirty: false, saving: false });
   if (
     (!showRegionSection || scopedZones.length === 0) &&
     (regionDraft.dirty || regionDraft.saving)

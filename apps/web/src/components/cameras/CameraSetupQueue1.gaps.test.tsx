@@ -468,7 +468,14 @@ describe('Camera Setup Queue 1 approved missing UI regressions', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Initialize PPE policies' }));
-    await screen.findByRole('alert');
+    const review = await screen.findByRole('button', { name: 'Keep draft against version 4' });
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getByRole('alert').textContent).toContain('version 3 to 4');
+    expect(
+      (screen.getByRole('button', { name: 'Save PPE policy' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(client.updateCameraPpePolicy).not.toHaveBeenCalled();
+    fireEvent.click(review);
 
     // F3: 409 invalidates parent setupKey & statusContext.setupKey
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['setup-parent-key'] });
@@ -634,7 +641,7 @@ describe('Camera Setup Queue 1 approved missing UI regressions', () => {
     expect(document.querySelector('svg polygon')).toBeTruthy();
   });
 
-  it('guards dirty Zone/Camera switches (F7), invalidates camera-setup by credentialId (F4), and blocks stale-reference 409 traps after save (F2)', async () => {
+  it.each([2, 3])('guards region drafts from v%i', async (initialVersion) => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const apiUrl = 'http://127.0.0.1:49999';
     const zoneB: ZoneResponse = {
@@ -643,7 +650,7 @@ describe('Camera Setup Queue 1 approved missing UI regressions', () => {
       code: 'Z-02',
       name: 'South Gate',
     };
-    let currentCamVersion = 3;
+    let currentCamVersion = initialVersion;
     let refSeq = 1;
     const sessionId = '33333333-3333-4333-8333-333333333333';
     const imageSha256 = 'b'.repeat(64);
@@ -804,12 +811,21 @@ describe('Camera Setup Queue 1 approved missing UI regressions', () => {
 
       const draw = await screen.findByRole('button', { name: 'Get image and draw region' });
       await waitFor(() => expect((draw as HTMLButtonElement).disabled).toBe(false));
+      // A concurrent change advanced the camera after the catalog was loaded.
+      currentCamVersion = 3;
       fireEvent.click(draw);
       await waitFor(() =>
         expect(mockClient.getCameraConfigurationReference).toHaveBeenCalledTimes(1),
       );
 
+      if (initialVersion === 2) {
+        const start = await screen.findByRole('button', { name: 'Start Drawing Region' });
+        expect(screen.queryByTestId('polygon-authoring-context')).toBeNull();
+        expect(mockClient.listCameras).toHaveBeenCalledTimes(2);
+        fireEvent.click(start);
+      }
       const xInput = await screen.findByLabelText('Point X (0–1)');
+      expect(document.activeElement).toBe(screen.getByTestId('polygon-authoring-context'));
       const yInput = screen.getByLabelText('Point Y (0–1)');
       const addBtn = screen.getByRole('button', { name: 'Add Point' });
       for (const [x, y] of [

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
@@ -53,6 +53,7 @@ function ZonePpeCameraRegionPanelContent(
   registerCameraRegionPanelCatalog();
   const {
     embedded = false,
+    catalogUnavailable = false,
     apiUrl,
     token,
     sessionScope,
@@ -66,6 +67,7 @@ function ZonePpeCameraRegionPanelContent(
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const panel = useZonePpeCameraRegionPanel(props);
   const zones = panel.zones;
+  const savedRegions = useRef<HTMLDivElement>(null);
   const [drawerDraft, setDrawerDraft] = useState({ dirty: false, saving: false });
   const [pendingScopeSwitch, setPendingScopeSwitch] = useState<
     { kind: 'zone'; id: string } | { kind: 'camera'; id: string } | null
@@ -89,6 +91,11 @@ function ZonePpeCameraRegionPanelContent(
   };
   const requestCameraChange = (cameraId: string) => {
     if (drawerDraft.saving || cameraId === panel.selectedCameraId) return;
+    if (embedded && props.onSelectCamera) {
+      setPendingScopeSwitch(null);
+      panel.handleCameraChange(cameraId);
+      return;
+    }
     if (panel.isCurrentScopeActive && drawerDraft.dirty) {
       setPendingScopeSwitch({ kind: 'camera', id: cameraId });
       return;
@@ -111,6 +118,19 @@ function ZonePpeCameraRegionPanelContent(
     !panel.canStartDrawing &&
     panel.canRequestReference &&
     Boolean(panel.selectedCamera && panel.selectedZone);
+  const activeLinks = panel.visibleLinkedRegions.filter((region) => region.isActive);
+  const linkState = activeLinks.some((region) =>
+    doesRegionNeedViewRevalidation(region.geometryConfirmation, viewRevision),
+  )
+    ? 'review'
+    : panel.regionsInfiniteQuery.hasNextPage ||
+        panel.allFetchedRegions.length < panel.regionServerTotal
+      ? 'more'
+      : activeLinks.length > 0
+        ? 'saved'
+        : panel.visibleLinkedRegions.length > 0
+          ? 'inactive'
+          : 'none';
   const startDrawingHintKey = panel.canStartDrawing
     ? 'regionSetup.action.startDrawingHint'
     : zones.length === 0
@@ -124,6 +144,54 @@ function ZonePpeCameraRegionPanelContent(
           ? 'regionSetup.action.hintExpiredOrRevision'
           : 'regionSetup.action.hintNeedReference';
 
+  const showLinkStatus =
+    panel.selectedZone &&
+    panel.canRequestReference &&
+    !panel.isCurrentScopeActive &&
+    panel.regionsInfiniteQuery.isSuccess &&
+    !panel.regionsInfiniteQuery.isFetching;
+  const referenceControls = (
+    <CameraRegionReferenceStatusCard
+      reference={panel.statusCardReference}
+      isExpired={panel.isStatusCardReferenceExpired}
+      expectedConfigurationVersion={panel.selectedCamera?.configurationVersion ?? null}
+      isLoading={panel.configReference.isLoading}
+      error={panel.configReference.error}
+      canRequest={panel.canRequestReference}
+      isDrawingActive={panel.isCurrentScopeActive}
+      onRequestReference={panel.handleRequestReference}
+    />
+  );
+  const drawControls = (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <button
+        type="button"
+        aria-busy={panel.configReference.isLoading}
+        onClick={requestBeforeDrawing ? panel.handleRequestAndDraw : panel.handleStartDrawing}
+        disabled={
+          (!panel.canStartDrawing && !requestBeforeDrawing) ||
+          panel.configReference.isLoading ||
+          Boolean(panel.pendingEditRegionId)
+        }
+        className="min-h-11 w-full sm:w-auto rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+      >
+        {panel.configReference.isLoading
+          ? t('regionSetup.reference.loadingBtn')
+          : t(
+              requestBeforeDrawing
+                ? 'regionSetup.action.requestAndDraw'
+                : 'regionSetup.action.startDrawing',
+            )}
+      </button>
+
+      <span
+        data-testid="region-start-drawing-hint"
+        className="min-w-0 flex-1 basis-48 text-xs text-slate-700"
+      >
+        {t(requestBeforeDrawing ? 'regionSetup.action.requestAndDrawHint' : startDrawingHintKey)}
+      </span>
+    </div>
+  );
   return (
     <div
       role={embedded ? undefined : 'region'}
@@ -237,6 +305,36 @@ function ZonePpeCameraRegionPanelContent(
         }}
       />
 
+      {showLinkStatus && panel.selectedZone && (
+        <div
+          data-testid="region-link-next"
+          className={`flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-sm ${linkState === 'saved' ? 'border-slate-200 bg-slate-50 text-slate-800' : 'border-amber-200 bg-amber-50 text-amber-950'}`}
+        >
+          <p role="status" className="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">
+            {t(`regionSetup.link.${linkState}`, {
+              zone: panel.selectedZone.name,
+              total: activeLinks.length,
+            })}
+          </p>
+          {linkState !== 'none' && (
+            <button
+              type="button"
+              className="min-h-11 rounded-lg border border-current bg-white px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2"
+              onClick={() => {
+                savedRegions.current?.focus({ preventScroll: true });
+                savedRegions.current?.scrollIntoView?.({ block: 'start' });
+              }}
+            >
+              {t('regionSetup.link.list')}
+            </button>
+          )}
+        </div>
+      )}
+
+      {!panel.isCurrentScopeActive && drawControls}
+
+      {!panel.isCurrentScopeActive && referenceControls}
+
       {panel.editInterrupted && (
         <p role="alert" className="text-sm text-amber-900">
           {t('regionSetup.review.interrupted')}
@@ -281,7 +379,7 @@ function ZonePpeCameraRegionPanelContent(
         token={token}
         siteId={siteId}
         zone={panel.selectedZone}
-        disabled={drawerDraft.saving || drawerDraft.dirty}
+        disabled={drawerDraft.saving || drawerDraft.dirty || catalogUnavailable}
         credentialNonce={internalNonce}
         onSaved={panel.handleZoneSaved}
       />
@@ -308,10 +406,16 @@ function ZonePpeCameraRegionPanelContent(
               onClick={() => {
                 const target = pendingScopeSwitch;
                 setPendingScopeSwitch(null);
-                setDrawerDraft({ dirty: false, saving: false });
-                onDraftStateChange?.({ dirty: false, saving: false });
-                if (target.kind === 'zone') panel.handleZoneChange(target.id);
-                else panel.handleCameraChange(target.id);
+                if (target.kind === 'zone') {
+                  setDrawerDraft({ dirty: false, saving: false });
+                  onDraftStateChange?.({ dirty: false, saving: false });
+                  panel.handleZoneChange(target.id);
+                  return;
+                }
+                if (panel.handleCameraChange(target.id)) {
+                  setDrawerDraft({ dirty: false, saving: false });
+                  onDraftStateChange?.({ dirty: false, saving: false });
+                }
               }}
               className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
             >
@@ -337,45 +441,7 @@ function ZonePpeCameraRegionPanelContent(
           </p>
         )}
 
-        <CameraRegionReferenceStatusCard
-          reference={panel.statusCardReference}
-          isExpired={panel.isStatusCardReferenceExpired}
-          expectedConfigurationVersion={panel.selectedCamera?.configurationVersion ?? null}
-          isLoading={panel.configReference.isLoading}
-          error={panel.configReference.error}
-          canRequest={panel.canRequestReference}
-          isDrawingActive={panel.isCurrentScopeActive}
-          onRequestReference={panel.handleRequestReference}
-        />
-
-        {!panel.isCurrentScopeActive && (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={requestBeforeDrawing ? panel.handleRequestAndDraw : panel.handleStartDrawing}
-              disabled={
-                (!panel.canStartDrawing && !requestBeforeDrawing) ||
-                panel.configReference.isLoading ||
-                Boolean(panel.pendingEditRegionId)
-              }
-              className="rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-            >
-              {t(
-                requestBeforeDrawing
-                  ? 'regionSetup.action.requestAndDraw'
-                  : 'regionSetup.action.startDrawing',
-              )}
-            </button>
-
-            <span data-testid="region-start-drawing-hint" className="text-xs text-slate-600">
-              {t(
-                requestBeforeDrawing
-                  ? 'regionSetup.action.requestAndDrawHint'
-                  : startDrawingHintKey,
-              )}
-            </span>
-          </div>
-        )}
+        {panel.isCurrentScopeActive && referenceControls}
 
         {panel.isCurrentScopeActive &&
           panel.drawingScope &&
@@ -397,6 +463,7 @@ function ZonePpeCameraRegionPanelContent(
               editingRegion={panel.drawingScope.editingRegion}
               tourUserId={tourUserId}
               lastSavedDraft={panel.lastSavedDraft}
+              saveDisabled={catalogUnavailable}
               isLoadingReference={panel.configReference.isLoading}
               onRequestFreshReference={panel.handleRequestReference}
               onAcceptCandidateReference={panel.handleAcceptCandidateReference}
@@ -414,39 +481,47 @@ function ZonePpeCameraRegionPanelContent(
           )}
       </div>
 
-      <CameraRegionList
-        selectedCameraId={panel.selectedCameraId}
-        selectedZone={panel.selectedZone}
-        zones={zones}
-        currentViewRevision={viewRevision}
-        isCameraBaseError={panel.isCameraBaseError}
-        isLoadingCameras={panel.camerasInfiniteQuery.isLoading}
-        allFetchedRegions={panel.allFetchedRegions}
-        allCameraRegions={panel.visibleAllCameraRegions}
-        visibleLinkedRegions={panel.visibleLinkedRegions}
-        regionServerTotal={panel.regionServerTotal}
-        isRegionsInitialLoading={panel.isRegionsInitialLoading}
-        regionError={panel.regionError}
-        isRegionBaseError={panel.isRegionBaseError}
-        isTransientNextRegionError={panel.isTransientNextRegionError}
-        isFetchingRegions={panel.regionsInfiniteQuery.isFetching}
-        hasNextRegionPage={Boolean(panel.regionsInfiniteQuery.hasNextPage)}
-        canStartDrawing={panel.canStartDrawing}
-        canRequestReference={panel.canRequestReference}
-        isLoadingReference={panel.configReference.isLoading}
-        pendingEditRegionId={panel.pendingEditRegionId}
-        isCurrentScopeActive={panel.isCurrentScopeActive}
-        onStartEditingRegion={panel.handleStartEditingRegion}
-        onEditSavedRegion={panel.handleEditSavedRegion}
-        onRetryInitialRegions={() => {
-          if (panel.regionsInfiniteQuery.isFetching) return;
-          void panel.regionsInfiniteQuery.refetch({ cancelRefetch: false });
-        }}
-        onFetchNextRegions={() => {
-          if (panel.regionsInfiniteQuery.isFetching) return;
-          void panel.regionsInfiniteQuery.fetchNextPage({ cancelRefetch: false });
-        }}
-      />
+      <div
+        ref={savedRegions}
+        tabIndex={-1}
+        role="group"
+        aria-label={t('regionSetup.list.heading')}
+        className="scroll-mt-24 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2"
+      >
+        <CameraRegionList
+          selectedCameraId={panel.selectedCameraId}
+          selectedZone={panel.selectedZone}
+          zones={zones}
+          currentViewRevision={viewRevision}
+          isCameraBaseError={panel.isCameraBaseError}
+          isLoadingCameras={panel.camerasInfiniteQuery.isLoading}
+          allFetchedRegions={panel.allFetchedRegions}
+          allCameraRegions={panel.visibleAllCameraRegions}
+          visibleLinkedRegions={panel.visibleLinkedRegions}
+          regionServerTotal={panel.regionServerTotal}
+          isRegionsInitialLoading={panel.isRegionsInitialLoading}
+          regionError={panel.regionError}
+          isRegionBaseError={panel.isRegionBaseError}
+          isTransientNextRegionError={panel.isTransientNextRegionError}
+          isFetchingRegions={panel.regionsInfiniteQuery.isFetching}
+          hasNextRegionPage={Boolean(panel.regionsInfiniteQuery.hasNextPage)}
+          canStartDrawing={panel.canStartDrawing}
+          canRequestReference={panel.canRequestReference}
+          isLoadingReference={panel.configReference.isLoading}
+          pendingEditRegionId={panel.pendingEditRegionId}
+          isCurrentScopeActive={panel.isCurrentScopeActive}
+          onStartEditingRegion={panel.handleStartEditingRegion}
+          onEditSavedRegion={panel.handleEditSavedRegion}
+          onRetryInitialRegions={() => {
+            if (panel.regionsInfiniteQuery.isFetching) return;
+            void panel.regionsInfiniteQuery.refetch({ cancelRefetch: false });
+          }}
+          onFetchNextRegions={() => {
+            if (panel.regionsInfiniteQuery.isFetching) return;
+            void panel.regionsInfiniteQuery.fetchNextPage({ cancelRefetch: false });
+          }}
+        />
+      </div>
     </div>
   );
 }

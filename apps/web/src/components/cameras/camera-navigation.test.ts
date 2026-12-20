@@ -36,6 +36,22 @@ describe('buildCameraTabTarget', () => {
 });
 
 describe('buildCameraSelectionSearch', () => {
+  it('keeps a region deep link only for its original camera and site', () => {
+    const url = '?siteId=A&cameraId=X&action=regions&regionId=R&tab=extra';
+    expect(buildCameraSelectionSearch(url, { siteId: 'A', cameraId: 'X' }).get('regionId')).toBe(
+      'R',
+    );
+    for (const selection of [
+      { siteId: 'A', cameraId: 'Y' },
+      { siteId: 'B', cameraId: 'X' },
+      { siteId: 'A' },
+      {},
+    ]) {
+      const next = buildCameraSelectionSearch(url, selection);
+      expect(next.has('regionId')).toBe(false);
+      expect(next.get('tab')).toBe('extra');
+    }
+  });
   it('updates siteId and cameraId while stripping explicitly invalidated params', () => {
     const next = buildCameraSelectionSearch(
       '?siteId=site-1&cameraId=cam-1&action=ppe&regionId=reg-1',
