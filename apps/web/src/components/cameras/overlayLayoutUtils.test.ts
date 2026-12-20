@@ -2098,3 +2098,83 @@ it('keeps a confirmed warning between rows with a short clear leader', () => {
   expect(item?.badge?.rect.top).toBeLessThanOrEqual(246);
   expect(item?.badge?.leader).toBeTruthy();
 });
+it('does not let a 0.25-row confirmed warning stem seal off an occluded newcomer below', () => {
+  const W = 640;
+  const H = 360;
+  const specs = [
+    {
+      id: 1,
+      st: 'CONFIRMED',
+      miss: ['HARD_HAT'],
+      hat: 'MISSING',
+      vest: 'PRESENT',
+      box: [495, 133, 540, 240],
+    },
+    {
+      id: 2,
+      st: 'CONFIRMED',
+      miss: ['HARD_HAT'],
+      hat: 'MISSING',
+      vest: 'PRESENT',
+      box: [544, 141, 575, 223],
+    },
+    { id: 3, st: 'UNKNOWN', miss: [], hat: 'UNKNOWN', vest: 'UNKNOWN', box: [597, 136, 623, 216] },
+    {
+      id: 4,
+      st: 'CONFIRMED',
+      miss: ['SAFETY_VEST'],
+      hat: 'PRESENT',
+      vest: 'MISSING',
+      box: [568, 134, 609, 239],
+    },
+    { id: 5, st: 'UNKNOWN', miss: [], hat: 'UNKNOWN', vest: 'UNKNOWN', box: [520, 129, 546, 228] },
+    {
+      id: 6,
+      st: 'COMPLIANT',
+      miss: [],
+      hat: 'PRESENT',
+      vest: 'PRESENT',
+      box: [561, 182, 587, 243],
+    },
+  ] as const;
+
+  const dets = specs.map(({ id, st, miss, hat, vest, box: [l, t, r, b] }) =>
+    createMockDetection({
+      trackId: id,
+      alertState: st,
+      confirmedMissingItems: [...miss],
+      ppeStatus: { HARD_HAT: hat, SAFETY_VEST: vest },
+      boundingBox: { x1: l / W, y1: t / H, x2: r / W, y2: b / H },
+    }),
+  );
+
+  const previousOffsets = new Map([
+    [1, { x: 6, y: 138, width: 81, slot: 'bottom-left-outside' as const }],
+    [2, { x: 16, y: -31, width: 31, slot: 'top-left-outside' as const }],
+    [3, { x: 0, y: -22, width: 31, slot: 'top-left-outside' as const }],
+    [4, { x: -12, y: 109, width: 81, slot: 'bottom-left-outside' as const }],
+    [5, { x: -27, y: -22, width: 31, slot: 'top-left-outside' as const }],
+  ]);
+
+  const placed = computeOverlayLabels(dets, 'ppe', {
+    canvasWidth: W,
+    canvasHeight: H,
+    paddingX: 3,
+    margin: 4,
+    locale: 'vi',
+    measureTextWidth: (s) => (s.length > 5 ? 75 : 25),
+    previousOffsets,
+  });
+
+  // The wider warning must leave room for the new track below it.
+  expect(placed.every((item) => item.badge !== null)).toBe(true);
+  for (const [i, item] of placed.entries()) {
+    const r = item.badge!.rect;
+    for (const other of placed) {
+      expect(doRectanglesIntersect(r, other.boxPx)).toBe(false);
+    }
+    for (const other of placed.slice(i + 1)) {
+      expect(doRectanglesIntersect(r, other.badge!.rect)).toBe(false);
+    }
+  }
+});

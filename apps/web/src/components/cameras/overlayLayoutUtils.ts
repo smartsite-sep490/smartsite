@@ -1147,6 +1147,23 @@ function placeLabels<T extends OverlayDetection>(
                 canvasWidth - margin - labelWidth,
               );
               if (x < left || x > left + labelWidth) continue;
+              // Keep a shoulder free for a neighbour still awaiting placement.
+              // A short stem can otherwise block its only direct badge slot.
+              if (
+                rows === 0.25 &&
+                people.some((other) => {
+                  if (other.index === index || results[other.index]) return false;
+                  const box = other.boxPx;
+                  const gap = direction > 0 ? top - box.bottom : box.top - top - badgeHeight;
+                  return (
+                    gap >= 0 &&
+                    gap <= badgeHeight &&
+                    left <= box.left &&
+                    left + labelWidth >= box.right
+                  );
+                })
+              )
+                continue;
               const rect = { left, top, width: labelWidth, height: badgeHeight };
               if (
                 blocked({
