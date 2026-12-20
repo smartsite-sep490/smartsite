@@ -460,6 +460,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
   if (priority == null) return layout;
   const alternate = placeLabels(detections, mode, options, priority);
   let saved = 0;
+  let minimumSaving = limit / 2;
   for (const [i, item] of layout.entries()) {
     const next = alternate[i]!;
     // A shorter neutral ID is acceptable only without current or historical PPE evidence.
@@ -473,11 +474,13 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       return layout;
     const before = movement(item);
     const after = movement(next);
-    // Permit a nearby track to slide at most one row to prevent a larger jump.
-    if (after > Math.max(limit, before)) return layout;
+    // Allow the same local movement as the leader search, only if the
+    // combined travel drops by more than a full row.
+    if (after > Math.max(1.5 * limit, before)) return layout;
+    if (after > Math.max(limit, before)) minimumSaving = limit;
     saved += before - after;
   }
-  return saved > limit / 2 ? alternate : layout;
+  return saved > minimumSaving ? alternate : layout;
 }
 
 function isUncertain(det: OverlayDetection): boolean {

@@ -68,3 +68,39 @@ it('keeps a full warning with equal text margins in a narrow crowded view', () =
   expect(inset).toBeGreaterThanOrEqual(4);
   expect(inset * 2 + ctx.measureText(text).width).toBe(rect.width);
 });
+
+it('preserves full missing-item labels along crowded rows without changing track anchors', () => {
+  const ctx = {
+    measureText: (text: string) => ({ width: text.length > 3 ? 106 : 16 }),
+    fillRect: vi.fn(),
+    strokeRect: vi.fn(),
+    fillText: vi.fn(),
+  };
+  const people = [1, 2, 3, 4].map(
+    (trackId) =>
+      ({
+        trackId,
+        confidence: 0.92,
+        active: true,
+        label: 'Person',
+        timecode: 'LIVE',
+        eventId: String(trackId),
+        alertState: 'CONFIRMED',
+        ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'PRESENT' },
+        confirmedMissingItems: ['HARD_HAT'],
+        boundingBox: { x1: 0.1, x2: 0.9, y1: trackId * 0.2, y2: trackId * 0.2 + 0.1 },
+      }) as const,
+  );
+  const labels = paintDetectionOverlays(ctx as unknown as CanvasRenderingContext2D, people, 'ppe', {
+    canvasWidth: 120,
+    canvasHeight: 400,
+    locale: 'vi',
+    previousOffsets: new Map(people.map(({ trackId }) => [trackId, { x: -8, y: -22, width: 112 }])),
+  });
+  expect(labels).toHaveLength(4);
+  for (const label of labels) {
+    expect(label.badge?.text).toContain('Thiếu Mũ');
+    expect(label.badge?.rect.left).toBe(4);
+    expect(label.badge?.rect.top).toBeCloseTo(label.boxPx.top - 22);
+  }
+});

@@ -79,7 +79,10 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
   context.font = OVERLAY_RENDER_FONT;
   context.textBaseline = 'middle';
 
-  const paddingX = detections.length > 1 && mode === 'ppe' && !options.compactTrack ? 4 : 6;
+  // Match the four-person compact punctuation threshold in overlayLayoutUtils.
+  // Preserve font size, text and clearance from other people as labels grow.
+  const crowdedPpe = detections.length > 1 && mode === 'ppe' && !options.compactTrack;
+  const paddingX = crowdedPpe ? (detections.length >= 4 ? 3 : 4) : 6;
   const overlays = computeOverlayLabels([...detections], mode, {
     canvasWidth: options.canvasWidth,
     canvasHeight: options.canvasHeight,
