@@ -2381,10 +2381,10 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       expect(new URLSearchParams(router.state.location.search).get('cameraId')).toBe(CAM_2_ID);
       expect(within(inlineStage).getByText(/Points:\s*1\s*\/\s*32/i)).toBeTruthy();
 
-      // 3) Clicking CAM-01 Regions on the source rail triggers a single discard guard and Keep editing preserves CAM-02 + draft
+      // 3) Clicking CAM-01 on the camera-first rail triggers a single discard guard and Keep editing preserves CAM-02 + draft
       const rail = screen.getByTestId('camera-setup-source-rail');
       const cam1Row = within(rail).getByRole('listitem', { name: /North Gate Camera/i });
-      fireEvent.click(within(cam1Row).getByRole('button', { name: 'Regions' }));
+      fireEvent.click(within(cam1Row).getByRole('button', { name: 'Select CAM-01' }));
       expect(screen.getAllByRole('button', { name: 'Discard changes' })).toHaveLength(1);
       fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
       expect(new URLSearchParams(router.state.location.search).get('cameraId')).toBe(CAM_2_ID);
@@ -2904,10 +2904,11 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       );
       expect(within(cam2Ppe).queryByTestId('camera-ppe-save-error')).toBeNull();
 
-      // 4) Switch back to CAM-01, trigger activation error again, then switch Site 1 -> Site 2 ->
+      // 4) Switch back to CAM-01 via camera rail + PPE tab, trigger activation error again, then switch Site 1 -> Site 2 ->
       //    Site 2 loads cleanly with no PPE error bleed and no Site 2 PPE fetch on Source tab
       const cam1Row = within(rail).getByRole('listitem', { name: /North Gate Camera/i });
-      fireEvent.click(within(cam1Row).getByRole('button', { name: 'PPE policy' }));
+      fireEvent.click(within(cam1Row).getByRole('button', { name: 'Select CAM-01' }));
+      fireEvent.click(screen.getByTestId('selected-camera-open-ppe'));
       const cam1PpeAgain = await screen.findByTestId('camera-ppe-policy-panel');
       const cam1ScopeAgain = (await within(cam1PpeAgain).findByLabelText(
         'Policy scope',
@@ -4303,6 +4304,166 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
     } finally {
       globalThis.Image = origImage;
       hostsSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('preserves clean-scope PPE activation 503 error and idempotent commandId across transient listCameras 503 (F3)', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
+    const INACTIVE_REGION_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd3';
+    const nowIso = new Date().toISOString();
+    let failCameras = false;
+    const activateRegionWithPpePolicy = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('http', 'Service Unavailable', 503))
+      .mockImplementationOnce(async (_tok, _site, _cam, _regId, command) => ({
+        cameraId: CAM_ID,
+        regionId: INACTIVE_REGION_ID,
+        commandId: command.commandId,
+        configurationVersion: 6,
+        viewRevision: 1,
+        bundleSha256: 'c'.repeat(64),
+        replayed: false,
+      }));
+
+    try {
+      mockUseManagementClient.mockReturnValue({
+        listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
+          items: [
+            {
+              id: SITE_ID,
+              code: 'SITE-01',
+              name: 'Alpha Site',
+              createdAt: '2026-11-01T00:00:00.000Z',
+            },
+          ],
+          total: 1,
+        } satisfies Page<SiteResponse>),
+        listCameras: vi
+          .fn<SmartSiteManagementClient['listCameras']>()
+          .mockImplementation(async () => {
+            if (failCameras) throw new ApiError('http', 'Service Unavailable', 503);
+            return { items: [CAM_ACTIVE], total: 1 };
+          }),
+        getCamera: vi.fn<SmartSiteManagementClient['getCamera']>().mockResolvedValue(CAM_ACTIVE),
+        getCameraApplicationStatus: vi
+          .fn<SmartSiteManagementClient['getCameraApplicationStatus']>()
+          .mockResolvedValue({
+            siteId: SITE_ID,
+            cameraId: CAM_ID,
+            desiredRevision: 5,
+            reportedRevision: 5,
+            applicationState: 'LOADED',
+            viewValidity: 'UNCONFIRMED',
+            reasonCode: null,
+            lastReceiptAt: nowIso,
+            observedAt: nowIso,
+          }),
+        listZones: vi.fn<SmartSiteManagementClient['listZones']>().mockResolvedValue({
+          items: [
+            {
+              id: ZONE_ID,
+              siteId: SITE_ID,
+              code: 'Z-01',
+              name: 'Excavation Area',
+              type: 'STANDARD',
+              restrictionPolicy: 'NONE',
+              requiredPpe: ['HARD_HAT'],
+              configurationLocked: false,
+              createdAt: '2026-11-01T00:00:00.000Z',
+            },
+          ],
+          total: 1,
+        } satisfies Page<ZoneResponse>),
+        listRegions: vi.fn<SmartSiteManagementClient['listRegions']>().mockResolvedValue({
+          items: [
+            {
+              id: INACTIVE_REGION_ID,
+              cameraId: CAM_ID,
+              zoneId: ZONE_ID,
+              polygon: {
+                coordinates: [
+                  [0.1, 0.1],
+                  [0.4, 0.1],
+                  [0.4, 0.4],
+                ],
+              },
+              coordinateSpace: 'NORMALIZED_0_1',
+              version: 1,
+              isActive: false,
+              createdAt: '2026-11-01T00:00:00.000Z',
+            },
+          ],
+          total: 1,
+        }),
+        readSavedPpePolicy: vi
+          .fn()
+          .mockImplementation(async (_tok, _siteId, _camId, regionId: string | null) => ({
+            cameraId: CAM_ID,
+            regionId,
+            configurationVersion: 5,
+            savedRevision: 5,
+            policy: regionId
+              ? { mode: 'INHERIT' as const }
+              : { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+          })),
+        activateRegionWithPpePolicy,
+      });
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const router = createMemoryRouter(
+        [
+          {
+            path: '/camera-setup',
+            element: (
+              <CameraDraftNavigation>
+                <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+              </CameraDraftNavigation>
+            ),
+          },
+        ],
+        { initialEntries: [`/camera-setup?siteId=${SITE_ID}&cameraId=${CAM_ID}`] },
+      );
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+
+      fireEvent.click(await screen.findByTestId('selected-camera-open-ppe'));
+      const ppePanel = await screen.findByTestId('camera-ppe-policy-panel');
+      fireEvent.change(await within(ppePanel).findByLabelText('Policy scope'), {
+        target: { value: INACTIVE_REGION_ID },
+      });
+      fireEvent.click(
+        await within(ppePanel).findByRole('button', { name: 'Activate region with this policy' }),
+      );
+      await within(ppePanel).findByTestId('camera-ppe-save-error-retry');
+
+      // Transient listCameras 503 must NOT unmount PPE panel or lose error/commandId
+      failCameras = true;
+      await queryClient.invalidateQueries({
+        predicate: (q) => q.queryKey[0] === 'camera-setup' && q.queryKey.includes('cameras'),
+      });
+      await screen.findByText(/Could not load configuration/i);
+      expect(screen.getByTestId('camera-ppe-policy-panel')).toBeTruthy();
+      expect(screen.getByTestId('camera-ppe-save-error')).toBeTruthy();
+
+      // Recover listCameras and retry -> exact same idempotent commandId is replayed
+      failCameras = false;
+      fireEvent.click(
+        within(screen.getByTestId('camera-setup-source-rail')).getByRole('button', {
+          name: 'Retry',
+        }),
+      );
+      await waitFor(() => expect(screen.queryByText(/Could not load configuration/i)).toBeNull());
+      fireEvent.click(screen.getByTestId('camera-ppe-save-error-retry'));
+      await waitFor(() => expect(activateRegionWithPpePolicy).toHaveBeenCalledTimes(2));
+      expect(activateRegionWithPpePolicy.mock.calls[1]?.[4]?.commandId).toBe(
+        activateRegionWithPpePolicy.mock.calls[0]?.[4]?.commandId,
+      );
+    } finally {
       vi.unstubAllEnvs();
     }
   });

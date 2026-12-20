@@ -1,11 +1,4 @@
-import {
-  IconAlertTriangle,
-  IconArrowRight,
-  IconEye,
-  IconGrid,
-  IconHardHat,
-  IconRadio,
-} from '../icons';
+import { IconAlertTriangle, IconEye, IconGrid, IconHardHat, IconRadio } from '../icons';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -365,15 +358,15 @@ function CompactTaskNavBody({
   });
 
   const taskTabBase =
-    'group flex min-h-11 min-w-0 items-start gap-2.5 px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-slate-900 cursor-pointer';
-  const taskTabActive = `${taskTabBase} border-l-2 border-l-slate-900 bg-slate-50/95 text-slate-950 sm:border-l-0 sm:border-b-2 sm:border-b-slate-900`;
+    'group flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 px-1.5 py-2 text-center transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-slate-900 cursor-pointer sm:flex-row sm:items-start sm:justify-start sm:gap-2.5 sm:px-3 sm:py-2 sm:text-left';
+  const taskTabActive = `${taskTabBase} border-b-2 border-b-slate-900 bg-slate-50/95 text-slate-950`;
   const taskTabIdle = `${taskTabBase} bg-white text-slate-700 hover:bg-slate-50/70 hover:text-slate-950`;
   const gridColsClass =
     visibleTabCount >= 3
-      ? 'sm:grid-cols-3'
+      ? 'min-[360px]:grid-cols-3'
       : visibleTabCount === 2
-        ? 'sm:grid-cols-2'
-        : 'sm:grid-cols-1';
+        ? 'min-[360px]:grid-cols-2'
+        : 'grid-cols-1';
 
   const triggerTask = (task: CameraWorkspaceTask, trigger: HTMLButtonElement) => {
     if (onSelectTask) {
@@ -407,7 +400,7 @@ function CompactTaskNavBody({
           aria-label={t('cameraSetup.workspaceTabsLabel')}
           data-testid="camera-setup-task-tabs"
           data-tour-anchor="camera-setup-regions"
-          className={`grid w-full min-w-0 grid-cols-1 divide-y divide-slate-200/80 overflow-hidden rounded-lg border border-slate-200 bg-white sm:divide-x sm:divide-y-0 ${gridColsClass}`}
+          className={`grid w-full min-w-0 grid-cols-1 divide-y divide-slate-200/80 overflow-hidden rounded-lg border border-slate-200 bg-white min-[360px]:divide-x min-[360px]:divide-y-0 ${gridColsClass}`}
         >
           {hasSourceTask && (
             <button
@@ -421,26 +414,28 @@ function CompactTaskNavBody({
               onClick={(event) => triggerTask('source', event.currentTarget)}
             >
               <IconRadio
-                className={`mt-0.5 h-4 w-4 shrink-0 ${
+                className={`h-4 w-4 shrink-0 sm:mt-0.5 ${
                   activeTask === 'source' ? 'text-slate-900' : 'text-slate-400'
                 }`}
               />
-              <span className="min-w-0 flex-1 space-y-0.5">
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-semibold leading-snug">
-                  <span>{t('cameraSetup.tabSource')}</span>
+              <span className="min-w-0 w-full sm:flex-1 space-y-0.5">
+                <span className="flex flex-wrap items-center justify-center gap-x-1 gap-y-0.5 text-[11px] font-semibold leading-tight sm:justify-start sm:gap-x-1.5 sm:text-[13px] sm:leading-snug">
+                  <span className="break-words">{t('cameraSetup.tabSource')}</span>
                   {guidance?.attentionTask === 'source' && (
-                    <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-900">
+                    <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-900">
                       <span
                         aria-hidden="true"
                         className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
                       />
-                      {t('cameraSetup.navTabAttention')}
+                      <span className="sr-only sm:not-sr-only">
+                        {t('cameraSetup.navTabAttention')}
+                      </span>
                     </span>
                   )}
                 </span>
                 <span
                   id={`${taskId}-source`}
-                  className="block text-xs font-normal leading-snug text-slate-500"
+                  className="sr-only sm:not-sr-only sm:block text-[11px] font-normal leading-snug text-slate-500"
                 >
                   {t('cameraSetup.sourceHelp')}
                 </span>
@@ -461,35 +456,37 @@ function CompactTaskNavBody({
               onClick={(event) => triggerTask('regions', event.currentTarget)}
             >
               <IconGrid
-                className={`mt-0.5 h-4 w-4 shrink-0 ${
+                className={`h-4 w-4 shrink-0 sm:mt-0.5 ${
                   activeTask === 'regions' ? 'text-slate-900' : 'text-slate-400'
                 }`}
               />
-              <span className="min-w-0 flex-1 space-y-0.5">
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-semibold leading-snug">
-                  <span>{t('cameraSetup.tabRegions')}</span>
+              <span className="min-w-0 w-full sm:flex-1 space-y-0.5">
+                <span className="flex flex-wrap items-center justify-center gap-x-1 gap-y-0.5 text-[11px] font-semibold leading-tight sm:justify-start sm:gap-x-1.5 sm:text-[13px] sm:leading-snug">
+                  <span className="break-words">{t('cameraSetup.tabRegions')}</span>
                   {regionDraft?.dirty || regionDraft?.saving ? (
                     <span
                       role="status"
-                      className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-950"
+                      className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-950"
                     >
                       {t(regionDraft.saving ? 'cameraSetup.taskSaving' : 'cameraSetup.taskUnsaved')}
                     </span>
                   ) : (
                     guidance?.attentionTask === 'regions' && (
-                      <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-900">
+                      <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-900">
                         <span
                           aria-hidden="true"
                           className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
                         />
-                        {t('cameraSetup.navTabAttention')}
+                        <span className="sr-only sm:not-sr-only">
+                          {t('cameraSetup.navTabAttention')}
+                        </span>
                       </span>
                     )
                   )}
                 </span>
                 <span
                   id={`${taskId}-regions`}
-                  className="block text-xs font-normal leading-snug text-slate-500"
+                  className="sr-only sm:not-sr-only sm:block text-[11px] font-normal leading-snug text-slate-500"
                 >
                   {t('cameraSetup.regionHelp')}
                 </span>
@@ -510,34 +507,36 @@ function CompactTaskNavBody({
               onClick={(event) => triggerTask('ppe', event.currentTarget)}
             >
               <IconHardHat
-                className={`mt-0.5 h-4 w-4 shrink-0 ${
+                className={`h-4 w-4 shrink-0 sm:mt-0.5 ${
                   activeTask === 'ppe' ? 'text-slate-900' : 'text-slate-400'
                 }`}
               />
-              <span className="min-w-0 flex-1 space-y-0.5">
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-semibold leading-snug">
-                  <span>{t('cameraSetup.tabPpe')}</span>
+              <span className="min-w-0 w-full sm:flex-1 space-y-0.5">
+                <span className="flex flex-wrap items-center justify-center gap-x-1 gap-y-0.5 text-[11px] font-semibold leading-tight sm:justify-start sm:gap-x-1.5 sm:text-[13px] sm:leading-snug">
+                  <span className="break-words">{t('cameraSetup.tabPpe')}</span>
                   {(ppeDraft?.dirty || ppeDraft?.saving) && (
                     <span
                       role="status"
-                      className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-950"
+                      className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-950"
                     >
                       {t(ppeDraft.saving ? 'cameraSetup.taskSaving' : 'cameraSetup.taskUnsaved')}
                     </span>
                   )}
                   {guidance?.attentionTask === 'ppe' && !ppeDraft?.dirty && !ppeDraft?.saving && (
-                    <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-900">
+                    <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-900">
                       <span
                         aria-hidden="true"
                         className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
                       />
-                      {t('cameraSetup.navTabAttention')}
+                      <span className="sr-only sm:not-sr-only">
+                        {t('cameraSetup.navTabAttention')}
+                      </span>
                     </span>
                   )}
                 </span>
                 <span
                   id={`${taskId}-ppe`}
-                  className="block text-xs font-normal leading-snug text-slate-500"
+                  className="sr-only sm:not-sr-only sm:block text-[11px] font-normal leading-snug text-slate-500"
                 >
                   {t('cameraSetup.ppeHelp')}
                 </span>
@@ -552,13 +551,20 @@ function CompactTaskNavBody({
           data-nav-state={guidance.state}
           data-draft-resume-task={guidance.draftResumeTask}
           className={`flex flex-col gap-2 rounded-lg px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
-            guidance.state === 'blocked'
-              ? 'bg-amber-50/75 text-amber-950 ring-1 ring-inset ring-amber-200/80'
-              : 'bg-slate-50/90 text-slate-800 ring-1 ring-inset ring-slate-200/90'
+            guidance.draftResumeTask
+              ? 'bg-slate-900 text-white'
+              : guidance.state === 'blocked'
+                ? 'bg-amber-50/75 text-amber-950 ring-1 ring-inset ring-amber-200/80'
+                : 'bg-slate-50/90 text-slate-800 ring-1 ring-inset ring-slate-200/90'
           }`}
         >
           <div className="flex min-w-0 items-start gap-2">
-            {guidance.state === 'blocked' ? (
+            {guidance.draftResumeTask ? (
+              <span
+                aria-hidden="true"
+                className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-amber-400"
+              />
+            ) : guidance.state === 'blocked' ? (
               <IconAlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
             ) : (
               <span
@@ -566,7 +572,7 @@ function CompactTaskNavBody({
                 className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-900"
               />
             )}
-            <p className="min-w-0 leading-relaxed font-medium [overflow-wrap:anywhere]">
+            <p className="min-w-0 leading-snug font-medium [overflow-wrap:anywhere]">
               {t(guidance.messageKey, { code: selectedCamera.code })}
             </p>
           </div>
@@ -574,11 +580,14 @@ function CompactTaskNavBody({
             <button
               type="button"
               data-testid="camera-setup-nav-next-btn"
-              className="inline-flex min-h-11 w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:min-h-8 sm:w-auto"
+              className={
+                guidance.draftResumeTask
+                  ? 'inline-flex min-h-11 w-full shrink-0 cursor-pointer items-center justify-center rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:min-h-8 sm:w-auto'
+                  : 'inline-flex min-h-11 w-full shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:min-h-8 sm:w-auto'
+              }
               onClick={(event) => triggerTask(guidance.targetTask!, event.currentTarget)}
             >
               <span>{t(targetActionLabelKey)}</span>
-              <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
             </button>
           )}
         </div>
@@ -638,8 +647,12 @@ export function CameraSetupStageCards() {
   );
 }
 
-export function CameraSetupRowMetadata(props: { row: CameraResponse; isEnabled: boolean }) {
-  const { row, isEnabled } = props;
+export function CameraSetupRowMetadata(props: {
+  row: CameraResponse;
+  isEnabled: boolean;
+  showTechnicalDetails?: boolean;
+}) {
+  const { row, isEnabled, showTechnicalDetails = true } = props;
   const { t } = useTranslation(SAFETY_NAMESPACE);
   return (
     <div className="min-w-0 space-y-1 text-sm text-slate-600">
@@ -647,7 +660,7 @@ export function CameraSetupRowMetadata(props: { row: CameraResponse; isEnabled: 
         <div className="inline-flex items-center gap-1.5">
           <dt className="sr-only">{t('cameraSetup.statusLabel')}</dt>
           <dd
-            className={`inline-flex items-center gap-1.5 text-sm font-medium ${
+            className={`inline-flex items-center gap-1.5 text-xs font-medium ${
               isEnabled ? 'text-emerald-800' : 'text-slate-600'
             }`}
           >
@@ -689,22 +702,24 @@ export function CameraSetupRowMetadata(props: { row: CameraResponse; isEnabled: 
           </dd>
         </div>
       </dl>
-      <details className="min-w-0 text-[11px] text-slate-500">
-        <summary className="inline-flex min-h-6 cursor-pointer select-none items-center gap-1 rounded-md py-0.5 text-[11px] font-medium text-slate-500 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
-          <span>{t('cameraSetup.technicalSourceDetails')}</span>
-        </summary>
-        <dl className="mt-1 min-w-0">
-          <div
-            data-testid="camera-row-source-id"
-            className="min-w-0 max-w-full inline-flex items-center gap-1.5 text-xs text-slate-600"
-          >
-            <dt>{t('cameraSetup.field.externalId')}:</dt>
-            <dd className="min-w-0 max-w-full break-all font-mono font-semibold text-slate-800">
-              {row.externalId}
-            </dd>
-          </div>
-        </dl>
-      </details>
+      {showTechnicalDetails && (
+        <details className="min-w-0 text-[11px] text-slate-500">
+          <summary className="inline-flex min-h-6 cursor-pointer select-none items-center gap-1 rounded-md py-0.5 text-[11px] font-medium text-slate-500 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
+            <span>{t('cameraSetup.technicalSourceDetails')}</span>
+          </summary>
+          <dl className="mt-1 min-w-0">
+            <div
+              data-testid="camera-row-source-id"
+              className="min-w-0 max-w-full inline-flex items-center gap-1.5 text-xs text-slate-600"
+            >
+              <dt>{t('cameraSetup.field.externalId')}:</dt>
+              <dd className="min-w-0 max-w-full break-all font-mono font-semibold text-slate-800">
+                {row.externalId}
+              </dd>
+            </div>
+          </dl>
+        </details>
+      )}
     </div>
   );
 }
@@ -721,25 +736,33 @@ function LiveMonitoringStrip({
   compact: boolean;
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
+  const buttonGroupClass =
+    'inline-flex shrink-0 items-stretch divide-x divide-slate-200 overflow-hidden rounded-lg border border-slate-300 bg-white';
   const monitorLinkClass =
-    'inline-flex min-h-11 sm:min-h-8 max-w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 transition-colors hover:border-slate-400 hover:bg-slate-100/80 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 whitespace-normal text-center';
+    'inline-flex min-h-11 sm:min-h-8 max-w-full items-center justify-center px-3 py-1.5 text-xs font-semibold text-slate-900 transition-colors hover:bg-slate-100/80 hover:text-slate-950 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-slate-900 whitespace-normal text-center';
 
   return (
     <div
       data-testid="camera-setup-live-monitoring"
       className={
         compact
-          ? 'flex min-w-0 flex-col gap-2.5 bg-slate-50/70 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4'
-          : 'flex min-w-0 flex-col gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3'
+          ? 'flex min-w-0 flex-wrap items-center justify-between gap-2 bg-slate-50/60 px-3 py-2 sm:flex-nowrap sm:gap-3 sm:px-3.5'
+          : 'flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3'
       }
     >
-      <div className="flex min-w-0 items-start gap-2.5">
-        <IconEye className="mt-0.5 h-4 w-4 shrink-0 text-slate-700" />
+      <div className="flex min-w-0 items-center gap-2 sm:items-start">
+        <IconEye className="h-4 w-4 shrink-0 text-slate-600 sm:mt-0.5" />
         <div className="min-w-0 space-y-0.5">
           <p className="text-xs font-semibold text-slate-950">
             {t('cameraSetup.liveMonitoringTitle')}
           </p>
-          <p className="min-w-0 break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-slate-600">
+          <p
+            className={
+              compact
+                ? 'sr-only sm:not-sr-only sm:block min-w-0 break-words [overflow-wrap:anywhere] text-xs leading-snug text-slate-600'
+                : 'min-w-0 break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-slate-600'
+            }
+          >
             {t('cameraSetup.liveMonitoringHint')}
           </p>
         </div>
@@ -749,29 +772,23 @@ function LiveMonitoringStrip({
         <nav
           aria-label={t('cameraSetup.monitor')}
           data-testid="selected-camera-monitor-nav"
-          className="flex shrink-0 flex-wrap items-center gap-1.5"
+          className={buttonGroupClass}
         >
           <Link className={monitorLinkClass} to={`/ppe?${monitorQuery}`}>
             <span>{t('cameraSetup.monitorPpe')}</span>
-            <IconArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
           </Link>
           <Link className={monitorLinkClass} to={`/zones?${monitorQuery}`}>
             <span>{t('cameraSetup.monitorZones')}</span>
-            <IconArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
           </Link>
         </nav>
       ) : (
-        <nav
-          aria-label={t('cameraSetup.monitor')}
-          className="flex shrink-0 flex-wrap items-center gap-1.5"
-        >
+        <nav aria-label={t('cameraSetup.monitor')} className={buttonGroupClass}>
           <Link
             data-testid="selected-camera-monitor-ppe"
             className={monitorLinkClass}
             to={`/ppe?${monitorQuery}`}
           >
             <span>{t('cameraSetup.openSelectedMonitorPpe', { code: selectedCamera.code })}</span>
-            <IconArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
           </Link>
           <Link
             data-testid="selected-camera-monitor-zones"
@@ -779,7 +796,6 @@ function LiveMonitoringStrip({
             to={`/zones?${monitorQuery}`}
           >
             <span>{t('cameraSetup.openSelectedMonitorZones', { code: selectedCamera.code })}</span>
-            <IconArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
           </Link>
         </nav>
       )}
@@ -868,16 +884,16 @@ export function CameraSetupContextBar({
             data-tour-anchor="camera-setup-save"
             className="min-w-0 divide-y divide-slate-200/80 rounded-xl border border-slate-200 bg-white"
           >
-            <div className="space-y-2 px-3 py-2.5 sm:px-4 sm:py-3">
+            <div className="space-y-1.5 px-3 py-2 sm:px-3.5 sm:py-2.5">
               {rows.length > 1 && onSelectCamera && (
-                <div className="flex min-w-0 flex-col gap-1 border-b border-slate-100 pb-2 sm:flex-row sm:items-center sm:gap-2 lg:hidden">
+                <div className="flex min-w-0 items-center gap-2 border-b border-slate-100 pb-1.5 lg:hidden">
                   <label
                     htmlFor="camera-setup-quick-select"
                     className="shrink-0 text-xs font-semibold text-slate-700"
                   >
                     {t('cameraSetup.chooseCamera')}
                   </label>
-                  <div className="min-w-0 w-full max-w-full flex-1 overflow-hidden">
+                  <div className="min-w-0 flex-1 overflow-hidden">
                     <SmartNativeSelect
                       id="camera-setup-quick-select"
                       data-testid="camera-setup-quick-select"
@@ -885,7 +901,7 @@ export function CameraSetupContextBar({
                       disabled={isDraftSaving}
                       value={selectedCamera.id}
                       onChange={(event) => onSelectCamera(event.target.value, event.currentTarget)}
-                      className="min-h-11 sm:min-h-9 h-auto w-full min-w-0 max-w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 hover:border-slate-300 focus-visible:border-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+                      className="min-h-9 h-auto w-full min-w-0 max-w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 hover:border-slate-300 focus-visible:border-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                     >
                       {rows.map((row) => (
                         <option key={row.id} value={row.id}>
@@ -1047,7 +1063,7 @@ export function CameraSetupContextBar({
             )}
 
             {!isSelectedGate && (
-              <div className="px-3 py-2.5 sm:px-4">
+              <div className="px-3 py-2 sm:px-3.5">
                 {statusContext ? (
                   <CompactTaskNavWithStatus
                     statusContext={statusContext}
@@ -1082,12 +1098,12 @@ export function CameraSetupContextBar({
             )}
 
             {!isSelectedGate && (
-              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 bg-slate-50/50 px-3 py-1.5 text-xs text-slate-600 sm:px-4">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-xs text-slate-600 sm:px-3.5">
                 <details
                   data-testid="camera-setup-diagnostics-disclosure"
                   className="group relative min-w-0"
                 >
-                  <summary className="inline-flex min-h-9 sm:min-h-7 cursor-pointer list-none items-center gap-1 rounded-md py-0.5 font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
+                  <summary className="inline-flex min-h-8 sm:min-h-7 cursor-pointer list-none items-center gap-1 rounded-md py-0.5 font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
                     <span>{t('cameraSetup.diagnosticsDisclosure')}</span>
                     <span
                       aria-hidden="true"
@@ -1098,7 +1114,16 @@ export function CameraSetupContextBar({
                   </summary>
                   <div className="mt-2 min-w-0 space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-600 shadow-lg lg:absolute lg:left-0 lg:z-20 lg:w-[26rem]">
                     {diagnosticsSlot}
-                    <div className="space-y-1 border-t border-slate-200/80 pt-2">
+                    <div className="space-y-1.5 border-t border-slate-200/80 pt-2">
+                      <span
+                        data-testid="selected-camera-source-id"
+                        className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-slate-50 px-2 py-1 font-mono text-xs font-medium text-slate-700 break-all"
+                      >
+                        <span>{t('cameraSetup.field.externalId')}:</span>
+                        <span className="font-semibold text-slate-900">
+                          {selectedCamera.externalId}
+                        </span>
+                      </span>
                       {siteBadge && rows.length > 0 && (
                         <p className="font-medium text-slate-700">
                           {siteBadge} ·{' '}
@@ -1132,23 +1157,6 @@ export function CameraSetupContextBar({
                         </p>
                       )}
                     </div>
-                  </div>
-                </details>
-
-                <details className="min-w-0">
-                  <summary className="inline-flex min-h-9 sm:min-h-7 cursor-pointer select-none items-center gap-1 rounded-md px-1 py-0.5 font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
-                    <span>{t('cameraSetup.technicalSourceDetails')}</span>
-                  </summary>
-                  <div className="mt-1 pb-1">
-                    <span
-                      data-testid="selected-camera-source-id"
-                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs font-medium text-slate-700 break-all"
-                    >
-                      <span>{t('cameraSetup.field.externalId')}:</span>
-                      <span className="font-semibold text-slate-900">
-                        {selectedCamera.externalId}
-                      </span>
-                    </span>
                   </div>
                 </details>
               </div>

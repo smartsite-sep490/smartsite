@@ -662,6 +662,7 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
 
     const monitorNav = within(liveStrip).getByRole('navigation', { name: /Open monitoring/i });
     expect(monitorNav.getAttribute('data-testid')).toBe('selected-camera-monitor-nav');
+    expect(monitorNav.querySelector('svg')).toBeNull();
     const ppeLink = within(monitorNav).getByRole('link', { name: /PPE monitoring/i });
     const zoneLink = within(monitorNav).getByRole('link', { name: /Zone monitoring/i });
     expect(ppeLink.getAttribute('href')).toBe(

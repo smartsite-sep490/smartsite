@@ -277,8 +277,8 @@ describe('CameraSetupView parent workspace integration', () => {
       within(workflowGroup).getByRole('button', { name: 'Configure PPE by Zone' }),
     ).toBeTruthy();
     expect(within(workflowGroup).getByRole('button', { name: 'Register camera' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Regions' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Manage North Gate Camera' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit observation regions (CAM-01)' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit camera settings (CAM-01)' })).toBeTruthy();
     const monitoringNav = screen.getByRole('navigation', { name: 'Open monitoring' });
     expect(
       within(monitoringNav)
@@ -362,7 +362,7 @@ describe('CameraSetupView parent workspace integration', () => {
       expect(screen.getByText('North Gate Camera')).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Regions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit observation regions (CAM-01)' }));
 
     const regionCameraSelect = await screen.findByLabelText(/camera/i, {
       selector: 'select#select-camera-link',
@@ -441,7 +441,7 @@ describe('CameraSetupView parent workspace integration', () => {
       expect(screen.getByText('North Gate v2')).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Manage North Gate v2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit camera settings (CAM-01)' }));
 
     const dialog = await screen.findByRole('dialog');
     const nameInput = within(dialog).getByLabelText(/Camera name/i);
@@ -529,7 +529,7 @@ describe('CameraSetupView parent workspace integration', () => {
       ).toBe('LOADED');
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Manage North Gate v2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit camera settings (CAM-01)' }));
 
     const dialog = await screen.findByRole('dialog');
     const nameInput = within(dialog).getByLabelText(/Camera name/i);

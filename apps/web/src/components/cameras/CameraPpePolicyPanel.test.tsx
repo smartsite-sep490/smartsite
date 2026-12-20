@@ -1536,4 +1536,187 @@ describe('CameraPpePolicyPanel save error focus and keyboard accessibility', () 
       updateCameraPpePolicy.mock.calls[0]?.[3].commandId,
     );
   });
+
+  it('recovers cleanly to Camera default when retrying after a 404 deleted region (F1, EN/VI)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const setupKey = ['camera-ppe-f1-deleted-region'];
+    const DELETED_REGION_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd9';
+    let regionExists = true;
+    const listRegions = vi.fn().mockImplementation(async () => ({
+      items: regionExists
+        ? [
+            {
+              id: DELETED_REGION_ID,
+              cameraId: FOCUS_CAMERA_ID,
+              zoneId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
+              polygon: {
+                coordinates: [
+                  [0.1, 0.1],
+                  [0.4, 0.1],
+                  [0.4, 0.4],
+                ],
+              },
+              coordinateSpace: 'NORMALIZED_0_1' as const,
+              version: 1,
+              isActive: true,
+              createdAt: '2026-11-01T00:00:00.000Z',
+            },
+          ]
+        : [],
+      total: regionExists ? 1 : 0,
+    }));
+    const readSavedPpePolicy = vi
+      .fn()
+      .mockImplementation(
+        async (_tok: string, _site: string, _cam: string, regionId: string | null) => {
+          if (regionId === DELETED_REGION_ID && !regionExists) {
+            throw new ApiError('http', 'Region not found', 404);
+          }
+          return {
+            cameraId: FOCUS_CAMERA_ID,
+            regionId,
+            configurationVersion: 5,
+            savedRevision: 5,
+            policy: regionId
+              ? { mode: 'INHERIT' as const }
+              : { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+          };
+        },
+      );
+    const updateRegionPpePolicy = vi.fn().mockImplementation(async () => {
+      regionExists = false;
+      throw new ApiError('http', 'Region not found', 404);
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CameraPpePolicyPanel
+          cameraId={FOCUS_CAMERA_ID}
+          canWrite
+          defaultOpen
+          context={{
+            client: {
+              listRegions,
+              readSavedPpePolicy,
+              initializePpePolicy: vi.fn(),
+              updateCameraPpePolicy: vi.fn(),
+              updateRegionPpePolicy,
+              activateRegionWithPpePolicy: vi.fn(),
+            },
+            token: 'test-token',
+            siteId: FOCUS_SITE_ID,
+            setupKey,
+            onUnauthorized: vi.fn(),
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    const scopeSelect = (await screen.findByLabelText('Policy scope')) as HTMLSelectElement;
+    fireEvent.change(scopeSelect, { target: { value: DELETED_REGION_ID } });
+    fireEvent.change(await screen.findByLabelText('Policy mode'), {
+      target: { value: 'EXPLICIT' },
+    });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Safety vest' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save PPE policy' }));
+
+    const denial = await screen.findByTestId('camera-ppe-denial-error');
+    fireEvent.click(within(denial).getByRole('button', { name: 'Retry' }));
+
+    // Must settle back to Camera default with an accessible fallback notice and never deadlock on loading
+    const notice = await screen.findByTestId('camera-ppe-deleted-region-notice');
+    expect(notice.textContent).toMatch(/removed from this camera/i);
+    expect(screen.getByTestId('camera-ppe-saved-overview')).toBeTruthy();
+    expect(screen.queryByTestId('camera-ppe-denial-error')).toBeNull();
+    expect((screen.getByLabelText('Policy scope') as HTMLSelectElement).value).toBe('');
+
+    await i18n.changeLanguage('vi');
+    expect(screen.getByTestId('camera-ppe-deleted-region-notice').textContent).toMatch(
+      /không còn trên camera này/i,
+    );
+    await i18n.changeLanguage('en');
+  });
+
+  it('distinguishes camera config applied vs unconfigured PPE policy and omits redundant empty overview card when embedded in tab (EN/VI)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const nowIso = new Date().toISOString();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CameraPpePolicyPanel
+          cameraId={FOCUS_CAMERA_ID}
+          canWrite
+          defaultOpen
+          embeddedInTab
+          camera={{
+            id: FOCUS_CAMERA_ID,
+            siteId: FOCUS_SITE_ID,
+            code: 'CAM-03',
+            name: 'Fresh Yard Camera',
+            externalId: 'cam-fresh-03',
+            status: 'ACTIVE',
+            type: 'ZONE',
+            gateId: null,
+            configurationVersion: 2,
+            createdAt: '2026-11-01T00:00:00.000Z',
+          }}
+          statusContext={{
+            setupKey: ['camera-ppe-applied-missing-policy'],
+            token: 'test-token',
+            siteId: FOCUS_SITE_ID,
+            enabled: true,
+            onUnauthorized: vi.fn(),
+            client: {
+              getCameraApplicationStatus: vi.fn().mockResolvedValue({
+                siteId: FOCUS_SITE_ID,
+                cameraId: FOCUS_CAMERA_ID,
+                desiredRevision: 2,
+                reportedRevision: 2,
+                applicationState: 'LOADED',
+                viewValidity: 'UNCONFIRMED',
+                reasonCode: null,
+                lastReceiptAt: nowIso,
+                observedAt: nowIso,
+              }),
+            },
+          }}
+          context={{
+            client: {
+              listRegions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+              readSavedPpePolicy: vi.fn().mockResolvedValue({
+                cameraId: FOCUS_CAMERA_ID,
+                regionId: null,
+                configurationVersion: 2,
+                savedRevision: null,
+                policy: null,
+              }),
+              initializePpePolicy: vi.fn(),
+              updateCameraPpePolicy: vi.fn(),
+              updateRegionPpePolicy: vi.fn(),
+              activateRegionWithPpePolicy: vi.fn(),
+            },
+            token: 'test-token',
+            siteId: FOCUS_SITE_ID,
+            setupKey: ['camera-ppe-applied-missing-policy'],
+            onUnauthorized: vi.fn(),
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    const syncBanner = await screen.findByTestId('camera-ppe-sync-status');
+    expect(syncBanner.getAttribute('data-ppe-policy-state')).toBe('missing');
+    expect(syncBanner.textContent).toMatch(/PPE policy not configured yet/i);
+    expect(syncBanner.textContent).not.toMatch(/Applied by worker/i);
+
+    // Embedded in tab with 0 regions and uninitialized policy omits redundant empty overview card
+    expect(screen.queryByTestId('camera-ppe-saved-overview')).toBeNull();
+    expect(screen.getByTestId('camera-ppe-editor-pane')).toBeTruthy();
+
+    await i18n.changeLanguage('vi');
+    expect(screen.getByTestId('camera-ppe-sync-status').textContent).toMatch(
+      /Chưa cấu hình chính sách PPE/i,
+    );
+    await i18n.changeLanguage('en');
+  });
 });

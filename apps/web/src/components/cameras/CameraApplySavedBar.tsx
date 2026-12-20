@@ -122,6 +122,7 @@ export interface CameraApplySavedBarProps {
   controller?: CameraSourceResumeController;
   alwaysShowWhenSupported?: boolean;
   suppressHostUnavailableNotice?: boolean;
+  suppressNavDuplicates?: boolean;
   onOpenRegions?: (trigger: HTMLButtonElement) => void;
   onOpenPpe?: (trigger: HTMLButtonElement) => void;
   onOpenSource?: (trigger: HTMLButtonElement) => void;
@@ -193,6 +194,7 @@ function CameraApplySavedBarView({
   controller,
   alwaysShowWhenSupported = false,
   suppressHostUnavailableNotice = false,
+  suppressNavDuplicates = false,
   onOpenRegions,
   onOpenPpe,
   onOpenSource,
@@ -329,6 +331,9 @@ function CameraApplySavedBarView({
       return null;
     }
     if (!alwaysShowWhenSupported && isAppliedCurrent && !isBrowserStopping) {
+      return null;
+    }
+    if (suppressNavDuplicates && (needsViewRecovery || needsSetup) && !isBrowserStopping) {
       return null;
     }
 
@@ -550,6 +555,15 @@ function CameraApplySavedBarView({
   }
 
   if (!alwaysShowWhenSupported && isAppliedCurrent && !resuming.isSuccess) {
+    return null;
+  }
+  if (
+    suppressNavDuplicates &&
+    (needsViewRecovery || needsSetup) &&
+    !resumeKnownConflict &&
+    !resuming.isPending &&
+    !resuming.isError
+  ) {
     return null;
   }
 

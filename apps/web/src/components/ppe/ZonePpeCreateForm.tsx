@@ -15,6 +15,7 @@ const NON_SELECTABLE_ZONE_PPE_CATALOG = PPE_FAMILY_CATALOG.filter(
 
 export interface ZonePpeCreateFormProps {
   canManageZones: boolean;
+  disabled?: boolean;
   zoneCode: string;
   zoneName: string;
   selectedPpe: CanonicalPpeItem[];
@@ -38,6 +39,7 @@ export interface ZonePpeCreateFormProps {
 
 export function ZonePpeCreateForm({
   canManageZones,
+  disabled = false,
   zoneCode,
   zoneName,
   selectedPpe,
@@ -68,6 +70,7 @@ export function ZonePpeCreateForm({
       </div>
     );
   }
+  const formDisabled = isCreatingZone || disabled;
 
   return (
     <>
@@ -106,7 +109,7 @@ export function ZonePpeCreateForm({
               value={zoneCode}
               onChange={(e) => onZoneCodeChange(e.target.value)}
               placeholder={t('zoneSetup.field.codePlaceholder')}
-              disabled={isCreatingZone}
+              disabled={formDisabled}
               aria-invalid={Boolean(codeError)}
               aria-describedby={codeError ? 'zone-code-error' : undefined}
               className="w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-800 outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 disabled:bg-slate-50 disabled:text-slate-400"
@@ -135,7 +138,7 @@ export function ZonePpeCreateForm({
               value={zoneName}
               onChange={(e) => onZoneNameChange(e.target.value)}
               placeholder={t('zoneSetup.field.namePlaceholder')}
-              disabled={isCreatingZone}
+              disabled={formDisabled}
               aria-invalid={Boolean(nameError)}
               aria-describedby={nameError ? 'zone-name-error' : undefined}
               className="w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-800 outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 disabled:bg-slate-50 disabled:text-slate-400"
@@ -173,7 +176,7 @@ export function ZonePpeCreateForm({
                     type="checkbox"
                     checked={selectedPpe.includes(entry.item)}
                     onChange={() => onTogglePpe(entry.item)}
-                    disabled={isCreatingZone}
+                    disabled={formDisabled}
                     className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
                   />
                   <span className="text-xs font-medium text-slate-800">
@@ -258,14 +261,14 @@ export function ZonePpeCreateForm({
           <button
             type="button"
             onClick={onClearCreateForm}
-            disabled={saving}
+            disabled={saving || disabled}
             className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
           >
             {t('zoneSetup.action.clearForm')}
           </button>
           <button
             type="submit"
-            disabled={isCreatingZone}
+            disabled={formDisabled}
             className="rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5 shadow-xs"
           >
             {isCreatingZone ? (

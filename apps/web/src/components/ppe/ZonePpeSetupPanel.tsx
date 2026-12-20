@@ -124,6 +124,7 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
       {showZoneSection && (
         <ZonePpeCreateForm
           canManageZones={canManageZones}
+          disabled={isAuthRevoked}
           zoneCode={zoneCode}
           zoneName={zoneName}
           selectedPpe={selectedPpe}

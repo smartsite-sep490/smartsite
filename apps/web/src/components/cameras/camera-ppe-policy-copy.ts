@@ -65,6 +65,8 @@ const en = {
   failed403: 'You do not have permission to modify PPE policies for this Site.',
   failed404:
     'Target camera or observation region was not found. Refresh the catalog and try again.',
+  deletedRegionFallback:
+    'The previously selected observation region was removed from this camera. Switched back to Camera default.',
   failed409:
     'Could not save: the configuration changed or the camera view needs confirmation. Check the reference image and latest policy, then try again. Your draft is preserved.',
   failed429:
@@ -168,6 +170,7 @@ const en = {
   syncSavedVersion: 'Saved config: v{{version}}',
   syncSavedUnknown: 'Saved config: unavailable',
   syncApplied: 'Applied by worker (ACK v{{reported}})',
+  syncAppliedMissingPpe: 'Camera config v{{reported}} applied · PPE policy not configured yet',
   syncNotYetApplied: 'Saved only · Not yet applied to this revision (worker ACK: {{reported}})',
   syncPending: 'Saved only · Applying / awaiting worker ACK (reported: {{reported}})',
   syncUnconfirmed: 'Saved only · Not confirmed by worker (no ACK yet)',
@@ -247,6 +250,8 @@ const vi: Record<keyof typeof en, string> = {
   failed403: 'Bạn không có quyền thay đổi chính sách PPE tại công trường này.',
   failed404:
     'Không tìm thấy camera hoặc vùng quan sát mục tiêu. Vui lòng làm mới danh mục và thử lại.',
+  deletedRegionFallback:
+    'Vùng quan sát đang chọn không còn trên camera này. Đã chuyển về mặc định camera.',
   failed409:
     'Chưa lưu được: cấu hình đã thay đổi hoặc góc nhìn camera cần xác nhận. Kiểm tra ảnh tham chiếu và chính sách mới nhất rồi thử lại. Bản nháp được giữ nguyên.',
   failed429:
@@ -349,6 +354,7 @@ const vi: Record<keyof typeof en, string> = {
   syncSavedVersion: 'Cấu hình đã lưu: v{{version}}',
   syncSavedUnknown: 'Cấu hình đã lưu: chưa có',
   syncApplied: 'Đã áp dụng (v{{reported}})',
+  syncAppliedMissingPpe: 'Camera đã áp dụng cấu hình v{{reported}} · Chưa cấu hình chính sách PPE',
   syncNotYetApplied: 'Mới lưu · Chưa áp dụng bản hiện tại (báo cáo: {{reported}})',
   syncPending: 'Mới lưu · Đang chờ áp dụng (đã báo: {{reported}})',
   syncUnconfirmed: 'Mới lưu · Chưa có xác nhận áp dụng',

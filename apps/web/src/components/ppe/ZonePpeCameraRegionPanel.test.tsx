@@ -326,3 +326,79 @@ it('preserves the drawn polygon and selected camera when background camera refre
     globalThis.Image = origImage;
   }
 });
+
+it('propagates unsaved CameraZonePolicyPanel create-Zone draft into draft guard and notifies onUnauthorized on accessSetup 401 (F4 / F5)', async () => {
+  const onDraftStateChange = vi.fn();
+  const onUnauthorized = vi.fn();
+  const restrictedZone: ZoneResponse = {
+    ...zone,
+    restrictionPolicy: 'AUTHORIZATION_REQUIRED',
+  };
+  const accessSetup = vi.fn().mockRejectedValue(new ApiError('http', 'Unauthorized', 401));
+  const client = {
+    listCameras: vi.fn().mockResolvedValue({
+      items: [
+        {
+          id: cameraId,
+          siteId,
+          code: 'CAM-01',
+          name: 'West Camera',
+          externalId: 'cam-west',
+          status: 'ACTIVE',
+          type: 'ZONE',
+          gateId: null,
+          configurationVersion: 2,
+          createdAt: zone.createdAt,
+        },
+      ],
+      total: 1,
+    }),
+    listRegions: vi.fn().mockResolvedValue({ items: [region], total: 1 }),
+    getCamera: vi.fn(),
+    getCameraConfigurationReference: vi.fn(),
+    readSavedPpePolicy: vi.fn().mockResolvedValue({
+      cameraId,
+      regionId: null,
+      configurationVersion: 2,
+      savedRevision: 2,
+      policy: { mode: 'EXPLICIT', requiredPpe: ['HARD_HAT'] },
+    }),
+    accessSetup,
+  } as unknown as SmartSiteManagementClient;
+
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ZonePpeCameraRegionPanel
+        embedded
+        apiUrl="http://localhost"
+        client={client}
+        token="token"
+        sessionScope="scope-f4-f5"
+        credentialId={1}
+        siteId={siteId}
+        initialCameraId={cameraId}
+        zones={[restrictedZone]}
+        onDraftStateChange={onDraftStateChange}
+        onUnauthorized={onUnauthorized}
+      />
+    </QueryClientProvider>,
+  );
+
+  // F5: 401 on accessSetup notifies onUnauthorized
+  await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
+
+  // F4: typing into Create Zone dialog emits dirty=true to parent draft guard
+  fireEvent.click(await screen.findByRole('button', { name: 'Create Zone' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.change(within(dialog).getByLabelText('Zone name'), {
+    target: { value: 'Unsaved Zone Draft' },
+  });
+  await waitFor(() =>
+    expect(onDraftStateChange).toHaveBeenLastCalledWith({
+      dirty: true,
+      saving: false,
+    }),
+  );
+});

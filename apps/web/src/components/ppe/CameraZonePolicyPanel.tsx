@@ -1,5 +1,5 @@
 import { Dialog } from '../ui/Dialog';
-import { useEffect, useId, useReducer, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type SmartSiteManagementClient, type ZoneResponse } from '@smartsite/api-client';
@@ -303,6 +303,8 @@ export function CameraZonePolicyPanel({
   zone,
   disabled,
   onSaved,
+  onDraftStateChange,
+  onUnauthorized,
 }: {
   client: SmartSiteManagementClient;
   token: string;
@@ -311,6 +313,8 @@ export function CameraZonePolicyPanel({
   zone: ZoneResponse | null;
   disabled: boolean;
   onSaved: (zone: ZoneResponse) => void;
+  onDraftStateChange?: (state: { dirty: boolean; saving: boolean }) => void;
+  onUnauthorized?: () => void;
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const cache = useQueryClient();
@@ -341,6 +345,19 @@ export function CameraZonePolicyPanel({
   });
   const setupErrorStatus = readHttpErrorStatus(setup.error);
   const isAccessDenied = setup.isError && (setupErrorStatus === 401 || setupErrorStatus === 403);
+  const lastUnauthorizedErrorRef = useRef<unknown>(null);
+  useEffect(() => {
+    if (
+      setup.isError &&
+      setupErrorStatus === 401 &&
+      lastUnauthorizedErrorRef.current !== setup.error
+    ) {
+      lastUnauthorizedErrorRef.current = setup.error;
+      onUnauthorized?.();
+    } else if (!setup.isError) {
+      lastUnauthorizedErrorRef.current = null;
+    }
+  }, [setup.isError, setup.error, setupErrorStatus, onUnauthorized]);
   const workerLabel = createWorkerLabel(setup.data);
   const enrolled = setup.isError
     ? []
@@ -649,6 +666,20 @@ export function CameraZonePolicyPanel({
       onSaved(saved);
     },
   });
+  const hasZonePolicyDraft =
+    mode === 'create'
+      ? name.trim().length > 0 || policy !== 'NONE'
+      : mode === 'edit' && zone !== null
+        ? policy !== zone.restrictionPolicy
+        : false;
+  useLayoutEffect(() => {
+    onDraftStateChange?.({ dirty: hasZonePolicyDraft, saving: save.isPending });
+  }, [hasZonePolicyDraft, save.isPending, onDraftStateChange]);
+  useLayoutEffect(() => {
+    return () => {
+      onDraftStateChange?.({ dirty: false, saving: false });
+    };
+  }, [onDraftStateChange]);
   const busy = disabled || save.isPending;
   const canSave =
     !busy &&
@@ -1209,7 +1240,7 @@ export function CameraZonePolicyPanel({
   return (
     <section
       aria-label={t('cameraZonePolicy.title')}
-      className="rounded-xl border border-slate-200 bg-white"
+      className="rounded-lg border border-slate-200/90 bg-white"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5 sm:px-5">
         <div className="min-w-0 space-y-1">

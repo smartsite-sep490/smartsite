@@ -219,17 +219,17 @@ export function CameraSetupCatalog({
   );
   const siteHeadingLabel =
     siteCode && siteName ? `${siteCode} · ${siteName}` : (siteName ?? siteCode ?? '');
-  const primarySurface = 'min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-3 sm:p-4';
+  const primarySurface = 'min-w-0';
   const railInlineAction =
     'inline-flex min-h-7 items-center rounded-md px-1.5 py-0.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-200/70 hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer';
   return (
     <div>
       <section className={primarySurface} aria-label={t('cameraSetup.cameras')}>
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-slate-200 pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pb-2">
           <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <h2
               data-testid="camera-setup-site-heading"
-              className="text-sm font-bold tracking-tight text-slate-950"
+              className="truncate max-w-[14rem] sm:max-w-none text-sm font-bold tracking-tight text-slate-950"
             >
               {siteHeadingLabel
                 ? t('cameraSetup.siteHeading', { site: siteHeadingLabel })
@@ -263,7 +263,7 @@ export function CameraSetupCatalog({
         {canReadCameras && showMasterDetail && (
           <div
             data-testid="camera-setup-workspace-grid"
-            className="mt-3 grid grid-cols-1 items-start gap-4 lg:grid-cols-[14.5rem_minmax(0,1fr)] xl:grid-cols-[15rem_minmax(0,1fr)]"
+            className="mt-2 grid grid-cols-1 items-start gap-3.5 lg:grid-cols-[14.5rem_minmax(0,1fr)] xl:grid-cols-[15rem_minmax(0,1fr)]"
           >
             <div
               data-testid="camera-setup-source-rail"
@@ -342,17 +342,6 @@ export function CameraSetupCatalog({
                     const isSelectedCamera = selectedCamera?.id === row.id;
                     const nameId = `${catalogId}-camera-name-${row.id}`;
                     const hintId = `${catalogId}-inactive-hint-${row.id}`;
-                    const ppeMonitorId = `${catalogId}-camera-ppe-${row.id}`;
-                    const zonesMonitorId = `${catalogId}-camera-zones-${row.id}`;
-                    const canMonitorRow =
-                      !isGateCamera &&
-                      canOpenMonitoring &&
-                      isEnabled &&
-                      Boolean(siteId && row.siteId === siteId) &&
-                      !cameras.baseError;
-                    const monitorParams = canMonitorRow
-                      ? new URLSearchParams({ siteId: row.siteId, cameraId: row.id }).toString()
-                      : '';
                     const gateConfigHref = isGateCamera
                       ? buildGateConfigurationHref(siteId || row.siteId, row.gateId)
                       : '';
@@ -376,7 +365,7 @@ export function CameraSetupCatalog({
                               <button
                                 type="button"
                                 disabled={!isSelectedCamera && isDraftSaving}
-                                className="cursor-pointer rounded-md text-left underline decoration-slate-300 underline-offset-4 hover:decoration-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
+                                className="cursor-pointer rounded-md text-left hover:underline decoration-slate-400 underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
                                 onClick={(event) => setFocusedCameraId(row.id, event.currentTarget)}
                               >
                                 {row.name}
@@ -389,10 +378,10 @@ export function CameraSetupCatalog({
                                   (!isEnabled && isCatalogUnavailable)
                                 }
                                 aria-haspopup={!isEnabled ? 'dialog' : undefined}
-                                className="cursor-pointer rounded-md text-left underline decoration-slate-300 underline-offset-4 hover:decoration-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
+                                className="cursor-pointer rounded-md text-left hover:underline decoration-slate-400 underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
                                 onClick={(event) => {
                                   if (isEnabled) {
-                                    handleSelectTask('regions', event.currentTarget, row.id);
+                                    setFocusedCameraId(row.id, event.currentTarget);
                                     return;
                                   }
                                   setFocusedCameraId(row.id, event.currentTarget);
@@ -405,7 +394,11 @@ export function CameraSetupCatalog({
                               row.name
                             )}
                           </h3>
-                          <CameraSetupRowMetadata row={row} isEnabled={isEnabled} />
+                          <CameraSetupRowMetadata
+                            row={row}
+                            isEnabled={isEnabled}
+                            showTechnicalDetails={false}
+                          />
                           {isGateCamera ? (
                             <p className="text-xs leading-5 text-slate-500">
                               {t('cameraSetup.gateRowHint')}
@@ -419,8 +412,8 @@ export function CameraSetupCatalog({
                             )
                           )}
                         </div>
-                        {(canManageCameras || canMonitorRow || isGateCamera || rows.length > 1) && (
-                          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 pt-1">
+                        {(rows.length > 1 || isGateCamera || (!isEnabled && canManageCameras)) && (
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-0.5">
                             {rows.length > 1 && (
                               <button
                                 type="button"
@@ -446,71 +439,22 @@ export function CameraSetupCatalog({
                                 {t('cameraSetup.gateOpenConfigAction')}
                               </Link>
                             ) : (
-                              <>
-                                {canManageCameras && (
-                                  <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
-                                    {isEnabled && (
-                                      <button
-                                        type="button"
-                                        disabled={!isSelectedCamera && isDraftSaving}
-                                        className={`${railInlineAction} disabled:cursor-not-allowed disabled:opacity-50`}
-                                        aria-describedby={nameId}
-                                        onClick={(event) => {
-                                          handleSelectTask('regions', event.currentTarget, row.id);
-                                        }}
-                                      >
-                                        {t('cameraSetup.regionsAction')}
-                                      </button>
-                                    )}
-                                    {isEnabled && policyContext && (
-                                      <button
-                                        type="button"
-                                        disabled={!isSelectedCamera && isDraftSaving}
-                                        className={`${railInlineAction} disabled:cursor-not-allowed disabled:opacity-50`}
-                                        aria-describedby={nameId}
-                                        onClick={(event) => {
-                                          handleSelectTask('ppe', event.currentTarget, row.id);
-                                        }}
-                                      >
-                                        {t('cameraSetup.ppeAction')}
-                                      </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      disabled={isDraftSaving || isCatalogUnavailable}
-                                      className={`${railInlineAction} shrink-0 disabled:cursor-not-allowed disabled:opacity-50`}
-                                      aria-label={t('cameraSetup.manage', { name: row.name })}
-                                      aria-describedby={!isEnabled ? hintId : undefined}
-                                      onClick={(event) => {
-                                        setFocusedCameraId(row.id, event.currentTarget);
-                                        open('manage', row.id, event.currentTarget);
-                                      }}
-                                    >
-                                      {t('cameraSetup.manageAction')}
-                                    </button>
-                                  </div>
-                                )}
-                                {canMonitorRow && (
-                                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                                    <Link
-                                      id={ppeMonitorId}
-                                      aria-labelledby={`${ppeMonitorId} ${nameId}`}
-                                      className={`${railInlineAction} shrink-0`}
-                                      to={`/ppe?${monitorParams}`}
-                                    >
-                                      {t('cameraSetup.monitorPpe')}
-                                    </Link>
-                                    <Link
-                                      id={zonesMonitorId}
-                                      aria-labelledby={`${zonesMonitorId} ${nameId}`}
-                                      className={`${railInlineAction} shrink-0`}
-                                      to={`/zones?${monitorParams}`}
-                                    >
-                                      {t('cameraSetup.monitorZones')}
-                                    </Link>
-                                  </div>
-                                )}
-                              </>
+                              !isEnabled &&
+                              canManageCameras && (
+                                <button
+                                  type="button"
+                                  disabled={isDraftSaving || isCatalogUnavailable}
+                                  className={`${railInlineAction} shrink-0 disabled:cursor-not-allowed disabled:opacity-50`}
+                                  aria-label={t('cameraSetup.manage', { name: row.name })}
+                                  aria-describedby={hintId}
+                                  onClick={(event) => {
+                                    setFocusedCameraId(row.id, event.currentTarget);
+                                    open('manage', row.id, event.currentTarget);
+                                  }}
+                                >
+                                  {t('cameraSetup.manageAction')}
+                                </button>
+                              )
                             )}
                           </div>
                         )}

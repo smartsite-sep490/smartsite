@@ -174,7 +174,7 @@ describe('Camera Setup Queue 1 approved missing UI regressions', () => {
 
     await screen.findByRole('listitem', { name: CAM_101.name });
     expect(screen.getByTestId('selected-camera-source-id').textContent).toContain('rtsp-cam-101');
-    expect(screen.getAllByTestId('camera-row-source-id')[0]?.textContent).toContain('rtsp-cam-101');
+    expect(screen.queryByTestId('camera-row-source-id')).toBeNull();
 
     // Quick camera switcher changes selected camera
     const quickSelect = screen.getByTestId('camera-setup-quick-select') as HTMLSelectElement;

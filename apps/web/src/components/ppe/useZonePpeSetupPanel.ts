@@ -29,6 +29,7 @@ export function useZonePpeSetupPanel({
   canReadZones = false,
   section = 'all',
   onDraftStateChange,
+  onUnauthorized,
 }: ZonePpeSetupPanelInternalProps) {
   registerZonePpeSetupCopy();
   const { t: rawT } = useTranslation(SAFETY_NAMESPACE);
@@ -128,6 +129,30 @@ export function useZonePpeSetupPanel({
     return isAuthOrScopeError(zonesQuery.error);
   }, [zonesQuery.isError, zonesQuery.error]);
 
+  const zonesErrorStatus = useMemo(() => {
+    if (!zonesQuery.isError) return undefined;
+    const err = zonesQuery.error;
+    if (err instanceof ApiError) return err.status;
+    if (err && typeof err === 'object' && 'status' in err && typeof err.status === 'number') {
+      return err.status;
+    }
+    return undefined;
+  }, [zonesQuery.isError, zonesQuery.error]);
+
+  const lastUnauthorizedErrorRef = useRef<unknown>(null);
+  useEffect(() => {
+    if (
+      zonesQuery.isError &&
+      zonesErrorStatus === 401 &&
+      lastUnauthorizedErrorRef.current !== zonesQuery.error
+    ) {
+      lastUnauthorizedErrorRef.current = zonesQuery.error;
+      onUnauthorized?.();
+    } else if (!zonesQuery.isError) {
+      lastUnauthorizedErrorRef.current = null;
+    }
+  }, [zonesQuery.isError, zonesQuery.error, zonesErrorStatus, onUnauthorized]);
+
   const isTransientNextPageError = useMemo(() => {
     if (!zonesQuery.isError) return false;
     if (isAuthOrScopeError(zonesQuery.error)) return false;
@@ -181,7 +206,7 @@ export function useZonePpeSetupPanel({
       restrictionPolicy: 'NONE';
       requiredPpe: string[];
     }) => {
-      if (!canManageZones) {
+      if (!canManageZones || isAuthRevoked) {
         throw new ApiError('http', 'Forbidden', 403);
       }
       return client.createZone(token, siteId, payload);
@@ -216,7 +241,7 @@ export function useZonePpeSetupPanel({
 
   const renameZoneMutation = useMutation({
     mutationFn: async ({ zoneId, name }: { zoneId: string; name: string }) => {
-      if (!canManageZones) {
+      if (!canManageZones || isAuthRevoked) {
         throw new ApiError('http', 'Forbidden', 403);
       }
       return client.renameZone(token, siteId, zoneId, name);
@@ -284,7 +309,7 @@ export function useZonePpeSetupPanel({
   }, [canManageZones, editingZoneId, renameZoneMutation.isPending]);
 
   const togglePpe = (item: CanonicalPpeItem) => {
-    if (!canManageZones) return;
+    if (!canManageZones || isAuthRevoked) return;
     setSelectedPpe((prev) =>
       prev.includes(item) ? prev.filter((i) => i !== item) : [...prev, item],
     );
@@ -313,7 +338,7 @@ export function useZonePpeSetupPanel({
   };
 
   const handleStartRename = (zone: ZoneResponse) => {
-    if (!canManageZones || renameZoneMutation.isPending) return;
+    if (!canManageZones || isAuthRevoked || renameZoneMutation.isPending) return;
     setEditingZoneId(zone.id);
     setEditingZoneName(zone.name);
     setOriginalZoneName(zone.name);
@@ -332,7 +357,13 @@ export function useZonePpeSetupPanel({
   };
 
   const handleSaveRename = (zone: ZoneResponse) => {
-    if (!canManageZones || renameZoneMutation.isPending || isRenameSubmitting.current) return;
+    if (
+      !canManageZones ||
+      isAuthRevoked ||
+      renameZoneMutation.isPending ||
+      isRenameSubmitting.current
+    )
+      return;
 
     if (hasControlOrSurrogate(editingZoneName)) {
       setRenameValidationErrorKey('zoneSetup.rename.validation.controlChars');
@@ -365,7 +396,14 @@ export function useZonePpeSetupPanel({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canManageZones || createZoneMutation.isPending || isCreateSubmitting.current) return;
+    if (
+      !canManageZones ||
+      isAuthRevoked ||
+      createZoneMutation.isPending ||
+      isCreateSubmitting.current
+    ) {
+      return;
+    }
 
     setCodeErrorKey(null);
     setNameErrorKey(null);

@@ -184,19 +184,13 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
     expect(sourceRail).toBeTruthy();
     expect(detailPane).toBeTruthy();
 
-    // Technical Source IDs live inside closed <details> so human camera names lead
+    // Technical Source ID lives once inside the selected camera's closed Diagnostics <details>
+    // (never duplicated as separate disclosures on every camera rail row).
     const selectedSourceId = screen.getByTestId('selected-camera-source-id');
     const selectedDetails = selectedSourceId.closest('details');
     expect(selectedDetails).not.toBeNull();
     expect(selectedDetails?.open).toBe(false);
-
-    const rowSourceIds = screen.getAllByTestId('camera-row-source-id');
-    expect(rowSourceIds.length).toBe(2);
-    for (const rowSource of rowSourceIds) {
-      const rowDetails = rowSource.closest('details');
-      expect(rowDetails).not.toBeNull();
-      expect(rowDetails?.open).toBe(false);
-    }
+    expect(screen.queryByTestId('camera-row-source-id')).toBeNull();
 
     // Clicking Edit observation regions opens the reference/polygon workspace INLINE inside the primary stage (not a modal dialog)
     fireEvent.click(

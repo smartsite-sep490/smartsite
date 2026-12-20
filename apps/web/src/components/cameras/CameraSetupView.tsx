@@ -223,7 +223,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     state: PolicyDraftState;
   } | null>(null);
   const ppeDraftSiteId =
-    ppeDraftState && (ppeDraftState.state.dirty || ppeDraftState.state.saving)
+    ppeDraftState &&
+    (ppeDraftState.state.dirty || ppeDraftState.state.saving || ppeDraftState.state.hasError)
       ? ppeDraftState.scopeKey.slice(0, Math.max(0, ppeDraftState.scopeKey.indexOf(':'))) || null
       : null;
   const {
@@ -996,7 +997,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
   return (
     <div
       ref={workspaceRootRef}
-      className="mx-auto w-full min-w-0 max-w-[90rem] space-y-3 pb-8"
+      className="mx-auto w-full min-w-0 max-w-[90rem] space-y-2.5 pb-8"
       onClickCapture={(event) => {
         if (!editorDraft.dirty && !editorDraft.saving) {
           return;
@@ -1027,21 +1028,18 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
         setPendingInlineExit({ kind: 'navigate', to: href });
       }}
     >
-      <header
-        data-tour-anchor="camera-setup-scope"
-        className="rounded-xl border border-slate-200 bg-white px-3 py-2 sm:px-3.5"
-      >
-        <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2.5 lg:flex-1">
+      <header data-tour-anchor="camera-setup-scope" className="border-b border-slate-200/80 pb-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <h1 className="sr-only">{t('cameraSetup.title')}</h1>
-            <div className="flex min-w-0 w-full flex-col gap-1 sm:w-auto sm:min-w-[16rem] sm:flex-1 sm:max-w-md sm:flex-row sm:items-center sm:gap-2">
+            <div className="flex min-w-0 w-full items-center gap-2 sm:w-auto sm:min-w-[16rem] sm:flex-1 sm:max-w-md">
               <label
                 className="shrink-0 text-xs font-semibold text-slate-700"
                 htmlFor="camera-setup-site"
               >
                 {t('cameraSetup.site')}
               </label>
-              <div className="min-w-0 w-full max-w-full flex-1 overflow-hidden">
+              <div className="min-w-0 flex-1 overflow-hidden">
                 <SmartNativeSelect
                   id="camera-setup-site"
                   value={site?.id ?? ''}
@@ -1074,15 +1072,17 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
             </div>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 lg:shrink-0 [&_[data-testid=safety-task-tour-invitation]]:hidden sm:[&_[data-testid=safety-task-tour-invitation]]:flex">
-            <CameraSetupTour
-              userId={session.user.id}
-              tourScopeKey={`${tourScopeKey}:${catalogSelectedCamera?.id ?? 'none'}`}
-              isAuthorized={isTourAuthorized}
-              hasSiteScope={Boolean(site && !sites.isPending && !sites.baseError)}
-              canManageCameras={canManageCameras}
-              canAccessZones={canAccessTourZones}
-              selectedCamera={catalogSelectedCamera}
-            />
+            <span className="hidden sm:inline-flex">
+              <CameraSetupTour
+                userId={session.user.id}
+                tourScopeKey={`${tourScopeKey}:${catalogSelectedCamera?.id ?? 'none'}`}
+                isAuthorized={isTourAuthorized}
+                hasSiteScope={Boolean(site && !sites.isPending && !sites.baseError)}
+                canManageCameras={canManageCameras}
+                canAccessZones={canAccessTourZones}
+                selectedCamera={catalogSelectedCamera}
+              />
+            </span>
             {canOpenMonitoring && !hasSelectedCameraMonitorStrip && (
               <nav
                 className="flex flex-wrap items-center gap-1.5"
@@ -1175,6 +1175,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
                 controller={sharedResumeController}
                 alwaysShowWhenSupported={activeTask === 'source'}
                 suppressHostUnavailableNotice={isSourcePanelDisplayed}
+                suppressNavDuplicates
                 onOpenRegions={
                   activeTask !== 'regions'
                     ? (trigger) => handleSelectWorkspaceTask('regions', trigger)

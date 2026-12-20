@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
@@ -69,20 +69,28 @@ function ZonePpeCameraRegionPanelContent(
   const zones = panel.zones;
   const savedRegions = useRef<HTMLDivElement>(null);
   const [drawerDraft, setDrawerDraft] = useState({ dirty: false, saving: false });
+  const [zonePolicyDraft, setZonePolicyDraft] = useState({ dirty: false, saving: false });
   const [pendingScopeSwitch, setPendingScopeSwitch] = useState<
     { kind: 'zone'; id: string } | { kind: 'camera'; id: string } | null
   >(null);
-  const handleDrawerDraftChange = useCallback(
-    (state: { dirty: boolean; saving: boolean }) => {
-      setDrawerDraft(state);
-      if (!state.dirty) setPendingScopeSwitch(null);
-      onDraftStateChange?.(state);
-    },
-    [onDraftStateChange],
-  );
+  const combinedDirty = drawerDraft.dirty || zonePolicyDraft.dirty;
+  const combinedSaving = drawerDraft.saving || zonePolicyDraft.saving;
+  useLayoutEffect(() => {
+    onDraftStateChange?.({ dirty: combinedDirty, saving: combinedSaving });
+  }, [combinedDirty, combinedSaving, onDraftStateChange]);
+  const handleDrawerDraftChange = useCallback((state: { dirty: boolean; saving: boolean }) => {
+    setDrawerDraft(state);
+    if (!state.dirty) setPendingScopeSwitch(null);
+  }, []);
+  const handleZonePolicyDraftChange = useCallback((state: { dirty: boolean; saving: boolean }) => {
+    setZonePolicyDraft(state);
+    if (!state.dirty) setPendingScopeSwitch(null);
+  }, []);
+  const hasActiveRegionPanelDraft =
+    (panel.isCurrentScopeActive && drawerDraft.dirty) || zonePolicyDraft.dirty;
   const requestZoneChange = (zoneId: string) => {
-    if (drawerDraft.saving || zoneId === panel.selectedZoneId) return;
-    if (panel.isCurrentScopeActive && drawerDraft.dirty) {
+    if (combinedSaving || zoneId === panel.selectedZoneId) return;
+    if (hasActiveRegionPanelDraft) {
       setPendingScopeSwitch({ kind: 'zone', id: zoneId });
       return;
     }
@@ -90,13 +98,13 @@ function ZonePpeCameraRegionPanelContent(
     panel.handleZoneChange(zoneId);
   };
   const requestCameraChange = (cameraId: string) => {
-    if (drawerDraft.saving || cameraId === panel.selectedCameraId) return;
+    if (combinedSaving || cameraId === panel.selectedCameraId) return;
     if (embedded && props.onSelectCamera) {
       setPendingScopeSwitch(null);
       panel.handleCameraChange(cameraId);
       return;
     }
-    if (panel.isCurrentScopeActive && drawerDraft.dirty) {
+    if (hasActiveRegionPanelDraft) {
       setPendingScopeSwitch({ kind: 'camera', id: cameraId });
       return;
     }
@@ -294,7 +302,7 @@ function ZonePpeCameraRegionPanelContent(
         isTransientNextCameraError={panel.isTransientNextCameraError}
         isFetchingCameras={panel.camerasInfiniteQuery.isFetching}
         hasNextCameraPage={Boolean(panel.camerasInfiniteQuery.hasNextPage)}
-        isSaving={drawerDraft.saving}
+        isSaving={combinedSaving}
         onRetryInitialCameras={() => {
           if (panel.camerasInfiniteQuery.isFetching) return;
           void panel.camerasInfiniteQuery.refetch({ cancelRefetch: false });
@@ -382,9 +390,11 @@ function ZonePpeCameraRegionPanelContent(
         disabled={drawerDraft.saving || drawerDraft.dirty || catalogUnavailable}
         credentialNonce={internalNonce}
         onSaved={panel.handleZoneSaved}
+        onDraftStateChange={handleZonePolicyDraftChange}
+        onUnauthorized={props.onUnauthorized}
       />
 
-      {pendingScopeSwitch && panel.isCurrentScopeActive && drawerDraft.dirty && (
+      {pendingScopeSwitch && hasActiveRegionPanelDraft && (
         <div
           role="alert"
           data-testid="region-scope-discard-prompt"
@@ -394,7 +404,7 @@ function ZonePpeCameraRegionPanelContent(
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={drawerDraft.saving}
+              disabled={combinedSaving}
               onClick={() => setPendingScopeSwitch(null)}
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
@@ -402,18 +412,20 @@ function ZonePpeCameraRegionPanelContent(
             </button>
             <button
               type="button"
-              disabled={drawerDraft.saving}
+              disabled={combinedSaving}
               onClick={() => {
                 const target = pendingScopeSwitch;
                 setPendingScopeSwitch(null);
                 if (target.kind === 'zone') {
                   setDrawerDraft({ dirty: false, saving: false });
+                  setZonePolicyDraft({ dirty: false, saving: false });
                   onDraftStateChange?.({ dirty: false, saving: false });
                   panel.handleZoneChange(target.id);
                   return;
                 }
                 if (panel.handleCameraChange(target.id)) {
                   setDrawerDraft({ dirty: false, saving: false });
+                  setZonePolicyDraft({ dirty: false, saving: false });
                   onDraftStateChange?.({ dirty: false, saving: false });
                 }
               }}
