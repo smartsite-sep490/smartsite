@@ -687,6 +687,39 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     },
   );
 
+  it('immediately decodes a queued V2 JPEG when its tracked result beats the visible frame', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const raw = async (seq: number) =>
+      act(async () => {
+        h.callbacks.onFrame?.(makeMediaFrame(String(seq), h.getNowMs()));
+      });
+    const tracked = async (seq: number) =>
+      act(async () =>
+        h.callbacks.onOverlayV2?.({
+          ...makeOverlay(String(seq), BASE_MS + (seq - 1) * 60),
+          overlayVersion: 2,
+          overlayStage: 'TRACKED_ANALYSIS',
+        }),
+      );
+    await raw(1);
+    act(() => h.advanceClock(60));
+    await raw(2);
+    await tracked(1);
+    act(() => h.advanceClock(60));
+    await raw(3);
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('2');
+    await tracked(3);
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('3');
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('3');
+    expect(h.hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('3');
+    act(() => h.advanceClock(60));
+    await raw(4);
+    await tracked(2);
+    await act(async () => h.advanceClock(150));
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('4');
+    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('3');
+  });
+
   it('drops the queued JPEG when a new V2 session replaces a live catch-up wait', async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     for (const seq of ['1', '2']) {

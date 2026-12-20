@@ -640,7 +640,7 @@ export function useScopedCameraMedia({
 
     const isExactPendingRawMatch = (
       frame: CameraMediaFrame | null,
-      overlay: CameraOverlayV2Frame,
+      overlay: CameraOverlayV2Frame | CameraPresentationOverlay,
     ): frame is CameraMediaFrame =>
       frame !== null &&
       frame.cameraExternalId === overlay.cameraExternalId &&
@@ -1139,7 +1139,15 @@ export function useScopedCameraMedia({
           ...(exactMatch ? { matchedPresentation: exactMatch, hasMatchedPresentation: true } : {}),
         };
       });
-      if (exactMatch && catchUpTimer !== undefined) flushCatchUp();
+      // AI can skip the visible JPEG and finish the queued one first.
+      // Decode that exact pair before the next raw arrival replaces its pixels.
+      if (
+        catchUpTimer !== undefined &&
+        (exactMatch ||
+          (incomingOverlay.overlayStage !== 'PRELIMINARY_OBJECT_PREVIEW' &&
+            isExactPendingRawMatch(pendingFrame, incomingOverlay)))
+      )
+        flushCatchUp();
 
       if (overlayTtlTimerRef.current) {
         clearTimeout(overlayTtlTimerRef.current);
