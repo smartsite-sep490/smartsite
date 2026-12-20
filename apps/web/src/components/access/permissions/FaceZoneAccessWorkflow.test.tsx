@@ -943,5 +943,8 @@ describe('Scoped Face and Zone permission workflow (#496)', () => {
       expect(screen.queryByTestId('zone-permissions-back-to-camera')).toBeNull();
       expect(betaZoneSelect.value).toBe('');
     });
+
+    // Site header bar must not render a duplicate Site:<name> status pill beside the active Site selector
+    expect(screen.queryByText(/^Site:/i)).toBeNull();
   });
 });

@@ -1433,6 +1433,7 @@ function InlineRegionSetupStage({
   }, [onDraftStateChange]);
 
   useEffect(() => {
+    if (!confirmDiscard) return;
     stageRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   }, [confirmDiscard]);
 
@@ -1455,7 +1456,7 @@ function InlineRegionSetupStage({
       ref={attachStage}
       data-testid="camera-setup-inline-region-stage"
       aria-label={t('regionSetup.title')}
-      className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 space-y-3"
+      className="min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4 space-y-3"
     >
       <div className="flex items-center justify-between gap-3 border-b border-slate-200/80 pb-2.5 min-w-0">
         <div className="flex items-center gap-2.5 min-w-0">

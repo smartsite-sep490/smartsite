@@ -229,11 +229,10 @@ export function CameraSetupCatalog({
           <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <h2
               data-testid="camera-setup-site-heading"
-              className="truncate max-w-[14rem] sm:max-w-none text-sm font-bold tracking-tight text-slate-950"
+              className="text-sm font-bold tracking-tight text-slate-950"
             >
-              {siteHeadingLabel
-                ? t('cameraSetup.siteHeading', { site: siteHeadingLabel })
-                : t('cameraSetup.cameras')}
+              {t('cameraSetup.cameras')}
+              {siteHeadingLabel && <span className="sr-only"> · {siteHeadingLabel}</span>}
             </h2>
             {hasLoadedCameraPages && (
               <span

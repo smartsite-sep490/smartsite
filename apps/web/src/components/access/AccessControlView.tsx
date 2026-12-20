@@ -299,7 +299,6 @@ function AccessControlViewInner({
     ? ''
     : (matchedRequestedSite?.id ?? scopedSites[0]?.id ?? '');
 
-  const activeSiteName = scopedSites.find((site) => site.id === siteId)?.name ?? tr('common.site');
   const siteRoles =
     currentUser?.roleAssignments
       .filter((r) => r.siteId !== null && r.siteId.toLowerCase() === siteId.toLowerCase())
@@ -560,13 +559,6 @@ function AccessControlViewInner({
                   leadingIcon={<IconChevronLeft className="h-3.5 w-3.5 shrink-0" />}
                 />
               )}
-            <div className="hidden sm:flex items-center gap-2 rounded-lg bg-[#F7F6F3] border border-[#EAEAEA] px-3 py-1.5 text-xs">
-              <span className="h-2 w-2 rounded-full bg-emerald-600" />
-              <span className="font-semibold text-[#6B6B6B]">
-                {tr('common.site')}
-                <span className="font-bold text-[#2F3437]">{activeSiteName}</span>
-              </span>
-            </div>
 
             <button
               type="button"

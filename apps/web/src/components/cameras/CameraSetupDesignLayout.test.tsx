@@ -1088,4 +1088,34 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
     expect(siteBVest.checked).toBe(true);
     expect(within(siteBPpePanel).queryByTestId('camera-ppe-unsaved-draft')).toBeNull();
   });
+
+  it('avoids unsolicited scrollIntoView clipping under the sticky header on region stage open and hides duplicate visible Site heading text while preserving screen-reader context', async () => {
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoViewSpy = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoViewSpy;
+    try {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[`/camera-setup?siteId=${SITE_ID}`]}>
+            <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      const siteHeading = await screen.findByTestId('camera-setup-site-heading');
+      // Full site scope remains accessible to screen readers, while visually concise next to the Site selector
+      expect(siteHeading.textContent).toContain('SITE-A');
+      const srSiteScope = siteHeading.querySelector('.sr-only');
+      expect(srSiteScope?.textContent).toContain('SITE-A');
+
+      // Opening Monitoring areas cleanly (no discard prompt) must NOT jump-scroll the Site bar under the sticky header
+      fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
+      const regionStage = await screen.findByTestId('camera-setup-inline-region-stage');
+      expect(regionStage.className).toContain('scroll-mt-20');
+      expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+    }
+  });
 });
