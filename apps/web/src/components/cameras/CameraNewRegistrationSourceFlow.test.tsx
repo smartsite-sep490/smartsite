@@ -1143,4 +1143,136 @@ describe('New camera registration and hostless source setup flow', () => {
     expect(selectedRegion.className).toContain('scroll-mt-20');
     await waitFor(() => expect(document.activeElement).toBe(selectedRegion));
   });
+
+  it('restores focus to the header Register camera button when empty-site cancel loses its launcher after polling, and still focuses Connect camera on registration', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
+    const user = userEvent.setup();
+    const nowIso = new Date().toISOString();
+    const cameras: CameraResponse[] = [];
+
+    const transport = {
+      listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
+        items: [{ id: SITE_A_ID, code: 'SITE-A', name: 'Alpha Site', createdAt: nowIso }],
+        total: 1,
+      } satisfies Page<SiteResponse>),
+      listCameras: vi
+        .fn<SmartSiteManagementClient['listCameras']>()
+        .mockImplementation(async () => ({ items: [...cameras], total: cameras.length })),
+      createCamera: vi
+        .fn<SmartSiteManagementClient['createCamera']>()
+        .mockImplementation(async (_token, siteId, body) => {
+          const created: CameraResponse = {
+            type: 'ZONE',
+            gateId: null,
+            id: CAM_NEW_ID,
+            siteId,
+            code: body.code,
+            name: body.name,
+            externalId: body.externalId ?? '',
+            status: 'ACTIVE',
+            configurationVersion: 1,
+            createdAt: nowIso,
+          };
+          cameras.push(created);
+          return created;
+        }),
+      getCameraApplicationStatus: vi
+        .fn<SmartSiteManagementClient['getCameraApplicationStatus']>()
+        .mockImplementation(async (_token, siteId, cameraId) => ({
+          siteId,
+          cameraId,
+          desiredRevision: 1,
+          reportedRevision: null,
+          applicationState: 'UNCONFIRMED',
+          viewValidity: 'UNCONFIRMED',
+          reasonCode: 'CONFIGURATION_NOT_ISSUED',
+          lastReceiptAt: null,
+          observedAt: nowIso,
+        })),
+      listZones: vi
+        .fn<SmartSiteManagementClient['listZones']>()
+        .mockResolvedValue({ items: [], total: 0 }),
+      listRegions: vi
+        .fn<SmartSiteManagementClient['listRegions']>()
+        .mockResolvedValue({ items: [], total: 0 }),
+      getCameraConfigurationReference: vi
+        .fn<SmartSiteManagementClient['getCameraConfigurationReference']>()
+        .mockRejectedValue({ status: 404 }),
+      readSavedPpePolicy: vi
+        .fn<SmartSiteManagementClient['readSavedPpePolicy']>()
+        .mockImplementation(async (_token, _siteId, cameraId, regionId = null) => ({
+          cameraId,
+          regionId,
+          configurationVersion: 1,
+          savedRevision: null,
+          policy: null,
+        })),
+    };
+    mockUseManagementClient.mockReturnValue(transport);
+    mockCameraSourceHosts.mockResolvedValue([
+      {
+        id: 'edge-01',
+        label: 'Site Edge Box',
+        available: true,
+        capabilities: {
+          sourceKinds: ['RTSP', 'WEBCAM'],
+          webcams: [{ id: 'cam0', label: 'USB Site Cam' }],
+          videos: [],
+          browserCameraSupported: true,
+          applySupported: true,
+          sourceRevision: 1,
+        },
+      },
+    ]);
+    mockBrowserUplinkStatus.mockImplementation(async (_api, _tok, siteId, cameraId) =>
+      makeBrowserStatus(siteId, cameraId, true),
+    );
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[`/camera-setup?siteId=${SITE_A_ID}`]}>
+          <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    // Open Register camera from the empty-site onboarding card
+    const emptyBox = await screen.findByTestId('camera-setup-empty-catalog');
+    const emptyLauncher = within(emptyBox).getByRole('button', { name: 'Register camera' });
+    await user.click(emptyLauncher);
+    const dialog = await screen.findByRole('dialog', { name: 'Register camera' });
+
+    // Background polling transitions the site from empty (0) -> occupied (1), unmounting the original launcher
+    cameras.push(CAM_EXISTING);
+    await queryClient.invalidateQueries();
+    await waitFor(() => expect(screen.queryByTestId('camera-setup-empty-catalog')).toBeNull());
+    expect(emptyLauncher.isConnected).toBe(false);
+
+    // Canceling Register camera must return focus to the header Register camera button (not document.body)
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const workflowGroup = screen.getByRole('group', { name: 'Camera setup actions' });
+    const headerRegisterBtn = within(workflowGroup).getByRole('button', {
+      name: 'Register camera',
+    });
+    expect(document.activeElement).toBe(headerRegisterBtn);
+
+    // Registering a camera afterward must still move focus to Connect camera (not back to the header)
+    const previousSourceHeading = within(screen.getByTestId('camera-source-setup-panel')).getByRole(
+      'heading',
+      { name: 'Connect camera' },
+    );
+    await user.keyboard('{Enter}');
+    const nextDialog = await screen.findByRole('dialog', { name: 'Register camera' });
+    await user.type(within(nextDialog).getByLabelText('Camera name'), 'Post Poll Yard Cam');
+    await user.type(within(nextDialog).getByLabelText('Camera code'), 'CAM-POLL-02');
+    await user.click(within(nextDialog).getByRole('button', { name: 'Register camera' }));
+
+    await waitFor(() => expect(transport.createCamera).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(previousSourceHeading.isConnected).toBe(false));
+    await screen.findByText('Post Poll Yard Cam · CAM-POLL-02');
+    const sourcePanel = await screen.findByTestId('camera-source-setup-panel');
+    const sourceHeading = within(sourcePanel).getByRole('heading', { name: 'Connect camera' });
+    await waitFor(() => expect(document.activeElement).toBe(sourceHeading));
+  });
 });

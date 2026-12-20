@@ -833,6 +833,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
   } | null>(null);
   const handledCreation = useRef<typeof createdFocusRequest>(null);
   const pendingPostCreateScrollRef = useRef<HTMLElement | null>(null);
+  const prevModalKindRef = useRef<'register' | 'zones' | 'manage' | null>(null);
 
   useEffect(() => {
     // Each creation has its own request, even after a tab switch cancels one.
@@ -887,6 +888,36 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     site?.id,
     workspaceRootRef,
   ]);
+
+  useEffect(() => {
+    const currentModalKind =
+      activeDialog && activeDialog.kind !== 'regions' ? activeDialog.kind : null;
+    const prevModalKind = prevModalKindRef.current;
+    prevModalKindRef.current = currentModalKind;
+    const hasPendingCreation = Boolean(
+      createdFocusRequest && createdFocusRequest !== handledCreation.current,
+    );
+    if (!prevModalKind || activeDialog || hasPendingCreation) return;
+    const root = workspaceRootRef.current;
+    if (!root) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    const preferredSelector =
+      prevModalKind === 'register'
+        ? '[data-tour-anchor="camera-setup-source"]'
+        : prevModalKind === 'zones'
+          ? '[data-tour-anchor="camera-setup-zone-draw"]'
+          : null;
+    const candidates = [
+      preferredSelector ? root.querySelector<HTMLElement>(preferredSelector) : null,
+      root.querySelector<HTMLElement>(
+        '[data-testid="camera-setup-sticky-header"] [role="region"][tabindex="-1"]',
+      ),
+      root.querySelector<HTMLElement>('select#camera-setup-site'),
+    ];
+    const fallback = candidates.find((el) => isFocusableInWorkspace(el, root));
+    fallback?.focus({ preventScroll: true });
+  }, [activeDialog, createdFocusRequest, workspaceRootRef]);
 
   useEffect(() => {
     const target = pendingPostCreateScrollRef.current;
