@@ -321,13 +321,21 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       }
       if (slow) {
         await act(async () => {
-          await vi.advanceTimersByTimeAsync(410);
+          await vi.advanceTimersByTimeAsync(20);
         });
+        expect(manager.getSnapshot().token).toBe('new');
+        expect(decodedImagesByUrl.has(makeMediaFrame('6', Date.now()).imageDataUrl)).toBe(false);
         expect(hook.result.current.frame?.sequenceNumber).toBe('7');
         expect(hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('7');
         expect(deferredDecodes.has(lateUrl)).toBe(true);
+        const release = vi.fn();
+        Object.assign(decodedImagesByUrl.get(lateUrl)!, { close: release });
         await act(async () => {
           deferredDecodes.get(lateUrl)?.();
+        });
+        expect(release).toHaveBeenCalledTimes(1);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(390);
         });
       }
       expect(hook.result.current.frame?.sequenceNumber).toBe(slow ? '7' : '5');

@@ -81,7 +81,7 @@ function repeatsViewerFrame(frame: CameraMediaFrame, frontier: ViewerFrontier | 
   );
 }
 
-// Pre-decode only the first newly authorised frame. Adopt this same socket
+// Pre-decode the first newly authorised frame and at most one backup. Adopt the same socket
 // at commit so rotation neither reuses old pixels nor opens a third viewer.
 function prepareViewer(
   client: SmartSiteManagementClient,
@@ -105,6 +105,35 @@ function prepareViewer(
   let sink: ((frame: CameraMediaFrame) => void) | undefined;
   let overlaySink: ((packet: CameraOverlayV2Frame) => void) | undefined;
   let ended = false;
+  let backupScheduled = false;
+  const decodeCandidate = async (candidate: CameraMediaFrame) => {
+    let decoded: CameraMediaImage;
+    try {
+      decoded = await decodeMediaImage(candidate);
+    } catch {
+      // The normal stream path still handles decode failures at adoption.
+      // Do not cut short a pending backup or the existing auth deadline.
+      return;
+    }
+    if (
+      sink ||
+      ended ||
+      controller.signal.aborted ||
+      image ||
+      (candidate !== seed && candidate !== latest)
+    ) {
+      releaseMediaImage(decoded);
+      return;
+    }
+    if (candidate === latest) {
+      seed = candidate;
+      metadata = latestMetadata;
+      latest = undefined;
+      latestMetadata = undefined;
+    }
+    image = decoded;
+    ready();
+  };
   const done = client.streamCameraVideo(
     token,
     site,
@@ -124,19 +153,19 @@ function prepareViewer(
           return;
         latest = frame;
         latestMetadata = undefined;
+        // Coalesce replay bursts before spending our one extra decode. The
+        // regular live loop remains serial after the handover.
+        if (!backupScheduled && !image) {
+          backupScheduled = true;
+          queueMicrotask(() => {
+            if (latest && !sink && !ended && !controller.signal.aborted && !image)
+              void decodeCandidate(latest);
+          });
+        }
         return;
       }
       seed = frame;
-      void decodeMediaImage(frame).then(
-        (decoded) => {
-          if (!sink && !ended && !controller.signal.aborted) image = decoded;
-          else releaseMediaImage(decoded);
-          ready();
-        },
-        () => {
-          ready();
-        },
-      );
+      void decodeCandidate(frame);
     },
     {
       signal: controller.signal,
