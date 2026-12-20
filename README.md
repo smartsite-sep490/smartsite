@@ -220,6 +220,22 @@ PHYSICAL_LEASE_RENEWAL_UNAVAILABLE. A failed or uncertain handoff requires
 checking the authoritative owner before manual reconciliation. Manual stops, expired assignments, browser uploads, ambiguous
 ownership and unreachable hosts do not trigger restarts.
 
+Check paired browser observations independently of the host exit code.
+Run `node scripts/check-viewer-soak.mjs <directory> <start-ISO> <end-ISO> <max-gap-ms>`
+on local `manager.jsonl` and `safety.jsonl` logs for the same camera. Use an
+explicit UTC interval of at least 12 hours and agree the maximum time between
+advancing frames before the run. Each sample records epoch milliseconds in
+`ts`, media `session`, integer `seq`, `available`, `hidden`, `err` and overlay
+`state`. A pass requires visible, available, error-free `aligned_exact` frames,
+matching session transitions and coverage through both ends of the interval.
+Both viewers must advance in every observed session and catch up with one
+another within the supplied budget. Use UTC timestamps ending in Z, e.g.
+`2026-12-19T16:00:00Z`, and a budget in milliseconds (e.g. 2000).
+Exit 1 means incomplete or discontinuous evidence. Exit 2 means malformed
+input or an unreadable file. Only aggregate measurements are printed. This
+checks sampled browser continuity. Verify worker renewal separately from
+host receipts and never commit raw logs.
+
 Before Zone/PPE setup, an eligible physical camera may have no current view
 or no issued bundle for its current LIVE view. A capable host advertises
 `captureResumeSupported: true` on its private control endpoint. The same
