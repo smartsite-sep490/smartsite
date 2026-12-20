@@ -94,6 +94,13 @@ export function PpeInboxBellPreview({
               const laterDenials = denials.filter((zone) => zone.laterFrame).length;
               const deniedCount = denials.length - laterDenials;
               const pendingZoneCount = allZones.filter((zone) => zone.status === 'PENDING').length;
+              const unavailable = allZones.filter((zone) => zone.status === 'UNAVAILABLE');
+              const unknownEntry = unavailable.some(
+                (zone) => zone.reasonCode === 'IDENTITY_UNAVAILABLE',
+              );
+              const accessUnavailable = unavailable.some(
+                (zone) => zone.reasonCode !== 'IDENTITY_UNAVAILABLE',
+              );
               const safeSiteId = sanitizeSafetyQueryId(siteId);
               const safeCameraId = sanitizeSafetyUuid(cameraId)?.toLowerCase();
               const safeFrameKey = sanitizeSafetyFrameKey(frameKey);
@@ -162,6 +169,17 @@ export function PpeInboxBellPreview({
                             <span>
                               {t('episodes.laterFrameZoneDenials', { count: laterDenials })}
                             </span>
+                          </span>
+                        )}
+                        {unknownEntry && (
+                          <span className="inline-flex items-center gap-1 font-semibold text-amber-900">
+                            <IconAlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+                            {t('episodes.frameUnknownEntry')}
+                          </span>
+                        )}
+                        {accessUnavailable && (
+                          <span className="font-medium text-amber-900">
+                            {t('episodes.frameAccessUnavailable')}
                           </span>
                         )}
                         {pendingZoneCount > 0 && (

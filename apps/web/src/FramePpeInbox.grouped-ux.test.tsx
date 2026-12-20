@@ -437,6 +437,46 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
     );
   });
 
+  it('distinguishes unknown people from unavailable permission checks in the bell', async () => {
+    const frame = makeThreeSubjectFrame();
+    frame.cases[0]!.zoneEntries = [];
+    frame.cases[1]!.zoneEntries = [];
+    frame.cases[2]!.zoneEntries = [
+      {
+        requestId: '00000000-0000-4000-8000-000000000303',
+        zoneId: 'z-2',
+        status: 'UNAVAILABLE',
+        reasonCode: 'IDENTITY_UNAVAILABLE',
+        provenance: 'UNAVAILABLE',
+      },
+      {
+        requestId: '00000000-0000-4000-8000-000000000306',
+        zoneId: 'z-3',
+        status: 'UNAVAILABLE',
+        reasonCode: 'AUTHORITY_UNAVAILABLE',
+        provenance: 'UNAVAILABLE',
+      },
+    ];
+    api.listSafetyFrameInbox.mockResolvedValue({ total: 1, unreadCount: 1, items: [frame] });
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <BellHarness />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const row = await screen.findByTestId('notification-bell-ppe-frame');
+    expect(row.textContent).toContain('Unknown person entered the zone');
+    expect(row.textContent).toContain('Zone access check unavailable');
+    expect(row.textContent).not.toMatch(/denied Zone entry|pending Zone assessment/i);
+    await act(async () => {
+      await i18n.changeLanguage('vi');
+    });
+    expect(row.textContent).toContain('Người lạ vào khu vực, chưa xác minh được danh tính');
+    expect(row.textContent).toContain('Chưa kiểm tra được quyền vào khu vực');
+  });
+
   it('keeps PENDING zone assessment visibly distinct from confirmed DENIED in Bell and Inbox', async () => {
     const frame = makeThreeSubjectFrame();
     frame.cases[0]!.zoneEntries = [

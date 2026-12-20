@@ -4220,6 +4220,8 @@
   "frameInbox.hidePersonEvidence": "Hide evidence for person {{number}}",
   "frameInbox.personPhotoAlt": "Mechanical person crop for person {{number}} from original frame",
   "frameInbox.personPhotoCaption": "Original detector crop for PPE review only — not a verified identity.",
+  "episodes.frameUnknownEntry": "Unknown person entered the zone, identity unverified",
+  "episodes.frameAccessUnavailable": "Zone access check unavailable",
   "episodes.frameZonePending_one": "{{count}} pending Zone assessment",
   "episodes.frameZonePending_other": "{{count}} pending Zone assessments",
   "frameInbox.allCameras": "All cameras",
