@@ -32,6 +32,7 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
     onOpenApply,
     onClose,
     embedded = false,
+    catalogUnavailable = false,
     tourUserId = null,
   } = props;
 
@@ -180,6 +181,7 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
           {scopedZones.length > 0 ? (
             <ZonePpeCameraRegionPanel
               embedded={section === 'regions'}
+              catalogUnavailable={catalogUnavailable}
               onSelectCamera={onSelectCamera}
               onDraftStateChange={setRegionDraft}
               onUnauthorized={props.onUnauthorized}

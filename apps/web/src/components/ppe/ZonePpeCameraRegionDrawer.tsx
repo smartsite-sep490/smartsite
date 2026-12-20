@@ -65,6 +65,7 @@ export interface ZonePpeCameraRegionDrawerProps {
   editingRegion?: EditingRegionScope | null;
   tourUserId?: string | null;
   lastSavedDraft: string | null;
+  saveDisabled?: boolean;
   isLoadingReference?: boolean;
   onRequestFreshReference?: () => void;
   onAcceptCandidateReference: (candidate: CameraConfigurationReference) => void;
@@ -159,6 +160,7 @@ function ZonePpeCameraRegionDrawerContent(
     candidateReference,
     editingRegion,
     lastSavedDraft,
+    saveDisabled = false,
     isLoadingReference = false,
     onRequestFreshReference,
     onDraftStateChange,
@@ -577,6 +579,7 @@ function ZonePpeCameraRegionDrawerContent(
 
   const handleSaveRegion = () => {
     if (
+      saveDisabled ||
       submittingRef.current ||
       checkingSaveRef.current ||
       createRegionMutation.isPending ||
@@ -691,6 +694,7 @@ function ZonePpeCameraRegionDrawerContent(
     needsReferenceReloadAfterError,
   );
   const canSavePolygon =
+    !saveDisabled &&
     isReferenceViewConfirmed &&
     policyReady &&
     !isReferenceRevisionStale &&

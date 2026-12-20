@@ -35,6 +35,7 @@ export interface ZonePpeSetupPanelProps {
   onOpenApply?: () => void;
   onClose: () => void;
   embedded?: boolean;
+  catalogUnavailable?: boolean;
   tourUserId?: string | null;
   onDraftStateChange?: (state: { dirty: boolean; saving: boolean }) => void;
   onUnauthorized?: () => void;

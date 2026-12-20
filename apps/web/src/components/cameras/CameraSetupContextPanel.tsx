@@ -794,6 +794,7 @@ export interface CameraSetupContextBarProps {
   rows: CameraResponse[];
   selectedCamera: CameraResponse | null;
   canManageCameras: boolean;
+  catalogUnavailable?: boolean;
   canOpenMonitoring: boolean;
   open: CameraSetupOpenHandler;
   onSelectCamera?: (cameraId: string, trigger?: HTMLElement) => void;
@@ -816,6 +817,7 @@ export function CameraSetupContextBar({
   rows,
   selectedCamera,
   canManageCameras,
+  catalogUnavailable = false,
   canOpenMonitoring,
   open,
   onSelectCamera,
@@ -947,7 +949,7 @@ export function CameraSetupContextBar({
                         >
                           <button
                             type="button"
-                            disabled={isDraftSaving}
+                            disabled={isDraftSaving || catalogUnavailable}
                             className={
                               isSelectedActive
                                 ? 'inline-flex min-h-11 sm:min-h-8 max-w-full items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer whitespace-normal text-center'

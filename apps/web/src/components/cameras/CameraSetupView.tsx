@@ -217,6 +217,15 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const cache = useQueryClient();
   const navigate = useNavigate();
+  const [inlineRegionDraft, setInlineRegionDraft] = useState({ dirty: false, saving: false });
+  const [ppeDraftState, setPpeDraftState] = useState<{
+    scopeKey: string;
+    state: PolicyDraftState;
+  } | null>(null);
+  const ppeDraftSiteId =
+    ppeDraftState && (ppeDraftState.state.dirty || ppeDraftState.state.saving)
+      ? ppeDraftState.scopeKey.slice(0, Math.max(0, ppeDraftState.scopeKey.indexOf(':'))) || null
+      : null;
   const {
     client,
     key,
@@ -230,6 +239,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     canReadZones,
     canReadCameras,
     canManageCameras,
+    preserveSiteForDraft,
+    preserveCamerasForDraft,
     canAccessTourZones,
     canOpenMonitoring,
     tourScopeKey,
@@ -250,7 +261,10 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     syncCameraSelection,
     syncActiveRegionCameraParam,
     handleStatusUnauthorized,
-  } = useCameraSetupWorkspace(apiUrl, session);
+  } = useCameraSetupWorkspace(apiUrl, session, {
+    hasRegionDraft: inlineRegionDraft.dirty || inlineRegionDraft.saving,
+    ppeDraftSiteId,
+  });
 
   const requestedCameraId = params.get('cameraId');
   const requestedAction = params.get('action');
@@ -269,11 +283,6 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     siteId: string;
     cameraId: string;
     seq: number;
-  } | null>(null);
-  const [inlineRegionDraft, setInlineRegionDraft] = useState({ dirty: false, saving: false });
-  const [ppeDraftState, setPpeDraftState] = useState<{
-    scopeKey: string;
-    state: PolicyDraftState;
   } | null>(null);
   const [ppeReset, setPpeReset] = useState(0);
   const focusedCameraId =
@@ -325,6 +334,18 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
   const navigation = useCameraDraftNavigation(editorDraft);
   const blockedRoute =
     navigation?.state === 'blocked' && editorDraft.dirty && !editorDraft.saving ? navigation : null;
+  const isHardCatalogFailure =
+    (sites.baseError && !preserveSiteForDraft) || (cameras.baseError && !preserveCamerasForDraft);
+  if (
+    isHardCatalogFailure &&
+    (pendingInlineExit !== null || parkedRegion !== null || ppeExpandRequest !== null)
+  ) {
+    if (pendingInlineExit !== null) setPendingInlineExit(null);
+    if (parkedRegion !== null) setParkedRegion(null);
+    if (ppeExpandRequest !== null) setPpeExpandRequest(null);
+  } else if (!hasEditor && pendingInlineExit !== null) {
+    setPendingInlineExit(null);
+  }
   const effectivePendingInlineExit =
     hasEditor && editorDraft.dirty && !editorDraft.saving
       ? (blockedRoute ?? pendingInlineExit)
@@ -433,6 +454,9 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
 
   const guardedOpen: CameraSetupOpenHandler = (openKind, cameraId, trigger) => {
     if (!site) return;
+    if (openKind !== 'regions' && (sites.baseError || cameras.baseError)) {
+      return;
+    }
     const targetCamera = cameraId ? rows.find((row) => row.id === cameraId) : undefined;
     if (
       targetCamera &&
@@ -641,8 +665,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     import.meta.env.VITE_SMARTSITE_ENABLE_SOURCE_SETUP === 'true' &&
     catalogSelectedCamera &&
     isSelectedZoneCamera &&
-    !sites.baseError &&
-    !cameras.baseError &&
+    (!sites.baseError || preserveSiteForDraft) &&
+    (!cameras.baseError || preserveCamerasForDraft) &&
     !revoked,
   );
   const sharedResumeController = useCameraSourceResumeController({
@@ -652,8 +676,19 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     camera: isSelectedZoneCamera ? catalogSelectedCamera : null,
     setupKey: key,
     canWrite:
-      canManageCameras && isSelectedZoneCamera && catalogSelectedCamera?.status === 'ACTIVE',
-    enabled: Boolean(isSourceSetupVisible && site && catalogSelectedCamera && isSelectedZoneCamera),
+      canManageCameras &&
+      !sites.baseError &&
+      !cameras.baseError &&
+      isSelectedZoneCamera &&
+      catalogSelectedCamera?.status === 'ACTIVE',
+    enabled: Boolean(
+      isSourceSetupVisible &&
+      !sites.baseError &&
+      !cameras.baseError &&
+      site &&
+      catalogSelectedCamera &&
+      isSelectedZoneCamera,
+    ),
     onUnauthorized: () => {
       if (site) handleStatusUnauthorized(site.id);
     },
@@ -835,7 +870,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     catalogSelectedCamera.status === 'ACTIVE',
   );
 
-  const errorNotice = (catalog: typeof sites | typeof cameras) =>
+  const errorNotice = (catalog: typeof sites | typeof cameras, isCameraCatalog = false) =>
     catalog.error && (
       <div
         role="alert"
@@ -853,7 +888,14 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
             className={button}
             type="button"
             disabled={catalog.isFetching}
-            onClick={() => void catalog.refetch()}
+            aria-busy={catalog.isFetching || undefined}
+            onClick={() => {
+              void catalog.refetch().then((result) => {
+                if (isCameraCatalog && !result.isError && site) {
+                  invalidateScopedRegionCaches(cache, apiUrl, session.sessionScope, site.id);
+                }
+              });
+            }}
           >
             {t('cameraSetup.retry')}
           </button>
@@ -900,6 +942,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           canReadZones,
           canManageZones: capabilities.canManageZones,
           canManageRegions: canManageCameras,
+          catalogUnavailable: sites.baseError || cameras.baseError,
           onClose: requestCloseInlineRegions,
           onDraftStateChange: setInlineRegionDraft,
         }
@@ -914,7 +957,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
         siteId={site.id}
         camera={catalogSelectedCamera}
         setupKey={key}
-        canWrite={canManageCameras}
+        canWrite={canManageCameras && !sites.baseError && !cameras.baseError}
         resumeController={sharedResumeController}
         watchLiveHref={
           canOpenMonitoring &&
@@ -1011,7 +1054,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
                   <option value="" disabled>
                     {t('cameraSetup.chooseSite')}
                   </option>
-                  {sites.rows.map((row) => (
+                  {(sites.rows.length > 0 ? sites.rows : site ? [site] : []).map((row) => (
                     <option key={row.id} value={row.id}>
                       {row.code} · {row.name}
                     </option>
@@ -1116,6 +1159,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           onOpenApply={handleJumpToApplyWorker}
           applySavedBar={
             isSourceSetupVisible &&
+            !sites.baseError &&
+            !cameras.baseError &&
             catalogSelectedCamera &&
             isSelectedZoneCamera &&
             catalogSelectedCamera.status === 'ACTIVE' &&
@@ -1185,7 +1230,9 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
             }
             applyCameraFocusSwitch(cameraId);
           }}
-          cameraError={errorNotice(cameras)}
+          cameraError={errorNotice(cameras, true)}
+          preserveCamerasForDraft={preserveCamerasForDraft}
+          hasSiteError={sites.baseError}
           open={guardedOpen}
           inlineRegionStage={
             inlineRegionPanelProps && inlineRegionScopeKey ? (
@@ -1205,8 +1252,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           policyContext={
             canReadCameras &&
             !revoked &&
-            !sites.baseError &&
-            !cameras.baseError &&
+            (!sites.baseError || preserveSiteForDraft) &&
+            (!cameras.baseError || preserveCamerasForDraft) &&
             catalogSelectedCamera?.type !== 'GATE'
               ? {
                   setupKey: key,
