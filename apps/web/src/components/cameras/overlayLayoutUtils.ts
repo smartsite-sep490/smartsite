@@ -60,7 +60,7 @@ export interface PlacedDetectionOverlay<T extends OverlayDetection = VideoTestDe
 
 export type OverlayLabelLocale = 'en' | 'vi';
 
-export type BadgeOffset = { x: number; y: number; width: number };
+export type BadgeOffset = { slot?: LabelSlot; x: number; y: number; width: number };
 
 export interface LabelPlacementOptions {
   previousOffsets?: ReadonlyMap<number, BadgeOffset>;
@@ -710,7 +710,14 @@ function placeLabels<T extends OverlayDetection>(
         // Only the displaced track gets a denser search on the second pass.
         // A single shoulder can block the corner but leave the offset row clear.
         const displaced = priority != null && priority === det.trackId;
-        const sideAnchor = previous && previous.y >= 0 && previous.y < boxPx.height;
+        // A partially occluded box can shrink past its previous side label.
+        // Keep one row of tolerance only for known side slots, then recheck clearance.
+        const sideAnchor =
+          previous &&
+          previous.y >= 0 &&
+          (previous.y < boxPx.height ||
+            ((previous.slot === 'right-outside' || previous.slot === 'left-outside') &&
+              previous.y < boxPx.height + badgeHeight));
         const wasBeside = sideAnchor && previous.width === badgeW;
         if ((badgeW === badgeWShort || wasBeside) && boxPx.height >= 2 * badgeHeight) {
           // Try both corners even when a neighbouring head is taller.
@@ -745,7 +752,7 @@ function placeLabels<T extends OverlayDetection>(
             det.alertState === 'CONFIRMED') &&
           Number.isFinite(previous.y)
         ) {
-          if (previous.y >= 0 && previous.y < boxPx.height) {
+          if (sideAnchor) {
             const y = clamp(boxPx.top + previous.y, boxPx.top, boxPx.bottom - badgeHeight);
             // Find the smallest vertical clearance on the current side. Add
             // at most two slots even in a crowd, then recheck every obstacle.
@@ -938,6 +945,32 @@ function placeLabels<T extends OverlayDetection>(
           }
         }
         return outside;
+      }
+      // When a crowd clears, the full Track prefix returns. Keep the prior
+      // horizontal center if the expanded badge still spans this person.
+      if (previous && mode === 'ppe') {
+        const above = previous.slot === 'top-left-outside' || previous.slot === 'top-right-outside';
+        const below =
+          previous.slot === 'bottom-left-outside' || previous.slot === 'bottom-right-outside';
+        const left = clamp(
+          boxPx.left + previous.x + (previous.width - badgeW) / 2,
+          margin,
+          maxLeft,
+        );
+        if (
+          (above || below) &&
+          left < boxPx.right - margin &&
+          left + badgeW > boxPx.left + margin
+        ) {
+          outside.push(
+            makeSlot(
+              above ? 'top-left-outside' : 'bottom-left-outside',
+              left,
+              above ? topOutY : botOutY,
+              above ? topOutY >= margin : botOutValid,
+            ),
+          );
+        }
       }
       return topOutY < margin ? [...inside, ...outside] : [...outside, ...inside];
     };

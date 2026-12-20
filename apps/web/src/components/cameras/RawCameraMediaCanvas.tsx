@@ -586,6 +586,7 @@ export function RawCameraMediaCanvas({
                     x: badge.rect.left - boxPx.left,
                     y: badge.rect.top - boxPx.top,
                     width: badge.rect.width,
+                    slot: badge.slot,
                   });
                 }
               }

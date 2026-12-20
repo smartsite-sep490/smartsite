@@ -1899,3 +1899,47 @@ it("keeps a newcomer's ID against the canvas margin without moving a neighbour t
   expect(next[3]!.badge?.rect.left).toBe(4);
   expect(next[3]!.badge?.leader).toBeFalsy();
 });
+
+it('keeps a side warning beside a person when occlusion shortens the box by one row', () => {
+  const items = [
+    createMockDetection({
+      trackId: 1,
+      alertState: 'CONFIRMED',
+      ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'PRESENT' },
+      confirmedMissingItems: ['HARD_HAT'],
+      boundingBox: { x1: 0.2, y1: 0.2, x2: 0.4, y2: 0.6 },
+    }),
+    createMockDetection({ trackId: 2, boundingBox: { x1: 0.8, y1: 0.2, x2: 0.9, y2: 0.6 } }),
+  ];
+  const options = {
+    canvasWidth: 500,
+    canvasHeight: 300,
+    locale: 'vi' as const,
+    measureTextWidth: () => 64,
+  };
+  const width = computeOverlayLabels(items, 'ppe', options)[0]!.badge!.rect.width;
+  const previousOffsets = new Map([[1, { x: 132, y: 136, width, slot: 'right-outside' as const }]]);
+  const badge = computeOverlayLabels(items, 'ppe', { ...options, previousOffsets })[0]!.badge!;
+  expect(badge.slot).toBe('right-outside');
+  expect(badge.rect.top + badge.rect.height).toBe(180);
+});
+
+it('keeps the last person’s warning anchored as the crowd clears and the Track prefix returns', () => {
+  const person = createMockDetection({
+    trackId: 63,
+    alertState: 'CONFIRMED',
+    confirmedMissingItems: ['SAFETY_VEST'],
+    ppeStatus: { HARD_HAT: 'PRESENT', SAFETY_VEST: 'MISSING' },
+    boundingBox: { x1: 342 / 640, y1: 305 / 360, x2: 376 / 640, y2: 359 / 360 },
+  });
+  const [result] = computeOverlayLabels([person], 'ppe', {
+    canvasWidth: 640,
+    canvasHeight: 360,
+    locale: 'vi',
+    measureTextWidth: () => 107,
+    previousOffsets: new Map([[63, { x: -48, y: -22, width: 84, slot: 'top-left-outside' }]]),
+  });
+  const rect = result!.badge!.rect;
+  expect(rect.left + rect.width / 2).toBeCloseTo(342 - 48 + 84 / 2);
+  expect(result!.badge!.isShort).toBe(false);
+});
