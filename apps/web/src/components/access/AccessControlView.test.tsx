@@ -302,6 +302,7 @@ describe('Site Access ERD integration', () => {
     const user = userEvent.setup();
     vi.mocked(SmartSiteManagementClient.prototype.accessSetup).mockResolvedValue({
       ...setupData,
+      participations: [{ ...setupData.participations[0]!, validUntil: '2099-01-01T00:00:00Z' }],
       workers: [
         ...setupData.workers,
         { id: 'worker-2', name: 'Worker Two', contractorId: 'contractor-1', faceRegistered: true },
