@@ -68,7 +68,11 @@ Worker, different observation, invalid subject snapshot or evidence digest leave
 this field absent; a nearby tracked frame never inherits the manual name.
 
 Automatic Face matches retain their separate **Gợi ý danh tính · Chưa xác minh**
-label and current consent/profile checks. Neither displayed name grants Zone
+label and current consent/profile checks. In the bell, candidates get only the
+unverified indicator. Their names remain available for review in the inbox.
+The bell distinguishes an unverified arrival from a revoked profile and an
+unavailable access check. None of these states establishes a denial or a grant.
+Neither displayed name grants Zone
 access or suppresses PPE findings. Servers omitting the optional field remain
 compatible. This HTTP presentation addition does not change AI event schemas,
 model inputs, raw evidence or persistence schema.
