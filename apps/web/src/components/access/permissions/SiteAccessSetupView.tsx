@@ -436,7 +436,7 @@ export function SiteAccessSetupView({
           {tSafety('zoneAccessWorkflow.guideBody')}
         </p>
       </section>
-      <section className="space-y-4 rounded-2xl border bg-white p-6">
+      <section className="space-y-4 rounded-2xl border bg-white p-4 sm:p-6">
         <h2 className="text-lg font-bold">
           {tr('site_access_setup_view.worker_assignments_and_zone_permissions')}
         </h2>
@@ -741,17 +741,17 @@ export function SiteAccessSetupView({
                           aria-pressed={isSelected}
                           disabled={mutation.isPending}
                           onClick={() => chooseWorker(worker.id)}
-                          className={`flex min-h-11 w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F66B17] disabled:opacity-50 ${
+                          className={`flex min-h-11 w-full flex-col items-start gap-1.5 px-3 py-2.5 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F66B17] disabled:opacity-50 sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:py-2 ${
                             isSelected
                               ? 'bg-sky-50 font-semibold text-slate-950'
                               : 'hover:bg-slate-50 text-slate-800'
                           }`}
                         >
-                          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                          <span className="w-full min-w-0 [overflow-wrap:anywhere] sm:w-auto sm:flex-1">
                             {workerLabel(worker)}
                           </span>
                           <span
-                            className={`inline-flex shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold ${registeredWorkerStatusTone(readiness.nextAction)}`}
+                            className={`inline-flex max-w-full shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold ${registeredWorkerStatusTone(readiness.nextAction)}`}
                           >
                             {tSafety(registeredWorkerStatusKey(readiness.nextAction))}
                           </span>

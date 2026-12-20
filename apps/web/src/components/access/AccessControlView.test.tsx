@@ -527,4 +527,27 @@ describe('Site Access ERD integration', () => {
     expect(screen.queryByRole('button', { name: i18n.t('visitor.reject') })).toBeNull();
     expect(screen.queryByRole('button', { name: i18n.t('visitor.cancel') })).toBeNull();
   });
+
+  it('shows only the empty state instead of a scrollable header without decisions', async () => {
+    vi.mocked(SmartSiteManagementClient.prototype.listZoneEntryDecisions).mockResolvedValueOnce({
+      ...mockDecisionsList,
+      items: [],
+      total: 0,
+    });
+    mount('history');
+    await screen.findByText(i18n.t('zone_decision_history.no_entry_decisions_at_this_site'));
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('keeps ZoneDecisionHistory columns horizontally scrollable and spaced on narrow mobile viewports', async () => {
+    mount('history');
+    const table = await screen.findByRole('table');
+    expect(table.className).toMatch(/min-w-/);
+    const headers = within(table).getAllByRole('columnheader');
+    expect(headers).toHaveLength(5);
+    for (const header of headers) {
+      expect(header.className).toContain('px-3');
+      expect(header.className).toContain('whitespace-nowrap');
+    }
+  });
 });

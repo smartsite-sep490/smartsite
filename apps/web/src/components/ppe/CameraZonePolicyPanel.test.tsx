@@ -2287,3 +2287,35 @@ it('separates Face enrollment from server-backed Zone permission on the selected
     '/zone-permissions?siteId=site-a&zoneId=zone-a',
   );
 });
+
+it('keeps the selected worker picker full-width below sm breakpoint so names do not truncate beside Clear selection on mobile', async () => {
+  const user = userEvent.setup();
+  vi.mocked(client.accessSetup).mockResolvedValue({
+    canReviewAssignments: true,
+    canGrantContractorZones: true,
+    canGrantWorkerZones: false,
+    zones: [{ id: 'zone-a', name: 'Assembly' }],
+    workers: [{ id: 'w-1', name: 'Tran Minh', contractorId: 'c-1', faceRegistered: true }],
+    participations: [
+      {
+        id: 'p-1',
+        contractorId: 'c-1',
+        name: 'Apex Steel Contractors',
+        validFrom: '2020-01-01T00:00:00Z',
+        validUntil: '2099-01-01T00:00:00Z',
+      },
+    ],
+    contractorPermissions: [],
+    assignments: [],
+    workerPermissions: [],
+  });
+  mount({ ...zone, id: 'zone-a', code: 'ZA-01', restrictionPolicy: 'AUTHORIZATION_REQUIRED' });
+  const select = await screen.findByRole('combobox');
+  await user.selectOptions(select, 'w-1');
+  const clearBtn = screen.getByTestId('camera-zone-clear-worker');
+  const pickerGrid = clearBtn.parentElement;
+  expect(pickerGrid).not.toBeNull();
+  const classes = (pickerGrid?.className ?? '').split(/\s+/);
+  expect(classes).toContain('sm:grid-cols-[minmax(0,1fr)_auto]');
+  expect(classes).not.toContain('grid-cols-[minmax(0,1fr)_auto]');
+});

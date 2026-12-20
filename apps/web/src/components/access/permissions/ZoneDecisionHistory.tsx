@@ -29,7 +29,7 @@ export function ZoneDecisionHistory({
     refetchInterval: 15_000,
   });
   return (
-    <section className="space-y-3 rounded-2xl border bg-white p-6">
+    <section className="space-y-3 rounded-2xl border bg-white p-4 sm:p-6">
       <h2 className="font-bold">{tr('zone_decision_history.zone_entry_decision_history')}</h2>
       {decisions.isPending && <p role="status">{tr('common.loading_entry_decisions')}</p>}
       {decisions.error && (
@@ -41,35 +41,43 @@ export function ZoneDecisionHistory({
       {!decisions.isPending && !decisions.error && !decisions.data?.items.length && (
         <p>{tr('zone_decision_history.no_entry_decisions_at_this_site')}</p>
       )}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead>
-            <tr>
-              <th>{tr('common.identity')}</th>
-              <th>{tr('common.decision')}</th>
-              <th>{tr('common.track')}</th>
-              <th>{tr('common.reason')}</th>
-              <th>{tr('common.observed_at')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {decisions.data?.items.map((d) => (
-              <tr key={d.id}>
-                <td>
-                  {d.workerId ??
-                    (d.candidateWorkerId
-                      ? tr('common.candidate_value', { value1: d.candidateWorkerId })
-                      : tr('common.unknown'))}
-                </td>
-                <td>{zoneDecisionLabel(d.status)}</td>
-                <td>#{d.trackId}</td>
-                <td>{localizedLabel(d.reasonCode.replaceAll('_', ' '))}</td>
-                <td>{new Date(d.evaluatedAt).toLocaleString(uiLocale())}</td>
+      {!!decisions.data?.items.length && (
+        <div className="overflow-x-auto -mx-1 px-1">
+          <table className="min-w-[36rem] w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-xs font-semibold text-slate-700">
+                <th className="px-3 py-2 whitespace-nowrap">{tr('common.identity')}</th>
+                <th className="px-3 py-2 whitespace-nowrap">{tr('common.decision')}</th>
+                <th className="px-3 py-2 whitespace-nowrap">{tr('common.track')}</th>
+                <th className="px-3 py-2 whitespace-nowrap">{tr('common.reason')}</th>
+                <th className="px-3 py-2 whitespace-nowrap">{tr('common.observed_at')}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {decisions.data?.items.map((d) => (
+                <tr key={d.id}>
+                  <td className="px-3 py-2 align-top whitespace-nowrap">
+                    {d.workerId ??
+                      (d.candidateWorkerId
+                        ? tr('common.candidate_value', { value1: d.candidateWorkerId })
+                        : tr('common.unknown'))}
+                  </td>
+                  <td className="px-3 py-2 align-top whitespace-nowrap">
+                    {zoneDecisionLabel(d.status)}
+                  </td>
+                  <td className="px-3 py-2 align-top whitespace-nowrap">#{d.trackId}</td>
+                  <td className="px-3 py-2 align-top">
+                    {localizedLabel(d.reasonCode.replaceAll('_', ' '))}
+                  </td>
+                  <td className="px-3 py-2 align-top whitespace-nowrap">
+                    {new Date(d.evaluatedAt).toLocaleString(uiLocale())}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {!!decisions.data && decisions.data.total > 20 && (
         <div className="flex gap-3">
           <button disabled={!offset} onClick={() => setOffset((o) => Math.max(0, o - 20))}>

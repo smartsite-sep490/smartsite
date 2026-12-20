@@ -893,13 +893,7 @@ export function CameraZonePolicyPanel({
                   )}
                 </p>
               )}
-              <div
-                className={
-                  selected
-                    ? 'grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2'
-                    : 'grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end'
-                }
-              >
+              <div className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                 <label className="block min-w-0 text-xs font-medium text-slate-700">
                   {t('cameraZonePolicy.worker')}
                   <SmartNativeSelect
@@ -935,7 +929,7 @@ export function CameraZonePolicyPanel({
                   <button
                     type="button"
                     data-testid="camera-zone-clear-worker"
-                    className={secondaryActionClass}
+                    className={`${secondaryActionClass} justify-self-start sm:justify-self-auto`}
                     disabled={busy}
                     onClick={() => {
                       setClearedNoticeScope(null);

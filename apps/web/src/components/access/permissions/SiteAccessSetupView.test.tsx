@@ -586,3 +586,22 @@ it('clears worker grant inputs when switching contractor terms', async () => {
   expect(grantButton().disabled).toBe(true);
   expect(client.grantWorkerZone).not.toHaveBeenCalled();
 });
+
+it('stacks registered worker rows on narrow mobile viewports so names are not crushed beside status pills', async () => {
+  vi.mocked(client.accessSetup).mockResolvedValue({
+    ...data,
+    canGrantContractorZones: true,
+    workers: [
+      { id: 'worker-1', name: 'Tran Minh', contractorId: 'contractor', faceRegistered: true },
+      { id: 'worker-2', name: 'Le Hoang', contractorId: 'contractor', faceRegistered: true },
+    ],
+  });
+  mount();
+  const discovery = await screen.findByTestId('registered-workers-zone-discovery');
+  const tranButton = within(discovery).getByRole('button', { name: /Tran Minh/i });
+  const nameSpan = within(tranButton).getByText('Tran Minh');
+  expect(tranButton.className).toContain('flex-col');
+  expect(tranButton.className).toContain('sm:flex-row');
+  expect(nameSpan.className).toContain('w-full');
+  expect(nameSpan.className).toContain('sm:w-auto');
+});
