@@ -1628,4 +1628,24 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(target?.badge?.rect).toMatchObject({ left: 164, top: 58 });
     expect(target?.badge?.text).toContain('Chờ');
   });
+  it('keeps an expanding pending label beside its owner when the same side is clear', () => {
+    const [target] = computeOverlayLabels(
+      [
+        createMockDetection({
+          alertState: 'PENDING_CONFIRMATION',
+          ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'PRESENT' },
+        }),
+        createMockDetection({ trackId: 2, boundingBox: { x1: 0.7, x2: 0.9, y1: 0.08, y2: 0.5 } }),
+      ],
+      'ppe',
+      {
+        canvasWidth: 640,
+        canvasHeight: 400,
+        measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+        previousOffsets: new Map([[1, { x: 132, y: 54, width: 28 }]]),
+      },
+    );
+    expect(target?.badge?.rect).toMatchObject({ left: 260, top: 134 });
+    expect(target?.badge?.text).toContain('Chờ');
+  });
 });

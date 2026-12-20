@@ -605,10 +605,11 @@ function placeLabels<T extends OverlayDetection>(
 
     const dense = people.length > 1 && mode === 'ppe' && !options.compactTrack;
     let badgeWFull = Math.ceil(measureTextWidth(fullText) + paddingX * 2);
-    // A pending label is normally the widest state. Use one consistent
-    // wording while pending instead of expanding it whenever space opens.
+    // In a crowd, keep narrow tracks from flipping between full and compact
+    // punctuation as slots open. Keep all evidence and the full spoken label.
+    // Pending text always uses its shorter wording in a shared frame.
     const pending = dense && det.alertState === 'PENDING_CONFIRMATION';
-    if (pending) {
+    if (pending || (dense && people.length >= 4 && badgeWFull > boxPx.width - 2 * margin)) {
       const text = crowdText(det, fullText, locale);
       const width = Math.ceil(measureTextWidth(text) + paddingX * 2);
       if (width < badgeWFull) {
@@ -696,8 +697,8 @@ function placeLabels<T extends OverlayDetection>(
         // Keep these slots attached to the box and prefer short identifiers.
         // When a neighbour blocks a full side label, let it slide along
         // the same person before changing edges or dropping its PPE text.
-        const wasBeside =
-          previous?.width === badgeW && previous.y >= 0 && previous.y < boxPx.height;
+        const sideAnchor = previous && previous.y >= 0 && previous.y < boxPx.height;
+        const wasBeside = sideAnchor && previous.width === badgeW;
         if ((badgeW === badgeWShort || wasBeside) && boxPx.height >= 2 * badgeHeight) {
           // Try both corners even when a neighbouring head is taller.
           for (const x of [
@@ -725,7 +726,7 @@ function placeLabels<T extends OverlayDetection>(
           previous &&
           // A wider warning can still fit at the previous attachment.
           // Recheck the new rectangle against this frame before moving it.
-          (previous.width >= badgeW || det.alertState === 'CONFIRMED') &&
+          (previous.width >= badgeW || (dense && sideAnchor) || det.alertState === 'CONFIRMED') &&
           Number.isFinite(previous.y)
         ) {
           if (previous.y >= 0 && previous.y < boxPx.height) {
@@ -838,7 +839,7 @@ function placeLabels<T extends OverlayDetection>(
         // step can miss the only place with clearance for both strokes.
         if (
           previous &&
-          (previous.width >= badgeW || det.alertState === 'CONFIRMED') &&
+          (previous.width >= badgeW || (dense && sideAnchor) || det.alertState === 'CONFIRMED') &&
           Number.isFinite(previous.x) &&
           Number.isFinite(previous.y)
         ) {
@@ -1142,7 +1143,14 @@ function placeLabels<T extends OverlayDetection>(
       mode === 'ppe' &&
       !options.compactTrack &&
       !isUncertain(det);
+    // If the first frame has no free slot, fit the whole warning on a short
+    // stem only when the person is wide enough to own the label.
+    const firstWarning =
+      dense && !previous && det.alertState === 'CONFIRMED' && !direct && boxPx.width >= badgeWFull
+        ? linkedBadge(undefined, undefined, true)
+        : null;
     const linked =
+      firstWarning ??
       retained ??
       (people.length > 1 && (!direct || crossing || keepStem)
         ? linkedBadge(direct ? previous : undefined, direct ?? undefined)
