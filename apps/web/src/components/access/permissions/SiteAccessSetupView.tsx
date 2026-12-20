@@ -128,11 +128,8 @@ function localTime(timestamp: number) {
   const date = new Date(timestamp);
   return new Date(+date - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
-function grantWindow(
-  nowMs: number,
-  ...windows: { validFrom: string; validUntil: string | null }[]
-) {
-  if (!Number.isFinite(nowMs)) return null;
+type GrantPeriod = { validFrom: string; validUntil: string | null };
+function intersectGrantPeriods(...windows: GrantPeriod[]) {
   // Round inward because the form has minute precision.
   const from = Math.ceil(Math.max(...windows.map((w) => Date.parse(w.validFrom))) / 60000) * 60000;
   const until =
@@ -141,7 +138,12 @@ function grantWindow(
         ...windows.map((w) => (w.validUntil === null ? Infinity : Date.parse(w.validUntil))),
       ) / 60000,
     ) * 60000;
-  return from < until && until > nowMs ? { from, until } : null;
+  return from < until ? { from, until } : null;
+}
+function grantWindow(nowMs: number, ...windows: GrantPeriod[]) {
+  if (!Number.isFinite(nowMs)) return null;
+  const range = intersectGrantPeriods(...windows);
+  return range && range.until > nowMs ? range : null;
 }
 export function SiteAccessSetupView({
   apiUrl,
@@ -266,7 +268,13 @@ export function SiteAccessSetupView({
   const contractor = data?.participations.find((p) => p.id === assignment?.siteContractorId);
   const matchingContractorPermissions =
     data?.contractorPermissions.filter(
-      (p) => !p.revokedAt && p.zoneId === zoneId && p.siteContractorId === contractor?.id,
+      (p) =>
+        assignment &&
+        !p.revokedAt &&
+        p.zoneId === zoneId &&
+        contractor &&
+        p.siteContractorId === contractor.id &&
+        grantWindow(nowMs, contractor, assignment, p) !== null,
     ) ?? [];
   const permission = matchingContractorPermissions.find((p) => p.id === permissionId);
   const participation = grantable.find(
@@ -396,7 +404,10 @@ export function SiteAccessSetupView({
   const registeredSummary = summarizeRegisteredWorkersZoneAccess(data, zoneId, new Date(nowMs));
   const chooseWorker = (id: string) => {
     setWorkerId(id);
-    setParticipationId('');
+    chooseParticipation('');
+  };
+  const chooseParticipation = (id: string) => {
+    setParticipationId(id);
     setAssignmentId('');
     setPermissionId('');
     setZoneChangeCleared(null);
@@ -589,10 +600,7 @@ export function SiteAccessSetupView({
                     type="button"
                     disabled={mutation.isPending}
                     className="rounded-lg border border-sky-700 px-3 py-2 text-sm font-semibold text-sky-900 hover:bg-sky-50 focus-visible:outline-2"
-                    onClick={() => {
-                      setParticipationId(suggestedContractor.id);
-                      mutation.reset();
-                    }}
+                    onClick={() => chooseParticipation(suggestedContractor.id)}
                   >
                     {tSafety('workerGrant.selectContractor', { name: suggestedContractor.name })}
                   </button>
@@ -605,11 +613,7 @@ export function SiteAccessSetupView({
                 className={inputClass}
                 value={participation?.id ?? ''}
                 disabled={mutation.isPending}
-                onChange={(e) => {
-                  setParticipationId(e.target.value);
-                  setZoneChangeCleared(null);
-                  mutation.reset();
-                }}
+                onChange={(e) => chooseParticipation(e.target.value)}
               >
                 <option value="">{tr('common.select_contractor')}</option>
                 {(selectedWorker ? workerContractors : grantable).map((p) => (

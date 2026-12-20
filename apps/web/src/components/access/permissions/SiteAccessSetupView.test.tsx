@@ -234,10 +234,10 @@ it('blocks a grant when a required time bound is invalid', async () => {
   });
   const user = mount();
   await user.selectOptions(await selectAssignment(), 'assignment');
-  await user.selectOptions(
-    screen.getByRole('combobox', { name: 'Contractor Zone permission' }),
-    'grant',
-  );
+  const options = screen.getByRole('combobox', {
+    name: 'Contractor Zone permission',
+  }) as HTMLSelectElement;
+  expect(Array.from(options.options, (item) => item.value)).toEqual(['']);
   expect(grantButton().disabled).toBe(true);
   expect(screen.queryByRole('button', { name: 'Use allowed time range' })).toBeNull();
 });
@@ -499,10 +499,10 @@ it('does not suggest an expired APPROVED assignment or hide a fresh assignment r
 
   // Even if manually selected, an expired intersection must not offer Use allowed time range or enable Grant Worker Zone
   await user.selectOptions(await selectAssignment(), 'assignment');
-  await user.selectOptions(
-    screen.getByRole('combobox', { name: 'Contractor Zone permission' }),
-    'grant',
-  );
+  const options = screen.getByRole('combobox', {
+    name: 'Contractor Zone permission',
+  }) as HTMLSelectElement;
+  expect(Array.from(options.options, (item) => item.value)).toEqual(['']);
   expect(screen.queryByRole('button', { name: 'Use allowed time range' })).toBeNull();
   expect(grantButton().disabled).toBe(true);
 
@@ -536,4 +536,53 @@ it('does not suggest an expired contractor permission for one-click selection al
       .value,
   ).toBe('');
   expect(grantButton().disabled).toBe(true);
+});
+
+it('only lists contractor grants that intersect the selected worker assignment', async () => {
+  vi.mocked(client.accessSetup).mockResolvedValue({
+    ...data,
+    contractorPermissions: [
+      ...data.contractorPermissions,
+      {
+        ...data.contractorPermissions[0]!,
+        id: 'after-term',
+        validFrom: data.participations[0]!.validUntil!,
+      },
+      {
+        ...data.contractorPermissions[0]!,
+        id: 'later',
+        validFrom: windowBounds.validUntil,
+        validUntil: '2040-01-04T00:00:00Z',
+      },
+      { ...data.contractorPermissions[0]!, id: 'short', validUntil: '2040-01-01T09:00:00Z' },
+    ],
+  });
+  const user = mount();
+  await user.selectOptions(await selectAssignment(), 'assignment');
+  const select = screen.getByRole('combobox', {
+    name: 'Contractor Zone permission',
+  }) as HTMLSelectElement;
+  expect(Array.from(select.options, (item) => item.value)).toEqual(['', 'grant', 'short']);
+  expect(select.options[1]!.text).not.toEqual(select.options[2]!.text);
+});
+
+it('clears worker grant inputs when switching contractor terms', async () => {
+  vi.mocked(client.accessSetup).mockResolvedValue({
+    ...data,
+    canGrantContractorZones: true,
+    participations: [...data.participations, { ...data.participations[0]!, id: 'next-term' }],
+  });
+  const user = mount();
+  const term = await screen.findByRole('combobox', { name: /Contractor at this Site/i });
+  await user.selectOptions(term, 'participation');
+  await user.selectOptions(await selectAssignment(), 'assignment');
+  const permission = screen.getByRole('combobox', { name: 'Contractor Zone permission' });
+  await user.selectOptions(permission, 'grant');
+  await user.click(screen.getByRole('button', { name: 'Use allowed time range' }));
+  expect(grantButton().disabled).toBe(false);
+  await user.selectOptions(term, 'next-term');
+  expect(((await selectAssignment()) as HTMLSelectElement).value).toBe('');
+  expect((permission as HTMLSelectElement).value).toBe('');
+  expect(grantButton().disabled).toBe(true);
+  expect(client.grantWorkerZone).not.toHaveBeenCalled();
 });
