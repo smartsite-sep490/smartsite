@@ -60,10 +60,17 @@ export interface PlacedDetectionOverlay<T extends OverlayDetection = VideoTestDe
 
 export type OverlayLabelLocale = 'en' | 'vi';
 
+// A person can have independent observations for several overlapping regions.
+export function badgeKey(mode: 'ppe' | 'zone', person: OverlayDetection): number | string | null {
+  const id = person.trackId;
+  if (id == null) return null;
+  return mode === 'zone' && person.regionId ? id + ':' + person.regionId : id;
+}
+
 export type BadgeOffset = { slot?: LabelSlot; x: number; y: number; width: number };
 
 export interface LabelPlacementOptions {
-  previousOffsets?: ReadonlyMap<number, BadgeOffset>;
+  previousOffsets?: ReadonlyMap<number | string, BadgeOffset>;
   compactTrack?: boolean;
   canvasWidth: number;
   canvasHeight: number;
@@ -438,7 +445,8 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
   if (!prior?.size || layout.length < 2) return layout;
   // Try one alternate allocation when an earlier track displaces a badge.
   // Recompute against current obstacles without carrying any old rectangles.
-  const movement = ({ trackId, badge, boxPx }: PlacedDetectionOverlay<T>) => {
+  const movement = ({ detection, badge, boxPx }: PlacedDetectionOverlay<T>) => {
+    const trackId = badgeKey(mode, detection);
     const old = trackId == null ? undefined : prior.get(trackId);
     return old && badge
       ? Math.hypot(badge.rect.left - boxPx.left - old.x, badge.rect.top - boxPx.top - old.y)
@@ -446,14 +454,15 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
   };
   const limit = options.badgeHeight ?? 18;
   let worst = limit;
-  let priority: number | undefined;
+  let priority: T | undefined;
   for (const item of layout) {
     const distance = movement(item);
     if (
       item.trackId != null &&
-      (distance > worst || (distance === worst && priority != null && item.trackId < priority))
+      (distance > worst ||
+        (distance === worst && priority != null && item.trackId < priority.trackId!))
     ) {
-      priority = item.trackId;
+      priority = item.detection;
       worst = distance;
     }
   }
@@ -515,7 +524,7 @@ function placeLabels<T extends OverlayDetection>(
   detections: T[],
   mode: 'ppe' | 'zone',
   options: LabelPlacementOptions,
-  priority?: number,
+  priority?: T,
   order: 'warnings-first' | 'track-id' = 'warnings-first',
 ): PlacedDetectionOverlay<T>[] {
   const {
@@ -551,19 +560,18 @@ function placeLabels<T extends OverlayDetection>(
       width: (box.x2 - box.x1) * canvasWidth,
       height: (box.y2 - box.y1) * canvasHeight,
     };
-    return { det, index, boxPx };
+    return { det, index, boxPx, key: badgeKey(mode, det) };
   });
   people.sort(
     (a, b) =>
-      (priority == null
-        ? 0
-        : Number(b.det.trackId === priority) - Number(a.det.trackId === priority)) ||
+      (priority == null ? 0 : Number(b.det === priority) - Number(a.det === priority)) ||
       (order === 'warnings-first' && mode === 'ppe' && !options.compactTrack
         ? Number(b.det.alertState === 'CONFIRMED') - Number(a.det.alertState === 'CONFIRMED')
         : 0) ||
-      Number(b.det.trackId != null && options.previousOffsets?.has(b.det.trackId) === true) -
-        Number(a.det.trackId != null && options.previousOffsets?.has(a.det.trackId) === true) ||
-      (a.det.trackId ?? Infinity) - (b.det.trackId ?? Infinity),
+      Number(b.key != null && options.previousOffsets?.has(b.key) === true) -
+        Number(a.key != null && options.previousOffsets?.has(a.key) === true) ||
+      (a.det.trackId ?? Infinity) - (b.det.trackId ?? Infinity) ||
+      (mode === 'zone' ? (a.det.regionId ?? '').localeCompare(b.det.regionId ?? '') : 0),
   );
 
   const occupiedRects: Array<{ left: number; top: number; width: number; height: number }> = [];
@@ -575,7 +583,7 @@ function placeLabels<T extends OverlayDetection>(
     valid: boolean;
   }
 
-  for (const { det, index, boxPx } of people) {
+  for (const { det, index, boxPx, key } of people) {
     const style = resolveDetectionVisualStyle(det, mode);
 
     let fullText: string;
@@ -621,7 +629,7 @@ function placeLabels<T extends OverlayDetection>(
     }
     const badgeWShort = Math.ceil(measureTextWidth(shortText) + paddingX * 2);
 
-    const previous = det.trackId == null ? undefined : options.previousOffsets?.get(det.trackId);
+    const previous = key == null ? undefined : options.previousOffsets?.get(key);
     const generateSlots = (badgeW: number): CandidateSlot[] => {
       if (badgeW > canvasWidth - margin * 2 || badgeHeight > canvasHeight - margin * 2) {
         return [];
@@ -709,7 +717,7 @@ function placeLabels<T extends OverlayDetection>(
         // the same person before changing edges or dropping its PPE text.
         // Only the displaced track gets a denser search on the second pass.
         // A single shoulder can block the corner but leave the offset row clear.
-        const displaced = priority != null && priority === det.trackId;
+        const displaced = priority != null && priority === det;
         // A partially occluded box can shrink past its previous side label.
         // Keep one row of tolerance only for known side slots, then recheck clearance.
         const sideAnchor =
@@ -1269,7 +1277,7 @@ function placeLabels<T extends OverlayDetection>(
   if (
     prior?.size &&
     results.some((item) => !item.badge) &&
-    results.some(({ trackId }) => trackId != null && prior.has(trackId))
+    people.some(({ key }) => key != null && prior.has(key))
   ) {
     const fresh = placeLabels(
       detections,
@@ -1310,7 +1318,7 @@ function placeLabels<T extends OverlayDetection>(
         if (
           !badge ||
           det.trackId == null ||
-          !options.previousOffsets?.has(det.trackId) ||
+          !options.previousOffsets?.has(badgeKey(mode, det)!) ||
           (badge.isShort && fallback && !fallback.isShort && (mode !== 'ppe' || !isUncertain(det)))
         )
           continue;

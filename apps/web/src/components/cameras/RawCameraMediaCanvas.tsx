@@ -51,7 +51,7 @@ type PaintHistory = {
   width: number;
   height: number;
   time: number;
-  offsets: Map<number, BadgeOffset>;
+  offsets: Map<number | string, BadgeOffset>;
   boxes: Map<number, { observed: PersonBox; painted: PersonBox }>;
 };
 
@@ -164,7 +164,7 @@ function steadyPeople(
     previousOffsets: prior ? previous?.offsets : undefined,
     history: {
       mode: overlay.mode,
-      offsets: new Map<number, BadgeOffset>(),
+      offsets: new Map<number | string, BadgeOffset>(),
       scope,
       time,
       boxes,
@@ -583,7 +583,7 @@ export function RawCameraMediaCanvas({
                   locale: language,
                 },
               );
-              if (steady) steady.history.offsets = labelOffsets(overlays);
+              if (steady) steady.history.offsets = labelOffsets(alignedOverlay.mode, overlays);
               if (!zone) {
                 const occupiedLabels = occupiedTrackLabels(overlays);
                 if (confirmedMissingBoxes)

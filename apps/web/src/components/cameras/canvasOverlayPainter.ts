@@ -4,6 +4,7 @@ import type {
   CameraPreviewZoneAnchor,
 } from '@smartsite/contracts/camera-preview';
 import {
+  badgeKey,
   computeOverlayLabels,
   doRectanglesIntersect,
   type BadgeOffset,
@@ -68,10 +69,12 @@ export const EDGE_HISTORY_MS = 500;
 // Store only offsets relative to the current person. No pixels, PPE state
 // or missing tracks survive into a later observation.
 export function labelOffsets<T extends OverlayDetection>(
+  mode: 'ppe' | 'zone',
   overlays: readonly PlacedDetectionOverlay<T>[],
 ) {
-  const offsets = new Map<number, BadgeOffset>();
-  for (const { trackId, badge, boxPx } of overlays) {
+  const offsets = new Map<number | string, BadgeOffset>();
+  for (const { detection, badge, boxPx } of overlays) {
+    const trackId = badgeKey(mode, detection);
     if (trackId == null || !badge) continue;
     offsets.set(trackId, {
       x: badge.rect.left - boxPx.left,
@@ -88,7 +91,7 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
   detections: readonly T[],
   mode: 'ppe' | 'zone',
   options: {
-    previousOffsets?: ReadonlyMap<number, BadgeOffset>;
+    previousOffsets?: ReadonlyMap<number | string, BadgeOffset>;
     compactTrack?: boolean;
     canvasWidth: number;
     canvasHeight: number;

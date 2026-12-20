@@ -194,7 +194,7 @@ export function ScopedRealtimePreviewCanvas({
       previousOffsets,
     });
     labelHistory.current =
-      sequence === null ? null : { scope, time, sequence, offsets: labelOffsets(overlays) };
+      sequence === null ? null : { scope, time, sequence, offsets: labelOffsets(mode, overlays) };
 
     // 8. Draw supplemental/experimental modelObjects bounding boxes if toggled on in PPE mode
     if (visibleObjects) {

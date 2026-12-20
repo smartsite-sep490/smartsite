@@ -329,6 +329,41 @@ describe('ScopedRealtimePreviewCanvas software draw-call and accessible DOM boun
     },
   );
 
+  it('keeps separate edges for the same track in overlapping zones through reorder and exit', () => {
+    const fixture = makePreviewFixture();
+    const draw = (ms: number, regions: string[]) => {
+      const frame = {
+        ...fixture.frame,
+        sequenceNumber: String(ms),
+        capturedAt: new Date(Date.parse(fixture.frame.capturedAt) + ms).toISOString(),
+        zoneDetections: regions.map((regionId) => ({
+          ...fixture.frame.zoneDetections[0]!,
+          regionId,
+          label: 'Zone ' + regionId,
+          trackId: 7,
+          boundingBox: { x1: 0.25, x2: 0.5, y1: 0.25, y2: 0.75 },
+        })),
+      };
+      return <ScopedRealtimePreviewCanvas mode="zone" preview={{ ...fixture, frame }} />;
+    };
+    const position = (region: string) =>
+      mockCtx.fillText.mock.calls
+        .find(([label]) => String(label).includes('Zone ' + region))
+        ?.slice(1, 3);
+    const { rerender } = render(draw(0, ['A', 'B']));
+    const first = position('A'),
+      second = position('B');
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    expect(first).not.toEqual(second);
+    for (const ms of [0, 100, 200]) {
+      mockCtx.fillText.mockClear();
+      rerender(draw(ms, ms === 0 ? ['A', 'B'] : ms === 100 ? ['B', 'A'] : ['A']));
+      expect(position('A')).toEqual(first);
+      expect(position('B')).toEqual(ms === 200 ? undefined : second);
+    }
+  });
+
   it('resets canvas dimensions per frame, draws synchronized image and person overlays, and strokes zone polygons only in zone mode', () => {
     const firstPreview = makePreviewFixture();
     const { rerender } = render(<ScopedRealtimePreviewCanvas preview={firstPreview} mode="ppe" />);
