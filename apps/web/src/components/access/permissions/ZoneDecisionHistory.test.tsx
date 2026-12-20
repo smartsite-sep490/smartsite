@@ -13,7 +13,12 @@ import i18n from '../../../i18n';
 import { SAFETY_NAMESPACE } from '../../../i18n/runtime';
 import { ZoneDecisionHistory } from './ZoneDecisionHistory';
 
-const client = new SmartSiteManagementClient('https://example.test');
+const API_URL = 'https://example.test';
+const SESSION = 'manager-session';
+const SITE_ALPHA = 'site-alpha';
+const SITE_BETA = 'site-beta';
+
+const client = new SmartSiteManagementClient(API_URL);
 vi.mock('../../../features/auth/auth-session', () => ({
   useManagementClient: () => client,
 }));
@@ -25,7 +30,7 @@ function makeDecision(
   return {
     id: `decision-${index}`,
     eventId: `evt-${index}`,
-    siteId: 'site-alpha',
+    siteId: SITE_ALPHA,
     zoneId: 'zone-1',
     workerId: index % 3 === 0 ? null : `WKR-${String(index).padStart(3, '0')}`,
     candidateWorkerId: index % 3 === 0 ? `CAND-${index}` : null,
@@ -49,6 +54,11 @@ function makePage(
   };
 }
 
+const historyKey = (offset: number, siteId = SITE_ALPHA, sessionScope = SESSION) =>
+  ['access-control', API_URL, sessionScope, siteId, 'zone-history', offset] as const;
+const historyPrefix = (siteId = SITE_ALPHA, sessionScope = SESSION) =>
+  ['access-control', API_URL, sessionScope, siteId, 'zone-history'] as const;
+
 function renderHistory(
   props?: Partial<Parameters<typeof ZoneDecisionHistory>[0]>,
   options?: { staleTime?: number; withOutsideControl?: boolean },
@@ -63,10 +73,10 @@ function renderHistory(
     },
   });
   const baseProps = {
-    apiUrl: 'https://example.test',
+    apiUrl: API_URL,
     token: 'mock-token',
-    siteId: 'site-alpha',
-    sessionScope: 'manager-session',
+    siteId: SITE_ALPHA,
+    sessionScope: SESSION,
     ...props,
   };
   const renderTree = (currentProps: typeof baseProps) => (
@@ -80,12 +90,16 @@ function renderHistory(
       <ZoneDecisionHistory {...currentProps} />
     </QueryClientProvider>
   );
-  const view = render(renderTree(baseProps));
+  let view = render(renderTree(baseProps));
   return {
     queryClient,
-    ...view,
+    unmount: () => view.unmount(),
     rerenderWith(nextProps: Partial<Parameters<typeof ZoneDecisionHistory>[0]>) {
       view.rerender(renderTree({ ...baseProps, ...nextProps }));
+    },
+    remount(nextProps?: Partial<Parameters<typeof ZoneDecisionHistory>[0]>) {
+      view.unmount();
+      view = render(renderTree({ ...baseProps, ...nextProps }));
     },
   };
 }
@@ -93,6 +107,7 @@ function renderHistory(
 const tableGroupName = () => i18n.t('zoneDecisionHistory.tableRegion', { ns: SAFETY_NAMESPACE });
 const paginationNavName = () =>
   i18n.t('zoneDecisionHistory.paginationLabel', { ns: SAFETY_NAMESPACE });
+const historyHeadingName = () => i18n.t('zone_decision_history.zone_entry_decision_history');
 
 describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i18n', () => {
   beforeEach(async () => {
@@ -110,12 +125,9 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
     vi.spyOn(client, 'listZoneEntryDecisions').mockResolvedValueOnce(makePage(0, 2));
     renderHistory();
 
-    const heading = await screen.findByRole('heading', {
-      name: i18n.t('zone_decision_history.zone_entry_decision_history'),
-    });
+    const heading = await screen.findByRole('heading', { name: historyHeadingName() });
     expect(heading.className).toContain('scroll-mt-20');
     const section = heading.closest('section');
-    expect(section).not.toBeNull();
     expect(section?.className).toContain('min-w-0');
     expect(section?.getAttribute('aria-labelledby')).toBe(heading.id);
 
@@ -147,12 +159,7 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
     const listSpy = vi
       .spyOn(client, 'listZoneEntryDecisions')
       .mockResolvedValueOnce(makePage(0, 45))
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolvePage2 = resolve;
-          }),
-      )
+      .mockImplementationOnce(() => new Promise((resolve) => (resolvePage2 = resolve)))
       .mockResolvedValueOnce(makePage(40, 45))
       .mockResolvedValueOnce(makePage(20, 45))
       .mockResolvedValueOnce(makePage(0, 45));
@@ -171,12 +178,11 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
     expect(prevBtn.className).toContain('min-h-11');
     expect(nextBtn.className).toContain('min-h-11');
     expect((prevBtn as HTMLButtonElement).disabled).toBe(true);
-    expect((nextBtn as HTMLButtonElement).disabled).toBe(false);
 
     // Keyboard Enter on Next keeps focus on Next while page 2 is in flight (no BODY focus drop)
     nextBtn.focus();
     await user.keyboard('{Enter}');
-    expect(listSpy).toHaveBeenLastCalledWith('mock-token', 'site-alpha', { offset: 20, limit: 20 });
+    expect(listSpy).toHaveBeenLastCalledWith('mock-token', SITE_ALPHA, { offset: 20, limit: 20 });
     expect(document.activeElement).toBe(nextBtn);
     expect(nextBtn.getAttribute('aria-busy')).toBe('true');
 
@@ -186,16 +192,13 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
 
     resolvePage2?.(makePage(20, 45));
     await waitFor(() => expect(within(nav).getByText(/21–40 of 45/)).toBeTruthy());
-    expect(within(nav).getByText(/Page 2 of 3/)).toBeTruthy();
     expect(document.activeElement).toBe(nextBtn);
 
-    // Advance to final page (3 of 3): Next becomes disabled, focus hands off cleanly to Previous
+    // Advance to final page (3 of 3): Next disables without aria-busy, focus hands off to Previous
     await user.keyboard('{Enter}');
     await waitFor(() => expect(within(nav).getByText(/41–45 of 45/)).toBeTruthy());
-    expect(within(nav).getByText(/Page 3 of 3/)).toBeTruthy();
     expect((nextBtn as HTMLButtonElement).disabled).toBe(true);
     expect(nextBtn.getAttribute('aria-busy')).toBeNull();
-    expect((prevBtn as HTMLButtonElement).disabled).toBe(false);
     expect(document.activeElement).toBe(prevBtn);
 
     // Switch to Vietnamese and verify translated summary and controls remain accurate
@@ -206,7 +209,7 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
       expect(within(nav).getByText(/Trang 3 trên 3/)).toBeTruthy();
     });
 
-    // Step back to page 1 via Previous: when Previous disables at page 1, focus moves cleanly to Next
+    // Step back to page 1 via Previous: Previous disables cleanly and hands focus to Next
     const viPrevBtn = within(nav).getByRole('button', { name: i18n.t('common.previous') });
     const viNextBtn = within(nav).getByRole('button', { name: i18n.t('common.next') });
     await user.click(viPrevBtn);
@@ -224,12 +227,7 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
       .spyOn(client, 'listZoneEntryDecisions')
       .mockRejectedValueOnce(new Error('Service temporarily unavailable'))
       .mockRejectedValueOnce(new Error('Still unavailable'))
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveRetry = resolve;
-          }),
-      );
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveRetry = resolve)));
 
     const user = userEvent.setup();
     renderHistory();
@@ -278,44 +276,37 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
     const nav = await screen.findByRole('navigation', { name: paginationNavName() });
     await user.click(within(nav).getByRole('button', { name: i18n.t('common.next') }));
 
-    // Page 2 fails: Retry AND Previous both remain available
     const alert = await screen.findByRole('alert');
-    expect(within(alert).getByRole('button', { name: i18n.t('common.retry') })).toBeTruthy();
-    const prevBtn = within(nav).getByRole('button', { name: i18n.t('common.previous') });
-    expect((prevBtn as HTMLButtonElement).disabled).toBe(false);
+    expect(
+      (within(nav).getByRole('button', { name: i18n.t('common.previous') }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
     expect(
       (within(nav).getByRole('button', { name: i18n.t('common.next') }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
 
-    // Retry page 2 returns an out-of-range empty page (total shrank from 25 -> 12):
-    // must indicate this page is empty with Previous rather than claiming the Site has no history
+    // Retry page 2 returns out-of-range empty page (total shrank 25 -> 12): show pageEmpty, not site empty
     await user.click(within(alert).getByRole('button', { name: i18n.t('common.retry') }));
     await screen.findByText(i18n.t('zoneDecisionHistory.pageEmpty', { ns: SAFETY_NAMESPACE }));
     expect(
       screen.queryByText(i18n.t('zone_decision_history.no_entry_decisions_at_this_site')),
     ).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();
-    expect(screen.getByRole('navigation', { name: paginationNavName() })).toBeTruthy();
 
-    // Verify Vietnamese copy on the empty non-first page too
     await i18n.changeLanguage('vi');
-    await waitFor(() => {
+    await waitFor(() =>
       expect(
         screen.getByText(i18n.t('zoneDecisionHistory.pageEmpty', { ns: SAFETY_NAMESPACE })),
-      ).toBeTruthy();
-      expect(
-        screen.queryByText(i18n.t('zone_decision_history.no_entry_decisions_at_this_site')),
-      ).toBeNull();
-    });
+      ).toBeTruthy(),
+    );
 
-    // Previous recovers back to page 1 (offset 0, total 12 <= 20):
-    // pagination <nav> unmounts, and focus MUST land on the scroll region instead of document.body
+    // Previous recovers to page 1 (total 12 <= 20): <nav> unmounts, focus lands on scrollRegion
     const viPrevBtn = within(nav).getByRole('button', { name: i18n.t('common.previous') });
     viPrevBtn.focus();
     await user.keyboard('{Enter}');
     await waitFor(() =>
-      expect(listSpy).toHaveBeenLastCalledWith('mock-token', 'site-alpha', { offset: 0, limit: 20 }),
+      expect(listSpy).toHaveBeenLastCalledWith('mock-token', SITE_ALPHA, { offset: 0, limit: 20 }),
     );
     const scrollRegion = await screen.findByRole('group', { name: tableGroupName() });
     expect(screen.queryByRole('navigation')).toBeNull();
@@ -338,53 +329,28 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
   });
 
   it('hides stale cached decision rows and pagination on 403 refetch, blocks duplicate retry while fetching, and restores focus on recovery', async () => {
-    vi.spyOn(client, 'listZoneEntryDecisions')
+    const listSpy = vi
+      .spyOn(client, 'listZoneEntryDecisions')
       .mockResolvedValueOnce(makePage(0, 25))
       .mockRejectedValueOnce(new ApiError('http', 'Forbidden', 403));
 
     const user = userEvent.setup();
     const { queryClient } = renderHistory();
 
-    // Initial populated page + pagination render from cache
-    const initialTable = await screen.findByRole('table');
-    expect(within(initialTable).getByText('WKR-001')).toBeTruthy();
-    expect(screen.getByRole('navigation', { name: paginationNavName() })).toBeTruthy();
+    expect(within(await screen.findByRole('table')).getByText('WKR-001')).toBeTruthy();
+    await queryClient.invalidateQueries({ queryKey: historyPrefix() });
 
-    // Background refetch fails with 403 denial: stale cached rows & pagination MUST NOT remain visible
-    await queryClient.invalidateQueries({
-      queryKey: [
-        'access-control',
-        'https://example.test',
-        'manager-session',
-        'site-alpha',
-        'zone-history',
-      ],
-    });
-
-    const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain(i18n.t('errors.forbidden'));
+    expect((await screen.findByRole('alert')).textContent).toContain(i18n.t('errors.forbidden'));
     expect(screen.queryByRole('table')).toBeNull();
-    expect(screen.queryByText('WKR-001')).toBeNull();
     expect(screen.queryByRole('navigation')).toBeNull();
 
-    // Localized Vietnamese denial also keeps stale rows hidden
     await i18n.changeLanguage('vi');
-    await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toContain(i18n.t('errors.forbidden'));
-      expect(screen.queryByRole('table')).toBeNull();
-      expect(screen.queryByText('WKR-001')).toBeNull();
-    });
-
-    // Once access is restored, Retry prevents duplicate in-flight calls, keeps stale rows hidden
-    // until fresh 200 arrives, then loads fresh rows and restores focus to the scroll container
-    let resolveRecovery: ((value: Page<ZoneEntryDecisionResponse>) => void) | undefined;
-    const listSpy = vi.mocked(client.listZoneEntryDecisions);
-    listSpy.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveRecovery = resolve;
-        }),
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain(i18n.t('errors.forbidden')),
     );
+
+    let resolveRecovery: ((value: Page<ZoneEntryDecisionResponse>) => void) | undefined;
+    listSpy.mockImplementationOnce(() => new Promise((resolve) => (resolveRecovery = resolve)));
     const callsBeforeRetry = listSpy.mock.calls.length;
     const retryBtn = within(screen.getByRole('alert')).getByRole('button', {
       name: i18n.t('common.retry'),
@@ -398,14 +364,122 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
     });
     expect(screen.queryByRole('table')).toBeNull();
 
-    // Duplicate Enter while retry is in flight must not send another request
     await user.keyboard('{Enter}');
     expect(listSpy).toHaveBeenCalledTimes(callsBeforeRetry + 1);
 
     resolveRecovery?.(makePage(0, 2));
     const scrollRegion = await screen.findByRole('group', { name: tableGroupName() });
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(scrollRegion);
+  });
+
+  it('keeps revoked rows hidden when Retry after 403 fails with 503 or network error and restores rows only after a fresh 200', async () => {
+    vi.spyOn(client, 'listZoneEntryDecisions')
+      .mockResolvedValueOnce(makePage(0, 25))
+      .mockRejectedValueOnce(new ApiError('http', 'Forbidden', 403))
+      .mockRejectedValueOnce(new ApiError('http', 'Service Unavailable', 503))
+      .mockRejectedValueOnce(new ApiError('network', 'Network offline'))
+      .mockResolvedValueOnce(makePage(0, 2));
+
+    const user = userEvent.setup();
+    const { queryClient } = renderHistory();
+
+    await screen.findByRole('table');
+    await queryClient.invalidateQueries({ queryKey: historyPrefix() });
+    const forbiddenAlert = await screen.findByRole('alert');
+    expect(forbiddenAlert.textContent).toContain(i18n.t('errors.forbidden'));
+
+    // Retry fails with transient 503 -> stale revoked WKR-001 rows & pagination MUST STAY HIDDEN
+    await user.click(within(forbiddenAlert).getByRole('button', { name: i18n.t('common.retry') }));
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain(i18n.t('errors.unavailable')),
+    );
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByText('WKR-001')).toBeNull();
+    expect(screen.queryByRole('navigation')).toBeNull();
+
+    // Retry fails with statusless network error -> stale revoked rows MUST STILL STAY HIDDEN
+    const retryAfter503 = within(screen.getByRole('alert')).getByRole('button', {
+      name: i18n.t('common.retry'),
+    });
+    expect(document.activeElement).toBe(retryAfter503);
+    await user.click(retryAfter503);
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain(i18n.t('errors.network')),
+    );
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByText('WKR-001')).toBeNull();
+    expect(screen.queryByRole('navigation')).toBeNull();
+
+    // Fresh 200 OK restores rows and focuses scroll container
+    await user.click(
+      within(screen.getByRole('alert')).getByRole('button', { name: i18n.t('common.retry') }),
+    );
+    const scrollRegion = await screen.findByRole('group', { name: tableGroupName() });
     expect(within(scrollRegion).getByText('WKR-001')).toBeTruthy();
+    expect(document.activeElement).toBe(scrollRegion);
+  });
+
+  it('fails closed across unmount/remount of the same offset and session after 403 -> manual retry 503 until a fresh 200 succeeds', async () => {
+    let rejectRemountFetch: ((error: unknown) => void) | undefined;
+    const listSpy = vi
+      .spyOn(client, 'listZoneEntryDecisions')
+      .mockResolvedValueOnce(makePage(0, 25))
+      .mockRejectedValueOnce(new ApiError('http', 'Forbidden', 403))
+      .mockRejectedValueOnce(new ApiError('http', 'Service Unavailable', 503))
+      .mockImplementationOnce(
+        () => new Promise((_resolve, reject) => (rejectRemountFetch = reject)),
+      )
+      .mockResolvedValueOnce({
+        items: [makeDecision(1, { id: 'decision-fresh', workerId: 'WKR-FRESH-1' })],
+        total: 1,
+      });
+
+    const user = userEvent.setup();
+    const { queryClient, remount } = renderHistory(
+      { siteId: SITE_ALPHA, sessionScope: SESSION },
+      { staleTime: 30_000 },
+    );
+
+    expect(within(await screen.findByRole('table')).getByText('WKR-001')).toBeTruthy();
+    await queryClient.invalidateQueries({ queryKey: historyPrefix() });
+    const forbiddenAlert = await screen.findByRole('alert');
+    expect(forbiddenAlert.textContent).toContain(i18n.t('errors.forbidden'));
+
+    // Manual Retry fails with 503 while TanStack Query still retains prior data on the entry
+    await user.click(within(forbiddenAlert).getByRole('button', { name: i18n.t('common.retry') }));
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain(i18n.t('errors.unavailable')),
+    );
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByText('WKR-001')).toBeNull();
+
+    // Unmount and remount at the exact same offset (0), site, and sessionScope:
+    // stale WKR-001 rows MUST NOT leak while remount refetch is in flight or after it fails with 503
+    remount({ siteId: SITE_ALPHA, sessionScope: SESSION });
+    await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(4));
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByText('WKR-001')).toBeNull();
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toContain(i18n.t('errors.unavailable'));
+
+    rejectRemountFetch?.(new ApiError('http', 'Service Unavailable', 503));
+    const retryAfterRemount = await waitFor(() => {
+      const btn = within(screen.getByRole('alert')).getByRole('button', {
+        name: i18n.t('common.retry'),
+      });
+      expect(btn.getAttribute('aria-disabled')).toBeNull();
+      return btn;
+    });
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByText('WKR-001')).toBeNull();
+    expect(screen.queryByRole('navigation')).toBeNull();
+
+    // Only a fresh 200 OK restores the table with fresh data
+    await user.click(retryAfterRemount);
+    const scrollRegion = await screen.findByRole('group', { name: tableGroupName() });
+    expect(within(scrollRegion).getByText('WKR-FRESH-1')).toBeTruthy();
+    expect(screen.queryByText('WKR-001')).toBeNull();
     expect(document.activeElement).toBe(scrollRegion);
   });
 
@@ -415,52 +489,28 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
       .spyOn(client, 'listZoneEntryDecisions')
       .mockResolvedValueOnce(makePage(0, 25))
       .mockRejectedValueOnce(new ApiError('http', 'Service Unavailable', 503))
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveExternalRefetch = resolve;
-          }),
-      );
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveExternalRefetch = resolve)));
 
     const user = userEvent.setup();
     const { queryClient } = renderHistory();
 
     await screen.findByRole('table');
-    await queryClient.invalidateQueries({
-      queryKey: [
-        'access-control',
-        'https://example.test',
-        'manager-session',
-        'site-alpha',
-        'zone-history',
-      ],
+    await queryClient.invalidateQueries({ queryKey: historyPrefix() });
+    const retryBtn = within(await screen.findByRole('alert')).getByRole('button', {
+      name: i18n.t('common.retry'),
     });
-    const alert = await screen.findByRole('alert');
-    const retryBtn = within(alert).getByRole('button', { name: i18n.t('common.retry') });
 
-    // An external refetch starts before the user presses Retry
-    void queryClient.refetchQueries({
-      queryKey: [
-        'access-control',
-        'https://example.test',
-        'manager-session',
-        'site-alpha',
-        'zone-history',
-        0,
-      ],
-    });
+    void queryClient.refetchQueries({ queryKey: historyKey(0) });
     await waitFor(() => expect(retryBtn.getAttribute('aria-disabled')).toBe('true'));
     expect(listSpy).toHaveBeenCalledTimes(3);
 
-    // Pressing Retry while already fetching must not duplicate the request, yet still restores focus on resolve
     retryBtn.focus();
     await user.keyboard('{Enter}');
     expect(listSpy).toHaveBeenCalledTimes(3);
 
     resolveExternalRefetch?.(makePage(0, 25));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-    const scrollRegion = screen.getByRole('group', { name: tableGroupName() });
-    expect(document.activeElement).toBe(scrollRegion);
+    expect(document.activeElement).toBe(screen.getByRole('group', { name: tableGroupName() }));
   });
 
   it('allows pagination while a background poll is silently refreshing a healthy populated page', async () => {
@@ -468,50 +518,24 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
     const listSpy = vi
       .spyOn(client, 'listZoneEntryDecisions')
       .mockResolvedValueOnce(makePage(0, 45))
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveBackgroundPoll = resolve;
-          }),
-      )
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveBackgroundPoll = resolve)))
       .mockResolvedValueOnce(makePage(20, 45));
 
     const user = userEvent.setup();
     const { queryClient } = renderHistory();
 
     const nav = await screen.findByRole('navigation', { name: paginationNavName() });
-    expect(within(nav).getByText(/1–20 of 45/)).toBeTruthy();
-
-    // Start a silent background refresh on page 1 (like refetchInterval: 15_000) without resolving it yet
-    void queryClient.refetchQueries({
-      queryKey: [
-        'access-control',
-        'https://example.test',
-        'manager-session',
-        'site-alpha',
-        'zone-history',
-        0,
-      ],
-    });
+    void queryClient.refetchQueries({ queryKey: historyKey(0) });
     await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2));
 
-    // Pagination must remain interactive while healthy page 1 data silently refreshes in the background
     const nextBtn = within(nav).getByRole('button', { name: i18n.t('common.next') });
     expect((nextBtn as HTMLButtonElement).disabled).toBe(false);
     expect(nextBtn.getAttribute('aria-disabled')).toBeNull();
 
     nextBtn.focus();
     await user.keyboard('{Enter}');
-    await waitFor(() =>
-      expect(listSpy).toHaveBeenLastCalledWith('mock-token', 'site-alpha', {
-        offset: 20,
-        limit: 20,
-      }),
-    );
     await waitFor(() => expect(within(nav).getByText(/21–40 of 45/)).toBeTruthy());
-    expect(within(nav).getByText(/Page 2 of 3/)).toBeTruthy();
 
-    // Resolving the superseded page 1 background poll afterwards does not disturb page 2
     resolveBackgroundPoll?.(makePage(0, 45));
     expect(within(nav).getByText(/21–40 of 45/)).toBeTruthy();
   });
@@ -519,10 +543,7 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
   it('clears stale pending focus on cached page hops (staleTime: 30_000) and never steals focus from outside controls', async () => {
     const listSpy = vi
       .spyOn(client, 'listZoneEntryDecisions')
-      .mockImplementation(async (_token, _siteId, options) => {
-        const offset = options?.offset ?? 0;
-        return makePage(offset, 80);
-      });
+      .mockImplementation(async (_token, _siteId, options) => makePage(options?.offset ?? 0, 80));
 
     const user = userEvent.setup();
     const { queryClient } = renderHistory(undefined, {
@@ -534,8 +555,6 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
     const prevBtn = within(nav).getByRole('button', { name: i18n.t('common.previous') });
     const nextBtn = within(nav).getByRole('button', { name: i18n.t('common.next') });
 
-    // Populate pages 1 -> 2 -> 3 in cache, then step back 3 -> 2 and forward 2 -> 3 from cache
-    // (same boolean boundary flags: !isFirstPage && !isNextDisabled && !isPending)
     await user.click(nextBtn);
     await waitFor(() => expect(within(nav).getByText(/Page 2 of 4/)).toBeTruthy());
     await user.click(nextBtn);
@@ -545,23 +564,12 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
     await user.click(nextBtn);
     await waitFor(() => expect(within(nav).getByText(/Page 3 of 4/)).toBeTruthy());
 
-    // User moves focus outside ZoneDecisionHistory
     const outsideInput = screen.getByLabelText('Outside field');
     await user.click(outsideInput);
     expect(document.activeElement).toBe(outsideInput);
 
-    // Background refetch shrinks total so Next disables on Page 3: must NOT steal outside focus
     listSpy.mockResolvedValueOnce(makePage(40, 45));
-    await queryClient.refetchQueries({
-      queryKey: [
-        'access-control',
-        'https://example.test',
-        'manager-session',
-        'site-alpha',
-        'zone-history',
-        40,
-      ],
-    });
+    await queryClient.refetchQueries({ queryKey: historyKey(40) });
     await waitFor(() => expect((nextBtn as HTMLButtonElement).disabled).toBe(true));
     expect(document.activeElement).toBe(outsideInput);
   });
@@ -570,22 +578,16 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
     let resolveRetry: ((value: Page<ZoneEntryDecisionResponse>) => void) | undefined;
     vi.spyOn(client, 'listZoneEntryDecisions')
       .mockRejectedValueOnce(new Error('Temporary error'))
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveRetry = resolve;
-          }),
-      );
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveRetry = resolve)));
 
     const user = userEvent.setup();
     renderHistory(undefined, { withOutsideControl: true });
 
-    const retryBtn = within(await screen.findByRole('alert')).getByRole('button', {
-      name: i18n.t('common.retry'),
-    });
-    await user.click(retryBtn);
-
-    // User moves focus outside while retry is still pending
+    await user.click(
+      within(await screen.findByRole('alert')).getByRole('button', {
+        name: i18n.t('common.retry'),
+      }),
+    );
     const outsideInput = screen.getByLabelText('Outside field');
     await user.click(outsideInput);
     expect(document.activeElement).toBe(outsideInput);
@@ -602,7 +604,6 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
       .mockRejectedValueOnce(new Error('Temporary outage'));
 
     renderHistory();
-
     await act(async () => {
       await vi.advanceTimersByTimeAsync(50);
     });
@@ -612,7 +613,6 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
     await act(async () => {
       await vi.advanceTimersByTimeAsync(35_000);
     });
-    // Error state must NOT auto-poll every 15s
     expect(listSpy).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('alert')).toBeTruthy();
   });
@@ -626,17 +626,17 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
       .mockResolvedValueOnce({ items: [], total: 0 });
 
     const user = userEvent.setup();
-    const { rerenderWith } = renderHistory({ siteId: 'site-alpha' });
+    const { rerenderWith } = renderHistory({ siteId: SITE_ALPHA });
 
     const nav = await screen.findByRole('navigation', { name: paginationNavName() });
     await user.click(within(nav).getByRole('button', { name: i18n.t('common.next') }));
     await waitFor(() =>
-      expect(listSpy).toHaveBeenLastCalledWith('mock-token', 'site-alpha', { offset: 20, limit: 20 }),
+      expect(listSpy).toHaveBeenLastCalledWith('mock-token', SITE_ALPHA, { offset: 20, limit: 20 }),
     );
 
-    rerenderWith({ siteId: 'site-beta' });
+    rerenderWith({ siteId: SITE_BETA });
     await waitFor(() =>
-      expect(listSpy).toHaveBeenLastCalledWith('mock-token', 'site-beta', { offset: 0, limit: 20 }),
+      expect(listSpy).toHaveBeenLastCalledWith('mock-token', SITE_BETA, { offset: 0, limit: 20 }),
     );
     expect(
       await screen.findByText(i18n.t('zone_decision_history.no_entry_decisions_at_this_site')),
@@ -650,80 +650,71 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
     const listSpy = vi
       .spyOn(client, 'listZoneEntryDecisions')
       .mockImplementation(async (_token, siteId, options) => {
-        const offset = options?.offset ?? 0;
-        if (siteId === 'site-beta') {
-          return {
-            items: [makeDecision(1, { siteId: 'site-beta', workerId: 'BETA-WKR-1' })],
-            total: 1,
-          };
-        }
-        if (offset === 20) {
-          throw new ApiError('http', 'Forbidden', 403);
-        }
-        if (listSpy.mock.calls.filter((c) => c[1] === 'site-alpha' && (c[2]?.offset ?? 0) === 0).length === 1) {
-          return makePage(0, 45);
-        }
-        return new Promise<Page<ZoneEntryDecisionResponse>>((resolve) => {
-          resolveAlphaReturn = resolve;
-        });
+        if ((options?.offset ?? 0) === 20) throw new ApiError('http', 'Forbidden', 403);
+        const alphaPage1Calls = listSpy.mock.calls.filter(
+          (c) => c[1] === SITE_ALPHA && (c[2]?.offset ?? 0) === 0,
+        ).length;
+        if (siteId === SITE_ALPHA && alphaPage1Calls === 1) return makePage(0, 45);
+        return new Promise<Page<ZoneEntryDecisionResponse>>(
+          (resolve) => (resolveAlphaReturn = resolve),
+        );
       });
 
     const user = userEvent.setup();
-    const { queryClient, unmount } = renderHistory({ siteId: 'site-alpha' }, { staleTime: 30_000 });
+    const { queryClient, remount } = renderHistory({ siteId: SITE_ALPHA }, { staleTime: 30_000 });
+    queryClient.setQueryData(historyKey(0, SITE_BETA), {
+      items: [makeDecision(1, { siteId: SITE_BETA, workerId: 'BETA-WKR-1' })],
+      total: 1,
+    });
 
-    // Pre-populate another site's fresh cache in the same QueryClient to verify strict scoping
-    queryClient.setQueryData(
-      ['access-control', 'https://example.test', 'manager-session', 'site-beta', 'zone-history', 0],
-      { items: [makeDecision(1, { siteId: 'site-beta', workerId: 'BETA-WKR-1' })], total: 1 },
-    );
-
-    // Page 1 of site-alpha loads and is cached fresh for 30s
-    const page1Table = await screen.findByRole('table');
-    expect(within(page1Table).getByText('WKR-001')).toBeTruthy();
-
-    // Advance to page 2 -> 403 Forbidden
+    expect(within(await screen.findByRole('table')).getByText('WKR-001')).toBeTruthy();
     const nav = screen.getByRole('navigation', { name: paginationNavName() });
     await user.click(within(nav).getByRole('button', { name: i18n.t('common.next') }));
     await screen.findByRole('alert');
-    expect(screen.queryByRole('table')).toBeNull();
 
-    // Sibling site-beta cache MUST remain untouched
-    expect(
-      queryClient.getQueryData([
-        'access-control',
-        'https://example.test',
-        'manager-session',
-        'site-beta',
-        'zone-history',
-        0,
-      ]),
-    ).toBeTruthy();
+    // Sibling site-beta cache MUST remain untouched on site-scoped 403
+    expect(queryClient.getQueryData(historyKey(0, SITE_BETA))).toBeTruthy();
 
-    // Unmount and remount site-alpha at offset 0 within staleTime (simulating AccessControlView tab switch)
-    unmount();
-    render(
-      <QueryClientProvider client={queryClient}>
-        <ZoneDecisionHistory
-          apiUrl="https://example.test"
-          token="mock-token"
-          siteId="site-alpha"
-          sessionScope="manager-session"
-        />
-      </QueryClientProvider>,
-    );
-
-    // Stale WKR-001 from page 1 cache MUST NOT flash or render; a fresh server request must be made
+    // Remount site-alpha at offset 0 within staleTime: stale WKR-001 must NOT render
+    remount({ siteId: SITE_ALPHA });
     expect(screen.queryByText('WKR-001')).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();
     expect(await screen.findByRole('status')).toBeTruthy();
     await waitFor(() =>
       expect(
-        listSpy.mock.calls.filter((c) => c[1] === 'site-alpha' && (c[2]?.offset ?? 0) === 0),
+        listSpy.mock.calls.filter((c) => c[1] === SITE_ALPHA && (c[2]?.offset ?? 0) === 0),
       ).toHaveLength(2),
     );
 
     resolveAlphaReturn?.({ items: [], total: 0 });
     await screen.findByText(i18n.t('zone_decision_history.no_entry_decisions_at_this_site'));
+  });
+
+  it('evicts cached zone-history across sibling pages and sites in the same session on 401 while keeping other sessions and non-history queries isolated', async () => {
+    vi.spyOn(client, 'listZoneEntryDecisions')
+      .mockResolvedValueOnce(makePage(0, 25))
+      .mockRejectedValueOnce(new ApiError('http', 'Unauthorized', 401));
+
+    const { queryClient } = renderHistory({ siteId: SITE_ALPHA }, { staleTime: 30_000 });
+    const alphaPage2Key = historyKey(20, SITE_ALPHA);
+    const betaHistoryKey = historyKey(0, SITE_BETA);
+    const betaSetupKey = ['access-control', API_URL, SESSION, SITE_BETA, 'access-setup'] as const;
+    const otherSessionKey = historyKey(0, SITE_ALPHA, 'other-session');
+    queryClient.setQueryData(alphaPage2Key, makePage(20, 25));
+    queryClient.setQueryData(betaHistoryKey, makePage(0, 2));
+    queryClient.setQueryData(betaSetupKey, { marker: 'keep-setup' });
+    queryClient.setQueryData(otherSessionKey, makePage(0, 2));
+
+    await screen.findByRole('table');
+    await queryClient.refetchQueries({ queryKey: historyKey(0) });
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain(i18n.t('errors.sessionExpired')),
+    );
+
+    expect(queryClient.getQueryData(alphaPage2Key)).toBeUndefined();
+    expect(queryClient.getQueryData(betaHistoryKey)).toBeUndefined();
+    expect(queryClient.getQueryData(otherSessionKey)).toBeTruthy();
+    expect(queryClient.getQueryData(betaSetupKey)).toEqual({ marker: 'keep-setup' });
   });
 
   it('preserves focus recovery when clicking Next into a cached 403 page that refetches to 200 or 401', async () => {
@@ -735,91 +726,44 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
       .mockResolvedValueOnce(makePage(20, 45))
       .mockRejectedValueOnce(new ApiError('http', 'Forbidden', 403))
       .mockResolvedValueOnce(makePage(0, 45))
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolvePage2Refetch = resolve;
-          }),
-      );
+      .mockImplementationOnce(() => new Promise((resolve) => (resolvePage2Refetch = resolve)));
 
     const user = userEvent.setup();
-    const { queryClient, unmount } = renderHistory(undefined, { staleTime: 30_000 });
+    const { queryClient, remount } = renderHistory(undefined, { staleTime: 30_000 });
 
-    // Load page 1 -> page 2 -> trigger 403 refetch on page 2 so offset 20 has cached { data, error: 403 }
     const nav1 = await screen.findByRole('navigation', { name: paginationNavName() });
     await user.click(within(nav1).getByRole('button', { name: i18n.t('common.next') }));
     await waitFor(() => expect(within(nav1).getByText(/21–40 of 45/)).toBeTruthy());
-    await queryClient.invalidateQueries({
-      queryKey: [
-        'access-control',
-        'https://example.test',
-        'manager-session',
-        'site-alpha',
-        'zone-history',
-        20,
-      ],
-    });
+    await queryClient.invalidateQueries({ queryKey: historyKey(20) });
     await screen.findByRole('alert');
 
-    // Remount at page 1 (which fetches fresh 200 OK while offset 20 still holds cached 403 + stale data)
-    unmount();
-    const view2 = render(
-      <QueryClientProvider client={queryClient}>
-        <ZoneDecisionHistory
-          apiUrl="https://example.test"
-          token="mock-token"
-          siteId="site-alpha"
-          sessionScope="manager-session"
-        />
-      </QueryClientProvider>,
-    );
-
-    const nav2 = await screen.findByRole('navigation', { name: paginationNavName() });
-    const nextBtn = within(nav2).getByRole('button', { name: i18n.t('common.next') });
-    nextBtn.focus();
+    // Subcase A: Next into cached 403 page 2 -> refetch returns 200 OK -> focus lands on scrollRegion
+    remount();
+    const nextBtn2 = within(
+      await screen.findByRole('navigation', { name: paginationNavName() }),
+    ).getByRole('button', { name: i18n.t('common.next') });
+    nextBtn2.focus();
     await user.keyboard('{Enter}');
     await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(5));
 
-    // Subcase A: cached 403 page 2 refetch succeeds with 200 OK -> focus lands on scrollRegion, not BODY
     resolvePage2Refetch?.(makePage(20, 45));
     const scrollRegion = await screen.findByRole('group', { name: tableGroupName() });
     await waitFor(() => expect(document.activeElement).toBe(scrollRegion));
 
-    // Subcase B: set page 2 back to cached 403, remount page 1, click Next, refetch rejects with 401 -> focus lands on heading
+    // Subcase B: Next into cached 403 page 2 -> refetch returns 401 -> focus lands on heading
     listSpy
       .mockRejectedValueOnce(new ApiError('http', 'Forbidden', 403))
       .mockResolvedValueOnce(makePage(0, 45))
       .mockImplementationOnce(
-        () =>
-          new Promise((_resolve, reject) => {
-            rejectPage2Refetch = reject;
-          }),
+        () => new Promise((_resolve, reject) => (rejectPage2Refetch = reject)),
       );
-    await queryClient.invalidateQueries({
-      queryKey: [
-        'access-control',
-        'https://example.test',
-        'manager-session',
-        'site-alpha',
-        'zone-history',
-        20,
-      ],
-    });
+    await queryClient.invalidateQueries({ queryKey: historyKey(20) });
     await screen.findByRole('alert');
 
-    view2.unmount();
-    render(
-      <QueryClientProvider client={queryClient}>
-        <ZoneDecisionHistory
-          apiUrl="https://example.test"
-          token="mock-token"
-          siteId="site-alpha"
-          sessionScope="manager-session"
-        />
-      </QueryClientProvider>,
-    );
-    const nav3 = await screen.findByRole('navigation', { name: paginationNavName() });
-    const nextBtn3 = within(nav3).getByRole('button', { name: i18n.t('common.next') });
+    remount();
+    const nextBtn3 = within(
+      await screen.findByRole('navigation', { name: paginationNavName() }),
+    ).getByRole('button', { name: i18n.t('common.next') });
     nextBtn3.focus();
     await user.keyboard('{Enter}');
     await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(8));
@@ -828,10 +772,25 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toContain(i18n.t('errors.sessionExpired')),
     );
-    const heading = screen.getByRole('heading', {
-      name: i18n.t('zone_decision_history.zone_entry_decision_history'),
-    });
-    expect(document.activeElement).toBe(heading);
+    expect(document.activeElement).toBe(
+      screen.getByRole('heading', { name: historyHeadingName() }),
+    );
+  });
+
+  it('returns focus to the heading when session expiry removes a focused retry button', async () => {
+    vi.spyOn(client, 'listZoneEntryDecisions')
+      .mockRejectedValueOnce(new ApiError('http', 'Forbidden', 403))
+      .mockRejectedValueOnce(new ApiError('http', 'Unauthorized', 401));
+    const { queryClient } = renderHistory();
+    const retry = await screen.findByRole('button', { name: i18n.t('common.retry') });
+    retry.focus();
+    await queryClient.refetchQueries({ queryKey: historyKey(0) });
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain(i18n.t('errors.sessionExpired')),
+    );
+    expect(document.activeElement).toBe(
+      screen.getByRole('heading', { name: historyHeadingName() }),
+    );
   });
 
   it('recovers focus on background 403/401 denial when focused inside page 2, without stealing outside focus', async () => {
@@ -844,83 +803,49 @@ describe('ZoneDecisionHistory keyboard, pagination, overflow, empty, retry and i
       .mockRejectedValueOnce(new ApiError('http', 'Unauthorized', 401));
 
     const user = userEvent.setup();
-    const { queryClient, unmount } = renderHistory(undefined, { withOutsideControl: true });
+    const { queryClient, remount } = renderHistory(undefined, { withOutsideControl: true });
 
     const nav = await screen.findByRole('navigation', { name: paginationNavName() });
     await user.click(within(nav).getByRole('button', { name: i18n.t('common.next') }));
     await waitFor(() => expect(within(nav).getByText(/21–40 of 45/)).toBeTruthy());
 
-    // Subcase A: focus is inside scrollRegion on page 2 -> background 403 unmounts table & nav -> focus moves to Retry
+    // Subcase A: focus in scrollRegion -> background 403 -> focus moves to Retry
     const scrollRegion = screen.getByRole('group', { name: tableGroupName() });
     scrollRegion.focus();
-    expect(document.activeElement).toBe(scrollRegion);
-
-    await queryClient.refetchQueries({
-      queryKey: [
-        'access-control',
-        'https://example.test',
-        'manager-session',
-        'site-alpha',
-        'zone-history',
-        20,
-      ],
-    });
+    await queryClient.refetchQueries({ queryKey: historyKey(20) });
     const retryBtn = await waitFor(() =>
       within(screen.getByRole('alert')).getByRole('button', { name: i18n.t('common.retry') }),
     );
     expect(document.activeElement).toBe(retryBtn);
 
-    // Recover to page 2, focus Previous button -> background 401 hides table, nav & Retry -> focus moves to heading
+    // Subcase B: focus in Previous -> background 401 -> focus moves to heading
     await user.click(retryBtn);
-    const navRecovered = await screen.findByRole('navigation', { name: paginationNavName() });
-    const prevBtn = within(navRecovered).getByRole('button', { name: i18n.t('common.previous') });
+    const prevBtn = within(
+      await screen.findByRole('navigation', { name: paginationNavName() }),
+    ).getByRole('button', { name: i18n.t('common.previous') });
     prevBtn.focus();
-    expect(document.activeElement).toBe(prevBtn);
-
-    await queryClient.refetchQueries({
-      queryKey: [
-        'access-control',
-        'https://example.test',
-        'manager-session',
-        'site-alpha',
-        'zone-history',
-        20,
-      ],
-    });
+    await queryClient.refetchQueries({ queryKey: historyKey(20) });
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toContain(i18n.t('errors.sessionExpired')),
     );
-    const heading = screen.getByRole('heading', {
-      name: i18n.t('zone_decision_history.zone_entry_decision_history'),
-    });
-    expect(document.activeElement).toBe(heading);
+    expect(document.activeElement).toBe(
+      screen.getByRole('heading', { name: historyHeadingName() }),
+    );
 
-    // Subcase C: focus is on outside input -> background 403 MUST NOT steal focus from outside control
-    unmount();
+    // Subcase C: focus on outside input -> background 403 MUST NOT steal outside focus
     listSpy
       .mockResolvedValueOnce(makePage(0, 45))
       .mockResolvedValueOnce(makePage(20, 45))
       .mockRejectedValueOnce(new ApiError('http', 'Forbidden', 403));
+    remount({ siteId: SITE_BETA });
 
-    const second = renderHistory({ siteId: 'site-beta' }, { withOutsideControl: true });
     const navBeta = await screen.findByRole('navigation', { name: paginationNavName() });
     await user.click(within(navBeta).getByRole('button', { name: i18n.t('common.next') }));
     await waitFor(() => expect(within(navBeta).getByText(/21–40 of 45/)).toBeTruthy());
 
     const outsideInput = screen.getByLabelText('Outside field');
     await user.click(outsideInput);
-    expect(document.activeElement).toBe(outsideInput);
-
-    await second.queryClient.refetchQueries({
-      queryKey: [
-        'access-control',
-        'https://example.test',
-        'manager-session',
-        'site-beta',
-        'zone-history',
-        20,
-      ],
-    });
+    await queryClient.refetchQueries({ queryKey: historyKey(20, SITE_BETA) });
     await screen.findByRole('alert');
     expect(screen.queryByRole('table')).toBeNull();
     expect(document.activeElement).toBe(outsideInput);

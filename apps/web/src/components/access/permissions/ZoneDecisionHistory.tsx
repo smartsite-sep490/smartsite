@@ -7,7 +7,7 @@ import { translate as tr } from '../../../i18n';
 import { SAFETY_NAMESPACE } from '../../../i18n/runtime';
 import { registerFeatureCatalog } from '../../../i18n/feature-catalog-registry';
 import { useTranslation } from 'react-i18next';
-import { useEffect, useId, useRef, useState } from 'react';
+import { type FocusEvent, type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { zoneDecisionLabel } from './accessControlUtils';
 
@@ -29,6 +29,50 @@ registerFeatureCatalog({
 });
 
 const PAGE_SIZE = 20;
+const ZONE_HISTORY_SCOPE = 'zone-history' as const;
+
+type ZoneHistoryQueryKey = readonly [
+  scope: 'access-control',
+  apiUrl: string,
+  sessionScope: string,
+  siteId: string,
+  feature: typeof ZONE_HISTORY_SCOPE,
+  offset: number,
+];
+
+function zoneHistorySessionPrefix(apiUrl: string, sessionScope: string) {
+  return ['access-control', apiUrl, sessionScope] as const;
+}
+
+function zoneHistorySitePrefix(apiUrl: string, sessionScope: string, siteId: string) {
+  return ['access-control', apiUrl, sessionScope, siteId, ZONE_HISTORY_SCOPE] as const;
+}
+
+function zoneHistoryQueryKey(
+  apiUrl: string,
+  sessionScope: string,
+  siteId: string,
+  offset: number,
+): ZoneHistoryQueryKey {
+  return ['access-control', apiUrl, sessionScope, siteId, ZONE_HISTORY_SCOPE, offset] as const;
+}
+
+function parseZoneHistoryQueryKey(
+  key: readonly unknown[],
+): { siteId: string; offset: number } | null {
+  if (
+    key.length !== 6 ||
+    key[0] !== 'access-control' ||
+    typeof key[1] !== 'string' ||
+    typeof key[2] !== 'string' ||
+    typeof key[3] !== 'string' ||
+    key[4] !== ZONE_HISTORY_SCOPE ||
+    typeof key[5] !== 'number'
+  ) {
+    return null;
+  }
+  return { siteId: key[3], offset: key[5] };
+}
 
 function readErrorStatus(error: unknown): number | undefined {
   if (error instanceof ApiError && typeof error.status === 'number') return error.status;
@@ -45,6 +89,181 @@ function readErrorStatus(error: unknown): number | undefined {
 
 const PAGINATION_BUTTON_CLASS =
   'inline-flex min-h-11 sm:min-h-9 items-center justify-center rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-45 aria-disabled:cursor-wait aria-disabled:opacity-60 cursor-pointer';
+
+type PendingFocusTarget = 'previous' | 'next' | 'recovered';
+
+interface ZoneHistoryFocusRefs {
+  sectionRef: RefObject<HTMLElement | null>;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  loadingStatusRef: RefObject<HTMLParagraphElement | null>;
+  scrollRegionRef: RefObject<HTMLDivElement | null>;
+  retryButtonRef: RefObject<HTMLButtonElement | null>;
+  prevButtonRef: RefObject<HTMLButtonElement | null>;
+  nextButtonRef: RefObject<HTMLButtonElement | null>;
+}
+
+function useZoneHistoryFocus(
+  {
+    sectionRef,
+    headingRef,
+    loadingStatusRef,
+    scrollRegionRef,
+    retryButtonRef,
+    prevButtonRef,
+    nextButtonRef,
+  }: ZoneHistoryFocusRefs,
+  state: {
+    scopeKey: string;
+    offset: number;
+    hasError: boolean;
+    expired: boolean;
+    isFetching: boolean;
+    isPending: boolean;
+    isRetryPending: boolean;
+    isFirstPage: boolean;
+    isNextDisabled: boolean;
+    showPagination: boolean;
+    showTable: boolean;
+  },
+) {
+  const {
+    scopeKey,
+    offset,
+    hasError,
+    expired,
+    isFetching,
+    isPending,
+    isRetryPending,
+    isFirstPage,
+    isNextDisabled,
+    showPagination,
+    showTable,
+  } = state;
+
+  const focusInsideSectionRef = useRef(false);
+  const wasErrorRef = useRef<{ scopeKey: string; hasError: boolean; expired: boolean }>({
+    scopeKey,
+    hasError: false,
+    expired: false,
+  });
+  const pendingFocusRef = useRef<{ scopeKey: string; target: PendingFocusTarget } | null>(null);
+
+  useEffect(() => {
+    const prevError = wasErrorRef.current;
+    const enteredError =
+      prevError.scopeKey === scopeKey ? !prevError.hasError && hasError : hasError;
+    const lostRetry =
+      prevError.scopeKey === scopeKey && prevError.hasError && !prevError.expired && expired;
+    wasErrorRef.current = { scopeKey, hasError, expired };
+
+    const active = document.activeElement;
+    const focusInBody = !active || active === document.body || active === document.documentElement;
+    const focusStillOwned = focusInBody || Boolean(sectionRef.current?.contains(active));
+    const focusSettledTarget = () => {
+      if (hasError) {
+        (retryButtonRef.current ?? headingRef.current)?.focus();
+      } else {
+        (showTable ? scrollRegionRef.current : headingRef.current)?.focus();
+      }
+    };
+
+    const pending = pendingFocusRef.current;
+    if (!pending) {
+      if (
+        (enteredError || (lostRetry && focusInBody)) &&
+        focusInsideSectionRef.current &&
+        focusStillOwned
+      ) {
+        (retryButtonRef.current ?? headingRef.current)?.focus();
+      }
+      return;
+    }
+    if (pending.scopeKey !== scopeKey || !focusStillOwned) {
+      pendingFocusRef.current = null;
+      return;
+    }
+
+    if (pending.target !== 'recovered' && isRetryPending) {
+      pendingFocusRef.current = { scopeKey, target: 'recovered' };
+      if (!sectionRef.current?.contains(active)) {
+        (retryButtonRef.current ?? headingRef.current)?.focus();
+      }
+      return;
+    }
+
+    if (pending.target === 'recovered') {
+      if (isPending) {
+        if (active !== loadingStatusRef.current) loadingStatusRef.current?.focus();
+        return;
+      }
+      if (isFetching) return;
+      pendingFocusRef.current = null;
+      focusSettledTarget();
+      return;
+    }
+
+    const hitDisabledBoundary =
+      (pending.target === 'next' && isNextDisabled) ||
+      (pending.target === 'previous' && isFirstPage);
+    if (hitDisabledBoundary) {
+      const oppositeButton =
+        pending.target === 'next'
+          ? !isFirstPage && showPagination
+            ? prevButtonRef.current
+            : null
+          : !isNextDisabled && showPagination
+            ? nextButtonRef.current
+            : null;
+      if (oppositeButton) {
+        pendingFocusRef.current = null;
+        oppositeButton.focus();
+        return;
+      }
+      if (isPending) return;
+      pendingFocusRef.current = null;
+      focusSettledTarget();
+      return;
+    }
+
+    if (isPending) return;
+    pendingFocusRef.current = null;
+  }, [
+    hasError,
+    expired,
+    headingRef,
+    isFetching,
+    isFirstPage,
+    isNextDisabled,
+    isPending,
+    isRetryPending,
+    loadingStatusRef,
+    nextButtonRef,
+    offset,
+    prevButtonRef,
+    retryButtonRef,
+    scopeKey,
+    scrollRegionRef,
+    sectionRef,
+    showPagination,
+    showTable,
+  ]);
+
+  return {
+    markPendingFocus: (target: PendingFocusTarget) => {
+      pendingFocusRef.current = { scopeKey, target };
+    },
+    sectionFocusHandlers: {
+      onFocusCapture: () => {
+        focusInsideSectionRef.current = true;
+      },
+      onBlurCapture: (event: FocusEvent<HTMLElement>) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          focusInsideSectionRef.current = false;
+        }
+      },
+    },
+  };
+}
 
 export function ZoneDecisionHistory({
   apiUrl,
@@ -76,175 +295,108 @@ export function ZoneDecisionHistory({
   const retryButtonRef = useRef<HTMLButtonElement>(null);
   const prevButtonRef = useRef<HTMLButtonElement>(null);
   const nextButtonRef = useRef<HTMLButtonElement>(null);
-  const focusInsideSectionRef = useRef(false);
-  const wasDenialRef = useRef<{ scopeKey: string; denied: boolean }>({
-    scopeKey,
-    denied: false,
-  });
-  const pendingFocusRef = useRef<{
-    scopeKey: string;
-    target: 'previous' | 'next' | 'recovered';
-  } | null>(null);
 
   const offset = pageState.scopeKey === scopeKey ? pageState.offset : 0;
   const decisions = useQuery({
-    queryKey: ['access-control', apiUrl, sessionScope, siteId, 'zone-history', offset],
+    queryKey: zoneHistoryQueryKey(apiUrl, sessionScope, siteId, offset),
     queryFn: () => client.listZoneEntryDecisions(token, siteId, { offset, limit: PAGE_SIZE }),
     refetchInterval: (query) => (query.state.status === 'error' ? false : 15_000),
   });
 
-  const knownTotal =
-    decisions.data?.total ?? (pageState.scopeKey === scopeKey ? pageState.knownTotal : 0);
+  const hasError = Boolean(decisions.error);
   const errorStatus = readErrorStatus(decisions.error);
   const isDenialError = errorStatus === 401 || errorStatus === 403 || errorStatus === 404;
+  // Fail closed whenever the latest request failed so stale cached rows never leak across retries or remounts.
+  const safeData = hasError ? undefined : decisions.data;
+  const knownTotal =
+    safeData?.total ?? (pageState.scopeKey === scopeKey ? pageState.knownTotal : 0);
   const isPageTransitionLoading = decisions.isPending;
-  const isRetryPending = Boolean(decisions.error) && decisions.isFetching;
-  const hasItems = Boolean(decisions.data?.items.length);
-  const showTable = hasItems && !isDenialError;
+  const isRetryPending = hasError && decisions.isFetching;
+  const hasItems = Boolean(safeData?.items.length);
+  const showTable = hasItems;
   const isFirstPage = offset === 0;
-  const isNextDisabled =
-    Boolean(decisions.error) || knownTotal <= 0 || offset + PAGE_SIZE >= knownTotal;
-  const showPagination = !isDenialError && (knownTotal > PAGE_SIZE || offset > 0);
+  const isNextDisabled = hasError || knownTotal <= 0 || offset + PAGE_SIZE >= knownTotal;
+  const showPagination = !isDenialError && (offset > 0 || (!hasError && knownTotal > PAGE_SIZE));
   const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
   const totalPages = knownTotal > 0 ? Math.ceil(knownTotal / PAGE_SIZE) : 0;
   const rangeText =
-    hasItems && decisions.data && decisions.data.total >= offset + 1
+    hasItems && safeData && safeData.total >= offset + 1
       ? tr('common.value_value_of_value', {
           value1: offset + 1,
-          value2: Math.min(offset + decisions.data.items.length, decisions.data.total),
-          value3: decisions.data.total,
+          value2: Math.min(offset + safeData.items.length, safeData.total),
+          value3: safeData.total,
         })
       : null;
   const pageText =
-    totalPages >= currentPage
+    !hasError && totalPages >= currentPage
       ? `${tr('common.page')} ${currentPage} ${tr('common.of')} ${totalPages}`
       : `${tr('common.page')} ${currentPage}`;
 
   useEffect(() => {
     if (!isDenialError || decisions.isFetching) return;
     queryClient.removeQueries({
-      queryKey: ['access-control', apiUrl, sessionScope, siteId, 'zone-history'],
-      predicate: (query) => query.queryKey[5] !== offset,
+      queryKey:
+        errorStatus === 401
+          ? zoneHistorySessionPrefix(apiUrl, sessionScope)
+          : zoneHistorySitePrefix(apiUrl, sessionScope, siteId),
+      predicate: (query) => {
+        const parsed = parseZoneHistoryQueryKey(query.queryKey);
+        return Boolean(parsed && !(parsed.siteId === siteId && parsed.offset === offset));
+      },
     });
-  }, [apiUrl, decisions.isFetching, isDenialError, offset, queryClient, sessionScope, siteId]);
-
-  useEffect(() => {
-    const prevDenial = wasDenialRef.current;
-    const enteredDenial =
-      prevDenial.scopeKey === scopeKey ? !prevDenial.denied && isDenialError : isDenialError;
-    wasDenialRef.current = { scopeKey, denied: isDenialError };
-
-    const pending = pendingFocusRef.current;
-    const active = document.activeElement;
-    const focusInBody = !active || active === document.body || active === document.documentElement;
-    const focusStillOwned = focusInBody || Boolean(sectionRef.current?.contains(active));
-
-    if (!pending) {
-      if (enteredDenial && focusInsideSectionRef.current && focusStillOwned) {
-        (retryButtonRef.current ?? headingRef.current)?.focus();
-      }
-      return;
-    }
-    if (pending.scopeKey !== scopeKey) {
-      pendingFocusRef.current = null;
-      return;
-    }
-    if (!focusStillOwned) {
-      pendingFocusRef.current = null;
-      return;
-    }
-
-    if ((pending.target === 'next' || pending.target === 'previous') && isRetryPending) {
-      pendingFocusRef.current = { scopeKey, target: 'recovered' };
-      if (!sectionRef.current?.contains(active)) {
-        (retryButtonRef.current ?? headingRef.current)?.focus();
-      }
-      return;
-    }
-
-    if (pending.target === 'recovered') {
-      if (decisions.isPending) {
-        if (active !== loadingStatusRef.current) {
-          loadingStatusRef.current?.focus();
-        }
-        return;
-      }
-      if (decisions.isFetching) return;
-      pendingFocusRef.current = null;
-      if (decisions.error) {
-        (retryButtonRef.current ?? headingRef.current)?.focus();
-      } else {
-        (showTable ? scrollRegionRef.current : headingRef.current)?.focus();
-      }
-      return;
-    }
-
-    if (pending.target === 'next' && isNextDisabled) {
-      if (!isFirstPage && showPagination && prevButtonRef.current) {
-        pendingFocusRef.current = null;
-        prevButtonRef.current.focus();
-        return;
-      }
-      if (isPageTransitionLoading) return;
-      pendingFocusRef.current = null;
-      if (decisions.error) {
-        (retryButtonRef.current ?? headingRef.current)?.focus();
-      } else {
-        (showTable ? scrollRegionRef.current : headingRef.current)?.focus();
-      }
-      return;
-    }
-
-    if (pending.target === 'previous' && isFirstPage) {
-      if (!isNextDisabled && showPagination && nextButtonRef.current) {
-        pendingFocusRef.current = null;
-        nextButtonRef.current.focus();
-        return;
-      }
-      if (isPageTransitionLoading) return;
-      pendingFocusRef.current = null;
-      if (decisions.error) {
-        (retryButtonRef.current ?? headingRef.current)?.focus();
-      } else {
-        (showTable ? scrollRegionRef.current : headingRef.current)?.focus();
-      }
-      return;
-    }
-
-    if (isPageTransitionLoading) return;
-    pendingFocusRef.current = null;
   }, [
+    apiUrl,
     decisions.isFetching,
-    decisions.isPending,
-    decisions.error,
+    errorStatus,
     isDenialError,
-    isFirstPage,
-    isNextDisabled,
-    isPageTransitionLoading,
-    isRetryPending,
     offset,
-    scopeKey,
-    showPagination,
-    showTable,
+    queryClient,
+    sessionScope,
+    siteId,
   ]);
+
+  const { markPendingFocus, sectionFocusHandlers } = useZoneHistoryFocus(
+    {
+      sectionRef,
+      headingRef,
+      loadingStatusRef,
+      scrollRegionRef,
+      retryButtonRef,
+      prevButtonRef,
+      nextButtonRef,
+    },
+    {
+      scopeKey,
+      offset,
+      hasError,
+      expired: errorStatus === 401,
+      isFetching: decisions.isFetching,
+      isPending: isPageTransitionLoading,
+      isRetryPending,
+      isFirstPage,
+      isNextDisabled,
+      showPagination,
+      showTable,
+    },
+  );
 
   const handlePrevious = () => {
     if (isFirstPage || isPageTransitionLoading) return;
     const lastValidOffset =
       knownTotal > 0 ? Math.floor((knownTotal - 1) / PAGE_SIZE) * PAGE_SIZE : 0;
     const nextOffset = Math.max(0, Math.min(offset - PAGE_SIZE, lastValidOffset));
-    pendingFocusRef.current = { scopeKey, target: 'previous' };
+    markPendingFocus('previous');
     setPageState({ scopeKey, offset: nextOffset, knownTotal });
   };
 
   const handleNext = () => {
     if (isNextDisabled || isPageTransitionLoading) return;
-    pendingFocusRef.current = { scopeKey, target: 'next' };
+    markPendingFocus('next');
     setPageState({ scopeKey, offset: offset + PAGE_SIZE, knownTotal });
   };
 
   const handleRetry = () => {
-    pendingFocusRef.current = { scopeKey, target: 'recovered' };
+    markPendingFocus('recovered');
     if (decisions.isFetching) return;
     void decisions.refetch();
   };
@@ -256,14 +408,7 @@ export function ZoneDecisionHistory({
       ref={sectionRef}
       aria-labelledby={headingId}
       aria-busy={isPageTransitionLoading || isRetryPending || undefined}
-      onFocusCapture={() => {
-        focusInsideSectionRef.current = true;
-      }}
-      onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-          focusInsideSectionRef.current = false;
-        }
-      }}
+      {...sectionFocusHandlers}
       className="min-w-0 space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6"
     >
       <h2
@@ -348,7 +493,7 @@ export function ZoneDecisionHistory({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {decisions.data?.items.map((d) => (
+                {safeData?.items.map((d) => (
                   <tr key={d.id}>
                     <td className="px-3 py-2 align-top whitespace-nowrap text-slate-900">
                       {d.workerId ??
