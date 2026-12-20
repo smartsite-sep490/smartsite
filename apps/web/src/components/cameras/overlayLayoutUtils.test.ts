@@ -1648,4 +1648,34 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(target?.badge?.rect).toMatchObject({ left: 260, top: 134 });
     expect(target?.badge?.text).toContain('Chờ');
   });
+  it('uses the nearest clear shoulder gap for a displaced full warning', () => {
+    const [owner, neighbour] = computeOverlayLabels(
+      [
+        createMockDetection({
+          alertState: 'CONFIRMED',
+          confirmedMissingItems: ['HARD_HAT'],
+          ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'PRESENT' },
+          boundingBox: { x1: 128 / 640, x2: 240 / 640, y1: 0.2, y2: 0.7 },
+        }),
+        createMockDetection({
+          trackId: 2,
+          boundingBox: { x1: 0.05, x2: 172 / 640, y1: 70 / 400, y2: 0.19 },
+        }),
+        createMockDetection({
+          trackId: 3,
+          boundingBox: { x1: 0.05, x2: 130 / 640, y1: 0.02, y2: 68 / 400 },
+        }),
+      ],
+      'ppe',
+      {
+        canvasWidth: 640,
+        canvasHeight: 400,
+        measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+        previousOffsets: new Map([[1, { x: 0, y: -22, width: 96 }]]),
+      },
+    );
+    expect(owner?.badge?.rect).toMatchObject({ left: 132, top: 49 });
+    expect(owner?.badge?.isShort).toBe(false);
+    expect(neighbour?.badge).toBeTruthy();
+  });
 });

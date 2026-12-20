@@ -697,6 +697,9 @@ function placeLabels<T extends OverlayDetection>(
         // Keep these slots attached to the box and prefer short identifiers.
         // When a neighbour blocks a full side label, let it slide along
         // the same person before changing edges or dropping its PPE text.
+        // Only the displaced track gets a denser search on the second pass.
+        // A single shoulder can block the corner but leave the offset row clear.
+        const displaced = priority != null && priority === det.trackId;
         const sideAnchor = previous && previous.y >= 0 && previous.y < boxPx.height;
         const wasBeside = sideAnchor && previous.width === badgeW;
         if ((badgeW === badgeWShort || wasBeside) && boxPx.height >= 2 * badgeHeight) {
@@ -863,8 +866,9 @@ function placeLabels<T extends OverlayDetection>(
               );
             });
             // Ordinary corners and compact IDs already have fixed steps on open rows.
-            // Only refine them when there are obstructions on both sides.
+            // On the first pass only refine gaps with obstructions on both sides.
             if (
+              !displaced &&
               horizontal &&
               (options.compactTrack || previous.x === 0) &&
               (!blockers.some((o) => o.left + o.width <= start + badgeHeight * 1.5) ||
@@ -877,7 +881,7 @@ function placeLabels<T extends OverlayDetection>(
                 makeSlot(slot, horizontal ? best : fixed, horizontal ? fixed : best, true),
               );
           };
-          for (const distance of [margin, 2]) {
+          for (const distance of displaced ? [margin, 2, margin + offset] : [margin, 2]) {
             addEdge(true, boxPx.top - badgeHeight - distance, 'top-left-outside');
             addEdge(true, boxPx.bottom + distance, 'bottom-left-outside');
             addEdge(false, boxPx.left - badgeW - distance, 'left-outside');
