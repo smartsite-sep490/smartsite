@@ -6027,13 +6027,13 @@
       "cameraActivationApproved": false
     },
     "m1CameraSourceReview": {
-      "sourceCommit": "60bfff45c536a5b9b0f29d0901ee04f4c47074d4",
+      "sourceCommit": "c9ff4f50df3dfbf95752df2446b3995bff7e303f",
       "baselineMain": "658c8f68547306b17ff326668fc56705863e8dc6",
       "changes": [
         {
           "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
           "before": "a8d432d69478cd70daaffdbcd50ded080d587691c35f8d909386882e0c1ba56e",
-          "after": "9bd391ca33f76d6de17630d6b337d9b3bb04b83afa46ad2975d22ec2cc5e2952"
+          "after": "3afdbb538fbb3cc78730320eab1d0abaea0bebce0afb466751119a135e09b5d8"
         },
         {
           "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
@@ -6043,7 +6043,7 @@
         {
           "path": "modules/cameras/camera-preview.service.js",
           "before": "615969f82084c35199ddf24f1c4503b886b337cbad18754417488a1f95055871",
-          "after": "f3dd6b661b760d04ab02ddacbec7c502ea8be3130b51cc14ed76a1d9b8bee18b"
+          "after": "05aacf7b41f8236d7e6651d022c7803f3040dacd4a8d324ed1b2772fc15f31bf"
         },
         {
           "path": "modules/cameras/camera-v2-pair-buffer.js",
@@ -6061,12 +6061,12 @@
           "after": "7c927d5e1a9f362ec66a078ed7eadee708df9cb724c6c2db5df1a0ad32d6927e"
         }
       ],
-      "scope": "Camera preview freshness and authorized raw video on explicit unsupported overlay query. No authority writer body or contract pin edits. Review pending."
+      "scope": "Camera preview freshness and authorized raw video on explicit unsupported overlay query. No authority writer body or contract pin edits. Review pending. The raw fallback inherits the viewer deadline from the first request."
     },
     "m2CombinedPreviewReview": {
       "sourceCommit": "f772f6a7c7b1e46efd8b46eb6ee32f78cf681230",
       "priorSourceCommit": "2025aa15bc01f72f4cdf44949125802f44db26f6",
-      "m1SourceCommit": "60bfff45c536a5b9b0f29d0901ee04f4c47074d4",
+      "m1SourceCommit": "c9ff4f50df3dfbf95752df2446b3995bff7e303f",
       "changes": [
         {
           "path": "apps/backend/src/modules/cameras/camera-preview-websocket.gateway.ts",
@@ -6077,7 +6077,7 @@
         {
           "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
           "before": "6fe7cde0f7e1e57267807bb626ae40ab191191c7cbbbaa18c2f9c1d4dbf8ecd4",
-          "fromM1": "9bd391ca33f76d6de17630d6b337d9b3bb04b83afa46ad2975d22ec2cc5e2952",
+          "fromM1": "3afdbb538fbb3cc78730320eab1d0abaea0bebce0afb466751119a135e09b5d8",
           "after": "fb98e0945215c9480769cfd8ae13800bab31cc3e4d91c7253f82b770016717ec"
         },
         {
@@ -6095,7 +6095,7 @@
         {
           "path": "modules/cameras/camera-preview.service.js",
           "before": "185b0114a0028832cc70558315943dcec80cb07a205aee1efd3537b97216a7e3",
-          "fromM1": "f3dd6b661b760d04ab02ddacbec7c502ea8be3130b51cc14ed76a1d9b8bee18b",
+          "fromM1": "05aacf7b41f8236d7e6651d022c7803f3040dacd4a8d324ed1b2772fc15f31bf",
           "after": "2f234f17ef8e4d0ae6e8447a74db7988643314e5262d2daa01c1227c7d340040"
         },
         {
