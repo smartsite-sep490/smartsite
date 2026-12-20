@@ -732,7 +732,10 @@ function placeLabels<T extends OverlayDetection>(
           previous &&
           // A wider warning can still fit at the previous attachment.
           // Recheck the new rectangle against this frame before moving it.
-          (previous.width >= badgeW || (dense && sideAnchor) || det.alertState === 'CONFIRMED') &&
+          (previous.width >= badgeW ||
+            (dense && displaced && isUncertain(det)) ||
+            (dense && sideAnchor) ||
+            det.alertState === 'CONFIRMED') &&
           Number.isFinite(previous.y)
         ) {
           if (previous.y >= 0 && previous.y < boxPx.height) {
@@ -804,6 +807,12 @@ function placeLabels<T extends OverlayDetection>(
           }
         }
 
+        // On the second pass try the old anchor for wider text, checking all current obstacles.
+        if (dense && displaced && previous && previous.width < badgeW && previous.y < 0) {
+          const x = boxPx.left + previous.x;
+          if (Number.isFinite(x) && x < boxPx.right - margin && x + badgeW > boxPx.left + margin)
+            outside.push(makeSlot('top-left-outside', x, topOutY, topOutY >= margin));
+        }
         // A longer PPE label can still fit between two shoulders. Check the
         // nearest clearances on the previous edge before switching sides.
         if (
@@ -845,7 +854,10 @@ function placeLabels<T extends OverlayDetection>(
         // step can miss the only place with clearance for both strokes.
         if (
           previous &&
-          (previous.width >= badgeW || (dense && sideAnchor) || det.alertState === 'CONFIRMED') &&
+          (previous.width >= badgeW ||
+            (dense && displaced && isUncertain(det)) ||
+            (dense && sideAnchor) ||
+            det.alertState === 'CONFIRMED') &&
           Number.isFinite(previous.x) &&
           Number.isFinite(previous.y)
         ) {

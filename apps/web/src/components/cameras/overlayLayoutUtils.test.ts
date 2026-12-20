@@ -1679,3 +1679,27 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(neighbour?.badge).toBeTruthy();
   });
 });
+
+it('keeps an expanded pending warning over the same shoulder when its old position is clear', () => {
+  const [owner] = computeOverlayLabels(
+    [
+      createMockDetection({
+        alertState: 'PENDING_CONFIRMATION',
+        ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'MISSING' },
+        boundingBox: { x1: 0.3, x2: 0.4, y1: 0.075, y2: 0.475 },
+      }),
+      createMockDetection({ trackId: 2, boundingBox: { x1: 0.05, x2: 0.31, y1: 0.02, y2: 0.07 } }),
+    ],
+    'ppe',
+    {
+      canvasWidth: 640,
+      canvasHeight: 400,
+      measureTextWidth: (s) => s.length * 7,
+      locale: 'vi',
+      previousOffsets: new Map([[1, { x: 10, y: -22, width: 89 }]]),
+    },
+  );
+  expect(owner?.badge?.rect).toMatchObject({ left: 202, top: 8 });
+  expect(owner?.badge?.text).toContain('Mũ');
+  expect(owner?.badge?.text).toContain('Áo');
+});
