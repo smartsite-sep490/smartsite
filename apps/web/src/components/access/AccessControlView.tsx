@@ -4,7 +4,7 @@ import { loadAllPages } from '../workforce/load-all-pages';
 import { userErrorMessage } from '../../i18n/messages';
 import { translate as tr } from '../../i18n';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useInRouterContext, useLocation, useSearchParams } from 'react-router-dom';
 import {
@@ -217,12 +217,23 @@ function AccessControlViewInner({
   const currentUserQuery = useCurrentUser(apiUrl);
   const initialSearchParams = new URLSearchParams(locationSearch);
   const initialSiteIdParam = initialSearchParams.get('siteId') ?? '';
+  const trimmedInitialSiteId = initialSiteIdParam.trim();
   const requestedWorkerId = initialSearchParams.get('workerId') ?? '';
   const requestedZoneId = initialSearchParams.get('zoneId') ?? '';
   const requestedCameraId = sanitizeSafetyQueryId(initialSearchParams.get('cameraId')) ?? '';
   const safeRequestedZoneId = sanitizeSafetyQueryId(requestedZoneId) ?? '';
   const [requestedSiteId, setRequestedSiteId] = useState(() => initialSiteIdParam);
   const [siteSwitchedManually, setSiteSwitchedManually] = useState(false);
+  const [returnZoneOverride, setReturnZoneOverride] = useState<{
+    hasChanged: boolean;
+    zoneId: string;
+  }>({ hasChanged: false, zoneId: '' });
+  const handleResolvedZoneChange = useCallback((nextZoneId: string) => {
+    setReturnZoneOverride({ hasChanged: true, zoneId: nextZoneId });
+  }, []);
+  const effectiveReturnZoneId = returnZoneOverride.hasChanged
+    ? (sanitizeSafetyQueryId(returnZoneOverride.zoneId) ?? '')
+    : safeRequestedZoneId;
   const [accessSubTab, setAccessSubTab] = useState<AccessSubTab | null>(() =>
     section === 'zone-permissions'
       ? 'zone-permissions'
@@ -233,6 +244,7 @@ function AccessControlViewInner({
 
   const handleSelectSite = (nextSiteId: string) => {
     setSiteSwitchedManually(true);
+    setReturnZoneOverride({ hasChanged: false, zoneId: '' });
     setRequestedSiteId(nextSiteId);
     onSiteUrlChange?.(nextSiteId);
   };
@@ -533,8 +545,8 @@ function AccessControlViewInner({
               requestedCameraId &&
               siteId &&
               !siteSwitchedManually &&
-              (!initialSiteIdParam ||
-                siteId.toLowerCase() === initialSiteIdParam.trim().toLowerCase()) &&
+              Boolean(trimmedInitialSiteId) &&
+              siteId.toLowerCase() === trimmedInitialSiteId.toLowerCase() &&
               siteRoles.includes('SITE_MANAGER') && (
                 <SafetyScopedActionLink
                   testId="zone-permissions-back-to-camera"
@@ -542,7 +554,7 @@ function AccessControlViewInner({
                     siteId,
                     cameraId: requestedCameraId,
                     action: 'regions',
-                    ...(safeRequestedZoneId ? { zoneId: safeRequestedZoneId } : {}),
+                    ...(effectiveReturnZoneId ? { zoneId: effectiveReturnZoneId } : {}),
                   }).toString()}`}
                   label={tSafety('zoneAccessWorkflow.backToCameraSetup')}
                   leadingIcon={<IconChevronLeft className="h-3.5 w-3.5 shrink-0" />}
@@ -633,6 +645,7 @@ function AccessControlViewInner({
                   siteRoles={siteRoles}
                   initialWorkerId={siteSwitchedManually ? '' : requestedWorkerId}
                   initialZoneId={siteSwitchedManually ? '' : requestedZoneId}
+                  onResolvedZoneChange={handleResolvedZoneChange}
                 />
               ) : (
                 <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6">

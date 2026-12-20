@@ -844,4 +844,104 @@ describe('Scoped Face and Zone permission workflow (#496)', () => {
     await screen.findByRole('combobox', { name: 'Zone' });
     expect(screen.queryByTestId('zone-permissions-back-to-camera')).toBeNull();
   });
+
+  it('rejects missing or whitespace siteId on camera return links and updates Back to camera setup zoneId when Zone changes or clears', async () => {
+    const user = userEvent.setup();
+    authState.user = makeUser([
+      { role: 'SITE_MANAGER', siteId: 'site-alpha' },
+      { role: 'SITE_MANAGER', siteId: 'site-beta' },
+    ]);
+    vi.mocked(SmartSiteManagementClient.prototype.accessSetup).mockResolvedValue(
+      makeSetup({
+        zones: [
+          { id: 'zone-1', name: 'Zone A' },
+          { id: 'zone-2', name: 'Zone B' },
+        ],
+      }),
+    );
+
+    // Case A: cameraId without explicit siteId (or whitespace siteId) MUST NOT bind to scopedSites[0]
+    renderAccess('/zone-permissions?cameraId=cam-beta-2&zoneId=zone-2', 'zone-permissions');
+    await screen.findByRole('combobox', { name: 'Zone' });
+    expect(screen.queryByTestId('zone-permissions-back-to-camera')).toBeNull();
+
+    cleanup();
+    renderAccess(
+      '/zone-permissions?siteId=%20%20&cameraId=cam-beta-2&zoneId=zone-2',
+      'zone-permissions',
+    );
+    await screen.findByRole('combobox', { name: 'Zone' });
+    expect(screen.queryByTestId('zone-permissions-back-to-camera')).toBeNull();
+
+    // Case B: changing or clearing Zone on the same Site updates Back to camera setup without losing reset notice
+    cleanup();
+    renderAccess(
+      '/zone-permissions?siteId=site-alpha&zoneId=zone-1&workerId=worker-1&cameraId=cam-alpha-2',
+      'zone-permissions',
+    );
+    const backLink = await screen.findByTestId('zone-permissions-back-to-camera');
+    expect(backLink.getAttribute('href')).toBe(
+      '/camera-setup?siteId=site-alpha&cameraId=cam-alpha-2&action=regions&zoneId=zone-1',
+    );
+
+    const zoneSelect = await screen.findByRole('combobox', { name: 'Zone' });
+    await user.selectOptions(zoneSelect, 'zone-2');
+    expect(screen.getByTestId('zone-change-reset-notice')).toBeTruthy();
+    expect(screen.getByTestId('zone-permissions-back-to-camera').getAttribute('href')).toBe(
+      '/camera-setup?siteId=site-alpha&cameraId=cam-alpha-2&action=regions&zoneId=zone-2',
+    );
+
+    await user.selectOptions(zoneSelect, '');
+    expect(screen.getByTestId('zone-permissions-back-to-camera').getAttribute('href')).toBe(
+      '/camera-setup?siteId=site-alpha&cameraId=cam-alpha-2&action=regions',
+    );
+
+    // Case B2: stale or foreign zoneId not found in this Site's accessSetup is dropped from Back to camera setup
+    cleanup();
+    renderAccess(
+      '/zone-permissions?siteId=site-alpha&zoneId=zone-foreign&cameraId=cam-alpha-2',
+      'zone-permissions',
+    );
+    const foreignZoneSelect = await screen.findByRole('combobox', { name: 'Zone' });
+    await waitFor(() => {
+      expect(screen.getByTestId('zone-permissions-back-to-camera').getAttribute('href')).toBe(
+        '/camera-setup?siteId=site-alpha&cameraId=cam-alpha-2&action=regions',
+      );
+    });
+    await user.selectOptions(foreignZoneSelect, 'zone-2');
+    expect(screen.getByTestId('zone-permissions-back-to-camera').getAttribute('href')).toBe(
+      '/camera-setup?siteId=site-alpha&cameraId=cam-alpha-2&action=regions&zoneId=zone-2',
+    );
+
+    // Case C: late-resolving accessSetup from Site Alpha after switching to Site Beta must not resurrect return context or leak Zone
+    cleanup();
+    let resolveAlphaSetup!: (value: ReturnType<typeof makeSetup>) => void;
+    const alphaSetupPromise = new Promise<ReturnType<typeof makeSetup>>((resolve) => {
+      resolveAlphaSetup = resolve;
+    });
+    vi.mocked(SmartSiteManagementClient.prototype.accessSetup).mockImplementation(
+      async (_token, requestedSiteId) =>
+        requestedSiteId === 'site-alpha'
+          ? alphaSetupPromise
+          : makeSetup({ zones: [{ id: 'zone-beta-1', name: 'Beta Zone 1' }] }),
+    );
+    renderAccess(
+      '/zone-permissions?siteId=site-alpha&zoneId=zone-1&cameraId=cam-alpha-2',
+      'zone-permissions',
+    );
+    const sitePicker = await screen.findByLabelText(/Active Managed Site/i);
+    expect(screen.getByTestId('zone-permissions-back-to-camera').getAttribute('href')).toBe(
+      '/camera-setup?siteId=site-alpha&cameraId=cam-alpha-2&action=regions&zoneId=zone-1',
+    );
+    await user.selectOptions(sitePicker, 'site-beta');
+    expect(screen.queryByTestId('zone-permissions-back-to-camera')).toBeNull();
+    const betaZoneSelect = (await screen.findByRole('combobox', {
+      name: 'Zone',
+    })) as HTMLSelectElement;
+    resolveAlphaSetup(makeSetup({ zones: [{ id: 'zone-1', name: 'Zone A' }] }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('zone-permissions-back-to-camera')).toBeNull();
+      expect(betaZoneSelect.value).toBe('');
+    });
+  });
 });

@@ -328,6 +328,13 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     | null
   >(null);
   const [parkedRegion, setParkedRegion] = useState<string | null>(null);
+  const [prevRequestedAction, setPrevRequestedAction] = useState(requestedAction);
+  if (prevRequestedAction !== requestedAction) {
+    setPrevRequestedAction(requestedAction);
+    if (requestedAction === 'regions' && parkedRegion !== null) {
+      setParkedRegion(null);
+    }
+  }
   const hasRegionEditor = Boolean(site && activeDialog?.kind === 'regions' && canManageCameras);
   const isInlineRegionsOpen = hasRegionEditor && activeDialog?.cameraId !== parkedRegion;
   const hasEditor = hasRegionEditor || ppeDraft.dirty || ppeDraft.saving;
@@ -448,6 +455,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       }
       if (site) invalidateRegionSetupCaches(site.id);
     }
+    setParkedRegion(null);
     setPendingInlineExit(null);
     setFocusSelection(null);
     setTaskSelection(null);
@@ -632,6 +640,19 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       ? `${site.id}:${matchedRequestedCamera.id}:${requestedAction}:${requestedRegionId ?? ''}`
       : null;
   useEffect(() => {
+    if (requestedAction !== 'regions') {
+      const wasAutoOpenedForRegions = autoOpenedActionRef.current !== null;
+      autoOpenedActionRef.current = null;
+      if (
+        wasAutoOpenedForRegions &&
+        isInlineRegionsOpen &&
+        !editorDraft.dirty &&
+        !editorDraft.saving
+      ) {
+        close();
+      }
+      return;
+    }
     if (
       !deepLinkActionScope ||
       autoOpenedActionRef.current === deepLinkActionScope ||
@@ -645,11 +666,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     ) {
       return;
     }
-    if (
-      requestedAction === 'regions' &&
-      matchedRequestedCamera.type === 'ZONE' &&
-      matchedRequestedCamera.status === 'ACTIVE'
-    ) {
+    if (matchedRequestedCamera.type === 'ZONE' && matchedRequestedCamera.status === 'ACTIVE') {
       autoOpenedActionRef.current = deepLinkActionScope;
       open('regions', matchedRequestedCamera.id);
     }
@@ -663,7 +680,11 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     sites.baseError,
     cameras.baseError,
     requestedAction,
+    isInlineRegionsOpen,
+    editorDraft.dirty,
+    editorDraft.saving,
     open,
+    close,
   ]);
   const isSourceSetupVisible = Boolean(
     import.meta.env.VITE_SMARTSITE_ENABLE_SOURCE_SETUP === 'true' &&

@@ -4488,7 +4488,19 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       externalId: 'cam-substation-02',
     };
 
+    const CAM_S2_OTHER: CameraResponse = {
+      ...CAM_ACTIVE,
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa23',
+      siteId: SITE_2_ID,
+      code: 'CAM-B3',
+      name: 'Yard North Camera',
+      externalId: 'cam-yard-03',
+    };
+
     try {
+      let simulatePageOneWithoutCamS2 = false;
+      let holdNextListCameras = false;
+      let resolveDeferredCameras: ((value: Page<CameraResponse>) => void) | null = null;
       mockUseManagementClient.mockReturnValue({
         listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
           items: [
@@ -4499,10 +4511,21 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
         } satisfies Page<SiteResponse>),
         listCameras: vi
           .fn<SmartSiteManagementClient['listCameras']>()
-          .mockImplementation(async (_tok, sId) => ({
-            items: sId === SITE_2_ID ? [CAM_S2] : [CAM_ACTIVE],
-            total: 1,
-          })),
+          .mockImplementation(async (_tok, sId) => {
+            if (holdNextListCameras && sId === SITE_2_ID) {
+              holdNextListCameras = false;
+              return await new Promise<Page<CameraResponse>>((resolve) => {
+                resolveDeferredCameras = resolve;
+              });
+            }
+            if (simulatePageOneWithoutCamS2 && sId === SITE_2_ID) {
+              return { items: [CAM_S2_OTHER], total: 2 };
+            }
+            return {
+              items: sId === SITE_2_ID ? [CAM_S2, CAM_S2_OTHER] : [CAM_ACTIVE],
+              total: sId === SITE_2_ID ? 2 : 1,
+            };
+          }),
         getCamera: vi
           .fn<SmartSiteManagementClient['getCamera']>()
           .mockImplementation(async (_tok, sId) => (sId === SITE_2_ID ? CAM_S2 : CAM_ACTIVE)),
@@ -4681,6 +4704,108 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       expect(
         (within(returnedStage).getByLabelText('Select Camera') as HTMLSelectElement).value,
       ).toBe(CAM_S2_ID);
+
+      // 4) Switch to Connect camera (parks regions and clears action=regions), then navigate/go back
+      //    to action=regions within the same mounted CameraSetupView -> Monitoring areas MUST unpark cleanly.
+      fireEvent.click(screen.getByTestId('camera-workspace-tab-source'));
+      await waitFor(() => {
+        expect(returnedStage.closest('[hidden]')).toBeTruthy();
+        expect(screen.getByTestId('camera-workspace-tab-source').getAttribute('aria-pressed')).toBe(
+          'true',
+        );
+      });
+      await act(async () => {
+        await router.navigate(
+          `/camera-setup?siteId=${SITE_2_ID}&cameraId=${CAM_S2_ID}&action=regions&zoneId=${ZONE_RESTRICTED_ID}`,
+        );
+      });
+      await waitFor(() => {
+        expect(
+          screen.getByTestId('camera-setup-inline-region-stage').closest('[hidden]'),
+        ).toBeNull();
+      });
+      expect(screen.getByTestId('camera-workspace-tab-regions').getAttribute('aria-pressed')).toBe(
+        'true',
+      );
+
+      // 5) Close Monitoring areas completely (unmounts stage), then navigate back to action=regions
+      //    -> Monitoring areas MUST reopen cleanly (no stale autoOpenedActionRef).
+      fireEvent.click(within(returnedStage).getByRole('button', { name: 'Close' }));
+      await waitFor(() => {
+        expect(screen.queryByTestId('camera-setup-inline-region-stage')).toBeNull();
+      });
+      await act(async () => {
+        await router.navigate(
+          `/camera-setup?siteId=${SITE_2_ID}&cameraId=${CAM_S2_ID}&action=regions&zoneId=${ZONE_RESTRICTED_ID}`,
+        );
+      });
+      const reopenedStage = await screen.findByTestId('camera-setup-inline-region-stage');
+      expect(reopenedStage.closest('[hidden]')).toBeNull();
+      await waitFor(() => {
+        expect(
+          (within(reopenedStage).getByLabelText('Select Zone') as HTMLSelectElement).value,
+        ).toBe(ZONE_RESTRICTED_ID);
+      });
+
+      // 6) Navigating externally to action=ppe closes clean regions; browser Back (-1) reopens regions with Zone preserved
+      await act(async () => {
+        await router.navigate(`/camera-setup?siteId=${SITE_2_ID}&cameraId=${CAM_S2_ID}&action=ppe`);
+      });
+      await waitFor(() => {
+        expect(screen.queryByTestId('camera-setup-inline-region-stage')).toBeNull();
+      });
+      expect(screen.getByTestId('selected-camera-open-ppe').getAttribute('aria-pressed')).toBe(
+        'true',
+      );
+      await act(async () => {
+        await router.navigate(-1);
+      });
+      const backStage = await screen.findByTestId('camera-setup-inline-region-stage');
+      expect(backStage.closest('[hidden]')).toBeNull();
+      await waitFor(() => {
+        expect((within(backStage).getByLabelText('Select Zone') as HTMLSelectElement).value).toBe(
+          ZONE_RESTRICTED_ID,
+        );
+      });
+
+      // 7) Transient camera catalog loading or unloaded page-2 camera (matchedRequestedCamera
+      //    temporarily null while action=regions remains in URL) MUST NOT close the active editor.
+      holdNextListCameras = true;
+      resolveDeferredCameras = null;
+      await act(async () => {
+        void queryClient.invalidateQueries({
+          predicate: (query) => query.queryKey.includes('cameras'),
+        });
+      });
+      await waitFor(() => {
+        expect(resolveDeferredCameras).not.toBeNull();
+      });
+      expect(screen.getByTestId('camera-setup-inline-region-stage')).toBe(backStage);
+      expect(backStage.closest('[hidden]')).toBeNull();
+
+      // Simulate page-1 response omitting CAM_S2 (matchedRequestedCamera -> null, deepLinkActionScope -> null)
+      simulatePageOneWithoutCamS2 = true;
+      await act(async () => {
+        resolveDeferredCameras?.({ items: [CAM_S2_OTHER], total: 2 });
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('camera-setup-inline-region-stage')).toBe(backStage);
+        expect(backStage.closest('[hidden]')).toBeNull();
+      });
+
+      // Recover full catalog -> active region editor remains open and Zone intact
+      simulatePageOneWithoutCamS2 = false;
+      await act(async () => {
+        await queryClient.invalidateQueries({
+          predicate: (query) => query.queryKey.includes('cameras'),
+        });
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('camera-setup-inline-region-stage')).toBe(backStage);
+        expect((within(backStage).getByLabelText('Select Zone') as HTMLSelectElement).value).toBe(
+          ZONE_RESTRICTED_ID,
+        );
+      });
     } finally {
       vi.unstubAllEnvs();
     }

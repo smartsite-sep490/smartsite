@@ -153,6 +153,7 @@ export function SiteAccessSetupView({
   siteRoles = [],
   initialWorkerId = '',
   initialZoneId = '',
+  onResolvedZoneChange,
 }: {
   apiUrl: string;
   token: string;
@@ -161,6 +162,7 @@ export function SiteAccessSetupView({
   siteRoles?: readonly string[];
   initialWorkerId?: string;
   initialZoneId?: string;
+  onResolvedZoneChange?: (zoneId: string) => void;
 }) {
   useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
@@ -172,6 +174,10 @@ export function SiteAccessSetupView({
   const [participationId, setParticipationId] = useState('');
   const [requestedZoneId, setZoneId] = useState(initialZoneId);
   const zoneId = setup.data?.zones.some((z) => z.id === requestedZoneId) ? requestedZoneId : '';
+  useEffect(() => {
+    if (!setup.isSuccess) return;
+    onResolvedZoneChange?.(zoneId);
+  }, [setup.isSuccess, zoneId, onResolvedZoneChange]);
   const [workerId, setWorkerId] = useState(initialWorkerId);
   const [faceOnly, setFaceOnly] = useState(() => !initialWorkerId || Boolean(initialZoneId));
   const [assignmentId, setAssignmentId] = useState('');
