@@ -443,7 +443,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
   const layout = placeLabels(detections, mode, options);
   const prior = options.previousOffsets;
   if (!prior?.size || layout.length < 2) return layout;
-  // Try one alternate allocation when an earlier track displaces a badge.
+  // Try alternate allocations when an earlier track displaces a badge.
   // Recompute against current obstacles without carrying any old rectangles.
   const movement = ({ detection, badge, boxPx }: PlacedDetectionOverlay<T>) => {
     const trackId = badgeKey(mode, detection);
@@ -453,43 +453,44 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       : 0;
   };
   const limit = options.badgeHeight ?? 18;
-  let worst = limit;
-  let priority: T | undefined;
-  for (const item of layout) {
-    const distance = movement(item);
-    if (
-      item.trackId != null &&
-      (distance > worst ||
-        (distance === worst && priority != null && item.trackId < priority.trackId!))
-    ) {
-      priority = item.detection;
-      worst = distance;
+  const leads = layout
+    .filter((item) => item.trackId != null)
+    .map((item) => ({ detection: item.detection, distance: movement(item) }))
+    .filter(({ distance }) => distance > limit)
+    .sort((a, b) => b.distance - a.distance || a.detection.trackId! - b.detection.trackId!);
+  // When every badge fits, a second displaced neighbour may free both anchors.
+  // Keep retries bounded and preserve the original recovery order in crowded frames.
+  const attempts = leads.length > 1 && layout.every((item) => item.badge) ? 2 : 1;
+  for (const { detection } of leads.slice(0, attempts)) {
+    const alternate = placeLabels(detections, mode, options, detection);
+    if (improves(alternate)) return alternate;
+  }
+  return layout;
+
+  function improves(alternate: PlacedDetectionOverlay<T>[]) {
+    let saved = 0;
+    let minimumSaving = limit / 2;
+    for (const [i, item] of layout.entries()) {
+      const next = alternate[i]!;
+      // A shorter neutral ID is acceptable only without current or historical PPE evidence.
+      if (
+        item.badge &&
+        (!next.badge ||
+          (!item.badge.isShort &&
+            next.badge.isShort &&
+            (mode !== 'ppe' || !isUncertain(item.detection))))
+      )
+        return false;
+      const before = movement(item);
+      const after = movement(next);
+      // Allow the same local movement as the leader search, only if the
+      // combined travel drops by more than a full row.
+      if (after > Math.max(1.5 * limit, before)) return false;
+      if (after > Math.max(limit, before)) minimumSaving = limit;
+      saved += before - after;
     }
+    return saved > minimumSaving;
   }
-  if (priority == null) return layout;
-  const alternate = placeLabels(detections, mode, options, priority);
-  let saved = 0;
-  let minimumSaving = limit / 2;
-  for (const [i, item] of layout.entries()) {
-    const next = alternate[i]!;
-    // A shorter neutral ID is acceptable only without current or historical PPE evidence.
-    if (
-      item.badge &&
-      (!next.badge ||
-        (!item.badge.isShort &&
-          next.badge.isShort &&
-          (mode !== 'ppe' || !isUncertain(item.detection))))
-    )
-      return layout;
-    const before = movement(item);
-    const after = movement(next);
-    // Allow the same local movement as the leader search, only if the
-    // combined travel drops by more than a full row.
-    if (after > Math.max(1.5 * limit, before)) return layout;
-    if (after > Math.max(limit, before)) minimumSaving = limit;
-    saved += before - after;
-  }
-  return saved > minimumSaving ? alternate : layout;
 }
 
 function isUncertain(det: OverlayDetection): boolean {

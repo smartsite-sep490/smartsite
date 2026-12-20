@@ -2210,3 +2210,57 @@ it('keeps a clear quarter-row stem when a warning clears beside a taller neighbo
   expect(badge.leader?.x).toBeGreaterThan(143);
   expect(badge.isShort).toBe(false);
 });
+
+it('preserves visible warnings when the largest jump cannot be fixed by moving its owner first', () => {
+  const scene = (positions: [number, number][]) =>
+    positions.map(([x, y], i) =>
+      createMockDetection({
+        trackId: i + 1,
+        boundingBox: { x1: x / 32, x2: (x + 5) / 32, y1: y / 18, y2: (y + 6) / 18 },
+        alertState: i === 0 ? 'CONFIRMED' : 'COMPLIANT',
+        ppeStatus: { HARD_HAT: i === 0 ? 'MISSING' : 'PRESENT', SAFETY_VEST: 'PRESENT' },
+        confirmedMissingItems: i === 0 ? ['HARD_HAT'] : [],
+      }),
+    );
+  const options = {
+    canvasWidth: 320,
+    canvasHeight: 180,
+    measureTextWidth: (text: string) => text.length * 6,
+  };
+  const previous = computeOverlayLabels(
+    scene([
+      [3, 6],
+      [11, 3],
+      [20, 5],
+    ]),
+    'ppe',
+    options,
+  );
+  const previousOffsets = new Map(
+    previous.map(({ trackId, badge, boxPx }) => [
+      trackId!,
+      {
+        x: badge!.rect.left - boxPx.left,
+        y: badge!.rect.top - boxPx.top,
+        width: badge!.rect.width,
+        slot: badge!.slot,
+      },
+    ]),
+  );
+  const current = computeOverlayLabels(
+    scene([
+      [4, 6],
+      [11, 2],
+      [19, 6],
+    ]),
+    'ppe',
+    { ...options, previousOffsets },
+  );
+  expect(current[0]!.badge!.text).toContain('Thiếu Mũ');
+  for (const { trackId, badge, boxPx } of current) {
+    const old = previousOffsets.get(trackId!)!;
+    expect(
+      Math.hypot(badge!.rect.left - boxPx.left - old.x, badge!.rect.top - boxPx.top - old.y),
+    ).toBeLessThan(4);
+  }
+});
