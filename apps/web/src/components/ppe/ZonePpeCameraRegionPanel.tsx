@@ -53,6 +53,7 @@ function ZonePpeCameraRegionPanelContent(
   registerCameraRegionPanelCatalog();
   const {
     embedded = false,
+    catalogUnavailable = false,
     apiUrl,
     token,
     sessionScope,
@@ -378,7 +379,7 @@ function ZonePpeCameraRegionPanelContent(
         token={token}
         siteId={siteId}
         zone={panel.selectedZone}
-        disabled={drawerDraft.saving || drawerDraft.dirty}
+        disabled={drawerDraft.saving || drawerDraft.dirty || catalogUnavailable}
         credentialNonce={internalNonce}
         onSaved={panel.handleZoneSaved}
       />
@@ -462,6 +463,7 @@ function ZonePpeCameraRegionPanelContent(
               editingRegion={panel.drawingScope.editingRegion}
               tourUserId={tourUserId}
               lastSavedDraft={panel.lastSavedDraft}
+              saveDisabled={catalogUnavailable}
               isLoadingReference={panel.configReference.isLoading}
               onRequestFreshReference={panel.handleRequestReference}
               onAcceptCandidateReference={panel.handleAcceptCandidateReference}

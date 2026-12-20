@@ -239,7 +239,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     canReadZones,
     canReadCameras,
     canManageCameras,
-    preserveDraftWorkspace,
+    preserveSiteForDraft,
+    preserveCamerasForDraft,
     canAccessTourZones,
     canOpenMonitoring,
     tourScopeKey,
@@ -333,6 +334,18 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
   const navigation = useCameraDraftNavigation(editorDraft);
   const blockedRoute =
     navigation?.state === 'blocked' && editorDraft.dirty && !editorDraft.saving ? navigation : null;
+  const isHardCatalogFailure =
+    (sites.baseError && !preserveSiteForDraft) || (cameras.baseError && !preserveCamerasForDraft);
+  if (
+    isHardCatalogFailure &&
+    (pendingInlineExit !== null || parkedRegion !== null || ppeExpandRequest !== null)
+  ) {
+    if (pendingInlineExit !== null) setPendingInlineExit(null);
+    if (parkedRegion !== null) setParkedRegion(null);
+    if (ppeExpandRequest !== null) setPpeExpandRequest(null);
+  } else if (!hasEditor && pendingInlineExit !== null) {
+    setPendingInlineExit(null);
+  }
   const effectivePendingInlineExit =
     hasEditor && editorDraft.dirty && !editorDraft.saving
       ? (blockedRoute ?? pendingInlineExit)
@@ -441,6 +454,9 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
 
   const guardedOpen: CameraSetupOpenHandler = (openKind, cameraId, trigger) => {
     if (!site) return;
+    if (openKind !== 'regions' && (sites.baseError || cameras.baseError)) {
+      return;
+    }
     const targetCamera = cameraId ? rows.find((row) => row.id === cameraId) : undefined;
     if (
       targetCamera &&
@@ -649,8 +665,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     import.meta.env.VITE_SMARTSITE_ENABLE_SOURCE_SETUP === 'true' &&
     catalogSelectedCamera &&
     isSelectedZoneCamera &&
-    (!sites.baseError || preserveDraftWorkspace) &&
-    (!cameras.baseError || preserveDraftWorkspace) &&
+    (!sites.baseError || preserveSiteForDraft) &&
+    (!cameras.baseError || preserveCamerasForDraft) &&
     !revoked,
   );
   const sharedResumeController = useCameraSourceResumeController({
@@ -926,6 +942,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           canReadZones,
           canManageZones: capabilities.canManageZones,
           canManageRegions: canManageCameras,
+          catalogUnavailable: sites.baseError || cameras.baseError,
           onClose: requestCloseInlineRegions,
           onDraftStateChange: setInlineRegionDraft,
         }
@@ -940,7 +957,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
         siteId={site.id}
         camera={catalogSelectedCamera}
         setupKey={key}
-        canWrite={canManageCameras}
+        canWrite={canManageCameras && !sites.baseError && !cameras.baseError}
         resumeController={sharedResumeController}
         watchLiveHref={
           canOpenMonitoring &&
@@ -1214,7 +1231,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
             applyCameraFocusSwitch(cameraId);
           }}
           cameraError={errorNotice(cameras, true)}
-          preserveDraftWorkspace={preserveDraftWorkspace}
+          preserveCamerasForDraft={preserveCamerasForDraft}
+          hasSiteError={sites.baseError}
           open={guardedOpen}
           inlineRegionStage={
             inlineRegionPanelProps && inlineRegionScopeKey ? (
@@ -1234,8 +1252,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           policyContext={
             canReadCameras &&
             !revoked &&
-            (!sites.baseError || preserveDraftWorkspace) &&
-            (!cameras.baseError || preserveDraftWorkspace) &&
+            (!sites.baseError || preserveSiteForDraft) &&
+            (!cameras.baseError || preserveCamerasForDraft) &&
             catalogSelectedCamera?.type !== 'GATE'
               ? {
                   setupKey: key,

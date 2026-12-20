@@ -6,6 +6,7 @@ import type { CameraConfigurationReference } from './useCameraConfigurationRefer
 
 export interface ZonePpeCameraRegionPanelProps {
   embedded?: boolean;
+  catalogUnavailable?: boolean;
   apiUrl: string;
   client?: SmartSiteManagementClient;
   token: string;

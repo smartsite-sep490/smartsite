@@ -66,7 +66,8 @@ export function CameraSetupCatalog({
   ppeReset = 0,
   onPpeDraftChange,
   onOpenApply,
-  preserveDraftWorkspace = false,
+  preserveCamerasForDraft = false,
+  hasSiteError = false,
 }: {
   siteId?: string;
   siteCode?: string;
@@ -100,7 +101,8 @@ export function CameraSetupCatalog({
   ppeReset?: number;
   onPpeDraftChange?: (state: PolicyDraftState) => void;
   onOpenApply?: () => void;
-  preserveDraftWorkspace?: boolean;
+  preserveCamerasForDraft?: boolean;
+  hasSiteError?: boolean;
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const catalogId = useId();
@@ -128,8 +130,9 @@ export function CameraSetupCatalog({
     setInternalFocusedCameraId(cameraId);
     onFocusCamera?.(cameraId, trigger);
   };
+  const isCatalogUnavailable = cameras.baseError || hasSiteError;
   const canManageCameras =
-    capabilities.canManageRegions && (!cameras.baseError || preserveDraftWorkspace);
+    capabilities.canManageRegions && (!cameras.baseError || preserveCamerasForDraft);
   const canWriteZones = capabilities.canManageZones || canManageCameras;
   const isDraftSaving = Boolean(ppeDraft?.saving || regionDraft?.saving);
   const hasLoadedCameraPages = Boolean(cameras.data?.pages.length) && !cameras.baseError;
@@ -210,7 +213,7 @@ export function CameraSetupCatalog({
   );
   const button = CAMERA_BUTTON_STYLES.secondary;
   const showMasterDetail =
-    canReadCameras && (!cameras.baseError || preserveDraftWorkspace) && scopedRows.length > 0;
+    canReadCameras && (!cameras.baseError || preserveCamerasForDraft) && scopedRows.length > 0;
   const hasMobileCatalogControls = Boolean(
     cameraError || showLinkedCameraNotice || (!cameras.baseError && cameras.hasNextPage),
   );
@@ -251,9 +254,9 @@ export function CameraSetupCatalog({
             )}
           </div>
           <CameraSetupWorkflow
-            canWriteZones={canWriteZones && !cameras.baseError}
-            canReadZones={canReadZones}
-            canManageCameras={canManageCameras && !cameras.baseError}
+            canWriteZones={canWriteZones && !isCatalogUnavailable}
+            canReadZones={canReadZones && !isCatalogUnavailable}
+            canManageCameras={canManageCameras && !isCatalogUnavailable}
             open={open}
           />
         </div>
@@ -383,7 +386,7 @@ export function CameraSetupCatalog({
                                 type="button"
                                 disabled={
                                   ((!isSelectedCamera || !isEnabled) && isDraftSaving) ||
-                                  (!isEnabled && cameras.baseError)
+                                  (!isEnabled && isCatalogUnavailable)
                                 }
                                 aria-haspopup={!isEnabled ? 'dialog' : undefined}
                                 className="cursor-pointer rounded-md text-left underline decoration-slate-300 underline-offset-4 hover:decoration-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
@@ -474,7 +477,7 @@ export function CameraSetupCatalog({
                                     )}
                                     <button
                                       type="button"
-                                      disabled={isDraftSaving || cameras.baseError}
+                                      disabled={isDraftSaving || isCatalogUnavailable}
                                       className={`${railInlineAction} shrink-0 disabled:cursor-not-allowed disabled:opacity-50`}
                                       aria-label={t('cameraSetup.manage', { name: row.name })}
                                       aria-describedby={!isEnabled ? hintId : undefined}
@@ -553,6 +556,7 @@ export function CameraSetupCatalog({
                 rows={scopedRows}
                 selectedCamera={selectedCamera}
                 canManageCameras={canManageCameras}
+                catalogUnavailable={isCatalogUnavailable}
                 canOpenMonitoring={canOpenMonitoring}
                 open={open}
                 onSelectCamera={scopedRows.length > 1 ? setFocusedCameraId : undefined}
@@ -607,7 +611,7 @@ export function CameraSetupCatalog({
                       {canManageCameras && (
                         <button
                           type="button"
-                          disabled={isDraftSaving || cameras.baseError}
+                          disabled={isDraftSaving || isCatalogUnavailable}
                           className={CAMERA_BUTTON_STYLES.compactSecondary}
                           onClick={(event) =>
                             open('manage', selectedCamera.id, event.currentTarget)
@@ -651,6 +655,7 @@ export function CameraSetupCatalog({
                         context={policyContext}
                         statusContext={statusContext}
                         canWrite={canManageCameras}
+                        saveDisabled={isCatalogUnavailable}
                         embeddedInTab
                         defaultOpen={
                           !isSelectedDisabled &&
@@ -699,6 +704,7 @@ export function CameraSetupCatalog({
                 rows={rows}
                 selectedCamera={selectedCamera}
                 canManageCameras={canManageCameras}
+                catalogUnavailable={isCatalogUnavailable}
                 canOpenMonitoring={canOpenMonitoring}
                 open={open}
                 statusContext={statusContext}

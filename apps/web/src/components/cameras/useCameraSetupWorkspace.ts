@@ -23,6 +23,7 @@ export function useCameraSetupWorkspace(
     kind: CameraSetupOpenKind;
     siteId: string;
     cameraId?: string;
+    awaitingCameraParam?: boolean;
   } | null>(null);
   const [selectedRegionCamera, setSelectedRegionCamera] = useState<{
     siteId: string;
@@ -125,7 +126,6 @@ export function useCameraSetupWorkspace(
     isTransientCameraBaseError &&
     retainedSiteCameraRows.length > 0,
   );
-  const preserveDraftWorkspace = preserveSiteForDraft || preserveCamerasForDraft;
   const loadedRows = preserveCamerasForDraft
     ? retainedSiteCameraRows
     : cameras.rows.filter((row) => row.siteId === site?.id);
@@ -141,7 +141,9 @@ export function useCameraSetupWorkspace(
       : null;
   const rows = pendingCreatedCamera ? [pendingCreatedCamera, ...loadedRows] : loadedRows;
   const canManageCameras =
-    capabilities.canManageRegions && (!cameras.baseError || preserveCamerasForDraft);
+    capabilities.canManageRegions &&
+    (!sites.baseError || preserveSiteForDraft) &&
+    (!cameras.baseError || preserveCamerasForDraft);
   const canAccessTourZones = canManageCameras || capabilities.canManageZones || canReadZones;
   const hasTourCameraContext = Boolean(
     site && canReadCameras && !cameras.baseError && rows.some((row) => row.type === 'ZONE'),
@@ -265,6 +267,10 @@ export function useCameraSetupWorkspace(
         role.siteId === site?.id,
     );
 
+  const isDialogCameraMatched =
+    !dialog?.cameraId ||
+    dialog.cameraId === requestedCameraId ||
+    (Boolean(dialog.awaitingCameraParam) && requestedCameraId === null);
   const activeDialog =
     dialog &&
     !revoked &&
@@ -275,14 +281,21 @@ export function useCameraSetupWorkspace(
         ? Boolean(selectedCamera && canManageCameras && !cameras.baseError && !sites.baseError)
         : dialog.kind === 'regions'
           ? canManageCameras &&
-            (!dialog.cameraId ||
-              (dialog.cameraId === requestedCameraId &&
-                (!selectedCamera || selectedCamera.status === 'ACTIVE')))
-          : canReadZones || capabilities.canManageZones)
+            isDialogCameraMatched &&
+            (!dialog.cameraId || !selectedCamera || selectedCamera.status === 'ACTIVE')
+          : !sites.baseError && (canReadZones || capabilities.canManageZones))
       ? dialog
       : null;
 
-  if (dialog && !activeDialog) setDialog(null);
+  if (dialog && !activeDialog) {
+    setDialog(null);
+  } else if (
+    dialog?.awaitingCameraParam &&
+    dialog.cameraId &&
+    requestedCameraId === dialog.cameraId
+  ) {
+    setDialog({ ...dialog, awaitingCameraParam: false });
+  }
   if (!revoked && (sites.status === 401 || cameras.status === 401 || selectedCameraStatus === 401))
     setRevoked(true);
 
@@ -365,7 +378,13 @@ export function useCameraSetupWorkspace(
     if (trigger?.isConnected && !trigger.disabled && document.activeElement !== trigger) {
       trigger.focus();
     }
-    setDialog({ kind, siteId: site.id, cameraId });
+    setDialog({
+      kind,
+      siteId: site.id,
+      cameraId,
+      awaitingCameraParam:
+        kind === 'regions' && Boolean(cameraId) && cameraId !== requestedCameraId,
+    });
   };
 
   const close = () => setDialog(null);
@@ -454,7 +473,8 @@ export function useCameraSetupWorkspace(
     canReadZones,
     canReadCameras,
     canManageCameras,
-    preserveDraftWorkspace,
+    preserveSiteForDraft,
+    preserveCamerasForDraft,
     canAccessTourZones,
     canOpenMonitoring,
     setupTourSteps,

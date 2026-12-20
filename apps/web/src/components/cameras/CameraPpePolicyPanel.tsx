@@ -387,6 +387,7 @@ export function CameraPpePolicyPanel({
   context,
   cameraId,
   canWrite,
+  saveDisabled = false,
   camera,
   statusContext,
   expandSignal = 0,
@@ -399,6 +400,7 @@ export function CameraPpePolicyPanel({
   context: CameraPpeContext;
   cameraId: string;
   canWrite: boolean;
+  saveDisabled?: boolean;
   camera?: CameraResponse;
   statusContext?: CameraApplicationStatusContext;
   expandSignal?: number;
@@ -554,6 +556,7 @@ export function CameraPpePolicyPanel({
           context={context}
           cameraId={cameraId}
           canWrite={canWrite}
+          saveDisabled={saveDisabled}
           camera={camera}
           statusContext={statusContext}
           embeddedInTab={embeddedInTab}
@@ -571,6 +574,7 @@ function PolicyEditor({
   context,
   cameraId,
   canWrite,
+  saveDisabled = false,
   camera: cameraRecord,
   statusContext,
   embeddedInTab = false,
@@ -582,6 +586,7 @@ function PolicyEditor({
   context: CameraPpeContext;
   cameraId: string;
   canWrite: boolean;
+  saveDisabled?: boolean;
   camera?: CameraResponse;
   statusContext?: CameraApplicationStatusContext;
   embeddedInTab?: boolean;
@@ -1326,6 +1331,7 @@ function PolicyEditor({
         : 'cameraPpe.error';
   const canSubmitSave = Boolean(
     canWrite &&
+    !saveDisabled &&
     saved &&
     !needsReview &&
     !mutation.isPending &&
