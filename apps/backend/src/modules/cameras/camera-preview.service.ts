@@ -266,6 +266,8 @@ export class CameraPreviewService implements OnModuleDestroy {
     signal?: AbortSignal,
     options?: { allowRawOnUnsupportedQuery: true },
   ): AsyncGenerator<StreamEmission> {
+    // Negotiation and reconnects share one viewer lifetime.
+    const deadline = Date.now() + 600_000;
     try {
       yield* this.videoEmissions(
         token,
@@ -274,13 +276,14 @@ export class CameraPreviewService implements OnModuleDestroy {
         signal,
         2,
         options?.allowRawOnUnsupportedQuery,
+        deadline,
       );
     } catch (error) {
       if (!(error instanceof UnsupportedPreviewQuery) || signal?.aborted || this.shuttingDown)
         throw error;
       // The previous viewer slot has been released. Recheck authorization, camera,
       // generation and session from scratch. No v1 overlays on a v2 socket.
-      yield* this.videoEmissions(token, siteId, cameraId, signal, null);
+      yield* this.videoEmissions(token, siteId, cameraId, signal, null, false, deadline);
     }
   }
 
@@ -291,6 +294,7 @@ export class CameraPreviewService implements OnModuleDestroy {
     signal: AbortSignal | undefined,
     overlayVersion: CameraOverlayMetadataVersion | 2 | null,
     allowRawOnUnsupportedQuery = false,
+    deadline = Date.now() + 600_000,
   ): AsyncGenerator<StreamEmission> {
     const siteId = uuid(requestedSite).toLowerCase();
     const cameraId = uuid(requestedCamera).toLowerCase();
@@ -315,6 +319,7 @@ export class CameraPreviewService implements OnModuleDestroy {
           siteId,
           cameraId,
           camera.externalId,
+          deadline,
           signal,
         ))
           yield [frame];
@@ -339,7 +344,6 @@ export class CameraPreviewService implements OnModuleDestroy {
     try {
       // A worker lease owns one upstream HTTP response, not the viewer socket.
       // Rebuild decoder/sequence state on rotation without extending viewer lifetime.
-      const deadline = Date.now() + 600_000;
       let source: ActiveCameraUpstreamSource = resolved;
       while (!signal?.aborted && !this.shuttingDown && Date.now() < deadline) {
         const stale = yield* this.readGeneration(
@@ -807,6 +811,7 @@ export class CameraPreviewService implements OnModuleDestroy {
     siteId: string,
     cameraId: string,
     externalId: string,
+    deadlineAt: number,
     signal?: AbortSignal,
   ): AsyncGenerator<CameraMediaFrame> {
     const uplink = this.browserUplink;
@@ -824,7 +829,8 @@ export class CameraPreviewService implements OnModuleDestroy {
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
-    const deadline = setTimeout(abort, 600_000);
+    if (Date.now() >= deadlineAt) abort();
+    const deadline = setTimeout(abort, Math.max(0, deadlineAt - Date.now()));
     const stopped = () => controller.signal.aborted || this.shuttingDown || !uplink.isEnabled();
     try {
       if (stopped()) return;
