@@ -1734,3 +1734,41 @@ it('keeps a new badge visible when a prior track takes its only slot', () => {
     }
   }
 });
+
+it('slides a narrow neighbour along its edge to keep all three warnings attached', () => {
+  const boxes = [
+    { x1: 0.18, x2: 0.28, y1: 0.375, y2: 0.625 },
+    { x1: 0.16, x2: 0.24, y1: 0.55, y2: 0.875 },
+    { x1: 0.42, x2: 0.56, y1: 0.425, y2: 0.725 },
+  ];
+  const offsets = [-22, 56, 52];
+  const placed = computeOverlayLabels(
+    boxes.map((boundingBox, i) =>
+      createMockDetection({
+        trackId: i + 1,
+        boundingBox,
+        alertState: 'CONFIRMED',
+        confirmedMissingItems: ['HARD_HAT'],
+        ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'PRESENT' },
+      }),
+    ),
+    'ppe',
+    {
+      canvasWidth: 200,
+      canvasHeight: 160,
+      measureTextWidth: (text) => (text.length > 3 ? 48 : 10),
+      previousOffsets: new Map(offsets.map((y, i) => [i + 1, { x: 0, y, width: 60 }])),
+    },
+  );
+  expect(placed).toHaveLength(3);
+  for (const [i, item] of placed.entries()) {
+    expect(item.badge?.isShort).toBe(false);
+    const rect = item.badge!.rect;
+    expect(
+      Math.hypot(rect.left - item.boxPx.left, rect.top - item.boxPx.top - offsets[i]!),
+    ).toBeLessThan(3);
+    expect(
+      placed.some((other) => other !== item && doRectanglesIntersect(rect, other.badge!.rect)),
+    ).toBe(false);
+  }
+});

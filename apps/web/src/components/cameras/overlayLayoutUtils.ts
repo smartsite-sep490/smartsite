@@ -884,7 +884,10 @@ function placeLabels<T extends OverlayDetection>(
             if (
               !displaced &&
               horizontal &&
-              (options.compactTrack || previous.x === 0) &&
+              // On the alternate pass a small neighbour can slide along its
+              // edge instead of displacing another person's entire warning.
+              (options.compactTrack ||
+                (previous.x === 0 && (priority == null || boxPx.width >= 2 * badgeHeight))) &&
               (!blockers.some((o) => o.left + o.width <= start + badgeHeight * 1.5) ||
                 !blockers.some((o) => o.left >= start + badgeW - badgeHeight * 1.5))
             )
