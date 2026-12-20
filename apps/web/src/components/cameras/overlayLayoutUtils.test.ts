@@ -1607,4 +1607,25 @@ describe('overlayLayoutUtils - Deterministic Placement & Collision Avoidance', (
     expect(person?.badge?.rect).toMatchObject({ left: 186, top: 138 });
     expect(person?.accessibleSummary).toContain('Mũ và Áo');
   });
+  it('keeps a pending label on its top edge past a shoulder just beyond one and a half rows', () => {
+    const [target] = computeOverlayLabels(
+      [
+        createMockDetection({
+          alertState: 'PENDING_CONFIRMATION',
+          confirmedMissingItems: [],
+          ppeStatus: { HARD_HAT: 'MISSING', SAFETY_VEST: 'PRESENT' },
+        }),
+        createMockDetection({ trackId: 2, boundingBox: { x1: 0.1, x2: 0.25, y1: 0.08, y2: 0.18 } }),
+      ],
+      'ppe',
+      {
+        canvasWidth: 640,
+        canvasHeight: 400,
+        measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+        previousOffsets: new Map([[1, { x: 0, y: -22, width: 96 }]]),
+      },
+    );
+    expect(target?.badge?.rect).toMatchObject({ left: 164, top: 58 });
+    expect(target?.badge?.text).toContain('Chờ');
+  });
 });

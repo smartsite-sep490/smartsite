@@ -771,8 +771,11 @@ function placeLabels<T extends OverlayDetection>(
             // Clear a grazing two-pixel stroke before jumping by half a label.
             const step = Math.min(badgeW / 2, badgeHeight);
             const nudges = options.compactTrack ? [-2, 2] : [];
-            // Try a full compact badge width along the same edge before flipping sides.
-            const slide = options.compactTrack ? [-2 * step, 2 * step] : [];
+            // On narrow views, let wide pending labels slide along the edge before flipping.
+            const slide =
+              options.compactTrack || (pending && badgeW >= canvasWidth / 8)
+                ? [-2 * step, 2 * step]
+                : [];
             for (const dx of [0, ...nudges, -step, step, ...slide, -1.5 * step, 1.5 * step]) {
               const x = clamp(
                 boxPx.left + previous.x + dx,
