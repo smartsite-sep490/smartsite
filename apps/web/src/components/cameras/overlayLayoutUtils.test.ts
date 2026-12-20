@@ -1855,3 +1855,47 @@ it.each([120, 172])(
     expect(badge.rect.left + badge.rect.width).toBeLessThanOrEqual(308);
   },
 );
+
+it("keeps a newcomer's ID against the canvas margin without moving a neighbour to a leader", () => {
+  const boxes = [
+    [44, 45, 78, 92],
+    [65, 77, 91, 127],
+    [21, 65, 45, 124],
+    [23, 67, 72, 109],
+  ] as const;
+  const items = boxes.map(([l, t, r, b], i) =>
+    createMockDetection({
+      trackId: ((i + 1) % 4) + 1,
+      alertState: i === 0 ? 'COMPLIANT' : i === 1 ? 'CONFIRMED' : 'UNKNOWN',
+      confirmedMissingItems: i === 1 ? ['HARD_HAT'] : [],
+      ppeStatus:
+        i > 1
+          ? { HARD_HAT: 'UNKNOWN', SAFETY_VEST: 'UNKNOWN' }
+          : { HARD_HAT: i === 1 ? 'MISSING' : 'PRESENT', SAFETY_VEST: 'PRESENT' },
+      boundingBox: { x1: l / 200, y1: t / 160, x2: r / 200, y2: b / 160 },
+    }),
+  );
+  const options = {
+    canvasWidth: 200,
+    canvasHeight: 160,
+    locale: 'vi' as const,
+    measureTextWidth: (s: string) => (s.length > 3 ? 64 : 16),
+  };
+  const first = computeOverlayLabels(items.slice(0, 3), 'ppe', options);
+  const previousOffsets = new Map(
+    first.map(({ trackId, boxPx, badge }) => [
+      trackId!,
+      {
+        x: badge!.rect.left - boxPx.left,
+        y: badge!.rect.top - boxPx.top,
+        width: badge!.rect.width,
+      },
+    ]),
+  );
+  const next = computeOverlayLabels(items, 'ppe', { ...options, previousOffsets });
+  expect(next.slice(0, 3).map((item) => item.badge?.rect)).toEqual(
+    first.map((item) => item.badge?.rect),
+  );
+  expect(next[3]!.badge?.rect.left).toBe(4);
+  expect(next[3]!.badge?.leader).toBeFalsy();
+});

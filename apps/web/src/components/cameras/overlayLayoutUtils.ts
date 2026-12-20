@@ -920,6 +920,23 @@ function placeLabels<T extends OverlayDetection>(
             addEdge(false, boxPx.right + distance, 'right-outside');
           }
         }
+        // A new ID may fit flush against the canvas margin. Only spend
+        // this slot after the normal choices fail, before reordering veterans.
+        if (
+          dense &&
+          isUncertain(det) &&
+          !previous &&
+          options.previousOffsets?.size &&
+          badgeW === badgeWShort
+        ) {
+          for (const x of [margin, maxLeft]) {
+            if (x > boxPx.right - margin || x + badgeW < boxPx.left + margin) continue;
+            outside.push(
+              makeSlot('top-left-outside', x, topOutY, topOutY >= edgeInset),
+              makeSlot('bottom-left-outside', x, botOutY, botOutValid),
+            );
+          }
+        }
         return outside;
       }
       return topOutY < margin ? [...inside, ...outside] : [...outside, ...inside];
