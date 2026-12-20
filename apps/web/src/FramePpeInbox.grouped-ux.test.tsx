@@ -437,6 +437,50 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
     );
   });
 
+  it('distinguishes an unavailable Face profile from an access outage and filters foreign sites', async () => {
+    const frame = makeThreeSubjectFrame();
+    for (const person of frame.cases) person.zoneEntries = [];
+    frame.cases[0]!.zoneEntries = [
+      {
+        requestId: '00000000-0000-4000-8000-000000000303',
+        zoneId: 'z-2',
+        status: 'UNAVAILABLE',
+        reasonCode: 'PROFILE_REVOKED',
+        provenance: 'UNAVAILABLE',
+      },
+    ];
+    const foreign = {
+      ...frame,
+      siteId: '22222222-2222-4222-8222-222222222222',
+      siteName: 'Foreign site',
+    };
+    api.listSafetyFrameInbox.mockResolvedValue({
+      total: 2,
+      unreadCount: 2,
+      items: [foreign, frame],
+    });
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <BellHarness />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const row = await screen.findByTestId('notification-bell-ppe-frame');
+    expect(row.textContent).not.toContain('Foreign site');
+    expect(row.textContent).not.toContain('Zone access check unavailable');
+    expect(row.textContent).toContain(
+      'Identity unverified because the Face profile is unavailable',
+    );
+    await act(async () => {
+      await i18n.changeLanguage('vi');
+    });
+    expect(row.textContent).toContain(
+      'Chưa xác minh được danh tính vì hồ sơ khuôn mặt không còn khả dụng',
+    );
+  });
+
   it('distinguishes unknown people from unavailable permission checks in the bell', async () => {
     const frame = makeThreeSubjectFrame();
     frame.cases[0]!.zoneEntries = [];

@@ -98,8 +98,13 @@ export function PpeInboxBellPreview({
               const unknownEntry = unavailable.some(
                 (zone) => zone.reasonCode === 'IDENTITY_UNAVAILABLE',
               );
+              const profileUnavailable = unavailable.some(
+                (zone) => zone.reasonCode === 'PROFILE_REVOKED',
+              );
               const accessUnavailable = unavailable.some(
-                (zone) => zone.reasonCode !== 'IDENTITY_UNAVAILABLE',
+                (zone) =>
+                  zone.reasonCode !== 'IDENTITY_UNAVAILABLE' &&
+                  zone.reasonCode !== 'PROFILE_REVOKED',
               );
               const safeSiteId = sanitizeSafetyQueryId(siteId);
               const safeCameraId = sanitizeSafetyUuid(cameraId)?.toLowerCase();
@@ -175,6 +180,11 @@ export function PpeInboxBellPreview({
                           <span className="inline-flex items-center gap-1 font-semibold text-amber-900">
                             <IconAlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
                             {t('episodes.frameUnknownEntry')}
+                          </span>
+                        )}
+                        {profileUnavailable && (
+                          <span className="font-medium text-amber-900">
+                            {t('episodes.frameProfileUnavailable')}
                           </span>
                         )}
                         {accessUnavailable && (
