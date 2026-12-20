@@ -272,8 +272,9 @@ export function SiteAccessSetupView({
         assignment &&
         !p.revokedAt &&
         p.zoneId === zoneId &&
-        p.siteContractorId === contractor?.id &&
-        intersectGrantPeriods(assignment, p) !== null,
+        contractor &&
+        p.siteContractorId === contractor.id &&
+        grantWindow(nowMs, contractor, assignment, p) !== null,
     ) ?? [];
   const permission = matchingContractorPermissions.find((p) => p.id === permissionId);
   const participation = grantable.find(
@@ -403,7 +404,10 @@ export function SiteAccessSetupView({
   const registeredSummary = summarizeRegisteredWorkersZoneAccess(data, zoneId, new Date(nowMs));
   const chooseWorker = (id: string) => {
     setWorkerId(id);
-    setParticipationId('');
+    chooseParticipation('');
+  };
+  const chooseParticipation = (id: string) => {
+    setParticipationId(id);
     setAssignmentId('');
     setPermissionId('');
     setZoneChangeCleared(null);
@@ -596,10 +600,7 @@ export function SiteAccessSetupView({
                     type="button"
                     disabled={mutation.isPending}
                     className="rounded-lg border border-sky-700 px-3 py-2 text-sm font-semibold text-sky-900 hover:bg-sky-50 focus-visible:outline-2"
-                    onClick={() => {
-                      setParticipationId(suggestedContractor.id);
-                      mutation.reset();
-                    }}
+                    onClick={() => chooseParticipation(suggestedContractor.id)}
                   >
                     {tSafety('workerGrant.selectContractor', { name: suggestedContractor.name })}
                   </button>
@@ -612,11 +613,7 @@ export function SiteAccessSetupView({
                 className={inputClass}
                 value={participation?.id ?? ''}
                 disabled={mutation.isPending}
-                onChange={(e) => {
-                  setParticipationId(e.target.value);
-                  setZoneChangeCleared(null);
-                  mutation.reset();
-                }}
+                onChange={(e) => chooseParticipation(e.target.value)}
               >
                 <option value="">{tr('common.select_contractor')}</option>
                 {(selectedWorker ? workerContractors : grantable).map((p) => (
