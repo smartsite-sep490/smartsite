@@ -1,5 +1,4 @@
 import { CameraPhysicalRecoveryService } from './camera-physical-recovery.service.js';
-import { setTimeout as delay } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -351,6 +350,7 @@ export class CameraPreviewService implements OnModuleDestroy {
           source,
           signal,
           overlayVersion,
+          allowRawOnUnsupportedQuery,
           deadline,
         );
         if (
@@ -421,6 +421,7 @@ export class CameraPreviewService implements OnModuleDestroy {
     resolved: ActiveCameraUpstreamSource,
     signal: AbortSignal | undefined,
     overlayVersion: CameraOverlayMetadataVersion | 2 | null,
+    allowRawOnUnsupportedQuery: boolean,
     deadlineAt: number,
   ): AsyncGenerator<StreamEmission, 'superseded' | undefined> {
     if (this.shuttingDown) unavailable();
