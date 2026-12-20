@@ -3400,4 +3400,293 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       vi.unstubAllEnvs();
     }
   });
+
+  it('preserves active and parked zone polygon drafts when workspace camera catalog refresh fails transiently (503) after 409 region save or cross-tab PPE save, recovers on retry, and fails closed on 403', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
+    const ZONE_ID = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc9';
+    const nowIso = new Date().toISOString();
+    const expIso = new Date(Date.now() + 240_000).toISOString();
+    const sha = 'f'.repeat(64);
+    const tinyJpegBytes = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x01, 0x68, 0x02, 0x80, 0x01, 0x01, 0x11, 0x00,
+      0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x00, 0xff, 0xd9,
+    ]);
+    const tinyJpeg = `data:image/jpeg;base64,${btoa(String.fromCharCode(...tinyJpegBytes))}`;
+    const origImage = globalThis.Image;
+    globalThis.Image = class MockImg {
+      naturalWidth = 640;
+      naturalHeight = 360;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      decode = () => Promise.resolve();
+      set src(_v: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    } as unknown as typeof Image;
+
+    const hostsSpy = vi.spyOn(cameraSourceClient, 'hosts').mockResolvedValue([]);
+    let failCamerasMode: 'ok' | '503' | '403' = 'ok';
+    let cameraVersion = 5;
+
+    try {
+      const zoneItem: ZoneResponse = {
+        id: ZONE_ID,
+        siteId: SITE_ID,
+        code: 'Z-09',
+        name: 'Hoist Zone',
+        type: 'HAZARDOUS',
+        restrictionPolicy: 'NONE',
+        requiredPpe: ['HARD_HAT'],
+        configurationLocked: false,
+        createdAt: nowIso,
+      };
+      const listCameras = vi
+        .fn<SmartSiteManagementClient['listCameras']>()
+        .mockImplementation(async () => {
+          if (failCamerasMode === '503') {
+            throw new ApiError('http', 'Cameras temporarily unavailable', 503);
+          }
+          if (failCamerasMode === '403') {
+            throw new ApiError('http', 'Forbidden', 403);
+          }
+          return {
+            items: [{ ...CAM_ACTIVE, configurationVersion: cameraVersion }],
+            total: 1,
+          } satisfies Page<CameraResponse>;
+        });
+      const createPolicyReferenceRegion = vi
+        .fn<SmartSiteManagementClient['createPolicyReferenceRegion']>()
+        .mockImplementationOnce(async () => {
+          failCamerasMode = '503';
+          throw new ApiError('http', 'Configuration version changed', 409, {
+            success: false,
+            statusCode: 409,
+            code: 'CONFLICT',
+            message: 'Configuration version changed',
+            requestId: 'req-409',
+            timestamp: nowIso,
+            path: `/api/v1/sites/${SITE_ID}/cameras/${CAM_ID}/reference-regions`,
+          });
+        });
+      const updateCameraPpePolicy = vi
+        .fn<SmartSiteManagementClient['updateCameraPpePolicy']>()
+        .mockImplementationOnce(async (_tok, _site, _cam, cmd) => {
+          cameraVersion = 6;
+          failCamerasMode = '503';
+          return {
+            cameraId: CAM_ID,
+            commandId: cmd.commandId,
+            configurationVersion: 6,
+            viewRevision: 1,
+            bundleSha256: 'b'.repeat(64),
+            replayed: false,
+          };
+        });
+
+      mockUseManagementClient.mockReturnValue({
+        listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
+          items: [
+            {
+              id: SITE_ID,
+              code: 'SITE-01',
+              name: 'Alpha Site',
+              createdAt: nowIso,
+            },
+          ],
+          total: 1,
+        } satisfies Page<SiteResponse>),
+        listCameras,
+        getCamera: vi.fn<SmartSiteManagementClient['getCamera']>().mockImplementation(async () => ({
+          ...CAM_ACTIVE,
+          configurationVersion: cameraVersion,
+        })),
+        getCameraApplicationStatus: vi
+          .fn<SmartSiteManagementClient['getCameraApplicationStatus']>()
+          .mockImplementation(async () => ({
+            siteId: SITE_ID,
+            cameraId: CAM_ID,
+            desiredRevision: cameraVersion,
+            reportedRevision: cameraVersion,
+            applicationState: 'LOADED' as const,
+            viewValidity: 'UNCONFIRMED' as const,
+            reasonCode: null,
+            lastReceiptAt: nowIso,
+            observedAt: nowIso,
+          })),
+        listZones: vi.fn<SmartSiteManagementClient['listZones']>().mockResolvedValue({
+          items: [zoneItem],
+          total: 1,
+        } satisfies Page<ZoneResponse>),
+        listRegions: vi.fn<SmartSiteManagementClient['listRegions']>().mockResolvedValue({
+          items: [],
+          total: 0,
+        }),
+        getCameraConfigurationReference: vi.fn().mockResolvedValue({
+          viewValidity: 'UNCONFIRMED',
+          image: {
+            schemaVersion: 1,
+            purpose: 'REGION_CONFIGURATION',
+            sourceKind: 'LIVE',
+            siteId: SITE_ID,
+            cameraId: CAM_ID,
+            configurationVersion: 5,
+            referenceExpiresAt: expIso,
+            frame: {
+              cameraExternalId: CAM_ACTIVE.externalId,
+              sessionId: 'ffffffff-ffff-4fff-8fff-fffffffffff9',
+              sequenceNumber: '1',
+              capturedAt: nowIso,
+              width: 640,
+              height: 360,
+              imageDataUrl: tinyJpeg,
+              imageSha256: sha,
+            },
+          },
+          reference: {
+            schemaVersion: '1.0.0',
+            purpose: 'REGION_CONFIGURATION',
+            sourceKind: 'LIVE',
+            referenceId: '66666666-6666-4666-8666-666666666659',
+            siteId: SITE_ID,
+            cameraId: CAM_ID,
+            sessionId: 'ffffffff-ffff-4fff-8fff-fffffffffff9',
+            imageSha256: sha,
+            width: 640,
+            height: 360,
+            capturedAt: nowIso,
+            issuedAt: nowIso,
+            expiresAt: expIso,
+            configurationVersion: 5,
+            viewRevision: 1,
+          },
+        }),
+        readSavedPpePolicy: vi.fn().mockImplementation(async () => ({
+          cameraId: CAM_ID,
+          regionId: null,
+          configurationVersion: cameraVersion,
+          savedRevision: cameraVersion,
+          policy: { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+        })),
+        createPolicyReferenceRegion,
+        updateCameraPpePolicy,
+      });
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const router = createMemoryRouter(
+        [
+          {
+            path: '/camera-setup',
+            element: (
+              <CameraDraftNavigation>
+                <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+              </CameraDraftNavigation>
+            ),
+          },
+        ],
+        { initialEntries: [`/camera-setup?siteId=${SITE_ID}&cameraId=${CAM_ID}`] },
+      );
+      render(
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+
+      // 1) Open Monitoring areas, draw 4 points, choose policy, confirm view, and trigger 409 -> listCameras refetch fails 503
+      fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
+      const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
+      const getRefBtn = await within(inlineStage).findByRole('button', {
+        name: 'Get configuration image',
+      });
+      await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(getRefBtn);
+      const startDrawBtn = await within(inlineStage).findByRole('button', {
+        name: 'Start Drawing Region',
+      });
+      await waitFor(() => expect((startDrawBtn as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(startDrawBtn);
+
+      const xInput = await within(inlineStage).findByLabelText('Point X (0–1)');
+      const yInput = within(inlineStage).getByLabelText('Point Y (0–1)');
+      const addPointBtn = within(inlineStage).getByRole('button', { name: 'Add Point' });
+      for (const [x, y] of [
+        [0.15, 0.2],
+        [0.75, 0.2],
+        [0.75, 0.8],
+        [0.15, 0.8],
+      ] as const) {
+        fireEvent.change(xInput, { target: { value: String(x) } });
+        fireEvent.change(yInput, { target: { value: String(y) } });
+        fireEvent.click(addPointBtn);
+      }
+      fireEvent.change(await within(inlineStage).findByLabelText('Policy mode'), {
+        target: { value: 'INHERIT' },
+      });
+      fireEvent.click(
+        within(within(inlineStage).getByTestId('region-reference-view-consent')).getByRole(
+          'checkbox',
+        ),
+      );
+      const saveRegionBtn = within(inlineStage).getByRole('button', {
+        name: 'Save Region',
+      }) as HTMLButtonElement;
+      await waitFor(() => expect(saveRegionBtn.disabled).toBe(false));
+      fireEvent.click(saveRegionBtn);
+
+      // 409 error and all 4 polygon points MUST survive transient 503 on workspace listCameras
+      await screen.findByText(/Could not load configuration/i);
+      const sourceRail = screen.getByTestId('camera-setup-source-rail');
+      expect(within(sourceRail).getByText(/Could not load configuration/i)).toBeTruthy();
+      expect(screen.getByTestId('camera-setup-inline-region-stage')).toBe(inlineStage);
+      expect(within(inlineStage).getByTestId('polygon-server-error')).toBeTruthy();
+      expect(within(inlineStage).getByText(/Points:\s*4\s*\/\s*32/i)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Register camera' })).toBeNull();
+
+      // Retry workspace catalog -> clears error banner while keeping all 4 points
+      failCamerasMode = 'ok';
+      fireEvent.click(within(sourceRail).getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(screen.queryByText(/Could not load configuration/i)).toBeNull());
+      expect(within(inlineStage).getByText(/Points:\s*4\s*\/\s*32/i)).toBeTruthy();
+
+      // 2) Switch to PPE policy tab (parking Zone draft) and save PPE -> listCameras refetch fails 503
+      fireEvent.click(screen.getByTestId('selected-camera-open-ppe'));
+      const ppePanel = await screen.findByTestId('camera-ppe-policy-panel');
+      fireEvent.click(await within(ppePanel).findByRole('checkbox', { name: 'Safety vest' }));
+      fireEvent.click(within(ppePanel).getByRole('button', { name: 'Save PPE policy' }));
+      await within(ppePanel).findByText(/Saved config: v6/i);
+
+      await screen.findByText(/Could not load configuration/i);
+      expect(screen.getByTestId('camera-workspace-tab-regions').textContent).toMatch(/Unsaved/i);
+
+      // Switch back to Monitoring areas during transient 503 -> parked 4-point draft is still intact!
+      fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
+      expect(screen.getByTestId('camera-setup-inline-region-stage')).toBe(inlineStage);
+      expect(within(inlineStage).getByText(/Points:\s*4\s*\/\s*32/i)).toBeTruthy();
+
+      // Recover workspace catalog on Retry
+      failCamerasMode = 'ok';
+      fireEvent.click(
+        within(screen.getByTestId('camera-setup-source-rail')).getByRole('button', {
+          name: 'Retry',
+        }),
+      );
+      await waitFor(() => expect(screen.queryByText(/Could not load configuration/i)).toBeNull());
+      expect(within(inlineStage).getByText(/Points:\s*4\s*\/\s*32/i)).toBeTruthy();
+
+      // 3) Hard 403 on workspace listCameras MUST fail closed immediately and unmount the region stage
+      failCamerasMode = '403';
+      await queryClient.invalidateQueries({
+        predicate: (q) => q.queryKey[0] === 'camera-setup' && q.queryKey.includes('cameras'),
+      });
+      await waitFor(() => {
+        expect(screen.queryByTestId('camera-setup-inline-region-stage')).toBeNull();
+        expect(
+          screen.getByText(/Configuration access is unavailable for this scope/i),
+        ).toBeTruthy();
+      });
+    } finally {
+      globalThis.Image = origImage;
+      hostsSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
 });

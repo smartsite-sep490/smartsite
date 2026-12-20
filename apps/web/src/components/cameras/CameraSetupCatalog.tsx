@@ -66,6 +66,7 @@ export function CameraSetupCatalog({
   ppeReset = 0,
   onPpeDraftChange,
   onOpenApply,
+  preserveDraftWorkspace = false,
 }: {
   siteId?: string;
   siteCode?: string;
@@ -99,6 +100,7 @@ export function CameraSetupCatalog({
   ppeReset?: number;
   onPpeDraftChange?: (state: PolicyDraftState) => void;
   onOpenApply?: () => void;
+  preserveDraftWorkspace?: boolean;
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const catalogId = useId();
@@ -126,7 +128,8 @@ export function CameraSetupCatalog({
     setInternalFocusedCameraId(cameraId);
     onFocusCamera?.(cameraId, trigger);
   };
-  const canManageCameras = capabilities.canManageRegions && !cameras.baseError;
+  const canManageCameras =
+    capabilities.canManageRegions && (!cameras.baseError || preserveDraftWorkspace);
   const canWriteZones = capabilities.canManageZones || canManageCameras;
   const isDraftSaving = Boolean(ppeDraft?.saving || regionDraft?.saving);
   const hasLoadedCameraPages = Boolean(cameras.data?.pages.length) && !cameras.baseError;
@@ -206,7 +209,8 @@ export function CameraSetupCatalog({
     !showLinkedCameraNotice,
   );
   const button = CAMERA_BUTTON_STYLES.secondary;
-  const showMasterDetail = canReadCameras && !cameras.baseError && scopedRows.length > 0;
+  const showMasterDetail =
+    canReadCameras && (!cameras.baseError || preserveDraftWorkspace) && scopedRows.length > 0;
   const hasMobileCatalogControls = Boolean(
     cameraError || showLinkedCameraNotice || (!cameras.baseError && cameras.hasNextPage),
   );
@@ -247,9 +251,9 @@ export function CameraSetupCatalog({
             )}
           </div>
           <CameraSetupWorkflow
-            canWriteZones={canWriteZones}
+            canWriteZones={canWriteZones && !cameras.baseError}
             canReadZones={canReadZones}
-            canManageCameras={canManageCameras}
+            canManageCameras={canManageCameras && !cameras.baseError}
             open={open}
           />
         </div>
@@ -377,7 +381,10 @@ export function CameraSetupCatalog({
                             ) : canManageCameras ? (
                               <button
                                 type="button"
-                                disabled={(!isSelectedCamera || !isEnabled) && isDraftSaving}
+                                disabled={
+                                  ((!isSelectedCamera || !isEnabled) && isDraftSaving) ||
+                                  (!isEnabled && cameras.baseError)
+                                }
                                 aria-haspopup={!isEnabled ? 'dialog' : undefined}
                                 className="cursor-pointer rounded-md text-left underline decoration-slate-300 underline-offset-4 hover:decoration-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
                                 onClick={(event) => {
@@ -467,7 +474,7 @@ export function CameraSetupCatalog({
                                     )}
                                     <button
                                       type="button"
-                                      disabled={isDraftSaving}
+                                      disabled={isDraftSaving || cameras.baseError}
                                       className={`${railInlineAction} shrink-0 disabled:cursor-not-allowed disabled:opacity-50`}
                                       aria-label={t('cameraSetup.manage', { name: row.name })}
                                       aria-describedby={!isEnabled ? hintId : undefined}
@@ -600,7 +607,7 @@ export function CameraSetupCatalog({
                       {canManageCameras && (
                         <button
                           type="button"
-                          disabled={isDraftSaving}
+                          disabled={isDraftSaving || cameras.baseError}
                           className={CAMERA_BUTTON_STYLES.compactSecondary}
                           onClick={(event) =>
                             open('manage', selectedCamera.id, event.currentTarget)
