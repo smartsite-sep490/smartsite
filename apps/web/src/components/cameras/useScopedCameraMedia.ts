@@ -97,6 +97,9 @@ function prepareViewer(
     ready = resolve;
   });
   let seed: CameraMediaFrame | undefined;
+  // Keep one compressed successor while the first decode races the auth deadline.
+  let latest: CameraMediaFrame | undefined;
+  let latestMetadata: CameraOverlayV2Frame | undefined;
   let image: CameraMediaImage | undefined;
   let metadata: CameraOverlayV2Frame | undefined;
   let sink: ((frame: CameraMediaFrame) => void) | undefined;
@@ -111,8 +114,18 @@ function prepareViewer(
         sink(frame);
         return;
       }
-      if (seed || frame.cameraExternalId !== external || repeatsViewerFrame(frame, frontier))
+      if (frame.cameraExternalId !== external || repeatsViewerFrame(frame, frontier)) return;
+      if (seed) {
+        const previous = latest ?? seed;
+        if (
+          frame.sessionId === previous.sessionId &&
+          BigInt(frame.sequenceNumber) <= BigInt(previous.sequenceNumber)
+        )
+          return;
+        latest = frame;
+        latestMetadata = undefined;
         return;
+      }
       seed = frame;
       void decodeMediaImage(frame).then(
         (decoded) => {
@@ -133,6 +146,12 @@ function prepareViewer(
       onOverlayV2Metadata(packet) {
         if (overlaySink) overlaySink(packet);
         else if (
+          latest &&
+          packet.sessionId === latest.sessionId &&
+          packet.sequenceNumber === latest.sequenceNumber
+        )
+          latestMetadata = packet;
+        else if (
           seed &&
           packet.sessionId === seed.sessionId &&
           packet.sequenceNumber === seed.sequenceNumber
@@ -146,6 +165,8 @@ function prepareViewer(
     image = undefined;
     seed = undefined;
     metadata = undefined;
+    latest = undefined;
+    latestMetadata = undefined;
   };
   const finish = () => {
     ended = true;
@@ -171,14 +192,19 @@ function prepareViewer(
       sink = frame;
       overlaySink = overlay;
       if (seed && !ended && !controller.signal.aborted) {
-        const preparedImage = image;
-        image = undefined;
-        frame(seed, preparedImage);
-        if (metadata) overlay(metadata);
+        // Never block the new stream by decoding the same stalled seed twice.
+        if (!latest || (image && latest.sessionId === seed.sessionId)) {
+          const preparedImage = image;
+          image = undefined;
+          frame(seed, preparedImage);
+          if (metadata) overlay(metadata);
+        }
+        if (latest) {
+          frame(latest);
+          if (latestMetadata) overlay(latestMetadata);
+        }
       }
-      seed = undefined;
-      image = undefined;
-      metadata = undefined;
+      discardSeed();
       return done.finally(() => signal.removeEventListener('abort', close));
     },
   };

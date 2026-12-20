@@ -239,77 +239,105 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     }
   });
 
-  it('adopts the predecoded frame on proactive renewal and closes both sockets on teardown', async () => {
-    const streamCameraVideo = vi.fn<SmartSiteManagementClient['streamCameraVideo']>(
-      (token, _site, _camera, onFrame) => {
-        if (token === 'new' && !streamCameraVideo.mock.calls[0]![4]?.signal?.aborted) {
-          return Promise.reject(new ApiError('http', 'Viewer capacity reached', 429));
-        }
-        // The replacement socket can replay an older exact packet before its live edge.
-        onFrame(makeMediaFrame(token === 'old' ? '1' : '2', Date.now()));
-        if (token === 'new') onFrame(makeMediaFrame('5', Date.now()));
-        return new Promise<void>(() => {});
-      },
-    );
-    const old: LoginResponse = {
-      accessToken: 'old',
-      tokenType: 'Bearer',
-      accessTokenExpiresAt: new Date(Date.now() + 3000).toISOString(),
-      refreshTokenExpiresAt: new Date(Date.now() + 600000).toISOString(),
-      user: {
-        id: '1',
-        username: 'viewer',
-        displayName: 'Viewer',
-        isActive: true,
-        mustChangePassword: false,
-        roleAssignments: [{ role: 'SITE_MANAGER', siteId: 'site-1' }],
-      },
-    };
-    const client = {
-      streamCameraVideo,
-      refresh: async () => ({ ...old, accessToken: 'new' }),
-    } as unknown as SmartSiteManagementClient;
-    const manager = new WebSession('http://localhost:3000', client);
-    manager.accept(old);
-    const Wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(
-        AuthContext.Provider,
-        { value: { ...useContext(AuthContext), manager, epoch: 0 } },
-        children,
+  it.each([false, true])(
+    'adopts a fresh frame on proactive renewal (slow first decode %s)',
+    async (slow) => {
+      const lateUrl = 'data:image/jpeg;base64,defer-decode-renewal';
+      const streamCameraVideo = vi.fn<SmartSiteManagementClient['streamCameraVideo']>(
+        (token, _site, _camera, onFrame, options) => {
+          if (token === 'new' && !streamCameraVideo.mock.calls[0]![4]?.signal?.aborted) {
+            return Promise.reject(new ApiError('http', 'Viewer capacity reached', 429));
+          }
+          // The replacement socket can replay an older exact packet before its live edge.
+          onFrame(makeMediaFrame(token === 'old' ? '1' : '2', Date.now()));
+          if (token === 'new') {
+            onFrame(makeMediaFrame('5', Date.now(), slow ? { imageDataUrl: lateUrl } : {}));
+            if (slow)
+              setTimeout(() => {
+                for (const seq of ['6', '7', '6']) {
+                  onFrame(makeMediaFrame(seq, Date.now()));
+                  options?.onOverlayV2Metadata?.({
+                    ...makeOverlay(seq, Date.now()),
+                    overlayVersion: 2,
+                    overlayStage: 'TRACKED_ANALYSIS',
+                  });
+                }
+              }, 10);
+          }
+          return new Promise<void>(() => {});
+        },
       );
-    const hook = renderHook(
-      () => {
-        const { token } = useSyncExternalStore(manager.subscribe, manager.getSnapshot);
-        return useScopedCameraMedia({
-          client,
-          token,
-          sessionScope: 'sess',
-          siteId: 'site-1',
-          cameraId: 'cam-1',
-          cameraExternalId: 'cam-ext-1',
-          isLive: true,
-          overlayMetadataVersion: 2,
-        });
-      },
-      { wrapper: Wrapper },
-    );
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    expect(hook.result.current.frame?.sequenceNumber).toBe('1');
-    for (let n = 0; n < 2; n++) {
+      const old: LoginResponse = {
+        accessToken: 'old',
+        tokenType: 'Bearer',
+        accessTokenExpiresAt: new Date(Date.now() + 3000).toISOString(),
+        refreshTokenExpiresAt: new Date(Date.now() + 600000).toISOString(),
+        user: {
+          id: '1',
+          username: 'viewer',
+          displayName: 'Viewer',
+          isActive: true,
+          mustChangePassword: false,
+          roleAssignments: [{ role: 'SITE_MANAGER', siteId: 'site-1' }],
+        },
+      };
+      const client = {
+        streamCameraVideo,
+        refresh: async () => ({ ...old, accessToken: 'new' }),
+      } as unknown as SmartSiteManagementClient;
+      const manager = new WebSession('http://localhost:3000', client);
+      manager.accept(old);
+      const Wrapper = ({ children }: { children: ReactNode }) =>
+        createElement(
+          AuthContext.Provider,
+          { value: { ...useContext(AuthContext), manager, epoch: 0 } },
+          children,
+        );
+      const hook = renderHook(
+        () => {
+          const { token } = useSyncExternalStore(manager.subscribe, manager.getSnapshot);
+          return useScopedCameraMedia({
+            client,
+            token,
+            sessionScope: 'sess',
+            siteId: 'site-1',
+            cameraId: 'cam-1',
+            cameraExternalId: 'cam-ext-1',
+            isLive: true,
+            overlayMetadataVersion: 2,
+          });
+        },
+        { wrapper: Wrapper },
+      );
       await act(async () => {
-        streamCameraVideo.mock.calls[0]![3](makeMediaFrame(String(n + 3), Date.now()));
-        await vi.advanceTimersByTimeAsync(750);
+        await vi.advanceTimersByTimeAsync(0);
       });
-    }
-    expect(hook.result.current.frame?.sequenceNumber).toBe('5');
-    expect(streamCameraVideo.mock.calls.map((call) => call[0])).toEqual(['old', 'new']);
-    expect(streamCameraVideo.mock.calls[0]![4]?.signal?.aborted).toBe(true);
-    expect(streamCameraVideo.mock.calls[1]![4]?.signal?.aborted).toBe(false);
-    hook.unmount();
-    expect(streamCameraVideo.mock.calls[1]![4]?.signal?.aborted).toBe(true);
-  });
+      expect(hook.result.current.frame?.sequenceNumber).toBe('1');
+      for (let n = 0; n < 2; n++) {
+        await act(async () => {
+          streamCameraVideo.mock.calls[0]![3](makeMediaFrame(String(n + 3), Date.now()));
+          await vi.advanceTimersByTimeAsync(750);
+        });
+      }
+      if (slow) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(410);
+        });
+        expect(hook.result.current.frame?.sequenceNumber).toBe('7');
+        expect(hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('7');
+        expect(deferredDecodes.has(lateUrl)).toBe(true);
+        await act(async () => {
+          deferredDecodes.get(lateUrl)?.();
+        });
+      }
+      expect(hook.result.current.frame?.sequenceNumber).toBe(slow ? '7' : '5');
+      expect(streamCameraVideo.mock.calls.map((call) => call[0])).toEqual(['old', 'new']);
+      expect(streamCameraVideo.mock.calls[0]![4]?.signal?.aborted).toBe(true);
+      expect(streamCameraVideo.mock.calls[1]![4]?.signal?.aborted).toBe(false);
+      hook.unmount();
+      expect(streamCameraVideo.mock.calls[1]![4]?.signal?.aborted).toBe(true);
+    },
+  );
   it('starts fresh authentication before the first cleared paint on a managed token change', async () => {
     const streamCameraVideo = vi.fn<SmartSiteManagementClient['streamCameraVideo']>(
       () => new Promise<void>(() => {}),
