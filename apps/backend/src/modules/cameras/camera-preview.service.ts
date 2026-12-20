@@ -356,6 +356,7 @@ export class CameraPreviewService implements OnModuleDestroy {
           overlayVersion,
           allowRawOnUnsupportedQuery,
           deadline,
+          source !== resolved,
         );
         if (
           source.kind !== 'ASSIGNED' ||
@@ -427,6 +428,7 @@ export class CameraPreviewService implements OnModuleDestroy {
     overlayVersion: CameraOverlayMetadataVersion | 2 | null,
     allowRawOnUnsupportedQuery: boolean,
     deadlineAt: number,
+    renewing: boolean,
   ): AsyncGenerator<StreamEmission, 'superseded' | undefined> {
     if (this.shuttingDown) unavailable();
     const assigned = resolved.kind === 'ASSIGNED' ? resolved.assignment : null;
@@ -477,22 +479,57 @@ export class CameraPreviewService implements OnModuleDestroy {
       if (overlayVersion !== null) {
         url.searchParams.set('metadataVersion', String(overlayVersion));
       }
-      let response: Response;
-      try {
-        response = await this.fetcher(url.href, {
-          headers: {
-            Authorization: `Bearer ${serviceToken}`,
-            Accept: 'application/x-ndjson',
-            ...(assigned ? { 'X-SmartSite-Camera-Id': cameraId } : {}),
-          },
-          redirect: 'error',
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-      } catch {
-        if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
-        if (signal?.aborted || this.shuttingDown) return unavailable();
-        return rejectStream('UPSTREAM_FETCH_ERROR');
+      const openStream = async () => {
+        try {
+          return await this.fetcher(url.href, {
+            headers: {
+              Authorization: `Bearer ${serviceToken}`,
+              Accept: 'application/x-ndjson',
+              ...(assigned ? { 'X-SmartSite-Camera-Id': cameraId } : {}),
+            },
+            redirect: 'error',
+            cache: 'no-store',
+            signal: controller.signal,
+          });
+        } catch {
+          if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
+          if (signal?.aborted || this.shuttingDown) return unavailable();
+          return rejectStream('UPSTREAM_FETCH_ERROR');
+        }
+      };
+      let response = await openStream();
+      // A confirmed lease successor may be committed before its media endpoint
+      // is ready. Keep both the original viewer deadline and the open idle timer.
+      if (renewing && assigned) {
+        for (const ms of [50, 100, 200, 400]) {
+          if (response.status !== 503) break;
+          void response.body?.cancel().catch(() => {});
+          if (Date.now() + ms >= deadlineAt || this.shuttingDown || signal?.aborted) return;
+          try {
+            await delay(ms, undefined, { signal: controller.signal });
+          } catch (error) {
+            if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
+            if (controller.signal.aborted) return;
+            throw error;
+          }
+          await this.authorize(token, siteId);
+          const current = await this.camera(siteId, cameraId);
+          if (
+            current.externalId !== camera.externalId ||
+            !(await isCameraUpstreamSourceCurrent(
+              this.config,
+              this.database,
+              siteId,
+              cameraId,
+              camera.externalId,
+              resolved,
+            ))
+          )
+            unavailable();
+          if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
+          if (controller.signal.aborted || this.shuttingDown || Date.now() >= deadlineAt) return;
+          response = await openStream();
+        }
       }
       if (allowRawOnUnsupportedQuery && overlayVersion === 2 && response.status === 400) {
         // Keep the idle deadline active while reading the error body.

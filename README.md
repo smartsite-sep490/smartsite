@@ -130,7 +130,10 @@ A live viewer can follow a physical worker lease renewal within its original
 ten-minute limit. On clean EOF the Backend briefly waits for the assignment
 transaction (up to 750 ms of backoff), checks access again and opens a new
 generation-bound stream only for the same host, camera, source revision and
-verified probe. The viewer slot stays reserved. Revocation, changed input and
+verified probe. Only a confirmed successor returning HTTP 503 gets up to
+four retries (50, 100, 200 and 400 ms) within the original viewer deadline
+and two-second open timeout. Each retry checks access and source ownership.
+The viewer slot stays reserved. Revocation, changed input and
 invalid packets do not carry frames or overlay state into the replacement.
 Browser webcam upload defaults to off. Apply `CameraBrowserUplinkFrame1795824000000`
 before enabling `BROWSER_CAMERA_UPLINK_ENABLED=true` on the Backend. The latest

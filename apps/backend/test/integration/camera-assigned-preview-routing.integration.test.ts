@@ -162,6 +162,7 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
       envState as unknown as BackendEnvironment,
     );
 
+    let warmingResponses = 0;
     const upstreamResponder = {
       generationHeader: '' as string | undefined,
       sessionId: '',
@@ -175,6 +176,10 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
         cameraIdHeader: headers.get('x-smartsite-camera-id'),
       });
       const pathname = new URL(url).pathname;
+      if (pathname === '/v1/realtime/video-stream' && warmingResponses > 0) {
+        warmingResponses--;
+        return new Response(null, { status: 503 });
+      }
       const cameraExternalId = new URL(url).searchParams.get('cameraExternalId') ?? extAssigned;
       const responseHeaders: Record<string, string> = {};
       if (upstreamResponder.generationHeader) {
@@ -418,6 +423,13 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
     assert.equal(imgGen2.frame.sessionId, gen2.streamSessionId);
     assert.equal(new URL(upstreamResponder.calls[0]!.url).origin, 'http://127.0.0.1:62035');
 
+    // A cold open has no confirmed predecessor and must not hide an outage.
+    warmingResponses = 2;
+    const cold = previewService.video('tok-manager-a', siteA, camAssigned);
+    await assert.rejects(cold.next(), isHttpStatus(503));
+    assert.equal(warmingResponses, 1);
+    warmingResponses = 0;
+
     // A lease rotation must continue delivering frames on the open viewer.
     const viewer = previewService.video('tok-manager-a', siteA, camAssigned);
     assert.equal((await viewer.next()).value?.sessionId, gen2.streamSessionId);
@@ -436,9 +448,12 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
       undefined,
       { ...assignment1, hostId: 'edge-a', sourceRevision: 2, activationCommandId: renewalId },
     );
+    // ISSUE is committed while the AI host is still warming the replacement.
+    warmingResponses = 2;
     upstreamResponder.generationHeader = renewed.workerGenerationId;
     upstreamResponder.sessionId = renewed.streamSessionId;
     assert.equal((await following).value?.sessionId, renewed.streamSessionId);
+    assert.equal(warmingResponses, 0);
     await viewer.return(undefined);
 
     // 5. Expired assignment never falls back to stale static 8090.
