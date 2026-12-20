@@ -497,7 +497,14 @@ export function useScopedCameraMedia({
       clearOverlayCandidates();
     };
 
+    let catchUpTimer: ReturnType<typeof setTimeout> | undefined;
+    const cancelCatchUp = () => {
+      clearTimeout(catchUpTimer);
+      catchUpTimer = undefined;
+    };
+
     const clearMatchedState = () => {
+      cancelCatchUp();
       cancelRelease();
       retainedRawFrames = [];
       lastMatched = null;
@@ -541,6 +548,7 @@ export function useScopedCameraMedia({
     const resolveExactMatchForSession = (
       expectedSessionId: string,
       currentTime: number,
+      arrival?: bigint,
     ): MatchedCameraPresentation | undefined => {
       const exactMatch = findNewestExactMatchedPresentation(
         retainedRawFrames,
@@ -594,8 +602,26 @@ export function useScopedCameraMedia({
         return undefined;
       }
       // Raw pixels resume after expiry; delayed analysis must not rewind that recovery.
-      if (recoverySequenceFloor !== null && exactMatch.sequence < recoverySequenceFloor)
+      if (recoverySequenceFloor !== null && exactMatch.sequence < recoverySequenceFloor) {
+        // A continuously one-frame-late stream cannot catch a moving raw
+        // watermark. Wait for the visible frame, never the rejected pair.
+        const visible = retainedRawFrames.at(-1);
+        if (
+          livePlayback &&
+          arrival === exactMatch.sequence &&
+          !isDecoding &&
+          catchUpTimer === undefined &&
+          visible &&
+          expectedSessionId === receivedSessionId &&
+          visible.sequence === recoverySequenceFloor &&
+          currentTime - exactMatch.capturedMs <= DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+        ) {
+          const budget =
+            DEFAULT_MAX_MOVING_OVERLAY_LAG_MS - Math.max(0, currentTime - visible.capturedMs);
+          if (budget > 0) catchUpTimer = setTimeout(flushCatchUp, budget);
+        }
         return undefined;
+      }
       recoverySequenceFloor = null;
       cancelRelease();
       matchedSessionId = exactMatch.presentation.frame.sessionId;
@@ -950,6 +976,14 @@ export function useScopedCameraMedia({
       }
     };
 
+    const flushCatchUp = () => {
+      cancelCatchUp();
+      if (isDecoding || generationRef.current !== streamGeneration || controller.signal.aborted)
+        return;
+      const next = takeNextPendingFrame();
+      if (next) void runDecodeLoop(next);
+    };
+
     const onFrame = (incomingFrame: CameraMediaFrame) => {
       if (generationRef.current !== streamGeneration || controller.signal.aborted) {
         return;
@@ -981,6 +1015,15 @@ export function useScopedCameraMedia({
         inFlightDecodeGeneration++;
         armFirstFrameDeadline();
       }
+      if (
+        catchUpTimer !== undefined &&
+        (receivedSessionId !== incomingFrame.sessionId ||
+          committedSize?.width !== incomingFrame.width ||
+          committedSize.height !== incomingFrame.height)
+      ) {
+        cancelCatchUp();
+        pendingFrame = null;
+      }
       // Legacy viewers keep the last exact pair until replacement decode.
       // Retire old packets immediately without clearing that pair early.
       if (
@@ -1011,7 +1054,7 @@ export function useScopedCameraMedia({
         pendingTrackedFrame = null;
       }
       receivedSessionId = incomingFrame.sessionId;
-      if (isDecoding) {
+      if (isDecoding || catchUpTimer !== undefined) {
         // Retain ONLY newest pending frame, dropping older queued ones
         pendingFrame = incomingFrame;
       } else {
@@ -1076,7 +1119,11 @@ export function useScopedCameraMedia({
         expectedSessionId: activeSessionForMatch,
         nowMs: currentTime,
       });
-      const exactMatch = resolveExactMatchForSession(activeSessionForMatch, currentTime);
+      const exactMatch = resolveExactMatchForSession(
+        activeSessionForMatch,
+        currentTime,
+        incomingSequence,
+      );
 
       setCommittedState((prev) => {
         // Keep replacement metadata buffered until its JPEG is decoded.
@@ -1092,6 +1139,7 @@ export function useScopedCameraMedia({
           ...(exactMatch ? { matchedPresentation: exactMatch, hasMatchedPresentation: true } : {}),
         };
       });
+      if (exactMatch && catchUpTimer !== undefined) flushCatchUp();
 
       if (overlayTtlTimerRef.current) {
         clearTimeout(overlayTtlTimerRef.current);

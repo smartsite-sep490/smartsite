@@ -655,6 +655,65 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('2');
   });
 
+  it.each([true, false])(
+    'recovers one-frame-late live AI without rewinding or stalling raw video (AI returns %s)',
+    async (returns) => {
+      const h = createHarness('cam-1', 'tok-1', 1, true);
+      const start = h.getNowMs();
+      const send = async (seq: number) =>
+        act(async () => {
+          h.advanceClock(seq === 1 ? 0 : 100);
+          h.callbacks.onFrame?.(makeMediaFrame(String(seq), h.getNowMs()));
+        });
+      await send(1);
+      await send(2);
+      await act(async () => h.callbacks.onOverlay?.(makeOverlay('1', start)));
+      expect(h.hook.result.current.matchedPresentation).toBeNull();
+      await send(3);
+      expect(h.hook.result.current.frame?.sequenceNumber).toBe('2');
+      if (returns) {
+        await act(async () => h.callbacks.onOverlay?.(makeOverlay('2', start + 100)));
+        expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('2');
+        expect(h.hook.result.current.frame?.sequenceNumber).toBe('3');
+        await send(4);
+        await act(async () => h.callbacks.onOverlay?.(makeOverlay('3', start + 200)));
+        expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('3');
+      } else {
+        await send(4);
+        await act(async () => h.advanceClock(51));
+        expect(h.hook.result.current.frame?.sequenceNumber).toBe('4');
+        expect(h.hook.result.current.matchedPresentation).toBeNull();
+      }
+    },
+  );
+
+  it('drops the queued JPEG when a new V2 session replaces a live catch-up wait', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    for (const seq of ['1', '2']) {
+      await act(async () => {
+        h.callbacks.onFrame?.(makeMediaFrame(seq, h.getNowMs()));
+      });
+      act(() => h.advanceClock(80));
+    }
+    act(() =>
+      h.callbacks.onOverlayV2?.({
+        ...makeOverlay('1', BASE_MS),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+      }),
+    );
+    await act(async () => h.callbacks.onFrame?.(makeMediaFrame('3', h.getNowMs())));
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('2');
+    await act(async () =>
+      h.callbacks.onFrame?.(makeMediaFrame('1', h.getNowMs(), { sessionId: 'replacement' })),
+    );
+    expect(h.hook.result.current.frame?.sessionId).toBe('replacement');
+    await act(async () => h.advanceClock(300));
+    expect(h.hook.result.current.frame?.sessionId).toBe('replacement');
+    expect(h.hook.result.current.trackedPresentation).toBeNull();
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+  });
+
   it('drops moving overlays on delayed AI and restores only the matching track', async () => {
     const h = createHarness('cam-1', 'tok-1', 1, true);
     const start = h.getNowMs();
