@@ -1817,3 +1817,41 @@ it('keeps three existing labels in place when a newcomer fits at the canvas edge
     if (i < 3) expect(rect).toEqual(prior[i]!.badge!.rect);
   }
 });
+
+it.each([120, 172])(
+  'retains the lower edge when a pending warning grows between shoulders at %i',
+  (y) => {
+    const boxes = [
+      [194, 150, 254, 270],
+      [100, 146, 206, 310],
+      [150, 90, 256, 144],
+      [310, y, 412, 310],
+    ] as const;
+    const result = computeOverlayLabels(
+      boxes.map(([x1, y1, x2, y2], i) =>
+        createMockDetection({
+          trackId: i + 1,
+          alertState: i ? 'UNKNOWN' : 'PENDING_CONFIRMATION',
+          ppeStatus: {
+            HARD_HAT: i ? 'UNKNOWN' : 'MISSING',
+            SAFETY_VEST: i ? 'UNKNOWN' : 'PRESENT',
+          },
+          boundingBox: { x1: x1 / 640, x2: x2 / 640, y1: y1 / 400, y2: y2 / 400 },
+        }),
+      ),
+      'ppe',
+      {
+        canvasWidth: 640,
+        canvasHeight: 400,
+        locale: 'vi',
+        measureTextWidth: (s) => (s.length > 3 ? 84 : 16),
+        previousOffsets: new Map([[1, { x: 32, y: 124, width: 28 }]]),
+      },
+    );
+    const badge = result[0]!.badge!;
+    expect(badge.isShort).toBe(false);
+    expect(badge.rect.top).toBe(274);
+    expect(Math.abs(badge.rect.left - 226)).toBeLessThanOrEqual(16);
+    expect(badge.rect.left + badge.rect.width).toBeLessThanOrEqual(308);
+  },
+);

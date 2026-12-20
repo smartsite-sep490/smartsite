@@ -843,10 +843,17 @@ function placeLabels<T extends OverlayDetection>(
             left = Math.min(left, obstacle.left - badgeW - 2);
             right = Math.max(right, obstacle.left + obstacle.width + 2);
           }
-          // Keep the item at the end of the text over its own person. The
-          // normal placement pass rechecks both candidates against everyone.
+          // A pending message can grow beyond a narrow shoulder. Keep its
+          // ID over the original person and check the full text for collisions.
           for (const start of left === right ? [x] : [left, right]) {
-            if (start < low || start > high || start + badgeW > boxPx.right) continue;
+            const anchored =
+              pending &&
+              !above &&
+              Math.abs(start - x) <= badgeHeight &&
+              start >= boxPx.left &&
+              start + previous.width <= boxPx.right;
+            if (start < low || start > high || (!anchored && start + badgeW > boxPx.right))
+              continue;
             outside.push(
               makeSlot(
                 above ? 'top-left-outside' : 'bottom-left-outside',
