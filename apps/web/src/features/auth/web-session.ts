@@ -5,6 +5,18 @@ import {
   type ManagementSession,
 } from '@smartsite/api-client';
 
+export class RefreshCooldown extends ApiError {
+  constructor(readonly retryAt: number) {
+    super(
+      'http',
+      'Session refresh temporarily limited.',
+      429,
+      undefined,
+      Math.max(1, Math.ceil((retryAt - Date.now()) / 1000)),
+    );
+  }
+}
+
 type Snapshot = {
   token: string | null;
   response: LoginResponse | null;
@@ -28,6 +40,7 @@ export class WebSession {
   private locallySignedOut = false;
   private listeners = new Set<() => void>();
   private controller = new AbortController();
+  private refreshAfter = 0;
   private pendingRefresh?: Promise<LoginResponse>;
   private channel?: BroadcastChannel;
   private readonly name: string;
@@ -164,6 +177,70 @@ export class WebSession {
       throw error;
     }
   }
+  private async rotateCookie() {
+    const key = this.name + ':refresh-after';
+    const now = Date.now();
+    try {
+      const stored = Number(localStorage.getItem(key));
+      if (Number.isSafeInteger(stored) && stored > now && stored - now <= 86_400_000)
+        this.refreshAfter = Math.max(stored, this.refreshAfter);
+    } catch {
+      /* Use the in-memory deadline when storage is unavailable. */
+    }
+    if (this.refreshAfter > now) throw new RefreshCooldown(this.refreshAfter);
+    try {
+      return await this.client.refresh('WEB', undefined, { timeoutMs: 15_000 });
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 429) throw error;
+      const seconds = error.retryAfterSeconds ?? 60;
+      this.refreshAfter = Date.now() + seconds * 1000;
+      try {
+        localStorage.setItem(key, String(this.refreshAfter));
+      } catch {
+        /* In-memory only. */
+      }
+      throw new RefreshCooldown(this.refreshAfter);
+    }
+  }
+
+  private refresh(): Promise<LoginResponse> {
+    return this.refreshSession(false);
+  }
+
+  private refreshSession(proactive: boolean): Promise<LoginResponse> {
+    if (this.pendingRefresh) return this.pendingRefresh;
+    const epoch = this.snapshot.epoch;
+    const pending = this.lock(async () => {
+      this.assertEpoch(epoch);
+      // Cookie rotation must finish under the lock before a queued logout uses the cookie.
+      const response = await this.rotateCookie();
+      this.assertEpoch(epoch);
+      if (this.signedOut()) throw cancelled();
+      if (this.snapshot.response && response.user.id !== this.snapshot.response.user.id) {
+        this.clear(false);
+        throw cancelled();
+      }
+      if (proactive && this.snapshot.response) {
+        const old = this.snapshot.response;
+        await this.prepareViewers(old, response);
+        this.assertEpoch(epoch);
+        if (this.signedOut() || this.snapshot.response !== old) throw cancelled();
+      }
+      this.accept(response);
+      return response;
+    });
+    this.pendingRefresh = pending;
+    void pending.then(
+      () => {
+        if (this.pendingRefresh === pending) this.pendingRefresh = undefined;
+      },
+      () => {
+        if (this.pendingRefresh === pending) this.pendingRefresh = undefined;
+      },
+    );
+    return pending;
+  }
+
   private viewers = new Set<(next: string, client: SmartSiteManagementClient) => Promise<void>>();
 
   // Schedule only while a live viewer exists. Multiple cameras share the same refresh lock.
@@ -182,27 +259,30 @@ export class WebSession {
       return () => {};
     if (!response.user.isActive || response.user.mustChangePassword) return () => {};
     this.viewers.add(prepare);
-    const timer = setTimeout(
-      () => {
-        if (
-          this.snapshot.epoch === epoch &&
-          this.snapshot.token === token &&
-          this.viewers.has(prepare)
-        ) {
-          // Keep the normal API-driven refresh path if proactive renewal fails.
-          void this.refresh(true).catch((error: unknown) => {
-            if (
-              error instanceof ApiError &&
-              (error.status === 401 || error.status === 403) &&
-              this.snapshot.epoch === epoch &&
-              this.snapshot.token === token
-            )
-              this.adapter(epoch).onUnauthorized(token);
-          });
+    const expires = Date.parse(response.accessTokenExpiresAt);
+    const renew = (canRetry: boolean) => {
+      if (
+        this.snapshot.epoch !== epoch ||
+        this.snapshot.token !== token ||
+        !this.viewers.has(prepare) ||
+        Date.now() >= expires
+      )
+        return;
+      void this.refreshSession(true).catch((error: unknown) => {
+        if (this.snapshot.epoch !== epoch || this.snapshot.token !== token) return;
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          this.adapter(epoch).onUnauthorized(token);
+          return;
         }
-      },
-      Math.max(remaining - 30000, remaining * 0.5),
-    );
+        // One retry within the original credential's lifetime. The refresh lock
+        // rechecks the shared deadline in case another tab extended it.
+        if (canRetry && error instanceof RefreshCooldown && this.viewers.has(prepare)) {
+          const delay = Math.max(0, error.retryAt - Date.now()) + 250;
+          if (Date.now() + delay + 1500 < expires) timer = setTimeout(() => renew(false), delay);
+        }
+      });
+    };
+    let timer = setTimeout(() => renew(true), Math.max(remaining - 30000, remaining * 0.5));
     return () => {
       clearTimeout(timer);
       this.viewers.delete(prepare);
@@ -234,41 +314,7 @@ export class WebSession {
       clearTimeout(timer);
     }
   }
-  private refresh(proactive = false): Promise<LoginResponse> {
-    if (this.pendingRefresh) return this.pendingRefresh;
-    const epoch = this.snapshot.epoch;
-    const pending = this.lock(async () => {
-      this.assertEpoch(epoch);
-      // Cookie rotation must finish under the lock before a queued logout uses the cookie.
-      const response = await this.client.refresh('WEB', undefined, {
-        timeoutMs: 15_000,
-      });
-      this.assertEpoch(epoch);
-      if (this.signedOut()) throw cancelled();
-      if (this.snapshot.response && response.user.id !== this.snapshot.response.user.id) {
-        this.clear(false);
-        throw cancelled();
-      }
-      if (proactive && this.snapshot.response) {
-        const old = this.snapshot.response;
-        await this.prepareViewers(old, response);
-        this.assertEpoch(epoch);
-        if (this.signedOut() || this.snapshot.response !== old) throw cancelled();
-      }
-      this.accept(response);
-      return response;
-    });
-    this.pendingRefresh = pending;
-    void pending.then(
-      () => {
-        if (this.pendingRefresh === pending) this.pendingRefresh = undefined;
-      },
-      () => {
-        if (this.pendingRefresh === pending) this.pendingRefresh = undefined;
-      },
-    );
-    return pending;
-  }
+
   adapter(epoch = this.snapshot.epoch): ManagementSession {
     return {
       signal: this.controller.signal,

@@ -19,6 +19,38 @@ const result = (token: string): LoginResponse => ({
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Web session ownership', () => {
+  it.each([
+    [5, false, 2],
+    [5, true, 1],
+    [60, false, 1],
+  ] as const)('respects viewer backoff %is with closed=%s', async (seconds, closed, calls) => {
+    vi.useFakeTimers();
+    try {
+      const refresh = vi
+        .fn()
+        .mockRejectedValueOnce(new ApiError('http', 'limited', 429, undefined, seconds))
+        .mockResolvedValue(result('new'));
+      const manager = new WebSession('https://api.example.test', { refresh } as never);
+      manager.accept({
+        ...result('old'),
+        accessTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const warm = vi.fn();
+      const stop = manager.watchViewer('old', warm);
+      await vi.advanceTimersByTimeAsync(30_001);
+      if (closed) stop();
+      await vi.advanceTimersByTimeAsync(seconds * 1000 - 2);
+      expect(refresh).toHaveBeenCalledOnce();
+      expect(manager.getSnapshot().token).toBe('old');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(refresh).toHaveBeenCalledTimes(calls);
+      expect(warm).toHaveBeenCalledTimes(calls - 1);
+      expect(manager.getSnapshot().token).toBe(calls === 2 ? 'new' : 'old');
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('warms a live viewer before publishing a scheduled same-user rotation only', async () => {
     vi.useFakeTimers();
     try {
