@@ -2098,7 +2098,7 @@ it('keeps a confirmed warning between rows with a short clear leader', () => {
   expect(item?.badge?.rect.top).toBeLessThanOrEqual(246);
   expect(item?.badge?.leader).toBeTruthy();
 });
-it('does not let a 0.25-row confirmed warning stem seal off an occluded newcomer below', () => {
+it.each([109, 115.6])('keeps space for a neighbour at prior offset %s', (priorY) => {
   const W = 640;
   const H = 360;
   const specs = [
@@ -2152,7 +2152,7 @@ it('does not let a 0.25-row confirmed warning stem seal off an occluded newcomer
     [1, { x: 6, y: 138, width: 81, slot: 'bottom-left-outside' as const }],
     [2, { x: 16, y: -31, width: 31, slot: 'top-left-outside' as const }],
     [3, { x: 0, y: -22, width: 31, slot: 'top-left-outside' as const }],
-    [4, { x: -12, y: 109, width: 81, slot: 'bottom-left-outside' as const }],
+    [4, { x: -12, y: priorY, width: 81, slot: 'bottom-left-outside' as const }],
     [5, { x: -27, y: -22, width: 31, slot: 'top-left-outside' as const }],
   ]);
 

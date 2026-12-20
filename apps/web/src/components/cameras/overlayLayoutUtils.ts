@@ -1150,7 +1150,7 @@ function placeLabels<T extends OverlayDetection>(
               // Keep a shoulder free for a neighbour still awaiting placement.
               // A short stem can otherwise block its only direct badge slot.
               if (
-                rows === 0.25 &&
+                rows < 0.5 &&
                 people.some((other) => {
                   if (other.index === index || results[other.index]) return false;
                   const box = other.boxPx;
