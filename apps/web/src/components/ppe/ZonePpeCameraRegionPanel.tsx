@@ -386,6 +386,7 @@ function ZonePpeCameraRegionPanelContent(
         client={panel.client}
         token={token}
         siteId={siteId}
+        cameraId={panel.selectedCameraId || undefined}
         zone={panel.selectedZone}
         disabled={drawerDraft.saving || drawerDraft.dirty || catalogUnavailable}
         credentialNonce={internalNonce}

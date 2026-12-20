@@ -28,7 +28,9 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
     section = 'all',
     initialCameraId,
     initialRegionId,
+    initialZoneId,
     onSelectCamera,
+    onSelectZone,
     onOpenApply,
     onClose,
     embedded = false,
@@ -194,6 +196,8 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
               siteId={siteId}
               initialCameraId={initialCameraId}
               initialRegionId={initialRegionId}
+              initialZoneId={initialZoneId}
+              onSelectZone={onSelectZone}
               onOpenApply={onOpenApply}
               zones={scopedZones}
               tourUserId={tourUserId}

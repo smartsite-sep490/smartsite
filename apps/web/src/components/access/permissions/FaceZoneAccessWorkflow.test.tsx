@@ -770,4 +770,78 @@ describe('Scoped Face and Zone permission workflow (#496)', () => {
     expect((screen.getByRole('combobox', { name: 'Worker' }) as HTMLSelectElement).value).toBe('');
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  it('shows a scoped Back to camera setup link only for Site Managers on the originating site and strips cameraId on site switch (EN/VI)', async () => {
+    const user = userEvent.setup();
+    authState.user = makeUser([
+      { role: 'SITE_MANAGER', siteId: 'site-alpha' },
+      { role: 'SITE_MANAGER', siteId: 'site-beta' },
+    ]);
+    vi.mocked(SmartSiteManagementClient.prototype.accessSetup).mockImplementation(
+      async (_tok: string, siteId: string) =>
+        siteId === 'site-beta'
+          ? makeSetup({
+              zones: [{ id: 'zone-beta', name: 'Beta Crane Zone' }],
+            })
+          : makeSetup(),
+    );
+
+    function LocationProbe() {
+      const loc = useLocation();
+      return <output data-testid="zp-loc-cam-return">{loc.search}</output>;
+    }
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter
+          initialEntries={[
+            '/zone-permissions?siteId=site-alpha&zoneId=zone-1&workerId=worker-1&cameraId=cam-alpha-2',
+          ]}
+        >
+          <AccessControlView apiUrl="https://api.example.test" section="zone-permissions" />
+          <LocationProbe />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const backLink = await screen.findByTestId('zone-permissions-back-to-camera');
+    expect(backLink.textContent).toMatch(/Back to camera setup/i);
+    expect(backLink.getAttribute('href')).toBe(
+      '/camera-setup?siteId=site-alpha&cameraId=cam-alpha-2&action=regions&zoneId=zone-1',
+    );
+
+    await i18n.changeLanguage('vi');
+    expect(screen.getByTestId('zone-permissions-back-to-camera').textContent).toMatch(
+      /Quay lại thiết lập camera/i,
+    );
+    await i18n.changeLanguage('en');
+
+    // Switching site MUST drop cameraId from the URL and hide the stale camera return link
+    await user.selectOptions(screen.getByLabelText(/Active Managed Site/i), 'site-beta');
+    await waitFor(() =>
+      expect(screen.getByTestId('zp-loc-cam-return').textContent).toBe('?siteId=site-beta'),
+    );
+    expect(screen.queryByTestId('zone-permissions-back-to-camera')).toBeNull();
+
+    // Contractor Representative without SITE_MANAGER must NOT see a dead /camera-setup link
+    cleanup();
+    authState.user = makeUser([{ role: 'CONTRACTOR_REPRESENTATIVE', siteId: 'site-alpha' }]);
+    renderAccess(
+      '/zone-permissions?siteId=site-alpha&zoneId=zone-1&workerId=worker-1&cameraId=cam-alpha-2',
+      'zone-permissions',
+    );
+    await screen.findByRole('combobox', { name: 'Zone' });
+    expect(screen.queryByTestId('zone-permissions-back-to-camera')).toBeNull();
+
+    // Unsafe cameraId must be rejected cleanly
+    cleanup();
+    authState.user = makeUser([{ role: 'SITE_MANAGER', siteId: 'site-alpha' }]);
+    renderAccess(
+      '/zone-permissions?siteId=site-alpha&zoneId=zone-1&cameraId=../evil',
+      'zone-permissions',
+    );
+    await screen.findByRole('combobox', { name: 'Zone' });
+    expect(screen.queryByTestId('zone-permissions-back-to-camera')).toBeNull();
+  });
 });

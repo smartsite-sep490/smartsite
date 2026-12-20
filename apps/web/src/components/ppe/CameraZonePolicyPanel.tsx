@@ -1,5 +1,14 @@
 import { Dialog } from '../ui/Dialog';
-import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type SmartSiteManagementClient, type ZoneResponse } from '@smartsite/api-client';
@@ -7,6 +16,7 @@ import { translate as tr } from '../../i18n';
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { userErrorMessage } from '../../i18n/messages';
+import { sanitizeSafetyQueryId } from '../safety-episodes/safetyUrlParams';
 
 import {
   createWorkerLabel,
@@ -295,10 +305,49 @@ function readHttpErrorStatus(error: unknown): number | undefined {
   return undefined;
 }
 
+function PolicyNavLink({
+  to,
+  className,
+  children,
+  'data-action-priority': dataActionPriority,
+  'aria-describedby': ariaDescribedBy,
+}: {
+  to: string;
+  className: string;
+  children: ReactNode;
+  'data-action-priority'?: string;
+  'aria-describedby'?: string;
+}) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return (
+      <Link
+        to={to}
+        data-action-priority={dataActionPriority}
+        aria-describedby={ariaDescribedBy}
+        className={className}
+      >
+        {children}
+      </Link>
+    );
+  }
+  return (
+    <a
+      href={to}
+      data-action-priority={dataActionPriority}
+      aria-describedby={ariaDescribedBy}
+      className={className}
+    >
+      {children}
+    </a>
+  );
+}
+
 export function CameraZonePolicyPanel({
   client,
   token,
   siteId,
+  cameraId,
   credentialNonce,
   zone,
   disabled,
@@ -309,6 +358,7 @@ export function CameraZonePolicyPanel({
   client: SmartSiteManagementClient;
   token: string;
   siteId: string;
+  cameraId?: string;
   credentialNonce: number;
   zone: ZoneResponse | null;
   disabled: boolean;
@@ -537,6 +587,8 @@ export function CameraZonePolicyPanel({
   const hasUnregisteredGranted = granted.some((w) => w.faceRegistered !== true);
   const href = new URLSearchParams({ siteId, zoneId: zone?.id ?? '' });
   if (selected) href.set('workerId', selected.id);
+  const safeCameraId = sanitizeSafetyQueryId(cameraId);
+  if (safeCameraId) href.set('cameraId', safeCameraId);
   const needsSiteSetup = Boolean(selected && selected.contractorId !== null && !contractor);
   function nextGrantStep() {
     if (!selected || !readiness || !scoped || readiness.hasActiveConfiguredPermission) return null;
@@ -815,15 +867,15 @@ export function CameraZonePolicyPanel({
                 {actionTargetText}
               </p>
               <div className="flex flex-wrap items-center gap-3">
-                <a
+                <PolicyNavLink
                   data-action-priority="primary"
                   aria-describedby={targetId}
                   className={`${primaryActionClass} w-full sm:w-auto`}
-                  href={`/zone-permissions?${href}`}
+                  to={`/zone-permissions?${href}`}
                 >
                   <span>{t('cameraZonePolicy.grant')}</span>
                   <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
-                </a>
+                </PolicyNavLink>
                 <span className="text-xs text-slate-500">{t('cameraZonePolicy.notice')}</span>
               </div>
             </div>
@@ -870,15 +922,15 @@ export function CameraZonePolicyPanel({
                   </SmartNativeSelect>
                 </label>
                 {!selected ? (
-                  <a
+                  <PolicyNavLink
                     data-action-priority="primary"
                     aria-describedby={targetId}
                     className={`${primaryActionClass} w-full sm:w-auto`}
-                    href={`/zone-permissions?${href}`}
+                    to={`/zone-permissions?${href}`}
                   >
                     <span>{t('cameraZonePolicy.grant')}</span>
                     <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
-                  </a>
+                  </PolicyNavLink>
                 ) : (
                   <button
                     type="button"
@@ -997,38 +1049,38 @@ export function CameraZonePolicyPanel({
                     <div className="flex flex-wrap items-center gap-2">
                       {canOpenSiteSetup ? (
                         <>
-                          <a
+                          <PolicyNavLink
                             data-action-priority="primary"
                             aria-describedby={targetId}
                             className={`${primaryActionClass} w-full sm:w-auto`}
-                            href={`/site-setup?siteId=${encodeURIComponent(siteId)}`}
+                            to={`/site-setup?siteId=${encodeURIComponent(siteId)}`}
                           >
                             <span>{t('cameraZonePolicy.openSite')}</span>
                             <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
-                          </a>
-                          <a
+                          </PolicyNavLink>
+                          <PolicyNavLink
                             data-action-priority="secondary"
                             aria-describedby={targetId}
                             className={`${secondaryActionClass} w-full sm:w-auto`}
-                            href={`/zone-permissions?${href}`}
+                            to={`/zone-permissions?${href}`}
                           >
                             {t('cameraZonePolicy.grant')}
-                          </a>
+                          </PolicyNavLink>
                         </>
                       ) : (
-                        <a
+                        <PolicyNavLink
                           data-action-priority={canActOnZonePermissions ? 'primary' : 'secondary'}
                           aria-describedby={targetId}
                           className={`${
                             canActOnZonePermissions ? primaryActionClass : secondaryActionClass
                           } w-full sm:w-auto`}
-                          href={`/zone-permissions?${href}`}
+                          to={`/zone-permissions?${href}`}
                         >
                           <span>{t(`cameraZonePolicy.${accessLabel}`)}</span>
                           {canActOnZonePermissions && (
                             <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
                           )}
-                        </a>
+                        </PolicyNavLink>
                       )}
                     </div>
                     <span className="text-xs text-slate-500">{t('cameraZonePolicy.notice')}</span>

@@ -31,7 +31,9 @@ export interface ZonePpeSetupPanelProps {
   section?: 'all' | 'zones' | 'regions';
   initialCameraId?: string;
   initialRegionId?: string;
+  initialZoneId?: string;
   onSelectCamera?: (cameraId: string) => boolean | void;
+  onSelectZone?: (zoneId: string) => void;
   onOpenApply?: () => void;
   onClose: () => void;
   embedded?: boolean;

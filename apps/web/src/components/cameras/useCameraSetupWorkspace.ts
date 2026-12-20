@@ -8,6 +8,7 @@ import { deriveZonePpeCapabilities, getOpaqueTokenNonce } from '../ppe/zone-ppe-
 import { buildCameraSetupTourSteps } from '../safety/safetyTaskTourModel';
 import { publishUpdatedSetupCamera, refreshCameraSetupCaches } from './camera-setup-cache';
 import { buildCameraSelectionSearch } from './camera-navigation';
+import { sanitizeSafetyQueryId } from '../safety-episodes/safetyUrlParams';
 import type { CameraSetupOpenHandler, CameraSetupOpenKind } from './CameraSetupWorkflow';
 import { setupErrorStatus, useSetupCatalog } from './useSetupCatalog';
 
@@ -332,9 +333,25 @@ export function useCameraSetupWorkspace(
     const nextParams = buildCameraSelectionSearch(
       params.toString(),
       { siteId: site.id, cameraId },
-      stripActionParams ? ['action', 'regionId'] : [],
+      stripActionParams ? ['action', 'regionId', 'zoneId'] : [],
     );
     if (action) nextParams.set('action', action);
+    if (nextParams.toString() !== params.toString()) {
+      setParams(nextParams, { replace: true });
+    }
+  };
+
+  const syncActiveRegionZoneParam = (zoneId: string) => {
+    if (!site || !canManageCameras || params.get('action') !== 'regions') {
+      return;
+    }
+    const safeZoneId = sanitizeSafetyQueryId(zoneId);
+    const nextParams = new URLSearchParams(params.toString());
+    if (safeZoneId) {
+      nextParams.set('zoneId', safeZoneId);
+    } else {
+      nextParams.delete('zoneId');
+    }
     if (nextParams.toString() !== params.toString()) {
       setParams(nextParams, { replace: true });
     }
@@ -495,6 +512,7 @@ export function useCameraSetupWorkspace(
     publishCameraUpdate,
     syncCameraSelection,
     syncActiveRegionCameraParam,
+    syncActiveRegionZoneParam,
     handleStatusUnauthorized,
   };
 }

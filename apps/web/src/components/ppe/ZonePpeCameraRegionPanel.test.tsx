@@ -402,3 +402,95 @@ it('propagates unsaved CameraZonePolicyPanel create-Zone draft into draft guard 
     }),
   );
 });
+
+it.each([false, true])(
+  'restores the requested zone without granting on an unrelated fallback (unavailable=%s)',
+  async (unavailable) => {
+    const secondZone: ZoneResponse = {
+      ...zone,
+      id: '22222222-2222-4222-8222-222222222202',
+      code: 'SUB',
+      name: 'Substation Bay',
+      restrictionPolicy: 'AUTHORIZATION_REQUIRED',
+    };
+    const onSelectZone = vi.fn();
+    const client = {
+      listCameras: vi.fn().mockResolvedValue({
+        items: [
+          {
+            id: cameraId,
+            siteId,
+            code: 'CAM-01',
+            name: 'West Camera',
+            externalId: 'cam-west',
+            status: 'ACTIVE',
+            type: 'ZONE',
+            gateId: null,
+            configurationVersion: 2,
+            createdAt: zone.createdAt,
+          },
+        ],
+        total: 1,
+      }),
+      listRegions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      getCamera: vi.fn(),
+      getCameraConfigurationReference: vi.fn(),
+      readSavedPpePolicy: vi.fn().mockResolvedValue({
+        cameraId,
+        regionId: null,
+        configurationVersion: 2,
+        savedRevision: 2,
+        policy: { mode: 'EXPLICIT', requiredPpe: ['HARD_HAT'] },
+      }),
+      accessSetup: vi.fn().mockResolvedValue({
+        canReviewAssignments: true,
+        canGrantContractorZones: true,
+        canGrantWorkerZones: false,
+        zones: [
+          { id: zone.id, name: zone.name },
+          { id: secondZone.id, name: secondZone.name },
+        ],
+        participations: [],
+        contractorPermissions: [],
+        assignments: [],
+        workerPermissions: [],
+        workers: [],
+      }),
+    } as unknown as SmartSiteManagementClient;
+
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ZonePpeCameraRegionPanel
+          embedded
+          apiUrl="http://localhost"
+          client={client}
+          token="token"
+          sessionScope="scope-zone-return"
+          credentialId={1}
+          siteId={siteId}
+          initialCameraId={cameraId}
+          initialZoneId={secondZone.id}
+          onSelectZone={onSelectZone}
+          zones={unavailable ? [zone] : [zone, secondZone]}
+        />
+      </QueryClientProvider>,
+    );
+
+    const zonePicker = (await screen.findByLabelText('Select Zone')) as HTMLSelectElement;
+    if (unavailable) {
+      expect(zonePicker.value).toBe('');
+      expect(screen.queryByRole('link', { name: /Manage access permissions/i })).toBeNull();
+    } else {
+      expect(zonePicker.value).toBe(secondZone.id);
+
+      const grantLink = await screen.findByRole('link', { name: /Manage access permissions/i });
+      expect(grantLink.getAttribute('href')).toBe(
+        `/zone-permissions?siteId=${siteId}&zoneId=${secondZone.id}&cameraId=${cameraId}`,
+      );
+    }
+    fireEvent.change(zonePicker, { target: { value: zone.id } });
+    expect(onSelectZone).toHaveBeenCalledWith(zone.id);
+  },
+);

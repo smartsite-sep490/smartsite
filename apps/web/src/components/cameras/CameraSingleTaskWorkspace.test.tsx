@@ -4467,4 +4467,222 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       vi.unstubAllEnvs();
     }
   });
+
+  it('preserves Site, Camera, Monitoring areas tab, and Restricted Zone across SPA navigation to Zone Permissions and return to Camera Setup', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
+    const SITE_2_ID = '22222222-2222-4222-8222-222222222222';
+    const CAM_S2_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa22';
+    const ZONE_OPEN_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccc21';
+    const ZONE_RESTRICTED_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccc22';
+    const WORKER_1_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1';
+    const CONTRACTOR_1_ID = '99999999-9999-4999-8999-999999999901';
+    const PART_1_ID = '99999999-9999-4999-8999-999999999911';
+    const nowIso = new Date().toISOString();
+
+    const CAM_S2: CameraResponse = {
+      ...CAM_ACTIVE,
+      id: CAM_S2_ID,
+      siteId: SITE_2_ID,
+      code: 'CAM-B2',
+      name: 'Substation Camera',
+      externalId: 'cam-substation-02',
+    };
+
+    try {
+      mockUseManagementClient.mockReturnValue({
+        listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
+          items: [
+            { id: SITE_ID, code: 'SITE-01', name: 'Alpha Site', createdAt: nowIso },
+            { id: SITE_2_ID, code: 'SITE-02', name: 'Beta Site', createdAt: nowIso },
+          ],
+          total: 2,
+        } satisfies Page<SiteResponse>),
+        listCameras: vi
+          .fn<SmartSiteManagementClient['listCameras']>()
+          .mockImplementation(async (_tok, sId) => ({
+            items: sId === SITE_2_ID ? [CAM_S2] : [CAM_ACTIVE],
+            total: 1,
+          })),
+        getCamera: vi
+          .fn<SmartSiteManagementClient['getCamera']>()
+          .mockImplementation(async (_tok, sId) => (sId === SITE_2_ID ? CAM_S2 : CAM_ACTIVE)),
+        getCameraApplicationStatus: vi
+          .fn<SmartSiteManagementClient['getCameraApplicationStatus']>()
+          .mockImplementation(async (_tok, sId, cId) => ({
+            siteId: sId,
+            cameraId: cId,
+            desiredRevision: 5,
+            reportedRevision: 5,
+            applicationState: 'LOADED',
+            viewValidity: 'UNCONFIRMED',
+            reasonCode: null,
+            lastReceiptAt: nowIso,
+            observedAt: nowIso,
+          })),
+        listZones: vi
+          .fn<SmartSiteManagementClient['listZones']>()
+          .mockImplementation(async (_tok, sId) => ({
+            items:
+              sId === SITE_2_ID
+                ? [
+                    {
+                      id: ZONE_OPEN_ID,
+                      siteId: SITE_2_ID,
+                      code: 'Z-B1',
+                      name: 'Open Yard',
+                      type: 'STANDARD',
+                      restrictionPolicy: 'NONE',
+                      requiredPpe: ['HARD_HAT'],
+                      configurationLocked: false,
+                      createdAt: nowIso,
+                    },
+                    {
+                      id: ZONE_RESTRICTED_ID,
+                      siteId: SITE_2_ID,
+                      code: 'Z-B2',
+                      name: 'Transformer Restricted Bay',
+                      type: 'HAZARDOUS',
+                      restrictionPolicy: 'AUTHORIZATION_REQUIRED',
+                      requiredPpe: ['HARD_HAT', 'SAFETY_VEST'],
+                      configurationLocked: false,
+                      createdAt: nowIso,
+                    },
+                  ]
+                : [],
+            total: sId === SITE_2_ID ? 2 : 0,
+          })),
+        listRegions: vi.fn<SmartSiteManagementClient['listRegions']>().mockResolvedValue({
+          items: [],
+          total: 0,
+        }),
+        readSavedPpePolicy: vi.fn().mockResolvedValue({
+          cameraId: CAM_S2_ID,
+          regionId: null,
+          configurationVersion: 5,
+          savedRevision: 5,
+          policy: { mode: 'EXPLICIT', requiredPpe: ['HARD_HAT'] },
+        }),
+        accessSetup: vi.fn().mockResolvedValue({
+          canReviewAssignments: true,
+          canGrantContractorZones: true,
+          canGrantWorkerZones: false,
+          zones: [
+            { id: ZONE_OPEN_ID, name: 'Open Yard' },
+            { id: ZONE_RESTRICTED_ID, name: 'Transformer Restricted Bay' },
+          ],
+          participations: [
+            {
+              id: PART_1_ID,
+              contractorId: CONTRACTOR_1_ID,
+              name: 'Apex Steel',
+              validFrom: '2025-01-01T00:00:00.000Z',
+              validUntil: '2028-12-31T00:00:00.000Z',
+            },
+          ],
+          contractorPermissions: [],
+          assignments: [
+            {
+              id: 'assign-1',
+              workerId: WORKER_1_ID,
+              siteContractorId: PART_1_ID,
+              status: 'APPROVED',
+              validFrom: '2025-01-01T00:00:00.000Z',
+              validUntil: '2028-12-31T00:00:00.000Z',
+            },
+          ],
+          workerPermissions: [],
+          workers: [
+            {
+              id: WORKER_1_ID,
+              name: 'Tran Minh',
+              contractorId: CONTRACTOR_1_ID,
+              faceRegistered: true,
+            },
+          ],
+        }),
+      });
+
+      const baseSession = makeSession();
+      const multiSiteSession: SharedSession = {
+        ...baseSession,
+        user: {
+          ...baseSession.user,
+          roleAssignments: [
+            { role: 'SITE_MANAGER', siteId: SITE_ID },
+            { role: 'SITE_MANAGER', siteId: SITE_2_ID },
+          ],
+        },
+      };
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const router = createMemoryRouter(
+        [
+          {
+            path: '/camera-setup',
+            element: (
+              <CameraDraftNavigation>
+                <CameraSetupView apiUrl={API_URL} sharedSession={multiSiteSession} />
+              </CameraDraftNavigation>
+            ),
+          },
+          {
+            path: '/zone-permissions',
+            element: <div data-testid="zone-permissions-route-marker">Zone Permissions Route</div>,
+          },
+        ],
+        { initialEntries: [`/camera-setup?siteId=${SITE_2_ID}&cameraId=${CAM_S2_ID}`] },
+      );
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+
+      // 1) Open Monitoring areas and select the restricted Zone -> URL syncs zoneId
+      fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
+      const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
+      const zonePicker = (await within(inlineStage).findByLabelText(
+        'Select Zone',
+      )) as HTMLSelectElement;
+      fireEvent.change(zonePicker, { target: { value: ZONE_RESTRICTED_ID } });
+      await waitFor(() => {
+        const sp = new URLSearchParams(router.state.location.search);
+        expect(sp.get('action')).toBe('regions');
+        expect(sp.get('zoneId')).toBe(ZONE_RESTRICTED_ID);
+      });
+
+      // 2) Select Tran Minh -> click Set up contractor access -> SPA navigation carries cameraId
+      const workerSelect = await within(inlineStage).findByLabelText(
+        'Worker with active Face enrollment',
+      );
+      fireEvent.change(workerSelect, { target: { value: WORKER_1_ID } });
+      const setupLink = await within(inlineStage).findByRole('link', {
+        name: /Set up contractor access/i,
+      });
+      expect(setupLink.getAttribute('href')).toBe(
+        `/zone-permissions?siteId=${SITE_2_ID}&zoneId=${ZONE_RESTRICTED_ID}&workerId=${WORKER_1_ID}&cameraId=${CAM_S2_ID}`,
+      );
+      fireEvent.click(setupLink);
+      expect(await screen.findByTestId('zone-permissions-route-marker')).toBeTruthy();
+
+      // 3) Return via Back to camera setup URL -> restores Site 2, CAM-B2, Monitoring areas, AND Transformer Restricted Bay
+      await act(async () => {
+        await router.navigate(
+          `/camera-setup?siteId=${SITE_2_ID}&cameraId=${CAM_S2_ID}&action=regions&zoneId=${ZONE_RESTRICTED_ID}`,
+        );
+      });
+      const returnedStage = await screen.findByTestId('camera-setup-inline-region-stage');
+      await waitFor(() => {
+        expect(
+          (within(returnedStage).getByLabelText('Select Zone') as HTMLSelectElement).value,
+        ).toBe(ZONE_RESTRICTED_ID);
+      });
+      expect(
+        (within(returnedStage).getByLabelText('Select Camera') as HTMLSelectElement).value,
+      ).toBe(CAM_S2_ID);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

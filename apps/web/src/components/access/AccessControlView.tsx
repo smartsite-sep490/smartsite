@@ -11,11 +11,13 @@ import {
   IconAlertTriangle,
   IconBuilding2,
   IconCamera,
+  IconChevronLeft,
   IconKey,
   IconRefresh,
   IconShield,
   IconUsers,
 } from '../icons';
+import { sanitizeSafetyQueryId } from '../safety-episodes/safetyUrlParams';
 import { GateObservationView } from './GateObservationView';
 import { SecurityGateDeskView } from './gate/SecurityGateDeskView';
 import { VisitorAccessView } from './visitor/VisitorAccessView';
@@ -144,25 +146,38 @@ function RouterLocationSearchBridge({
     next.set('siteId', nextSiteId);
     next.delete('workerId');
     next.delete('zoneId');
+    next.delete('cameraId');
     setSearchParams(next, { replace: true });
   };
   return <>{children(location.search, onSelectSiteInRouter)}</>;
 }
 
-function SafetyScopedActionLink({ to, label }: { to: string; label: string }) {
+function SafetyScopedActionLink({
+  to,
+  label,
+  testId,
+  leadingIcon,
+}: {
+  to: string;
+  label: string;
+  testId?: string;
+  leadingIcon?: React.ReactNode;
+}) {
   const inRouter = useInRouterContext();
   const className =
-    'inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F66B17]';
+    'inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F66B17]';
   if (inRouter) {
     return (
-      <Link to={to} className={className}>
-        {label}
+      <Link to={to} data-testid={testId} className={className}>
+        {leadingIcon}
+        <span>{label}</span>
       </Link>
     );
   }
   return (
-    <a href={to} className={className}>
-      {label}
+    <a href={to} data-testid={testId} className={className}>
+      {leadingIcon}
+      <span>{label}</span>
     </a>
   );
 }
@@ -201,11 +216,12 @@ function AccessControlViewInner({
   const { accessToken } = useAuth();
   const currentUserQuery = useCurrentUser(apiUrl);
   const initialSearchParams = new URLSearchParams(locationSearch);
+  const initialSiteIdParam = initialSearchParams.get('siteId') ?? '';
   const requestedWorkerId = initialSearchParams.get('workerId') ?? '';
   const requestedZoneId = initialSearchParams.get('zoneId') ?? '';
-  const [requestedSiteId, setRequestedSiteId] = useState(
-    () => initialSearchParams.get('siteId') ?? '',
-  );
+  const requestedCameraId = sanitizeSafetyQueryId(initialSearchParams.get('cameraId')) ?? '';
+  const safeRequestedZoneId = sanitizeSafetyQueryId(requestedZoneId) ?? '';
+  const [requestedSiteId, setRequestedSiteId] = useState(() => initialSiteIdParam);
   const [siteSwitchedManually, setSiteSwitchedManually] = useState(false);
   const [accessSubTab, setAccessSubTab] = useState<AccessSubTab | null>(() =>
     section === 'zone-permissions'
@@ -512,7 +528,26 @@ function AccessControlViewInner({
           )}
 
           {/* Status Indicators & Refresh */}
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            {activeTab === 'zone-permissions' &&
+              requestedCameraId &&
+              siteId &&
+              !siteSwitchedManually &&
+              (!initialSiteIdParam ||
+                siteId.toLowerCase() === initialSiteIdParam.trim().toLowerCase()) &&
+              siteRoles.includes('SITE_MANAGER') && (
+                <SafetyScopedActionLink
+                  testId="zone-permissions-back-to-camera"
+                  to={`/camera-setup?${new URLSearchParams({
+                    siteId,
+                    cameraId: requestedCameraId,
+                    action: 'regions',
+                    ...(safeRequestedZoneId ? { zoneId: safeRequestedZoneId } : {}),
+                  }).toString()}`}
+                  label={tSafety('zoneAccessWorkflow.backToCameraSetup')}
+                  leadingIcon={<IconChevronLeft className="h-3.5 w-3.5 shrink-0" />}
+                />
+              )}
             <div className="hidden sm:flex items-center gap-2 rounded-lg bg-[#F7F6F3] border border-[#EAEAEA] px-3 py-1.5 text-xs">
               <span className="h-2 w-2 rounded-full bg-emerald-600" />
               <span className="font-semibold text-[#6B6B6B]">

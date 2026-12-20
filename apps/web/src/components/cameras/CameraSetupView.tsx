@@ -20,6 +20,7 @@ import { ZonePpeSetupPanel, type ZonePpeSetupPanelProps } from '../ppe/ZonePpeSe
 import { CameraDiscardBanner } from './CameraDialogPrimitives';
 import { CAMERA_BUTTON_STYLES } from './camera-dialog-styles';
 import { buildCameraSelectionSearch } from './camera-navigation';
+import { sanitizeSafetyQueryId } from '../safety-episodes/safetyUrlParams';
 import { invalidateScopedRegionCaches } from './camera-setup-cache';
 import './camera-setup-catalog-copy';
 import './camera-setup-workspace-copy';
@@ -261,6 +262,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     publishCameraUpdate,
     syncCameraSelection,
     syncActiveRegionCameraParam,
+    syncActiveRegionZoneParam,
     handleStatusUnauthorized,
   } = useCameraSetupWorkspace(apiUrl, session, {
     hasRegionDraft: inlineRegionDraft.dirty || inlineRegionDraft.saving,
@@ -270,6 +272,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
   const requestedCameraId = params.get('cameraId');
   const requestedAction = params.get('action');
   const requestedRegionId = params.get('regionId') ?? undefined;
+  const requestedZoneId = sanitizeSafetyQueryId(params.get('zoneId')) ?? undefined;
   const autoOpenedActionRef = useRef<string | null>(null);
   const [focusSelection, setFocusSelection] = useState<{
     siteId: string;
@@ -929,6 +932,16 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
             activeDialog.cameraId === matchedRequestedCamera.id
               ? requestedRegionId
               : undefined,
+          initialZoneId:
+            requestedAction === 'regions' &&
+            matchedRequestedCamera &&
+            activeDialog.cameraId === matchedRequestedCamera.id
+              ? requestedZoneId
+              : undefined,
+          onSelectZone: (zoneId) => {
+            if (!isCurrentDialog() || editorDraft.saving) return;
+            syncActiveRegionZoneParam(zoneId);
+          },
           onSelectCamera: (cameraId) => {
             if (!isCurrentDialog() || editorDraft.saving) return false;
             if (editorDraft.dirty && cameraId !== catalogSelectedCamera?.id) {

@@ -15,9 +15,11 @@ export interface ZonePpeCameraRegionPanelProps {
   siteId: string;
   initialCameraId?: string;
   initialRegionId?: string;
+  initialZoneId?: string;
   zones: ZoneResponse[];
   tourUserId?: string | null;
   onSelectCamera?: (cameraId: string) => boolean | void;
+  onSelectZone?: (zoneId: string) => void;
   onDraftStateChange?: (state: { dirty: boolean; saving: boolean }) => void;
   onOpenApply?: () => void;
   onUnauthorized?: () => void;
