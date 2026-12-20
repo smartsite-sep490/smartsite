@@ -863,7 +863,7 @@ function placeLabels<T extends OverlayDetection>(
           for (const start of left === right ? [x] : [left, right]) {
             const anchored =
               pending &&
-              !above &&
+              (!above || previous.slot === 'top-right-outside') &&
               Math.abs(start - x) <= badgeHeight &&
               start >= boxPx.left &&
               start + previous.width <= boxPx.right;
@@ -935,11 +935,15 @@ function placeLabels<T extends OverlayDetection>(
             addEdge(false, boxPx.right + distance, 'right-outside');
           }
         }
-        // A new ID may fit flush against the canvas margin. Only spend
-        // this slot after the normal choices fail, before reordering veterans.
+        // A new non-confirmed ID may fit flush against the canvas margin after
+        // full-text and standard slots fail, before reordering settled neighbours.
         if (
           dense &&
-          isUncertain(det) &&
+          (isUncertain(det) ||
+            (det.alertState !== 'CONFIRMED' &&
+              people.every(
+                (p) => p.det === det || (p.key != null && options.previousOffsets?.has(p.key)),
+              ))) &&
           !previous &&
           options.previousOffsets?.size &&
           badgeW === badgeWShort
@@ -1114,6 +1118,9 @@ function placeLabels<T extends OverlayDetection>(
             priorRows >= 0.5 && priorRows <= 2
               ? [priorRows, 0.5, 0.75, 1, 1.5, 2]
               : [0.5, 0.75, 1, 1.5, 2];
+          // A confirmed warning can fit between two rows when a half-row
+          // stem is too long. Still check the full path and badge clearance.
+          if (near && !exact && det.alertState === 'CONFIRMED') rowsToTry.push(0.25);
           for (const rows of rowsToTry) {
             const length = rows * (badgeHeight + margin) + margin;
             const end = edge + direction * length;

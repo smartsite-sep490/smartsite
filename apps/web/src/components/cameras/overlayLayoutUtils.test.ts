@@ -1943,3 +1943,158 @@ it('keeps the last person’s warning anchored as the crowd clears and the Track
   expect(rect.left + rect.width / 2).toBeCloseTo(342 - 48 + 84 / 2);
   expect(result!.badge!.isShort).toBe(false);
 });
+
+it.each(['COMPLIANT', 'PENDING_CONFIRMATION'] as const)(
+  'keeps settled labels fixed when a %s newcomer fits flush against the canvas margin',
+  (alertState) => {
+    const veterans = (
+      [
+        [2, 44, 45, 78, 92, 'COMPLIANT'],
+        [3, 65, 77, 91, 127, 'CONFIRMED'],
+        [4, 21, 65, 45, 124, 'UNKNOWN'],
+      ] as const
+    ).map(([trackId, l, t, r, b, state]) =>
+      createMockDetection({
+        trackId,
+        alertState: state,
+        confirmedMissingItems: state === 'CONFIRMED' ? ['HARD_HAT'] : [],
+        ppeStatus:
+          state === 'UNKNOWN'
+            ? { HARD_HAT: 'UNKNOWN', SAFETY_VEST: 'UNKNOWN' }
+            : { HARD_HAT: state === 'CONFIRMED' ? 'MISSING' : 'PRESENT', SAFETY_VEST: 'PRESENT' },
+        boundingBox: { x1: l / 200, y1: t / 160, x2: r / 200, y2: b / 160 },
+      }),
+    );
+    const options = {
+      canvasWidth: 200,
+      canvasHeight: 160,
+      locale: 'vi' as const,
+      measureTextWidth: (s: string) => (s.length > 3 ? 64 : 16),
+    };
+    const first = computeOverlayLabels(veterans, 'ppe', options);
+    const previousOffsets = new Map(
+      first.map(({ trackId, boxPx, badge }) => [
+        trackId!,
+        {
+          x: badge!.rect.left - boxPx.left,
+          y: badge!.rect.top - boxPx.top,
+          width: badge!.rect.width,
+          slot: badge!.slot,
+        },
+      ]),
+    );
+    for (const trackId of [1, 5]) {
+      const newcomer = createMockDetection({
+        trackId,
+        alertState,
+        ppeStatus: {
+          HARD_HAT: alertState === 'PENDING_CONFIRMATION' ? 'MISSING' : 'PRESENT',
+          SAFETY_VEST: 'PRESENT',
+        },
+        boundingBox: { x1: 23 / 200, y1: 67 / 160, x2: 72 / 200, y2: 109 / 160 },
+      });
+      const next = computeOverlayLabels([...veterans, newcomer], 'ppe', {
+        ...options,
+        previousOffsets,
+      });
+      expect(next.slice(0, 3).map((item) => item.badge?.rect)).toEqual(
+        first.map((item) => item.badge?.rect),
+      );
+      expect(next[1]!.badge?.isShort).toBe(false);
+      expect(next[3]!.badge).not.toBeNull();
+      expect(next[3]!.badge!.rect.left).toBe(4);
+      expect(next[3]!.badge!.leader).toBeFalsy();
+      for (const [i, item] of next.entries()) {
+        const r = item.badge!.rect;
+        const padded = {
+          left: r.left - 2,
+          top: r.top - 2,
+          width: r.width + 4,
+          height: r.height + 4,
+        };
+        expect(next.some((other) => doRectanglesIntersect(padded, other.boxPx))).toBe(false);
+        for (const other of next.slice(i + 1)) {
+          expect(doRectanglesIntersect(padded, other.badge!.rect)).toBe(false);
+        }
+      }
+    }
+  },
+);
+it.each([90, 172])(
+  'retains the upper edge when a pending warning grows between shoulders at %i',
+  (y) => {
+    const boxes = [
+      [194, 150, 254, 270],
+      [104, 90, 206, 280],
+      [150, 276, 256, 330],
+      [310, y, 412, 280],
+      [150, 50, 350, 124],
+    ] as const;
+    const result = computeOverlayLabels(
+      boxes.map(([x1, y1, x2, y2], i) =>
+        createMockDetection({
+          trackId: i + 1,
+          alertState: i ? 'UNKNOWN' : 'PENDING_CONFIRMATION',
+          ppeStatus: {
+            HARD_HAT: i ? 'UNKNOWN' : 'MISSING',
+            SAFETY_VEST: i ? 'UNKNOWN' : 'PRESENT',
+          },
+          boundingBox: { x1: x1 / 640, x2: x2 / 640, y1: y1 / 400, y2: y2 / 400 },
+        }),
+      ),
+      'ppe',
+      {
+        canvasWidth: 640,
+        canvasHeight: 400,
+        locale: 'vi',
+        measureTextWidth: (s) => (s.length > 3 ? 84 : 16),
+        previousOffsets: new Map([[1, { x: 32, y: -22, width: 28, slot: 'top-right-outside' }]]),
+      },
+    );
+    const badge = result[0]!.badge!;
+    expect(badge.isShort).toBe(false);
+    expect(badge.rect.top).toBe(128);
+    expect(Math.abs(badge.rect.left - 226)).toBeLessThanOrEqual(16);
+    expect(badge.rect.left).toBeGreaterThanOrEqual(208);
+    if (y === 90) expect(badge.rect.left + badge.rect.width).toBeLessThanOrEqual(308);
+    expect(badge.leader).toBeFalsy();
+    for (const [i, item] of result.entries()) {
+      const r = item.badge!.rect;
+      const padded = { left: r.left - 2, top: r.top - 2, width: r.width + 4, height: r.height + 4 };
+      expect(result.some((other) => doRectanglesIntersect(padded, other.boxPx))).toBe(false);
+      for (const other of result.slice(i + 1)) {
+        expect(doRectanglesIntersect(padded, other.badge!.rect)).toBe(false);
+      }
+    }
+  },
+);
+it('keeps a confirmed warning between rows with a short clear leader', () => {
+  const boxes = [
+    [155, 112, 185, 235],
+    [40, 98, 152, 242],
+    [188, 98, 310, 242],
+    [40, 266, 310, 310],
+  ] as const;
+  const [item] = computeOverlayLabels(
+    boxes.map(([l, t, r, b], i) =>
+      createMockDetection({
+        trackId: i + 1,
+        alertState: i ? 'UNKNOWN' : 'CONFIRMED',
+        confirmedMissingItems: i ? [] : ['HARD_HAT'],
+        ppeStatus: { HARD_HAT: i ? 'UNKNOWN' : 'MISSING', SAFETY_VEST: 'PRESENT' },
+        boundingBox: { x1: l / 360, x2: r / 360, y1: t / 320, y2: b / 320 },
+      }),
+    ),
+    'ppe',
+    {
+      canvasWidth: 360,
+      canvasHeight: 320,
+      measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+      previousOffsets: new Map([[1, { x: -33, y: 127, width: 96, slot: 'bottom-left-outside' }]]),
+    },
+  );
+  expect(item?.badge?.isShort).toBe(false);
+  expect(item?.badge?.rect.top).toBeGreaterThanOrEqual(244);
+  expect(item?.badge?.rect.top).toBeLessThanOrEqual(246);
+  expect(item?.badge?.leader).toBeTruthy();
+});
