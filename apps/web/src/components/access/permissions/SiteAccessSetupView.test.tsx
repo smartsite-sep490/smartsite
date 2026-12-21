@@ -605,3 +605,35 @@ it('stacks registered worker rows on narrow mobile viewports so names are not cr
   expect(nameSpan.className).toContain('w-full');
   expect(nameSpan.className).toContain('sm:w-auto');
 });
+
+it('keeps a newly created Zone in the link until the stale access catalog refreshes', async () => {
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  cache.setQueryData(
+    ['access-control', 'https://example.test', 'session', 'site', 'access-setup'],
+    { ...data, zones: [] },
+  );
+  const resolved = vi.fn();
+  let resolve!: (value: AccessSetupResponse) => void;
+  const response = new Promise<AccessSetupResponse>((done) => {
+    resolve = done;
+  });
+  vi.mocked(client.accessSetup).mockReturnValue(response);
+  render(
+    <QueryClientProvider client={cache}>
+      <SiteAccessSetupView
+        apiUrl="https://example.test"
+        sessionScope="session"
+        siteId="site"
+        token="token"
+        siteRoles={['SITE_MANAGER']}
+        initialZoneId="zone-a"
+        onResolvedZoneChange={resolved}
+      />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(client.accessSetup).toHaveBeenCalled());
+  expect(resolved).not.toHaveBeenCalled();
+  resolve(data);
+  await waitFor(() => expect(resolved).toHaveBeenCalledWith('zone-a'));
+  expect(resolved).not.toHaveBeenCalledWith('');
+});

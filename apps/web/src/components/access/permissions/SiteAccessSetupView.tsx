@@ -176,9 +176,10 @@ export function SiteAccessSetupView({
   const [requestedZoneId, setZoneId] = useState(initialZoneId);
   const zoneId = setup.data?.zones.some((z) => z.id === requestedZoneId) ? requestedZoneId : '';
   useEffect(() => {
-    if (!setup.isSuccess) return;
+    // A cached catalog can predate the Zone linked from Camera Setup.
+    if (!setup.isSuccess || setup.fetchStatus !== 'idle') return;
     onResolvedZoneChange?.(zoneId);
-  }, [setup.isSuccess, zoneId, onResolvedZoneChange]);
+  }, [setup.isSuccess, setup.fetchStatus, zoneId, onResolvedZoneChange]);
   const [workerId, setWorkerId] = useState(initialWorkerId);
   const [faceOnly, setFaceOnly] = useState(() => !initialWorkerId || Boolean(initialZoneId));
   const [assignmentId, setAssignmentId] = useState('');

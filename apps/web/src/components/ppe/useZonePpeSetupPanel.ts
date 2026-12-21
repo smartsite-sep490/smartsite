@@ -211,7 +211,9 @@ export function useZonePpeSetupPanel({
         if (key[2] !== sessionScope) return false;
         return (
           (key[0] === 'ppe-monitoring' && key[4] === siteId && key[5] === 'zones') ||
-          (key[0] === 'access-control' && key[3] === siteId && key[4] === 'zones') ||
+          (key[0] === 'access-control' &&
+            key[3] === siteId &&
+            (key[4] === 'zones' || key[4] === 'access-setup')) ||
           (key[0] === 'camera-setup' &&
             key[6] === 'ppe-policy' &&
             key[7] === siteId &&

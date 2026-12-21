@@ -29,9 +29,12 @@ it.each(['create', 'rename', 'foreign', 'wrong-id'])(
         'cam',
       ],
       ['access-control', apiUrl, sessionScope, siteId, 'zones'],
+      ['access-control', apiUrl, sessionScope, siteId, 'access-setup'],
       ['zone-admin', apiUrl, 'user', siteId, 'zones', sessionScope],
     ];
     const other = [
+      ['access-control', apiUrl, sessionScope, 'other', 'access-setup'],
+      ['access-control', apiUrl, 'other', siteId, 'access-setup'],
       ['ppe-monitoring', apiUrl, 'another', 1, siteId, 'zones'],
       [
         'camera-setup',
