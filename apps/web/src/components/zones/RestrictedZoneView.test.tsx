@@ -411,9 +411,13 @@ describe('RestrictedZoneView Backend Polygon Persistence & Scope Integration', (
       expect.objectContaining({ signal: expect.anything() }),
     );
     expect(listCamerasSpy).toHaveBeenCalledWith('mock-admin-token', 'site-alpha', { limit: 100 });
-    expect(listRegionsSpy).toHaveBeenCalledWith('mock-admin-token', 'site-alpha', 'cam-1', {
-      limit: 100,
-    });
+    expect(listRegionsSpy).toHaveBeenCalledWith(
+      'mock-admin-token',
+      'site-alpha',
+      'cam-1',
+      { limit: 100 },
+      { signal: expect.any(AbortSignal) },
+    );
 
     const comboboxes = screen.getAllByRole('combobox');
     expect(comboboxes).toHaveLength(3);
