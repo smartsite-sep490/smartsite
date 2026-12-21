@@ -658,9 +658,16 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       }
       return;
     }
+    // A header modal replaces even a fully loaded region editor. Only the inline
+    // Zone creator returns there, so do not resurrect the other drafts on reload.
+    const replacesRegions =
+      activeDialog &&
+      activeDialog.kind !== 'regions' &&
+      (activeDialog.kind !== 'zones' || activeDialog.cameraId !== matchedRequestedCamera?.id);
+    const actionKey = replacesRegions ? `dismiss:${deepLinkActionScope}` : deepLinkActionScope;
     if (
       !deepLinkActionScope ||
-      autoOpenedActionRef.current === deepLinkActionScope ||
+      autoOpenedActionRef.current === actionKey ||
       !site ||
       !matchedRequestedCamera ||
       (focusedCameraId && focusedCameraId !== matchedRequestedCamera.id) ||
@@ -672,16 +679,18 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       return;
     }
     if (matchedRequestedCamera.type === 'ZONE' && matchedRequestedCamera.status === 'ACTIVE') {
-      autoOpenedActionRef.current = deepLinkActionScope;
+      autoOpenedActionRef.current = actionKey;
       // The user can open a modal while the regions URL is still settling.
       // Consume the delayed navigation without unmounting the newer form.
       if (activeDialog && activeDialog.kind !== 'regions') {
+        if (replacesRegions) syncCameraSelection(matchedRequestedCamera.id, true);
         return;
       }
       open('regions', matchedRequestedCamera.id);
     }
   }, [
     deepLinkActionScope,
+    syncCameraSelection,
     activeDialog,
     site,
     matchedRequestedCamera,

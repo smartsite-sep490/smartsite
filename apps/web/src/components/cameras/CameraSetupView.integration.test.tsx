@@ -274,51 +274,65 @@ describe('CameraSetupView parent workspace integration', () => {
   );
 
   it.each([
-    ['Create first zone', /Zone Name/],
-    ['Configure PPE by Zone', /Zone Name/],
-    ['Register camera', /Camera name/],
-    ['Edit camera settings (CAM-01)', /Camera name/],
-  ] as const)('keeps the %s draft when late region navigation finishes', async (button, label) => {
-    transport.listZones.mockResolvedValue({ items: [], total: 0 });
-    let finishNavigation: ((value: null) => void) | undefined;
-    const pending = new Promise<null>((resolve) => {
-      finishNavigation = resolve;
-    });
-    const router = createMemoryRouter(
-      [
+    ['Create first zone', /Zone Name/, false],
+    ['Configure PPE by Zone', /Zone Name/, false],
+    ['Register camera', /Camera name/, false],
+    ['Register camera', /Camera name/, true],
+    ['Edit camera settings (CAM-01)', /Camera name/, false],
+  ] as const)(
+    'keeps %s draft on region navigation (field %s, settled %s)',
+    async (button, label, alreadyOpen) => {
+      transport.listZones.mockResolvedValue({ items: [], total: 0 });
+      let finishNavigation: ((value: null) => void) | undefined;
+      const pending = new Promise<null>((resolve) => {
+        finishNavigation = resolve;
+      });
+      if (alreadyOpen) finishNavigation?.(null);
+      const router = createMemoryRouter(
+        [
+          {
+            path: '/camera-setup',
+            loader: ({ request }) =>
+              new URL(request.url).searchParams.get('action') === 'regions' ? pending : null,
+            hydrateFallbackElement: <></>,
+            element: <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />,
+          },
+        ],
         {
-          path: '/camera-setup',
-          loader: ({ request }) =>
-            new URL(request.url).searchParams.get('action') === 'regions' ? pending : null,
-          hydrateFallbackElement: <></>,
-          element: <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />,
+          initialEntries: [
+            `/camera-setup?siteId=${SITE_A_ID}&cameraId=${CAM_1_ID}${alreadyOpen ? '&action=regions' : ''}`,
+          ],
         },
-      ],
-      { initialEntries: [`/camera-setup?siteId=${SITE_A_ID}&cameraId=${CAM_1_ID}`] },
-    );
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    );
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Edit observation regions (CAM-01)' }),
-    );
-    fireEvent.click(await screen.findByRole('button', { name: button }));
-    const dialog = await screen.findByRole('dialog');
-    const input = await within(dialog).findByLabelText(label);
-    fireEvent.change(input, { target: { value: 'North platform' } });
-    expect(router.state.navigation.state).toBe('loading');
-    await act(async () => {
-      finishNavigation?.(null);
-      await pending;
-    });
-    expect(router.state.navigation.state).toBe('idle');
-    expect(new URLSearchParams(router.state.location.search).get('action')).toBe('regions');
-    expect(screen.queryByRole('dialog')).toBe(dialog);
-    expect(within(dialog).queryByLabelText(label)).toBe(input);
-    expect((input as HTMLInputElement).value).toBe('North platform');
-  });
+      );
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+      if (alreadyOpen) await screen.findByRole('button', { name: 'Create first zone' });
+      else
+        fireEvent.click(
+          await screen.findByRole('button', { name: 'Edit observation regions (CAM-01)' }),
+        );
+      fireEvent.click(await screen.findByRole('button', { name: button }));
+      const dialog = await screen.findByRole('dialog');
+      const input = await within(dialog).findByLabelText(label);
+      fireEvent.change(input, { target: { value: 'North platform' } });
+      if (!alreadyOpen) expect(router.state.navigation.state).toBe('loading');
+      await act(async () => {
+        finishNavigation?.(null);
+        await pending;
+      });
+      expect(router.state.navigation.state).toBe('idle');
+      const settled = new URLSearchParams(router.state.location.search);
+      expect(settled.get('siteId')).toBe(SITE_A_ID);
+      expect(settled.get('cameraId')).toBe(CAM_1_ID);
+      expect(settled.get('action')).toBe(button === 'Create first zone' ? 'regions' : null);
+      expect(screen.queryByRole('dialog')).toBe(dialog);
+      expect(within(dialog).queryByLabelText(label)).toBe(input);
+      expect((input as HTMLInputElement).value).toBe('North platform');
+    },
+  );
 
   it('moves focus into the inline region stage on Continue to camera even if the opener button was not focused', async () => {
     transport.listZones.mockResolvedValue({ items: [], total: 0 });
