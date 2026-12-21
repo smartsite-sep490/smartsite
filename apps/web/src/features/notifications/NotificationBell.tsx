@@ -2,7 +2,7 @@ import { uiLocale } from '../../i18n';
 import { translate as tr } from '../../i18n';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { useTranslation } from 'react-i18next';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import '../../i18n';
 import './notification-center-catalog';
 import * as Popover from '@radix-ui/react-popover';
@@ -54,21 +54,44 @@ function formatNotificationTime(isoString: string): string {
   }
 }
 
-export function NotificationBell({
-  apiUrl,
-  userId,
-  enabled = true,
-  assignedWork = false,
-  showApprovalToast = false,
-  ppeInboxSiteIds = [],
-}: {
+type BellProps = {
   apiUrl: string;
   userId: string;
   enabled?: boolean;
   assignedWork?: boolean;
   showApprovalToast?: boolean;
   ppeInboxSiteIds?: readonly string[];
-}) {
+};
+
+export function NotificationBell(props: BellProps) {
+  const { accessToken } = useAuth();
+  const sites = [...new Set(props.ppeInboxSiteIds?.map((id) => id.toLowerCase()))].sort();
+  const scope = JSON.stringify([
+    props.apiUrl,
+    props.userId,
+    props.enabled ?? true,
+    props.assignedWork ?? false,
+    props.showApprovalToast ?? false,
+    sites,
+  ]);
+  // Reset open dialogs, pending actions and cached pages together. Credentials
+  // must never be serialized into a React key or a query key.
+  const session = useMemo(
+    () => ({ accessToken, scope, id: crypto.randomUUID() }),
+    [accessToken, scope],
+  );
+  return <ScopedBell key={session.id} {...props} sessionId={session.id} />;
+}
+
+function ScopedBell({
+  sessionId,
+  apiUrl,
+  userId,
+  enabled = true,
+  assignedWork = false,
+  showApprovalToast = false,
+  ppeInboxSiteIds = [],
+}: BellProps & { sessionId: string }) {
   useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
 
@@ -102,7 +125,7 @@ export function NotificationBell({
     enabled: showPpeInbox,
     identityRevision,
   });
-  const key = ['notifications', apiUrl, userId];
+  const key = ['notifications', apiUrl, userId, sessionId];
 
   // Active tab: 'camera' (Camera & PPE Alerts) or 'system' (Schedule & System)
   const defaultTab = showPpeInbox ? 'camera' : 'system';
@@ -176,21 +199,27 @@ export function NotificationBell({
 
   useEffect(
     () => () => {
-      void queryClient.cancelQueries({ queryKey: ['notifications', apiUrl, userId] });
-      queryClient.removeQueries({ queryKey: ['notifications', apiUrl, userId] });
+      void queryClient.cancelQueries({ queryKey: ['notifications', apiUrl, userId, sessionId] });
+      queryClient.removeQueries({ queryKey: ['notifications', apiUrl, userId, sessionId] });
     },
-    [apiUrl, userId, queryClient, hasSession],
+    [apiUrl, userId, queryClient, sessionId],
   );
 
   const markRead = useMutation({
     mutationFn: (notification: UserNotificationResponse) =>
       client.readNotification(accessToken!, notification.id),
-    onSuccess: (_result, notification) => {
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: key });
-      setOpen(false);
-      navigate(notificationHref(notification, assignedWork));
     },
   });
+  // Per-call callbacks are detached when this session unmounts.
+  const openNotification = (item: UserNotificationResponse) =>
+    markRead.mutate(item, {
+      onSuccess: () => {
+        setOpen(false);
+        navigate(notificationHref(item, assignedWork));
+      },
+    });
 
   const markAll = useMutation({
     mutationFn: () => client.readAllNotifications(accessToken!),
@@ -637,11 +666,11 @@ export function NotificationBell({
                               <div
                                 role="button"
                                 tabIndex={0}
-                                onClick={() => markRead.mutate(item)}
+                                onClick={() => openNotification(item)}
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter' || e.key === ' ') {
                                     e.preventDefault();
-                                    markRead.mutate(item);
+                                    openNotification(item);
                                   }
                                 }}
                                 className={`relative flex w-full items-start gap-3 border-l-[3px] px-4 py-3 transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-teal-800 cursor-pointer ${

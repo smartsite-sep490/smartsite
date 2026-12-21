@@ -67,12 +67,13 @@ function bellTree(
   onExpired: () => void,
   ppeInboxSiteIds?: readonly string[],
   showApprovalToast = false,
+  accessToken = 'synthetic-token',
 ) {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthContext.Provider
         value={{
-          accessToken: 'synthetic-token',
+          accessToken,
           setAccessToken: vi.fn(),
           isSessionExpired: false,
           triggerSessionExpired: onExpired,
@@ -855,6 +856,39 @@ describe('durable Web notification bell', () => {
       await vi.advanceTimersByTimeAsync(10);
     });
     expect(list).toHaveBeenCalledTimes(4);
+  });
+
+  it('drops the old panel and pending navigation when credentials rotate for the same officer', async () => {
+    const list = vi.mocked(SmartSiteManagementClient.prototype.listNotifications);
+    const read = vi.mocked(SmartSiteManagementClient.prototype.readNotification);
+    let finish!: () => void;
+    read.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ id: notification.id, readAt: '2030-01-01T01:00:00Z' });
+        }),
+    );
+    const mounted = mount('officer');
+    fireEvent.click(await screen.findByRole('button', { name: /Notifications, 1/ }));
+    fireEvent.click(await screen.findByText(notification.title));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    list.mockResolvedValue({ items: [], total: 0, unreadCount: 0 });
+    mounted.rerender(bellTree('officer', vi.fn(), undefined, false, 'new-test-session'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await screen.findByRole('button', { name: 'Notifications, 0 unread' });
+    await act(async () => {
+      finish();
+    });
+    expect(screen.getByTestId('location').textContent).toBe('/');
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(
+      JSON.stringify(
+        queryClient
+          .getQueryCache()
+          .getAll()
+          .map((q) => q.queryKey),
+      ),
+    ).not.toContain('new-test-session');
   });
 
   it('removes the account notification cache when unmounted', async () => {
