@@ -62,7 +62,7 @@ export function PpeInboxBellPreview({
       </div>
       {query.isPending && (
         <p role="status" className="px-4 pb-3 text-sm text-slate-600">
-          {t('episodes.loading')}
+          {t(query.isPaused ? 'common.offline' : 'episodes.loading')}
         </p>
       )}
       {query.isError && (

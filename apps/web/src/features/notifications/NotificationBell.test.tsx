@@ -305,7 +305,7 @@ describe('durable Web notification bell', () => {
     expect(preview.mock.calls[0]?.[1]).toEqual({ limit: 3 });
   });
 
-  it.each(['open', 'focus', 'suggestion-open', 'suggestion-focus', 'suggestion-poll'])(
+  it.each(['open', 'focus', 'face-open', 'face-focus', 'face-poll', 'offline', 'face-offline'])(
     'hides withdrawn names on %s',
     async (mode) => {
       const siteId = '11111111-1111-4111-8111-111111111111';
@@ -350,7 +350,7 @@ describe('durable Web notification bell', () => {
                 zoneEntries: [],
                 source: { ...source, sha256: 'a'.repeat(64) },
                 ...(active
-                  ? mode.startsWith('suggestion')
+                  ? mode.startsWith('face')
                     ? {
                         ppeFaceSource: {
                           eventId: source.eventId,
@@ -385,7 +385,7 @@ describe('durable Web notification bell', () => {
         total: 0,
         unreadCount: 0,
       });
-      if (mode === 'suggestion-poll') {
+      if (mode === 'face-poll') {
         vi.useFakeTimers();
         let matched = false;
         vi.spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox').mockImplementation(
@@ -418,7 +418,13 @@ describe('durable Web notification bell', () => {
       const trigger = await screen.findByRole('button', { name: /notifications.*1 unread/i });
       fireEvent.click(trigger);
       await screen.findByText(/Synthetic An/);
-      if (mode.endsWith('focus')) {
+      if (mode.endsWith('offline')) {
+        act(() => onlineManager.setOnline(false));
+        expect(screen.queryByText(/Synthetic An/)).toBeNull();
+        expect(await screen.findByText('Offline')).toBeTruthy();
+        withdrawn = true;
+        await act(async () => onlineManager.setOnline(true));
+      } else if (mode.endsWith('focus')) {
         act(() => focusManager.setFocused(false));
         withdrawn = true;
         await act(async () => focusManager.setFocused(true));

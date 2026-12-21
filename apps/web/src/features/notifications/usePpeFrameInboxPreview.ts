@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { focusManager, useQuery } from '@tanstack/react-query';
+import { focusManager, onlineManager, useQuery } from '@tanstack/react-query';
 import { ApiError } from '@smartsite/api-client';
 import { useManagementClient } from '../auth/auth-session';
 
@@ -25,13 +25,19 @@ export function usePpeFrameInboxPreview({
   // the old preview before focus returns, even if a poll is still pending.
   const focused = useSyncExternalStore(focusManager.subscribe, () => focusManager.isFocused());
   const [visibilityRevision, setVisibilityRevision] = useState(0);
-  useEffect(
-    () =>
-      focusManager.subscribe((visible) => {
-        if (!visible) setVisibilityRevision((revision) => revision + 1);
-      }),
-    [],
-  );
+  useEffect(() => {
+    // A paused poll retains successful data. Drop the previous identity cache
+    // on disconnect so reconnecting must obtain fresh authorization first.
+    const retirePreview = (available: boolean) => {
+      if (!available) setVisibilityRevision((revision) => revision + 1);
+    };
+    const unsubscribeFocus = focusManager.subscribe(retirePreview);
+    const unsubscribeOnline = onlineManager.subscribe(retirePreview);
+    return () => {
+      unsubscribeFocus();
+      unsubscribeOnline();
+    };
+  }, []);
   const sites = [...new Set(siteIds.map((id) => id.toLowerCase()))].sort();
   const siteScope = sites.join(',');
   const credentialScope = useMemo(
