@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import {
@@ -398,6 +399,16 @@ test('keeps durable ingestion with the worker while diagnostic preview stays rea
   }
 });
 
+const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
+
+function runPreflight(source, file) {
+  return execFileAsync(
+    process.execPath,
+    ['scripts/smartsite-runtime.mjs', 'preflight', '--source', source, '--config', file],
+    { cwd: repositoryRoot, env: selectChildEnvironment(process.env), timeout: 15_000 },
+  );
+}
+
 test('preflight requires an explicit expected profile and never builds', () => {
   assert.equal(parseRuntimeArguments(['preflight', '--source', 'tapo']).command, 'preflight');
   assert.throws(() => parseRuntimeArguments(['preflight']), /requires --source/);
@@ -466,36 +477,26 @@ test('preflight CLI rejects redirects and missing state without starting process
         aiUrl: 'http://private.invalid',
       }),
     );
-    await assert.rejects(
-      promisify(execFile)(process.execPath, [
-        path.resolve('scripts/smartsite-runtime.mjs'),
-        'preflight',
-        '--source',
-        'tapo',
-        '--config',
-        file,
-      ]),
-      (error) => {
-        assert.equal(error.code, 1);
-        const result = JSON.parse(error.stdout);
-        assert.equal(result.infrastructureReady, false);
-        assert.deepEqual(result.blockers, [
-          'controller',
-          'source',
-          'aiApiProcess',
-          'aiSourceProcess',
-          'backend',
-          'web',
-          'aiApi',
-        ]);
-        assert.equal(error.stdout.includes(dir), false);
-        assert.equal(error.stdout.includes('private.invalid'), false);
-        return true;
-      },
-    );
+    await assert.rejects(runPreflight('tapo', file), (error) => {
+      assert.equal(error.code, 1);
+      const result = JSON.parse(error.stdout);
+      assert.equal(result.infrastructureReady, false);
+      assert.deepEqual(result.blockers, [
+        'controller',
+        'source',
+        'aiApiProcess',
+        'aiSourceProcess',
+        'backend',
+        'web',
+        'aiApi',
+      ]);
+      assert.equal(error.stdout.includes(dir), false);
+      assert.equal(error.stdout.includes('private.invalid'), false);
+      return true;
+    });
     assert.deepEqual(requests, ['/api/v1/health/ready', '/']);
   } finally {
-    server.close();
+    await new Promise((resolve) => server.close(resolve));
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -526,26 +527,16 @@ test('preflight distinguishes SmartSite from a different app serving HTTP 200 on
       JSON.stringify({ ...config, dataRoot: dir, webUrl: host, aiUrl: host, backendUrl: host }),
     );
     const verify = async (expected, prefix = ['controller', 'source']) => {
-      await assert.rejects(
-        promisify(execFile)(process.execPath, [
-          path.resolve('scripts/smartsite-runtime.mjs'),
-          'preflight',
-          '--source',
-          'mp4',
-          '--config',
-          file,
-        ]),
-        (err) => {
-          assert.equal(err.code, 1);
-          assert.deepEqual(JSON.parse(err.stdout).blockers, [
-            ...prefix,
-            'aiApiProcess',
-            'aiSourceProcess',
-            ...expected,
-          ]);
-          return true;
-        },
-      );
+      await assert.rejects(runPreflight('mp4', file), (err) => {
+        assert.equal(err.code, 1);
+        assert.deepEqual(JSON.parse(err.stdout).blockers, [
+          ...prefix,
+          'aiApiProcess',
+          'aiSourceProcess',
+          ...expected,
+        ]);
+        return true;
+      });
     };
     await verify(['backend', 'web', 'aiApi']);
     payloads.set('/', web);
@@ -563,7 +554,7 @@ test('preflight distinguishes SmartSite from a different app serving HTTP 200 on
       schemaVersion: '1',
       stage: 'running',
       source: 'mp4',
-      repositoryRoot: process.cwd(),
+      repositoryRoot: path.resolve(repositoryRoot),
       processes: {},
       endpoints: { backendUrl: host, webUrl: host, aiUrl: host },
     };
@@ -586,7 +577,7 @@ test('preflight distinguishes SmartSite from a different app serving HTTP 200 on
     );
     await verify(['aiApi'], ['controller']);
   } finally {
-    server.close();
+    await new Promise((resolve) => server.close(resolve));
     await rm(dir, { recursive: true, force: true });
   }
 });
