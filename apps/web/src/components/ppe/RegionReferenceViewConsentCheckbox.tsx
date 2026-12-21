@@ -1,3 +1,4 @@
+import type { Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import {
@@ -11,12 +12,14 @@ const CONSENT_CHECKBOX_LABEL_KEY: CameraRegionReferenceCatalogKey =
 registerCameraRegionReferenceCatalog();
 
 export interface RegionReferenceViewConsentCheckboxProps {
+  readonly inputRef?: Ref<HTMLInputElement>;
   readonly checked: boolean;
   readonly disabled: boolean;
   readonly onCheckedChange: (nextChecked: boolean) => void;
 }
 
 export function RegionReferenceViewConsentCheckbox({
+  inputRef,
   checked,
   disabled,
   onCheckedChange,
@@ -38,6 +41,7 @@ export function RegionReferenceViewConsentCheckbox({
       }`}
     >
       <input
+        ref={inputRef}
         type="checkbox"
         checked={checked}
         disabled={disabled}

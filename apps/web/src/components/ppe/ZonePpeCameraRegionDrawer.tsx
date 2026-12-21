@@ -722,6 +722,7 @@ function ZonePpeCameraRegionDrawerContent(
     currentDraftKey !== lastSavedDraft,
   );
   const reconfirmRef = useRef<HTMLDivElement>(null);
+  const consentRef = useRef<HTMLInputElement>(null);
   const reviewing = Boolean(candidateReference);
   const wasReviewing = useRef(reviewing);
   useEffect(() => {
@@ -729,7 +730,11 @@ function ZonePpeCameraRegionDrawerContent(
     wasReviewing.current = reviewing;
     if (reviewing || document.activeElement !== document.body) return;
     if (!reviewClosed && !isPostConflictReconfirmPending) return;
-    const target = reconfirmRef.current ?? serverErrorAlertRef.current ?? contextRef.current;
+    const consent = consentRef.current;
+    const target =
+      reconfirmRef.current ??
+      serverErrorAlertRef.current ??
+      (consent && !consent.disabled && !consent.checked ? consent : contextRef.current);
     target?.focus({ preventScroll: true });
     target?.scrollIntoView?.({ block: 'center' });
   }, [reviewing, isPostConflictReconfirmPending]);
@@ -1117,6 +1122,7 @@ function ZonePpeCameraRegionDrawerContent(
               </div>
             )}
             <RegionReferenceViewConsentCheckbox
+              inputRef={consentRef}
               checked={isReferenceViewConfirmed}
               disabled={isConsentDisabled}
               onCheckedChange={(nextChecked) => {

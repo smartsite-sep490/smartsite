@@ -2054,6 +2054,7 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
     rerender(
       <Harness cameraVersion={2} frozen={frozenV1} candidate={candidateV2} onAccept={onAccept} />,
     );
+    screen.getByRole('button', { name: 'Use new reference' }).focus();
     fireEvent.click(screen.getByRole('button', { name: 'Use new reference' }));
     expect(onAccept).toHaveBeenCalledWith(candidateV2);
 
@@ -2063,6 +2064,10 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
     await waitFor(() => expect(mockClient.readSavedPpePolicy).toHaveBeenCalledTimes(2));
     expect(screen.queryByTestId('polygon-server-error')).toBeNull();
     expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    const consent = within(screen.getByTestId('region-reference-view-consent')).getByRole('checkbox');
+    expect(document.activeElement).toBe(consent);
+    expect((consent as HTMLInputElement).checked).toBe(false);
 
     await confirmAndSave();
     await waitFor(() => expect(createReferenceRegion).toHaveBeenCalledTimes(2));
