@@ -607,3 +607,61 @@ describe('confirmed identity in collapsed notifications', () => {
     }
   });
 });
+
+describe('Safety expanded person identity', () => {
+  it.each([true, false])(
+    'matches the bell only for the exact observation (matching=%s)',
+    async (matching) => {
+      const entry = makeCaseEntry(EPISODE_1, ALERT_1, EVENT_1);
+      const item = makeTrackedFrameItem('tracked:confirmed-detail', [
+        {
+          ...entry,
+          confirmedIdentity: {
+            source: {
+              alertId: ALERT_1,
+              eventId: EVENT_1,
+              personObservationIndex: matching ? 0 : 2,
+              evidenceIndex: 0,
+            },
+            worker: SUGGESTED_MF05.worker,
+            verificationMethod: 'MANUAL',
+          },
+        },
+      ]);
+      const client = {
+        getTrackedEpisode: vi.fn().mockResolvedValue(makeTrackedDetail(EPISODE_1)),
+        readTrackedEpisodeMedia: vi
+          .fn()
+          .mockResolvedValue({
+            blob: new Blob(['jpeg'], { type: 'image/jpeg' }),
+            sha256: SHA_A,
+            frameSha256: SHA_A,
+            representation: 'FRAME',
+          }),
+        readSafetyEpisodeInbox: vi.fn(),
+        getTrackedFaceSuggestion: vi.fn(),
+      };
+      render(
+        <MemoryRouter>
+          <QueryClientProvider client={createCache()}>
+            <FrameInboxCards
+              client={client as never}
+              token="synthetic-token"
+              scope="detail"
+              items={[item]}
+              onRefetch={async () => undefined}
+            />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
+      fireEvent.click(screen.getByTestId('frame-triage-columns'));
+      const identity = await screen.findByTestId('frame-subject-identity-1');
+      if (matching) {
+        expect(identity.textContent).toContain('Nguyen Van Minh');
+        expect(identity.textContent).toContain('W-042');
+        expect(identity.textContent).not.toContain('Unconfirmed');
+      } else expect(identity.textContent).toBe('Identity: Unconfirmed');
+      expect(client.getTrackedFaceSuggestion).not.toHaveBeenCalled();
+    },
+  );
+});
