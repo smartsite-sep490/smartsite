@@ -88,6 +88,13 @@ function ZonePpeCameraRegionPanelContent(
   }, []);
   const hasActiveRegionPanelDraft =
     (panel.isCurrentScopeActive && drawerDraft.dirty) || zonePolicyDraft.dirty;
+  const keepDraftButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!pendingScopeSwitch || !hasActiveRegionPanelDraft) return;
+    // The picker restores focus as it closes. Move it to the safe action afterwards.
+    const frame = requestAnimationFrame(() => keepDraftButton.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [pendingScopeSwitch, hasActiveRegionPanelDraft]);
   const requestZoneChange = (zoneId: string) => {
     if (combinedSaving || zoneId === panel.selectedZoneId) return;
     if (hasActiveRegionPanelDraft) {
@@ -313,6 +320,53 @@ function ZonePpeCameraRegionPanelContent(
         }}
       />
 
+      {pendingScopeSwitch && hasActiveRegionPanelDraft && (
+        <div
+          role="alert"
+          data-testid="region-scope-discard-prompt"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950"
+        >
+          <span className="font-medium">{t('regionSetup.drawer.discardPrompt')}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={combinedSaving}
+              ref={keepDraftButton}
+              onClick={() => {
+                setPendingScopeSwitch(null);
+                document.getElementById(`select-${pendingScopeSwitch.kind}-link`)?.focus();
+              }}
+              className="rounded-lg border border-slate-300 bg-white min-h-11 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              {t('regionSetup.drawer.keepEditing')}
+            </button>
+            <button
+              type="button"
+              disabled={combinedSaving}
+              onClick={() => {
+                const target = pendingScopeSwitch;
+                setPendingScopeSwitch(null);
+                if (target.kind === 'zone') {
+                  setDrawerDraft({ dirty: false, saving: false });
+                  setZonePolicyDraft({ dirty: false, saving: false });
+                  onDraftStateChange?.({ dirty: false, saving: false });
+                  panel.handleZoneChange(target.id);
+                  return;
+                }
+                if (panel.handleCameraChange(target.id)) {
+                  setDrawerDraft({ dirty: false, saving: false });
+                  setZonePolicyDraft({ dirty: false, saving: false });
+                  onDraftStateChange?.({ dirty: false, saving: false });
+                }
+              }}
+              className="rounded-lg bg-rose-600 min-h-11 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-700 cursor-pointer"
+            >
+              {t('regionSetup.drawer.confirmDiscard')}
+            </button>
+          </div>
+        </div>
+      )}
+
       {showLinkStatus && panel.selectedZone && (
         <div
           data-testid="region-link-next"
@@ -394,49 +448,6 @@ function ZonePpeCameraRegionPanelContent(
         onDraftStateChange={handleZonePolicyDraftChange}
         onUnauthorized={props.onUnauthorized}
       />
-
-      {pendingScopeSwitch && hasActiveRegionPanelDraft && (
-        <div
-          role="alert"
-          data-testid="region-scope-discard-prompt"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950"
-        >
-          <span className="font-medium">{t('regionSetup.drawer.discardPrompt')}</span>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={combinedSaving}
-              onClick={() => setPendingScopeSwitch(null)}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              {t('regionSetup.drawer.keepEditing')}
-            </button>
-            <button
-              type="button"
-              disabled={combinedSaving}
-              onClick={() => {
-                const target = pendingScopeSwitch;
-                setPendingScopeSwitch(null);
-                if (target.kind === 'zone') {
-                  setDrawerDraft({ dirty: false, saving: false });
-                  setZonePolicyDraft({ dirty: false, saving: false });
-                  onDraftStateChange?.({ dirty: false, saving: false });
-                  panel.handleZoneChange(target.id);
-                  return;
-                }
-                if (panel.handleCameraChange(target.id)) {
-                  setDrawerDraft({ dirty: false, saving: false });
-                  setZonePolicyDraft({ dirty: false, saving: false });
-                  onDraftStateChange?.({ dirty: false, saving: false });
-                }
-              }}
-              className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
-            >
-              {t('regionSetup.drawer.confirmDiscard')}
-            </button>
-          </div>
-        </div>
-      )}
 
       <div className={panel.isCurrentScopeActive ? 'space-y-2.5' : 'space-y-3'}>
         {panel.activeMutationScopeError && (
