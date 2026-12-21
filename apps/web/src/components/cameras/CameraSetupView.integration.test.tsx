@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SmartSiteManagementClient } from '@smartsite/api-client';
 import type { CameraApplicationStatus } from '@smartsite/contracts/camera-application-status';
@@ -272,6 +272,42 @@ describe('CameraSetupView parent workspace integration', () => {
       ).toBe(true);
     },
   );
+
+  it('keeps the first Zone draft when late region navigation finishes', async () => {
+    transport.listZones.mockResolvedValue({ items: [], total: 0 });
+    let finishNavigation: ((value: null) => void) | undefined;
+    const pending = new Promise<null>((resolve) => {
+      finishNavigation = resolve;
+    });
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/camera-setup',
+          loader: ({ request }) =>
+            new URL(request.url).searchParams.get('action') === 'regions' ? pending : null,
+          hydrateFallbackElement: <></>,
+          element: <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />,
+        },
+      ],
+      { initialEntries: [`/camera-setup?siteId=${SITE_A_ID}&cameraId=${CAM_1_ID}`] },
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Edit observation regions (CAM-01)' }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Create first zone' }));
+    const input = await screen.findByLabelText(/Zone Name/);
+    fireEvent.change(input, { target: { value: 'North platform' } });
+    expect(router.state.navigation.state).toBe('loading');
+    finishNavigation?.(null);
+    await waitFor(() => expect(router.state.navigation.state).toBe('idle'));
+    expect(screen.queryByLabelText(/Zone Name/)).toBe(input);
+    expect((input as HTMLInputElement).value).toBe('North platform');
+  });
 
   it('moves focus into the inline region stage on Continue to camera even if the opener button was not focused', async () => {
     transport.listZones.mockResolvedValue({ items: [], total: 0 });
