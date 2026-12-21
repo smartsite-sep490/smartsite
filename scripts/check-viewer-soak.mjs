@@ -61,8 +61,13 @@ async function inspect(rows, start, end, budget) {
       invalid++;
       continue;
     }
-    if (seq === previousSeq) continue;
-    sessions.get(session).push({ ts: row.ts, seq });
+    const frames = sessions.get(session);
+    if (seq === previousSeq) {
+      // Repeats extend observation coverage but never count as progress.
+      frames.at(-1).observedUntil = row.ts;
+      continue;
+    }
+    frames.push({ ts: row.ts, seq, observedUntil: row.ts });
     if (previousSeq >= 0) advances++;
     maxGapMs = Math.max(maxGapMs, row.ts - lastProgress);
     lastProgress = row.ts;
@@ -93,7 +98,7 @@ async function inspect(rows, start, end, budget) {
 function keepsUp(source, peer, budget) {
   let cursor = 0;
   for (const { ts, seq } of source) {
-    if (ts + budget > peer.at(-1).ts) break;
+    if (ts + budget > peer.at(-1).observedUntil) break;
     while (cursor + 1 < peer.length && peer[cursor + 1].ts <= ts + budget) cursor++;
     if (peer[cursor].seq < seq) return false;
   }

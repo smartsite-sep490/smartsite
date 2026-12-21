@@ -108,3 +108,16 @@ test('CLI rejects ambiguous local dates before opening viewer logs', async () =>
   for (const invalid of ['2026-12-19T16:00:00', '2026-02-30T16:00:00Z', '2026-12-19'])
     assert.throws(() => parseUtc(invalid));
 });
+
+test('a repeated peer frame at the catch-up deadline proves the viewer is still behind', async () => {
+  const slow = [...samples.slice(0, 12), { ...row(12), ts: end - hour / 2 }];
+  const fast = slow.map((r) => (r.session === 'second' ? { ...r, seq: Number(r.seq) + 10 } : r));
+  const held = [...slow, row(12)];
+  for (const report of [await check(held, fast), await check(fast, held)]) {
+    assert.equal(report.manager.ok, true);
+    assert.equal(report.safety.ok, true);
+    assert.equal(report.ok, false);
+  }
+  const caughtUp = [...slow, { ...row(12), seq: 10 }];
+  assert.equal((await check(caughtUp, fast)).ok, true);
+});
