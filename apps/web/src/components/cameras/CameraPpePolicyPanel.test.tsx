@@ -1799,4 +1799,142 @@ describe('CameraPpePolicyPanel save error focus and keyboard accessibility', () 
       else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
     }
   });
+
+  it('withholds stale Retry save while PPE policy refresh has failed (503) and restores idempotent Retry save once reload succeeds', async () => {
+    await i18n.changeLanguage('en');
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const savedCameraPolicy = {
+      cameraId: FOCUS_CAMERA_ID,
+      regionId: null,
+      configurationVersion: 4,
+      savedRevision: 4,
+      policy: { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+    };
+
+    let policyReadMode: 'ok' | '503' | 'deferred' = 'ok';
+    let regionsReadMode: 'ok' | '503' = 'ok';
+    const deferredPolicyRead: { resolve: (() => void) | null } = { resolve: null };
+
+    const finishRead = () => {
+      const complete = deferredPolicyRead.resolve;
+      if (!complete) throw new Error('No pending policy refresh');
+      deferredPolicyRead.resolve = null;
+      complete();
+    };
+    const readSavedPpePolicy = vi.fn(async () => {
+      if (policyReadMode === '503') {
+        throw new ApiError('http', 'Policy read unavailable', 503);
+      }
+      if (policyReadMode === 'deferred') {
+        return await new Promise<typeof savedCameraPolicy>((resolve) => {
+          deferredPolicyRead.resolve = () => resolve(savedCameraPolicy);
+        });
+      }
+      return savedCameraPolicy;
+    });
+    const listRegions = vi.fn(async () => {
+      if (regionsReadMode === '503') {
+        throw new ApiError('http', 'Regions read unavailable', 503);
+      }
+      return { items: [], total: 0 };
+    });
+    const updateCameraPpePolicy = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('http', 'Save temporarily unavailable', 503))
+      .mockImplementationOnce(async (_token, _site, _camera, command) => ({
+        cameraId: FOCUS_CAMERA_ID,
+        commandId: command.commandId,
+        configurationVersion: 5,
+        viewRevision: 1,
+        bundleSha256: 'e'.repeat(64),
+        replayed: false,
+      }));
+
+    const setupKey = ['save-error-withhold-retry-on-refresh-failure'];
+    const panel = (token: string) => (
+      <QueryClientProvider client={queryClient}>
+        <CameraPpePolicyPanel
+          cameraId={FOCUS_CAMERA_ID}
+          canWrite
+          defaultOpen
+          context={{
+            client: {
+              readSavedPpePolicy,
+              listRegions,
+              initializePpePolicy: vi.fn(),
+              updateCameraPpePolicy,
+              updateRegionPpePolicy: vi.fn(),
+              activateRegionWithPpePolicy: vi.fn(),
+            },
+            token,
+            siteId: FOCUS_SITE_ID,
+            setupKey,
+            onUnauthorized: vi.fn(),
+          }}
+        />
+      </QueryClientProvider>
+    );
+
+    const view = render(panel('test-token'));
+    // 1) Edit PPE policy and hit a transient 503 save failure -> in-alert Retry save is available
+    const vest = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Safety vest' });
+    fireEvent.click(vest);
+    expect(vest.checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Save PPE policy' }));
+    await screen.findByTestId('camera-ppe-save-error-retry');
+
+    view.rerender(panel('renewed-token'));
+    // Cached data may be stale while the new read is in flight.
+    policyReadMode = 'deferred';
+    const refresh = queryClient.invalidateQueries({ queryKey: setupKey });
+    await waitFor(() => expect(deferredPolicyRead.resolve).not.toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('camera-ppe-save-error-retry')).toBeNull());
+    policyReadMode = 'ok';
+    finishRead();
+    await refresh;
+
+    await screen.findByTestId('camera-ppe-save-error-retry');
+
+    // 2) Policy refresh fails with 503 -> load error preserves draft and MUST withhold stale Retry save
+    policyReadMode = '503';
+    await queryClient.invalidateQueries({ queryKey: setupKey });
+    await screen.findByText(/Your unsaved PPE changes are still kept/i);
+    expect(screen.queryByTestId('camera-ppe-save-error-retry')).toBeNull();
+    expect(screen.getByTestId('camera-ppe-save-error')).toBeTruthy();
+
+    // While reloading policies (in flight), Retry save must stay withheld
+    policyReadMode = 'deferred';
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(deferredPolicyRead.resolve).not.toBeNull());
+    expect(screen.queryByTestId('camera-ppe-save-error-retry')).toBeNull();
+
+    // 3) Policy reload succeeds -> editor, preserved draft, and Retry save return
+    policyReadMode = 'ok';
+    finishRead();
+    const restoredRetrySave = await screen.findByTestId('camera-ppe-save-error-retry');
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Safety vest' }).checked).toBe(
+      true,
+    );
+
+    // 4) Regions refresh failing with 503 must also withhold stale Retry save until recovered
+    regionsReadMode = '503';
+    await queryClient.invalidateQueries({ queryKey: setupKey });
+    await screen.findByText(/Your unsaved PPE changes are still kept/i);
+    expect(screen.queryByTestId('camera-ppe-save-error-retry')).toBeNull();
+
+    regionsReadMode = 'ok';
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    const finalRetrySave = await screen.findByTestId('camera-ppe-save-error-retry');
+    expect(finalRetrySave).toBeTruthy();
+
+    // 5) Retrying save after reload replays the exact original idempotent commandId and succeeds
+    fireEvent.click(finalRetrySave);
+    await waitFor(() => expect(updateCameraPpePolicy).toHaveBeenCalledTimes(2));
+    expect(updateCameraPpePolicy.mock.calls[1]?.[0]).toBe('renewed-token');
+    expect(updateCameraPpePolicy.mock.calls[1]?.[3]).toEqual(
+      updateCameraPpePolicy.mock.calls[0]?.[3],
+    );
+    await waitFor(() => expect(screen.queryByTestId('camera-ppe-save-error')).toBeNull());
+    expect(restoredRetrySave).toBeTruthy();
+  });
 });

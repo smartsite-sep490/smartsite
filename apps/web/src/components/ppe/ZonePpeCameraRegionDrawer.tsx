@@ -638,16 +638,6 @@ function ZonePpeCameraRegionDrawerContent(
 
   const { width, height, imageDataUrl } = frozenReference.frame;
   const hasPolicyDraft = Boolean(!editingRegion && usesV2 && policyDraft.mode !== '');
-  const isDirty =
-    (currentDraftKey !== JSON.stringify(initialPoints) && currentDraftKey !== lastSavedDraft) ||
-    hasPolicyDraft;
-  useEffect(() => {
-    onDraftStateChangeRef.current = onDraftStateChange;
-    onDraftStateChange?.({
-      dirty: isDirty,
-      saving: createRegionMutation.isPending || checkingSave,
-    });
-  }, [isDirty, createRegionMutation.isPending, checkingSave, onDraftStateChange]);
   const canvasFrame = useMemo(
     () => ({ width, height, imageDataUrl }),
     [height, imageDataUrl, width],
@@ -720,6 +710,7 @@ function ZonePpeCameraRegionDrawerContent(
   );
   const isPostConflictReconfirmPending = Boolean(
     editingRegion &&
+    isReferenceScopeValid &&
     postConflictAcceptedRefIdentity &&
     postConflictAcceptedRefIdentity === getConfigurationReferenceIdentity(frozenReference) &&
     !candidateReference &&
@@ -730,6 +721,27 @@ function ZonePpeCameraRegionDrawerContent(
     draftPoints.length > 0 &&
     currentDraftKey !== lastSavedDraft,
   );
+  // A revalidation may only change consent, with no polygon edit. Keep
+  // unresolved saves, but an expired replacement is not a pending edit.
+  const hasPendingRevalidationOrError = Boolean(
+    currentDraftKey !== lastSavedDraft &&
+    isReferenceScopeValid &&
+    draftPoints.length > 0 &&
+    (isBlockedByUncertainSave ||
+      isBlockedByConflictReload ||
+      (editingRegion && (isReferenceViewConfirmed || isPostConflictReconfirmPending))),
+  );
+  const isDirty =
+    (currentDraftKey !== JSON.stringify(initialPoints) && currentDraftKey !== lastSavedDraft) ||
+    hasPolicyDraft ||
+    hasPendingRevalidationOrError;
+  useEffect(() => {
+    onDraftStateChangeRef.current = onDraftStateChange;
+    onDraftStateChange?.({
+      dirty: isDirty,
+      saving: createRegionMutation.isPending || checkingSave,
+    });
+  }, [isDirty, createRegionMutation.isPending, checkingSave, onDraftStateChange]);
   const reloadReferenceButtonLabel =
     serverConflict?.kind !== 'REFERENCE_INVALID' &&
     targetCameraVersion > frozenReference.configurationVersion

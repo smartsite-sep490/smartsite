@@ -944,13 +944,17 @@ function PolicyEditor({
     policy: row.id === regionId ? policy : regionQueryById.get(row.id)?.data?.policy,
   }));
 
-  const submit = ({
-    commandId,
-    expectedConfigurationVersion,
-  }: {
-    commandId: string;
-    expectedConfigurationVersion: number;
-  }) => {
+  const submit = (
+    currentToken: string,
+    {
+      commandId,
+      expectedConfigurationVersion,
+    }: {
+      commandId: string;
+      expectedConfigurationVersion: number;
+    },
+  ) => {
+    const requestArgs = [currentToken, siteId, cameraId] as const;
     if (!saved || !policy) throw new Error('Invalid policy');
     const input = { commandId, expectedConfigurationVersion, policy };
     if (expanded && ((initial && needsMask) || upgrading)) {
@@ -960,7 +964,7 @@ function PolicyEditor({
       const retained = initial ? choices : upgradeBindings;
       if (!cameraPolicy || retained.some((choice) => !choice.policy))
         throw new Error('PPE policies are unavailable');
-      return client.initializePpePolicyV21!(...args, {
+      return client.initializePpePolicyV21!(...requestArgs, {
         commandId,
         expectedConfigurationVersion,
         policy: cameraPolicy,
@@ -972,25 +976,25 @@ function PolicyEditor({
     if (camera.data?.expanded) {
       if (regionId)
         return selected?.isActive
-          ? client.updateRegionPpePolicyV21!(...args, regionId, input)
-          : client.activateRegionWithPpePolicyV21!(...args, regionId, input);
+          ? client.updateRegionPpePolicyV21!(...requestArgs, regionId, input)
+          : client.activateRegionWithPpePolicyV21!(...requestArgs, regionId, input);
       if (policy.mode === 'INHERIT') throw new Error('Invalid camera policy');
-      return client.updateCameraPpePolicyV21!(...args, { ...input, policy });
+      return client.updateCameraPpePolicyV21!(...requestArgs, { ...input, policy });
     }
     const legacyPolicy = parseLegacyRegionPolicy(policy);
     if (!legacyPolicy) throw new Error('Invalid legacy policy');
     const legacyInput = { ...input, policy: legacyPolicy };
     if (regionId) {
       return selected?.isActive
-        ? client.updateRegionPpePolicy(...args, regionId, legacyInput)
-        : client.activateRegionWithPpePolicy(...args, regionId, legacyInput);
+        ? client.updateRegionPpePolicy(...requestArgs, regionId, legacyInput)
+        : client.activateRegionWithPpePolicy(...requestArgs, regionId, legacyInput);
     }
     if (policy.mode === 'INHERIT') throw new Error('Invalid camera policy');
     const legacyCameraPolicy = parseLegacyCameraPolicy(policy);
     if (!legacyCameraPolicy) throw new Error('Invalid camera policy');
     const cameraInput = { ...input, policy: legacyCameraPolicy };
     return initial
-      ? client.initializePpePolicy(...args, {
+      ? client.initializePpePolicy(...requestArgs, {
           ...cameraInput,
           regionPolicies: choices.flatMap((choice) =>
             choice.policy && parseLegacyRegionPolicy(choice.policy)
@@ -998,7 +1002,7 @@ function PolicyEditor({
               : [],
           ),
         })
-      : client.updateCameraPpePolicy(...args, cameraInput);
+      : client.updateCameraPpePolicy(...requestArgs, cameraInput);
   };
 
   const submittedModeRef = useRef<{ initial: boolean; regionId: string; scope: string }>({
@@ -1006,10 +1010,12 @@ function PolicyEditor({
     regionId: '',
     scope: currentZoneScope,
   });
+  // A retry keeps the exact command and endpoint, but authenticates with the active token.
+  type SaveAttempt = (currentToken: string) => ReturnType<typeof submit>;
   const mutation = useMutation({
-    mutationFn: async (send: () => ReturnType<typeof submit>) => {
+    mutationFn: async (send: SaveAttempt) => {
       try {
-        return await send();
+        return await send(token);
       } finally {
         submittingRef.current = false;
       }
@@ -1065,7 +1071,7 @@ function PolicyEditor({
     },
   });
 
-  const [attempt, setAttempt] = useState<() => ReturnType<typeof submit>>();
+  const [attempt, setAttempt] = useState<SaveAttempt>();
   // F1: If the selected region disappeared after a reload/404 retry, exit the deleted scope cleanly.
   const isDeletedSelectedRegion = Boolean(
     !isScopeDenied && regionId !== '' && regions.isSuccess && !regions.isFetching && !selected,
@@ -1159,7 +1165,7 @@ function PolicyEditor({
     (camera.isError || regions.isError || Boolean(regionId && selectedRegionQuery?.isError));
   const isRetryingPolicies =
     camera.isFetching || regions.isFetching || Boolean(regionId && selectedRegionQuery?.isFetching);
-  const ready = Boolean(activeDenialStatus === null && saved && regions.data);
+  const ready = Boolean(activeDenialStatus === null && camera.data && saved && regions.data);
 
   const cameraPolicyParsed = parseSavedCameraPolicy(camera.data);
   const zonesById = zones.data;
@@ -1378,6 +1384,9 @@ function PolicyEditor({
   const canSubmitSave = Boolean(
     canWrite &&
     !saveDisabled &&
+    ready &&
+    !failed &&
+    !isRetryingPolicies &&
     saved &&
     !needsReview &&
     !mutation.isPending &&
@@ -1397,7 +1406,7 @@ function PolicyEditor({
       commandId: crypto.randomUUID(),
       expectedConfigurationVersion: saved.configurationVersion,
     };
-    const send = attempt ?? (() => submit(payload));
+    const send: SaveAttempt = attempt ?? ((currentToken) => submit(currentToken, payload));
     setAttempt(() => send);
     mutation.mutate(send);
   };

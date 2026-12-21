@@ -909,7 +909,8 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
     expect(screen.getByText('Points: 3 / 32')).toBeTruthy();
   });
 
-  it('clearly shows retained edit draft and reconfirmation requirement after accepting a fresh reference following 409 (EN/VI)', async () => {
+  function renderEditConflict() {
+    const onDraftStateChange = vi.fn();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const updateReferencePolygon = vi
       .fn()
@@ -953,6 +954,7 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
             candidateReference={candidateRef}
             editingRegion={editingRegion}
             lastSavedDraft={null}
+            onDraftStateChange={onDraftStateChange}
             onRequestFreshReference={() => {
               setCamera(makeCamera(3));
               setCandidateRef(freshRef);
@@ -976,8 +978,36 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
       );
     }
 
-    render(<EditConflictHarness />);
+    const view = render(<EditConflictHarness />);
+    return {
+      updateReferencePolygon,
+      freshRef,
+      onDraftStateChange,
+      rerender: () => view.rerender(<EditConflictHarness />),
+    };
+  }
 
+  it('releases an unchanged polygon after the replacement reference expires', async () => {
+    const { freshRef, onDraftStateChange, rerender } = renderEditConflict();
+    await confirmAndSave();
+    fireEvent.click(await screen.findByTestId('polygon-conflict-reload-reference'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Use new reference' }));
+    expect(screen.getByTestId('polygon-post-conflict-reconfirm-notice')).toBeTruthy();
+    expect(onDraftStateChange).toHaveBeenLastCalledWith({ dirty: true, saving: false });
+    const clock = vi
+      .spyOn(Date, 'now')
+      .mockReturnValue(Date.parse(freshRef.referenceExpiresAt) + 1000);
+    try {
+      rerender();
+      expect(screen.queryByTestId('polygon-post-conflict-reconfirm-notice')).toBeNull();
+      expect(onDraftStateChange).toHaveBeenLastCalledWith({ dirty: false, saving: false });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('clearly shows retained edit draft and reconfirmation requirement after accepting a fresh reference following 409 (EN/VI)', async () => {
+    const { updateReferencePolygon, freshRef } = renderEditConflict();
     // Add a 4th point so the edited draft differs from initialPoints
     fireEvent.change(screen.getByLabelText('Point X (0–1)'), { target: { value: '0.1' } });
     fireEvent.change(screen.getByLabelText('Point Y (0–1)'), { target: { value: '0.5' } });
