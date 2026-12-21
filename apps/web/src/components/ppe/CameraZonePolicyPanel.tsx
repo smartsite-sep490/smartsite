@@ -64,6 +64,8 @@ const en = {
   'cameraZonePolicy.reviewAssignment': 'Review assignments',
   'cameraZonePolicy.requestAssignment': 'Request site assignment',
   'cameraZonePolicy.noAccess': 'No active permission',
+  'cameraZonePolicy.expiredWorker':
+    'Individual access expired on {{date}}. Ask the contractor representative to renew it for this zone.',
   'cameraZonePolicy.noContractor': 'No contractor assigned. Check the worker profile first.',
   'cameraZonePolicy.noParticipation': 'Check contractor participation at this Site first.',
   'cameraZonePolicy.noParticipationManager':
@@ -176,6 +178,8 @@ const vi: Record<keyof typeof en, string> = {
   'cameraZonePolicy.reviewAssignment': 'Xem xét phân công',
   'cameraZonePolicy.requestAssignment': 'Đề nghị phân công',
   'cameraZonePolicy.noAccess': 'Chưa có quyền còn hiệu lực',
+  'cameraZonePolicy.expiredWorker':
+    'Quyền của công nhân đã hết hạn lúc {{date}}. Liên hệ đại diện nhà thầu để cấp lại quyền cho khu vực này.',
   'cameraZonePolicy.noContractor': 'Chưa gắn nhà thầu. Hãy kiểm tra hồ sơ công nhân trước.',
   'cameraZonePolicy.noParticipation': 'Hãy kiểm tra nhà thầu có tham gia công trường này không.',
   'cameraZonePolicy.noParticipationManager':
@@ -346,7 +350,7 @@ export function CameraZonePolicyPanel({
   onDraftStateChange?: (state: { dirty: boolean; saving: boolean }) => void;
   onUnauthorized?: () => void;
 }) {
-  const { t } = useTranslation(SAFETY_NAMESPACE);
+  const { t, i18n } = useTranslation(SAFETY_NAMESPACE);
   const cache = useQueryClient();
   const grantedListId = useId();
   const targetId = useId();
@@ -559,6 +563,27 @@ export function CameraZonePolicyPanel({
       ).hasActiveConfiguredPermission;
     }),
   );
+  // Use the same scoped chain as the access check, immediately before expiry.
+  // A revoked grant or another Zone must not be described as renewable here.
+  const expiredAt =
+    selected &&
+    scoped &&
+    readiness &&
+    !readiness.hasActiveConfiguredPermission &&
+    !hasFutureIndividual
+      ? scoped.workerPermissions.reduce((latest, wp) => {
+          if (wp.revokedAt !== null || !selectedAssignments.has(wp.workerAssignmentId))
+            return latest;
+          const end = Date.parse(wp.validUntil);
+          if (!Number.isFinite(end) || end > nowMs || end <= latest) return latest;
+          const wasActive = evaluateWorkerZoneAccessReadiness(
+            { ...scoped, workerPermissions: [wp] },
+            selected.id,
+            new Date(end - 1),
+          ).hasActiveConfiguredPermission;
+          return wasActive ? end : latest;
+        }, 0)
+      : 0;
   const granted =
     scoped?.workers.filter(
       (w) => evaluateWorkerZoneAccessReadiness(scoped, w.id, now).hasActiveConfiguredPermission,
@@ -969,6 +994,16 @@ export function CameraZonePolicyPanel({
                 className="space-y-0.5 text-xs leading-relaxed text-slate-600"
               >
                 <p>{t('cameraZonePolicy.faceEnrolledFact')}</p>
+                {expiredAt > 0 && (
+                  <p className="font-semibold text-amber-800">
+                    {t('cameraZonePolicy.expiredWorker', {
+                      date: new Intl.DateTimeFormat(i18n.language, {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      }).format(expiredAt),
+                    })}
+                  </p>
+                )}
                 {readiness.hasActiveConfiguredPermission && (
                   <p>{t('cameraZonePolicy.serverAccessActiveFact')}</p>
                 )}

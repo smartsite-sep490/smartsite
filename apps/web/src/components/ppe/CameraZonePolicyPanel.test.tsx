@@ -211,6 +211,7 @@ function mockPermission(
   zoneId: string,
   revokedAt: string | null,
   scheduled?: { workerStart: string; contractorRevoked: string },
+  workerEnd?: string,
 ) {
   const dates = { validFrom: '2020-01-01T00:00:00Z', validUntil: '2099-01-01T00:00:00Z' };
   vi.mocked(client.accessSetup).mockResolvedValueOnce({
@@ -252,6 +253,7 @@ function mockPermission(
         revokedAt,
         ...dates,
         validFrom: scheduled?.workerStart ?? dates.validFrom,
+        validUntil: workerEnd ?? dates.validUntil,
       },
     ],
   });
@@ -2334,3 +2336,19 @@ it('keeps the selected worker picker full-width below sm breakpoint so names do 
   expect(classes).toContain('sm:grid-cols-[minmax(0,1fr)_auto]');
   expect(classes).not.toContain('grid-cols-[minmax(0,1fr)_auto]');
 });
+
+it.each([
+  ['zone-a', null, true],
+  ['zone-b', null, false],
+  ['zone-a', '2020-12-01T00:00:00Z', false],
+] as const)(
+  'reports only expired individual access for this zone and worker (%s, %s)',
+  async (zoneId, revokedAt, expired) => {
+    mockPermission(zoneId, revokedAt, undefined, '2021-01-01T00:00:00Z');
+    mount({ ...zone, restrictionPolicy: 'AUTHORIZATION_REQUIRED' });
+    await userEvent.setup().selectOptions(await screen.findByRole('combobox'), 'w');
+    const status = screen.getByRole('status').textContent;
+    expect(status).toContain('No active permission');
+    expect(status?.includes('Individual access expired')).toBe(expired);
+  },
+);
