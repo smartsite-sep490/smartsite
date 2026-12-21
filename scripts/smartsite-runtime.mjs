@@ -15,6 +15,7 @@ import {
   runtimePreflight,
   decideStart,
   loadRuntimeConfig,
+  runtimeReadError,
   parseCredentialDocument,
   parseRuntimeArguments,
   processIdentityMatches,
@@ -44,7 +45,7 @@ async function readJson(filePath, label) {
   try {
     document = JSON.parse(await readFile(filePath, 'utf8'));
   } catch (error) {
-    throw new Error(`cannot read ${label}: ${error.message}`, { cause: error });
+    throw runtimeReadError(label, error);
   }
   if (!document || typeof document !== 'object' || Array.isArray(document)) {
     throw new Error(`${label} must contain a JSON object`);
@@ -127,7 +128,11 @@ async function inspectProcessIdentity(pid) {
 }
 
 async function trackedProcessIsAlive(processState) {
-  if (!processState || !isProcessAlive(processState.pid)) {
+  if (
+    !Number.isSafeInteger(processState?.pid) ||
+    processState.pid <= 0 ||
+    !isProcessAlive(processState.pid)
+  ) {
     return false;
   }
   return processIdentityMatches(
@@ -545,20 +550,26 @@ async function status(config, localOnly = false) {
       return { reachable: false };
     }
   };
+  // A replay can end while HTTP checks are pending. Inspect the processes last
+  // and reject a controller that stopped or replaced the source mid-check.
+  const [backend, web, aiApi] = await Promise.all([
+    probe('backend', `${endpoints.backendUrl}/api/v1/health/ready`),
+    probe('web', endpoints.webUrl),
+    probe('aiApi', `${endpoints.aiUrl}/health/ready`),
+  ]);
   const processStatus = {};
   for (const [name, value] of Object.entries(state?.processes ?? {})) {
-    processStatus[name] = { pid: value.pid, running: await trackedProcessIsAlive(value) };
+    processStatus[name] = { pid: value?.pid, running: await trackedProcessIsAlive(value) };
   }
+  const changed =
+    localOnly &&
+    (!sameController || JSON.stringify(state) !== JSON.stringify(await readState(paths.statePath)));
   return {
     status: state ? 'known' : 'not-started-by-controller',
-    stage: localOnly && !sameController ? 'unmatched' : state?.stage,
+    stage: changed ? 'unmatched' : state?.stage,
     source: state?.source,
     processes: processStatus,
-    health: {
-      backend: await probe('backend', `${endpoints.backendUrl}/api/v1/health/ready`),
-      web: await probe('web', endpoints.webUrl),
-      aiApi: await probe('aiApi', `${endpoints.aiUrl}/health/ready`),
-    },
+    health: { backend, web, aiApi },
     note: 'Verify fresh frames and matching analysis through the Backend preview for the selected camera.',
     statePath: paths.statePath,
   };

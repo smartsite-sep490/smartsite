@@ -422,11 +422,11 @@ test('preflight requires an explicit expected profile and never builds', () => {
 test('preflight refuses stale process state even when every port answers', async () => {
   const { runtimePreflight } = await import('./smartsite-runtime-lib.mjs');
   const healthy = { reachable: true };
-  const live = { running: true };
+  const live = { pid: 123, running: true };
   const snapshot = {
     stage: 'running',
     source: 'tapo',
-    processes: { aiApi: live, aiSource: live },
+    processes: { aiApi: live, aiSource: { ...live, pid: 124 } },
     health: { backend: healthy, web: healthy, aiApi: healthy },
   };
   assert.deepEqual(runtimePreflight(snapshot, 'tapo'), { infrastructureReady: true, blockers: [] });
@@ -449,6 +449,13 @@ test('preflight refuses stale process state even when every port answers', async
     ).infrastructureReady,
     false,
   );
+  for (const pid of [live.pid, 0, -1, 1.2, '124', undefined]) {
+    const state = { ...snapshot, processes: { aiApi: live, aiSource: { running: true, pid } } };
+    assert.deepEqual(runtimePreflight(state, 'tapo'), {
+      infrastructureReady: false,
+      blockers: ['aiSourceProcess'],
+    });
+  }
   assert.equal(runtimePreflight({ ...snapshot, health: {} }, 'tapo').infrastructureReady, false);
 });
 
@@ -494,7 +501,22 @@ test('preflight CLI rejects redirects and missing state without starting process
       assert.equal(error.stdout.includes('private.invalid'), false);
       return true;
     });
-    assert.deepEqual(requests, ['/api/v1/health/ready', '/']);
+    assert.deepEqual(requests.sort(), ['/', '/api/v1/health/ready']);
+    const assertSafeError = async (label) => {
+      await assert.rejects(runPreflight('mp4', file), (error) => {
+        assert.match(error.stderr, new RegExp(label));
+        assert.equal(error.stderr.includes(dir), false);
+        assert.equal(error.stderr.includes('PRIVATE_DATA'), false);
+        return true;
+      });
+    };
+    await mkdir(path.join(dir, 'control'));
+    await writeFile(path.join(dir, 'control', 'state.json'), 'PRIVATE_DATA invalid');
+    await assertSafeError('runtime state');
+    await writeFile(file, 'PRIVATE_DATA invalid');
+    await assertSafeError('runtime config');
+    await rm(file);
+    await assertSafeError('runtime config');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await rm(dir, { recursive: true, force: true });
@@ -507,7 +529,9 @@ test('preflight distinguishes SmartSite from a different app serving HTTP 200 on
   const backend = { status: 'ok', service: 'smartsite-backend', database: 'up' };
   const ai = { status: 'ready', service: 'smartsite-ai', scope: 'api', inference_ready: false };
   const payloads = new Map();
-  const server = createServer((req, res) => {
+  let onReady;
+  const server = createServer(async (req, res) => {
+    if (req.url === '/health/ready') await onReady?.();
     const body = payloads.get(req.url) ?? '<html>login</html>';
     res.setHeader(
       'Content-Type',
@@ -562,6 +586,9 @@ test('preflight distinguishes SmartSite from a different app serving HTTP 200 on
       writeFile(path.join(dir, 'control', 'state.json'), JSON.stringify(value));
     await saveState(state);
     await verify([], []);
+    onReady = () => saveState({ ...state, stage: 'stopping' });
+    await verify([], ['controller']);
+    onReady = undefined;
     await saveState({ ...state, repositoryRoot: dir });
     await verify([], ['controller']);
     await saveState(state);

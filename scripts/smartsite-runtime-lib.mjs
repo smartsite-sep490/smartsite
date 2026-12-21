@@ -398,12 +398,23 @@ function validateRuntimeConfig(config) {
   return config;
 }
 
+export function runtimeReadError(label, error) {
+  // JSON.parse can echo the offending input and filesystem errors contain full paths.
+  const reason =
+    error instanceof SyntaxError
+      ? 'invalid JSON'
+      : error.code === 'ENOENT'
+        ? 'file not found'
+        : 'file inaccessible';
+  return new Error(`cannot read ${label}: ${reason}`, { cause: error });
+}
+
 export async function loadRuntimeConfig(configPath) {
   let parsed;
   try {
     parsed = JSON.parse(await readFile(configPath, 'utf8'));
   } catch (error) {
-    throw new Error(`cannot read runtime config: ${error.message}`, { cause: error });
+    throw runtimeReadError('runtime config', error);
   }
   return validateRuntimeConfig(parsed);
 }
@@ -413,7 +424,15 @@ export function runtimePreflight(snapshot, source) {
   if (snapshot.stage !== 'running') blockers.push('controller');
   if (!SOURCES.has(source) || snapshot.source !== source) blockers.push('source');
   for (const name of ['aiApi', 'aiSource']) {
-    if (snapshot.processes[name]?.running !== true) blockers.push(name + 'Process');
+    const current = snapshot.processes?.[name];
+    if (
+      current?.running !== true ||
+      !Number.isSafeInteger(current.pid) ||
+      current.pid <= 0 ||
+      (name === 'aiSource' && current.pid === snapshot.processes.aiApi?.pid)
+    ) {
+      blockers.push(name + 'Process');
+    }
   }
   for (const name of ['backend', 'web', 'aiApi']) {
     if (snapshot.health[name]?.reachable !== true) blockers.push(name);

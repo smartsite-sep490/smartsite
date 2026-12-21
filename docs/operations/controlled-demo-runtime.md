@@ -85,7 +85,7 @@ Use `mp4` for a recorded rehearsal or `laptop` for the webcam. A nonzero exit bl
 | `aiApiProcess`, `aiSourceProcess` | Verify the recorded processes still match. Replay may have reached EOF.                   |
 | `backend`, `web`, `aiApi`         | Inspect local readiness. Redirects and non-loopback endpoints fail this check.            |
 
-A successful HTTP code alone does not pass. The check expects the SmartSite Web shell, Backend readiness with the database up, and AI API readiness. It rejects response bodies larger than 64 KiB. The AI API can be ready while inference is unavailable.
+A successful HTTP code alone does not pass. The check expects the SmartSite Web shell, Backend readiness with the database up, and AI API readiness. It rejects response bodies larger than 64 KiB. The AI API can be ready while inference is unavailable. The check probes all three endpoints in parallel, then verifies distinct API and source processes. If the controller state changes during probing, wait for the restart to finish and rerun preflight.
 
 Exit zero verifies infrastructure only. Before showing a live feed, record the revision, source, Site and time window and check the following with local test accounts.
 
