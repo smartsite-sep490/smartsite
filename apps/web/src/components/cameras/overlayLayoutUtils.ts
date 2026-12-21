@@ -1122,6 +1122,18 @@ function placeLabels<T extends OverlayDetection>(
           // A confirmed warning can fit between two rows when a half-row
           // stem is too long. Still check the full path and badge clearance.
           if (near && !exact && det.alertState === 'CONFIRMED') rowsToTry.push(0.25);
+          // On a narrow person the ID may be wider than both shoulders.
+          // Spend a final quarter row only for a confirmed badge that
+          // otherwise disappears. The full leader must still be clear.
+          if (
+            !direct &&
+            dense &&
+            det.alertState === 'CONFIRMED' &&
+            !retainFull &&
+            boxPx.width < Math.min(badgeWShort, badgeWFull)
+          ) {
+            rowsToTry.push(2.25);
+          }
           for (const rows of rowsToTry) {
             const length = rows * (badgeHeight + margin) + margin;
             const end = edge + direction * length;

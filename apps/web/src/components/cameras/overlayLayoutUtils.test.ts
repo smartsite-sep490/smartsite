@@ -2264,3 +2264,34 @@ it('preserves visible warnings when the largest jump cannot be fixed by moving i
     ).toBeLessThan(4);
   }
 });
+
+it('keeps a narrow confirmed track linked in a crowded thumbnail when two rows are blocked', () => {
+  const people = [
+    [23, 8],
+    [22, 7],
+    [4, 9],
+    [1, 12],
+    [15, 2],
+  ] as const;
+  const labels = computeOverlayLabels(
+    people.map(([x, y], i) =>
+      createMockDetection({
+        trackId: i + 1,
+        boundingBox: { x1: x / 32, x2: (x + 2) / 32, y1: y / 18, y2: (y + 4) / 18 },
+        alertState: i < 4 ? 'CONFIRMED' : 'COMPLIANT',
+        ppeStatus: { HARD_HAT: i < 4 ? 'MISSING' : 'PRESENT', SAFETY_VEST: 'PRESENT' },
+        confirmedMissingItems: i < 4 ? ['HARD_HAT'] : [],
+      }),
+    ),
+    'ppe',
+    { canvasWidth: 160, canvasHeight: 180, measureTextWidth: (text) => text.length * 6 },
+  );
+  const target = labels[3]!;
+  expect(target.badge?.text).toBe('#4');
+  expect(target.badge?.leader?.bottom).toBe(target.boxPx.top);
+  for (const other of labels) {
+    expect(doRectanglesIntersect(target.badge!.rect, other.boxPx)).toBe(false);
+    if (other !== target)
+      expect(doRectanglesIntersect(target.badge!.rect, other.badge!.rect)).toBe(false);
+  }
+});
