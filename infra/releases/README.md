@@ -10,6 +10,18 @@ copying the exact manifest and source bytes into `/app/reviewed-manifest.json` a
 `/app/reviewed-source`. A missing, changed, synthetic or incomplete artifact fails
 the build. The runtime's checks stay enabled.
 
+## M6 PPE Face inbox proposal (PR #529)
+
+Source `72b9e7a543d94459f21c6c38ede3ef5112721044` limits automatic PPE names to
+the original subject and labels them as suggestions. The five source inventory
+changes include the generated contract JS. Three Backend runtime files change.
+The body of `SafetyEpisodeInboxService.read` matches main byte for byte. No new
+authority writer, schema, permission or manual resolution is introduced.
+
+Windows packaging passed locally. Linux reproduction, independent human review
+and epoch activation are pending. Keep the previous paired image and manifest
+for rollback. Do not activate this candidate without the canonical transition.
+
 ## Enrollment URL and MF06 identity configuration replacement proposal
 
 PR #486 proposes immutable source
