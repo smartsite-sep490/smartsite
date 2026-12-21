@@ -77,6 +77,7 @@ export function NotificationBell({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [identityRevision, setIdentityRevision] = useState(0);
   const [readStatus, setReadStatus] = useState<'ALL' | 'UNREAD'>('ALL');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [targetSingleDelete, setTargetSingleDelete] = useState<UserNotificationResponse | null>(
@@ -99,6 +100,7 @@ export function NotificationBell({
     userId,
     siteIds: ppeInboxSiteIds,
     enabled: showPpeInbox,
+    identityRevision,
   });
   const key = ['notifications', apiUrl, userId];
 
@@ -235,6 +237,17 @@ export function NotificationBell({
     <Popover.Root
       open={open}
       onOpenChange={(value) => {
+        // A confirmed worker can be deactivated between polls. Switch cache
+        // entries before painting the panel instead of showing a stale name.
+        if (
+          value &&
+          showPpeInbox &&
+          ppeFrames.data?.items.some((frame) =>
+            frame.cases.some((entry) => entry.confirmedIdentity),
+          )
+        ) {
+          setIdentityRevision((revision) => revision + 1);
+        }
         setOpen(value);
         markRead.reset();
         markAll.reset();

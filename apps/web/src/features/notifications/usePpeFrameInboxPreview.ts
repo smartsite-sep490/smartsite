@@ -11,12 +11,14 @@ export function usePpeFrameInboxPreview({
   userId,
   siteIds,
   enabled,
+  identityRevision = 0,
 }: {
   apiUrl: string;
   token: string | null;
   userId: string;
   siteIds: readonly string[];
   enabled: boolean;
+  identityRevision?: number;
 }) {
   const client = useManagementClient(apiUrl);
   const sites = [...new Set(siteIds.map((id) => id.toLowerCase()))].sort();
@@ -26,7 +28,7 @@ export function usePpeFrameInboxPreview({
     [token, apiUrl, userId, siteScope],
   );
   return useQuery({
-    queryKey: ['notification-bell-ppe-inbox', credentialScope.id],
+    queryKey: ['notification-bell-ppe-inbox', credentialScope.id, identityRevision],
     queryFn: ({ signal }) =>
       client.listSafetyFrameInbox(
         credentialScope.token!,

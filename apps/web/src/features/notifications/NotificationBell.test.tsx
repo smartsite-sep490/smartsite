@@ -304,6 +304,81 @@ describe('durable Web notification bell', () => {
     expect(preview.mock.calls[0]?.[1]).toEqual({ limit: 3 });
   });
 
+  it('rechecks a confirmed worker on open and never flashes a withdrawn identity', async () => {
+    const siteId = '11111111-1111-4111-8111-111111111111';
+    const source = {
+      alertId: '22222222-2222-4222-8222-222222222222',
+      eventId: '33333333-3333-4333-8333-333333333333',
+      evidenceIndex: 0,
+      personObservationIndex: 0,
+    };
+    const identity = {
+      source,
+      verificationMethod: 'MANUAL' as const,
+      worker: {
+        siteId,
+        id: '55555555-5555-4555-8555-555555555555',
+        displayName: 'Synthetic An',
+        externalId: 'W01',
+        isActive: true,
+      },
+    };
+    type Page = Awaited<ReturnType<SmartSiteManagementClient['listSafetyFrameInbox']>>;
+    const page = (active: boolean): Page => ({
+      total: 1,
+      unreadCount: 1,
+      items: [
+        {
+          siteId,
+          frameKey: 'event:' + source.eventId,
+          cameraId: '44444444-4444-4444-8444-444444444444',
+          siteName: 'Site A',
+          cameraName: 'Camera A',
+          capturedAt: '2030-01-01T00:00:00Z',
+          unread: true,
+          findingCount: 1,
+          cases: [
+            {
+              recipientId: '66666666-6666-4666-8666-666666666666',
+              episodeId: '77777777-7777-4777-8777-777777777777',
+              findingCount: 1,
+              unread: true,
+              contentRevision: 1,
+              zoneEntries: [],
+              source: { ...source, sha256: 'a'.repeat(64) },
+              ...(active ? { confirmedIdentity: identity } : {}),
+            },
+          ],
+        },
+      ],
+    });
+    let release!: (value: Page) => void;
+    const delayed = new Promise<Page>((resolve) => {
+      release = resolve;
+    });
+    let withdrawn = false;
+    vi.mocked(SmartSiteManagementClient.prototype.listNotifications).mockResolvedValue({
+      items: [],
+      total: 0,
+      unreadCount: 0,
+    });
+    vi.spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox').mockImplementation(() =>
+      withdrawn ? delayed : Promise.resolve(page(true)),
+    );
+    mount('officer-1', vi.fn(), [siteId]);
+    const trigger = await screen.findByRole('button', { name: /notifications.*1 unread/i });
+    fireEvent.click(trigger);
+    await screen.findByText(/Synthetic An/);
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.queryByText(/Synthetic An/)).toBeNull());
+    withdrawn = true;
+    fireEvent.click(trigger);
+    expect(screen.queryByText(/Synthetic An/)).toBeNull();
+    await act(async () => release(page(false)));
+    await screen.findByTestId('notification-bell-ppe-frame');
+    expect(screen.queryByText(/Synthetic An/)).toBeNull();
+  });
+
   it('opens one frame containing three people without changing their read state or legacy notices', async () => {
     const siteId = '11111111-1111-4111-8111-111111111111';
     const frameKey = 'event:33333333-3333-4333-8333-333333333333';
