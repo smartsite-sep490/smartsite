@@ -108,7 +108,7 @@ export function ZonePpeCreateForm({
 
       {successFeedback && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 flex flex-wrap items-center gap-2">
-          <div role="status" className="flex min-w-0 flex-1 items-center gap-2">
+          <div role="status" className="flex min-w-0 flex-[1_1_18rem] items-center gap-2">
             <IconCheck className="h-4 w-4 shrink-0 text-emerald-600" />
             <span className="min-w-0 break-words">{successFeedback}</span>
           </div>
