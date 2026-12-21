@@ -228,7 +228,10 @@ export async function readCachedSafetyFaceBatch(
   }
   // Conflicting per-purpose matches never label a single tracked person as two Workers.
   for (const [id, values] of result)
-    if (new Set(values.map((v) => v.worker.id)).size > 1) result.delete(id);
+    if (new Set(values.map((v) => v.worker.id)).size > 1) {
+      result.delete(id);
+      sources.delete(id);
+    }
   return { suggestions: result, sources };
 }
 /** Batch display metadata only; the inbox has already authorized recipients in this Site. */

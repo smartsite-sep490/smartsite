@@ -721,12 +721,12 @@ export class TrackedEpisodeFrameQuery {
         AND EXISTS(SELECT 1 FROM jsonb_array_elements(r.raw_payload->'evidence') item WHERE item->>'kind'='FRAME')
       -- The PPE inbox shows the original observation. A later face on a reused
       -- track cannot identify that person. Preserve the Zone selection order.
-      ORDER BY CASE WHEN $3='PPE_VIOLATION' AND EXISTS (
+      AND ($3 <> 'PPE_VIOLATION' OR EXISTS (
         SELECT 1 FROM safety_episode origin
         WHERE origin.id=a.episode_id AND origin.site_id=a.site_id
           AND origin.event_id=r.event_id AND origin.person_observation_index=m.person_observation_index
-      ) THEN 0 ELSE 1 END,
-      r.tracking_source_sequence DESC,r.tracking_part_index,r.event_id,a.id LIMIT 1`,
+      ))
+      ORDER BY r.tracking_source_sequence DESC,r.tracking_part_index,r.event_id,a.id LIMIT 1`,
       [
         episodeId,
         siteId,

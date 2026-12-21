@@ -330,6 +330,13 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
         personObservationIndex: 0,
         evidenceIndex: 0,
       };
+      // A delayed matcher cannot finalize a later observation as the original PPE subject.
+      assert.deepEqual(
+        await db.transaction((manager) =>
+          reader.automaticFaceSource(manager, f.siteId, episodeId, 'SAFETY_MF05', source),
+        ),
+        { state: 'UNAVAILABLE' },
+      );
       const content = await reader.read(request(), f.siteId, episodeId, source);
       assert.deepEqual(content.bytes, later.bytes);
       assert.equal(content.frameSha256, later.sha256);
