@@ -2078,7 +2078,10 @@ function PolicyEditor({
                 data-testid="camera-ppe-409-reload-policy"
                 className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
                 onClick={() => {
-                  setSaveErrorFocus(null);
+                  // The retry button disappears on reset. Keep focus in the
+                  // editor unless a newer revision needs explicit review.
+                  focusFeedback(editorHeading.current);
+                  queueSaveErrorFocus('conflict');
                   mutation.reset();
                   void cache.invalidateQueries({ queryKey: key });
                 }}

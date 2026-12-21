@@ -1129,6 +1129,12 @@ describe('CameraPpePolicyPanel save error focus and keyboard accessibility', () 
     const openRefBtn = await screen.findByTestId('camera-ppe-409-open-reference');
     fireEvent.click(openRefBtn);
     expect(onOpenReference).toHaveBeenCalledWith(openRefBtn);
+
+    reload409Btn.focus();
+    fireEvent.click(reload409Btn);
+    await waitFor(() => expect(screen.queryByTestId('camera-ppe-409-reload-policy')).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Edit policy scope' }));
+    expect(screen.getByTestId('camera-ppe-unsaved-draft')).toBeTruthy();
   });
 
   it('offers an immediate in-alert Retry save button on transient PPE save errors (preserving draft and commandId without double-submits) while withholding it on 400 validation errors (EN/VI)', async () => {
