@@ -22,7 +22,7 @@ import {
   redactSensitiveText,
   selectChildEnvironment,
   splitAiEnvironments,
-  validateRuntimeInputs,
+  runtimeInputFingerprint,
 } from './smartsite-runtime-lib.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -320,6 +320,22 @@ async function terminateProcess(processState) {
   return { terminated: true };
 }
 
+async function readLaunchInputs(config, source) {
+  const [demoConfiguration, modelSpec, sourceManifest] = await Promise.all([
+    readJson(config.demoConfigurationPath, 'demo configuration'),
+    readJson(config.modelSpecPath, 'model spec'),
+    readJson(config.sourceManifests[source], `${source} source manifest`),
+  ]);
+  const inputFingerprint = runtimeInputFingerprint(
+    config,
+    source,
+    demoConfiguration,
+    modelSpec,
+    sourceManifest,
+  );
+  return { demoConfiguration, modelSpec, sourceManifest, inputFingerprint };
+}
+
 async function start(config, source, build) {
   const paths = runtimePaths(config);
   await Promise.all([
@@ -336,6 +352,18 @@ async function start(config, source, build) {
     }
   }
   const decision = decideStart(existingState, source, (pid) => liveTrackedPids.has(pid));
+  const { demoConfiguration, modelSpec, sourceManifest, inputFingerprint } = await readLaunchInputs(
+    config,
+    source,
+  );
+  if (
+    (decision.action === 'restart-source' || decision.action === 'already-running') &&
+    existingState.inputFingerprint !== inputFingerprint
+  ) {
+    throw new Error(
+      'Runtime inputs changed. Stop the local demo before restarting with a different configuration.',
+    );
+  }
   if (decision.action === 'already-running') {
     return { status: 'already-running', source, statePath: paths.statePath };
   }
@@ -343,13 +371,7 @@ async function start(config, source, build) {
     await rm(paths.statePath, { force: true });
   }
 
-  const [serviceToken, demoConfiguration, modelSpec, sourceManifest] = await Promise.all([
-    loadServiceToken(config),
-    readJson(config.demoConfigurationPath, 'demo configuration'),
-    readJson(config.modelSpecPath, 'model spec'),
-    readJson(config.sourceManifests[source], `${source} source manifest`),
-  ]);
-  validateRuntimeInputs(config, demoConfiguration, sourceManifest);
+  const serviceToken = await loadServiceToken(config);
   const backendUrl = config.backendUrl ?? 'http://127.0.0.1:3000';
   const webUrl = config.webUrl ?? 'http://127.0.0.1:5173';
   const aiUrl = config.aiUrl ?? 'http://127.0.0.1:8000';
@@ -365,6 +387,7 @@ async function start(config, source, build) {
   let composeStarted = false;
   const makeState = (stage) => ({
     schemaVersion: '1',
+    inputFingerprint,
     instanceId: reuseApi ? existingState.instanceId : randomUUID(),
     source,
     stage,
@@ -561,9 +584,24 @@ async function status(config, localOnly = false) {
   for (const [name, value] of Object.entries(state?.processes ?? {})) {
     processStatus[name] = { pid: value?.pid, running: await trackedProcessIsAlive(value) };
   }
+  let matchesInputs = false;
+  if (
+    localOnly &&
+    sameController &&
+    ['mp4', 'laptop', 'tapo'].includes(state.source) &&
+    state.inputFingerprint
+  ) {
+    try {
+      matchesInputs =
+        (await readLaunchInputs(config, state.source)).inputFingerprint === state.inputFingerprint;
+    } catch {
+      // Missing or invalid launch files must block readiness without printing paths.
+      matchesInputs = false;
+    }
+  }
   const changed =
     localOnly &&
-    (!sameController || JSON.stringify(state) !== JSON.stringify(await readState(paths.statePath)));
+    (!matchesInputs || JSON.stringify(state) !== JSON.stringify(await readState(paths.statePath)));
   return {
     status: state ? 'known' : 'not-started-by-controller',
     stage: changed ? 'unmatched' : state?.stage,

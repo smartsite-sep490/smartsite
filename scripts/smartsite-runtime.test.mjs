@@ -546,6 +546,15 @@ test('preflight distinguishes SmartSite from a different app serving HTTP 200 on
       await readFile(new URL('./smartsite-runtime.config.example.json', import.meta.url), 'utf8'),
     );
     const file = path.join(dir, 'config.json');
+    config.demoConfigurationPath = path.join(dir, 'demo.json');
+    config.modelSpecPath = path.join(dir, 'spec.json');
+    config.sourceManifests.mp4 = path.join(dir, 'source.json');
+    const demo = { cameraId: 'test', cameraExternalId: 'test-1', ppeRegionId: 'area' };
+    const spec = { model: 'test-only' };
+    const manifest = { schemaVersion: '1', modelSpec: config.modelSpecPath, cameras: [demo] };
+    await writeFile(config.demoConfigurationPath, JSON.stringify(demo));
+    await writeFile(config.modelSpecPath, JSON.stringify(spec));
+    await writeFile(config.sourceManifests.mp4, JSON.stringify(manifest));
     await writeFile(
       file,
       JSON.stringify({ ...config, dataRoot: dir, webUrl: host, aiUrl: host, backendUrl: host }),
@@ -585,6 +594,32 @@ test('preflight distinguishes SmartSite from a different app serving HTTP 200 on
     const saveState = (value) =>
       writeFile(path.join(dir, 'control', 'state.json'), JSON.stringify(value));
     await saveState(state);
+    // Old state cannot prove which camera the running worker actually loaded.
+    await verify([], ['controller']);
+    const { runtimeInputFingerprint } = await import('./smartsite-runtime-lib.mjs');
+    state.inputFingerprint = runtimeInputFingerprint(config, 'mp4', demo, spec, manifest);
+    await saveState(state);
+    await verify([], []);
+    for (const [fileName, original] of [
+      [config.modelSpecPath, spec],
+      [config.demoConfigurationPath, demo],
+      [config.sourceManifests.mp4, manifest],
+    ]) {
+      await writeFile(fileName, JSON.stringify({ ...original, changed: true }));
+      await verify([], ['controller']);
+      await writeFile(fileName, JSON.stringify(original));
+    }
+    const otherManifest = path.join(dir, 'other-camera.json');
+    await writeFile(otherManifest, JSON.stringify(manifest));
+    const originalConfig = await readFile(file, 'utf8');
+    const switched = JSON.parse(originalConfig);
+    switched.sourceManifests.mp4 = otherManifest;
+    await writeFile(file, JSON.stringify(switched));
+    await verify([], ['controller']);
+    await writeFile(file, originalConfig);
+    await rm(config.sourceManifests.mp4);
+    await verify([], ['controller']);
+    await writeFile(config.sourceManifests.mp4, JSON.stringify(manifest));
     await verify([], []);
     onReady = () => saveState({ ...state, stage: 'stopping' });
     await verify([], ['controller']);

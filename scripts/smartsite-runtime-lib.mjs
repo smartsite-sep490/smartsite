@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -290,6 +291,23 @@ export function buildAiEnvironment({
 function samePath(left, right) {
   const normalize = (value) => path.resolve(value).replaceAll('\\', '/').toLocaleLowerCase('en-US');
   return normalize(left) === normalize(right);
+}
+
+// Bind the controller to its launch inputs without reading credentials or saving their contents.
+export function runtimeInputFingerprint(config, source, demo, model, manifest) {
+  if (!SOURCES.has(source)) throw new Error('Invalid runtime source');
+  validateRuntimeInputs(config, demo, manifest);
+  const locations = [
+    config.aiRepo,
+    config.pythonPath,
+    config.evidenceRoot,
+    config.demoConfigurationPath,
+    config.modelSpecPath,
+    config.sourceManifests[source],
+  ].map((location) => path.resolve(location));
+  return createHash('sha256')
+    .update(JSON.stringify([source, locations, demo, model, manifest]))
+    .digest('hex');
 }
 
 export function validateRuntimeInputs(config, demoConfiguration, sourceManifest) {
