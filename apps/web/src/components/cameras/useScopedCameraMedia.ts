@@ -24,6 +24,9 @@ const MAX_RETAINED_OVERLAY_CANDIDATES = 4;
 const EMPTY_OVERLAY_CANDIDATES: readonly CameraOverlayMetadataFrame[] = [];
 const MISSING_RETRY_AFTER_429_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000] as const;
 const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
+// Allow the 5s WebSocket handshake to report authorization/rate-limit failures.
+const LIVE_RECONNECT_DEADLINE_MS = 6000;
+const STALLED_FRAME_GRACE_MS = 4000;
 const STARTUP_WARMUP_503_DELAY_MS = 1500;
 const STARTUP_WARMUP_MAX_503_ATTEMPTS = 4;
 
@@ -632,15 +635,17 @@ export function useScopedCameraMedia({
 
     const controller = new AbortController();
     controllerRef.current = controller;
-    let firstFrameTimer: ReturnType<typeof setTimeout> | undefined;
-    const clearFirstFrameDeadline = () => {
-      clearTimeout(firstFrameTimer);
-      firstFrameTimer = undefined;
+    let frameDeadline: ReturnType<typeof setTimeout> | undefined;
+    const clearFrameDeadline = () => {
+      clearTimeout(frameDeadline);
+      frameDeadline = undefined;
     };
-    const armFirstFrameDeadline = () => {
-      if (firstFrameTimer !== undefined) return;
-      firstFrameTimer = setTimeout(() => {
-        firstFrameTimer = undefined;
+    const armFrameDeadline = (
+      delay = policy.hasCommittedValidFrame ? LIVE_RECONNECT_DEADLINE_MS : 10000,
+    ) => {
+      if (frameDeadline !== undefined) return;
+      frameDeadline = setTimeout(() => {
+        frameDeadline = undefined;
         if (generationRef.current !== streamGeneration || controller.signal.aborted) return;
         const timeoutError = 'Camera connection did not supply a fresh video frame.';
         policy.error = timeoutError;
@@ -665,8 +670,8 @@ export function useScopedCameraMedia({
         });
         // Aborting suppresses both transport completion callbacks. A silent
         // replacement must still recover, unlike a never-validated source.
-        if (policy.hasCommittedValidFrame && !policy.halted) scheduleReconnect(2000);
-      }, 10000);
+        if (policy.hasCommittedValidFrame && !policy.halted) scheduleReconnect(1000);
+      }, delay);
     };
 
     // Decoding state machine:
@@ -849,7 +854,7 @@ export function useScopedCameraMedia({
                 : 'Failed to decode raw media frame image.';
             policy.error = decodeError;
             policy.errorStatus = null;
-            clearFirstFrameDeadline();
+            clearFrameDeadline();
             if (stallTimerRef.current) {
               clearTimeout(stallTimerRef.current);
               stallTimerRef.current = null;
@@ -991,7 +996,7 @@ export function useScopedCameraMedia({
           policy.repeated503Attempts = 0;
           policy.error = null;
           policy.errorStatus = null;
-          clearFirstFrameDeadline();
+          clearFrameDeadline();
           // 6. TTL uses REMAINING capture lifetime, not flat 2000ms after decoding!
           if (stallTimerRef.current) {
             clearTimeout(stallTimerRef.current);
@@ -999,6 +1004,7 @@ export function useScopedCameraMedia({
           }
 
           if (remainingTtlMs <= 0) {
+            armFrameDeadline(STALLED_FRAME_GRACE_MS);
             // Frame already reached 2s age threshold
             inFlightDecodeGeneration++;
             pendingFrame = null;
@@ -1021,6 +1027,9 @@ export function useScopedCameraMedia({
               if (generationRef.current !== streamGeneration || controller.signal.aborted) {
                 return;
               }
+              // A half-open connection may never reject or return EOF. Only
+              // a new committed frame cancels this grace period.
+              armFrameDeadline(STALLED_FRAME_GRACE_MS);
               // Expire the old pixels without cancelling a replacement session's
               // fresh decode or its pending metadata.
               if (receivedSessionId !== committedSessionId) {
@@ -1071,7 +1080,7 @@ export function useScopedCameraMedia({
         receivedSessionId !== null &&
         receivedSessionId !== incomingFrame.sessionId
       ) {
-        armFirstFrameDeadline();
+        armFrameDeadline();
         trackedFrontier = -1n;
         // Keep only the last raw pixels until replacement decode. The original
         // capture TTL still clears them if the new session stalls.
@@ -1253,7 +1262,7 @@ export function useScopedCameraMedia({
       overlayMetadataVersion === 2 && legacyMetadataScopeRef.current === accessScope
         ? 1
         : overlayMetadataVersion;
-    armFirstFrameDeadline();
+    armFrameDeadline();
     // The Backend caps each viewer at ten minutes. Re-open an authenticated
     // socket on scheduled EOF or one live transport failure. Do not extend the last frame's stall timer.
     const socket = new AbortController();
@@ -1302,7 +1311,8 @@ export function useScopedCameraMedia({
           )
             throw err;
           policy.nextTransportRecoveryAt = failedAt + 10_000;
-          armFirstFrameDeadline();
+          clearFrameDeadline();
+          armFrameDeadline();
           continue;
         }
         const endedAt = now ? now() : Date.now();
@@ -1315,7 +1325,8 @@ export function useScopedCameraMedia({
           endedAt >= rawExpiresAt
         )
           return;
-        armFirstFrameDeadline();
+        clearFrameDeadline();
+        armFrameDeadline();
       }
     };
     void watchViewer()
@@ -1324,7 +1335,7 @@ export function useScopedCameraMedia({
         if (generationRef.current !== streamGeneration || transportSignal.aborted) {
           return;
         }
-        clearFirstFrameDeadline();
+        clearFrameDeadline();
         if (controllerRef.current === controller) controllerRef.current = null;
         policy.error = 'Video stream disconnected (EOF).';
         policy.errorStatus = null;
@@ -1355,7 +1366,7 @@ export function useScopedCameraMedia({
         if (generationRef.current !== streamGeneration || transportSignal.aborted) {
           return;
         }
-        clearFirstFrameDeadline();
+        clearFrameDeadline();
         if (controllerRef.current === controller) controllerRef.current = null;
         inFlightDecodeGeneration++;
         pendingFrame = null;
@@ -1495,7 +1506,7 @@ export function useScopedCameraMedia({
 
     return () => {
       generation.current++;
-      clearFirstFrameDeadline();
+      clearFrameDeadline();
       controller.abort();
       if (controllerRef.current === controller) {
         controllerRef.current = null;

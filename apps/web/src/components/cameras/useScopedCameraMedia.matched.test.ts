@@ -501,16 +501,23 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     await act(async () => {
       h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS));
     });
-    act(() => h.advanceClock(599_500));
+    // Model a productive connection up to scheduled EOF. A silent socket
+    // would already have been retired by the no-frame watchdog.
+    for (let seq = 2; seq <= 600; seq++) {
+      act(() => h.advanceClock(1000));
+      await act(async () => h.callbacks.onFrame?.(makeMediaFrame(String(seq), h.getNowMs())));
+    }
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(1);
+    act(() => h.advanceClock(500));
     await act(async () => {
-      h.callbacks.onFrame?.(makeMediaFrame('2', h.getNowMs()));
+      h.callbacks.onFrame?.(makeMediaFrame('601', h.getNowMs()));
     });
     await act(async () => {
       h.advanceClock(500);
       h.callbacks.resolveStream?.();
     });
     expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
-    expect(h.hook.result.current.frame?.sequenceNumber).toBe('2');
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('601');
     act(() => h.advanceClock(1500));
     expect(h.hook.result.current.image).toBeNull();
     await act(async () => h.callbacks.rejectStream?.(new ApiError('http', 'Forbidden', 403)));

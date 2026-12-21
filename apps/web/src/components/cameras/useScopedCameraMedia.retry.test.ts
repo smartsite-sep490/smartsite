@@ -181,6 +181,38 @@ describe('raw camera retry boundaries', () => {
     expect(stream).toHaveBeenCalledTimes(2);
   });
 
+  it('recovers a live socket that stops sending frames, but lets late video cancel recovery', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    let deliver!: (frame: CameraMediaFrame) => void;
+    const signals: AbortSignal[] = [];
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockImplementation((_token, _site, _cam, onFrame, options) => {
+        signals.push(options!.signal!);
+        deliver = onFrame;
+        return new Promise<void>(() => {});
+      });
+    const { result, unmount } = renderHook(() => useScopedCameraMedia({ ...scope, client }));
+    await act(async () => deliver(createFreshFrame()));
+    expect(result.current.status).toBe('LIVE');
+    await act(async () => vi.advanceTimersByTimeAsync(5999));
+    expect(result.current.status).toBe('STALLED');
+    expect(result.current.image).toBeNull();
+    await act(async () => deliver(createFreshFrame({ sequenceNumber: '2' })));
+    await act(async () => vi.advanceTimersByTimeAsync(1001));
+    expect(result.current.status).toBe('LIVE');
+    expect(stream).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(4999));
+    expect(signals[0]?.aborted).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => deliver(createFreshFrame({ sequenceNumber: '3' })));
+    expect(result.current.status).toBe('LIVE');
+    unmount();
+    await act(async () => vi.advanceTimersByTimeAsync(30000));
+    expect(stream).toHaveBeenCalledTimes(2);
+  });
+
   it('recovers a previously live viewer after a silent successor without bypassing access denial', async () => {
     const client = new SmartSiteManagementClient('http://localhost:3000');
     let finish!: () => void;
@@ -202,11 +234,11 @@ describe('raw camera retry boundaries', () => {
     await act(async () => finish());
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(stream).toHaveBeenCalledTimes(2);
-    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    await act(async () => vi.advanceTimersByTimeAsync(6000));
     expect(signals[1]?.aborted).toBe(true);
     expect(result.current.status).toBe('UNAVAILABLE');
     expect(result.current.image).toBeNull();
-    await act(async () => vi.advanceTimersByTimeAsync(1999));
+    await act(async () => vi.advanceTimersByTimeAsync(999));
     expect(stream).toHaveBeenCalledTimes(2);
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(stream).toHaveBeenCalledTimes(3);
