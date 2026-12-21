@@ -1,3 +1,4 @@
+import { SafeAppLink } from './SafeAppLink';
 import {
   createWorkerLabel,
   isActionableParticipation,
@@ -583,12 +584,11 @@ export function SiteAccessSetupView({
                         )}
                   </p>
                   {expired && (
-                    <a
+                    <SafeAppLink
                       className="text-sm font-semibold text-sky-800 underline"
-                      href={`/site-setup?siteId=${encodeURIComponent(siteId)}`}
-                    >
-                      {tSafety('workerGrant.openSite')}
-                    </a>
+                      to={`/site-setup?siteId=${encodeURIComponent(siteId)}`}
+                      label={tSafety('workerGrant.openSite')}
+                    />
                   )}
                 </div>
                 {!workerContractors?.length && (
