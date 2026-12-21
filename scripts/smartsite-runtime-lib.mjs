@@ -333,7 +333,11 @@ export function validateRuntimeInputs(config, demoConfiguration, sourceManifest)
     ['cameraExternalId', 'cameraExternalId'],
     ['ppeRegionId', 'ppeRegionId'],
   ]) {
-    if (camera[manifestKey] !== demoConfiguration[demoKey]) {
+    const expected = demoConfiguration[demoKey];
+    if (typeof expected !== 'string' || !expected.trim()) {
+      throw new Error(`Missing or invalid identifier in demo configuration: ${demoKey}`);
+    }
+    if (camera[manifestKey] !== expected) {
       throw new Error(`source manifest ${manifestKey} does not match demo configuration`);
     }
   }

@@ -87,6 +87,8 @@ Use `mp4` for a recorded rehearsal or `laptop` for the webcam. A nonzero exit bl
 
 The controller compares the launch configuration with the selected source manifest, camera configuration, model spec and local paths. A missing, changed or unreadable input, or state saved before fingerprint support, blocks preflight. Restore the original files or stop and start the local controller when it is safe to interrupt the demo. The fingerprint covers the JSON inputs and paths, not model weights, media contents or credentials.
 
+Both the demo configuration and the selected manifest must specify matching nonblank strings for `cameraId`, `cameraExternalId` and `ppeRegionId` before startup or preflight. Missing values on both sides cannot identify a camera.
+
 A successful HTTP code alone does not pass. The check expects the SmartSite Web shell, Backend readiness with the database up, and AI API readiness. It rejects response bodies larger than 64 KiB. The AI API can be ready while inference is unavailable. The check probes all three endpoints in parallel, then verifies distinct API and source processes. If the controller state changes during probing, wait for the restart to finish and rerun preflight.
 
 Exit zero verifies infrastructure only. Before showing a live feed, record the revision, source, Site and time window and check the following with local test accounts.

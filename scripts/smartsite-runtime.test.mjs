@@ -280,6 +280,17 @@ test('locks the selected source manifest to the same model and Backend camera co
   };
 
   assert.equal(validateRuntimeInputs(config, demo, manifest), manifest);
+  // Identical omissions in both JSON files must never count as a match.
+  for (const key of ['cameraId', 'cameraExternalId', 'ppeRegionId']) {
+    for (const value of [undefined, null, '', '   ', 42]) {
+      const invalid = JSON.parse(JSON.stringify({ ...demo, [key]: value }));
+      const camera = { ...invalid, source: manifest.cameras[0].source };
+      assert.throws(
+        () => validateRuntimeInputs(config, invalid, { ...manifest, cameras: [camera] }),
+        /missing or invalid identifier/i,
+      );
+    }
+  }
   assert.throws(
     () =>
       validateRuntimeInputs(config, demo, {
