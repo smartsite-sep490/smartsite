@@ -496,6 +496,7 @@ export function CameraPpePolicyPanel({
     [panelScopeKey, onDraftStateChange],
   );
   const sectionRef = useRef<HTMLElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const open = manualOpen || (expandSignal > 0 && expandSignal !== dismissedSignal);
 
   useEffect(() => {
@@ -508,9 +509,10 @@ export function CameraPpePolicyPanel({
       !sectionRef.current?.contains(document.activeElement)
     ) {
       // A tall panel can span the viewport. Nearest then leaves the heading offscreen.
-      sectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      if (embeddedInTab) toggleRef.current?.focus({ preventScroll: true });
+      sectionRef.current?.scrollIntoView?.({ behavior: 'instant', block: 'start' });
     }
-  }, [visible, editor.hasError, expandSignal, dismissedSignal]);
+  }, [visible, editor.hasError, expandSignal, dismissedSignal, embeddedInTab]);
 
   const closeEditor = () => {
     setPanelState({
@@ -551,6 +553,7 @@ export function CameraPpePolicyPanel({
         <div className="min-w-0 space-y-0.5">
           <button
             type="button"
+            ref={toggleRef}
             aria-expanded={open}
             disabled={editor.saving}
             className="inline-flex min-h-11 sm:min-h-9 items-center gap-2 rounded-lg text-left text-base font-bold tracking-tight text-slate-950 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer"
@@ -2039,7 +2042,7 @@ function PolicyEditor({
           tabIndex={-1}
           data-testid="camera-ppe-save-receipt"
           role="status"
-          className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm font-medium text-emerald-900"
+          className="focus:outline-2 focus:outline-offset-2 focus:outline-emerald-900 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm font-medium text-emerald-900"
         >
           {t('cameraPpe.saved', { revision: receipt })}
         </p>

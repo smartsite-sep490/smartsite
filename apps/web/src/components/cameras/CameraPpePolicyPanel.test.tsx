@@ -1766,6 +1766,9 @@ describe('CameraPpePolicyPanel save error focus and keyboard accessibility', () 
       const embeddedPanel = await screen.findByTestId('camera-ppe-policy-panel');
       expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: 'start' }));
       expect(embeddedPanel.className).toContain('scroll-mt-20');
+      expect(embeddedPanel.querySelector('button[aria-expanded="true"]')).toBe(
+        document.activeElement,
+      );
 
       // Make draft dirty and trigger CameraDiscardBanner
       const vestCheckbox = await within(embeddedPanel).findByRole('checkbox', {

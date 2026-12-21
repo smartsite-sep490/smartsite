@@ -1554,7 +1554,7 @@ function InlineRegionSetupStage({
       );
       if (errorAlert) {
         errorAlert.focus({ preventScroll: true });
-        errorAlert.scrollIntoView?.({ block: 'nearest' });
+        errorAlert.scrollIntoView?.({ block: 'center', behavior: 'instant' });
       }
     }
   }, [visible]);

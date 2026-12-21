@@ -252,7 +252,7 @@ function ZonePpeCameraRegionDrawerContent(
     if (!alertEl) return;
     lastFocusedServerErrorSeqRef.current = serverErrorFocusSeq;
     alertEl.focus({ preventScroll: true });
-    alertEl.scrollIntoView?.({ block: 'nearest' });
+    alertEl.scrollIntoView?.({ block: 'center', behavior: 'instant' });
   }, [serverError, serverErrorFocusSeq]);
 
   const isReferenceExpired = useConfigurationReferenceExpired(frozenReference);

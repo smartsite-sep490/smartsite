@@ -264,7 +264,7 @@ function ZonePpeCameraRegionPanelContent(
                   type="button"
                   data-testid="region-saved-jump-to-apply"
                   onClick={props.onOpenApply}
-                  className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 transition-colors cursor-pointer"
+                  className="min-h-11 sm:min-h-9 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 transition-colors cursor-pointer"
                 >
                   {t('regionSetup.feedback.jumpToApplyBtn')}
                 </button>
@@ -275,7 +275,7 @@ function ZonePpeCameraRegionPanelContent(
                   data-testid="region-saved-reload-reference"
                   disabled={panel.configReference.isLoading}
                   onClick={panel.handleRequestReference}
-                  className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 transition-colors cursor-pointer disabled:opacity-50"
+                  className="min-h-11 sm:min-h-9 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   {t('regionSetup.feedback.reloadReferenceBtn', {
                     configVersion: panel.savedRegionInfo.configurationVersion,

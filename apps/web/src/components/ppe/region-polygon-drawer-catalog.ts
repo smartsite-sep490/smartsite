@@ -13,9 +13,9 @@ const REGION_POLYGON_DRAWER_EN = {
     'Region was created with an unexpected camera or zone scope. Please refresh.',
   'regionSetup.error.403': 'You do not have permission to perform this action.',
   'regionSetup.error.409':
-    'Configuration version conflict: camera configuration was updated first. Your polygon draft is preserved — load and accept the latest camera image below, then save again.',
+    'Configuration version conflict: camera configuration was updated first. Your polygon draft is preserved — load and accept the latest camera image, then save again.',
   'regionSetup.error.409Edit':
-    'Configuration version conflict: camera configuration was updated first. Your unsaved polygon draft is preserved — load and accept the latest camera image below, or reopen this region from the latest revision.',
+    'Configuration version conflict: camera configuration was updated first. Your unsaved polygon draft is preserved — load and accept the latest camera image, or reopen this region from the latest revision.',
   'regionSetup.error.409ReloadBtn': 'Load latest reference (v{version}) & keep draft',
   'regionSetup.error.409ReloadFreshBtn': 'Load fresh reference image & keep draft',
   'regionSetup.error.409AcceptedDraftTitle': 'Reference v{version} active · Edited draft retained',
@@ -24,7 +24,7 @@ const REGION_POLYGON_DRAWER_EN = {
   'regionSetup.error.readinessConflictReconfirm':
     'Edited draft retained on v{version} — reconfirm the reference-image checkbox above before saving again.',
   'regionSetup.error.referenceInvalid':
-    'This camera reference image is no longer valid (expired or camera view changed). Your polygon draft is preserved — load and accept a fresh reference image below, then save again.',
+    'This camera reference image is no longer valid (expired or camera view changed). Your polygon draft is preserved — load and accept a fresh reference image, then save again.',
   'regionSetup.error.zonePolicyHistoryUnavailable':
     'Could not save this region because the selected Zone policy history is unavailable on the server. Your polygon draft is preserved. Do not reload the camera image to retry — verify or repair the Zone configuration first, or choose another Zone before saving again.',
   'regionSetup.error.ppePolicyConflict':
@@ -60,9 +60,9 @@ const REGION_POLYGON_DRAWER_EN = {
   'regionSetup.error.saveDefault':
     'Failed to save observation region. Your polygon draft is preserved — verify your inputs and click Retry save.',
   'regionSetup.error.staleRevisionRecoveryNote':
-    'Camera configuration updated to v{camVersion} (reference is v{refVersion}). Load and accept the latest reference image below to keep your draft and retry saving.',
+    'Camera configuration updated to v{camVersion} (reference is v{refVersion}). Load and accept the latest reference image to keep your draft and retry saving.',
   'regionSetup.error.expiredReferenceRecoveryNote':
-    'This reference image has expired. Load and accept a fresh reference image below to keep your draft and retry saving.',
+    'This reference image has expired. Load and accept a fresh reference image to keep your draft and retry saving.',
 } as const;
 
 const REGION_POLYGON_DRAWER_VI: Record<keyof typeof REGION_POLYGON_DRAWER_EN, string> = {
@@ -76,9 +76,9 @@ const REGION_POLYGON_DRAWER_VI: Record<keyof typeof REGION_POLYGON_DRAWER_EN, st
     'Vùng quan sát được tạo với phạm vi camera hoặc khu vực không khớp. Vui lòng làm mới.',
   'regionSetup.error.403': 'Bạn không có quyền thực hiện thao tác này.',
   'regionSetup.error.409':
-    'Xung đột phiên bản cấu hình: camera vừa được cập nhật lên phiên bản mới. Bản nháp đa giác vẫn được giữ nguyên — hãy tải và chấp nhận ảnh tham chiếu mới nhất bên dưới rồi lưu lại.',
+    'Xung đột phiên bản cấu hình: camera vừa được cập nhật lên phiên bản mới. Bản nháp đa giác vẫn được giữ nguyên — hãy tải và chấp nhận ảnh tham chiếu mới nhất rồi lưu lại.',
   'regionSetup.error.409Edit':
-    'Xung đột phiên bản cấu hình: camera vừa được cập nhật lên phiên bản mới. Bản nháp đa giác vẫn được giữ nguyên — hãy tải và chấp nhận ảnh tham chiếu mới nhất bên dưới, hoặc mở lại vùng từ phiên bản mới nhất.',
+    'Xung đột phiên bản cấu hình: camera vừa được cập nhật lên phiên bản mới. Bản nháp đa giác vẫn được giữ nguyên — hãy tải và chấp nhận ảnh tham chiếu mới nhất, hoặc mở lại vùng từ phiên bản mới nhất.',
   'regionSetup.error.409ReloadBtn': 'Tải ảnh mới nhất (v{version}) & giữ bản nháp',
   'regionSetup.error.409ReloadFreshBtn': 'Tải ảnh tham chiếu mới & giữ bản nháp',
   'regionSetup.error.409AcceptedDraftTitle':
@@ -88,7 +88,7 @@ const REGION_POLYGON_DRAWER_VI: Record<keyof typeof REGION_POLYGON_DRAWER_EN, st
   'regionSetup.error.readinessConflictReconfirm':
     'Đã giữ bản nháp trên ảnh v{version}. Hãy xác nhận lại vị trí vùng để lưu.',
   'regionSetup.error.referenceInvalid':
-    'Ảnh tham chiếu camera này không còn hiệu lực (đã hết hạn hoặc khung hình camera vừa thay đổi). Bản nháp đa giác vẫn được giữ nguyên — hãy tải và chấp nhận ảnh tham chiếu mới bên dưới rồi lưu lại.',
+    'Ảnh tham chiếu camera này không còn hiệu lực (đã hết hạn hoặc khung hình camera vừa thay đổi). Bản nháp đa giác vẫn được giữ nguyên — hãy tải và chấp nhận ảnh tham chiếu mới rồi lưu lại.',
   'regionSetup.error.zonePolicyHistoryUnavailable':
     'Không thể lưu vùng quan sát vì lịch sử chính sách của Khu vực (Zone) đang chọn hiện không khả dụng trên máy chủ. Bản nháp đa giác vẫn được giữ nguyên. Không cần tải lại ảnh camera để thử lại — vui lòng kiểm tra/khắc phục cấu hình Khu vực này trước hoặc chọn Khu vực khác rồi lưu lại.',
   'regionSetup.error.ppePolicyConflict':
@@ -124,9 +124,9 @@ const REGION_POLYGON_DRAWER_VI: Record<keyof typeof REGION_POLYGON_DRAWER_EN, st
   'regionSetup.error.saveDefault':
     'Không thể lưu vùng quan sát. Bản nháp đa giác vẫn được giữ nguyên — hãy kiểm tra lại rồi bấm Thử lưu lại.',
   'regionSetup.error.staleRevisionRecoveryNote':
-    'Cấu hình camera đã cập nhật lên v{camVersion} (ảnh tham chiếu đang ở v{refVersion}). Hãy tải và chấp nhận ảnh tham chiếu mới bên dưới để giữ bản vẽ và thử lưu lại.',
+    'Cấu hình camera đã cập nhật lên v{camVersion} (ảnh tham chiếu đang ở v{refVersion}). Hãy tải và chấp nhận ảnh tham chiếu mới để giữ bản vẽ và thử lưu lại.',
   'regionSetup.error.expiredReferenceRecoveryNote':
-    'Ảnh tham chiếu này đã hết hạn. Hãy tải và chấp nhận ảnh tham chiếu mới bên dưới để giữ bản vẽ và thử lưu lại.',
+    'Ảnh tham chiếu này đã hết hạn. Hãy tải và chấp nhận ảnh tham chiếu mới để giữ bản vẽ và thử lưu lại.',
 };
 
 export type RegionPolygonDrawerCatalogKey = keyof typeof REGION_POLYGON_DRAWER_EN;
