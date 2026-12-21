@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -484,6 +484,7 @@ test('preflight CLI rejects redirects and missing state without starting process
           'source',
           'aiApiProcess',
           'aiSourceProcess',
+          'backend',
           'web',
           'aiApi',
         ]);
@@ -493,6 +494,97 @@ test('preflight CLI rejects redirects and missing state without starting process
       },
     );
     assert.deepEqual(requests, ['/api/v1/health/ready', '/']);
+  } finally {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('preflight distinguishes SmartSite from a different app serving HTTP 200 on the same ports', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'preflight-target-'));
+  const web = await readFile(new URL('../apps/web/index.html', import.meta.url), 'utf8');
+  const backend = { status: 'ok', service: 'smartsite-backend', database: 'up' };
+  const ai = { status: 'ready', service: 'smartsite-ai', scope: 'api', inference_ready: false };
+  const payloads = new Map();
+  const server = createServer((req, res) => {
+    const body = payloads.get(req.url) ?? '<html>login</html>';
+    res.setHeader(
+      'Content-Type',
+      typeof body === 'string' ? 'text/html; charset=utf-8' : 'application/json',
+    );
+    res.end(typeof body === 'string' ? body : JSON.stringify(body));
+  });
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const host = 'http://127.0.0.1:' + server.address().port;
+    const config = JSON.parse(
+      await readFile(new URL('./smartsite-runtime.config.example.json', import.meta.url), 'utf8'),
+    );
+    const file = path.join(dir, 'config.json');
+    await writeFile(
+      file,
+      JSON.stringify({ ...config, dataRoot: dir, webUrl: host, aiUrl: host, backendUrl: host }),
+    );
+    const verify = async (expected, prefix = ['controller', 'source']) => {
+      await assert.rejects(
+        promisify(execFile)(process.execPath, [
+          path.resolve('scripts/smartsite-runtime.mjs'),
+          'preflight',
+          '--source',
+          'mp4',
+          '--config',
+          file,
+        ]),
+        (err) => {
+          assert.equal(err.code, 1);
+          assert.deepEqual(JSON.parse(err.stdout).blockers, [
+            ...prefix,
+            'aiApiProcess',
+            'aiSourceProcess',
+            ...expected,
+          ]);
+          return true;
+        },
+      );
+    };
+    await verify(['backend', 'web', 'aiApi']);
+    payloads.set('/', web);
+    payloads.set('/api/v1/health/ready', { ...backend, database: 'down' });
+    payloads.set('/health/ready', backend);
+    await verify(['backend', 'aiApi']);
+    payloads.set('/api/v1/health/ready', backend);
+    payloads.set('/health/ready', ai);
+    await verify([]);
+    payloads.set('/', web + ' '.repeat(131072));
+    await verify(['web']);
+    payloads.set('/', web);
+    await mkdir(path.join(dir, 'control'));
+    const state = {
+      schemaVersion: '1',
+      stage: 'running',
+      source: 'mp4',
+      repositoryRoot: process.cwd(),
+      processes: {},
+      endpoints: { backendUrl: host, webUrl: host, aiUrl: host },
+    };
+    const saveState = (value) =>
+      writeFile(path.join(dir, 'control', 'state.json'), JSON.stringify(value));
+    await saveState(state);
+    await verify([], []);
+    await saveState({ ...state, repositoryRoot: dir });
+    await verify([], ['controller']);
+    await saveState(state);
+    await writeFile(
+      file,
+      JSON.stringify({
+        ...config,
+        dataRoot: dir,
+        webUrl: host,
+        backendUrl: host,
+        aiUrl: host + '?stale',
+      }),
+    );
+    await verify(['aiApi'], ['controller']);
   } finally {
     server.close();
     await rm(dir, { recursive: true, force: true });

@@ -471,15 +471,54 @@ async function start(config, source, build) {
   }
 }
 
+// A reused port or a SPA fallback can answer every readiness path with HTTP 200.
+async function matchesLocalService(service, response) {
+  if (response.status !== 200 || !response.body) {
+    await response.body?.cancel();
+    return false;
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > 64 * 1024) return false;
+    chunks.push(chunk);
+  }
+  const body = Buffer.concat(chunks).toString('utf8');
+  const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (service === 'web') {
+    return (
+      type === 'text/html' && /<title>SmartSite\b/iu.test(body) && /<div id="root">/u.test(body)
+    );
+  }
+  if (type !== 'application/json') return false;
+  const data = JSON.parse(body);
+  if (service === 'backend') {
+    return data?.service === 'smartsite-backend' && data.status === 'ok' && data.database === 'up';
+  }
+  // This endpoint reports API startup only. A viewer must still verify fresh inference.
+  return (
+    service === 'aiApi' &&
+    data?.service === 'smartsite-ai' &&
+    data.status === 'ready' &&
+    data.scope === 'api'
+  );
+}
+
 async function status(config, localOnly = false) {
   const paths = runtimePaths(config);
   const state = await readState(paths.statePath);
-  const endpoints = state?.endpoints ?? {
+  const configured = {
     backendUrl: config.backendUrl ?? 'http://127.0.0.1:3000',
     webUrl: config.webUrl ?? 'http://127.0.0.1:5173',
     aiUrl: config.aiUrl ?? 'http://127.0.0.1:8000',
   };
-  const probe = async (url) => {
+  const endpoints = localOnly ? configured : (state?.endpoints ?? configured);
+  const sameController =
+    state?.schemaVersion === '1' &&
+    state.repositoryRoot === repositoryRoot &&
+    Object.entries(configured).every(([key, url]) => state.endpoints?.[key] === url);
+  const probe = async (service, url) => {
     try {
       if (localOnly) {
         const endpoint = new URL(url);
@@ -487,6 +526,8 @@ async function status(config, localOnly = false) {
           !['127.0.0.1', '[::1]', 'localhost'].includes(endpoint.hostname) ||
           !['http:', 'https:'].includes(endpoint.protocol) ||
           endpoint.username ||
+          endpoint.search ||
+          endpoint.hash ||
           endpoint.password
         ) {
           return { reachable: false };
@@ -496,6 +537,8 @@ async function status(config, localOnly = false) {
         signal: AbortSignal.timeout(2_000),
         redirect: localOnly ? 'error' : 'follow',
       });
+      if (localOnly)
+        return { reachable: await matchesLocalService(service, response), status: response.status };
       await response.body?.cancel();
       return { reachable: response.ok, status: response.status };
     } catch {
@@ -508,13 +551,13 @@ async function status(config, localOnly = false) {
   }
   return {
     status: state ? 'known' : 'not-started-by-controller',
-    stage: state?.stage,
+    stage: localOnly && !sameController ? 'unmatched' : state?.stage,
     source: state?.source,
     processes: processStatus,
     health: {
-      backend: await probe(`${endpoints.backendUrl}/api/v1/health/ready`),
-      web: await probe(endpoints.webUrl),
-      aiApi: await probe(`${endpoints.aiUrl}/health/ready`),
+      backend: await probe('backend', `${endpoints.backendUrl}/api/v1/health/ready`),
+      web: await probe('web', endpoints.webUrl),
+      aiApi: await probe('aiApi', `${endpoints.aiUrl}/health/ready`),
     },
     note: 'Verify fresh frames and matching analysis through the Backend preview for the selected camera.',
     statePath: paths.statePath,

@@ -79,11 +79,13 @@ pnpm demo:runtime -- preflight --source tapo --config D:\SmartSiteData\runtime\c
 
 Use `mp4` for a recorded rehearsal or `laptop` for the webcam. A nonzero exit blocks the infrastructure check. Check the named blockers with `status` before restarting anything.
 
-| Blocker                           | Check                                                                          |
-| --------------------------------- | ------------------------------------------------------------------------------ |
-| `controller`, `source`            | Confirm this config owns a running instance with the intended profile.         |
-| `aiApiProcess`, `aiSourceProcess` | Verify the recorded processes still match. Replay may have reached EOF.        |
-| `backend`, `web`, `aiApi`         | Inspect local readiness. Redirects and non-loopback endpoints fail this check. |
+| Blocker                           | Check                                                                                     |
+| --------------------------------- | ----------------------------------------------------------------------------------------- |
+| `controller`, `source`            | Confirm the running instance matches this worktree, configured URLs and selected profile. |
+| `aiApiProcess`, `aiSourceProcess` | Verify the recorded processes still match. Replay may have reached EOF.                   |
+| `backend`, `web`, `aiApi`         | Inspect local readiness. Redirects and non-loopback endpoints fail this check.            |
+
+A successful HTTP code alone does not pass. The check expects the SmartSite Web shell, Backend readiness with the database up, and AI API readiness. It rejects response bodies larger than 64 KiB. The AI API can be ready while inference is unavailable.
 
 Exit zero verifies infrastructure only. Before showing a live feed, record the revision, source, Site and time window and check the following with local test accounts.
 
