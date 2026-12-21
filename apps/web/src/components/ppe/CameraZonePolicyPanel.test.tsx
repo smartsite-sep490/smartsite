@@ -195,9 +195,11 @@ it('returns to the selected worker on cancel without creating a duplicate Zone',
   const create = vi.spyOn(client, 'createZone');
   mount({ ...zone, restrictionPolicy: 'AUTHORIZATION_REQUIRED' });
   await user.selectOptions(await screen.findByRole('combobox'), 'registered');
-  await user.click(screen.getByRole('button', { name: 'Create Zone' }));
+  const opener = screen.getByRole('button', { name: 'Create Zone' });
+  await user.click(opener);
   expect(screen.getByRole('dialog')).toBeTruthy();
   await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(document.activeElement === opener).toBe(true);
   expect(screen.queryByRole('textbox')).toBeNull();
   expect((await screen.findByRole('link')).getAttribute('href')).toContain(
     'zoneId=zone-a&workerId=registered',

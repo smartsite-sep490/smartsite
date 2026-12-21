@@ -1325,37 +1325,36 @@ export function CameraZonePolicyPanel({
             </p>
           )}
         </div>
-        {!mode && (
-          <div className="flex flex-wrap gap-2">
-            {zone && (
-              <button
-                type="button"
-                className={buttonClass}
-                disabled={busy || !zoneMatchesSite || zone.configurationLocked}
-                onClick={() => {
-                  save.reset();
-                  setPolicy(zone.restrictionPolicy);
-                  setMode('edit');
-                }}
-              >
-                {t('cameraZonePolicy.edit')}
-              </button>
-            )}
+        {/* Keep the opener mounted so Dialog can restore keyboard focus on close. */}
+        <div hidden={mode !== null} className={mode ? 'hidden' : 'flex flex-wrap gap-2'}>
+          {zone && (
             <button
               type="button"
               className={buttonClass}
-              disabled={busy || !hasScope}
+              disabled={busy || !zoneMatchesSite || zone.configurationLocked}
               onClick={() => {
                 save.reset();
-                setName('');
-                setPolicy('NONE');
-                setMode('create');
+                setPolicy(zone.restrictionPolicy);
+                setMode('edit');
               }}
             >
-              {t('cameraZonePolicy.create')}
+              {t('cameraZonePolicy.edit')}
             </button>
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            className={buttonClass}
+            disabled={busy || !hasScope}
+            onClick={() => {
+              save.reset();
+              setName('');
+              setPolicy('NONE');
+              setMode('create');
+            }}
+          >
+            {t('cameraZonePolicy.create')}
+          </button>
+        </div>
       </div>
       {!mode && hasZoneSiteMismatch && (
         <div className="border-t border-slate-200/80 px-4 py-3 sm:px-5">
