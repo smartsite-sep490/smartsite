@@ -215,6 +215,7 @@ function ScopedCameraRegistrationForm(
     }
   }, [confirmDiscard]);
 
+  const pendingSelection = useRef<CameraResponse | null>(null);
   const create = useMutation({
     mutationKey: ['camera-registration', props.scopeKey],
     retry: false,
@@ -235,7 +236,8 @@ function ScopedCameraRegistrationForm(
         kind: 'success',
         key: 'ppe.admin.registrationSuccess',
       });
-      props.onCreated?.(camera);
+      if (props.catalogUnavailable) pendingSelection.current = camera;
+      else props.onCreated?.(camera);
     },
     onError: (error) => {
       if (!active.current) return;
@@ -255,6 +257,15 @@ function ScopedCameraRegistrationForm(
       }
     },
   });
+  // A catalog refetch can fail while the POST succeeds. Hand off the saved
+  // camera once, when the current workspace can select it again.
+  const { onCreated, catalogUnavailable, canManageCamera } = props;
+  useLayoutEffect(() => {
+    if (!pendingSelection.current || catalogUnavailable || !canManageCamera) return;
+    const saved = pendingSelection.current;
+    pendingSelection.current = null;
+    onCreated?.(saved);
+  }, [catalogUnavailable, canManageCamera, onCreated]);
   useLayoutEffect(() => {
     onDraftStateChange?.({ dirty, saving: create.isPending });
   }, [dirty, create.isPending, onDraftStateChange]);

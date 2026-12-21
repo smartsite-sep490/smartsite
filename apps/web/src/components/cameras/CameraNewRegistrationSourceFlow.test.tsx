@@ -246,6 +246,44 @@ describe('New camera registration and hostless source setup flow', () => {
     );
   });
 
+  it.each(['sites', 'cameras'] as const)(
+    'selects the registered camera after recovering %s during a pending create',
+    async (catalog) => {
+      const { transport, user, dialog, createCamera } = await openRegistrationDraft();
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const original = createCamera.getMockImplementation()!;
+      createCamera.mockImplementationOnce(async (...args) => {
+        await gate;
+        return original(...args);
+      });
+      await user.click(within(dialog).getByRole('button', { name: 'Register camera' }));
+      await waitFor(() => expect(createCamera).toHaveBeenCalledTimes(1));
+      const list = catalog === 'sites' ? transport.listSites : transport.listCameras;
+      list.mockRejectedValueOnce({ status: 503 });
+      await act(async () => {
+        await queryClient.invalidateQueries({
+          predicate: ({ queryKey }) => queryKey.at(-1) === catalog,
+        });
+      });
+      const retry = await within(dialog).findByRole('button', { name: 'Retry' });
+      await act(async () => release());
+      await waitFor(() =>
+        expect(within(dialog).getByLabelText<HTMLInputElement>('Camera name').value).toBe(''),
+      );
+      await user.click(retry);
+      await waitFor(() =>
+        expect(screen.getByTestId('location-probe').textContent).toContain(CAM_NEW_ID),
+      );
+      expect(screen.getByTestId('camera-setup-sticky-header').textContent).toContain(
+        'Browser Demo Cam',
+      );
+      expect(createCamera).toHaveBeenCalledTimes(1);
+    },
+  );
+
   async function openRegistrationDraft(initial?: Promise<Page<CameraResponse>>) {
     vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
     const user = userEvent.setup();
