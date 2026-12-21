@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '@smartsite/api-client';
 import { CAMERA_BUTTON_STYLES } from '../cameras/camera-dialog-styles';
@@ -274,12 +275,20 @@ export function CameraRegionCandidateReviewPanel({
   registerCameraRegionReferenceCatalog();
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const { frame } = candidateReference;
+  const reviewRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (document.activeElement !== document.body) return;
+    reviewRef.current?.focus({ preventScroll: true });
+    reviewRef.current?.scrollIntoView?.({ block: 'start' });
+  }, []);
 
   return (
     <div
       role="region"
+      ref={reviewRef}
+      tabIndex={-1}
       aria-label={t('regionSetup.reference.candidateHeading')}
-      className="min-w-0 space-y-3 rounded-2xl border border-amber-300 bg-amber-50/90 p-3.5 text-xs text-amber-950"
+      className="scroll-mt-24 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-800 min-w-0 space-y-3 rounded-2xl border border-amber-300 bg-amber-50/90 p-3.5 text-xs text-amber-950"
     >
       <div className="min-w-0 space-y-1.5">
         <div className="min-w-0 flex flex-wrap items-center justify-between gap-2">

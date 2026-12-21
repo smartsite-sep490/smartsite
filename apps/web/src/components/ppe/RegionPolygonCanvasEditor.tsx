@@ -31,6 +31,7 @@ export interface RegionPolygonCanvasEditorProps {
   points: NormalizedPoint[];
   initialPoints: NormalizedPoint[];
   lastSavedDraft: string | null;
+  hasPendingChanges?: boolean;
   editingRegion?: { id: string; version: number } | null;
   frame: {
     width: number;
@@ -53,6 +54,7 @@ export function RegionPolygonCanvasEditor({
   points,
   initialPoints,
   lastSavedDraft,
+  hasPendingChanges = false,
   editingRegion,
   frame,
   isImageStale,
@@ -82,7 +84,9 @@ export function RegionPolygonCanvasEditor({
   const zoom = ZOOM_STEPS[zoomIdx] ?? 1;
   const currentDraftKey = JSON.stringify(points);
   const initialDraftKey = JSON.stringify(initialPoints);
-  const isDirty = currentDraftKey !== initialDraftKey && currentDraftKey !== lastSavedDraft;
+  const isDirty =
+    hasPendingChanges ||
+    (currentDraftKey !== initialDraftKey && currentDraftKey !== lastSavedDraft);
   const activeSelectedIdx =
     selectedVertexIndex !== null && selectedVertexIndex < points.length
       ? selectedVertexIndex
@@ -162,11 +166,23 @@ export function RegionPolygonCanvasEditor({
     setIsPanMode(false);
   };
 
+  const cancelOrigin = useRef<HTMLElement | null>(null);
+  const keepEditing = () => {
+    setIsConfirmingDiscard(false);
+    const origin = cancelOrigin.current;
+    cancelOrigin.current = null;
+    if (origin?.isConnected && !origin.matches(':disabled')) origin.focus();
+    else svgRef.current?.focus();
+  };
   const handleRequestCancel = () => {
     if (!isDirty) {
       onClose();
       return;
     }
+    cancelOrigin.current =
+      document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null;
     setIsConfirmingDiscard(true);
   };
 
@@ -181,14 +197,8 @@ export function RegionPolygonCanvasEditor({
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      if (!isDirty) {
-        onClose();
-      } else if (isConfirmingDiscard) {
-        // Second Escape means Keep Editing / cancel confirmation, never discard
-        setIsConfirmingDiscard(false);
-      } else {
-        setIsConfirmingDiscard(true);
-      }
+      if (isConfirmingDiscard) keepEditing();
+      else handleRequestCancel();
       return;
     }
 
@@ -334,6 +344,8 @@ export function RegionPolygonCanvasEditor({
       editingRegion={editingRegion}
       isConfirmingDiscard={isConfirmingDiscard}
       isDirty={isDirty}
+      setupChangesOnly={hasPendingChanges && currentDraftKey === initialDraftKey}
+      discardDisabled={isSaving}
       pointsCount={points.length}
       coveragePercentLabel={coveragePercentLabel}
       isLargePolygon={isLargePolygon}
@@ -346,10 +358,7 @@ export function RegionPolygonCanvasEditor({
       coordXInput={coordXInput}
       coordYInput={coordYInput}
       isSaving={isEditingLocked}
-      onKeepEditing={() => {
-        setIsConfirmingDiscard(false);
-        svgRef.current?.focus();
-      }}
+      onKeepEditing={keepEditing}
       onConfirmDiscard={onClose}
       onUndo={handleUndo}
       onReset={handleReset}

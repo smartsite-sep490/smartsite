@@ -987,12 +987,35 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
     };
   }
 
+  it('asks before Escape discards revalidation consent even without a vertex change', async () => {
+    renderEditConflict();
+    const checkbox = within(screen.getByTestId('region-reference-view-consent')).getByRole(
+      'checkbox',
+    );
+    checkbox.focus();
+    fireEvent.click(checkbox);
+    fireEvent.keyDown(checkbox, { key: 'Escape' });
+    const keep = screen.getByRole('button', { name: /keep editing/i });
+    expect(document.activeElement).toBe(keep);
+    fireEvent.keyDown(keep, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: /keep editing/i })).toBeNull();
+    expect(document.activeElement).toBe(checkbox);
+    expect((checkbox as HTMLInputElement).checked).toBe(true);
+  });
+
   it('releases an unchanged polygon after the replacement reference expires', async () => {
     const { freshRef, onDraftStateChange, rerender } = renderEditConflict();
     await confirmAndSave();
-    fireEvent.click(await screen.findByTestId('polygon-conflict-reload-reference'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Use new reference' }));
-    expect(screen.getByTestId('polygon-post-conflict-reconfirm-notice')).toBeTruthy();
+    const reload = await screen.findByTestId('polygon-conflict-reload-reference');
+    reload.focus();
+    fireEvent.click(reload);
+    const accept = await screen.findByRole('button', { name: 'Use new reference' });
+    expect(document.activeElement).toBe(accept.closest('[role=region]'));
+    accept.focus();
+    fireEvent.click(accept);
+    expect(document.activeElement).toBe(
+      screen.getByTestId('polygon-post-conflict-reconfirm-notice'),
+    );
     expect(onDraftStateChange).toHaveBeenLastCalledWith({ dirty: true, saving: false });
     const clock = vi
       .spyOn(Date, 'now')

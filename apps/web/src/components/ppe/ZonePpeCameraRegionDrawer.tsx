@@ -723,6 +723,12 @@ function ZonePpeCameraRegionDrawerContent(
   );
   // A revalidation may only change consent, with no polygon edit. Keep
   // unresolved saves, but an expired replacement is not a pending edit.
+  const reconfirmRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isPostConflictReconfirmPending || document.activeElement !== document.body) return;
+    reconfirmRef.current?.focus({ preventScroll: true });
+    reconfirmRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [isPostConflictReconfirmPending]);
   const hasPendingRevalidationOrError = Boolean(
     currentDraftKey !== lastSavedDraft &&
     isReferenceScopeValid &&
@@ -878,6 +884,7 @@ function ZonePpeCameraRegionDrawerContent(
         />
       )}
       <RegionPolygonCanvasEditor
+        hasPendingChanges={isDirty}
         points={draftPoints}
         initialPoints={initialPoints}
         lastSavedDraft={lastSavedDraft}
@@ -1088,8 +1095,10 @@ function ZonePpeCameraRegionDrawerContent(
             {isPostConflictReconfirmPending && (
               <div
                 role="status"
+                ref={reconfirmRef}
+                tabIndex={-1}
                 data-testid="polygon-post-conflict-reconfirm-notice"
-                className="rounded-lg border border-sky-200 bg-sky-50 p-2.5 text-xs leading-relaxed text-sky-950 space-y-1"
+                className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-800 rounded-lg border border-sky-200 bg-sky-50 p-2.5 text-xs leading-relaxed text-sky-950 space-y-1"
               >
                 <p className="font-semibold text-sky-950">
                   {t('regionSetup.error.409AcceptedDraftTitle', {
