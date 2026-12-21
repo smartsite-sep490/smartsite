@@ -514,8 +514,10 @@ export class CameraPreviewService implements OnModuleDestroy {
           }
           await this.authorize(token, siteId);
           const current = await this.camera(siteId, cameraId);
+          if (current.externalId !== camera.externalId) unavailable();
+          // A second lease may supersede this warming endpoint. Only the
+          // outer loop may validate the successor and resume the viewer.
           if (
-            current.externalId !== camera.externalId ||
             !(await isCameraUpstreamSourceCurrent(
               this.config,
               this.database,
@@ -525,7 +527,7 @@ export class CameraPreviewService implements OnModuleDestroy {
               resolved,
             ))
           )
-            unavailable();
+            return 'superseded';
           if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
           if (controller.signal.aborted || this.shuttingDown || Date.now() >= deadlineAt) return;
           response = await openStream();

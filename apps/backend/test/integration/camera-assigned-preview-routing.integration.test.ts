@@ -163,6 +163,7 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
     );
 
     let warmingResponses = 0;
+    let duringWarmup: (() => Promise<void>) | undefined;
     const upstreamResponder = {
       generationHeader: '' as string | undefined,
       sessionId: '',
@@ -178,6 +179,7 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
       const pathname = new URL(url).pathname;
       if (pathname === '/v1/realtime/video-stream' && warmingResponses > 0) {
         warmingResponses--;
+        await duringWarmup?.();
         return new Response(null, { status: 503 });
       }
       const cameraExternalId = new URL(url).searchParams.get('cameraExternalId') ?? extAssigned;
@@ -454,6 +456,35 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
     upstreamResponder.sessionId = renewed.streamSessionId;
     assert.equal((await following).value?.sessionId, renewed.streamSessionId);
     assert.equal(warmingResponses, 0);
+    // A second approved lease can replace a warming successor before its retry.
+    const rotate = async (previous: string) => {
+      const command = randomUUID();
+      return renewCameraWorkerGeneration(
+        db,
+        camAssigned,
+        [camAssigned],
+        60_000,
+        undefined,
+        previous,
+        command,
+        undefined,
+        { ...assignment1, hostId: 'edge-a', sourceRevision: 2, activationCommandId: command },
+      );
+    };
+    const warming = await rotate(renewed.workerGenerationId);
+    upstreamResponder.generationHeader = warming.workerGenerationId;
+    upstreamResponder.sessionId = warming.streamSessionId;
+    duringWarmup = async () => {
+      duringWarmup = undefined;
+      const latest = await rotate(warming.workerGenerationId);
+      upstreamResponder.generationHeader = latest.workerGenerationId;
+      upstreamResponder.sessionId = latest.streamSessionId;
+    };
+    warmingResponses = 1;
+    const afterWarmup = await viewer.next();
+    assert.equal(warmingResponses, 0);
+    assert.notEqual(upstreamResponder.sessionId, warming.streamSessionId);
+    assert.equal(afterWarmup.value?.sessionId, upstreamResponder.sessionId);
     await viewer.return(undefined);
 
     // 5. Expired assignment never falls back to stale static 8090.
@@ -464,7 +495,7 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
       [camAssigned],
       1000,
       undefined,
-      renewed.workerGenerationId,
+      upstreamResponder.generationHeader,
       cmdShort,
       undefined,
       {
