@@ -357,6 +357,19 @@ function CompactTaskNavBody({
     viewValidity,
   });
 
+  // Keep the blocker visible while offering a way back to an unrelated parked draft.
+  const parkedTask =
+    guidance?.state === 'blocked' && canManageCameras && !regionDraft?.saving && !ppeDraft?.saving
+      ? regionDraft?.dirty && activeTask !== 'regions' && guidance.targetTask !== 'regions'
+        ? 'regions'
+        : ppeDraft?.dirty &&
+            onOpenPpePolicy &&
+            activeTask !== 'ppe' &&
+            guidance.targetTask !== 'ppe'
+          ? 'ppe'
+          : null
+      : null;
+
   const taskTabBase =
     'group flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 px-1.5 py-2 text-center transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-slate-900 cursor-pointer sm:flex-row sm:items-start sm:justify-start sm:gap-2.5 sm:px-3 sm:py-2 sm:text-left';
   const taskTabActive = `${taskTabBase} border-b-2 border-b-slate-900 bg-slate-50/95 text-slate-950`;
@@ -576,6 +589,19 @@ function CompactTaskNavBody({
               {t(guidance.messageKey, { code: selectedCamera.code })}
             </p>
           </div>
+          {parkedTask && (
+            <button
+              type="button"
+              className="min-h-11 shrink-0 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-slate-900 sm:min-h-9"
+              onClick={(event) => triggerTask(parkedTask, event.currentTarget)}
+            >
+              {t(
+                parkedTask === 'ppe'
+                  ? 'cameraSetup.navResumePpeBtn'
+                  : 'cameraSetup.navResumeRegionsBtn',
+              )}
+            </button>
+          )}
           {guidance.targetTask && targetActionLabelKey && (
             <button
               type="button"
@@ -902,7 +928,7 @@ export function CameraSetupContextBar({
                       disabled={isDraftSaving}
                       value={selectedCamera.id}
                       onChange={(event) => onSelectCamera(event.target.value, event.currentTarget)}
-                      className="min-h-11 sm:min-h-9 h-auto w-full min-w-0 max-w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 hover:border-slate-300 focus-visible:border-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+                      className="scroll-mt-28 [&_select]:scroll-mt-28 min-h-11 sm:min-h-9 h-auto w-full min-w-0 max-w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 hover:border-slate-300 focus-visible:border-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                     >
                       {rows.map((row) => (
                         <option key={row.id} value={row.id}>

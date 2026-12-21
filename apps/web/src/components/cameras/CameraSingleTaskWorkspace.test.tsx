@@ -2657,7 +2657,14 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
         (within(returnedPpePanel).getByLabelText('Policy scope') as HTMLSelectElement).value,
       ).toBe(INACTIVE_REGION_ID);
       const retryPpeBtn = within(returnedPpePanel).getByTestId('camera-ppe-save-error-retry');
+      await waitFor(() =>
+        expect(document.activeElement?.getAttribute('data-testid')).toBe('camera-ppe-save-error'),
+      );
+      retryPpeBtn.focus();
       fireEvent.click(retryPpeBtn);
+      await waitFor(() =>
+        expect(document.activeElement?.getAttribute('data-testid')).toBe('camera-ppe-save-receipt'),
+      );
       await waitFor(() => expect(activateRegionWithPpePolicy).toHaveBeenCalledTimes(2));
       expect(activateRegionWithPpePolicy.mock.calls[1]?.[4]?.commandId).toBe(
         activateRegionWithPpePolicy.mock.calls[0]?.[4]?.commandId,

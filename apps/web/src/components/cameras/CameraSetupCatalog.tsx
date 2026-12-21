@@ -620,6 +620,11 @@ export function CameraSetupCatalog({
                             : undefined
                         }
                         onOpenApply={onOpenApply}
+                        visible={
+                          isSelectedDisabled ||
+                          effectiveActiveTask === 'ppe' ||
+                          (!sourceSetupStage && effectiveActiveTask === null)
+                        }
                         expandSignal={activePpeExpandSignal}
                       />
                     </div>

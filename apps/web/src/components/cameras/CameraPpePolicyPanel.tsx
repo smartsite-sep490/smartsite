@@ -404,6 +404,7 @@ export function CameraPpePolicyPanel({
   saveDisabled = false,
   camera,
   statusContext,
+  visible = true,
   expandSignal = 0,
   defaultOpen = false,
   embeddedInTab = false,
@@ -417,6 +418,7 @@ export function CameraPpePolicyPanel({
   saveDisabled?: boolean;
   camera?: CameraResponse;
   statusContext?: CameraApplicationStatusContext;
+  visible?: boolean;
   expandSignal?: number;
   onDraftStateChange?: (state: PolicyDraftState) => void;
   defaultOpen?: boolean;
@@ -497,11 +499,18 @@ export function CameraPpePolicyPanel({
   const open = manualOpen || (expandSignal > 0 && expandSignal !== dismissedSignal);
 
   useEffect(() => {
-    if (expandSignal > 0 && expandSignal !== dismissedSignal) {
+    // Wait for the router to reveal the parked editor before scrolling.
+    if (
+      visible &&
+      !editor.hasError &&
+      expandSignal > 0 &&
+      expandSignal !== dismissedSignal &&
+      !sectionRef.current?.contains(document.activeElement)
+    ) {
       // A tall panel can span the viewport. Nearest then leaves the heading offscreen.
       sectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     }
-  }, [expandSignal, dismissedSignal]);
+  }, [visible, editor.hasError, expandSignal, dismissedSignal]);
 
   const closeEditor = () => {
     setPanelState({
@@ -575,7 +584,7 @@ export function CameraPpePolicyPanel({
           camera={camera}
           statusContext={statusContext}
           embeddedInTab={embeddedInTab}
-          returnFocusSignal={open ? expandSignal : 0}
+          returnFocusSignal={visible ? expandSignal : 0}
           onOpenReference={onOpenReference}
           onOpenApply={onOpenApply}
         />
@@ -654,10 +663,10 @@ function PolicyEditor({
     saveErrorSeqRef.current += 1;
     setSaveErrorFocus({ seq: saveErrorSeqRef.current, kind });
   };
-  const focusErrorRegion = (element: HTMLElement | null) => {
+  const focusFeedback = (element: HTMLElement | null) => {
     if (!element) return;
     element.focus({ preventScroll: true });
-    element.scrollIntoView?.({ block: 'nearest' });
+    element.scrollIntoView?.({ block: 'center', behavior: 'instant' });
   };
   const clearDraft = ({ regionId, initial }: { regionId: string; initial: boolean }) => {
     setDraftVersions((prev) => {
@@ -676,6 +685,8 @@ function PolicyEditor({
       });
   };
   const [receipt, setReceipt] = useState<number>();
+  const receiptRef = useRef<HTMLParagraphElement>(null);
+  const retryRequested = useRef(false);
   const [deletedRegionNotice, setDeletedRegionNotice] = useState(false);
   const [latchedDenial, setLatchedDenial] = useState<{
     scope: string;
@@ -1270,6 +1281,23 @@ function PolicyEditor({
     activeDenialStatus === null &&
     !(versionConflict && needsReview && !referenceRequired && ready && !failed);
   useEffect(() => {
+    if (!mutation.isSuccess || receipt === undefined || !retryRequested.current) return;
+    retryRequested.current = false;
+    const target = receiptRef.current;
+    if (target && !target.closest('[hidden]') && document.activeElement === document.body) {
+      focusFeedback(target);
+      // Saving can resize the workspace as the draft notice and action bar retire.
+      const frame = requestAnimationFrame(() => {
+        if (document.activeElement !== target) return;
+        const bounds = target.getBoundingClientRect();
+        if (bounds.bottom > window.innerHeight || bounds.top < 0) {
+          target.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+        }
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [receipt, mutation.isSuccess]);
+  useEffect(() => {
     if (!saveErrorFocus || mutation.isPending) return;
     let target: 'denial' | 'review' | 'mutation' | null = null;
     let element: HTMLElement | null = null;
@@ -1290,7 +1318,7 @@ function PolicyEditor({
     const prev = lastFocusedSaveErrorRef.current;
     if (prev && prev.seq === saveErrorFocus.seq && prev.target === target) return;
     lastFocusedSaveErrorRef.current = { seq: saveErrorFocus.seq, target };
-    focusErrorRegion(element);
+    focusFeedback(element);
   }, [
     saveErrorFocus,
     mutation.isPending,
@@ -1311,7 +1339,7 @@ function PolicyEditor({
     } else if (needsReview && saved) {
       element = reviewAlertRef.current;
     }
-    if (element) focusErrorRegion(element);
+    if (element) focusFeedback(element);
   }, [
     returnFocusSignal,
     mutation.isPending,
@@ -1398,8 +1426,9 @@ function PolicyEditor({
   const canRetrySaveInErrorAlert = Boolean(
     canSubmitSave && !versionConflict && mutationErrorStatus !== 400 && mutationErrorStatus !== 422,
   );
-  const handleSavePolicy = () => {
+  const handleSavePolicy = (retry = false) => {
     if (!canSubmitSave || !saved || submittingRef.current) return;
+    retryRequested.current = retry;
     submittingRef.current = true;
     submittedModeRef.current = { initial, regionId, scope: currentZoneScope };
     const payload = {
@@ -1970,7 +1999,7 @@ function PolicyEditor({
                             className={`${CAMERA_BUTTON_STYLES.primary} min-h-11 w-full sm:min-h-10 sm:w-auto justify-center`}
                             aria-describedby={saveButtonDescribedBy}
                             disabled={!canSubmitSave}
-                            onClick={handleSavePolicy}
+                            onClick={() => handleSavePolicy()}
                           >
                             {t(
                               initial
@@ -2006,6 +2035,9 @@ function PolicyEditor({
       )}
       {receipt !== undefined && (
         <p
+          ref={receiptRef}
+          tabIndex={-1}
+          data-testid="camera-ppe-save-receipt"
           role="status"
           className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm font-medium text-emerald-900"
         >
@@ -2030,7 +2062,7 @@ function PolicyEditor({
                 disabled={mutation.isPending}
                 aria-busy={mutation.isPending || undefined}
                 className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
-                onClick={handleSavePolicy}
+                onClick={() => handleSavePolicy(true)}
               >
                 {t('cameraPpe.retrySave')}
               </button>
