@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SmartSiteManagementClient } from '@smartsite/api-client';
@@ -273,7 +273,12 @@ describe('CameraSetupView parent workspace integration', () => {
     },
   );
 
-  it('keeps the first Zone draft when late region navigation finishes', async () => {
+  it.each([
+    ['Create first zone', /Zone Name/],
+    ['Configure PPE by Zone', /Zone Name/],
+    ['Register camera', /Camera name/],
+    ['Edit camera settings (CAM-01)', /Camera name/],
+  ] as const)('keeps the %s draft when late region navigation finishes', async (button, label) => {
     transport.listZones.mockResolvedValue({ items: [], total: 0 });
     let finishNavigation: ((value: null) => void) | undefined;
     const pending = new Promise<null>((resolve) => {
@@ -299,13 +304,19 @@ describe('CameraSetupView parent workspace integration', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: 'Edit observation regions (CAM-01)' }),
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Create first zone' }));
-    const input = await screen.findByLabelText(/Zone Name/);
+    fireEvent.click(await screen.findByRole('button', { name: button }));
+    const dialog = await screen.findByRole('dialog');
+    const input = await within(dialog).findByLabelText(label);
     fireEvent.change(input, { target: { value: 'North platform' } });
     expect(router.state.navigation.state).toBe('loading');
-    finishNavigation?.(null);
-    await waitFor(() => expect(router.state.navigation.state).toBe('idle'));
-    expect(screen.queryByLabelText(/Zone Name/)).toBe(input);
+    await act(async () => {
+      finishNavigation?.(null);
+      await pending;
+    });
+    expect(router.state.navigation.state).toBe('idle');
+    expect(new URLSearchParams(router.state.location.search).get('action')).toBe('regions');
+    expect(screen.queryByRole('dialog')).toBe(dialog);
+    expect(within(dialog).queryByLabelText(label)).toBe(input);
     expect((input as HTMLInputElement).value).toBe('North platform');
   });
 

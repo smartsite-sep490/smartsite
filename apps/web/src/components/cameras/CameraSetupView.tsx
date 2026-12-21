@@ -673,9 +673,9 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     }
     if (matchedRequestedCamera.type === 'ZONE' && matchedRequestedCamera.status === 'ACTIVE') {
       autoOpenedActionRef.current = deepLinkActionScope;
-      // The URL can settle after the user has advanced to creating the first Zone.
-      // Consume that navigation without replacing the newer dialog and its draft.
-      if (activeDialog?.kind === 'zones' && activeDialog.cameraId === matchedRequestedCamera.id) {
+      // The user can open a modal while the regions URL is still settling.
+      // Consume the delayed navigation without unmounting the newer form.
+      if (activeDialog && activeDialog.kind !== 'regions') {
         return;
       }
       open('regions', matchedRequestedCamera.id);
