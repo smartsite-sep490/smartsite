@@ -321,7 +321,13 @@ describe('FrameInboxCards & FrameInboxSubjectRow — cached faceSuggestions in c
 
     const items: FrameInboxItem[] = [
       makeTrackedFrameItem('tracked:frame-with-cached', [
-        makeCaseEntry(EPISODE_1, ALERT_1, EVENT_1, [SUGGESTED_MF05, SUGGESTED_MF06_SAME_WORKER]),
+        {
+          ...makeCaseEntry(EPISODE_1, ALERT_1, EVENT_1, [
+            SUGGESTED_MF05,
+            SUGGESTED_MF06_SAME_WORKER,
+          ]),
+          ppeFaceSource: { eventId: EVENT_1, personObservationIndex: 0, sha256: SHA_A },
+        },
         makeCaseEntry(EPISODE_2, ALERT_2, EVENT_2, [SUGGESTED_WORKER_2]),
         makeCaseEntry(EPISODE_3, ALERT_2, EVENT_2, [SUGGESTED_WORKER_3]),
       ]),
@@ -630,14 +636,12 @@ describe('Safety expanded person identity', () => {
       ]);
       const client = {
         getTrackedEpisode: vi.fn().mockResolvedValue(makeTrackedDetail(EPISODE_1)),
-        readTrackedEpisodeMedia: vi
-          .fn()
-          .mockResolvedValue({
-            blob: new Blob(['jpeg'], { type: 'image/jpeg' }),
-            sha256: SHA_A,
-            frameSha256: SHA_A,
-            representation: 'FRAME',
-          }),
+        readTrackedEpisodeMedia: vi.fn().mockResolvedValue({
+          blob: new Blob(['jpeg'], { type: 'image/jpeg' }),
+          sha256: SHA_A,
+          frameSha256: SHA_A,
+          representation: 'FRAME',
+        }),
         readSafetyEpisodeInbox: vi.fn(),
         getTrackedFaceSuggestion: vi.fn(),
       };
@@ -665,3 +669,50 @@ describe('Safety expanded person identity', () => {
     },
   );
 });
+
+it.each([
+  'exact',
+  'legacy',
+  'other-person',
+  'lower-score',
+  'zone-only',
+  'other-frame',
+  'wrong-site',
+] as const)(
+  'shows an explicitly unverified automatic PPE name on the Safety bell only for an exact source (%s)',
+  async (mode) => {
+    const suggestion = {
+      ...SUGGESTED_MF05,
+      ...(mode === 'lower-score' ? { scoreBand: 'MEDIUM' as const } : {}),
+      ...(mode === 'zone-only' ? { purpose: 'SAFETY_MF06' as const } : {}),
+      ...(mode === 'wrong-site'
+        ? { worker: { ...SUGGESTED_MF05.worker, siteId: OTHER_SITE_ID } }
+        : {}),
+    };
+    const entry = makeCaseEntry(EPISODE_1, ALERT_1, EVENT_1, [suggestion]);
+    const source = entry.source!;
+    const scoped = {
+      ...entry,
+      ...(mode === 'legacy'
+        ? {}
+        : {
+            ppeFaceSource: {
+              eventId: source.eventId,
+              personObservationIndex: mode === 'other-person' ? 3 : source.personObservationIndex,
+              sha256: mode === 'other-frame' ? 'f'.repeat(64) : source.sha256,
+            },
+          }),
+    };
+    render(
+      <FrameCachedFaceSuggestionsSummary
+        cases={[scoped]}
+        siteId={SITE_ID}
+        testId="summary"
+        hideUnverifiedNames
+      />,
+    );
+    expect(document.body.textContent?.includes('Nguyen Van Minh')).toBe(mode === 'exact');
+    expect(screen.queryByTestId('summary-confirmed')).toBeNull();
+    if (mode === 'exact') expect(screen.getByTestId('summary').textContent).toContain('Unverified');
+  },
+);

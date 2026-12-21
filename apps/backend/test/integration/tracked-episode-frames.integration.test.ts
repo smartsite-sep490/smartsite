@@ -645,6 +645,14 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
         .flatMap((frame) => frame.cases)
         .find((item) => item.episodeId === episodeId);
       assert.equal(automaticCase?.faceSuggestions?.[0]?.worker.id, faceWorkerId);
+      assert.equal(automaticCase?.ppeFaceSource, undefined);
+      const exactCase = await bellCase();
+      assert.ok(exactCase.source);
+      assert.deepEqual(exactCase.ppeFaceSource, {
+        eventId: exactCase.source.eventId,
+        personObservationIndex: exactCase.source.personObservationIndex,
+        sha256: exactCase.source.sha256,
+      });
       assert.equal(faceCalls, 1);
       assert.deepEqual(await automaticFace.drain(drainRequest, f.generation.secret), {
         schemaVersion: '1.0.0',

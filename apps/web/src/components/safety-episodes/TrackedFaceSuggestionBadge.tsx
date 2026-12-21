@@ -99,7 +99,7 @@ export interface FrameCachedFaceSuggestionsSummaryProps {
   cases: ReadonlyArray<
     Pick<
       SafetyFrameInboxPage['items'][number]['cases'][number],
-      'faceSuggestions' | 'confirmedIdentity' | 'source'
+      'faceSuggestions' | 'confirmedIdentity' | 'source' | 'ppeFaceSource'
     >
   >;
   siteId: string;
@@ -142,8 +142,28 @@ export function FrameCachedFaceSuggestionsSummary({
     return null;
   }
 
-  const visible = resolvedList.slice(0, MAX_COLLAPSED_WORKERS);
-  const overflowCount = resolvedList.length - visible.length;
+  // Older servers lack per-person provenance. Keep such previews anonymous.
+  const named = hideUnverifiedNames
+    ? collectCachedFrameFaceSuggestions(
+        cases.filter((entry) => {
+          const link = entry.ppeFaceSource;
+          return (
+            entry.confirmedIdentity === undefined &&
+            link &&
+            entry.source &&
+            link.eventId === entry.source.eventId &&
+            link.personObservationIndex === entry.source.personObservationIndex &&
+            link.sha256 === entry.source.sha256 &&
+            entry.faceSuggestions?.some(
+              (s) => s.purpose === 'SAFETY_MF05' && s.scoreBand === 'HIGH',
+            )
+          );
+        }),
+        siteId,
+      )
+    : resolvedList;
+  const visible = named.slice(0, MAX_COLLAPSED_WORKERS);
+  const overflowCount = named.length - visible.length;
 
   return (
     <>
@@ -167,12 +187,12 @@ export function FrameCachedFaceSuggestionsSummary({
           )}
         </div>
       )}
-      {visible.length > 0 && hideUnverifiedNames && (
+      {visible.length === 0 && resolvedList.length > 0 && hideUnverifiedNames && (
         <span data-testid={testId} className="mt-1 inline-block text-xs font-medium text-amber-900">
           {tSafety('trackedFaceSuggestion.unverifiedShort')}
         </span>
       )}
-      {visible.length > 0 && !hideUnverifiedNames && (
+      {visible.length > 0 && (
         <div
           data-testid={testId}
           title={tSafety('trackedFaceSuggestion.unverifiedDisclaimer')}

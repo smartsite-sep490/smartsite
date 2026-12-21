@@ -272,7 +272,7 @@ function ScopedBell({
           value &&
           showPpeInbox &&
           ppeFrames.data?.items.some((frame) =>
-            frame.cases.some((entry) => entry.confirmedIdentity),
+            frame.cases.some((entry) => entry.confirmedIdentity || entry.ppeFaceSource),
           )
         ) {
           setIdentityRevision((revision) => revision + 1);
