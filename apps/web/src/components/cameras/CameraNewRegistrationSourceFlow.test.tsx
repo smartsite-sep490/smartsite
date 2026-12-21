@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -225,7 +225,7 @@ describe('New camera registration and hostless source setup flow', () => {
     });
   });
 
-  it('immediately focuses a newly registered camera on Connect camera even when page 1 does not yet contain it and defaults to browser camera when physical hosts are unbound', async () => {
+  async function openRegistrationDraft() {
     vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
     const user = userEvent.setup();
     const nowIso = new Date().toISOString();
@@ -354,6 +354,49 @@ describe('New camera registration and hostless source setup flow', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Register camera' });
     await user.type(within(dialog).getByLabelText('Camera name'), 'Browser Demo Cam');
     await user.type(within(dialog).getByLabelText('Camera code'), 'CAM-BROW-01');
+    return { transport, user, dialog, createCamera };
+  }
+
+  it.each([403, 404])('closes a preserved registration if the retry returns %i', async (status) => {
+    const { transport, user, dialog, createCamera } = await openRegistrationDraft();
+    transport.listCameras.mockRejectedValueOnce({ status: 503 }).mockRejectedValueOnce({ status });
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        predicate: ({ queryKey }) => queryKey.at(-1) === 'cameras',
+      });
+    });
+    await user.click(await within(dialog).findByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    expect(createCamera).not.toHaveBeenCalled();
+  });
+
+  it('immediately focuses a newly registered camera on Connect camera even when page 1 does not yet contain it and defaults to browser camera when physical hosts are unbound', async () => {
+    const { transport, user, dialog, createCamera } = await openRegistrationDraft();
+    for (const catalog of ['cameras', 'sites'] as const) {
+      const list = catalog === 'cameras' ? transport.listCameras : transport.listSites;
+      list.mockRejectedValueOnce({ status: 503 });
+      await act(async () => {
+        await queryClient.invalidateQueries({
+          predicate: ({ queryKey }) => queryKey.at(-1) === catalog,
+        });
+      });
+      expect(screen.getByRole('dialog', { name: 'Register camera' })).toBe(dialog);
+      const retry = await within(dialog).findByRole('button', { name: 'Retry' });
+      const submit = within(dialog).getByRole<HTMLButtonElement>('button', {
+        name: 'Register camera',
+      });
+      expect(submit.disabled).toBe(true);
+      fireEvent.submit(submit.closest('form')!);
+      expect(createCamera).not.toHaveBeenCalled();
+      await user.click(retry);
+      await waitFor(() => expect(submit.disabled).toBe(false));
+      expect(within(dialog).getByLabelText<HTMLInputElement>('Camera name').value).toBe(
+        'Browser Demo Cam',
+      );
+      expect(within(dialog).getByLabelText<HTMLInputElement>('Camera code').value).toBe(
+        'CAM-BROW-01',
+      );
+    }
     await user.click(within(dialog).getByRole('button', { name: 'Register camera' }));
 
     // Workspace immediately focuses CAM_NEW, lands on Connect camera, shows browser camera ready, and hides false linked-camera notice

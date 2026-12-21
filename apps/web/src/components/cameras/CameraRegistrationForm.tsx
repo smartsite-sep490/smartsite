@@ -22,6 +22,7 @@ export interface CameraRegistrationFormProps {
   siteId: string | null;
   siteName: string;
   canManageCamera: boolean;
+  catalogUnavailable?: boolean;
   client?: SmartSiteManagementClient;
   onCreated?: (camera: CameraResponse) => void;
   onUnauthorized?: () => void;
@@ -260,7 +261,14 @@ function ScopedCameraRegistrationForm(
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!active.current || submitting.current || blocked || !props.canManageCamera) return;
+    if (
+      !active.current ||
+      submitting.current ||
+      blocked ||
+      props.catalogUnavailable ||
+      !props.canManageCamera
+    )
+      return;
     const trimmedExternalId = draft.externalId.trim();
     const input = { ...draft, code: draft.code.trim(), name: draft.name.trim() };
     const invalid = validate(input);
@@ -395,7 +403,7 @@ function ScopedCameraRegistrationForm(
         )}
         <button
           type="submit"
-          disabled={create.isPending || blocked}
+          disabled={create.isPending || blocked || props.catalogUnavailable}
           className={CAMERA_BUTTON_STYLES.primary}
         >
           {create.isPending ? t('cameraSetup.register.submitting') : t('ppe.admin.registerCamera')}

@@ -1428,9 +1428,16 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           }
         />
       )}
-      {site && activeDialog?.kind === 'register' && canManageCameras && (
+      {site && activeDialog?.kind === 'register' && (
         <CameraRegistrationDialog
           {...common}
+          catalogNotice={
+            sites.baseError
+              ? errorNotice(sites)
+              : cameras.baseError
+                ? errorNotice(cameras, true)
+                : null
+          }
           open
           onCreated={(createdCamera?: CameraResponse) => {
             if (

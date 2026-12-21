@@ -46,6 +46,7 @@ export function useCameraSetupWorkspace(
   }, []);
 
   const preserveDraftSiteId =
+    (dialog?.kind === 'register' ? dialog.siteId : null) ??
     (options?.hasRegionDraft && dialog?.kind === 'regions' ? dialog.siteId : null) ??
     options?.ppeDraftSiteId ??
     null;
@@ -277,7 +278,9 @@ export function useCameraSetupWorkspace(
     !revoked &&
     site?.id === dialog?.siteId &&
     (dialog.kind === 'register'
-      ? canManageCameras && !cameras.baseError && !sites.baseError
+      ? capabilities.canManageRegions &&
+        (!sites.baseError || preserveSiteForDraft) &&
+        (!cameras.baseError || (isTransientCameraBaseError && Boolean(cameras.data?.pages.length)))
       : dialog.kind === 'manage'
         ? Boolean(selectedCamera && canManageCameras && !cameras.baseError && !sites.baseError)
         : dialog.kind === 'regions'
