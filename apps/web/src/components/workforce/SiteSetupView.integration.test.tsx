@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -48,9 +49,21 @@ function manager(id: string, isActive = true, mustChangePassword = false): Accou
   };
 }
 
+function RouteProbe() {
+  const { search } = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <output data-testid="setup-search">{search}</output>
+      <button onClick={() => navigate(-1)}>Back</button>
+    </>
+  );
+}
+
 function setup(
   sites = [{ id: 'site-a', code: 'A', name: 'Alpha', createdAt: new Date().toISOString() }],
   configure: () => void = () => {},
+  route?: string,
 ) {
   vi.spyOn(SmartSiteManagementClient.prototype, 'listSites').mockResolvedValue({
     items: sites,
@@ -94,11 +107,57 @@ function setup(
   render(
     <QueryClientProvider client={cache}>
       <Toaster />
-      <SiteSetupView apiUrl="https://api.example.test" />
+      <MemoryRouter initialEntries={[route ?? '/site-setup' + window.location.search]}>
+        <RouteProbe />
+        <SiteSetupView apiUrl="https://api.example.test" />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return { cache, user: userEvent.setup() };
 }
+
+it('opens only the linked Manager Site and follows browser history after switching', async () => {
+  session.user = {
+    ...manager('manager'),
+    roleAssignments: [
+      { role: 'SITE_MANAGER', siteId: 'site-a' },
+      { role: 'SITE_MANAGER', siteId: 'site-b' },
+    ],
+  };
+  const { user, cache } = setup(
+    [
+      { id: 'site-a', code: 'A', name: 'Alpha', createdAt: '' },
+      { id: 'site-b', code: 'B', name: 'Beta', createdAt: '' },
+    ],
+    undefined,
+    '/site-setup?other=1&siteId=site-b',
+  );
+  const list = vi.mocked(SmartSiteManagementClient.prototype.listContractors);
+  expect(await screen.findByText('Beta · B')).toBeTruthy();
+  expect(list.mock.calls.map((call) => call[1])).toEqual(['site-b']);
+  await user.click(screen.getByLabelText('Site'));
+  await user.click(screen.getByRole('option', { name: /Alpha/ }));
+  expect(screen.getByTestId('setup-search').textContent).toBe('?other=1&siteId=site-a');
+  expect(await screen.findByText('Alpha · A')).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Back' }));
+  expect(await screen.findByText('Beta · B')).toBeTruthy();
+  expect(list.mock.calls.at(-1)?.[1]).toBe('site-b');
+  cache.clear();
+});
+
+it.each(['siteId=', 'siteId=outside', 'siteId=site-a&siteId=outside'])(
+  'does not fall back to a different Site for %s',
+  async (query) => {
+    session.user = manager('manager');
+    const { cache } = setup(undefined, undefined, '/site-setup?' + query);
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'The requested site is unavailable',
+    );
+    expect(SmartSiteManagementClient.prototype.listContractors).not.toHaveBeenCalled();
+    expect(SmartSiteManagementClient.prototype.listSiteRepresentatives).not.toHaveBeenCalled();
+    cache.clear();
+  },
+);
 
 it('opens the requested site rather than the first result and reports an unknown site', async () => {
   vi.spyOn(SmartSiteManagementClient.prototype, 'listUsers').mockResolvedValue({
@@ -120,6 +179,37 @@ it('opens the requested site rather than the first result and reports an unknown
   );
   second.cache.clear();
 });
+
+it.each(['', '?siteId=site-a'])(
+  'closes an editor when its Site disappears on refresh (%s)',
+  async (search) => {
+    vi.spyOn(SmartSiteManagementClient.prototype, 'listUsers').mockResolvedValue({
+      items: [],
+      total: 0,
+    });
+    const other = { id: 'site-b', code: 'B', name: 'Beta', createdAt: '' };
+    const { user, cache } = setup(
+      [{ id: 'site-a', code: 'A', name: 'Alpha', createdAt: '' }, other],
+      undefined,
+      '/site-setup' + search,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Rename site' }));
+    await user.type(screen.getByLabelText('Site name'), ' draft');
+    vi.mocked(SmartSiteManagementClient.prototype.listSites).mockResolvedValue({
+      items: [other],
+      total: 1,
+    });
+    await act(async () => {
+      await cache.invalidateQueries({
+        queryKey: ['site-setup', 'https://api.example.test', 'admin', 'sites'],
+      });
+    });
+    await waitFor(() => expect(screen.queryByLabelText('Site name')).toBeNull());
+    if (search) expect(await screen.findByRole('alert')).toBeTruthy();
+    else expect(await screen.findByRole('heading', { name: 'Beta', level: 2 })).toBeTruthy();
+    cache.clear();
+  },
+);
 
 it('keeps the Admin site page free of gate and contractor queries and supports renaming', async () => {
   vi.spyOn(SmartSiteManagementClient.prototype, 'listUsers').mockResolvedValue({
