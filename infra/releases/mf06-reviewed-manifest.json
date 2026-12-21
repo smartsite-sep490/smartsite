@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "f772f6a7c7b1e46efd8b46eb6ee32f78cf681230",
+  "releaseCommit": "f030e3c5eaae7e4ed9b508bbd0fd26c1bacebd24",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -615,7 +615,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
-      "sha256": "fb98e0945215c9480769cfd8ae13800bab31cc3e4d91c7253f82b770016717ec"
+      "sha256": "27be4eec643e4a3e937fe707990ffe6fdc1313f5c2e61d1abc73159ae428b0d1"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-region-revisions.ts",
@@ -2377,7 +2377,7 @@
     },
     {
       "path": "modules/cameras/camera-preview.service.js",
-      "sha256": "2f234f17ef8e4d0ae6e8447a74db7988643314e5262d2daa01c1227c7d340040"
+      "sha256": "9a60cec30b137ec5ca9494e897f5acf0a17245260e600ce76be97a74b65cf131"
     },
     {
       "path": "modules/cameras/camera-region-revisions.js",
@@ -5069,7 +5069,7 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "f772f6a7c7b1e46efd8b46eb6ee32f78cf681230",
+      "sourceCommit": "f030e3c5eaae7e4ed9b508bbd0fd26c1bacebd24",
       "reviewer": "Local Windows candidate only. Independent artifact and Linux review pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
@@ -6064,7 +6064,7 @@
       "scope": "Camera preview freshness and authorized raw video on explicit unsupported overlay query. No authority writer body or contract pin edits. Review pending. The raw fallback inherits the viewer deadline from the first request."
     },
     "m2CombinedPreviewReview": {
-      "sourceCommit": "f772f6a7c7b1e46efd8b46eb6ee32f78cf681230",
+      "sourceCommit": "f030e3c5eaae7e4ed9b508bbd0fd26c1bacebd24",
       "priorSourceCommit": "2025aa15bc01f72f4cdf44949125802f44db26f6",
       "m1SourceCommit": "c9ff4f50df3dfbf95752df2446b3995bff7e303f",
       "changes": [
@@ -6078,7 +6078,7 @@
           "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
           "before": "6fe7cde0f7e1e57267807bb626ae40ab191191c7cbbbaa18c2f9c1d4dbf8ecd4",
           "fromM1": "3afdbb538fbb3cc78730320eab1d0abaea0bebce0afb466751119a135e09b5d8",
-          "after": "fb98e0945215c9480769cfd8ae13800bab31cc3e4d91c7253f82b770016717ec"
+          "after": "27be4eec643e4a3e937fe707990ffe6fdc1313f5c2e61d1abc73159ae428b0d1"
         },
         {
           "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
@@ -6096,7 +6096,7 @@
           "path": "modules/cameras/camera-preview.service.js",
           "before": "185b0114a0028832cc70558315943dcec80cb07a205aee1efd3537b97216a7e3",
           "fromM1": "05aacf7b41f8236d7e6651d022c7803f3040dacd4a8d324ed1b2772fc15f31bf",
-          "after": "2f234f17ef8e4d0ae6e8447a74db7988643314e5262d2daa01c1227c7d340040"
+          "after": "9a60cec30b137ec5ca9494e897f5acf0a17245260e600ce76be97a74b65cf131"
         },
         {
           "path": "modules/cameras/camera-v2-pair-buffer.js",
