@@ -55,6 +55,7 @@ export function useZonePpeSetupPanel({
 
   // Create form state (structured keys/params for live locale retranslation)
   const [zoneCode, setZoneCode] = useState('');
+  const [policy, setPolicy] = useState<ZoneResponse['restrictionPolicy']>('NONE');
   const [zoneName, setZoneName] = useState('');
   const [selectedPpe, setSelectedPpe] = useState<CanonicalPpeItem[]>(['HARD_HAT', 'SAFETY_VEST']);
   const [savedPpe, setSavedPpe] = useState<CanonicalPpeItem[]>(['HARD_HAT', 'SAFETY_VEST']);
@@ -203,7 +204,7 @@ export function useZonePpeSetupPanel({
       code: string;
       name: string;
       type: 'HAZARDOUS';
-      restrictionPolicy: 'NONE';
+      restrictionPolicy: ZoneResponse['restrictionPolicy'];
       requiredPpe: string[];
     }) => {
       if (!canManageZones || isAuthRevoked) {
@@ -229,6 +230,7 @@ export function useZonePpeSetupPanel({
       setPpeErrorKey(null);
       setZoneCode('');
       setZoneName('');
+      setPolicy('NONE');
       setSavedPpe(selectedPpe);
     },
     onError: (err: unknown) => {
@@ -283,6 +285,7 @@ export function useZonePpeSetupPanel({
     canManageZones &&
     (zoneCode !== '' ||
       zoneName !== '' ||
+      policy !== 'NONE' ||
       selectedPpe.length !== savedPpe.length ||
       selectedPpe.some((item) => !savedPpe.includes(item)) ||
       (editingZoneId !== null && editingZoneName !== originalZoneName));
@@ -328,6 +331,7 @@ export function useZonePpeSetupPanel({
     }
     setZoneCode('');
     setZoneName('');
+    setPolicy('NONE');
     setSelectedPpe([...savedPpe]);
     setCodeErrorKey(null);
     setNameErrorKey(null);
@@ -456,7 +460,7 @@ export function useZonePpeSetupPanel({
       code: trimmedCode,
       name: trimmedName,
       type: 'HAZARDOUS',
-      restrictionPolicy: 'NONE',
+      restrictionPolicy: policy,
       requiredPpe: selectedPpe,
     });
   };
@@ -491,6 +495,8 @@ export function useZonePpeSetupPanel({
     isZonesSettledEmpty,
     zoneCode,
     zoneName,
+    policy,
+    setPolicy,
     selectedPpe,
     codeError: codeErrorKey ? t(codeErrorKey) : null,
     nameError: nameErrorKey ? t(nameErrorKey) : null,

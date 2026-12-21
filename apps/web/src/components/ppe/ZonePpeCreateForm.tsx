@@ -1,3 +1,5 @@
+import type { ZoneResponse } from '@smartsite/api-client';
+import { ZoneAccessPolicyField } from './ZoneAccessPolicyField';
 import type React from 'react';
 import { PPE_FAMILY_CATALOG } from '@smartsite/contracts/ppe-items';
 import { IconAlertTriangle, IconCheck } from '../icons';
@@ -18,6 +20,8 @@ export interface ZonePpeCreateFormProps {
   disabled?: boolean;
   zoneCode: string;
   zoneName: string;
+  policy: ZoneResponse['restrictionPolicy'];
+  onPolicyChange: (policy: ZoneResponse['restrictionPolicy']) => void;
   selectedPpe: CanonicalPpeItem[];
   codeError: string | null;
   nameError: string | null;
@@ -42,6 +46,8 @@ export function ZonePpeCreateForm({
   disabled = false,
   zoneCode,
   zoneName,
+  policy,
+  onPolicyChange,
   selectedPpe,
   codeError,
   nameError,
@@ -155,6 +161,11 @@ export function ZonePpeCreateForm({
           </div>
         </div>
 
+        <ZoneAccessPolicyField
+          policy={policy}
+          onChange={onPolicyChange}
+          disabled={formDisabled || saving}
+        />
         <fieldset aria-describedby={ppeError ? 'zone-ppe-error' : undefined}>
           <legend className="block text-xs font-semibold text-slate-700 mb-2">
             {t('zoneSetup.field.ppeLegend')}

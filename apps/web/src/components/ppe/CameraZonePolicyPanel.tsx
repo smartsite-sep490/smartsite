@@ -1,3 +1,4 @@
+import { ZoneAccessPolicyField } from './ZoneAccessPolicyField';
 import { Dialog } from '../ui/Dialog';
 import {
   type ReactNode,
@@ -99,12 +100,6 @@ const en = {
   'cameraZonePolicy.noPpe': 'No items specified for this Zone.',
   'cameraZonePolicy.zonePpe': 'Zone PPE settings',
   'cameraZonePolicy.zonePpeHelp': 'Check the PPE tab for the rules applied to each camera region.',
-  'cameraZonePolicy.hint.NONE':
-    'Entry alone does not trigger an intrusion alert. PPE rules still apply.',
-  'cameraZonePolicy.hint.AUTHORIZATION_REQUIRED':
-    'Access requires an active permission. Selecting a registered face does not grant access.',
-  'cameraZonePolicy.hint.PROHIBITED_FOR_ALL':
-    'Anyone entering this area triggers an alert once monitoring is active. No face registration is needed.',
   'cameraZonePolicy.newTitle': 'Create a new Zone',
   'cameraZonePolicy.workers': 'Worker access',
   'cameraZonePolicy.configured': 'Active permission for this Zone',
@@ -137,10 +132,6 @@ const en = {
     'The contractor representative can grant individual access.',
   'cameraZonePolicy.WORKER_UNAVAILABLE': 'Worker unavailable',
   'cameraZonePolicy.draft': 'Save the new Zone before assigning workers.',
-  'cameraZonePolicy.title': 'Zone access policy',
-  'cameraZonePolicy.NONE': 'Unrestricted access',
-  'cameraZonePolicy.AUTHORIZATION_REQUIRED': 'Requires permission',
-  'cameraZonePolicy.PROHIBITED_FOR_ALL': 'Prohibited for everyone',
   'cameraZonePolicy.edit': 'Edit access policy',
   'cameraZonePolicy.create': 'Create Zone',
   'cameraZonePolicy.save': 'Save access policy',
@@ -223,12 +214,6 @@ const vi: Record<keyof typeof en, string> = {
   'cameraZonePolicy.zonePpe': 'PPE của khu vực',
   'cameraZonePolicy.zonePpeHelp':
     'Mở Chính sách PPE để xem quy định áp dụng cho từng vùng trên camera.',
-  'cameraZonePolicy.hint.NONE':
-    'Không cảnh báo xâm nhập khi có người vào. Quy định PPE vẫn áp dụng.',
-  'cameraZonePolicy.hint.AUTHORIZATION_REQUIRED':
-    'Cần quyền còn hiệu lực để vào khu vực. Chọn công nhân đã đăng ký mặt không tự cấp quyền.',
-  'cameraZonePolicy.hint.PROHIBITED_FOR_ALL':
-    'Khi giám sát hoạt động, bất kỳ ai vào vùng đều bị cảnh báo. Không cần đăng ký khuôn mặt.',
   'cameraZonePolicy.newTitle': 'Tạo khu vực mới',
   'cameraZonePolicy.workers': 'Quyền của công nhân',
   'cameraZonePolicy.configured': 'Đã có quyền tại khu vực này',
@@ -261,10 +246,6 @@ const vi: Record<keyof typeof en, string> = {
   'cameraZonePolicy.GRANT_WORKER_ZONE': 'Đại diện nhà thầu có thể cấp quyền cho công nhân này.',
   'cameraZonePolicy.WORKER_UNAVAILABLE': 'Không tìm thấy công nhân',
   'cameraZonePolicy.draft': 'Lưu khu vực mới trước khi cấp quyền cho công nhân.',
-  'cameraZonePolicy.title': 'Chính sách ra vào khu vực',
-  'cameraZonePolicy.NONE': 'Không hạn chế ra vào',
-  'cameraZonePolicy.AUTHORIZATION_REQUIRED': 'Yêu cầu cấp quyền',
-  'cameraZonePolicy.PROHIBITED_FOR_ALL': 'Cấm tất cả mọi người',
   'cameraZonePolicy.edit': 'Sửa chính sách ra vào',
   'cameraZonePolicy.create': 'Tạo khu vực',
   'cameraZonePolicy.save': 'Lưu chính sách ra vào',
@@ -295,7 +276,6 @@ const vi: Record<keyof typeof en, string> = {
     'Đã lưu chính sách ra vào. Liên kết vùng camera và áp dụng cấu hình cho AI.',
 };
 registerFeatureCatalog({ en, vi });
-const policies = ['NONE', 'AUTHORIZATION_REQUIRED', 'PROHIBITED_FOR_ALL'] as const;
 
 function readHttpErrorStatus(error: unknown): number | undefined {
   if (error instanceof ApiError) return error.status;
@@ -368,7 +348,6 @@ export function CameraZonePolicyPanel({
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const cache = useQueryClient();
-  const policyId = useId();
   const grantedListId = useId();
   const targetId = useId();
   const [mode, setMode] = useState<'create' | 'edit' | null>(null);
@@ -1458,33 +1437,7 @@ export function CameraZonePolicyPanel({
                 />
               </label>
             )}
-            <fieldset disabled={busy} className="space-y-2">
-              <legend className="mb-2 text-xs font-semibold">{t('cameraZonePolicy.title')}</legend>
-              {policies.map((value) => (
-                <label
-                  key={value}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm has-checked:border-sky-600 has-checked:bg-sky-50"
-                >
-                  <input
-                    type="radio"
-                    name="zone-access-policy"
-                    aria-label={t(`cameraZonePolicy.${value}`)}
-                    aria-describedby={`${policyId}-${value}`}
-                    value={value}
-                    checked={policy === value}
-                    onChange={() => {
-                      setPolicy(value);
-                    }}
-                  />
-                  <span>
-                    <strong className="block">{t(`cameraZonePolicy.${value}`)}</strong>
-                    <span className="mt-1 block text-xs text-slate-700" id={`${policyId}-${value}`}>
-                      {t(`cameraZonePolicy.hint.${value}`)}
-                    </span>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
+            <ZoneAccessPolicyField policy={policy} onChange={setPolicy} disabled={busy} />
             {mode === 'create' && policy === 'AUTHORIZATION_REQUIRED' && (
               <p>{t('cameraZonePolicy.draft')}</p>
             )}

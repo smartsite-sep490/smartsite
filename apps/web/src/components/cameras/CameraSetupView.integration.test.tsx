@@ -24,6 +24,7 @@ type UsedClientMethod =
   | 'createCamera'
   | 'renameCamera'
   | 'getCameraApplicationStatus'
+  | 'createZone'
   | 'listZones'
   | 'listRegions'
   | 'getCameraConfigurationReference'
@@ -143,6 +144,7 @@ function createMockTransport(): MockTransport {
           observedAt: nowIso,
         } satisfies CameraApplicationStatus;
       }),
+    createZone: vi.fn<SmartSiteManagementClient['createZone']>(),
     listZones: vi.fn<SmartSiteManagementClient['listZones']>().mockResolvedValue({
       items: [makeZone()],
       total: 1,
@@ -206,26 +208,57 @@ describe('CameraSetupView parent workspace integration', () => {
     expect(screen.queryByRole('option', { name: /Alpha Construction Site/ })).toBeNull();
   });
 
-  it('returns to the same camera after opening the first zone from an empty workspace', async () => {
-    transport.listZones.mockResolvedValue({ items: [], total: 0 });
-    renderWorkspace(makeSession(), `/camera-setup?siteId=${SITE_A_ID}`);
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Edit observation regions (CAM-01)' }),
-    );
-    const create = await screen.findByRole('button', { name: 'Create first zone' });
-    create.focus();
-    fireEvent.click(create);
-    const dialog = await screen.findByRole('dialog');
-    transport.listZones.mockResolvedValue({ items: [makeZone()], total: 1 });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Close dialog' }));
-    const picker = await screen.findByLabelText('Select Camera', {
-      selector: 'select#select-camera-link',
-    });
-    await waitFor(() => expect((picker as HTMLSelectElement).value).toBe(CAM_1_ID));
-    expect(
-      screen.getByTestId('camera-setup-inline-region-stage').contains(document.activeElement),
-    ).toBe(true);
-  });
+  it.each([
+    ['Unrestricted access', 'NONE'],
+    ['Requires permission', 'AUTHORIZATION_REQUIRED'],
+    ['Prohibited for everyone', 'PROHIBITED_FOR_ALL'],
+  ] as const)(
+    'creates the first zone with %s and returns to the same camera',
+    async (label, restrictionPolicy) => {
+      transport.listZones.mockResolvedValue({ items: [], total: 0 });
+      renderWorkspace(makeSession(), `/camera-setup?siteId=${SITE_A_ID}`);
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Edit observation regions (CAM-01)' }),
+      );
+      const create = await screen.findByRole('button', { name: 'Create first zone' });
+      create.focus();
+      fireEvent.click(create);
+      const dialog = await screen.findByRole('dialog');
+      const saved = makeZone({
+        restrictionPolicy,
+        type: 'HAZARDOUS',
+        requiredPpe: ['HARD_HAT', 'SAFETY_VEST'],
+      });
+      transport.createZone.mockImplementationOnce(async () => {
+        transport.listZones.mockResolvedValue({ items: [saved], total: 1 });
+        return saved;
+      });
+      const form = within(dialog);
+      fireEvent.change(form.getByLabelText(/Zone Code/), { target: { value: saved.code } });
+      fireEvent.change(form.getByLabelText(/Zone Name/), { target: { value: saved.name } });
+      fireEvent.click(form.getByRole('radio', { name: label }));
+      fireEvent.click(form.getByRole('button', { name: 'Save Zone PPE' }));
+      await form.findByText(/created successfully/);
+      expect(transport.createZone).toHaveBeenCalledExactlyOnceWith('token-valid-1', SITE_A_ID, {
+        name: saved.name,
+        code: saved.code,
+        type: 'HAZARDOUS',
+        restrictionPolicy,
+        requiredPpe: saved.requiredPpe,
+      });
+      expect(
+        (form.getByRole('radio', { name: 'Unrestricted access' }) as HTMLInputElement).checked,
+      ).toBe(true);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close dialog' }));
+      const picker = await screen.findByLabelText('Select Camera', {
+        selector: 'select#select-camera-link',
+      });
+      await waitFor(() => expect((picker as HTMLSelectElement).value).toBe(CAM_1_ID));
+      expect(
+        screen.getByTestId('camera-setup-inline-region-stage').contains(document.activeElement),
+      ).toBe(true);
+    },
+  );
 
   beforeEach(async () => {
     await changeUiLanguage('en');

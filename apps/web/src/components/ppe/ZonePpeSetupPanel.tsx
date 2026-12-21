@@ -52,6 +52,8 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
     isZonesSettledEmpty,
     zoneCode,
     zoneName,
+    policy,
+    setPolicy,
     selectedPpe,
     codeError,
     nameError,
@@ -129,6 +131,8 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
           disabled={isAuthRevoked}
           zoneCode={zoneCode}
           zoneName={zoneName}
+          policy={policy}
+          onPolicyChange={setPolicy}
           selectedPpe={selectedPpe}
           codeError={codeError}
           nameError={nameError}
