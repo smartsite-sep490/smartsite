@@ -276,6 +276,9 @@ function ScopedBell({
           )
         ) {
           setIdentityRevision((revision) => revision + 1);
+        } else if (value && showPpeInbox && ppeFrames.isSuccess) {
+          // Another Safety session may have verified a previously unnamed case.
+          void ppeFrames.refetch({ cancelRefetch: false });
         }
         setOpen(value);
         markRead.reset();

@@ -363,9 +363,9 @@ describe('durable Web notification bell', () => {
       total: 0,
       unreadCount: 0,
     });
-    vi.spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox').mockImplementation(() =>
-      withdrawn ? delayed : Promise.resolve(page(true)),
-    );
+    vi.spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox')
+      .mockResolvedValueOnce(page(false))
+      .mockImplementation(() => (withdrawn ? delayed : Promise.resolve(page(true))));
     mount('officer-1', vi.fn(), [siteId]);
     const trigger = await screen.findByRole('button', { name: /notifications.*1 unread/i });
     fireEvent.click(trigger);
