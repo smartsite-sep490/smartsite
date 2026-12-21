@@ -663,6 +663,9 @@ export function useScopedCameraMedia({
           error: timeoutError,
           errorStatus: null,
         });
+        // Aborting suppresses both transport completion callbacks. A silent
+        // replacement must still recover, unlike a never-validated source.
+        if (policy.hasCommittedValidFrame && !policy.halted) scheduleReconnect(2000);
       }, 10000);
     };
 
