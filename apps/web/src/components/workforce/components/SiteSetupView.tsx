@@ -67,16 +67,19 @@ function useSiteScope(apiUrl: string, selectedSiteId: string | null) {
     enabled: Boolean(accessToken && canSetup),
   });
 
+  // TanStack retains the last successful directory after a failed refetch.
+  // Drop its scope so an open editor cannot submit against stale access.
+  const directory = sitesQuery.isSuccess ? sitesQuery.data : undefined;
   const sites = useMemo(
     () =>
-      (sitesQuery.data?.items ?? []).filter(
+      (directory?.items ?? []).filter(
         (site) =>
           isAdmin ||
           currentUser?.roleAssignments.some(
             (r) => r.role === 'SITE_MANAGER' && r.siteId === site.id,
           ),
       ),
-    [sitesQuery.data, isAdmin, currentUser],
+    [directory, isAdmin, currentUser],
   );
   const setupKey = ['site-setup', apiUrl, currentUser?.id];
 
@@ -122,6 +125,7 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
       key={JSON.stringify([
         scope.currentUser?.id,
         scope.activeSiteId,
+        scope.sitesQuery.isError,
         scope.isAdmin,
         scope.isManager,
       ])}
@@ -708,7 +712,7 @@ function SiteWorkspace({
           </h1>
           <p className="mt-1 text-sm text-slate-500">{tr('siteSetup.subtitle')}</p>
         </div>
-        {isAdmin && !sitesQuery.isPending && (
+        {isAdmin && sitesQuery.isSuccess && (
           <Button
             variant="outline"
             leftIcon={<IconPlus className="h-4 w-4" />}

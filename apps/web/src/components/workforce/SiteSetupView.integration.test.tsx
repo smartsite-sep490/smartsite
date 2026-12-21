@@ -211,6 +211,33 @@ it.each(['', '?siteId=site-a'])(
   },
 );
 
+it.each(['Rename site', 'New Site'])(
+  'drops stale %s drafts if rechecking access fails, even after retry',
+  async (action) => {
+    vi.spyOn(SmartSiteManagementClient.prototype, 'listUsers').mockResolvedValue({
+      items: [],
+      total: 0,
+    });
+    const { user, cache } = setup(action === 'New Site' ? [] : undefined);
+    await user.click(await screen.findByRole('button', { name: action }));
+    await user.type(screen.getByLabelText(/^Site name/i), ' draft');
+    vi.mocked(SmartSiteManagementClient.prototype.listSites).mockRejectedValueOnce(
+      new Error('403'),
+    );
+    await act(async () => {
+      await cache.invalidateQueries({
+        queryKey: ['site-setup', 'https://api.example.test', 'admin', 'sites'],
+      });
+    });
+    expect(await screen.findByText(/Could not load the directory/)).toBeTruthy();
+    expect(screen.queryByLabelText(/^Site name/i)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('button', { name: action })).toBeTruthy();
+    expect(screen.queryByLabelText(/^Site name/i)).toBeNull();
+    cache.clear();
+  },
+);
+
 it('keeps the Admin site page free of gate and contractor queries and supports renaming', async () => {
   vi.spyOn(SmartSiteManagementClient.prototype, 'listUsers').mockResolvedValue({
     items: [],
