@@ -225,7 +225,28 @@ describe('New camera registration and hostless source setup flow', () => {
     });
   });
 
-  async function openRegistrationDraft() {
+  it('retains registration when the first camera request fails after typing', async () => {
+    let fail!: (error: unknown) => void;
+    const pending = new Promise<Page<CameraResponse>>((_, reject) => {
+      fail = reject;
+    });
+    const { user, dialog, createCamera } = await openRegistrationDraft(pending);
+    await act(async () => fail({ status: 503 }));
+    const retry = await within(dialog).findByRole('button', { name: 'Retry' });
+    expect(createCamera).not.toHaveBeenCalled();
+    await user.click(retry);
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Register camera' }).disabled,
+      ).toBe(false),
+    );
+    expect(screen.getByRole('dialog', { name: 'Register camera' })).toBe(dialog);
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Camera name').value).toBe(
+      'Browser Demo Cam',
+    );
+  });
+
+  async function openRegistrationDraft(initial?: Promise<Page<CameraResponse>>) {
     vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
     const user = userEvent.setup();
     const nowIso = new Date().toISOString();
@@ -332,6 +353,7 @@ describe('New camera registration and hostless source setup flow', () => {
       makeBrowserStatus(siteId, cameraId, true),
     );
 
+    if (initial) transport.listCameras.mockReturnValueOnce(initial);
     render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter
@@ -346,10 +368,10 @@ describe('New camera registration and hostless source setup flow', () => {
     );
 
     // Wait for initial load on PPE tab
-    await screen.findByText('Existing Entrance Camera');
+    if (!initial) await screen.findByText('Existing Entrance Camera');
 
     // Open Register camera dialog and submit with ONLY name + code
-    const workflowGroup = screen.getByRole('group', { name: 'Camera setup actions' });
+    const workflowGroup = await screen.findByRole('group', { name: 'Camera setup actions' });
     await user.click(within(workflowGroup).getByRole('button', { name: 'Register camera' }));
     const dialog = await screen.findByRole('dialog', { name: 'Register camera' });
     await user.type(within(dialog).getByLabelText('Camera name'), 'Browser Demo Cam');

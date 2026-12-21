@@ -280,7 +280,7 @@ export function useCameraSetupWorkspace(
     (dialog.kind === 'register'
       ? capabilities.canManageRegions &&
         (!sites.baseError || preserveSiteForDraft) &&
-        (!cameras.baseError || (isTransientCameraBaseError && Boolean(cameras.data?.pages.length)))
+        (!cameras.baseError || isTransientCameraBaseError)
       : dialog.kind === 'manage'
         ? Boolean(selectedCamera && canManageCameras && !cameras.baseError && !sites.baseError)
         : dialog.kind === 'regions'
