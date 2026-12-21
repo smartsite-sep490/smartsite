@@ -2295,3 +2295,68 @@ it('keeps a narrow confirmed track linked in a crowded thumbnail when two rows a
       expect(doRectanglesIntersect(target.badge!.rect, other.badge!.rect)).toBe(false);
   }
 });
+
+it('keeps full warnings anchored when two badges cross rows and another ID cannot fit', () => {
+  const scene = (points: [number, number][]) =>
+    points.map(([x, y], i) =>
+      createMockDetection({
+        trackId: i + 1,
+        boundingBox: { x1: x / 32, x2: (x + 4) / 32, y1: y / 18, y2: (y + 4) / 18 },
+        alertState: i < 4 ? 'CONFIRMED' : 'COMPLIANT',
+        ppeStatus: { HARD_HAT: i < 4 ? 'MISSING' : 'PRESENT', SAFETY_VEST: 'PRESENT' },
+        confirmedMissingItems: i < 4 ? ['HARD_HAT'] : [],
+      }),
+    );
+  const options = {
+    canvasWidth: 320,
+    canvasHeight: 180,
+    measureTextWidth: (text: string) => text.length * 6,
+  };
+  const previous = computeOverlayLabels(
+    scene([
+      [12, 11],
+      [6, 11],
+      [14, 7],
+      [2, 12],
+      [9, 11],
+      [5, 11],
+    ]),
+    'ppe',
+    options,
+  );
+  const previousOffsets = new Map(
+    previous.flatMap(({ trackId, badge, boxPx }) =>
+      badge
+        ? [
+            [
+              trackId!,
+              {
+                x: badge.rect.left - boxPx.left,
+                y: badge.rect.top - boxPx.top,
+                width: badge.rect.width,
+                slot: badge.slot,
+              },
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+  const labels = computeOverlayLabels(
+    scene([
+      [12, 12],
+      [5, 10],
+      [14, 7],
+      [1, 11],
+      [10, 11],
+      [5, 11],
+    ]),
+    'ppe',
+    { ...options, previousOffsets },
+  );
+  for (const item of labels.slice(0, 4)) expect(item.badge?.isShort).toBe(false);
+  const { badge, boxPx } = labels[0]!;
+  const old = previousOffsets.get(1)!;
+  expect(
+    Math.hypot(badge!.rect.left - boxPx.left - old.x, badge!.rect.top - boxPx.top - old.y),
+  ).toBeLessThan(18);
+});

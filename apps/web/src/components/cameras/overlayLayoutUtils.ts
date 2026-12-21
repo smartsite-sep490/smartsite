@@ -458,9 +458,18 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
     .map((item) => ({ detection: item.detection, distance: movement(item) }))
     .filter(({ distance }) => distance > limit)
     .sort((a, b) => b.distance - a.distance || a.detection.trackId! - b.detection.trackId!);
-  // When every badge fits, a second displaced neighbour may free both anchors.
-  // Keep retries bounded and preserve the original recovery order in crowded frames.
-  const attempts = leads.length > 1 && layout.every((item) => item.badge) ? 2 : 1;
+  // Also try the second anchor in a crowded frame when two badges would
+  // travel over three rows. Preserve the recovery order for shortened
+  // warnings and keep the same two-attempt budget.
+  const attempts =
+    leads.length > 1 &&
+    (layout.every((item) => item.badge) ||
+      (mode === 'ppe' &&
+        !options.compactTrack &&
+        leads[1]!.distance > 3 * limit &&
+        layout.every((item) => item.detection.alertState !== 'CONFIRMED' || !item.badge?.isShort)))
+      ? 2
+      : 1;
   for (const { detection } of leads.slice(0, attempts)) {
     const alternate = placeLabels(detections, mode, options, detection);
     if (improves(alternate)) return alternate;
