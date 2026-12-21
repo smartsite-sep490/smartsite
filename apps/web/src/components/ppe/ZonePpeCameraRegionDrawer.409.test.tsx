@@ -1003,6 +1003,18 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
     expect((checkbox as HTMLInputElement).checked).toBe(true);
   });
 
+  it('returns focus to the conflict after keeping the current reference', async () => {
+    renderEditConflict();
+    await confirmAndSave();
+    const reload = await screen.findByTestId('polygon-conflict-reload-reference');
+    reload.focus();
+    fireEvent.click(reload);
+    const keep = await screen.findByRole('button', { name: 'Keep current reference' });
+    keep.focus();
+    fireEvent.click(keep);
+    expect(document.activeElement).toBe(screen.getByTestId('polygon-server-error'));
+  });
+
   it('releases an unchanged polygon after the replacement reference expires', async () => {
     const { freshRef, onDraftStateChange, rerender } = renderEditConflict();
     await confirmAndSave();

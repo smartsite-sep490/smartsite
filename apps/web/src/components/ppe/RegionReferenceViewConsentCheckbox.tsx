@@ -29,7 +29,7 @@ export function RegionReferenceViewConsentCheckbox({
   return (
     <label
       data-testid="region-reference-view-consent"
-      className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-xs leading-snug transition-colors ${
+      className={`flex min-h-11 sm:min-h-0 items-start gap-2.5 rounded-lg border px-3 py-2 text-xs leading-snug transition-colors ${
         disabled
           ? 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400'
           : checked

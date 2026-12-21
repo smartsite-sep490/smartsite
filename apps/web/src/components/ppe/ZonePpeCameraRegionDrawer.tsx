@@ -721,14 +721,20 @@ function ZonePpeCameraRegionDrawerContent(
     draftPoints.length > 0 &&
     currentDraftKey !== lastSavedDraft,
   );
+  const reconfirmRef = useRef<HTMLDivElement>(null);
+  const reviewing = Boolean(candidateReference);
+  const wasReviewing = useRef(reviewing);
+  useEffect(() => {
+    const reviewClosed = wasReviewing.current && !reviewing;
+    wasReviewing.current = reviewing;
+    if (reviewing || document.activeElement !== document.body) return;
+    if (!reviewClosed && !isPostConflictReconfirmPending) return;
+    const target = reconfirmRef.current ?? serverErrorAlertRef.current ?? contextRef.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'center' });
+  }, [reviewing, isPostConflictReconfirmPending]);
   // A revalidation may only change consent, with no polygon edit. Keep
   // unresolved saves, but an expired replacement is not a pending edit.
-  const reconfirmRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!isPostConflictReconfirmPending || document.activeElement !== document.body) return;
-    reconfirmRef.current?.focus({ preventScroll: true });
-    reconfirmRef.current?.scrollIntoView?.({ block: 'center' });
-  }, [isPostConflictReconfirmPending]);
   const hasPendingRevalidationOrError = Boolean(
     currentDraftKey !== lastSavedDraft &&
     isReferenceScopeValid &&
@@ -833,7 +839,7 @@ function ZonePpeCameraRegionDrawerContent(
             data-testid="polygon-authoring-tech-details"
             className="text-[11px] text-slate-500"
           >
-            <summary className="cursor-pointer select-none font-medium text-slate-500 hover:text-slate-800">
+            <summary className="min-h-11 py-3 sm:min-h-0 sm:py-0 cursor-pointer select-none font-medium text-slate-500 hover:text-slate-800">
               {t('regionSetup.drawer.technicalDetailsSummary')}
             </summary>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-slate-600 break-all">

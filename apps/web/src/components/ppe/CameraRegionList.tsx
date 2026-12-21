@@ -151,7 +151,7 @@ export function CameraRegionList({
             data-testid={`camera-region-list-tech-${region.id}`}
             className="text-[11px] text-slate-500"
           >
-            <summary className="cursor-pointer select-none font-medium text-slate-500 hover:text-slate-800">
+            <summary className="min-h-11 py-3 sm:min-h-0 sm:py-0 cursor-pointer select-none font-medium text-slate-500 hover:text-slate-800">
               {t('regionSetup.list.technicalIdSummary')}
             </summary>
             <div className="mt-0.5 space-y-0.5 font-mono text-[11px] text-slate-600 break-all">

@@ -5,13 +5,13 @@ import { ZOOM_STEPS } from './region-polygon-geometry';
 import './region-polygon-editor-catalog';
 
 const PRIMARY_CONTROL_BUTTON_CLASS =
-  'rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]';
+  'min-h-11 sm:min-h-0 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]';
 
 const SUBORDINATE_DESTRUCTIVE_BUTTON_CLASS =
-  'rounded-lg border border-transparent bg-transparent px-2 py-1 text-xs font-medium text-slate-600 hover:border-rose-200 hover:bg-rose-50/70 hover:text-rose-800 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]';
+  'min-h-11 sm:min-h-0 rounded-lg border border-transparent bg-transparent px-2 py-1 text-xs font-medium text-slate-600 hover:border-rose-200 hover:bg-rose-50/70 hover:text-rose-800 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]';
 
 const SUBORDINATE_VIEW_RESET_BUTTON_CLASS =
-  'rounded-lg border border-transparent bg-transparent px-2 py-1 text-xs font-medium text-slate-600 hover:border-slate-200 hover:bg-white hover:text-slate-900 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]';
+  'min-h-11 sm:min-h-0 rounded-lg border border-transparent bg-transparent px-2 py-1 text-xs font-medium text-slate-600 hover:border-slate-200 hover:bg-white hover:text-slate-900 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]';
 
 export interface RegionPolygonEditorToolbarProps {
   editingRegion?: { id: string; version: number } | null;
@@ -209,7 +209,7 @@ export function RegionPolygonEditorToolbar({
                 aria-label={t('regionSetup.drawer.coordXLabel')}
                 value={coordXInput}
                 onChange={(e) => onChangeCoordX(e.target.value)}
-                className="w-16 sm:w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-mono tabular-nums text-slate-800 disabled:opacity-40 focus-visible:border-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
+                className="min-h-11 sm:min-h-0 w-16 sm:w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-mono tabular-nums text-slate-800 disabled:opacity-40 focus-visible:border-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
               />
             </label>
             <label className="flex items-center gap-1 text-slate-600">
@@ -223,7 +223,7 @@ export function RegionPolygonEditorToolbar({
                 aria-label={t('regionSetup.drawer.coordYLabel')}
                 value={coordYInput}
                 onChange={(e) => onChangeCoordY(e.target.value)}
-                className="w-16 sm:w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-mono tabular-nums text-slate-800 disabled:opacity-40 focus-visible:border-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
+                className="min-h-11 sm:min-h-0 w-16 sm:w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-mono tabular-nums text-slate-800 disabled:opacity-40 focus-visible:border-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
               />
             </label>
             <button
@@ -281,7 +281,7 @@ export function RegionPolygonEditorToolbar({
                 disabled={zoom <= 1 || isSaving}
                 aria-pressed={isPanMode}
                 data-control-priority="primary"
-                className={`rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
+                className={`min-h-11 sm:min-h-0 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
                   isPanMode
                     ? 'border-[#0F172A] bg-[#0F172A] text-white hover:bg-slate-800'
                     : 'border-slate-200 bg-white text-slate-800 shadow-2xs hover:bg-slate-50'
