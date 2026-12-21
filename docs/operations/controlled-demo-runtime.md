@@ -69,6 +69,32 @@ Use the credential-safe source probe and controller health output for that profi
 only the PIDs recorded by this controller, then runs Compose `down` without `-v`, so the local
 PostgreSQL volume and evidence remain intact.
 
+## Before a local MF05/MF06 demo
+
+Use the same config and expected profile as the controller. This command reads local controller state and probes loopback endpoints only. It does not start, stop, rebuild or switch the selected source.
+
+```powershell
+pnpm demo:runtime -- preflight --source tapo --config D:\SmartSiteData\runtime\control.json
+```
+
+Use `mp4` for a recorded rehearsal or `laptop` for the webcam. A nonzero exit blocks the infrastructure check. Check the named blockers with `status` before restarting anything.
+
+| Blocker                           | Check                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------ |
+| `controller`, `source`            | Confirm this config owns a running instance with the intended profile.         |
+| `aiApiProcess`, `aiSourceProcess` | Verify the recorded processes still match. Replay may have reached EOF.        |
+| `backend`, `web`, `aiApi`         | Inspect local readiness. Redirects and non-loopback endpoints fail this check. |
+
+Exit zero verifies infrastructure only. Before showing a live feed, record the revision, source, Site and time window and check the following with local test accounts.
+
+1. Manager and Safety see the same camera with advancing frame times. Check both during a worker renewal. A frozen last frame fails.
+2. With AI temporarily unavailable, video should advance without stale boxes. After recovery confirm overlays match the person and frame.
+3. Switch tabs after a failed save. Resume the draft, retry and verify the applied configuration version. Preserve a pending state until the worker confirms.
+4. In a test region, check that deny-all alerts Safety without Face. In a permission region, an unknown entrant alerts without a name. Authorized entry must still allow a missing-PPE alert.
+5. Verify that a different Site cannot see the event. Stop the demo with the original config and check that the tracked processes have exited.
+
+Record an unavailable or untested step explicitly. A replay does not establish live camera continuity.
+
 ## Limitations
 
 PPE and Zone load camera previews through the Backend. Configure a scoped preview for the selected

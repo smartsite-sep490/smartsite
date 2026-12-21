@@ -14,7 +14,7 @@ export function buildWindowsProcessInspectionScript(pid) {
   ].join(' ');
 }
 
-const COMMANDS = new Set(['start', 'status', 'stop']);
+const COMMANDS = new Set(['start', 'status', 'preflight', 'stop']);
 const SOURCES = new Set(['mp4', 'laptop', 'tapo']);
 const CONFIG_KEYS = new Set([
   'schemaVersion',
@@ -73,7 +73,7 @@ export function parseRuntimeArguments(arguments_) {
   const normalizedArguments = arguments_[0] === '--' ? arguments_.slice(1) : arguments_;
   const [command, ...options] = normalizedArguments;
   if (!COMMANDS.has(command)) {
-    throw new Error('command must be one of start, status, stop');
+    throw new Error('command must be one of start, status, preflight, stop');
   }
 
   const parsed = {
@@ -101,11 +101,12 @@ export function parseRuntimeArguments(arguments_) {
   if (parsed.source !== undefined && !SOURCES.has(parsed.source)) {
     throw new Error('source must be one of mp4, laptop, tapo');
   }
-  if (command === 'start' && parsed.source === undefined) {
-    throw new Error('start requires --source with one of mp4, laptop, tapo');
+  const expectsSource = command === 'start' || command === 'preflight';
+  if (expectsSource && parsed.source === undefined) {
+    throw new Error(command + ' requires --source with one of mp4, laptop, tapo');
   }
-  if (command !== 'start' && parsed.source !== undefined) {
-    throw new Error('--source is valid only with start');
+  if (!expectsSource && parsed.source !== undefined) {
+    throw new Error('--source is valid only with start or preflight');
   }
   if (command !== 'start' && parsed.build) {
     throw new Error('--build is valid only with start');
@@ -405,4 +406,17 @@ export async function loadRuntimeConfig(configPath) {
     throw new Error(`cannot read runtime config: ${error.message}`, { cause: error });
   }
   return validateRuntimeConfig(parsed);
+}
+
+export function runtimePreflight(snapshot, source) {
+  const blockers = [];
+  if (snapshot.stage !== 'running') blockers.push('controller');
+  if (!SOURCES.has(source) || snapshot.source !== source) blockers.push('source');
+  for (const name of ['aiApi', 'aiSource']) {
+    if (snapshot.processes[name]?.running !== true) blockers.push(name + 'Process');
+  }
+  for (const name of ['backend', 'web', 'aiApi']) {
+    if (snapshot.health[name]?.reachable !== true) blockers.push(name);
+  }
+  return { infrastructureReady: blockers.length === 0, blockers };
 }

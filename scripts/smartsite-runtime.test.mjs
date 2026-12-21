@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -394,5 +395,106 @@ test('keeps durable ingestion with the worker while diagnostic preview stays rea
     assert.equal(split.api.SMARTSITE_AI_BACKEND_INGESTION_URL, '');
     assert.equal(split.api.SMARTSITE_AI_BACKEND_SERVICE_TOKEN, 'local-token');
     assert.equal(combined.SMARTSITE_AI_BACKEND_INGESTION_URL, 'http://127.0.0.1:3000');
+  }
+});
+
+test('preflight requires an explicit expected profile and never builds', () => {
+  assert.equal(parseRuntimeArguments(['preflight', '--source', 'tapo']).command, 'preflight');
+  assert.throws(() => parseRuntimeArguments(['preflight']), /requires --source/);
+  assert.throws(
+    () => parseRuntimeArguments(['preflight', '--source', 'mp4', '--build']),
+    /only with start/,
+  );
+  assert.throws(() => parseRuntimeArguments(['stop', '--source', 'mp4']));
+});
+
+test('preflight refuses stale process state even when every port answers', async () => {
+  const { runtimePreflight } = await import('./smartsite-runtime-lib.mjs');
+  const healthy = { reachable: true };
+  const live = { running: true };
+  const snapshot = {
+    stage: 'running',
+    source: 'tapo',
+    processes: { aiApi: live, aiSource: live },
+    health: { backend: healthy, web: healthy, aiApi: healthy },
+  };
+  assert.deepEqual(runtimePreflight(snapshot, 'tapo'), { infrastructureReady: true, blockers: [] });
+  assert.deepEqual(
+    runtimePreflight(
+      {
+        ...snapshot,
+        stage: 'cleanup-required',
+        processes: { aiApi: live },
+        health: { backend: healthy, web: { reachable: false } },
+      },
+      'mp4',
+    ).blockers,
+    ['controller', 'source', 'aiSourceProcess', 'web', 'aiApi'],
+  );
+  assert.equal(
+    runtimePreflight(
+      { ...snapshot, processes: { aiApi: { running: false }, aiSource: live } },
+      'tapo',
+    ).infrastructureReady,
+    false,
+  );
+  assert.equal(runtimePreflight({ ...snapshot, health: {} }, 'tapo').infrastructureReady, false);
+});
+
+test('preflight CLI rejects redirects and missing state without starting processes or exposing config', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'runtime-check-'));
+  const requests = [];
+  const server = createServer((req, res) => {
+    requests.push(req.url);
+    if (req.url === '/') res.writeHead(302, { location: '/must-not-follow' });
+    res.end();
+  });
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    const config = JSON.parse(
+      await readFile(new URL('./smartsite-runtime.config.example.json', import.meta.url), 'utf8'),
+    );
+    const file = path.join(dir, 'config.json');
+    await writeFile(
+      file,
+      JSON.stringify({
+        ...config,
+        dataRoot: dir,
+        backendUrl: origin,
+        webUrl: origin,
+        aiUrl: 'http://private.invalid',
+      }),
+    );
+    await assert.rejects(
+      promisify(execFile)(process.execPath, [
+        path.resolve('scripts/smartsite-runtime.mjs'),
+        'preflight',
+        '--source',
+        'tapo',
+        '--config',
+        file,
+      ]),
+      (error) => {
+        assert.equal(error.code, 1);
+        const result = JSON.parse(error.stdout);
+        assert.equal(result.infrastructureReady, false);
+        assert.deepEqual(result.blockers, [
+          'controller',
+          'source',
+          'aiApiProcess',
+          'aiSourceProcess',
+          'web',
+          'aiApi',
+        ]);
+        assert.equal(error.stdout.includes(dir), false);
+        assert.equal(error.stdout.includes('private.invalid'), false);
+        return true;
+      },
+    );
+    assert.deepEqual(requests, ['/api/v1/health/ready', '/']);
+  } finally {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });

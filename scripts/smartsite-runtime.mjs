@@ -12,6 +12,7 @@ import {
   buildHiddenLaunchOptions,
   buildTapoRtspUrl,
   buildWindowsProcessInspectionScript,
+  runtimePreflight,
   decideStart,
   loadRuntimeConfig,
   parseCredentialDocument,
@@ -470,7 +471,7 @@ async function start(config, source, build) {
   }
 }
 
-async function status(config) {
+async function status(config, localOnly = false) {
   const paths = runtimePaths(config);
   const state = await readState(paths.statePath);
   const endpoints = state?.endpoints ?? {
@@ -480,7 +481,22 @@ async function status(config) {
   };
   const probe = async (url) => {
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(2_000) });
+      if (localOnly) {
+        const endpoint = new URL(url);
+        if (
+          !['127.0.0.1', '[::1]', 'localhost'].includes(endpoint.hostname) ||
+          !['http:', 'https:'].includes(endpoint.protocol) ||
+          endpoint.username ||
+          endpoint.password
+        ) {
+          return { reachable: false };
+        }
+      }
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(2_000),
+        redirect: localOnly ? 'error' : 'follow',
+      });
+      await response.body?.cancel();
       return { reachable: response.ok, status: response.status };
     } catch {
       return { reachable: false };
@@ -492,6 +508,7 @@ async function status(config) {
   }
   return {
     status: state ? 'known' : 'not-started-by-controller',
+    stage: state?.stage,
     source: state?.source,
     processes: processStatus,
     health: {
@@ -539,6 +556,14 @@ async function main() {
   let result;
   if (arguments_.command === 'start') {
     result = await start(config, arguments_.source, arguments_.build);
+  } else if (arguments_.command === 'preflight') {
+    const snapshot = await status(config, true);
+    result = {
+      ...runtimePreflight(snapshot, arguments_.source),
+      expectedSource: arguments_.source,
+      note: snapshot.note,
+    };
+    if (!result.infrastructureReady) process.exitCode = 1;
   } else if (arguments_.command === 'status') {
     result = await status(config);
   } else {
