@@ -199,6 +199,29 @@ export function useZonePpeSetupPanel({
     setRenamedZoneName(null);
   }
 
+  // Writes can settle after the drawer closes or the credential nonce rotates.
+  // Refresh only lists for the original Site/session, never camera streams or grants.
+  const invalidateZoneLists = () => {
+    void queryClient.invalidateQueries({
+      predicate: ({ queryKey: key }) => {
+        if (key[1] !== apiUrl) return false;
+        if (key[0] === 'zone-admin') {
+          return key[3] === siteId && key[4] === 'zones' && key[5] === sessionScope;
+        }
+        if (key[2] !== sessionScope) return false;
+        return (
+          (key[0] === 'ppe-monitoring' && key[4] === siteId && key[5] === 'zones') ||
+          (key[0] === 'access-control' && key[3] === siteId && key[4] === 'zones') ||
+          (key[0] === 'camera-setup' &&
+            key[6] === 'ppe-policy' &&
+            key[7] === siteId &&
+            key[9] === 'zones' &&
+            key[10] === siteId.trim().toLowerCase())
+        );
+      },
+    });
+  };
+
   const createZoneMutation = useMutation({
     mutationFn: async (payload: {
       code: string;
@@ -214,6 +237,7 @@ export function useZonePpeSetupPanel({
     },
     onSuccess: (data) => {
       isCreateSubmitting.current = false;
+      if (data.siteId === siteId) invalidateZoneLists();
       if (!isMountedRef.current || !canManageZones) return;
 
       if (data.siteId !== siteId) {
@@ -222,7 +246,6 @@ export function useZonePpeSetupPanel({
         return;
       }
 
-      void queryClient.invalidateQueries({ queryKey: zonesQueryKey });
       setCreatedZoneCode(data.code);
       setServerErrorKey(null);
       setCodeErrorKey(null);
@@ -250,6 +273,7 @@ export function useZonePpeSetupPanel({
     },
     onSuccess: (data, variables) => {
       isRenameSubmitting.current = false;
+      if (data.siteId === siteId && data.id === variables.zoneId) invalidateZoneLists();
       if (!isMountedRef.current || !canManageZones) return;
 
       if (data.siteId !== siteId || data.id !== variables.zoneId) {
@@ -258,7 +282,6 @@ export function useZonePpeSetupPanel({
         return;
       }
 
-      void queryClient.invalidateQueries({ queryKey: zonesQueryKey });
       setRenamedZoneName(data.name);
       setRenameServerErrorKey(null);
       setRenameValidationErrorKey(null);
