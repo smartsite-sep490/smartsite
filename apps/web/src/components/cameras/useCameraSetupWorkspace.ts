@@ -24,6 +24,7 @@ export function useCameraSetupWorkspace(
     kind: CameraSetupOpenKind;
     siteId: string;
     cameraId?: string;
+    createdZoneId?: string;
     awaitingCameraParam?: boolean;
   } | null>(null);
   const [selectedRegionCamera, setSelectedRegionCamera] = useState<{
@@ -407,6 +408,30 @@ export function useCameraSetupWorkspace(
     });
   };
 
+  const continueToCreatedZone = (cameraId: string, zoneId: string) => {
+    const id = sanitizeSafetyQueryId(zoneId);
+    if (
+      !site ||
+      !id ||
+      !canManageCameras ||
+      !rows.some((row) => row.id === cameraId && row.type === 'ZONE' && row.status === 'ACTIVE')
+    )
+      return;
+    const next = buildCameraSelectionSearch(params.toString(), { siteId: site.id, cameraId }, [
+      'regionId',
+    ]);
+    next.set('action', 'regions');
+    next.set('zoneId', id);
+    setSelectedRegionCamera({ siteId: site.id, cameraId });
+    setDialog({
+      createdZoneId: id,
+      kind: 'regions',
+      siteId: site.id,
+      cameraId,
+      awaitingCameraParam: cameraId !== requestedCameraId,
+    });
+    setParams(next, { replace: true });
+  };
   const close = () => setDialog(null);
 
   const selectSite = (nextSiteId: string) => {
@@ -516,6 +541,7 @@ export function useCameraSetupWorkspace(
     syncCameraSelection,
     syncActiveRegionCameraParam,
     syncActiveRegionZoneParam,
+    continueToCreatedZone,
     handleStatusUnauthorized,
   };
 }

@@ -59,6 +59,8 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
     nameError,
     ppeError,
     serverError,
+    createdZoneId,
+    dirty,
     successFeedback,
     isCreatingZone,
     saving,
@@ -139,6 +141,11 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
           ppeError={ppeError}
           serverError={serverError}
           successFeedback={successFeedback}
+          onContinue={
+            props.onContinueToCamera && createdZoneId && !dirty && !saving && !isAuthRevoked
+              ? () => props.onContinueToCamera?.(createdZoneId)
+              : undefined
+          }
           isCreatingZone={isCreatingZone}
           saving={saving}
           zoneCodeInputRef={zoneCodeInputRef}

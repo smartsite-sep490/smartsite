@@ -36,6 +36,7 @@ const en = {
   'zoneSetup.action.clearForm': 'Clear form',
   'zoneSetup.action.saving': 'Saving...',
   'zoneSetup.action.saveZonePpe': 'Save Zone PPE',
+  'zoneSetup.action.continueCamera': 'Continue to camera',
 
   'zoneSetup.validation.codeRequired': 'Zone Code is required.',
   'zoneSetup.validation.codeControlChars': 'Zone Code must not contain control characters.',
@@ -148,6 +149,7 @@ const vi: Record<ZonePpeSetupCopyKey, string> = {
   'zoneSetup.action.clearForm': 'Xóa nháp',
   'zoneSetup.action.saving': 'Đang lưu...',
   'zoneSetup.action.saveZonePpe': 'Lưu PPE Khu vực',
+  'zoneSetup.action.continueCamera': 'Tiếp tục cấu hình camera',
 
   'zoneSetup.validation.codeRequired': 'Mã khu vực là bắt buộc.',
   'zoneSetup.validation.codeControlChars': 'Mã khu vực không được chứa ký tự điều khiển.',

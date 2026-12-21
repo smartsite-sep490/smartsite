@@ -264,6 +264,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     syncCameraSelection,
     syncActiveRegionCameraParam,
     syncActiveRegionZoneParam,
+    continueToCreatedZone,
     handleStatusUnauthorized,
   } = useCameraSetupWorkspace(apiUrl, session, {
     hasRegionDraft: inlineRegionDraft.dirty || inlineRegionDraft.saving,
@@ -1066,11 +1067,12 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
               ? requestedRegionId
               : undefined,
           initialZoneId:
-            requestedAction === 'regions' &&
+            activeDialog.createdZoneId ??
+            (requestedAction === 'regions' &&
             matchedRequestedCamera &&
             activeDialog.cameraId === matchedRequestedCamera.id
               ? requestedZoneId
-              : undefined,
+              : undefined),
           onOpenZones: () => {
             if (isCurrentDialog() && capabilities.canManageZones) {
               guardedOpen('zones', activeDialog.cameraId);
@@ -1145,6 +1147,15 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     !isInlineRegionsOpen,
   );
 
+  const returnCameraId =
+    activeDialog?.kind === 'zones' &&
+    canManageCameras &&
+    (!requestedCameraId || requestedCameraId === activeDialog.cameraId) &&
+    rows.some(
+      (row) => row.id === activeDialog.cameraId && row.status === 'ACTIVE' && row.type !== 'GATE',
+    )
+      ? activeDialog.cameraId
+      : null;
   return (
     <div
       ref={workspaceRootRef}
@@ -1513,21 +1524,19 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           {...common}
           onClose={() => {
             if (!isCurrentDialog()) return;
-            if (
-              activeDialog.cameraId &&
-              canManageCameras &&
-              rows.some(
-                (row) =>
-                  row.id === activeDialog.cameraId &&
-                  row.status === 'ACTIVE' &&
-                  row.type !== 'GATE',
-              )
-            ) {
-              open('regions', activeDialog.cameraId);
+            if (returnCameraId) {
+              open('regions', returnCameraId);
               return;
             }
             close();
           }}
+          onContinueToCamera={
+            returnCameraId
+              ? (id) => {
+                  if (isCurrentDialog()) continueToCreatedZone(returnCameraId, id);
+                }
+              : undefined
+          }
           section="zones"
           canReadZones={canReadZones}
           canManageZones={capabilities.canManageZones}

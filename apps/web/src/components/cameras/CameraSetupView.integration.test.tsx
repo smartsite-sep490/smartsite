@@ -230,7 +230,13 @@ describe('CameraSetupView parent workspace integration', () => {
         requiredPpe: ['HARD_HAT', 'SAFETY_VEST'],
       });
       transport.createZone.mockImplementationOnce(async () => {
-        transport.listZones.mockResolvedValue({ items: [saved], total: 1 });
+        // A concurrent creation must not divert the operator to the first option.
+        const other = makeZone({
+          id: 'f025103d-3007-4632-aa8a-c0d024b48329',
+          code: 'AA-01',
+          name: 'A different area',
+        });
+        transport.listZones.mockResolvedValue({ items: [other, saved], total: 2 });
         return saved;
       });
       const form = within(dialog);
@@ -249,11 +255,18 @@ describe('CameraSetupView parent workspace integration', () => {
       expect(
         (form.getByRole('radio', { name: 'Unrestricted access' }) as HTMLInputElement).checked,
       ).toBe(true);
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Close dialog' }));
+      const next = await form.findByRole('button', { name: 'Continue to camera' });
+      await waitFor(() => expect(document.activeElement).toBe(next));
+      fireEvent.click(next);
       const picker = await screen.findByLabelText('Select Camera', {
         selector: 'select#select-camera-link',
       });
       await waitFor(() => expect((picker as HTMLSelectElement).value).toBe(CAM_1_ID));
+      await waitFor(() =>
+        expect(document.querySelector<HTMLSelectElement>('#select-zone-link')?.value).toBe(
+          saved.id,
+        ),
+      );
       expect(
         screen.getByTestId('camera-setup-inline-region-stage').contains(document.activeElement),
       ).toBe(true);

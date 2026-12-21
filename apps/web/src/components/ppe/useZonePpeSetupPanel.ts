@@ -63,7 +63,7 @@ export function useZonePpeSetupPanel({
   const [nameErrorKey, setNameErrorKey] = useState<ZonePpeSetupCopyKey | null>(null);
   const [ppeErrorKey, setPpeErrorKey] = useState<ZonePpeSetupCopyKey | null>(null);
   const [serverErrorKey, setServerErrorKey] = useState<ZonePpeSetupCopyKey | null>(null);
-  const [createdZoneCode, setCreatedZoneCode] = useState<string | null>(null);
+  const [createdZone, setCreatedZone] = useState<{ id: string; code: string } | null>(null);
 
   const zoneCodeInputRef = useRef<HTMLInputElement>(null);
   const zoneNameInputRef = useRef<HTMLInputElement>(null);
@@ -242,11 +242,11 @@ export function useZonePpeSetupPanel({
 
       if (data.siteId !== siteId) {
         setServerErrorKey('zoneSetup.create.error.wrongScope');
-        setCreatedZoneCode(null);
+        setCreatedZone(null);
         return;
       }
 
-      setCreatedZoneCode(data.code);
+      setCreatedZone({ id: data.id, code: data.code });
       setServerErrorKey(null);
       setCodeErrorKey(null);
       setNameErrorKey(null);
@@ -259,7 +259,7 @@ export function useZonePpeSetupPanel({
     onError: (err: unknown) => {
       isCreateSubmitting.current = false;
       if (!isMountedRef.current || !canManageZones) return;
-      setCreatedZoneCode(null);
+      setCreatedZone(null);
       setServerErrorKey(mapCreateServerErrorKey(err));
     },
   });
@@ -360,7 +360,7 @@ export function useZonePpeSetupPanel({
     setNameErrorKey(null);
     setPpeErrorKey(null);
     setServerErrorKey(null);
-    setCreatedZoneCode(null);
+    setCreatedZone(null);
     zoneCodeInputRef.current?.focus();
   };
 
@@ -525,8 +525,10 @@ export function useZonePpeSetupPanel({
     nameError: nameErrorKey ? t(nameErrorKey) : null,
     ppeError: ppeErrorKey ? t(ppeErrorKey) : null,
     serverError: serverErrorKey ? t(serverErrorKey) : null,
+    createdZoneId: createdZone?.id,
+    dirty,
     successFeedback:
-      createdZoneCode !== null ? t('zoneSetup.create.success', { code: createdZoneCode }) : null,
+      createdZone !== null ? t('zoneSetup.create.success', { code: createdZone.code }) : null,
     isCreatingZone: createZoneMutation.isPending,
     saving,
     zoneCodeInputRef,

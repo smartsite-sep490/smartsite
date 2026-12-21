@@ -15,6 +15,10 @@ const NON_SELECTABLE_ZONE_PPE_CATALOG = PPE_FAMILY_CATALOG.filter(
   (entry) => !entry.policySelectable,
 );
 
+function focusNextStep(button: HTMLButtonElement | null) {
+  button?.focus();
+}
+
 export interface ZonePpeCreateFormProps {
   canManageZones: boolean;
   disabled?: boolean;
@@ -27,6 +31,7 @@ export interface ZonePpeCreateFormProps {
   nameError: string | null;
   ppeError: string | null;
   serverError: string | null;
+  onContinue?: () => void;
   successFeedback: string | null;
   isCreatingZone: boolean;
   saving: boolean;
@@ -53,6 +58,7 @@ export function ZonePpeCreateForm({
   nameError,
   ppeError,
   serverError,
+  onContinue,
   successFeedback,
   isCreatingZone,
   saving,
@@ -97,6 +103,16 @@ export function ZonePpeCreateForm({
         >
           <IconCheck className="h-4 w-4 shrink-0 text-emerald-600" />
           <span>{successFeedback}</span>
+          {onContinue && (
+            <button
+              type="button"
+              ref={focusNextStep}
+              onClick={onContinue}
+              className="ml-auto rounded-lg bg-slate-900 px-3 py-2 font-semibold text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2"
+            >
+              {t('zoneSetup.action.continueCamera')}
+            </button>
+          )}
         </div>
       )}
 

@@ -36,6 +36,7 @@ export interface ZonePpeSetupPanelProps {
   onSelectZone?: (zoneId: string) => void;
   onOpenZones?: () => void;
   onOpenApply?: () => void;
+  onContinueToCamera?: (zoneId: string) => void;
   onClose: () => void;
   embedded?: boolean;
   catalogUnavailable?: boolean;
