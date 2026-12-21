@@ -1206,14 +1206,14 @@ export function CameraZonePolicyPanel({
                       {t('cameraZonePolicy.notice')}
                     </span>
                   </div>
-                  <a
+                  <PolicyNavLink
                     data-action-priority="secondary"
                     aria-describedby={targetId}
                     className={`${secondaryActionClass} w-full shrink-0 sm:w-auto`}
-                    href={`/zone-permissions?${href}`}
+                    to={`/zone-permissions?${href}`}
                   >
                     {t('cameraZonePolicy.grant')}
-                  </a>
+                  </PolicyNavLink>
                 </div>
               )}
             </div>

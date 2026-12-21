@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError, SmartSiteManagementClient, type ZoneResponse } from '@smartsite/api-client';
@@ -2069,18 +2070,25 @@ it('keeps ready target scope visible, resets selected worker on Zone switch with
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const onSaved = vi.fn();
+  function RouteProbe() {
+    const location = useLocation();
+    return <output data-testid="permission-route">{location.pathname + location.search}</output>;
+  }
   const renderPanel = (currentZone: ZoneResponse) => (
-    <QueryClientProvider client={queryClient}>
-      <CameraZonePolicyPanel
-        client={client}
-        token="token"
-        credentialNonce={1}
-        siteId="site-a"
-        zone={currentZone}
-        disabled={false}
-        onSaved={onSaved}
-      />
-    </QueryClientProvider>
+    <MemoryRouter>
+      <RouteProbe />
+      <QueryClientProvider client={queryClient}>
+        <CameraZonePolicyPanel
+          client={client}
+          token="token"
+          credentialNonce={1}
+          siteId="site-a"
+          zone={currentZone}
+          disabled={false}
+          onSaved={onSaved}
+        />
+      </QueryClientProvider>
+    </MemoryRouter>
   );
   const zoneA: ZoneResponse = {
     ...zone,
@@ -2105,6 +2113,11 @@ it('keeps ready target scope visible, resets selected worker on Zone switch with
   expect(readyTarget.className).not.toContain('sr-only');
   expect(readyTarget.textContent).toBe('Target: Assembly (ZA-01) · An');
   expect(screen.getAllByRole('link')).toHaveLength(1);
+
+  await user.click(screen.getByRole('link'));
+  expect(screen.getByTestId('permission-route').textContent).toBe(
+    '/zone-permissions?siteId=site-a&zoneId=zone-a&workerId=w-1',
+  );
 
   // Switching to Zone B resets selected worker and scopes the single link strictly to Zone B without stale workerId
   rerender(renderPanel(zoneB));
