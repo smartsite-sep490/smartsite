@@ -1181,6 +1181,17 @@ function PolicyEditor({
     camera.isFetching || regions.isFetching || Boolean(regionId && selectedRegionQuery?.isFetching);
   const ready = Boolean(activeDenialStatus === null && camera.data && saved && regions.data);
 
+  // Keep focus on a stable container while Retry replaces its own button.
+  // Do not move it back if the operator has already navigated elsewhere.
+  const retryAnchor = useRef<HTMLDivElement>(null);
+  const loadError = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (isRetryingPolicies || document.activeElement !== retryAnchor.current) return;
+    if (activeDenialStatus !== null) focusFeedback(denialAlertRef.current);
+    else if (failed) focusFeedback(loadError.current);
+    else if (ready) focusFeedback(editorHeading.current);
+  }, [activeDenialStatus, failed, isRetryingPolicies, ready]);
+
   const cameraPolicyParsed = parseSavedCameraPolicy(camera.data);
   const zonesById = zones.data;
   const zoneCounts = useMemo(() => {
@@ -1445,6 +1456,8 @@ function PolicyEditor({
 
   return (
     <div
+      ref={retryAnchor}
+      tabIndex={-1}
       className={
         embeddedInTab ? 'mt-2 grid gap-2.5 text-sm min-w-0' : 'mt-4 grid gap-4 text-sm min-w-0'
       }
@@ -1463,6 +1476,7 @@ function PolicyEditor({
               type="button"
               className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
               onClick={() => {
+                retryAnchor.current?.focus({ preventScroll: true });
                 setSaveErrorFocus(null);
                 mutation.reset();
                 setLatchedDenial(null);
@@ -1474,6 +1488,8 @@ function PolicyEditor({
         </div>
       ) : failed ? (
         <div
+          ref={loadError}
+          tabIndex={-1}
           role="alert"
           className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-900 flex flex-wrap items-center gap-2"
         >
@@ -1488,6 +1504,7 @@ function PolicyEditor({
             className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
             onClick={() => {
               if (isRetryingPolicies) return;
+              retryAnchor.current?.focus({ preventScroll: true });
               void cache.invalidateQueries({ queryKey: key });
             }}
           >

@@ -1080,6 +1080,29 @@ describe('CameraPpePolicyPanel save error focus and keyboard accessibility', () 
     expect(document.activeElement).toBe(scopeSelect);
   });
 
+  it.each([503, 403])(
+    'retrying policy load after %i returns focus to the recovered editor',
+    async (status) => {
+      const readSavedPpePolicy = vi
+        .fn()
+        .mockRejectedValueOnce(new ApiError('http', 'Failed', status))
+        .mockResolvedValue({
+          cameraId: FOCUS_CAMERA_ID,
+          regionId: null,
+          configurationVersion: 4,
+          savedRevision: 4,
+          policy: { mode: 'EXPLICIT', requiredPpe: ['HARD_HAT'] },
+        });
+      renderSaveErrorPanel({ setupKey: ['load-retry', status], client: { readSavedPpePolicy } });
+      const retry = await screen.findByRole('button', { name: 'Retry' });
+      retry.focus();
+      fireEvent.click(retry);
+      const editor = await screen.findByRole('heading', { name: 'Edit policy scope' });
+      expect(readSavedPpePolicy).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(document.activeElement === editor).toBe(true));
+    },
+  );
+
   it('moves focus to the latched denial alert on 403 save failure and focuses 409 reference-required error controls', async () => {
     await i18n.changeLanguage('en');
 
