@@ -59,7 +59,16 @@ function mount(
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  return render(bellTree(userId, onExpired, ppeInboxSiteIds, showApprovalToast));
+}
+
+function bellTree(
+  userId: string,
+  onExpired: () => void,
+  ppeInboxSiteIds?: readonly string[],
+  showApprovalToast = false,
+) {
+  return (
     <QueryClientProvider client={queryClient}>
       <AuthContext.Provider
         value={{
@@ -72,6 +81,7 @@ function mount(
       >
         <MemoryRouter>
           <NotificationBell
+            key={userId}
             apiUrl="https://api.example.test"
             userId={userId}
             showApprovalToast={showApprovalToast}
@@ -80,7 +90,7 @@ function mount(
           <Location />
         </MemoryRouter>
       </AuthContext.Provider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
 }
 
@@ -223,6 +233,59 @@ describe('durable Web notification bell', () => {
     expect(screen.queryByText('(12)')).toBeNull();
     expect(preview.mock.calls[0]?.[1]).toEqual({ siteId, limit: 3 });
   });
+
+  it.each(['officer-1', 'officer-2'])(
+    'ignores late PPE pages after scope changes to %s',
+    async (nextUser) => {
+      const siteA = '11111111-1111-4111-8111-111111111111';
+      const siteB = '22222222-2222-4222-8222-222222222222';
+      vi.mocked(SmartSiteManagementClient.prototype.listNotifications).mockResolvedValue({
+        items: [],
+        total: 0,
+        unreadCount: 0,
+      });
+      type InboxPage = Awaited<ReturnType<SmartSiteManagementClient['listSafetyFrameInbox']>>;
+      let deliver!: (page: InboxPage) => void;
+      const delayed = new Promise<InboxPage>((resolve) => {
+        deliver = resolve;
+      });
+      const preview = vi
+        .spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox')
+        .mockReturnValueOnce(delayed)
+        .mockResolvedValue({ items: [], total: 0, unreadCount: 0 });
+      const mounted = mount('officer-1', vi.fn(), [siteA]);
+      await waitFor(() => expect(preview).toHaveBeenCalledTimes(1));
+      const oldSignal = preview.mock.calls[0]?.[2]?.signal;
+      mounted.rerender(bellTree(nextUser, vi.fn(), [siteB]));
+      await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+      expect(oldSignal?.aborted).toBe(true);
+      expect(preview.mock.calls[1]?.[1]).toEqual({ siteId: siteB, limit: 3 });
+      await act(async () => {
+        deliver({
+          items: [
+            {
+              siteId: siteA,
+              frameKey: 'event:33333333-3333-4333-8333-333333333333',
+              cameraId: '44444444-4444-4444-8444-444444444444',
+              siteName: 'Previous site',
+              cameraName: 'Previous camera',
+              capturedAt: '2030-01-01T00:00:00Z',
+              unread: true,
+              findingCount: 1,
+              cases: [],
+            },
+          ],
+          total: 7,
+          unreadCount: 7,
+        });
+        await delayed;
+      });
+      fireEvent.click(await screen.findByRole('button', { name: 'Notifications, 0 unread' }));
+      await screen.findByRole('dialog');
+      expect(screen.queryByTestId('notification-bell-ppe-frame')).toBeNull();
+      expect(screen.queryByText(/Previous camera/)).toBeNull();
+    },
+  );
 
   it('keeps a multi-site officer preview paginated across assigned sites', async () => {
     vi.mocked(SmartSiteManagementClient.prototype.listNotifications).mockResolvedValue({
