@@ -63,7 +63,10 @@ export function useZonePpeSetupPanel({
   const [nameErrorKey, setNameErrorKey] = useState<ZonePpeSetupCopyKey | null>(null);
   const [ppeErrorKey, setPpeErrorKey] = useState<ZonePpeSetupCopyKey | null>(null);
   const [serverErrorKey, setServerErrorKey] = useState<ZonePpeSetupCopyKey | null>(null);
-  const [createdZone, setCreatedZone] = useState<{ id: string; code: string } | null>(null);
+  const [createdZone, setCreatedZone] = useState<{ id: string; code: string; seq: number } | null>(
+    null,
+  );
+  const createSuccessSeqRef = useRef(0);
 
   const zoneCodeInputRef = useRef<HTMLInputElement>(null);
   const zoneNameInputRef = useRef<HTMLInputElement>(null);
@@ -248,7 +251,8 @@ export function useZonePpeSetupPanel({
         return;
       }
 
-      setCreatedZone({ id: data.id, code: data.code });
+      createSuccessSeqRef.current += 1;
+      setCreatedZone({ id: data.id, code: data.code, seq: createSuccessSeqRef.current });
       setServerErrorKey(null);
       setCodeErrorKey(null);
       setNameErrorKey(null);
@@ -528,6 +532,7 @@ export function useZonePpeSetupPanel({
     ppeError: ppeErrorKey ? t(ppeErrorKey) : null,
     serverError: serverErrorKey ? t(serverErrorKey) : null,
     createdZoneId: createdZone?.id,
+    createdZoneFocusSeq: createdZone?.seq ?? 0,
     dirty,
     successFeedback:
       createdZone !== null ? t('zoneSetup.create.success', { code: createdZone.code }) : null,

@@ -1,5 +1,6 @@
 import type { ZoneResponse } from '@smartsite/api-client';
 import { ZoneAccessPolicyField } from './ZoneAccessPolicyField';
+import { useEffect, useRef } from 'react';
 import type React from 'react';
 import { PPE_FAMILY_CATALOG } from '@smartsite/contracts/ppe-items';
 import { IconAlertTriangle, IconCheck } from '../icons';
@@ -15,10 +16,6 @@ const NON_SELECTABLE_ZONE_PPE_CATALOG = PPE_FAMILY_CATALOG.filter(
   (entry) => !entry.policySelectable,
 );
 
-function focusNextStep(button: HTMLButtonElement | null) {
-  button?.focus();
-}
-
 export interface ZonePpeCreateFormProps {
   canManageZones: boolean;
   disabled?: boolean;
@@ -32,6 +29,7 @@ export interface ZonePpeCreateFormProps {
   ppeError: string | null;
   serverError: string | null;
   onContinue?: () => void;
+  continueFocusKey?: number;
   successFeedback: string | null;
   isCreatingZone: boolean;
   saving: boolean;
@@ -59,6 +57,7 @@ export function ZonePpeCreateForm({
   ppeError,
   serverError,
   onContinue,
+  continueFocusKey,
   successFeedback,
   isCreatingZone,
   saving,
@@ -72,6 +71,17 @@ export function ZonePpeCreateForm({
   onClearCreateForm,
   onSubmit,
 }: ZonePpeCreateFormProps) {
+  const continueButtonRef = useRef<HTMLButtonElement>(null);
+  const lastFocusedContinueKeyRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!continueFocusKey || lastFocusedContinueKeyRef.current === continueFocusKey) return;
+    lastFocusedContinueKeyRef.current = continueFocusKey;
+    if (onContinue) {
+      continueButtonRef.current?.focus();
+    }
+  }, [continueFocusKey, onContinue]);
+
   if (!canManageZones) {
     return (
       <div
@@ -97,18 +107,17 @@ export function ZonePpeCreateForm({
       )}
 
       {successFeedback && (
-        <div
-          role="status"
-          className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 flex items-center gap-2"
-        >
-          <IconCheck className="h-4 w-4 shrink-0 text-emerald-600" />
-          <span>{successFeedback}</span>
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 flex flex-wrap items-center gap-2">
+          <div role="status" className="flex min-w-0 flex-1 items-center gap-2">
+            <IconCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span className="min-w-0 break-words">{successFeedback}</span>
+          </div>
           {onContinue && (
             <button
               type="button"
-              ref={focusNextStep}
+              ref={continueButtonRef}
               onClick={onContinue}
-              className="ml-auto rounded-lg bg-slate-900 px-3 py-2 font-semibold text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2"
+              className="ml-auto inline-flex min-h-11 sm:min-h-9 shrink-0 items-center justify-center rounded-lg bg-slate-900 px-3 py-2 font-semibold text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
             >
               {t('zoneSetup.action.continueCamera')}
             </button>

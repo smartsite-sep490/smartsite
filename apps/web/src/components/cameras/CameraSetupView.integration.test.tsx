@@ -273,6 +273,40 @@ describe('CameraSetupView parent workspace integration', () => {
     },
   );
 
+  it('moves focus into the inline region stage on Continue to camera even if the opener button was not focused', async () => {
+    transport.listZones.mockResolvedValue({ items: [], total: 0 });
+    renderWorkspace(makeSession(), `/camera-setup?siteId=${SITE_A_ID}`);
+    const regionsTab = await screen.findByRole('button', {
+      name: 'Edit observation regions (CAM-01)',
+    });
+    regionsTab.focus();
+    fireEvent.click(regionsTab);
+    const create = await screen.findByRole('button', { name: 'Create first zone' });
+    // Simulate Safari/WebKit mouse click where focus remains on the still-connected tab button.
+    expect(document.activeElement).toBe(regionsTab);
+    fireEvent.click(create);
+    const dialog = await screen.findByRole('dialog');
+    const saved = makeZone({
+      restrictionPolicy: 'NONE',
+      type: 'HAZARDOUS',
+      requiredPpe: ['HARD_HAT', 'SAFETY_VEST'],
+    });
+    transport.createZone.mockImplementationOnce(async () => {
+      transport.listZones.mockResolvedValue({ items: [saved], total: 1 });
+      return saved;
+    });
+    const form = within(dialog);
+    fireEvent.change(form.getByLabelText(/Zone Code/), { target: { value: saved.code } });
+    fireEvent.change(form.getByLabelText(/Zone Name/), { target: { value: saved.name } });
+    fireEvent.click(form.getByRole('button', { name: 'Save Zone PPE' }));
+    const next = await form.findByRole('button', { name: 'Continue to camera' });
+    await waitFor(() => expect(document.activeElement).toBe(next));
+    fireEvent.click(next);
+    const stage = await screen.findByTestId('camera-setup-inline-region-stage');
+    await waitFor(() => expect(stage.contains(document.activeElement)).toBe(true));
+    expect(stage.className).toContain('focus-visible:outline-2');
+  });
+
   beforeEach(async () => {
     await changeUiLanguage('en');
     localStorage.clear();

@@ -900,17 +900,18 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     const hasPendingCreation = Boolean(
       createdFocusRequest && createdFocusRequest !== handledCreation.current,
     );
-    if (
-      prevModalKind === 'zones' &&
-      activeDialog?.kind === 'regions' &&
-      document.activeElement === document.body
-    ) {
-      inlineRegionStageRef.current?.focus();
+    const root = workspaceRootRef.current;
+    const active = document.activeElement;
+    const focusLostOrOutsideStage =
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      (Boolean(root?.contains(active)) && !inlineRegionStageRef.current?.contains(active));
+    if (prevModalKind === 'zones' && activeDialog?.kind === 'regions' && focusLostOrOutsideStage) {
+      inlineRegionStageRef.current?.focus({ preventScroll: true });
     }
     if (!prevModalKind || activeDialog || hasPendingCreation) return;
-    const root = workspaceRootRef.current;
     if (!root) return;
-    const active = document.activeElement;
     if (active && active !== document.body && active !== document.documentElement) return;
     const preferredSelector =
       prevModalKind === 'register'
@@ -1608,7 +1609,7 @@ function InlineRegionSetupStage({
       tabIndex={-1}
       data-testid="camera-setup-inline-region-stage"
       aria-label={t('regionSetup.title')}
-      className="min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4 space-y-3"
+      className="min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4 space-y-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
     >
       <div className="flex items-center justify-between gap-3 border-b border-slate-200/80 pb-2.5 min-w-0">
         <div className="flex items-center gap-2.5 min-w-0">

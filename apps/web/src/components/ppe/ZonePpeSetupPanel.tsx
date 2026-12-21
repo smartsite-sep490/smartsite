@@ -60,6 +60,7 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
     ppeError,
     serverError,
     createdZoneId,
+    createdZoneFocusSeq,
     dirty,
     successFeedback,
     isCreatingZone,
@@ -146,6 +147,7 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
               ? () => props.onContinueToCamera?.(createdZoneId)
               : undefined
           }
+          continueFocusKey={createdZoneFocusSeq}
           isCreatingZone={isCreatingZone}
           saving={saving}
           zoneCodeInputRef={zoneCodeInputRef}
