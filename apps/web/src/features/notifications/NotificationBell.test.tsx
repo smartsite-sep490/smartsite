@@ -182,6 +182,65 @@ describe('durable Web notification bell', () => {
     expect(screen.queryByRole('status', { name: 'Shift Swap Approved' })).toBeNull();
   });
 
+  it('scopes a single-site preview before pagination and suppresses mixed-site totals', async () => {
+    const siteId = '11111111-1111-4111-8111-111111111111';
+    const frame = {
+      siteId,
+      frameKey: 'event:33333333-3333-4333-8333-333333333333',
+      cameraId: '44444444-4444-4444-8444-444444444444',
+      siteName: 'Site A',
+      cameraName: 'Camera A',
+      capturedAt: '2030-01-01T00:00:00Z',
+      unread: true,
+      findingCount: 1,
+      cases: [],
+    };
+    vi.mocked(SmartSiteManagementClient.prototype.listNotifications).mockResolvedValue({
+      items: [],
+      total: 0,
+      unreadCount: 0,
+    });
+    const preview = vi
+      .spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox')
+      .mockResolvedValue({
+        total: 12,
+        unreadCount: 12,
+        items: [
+          frame,
+          {
+            ...frame,
+            siteId: '22222222-2222-4222-8222-222222222222',
+            cameraName: 'Foreign camera',
+          },
+        ],
+      });
+    mount('officer-1', vi.fn(), [siteId, siteId]);
+    const bell = await screen.findByRole('button', { name: /notifications/i });
+    fireEvent.click(bell);
+    await screen.findByTestId('notification-bell-ppe-frame');
+    expect(screen.queryByText('Foreign camera')).toBeNull();
+    expect(bell.getAttribute('aria-label')).not.toContain('12');
+    expect(screen.queryByText('(12)')).toBeNull();
+    expect(preview.mock.calls[0]?.[1]).toEqual({ siteId, limit: 3 });
+  });
+
+  it('keeps a multi-site officer preview paginated across assigned sites', async () => {
+    vi.mocked(SmartSiteManagementClient.prototype.listNotifications).mockResolvedValue({
+      items: [],
+      total: 0,
+      unreadCount: 0,
+    });
+    const preview = vi
+      .spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox')
+      .mockResolvedValue({ total: 0, unreadCount: 0, items: [] });
+    mount('officer-1', vi.fn(), [
+      '11111111-1111-4111-8111-111111111111',
+      '22222222-2222-4222-8222-222222222222',
+    ]);
+    await screen.findByRole('button', { name: /notifications.*0 unread/i });
+    expect(preview.mock.calls[0]?.[1]).toEqual({ limit: 3 });
+  });
+
   it('opens one frame containing three people without changing their read state or legacy notices', async () => {
     const siteId = '11111111-1111-4111-8111-111111111111';
     const frameKey = 'event:33333333-3333-4333-8333-333333333333';

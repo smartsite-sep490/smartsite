@@ -217,10 +217,13 @@ export function NotificationBell({
 
   const unavailable = query.isError || !enabled;
   const legacyCount = unavailable ? undefined : data?.unreadCount;
+  const frameCount = !showPpeInbox
+    ? 0
+    : ppeFrames.isSuccess
+      ? ppeFrames.data.unreadCount
+      : undefined;
   const count =
-    legacyCount === undefined || (showPpeInbox && !ppeFrames.isSuccess)
-      ? undefined
-      : legacyCount + (showPpeInbox ? (ppeFrames.data?.unreadCount ?? 0) : 0);
+    legacyCount === undefined || frameCount === undefined ? undefined : legacyCount + frameCount;
   const actionError = markRead.isError || markAll.isError;
   const actionPending =
     markRead.isPending || markAll.isPending || deleteRead.isPending || deleteSingle.isPending;

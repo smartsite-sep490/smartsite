@@ -30,9 +30,17 @@ export function usePpeFrameInboxPreview({
     queryFn: ({ signal }) =>
       client.listSafetyFrameInbox(
         credentialScope.token!,
-        { limit: previewLimit },
+        { limit: previewLimit, ...(sites.length === 1 ? { siteId: sites[0] } : {}) },
         { signal, timeoutMs: 10_000 },
       ),
+    // The preview is paginated. A mixed-scope response cannot supply a
+    // trustworthy total and counting just the visible page would undercount.
+    select: (page) => ({
+      ...page,
+      unreadCount: page.items.every((item) => sites.includes(item.siteId.toLowerCase()))
+        ? page.unreadCount
+        : undefined,
+    }),
     enabled: enabled && !!token && sites.length > 0,
     refetchInterval: (query) =>
       query.state.error instanceof ApiError &&
