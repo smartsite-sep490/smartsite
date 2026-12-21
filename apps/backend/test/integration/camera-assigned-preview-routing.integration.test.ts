@@ -121,8 +121,27 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
       [managerSessionId, managerUserId],
     );
 
+    const safetyUserId = randomUUID();
+    const safetySessionId = randomUUID();
+    let safetyAssigned = true;
     const auth = {
       authenticate: async (token: string) => {
+        if (token === 'tok-safety-a') {
+          return {
+            sessionId: safetySessionId,
+            clientType: 'WEB' as const,
+            user: {
+              id: safetyUserId,
+              username: 'safety-a',
+              displayName: 'Safety',
+              isActive: true,
+              mustChangePassword: false,
+              roleAssignments: safetyAssigned
+                ? [{ role: UserRole.SAFETY_OFFICER, siteId: siteA }]
+                : [],
+            },
+          };
+        }
         if (token === 'tok-manager-a') {
           return {
             sessionId: managerSessionId,
@@ -485,6 +504,36 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
     assert.equal(warmingResponses, 0);
     assert.notEqual(upstreamResponder.sessionId, warming.streamSessionId);
     assert.equal(afterWarmup.value?.sessionId, upstreamResponder.sessionId);
+    // Both viewers follow the same lease. Revoking one during the next
+    // warmup must not leak a replacement frame or interrupt the other.
+    const safety = previewService.video('tok-safety-a', siteA, camAssigned);
+    const safetyFirst = await safety.next();
+    assert.equal(safetyFirst.value?.sessionId, afterWarmup.value?.sessionId);
+    const shared = await rotate(upstreamResponder.generationHeader!);
+    upstreamResponder.generationHeader = shared.workerGenerationId;
+    upstreamResponder.sessionId = shared.streamSessionId;
+    const [managerFrame, safetyFrame] = await Promise.all([viewer.next(), safety.next()]);
+    assert.equal(managerFrame.value?.sessionId, shared.streamSessionId);
+    assert.equal(safetyFrame.value?.sessionId, shared.streamSessionId);
+    const retiring = await rotate(shared.workerGenerationId);
+    upstreamResponder.generationHeader = retiring.workerGenerationId;
+    upstreamResponder.sessionId = retiring.streamSessionId;
+    duringWarmup = async () => {
+      duringWarmup = undefined;
+      safetyAssigned = false;
+      const replacement = await rotate(retiring.workerGenerationId);
+      upstreamResponder.generationHeader = replacement.workerGenerationId;
+      upstreamResponder.sessionId = replacement.streamSessionId;
+    };
+    upstreamResponder.calls.length = 0;
+    warmingResponses = 1;
+    await assert.rejects(safety.next(), isHttpStatus(403));
+    assert.equal(warmingResponses, 0);
+    assert.equal(upstreamResponder.calls.length, 1);
+    assert.equal((await viewer.next()).value?.sessionId, upstreamResponder.sessionId);
+    const fresh = previewService.video('tok-manager-a', siteA, camAssigned);
+    assert.equal((await fresh.next()).value?.sessionId, upstreamResponder.sessionId);
+    await fresh.return(undefined);
     await viewer.return(undefined);
 
     // 5. Expired assignment never falls back to stale static 8090.
