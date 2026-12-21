@@ -9,6 +9,47 @@ import { ZonePpeSetupPanel } from './ZonePpeSetupPanel';
 const SITE_ID = '11111111-1111-4111-8111-111111111111';
 
 describe('ZonePpeSetupPanel 401/403 denial regressions (F2a / F2b)', () => {
+  it.each([
+    [true, false, true],
+    [false, false, false],
+    [true, true, false],
+  ])(
+    'guards first zone creation with manage=%s, unavailable=%s',
+    async (canManageZones, catalogUnavailable, visible) => {
+      await i18n.changeLanguage('vi');
+      const client = {
+        listZones: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      } as unknown as SmartSiteManagementClient;
+      const open = vi.fn();
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <ZonePpeSetupPanel
+            apiUrl="http://localhost"
+            client={client}
+            token="test-token"
+            sessionScope="empty"
+            credentialId={1}
+            siteId={SITE_ID}
+            siteName="Alpha"
+            canManageZones={canManageZones}
+            canManageRegions
+            section="regions"
+            catalogUnavailable={catalogUnavailable}
+            onOpenZones={open}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+      await screen.findByText(/Công trường chưa có khu vực/);
+      const button = screen.queryByRole('button', { name: 'Tạo khu vực đầu tiên' });
+      expect(Boolean(button)).toBe(visible);
+      if (button) {
+        fireEvent.click(button);
+        expect(open).toHaveBeenCalledOnce();
+      }
+    },
+  );
+
   beforeEach(async () => {
     await i18n.changeLanguage('en');
   });

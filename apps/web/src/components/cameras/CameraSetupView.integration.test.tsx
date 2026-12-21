@@ -206,6 +206,27 @@ describe('CameraSetupView parent workspace integration', () => {
     expect(screen.queryByRole('option', { name: /Alpha Construction Site/ })).toBeNull();
   });
 
+  it('returns to the same camera after opening the first zone from an empty workspace', async () => {
+    transport.listZones.mockResolvedValue({ items: [], total: 0 });
+    renderWorkspace(makeSession(), `/camera-setup?siteId=${SITE_A_ID}`);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Edit observation regions (CAM-01)' }),
+    );
+    const create = await screen.findByRole('button', { name: 'Create first zone' });
+    create.focus();
+    fireEvent.click(create);
+    const dialog = await screen.findByRole('dialog');
+    transport.listZones.mockResolvedValue({ items: [makeZone()], total: 1 });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close dialog' }));
+    const picker = await screen.findByLabelText('Select Camera', {
+      selector: 'select#select-camera-link',
+    });
+    await waitFor(() => expect((picker as HTMLSelectElement).value).toBe(CAM_1_ID));
+    expect(
+      screen.getByTestId('camera-setup-inline-region-stage').contains(document.activeElement),
+    ).toBe(true);
+  });
+
   beforeEach(async () => {
     await changeUiLanguage('en');
     localStorage.clear();

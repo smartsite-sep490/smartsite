@@ -184,6 +184,7 @@ function useWorkspaceDiscardFocus({
 
   return {
     workspaceRootRef,
+    inlineRegionStageRef,
     attachInlineRegionStage,
     rememberOrigin,
     captureFromBanner,
@@ -375,6 +376,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
   );
   const {
     workspaceRootRef,
+    inlineRegionStageRef,
     attachInlineRegionStage: handleInlineRegionStageElement,
     rememberOrigin: rememberDiscardOrigin,
     captureFromBanner: captureDiscardFocusFromBanner,
@@ -897,6 +899,13 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     const hasPendingCreation = Boolean(
       createdFocusRequest && createdFocusRequest !== handledCreation.current,
     );
+    if (
+      prevModalKind === 'zones' &&
+      activeDialog?.kind === 'regions' &&
+      document.activeElement === document.body
+    ) {
+      inlineRegionStageRef.current?.focus();
+    }
     if (!prevModalKind || activeDialog || hasPendingCreation) return;
     const root = workspaceRootRef.current;
     if (!root) return;
@@ -917,7 +926,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     ];
     const fallback = candidates.find((el) => isFocusableInWorkspace(el, root));
     fallback?.focus({ preventScroll: true });
-  }, [activeDialog, createdFocusRequest, workspaceRootRef]);
+  }, [activeDialog, createdFocusRequest, inlineRegionStageRef, workspaceRootRef]);
 
   useEffect(() => {
     const target = pendingPostCreateScrollRef.current;
@@ -1062,6 +1071,11 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
             activeDialog.cameraId === matchedRequestedCamera.id
               ? requestedZoneId
               : undefined,
+          onOpenZones: () => {
+            if (isCurrentDialog() && capabilities.canManageZones) {
+              guardedOpen('zones', activeDialog.cameraId);
+            }
+          },
           onSelectZone: (zoneId) => {
             if (!isCurrentDialog() || editorDraft.saving) return;
             syncActiveRegionZoneParam(zoneId);
@@ -1499,6 +1513,19 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           {...common}
           onClose={() => {
             if (!isCurrentDialog()) return;
+            if (
+              activeDialog.cameraId &&
+              canManageCameras &&
+              rows.some(
+                (row) =>
+                  row.id === activeDialog.cameraId &&
+                  row.status === 'ACTIVE' &&
+                  row.type !== 'GATE',
+              )
+            ) {
+              open('regions', activeDialog.cameraId);
+              return;
+            }
             close();
           }}
           section="zones"
@@ -1569,6 +1596,7 @@ function InlineRegionSetupStage({
   return (
     <section
       ref={attachStage}
+      tabIndex={-1}
       data-testid="camera-setup-inline-region-stage"
       aria-label={t('regionSetup.title')}
       className="min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4 space-y-3"

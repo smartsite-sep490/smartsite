@@ -102,7 +102,10 @@ const en = {
   'zoneSetup.regionLink.emptyReadOnlyHint':
     'An assigned Site Manager must create and save at least one zone above to enable Camera Observation Region linking.',
   'zoneSetup.regionLink.emptyTaskHint':
-    'Create and save an area policy in step 1 before linking observation regions.',
+    'This site has no zones yet. Create a zone to draw its boundary on this camera.',
+  'zoneSetup.regionLink.firstZone': 'Create first zone',
+  'zoneSetup.regionLink.needsManager':
+    'This site has no zones yet. Ask the site manager to create one.',
 
   'regionSetup.title': 'Link Zone to Camera Region',
   'regionSetup.subtitle': 'Draw and bind camera observation polygon geometry to the selected zone.',
@@ -213,7 +216,10 @@ const vi: Record<ZonePpeSetupCopyKey, string> = {
   'zoneSetup.regionLink.emptyReadOnlyHint':
     'Chỉ huy công trường (Site Manager) được phân công cần tạo và lưu ít nhất một khu vực ở trên để bật liên kết Vùng quan sát của camera.',
   'zoneSetup.regionLink.emptyTaskHint':
-    'Tạo và lưu chính sách khu vực ở bước 1 trước khi gắn vùng quan sát.',
+    'Công trường chưa có khu vực. Tạo khu vực để vẽ ranh giới trên hình camera.',
+  'zoneSetup.regionLink.firstZone': 'Tạo khu vực đầu tiên',
+  'zoneSetup.regionLink.needsManager':
+    'Công trường chưa có khu vực. Hãy nhờ quản lý công trường tạo khu vực.',
 
   'regionSetup.title': 'Liên kết Khu vực với Vùng quan sát Camera',
   'regionSetup.subtitle': 'Vẽ và gắn đa giác vùng quan sát của camera vào khu vực đã chọn.',

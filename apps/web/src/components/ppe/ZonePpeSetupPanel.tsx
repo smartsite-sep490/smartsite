@@ -210,12 +210,26 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
               <span className="text-xs text-slate-500">
                 {t(
                   section === 'regions'
-                    ? 'zoneSetup.regionLink.emptyTaskHint'
+                    ? canManageZones
+                      ? 'zoneSetup.regionLink.emptyTaskHint'
+                      : 'zoneSetup.regionLink.needsManager'
                     : canManageZones
                       ? 'zoneSetup.regionLink.emptyHint'
                       : 'zoneSetup.regionLink.emptyReadOnlyHint',
                 )}
               </span>
+              {section === 'regions' &&
+                canManageZones &&
+                !catalogUnavailable &&
+                props.onOpenZones && (
+                  <button
+                    type="button"
+                    onClick={props.onOpenZones}
+                    className="mx-auto mt-3 block min-h-11 rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2"
+                  >
+                    {t('zoneSetup.regionLink.firstZone')}
+                  </button>
+                )}
             </div>
           ) : null}
         </div>
