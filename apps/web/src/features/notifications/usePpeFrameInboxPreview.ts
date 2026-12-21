@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { focusManager, useQuery } from '@tanstack/react-query';
 import { ApiError } from '@smartsite/api-client';
 import { useManagementClient } from '../auth/auth-session';
 
@@ -21,6 +21,17 @@ export function usePpeFrameInboxPreview({
   identityRevision?: number;
 }) {
   const client = useManagementClient(apiUrl);
+  // A worker may have been deactivated while the tab was hidden. Retire
+  // the old preview before focus returns, even if a poll is still pending.
+  const focused = useSyncExternalStore(focusManager.subscribe, () => focusManager.isFocused());
+  const [visibilityRevision, setVisibilityRevision] = useState(0);
+  useEffect(
+    () =>
+      focusManager.subscribe((visible) => {
+        if (!visible) setVisibilityRevision((revision) => revision + 1);
+      }),
+    [],
+  );
   const sites = [...new Set(siteIds.map((id) => id.toLowerCase()))].sort();
   const siteScope = sites.join(',');
   const credentialScope = useMemo(
@@ -28,7 +39,12 @@ export function usePpeFrameInboxPreview({
     [token, apiUrl, userId, siteScope],
   );
   return useQuery({
-    queryKey: ['notification-bell-ppe-inbox', credentialScope.id, identityRevision],
+    queryKey: [
+      'notification-bell-ppe-inbox',
+      credentialScope.id,
+      identityRevision,
+      visibilityRevision,
+    ],
     queryFn: ({ signal }) =>
       client.listSafetyFrameInbox(
         credentialScope.token!,
@@ -43,7 +59,7 @@ export function usePpeFrameInboxPreview({
         ? page.unreadCount
         : undefined,
     }),
-    enabled: enabled && !!token && sites.length > 0,
+    enabled: enabled && focused && !!token && sites.length > 0,
     refetchInterval: (query) =>
       query.state.error instanceof ApiError &&
       [401, 403, 404].includes(query.state.error.status ?? 0)

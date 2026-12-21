@@ -305,7 +305,7 @@ describe('durable Web notification bell', () => {
     expect(preview.mock.calls[0]?.[1]).toEqual({ limit: 3 });
   });
 
-  it('rechecks a confirmed worker on open and never flashes a withdrawn identity', async () => {
+  it.each(['open', 'focus'])('hides withdrawn names on %s', async (mode) => {
     const siteId = '11111111-1111-4111-8111-111111111111';
     const source = {
       alertId: '22222222-2222-4222-8222-222222222222',
@@ -370,10 +370,16 @@ describe('durable Web notification bell', () => {
     const trigger = await screen.findByRole('button', { name: /notifications.*1 unread/i });
     fireEvent.click(trigger);
     await screen.findByText(/Synthetic An/);
-    fireEvent.click(trigger);
-    await waitFor(() => expect(screen.queryByText(/Synthetic An/)).toBeNull());
-    withdrawn = true;
-    fireEvent.click(trigger);
+    if (mode === 'focus') {
+      act(() => focusManager.setFocused(false));
+      withdrawn = true;
+      await act(async () => focusManager.setFocused(true));
+    } else {
+      fireEvent.click(trigger);
+      await waitFor(() => expect(screen.queryByText(/Synthetic An/)).toBeNull());
+      withdrawn = true;
+      fireEvent.click(trigger);
+    }
     expect(screen.queryByText(/Synthetic An/)).toBeNull();
     await act(async () => release(page(false)));
     await screen.findByTestId('notification-bell-ppe-frame');
