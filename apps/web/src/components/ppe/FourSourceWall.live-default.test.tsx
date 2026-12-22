@@ -404,6 +404,25 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
       'aligned_exact',
     );
 
+    // Briefly missing analysis must not switch this same session back to the webcam.
+    const liveCanvas = screen.getByTestId('raw-camera-media-canvas');
+    hooks.raw.mockReturnValue({
+      image: null,
+      frame: null,
+      overlayMetadata: null,
+      overlayCandidates: [],
+      hasMatchedPresentation: true,
+      matchedPresentation: null,
+      status: 'STALLED',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(renderWall('Stalled'));
+    expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
+    expect(screen.queryByTestId('raw-camera-media-canvas')).toBe(liveCanvas);
+    expect(liveCanvas.hasAttribute('data-media-sequence')).toBe(false);
+    expect(liveCanvas.closest('[aria-hidden="true"]')).not.toBeNull();
+
     // 3. 403 denied -> fails closed (NO native srcObject, NO snapshot fallback).
     hooks.raw.mockReturnValue({
       image: null,

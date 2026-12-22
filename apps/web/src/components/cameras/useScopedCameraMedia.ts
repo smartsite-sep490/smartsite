@@ -1019,6 +1019,8 @@ export function useScopedCameraMedia({
               overlayMetadata: null,
               overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
               matchedPresentation: null,
+              // Only the transport preference survives until recovery or a session change.
+              hasMatchedPresentation: matchedSessionId === frameToProcess.sessionId,
               status: 'STALLED',
               error: null,
               errorStatus: null,
@@ -1053,6 +1055,8 @@ export function useScopedCameraMedia({
                 overlayMetadata: null,
                 overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
                 matchedPresentation: null,
+                // Only the transport preference survives until recovery or a session change.
+                hasMatchedPresentation: matchedSessionId === frameToProcess.sessionId,
                 status: 'STALLED',
                 error: null,
                 errorStatus: null,

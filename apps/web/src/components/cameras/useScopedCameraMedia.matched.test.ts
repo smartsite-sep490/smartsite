@@ -848,6 +848,36 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
   });
 
+  it('keeps only the live-session latch across a brief stall without retaining pixels or identity', async () => {
+    const h = createHarness();
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', h.getNowMs()));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('1', h.getNowMs()));
+    });
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+    await act(async () => {
+      h.advanceClock(2001);
+    });
+    expect(h.hook.result.current.status).toBe('STALLED');
+    expect(h.hook.result.current.image).toBeNull();
+    expect(h.hook.result.current.frame).toBeNull();
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.overlayMetadata).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('2', h.getNowMs()));
+    });
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('2');
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(true);
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', h.getNowMs(), { sessionId: SESSION_2 }));
+    });
+    expect(h.hook.result.current.hasMatchedPresentation).toBe(false);
+  });
+
   it('clears matchedPresentation and resets hasMatchedPresentation latch fail-closed on session switch, scope switch, hidden tab, EOF, and 403/503 disconnect', async () => {
     const h = createHarness();
 
