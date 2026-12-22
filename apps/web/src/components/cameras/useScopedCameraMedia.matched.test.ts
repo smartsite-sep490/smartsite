@@ -726,6 +726,56 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('3');
   });
 
+  it('rejoins exact video after expiry when analysis stays 500ms behind raw', async () => {
+    const h = createHarness();
+    const first = h.getNowMs();
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', first));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('1', first));
+    });
+    const seen: string[] = [];
+    let lastVisible = 0;
+    for (let i = 2; i <= 38; i++) {
+      await act(async () => {
+        h.advanceClock(100);
+        h.callbacks.onFrame?.(makeMediaFrame(String(i), h.getNowMs()));
+        await Promise.resolve();
+        if (i >= 26) h.callbacks.onOverlay?.(makeOverlay(String(i - 5), h.getNowMs() - 500));
+      });
+      const { matchedPresentation: pair, frame } = h.hook.result.current;
+      const visible = pair?.frame ?? frame;
+      if (i >= 26 && pair) seen.push(pair.frame.sequenceNumber);
+      if (visible) expect(Number(visible.sequenceNumber)).toBeGreaterThanOrEqual(lastVisible);
+      lastVisible = Number(visible?.sequenceNumber ?? lastVisible);
+    }
+    expect(seen.length).toBeGreaterThan(1);
+    expect(seen.at(-1)).toBe('33');
+  });
+
+  it('resumes raw video after a bounded wait when delayed analysis stops', async () => {
+    const h = createHarness();
+    const first = h.getNowMs();
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', first));
+      await Promise.resolve();
+      h.callbacks.onOverlay?.(makeOverlay('1', first));
+    });
+    let held: string | undefined;
+    for (let i = 2; i <= 35; i++) {
+      await act(async () => {
+        h.advanceClock(100);
+        h.callbacks.onFrame?.(makeMediaFrame(String(i), h.getNowMs()));
+        await Promise.resolve();
+        if (i === 26) h.callbacks.onOverlay?.(makeOverlay('21', h.getNowMs() - 500));
+      });
+      if (i === 26) held = h.hook.result.current.frame?.sequenceNumber;
+      if (i === 28) expect(h.hook.result.current.frame?.sequenceNumber).toBe(held);
+    }
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('35');
+  });
+
   it('does not rewind recovered raw pixels for delayed analysis after matched expiry', async () => {
     const h = createHarness();
     await act(async () => {
