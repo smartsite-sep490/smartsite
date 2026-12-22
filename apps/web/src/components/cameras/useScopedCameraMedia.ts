@@ -669,9 +669,19 @@ export function useScopedCameraMedia({
           error: timeoutError,
           errorStatus: null,
         });
-        // Aborting suppresses both transport completion callbacks. A silent
-        // replacement must still recover, unlike a never-validated source.
-        if (policy.hasCommittedValidFrame && !policy.halted) scheduleReconnect(1000);
+        // Abort suppresses the transport callbacks, including their retry.
+        // A silent initial handshake needs its own bounded retry just like a 503.
+        if (policy.halted) return;
+        if (policy.hasCommittedValidFrame) {
+          scheduleReconnect(1000);
+        } else {
+          const backoff = getBoundedBackoffMs(
+            REPEATED_503_BACKOFF_MS,
+            ++policy.repeated503Attempts,
+          );
+          policy.retryAt = Date.now() + backoff;
+          scheduleReconnect(backoff);
+        }
       }, delay);
     };
 

@@ -1096,6 +1096,41 @@ describe('useScopedCameraPreview', () => {
     expect(result.current.errorStatus).toBeNull();
   });
 
+  it('backs off consecutive inactive tile responses and resets after a fresh frame', async () => {
+    vi.useFakeTimers();
+    try {
+      const off = new ApiError('http', 'Unavailable', 503);
+      const get = vi
+        .spyOn(mockClient, 'getCameraPreview')
+        .mockRejectedValueOnce(off)
+        .mockRejectedValueOnce(off)
+        .mockImplementationOnce(async () =>
+          createFakeResponse(siteA, cameraA, 'CAM-01', 'LIVE', new Date().toISOString(), '1'),
+        )
+        .mockRejectedValue(off);
+      renderHook(
+        () =>
+          useScopedCameraPreview({
+            client: mockClient,
+            token: 'token-abc',
+            sessionScope: 'user-1',
+            siteId: siteA,
+            cameraId: cameraA,
+          }),
+        { wrapper: createWrapper() },
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(1050));
+      expect(get).toHaveBeenCalledTimes(2);
+      await act(async () => vi.advanceTimersByTimeAsync(1200));
+      expect(get).toHaveBeenCalledTimes(2);
+      await act(async () => vi.advanceTimersByTimeAsync(900));
+      expect(get).toHaveBeenCalledTimes(3);
+      await act(async () => vi.advanceTimersByTimeAsync(1050));
+      expect(get).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('schedules next poll after default 1000ms completion delay when cadenceMs is omitted', async () => {
     vi.useFakeTimers();
     try {
