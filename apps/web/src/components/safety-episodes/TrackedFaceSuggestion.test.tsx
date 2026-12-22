@@ -304,109 +304,128 @@ describe('TrackedFaceSuggestionBadge — pure cached rendering & fail-closed gua
 });
 
 describe('FrameInboxCards & FrameInboxSubjectRow — cached faceSuggestions in collapsed rows and expanded subjects with zero inference on open', () => {
-  it('shows cached worker immediately in collapsed frame rows and expanded subject, preserves Tuan UI, and never calls getTrackedFaceSuggestion', async () => {
-    const cache = createCache();
-    const getTrackedFaceSuggestion = vi.fn();
-    const client = {
-      getTrackedEpisode: vi.fn().mockResolvedValue(makeTrackedDetail(EPISODE_1)),
-      readTrackedEpisodeMedia: vi.fn().mockResolvedValue({
-        blob: new Blob(['jpeg'], { type: 'image/jpeg' }),
-        sha256: SHA_A,
-        frameSha256: SHA_A,
-        representation: 'FRAME',
-      }),
-      readSafetyEpisodeInbox: vi.fn(),
-      getTrackedFaceSuggestion,
-    };
+  it.each(['exact', 'missing', 'event', 'person', 'frame', 'medium'] as const)(
+    'scopes names in collapsed and expanded PPE rows to %s evidence without re-running Face',
+    async (mode) => {
+      const cache = createCache();
+      const getTrackedFaceSuggestion = vi.fn();
+      const client = {
+        getTrackedEpisode: vi.fn().mockResolvedValue(makeTrackedDetail(EPISODE_1)),
+        readTrackedEpisodeMedia: vi.fn().mockResolvedValue({
+          blob: new Blob(['jpeg'], { type: 'image/jpeg' }),
+          sha256: SHA_A,
+          frameSha256: SHA_A,
+          representation: 'FRAME',
+        }),
+        readSafetyEpisodeInbox: vi.fn(),
+        getTrackedFaceSuggestion,
+      };
 
-    const items: FrameInboxItem[] = [
-      makeTrackedFrameItem('tracked:frame-with-cached', [
-        {
-          ...makeCaseEntry(EPISODE_1, ALERT_1, EVENT_1, [
-            SUGGESTED_MF05,
-            SUGGESTED_MF06_SAME_WORKER,
-          ]),
-          ppeFaceSource: { eventId: EVENT_1, personObservationIndex: 0, sha256: SHA_A },
-        },
-        makeCaseEntry(EPISODE_2, ALERT_2, EVENT_2, [SUGGESTED_WORKER_2]),
-        makeCaseEntry(EPISODE_3, ALERT_2, EVENT_2, [SUGGESTED_WORKER_3]),
-      ]),
-      makeTrackedFrameItem('tracked:frame-without-cached', [
-        makeCaseEntry(EPISODE_2, ALERT_2, EVENT_2),
-      ]),
-    ];
+      const items: FrameInboxItem[] = [
+        makeTrackedFrameItem('tracked:frame-with-cached', [
+          {
+            ...makeCaseEntry(EPISODE_1, ALERT_1, EVENT_1, [
+              SUGGESTED_MF05,
+              SUGGESTED_MF06_SAME_WORKER,
+            ]),
+            ppeFaceSource: { eventId: EVENT_1, personObservationIndex: 0, sha256: SHA_A },
+          },
+          {
+            ...makeCaseEntry(EPISODE_2, ALERT_2, EVENT_2, [
+              { ...SUGGESTED_WORKER_2, scoreBand: mode === 'medium' ? 'MEDIUM' : 'HIGH' },
+            ]),
+            ...(mode === 'missing'
+              ? {}
+              : {
+                  ppeFaceSource: {
+                    eventId: mode === 'event' ? EVENT_1 : EVENT_2,
+                    personObservationIndex: mode === 'person' ? 1 : 0,
+                    sha256: mode === 'frame' ? 'f'.repeat(64) : SHA_A,
+                  },
+                }),
+          },
+          {
+            ...makeCaseEntry(EPISODE_3, ALERT_3, EVENT_3, [
+              { ...SUGGESTED_WORKER_3, purpose: 'SAFETY_MF05', scoreBand: 'HIGH' },
+            ]),
+            ppeFaceSource: { eventId: EVENT_3, personObservationIndex: 0, sha256: SHA_A },
+          },
+        ]),
+        makeTrackedFrameItem('tracked:frame-without-cached', [
+          makeCaseEntry(EPISODE_2, ALERT_2, EVENT_2),
+        ]),
+      ];
 
-    render(
-      <MemoryRouter>
-        <QueryClientProvider client={cache}>
-          <FrameInboxCards
-            client={client as never}
-            token="synthetic-token"
-            scope="scope-inbox-cached"
-            items={items}
-            onRefetch={async () => undefined}
-          />
-        </QueryClientProvider>
-      </MemoryRouter>,
-    );
+      render(
+        <MemoryRouter>
+          <QueryClientProvider client={cache}>
+            <FrameInboxCards
+              client={client as never}
+              token="synthetic-token"
+              scope="scope-inbox-cached"
+              items={items}
+              onRefetch={async () => undefined}
+            />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
 
-    const toggles = screen.getAllByTestId('frame-triage-columns');
-    // Collapsed row 1 already shows cached worker names + overflow BEFORE expanding!
-    const collapsedSummary = within(toggles[0]!).getByTestId('frame-summary-face-suggestions');
-    expect(collapsedSummary.textContent).toContain('Suggested identity');
-    expect(collapsedSummary.textContent).toContain('Nguyen Van Minh');
-    expect(collapsedSummary.textContent).toContain('W-042');
-    expect(collapsedSummary.textContent).toContain('Tran Thi Lan');
-    expect(collapsedSummary.textContent).toContain('W-088');
-    expect(collapsedSummary.textContent).toContain('+1 more');
-    expect(collapsedSummary.textContent).toContain('Unverified');
-    // Tuan's subject pill text stays untouched
-    expect(within(toggles[0]!).getByTestId('frame-summary-subjects-pill').textContent).toBe(
-      '3 people to review',
-    );
-    // Collapsed row 2 without cached suggestions renders no face-suggestion block
-    expect(within(toggles[1]!).queryByTestId('frame-summary-face-suggestions')).toBeNull();
-    // Zero sub-12px classes in collapsed row
-    expect(toggles[0]!.innerHTML).not.toMatch(/text-\[(?:9|10|11)px\]/);
-    expect(getTrackedFaceSuggestion).not.toHaveBeenCalled();
+      const toggles = screen.getAllByTestId('frame-triage-columns');
+      // Collapsed row 1 already shows cached worker names + overflow BEFORE expanding!
+      const collapsedSummary = within(toggles[0]!).getByTestId('frame-summary-face-suggestions');
+      expect(collapsedSummary.textContent).toContain('Suggested identity');
+      expect(collapsedSummary.textContent).toContain('Nguyen Van Minh');
+      expect(collapsedSummary.textContent).toContain('W-042');
+      expect(collapsedSummary.textContent?.includes('Tran Thi Lan')).toBe(mode === 'exact');
+      expect(collapsedSummary.textContent?.includes('W-088')).toBe(mode === 'exact');
+      expect(collapsedSummary.textContent?.includes('+1 more')).toBe(mode === 'exact');
+      expect(collapsedSummary.textContent).toContain('Unverified');
+      // Tuan's subject pill text stays untouched
+      expect(within(toggles[0]!).getByTestId('frame-summary-subjects-pill').textContent).toBe(
+        '3 people to review',
+      );
+      // Collapsed row 2 without cached suggestions renders no face-suggestion block
+      expect(within(toggles[1]!).queryByTestId('frame-summary-face-suggestions')).toBeNull();
+      // Zero sub-12px classes in collapsed row
+      expect(toggles[0]!.innerHTML).not.toMatch(/text-\[(?:9|10|11)px\]/);
+      expect(getTrackedFaceSuggestion).not.toHaveBeenCalled();
 
-    // Expand frame 1 -> expanded subjects render cached worker inline alongside Tuan's unconfirmed badge
-    fireEvent.click(toggles[0]!);
-    const row1 = await screen.findByTestId('frame-subject-row-1');
-    const row1Badge = within(row1).getByTestId('tracked-face-suggestion');
-    expect(within(row1).getByTestId('frame-subject-identity-1').textContent).toBe(
-      'Identity: Unconfirmed',
-    );
-    expect(row1Badge.textContent).toContain('Nguyen Van Minh');
-    expect(row1Badge.textContent).toContain('W-042');
-    expect(row1Badge.getAttribute('data-suggestion-purposes')).toBe('SAFETY_MF05,SAFETY_MF06');
+      // Expand frame 1 -> expanded subjects render cached worker inline alongside Tuan's unconfirmed badge
+      fireEvent.click(toggles[0]!);
+      const row1 = await screen.findByTestId('frame-subject-row-1');
+      const row1Badge = within(row1).getByTestId('tracked-face-suggestion');
+      expect(within(row1).getByTestId('frame-subject-identity-1').textContent).toBe(
+        'Identity: Unconfirmed',
+      );
+      expect(row1Badge.textContent).toContain('Nguyen Van Minh');
+      expect(row1Badge.textContent).toContain('W-042');
+      expect(row1Badge.getAttribute('data-suggestion-purposes')).toBe('SAFETY_MF05,SAFETY_MF06');
 
-    const row2 = screen.getByTestId('frame-subject-row-2');
-    expect(within(row2).getByTestId('tracked-face-suggestion').textContent).toContain(
-      'Tran Thi Lan',
-    );
-    expect(screen.getByTestId('frame-expanded-workspace').innerHTML).not.toMatch(
-      /text-\[(?:9|10|11)px\]/,
-    );
-    // Expanding NEVER triggers on-open Face inference
-    expect(getTrackedFaceSuggestion).not.toHaveBeenCalled();
+      const row2 = screen.getByTestId('frame-subject-row-2');
+      expect(row2.textContent?.includes('Tran Thi Lan')).toBe(mode === 'exact');
+      expect(screen.getByTestId('frame-expanded-workspace').innerHTML).not.toMatch(
+        /text-\[(?:9|10|11)px\]/,
+      );
+      // Expanding NEVER triggers on-open Face inference
+      expect(getTrackedFaceSuggestion).not.toHaveBeenCalled();
 
-    // Verify VI copy in both collapsed and expanded surfaces
-    await act(async () => {
-      await i18n.changeLanguage('vi');
-    });
-    expect(within(toggles[0]!).getByTestId('frame-summary-face-suggestions').textContent).toContain(
-      'Gợi ý danh tính',
-    );
-    expect(within(toggles[0]!).getByTestId('frame-summary-face-suggestions').textContent).toContain(
-      '+1 khác',
-    );
-    expect(within(row1).getByTestId('tracked-face-suggestion').textContent).toContain(
-      'Chưa xác minh',
-    );
+      // Verify VI copy in both collapsed and expanded surfaces
+      await act(async () => {
+        await i18n.changeLanguage('vi');
+      });
+      expect(
+        within(toggles[0]!).getByTestId('frame-summary-face-suggestions').textContent,
+      ).toContain('Gợi ý danh tính');
+      expect(
+        within(toggles[0]!).getByTestId('frame-summary-face-suggestions').textContent,
+      ).toContain(mode === 'exact' ? '+1 khác' : 'W-099');
+      expect(within(row1).getByTestId('tracked-face-suggestion').textContent).toContain(
+        'Chưa xác minh',
+      );
 
-    cache.clear();
-  });
+      cache.clear();
+    },
+  );
 });
 
 describe('PpeInboxBellPreview — verified names in collapsed notification bell rows', () => {

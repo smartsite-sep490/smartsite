@@ -30,6 +30,7 @@ import {
   SafetyEpisodeReviewPanel,
   type SubjectFindingItem,
 } from './components/safety-episodes/SafetyEpisodeReviewPanel';
+import { hasLinkedPpeSuggestion } from './components/safety-episodes/tracked-face-suggestion-catalog';
 import { TrackedFaceSuggestionBadge } from './components/safety-episodes/TrackedFaceSuggestionBadge';
 
 function humanizeSnakeCode(code: string): string {
@@ -267,7 +268,7 @@ export function FrameInboxSubjectRow({
                 tSafety('frameInbox.identityUnconfirmedBadge')
               )}
             </span>
-            {entry.confirmedIdentity === undefined &&
+            {hasLinkedPpeSuggestion(entry) &&
               entry.faceSuggestions &&
               entry.faceSuggestions.length > 0 && (
                 <TrackedFaceSuggestionBadge

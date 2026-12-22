@@ -5,6 +5,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import {
+  hasLinkedPpeSuggestion,
   collectCachedFrameFaceSuggestions,
   selectCachedCaseFaceSuggestion,
   type CachedSafetyFaceSuggestion,
@@ -144,23 +145,7 @@ export function FrameCachedFaceSuggestionsSummary({
 
   // Older servers lack per-person provenance. Keep such previews anonymous.
   const named = hideUnverifiedNames
-    ? collectCachedFrameFaceSuggestions(
-        cases.filter((entry) => {
-          const link = entry.ppeFaceSource;
-          return (
-            entry.confirmedIdentity === undefined &&
-            link &&
-            entry.source &&
-            link.eventId === entry.source.eventId &&
-            link.personObservationIndex === entry.source.personObservationIndex &&
-            link.sha256 === entry.source.sha256 &&
-            entry.faceSuggestions?.some(
-              (s) => s.purpose === 'SAFETY_MF05' && s.scoreBand === 'HIGH',
-            )
-          );
-        }),
-        siteId,
-      )
+    ? collectCachedFrameFaceSuggestions(cases.filter(hasLinkedPpeSuggestion), siteId)
     : resolvedList;
   const visible = named.slice(0, MAX_COLLAPSED_WORKERS);
   const overflowCount = named.length - visible.length;

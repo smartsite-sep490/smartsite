@@ -558,6 +558,7 @@ export function FrameInboxCards({
                         <FrameCachedFaceSuggestionsSummary
                           cases={frame.cases}
                           siteId={frame.siteId}
+                          hideUnverifiedNames
                           testId="frame-summary-face-suggestions"
                         />
                       </div>
