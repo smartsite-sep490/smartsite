@@ -479,10 +479,10 @@ export function SmartSelect({
                             : 'text-slate-800 hover:bg-[#F5F8FB] hover:text-[#071A2B] font-medium'
                         } ${opt.disabled ? 'opacity-40 cursor-not-allowed' : ''}`}
                       >
-                        <div className="flex items-center gap-2 truncate">
+                        <div className="flex min-w-0 items-center gap-2">
                           {opt.icon && <span className="shrink-0">{opt.icon}</span>}
-                          <div className="truncate">
-                            <span className="truncate">{opt.label}</span>
+                          <div className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">
+                            <span>{opt.label}</span>
                             {opt.description && (
                               <span
                                 className={`block text-[10px] ${
