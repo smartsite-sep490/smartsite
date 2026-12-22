@@ -12,7 +12,7 @@ the build. The runtime's checks stay enabled.
 
 ## M6 live Face viewer proposal
 
-Candidate source `c87d9e53219fdef89c5945a3c37e091bf539a6f2` adds two Camera
+Candidate source `92eddf9b14d07291b13ca1ab65838b3fc1b2a6af` adds two Camera
 helpers. Nine existing source pins and five loaded Backend pins change. The
 Camera module registration row binds the full module bytes. It only wires
 read-only live suggestions for scoped viewers. Enrollment uses the new version

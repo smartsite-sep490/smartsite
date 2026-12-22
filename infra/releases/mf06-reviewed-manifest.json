@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "c87d9e53219fdef89c5945a3c37e091bf539a6f2",
+  "releaseCommit": "92eddf9b14d07291b13ca1ab65838b3fc1b2a6af",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -1771,11 +1771,11 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-matcher.ts",
-      "sha256": "bc4f49d145d002c41922fb0d07b5850e2cf78a5f78f341a410dc76ae4a7650d1"
+      "sha256": "a273d35eb73f2ca238ff813061cb086aa46066f724fe3ffb6951c07b247a97ee"
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-overlay.ts",
-      "sha256": "a5f3fc5345a88da94fbefb14fb045e1c9d0d2525f5d509d32d541df5b872b815"
+      "sha256": "f06ba4582dee896ec3a4232bd6e30e184495e55d14d0894cc268a7a838ddd99f"
     }
   ],
   "runtimeFiles": [
@@ -3001,11 +3001,11 @@
     },
     {
       "path": "modules/cameras/live-face-matcher.js",
-      "sha256": "553ee231e80cd5a38c68e364176a1ad916d80ac7caf3dd965d71d18421e06150"
+      "sha256": "baf2de0f338e27abc9e25e7dc9d47e2b02569b3819b5da99d169282b9f6153e5"
     },
     {
       "path": "modules/cameras/live-face-overlay.js",
-      "sha256": "0838a758568f8ff79a86e850862c1148c7d46e5c4c157bf5e7e64bf79a18f687"
+      "sha256": "64be4020162d2eff8b4bb9d84b10ccd7b4c4c7ce37fdbb74e30a1317b49c27e5"
     }
   ],
   "writerReview": {
@@ -5085,7 +5085,7 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "c87d9e53219fdef89c5945a3c37e091bf539a6f2",
+      "sourceCommit": "92eddf9b14d07291b13ca1ab65838b3fc1b2a6af",
       "reviewer": "M6 proposal only. Live display reads current consent; enrollment keeps MF06 purpose version. Independent review and operational approval pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
