@@ -1,3 +1,4 @@
+import type { CameraMediaImage } from './cameraMediaImage';
 import {
   parseCameraPreviewFrame,
   type CameraPreviewDetection,
@@ -191,7 +192,7 @@ export type ScopedRealtimePreview = Omit<
 };
 export interface ScopedDecodedPreview {
   frame: ScopedRealtimePreview;
-  image: HTMLImageElement;
+  image: CameraMediaImage;
 }
 
 function toDisplayDetection(

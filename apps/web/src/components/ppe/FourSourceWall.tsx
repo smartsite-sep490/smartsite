@@ -374,13 +374,33 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     retry: snapshotRetry,
     isPolling,
   } = scopedPreview;
+  const [drawnScope, setDrawnScope] = useState<string | null>(null);
+  const retainSurface =
+    usingLiveTransport &&
+    !isAiWorkPaused &&
+    !(isApplying && isSelected) &&
+    !showLocalFallback &&
+    !liveAccessDenied &&
+    !liveRateLimited;
+  const nextDrawnScope =
+    retainSurface &&
+    (liveRawReady ||
+      (drawnScope === liveScopeKey &&
+        (liveMedia.status === 'STALLED' || liveMedia.status === 'CONNECTING')))
+      ? liveScopeKey
+      : null;
+  if (drawnScope !== nextDrawnScope) setDrawnScope(nextDrawnScope);
+  // STALLED clears expired media before the live transport's recovery deadline.
+  // Keep the surface mounted, but never show the previous image or overlays.
+  const awaitingFreshFrame = nextDrawnScope !== null && !liveRawReady;
   const preview = isAiWorkPaused ? null : usingLiveTransport ? liveAlignedPreview : rawPreview;
   const status: ScopedPreviewStatus = isAiWorkPaused
     ? 'UNAVAILABLE'
     : usingLiveTransport
       ? showLocalFallback || liveRawReady
         ? 'LIVE'
-        : liveMedia.status === 'CONNECTING' ||
+        : awaitingFreshFrame ||
+            liveMedia.status === 'CONNECTING' ||
             (isPresentationLatched && !liveRawReady && liveMedia.status === 'LIVE')
           ? 'CONNECTING'
           : 'UNAVAILABLE'
@@ -621,6 +641,20 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
         }}
         className={`relative aspect-video w-full lg:aspect-auto ${stageHeightClass} bg-[#070A10] overflow-hidden`}
       >
+        {nextDrawnScope !== null && (
+          <div className="absolute inset-0" aria-hidden={awaitingFreshFrame || undefined}>
+            <RawCameraMediaCanvas
+              image={displayLiveImage}
+              frame={displayLiveFrame}
+              staticGeometry={overlayAlignment.staticGeometry}
+              alignedOverlay={hasAlignedLiveOverlay ? overlayAlignment.overlay : null}
+              overlayStatus={overlayAlignment.status}
+              observationMode="ppe"
+              showModelObjects={showModelObjects}
+              filterClasses={effectiveFilterClasses}
+            />
+          </div>
+        )}
         {isAiWorkPaused ? (
           <div
             data-testid={`wall-paused-${camera.id}`}
@@ -647,18 +681,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
             stream={localBrowserStream}
             ariaLabel={trMonitor('monitor.localCanvas.ariaLabel')}
           />
-        ) : usingLiveTransport && liveRawReady ? (
-          <RawCameraMediaCanvas
-            image={displayLiveImage}
-            frame={displayLiveFrame}
-            staticGeometry={overlayAlignment.staticGeometry}
-            alignedOverlay={hasAlignedLiveOverlay ? overlayAlignment.overlay : null}
-            overlayStatus={overlayAlignment.status}
-            observationMode="ppe"
-            showModelObjects={showModelObjects}
-            filterClasses={effectiveFilterClasses}
-          />
-        ) : !usingLiveTransport && preview ? (
+        ) : usingLiveTransport && liveRawReady ? null : !usingLiveTransport && preview ? (
           <RealtimePreviewCanvas
             preview={preview}
             mode="ppe"

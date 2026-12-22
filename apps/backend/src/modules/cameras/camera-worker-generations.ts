@@ -285,6 +285,11 @@ export async function provisionCameraWorkerGeneration(
   });
 }
 
+interface CaptureExpectation {
+  configurationVersion: number;
+  viewRevision: number | null;
+  streamSessionId: string;
+}
 /** Trusted supervisor only: select the renewal lane under the same Camera lock as ownership. */
 export async function renewCameraWorkerGeneration(
   source: DataSource,
@@ -296,6 +301,7 @@ export async function renewCameraWorkerGeneration(
   commandId: string,
   configuration?: AcceptedWorkerConfiguration,
   assignment?: PhysicalSourceAssignment,
+  capture?: CaptureExpectation,
 ) {
   // Snapshot caller-owned conditions before transaction/lock acquisition awaits I/O.
   const expectedConfiguration =
@@ -304,6 +310,7 @@ export async function renewCameraWorkerGeneration(
     expectedCurrent: uuid(expectedGenerationId).toLowerCase(),
     renewalCommandId: uuid(commandId).toLowerCase(),
     expectedConfiguration,
+    capture: capture ? { ...capture } : undefined,
     physicalSource: assignment === undefined ? undefined : physicalAssignment(assignment),
   });
 }
@@ -393,6 +400,7 @@ async function issueGeneration(
     renewalCommandId?: string;
     requireUnowned?: true;
     expectedConfiguration?: AcceptedWorkerConfiguration;
+    capture?: CaptureExpectation;
     browserGrant?: {
       siteId: string;
       leaseId: string;
@@ -415,6 +423,41 @@ async function issueGeneration(
     if (camera.status !== CameraStatus.ACTIVE) conflict('Camera is inactive');
     if (!browserGrant && (await hasActiveBrowserUplinkLease(manager, camera.siteId, camera.id))) {
       conflict('Camera has an active browser uplink session');
+    }
+    if (condition.capture) {
+      const pin = condition.capture;
+      const source = condition.physicalSource;
+      if (
+        !source ||
+        !expectedCurrent ||
+        expectedConfiguration ||
+        camera.configurationVersion !== pin.configurationVersion
+      )
+        return conflict('Capture source changed');
+      const matches = await manager.query(
+        `SELECT 1 FROM camera_worker_generation g
+ LEFT JOIN camera_view_revision v ON v.camera_id=g.camera_id AND v.site_id=g.site_id AND v.is_current
+ WHERE g.id=$1 AND g.camera_id=$2 AND g.site_id=$3 AND g.stream_session_id=$4
+ AND g.is_current AND g.revoked_at IS NULL AND g.superseded_at IS NULL
+ AND g.issued_at<=clock_timestamp() AND g.expires_at>clock_timestamp()
+ AND g.observation_route_mode IS NULL AND g.physical_host_id=$5 AND g.physical_source_kind='LIVE'
+ AND g.physical_source_revision=$6 AND g.physical_probe_receipt_id=$7
+ AND g.physical_activation_command_id IS NOT NULL AND g.browser_reader_sha256 IS NULL AND g.browser_host_id IS NULL
+ AND v.revision IS NOT DISTINCT FROM $8 AND (v.revision IS NULL OR v.source_kind='LIVE')
+ AND NOT EXISTS(SELECT 1 FROM camera_configuration_bundle b WHERE b.camera_id=g.camera_id AND b.view_revision=v.revision)
+ FOR UPDATE OF g`,
+        [
+          expectedCurrent,
+          cameraId,
+          camera.siteId,
+          pin.streamSessionId,
+          source.hostId,
+          source.sourceRevision,
+          source.probeReceiptId,
+          pin.viewRevision,
+        ],
+      );
+      if (matches.length !== 1) conflict('Camera capture owner changed');
     }
     if (expectedConfiguration) {
       if (camera.configurationVersion !== expectedConfiguration.configurationVersion)

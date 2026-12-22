@@ -1,3 +1,4 @@
+import { mediaWidth, mediaHeight, type CameraMediaImage } from './cameraMediaImage';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { CameraMediaFrame, CameraPreviewFrame } from '@smartsite/contracts/camera-preview';
@@ -35,7 +36,7 @@ export type RawCameraMediaLineage = Pick<
   Partial<Pick<CameraMediaFrame, 'width' | 'height'>>;
 
 export interface RawCameraMediaCanvasProps {
-  image: HTMLImageElement | null;
+  image: CameraMediaImage | null;
   frame?: RawCameraMediaLineage | null;
   geometry?: Pick<CameraPreviewFrame, 'cameraExternalId' | 'sessionId' | 'zonePolygons'> | null;
   staticGeometry?: ValidatedStaticZoneGeometry | null;
@@ -86,8 +87,8 @@ export function RawCameraMediaCanvas({
     : 'en';
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const resolvedTargetWidth = image ? image.naturalWidth || width : width;
-  const resolvedTargetHeight = image ? image.naturalHeight || height : height;
+  const resolvedTargetWidth = image ? mediaWidth(image) || width : width;
+  const resolvedTargetHeight = image ? mediaHeight(image) || height : height;
   const frameMatchesBitmap =
     (frame?.width === undefined || resolvedTargetWidth === frame.width) &&
     (frame?.height === undefined || resolvedTargetHeight === frame.height);
@@ -314,8 +315,8 @@ export function RawCameraMediaCanvas({
     if (!context) return;
 
     if (image) {
-      const targetWidth = image.naturalWidth || width;
-      const targetHeight = image.naturalHeight || height;
+      const targetWidth = mediaWidth(image) || width;
+      const targetHeight = mediaHeight(image) || height;
       if (canvas.width !== targetWidth) canvas.width = targetWidth;
       if (canvas.height !== targetHeight) canvas.height = targetHeight;
       context.drawImage(image, 0, 0, targetWidth, targetHeight);
