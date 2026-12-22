@@ -54,6 +54,18 @@ test('Zone-access consent follows the displayed enrollment version and never upg
       ['v2.0-2026-unrecognized', 'safety-face-ppe-zone-v1'],
     ]) {
       const session = await service.start(actor, workerId, { consentVersion: displayedVersion! });
+      const live: Parameters<typeof service.confirmConsent>[1] = {
+        consentToken: session.consentToken,
+        workerConfirmed: true,
+        liveConsentVersion: 'mf05-live-v1',
+        safetyPurposes: ['SAFETY_MF05'],
+      };
+      await assert.rejects(
+        service.confirmConsent(session.id, { ...live, safetyPurposes: ['SAFETY_MF06'] }),
+        /current PPE consent/,
+      );
+      if (displayedVersion !== 'v2.0-2026')
+        await assert.rejects(service.confirmConsent(session.id, live), /current PPE consent/);
       const confirmation = {
         ...(expectedSafetyVersion === 'mf05-live-v1'
           ? { liveConsentVersion: 'mf05-live-v1' as const }
@@ -80,6 +92,19 @@ test('Zone-access consent follows the displayed enrollment version and never upg
         });
       }
       const profile = await service.complete(actor, session.id);
+      const liveCandidates = await new SafetyFaceCandidateReader(db).readForSafety(
+        siteId,
+        'synthetic-consent-version-v1',
+        new AbortController().signal,
+        'SAFETY_MF05',
+        'mf05-live-v1',
+      );
+      assert.equal(liveCandidates.status, 'AVAILABLE');
+      if (liveCandidates.status === 'AVAILABLE')
+        assert.equal(
+          liveCandidates.candidates.length,
+          expectedSafetyVersion === 'mf05-live-v1' ? 1 : 0,
+        );
       historical.push({ profileId: profile.id, version: expectedSafetyVersion! });
       for (const receipt of historical) {
         const rows = await db.query<{ purpose: string; consent_version: string }[]>(
