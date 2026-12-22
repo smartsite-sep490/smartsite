@@ -1042,9 +1042,8 @@ export function useScopedCameraMedia({
                 }));
                 return;
               }
-              inFlightDecodeGeneration++;
-              pendingFrame = null;
-              pendingTrackedFrame = null;
+              // This deadline belongs to the displayed frame only. Newer frames
+              // still pass scope, sequence and capture age checks after decoding.
               clearOverlayState();
               clearMatchedState();
               setCommittedState({
