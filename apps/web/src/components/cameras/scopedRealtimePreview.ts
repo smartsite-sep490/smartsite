@@ -152,8 +152,11 @@ export function formatModelObjectLabel(
   obj: Pick<CameraPreviewModelObjectDetection, 'classId' | 'className'>,
   locale: 'en' | 'vi',
   supplementalPositiveOnly = true,
+  confirmedMissing = false,
 ): string {
   if (!supplementalPositiveOnly) {
+    if (confirmedMissing && obj.classId === 2 && obj.className === 'NO-Hardhat')
+      return locale === 'vi' ? 'Thiếu mũ bảo hộ' : 'Missing hardhat';
     if (obj.classId === 6 && obj.className === 'NO-Gloves')
       return locale === 'vi' ? 'Tay trần' : 'Bare hand';
     if (obj.classId === 10 && obj.className === 'NO-Goggles')

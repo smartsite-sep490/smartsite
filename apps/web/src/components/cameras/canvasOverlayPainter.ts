@@ -120,6 +120,7 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
 const MODEL_OBJECT_TAG_FONT = 'bold 9px sans-serif';
 
 export interface PaintModelObjectOverlaysOptions {
+  confirmedMissing?: boolean;
   canvasWidth: number;
   canvasHeight: number;
   locale: OverlayLabelLocale;
@@ -174,13 +175,22 @@ export function paintModelObjectOverlays(
       }
       context.strokeRect(left, top, width, height);
 
-      const label = formatModelObjectLabel(obj, options.locale, supplementalOnly);
+      const label = formatModelObjectLabel(
+        obj,
+        options.locale,
+        supplementalOnly,
+        options.confirmedMissing,
+      );
       const tagText = `${label} ${Math.round(obj.confidence * 100)}%`;
       context.font = MODEL_OBJECT_TAG_FONT;
       const textWidth = context.measureText(tagText).width;
       const tagWidth = textWidth + 6;
       const tagHeight = 14;
-      const tagTop = Math.max(0, top - tagHeight - 2);
+      // Keep the localized head marker clear of the person's name above the track.
+      const tagTop =
+        options.confirmedMissing && obj.className === 'NO-Hardhat'
+          ? Math.max(0, Math.min(top + height + 2, options.canvasHeight - tagHeight))
+          : Math.max(0, top - tagHeight - 2);
       const tagLeft =
         left + tagWidth <= options.canvasWidth
           ? Math.max(0, left)

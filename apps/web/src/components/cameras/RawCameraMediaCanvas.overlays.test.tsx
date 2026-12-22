@@ -231,7 +231,7 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     },
   );
 
-  it('shows only exact single-owner glove evidence without enabling all objects', () => {
+  it('shows only exact single-owner helmet, glove and eyewear evidence without enabling all objects', () => {
     const overlay = makeAlignedOverlay('ppe');
     const person = {
       ...overlay.detections[0]!,
@@ -277,6 +277,30 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     const { rerender } = render(draw(tracked));
     expect(ctx.strokeRect.mock.calls.some(([x]) => x === 198)).toBe(true);
     expect(ctx.strokeRect.mock.calls.some(([x]) => x === 512)).toBe(false);
+    const head = { ...glove.boundingBox, x1: 0.32, y1: 0.25, x2: 0.42, y2: 0.34 };
+    const helmet = (people = tracked.detections, box = head, sequence = tracked.sequenceNumber) =>
+      draw({
+        ...tracked,
+        sequenceNumber: sequence,
+        detections: people,
+        modelObjects: {
+          ...tracked.modelObjects!,
+          detections: [{ ...glove, classId: 2, className: 'NO-Hardhat', boundingBox: box }],
+        },
+      });
+    const marked = () => ctx.fillText.mock.calls.some(([text]) => text === 'Missing hardhat 81%');
+    rerender(helmet());
+    expect(marked()).toBe(true);
+    for (const invalid of [
+      helmet([{ ...person, confirmedMissingItems: [] }]),
+      helmet([person, { ...person, trackId: 8 }]),
+      helmet(undefined, { ...head, y1: 0.59, y2: 0.69 }),
+      helmet(undefined, head, '999'),
+    ]) {
+      ctx.fillText.mockClear();
+      rerender(invalid);
+      expect(marked()).toBe(false);
+    }
     const bare: AlignedLiveOverlayPayload = {
       ...tracked,
       modelObjects: {

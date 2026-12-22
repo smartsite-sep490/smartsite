@@ -314,8 +314,10 @@ export function RawCameraMediaCanvas({
     return {
       ...objects,
       detections: objects.detections.filter(({ classId, className, boundingBox }) => {
-        const item =
-          className === 'Gloves' || (classId === 6 && className === 'NO-Gloves')
+        const missingHelmet = classId === 2 && className === 'NO-Hardhat';
+        const item = missingHelmet
+          ? 'HARD_HAT'
+          : className === 'Gloves' || (classId === 6 && className === 'NO-Gloves')
             ? 'GLOVES'
             : className === 'Goggles' || (classId === 10 && className === 'NO-Goggles')
               ? 'GOGGLES'
@@ -329,6 +331,16 @@ export function RawCameraMediaCanvas({
         );
         const owner = owners[0];
         if (owners.length !== 1 || !owner) return false;
+        if (missingHelmet) {
+          const b = owner.boundingBox;
+          // Only mark the actual negative detection. A person box alone cannot locate a head.
+          if (
+            !b ||
+            y > b.y1 + (b.y2 - b.y1) * 0.4 ||
+            boundingBox.y2 - boundingBox.y1 > (b.y2 - b.y1) * 0.5
+          )
+            return false;
+        }
         if (!item) {
           // Mask is object-only on the current preview wire. Reject whole-face boxes.
           const b = owner.boundingBox;
@@ -370,7 +382,9 @@ export function RawCameraMediaCanvas({
             detections: matchedObjects.detections.filter(
               (o) =>
                 o.className.startsWith('NO-') &&
-                (!filterClasses?.length || filterClasses.includes(o.className.slice(3))),
+                (o.className === 'NO-Hardhat' ||
+                  !filterClasses?.length ||
+                  filterClasses.includes(o.className.slice(3))),
             ),
           }
         : null,
@@ -387,7 +401,7 @@ export function RawCameraMediaCanvas({
     );
     return labels.concat(
       (confirmedMissingBoxes?.detections ?? []).map((o) =>
-        formatModelObjectLabel(o, language, false),
+        formatModelObjectLabel(o, language, false, true),
       ),
     );
   }, [
@@ -452,6 +466,7 @@ export function RawCameraMediaCanvas({
               });
               if (confirmedMissingBoxes)
                 paintModelObjectOverlays(context, confirmedMissingBoxes, {
+                  confirmedMissing: true,
                   canvasWidth: targetWidth,
                   canvasHeight: targetHeight,
                   locale: language,
