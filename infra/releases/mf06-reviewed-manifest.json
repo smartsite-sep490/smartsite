@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "92eddf9b14d07291b13ca1ab65838b3fc1b2a6af",
+  "releaseCommit": "8b89b233a147e8d1110ce601930802b3a5bd3e5b",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -570,6 +570,10 @@
       "sha256": "f7878dd5cf927a559b2558f5d5ac8aaf069ff6e0a1a5486fdf61e147a6f089e3"
     },
     {
+      "path": "apps/backend/src/modules/cameras/camera-live-feeds.ts",
+      "sha256": "865019b3abcf19dd0d8c873362f41853aac33732bbf9fd010d45cef84e26b8a4"
+    },
+    {
       "path": "apps/backend/src/modules/cameras/camera-monitoring-access.ts",
       "sha256": "36915c7f87368985ec22f6b8ce118df6a7fd6dc746d50e5a5ce2ab75ec6ea6a3"
     },
@@ -607,7 +611,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview-websocket.gateway.ts",
-      "sha256": "b43e3f8caf3845dae70aaca058e1a167683ed997cda2756e0168a85ba202dcfb"
+      "sha256": "15c72969b9cc99c1a72545957811b93aae1678ad6c931f32cea8ec4e39357ef6"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview.controller.ts",
@@ -615,7 +619,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
-      "sha256": "27be4eec643e4a3e937fe707990ffe6fdc1313f5c2e61d1abc73159ae428b0d1"
+      "sha256": "4017d7f76198cfdd63cc502547638daaecac3c5701028cbf50d2c73a6b2a103a"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-region-revisions.ts",
@@ -2340,6 +2344,10 @@
       "sha256": "b33d2bf1224e884c03a5a4a1e8eb4b363baa4f035146f912b690e6abd97cb8c9"
     },
     {
+      "path": "modules/cameras/camera-live-feeds.js",
+      "sha256": "c694130e7da0ad4c2d937272c722c76a131de4d6484d8af5d5a886787287d19e"
+    },
+    {
       "path": "modules/cameras/camera-monitoring-access.js",
       "sha256": "9ebef2405396029da01934ca597168d8b80343b0143a52b52886186243b9d3e8"
     },
@@ -2377,7 +2385,7 @@
     },
     {
       "path": "modules/cameras/camera-preview-websocket.gateway.js",
-      "sha256": "e0b70851ccff0228ae50adbcf173cf8d2fddbf2b4c6b33062a77dd61e4fba936"
+      "sha256": "3951067e3c150828a7bd952687d66e3923926ccb4bc414907d3b478adbe3f0f8"
     },
     {
       "path": "modules/cameras/camera-preview.controller.js",
@@ -2385,7 +2393,7 @@
     },
     {
       "path": "modules/cameras/camera-preview.service.js",
-      "sha256": "9a60cec30b137ec5ca9494e897f5acf0a17245260e600ce76be97a74b65cf131"
+      "sha256": "cd2799e272141fdb09982b2eb25be5946b9ed5c69ce9a6480517642cce84a54a"
     },
     {
       "path": "modules/cameras/camera-region-revisions.js",
@@ -5085,8 +5093,8 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "92eddf9b14d07291b13ca1ab65838b3fc1b2a6af",
-      "reviewer": "M6 proposal only. Live display reads current consent; enrollment keeps MF06 purpose version. Independent review and operational approval pending.",
+      "sourceCommit": "8b89b233a147e8d1110ce601930802b3a5bd3e5b",
+      "reviewer": "M1 proposal only. Reader transport sharing, unchanged writer inventory. Independent Linux verification and human release review pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
@@ -6193,6 +6201,16 @@
     "priorLiveOverlayBaseline": {
       "sourceCommit": "fdd858b9c7dff29f4dba7497b4a3c55a6c53d697",
       "reviewer": "M6 integration on the M1/M2 camera baseline. Existing reviewed source deltas combined without changing writer bodies. Exact-head Linux reproduction pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorSharedMediaBaseline": {
+      "sourceCommit": "92eddf9b14d07291b13ca1ab65838b3fc1b2a6af",
+      "reviewer": "M6 proposal only. Live display reads current consent; enrollment keeps MF06 purpose version. Independent review and operational approval pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
