@@ -333,12 +333,10 @@ function ScopedBell({
           className="z-50 w-[min(460px,calc(100vw-24px))] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg text-slate-900"
         >
           {/* Header */}
-          <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/80 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/80 px-4 py-3">
             <div className="flex items-center gap-2 min-w-0">
               <IconBell className="w-4 h-4 text-slate-700 shrink-0" />
-              <h2 className="text-sm font-semibold text-slate-950 truncate">
-                {tr('common.notifications')}
-              </h2>
+              <h2 className="text-sm font-semibold text-slate-950">{tr('common.notifications')}</h2>
               {count !== undefined && count > 0 && (
                 <span className="text-xs font-semibold tabular-nums text-slate-600 shrink-0">
                   · {tr('common.value_new', { value1: count })}
@@ -346,21 +344,23 @@ function ScopedBell({
               )}
             </div>
 
-            <button
-              type="button"
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:text-slate-950 hover:bg-slate-200/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
-              disabled={unavailable || !legacyCount || actionPending}
-              onClick={() => markAll.mutate()}
-            >
-              <IconCheck className="w-4 h-4 text-slate-600" />
-              <span>
-                {tr(
-                  showPpeInbox
-                    ? 'notification_bell.mark_other_as_read'
-                    : 'notification_bell.mark_all_as_read',
-                )}
-              </span>
-            </button>
+            {(!showPpeInbox || legacyCount !== 0) && (
+              <button
+                type="button"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:text-slate-950 hover:bg-slate-200/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
+                disabled={unavailable || !legacyCount || actionPending}
+                onClick={() => markAll.mutate()}
+              >
+                <IconCheck className="w-4 h-4 text-slate-600" />
+                <span>
+                  {tr(
+                    showPpeInbox
+                      ? 'notification_bell.mark_other_as_read'
+                      : 'notification_bell.mark_all_as_read',
+                  )}
+                </span>
+              </button>
+            )}
           </div>
 
           {/* Tab Selector — only when PPE inbox is active */}

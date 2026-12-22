@@ -487,6 +487,7 @@ describe('durable Web notification bell', () => {
     );
     expect(screen.getAllByTestId('notification-bell-ppe-frame')).toHaveLength(1);
     expect(await screen.findByText('No other notifications yet.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Mark other notifications as read' })).toBeNull();
     fireEvent.click(item);
     expect(screen.getByTestId('location').textContent).toBe(
       `/incidents?${new URLSearchParams({

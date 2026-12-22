@@ -134,9 +134,9 @@ export function PpeInboxBellPreview({
                     />
 
                     <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-start justify-between gap-2">
                         <span
-                          className={`truncate text-sm leading-snug ${
+                          className={`min-w-0 [overflow-wrap:anywhere] text-sm leading-snug ${
                             unread ? 'font-semibold text-slate-950' : 'font-medium text-slate-800'
                           }`}
                         >
@@ -150,7 +150,9 @@ export function PpeInboxBellPreview({
                         </time>
                       </div>
 
-                      <span className="block truncate text-xs text-slate-600">{siteName}</span>
+                      <span className="block [overflow-wrap:anywhere] text-xs text-slate-600">
+                        {siteName}
+                      </span>
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-sm">
                         <span className="font-medium text-slate-900 tabular-nums">
