@@ -65,6 +65,21 @@ export class LiveFaceOverlay {
   private session = '';
   private sequence = -1n;
   private lastAt = 0;
+  private readonly stats = {
+    trackedFrames: 0,
+    rejectedPairs: 0,
+    eligibleFrames: 0,
+    capacitySkips: 0,
+    matchRequests: 0,
+    noCandidate: 0,
+    errors: 0,
+    namedFrames: 0,
+  };
+
+  summary() {
+    return { ...this.stats };
+  }
+
   private pending = false;
   private nextSample = 0;
   constructor(
@@ -117,6 +132,7 @@ export class LiveFaceOverlay {
       return original;
     }
     if (packet.overlayVersion !== 2 || packet.overlayStage !== 'TRACKED_ANALYSIS') return original;
+    this.stats.trackedFrames++;
     const frame = this.frames.get(packet.sequenceNumber);
     this.frames.delete(packet.sequenceNumber);
     const now = this.now(),
@@ -134,6 +150,7 @@ export class LiveFaceOverlay {
       now - at >= MAX_FRAME_AGE_MS ||
       at - now > 1000
     ) {
+      this.stats.rejectedPairs++;
       this.tracks.clear();
       return original;
     }
@@ -177,6 +194,7 @@ export class LiveFaceOverlay {
       current.set(id, track);
     }
     this.tracks = current;
+    if (current.size) this.stats.eligibleFrames++;
     if (!this.pending && now >= this.nextSample) {
       const entry = [...current]
         .filter(
@@ -186,6 +204,7 @@ export class LiveFaceOverlay {
             (t.box.y2 - t.box.y1) * frame.height >= 90,
         )
         .sort((a, b) => a[1].sampled - b[1].sampled)[0];
+      if (entry && inFlight >= 4) this.stats.capacitySkips++;
       if (entry && inFlight < 4) {
         this.pending = true;
         inFlight++;
@@ -215,7 +234,9 @@ export class LiveFaceOverlay {
       detections: packet.detections.map(decorate),
       zoneDetections: packet.zoneDetections.map(decorate),
     });
-    return Buffer.byteLength(text) <= MAX_CAMERA_OVERLAY_METADATA_BYTES ? text : original;
+    if (Buffer.byteLength(text) > MAX_CAMERA_OVERLAY_METADATA_BYTES) return original;
+    this.stats.namedFrames++;
+    return text;
   }
 
   private async sample(frame: CameraMediaFrame, id: number, track: Track) {
@@ -226,7 +247,9 @@ export class LiveFaceOverlay {
         delete track.evidence;
         return;
       }
+      this.stats.matchRequests++;
       const match = await this.matcher.match({ siteId: this.siteId, jpeg, signal });
+      if (!match) this.stats.noCandidate++;
       const previous = track.evidence;
       const expires = Date.parse(frame.capturedAt) + 3000;
       if (
@@ -270,6 +293,7 @@ export class LiveFaceOverlay {
       }
       track.evidence = { match, expires, ready: !!agree };
     } catch {
+      this.stats.errors++;
       delete track.evidence;
     }
   }

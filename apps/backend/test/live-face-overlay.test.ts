@@ -123,7 +123,7 @@ async function fixture() {
     assert.equal(people[0]?.liveFace, undefined);
     return result.detections[0]?.liveFace;
   }
-  return { frame, config, controller, wait: () => observed };
+  return { frame, config, controller, wait: () => observed, stats: () => overlay.summary() };
 }
 test(
   'compliant subject requires two distinct observations, correct crop and current consent',
@@ -239,5 +239,34 @@ test(
       assert.equal(f.frame(undefined, 's', 10), undefined);
       f.controller.abort();
     }
+  },
+);
+
+test(
+  'live diagnostics distinguish pairing loss from withheld matches without identity data',
+  { timeout: 4000 },
+  async () => {
+    const f = await fixture();
+    f.frame(undefined, 's', 300, undefined, 32, 0, 30);
+    f.config.result = Promise.resolve(null);
+    f.frame();
+    await f.wait();
+    f.config.result = Promise.resolve(match);
+    f.frame();
+    await f.wait();
+    f.frame();
+    await f.wait();
+    f.frame(undefined, 's', 10);
+    assert.deepEqual(f.stats(), {
+      trackedFrames: 5,
+      rejectedPairs: 1,
+      eligibleFrames: 4,
+      capacitySkips: 0,
+      matchRequests: 3,
+      noCandidate: 1,
+      errors: 0,
+      namedFrames: 1,
+    });
+    f.controller.abort();
   },
 );

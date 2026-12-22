@@ -2,7 +2,14 @@ import { LiveFaceMatcher } from './live-face-matcher.js';
 import { LiveFaceOverlay } from './live-face-overlay.js';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { HttpException, Inject, Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
+import {
+  HttpException,
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+  type OnModuleDestroy,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { MAX_CAMERA_MEDIA_FRAME_BYTES } from '@smartsite/contracts/camera-preview';
 import {
@@ -81,6 +88,7 @@ function mapPreviewStreamError(error: unknown): CameraPreviewWebSocketError {
  */
 @Injectable()
 export class CameraPreviewWebSocketGateway implements OnModuleDestroy {
+  private readonly liveFaceLogger = new Logger(CameraPreviewWebSocketGateway.name);
   private readonly wss = new WebSocketServer({
     noServer: true,
     maxPayload: CAMERA_PREVIEW_WS_MAX_CONTROL_BYTES,
@@ -394,6 +402,13 @@ export class CameraPreviewWebSocketGateway implements OnModuleDestroy {
         }
       } finally {
         controller.abort();
+        if (overlay) {
+          this.liveFaceLogger.log({
+            event: 'camera.live_face.closed',
+            cameraId: scope.cameraId,
+            ...overlay.summary(),
+          });
+        }
         await stream.return(undefined).catch(() => undefined);
         this.pendingSessions.delete(sessionHandle);
         this.activeSessions.delete(sessionHandle);

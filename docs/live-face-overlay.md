@@ -37,3 +37,10 @@ Confirm live video continues and no name crosses subjects. Do not retain images
 or name-bearing screenshots in source control.
 
 Each viewer retains up to 32 exact media frames within the existing two-second freshness window, with a combined limit of 4 Mi characters of JPEG data URLs. Expired and evicted frames cannot initiate a match. A later frame is never substituted.
+
+For opted-in live streams the gateway logs one `camera.live_face.closed` summary
+at disconnect. Compare tracked frames, rejected pairs, frames with isolated
+tracks, capacity skips, requests, null results, exceptions and serialized
+name-bearing frames. Null results include withheld suggestions and service
+unavailability. These counters cannot prove the browser painted a label.
+No images, names, track identifiers or biometric data are logged.
