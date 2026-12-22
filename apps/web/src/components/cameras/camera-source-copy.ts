@@ -56,16 +56,18 @@ const en = {
   'cameraSource.apply': 'Save and activate source',
   'cameraSource.applying': 'Stopping previous source and activating…',
   'cameraSource.sharedPersistenceNote':
-    'This camera always refers to the same saved physical source from any computer. Replacing it requires confirmation and reviewing monitoring areas on a fresh image—register a new camera for a separate source.',
+    'Uses the same saved physical source on all devices. Replacing it needs confirmation.',
   'cameraSource.confirmApplyPrompt':
     'Replace the shared video source for {{camera}}? This stops the previous source and requires taking a fresh reference image to review monitoring areas.',
   'cameraSource.confirmApplyBtn': 'Confirm source replacement',
   'cameraSource.cancelApplyConfirm': 'Cancel',
+  'cameraSource.changeSource': 'Change video source',
+  'cameraSource.hideChangeSource': 'Hide source options',
   'cameraSource.running':
-    'Source is running. Activation alone does not prove ongoing live monitoring. You can set up zones and PPE later.',
+    'Source is running (does not prove ongoing live monitoring). Watch live now without Zone or PPE setup.',
   'cameraSource.watchLive': 'Watch live video',
   'cameraSource.connectedWatchBody':
-    'Source saved. Open the video to check the feed. Set up zones and PPE later.',
+    'Source connected. Watch live now without Zone or PPE setup.',
   'cameraSource.nextConfigureRegions': 'Configure monitoring areas',
   'cameraSource.applyError':
     'Activation was not confirmed. Check the current camera connection status before retrying; the previous source may have stopped.',
@@ -181,7 +183,7 @@ const en = {
   'cameraSource.rtspValidationError':
     'Enter rtsp:// or rtsps:// with the camera IP, port and stream path. This connection currently requires an IP address. Enter the camera account in the fields below.',
   'cameraSource.credentialHelp':
-    'The processing service must be able to reach this camera network — a private LAN camera is not automatically reachable from cloud. Credentials are sent only for testing and are never included in camera names or alerts.',
+    'Processing computer must reach this camera on its private LAN (not from cloud). Credentials are used only to test and are never stored in names or alerts.',
   'cameraSource.test': 'Test connection',
   'cameraSource.testing': 'Testing connection…',
   'cameraSource.cancel': 'Cancel test',
@@ -352,16 +354,18 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.apply': 'Lưu và kích hoạt nguồn',
   'cameraSource.applying': 'Đang dừng nguồn cũ và kích hoạt…',
   'cameraSource.sharedPersistenceNote':
-    'Camera này luôn giữ cùng một nguồn hình đã lưu dù mở trên máy nào. Đổi nguồn dùng chung cần xác nhận rõ và kiểm tra lại vùng giám sát trên ảnh mới — hãy đăng ký camera mới nếu cần nguồn riêng.',
+    'Camera giữ một nguồn chung trên mọi máy. Đổi nguồn cần xác nhận và kiểm tra lại vùng giám sát.',
   'cameraSource.confirmApplyPrompt':
     'Xác nhận đổi nguồn hình dùng chung cho {{camera}}? Thao tác này sẽ dừng nguồn cũ và yêu cầu lấy ảnh tham chiếu mới để rà soát lại vùng giám sát.',
   'cameraSource.confirmApplyBtn': 'Xác nhận đổi nguồn',
   'cameraSource.cancelApplyConfirm': 'Hủy',
+  'cameraSource.changeSource': 'Đổi nguồn hình',
+  'cameraSource.hideChangeSource': 'Ẩn chọn nguồn',
   'cameraSource.running':
-    'Nguồn đang chạy. Mở video để kiểm tra hình ảnh. Bạn có thể thiết lập vùng và PPE sau.',
+    'Nguồn đang chạy. Xem trực tiếp ngay — chưa cần thiết lập vùng hay PPE.',
   'cameraSource.watchLive': 'Xem trực tiếp',
   'cameraSource.connectedWatchBody':
-    'Đã lưu nguồn. Mở video để kiểm tra hình ảnh. Bạn có thể thiết lập vùng và PPE sau.',
+    'Đã kết nối nguồn. Xem trực tiếp ngay — chưa cần thiết lập vùng hay PPE.',
   'cameraSource.nextConfigureRegions': 'Cấu hình vùng giám sát',
   'cameraSource.applyError':
     'Chưa xác nhận được kích hoạt. Kiểm tra trạng thái kết nối camera trước khi thử lại; nguồn cũ có thể đã dừng.',
@@ -475,7 +479,7 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.rtspValidationError':
     'Nhập rtsp:// hoặc rtsps:// với IP camera, cổng và đường dẫn luồng. Kết nối này hiện cần địa chỉ IP. Nhập tài khoản camera vào hai ô bên dưới.',
   'cameraSource.credentialHelp':
-    'Dịch vụ xử lý phải truy cập được mạng của camera — camera trong mạng LAN nội bộ không tự kết nối được từ cloud. Tài khoản chỉ gửi khi kiểm tra, không đưa vào tên camera hay cảnh báo.',
+    'Máy xử lý cần kết nối được camera trong mạng LAN nội bộ (không từ cloud). Tài khoản chỉ dùng khi kiểm tra, không đưa vào tên hay cảnh báo.',
   'cameraSource.test': 'Kiểm tra kết nối',
   'cameraSource.testing': 'Đang kiểm tra kết nối…',
   'cameraSource.cancel': 'Hủy kiểm tra',

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link, useInRouterContext } from 'react-router-dom';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
-import { IconArrowRight, IconEye } from '../icons';
+import { IconEye } from '../icons';
 import { CAMERA_BUTTON_STYLES, CAMERA_FIELD_STYLES } from './camera-dialog-styles';
 import {
   browserCameraUplinkClient,
@@ -15,10 +15,12 @@ import {
   type CameraSourceClient,
   type CameraSourceDraft,
   type CameraSourceKind,
+  type SmartSiteManagementClient,
   type SourceTestResult,
 } from '@smartsite/api-client';
 import './camera-source-copy';
 import { BrowserCameraUplinkPanel } from './BrowserCameraUplinkPanel';
+import { CameraConnectedLivePreview } from './CameraConnectedLivePreview';
 import type { BrowserCameraFrameEncoder } from './useBrowserCameraUplink';
 import { useSessionBrowserCameraUplink } from './useSessionBrowserCameraUplink';
 import {
@@ -44,6 +46,9 @@ export interface CameraSourceSetupProps {
   setupKey: readonly unknown[];
   canWrite: boolean;
   watchLiveHref?: string;
+  previewClient?: SmartSiteManagementClient;
+  sessionScope?: string;
+  isVisible?: boolean;
   onUnauthorized: () => void;
   onOpenRegions?: () => void;
   client?: CameraSourceClient;
@@ -110,6 +115,9 @@ function SourceWorkspace({
   setupKey,
   canWrite,
   watchLiveHref,
+  previewClient,
+  sessionScope,
+  isVisible = true,
   onUnauthorized,
   onOpenRegions,
   client = cameraSourceClient,
@@ -136,6 +144,7 @@ function SourceWorkspace({
     applySupported: boolean;
   } | null>(null);
   const [confirmApply, setConfirmApply] = useState(false);
+  const [showChangeSource, setShowChangeSource] = useState(false);
   const [error, setError] = useState(''),
     [now, setNow] = useState(() => Date.now());
   const operation = useRef<{ version: number; abort?: AbortController }>({ version: 0 });
@@ -371,6 +380,7 @@ function SourceWorkspace({
     retry: false,
     onSuccess: () => {
       setConfirmApply(false);
+      setShowChangeSource(false);
       setPassword('');
       onSourceApplied();
       void cache.invalidateQueries({
@@ -791,7 +801,6 @@ function SourceWorkspace({
       <>
         <IconEye className="h-4 w-4 shrink-0" />
         <span>{t('cameraSource.watchLive')}</span>
-        <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
       </>
     );
     return inRouterContext ? (
@@ -812,16 +821,102 @@ function SourceWorkspace({
     safeWatchLiveHref,
   );
 
+  const canRenderLivePreview = Boolean(
+    previewClient && sessionScope && !isCameraInactive && !revoked,
+  );
+
   const boundWatchBanner = showBoundPhysicalWatchBanner ? (
     <div
-      role="status"
       data-testid="camera-source-connected-watch"
-      className="flex flex-col gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/75 px-3.5 py-2.5 text-xs sm:text-sm text-emerald-950 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+      role="status"
+      className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/75 p-3 text-xs sm:text-sm text-emerald-950"
     >
-      <p className="min-w-0 flex-1 leading-relaxed">{t('cameraSource.connectedWatchBody')}</p>
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        {renderWatchLiveLink(hasLiveApplyCta ? 'secondary' : 'primary')}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-[14rem] flex-1 font-medium leading-snug">
+          {t('cameraSource.connectedWatchBody')}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {renderWatchLiveLink(hasLiveApplyCta ? 'secondary' : 'primary')}
+          {onOpenRegions && (
+            <button
+              type="button"
+              className={`${CAMERA_BUTTON_STYLES.secondary} min-h-11 sm:min-h-9 w-full sm:w-auto`}
+              onClick={onOpenRegions}
+            >
+              {t('cameraSource.nextConfigureRegions')}
+            </button>
+          )}
+        </div>
       </div>
+      {canRenderLivePreview && previewClient && sessionScope && (
+        <CameraConnectedLivePreview
+          apiUrl={apiUrl}
+          client={previewClient}
+          token={token}
+          sessionScope={sessionScope}
+          siteId={siteId}
+          cameraId={camera.id}
+          cameraName={camera.name}
+          enabled={isVisible && !isCameraInactive && !revoked}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
+    </div>
+  ) : null;
+
+  const connectedAfterApplyBanner = applying.isSuccess ? (
+    <div
+      data-testid="camera-source-connected-stage"
+      role="status"
+      className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 text-xs sm:text-sm text-emerald-950"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-[14rem] flex-1 font-medium leading-snug">{t('cameraSource.running')}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {renderWatchLiveLink('primary')}
+          {onOpenRegions && (
+            <button
+              type="button"
+              data-testid="camera-source-next-regions"
+              className={`${
+                safeWatchLiveHref ? CAMERA_BUTTON_STYLES.secondary : CAMERA_BUTTON_STYLES.primary
+              } min-h-11 sm:min-h-9 w-full sm:w-auto`}
+              onClick={onOpenRegions}
+            >
+              {t('cameraSource.nextConfigureRegions')}
+            </button>
+          )}
+          {showSourcePicker && (
+            <button
+              type="button"
+              data-testid="camera-source-change-toggle"
+              aria-expanded={showChangeSource}
+              className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9 w-full sm:w-auto`}
+              onClick={() => setShowChangeSource((prev) => !prev)}
+            >
+              {t(
+                showChangeSource
+                  ? 'cameraSource.hideChangeSource'
+                  : 'cameraSource.changeSource',
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+      {canRenderLivePreview && previewClient && sessionScope && (
+        <CameraConnectedLivePreview
+          apiUrl={apiUrl}
+          client={previewClient}
+          token={token}
+          sessionScope={sessionScope}
+          siteId={siteId}
+          cameraId={camera.id}
+          cameraName={camera.name}
+          enabled={isVisible && !isCameraInactive && !revoked}
+          fallbackFrame={result?.frame ?? null}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
     </div>
   ) : null;
 
@@ -1136,14 +1231,22 @@ function SourceWorkspace({
     <div className="flex flex-wrap gap-2 pt-0.5">
       <button
         type="button"
-        className={hasLiveApplyCta ? CAMERA_BUTTON_STYLES.secondary : CAMERA_BUTTON_STYLES.primary}
+        className={`${
+          hasLiveApplyCta || applying.isSuccess || showBoundPhysicalWatchBanner
+            ? CAMERA_BUTTON_STYLES.secondary
+            : CAMERA_BUTTON_STYLES.primary
+        } min-h-11 sm:min-h-10`}
         disabled={!canTest}
         onClick={() => void test()}
       >
         {t(pending ? 'cameraSource.testing' : 'cameraSource.test')}
       </button>
       {pending && (
-        <button type="button" className={CAMERA_BUTTON_STYLES.secondary} onClick={reset}>
+        <button
+          type="button"
+          className={`${CAMERA_BUTTON_STYLES.secondary} min-h-11 sm:min-h-10`}
+          onClick={reset}
+        >
           {t('cameraSource.cancel')}
         </button>
       )}
@@ -1272,11 +1375,6 @@ function SourceWorkspace({
                 )}
               </span>
             )}
-            {embedded && hasUsableHost && (
-              <span className="hidden md:inline text-xs text-slate-500">
-                {t('cameraSource.stepFlowHint')}
-              </span>
-            )}
           </div>
           {embedded && (
             <details
@@ -1317,10 +1415,12 @@ function SourceWorkspace({
           </p>
         )}
         {!embedded && stageSummaryList}
+        {connectedAfterApplyBanner}
+        {boundWatchBanner}
 
         {!showSourcePicker ? (
           physicalHostPrerequisite
-        ) : (
+        ) : applying.isSuccess && !showChangeSource ? null : (
           <>
             <fieldset className="min-w-0 space-y-2" disabled={blocked}>
               <legend className="sr-only">{t('cameraSource.title')}</legend>
@@ -1328,17 +1428,14 @@ function SourceWorkspace({
                 <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
                   {t('cameraSource.groupLive')}
                 </p>
-                <div className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-2">
+                <div className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-3">
                   {renderSourceOption('BROWSER', !browserUplinkSupported, browserOptionBadgeKey)}
                   {renderSourceOption('RTSP')}
                   {renderSourceOption('WEBCAM')}
                 </div>
               </div>
               <div data-testid="camera-source-group-secondary" className="space-y-1">
-                <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
-                  {t('cameraSource.groupSecondary')}
-                </p>
-                <div className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-2">
+                <div className="grid min-w-0 grid-cols-1 gap-1.5">
                   {renderSourceOption('VIDEO', true, 'cameraSource.badgeReplay')}
                 </div>
               </div>
@@ -1351,6 +1448,7 @@ function SourceWorkspace({
                   cameraInactive={isCameraInactive}
                   disabled={blocked}
                   controller={browserUplink}
+                  watchLiveHref={safeWatchLiveHref}
                   onOpenRegions={onOpenRegions}
                 />
               ) : browserUplinkStatus.isPending ? (
@@ -1468,7 +1566,6 @@ function SourceWorkspace({
             ) : !hasUsableHost ? (
               <>
                 {physicalHostPrerequisite}
-                {boundWatchBanner}
                 {effectiveKind === 'RTSP' && rtspFormSection}
               </>
             ) : (
@@ -1512,7 +1609,6 @@ function SourceWorkspace({
                       {t('cameraSource.unsupported')}
                     </p>
                   )}
-                {boundWatchBanner}
                 {effectiveKind === 'RTSP'
                   ? rtspFormSection
                   : supported && (
@@ -1851,34 +1947,7 @@ function SourceWorkspace({
             {t('cameraSource.applyError')}
           </p>
         )}
-        {applying.isSuccess && (
-          <div
-            role="status"
-            className="flex flex-col gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 text-sm font-medium text-emerald-950 sm:flex-row sm:items-center sm:justify-between"
-          >
-            <p className="min-w-0 flex-1 leading-relaxed">{t('cameraSource.running')}</p>
-            {(safeWatchLiveHref || onOpenRegions) && (
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                {renderWatchLiveLink('primary')}
-                {onOpenRegions && (
-                  <button
-                    type="button"
-                    data-testid="camera-source-next-regions"
-                    className={`${
-                      safeWatchLiveHref
-                        ? CAMERA_BUTTON_STYLES.secondary
-                        : CAMERA_BUTTON_STYLES.primary
-                    } min-h-11 sm:min-h-9 w-full sm:w-auto`}
-                    onClick={onOpenRegions}
-                  >
-                    {t('cameraSource.nextConfigureRegions')}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-        {activeResult && (
+        {activeResult && !applying.isSuccess && (
           <figure className="max-w-3xl space-y-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/50 p-4">
             <figcaption className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-semibold text-slate-950">

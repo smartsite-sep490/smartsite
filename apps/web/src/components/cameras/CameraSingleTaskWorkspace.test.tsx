@@ -976,6 +976,8 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
     expect(failedCmd?.commandId).not.toBe(resume.mock.calls[0]?.[5]?.commandId);
 
     // 4) Second confirmed new-source apply (rev 5 -> 6) clears failed retry state & stale commandId
+    const changeSourceBtn = screen.queryByTestId('camera-source-change-toggle');
+    if (changeSourceBtn) await user.click(changeSourceBtn);
     await user.click(screen.getByRole('button', { name: /Test connection|Kiểm tra kết nối/ }));
     const activateBtn2 = await screen.findByRole('button', {
       name: /Save and activate|Lưu và kích hoạt/,

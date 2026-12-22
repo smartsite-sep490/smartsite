@@ -371,7 +371,7 @@ function CompactTaskNavBody({
       : null;
 
   const taskTabBase =
-    'group flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 px-1.5 py-2 text-center transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-slate-900 cursor-pointer sm:flex-row sm:items-start sm:justify-start sm:gap-2.5 sm:px-3 sm:py-2 sm:text-left';
+    'group flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 px-2 py-1.5 text-center transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-slate-900 cursor-pointer sm:flex-row sm:items-center sm:justify-center sm:gap-2 sm:px-3 sm:py-2 sm:text-left';
   const taskTabActive = `${taskTabBase} border-b-2 border-b-slate-900 bg-slate-50/95 text-slate-950`;
   const taskTabIdle = `${taskTabBase} bg-white text-slate-700 hover:bg-slate-50/70 hover:text-slate-950`;
   const gridColsClass =
@@ -446,10 +446,7 @@ function CompactTaskNavBody({
                     </span>
                   )}
                 </span>
-                <span
-                  id={`${taskId}-source`}
-                  className="sr-only sm:not-sr-only sm:block text-[11px] font-normal leading-snug text-slate-500"
-                >
+                <span id={`${taskId}-source`} className="sr-only">
                   {t('cameraSetup.sourceHelp')}
                 </span>
               </span>
@@ -497,10 +494,7 @@ function CompactTaskNavBody({
                     )
                   )}
                 </span>
-                <span
-                  id={`${taskId}-regions`}
-                  className="sr-only sm:not-sr-only sm:block text-[11px] font-normal leading-snug text-slate-500"
-                >
+                <span id={`${taskId}-regions`} className="sr-only">
                   {t('cameraSetup.regionHelp')}
                 </span>
               </span>
@@ -547,10 +541,7 @@ function CompactTaskNavBody({
                     </span>
                   )}
                 </span>
-                <span
-                  id={`${taskId}-ppe`}
-                  className="sr-only sm:not-sr-only sm:block text-[11px] font-normal leading-snug text-slate-500"
-                >
+                <span id={`${taskId}-ppe`} className="sr-only">
                   {t('cameraSetup.ppeHelp')}
                 </span>
               </span>
@@ -785,7 +776,7 @@ function LiveMonitoringStrip({
           <p
             className={
               compact
-                ? 'sr-only sm:not-sr-only sm:block min-w-0 break-words [overflow-wrap:anywhere] text-xs leading-snug text-slate-600'
+                ? 'sr-only'
                 : 'min-w-0 break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-slate-600'
             }
           >
@@ -985,6 +976,66 @@ export function CameraSetupContextBar({
                     </Link>
                   ) : (
                     <>
+                      <details
+                        data-testid="camera-setup-diagnostics-disclosure"
+                        className="group relative min-w-0 text-xs text-slate-600"
+                      >
+                        <summary className="inline-flex min-h-11 sm:min-h-8 cursor-pointer list-none items-center gap-1 rounded-lg px-2 py-1 font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
+                          <span>{t('cameraSetup.diagnosticsDisclosure')}</span>
+                          <span
+                            aria-hidden="true"
+                            className="text-xs text-slate-400 transition-transform duration-150 group-open:rotate-180"
+                          >
+                            ▾
+                          </span>
+                        </summary>
+                        <div className="mt-2 min-w-0 space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-600 shadow-lg lg:absolute lg:right-0 lg:z-20 lg:w-[26rem]">
+                          {diagnosticsSlot}
+                          <div className="space-y-1.5 border-t border-slate-200/80 pt-2">
+                            <span
+                              data-testid="selected-camera-source-id"
+                              className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-slate-50 px-2 py-1 font-mono text-xs font-medium text-slate-700 break-all"
+                            >
+                              <span>{t('cameraSetup.field.externalId')}:</span>
+                              <span className="font-semibold text-slate-900">
+                                {selectedCamera.externalId}
+                              </span>
+                            </span>
+                            {siteBadge && rows.length > 0 && (
+                              <p className="font-medium text-slate-700">
+                                {siteBadge} ·{' '}
+                                {t('cameraSetup.catalogBreakdown', {
+                                  active: activeCount,
+                                  inactive: inactiveCount,
+                                })}
+                              </p>
+                            )}
+                            <p className="break-words [overflow-wrap:anywhere]">
+                              {t(
+                                canManageCameras
+                                  ? 'cameraSetup.revisionDistinctionDisclosure'
+                                  : 'cameraSetup.revisionDistinctionReadOnlyDisclosure',
+                              )}
+                            </p>
+                            <p className="break-words [overflow-wrap:anywhere]">
+                              {t(
+                                canManageCameras
+                                  ? 'cameraSetup.sourceIdDisclosure'
+                                  : 'cameraSetup.sourceIdReadOnlyDisclosure',
+                              )}
+                            </p>
+                            {canManageCameras && (
+                              <p className="break-words [overflow-wrap:anywhere]">
+                                {t(
+                                  isSelectedActive
+                                    ? 'cameraSetup.selectedActiveNext'
+                                    : 'cameraSetup.selectedInactiveNext',
+                                )}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </details>
                       {canManageCameras && (
                         <span
                           data-tour-anchor={!isSelectedActive ? 'camera-setup-regions' : undefined}
@@ -1022,6 +1073,7 @@ export function CameraSetupContextBar({
                     camera={selectedCamera}
                     context={statusContext}
                     taskNavigation
+                    suppressPendingReason={Boolean(applySlot)}
                     onReviewRegions={
                       canManageCameras && isSelectedActive && activeTask !== 'regions'
                         ? (trigger) => {
@@ -1090,7 +1142,7 @@ export function CameraSetupContextBar({
             )}
 
             {!isSelectedGate && (
-              <div className="px-3 py-2 sm:px-3.5">
+              <div className="px-3 py-1.5 sm:px-3.5">
                 {statusContext ? (
                   <CompactTaskNavWithStatus
                     statusContext={statusContext}
@@ -1121,71 +1173,6 @@ export function CameraSetupContextBar({
                     open={open}
                   />
                 )}
-              </div>
-            )}
-
-            {!isSelectedGate && (
-              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-xs text-slate-600 sm:px-3.5">
-                <details
-                  data-testid="camera-setup-diagnostics-disclosure"
-                  className="group relative min-w-0"
-                >
-                  <summary className="inline-flex min-h-8 sm:min-h-7 cursor-pointer list-none items-center gap-1 rounded-md py-0.5 font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
-                    <span>{t('cameraSetup.diagnosticsDisclosure')}</span>
-                    <span
-                      aria-hidden="true"
-                      className="text-xs text-slate-400 transition-transform duration-150 group-open:rotate-180"
-                    >
-                      ▾
-                    </span>
-                  </summary>
-                  <div className="mt-2 min-w-0 space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-600 shadow-lg lg:absolute lg:left-0 lg:z-20 lg:w-[26rem]">
-                    {diagnosticsSlot}
-                    <div className="space-y-1.5 border-t border-slate-200/80 pt-2">
-                      <span
-                        data-testid="selected-camera-source-id"
-                        className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-slate-50 px-2 py-1 font-mono text-xs font-medium text-slate-700 break-all"
-                      >
-                        <span>{t('cameraSetup.field.externalId')}:</span>
-                        <span className="font-semibold text-slate-900">
-                          {selectedCamera.externalId}
-                        </span>
-                      </span>
-                      {siteBadge && rows.length > 0 && (
-                        <p className="font-medium text-slate-700">
-                          {siteBadge} ·{' '}
-                          {t('cameraSetup.catalogBreakdown', {
-                            active: activeCount,
-                            inactive: inactiveCount,
-                          })}
-                        </p>
-                      )}
-                      <p className="break-words [overflow-wrap:anywhere]">
-                        {t(
-                          canManageCameras
-                            ? 'cameraSetup.revisionDistinctionDisclosure'
-                            : 'cameraSetup.revisionDistinctionReadOnlyDisclosure',
-                        )}
-                      </p>
-                      <p className="break-words [overflow-wrap:anywhere]">
-                        {t(
-                          canManageCameras
-                            ? 'cameraSetup.sourceIdDisclosure'
-                            : 'cameraSetup.sourceIdReadOnlyDisclosure',
-                        )}
-                      </p>
-                      {canManageCameras && (
-                        <p className="break-words [overflow-wrap:anywhere]">
-                          {t(
-                            isSelectedActive
-                              ? 'cameraSetup.selectedActiveNext'
-                              : 'cameraSetup.selectedInactiveNext',
-                          )}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </details>
               </div>
             )}
           </div>

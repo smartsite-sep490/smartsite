@@ -281,6 +281,14 @@ const vi: Record<keyof typeof en, string> = {
 };
 registerFeatureCatalog({ en, vi });
 
+const GENERATED_TECHNICAL_ID_RE =
+  /^(?:(?:ZONE|CAM|CAMERA)[-_])?(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
+
+function isGeneratedTechnicalId(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed.length > 0 && GENERATED_TECHNICAL_ID_RE.test(trimmed);
+}
+
 function readHttpErrorStatus(error: unknown): number | undefined {
   if (error instanceof ApiError) return error.status;
   if (error && typeof error === 'object' && 'status' in error && typeof error.status === 'number') {
@@ -754,7 +762,8 @@ export function CameraZonePolicyPanel({
   const secondaryActionClass =
     'inline-flex min-h-11 sm:min-h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[13px] font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900';
   const canOpenSiteSetup = Boolean(needsSiteSetup && scoped?.canGrantContractorZones && hasScope);
-  const zoneCode = zone?.code.trim() ?? '';
+  const rawZoneCode = zone?.code.trim() ?? '';
+  const zoneCode = isGeneratedTechnicalId(rawZoneCode) ? '' : rawZoneCode;
   const zoneScopeLabel = zone ? (zoneCode ? `${zone.name} (${zoneCode})` : zone.name) : '';
   const selectedLabel = selected ? workerLabel(selected) : '';
   const isDuplicateSelectedWorker = Boolean(selected && selectedLabel !== selected.name);
@@ -1302,7 +1311,7 @@ export function CameraZonePolicyPanel({
       aria-label={t('cameraZonePolicy.title')}
       className="rounded-lg border border-slate-200/90 bg-white"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5 sm:px-5">
+      <div className="flex flex-wrap items-start justify-between gap-2.5 px-3.5 py-2.5 sm:px-4">
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-2">
             <IconShield className="h-4 w-4 shrink-0 text-slate-500" />
@@ -1382,7 +1391,7 @@ export function CameraZonePolicyPanel({
         </div>
       )}
       {!mode && zoneMatchesSite && zone && (
-        <div className="grid gap-2.5 border-t border-slate-200/80 bg-slate-50/50 px-4 py-2.5 text-xs sm:grid-cols-2 sm:gap-6 sm:px-5">
+        <div className="grid gap-2 border-t border-slate-200/80 bg-slate-50/50 px-3.5 py-2 text-xs sm:grid-cols-2 sm:gap-4 sm:px-4">
           <p
             className={
               zone.restrictionPolicy === 'PROHIBITED_FOR_ALL'
@@ -1395,23 +1404,20 @@ export function CameraZonePolicyPanel({
             )}
             <span>{t(`cameraZonePolicy.hint.${zone.restrictionPolicy}`)}</span>
           </p>
-          <div className="space-y-1 text-slate-600">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <IconHardHat className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-              <strong className="font-semibold text-slate-800">
-                {t('cameraZonePolicy.zonePpe')}
-              </strong>
-              {!zone.requiredPpe.length && <span>{t('cameraZonePolicy.noPpe')}</span>}
-              {zone.requiredPpe.map((item) => (
-                <span
-                  key={item}
-                  className="rounded bg-slate-200/70 px-1.5 py-0.5 text-xs font-medium text-slate-800"
-                >
-                  {formatPpeLabel(item, t)}
-                </span>
-              ))}
-            </div>
-            <p className="leading-relaxed text-slate-500">{t('cameraZonePolicy.zonePpeHelp')}</p>
+          <div className="flex flex-wrap items-center gap-1.5 text-slate-600">
+            <IconHardHat className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+            <strong className="font-semibold text-slate-800">
+              {t('cameraZonePolicy.zonePpe')}
+            </strong>
+            {!zone.requiredPpe.length && <span>{t('cameraZonePolicy.noPpe')}</span>}
+            {zone.requiredPpe.map((item) => (
+              <span
+                key={item}
+                className="rounded bg-slate-200/70 px-1.5 py-0.5 text-xs font-medium text-slate-800"
+              >
+                {formatPpeLabel(item, t)}
+              </span>
+            ))}
           </div>
         </div>
       )}

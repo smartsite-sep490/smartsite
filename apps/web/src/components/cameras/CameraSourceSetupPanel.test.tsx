@@ -1014,12 +1014,15 @@ describe('source-specific camera setup', () => {
         expect(screen.getByTestId('camera-source-connection-status').textContent).toBe(
           'Đã ghi nhận kích hoạt',
         );
-        expect(screen.getByRole('button', { name: 'Kiểm tra kết nối' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Đổi nguồn hình' })).toBeTruthy();
       });
+      await user.click(screen.getByRole('button', { name: 'Đổi nguồn hình' }));
+      expect(screen.getByRole('button', { name: 'Kiểm tra kết nối' })).toBeTruthy();
       const panelText = screen.getByTestId('camera-source-setup-panel').textContent ?? '';
       expect(panelText).not.toMatch(/máy AI/i);
-      expect(details.textContent).toMatch(/Máy xử lý camera/i);
-      expect(details.textContent).toMatch(/duy trì trực tuyến/i);
+      const viDetails = screen.getByTestId('camera-source-connection-details');
+      expect(viDetails.textContent).toMatch(/Máy xử lý camera/i);
+      expect(viDetails.textContent).toMatch(/duy trì trực tuyến/i);
     });
 
     it('puts multi-host selection inside collapsed connection details with an accessible actionable choice prompt, binds chosen host, cancels in-flight probe on host switch, and surfaces 409 busy honestly (EN/VI)', async () => {
