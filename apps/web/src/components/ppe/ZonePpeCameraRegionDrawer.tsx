@@ -252,7 +252,7 @@ function ZonePpeCameraRegionDrawerContent(
     if (!alertEl) return;
     lastFocusedServerErrorSeqRef.current = serverErrorFocusSeq;
     alertEl.focus({ preventScroll: true });
-    alertEl.scrollIntoView?.({ block: 'nearest' });
+    alertEl.scrollIntoView?.({ block: 'center', behavior: 'instant' });
   }, [serverError, serverErrorFocusSeq]);
 
   const isReferenceExpired = useConfigurationReferenceExpired(frozenReference);
@@ -638,16 +638,6 @@ function ZonePpeCameraRegionDrawerContent(
 
   const { width, height, imageDataUrl } = frozenReference.frame;
   const hasPolicyDraft = Boolean(!editingRegion && usesV2 && policyDraft.mode !== '');
-  const isDirty =
-    (currentDraftKey !== JSON.stringify(initialPoints) && currentDraftKey !== lastSavedDraft) ||
-    hasPolicyDraft;
-  useEffect(() => {
-    onDraftStateChangeRef.current = onDraftStateChange;
-    onDraftStateChange?.({
-      dirty: isDirty,
-      saving: createRegionMutation.isPending || checkingSave,
-    });
-  }, [isDirty, createRegionMutation.isPending, checkingSave, onDraftStateChange]);
   const canvasFrame = useMemo(
     () => ({ width, height, imageDataUrl }),
     [height, imageDataUrl, width],
@@ -720,6 +710,7 @@ function ZonePpeCameraRegionDrawerContent(
   );
   const isPostConflictReconfirmPending = Boolean(
     editingRegion &&
+    isReferenceScopeValid &&
     postConflictAcceptedRefIdentity &&
     postConflictAcceptedRefIdentity === getConfigurationReferenceIdentity(frozenReference) &&
     !candidateReference &&
@@ -730,6 +721,44 @@ function ZonePpeCameraRegionDrawerContent(
     draftPoints.length > 0 &&
     currentDraftKey !== lastSavedDraft,
   );
+  const reconfirmRef = useRef<HTMLDivElement>(null);
+  const consentRef = useRef<HTMLInputElement>(null);
+  const reviewing = Boolean(candidateReference);
+  const wasReviewing = useRef(reviewing);
+  useEffect(() => {
+    const reviewClosed = wasReviewing.current && !reviewing;
+    wasReviewing.current = reviewing;
+    if (reviewing || document.activeElement !== document.body) return;
+    if (!reviewClosed && !isPostConflictReconfirmPending) return;
+    const consent = consentRef.current;
+    const target =
+      reconfirmRef.current ??
+      serverErrorAlertRef.current ??
+      (consent && !consent.disabled && !consent.checked ? consent : contextRef.current);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'center' });
+  }, [reviewing, isPostConflictReconfirmPending]);
+  // A revalidation may only change consent, with no polygon edit. Keep
+  // unresolved saves, but an expired replacement is not a pending edit.
+  const hasPendingRevalidationOrError = Boolean(
+    currentDraftKey !== lastSavedDraft &&
+    isReferenceScopeValid &&
+    draftPoints.length > 0 &&
+    (isBlockedByUncertainSave ||
+      isBlockedByConflictReload ||
+      (editingRegion && (isReferenceViewConfirmed || isPostConflictReconfirmPending))),
+  );
+  const isDirty =
+    (currentDraftKey !== JSON.stringify(initialPoints) && currentDraftKey !== lastSavedDraft) ||
+    hasPolicyDraft ||
+    hasPendingRevalidationOrError;
+  useEffect(() => {
+    onDraftStateChangeRef.current = onDraftStateChange;
+    onDraftStateChange?.({
+      dirty: isDirty,
+      saving: createRegionMutation.isPending || checkingSave,
+    });
+  }, [isDirty, createRegionMutation.isPending, checkingSave, onDraftStateChange]);
   const reloadReferenceButtonLabel =
     serverConflict?.kind !== 'REFERENCE_INVALID' &&
     targetCameraVersion > frozenReference.configurationVersion
@@ -815,7 +844,7 @@ function ZonePpeCameraRegionDrawerContent(
             data-testid="polygon-authoring-tech-details"
             className="text-[11px] text-slate-500"
           >
-            <summary className="cursor-pointer select-none font-medium text-slate-500 hover:text-slate-800">
+            <summary className="min-h-11 py-3 sm:min-h-0 sm:py-0 cursor-pointer select-none font-medium text-slate-500 hover:text-slate-800">
               {t('regionSetup.drawer.technicalDetailsSummary')}
             </summary>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-slate-600 break-all">
@@ -866,6 +895,7 @@ function ZonePpeCameraRegionDrawerContent(
         />
       )}
       <RegionPolygonCanvasEditor
+        hasPendingChanges={isDirty}
         points={draftPoints}
         initialPoints={initialPoints}
         lastSavedDraft={lastSavedDraft}
@@ -1076,8 +1106,10 @@ function ZonePpeCameraRegionDrawerContent(
             {isPostConflictReconfirmPending && (
               <div
                 role="status"
+                ref={reconfirmRef}
+                tabIndex={-1}
                 data-testid="polygon-post-conflict-reconfirm-notice"
-                className="rounded-lg border border-sky-200 bg-sky-50 p-2.5 text-xs leading-relaxed text-sky-950 space-y-1"
+                className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-800 rounded-lg border border-sky-200 bg-sky-50 p-2.5 text-xs leading-relaxed text-sky-950 space-y-1"
               >
                 <p className="font-semibold text-sky-950">
                   {t('regionSetup.error.409AcceptedDraftTitle', {
@@ -1090,6 +1122,7 @@ function ZonePpeCameraRegionDrawerContent(
               </div>
             )}
             <RegionReferenceViewConsentCheckbox
+              inputRef={consentRef}
               checked={isReferenceViewConfirmed}
               disabled={isConsentDisabled}
               onCheckedChange={(nextChecked) => {

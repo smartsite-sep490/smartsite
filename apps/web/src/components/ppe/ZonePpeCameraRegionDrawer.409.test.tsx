@@ -909,7 +909,8 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
     expect(screen.getByText('Points: 3 / 32')).toBeTruthy();
   });
 
-  it('clearly shows retained edit draft and reconfirmation requirement after accepting a fresh reference following 409 (EN/VI)', async () => {
+  function renderEditConflict() {
+    const onDraftStateChange = vi.fn();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const updateReferencePolygon = vi
       .fn()
@@ -953,6 +954,7 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
             candidateReference={candidateRef}
             editingRegion={editingRegion}
             lastSavedDraft={null}
+            onDraftStateChange={onDraftStateChange}
             onRequestFreshReference={() => {
               setCamera(makeCamera(3));
               setCandidateRef(freshRef);
@@ -976,8 +978,71 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
       );
     }
 
-    render(<EditConflictHarness />);
+    const view = render(<EditConflictHarness />);
+    return {
+      updateReferencePolygon,
+      freshRef,
+      onDraftStateChange,
+      rerender: () => view.rerender(<EditConflictHarness />),
+    };
+  }
 
+  it('asks before Escape discards revalidation consent even without a vertex change', async () => {
+    renderEditConflict();
+    const checkbox = within(screen.getByTestId('region-reference-view-consent')).getByRole(
+      'checkbox',
+    );
+    checkbox.focus();
+    fireEvent.click(checkbox);
+    fireEvent.keyDown(checkbox, { key: 'Escape' });
+    const keep = screen.getByRole('button', { name: /keep editing/i });
+    expect(document.activeElement).toBe(keep);
+    fireEvent.keyDown(keep, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: /keep editing/i })).toBeNull();
+    expect(document.activeElement).toBe(checkbox);
+    expect((checkbox as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('returns focus to the conflict after keeping the current reference', async () => {
+    renderEditConflict();
+    await confirmAndSave();
+    const reload = await screen.findByTestId('polygon-conflict-reload-reference');
+    reload.focus();
+    fireEvent.click(reload);
+    const keep = await screen.findByRole('button', { name: 'Keep current reference' });
+    keep.focus();
+    fireEvent.click(keep);
+    expect(document.activeElement).toBe(screen.getByTestId('polygon-server-error'));
+  });
+
+  it('releases an unchanged polygon after the replacement reference expires', async () => {
+    const { freshRef, onDraftStateChange, rerender } = renderEditConflict();
+    await confirmAndSave();
+    const reload = await screen.findByTestId('polygon-conflict-reload-reference');
+    reload.focus();
+    fireEvent.click(reload);
+    const accept = await screen.findByRole('button', { name: 'Use new reference' });
+    expect(document.activeElement).toBe(accept.closest('[role=region]'));
+    accept.focus();
+    fireEvent.click(accept);
+    expect(document.activeElement).toBe(
+      screen.getByTestId('polygon-post-conflict-reconfirm-notice'),
+    );
+    expect(onDraftStateChange).toHaveBeenLastCalledWith({ dirty: true, saving: false });
+    const clock = vi
+      .spyOn(Date, 'now')
+      .mockReturnValue(Date.parse(freshRef.referenceExpiresAt) + 1000);
+    try {
+      rerender();
+      expect(screen.queryByTestId('polygon-post-conflict-reconfirm-notice')).toBeNull();
+      expect(onDraftStateChange).toHaveBeenLastCalledWith({ dirty: false, saving: false });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('clearly shows retained edit draft and reconfirmation requirement after accepting a fresh reference following 409 (EN/VI)', async () => {
+    const { updateReferencePolygon, freshRef } = renderEditConflict();
     // Add a 4th point so the edited draft differs from initialPoints
     fireEvent.change(screen.getByLabelText('Point X (0–1)'), { target: { value: '0.1' } });
     fireEvent.change(screen.getByLabelText('Point Y (0–1)'), { target: { value: '0.5' } });
@@ -1989,6 +2054,7 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
     rerender(
       <Harness cameraVersion={2} frozen={frozenV1} candidate={candidateV2} onAccept={onAccept} />,
     );
+    screen.getByRole('button', { name: 'Use new reference' }).focus();
     fireEvent.click(screen.getByRole('button', { name: 'Use new reference' }));
     expect(onAccept).toHaveBeenCalledWith(candidateV2);
 
@@ -1998,6 +2064,10 @@ describe('ZonePpeCameraRegionDrawer 409 error classification & draft preservatio
     await waitFor(() => expect(mockClient.readSavedPpePolicy).toHaveBeenCalledTimes(2));
     expect(screen.queryByTestId('polygon-server-error')).toBeNull();
     expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
+
+    const consent = within(screen.getByTestId('region-reference-view-consent')).getByRole('checkbox');
+    expect(document.activeElement).toBe(consent);
+    expect((consent as HTMLInputElement).checked).toBe(false);
 
     await confirmAndSave();
     await waitFor(() => expect(createReferenceRegion).toHaveBeenCalledTimes(2));

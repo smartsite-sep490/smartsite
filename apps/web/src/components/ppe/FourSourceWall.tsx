@@ -505,6 +505,30 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
   const linkedZoneTitle =
     zonesState.zones.length === 1 ? singleZoneDisplay?.title : (linkedZoneSummary ?? undefined);
 
+  const detailsSummary = React.useRef<HTMLElement>(null);
+  // Retry disappears while refetching. Keep keyboard navigation on this tile.
+  const retryButtonRef = React.useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (button.ownerDocument.activeElement === button) {
+        detailsSummary.current?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
+  const zoneContext = (
+    <CameraObservationZones
+      siteCode={siteCode}
+      siteName={siteName}
+      cameraId={camera.id}
+      cameraCode={camera.code}
+      cameraName={camera.name}
+      isSelected={false}
+      zonesState={zonesState}
+      retryButtonRef={retryButtonRef}
+      showCameraAndSiteRows={!zonesState.isBaseError}
+    />
+  );
   const stageHeightClass =
     cameraCountInGrid === 1
       ? 'lg:h-[clamp(17.5rem,calc(100dvh-23.5rem),36rem)] [[data-monitor-fullscreen=true]_&]:lg:h-[clamp(22rem,calc(100dvh-10rem),52rem)]'
@@ -749,25 +773,21 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
           )}
         </div>
 
+        {zonesState.isBaseError && zoneContext}
         <div className="flex flex-wrap items-center justify-between gap-2 pointer-events-auto">
           <details
             data-testid={`wall-tile-details-${camera.id}`}
             onClick={(e) => e.stopPropagation()}
             className="text-xs text-slate-300 min-w-0 shrink-0 open:basis-full open:order-last"
           >
-            <summary className="inline-flex min-h-9 items-center cursor-pointer font-medium text-sm text-slate-200 hover:text-white select-none px-3 py-1.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/15 transition-colors">
+            <summary
+              ref={detailsSummary}
+              className="inline-flex min-h-9 items-center cursor-pointer font-medium text-sm text-slate-200 hover:text-white select-none px-3 py-1.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/15 transition-colors"
+            >
               {t('ppe.common.details')}
             </summary>
             <div className="mt-2 pt-2 border-t border-white/15 space-y-2 max-h-32 overflow-y-auto overscroll-contain pr-1">
-              <CameraObservationZones
-                siteCode={siteCode}
-                siteName={siteName}
-                cameraId={camera.id}
-                cameraCode={camera.code}
-                cameraName={camera.name}
-                isSelected={false}
-                zonesState={zonesState}
-              />
+              {!zonesState.isBaseError && zoneContext}
               <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-slate-400">
                 <span>
                   {t('mf06.detail.field.cameraId')} {camera.id}

@@ -586,3 +586,54 @@ it('clears worker grant inputs when switching contractor terms', async () => {
   expect(grantButton().disabled).toBe(true);
   expect(client.grantWorkerZone).not.toHaveBeenCalled();
 });
+
+it('stacks registered worker rows on narrow mobile viewports so names are not crushed beside status pills', async () => {
+  vi.mocked(client.accessSetup).mockResolvedValue({
+    ...data,
+    canGrantContractorZones: true,
+    workers: [
+      { id: 'worker-1', name: 'Tran Minh', contractorId: 'contractor', faceRegistered: true },
+      { id: 'worker-2', name: 'Le Hoang', contractorId: 'contractor', faceRegistered: true },
+    ],
+  });
+  mount();
+  const discovery = await screen.findByTestId('registered-workers-zone-discovery');
+  const tranButton = within(discovery).getByRole('button', { name: /Tran Minh/i });
+  const nameSpan = within(tranButton).getByText('Tran Minh');
+  expect(tranButton.className).toContain('flex-col');
+  expect(tranButton.className).toContain('sm:flex-row');
+  expect(nameSpan.className).toContain('w-full');
+  expect(nameSpan.className).toContain('sm:w-auto');
+});
+
+it('keeps a newly created Zone in the link until the stale access catalog refreshes', async () => {
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  cache.setQueryData(
+    ['access-control', 'https://example.test', 'session', 'site', 'access-setup'],
+    { ...data, zones: [] },
+  );
+  const resolved = vi.fn();
+  let resolve!: (value: AccessSetupResponse) => void;
+  const response = new Promise<AccessSetupResponse>((done) => {
+    resolve = done;
+  });
+  vi.mocked(client.accessSetup).mockReturnValue(response);
+  render(
+    <QueryClientProvider client={cache}>
+      <SiteAccessSetupView
+        apiUrl="https://example.test"
+        sessionScope="session"
+        siteId="site"
+        token="token"
+        siteRoles={['SITE_MANAGER']}
+        initialZoneId="zone-a"
+        onResolvedZoneChange={resolved}
+      />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(client.accessSetup).toHaveBeenCalled());
+  expect(resolved).not.toHaveBeenCalled();
+  resolve(data);
+  await waitFor(() => expect(resolved).toHaveBeenCalledWith('zone-a'));
+  expect(resolved).not.toHaveBeenCalledWith('');
+});

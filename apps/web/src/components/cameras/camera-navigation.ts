@@ -19,8 +19,8 @@ function sanitizeCameraSelection(selection: { siteId?: string | null; cameraId?:
 }
 
 /**
- * Carries only whitelisted `siteId` and `cameraId` query parameters across
- * camera workflow sidebar routes (`camera-setup`, `ppe`, `zones`).
+ * Keep the scoped camera selection. Only a return from permissions can
+ * reopen a specific Zone. Worker and permission choices stay on that page.
  */
 export function buildCameraTabTarget(
   currentPathname: string,
@@ -29,7 +29,12 @@ export function buildCameraTabTarget(
 ): string {
   const normalizedTarget = targetTab.replace(/^\/+|\/+$/g, '');
   const sourceTab = currentPathname.replace(/^\/+|\/+$/g, '');
-  if (!isCameraRouteTab(sourceTab) || !isCameraRouteTab(normalizedTarget)) {
+  const isZonePermissionsReturn =
+    sourceTab === 'zone-permissions' && normalizedTarget === 'camera-setup';
+  if (
+    !isZonePermissionsReturn &&
+    (!isCameraRouteTab(sourceTab) || !isCameraRouteTab(normalizedTarget))
+  ) {
     return `/${normalizedTarget}`;
   }
   const sourceParams = new URLSearchParams(currentSearch);
@@ -43,6 +48,11 @@ export function buildCameraTabTarget(
   const nextParams = new URLSearchParams({ siteId: selection.siteId });
   if (selection.cameraId) {
     nextParams.set('cameraId', selection.cameraId);
+    const zoneId = isZonePermissionsReturn && sanitizeSafetyQueryId(sourceParams.get('zoneId'));
+    if (zoneId) {
+      nextParams.set('action', 'regions');
+      nextParams.set('zoneId', zoneId);
+    }
   }
   return `/${normalizedTarget}?${nextParams.toString()}`;
 }
@@ -67,6 +77,9 @@ export function buildCameraSelectionSearch(
     safeSelection.cameraId !== nextParams.get('cameraId')
   ) {
     nextParams.delete('regionId');
+  }
+  if (!safeSelection.siteId || safeSelection.siteId !== nextParams.get('siteId')) {
+    nextParams.delete('zoneId');
   }
   if (!safeSelection.siteId) {
     nextParams.delete('siteId');

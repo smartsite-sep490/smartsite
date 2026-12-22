@@ -41,8 +41,10 @@ export function useZonePpeCameraRegionPanel({
   siteId,
   initialCameraId,
   initialRegionId,
+  initialZoneId,
   zones: loadedZones,
   onSelectCamera,
+  onSelectZone,
   onUnauthorized,
   internalNonce,
 }: ZonePpeCameraRegionPanelProps & { internalNonce: number }) {
@@ -52,7 +54,9 @@ export function useZonePpeCameraRegionPanel({
 
   const fallbackClient = useMemo(() => new SmartSiteManagementClient(apiUrl), [apiUrl]);
   const client = providedClient ?? fallbackClient;
-  const [requestedZoneId, setSelectedZoneId] = useState<string>(() => loadedZones[0]?.id ?? '');
+  const [requestedZoneId, setSelectedZoneId] = useState<string>(
+    () => initialZoneId ?? loadedZones[0]?.id ?? '',
+  );
   const [savedZoneId, setSavedZoneId] = useState('');
   const savedZoneKey = (id: string) => [
     'ppe-monitoring',
@@ -86,8 +90,15 @@ export function useZonePpeCameraRegionPanel({
     [loadedZones, savedZone],
   );
   const [hasManualZoneSelection, setHasManualZoneSelection] = useState(false);
+  // A permissions return link must never select an unrelated zone while
+  // the original zone is loading or after it has been removed.
+  const awaitingRequestedZone = Boolean(
+    initialZoneId &&
+    requestedZoneId === initialZoneId &&
+    !zones.some((zone) => zone.id === initialZoneId && zone.siteId === siteId),
+  );
   const selectedZoneId =
-    savedZoneQuery.isError && requestedZoneId === savedZoneId
+    awaitingRequestedZone || (savedZoneQuery.isError && requestedZoneId === savedZoneId)
       ? ''
       : zones.some((zone) => zone.id === requestedZoneId)
         ? requestedZoneId
@@ -399,6 +410,7 @@ export function useZonePpeCameraRegionPanel({
   );
 
   if (
+    !awaitingRequestedZone &&
     requestedZoneId !== selectedZoneId &&
     !(savedZoneQuery.isError && requestedZoneId === savedZoneId)
   ) {
@@ -662,6 +674,7 @@ export function useZonePpeCameraRegionPanel({
   const handleZoneChange = (zoneId: string) => {
     setHasManualZoneSelection(true);
     setSelectedZoneId(zoneId);
+    onSelectZone?.(zoneId);
     resetDrawingSession();
   };
 

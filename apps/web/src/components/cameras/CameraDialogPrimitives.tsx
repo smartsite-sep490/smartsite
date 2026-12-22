@@ -53,7 +53,7 @@ export function CameraDiscardBanner({
           onKeepEditing();
         }
       }}
-      className="min-w-0 space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/80 p-3.5"
+      className="min-w-0 scroll-mt-20 space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/80 p-3.5"
     >
       <p id={promptId} className="text-sm font-medium leading-relaxed text-amber-950 break-words">
         {t('cameraSetup.discardPrompt')}
@@ -65,7 +65,7 @@ export function CameraDiscardBanner({
           aria-describedby={promptId}
           disabled={disabled}
           onClick={onKeepEditing}
-          className={`${CAMERA_BUTTON_STYLES.secondary} min-h-11 sm:min-h-10`}
+          className={`${CAMERA_BUTTON_STYLES.secondary} min-h-11 scroll-mt-28 sm:min-h-10`}
         >
           {t('zoneSetup.dialog.keepEditing')}
         </button>
@@ -74,7 +74,7 @@ export function CameraDiscardBanner({
           aria-describedby={promptId}
           disabled={disabled}
           onClick={onDiscardChanges}
-          className={`${CAMERA_BUTTON_STYLES.primary} min-h-11 sm:min-h-10`}
+          className={`${CAMERA_BUTTON_STYLES.primary} min-h-11 scroll-mt-28 sm:min-h-10`}
         >
           {t('zoneSetup.dialog.discardChanges')}
         </button>

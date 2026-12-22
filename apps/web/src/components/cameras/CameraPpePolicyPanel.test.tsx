@@ -1080,6 +1080,29 @@ describe('CameraPpePolicyPanel save error focus and keyboard accessibility', () 
     expect(document.activeElement).toBe(scopeSelect);
   });
 
+  it.each([503, 403])(
+    'retrying policy load after %i returns focus to the recovered editor',
+    async (status) => {
+      const readSavedPpePolicy = vi
+        .fn()
+        .mockRejectedValueOnce(new ApiError('http', 'Failed', status))
+        .mockResolvedValue({
+          cameraId: FOCUS_CAMERA_ID,
+          regionId: null,
+          configurationVersion: 4,
+          savedRevision: 4,
+          policy: { mode: 'EXPLICIT', requiredPpe: ['HARD_HAT'] },
+        });
+      renderSaveErrorPanel({ setupKey: ['load-retry', status], client: { readSavedPpePolicy } });
+      const retry = await screen.findByRole('button', { name: 'Retry' });
+      retry.focus();
+      fireEvent.click(retry);
+      const editor = await screen.findByRole('heading', { name: 'Edit policy scope' });
+      expect(readSavedPpePolicy).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(document.activeElement === editor).toBe(true));
+    },
+  );
+
   it('moves focus to the latched denial alert on 403 save failure and focuses 409 reference-required error controls', async () => {
     await i18n.changeLanguage('en');
 
@@ -1129,6 +1152,12 @@ describe('CameraPpePolicyPanel save error focus and keyboard accessibility', () 
     const openRefBtn = await screen.findByTestId('camera-ppe-409-open-reference');
     fireEvent.click(openRefBtn);
     expect(onOpenReference).toHaveBeenCalledWith(openRefBtn);
+
+    reload409Btn.focus();
+    fireEvent.click(reload409Btn);
+    await waitFor(() => expect(screen.queryByTestId('camera-ppe-409-reload-policy')).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Edit policy scope' }));
+    expect(screen.getByTestId('camera-ppe-unsaved-draft')).toBeTruthy();
   });
 
   it('offers an immediate in-alert Retry save button on transient PPE save errors (preserving draft and commandId without double-submits) while withholding it on 400 validation errors (EN/VI)', async () => {
@@ -1535,5 +1564,409 @@ describe('CameraPpePolicyPanel save error focus and keyboard accessibility', () 
     expect(updateCameraPpePolicy.mock.calls[2]?.[3].commandId).not.toBe(
       updateCameraPpePolicy.mock.calls[0]?.[3].commandId,
     );
+  });
+
+  it('recovers cleanly to Camera default when retrying after a 404 deleted region (F1, EN/VI)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const setupKey = ['camera-ppe-f1-deleted-region'];
+    const DELETED_REGION_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd9';
+    let regionExists = true;
+    const listRegions = vi.fn().mockImplementation(async () => ({
+      items: regionExists
+        ? [
+            {
+              id: DELETED_REGION_ID,
+              cameraId: FOCUS_CAMERA_ID,
+              zoneId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
+              polygon: {
+                coordinates: [
+                  [0.1, 0.1],
+                  [0.4, 0.1],
+                  [0.4, 0.4],
+                ],
+              },
+              coordinateSpace: 'NORMALIZED_0_1' as const,
+              version: 1,
+              isActive: true,
+              createdAt: '2026-11-01T00:00:00.000Z',
+            },
+          ]
+        : [],
+      total: regionExists ? 1 : 0,
+    }));
+    const readSavedPpePolicy = vi
+      .fn()
+      .mockImplementation(
+        async (_tok: string, _site: string, _cam: string, regionId: string | null) => {
+          if (regionId === DELETED_REGION_ID && !regionExists) {
+            throw new ApiError('http', 'Region not found', 404);
+          }
+          return {
+            cameraId: FOCUS_CAMERA_ID,
+            regionId,
+            configurationVersion: 5,
+            savedRevision: 5,
+            policy: regionId
+              ? { mode: 'INHERIT' as const }
+              : { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+          };
+        },
+      );
+    const updateRegionPpePolicy = vi.fn().mockImplementation(async () => {
+      regionExists = false;
+      throw new ApiError('http', 'Region not found', 404);
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CameraPpePolicyPanel
+          cameraId={FOCUS_CAMERA_ID}
+          canWrite
+          defaultOpen
+          context={{
+            client: {
+              listRegions,
+              readSavedPpePolicy,
+              initializePpePolicy: vi.fn(),
+              updateCameraPpePolicy: vi.fn(),
+              updateRegionPpePolicy,
+              activateRegionWithPpePolicy: vi.fn(),
+            },
+            token: 'test-token',
+            siteId: FOCUS_SITE_ID,
+            setupKey,
+            onUnauthorized: vi.fn(),
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    const scopeSelect = (await screen.findByLabelText('Policy scope')) as HTMLSelectElement;
+    fireEvent.change(scopeSelect, { target: { value: DELETED_REGION_ID } });
+    fireEvent.change(await screen.findByLabelText('Policy mode'), {
+      target: { value: 'EXPLICIT' },
+    });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Safety vest' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save PPE policy' }));
+
+    const denial = await screen.findByTestId('camera-ppe-denial-error');
+    fireEvent.click(within(denial).getByRole('button', { name: 'Retry' }));
+
+    // Must settle back to Camera default with an accessible fallback notice and never deadlock on loading
+    const notice = await screen.findByTestId('camera-ppe-deleted-region-notice');
+    expect(notice.textContent).toMatch(/removed from this camera/i);
+    expect(screen.getByTestId('camera-ppe-saved-overview')).toBeTruthy();
+    expect(screen.queryByTestId('camera-ppe-denial-error')).toBeNull();
+    expect((screen.getByLabelText('Policy scope') as HTMLSelectElement).value).toBe('');
+
+    await i18n.changeLanguage('vi');
+    expect(screen.getByTestId('camera-ppe-deleted-region-notice').textContent).toMatch(
+      /không còn trên camera này/i,
+    );
+    await i18n.changeLanguage('en');
+  });
+
+  it('distinguishes camera config applied vs unconfigured PPE policy and omits redundant empty overview card when embedded in tab (EN/VI)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const nowIso = new Date().toISOString();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CameraPpePolicyPanel
+          cameraId={FOCUS_CAMERA_ID}
+          canWrite
+          defaultOpen
+          embeddedInTab
+          camera={{
+            id: FOCUS_CAMERA_ID,
+            siteId: FOCUS_SITE_ID,
+            code: 'CAM-03',
+            name: 'Fresh Yard Camera',
+            externalId: 'cam-fresh-03',
+            status: 'ACTIVE',
+            type: 'ZONE',
+            gateId: null,
+            configurationVersion: 2,
+            createdAt: '2026-11-01T00:00:00.000Z',
+          }}
+          statusContext={{
+            setupKey: ['camera-ppe-applied-missing-policy'],
+            token: 'test-token',
+            siteId: FOCUS_SITE_ID,
+            enabled: true,
+            onUnauthorized: vi.fn(),
+            client: {
+              getCameraApplicationStatus: vi.fn().mockResolvedValue({
+                siteId: FOCUS_SITE_ID,
+                cameraId: FOCUS_CAMERA_ID,
+                desiredRevision: 2,
+                reportedRevision: 2,
+                applicationState: 'LOADED',
+                viewValidity: 'UNCONFIRMED',
+                reasonCode: null,
+                lastReceiptAt: nowIso,
+                observedAt: nowIso,
+              }),
+            },
+          }}
+          context={{
+            client: {
+              listRegions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+              readSavedPpePolicy: vi.fn().mockResolvedValue({
+                cameraId: FOCUS_CAMERA_ID,
+                regionId: null,
+                configurationVersion: 2,
+                savedRevision: null,
+                policy: null,
+              }),
+              initializePpePolicy: vi.fn(),
+              updateCameraPpePolicy: vi.fn(),
+              updateRegionPpePolicy: vi.fn(),
+              activateRegionWithPpePolicy: vi.fn(),
+            },
+            token: 'test-token',
+            siteId: FOCUS_SITE_ID,
+            setupKey: ['camera-ppe-applied-missing-policy'],
+            onUnauthorized: vi.fn(),
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    const syncBanner = await screen.findByTestId('camera-ppe-sync-status');
+    expect(syncBanner.getAttribute('data-ppe-policy-state')).toBe('missing');
+    expect(syncBanner.textContent).toMatch(/PPE policy not configured yet/i);
+    expect(syncBanner.textContent).not.toMatch(/Applied by worker/i);
+
+    // Embedded in tab with 0 regions and uninitialized policy omits redundant empty overview card
+    expect(screen.queryByTestId('camera-ppe-saved-overview')).toBeNull();
+    expect(screen.getByTestId('camera-ppe-editor-pane')).toBeTruthy();
+
+    await i18n.changeLanguage('vi');
+    expect(screen.getByTestId('camera-ppe-sync-status').textContent).toMatch(
+      /Chưa cấu hình chính sách PPE/i,
+    );
+    await i18n.changeLanguage('en');
+  });
+
+  it('applies sticky-header scroll margins on CameraPpePolicyPanel and CameraDiscardBanner so expand scroll and focus stay clear of the h-16 top bar', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const context = {
+      client: {
+        listRegions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+        readSavedPpePolicy: vi.fn().mockResolvedValue({
+          cameraId: FOCUS_CAMERA_ID,
+          regionId: null,
+          configurationVersion: 2,
+          savedRevision: 2,
+          policy: { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+        }),
+        initializePpePolicy: vi.fn(),
+        updateCameraPpePolicy: vi.fn(),
+        updateRegionPpePolicy: vi.fn(),
+        activateRegionWithPpePolicy: vi.fn(),
+      },
+      token: 'test-token',
+      siteId: FOCUS_SITE_ID,
+      setupKey: ['camera-ppe-scroll-margin'],
+      onUnauthorized: vi.fn(),
+    };
+
+    const scroll = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scroll,
+    });
+    try {
+      const { rerender } = render(
+        <QueryClientProvider client={queryClient}>
+          <CameraPpePolicyPanel
+            cameraId={FOCUS_CAMERA_ID}
+            canWrite
+            defaultOpen
+            embeddedInTab
+            expandSignal={1}
+            context={context}
+          />
+        </QueryClientProvider>,
+      );
+
+      const embeddedPanel = await screen.findByTestId('camera-ppe-policy-panel');
+      expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: 'start' }));
+      expect(embeddedPanel.className).toContain('scroll-mt-20');
+      expect(embeddedPanel.querySelector('button[aria-expanded="true"]')).toBe(
+        document.activeElement,
+      );
+
+      // Make draft dirty and trigger CameraDiscardBanner
+      const vestCheckbox = await within(embeddedPanel).findByRole('checkbox', {
+        name: 'Safety vest',
+      });
+      fireEvent.click(vestCheckbox);
+      fireEvent.click(within(embeddedPanel).getByRole('button', { name: /Camera PPE policy/i }));
+
+      const keepBtn = await within(embeddedPanel).findByRole('button', { name: 'Keep editing' });
+      const discardBtn = within(embeddedPanel).getByRole('button', { name: 'Discard changes' });
+      const bannerContainer = keepBtn.closest('div')?.parentElement;
+      expect(bannerContainer?.className).toContain('scroll-mt-20');
+      expect(keepBtn.className).toContain('scroll-mt-28');
+      expect(discardBtn.className).toContain('scroll-mt-28');
+
+      // Standalone (non-embedded) panel also preserves scroll-mt-20
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <CameraPpePolicyPanel
+            cameraId={FOCUS_CAMERA_ID}
+            canWrite
+            defaultOpen
+            embeddedInTab={false}
+            context={context}
+          />
+        </QueryClientProvider>,
+      );
+      expect(screen.getByTestId('camera-ppe-policy-panel').className).toContain('scroll-mt-20');
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+  });
+
+  it('withholds stale Retry save while PPE policy refresh has failed (503) and restores idempotent Retry save once reload succeeds', async () => {
+    await i18n.changeLanguage('en');
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const savedCameraPolicy = {
+      cameraId: FOCUS_CAMERA_ID,
+      regionId: null,
+      configurationVersion: 4,
+      savedRevision: 4,
+      policy: { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+    };
+
+    let policyReadMode: 'ok' | '503' | 'deferred' = 'ok';
+    let regionsReadMode: 'ok' | '503' = 'ok';
+    const deferredPolicyRead: { resolve: (() => void) | null } = { resolve: null };
+
+    const finishRead = () => {
+      const complete = deferredPolicyRead.resolve;
+      if (!complete) throw new Error('No pending policy refresh');
+      deferredPolicyRead.resolve = null;
+      complete();
+    };
+    const readSavedPpePolicy = vi.fn(async () => {
+      if (policyReadMode === '503') {
+        throw new ApiError('http', 'Policy read unavailable', 503);
+      }
+      if (policyReadMode === 'deferred') {
+        return await new Promise<typeof savedCameraPolicy>((resolve) => {
+          deferredPolicyRead.resolve = () => resolve(savedCameraPolicy);
+        });
+      }
+      return savedCameraPolicy;
+    });
+    const listRegions = vi.fn(async () => {
+      if (regionsReadMode === '503') {
+        throw new ApiError('http', 'Regions read unavailable', 503);
+      }
+      return { items: [], total: 0 };
+    });
+    const updateCameraPpePolicy = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('http', 'Save temporarily unavailable', 503))
+      .mockImplementationOnce(async (_token, _site, _camera, command) => ({
+        cameraId: FOCUS_CAMERA_ID,
+        commandId: command.commandId,
+        configurationVersion: 5,
+        viewRevision: 1,
+        bundleSha256: 'e'.repeat(64),
+        replayed: false,
+      }));
+
+    const setupKey = ['save-error-withhold-retry-on-refresh-failure'];
+    const panel = (token: string) => (
+      <QueryClientProvider client={queryClient}>
+        <CameraPpePolicyPanel
+          cameraId={FOCUS_CAMERA_ID}
+          canWrite
+          defaultOpen
+          context={{
+            client: {
+              readSavedPpePolicy,
+              listRegions,
+              initializePpePolicy: vi.fn(),
+              updateCameraPpePolicy,
+              updateRegionPpePolicy: vi.fn(),
+              activateRegionWithPpePolicy: vi.fn(),
+            },
+            token,
+            siteId: FOCUS_SITE_ID,
+            setupKey,
+            onUnauthorized: vi.fn(),
+          }}
+        />
+      </QueryClientProvider>
+    );
+
+    const view = render(panel('test-token'));
+    // 1) Edit PPE policy and hit a transient 503 save failure -> in-alert Retry save is available
+    const vest = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Safety vest' });
+    fireEvent.click(vest);
+    expect(vest.checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Save PPE policy' }));
+    await screen.findByTestId('camera-ppe-save-error-retry');
+
+    view.rerender(panel('renewed-token'));
+    // Cached data may be stale while the new read is in flight.
+    policyReadMode = 'deferred';
+    const refresh = queryClient.invalidateQueries({ queryKey: setupKey });
+    await waitFor(() => expect(deferredPolicyRead.resolve).not.toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('camera-ppe-save-error-retry')).toBeNull());
+    policyReadMode = 'ok';
+    finishRead();
+    await refresh;
+
+    await screen.findByTestId('camera-ppe-save-error-retry');
+
+    // 2) Policy refresh fails with 503 -> load error preserves draft and MUST withhold stale Retry save
+    policyReadMode = '503';
+    await queryClient.invalidateQueries({ queryKey: setupKey });
+    await screen.findByText(/Your unsaved PPE changes are still kept/i);
+    expect(screen.queryByTestId('camera-ppe-save-error-retry')).toBeNull();
+    expect(screen.getByTestId('camera-ppe-save-error')).toBeTruthy();
+
+    // While reloading policies (in flight), Retry save must stay withheld
+    policyReadMode = 'deferred';
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(deferredPolicyRead.resolve).not.toBeNull());
+    expect(screen.queryByTestId('camera-ppe-save-error-retry')).toBeNull();
+
+    // 3) Policy reload succeeds -> editor, preserved draft, and Retry save return
+    policyReadMode = 'ok';
+    finishRead();
+    const restoredRetrySave = await screen.findByTestId('camera-ppe-save-error-retry');
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Safety vest' }).checked).toBe(
+      true,
+    );
+
+    // 4) Regions refresh failing with 503 must also withhold stale Retry save until recovered
+    regionsReadMode = '503';
+    await queryClient.invalidateQueries({ queryKey: setupKey });
+    await screen.findByText(/Your unsaved PPE changes are still kept/i);
+    expect(screen.queryByTestId('camera-ppe-save-error-retry')).toBeNull();
+
+    regionsReadMode = 'ok';
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    const finalRetrySave = await screen.findByTestId('camera-ppe-save-error-retry');
+    expect(finalRetrySave).toBeTruthy();
+
+    // 5) Retrying save after reload replays the exact original idempotent commandId and succeeds
+    fireEvent.click(finalRetrySave);
+    await waitFor(() => expect(updateCameraPpePolicy).toHaveBeenCalledTimes(2));
+    expect(updateCameraPpePolicy.mock.calls[1]?.[0]).toBe('renewed-token');
+    expect(updateCameraPpePolicy.mock.calls[1]?.[3]).toEqual(
+      updateCameraPpePolicy.mock.calls[0]?.[3],
+    );
+    await waitFor(() => expect(screen.queryByTestId('camera-ppe-save-error')).toBeNull());
+    expect(restoredRetrySave).toBeTruthy();
   });
 });

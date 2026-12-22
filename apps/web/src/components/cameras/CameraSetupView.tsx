@@ -20,6 +20,7 @@ import { ZonePpeSetupPanel, type ZonePpeSetupPanelProps } from '../ppe/ZonePpeSe
 import { CameraDiscardBanner } from './CameraDialogPrimitives';
 import { CAMERA_BUTTON_STYLES } from './camera-dialog-styles';
 import { buildCameraSelectionSearch } from './camera-navigation';
+import { sanitizeSafetyQueryId } from '../safety-episodes/safetyUrlParams';
 import { invalidateScopedRegionCaches } from './camera-setup-cache';
 import './camera-setup-catalog-copy';
 import './camera-setup-workspace-copy';
@@ -183,6 +184,7 @@ function useWorkspaceDiscardFocus({
 
   return {
     workspaceRootRef,
+    inlineRegionStageRef,
     attachInlineRegionStage,
     rememberOrigin,
     captureFromBanner,
@@ -223,7 +225,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     state: PolicyDraftState;
   } | null>(null);
   const ppeDraftSiteId =
-    ppeDraftState && (ppeDraftState.state.dirty || ppeDraftState.state.saving)
+    ppeDraftState &&
+    (ppeDraftState.state.dirty || ppeDraftState.state.saving || ppeDraftState.state.hasError)
       ? ppeDraftState.scopeKey.slice(0, Math.max(0, ppeDraftState.scopeKey.indexOf(':'))) || null
       : null;
   const {
@@ -260,6 +263,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     publishCameraUpdate,
     syncCameraSelection,
     syncActiveRegionCameraParam,
+    syncActiveRegionZoneParam,
+    continueToCreatedZone,
     handleStatusUnauthorized,
   } = useCameraSetupWorkspace(apiUrl, session, {
     hasRegionDraft: inlineRegionDraft.dirty || inlineRegionDraft.saving,
@@ -269,6 +274,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
   const requestedCameraId = params.get('cameraId');
   const requestedAction = params.get('action');
   const requestedRegionId = params.get('regionId') ?? undefined;
+  const requestedZoneId = sanitizeSafetyQueryId(params.get('zoneId')) ?? undefined;
   const autoOpenedActionRef = useRef<string | null>(null);
   const [focusSelection, setFocusSelection] = useState<{
     siteId: string;
@@ -324,6 +330,13 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     | null
   >(null);
   const [parkedRegion, setParkedRegion] = useState<string | null>(null);
+  const [prevRequestedAction, setPrevRequestedAction] = useState(requestedAction);
+  if (prevRequestedAction !== requestedAction) {
+    setPrevRequestedAction(requestedAction);
+    if (requestedAction === 'regions' && parkedRegion !== null) {
+      setParkedRegion(null);
+    }
+  }
   const hasRegionEditor = Boolean(site && activeDialog?.kind === 'regions' && canManageCameras);
   const isInlineRegionsOpen = hasRegionEditor && activeDialog?.cameraId !== parkedRegion;
   const hasEditor = hasRegionEditor || ppeDraft.dirty || ppeDraft.saving;
@@ -364,6 +377,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
   );
   const {
     workspaceRootRef,
+    inlineRegionStageRef,
     attachInlineRegionStage: handleInlineRegionStageElement,
     rememberOrigin: rememberDiscardOrigin,
     captureFromBanner: captureDiscardFocusFromBanner,
@@ -388,6 +402,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
   const applyCameraFocusSwitch = (cameraId: string) => {
     if (!site) return;
     setParkedRegion(null);
+    setCreatedFocusRequest(null);
     const switchingCamera = cameraId !== catalogSelectedCamera?.id;
     if (switchingCamera) {
       setPpeExpandRequest(null);
@@ -444,11 +459,13 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       }
       if (site) invalidateRegionSetupCaches(site.id);
     }
+    setParkedRegion(null);
     setPendingInlineExit(null);
     setFocusSelection(null);
     setTaskSelection(null);
     setPpeExpandRequest(null);
     setPpeDraftState(null);
+    setCreatedFocusRequest(null);
     selectSite(nextSiteId);
   };
 
@@ -628,9 +645,29 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       ? `${site.id}:${matchedRequestedCamera.id}:${requestedAction}:${requestedRegionId ?? ''}`
       : null;
   useEffect(() => {
+    if (requestedAction !== 'regions') {
+      const wasAutoOpenedForRegions = autoOpenedActionRef.current !== null;
+      autoOpenedActionRef.current = null;
+      if (
+        wasAutoOpenedForRegions &&
+        isInlineRegionsOpen &&
+        !editorDraft.dirty &&
+        !editorDraft.saving
+      ) {
+        close();
+      }
+      return;
+    }
+    // A header modal replaces even a fully loaded region editor. Only the inline
+    // Zone creator returns there, so do not resurrect the other drafts on reload.
+    const replacesRegions =
+      activeDialog &&
+      activeDialog.kind !== 'regions' &&
+      (activeDialog.kind !== 'zones' || activeDialog.cameraId !== matchedRequestedCamera?.id);
+    const actionKey = replacesRegions ? `dismiss:${deepLinkActionScope}` : deepLinkActionScope;
     if (
       !deepLinkActionScope ||
-      autoOpenedActionRef.current === deepLinkActionScope ||
+      autoOpenedActionRef.current === actionKey ||
       !site ||
       !matchedRequestedCamera ||
       (focusedCameraId && focusedCameraId !== matchedRequestedCamera.id) ||
@@ -641,16 +678,20 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     ) {
       return;
     }
-    if (
-      requestedAction === 'regions' &&
-      matchedRequestedCamera.type === 'ZONE' &&
-      matchedRequestedCamera.status === 'ACTIVE'
-    ) {
-      autoOpenedActionRef.current = deepLinkActionScope;
+    if (matchedRequestedCamera.type === 'ZONE' && matchedRequestedCamera.status === 'ACTIVE') {
+      autoOpenedActionRef.current = actionKey;
+      // The user can open a modal while the regions URL is still settling.
+      // Consume the delayed navigation without unmounting the newer form.
+      if (activeDialog && activeDialog.kind !== 'regions') {
+        if (replacesRegions) syncCameraSelection(matchedRequestedCamera.id, true);
+        return;
+      }
       open('regions', matchedRequestedCamera.id);
     }
   }, [
     deepLinkActionScope,
+    syncCameraSelection,
+    activeDialog,
     site,
     matchedRequestedCamera,
     focusedCameraId,
@@ -659,7 +700,11 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     sites.baseError,
     cameras.baseError,
     requestedAction,
+    isInlineRegionsOpen,
+    editorDraft.dirty,
+    editorDraft.saving,
     open,
+    close,
   ]);
   const isSourceSetupVisible = Boolean(
     import.meta.env.VITE_SMARTSITE_ENABLE_SOURCE_SETUP === 'true' &&
@@ -717,6 +762,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     targetCameraId?: string,
   ) => {
     if (!site) return;
+    setCreatedFocusRequest(null);
     const effectiveCameraId = targetCameraId ?? catalogSelectedCamera?.id;
     if (!effectiveCameraId) return;
     if (editorDraft.saving) return;
@@ -799,6 +845,114 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
 
   const [applyFocusRequestSeq, setApplyFocusRequestSeq] = useState(0);
   const handledApplyFocusSeqRef = useRef(0);
+  const [createdFocusRequest, setCreatedFocusRequest] = useState<{
+    siteId: string;
+    cameraId: string;
+  } | null>(null);
+  const handledCreation = useRef<typeof createdFocusRequest>(null);
+  const pendingPostCreateScrollRef = useRef<HTMLElement | null>(null);
+  const prevModalKindRef = useRef<'register' | 'zones' | 'manage' | null>(null);
+
+  useEffect(() => {
+    // Each creation has its own request, even after a tab switch cancels one.
+    if (!createdFocusRequest || activeDialog || site?.id !== createdFocusRequest.siteId) {
+      handledCreation.current = createdFocusRequest;
+      pendingPostCreateScrollRef.current = null;
+      return;
+    }
+    if (createdFocusRequest === handledCreation.current) return;
+    if (catalogSelectedCamera?.id !== createdFocusRequest.cameraId) return;
+    const root = workspaceRootRef.current;
+    if (!root) return;
+    const active = document.activeElement;
+    const focusIsOwned =
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      root.contains(active);
+    if (!focusIsOwned) {
+      handledCreation.current = createdFocusRequest;
+      pendingPostCreateScrollRef.current = null;
+      return;
+    }
+    const sourceHeading = isSourceSetupVisible
+      ? root.querySelector<HTMLElement>(
+          '[data-testid="camera-source-setup-panel"] h2[tabindex="-1"]',
+        )
+      : null;
+    const fallbackRegion = root.querySelector<HTMLElement>(
+      '[data-testid="camera-setup-sticky-header"] [role="region"][tabindex="-1"]',
+    );
+    const target =
+      sourceHeading && isElementVisibleInRoot(sourceHeading, root)
+        ? sourceHeading
+        : fallbackRegion && isElementVisibleInRoot(fallbackRegion, root)
+          ? fallbackRegion
+          : null;
+    if (!target) return;
+    handledCreation.current = createdFocusRequest;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView?.({ behavior: 'auto', block: 'start' });
+    pendingPostCreateScrollRef.current =
+      sourceHeading && target === sourceHeading && sharedResumeController.hosts.isPending
+        ? target
+        : null;
+  }, [
+    activeDialog,
+    catalogSelectedCamera?.id,
+    createdFocusRequest,
+    isSourceSetupVisible,
+    sharedResumeController.hosts.isPending,
+    site?.id,
+    workspaceRootRef,
+  ]);
+
+  useEffect(() => {
+    const currentModalKind =
+      activeDialog && activeDialog.kind !== 'regions' ? activeDialog.kind : null;
+    const prevModalKind = prevModalKindRef.current;
+    prevModalKindRef.current = currentModalKind;
+    const hasPendingCreation = Boolean(
+      createdFocusRequest && createdFocusRequest !== handledCreation.current,
+    );
+    const root = workspaceRootRef.current;
+    const active = document.activeElement;
+    const focusLostOrOutsideStage =
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      (Boolean(root?.contains(active)) && !inlineRegionStageRef.current?.contains(active));
+    if (prevModalKind === 'zones' && activeDialog?.kind === 'regions' && focusLostOrOutsideStage) {
+      inlineRegionStageRef.current?.focus({ preventScroll: true });
+    }
+    if (!prevModalKind || activeDialog || hasPendingCreation) return;
+    if (!root) return;
+    if (active && active !== document.body && active !== document.documentElement) return;
+    const preferredSelector =
+      prevModalKind === 'register'
+        ? '[data-tour-anchor="camera-setup-source"]'
+        : prevModalKind === 'zones'
+          ? '[data-tour-anchor="camera-setup-zone-draw"]'
+          : null;
+    const candidates = [
+      preferredSelector ? root.querySelector<HTMLElement>(preferredSelector) : null,
+      root.querySelector<HTMLElement>(
+        '[data-testid="camera-setup-sticky-header"] [role="region"][tabindex="-1"]',
+      ),
+      root.querySelector<HTMLElement>('select#camera-setup-site'),
+    ];
+    const fallback = candidates.find((el) => isFocusableInWorkspace(el, root));
+    fallback?.focus({ preventScroll: true });
+  }, [activeDialog, createdFocusRequest, inlineRegionStageRef, workspaceRootRef]);
+
+  useEffect(() => {
+    const target = pendingPostCreateScrollRef.current;
+    if (!target || sharedResumeController.hosts.isPending) return;
+    pendingPostCreateScrollRef.current = null;
+    if (target.isConnected && document.activeElement === target) {
+      target.scrollIntoView?.({ behavior: 'auto', block: 'start' });
+    }
+  }, [sharedResumeController.hosts.isPending, sharedResumeController.hosts.data]);
 
   useEffect(() => {
     if (
@@ -928,6 +1082,22 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
             activeDialog.cameraId === matchedRequestedCamera.id
               ? requestedRegionId
               : undefined,
+          initialZoneId:
+            activeDialog.createdZoneId ??
+            (requestedAction === 'regions' &&
+            matchedRequestedCamera &&
+            activeDialog.cameraId === matchedRequestedCamera.id
+              ? requestedZoneId
+              : undefined),
+          onOpenZones: () => {
+            if (isCurrentDialog() && capabilities.canManageZones) {
+              guardedOpen('zones', activeDialog.cameraId);
+            }
+          },
+          onSelectZone: (zoneId) => {
+            if (!isCurrentDialog() || editorDraft.saving) return;
+            syncActiveRegionZoneParam(zoneId);
+          },
           onSelectCamera: (cameraId) => {
             if (!isCurrentDialog() || editorDraft.saving) return false;
             if (editorDraft.dirty && cameraId !== catalogSelectedCamera?.id) {
@@ -993,10 +1163,19 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     !isInlineRegionsOpen,
   );
 
+  const returnCameraId =
+    activeDialog?.kind === 'zones' &&
+    canManageCameras &&
+    (!requestedCameraId || requestedCameraId === activeDialog.cameraId) &&
+    rows.some(
+      (row) => row.id === activeDialog.cameraId && row.status === 'ACTIVE' && row.type !== 'GATE',
+    )
+      ? activeDialog.cameraId
+      : null;
   return (
     <div
       ref={workspaceRootRef}
-      className="mx-auto w-full min-w-0 max-w-[90rem] space-y-3 pb-8"
+      className="mx-auto w-full min-w-0 max-w-[90rem] space-y-2.5 pb-8"
       onClickCapture={(event) => {
         if (!editorDraft.dirty && !editorDraft.saving) {
           return;
@@ -1027,21 +1206,18 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
         setPendingInlineExit({ kind: 'navigate', to: href });
       }}
     >
-      <header
-        data-tour-anchor="camera-setup-scope"
-        className="rounded-xl border border-slate-200 bg-white px-3 py-2 sm:px-3.5"
-      >
-        <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2.5 lg:flex-1">
+      <header data-tour-anchor="camera-setup-scope" className="border-b border-slate-200/80 pb-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <h1 className="sr-only">{t('cameraSetup.title')}</h1>
-            <div className="flex min-w-0 w-full flex-col gap-1 sm:w-auto sm:min-w-[16rem] sm:flex-1 sm:max-w-md sm:flex-row sm:items-center sm:gap-2">
+            <div className="flex min-w-0 w-full items-center gap-2 sm:w-auto sm:min-w-[16rem] sm:flex-1 sm:max-w-md">
               <label
                 className="shrink-0 text-xs font-semibold text-slate-700"
                 htmlFor="camera-setup-site"
               >
                 {t('cameraSetup.site')}
               </label>
-              <div className="min-w-0 w-full max-w-full flex-1 overflow-hidden">
+              <div className="min-w-0 flex-1 overflow-hidden">
                 <SmartNativeSelect
                   id="camera-setup-site"
                   value={site?.id ?? ''}
@@ -1074,15 +1250,17 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
             </div>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 lg:shrink-0 [&_[data-testid=safety-task-tour-invitation]]:hidden sm:[&_[data-testid=safety-task-tour-invitation]]:flex">
-            <CameraSetupTour
-              userId={session.user.id}
-              tourScopeKey={`${tourScopeKey}:${catalogSelectedCamera?.id ?? 'none'}`}
-              isAuthorized={isTourAuthorized}
-              hasSiteScope={Boolean(site && !sites.isPending && !sites.baseError)}
-              canManageCameras={canManageCameras}
-              canAccessZones={canAccessTourZones}
-              selectedCamera={catalogSelectedCamera}
-            />
+            <span className="hidden sm:inline-flex">
+              <CameraSetupTour
+                userId={session.user.id}
+                tourScopeKey={`${tourScopeKey}:${catalogSelectedCamera?.id ?? 'none'}`}
+                isAuthorized={isTourAuthorized}
+                hasSiteScope={Boolean(site && !sites.isPending && !sites.baseError)}
+                canManageCameras={canManageCameras}
+                canAccessZones={canAccessTourZones}
+                selectedCamera={catalogSelectedCamera}
+              />
+            </span>
             {canOpenMonitoring && !hasSelectedCameraMonitorStrip && (
               <nav
                 className="flex flex-wrap items-center gap-1.5"
@@ -1175,6 +1353,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
                 controller={sharedResumeController}
                 alwaysShowWhenSupported={activeTask === 'source'}
                 suppressHostUnavailableNotice={isSourcePanelDisplayed}
+                suppressNavDuplicates
                 onOpenRegions={
                   activeTask !== 'regions'
                     ? (trigger) => handleSelectWorkspaceTask('regions', trigger)
@@ -1290,9 +1469,16 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           }
         />
       )}
-      {site && activeDialog?.kind === 'register' && canManageCameras && (
+      {site && activeDialog?.kind === 'register' && (
         <CameraRegistrationDialog
           {...common}
+          catalogNotice={
+            sites.baseError
+              ? errorNotice(sites)
+              : cameras.baseError
+                ? errorNotice(cameras, true)
+                : null
+          }
           open
           onCreated={(createdCamera?: CameraResponse) => {
             if (
@@ -1307,10 +1493,15 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
             }
             if (createdCamera) {
               rememberCreatedCamera(createdCamera);
+              setParkedRegion(null);
               setTaskSelection(null);
               setFocusSelection({
                 siteId: site.id,
                 requestedId: createdCamera.id,
+                cameraId: createdCamera.id,
+              });
+              setCreatedFocusRequest({
+                siteId: site.id,
                 cameraId: createdCamera.id,
               });
               syncCameraSelection(createdCamera.id, true);
@@ -1349,8 +1540,19 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           {...common}
           onClose={() => {
             if (!isCurrentDialog()) return;
+            if (returnCameraId) {
+              open('regions', returnCameraId);
+              return;
+            }
             close();
           }}
+          onContinueToCamera={
+            returnCameraId
+              ? (id) => {
+                  if (isCurrentDialog()) continueToCreatedZone(returnCameraId, id);
+                }
+              : undefined
+          }
           section="zones"
           canReadZones={canReadZones}
           canManageZones={capabilities.canManageZones}
@@ -1398,6 +1600,7 @@ function InlineRegionSetupStage({
   }, [onDraftStateChange]);
 
   useEffect(() => {
+    if (!confirmDiscard) return;
     stageRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   }, [confirmDiscard]);
 
@@ -1410,7 +1613,7 @@ function InlineRegionSetupStage({
       );
       if (errorAlert) {
         errorAlert.focus({ preventScroll: true });
-        errorAlert.scrollIntoView?.({ block: 'nearest' });
+        errorAlert.scrollIntoView?.({ block: 'center', behavior: 'instant' });
       }
     }
   }, [visible]);
@@ -1418,9 +1621,10 @@ function InlineRegionSetupStage({
   return (
     <section
       ref={attachStage}
+      tabIndex={-1}
       data-testid="camera-setup-inline-region-stage"
       aria-label={t('regionSetup.title')}
-      className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 space-y-3"
+      className="min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4 space-y-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
     >
       <div className="flex items-center justify-between gap-3 border-b border-slate-200/80 pb-2.5 min-w-0">
         <div className="flex items-center gap-2.5 min-w-0">

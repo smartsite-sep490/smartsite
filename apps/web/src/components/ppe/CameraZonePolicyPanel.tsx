@@ -1,5 +1,15 @@
+import { ZoneAccessPolicyField } from './ZoneAccessPolicyField';
 import { Dialog } from '../ui/Dialog';
-import { useEffect, useId, useReducer, useState } from 'react';
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type SmartSiteManagementClient, type ZoneResponse } from '@smartsite/api-client';
@@ -7,6 +17,7 @@ import { translate as tr } from '../../i18n';
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { userErrorMessage } from '../../i18n/messages';
+import { sanitizeSafetyQueryId } from '../safety-episodes/safetyUrlParams';
 
 import {
   createWorkerLabel,
@@ -53,6 +64,8 @@ const en = {
   'cameraZonePolicy.reviewAssignment': 'Review assignments',
   'cameraZonePolicy.requestAssignment': 'Request site assignment',
   'cameraZonePolicy.noAccess': 'No active permission',
+  'cameraZonePolicy.expiredWorker':
+    'Individual access expired on {{date}}. Ask the contractor representative to renew it for this zone.',
   'cameraZonePolicy.noContractor': 'No contractor assigned. Check the worker profile first.',
   'cameraZonePolicy.noParticipation': 'Check contractor participation at this Site first.',
   'cameraZonePolicy.noParticipationManager':
@@ -89,12 +102,6 @@ const en = {
   'cameraZonePolicy.noPpe': 'No items specified for this Zone.',
   'cameraZonePolicy.zonePpe': 'Zone PPE settings',
   'cameraZonePolicy.zonePpeHelp': 'Check the PPE tab for the rules applied to each camera region.',
-  'cameraZonePolicy.hint.NONE':
-    'Entry alone does not trigger an intrusion alert. PPE rules still apply.',
-  'cameraZonePolicy.hint.AUTHORIZATION_REQUIRED':
-    'Access requires an active permission. Selecting a registered face does not grant access.',
-  'cameraZonePolicy.hint.PROHIBITED_FOR_ALL':
-    'Anyone entering this area triggers an alert once monitoring is active. No face registration is needed.',
   'cameraZonePolicy.newTitle': 'Create a new Zone',
   'cameraZonePolicy.workers': 'Worker access',
   'cameraZonePolicy.configured': 'Active permission for this Zone',
@@ -127,10 +134,6 @@ const en = {
     'The contractor representative can grant individual access.',
   'cameraZonePolicy.WORKER_UNAVAILABLE': 'Worker unavailable',
   'cameraZonePolicy.draft': 'Save the new Zone before assigning workers.',
-  'cameraZonePolicy.title': 'Zone access policy',
-  'cameraZonePolicy.NONE': 'Unrestricted access',
-  'cameraZonePolicy.AUTHORIZATION_REQUIRED': 'Requires permission',
-  'cameraZonePolicy.PROHIBITED_FOR_ALL': 'Prohibited for everyone',
   'cameraZonePolicy.edit': 'Edit access policy',
   'cameraZonePolicy.create': 'Create Zone',
   'cameraZonePolicy.save': 'Save access policy',
@@ -175,6 +178,8 @@ const vi: Record<keyof typeof en, string> = {
   'cameraZonePolicy.reviewAssignment': 'Xem xét phân công',
   'cameraZonePolicy.requestAssignment': 'Đề nghị phân công',
   'cameraZonePolicy.noAccess': 'Chưa có quyền còn hiệu lực',
+  'cameraZonePolicy.expiredWorker':
+    'Quyền của công nhân đã hết hạn lúc {{date}}. Liên hệ đại diện nhà thầu để cấp lại quyền cho khu vực này.',
   'cameraZonePolicy.noContractor': 'Chưa gắn nhà thầu. Hãy kiểm tra hồ sơ công nhân trước.',
   'cameraZonePolicy.noParticipation': 'Hãy kiểm tra nhà thầu có tham gia công trường này không.',
   'cameraZonePolicy.noParticipationManager':
@@ -213,12 +218,6 @@ const vi: Record<keyof typeof en, string> = {
   'cameraZonePolicy.zonePpe': 'PPE của khu vực',
   'cameraZonePolicy.zonePpeHelp':
     'Mở Chính sách PPE để xem quy định áp dụng cho từng vùng trên camera.',
-  'cameraZonePolicy.hint.NONE':
-    'Không cảnh báo xâm nhập khi có người vào. Quy định PPE vẫn áp dụng.',
-  'cameraZonePolicy.hint.AUTHORIZATION_REQUIRED':
-    'Cần quyền còn hiệu lực để vào khu vực. Chọn công nhân đã đăng ký mặt không tự cấp quyền.',
-  'cameraZonePolicy.hint.PROHIBITED_FOR_ALL':
-    'Khi giám sát hoạt động, bất kỳ ai vào vùng đều bị cảnh báo. Không cần đăng ký khuôn mặt.',
   'cameraZonePolicy.newTitle': 'Tạo khu vực mới',
   'cameraZonePolicy.workers': 'Quyền của công nhân',
   'cameraZonePolicy.configured': 'Đã có quyền tại khu vực này',
@@ -251,10 +250,6 @@ const vi: Record<keyof typeof en, string> = {
   'cameraZonePolicy.GRANT_WORKER_ZONE': 'Đại diện nhà thầu có thể cấp quyền cho công nhân này.',
   'cameraZonePolicy.WORKER_UNAVAILABLE': 'Không tìm thấy công nhân',
   'cameraZonePolicy.draft': 'Lưu khu vực mới trước khi cấp quyền cho công nhân.',
-  'cameraZonePolicy.title': 'Chính sách ra vào khu vực',
-  'cameraZonePolicy.NONE': 'Không hạn chế ra vào',
-  'cameraZonePolicy.AUTHORIZATION_REQUIRED': 'Yêu cầu cấp quyền',
-  'cameraZonePolicy.PROHIBITED_FOR_ALL': 'Cấm tất cả mọi người',
   'cameraZonePolicy.edit': 'Sửa chính sách ra vào',
   'cameraZonePolicy.create': 'Tạo khu vực',
   'cameraZonePolicy.save': 'Lưu chính sách ra vào',
@@ -285,7 +280,6 @@ const vi: Record<keyof typeof en, string> = {
     'Đã lưu chính sách ra vào. Liên kết vùng camera và áp dụng cấu hình cho AI.',
 };
 registerFeatureCatalog({ en, vi });
-const policies = ['NONE', 'AUTHORIZATION_REQUIRED', 'PROHIBITED_FOR_ALL'] as const;
 
 function readHttpErrorStatus(error: unknown): number | undefined {
   if (error instanceof ApiError) return error.status;
@@ -295,26 +289,69 @@ function readHttpErrorStatus(error: unknown): number | undefined {
   return undefined;
 }
 
+function PolicyNavLink({
+  to,
+  className,
+  children,
+  'data-action-priority': dataActionPriority,
+  'aria-describedby': ariaDescribedBy,
+}: {
+  to: string;
+  className: string;
+  children: ReactNode;
+  'data-action-priority'?: string;
+  'aria-describedby'?: string;
+}) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return (
+      <Link
+        to={to}
+        data-action-priority={dataActionPriority}
+        aria-describedby={ariaDescribedBy}
+        className={className}
+      >
+        {children}
+      </Link>
+    );
+  }
+  return (
+    <a
+      href={to}
+      data-action-priority={dataActionPriority}
+      aria-describedby={ariaDescribedBy}
+      className={className}
+    >
+      {children}
+    </a>
+  );
+}
+
 export function CameraZonePolicyPanel({
   client,
   token,
   siteId,
+  cameraId,
   credentialNonce,
   zone,
   disabled,
   onSaved,
+  onDraftStateChange,
+  onUnauthorized,
 }: {
   client: SmartSiteManagementClient;
   token: string;
   siteId: string;
+  cameraId?: string;
   credentialNonce: number;
   zone: ZoneResponse | null;
   disabled: boolean;
   onSaved: (zone: ZoneResponse) => void;
+  onDraftStateChange?: (state: { dirty: boolean; saving: boolean }) => void;
+  onUnauthorized?: () => void;
 }) {
-  const { t } = useTranslation(SAFETY_NAMESPACE);
+  const { t, i18n } = useTranslation(SAFETY_NAMESPACE);
   const cache = useQueryClient();
-  const policyId = useId();
   const grantedListId = useId();
   const targetId = useId();
   const [mode, setMode] = useState<'create' | 'edit' | null>(null);
@@ -341,6 +378,19 @@ export function CameraZonePolicyPanel({
   });
   const setupErrorStatus = readHttpErrorStatus(setup.error);
   const isAccessDenied = setup.isError && (setupErrorStatus === 401 || setupErrorStatus === 403);
+  const lastUnauthorizedErrorRef = useRef<unknown>(null);
+  useEffect(() => {
+    if (
+      setup.isError &&
+      setupErrorStatus === 401 &&
+      lastUnauthorizedErrorRef.current !== setup.error
+    ) {
+      lastUnauthorizedErrorRef.current = setup.error;
+      onUnauthorized?.();
+    } else if (!setup.isError) {
+      lastUnauthorizedErrorRef.current = null;
+    }
+  }, [setup.isError, setup.error, setupErrorStatus, onUnauthorized]);
   const workerLabel = createWorkerLabel(setup.data);
   const enrolled = setup.isError
     ? []
@@ -513,6 +563,27 @@ export function CameraZonePolicyPanel({
       ).hasActiveConfiguredPermission;
     }),
   );
+  // Use the same scoped chain as the access check, immediately before expiry.
+  // A revoked grant or another Zone must not be described as renewable here.
+  const expiredAt =
+    selected &&
+    scoped &&
+    readiness &&
+    !readiness.hasActiveConfiguredPermission &&
+    !hasFutureIndividual
+      ? scoped.workerPermissions.reduce((latest, wp) => {
+          if (wp.revokedAt !== null || !selectedAssignments.has(wp.workerAssignmentId))
+            return latest;
+          const end = Date.parse(wp.validUntil);
+          if (!Number.isFinite(end) || end > nowMs || end <= latest) return latest;
+          const wasActive = evaluateWorkerZoneAccessReadiness(
+            { ...scoped, workerPermissions: [wp] },
+            selected.id,
+            new Date(end - 1),
+          ).hasActiveConfiguredPermission;
+          return wasActive ? end : latest;
+        }, 0)
+      : 0;
   const granted =
     scoped?.workers.filter(
       (w) => evaluateWorkerZoneAccessReadiness(scoped, w.id, now).hasActiveConfiguredPermission,
@@ -520,6 +591,8 @@ export function CameraZonePolicyPanel({
   const hasUnregisteredGranted = granted.some((w) => w.faceRegistered !== true);
   const href = new URLSearchParams({ siteId, zoneId: zone?.id ?? '' });
   if (selected) href.set('workerId', selected.id);
+  const safeCameraId = sanitizeSafetyQueryId(cameraId);
+  if (safeCameraId) href.set('cameraId', safeCameraId);
   const needsSiteSetup = Boolean(selected && selected.contractorId !== null && !contractor);
   function nextGrantStep() {
     if (!selected || !readiness || !scoped || readiness.hasActiveConfiguredPermission) return null;
@@ -649,6 +722,20 @@ export function CameraZonePolicyPanel({
       onSaved(saved);
     },
   });
+  const hasZonePolicyDraft =
+    mode === 'create'
+      ? name.trim().length > 0 || policy !== 'NONE'
+      : mode === 'edit' && zone !== null
+        ? policy !== zone.restrictionPolicy
+        : false;
+  useLayoutEffect(() => {
+    onDraftStateChange?.({ dirty: hasZonePolicyDraft, saving: save.isPending });
+  }, [hasZonePolicyDraft, save.isPending, onDraftStateChange]);
+  useLayoutEffect(() => {
+    return () => {
+      onDraftStateChange?.({ dirty: false, saving: false });
+    };
+  }, [onDraftStateChange]);
   const busy = disabled || save.isPending;
   const canSave =
     !busy &&
@@ -784,15 +871,15 @@ export function CameraZonePolicyPanel({
                 {actionTargetText}
               </p>
               <div className="flex flex-wrap items-center gap-3">
-                <a
+                <PolicyNavLink
                   data-action-priority="primary"
                   aria-describedby={targetId}
                   className={`${primaryActionClass} w-full sm:w-auto`}
-                  href={`/zone-permissions?${href}`}
+                  to={`/zone-permissions?${href}`}
                 >
                   <span>{t('cameraZonePolicy.grant')}</span>
                   <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
-                </a>
+                </PolicyNavLink>
                 <span className="text-xs text-slate-500">{t('cameraZonePolicy.notice')}</span>
               </div>
             </div>
@@ -810,13 +897,7 @@ export function CameraZonePolicyPanel({
                   )}
                 </p>
               )}
-              <div
-                className={
-                  selected
-                    ? 'grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2'
-                    : 'grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end'
-                }
-              >
+              <div className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                 <label className="block min-w-0 text-xs font-medium text-slate-700">
                   {t('cameraZonePolicy.worker')}
                   <SmartNativeSelect
@@ -839,20 +920,20 @@ export function CameraZonePolicyPanel({
                   </SmartNativeSelect>
                 </label>
                 {!selected ? (
-                  <a
+                  <PolicyNavLink
                     data-action-priority="primary"
                     aria-describedby={targetId}
                     className={`${primaryActionClass} w-full sm:w-auto`}
-                    href={`/zone-permissions?${href}`}
+                    to={`/zone-permissions?${href}`}
                   >
                     <span>{t('cameraZonePolicy.grant')}</span>
                     <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
-                  </a>
+                  </PolicyNavLink>
                 ) : (
                   <button
                     type="button"
                     data-testid="camera-zone-clear-worker"
-                    className={secondaryActionClass}
+                    className={`${secondaryActionClass} justify-self-start sm:justify-self-auto`}
                     disabled={busy}
                     onClick={() => {
                       setClearedNoticeScope(null);
@@ -913,6 +994,16 @@ export function CameraZonePolicyPanel({
                 className="space-y-0.5 text-xs leading-relaxed text-slate-600"
               >
                 <p>{t('cameraZonePolicy.faceEnrolledFact')}</p>
+                {expiredAt > 0 && (
+                  <p className="font-semibold text-amber-800">
+                    {t('cameraZonePolicy.expiredWorker', {
+                      date: new Intl.DateTimeFormat(i18n.language, {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      }).format(expiredAt),
+                    })}
+                  </p>
+                )}
                 {readiness.hasActiveConfiguredPermission && (
                   <p>{t('cameraZonePolicy.serverAccessActiveFact')}</p>
                 )}
@@ -966,38 +1057,38 @@ export function CameraZonePolicyPanel({
                     <div className="flex flex-wrap items-center gap-2">
                       {canOpenSiteSetup ? (
                         <>
-                          <a
+                          <PolicyNavLink
                             data-action-priority="primary"
                             aria-describedby={targetId}
                             className={`${primaryActionClass} w-full sm:w-auto`}
-                            href={`/site-setup?siteId=${encodeURIComponent(siteId)}`}
+                            to={`/site-setup?siteId=${encodeURIComponent(siteId)}`}
                           >
                             <span>{t('cameraZonePolicy.openSite')}</span>
                             <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
-                          </a>
-                          <a
+                          </PolicyNavLink>
+                          <PolicyNavLink
                             data-action-priority="secondary"
                             aria-describedby={targetId}
                             className={`${secondaryActionClass} w-full sm:w-auto`}
-                            href={`/zone-permissions?${href}`}
+                            to={`/zone-permissions?${href}`}
                           >
                             {t('cameraZonePolicy.grant')}
-                          </a>
+                          </PolicyNavLink>
                         </>
                       ) : (
-                        <a
+                        <PolicyNavLink
                           data-action-priority={canActOnZonePermissions ? 'primary' : 'secondary'}
                           aria-describedby={targetId}
                           className={`${
                             canActOnZonePermissions ? primaryActionClass : secondaryActionClass
                           } w-full sm:w-auto`}
-                          href={`/zone-permissions?${href}`}
+                          to={`/zone-permissions?${href}`}
                         >
                           <span>{t(`cameraZonePolicy.${accessLabel}`)}</span>
                           {canActOnZonePermissions && (
                             <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
                           )}
-                        </a>
+                        </PolicyNavLink>
                       )}
                     </div>
                     <span className="text-xs text-slate-500">{t('cameraZonePolicy.notice')}</span>
@@ -1129,14 +1220,14 @@ export function CameraZonePolicyPanel({
                       {t('cameraZonePolicy.notice')}
                     </span>
                   </div>
-                  <a
+                  <PolicyNavLink
                     data-action-priority="secondary"
                     aria-describedby={targetId}
                     className={`${secondaryActionClass} w-full shrink-0 sm:w-auto`}
-                    href={`/zone-permissions?${href}`}
+                    to={`/zone-permissions?${href}`}
                   >
                     {t('cameraZonePolicy.grant')}
-                  </a>
+                  </PolicyNavLink>
                 </div>
               )}
             </div>
@@ -1209,7 +1300,7 @@ export function CameraZonePolicyPanel({
   return (
     <section
       aria-label={t('cameraZonePolicy.title')}
-      className="rounded-xl border border-slate-200 bg-white"
+      className="rounded-lg border border-slate-200/90 bg-white"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5 sm:px-5">
         <div className="min-w-0 space-y-1">
@@ -1248,37 +1339,36 @@ export function CameraZonePolicyPanel({
             </p>
           )}
         </div>
-        {!mode && (
-          <div className="flex flex-wrap gap-2">
-            {zone && (
-              <button
-                type="button"
-                className={buttonClass}
-                disabled={busy || !zoneMatchesSite || zone.configurationLocked}
-                onClick={() => {
-                  save.reset();
-                  setPolicy(zone.restrictionPolicy);
-                  setMode('edit');
-                }}
-              >
-                {t('cameraZonePolicy.edit')}
-              </button>
-            )}
+        {/* Keep the opener mounted so Dialog can restore keyboard focus on close. */}
+        <div hidden={mode !== null} className={mode ? 'hidden' : 'flex flex-wrap gap-2'}>
+          {zone && (
             <button
               type="button"
               className={buttonClass}
-              disabled={busy || !hasScope}
+              disabled={busy || !zoneMatchesSite || zone.configurationLocked}
               onClick={() => {
                 save.reset();
-                setName('');
-                setPolicy('NONE');
-                setMode('create');
+                setPolicy(zone.restrictionPolicy);
+                setMode('edit');
               }}
             >
-              {t('cameraZonePolicy.create')}
+              {t('cameraZonePolicy.edit')}
             </button>
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            className={buttonClass}
+            disabled={busy || !hasScope}
+            onClick={() => {
+              save.reset();
+              setName('');
+              setPolicy('NONE');
+              setMode('create');
+            }}
+          >
+            {t('cameraZonePolicy.create')}
+          </button>
+        </div>
       </div>
       {!mode && hasZoneSiteMismatch && (
         <div className="border-t border-slate-200/80 px-4 py-3 sm:px-5">
@@ -1382,33 +1472,7 @@ export function CameraZonePolicyPanel({
                 />
               </label>
             )}
-            <fieldset disabled={busy} className="space-y-2">
-              <legend className="mb-2 text-xs font-semibold">{t('cameraZonePolicy.title')}</legend>
-              {policies.map((value) => (
-                <label
-                  key={value}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm has-checked:border-sky-600 has-checked:bg-sky-50"
-                >
-                  <input
-                    type="radio"
-                    name="zone-access-policy"
-                    aria-label={t(`cameraZonePolicy.${value}`)}
-                    aria-describedby={`${policyId}-${value}`}
-                    value={value}
-                    checked={policy === value}
-                    onChange={() => {
-                      setPolicy(value);
-                    }}
-                  />
-                  <span>
-                    <strong className="block">{t(`cameraZonePolicy.${value}`)}</strong>
-                    <span className="mt-1 block text-xs text-slate-700" id={`${policyId}-${value}`}>
-                      {t(`cameraZonePolicy.hint.${value}`)}
-                    </span>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
+            <ZoneAccessPolicyField policy={policy} onChange={setPolicy} disabled={busy} />
             {mode === 'create' && policy === 'AUTHORIZATION_REQUIRED' && (
               <p>{t('cameraZonePolicy.draft')}</p>
             )}

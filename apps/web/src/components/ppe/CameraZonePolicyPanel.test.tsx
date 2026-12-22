@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError, SmartSiteManagementClient, type ZoneResponse } from '@smartsite/api-client';
@@ -195,9 +196,11 @@ it('returns to the selected worker on cancel without creating a duplicate Zone',
   const create = vi.spyOn(client, 'createZone');
   mount({ ...zone, restrictionPolicy: 'AUTHORIZATION_REQUIRED' });
   await user.selectOptions(await screen.findByRole('combobox'), 'registered');
-  await user.click(screen.getByRole('button', { name: 'Create Zone' }));
+  const opener = screen.getByRole('button', { name: 'Create Zone' });
+  await user.click(opener);
   expect(screen.getByRole('dialog')).toBeTruthy();
   await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(document.activeElement === opener).toBe(true);
   expect(screen.queryByRole('textbox')).toBeNull();
   expect((await screen.findByRole('link')).getAttribute('href')).toContain(
     'zoneId=zone-a&workerId=registered',
@@ -208,6 +211,7 @@ function mockPermission(
   zoneId: string,
   revokedAt: string | null,
   scheduled?: { workerStart: string; contractorRevoked: string },
+  workerEnd?: string,
 ) {
   const dates = { validFrom: '2020-01-01T00:00:00Z', validUntil: '2099-01-01T00:00:00Z' };
   vi.mocked(client.accessSetup).mockResolvedValueOnce({
@@ -249,6 +253,7 @@ function mockPermission(
         revokedAt,
         ...dates,
         validFrom: scheduled?.workerStart ?? dates.validFrom,
+        validUntil: workerEnd ?? dates.validUntil,
       },
     ],
   });
@@ -2067,18 +2072,25 @@ it('keeps ready target scope visible, resets selected worker on Zone switch with
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const onSaved = vi.fn();
+  function RouteProbe() {
+    const location = useLocation();
+    return <output data-testid="permission-route">{location.pathname + location.search}</output>;
+  }
   const renderPanel = (currentZone: ZoneResponse) => (
-    <QueryClientProvider client={queryClient}>
-      <CameraZonePolicyPanel
-        client={client}
-        token="token"
-        credentialNonce={1}
-        siteId="site-a"
-        zone={currentZone}
-        disabled={false}
-        onSaved={onSaved}
-      />
-    </QueryClientProvider>
+    <MemoryRouter>
+      <RouteProbe />
+      <QueryClientProvider client={queryClient}>
+        <CameraZonePolicyPanel
+          client={client}
+          token="token"
+          credentialNonce={1}
+          siteId="site-a"
+          zone={currentZone}
+          disabled={false}
+          onSaved={onSaved}
+        />
+      </QueryClientProvider>
+    </MemoryRouter>
   );
   const zoneA: ZoneResponse = {
     ...zone,
@@ -2103,6 +2115,11 @@ it('keeps ready target scope visible, resets selected worker on Zone switch with
   expect(readyTarget.className).not.toContain('sr-only');
   expect(readyTarget.textContent).toBe('Target: Assembly (ZA-01) · An');
   expect(screen.getAllByRole('link')).toHaveLength(1);
+
+  await user.click(screen.getByRole('link'));
+  expect(screen.getByTestId('permission-route').textContent).toBe(
+    '/zone-permissions?siteId=site-a&zoneId=zone-a&workerId=w-1',
+  );
 
   // Switching to Zone B resets selected worker and scopes the single link strictly to Zone B without stale workerId
   rerender(renderPanel(zoneB));
@@ -2287,3 +2304,51 @@ it('separates Face enrollment from server-backed Zone permission on the selected
     '/zone-permissions?siteId=site-a&zoneId=zone-a',
   );
 });
+
+it('keeps the selected worker picker full-width below sm breakpoint so names do not truncate beside Clear selection on mobile', async () => {
+  const user = userEvent.setup();
+  vi.mocked(client.accessSetup).mockResolvedValue({
+    canReviewAssignments: true,
+    canGrantContractorZones: true,
+    canGrantWorkerZones: false,
+    zones: [{ id: 'zone-a', name: 'Assembly' }],
+    workers: [{ id: 'w-1', name: 'Tran Minh', contractorId: 'c-1', faceRegistered: true }],
+    participations: [
+      {
+        id: 'p-1',
+        contractorId: 'c-1',
+        name: 'Apex Steel Contractors',
+        validFrom: '2020-01-01T00:00:00Z',
+        validUntil: '2099-01-01T00:00:00Z',
+      },
+    ],
+    contractorPermissions: [],
+    assignments: [],
+    workerPermissions: [],
+  });
+  mount({ ...zone, id: 'zone-a', code: 'ZA-01', restrictionPolicy: 'AUTHORIZATION_REQUIRED' });
+  const select = await screen.findByRole('combobox');
+  await user.selectOptions(select, 'w-1');
+  const clearBtn = screen.getByTestId('camera-zone-clear-worker');
+  const pickerGrid = clearBtn.parentElement;
+  expect(pickerGrid).not.toBeNull();
+  const classes = (pickerGrid?.className ?? '').split(/\s+/);
+  expect(classes).toContain('sm:grid-cols-[minmax(0,1fr)_auto]');
+  expect(classes).not.toContain('grid-cols-[minmax(0,1fr)_auto]');
+});
+
+it.each([
+  ['zone-a', null, true],
+  ['zone-b', null, false],
+  ['zone-a', '2020-12-01T00:00:00Z', false],
+] as const)(
+  'reports only expired individual access for this zone and worker (%s, %s)',
+  async (zoneId, revokedAt, expired) => {
+    mockPermission(zoneId, revokedAt, undefined, '2021-01-01T00:00:00Z');
+    mount({ ...zone, restrictionPolicy: 'AUTHORIZATION_REQUIRED' });
+    await userEvent.setup().selectOptions(await screen.findByRole('combobox'), 'w');
+    const status = screen.getByRole('status').textContent;
+    expect(status).toContain('No active permission');
+    expect(status?.includes('Individual access expired')).toBe(expired);
+  },
+);

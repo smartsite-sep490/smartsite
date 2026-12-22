@@ -160,6 +160,8 @@ describe('Slice 2: Canonical 8-family PPE_FAMILY_CATALOG UI in Camera PPE policy
       return render(
         <ZonePpeCreateForm
           canManageZones
+          policy="NONE"
+          onPolicyChange={vi.fn()}
           zoneCode="ZONE-HIGH-01"
           zoneName="Roof Edge"
           selectedPpe={['HARD_HAT']}
@@ -237,6 +239,8 @@ describe('Slice 2: Canonical 8-family PPE_FAMILY_CATALOG UI in Camera PPE policy
     rerender(
       <ZonePpeCreateForm
         canManageZones
+        policy="NONE"
+        onPolicyChange={vi.fn()}
         zoneCode="ZONE-HIGH-01"
         zoneName="Roof Edge"
         selectedPpe={['HARD_HAT']}

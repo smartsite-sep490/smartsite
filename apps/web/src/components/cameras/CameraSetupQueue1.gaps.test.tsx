@@ -174,7 +174,7 @@ describe('Camera Setup Queue 1 approved missing UI regressions', () => {
 
     await screen.findByRole('listitem', { name: CAM_101.name });
     expect(screen.getByTestId('selected-camera-source-id').textContent).toContain('rtsp-cam-101');
-    expect(screen.getAllByTestId('camera-row-source-id')[0]?.textContent).toContain('rtsp-cam-101');
+    expect(screen.queryByTestId('camera-row-source-id')).toBeNull();
 
     // Quick camera switcher changes selected camera
     const quickSelect = screen.getByTestId('camera-setup-quick-select') as HTMLSelectElement;
@@ -841,7 +841,10 @@ describe('Camera Setup Queue 1 approved missing UI regressions', () => {
       // F7: Switching Zone while draft is dirty prompts confirmation instead of wiping points
       fireEvent.change(screen.getByLabelText('Select Zone'), { target: { value: zoneB.id } });
       const discardPrompt = await screen.findByTestId('region-scope-discard-prompt');
-      fireEvent.click(within(discardPrompt).getByRole('button', { name: 'Keep Editing' }));
+      const keepEditing = within(discardPrompt).getByRole('button', { name: 'Keep Editing' });
+      await waitFor(() => expect(document.activeElement).toBe(keepEditing));
+      fireEvent.click(keepEditing);
+      expect(document.activeElement).toBe(screen.getByLabelText('Select Zone'));
       expect(screen.queryByTestId('region-scope-discard-prompt')).toBeNull();
       expect((screen.getByLabelText('Select Zone') as HTMLSelectElement).value).toBe(ZONE_A.id);
 

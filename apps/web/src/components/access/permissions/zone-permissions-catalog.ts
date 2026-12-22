@@ -68,6 +68,7 @@ export const ZONE_PERMISSIONS_EN = {
     'This worker is not available in the current site contractor scope.',
   'zoneAccessWorkflow.openZonePermissionsLink': 'Manage Zone Permissions',
   'zoneAccessWorkflow.openFaceEnrollmentLink': 'Manage Face Enrollment',
+  'zoneAccessWorkflow.backToCameraSetup': 'Back to camera setup',
   'zoneAccessWorkflow.selectedZoneScope': 'Selected zone: {{zone}}',
   'zoneAccessWorkflow.allZonesScopeHint':
     'Showing all zones at this Site. Select a Zone above to check or grant access for one specific Zone.',
@@ -155,6 +156,7 @@ export const ZONE_PERMISSIONS_VI: Record<keyof typeof ZONE_PERMISSIONS_EN, strin
     'Công nhân này không thuộc phạm vi nhà thầu tại công trường hiện tại.',
   'zoneAccessWorkflow.openZonePermissionsLink': 'Mở phân quyền khu vực',
   'zoneAccessWorkflow.openFaceEnrollmentLink': 'Mở đăng ký khuôn mặt',
+  'zoneAccessWorkflow.backToCameraSetup': 'Quay lại thiết lập camera',
   'zoneAccessWorkflow.selectedZoneScope': 'Khu vực đang chọn: {{zone}}',
   'zoneAccessWorkflow.allZonesScopeHint':
     'Đang hiển thị tất cả khu vực tại công trường này. Chọn một khu vực ở trên để kiểm tra hoặc cấp quyền cho từng khu vực.',

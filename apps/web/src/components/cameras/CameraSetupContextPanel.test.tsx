@@ -445,6 +445,7 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
           canManageCameras={true}
           canOpenMonitoring={false}
           hasSourceTask={true}
+          ppeDraft={{ dirty: true, saving: false }}
           activeTask="source"
           onSelectTask={onSelectTask}
           onOpenPpePolicy={onOpenPpePolicy}
@@ -469,6 +470,7 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
     const guidance = screen.getByTestId('camera-setup-nav-guidance');
     expect(guidance.getAttribute('data-nav-state')).toBe('blocked');
     expect(guidance.textContent).toMatch(/confirm a fresh reference image/i);
+    expect(screen.getByRole('button', { name: 'Resume PPE' })).toBeTruthy();
     expect(screen.queryByTestId('camera-application-next-actions')).toBeNull();
     expect(screen.queryByTestId('camera-application-reason-guidance')).toBeNull();
     const jumpBtn = within(guidance).getByTestId('camera-setup-nav-next-btn');
@@ -662,6 +664,7 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
 
     const monitorNav = within(liveStrip).getByRole('navigation', { name: /Open monitoring/i });
     expect(monitorNav.getAttribute('data-testid')).toBe('selected-camera-monitor-nav');
+    expect(monitorNav.querySelector('svg')).toBeNull();
     const ppeLink = within(monitorNav).getByRole('link', { name: /PPE monitoring/i });
     const zoneLink = within(monitorNav).getByRole('link', { name: /Zone monitoring/i });
     expect(ppeLink.getAttribute('href')).toBe(
@@ -1107,5 +1110,83 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
     expect(screen.queryByTestId('camera-application-next-actions')).toBeNull();
     expect(screen.queryByTestId('camera-application-reason-guidance')).toBeNull();
     expect(screen.getAllByTestId('camera-setup-nav-next-btn')).toHaveLength(1);
+  });
+
+  it('stacks the mobile camera quick-select label above a full-width 44px touch target so camera names and codes stay legible on narrow screens (EN/VI)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onSelectCamera = vi.fn();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CameraSetupContextBar
+          compact
+          siteId={SITE_ID}
+          siteCode="SITE-02"
+          siteName="South Wing Expansion"
+          rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+          selectedCamera={ACTIVE_CAMERA}
+          canManageCameras={true}
+          canOpenMonitoring={false}
+          hasSourceTask={true}
+          activeTask="regions"
+          onSelectCamera={onSelectCamera}
+          open={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const quickSelect = screen.getByTestId('camera-setup-quick-select') as HTMLSelectElement;
+    const selectTrigger = document.querySelector('[data-select-for="camera-setup-quick-select"]');
+    const pickerRow = screen.getByText('Choose a camera').parentElement;
+    expect(pickerRow).not.toBeNull();
+    expect(pickerRow?.className).toContain('flex-col');
+    expect(pickerRow?.className).toContain('sm:flex-row');
+    expect(selectTrigger?.className).toContain('min-h-11');
+    expect(selectTrigger?.className).toContain('sm:min-h-9');
+
+    fireEvent.change(quickSelect, { target: { value: INACTIVE_CAMERA.id } });
+    expect(onSelectCamera).toHaveBeenCalledWith(INACTIVE_CAMERA.id, quickSelect);
+
+    await i18n.changeLanguage('vi');
+    expect(screen.getByText('Chọn camera').parentElement?.className).toContain('flex-col');
+    await i18n.changeLanguage('en');
+  });
+
+  it('gives the mobile camera quick-select and its focused native select top-bar scroll clearance when Keep editing restores focus', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onSelectCamera = vi.fn();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CameraSetupContextBar
+          compact
+          siteId={SITE_ID}
+          siteCode="SITE-02"
+          siteName="South Wing Expansion"
+          rows={[ACTIVE_CAMERA, INACTIVE_CAMERA]}
+          selectedCamera={ACTIVE_CAMERA}
+          canManageCameras={true}
+          canOpenMonitoring={false}
+          hasSourceTask={true}
+          activeTask="regions"
+          onSelectCamera={onSelectCamera}
+          open={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const quickSelect = screen.getByTestId('camera-setup-quick-select') as HTMLSelectElement;
+    const selectTrigger = document.querySelector('[data-select-for="camera-setup-quick-select"]');
+    expect(selectTrigger).not.toBeNull();
+
+    // Simulate switching camera while a draft is active so the parent records the trigger for Keep editing
+    fireEvent.change(quickSelect, { target: { value: INACTIVE_CAMERA.id } });
+    expect(onSelectCamera).toHaveBeenCalledWith(INACTIVE_CAMERA.id, quickSelect);
+
+    // Restoring focus to the recorded trigger must keep the label, trigger, and focused <select> clear of the 64px top bar
+    const triggerTokens = (selectTrigger?.className ?? '').split(/\s+/);
+    expect(triggerTokens).toContain('scroll-mt-28');
+    expect(triggerTokens).toContain('[&_select]:scroll-mt-28');
+
+    quickSelect.focus({ preventScroll: true });
+    expect(document.activeElement).toBe(quickSelect);
   });
 });

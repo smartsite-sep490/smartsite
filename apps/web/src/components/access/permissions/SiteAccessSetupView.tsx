@@ -1,3 +1,4 @@
+import { SafeAppLink } from './SafeAppLink';
 import {
   createWorkerLabel,
   isActionableParticipation,
@@ -153,6 +154,7 @@ export function SiteAccessSetupView({
   siteRoles = [],
   initialWorkerId = '',
   initialZoneId = '',
+  onResolvedZoneChange,
 }: {
   apiUrl: string;
   token: string;
@@ -161,6 +163,7 @@ export function SiteAccessSetupView({
   siteRoles?: readonly string[];
   initialWorkerId?: string;
   initialZoneId?: string;
+  onResolvedZoneChange?: (zoneId: string) => void;
 }) {
   useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
@@ -172,6 +175,11 @@ export function SiteAccessSetupView({
   const [participationId, setParticipationId] = useState('');
   const [requestedZoneId, setZoneId] = useState(initialZoneId);
   const zoneId = setup.data?.zones.some((z) => z.id === requestedZoneId) ? requestedZoneId : '';
+  useEffect(() => {
+    // A cached catalog can predate the Zone linked from Camera Setup.
+    if (!setup.isSuccess || setup.fetchStatus !== 'idle') return;
+    onResolvedZoneChange?.(zoneId);
+  }, [setup.isSuccess, setup.fetchStatus, zoneId, onResolvedZoneChange]);
   const [workerId, setWorkerId] = useState(initialWorkerId);
   const [faceOnly, setFaceOnly] = useState(() => !initialWorkerId || Boolean(initialZoneId));
   const [assignmentId, setAssignmentId] = useState('');
@@ -430,7 +438,7 @@ export function SiteAccessSetupView({
           {tSafety('zoneAccessWorkflow.guideBody')}
         </p>
       </section>
-      <section className="space-y-4 rounded-2xl border bg-white p-6">
+      <section className="space-y-4 rounded-2xl border bg-white p-4 sm:p-6">
         <h2 className="text-lg font-bold">
           {tr('site_access_setup_view.worker_assignments_and_zone_permissions')}
         </h2>
@@ -577,12 +585,11 @@ export function SiteAccessSetupView({
                         )}
                   </p>
                   {expired && (
-                    <a
+                    <SafeAppLink
                       className="text-sm font-semibold text-sky-800 underline"
-                      href={`/site-setup?siteId=${encodeURIComponent(siteId)}`}
-                    >
-                      {tSafety('workerGrant.openSite')}
-                    </a>
+                      to={`/site-setup?siteId=${encodeURIComponent(siteId)}`}
+                      label={tSafety('workerGrant.openSite')}
+                    />
                   )}
                 </div>
                 {!workerContractors?.length && (
@@ -735,17 +742,17 @@ export function SiteAccessSetupView({
                           aria-pressed={isSelected}
                           disabled={mutation.isPending}
                           onClick={() => chooseWorker(worker.id)}
-                          className={`flex min-h-11 w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F66B17] disabled:opacity-50 ${
+                          className={`flex min-h-11 w-full flex-col items-start gap-1.5 px-3 py-2.5 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F66B17] disabled:opacity-50 sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:py-2 ${
                             isSelected
                               ? 'bg-sky-50 font-semibold text-slate-950'
                               : 'hover:bg-slate-50 text-slate-800'
                           }`}
                         >
-                          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                          <span className="w-full min-w-0 [overflow-wrap:anywhere] sm:w-auto sm:flex-1">
                             {workerLabel(worker)}
                           </span>
                           <span
-                            className={`inline-flex shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold ${registeredWorkerStatusTone(readiness.nextAction)}`}
+                            className={`inline-flex max-w-full shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold ${registeredWorkerStatusTone(readiness.nextAction)}`}
                           >
                             {tSafety(registeredWorkerStatusKey(readiness.nextAction))}
                           </span>

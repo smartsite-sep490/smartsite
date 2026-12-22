@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '@smartsite/api-client';
 import { CAMERA_BUTTON_STYLES } from '../cameras/camera-dialog-styles';
@@ -219,7 +220,7 @@ export function CameraRegionReferenceStatusCard({
           data-testid="reference-status-details"
           className="group/ref-details min-w-0 text-[11px] text-slate-500"
         >
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-slate-500 hover:bg-slate-200/60 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
+          <summary className="inline-flex min-h-11 sm:min-h-0 cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-slate-500 hover:bg-slate-200/60 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
             <span className="min-w-0 break-words [overflow-wrap:anywhere]">
               {t(DETAILS_DISCLOSURE_KEY)}
             </span>
@@ -274,12 +275,20 @@ export function CameraRegionCandidateReviewPanel({
   registerCameraRegionReferenceCatalog();
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const { frame } = candidateReference;
+  const reviewRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (document.activeElement !== document.body) return;
+    reviewRef.current?.focus({ preventScroll: true });
+    reviewRef.current?.scrollIntoView?.({ block: 'start' });
+  }, []);
 
   return (
     <div
       role="region"
+      ref={reviewRef}
+      tabIndex={-1}
       aria-label={t('regionSetup.reference.candidateHeading')}
-      className="min-w-0 space-y-3 rounded-2xl border border-amber-300 bg-amber-50/90 p-3.5 text-xs text-amber-950"
+      className="scroll-mt-24 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-800 min-w-0 space-y-3 rounded-2xl border border-amber-300 bg-amber-50/90 p-3.5 text-xs text-amber-950"
     >
       <div className="min-w-0 space-y-1.5">
         <div className="min-w-0 flex flex-wrap items-center justify-between gap-2">
@@ -309,7 +318,7 @@ export function CameraRegionCandidateReviewPanel({
           data-testid="candidate-reference-details"
           className="group/candidate-details min-w-0 text-[11px] text-amber-900"
         >
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-amber-900 hover:bg-amber-100/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-950">
+          <summary className="inline-flex min-h-11 sm:min-h-0 cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-amber-900 hover:bg-amber-100/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-950">
             <span className="min-w-0 break-words [overflow-wrap:anywhere]">
               {t(DETAILS_DISCLOSURE_KEY)}
             </span>
@@ -382,7 +391,7 @@ export function CameraRegionCandidateReviewPanel({
           onClick={onCancelReview}
           disabled={isSaving}
           data-control-priority="subordinate"
-          className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
+          className={`${CAMERA_BUTTON_STYLES.compactSecondary} max-sm:min-h-11 min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
         >
           {t('regionSetup.reference.cancelReviewBtn')}
         </button>
@@ -391,7 +400,7 @@ export function CameraRegionCandidateReviewPanel({
           onClick={onAcceptCandidate}
           disabled={isCandidateExpired || isSaving}
           data-control-priority="primary"
-          className={`${CAMERA_BUTTON_STYLES.primary} min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
+          className={`${CAMERA_BUTTON_STYLES.primary} max-sm:min-h-11 min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
         >
           {t('regionSetup.reference.useNewBtn')}
         </button>

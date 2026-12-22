@@ -141,12 +141,14 @@ export function SavedVsAppliedBanner({
   isRefreshingStatus = false,
   onOpenApply,
   compact = false,
+  ppePolicyConfigured = true,
 }: {
   state: SavedVsAppliedState;
   onRefreshStatus?: () => void;
   isRefreshingStatus?: boolean;
   onOpenApply?: () => void;
   compact?: boolean;
+  ppePolicyConfigured?: boolean;
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const savedLabel =
@@ -164,8 +166,13 @@ export function SavedVsAppliedBanner({
 
   switch (state.kind) {
     case 'applied':
-      workerTone = 'border-emerald-200 bg-emerald-50 text-emerald-900';
-      workerText = t('cameraPpe.syncApplied', { reported: state.reportedRevision });
+      if (!ppePolicyConfigured) {
+        workerTone = 'border-amber-200 bg-amber-50/90 text-amber-950';
+        workerText = t('cameraPpe.syncAppliedMissingPpe', { reported: state.reportedRevision });
+      } else {
+        workerTone = 'border-emerald-200 bg-emerald-50 text-emerald-900';
+        workerText = t('cameraPpe.syncApplied', { reported: state.reportedRevision });
+      }
       break;
     case 'not-yet-applied':
       workerTone = 'border-amber-200 bg-amber-50 text-amber-900';
@@ -212,6 +219,7 @@ export function SavedVsAppliedBanner({
       <div
         data-testid="camera-ppe-sync-status"
         data-sync-state={state.kind}
+        data-ppe-policy-state={ppePolicyConfigured ? 'configured' : 'missing'}
         className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium ${workerTone}`}
       >
         <span className="min-w-0 break-words [overflow-wrap:anywhere]">{workerText}</span>
@@ -224,6 +232,7 @@ export function SavedVsAppliedBanner({
     <div
       data-testid="camera-ppe-sync-status"
       data-sync-state={state.kind}
+      data-ppe-policy-state={ppePolicyConfigured ? 'configured' : 'missing'}
       className="rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 space-y-2"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -569,9 +578,11 @@ export function EffectivePpePreviewBox({
 export function CameraDefaultImpactCard({
   items,
   draftCameraPolicy,
+  showEffectiveBadges = true,
 }: {
   items: readonly RegionPolicyItemView[];
   draftCameraPolicy: CameraPpePolicy | null;
+  showEffectiveBadges?: boolean;
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const zoneNameCounts = buildZoneNameCounts(items);
@@ -624,7 +635,7 @@ export function CameraDefaultImpactCard({
           })}
         </p>
       )}
-      {draftCameraPolicy && (
+      {draftCameraPolicy && showEffectiveBadges && (
         <div className="space-y-1 border-t border-slate-200 pt-2">
           <p className="text-sm font-medium text-slate-700">
             {t('cameraPpe.impactPreviewEffective')}

@@ -286,3 +286,21 @@ it('keeps the shared option menu inside its owning native Safety dialog', async 
   expect(new FormData(screen.getByRole('form') as HTMLFormElement).get('assignedTo')).toBe('rep');
   expect(dialog.hasAttribute('open')).toBe(true);
 });
+
+it('shows distinct site suffixes in the open menu and selects the intended site', async () => {
+  const first = 'Nhà máy Nhiệt điện Quảng Trạch I — Phân khu Lò hơi số 01';
+  const second = 'Nhà máy Nhiệt điện Quảng Trạch I — Phân khu Trạm Biến Áp';
+  const change = vi.fn();
+  render(
+    <SmartNativeSelect defaultValue="one" onChange={(event) => change(event.target.value)}>
+      <option value="one">{first}</option>
+      <option value="two">{second}</option>
+    </SmartNativeSelect>,
+  );
+  const user = userEvent.setup();
+  await user.click(selectValue(first));
+  const option = screen.getByRole('option', { name: second });
+  expect(option.querySelector('.truncate')).toBeNull();
+  await user.click(option);
+  expect(change).toHaveBeenCalledExactlyOnceWith('two');
+});

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Link, useInRouterContext } from 'react-router-dom';
+import { SafeAppLink } from './SafeAppLink';
 import { ApiError } from '@smartsite/api-client';
 import type { AccessSetupResponse } from '@smartsite/contracts';
 import { useManagementClient } from '../../../features/auth/auth-session';
@@ -30,24 +30,6 @@ export interface WorkerFaceZoneStatusCardProps {
   canReadFaceProfile: boolean;
   setupData?: AccessSetupResponse;
   selectedZoneName?: string;
-}
-
-function SafeAppLink({ to, label }: { to: string; label: string }) {
-  const inRouter = useInRouterContext();
-  const className =
-    'inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F66B17]';
-  if (inRouter) {
-    return (
-      <Link to={to} className={className}>
-        {label}
-      </Link>
-    );
-  }
-  return (
-    <a href={to} className={className}>
-      {label}
-    </a>
-  );
 }
 
 function faceBadgeLabel(

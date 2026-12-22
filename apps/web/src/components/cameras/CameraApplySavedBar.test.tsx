@@ -920,4 +920,75 @@ describe('CameraApplySavedBar duplicate-apply prevention and recovery guidance',
     expect(await screen.findByTestId('camera-recheck-ai-host')).toBeTruthy();
     expect(screen.getByTestId('camera-host-recovery-hint')).toBeTruthy();
   });
+
+  it('suppresses duplicate view-recovery banner when suppressNavDuplicates is true while preserving it when false', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const statusContext = {
+      setupKey: ['dedup-nav-view-recovery'],
+      token: 'test-token',
+      siteId: SITE_ID,
+      enabled: true,
+      onUnauthorized: vi.fn(),
+      client: {
+        getCameraApplicationStatus: async () =>
+          makeStatus({
+            applicationState: 'UNCONFIRMED',
+            reportedRevision: null,
+            lastReceiptAt: null,
+            viewValidity: 'NEEDS_REVALIDATION',
+            reasonCode: 'VIEW_UNAVAILABLE',
+          }),
+      },
+    };
+    const camera = { id: CAM_ID, siteId: SITE_ID, name: 'North Gate', configurationVersion: 5 };
+    const client: CameraSourceClient = {
+      hosts: async () => [makeHost('edge-1', 5)],
+      probe: vi.fn(),
+      resume: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <CameraApplySavedBar
+          apiUrl={API_URL}
+          token="test-token"
+          siteId={SITE_ID}
+          camera={camera}
+          setupKey={['dedup-nav-view-recovery']}
+          canWrite
+          alwaysShowWhenSupported
+          suppressNavDuplicates
+          onOpenRegions={vi.fn()}
+          onUnauthorized={vi.fn()}
+          client={client}
+          statusContext={statusContext}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('camera-apply-view-recovery-guidance')).toBeNull();
+    });
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CameraApplySavedBar
+          apiUrl={API_URL}
+          token="test-token"
+          siteId={SITE_ID}
+          camera={camera}
+          setupKey={['dedup-nav-view-recovery']}
+          canWrite
+          alwaysShowWhenSupported
+          suppressNavDuplicates={false}
+          onOpenRegions={vi.fn()}
+          onUnauthorized={vi.fn()}
+          client={client}
+          statusContext={statusContext}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByTestId('camera-apply-view-recovery-guidance')).toBeTruthy();
+  });
 });

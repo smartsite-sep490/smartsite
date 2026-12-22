@@ -48,7 +48,7 @@ export function CameraSetupWorkflow({
             <button
               type="button"
               data-tour-anchor="camera-setup-zone-draw"
-              className="inline-flex min-h-8 items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer"
+              className="inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer"
               onClick={(event) => open('zones', undefined, event.currentTarget)}
             >
               {t(canWriteZones ? 'cameraSetup.zones' : 'cameraSetup.viewZones')}
@@ -58,7 +58,7 @@ export function CameraSetupWorkflow({
             <button
               type="button"
               data-tour-anchor="camera-setup-source"
-              className="inline-flex min-h-8 items-center justify-center rounded-lg bg-[#0F172A] px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer"
+              className="inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg bg-[#0F172A] px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer"
               onClick={(event) => open('register', undefined, event.currentTarget)}
             >
               {t('cameraSetup.register')}

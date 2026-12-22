@@ -184,19 +184,13 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
     expect(sourceRail).toBeTruthy();
     expect(detailPane).toBeTruthy();
 
-    // Technical Source IDs live inside closed <details> so human camera names lead
+    // Technical Source ID lives once inside the selected camera's closed Diagnostics <details>
+    // (never duplicated as separate disclosures on every camera rail row).
     const selectedSourceId = screen.getByTestId('selected-camera-source-id');
     const selectedDetails = selectedSourceId.closest('details');
     expect(selectedDetails).not.toBeNull();
     expect(selectedDetails?.open).toBe(false);
-
-    const rowSourceIds = screen.getAllByTestId('camera-row-source-id');
-    expect(rowSourceIds.length).toBe(2);
-    for (const rowSource of rowSourceIds) {
-      const rowDetails = rowSource.closest('details');
-      expect(rowDetails).not.toBeNull();
-      expect(rowDetails?.open).toBe(false);
-    }
+    expect(screen.queryByTestId('camera-row-source-id')).toBeNull();
 
     // Clicking Edit observation regions opens the reference/polygon workspace INLINE inside the primary stage (not a modal dialog)
     fireEvent.click(
@@ -804,7 +798,10 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
     // 1) Attempting to switch to CAM-01 is guarded and Keep editing preserves the draft
     const sourceRail = screen.getByTestId('camera-setup-source-rail');
     fireEvent.click(within(sourceRail).getByRole('button', { name: 'Select CAM-01' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    const keepEditingBtn = await screen.findByRole('button', { name: 'Keep editing' });
+    expect(keepEditingBtn.closest('div')?.parentElement?.className).toContain('scroll-mt-20');
+    expect(keepEditingBtn.className).toContain('scroll-mt-28');
+    fireEvent.click(keepEditingBtn);
     expect(screen.getByTestId('camera-setup-disabled-stage')).toBeTruthy();
     expect(
       (
@@ -1093,5 +1090,35 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
     })) as HTMLInputElement;
     expect(siteBVest.checked).toBe(true);
     expect(within(siteBPpePanel).queryByTestId('camera-ppe-unsaved-draft')).toBeNull();
+  });
+
+  it('avoids unsolicited scrollIntoView clipping under the sticky header on region stage open and hides duplicate visible Site heading text while preserving screen-reader context', async () => {
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoViewSpy = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoViewSpy;
+    try {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[`/camera-setup?siteId=${SITE_ID}`]}>
+            <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      const siteHeading = await screen.findByTestId('camera-setup-site-heading');
+      // Full site scope remains accessible to screen readers, while visually concise next to the Site selector
+      expect(siteHeading.textContent).toContain('SITE-A');
+      const srSiteScope = siteHeading.querySelector('.sr-only');
+      expect(srSiteScope?.textContent).toContain('SITE-A');
+
+      // Opening Monitoring areas cleanly (no discard prompt) must NOT jump-scroll the Site bar under the sticky header
+      fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
+      const regionStage = await screen.findByTestId('camera-setup-inline-region-stage');
+      expect(regionStage.className).toContain('scroll-mt-20');
+      expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+    }
   });
 });

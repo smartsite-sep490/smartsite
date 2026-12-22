@@ -24,6 +24,8 @@ export const ZONE_MONITOR_EN = {
   'zoneMonitor.region.option': '{{zone}} · {{policy}} · Region #{{ordinal}} (v{{version}})',
   'zoneMonitor.region.optionInactive':
     '{{zone}} · {{policy}} · Region #{{ordinal}} (v{{version}} · Inactive)',
+  'zoneMonitor.region.loadFailed': 'Camera regions could not be loaded.',
+  'zoneMonitor.siteZones.loadFailed': 'Site zones could not be loaded.',
   'zoneMonitor.region.noneConfigured': 'No regions configured on this camera',
   'zoneMonitor.status.savedConfig': 'Saved config v{{version}}',
   'zoneMonitor.status.aiPaused': 'AI paused',
@@ -98,6 +100,8 @@ export const ZONE_MONITOR_VI: Record<ZoneMonitorKey, string> = {
   'zoneMonitor.region.option': '{{zone}} · {{policy}} · Vùng #{{ordinal}} (v{{version}})',
   'zoneMonitor.region.optionInactive':
     '{{zone}} · {{policy}} · Vùng #{{ordinal}} (v{{version}} · Đang tắt)',
+  'zoneMonitor.region.loadFailed': 'Không tải được vùng quan sát của camera.',
+  'zoneMonitor.siteZones.loadFailed': 'Không tải được danh sách khu vực của công trường.',
   'zoneMonitor.region.noneConfigured': 'Chưa cấu hình vùng nào trên camera này',
   'zoneMonitor.status.savedConfig': 'Cấu hình đã lưu v{{version}}',
   'zoneMonitor.status.aiPaused': 'AI đang tạm dừng',

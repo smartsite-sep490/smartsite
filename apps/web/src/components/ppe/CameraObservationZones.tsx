@@ -18,6 +18,7 @@ export interface CameraObservationZonesProps {
   isSelected: boolean;
   zonesState: CameraObservationZonesState;
   showCameraAndSiteRows?: boolean;
+  retryButtonRef?: React.Ref<HTMLButtonElement>;
   maxInlineZones?: number;
 }
 
@@ -58,6 +59,7 @@ export function CameraObservationZones({
   isSelected,
   zonesState,
   showCameraAndSiteRows = true,
+  retryButtonRef,
   maxInlineZones,
 }: CameraObservationZonesProps) {
   registerCameraObservationZonesCatalog();
@@ -169,12 +171,13 @@ export function CameraObservationZones({
               zonesState.errorStatus !== 403 &&
               zonesState.errorStatus !== 429 && (
                 <button
+                  ref={retryButtonRef}
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     zonesState.retryBase();
                   }}
-                  className="pointer-events-auto inline-flex min-h-8 max-w-full items-center rounded-lg bg-white/15 hover:bg-white/25 px-2.5 py-1 text-xs font-semibold text-white whitespace-normal break-words transition-colors cursor-pointer"
+                  className="pointer-events-auto inline-flex min-h-11 sm:min-h-9 max-w-full items-center rounded-lg bg-white/15 hover:bg-white/25 px-2.5 py-1 text-xs font-semibold text-white whitespace-normal break-words transition-colors cursor-pointer"
                 >
                   {t('ppe.wall.context.retryZones')}
                 </button>
