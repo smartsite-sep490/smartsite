@@ -396,6 +396,70 @@ describe('useScopedCameraMedia', () => {
     expect(result.current.image).toBeNull();
   });
 
+  it.each([false, true])(
+    'preserves fresh same-session work when only the displayed frame expires (queued: %s)',
+    async (queued) => {
+      let push!: (frame: CameraMediaFrame) => void;
+      let release!: () => void;
+      let decodes = 0;
+      class DelayedImage {
+        src = '';
+        naturalWidth = 640;
+        naturalHeight = 480;
+        async decode() {
+          if (++decodes === 2)
+            await new Promise<void>((done) => {
+              release = done;
+            });
+        }
+      }
+      globalThis.Image = DelayedImage as unknown as typeof Image;
+      vi.spyOn(mockClient, 'streamCameraVideo').mockImplementation(
+        async (_token, _siteId, _cameraId, onFrame) => {
+          push = onFrame;
+          return new Promise(() => {});
+        },
+      );
+      const { result } = renderHook(() =>
+        useScopedCameraMedia({
+          client: mockClient,
+          token: 'token-abc',
+          sessionScope: 'scope-1',
+          siteId: siteA,
+          cameraId: cameraA,
+          cameraExternalId: 'CAM-01',
+          isLive: true,
+          enabled: true,
+        }),
+      );
+      await act(async () => {
+        push(createFakeMediaFrame({ capturedAt: new Date(Date.now() - 1900).toISOString() }));
+      });
+      expect(result.current.status).toBe('LIVE');
+      act(() => {
+        push(
+          createFakeMediaFrame({
+            sequenceNumber: '2',
+            capturedAt: new Date(Date.now() - (queued ? 1850 : 0)).toISOString(),
+          }),
+        );
+        if (queued) push(createFakeMediaFrame({ sequenceNumber: '3' }));
+        vi.advanceTimersByTime(200);
+      });
+      expect(result.current.status).toBe('STALLED');
+      expect(result.current.image).toBeNull();
+      await act(async () => {
+        release();
+      });
+      expect(result.current.frame?.sequenceNumber).toBe(queued ? '3' : '2');
+      expect(result.current.status).toBe('LIVE');
+      act(() => {
+        vi.advanceTimersByTime(1800);
+      });
+      expect(result.current.image).toBeNull();
+    },
+  );
+
   it('single decode job + only newest pending frame: drops older queued frame', async () => {
     let resolveFirstDecode: () => void = () => {};
     let decodeCallCount = 0;
@@ -636,7 +700,7 @@ describe('useScopedCameraMedia', () => {
     );
     const replacement = new SmartSiteManagementClient('http://localhost:3000');
     vi.spyOn(replacement, 'streamCameraVideo').mockImplementation(() => new Promise(() => {}));
-    const renderedImages: (HTMLImageElement | null)[] = [];
+    const renderedImages: ReturnType<typeof useScopedCameraMedia>['image'][] = [];
     const { result, rerender } = renderHook(
       ({ client }) => {
         const media = useScopedCameraMedia({

@@ -8,10 +8,15 @@ import { deriveZonePpeCapabilities, getOpaqueTokenNonce } from '../ppe/zone-ppe-
 import { buildCameraSetupTourSteps } from '../safety/safetyTaskTourModel';
 import { publishUpdatedSetupCamera, refreshCameraSetupCaches } from './camera-setup-cache';
 import { buildCameraSelectionSearch } from './camera-navigation';
+import { sanitizeSafetyQueryId } from '../safety-episodes/safetyUrlParams';
 import type { CameraSetupOpenHandler, CameraSetupOpenKind } from './CameraSetupWorkflow';
 import { setupErrorStatus, useSetupCatalog } from './useSetupCatalog';
 
-export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) {
+export function useCameraSetupWorkspace(
+  apiUrl: string,
+  session: SharedSession,
+  options?: { hasRegionDraft?: boolean; ppeDraftSiteId?: string | null },
+) {
   const client = useManagementClient(apiUrl);
   const cache = useQueryClient();
   const [params, setParams] = useSearchParams();
@@ -19,6 +24,8 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
     kind: CameraSetupOpenKind;
     siteId: string;
     cameraId?: string;
+    createdZoneId?: string;
+    awaitingCameraParam?: boolean;
   } | null>(null);
   const [selectedRegionCamera, setSelectedRegionCamera] = useState<{
     siteId: string;
@@ -39,6 +46,11 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
     };
   }, []);
 
+  const preserveDraftSiteId =
+    (dialog?.kind === 'register' ? dialog.siteId : null) ??
+    (options?.hasRegionDraft && dialog?.kind === 'regions' ? dialog.siteId : null) ??
+    options?.ppeDraftSiteId ??
+    null;
   const credentialId = getOpaqueTokenNonce(cache, session.accessToken);
   const key = [
     'camera-setup',
@@ -52,16 +64,30 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
   const siteCatalog = useSetupCatalog<SiteResponse>([...key, 'sites'], !revoked, (offset, signal) =>
     client.listSites(session.accessToken, { offset, limit: 20 }, { signal }),
   );
+  const isAllowedSite = (row: SiteResponse) =>
+    session.user.roleAssignments.some(
+      (r) => r.siteId === row.id && ['SITE_MANAGER', 'SAFETY_OFFICER'].includes(r.role),
+    );
   const sites = {
     ...siteCatalog,
-    rows: siteCatalog.rows.filter((site) =>
-      session.user.roleAssignments.some(
-        (r) => r.siteId === site.id && ['SITE_MANAGER', 'SAFETY_OFFICER'].includes(r.role),
-      ),
-    ),
+    rows: siteCatalog.rows.filter(isAllowedSite),
+    retainedRows: siteCatalog.retainedRows.filter(isAllowedSite),
   };
   const requestedSite = params.get('siteId');
-  const site = requestedSite ? sites.rows.find((row) => row.id === requestedSite) : sites.rows[0];
+  const normalSite = requestedSite
+    ? sites.rows.find((row) => row.id === requestedSite)
+    : sites.rows[0];
+  const isTransientSiteBaseError =
+    sites.baseError && sites.status !== 401 && sites.status !== 403 && sites.status !== 404;
+  const preservedDraftSite =
+    !normalSite &&
+    preserveDraftSiteId &&
+    isTransientSiteBaseError &&
+    (!requestedSite || requestedSite === preserveDraftSiteId)
+      ? sites.retainedRows.find((row) => row.id === preserveDraftSiteId)
+      : undefined;
+  const preserveSiteForDraft = Boolean(preservedDraftSite);
+  const site = normalSite ?? preservedDraftSite;
   useEffect(() => {
     const requestedAllowed = session.user.roleAssignments.some(
       (r) => r.siteId === requestedSite && ['SITE_MANAGER', 'SAFETY_OFFICER'].includes(r.role),
@@ -92,7 +118,20 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
     (offset, signal) =>
       client.listCameras(session.accessToken, site!.id, { offset, limit: 20 }, { signal }),
   );
-  const loadedRows = cameras.rows.filter((row) => row.siteId === site?.id);
+  const retainedSiteCameraRows = site
+    ? cameras.retainedRows.filter((row) => row.siteId === site.id)
+    : [];
+  const isTransientCameraBaseError =
+    cameras.baseError && cameras.status !== 401 && cameras.status !== 403 && cameras.status !== 404;
+  const preserveCamerasForDraft = Boolean(
+    site &&
+    preserveDraftSiteId === site.id &&
+    isTransientCameraBaseError &&
+    retainedSiteCameraRows.length > 0,
+  );
+  const loadedRows = preserveCamerasForDraft
+    ? retainedSiteCameraRows
+    : cameras.rows.filter((row) => row.siteId === site?.id);
   const pendingCreatedCamera =
     site &&
     !revoked &&
@@ -104,7 +143,10 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
       ? recentCreatedCamera
       : null;
   const rows = pendingCreatedCamera ? [pendingCreatedCamera, ...loadedRows] : loadedRows;
-  const canManageCameras = capabilities.canManageRegions && !cameras.baseError;
+  const canManageCameras =
+    capabilities.canManageRegions &&
+    (!sites.baseError || preserveSiteForDraft) &&
+    (!cameras.baseError || preserveCamerasForDraft);
   const canAccessTourZones = canManageCameras || capabilities.canManageZones || canReadZones;
   const hasTourCameraContext = Boolean(
     site && canReadCameras && !cameras.baseError && rows.some((row) => row.type === 'ZONE'),
@@ -228,21 +270,37 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
         role.siteId === site?.id,
     );
 
+  const isDialogCameraMatched =
+    !dialog?.cameraId ||
+    dialog.cameraId === requestedCameraId ||
+    (Boolean(dialog.awaitingCameraParam) && requestedCameraId === null);
   const activeDialog =
     dialog &&
     !revoked &&
     site?.id === dialog?.siteId &&
     (dialog.kind === 'register'
-      ? canManageCameras
+      ? capabilities.canManageRegions &&
+        (!sites.baseError || preserveSiteForDraft) &&
+        (!cameras.baseError || isTransientCameraBaseError)
       : dialog.kind === 'manage'
-        ? Boolean(selectedCamera && canManageCameras)
+        ? Boolean(selectedCamera && canManageCameras && !cameras.baseError && !sites.baseError)
         : dialog.kind === 'regions'
-          ? canManageCameras
-          : canReadZones || capabilities.canManageZones)
+          ? canManageCameras &&
+            isDialogCameraMatched &&
+            (!dialog.cameraId || !selectedCamera || selectedCamera.status === 'ACTIVE')
+          : !sites.baseError && (canReadZones || capabilities.canManageZones))
       ? dialog
       : null;
 
-  if (dialog && !activeDialog) setDialog(null);
+  if (dialog && !activeDialog) {
+    setDialog(null);
+  } else if (
+    dialog?.awaitingCameraParam &&
+    dialog.cameraId &&
+    requestedCameraId === dialog.cameraId
+  ) {
+    setDialog({ ...dialog, awaitingCameraParam: false });
+  }
   if (!revoked && (sites.status === 401 || cameras.status === 401 || selectedCameraStatus === 401))
     setRevoked(true);
 
@@ -268,15 +326,36 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
     }
   };
 
-  const syncCameraSelection = (cameraId?: string, stripActionParams = false) => {
+  const syncCameraSelection = (
+    cameraId?: string,
+    stripActionParams = false,
+    action?: 'ppe' | 'regions',
+  ) => {
     if (!site) {
       return;
     }
     const nextParams = buildCameraSelectionSearch(
       params.toString(),
       { siteId: site.id, cameraId },
-      stripActionParams ? ['action', 'regionId'] : [],
+      stripActionParams ? ['action', 'regionId', 'zoneId'] : [],
     );
+    if (action) nextParams.set('action', action);
+    if (nextParams.toString() !== params.toString()) {
+      setParams(nextParams, { replace: true });
+    }
+  };
+
+  const syncActiveRegionZoneParam = (zoneId: string) => {
+    if (!site || !canManageCameras || params.get('action') !== 'regions') {
+      return;
+    }
+    const safeZoneId = sanitizeSafetyQueryId(zoneId);
+    const nextParams = new URLSearchParams(params.toString());
+    if (safeZoneId) {
+      nextParams.set('zoneId', safeZoneId);
+    } else {
+      nextParams.delete('zoneId');
+    }
     if (nextParams.toString() !== params.toString()) {
       setParams(nextParams, { replace: true });
     }
@@ -291,18 +370,26 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
       return;
     }
     setSelectedRegionCamera({ siteId: site.id, cameraId });
-    const nextParams = new URLSearchParams(params);
-    nextParams.set('siteId', site.id);
-    nextParams.set('cameraId', cameraId);
-    setParams(nextParams, { replace: true });
+    // Keep the inline picker and the route scoped to the same camera on Back/Forward.
+    setDialog((current) =>
+      current?.kind === 'regions' && current.siteId === site.id && current.cameraId !== cameraId
+        ? { ...current, cameraId }
+        : current,
+    );
+    syncCameraSelection(
+      cameraId,
+      cameraId !== requestedCameraId || params.get('action') !== 'regions',
+      'regions',
+    );
   };
 
   const open: CameraSetupOpenHandler = (kind, cameraId, trigger) => {
     if (!site) return;
+    const targetCamera = cameraId ? rows.find((row) => row.id === cameraId) : undefined;
     if (
-      (kind === 'regions' || kind === 'manage') &&
-      cameraId &&
-      rows.some((row) => row.id === cameraId && row.type === 'GATE')
+      targetCamera &&
+      ((kind === 'regions' && (targetCamera.type === 'GATE' || targetCamera.status !== 'ACTIVE')) ||
+        (kind === 'manage' && targetCamera.type === 'GATE'))
     ) {
       return;
     }
@@ -312,9 +399,39 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
     if (trigger?.isConnected && !trigger.disabled && document.activeElement !== trigger) {
       trigger.focus();
     }
-    setDialog({ kind, siteId: site.id, cameraId });
+    setDialog({
+      kind,
+      siteId: site.id,
+      cameraId,
+      awaitingCameraParam:
+        kind === 'regions' && Boolean(cameraId) && cameraId !== requestedCameraId,
+    });
   };
 
+  const continueToCreatedZone = (cameraId: string, zoneId: string) => {
+    const id = sanitizeSafetyQueryId(zoneId);
+    if (
+      !site ||
+      !id ||
+      !canManageCameras ||
+      !rows.some((row) => row.id === cameraId && row.type === 'ZONE' && row.status === 'ACTIVE')
+    )
+      return;
+    const next = buildCameraSelectionSearch(params.toString(), { siteId: site.id, cameraId }, [
+      'regionId',
+    ]);
+    next.set('action', 'regions');
+    next.set('zoneId', id);
+    setSelectedRegionCamera({ siteId: site.id, cameraId });
+    setDialog({
+      createdZoneId: id,
+      kind: 'regions',
+      siteId: site.id,
+      cameraId,
+      awaitingCameraParam: cameraId !== requestedCameraId,
+    });
+    setParams(next, { replace: true });
+  };
   const close = () => setDialog(null);
 
   const selectSite = (nextSiteId: string) => {
@@ -401,6 +518,8 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
     canReadZones,
     canReadCameras,
     canManageCameras,
+    preserveSiteForDraft,
+    preserveCamerasForDraft,
     canAccessTourZones,
     canOpenMonitoring,
     setupTourSteps,
@@ -421,6 +540,8 @@ export function useCameraSetupWorkspace(apiUrl: string, session: SharedSession) 
     publishCameraUpdate,
     syncCameraSelection,
     syncActiveRegionCameraParam,
+    syncActiveRegionZoneParam,
+    continueToCreatedZone,
     handleStatusUnauthorized,
   };
 }

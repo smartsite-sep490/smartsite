@@ -1,3 +1,4 @@
+import { decodeMediaImage, releaseMediaImage, type CameraMediaImage } from './cameraMediaImage';
 import type {
   CameraMediaFrame,
   CameraOverlayMetadataFrame,
@@ -5,6 +6,7 @@ import type {
 } from '@smartsite/contracts/camera-preview';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, SmartSiteManagementClient } from '@smartsite/api-client';
+import { useAuth } from '../../features/auth/auth-session';
 import { parseNonNegativeSequence } from './liveOverlayAlignment';
 import {
   findNewestExactMatchedPresentation,
@@ -22,6 +24,10 @@ const MAX_RETAINED_OVERLAY_CANDIDATES = 4;
 const EMPTY_OVERLAY_CANDIDATES: readonly CameraOverlayMetadataFrame[] = [];
 const MISSING_RETRY_AFTER_429_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000] as const;
 const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
+// Allow the 5s WebSocket handshake to report authorization/rate-limit failures.
+const LIVE_RECONNECT_DEADLINE_MS = 6000;
+const TRANSPORT_RECOVERY_WINDOW_MS = 10_000;
+const STALLED_FRAME_GRACE_MS = 4000;
 const STARTUP_WARMUP_503_DELAY_MS = 1500;
 const STARTUP_WARMUP_MAX_503_ATTEMPTS = 4;
 
@@ -55,7 +61,7 @@ export interface UseScopedCameraMediaOptions {
 }
 
 export interface UseScopedCameraMediaResult {
-  image: HTMLImageElement | null;
+  image: CameraMediaImage | null;
   frame: CameraMediaFrame | null;
   overlayMetadata: CameraPresentationOverlay | null;
   trackedOverlayMetadata?: CameraPresentationOverlay | null;
@@ -71,16 +77,170 @@ export interface UseScopedCameraMediaResult {
   retry: () => void;
 }
 
-async function decodeMediaImage(frame: CameraMediaFrame): Promise<HTMLImageElement> {
-  const image = new Image();
-  image.src = frame.imageDataUrl;
-  await image.decode();
-  if (image.naturalWidth !== frame.width || image.naturalHeight !== frame.height) {
-    throw new Error(
-      `Decoded media image dimensions (${image.naturalWidth}x${image.naturalHeight}) do not match metadata (${frame.width}x${frame.height})`,
-    );
-  }
-  return image;
+type ViewerFrontier = { sessionId: string; sequence: bigint };
+
+function repeatsViewerFrame(frame: CameraMediaFrame, frontier: ViewerFrontier | null) {
+  return (
+    frontier?.sessionId === frame.sessionId && BigInt(frame.sequenceNumber) <= frontier.sequence
+  );
+}
+
+// Pre-decode the first newly authorised frame and at most one backup. Adopt the same socket
+// at commit so rotation neither reuses old pixels nor opens a third viewer.
+function prepareViewer(
+  client: SmartSiteManagementClient,
+  token: string,
+  site: string,
+  camera: string,
+  external: string,
+  frontier: ViewerFrontier | null,
+) {
+  const controller = new AbortController();
+  let ready!: () => void;
+  const prepared = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  let seed: CameraMediaFrame | undefined;
+  // Keep one compressed successor while the first decode races the auth deadline.
+  let latest: CameraMediaFrame | undefined;
+  let latestMetadata: CameraOverlayV2Frame | undefined;
+  let image: CameraMediaImage | undefined;
+  let metadata: CameraOverlayV2Frame | undefined;
+  let sink: ((frame: CameraMediaFrame) => void) | undefined;
+  let overlaySink: ((packet: CameraOverlayV2Frame) => void) | undefined;
+  let ended = false;
+  let backupScheduled = false;
+  const decodeCandidate = async (candidate: CameraMediaFrame) => {
+    let decoded: CameraMediaImage;
+    try {
+      decoded = await decodeMediaImage(candidate);
+    } catch {
+      // The normal stream path still handles decode failures at adoption.
+      // Do not cut short a pending backup or the existing auth deadline.
+      return;
+    }
+    if (
+      sink ||
+      ended ||
+      controller.signal.aborted ||
+      image ||
+      (candidate !== seed && candidate !== latest)
+    ) {
+      releaseMediaImage(decoded);
+      return;
+    }
+    if (candidate === latest) {
+      seed = candidate;
+      metadata = latestMetadata;
+      latest = undefined;
+      latestMetadata = undefined;
+    }
+    image = decoded;
+    ready();
+  };
+  const done = client.streamCameraVideo(
+    token,
+    site,
+    camera,
+    (frame) => {
+      if (sink) {
+        sink(frame);
+        return;
+      }
+      if (frame.cameraExternalId !== external || repeatsViewerFrame(frame, frontier)) return;
+      if (seed) {
+        const previous = latest ?? seed;
+        if (
+          frame.sessionId === previous.sessionId &&
+          BigInt(frame.sequenceNumber) <= BigInt(previous.sequenceNumber)
+        )
+          return;
+        latest = frame;
+        latestMetadata = undefined;
+        // Coalesce replay bursts before spending our one extra decode. The
+        // regular live loop remains serial after the handover.
+        if (!backupScheduled && !image) {
+          backupScheduled = true;
+          queueMicrotask(() => {
+            if (latest && !sink && !ended && !controller.signal.aborted && !image)
+              void decodeCandidate(latest);
+          });
+        }
+        return;
+      }
+      seed = frame;
+      void decodeCandidate(frame);
+    },
+    {
+      signal: controller.signal,
+      expectedCameraExternalId: external,
+      transport: 'websocket',
+      overlayMetadataVersion: 2,
+      onOverlayV2Metadata(packet) {
+        if (overlaySink) overlaySink(packet);
+        else if (
+          latest &&
+          packet.sessionId === latest.sessionId &&
+          packet.sequenceNumber === latest.sequenceNumber
+        )
+          latestMetadata = packet;
+        else if (
+          seed &&
+          packet.sessionId === seed.sessionId &&
+          packet.sequenceNumber === seed.sequenceNumber
+        )
+          metadata = packet;
+      },
+    },
+  );
+  const discardSeed = () => {
+    releaseMediaImage(image);
+    image = undefined;
+    seed = undefined;
+    metadata = undefined;
+    latest = undefined;
+    latestMetadata = undefined;
+  };
+  const finish = () => {
+    ended = true;
+    discardSeed();
+    ready();
+  };
+  void done.then(finish, finish);
+  const close = () => {
+    controller.abort();
+    discardSeed();
+    ready();
+  };
+  return {
+    token,
+    prepared,
+    close,
+    adopt(
+      signal: AbortSignal,
+      frame: (f: CameraMediaFrame, img?: CameraMediaImage) => void,
+      overlay: (p: CameraOverlayV2Frame) => void,
+    ) {
+      signal.addEventListener('abort', close, { once: true });
+      sink = frame;
+      overlaySink = overlay;
+      if (seed && !ended && !controller.signal.aborted) {
+        // Never block the new stream by decoding the same stalled seed twice.
+        if (!latest || (image && latest.sessionId === seed.sessionId)) {
+          const preparedImage = image;
+          image = undefined;
+          frame(seed, preparedImage);
+          if (metadata) overlay(metadata);
+        }
+        if (latest) {
+          frame(latest);
+          if (latestMetadata) overlay(latestMetadata);
+        }
+      }
+      discardSeed();
+      return done.finally(() => signal.removeEventListener('abort', close));
+    },
+  };
 }
 
 /**
@@ -158,6 +318,7 @@ export function useScopedCameraMedia({
     scope: typeof accessScope;
     halted: boolean;
     hasCommittedValidFrame: boolean;
+    nextTransportRecoveryAt: number;
     retryAt: number;
     strictRetryAt: number;
     last503At: number;
@@ -220,7 +381,7 @@ export function useScopedCameraMedia({
 
   const [committedState, setCommittedState] = useState<{
     scopeKey: typeof currentScopeKey;
-    image: HTMLImageElement | null;
+    image: CameraMediaImage | null;
     frame: CameraMediaFrame | null;
     overlayMetadata: CameraPresentationOverlay | null;
     trackedOverlayMetadata?: CameraPresentationOverlay | null;
@@ -242,6 +403,31 @@ export function useScopedCameraMedia({
     error: null,
     errorStatus: null,
   });
+
+  // Release only after React has painted the replacement. Raw, exact and
+  // tracked presentations may hold different frames across a token handover.
+  const [bitmaps] = useState(() => new Set<ImageBitmap>());
+  const frameRing = useRef<readonly DecodedRawFrameEntry[]>([]);
+  useLayoutEffect(() => {
+    for (const bitmap of bitmaps) {
+      if (
+        bitmap !== committedState.image &&
+        bitmap !== committedState.matchedPresentation?.image &&
+        bitmap !== committedState.trackedPresentation?.image &&
+        !frameRing.current.some((entry) => entry.image === bitmap)
+      ) {
+        bitmaps.delete(bitmap);
+        bitmap.close();
+      }
+    }
+  }, [bitmaps, committedState]);
+  useLayoutEffect(
+    () => () => {
+      for (const bitmap of bitmaps) bitmap.close();
+      bitmaps.clear();
+    },
+    [bitmaps],
+  );
 
   const [retryTrigger, setRetryTrigger] = useState<number>(0);
 
@@ -271,7 +457,81 @@ export function useScopedCameraMedia({
     setRetryTrigger((c) => c + 1);
   }, [isScopeReady, accessScope, committedState, currentScopeKey]);
 
+  const { manager, epoch } = useAuth();
+  const viewerSocket = useRef<AbortController | null>(null);
+  const warm = useRef<ReturnType<typeof prepareViewer> | null>(null);
+  // Only the position survives token renewal. Reauthenticate and decode all pixels anew.
+  const viewerFrontier = useRef<ViewerFrontier | null>(null);
+  // Cancel speculative work on any scope change except the token itself.
+  useLayoutEffect(
+    () => () => {
+      warm.current?.close();
+      warm.current = null;
+      viewerFrontier.current = null;
+    },
+    [
+      manager,
+      epoch,
+      managementClient,
+      apiUrl,
+      sessionScope,
+      siteId,
+      cameraId,
+      cameraExternalId,
+      isLive,
+      enabled,
+      isDocumentVisible,
+      overlayMetadataVersion,
+    ],
+  );
+
   useEffect(() => {
+    if (
+      !manager ||
+      !token ||
+      !siteId ||
+      !cameraId ||
+      !cameraExternalId ||
+      overlayMetadataVersion !== 2 ||
+      committedState.status !== 'LIVE' ||
+      committedState.scopeKey !== currentScopeKey ||
+      manager.getSnapshot().epoch !== epoch ||
+      manager.getSnapshot().token !== token
+    )
+      return;
+    return manager.watchViewer(token, async (next, client) => {
+      if (document.hidden || controllerRef.current?.signal.aborted !== false) return;
+      warm.current?.close();
+      // Free this viewer's slot before opening the replacement. Keep the
+      // capture TTL and scope cleanup active until the credential commit.
+      viewerSocket.current?.abort();
+      const pending = prepareViewer(
+        client,
+        next,
+        siteId,
+        cameraId,
+        cameraExternalId,
+        viewerFrontier.current,
+      );
+      warm.current = pending;
+      await pending.prepared;
+    });
+  }, [
+    manager,
+    epoch,
+    token,
+    siteId,
+    cameraId,
+    cameraExternalId,
+    overlayMetadataVersion,
+    committedState.status,
+    committedState.scopeKey,
+    currentScopeKey,
+  ]);
+
+  // Begin reauthentication during the same commit that clears previous pixels.
+  // Never keep a previous credential's frame while the new socket authenticates.
+  useLayoutEffect(() => {
     const generation = generationRef;
     const streamGeneration = ++generation.current;
 
@@ -298,6 +558,7 @@ export function useScopedCameraMedia({
         scope: accessScope,
         halted: false,
         hasCommittedValidFrame: false,
+        nextTransportRecoveryAt: 0,
         retryAt: 0,
         strictRetryAt: 0,
         last503At: 0,
@@ -375,15 +636,17 @@ export function useScopedCameraMedia({
 
     const controller = new AbortController();
     controllerRef.current = controller;
-    let firstFrameTimer: ReturnType<typeof setTimeout> | undefined;
-    const clearFirstFrameDeadline = () => {
-      clearTimeout(firstFrameTimer);
-      firstFrameTimer = undefined;
+    let frameDeadline: ReturnType<typeof setTimeout> | undefined;
+    const clearFrameDeadline = () => {
+      clearTimeout(frameDeadline);
+      frameDeadline = undefined;
     };
-    const armFirstFrameDeadline = () => {
-      if (firstFrameTimer !== undefined) return;
-      firstFrameTimer = setTimeout(() => {
-        firstFrameTimer = undefined;
+    const armFrameDeadline = (
+      delay = policy.hasCommittedValidFrame ? LIVE_RECONNECT_DEADLINE_MS : 10000,
+    ) => {
+      if (frameDeadline !== undefined) return;
+      frameDeadline = setTimeout(() => {
+        frameDeadline = undefined;
         if (generationRef.current !== streamGeneration || controller.signal.aborted) return;
         const timeoutError = 'Camera connection did not supply a fresh video frame.';
         policy.error = timeoutError;
@@ -406,7 +669,10 @@ export function useScopedCameraMedia({
           error: timeoutError,
           errorStatus: null,
         });
-      }, 10000);
+        // Aborting suppresses both transport completion callbacks. A silent
+        // replacement must still recover, unlike a never-validated source.
+        if (policy.hasCommittedValidFrame && !policy.halted) scheduleReconnect(1000);
+      }, delay);
     };
 
     // Decoding state machine:
@@ -417,7 +683,7 @@ export function useScopedCameraMedia({
     let isDecoding = false;
     let pendingFrame: CameraMediaFrame | null = null;
     let pendingTrackedFrame: CameraMediaFrame | null = null;
-    let lastCommittedSeq = -1n;
+    let rawExpiresAt = 0;
     let committedSessionId: string | null = null;
     let inFlightDecodeGeneration = 0;
     let retainedOverlaySessionId: string | null = null;
@@ -450,6 +716,7 @@ export function useScopedCameraMedia({
 
     const clearMatchedState = () => {
       retainedRawFrames = [];
+      frameRing.current = retainedRawFrames;
       lastMatched = null;
       recoverySequenceFloor = null;
       if (matchedTtlTimerRef.current) {
@@ -556,7 +823,10 @@ export function useScopedCameraMedia({
       return next;
     };
 
-    const runDecodeLoop = async (initialFrame: CameraMediaFrame) => {
+    const runDecodeLoop = async (
+      initialFrame: CameraMediaFrame,
+      initialImage?: CameraMediaImage,
+    ) => {
       isDecoding = true;
       let nextToDecode: CameraMediaFrame | null = initialFrame;
 
@@ -571,9 +841,10 @@ export function useScopedCameraMedia({
 
           const thisDecodeGen = ++inFlightDecodeGeneration;
 
-          let decodedImg: HTMLImageElement;
+          let decodedImg: CameraMediaImage;
           try {
-            decodedImg = await decodeMediaImage(frameToProcess);
+            decodedImg = initialImage ?? (await decodeMediaImage(frameToProcess));
+            initialImage = undefined;
           } catch (decodeErr) {
             if (generationRef.current !== streamGeneration || controller.signal.aborted) {
               break;
@@ -584,7 +855,7 @@ export function useScopedCameraMedia({
                 : 'Failed to decode raw media frame image.';
             policy.error = decodeError;
             policy.errorStatus = null;
-            clearFirstFrameDeadline();
+            clearFrameDeadline();
             if (stallTimerRef.current) {
               clearTimeout(stallTimerRef.current);
               stallTimerRef.current = null;
@@ -612,30 +883,31 @@ export function useScopedCameraMedia({
 
           // 1. Scope / abort check after decode
           if (generationRef.current !== streamGeneration || controller.signal.aborted) {
+            releaseMediaImage(decodedImg);
             break;
           }
 
           // 2. In-flight TTL invalidation check
           if (thisDecodeGen !== inFlightDecodeGeneration) {
             // Invalidate in-flight decoding when TTL expired or superseded
+            releaseMediaImage(decodedImg);
             nextToDecode = takeNextPendingFrame();
             continue;
           }
 
           // 3. Monotonic sequence check AFTER decode (within same sessionId)
           const seq = BigInt(frameToProcess.sequenceNumber);
-          if (frameToProcess.sessionId === committedSessionId) {
-            if (seq <= lastCommittedSeq) {
-              // Older slow decode must NEVER overwrite newer frame!
-              nextToDecode = takeNextPendingFrame();
-              continue;
-            }
+          if (repeatsViewerFrame(frameToProcess, viewerFrontier.current)) {
+            releaseMediaImage(decodedImg);
+            nextToDecode = takeNextPendingFrame();
+            continue;
           }
 
           // 4. Recheck capturedAt age (<2000ms / future <= 1000ms) AFTER decode
           const currentTime = now ? now() : Date.now();
           const capturedTime = Date.parse(frameToProcess.capturedAt);
           if (!Number.isFinite(capturedTime)) {
+            releaseMediaImage(decodedImg);
             nextToDecode = takeNextPendingFrame();
             continue;
           }
@@ -643,6 +915,7 @@ export function useScopedCameraMedia({
           const futureMs = capturedTime - currentTime;
           if (ageMs >= 2000 || futureMs > 1000) {
             // Frame became stale during decoding!
+            releaseMediaImage(decodedImg);
             nextToDecode = takeNextPendingFrame();
             continue;
           }
@@ -657,13 +930,16 @@ export function useScopedCameraMedia({
             }
             clearMatchedState();
           }
-          lastCommittedSeq = seq;
+          rawExpiresAt = capturedTime + 2000;
+          viewerFrontier.current = { sessionId: frameToProcess.sessionId, sequence: seq };
           committedSessionId = frameToProcess.sessionId;
+          if ('close' in decodedImg) bitmaps.add(decodedImg);
           retainedRawFrames = retainDecodedRawFrame(
             retainedRawFrames,
             { image: decodedImg, frame: frameToProcess },
             { expectedCameraExternalId: cameraExternalId, nowMs: currentTime },
           );
+          frameRing.current = retainedRawFrames;
           const remainingTtlMs = Math.max(0, 2000 - ageMs);
           if (recoverySequenceFloor !== null) {
             recoverySequenceFloor = BigInt(frameToProcess.sequenceNumber);
@@ -721,7 +997,7 @@ export function useScopedCameraMedia({
           policy.repeated503Attempts = 0;
           policy.error = null;
           policy.errorStatus = null;
-          clearFirstFrameDeadline();
+          clearFrameDeadline();
           // 6. TTL uses REMAINING capture lifetime, not flat 2000ms after decoding!
           if (stallTimerRef.current) {
             clearTimeout(stallTimerRef.current);
@@ -729,6 +1005,7 @@ export function useScopedCameraMedia({
           }
 
           if (remainingTtlMs <= 0) {
+            armFrameDeadline(STALLED_FRAME_GRACE_MS);
             // Frame already reached 2s age threshold
             inFlightDecodeGeneration++;
             pendingFrame = null;
@@ -742,6 +1019,8 @@ export function useScopedCameraMedia({
               overlayMetadata: null,
               overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
               matchedPresentation: null,
+              // Only the transport preference survives until recovery or a session change.
+              hasMatchedPresentation: matchedSessionId === frameToProcess.sessionId,
               status: 'STALLED',
               error: null,
               errorStatus: null,
@@ -751,10 +1030,22 @@ export function useScopedCameraMedia({
               if (generationRef.current !== streamGeneration || controller.signal.aborted) {
                 return;
               }
-              // TTL invalidates any in-flight decoding and queued pending frames
-              inFlightDecodeGeneration++;
-              pendingFrame = null;
-              pendingTrackedFrame = null;
+              // A half-open connection may never reject or return EOF. Only
+              // a new committed frame cancels this grace period.
+              armFrameDeadline(STALLED_FRAME_GRACE_MS);
+              // Expire the old pixels without cancelling a replacement session's
+              // fresh decode or its pending metadata.
+              if (receivedSessionId !== committedSessionId) {
+                setCommittedState((prev) => ({
+                  ...prev,
+                  image: null,
+                  frame: null,
+                  status: 'STALLED',
+                }));
+                return;
+              }
+              // This deadline belongs to the displayed frame only. Newer frames
+              // still pass scope, sequence and capture age checks after decoding.
               clearOverlayState();
               clearMatchedState();
               setCommittedState({
@@ -764,6 +1055,8 @@ export function useScopedCameraMedia({
                 overlayMetadata: null,
                 overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
                 matchedPresentation: null,
+                // Only the transport preference survives until recovery or a session change.
+                hasMatchedPresentation: matchedSessionId === frameToProcess.sessionId,
                 status: 'STALLED',
                 error: null,
                 errorStatus: null,
@@ -781,8 +1074,9 @@ export function useScopedCameraMedia({
       }
     };
 
-    const onFrame = (incomingFrame: CameraMediaFrame) => {
+    const onFrame = (incomingFrame: CameraMediaFrame, decoded?: CameraMediaImage) => {
       if (generationRef.current !== streamGeneration || controller.signal.aborted) {
+        releaseMediaImage(decoded);
         return;
       }
       if (
@@ -790,20 +1084,16 @@ export function useScopedCameraMedia({
         receivedSessionId !== null &&
         receivedSessionId !== incomingFrame.sessionId
       ) {
-        armFirstFrameDeadline();
+        armFrameDeadline();
         trackedFrontier = -1n;
-        if (stallTimerRef.current) {
-          clearTimeout(stallTimerRef.current);
-          stallTimerRef.current = null;
-        }
+        // Keep only the last raw pixels until replacement decode. The original
+        // capture TTL still clears them if the new session stalls.
         inFlightDecodeGeneration++;
         clearOverlayState();
         clearMatchedState();
         matchedSessionId = null;
         setCommittedState((prev) => ({
           ...prev,
-          image: null,
-          frame: null,
           overlayMetadata: null,
           overlayCandidates: EMPTY_OVERLAY_CANDIDATES,
           matchedPresentation: null,
@@ -821,9 +1111,10 @@ export function useScopedCameraMedia({
       receivedSessionId = incomingFrame.sessionId;
       if (isDecoding) {
         // Retain ONLY newest pending frame, dropping older queued ones
+        releaseMediaImage(decoded);
         pendingFrame = incomingFrame;
       } else {
-        runDecodeLoop(incomingFrame);
+        runDecodeLoop(incomingFrame, decoded);
       }
     };
 
@@ -879,6 +1170,7 @@ export function useScopedCameraMedia({
         expectedSessionId: activeSessionForMatch,
         nowMs: currentTime,
       });
+      frameRing.current = retainedRawFrames;
       const exactMatch = resolveExactMatchForSession(activeSessionForMatch, currentTime);
 
       setCommittedState((prev) => {
@@ -974,26 +1266,84 @@ export function useScopedCameraMedia({
       overlayMetadataVersion === 2 && legacyMetadataScopeRef.current === accessScope
         ? 1
         : overlayMetadataVersion;
-    armFirstFrameDeadline();
-    managementClient
-      .streamCameraVideo(token, siteId, cameraId, onFrame, {
-        signal: controller.signal,
-        expectedCameraExternalId: cameraExternalId,
-        now,
-        ...(requestedMetadataVersion !== undefined
-          ? {
-              transport: 'websocket' as const,
-              overlayMetadataVersion: requestedMetadataVersion,
-              ...(requestedMetadataVersion === 2 ? { onOverlayV2Metadata } : { onOverlayMetadata }),
-            }
-          : {}),
-      })
+    armFrameDeadline();
+    // The Backend caps each viewer at ten minutes. Re-open an authenticated
+    // socket on scheduled EOF or one live transport failure. Do not extend the last frame's stall timer.
+    const socket = new AbortController();
+    viewerSocket.current = socket;
+    const transportSignal = AbortSignal.any([controller.signal, socket.signal]);
+    const watchViewer = async () => {
+      for (;;) {
+        const openedAt = now ? now() : Date.now();
+        try {
+          const pending = warm.current;
+          warm.current = null;
+          if (pending && pending.token === token && requestedMetadataVersion === 2) {
+            await pending.adopt(transportSignal, onFrame, onOverlayV2Metadata);
+          } else {
+            pending?.close();
+            await managementClient.streamCameraVideo(token, siteId, cameraId, onFrame, {
+              signal: transportSignal,
+              expectedCameraExternalId: cameraExternalId,
+              now,
+              ...(requestedMetadataVersion !== undefined
+                ? {
+                    transport: 'websocket' as const,
+                    overlayMetadataVersion: requestedMetadataVersion,
+                    ...(requestedMetadataVersion === 2
+                      ? { onOverlayV2Metadata }
+                      : { onOverlayMetadata }),
+                  }
+                : {}),
+            });
+          }
+        } catch (err) {
+          // A suspended renderer can lose a live socket. Do not add two more
+          // seconds of blackout after the renderer resumes. Only retry a
+          // previously productive stream, never an HTTP or protocol rejection.
+          const failedAt = now ? now() : Date.now();
+          if (
+            !(err instanceof ApiError) ||
+            err.code !== 'network' ||
+            err.status !== undefined ||
+            requestedMetadataVersion !== 2 ||
+            generationRef.current !== streamGeneration ||
+            transportSignal.aborted ||
+            document.hidden ||
+            rawExpiresAt === 0 ||
+            failedAt < policy.nextTransportRecoveryAt
+          )
+            throw err;
+          policy.nextTransportRecoveryAt = failedAt + TRANSPORT_RECOVERY_WINDOW_MS;
+          clearFrameDeadline();
+          armFrameDeadline();
+          continue;
+        }
+        const endedAt = now ? now() : Date.now();
+        if (
+          requestedMetadataVersion !== 2 ||
+          generationRef.current !== streamGeneration ||
+          transportSignal.aborted ||
+          document.hidden ||
+          endedAt - openedAt < TRANSPORT_RECOVERY_WINDOW_MS ||
+          endedAt < policy.nextTransportRecoveryAt ||
+          endedAt >= rawExpiresAt
+        )
+          return;
+        // A relay can close cleanly before the ten-minute cap. Share the
+        // network retry budget and leave the original pixel expiry untouched.
+        policy.nextTransportRecoveryAt = endedAt + TRANSPORT_RECOVERY_WINDOW_MS;
+        clearFrameDeadline();
+        armFrameDeadline();
+      }
+    };
+    void watchViewer()
       .then(() => {
         // Graceful stream EOF reached
-        if (generationRef.current !== streamGeneration || controller.signal.aborted) {
+        if (generationRef.current !== streamGeneration || transportSignal.aborted) {
           return;
         }
-        clearFirstFrameDeadline();
+        clearFrameDeadline();
         if (controllerRef.current === controller) controllerRef.current = null;
         policy.error = 'Video stream disconnected (EOF).';
         policy.errorStatus = null;
@@ -1021,10 +1371,10 @@ export function useScopedCameraMedia({
         scheduleReconnect(1000);
       })
       .catch((err: unknown) => {
-        if (generationRef.current !== streamGeneration || controller.signal.aborted) {
+        if (generationRef.current !== streamGeneration || transportSignal.aborted) {
           return;
         }
-        clearFirstFrameDeadline();
+        clearFrameDeadline();
         if (controllerRef.current === controller) controllerRef.current = null;
         inFlightDecodeGeneration++;
         pendingFrame = null;
@@ -1164,7 +1514,7 @@ export function useScopedCameraMedia({
 
     return () => {
       generation.current++;
-      clearFirstFrameDeadline();
+      clearFrameDeadline();
       controller.abort();
       if (controllerRef.current === controller) {
         controllerRef.current = null;
@@ -1184,6 +1534,7 @@ export function useScopedCameraMedia({
       }
     };
   }, [
+    bitmaps,
     managementClient,
     accessScope,
     currentScopeKey,

@@ -27,8 +27,16 @@ const CAMERA: CameraResponse = {
 
 function renderSummary(
   status: CameraApplicationStatus | Error,
-  options: { compact?: boolean; onUnauthorized?: () => void } = {},
+  options: {
+    compact?: boolean;
+    camera?: CameraResponse;
+    onUnauthorized?: () => void;
+    onReviewRegions?: (trigger: HTMLButtonElement) => void;
+    onReviewSource?: (trigger: HTMLButtonElement) => void;
+    onReviewPpe?: (trigger: HTMLButtonElement) => void;
+  } = {},
 ) {
+  const camera = options.camera ?? CAMERA;
   const getCameraApplicationStatus =
     status instanceof Error ? vi.fn().mockRejectedValue(status) : vi.fn().mockResolvedValue(status);
   const context: CameraApplicationStatusContext = {
@@ -43,9 +51,12 @@ function renderSummary(
   render(
     <QueryClientProvider client={queryClient}>
       <CameraApplicationStatusSummary
-        camera={CAMERA}
+        camera={camera}
         context={context}
         compact={options.compact ?? false}
+        onReviewRegions={options.onReviewRegions}
+        onReviewSource={options.onReviewSource}
+        onReviewPpe={options.onReviewPpe}
       />
     </QueryClientProvider>,
   );
@@ -61,6 +72,28 @@ describe('CameraApplicationStatusSummary plain-language status & technical detai
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it('offers a direct region review when the reference must be checked, without applying', async () => {
+    const onReviewRegions = vi.fn();
+    renderSummary(
+      {
+        siteId: SITE_ID,
+        cameraId: CAMERA.id,
+        desiredRevision: 6,
+        reportedRevision: null,
+        applicationState: 'UNCONFIRMED',
+        viewValidity: 'NEEDS_REVALIDATION',
+        reasonCode: 'VIEW_UNAVAILABLE',
+        lastReceiptAt: null,
+        observedAt: new Date().toISOString(),
+      },
+      { compact: true, onReviewRegions },
+    );
+    const review = await screen.findByRole('button', { name: 'Review camera view' });
+    expect(onReviewRegions).not.toHaveBeenCalled();
+    fireEvent.click(review);
+    expect(onReviewRegions).toHaveBeenCalledWith(review);
   });
 
   it('shows plain EN/VI copy for PENDING and moves desired/reported versions, raw reason code, and timestamps inside collapsed Technical details while keeping actionable guidance outside', async () => {
@@ -104,6 +137,7 @@ describe('CameraApplicationStatusSummary plain-language status & technical detai
       'camera-application-technical-details',
     ) as HTMLDetailsElement;
     expect(details.open).toBe(false);
+    expect(details.contains(guidance)).toBe(false);
     expect(within(details).getByText('Technical details')).toBeTruthy();
     expect(within(details).getByText('Saved version: v6 · AI reported: v5')).toBeTruthy();
     expect(within(details).getByText('Reason code: DESIRED_CONFIGURATION_PENDING')).toBeTruthy();
@@ -318,5 +352,267 @@ describe('CameraApplicationStatusSummary plain-language status & technical detai
       expect(getCameraApplicationStatus).toHaveBeenCalledTimes(2);
     });
     expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('does not drop region recovery when source review is absent or both source and view need recovery, and routes setup/stale-context actions in EN and VI', async () => {
+    const nowIso = new Date().toISOString();
+    const onReviewRegions = vi.fn();
+    const onReviewSource = vi.fn();
+    const onReviewPpe = vi.fn();
+
+    // 1) NO_WORKER_GENERATION + NEEDS_REVALIDATION while already on Source tab (onReviewSource omitted)
+    renderSummary(
+      {
+        siteId: SITE_ID,
+        cameraId: CAMERA.id,
+        desiredRevision: 6,
+        reportedRevision: null,
+        applicationState: 'UNCONFIRMED',
+        viewValidity: 'NEEDS_REVALIDATION',
+        reasonCode: 'NO_WORKER_GENERATION',
+        lastReceiptAt: null,
+        observedAt: nowIso,
+      },
+      { compact: true, onReviewRegions },
+    );
+
+    const statusBox = await screen.findByTestId('camera-application-status');
+    const guidance = await within(statusBox).findByTestId('camera-application-reason-guidance');
+    const details = within(statusBox).getByTestId('camera-application-technical-details');
+    expect(details.contains(guidance)).toBe(false);
+    const reviewRegionsBtn = within(statusBox).getByRole('button', { name: 'Review camera view' });
+    fireEvent.click(reviewRegionsBtn);
+    expect(onReviewRegions).toHaveBeenCalledWith(reviewRegionsBtn);
+
+    cleanup();
+    onReviewRegions.mockReset();
+
+    // 2) Both source and region handlers available -> offers both in an accessible group in EN and VI
+    renderSummary(
+      {
+        siteId: SITE_ID,
+        cameraId: CAMERA.id,
+        desiredRevision: 6,
+        reportedRevision: null,
+        applicationState: 'UNCONFIRMED',
+        viewValidity: 'NEEDS_REVALIDATION',
+        reasonCode: 'NO_WORKER_GENERATION',
+        lastReceiptAt: null,
+        observedAt: nowIso,
+      },
+      { compact: true, onReviewRegions, onReviewSource },
+    );
+
+    const bothGroup = await screen.findByRole('group', { name: 'Next actions' });
+    const sourceBtn = within(bothGroup).getByRole('button', { name: 'Check camera connection' });
+    const regionsBtn = within(bothGroup).getByRole('button', { name: 'Review camera view' });
+    fireEvent.click(sourceBtn);
+    fireEvent.click(regionsBtn);
+    expect(onReviewSource).toHaveBeenCalledWith(sourceBtn);
+    expect(onReviewRegions).toHaveBeenCalledWith(regionsBtn);
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(screen.getByRole('group', { name: 'Thao tác tiếp theo' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Kiểm tra kết nối camera' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Kiểm tra góc nhìn và vùng' })).toBeTruthy();
+    });
+    await i18n.changeLanguage('en');
+
+    cleanup();
+    onReviewRegions.mockReset();
+    onReviewPpe.mockReset();
+
+    // 3) CONFIGURATION_NOT_ISSUED offers direct Open observation regions + Review PPE policy actions
+    renderSummary(
+      {
+        siteId: SITE_ID,
+        cameraId: CAMERA.id,
+        desiredRevision: 6,
+        reportedRevision: null,
+        applicationState: 'PENDING',
+        viewValidity: 'UNCONFIRMED',
+        reasonCode: 'CONFIGURATION_NOT_ISSUED',
+        lastReceiptAt: null,
+        observedAt: nowIso,
+      },
+      { compact: true, onReviewRegions, onReviewPpe },
+    );
+
+    const setupGroup = await screen.findByRole('group', { name: 'Next actions' });
+    const openRegionsBtn = within(setupGroup).getByRole('button', {
+      name: 'Open observation regions',
+    });
+    const reviewPpeBtn = within(setupGroup).getByRole('button', { name: 'Review PPE policy' });
+    fireEvent.click(openRegionsBtn);
+    fireEvent.click(reviewPpeBtn);
+    expect(onReviewRegions).toHaveBeenCalledWith(openRegionsBtn);
+    expect(onReviewPpe).toHaveBeenCalledWith(reviewPpeBtn);
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Mở vùng quan sát' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Kiểm tra chính sách PPE' })).toBeTruthy();
+    });
+    await i18n.changeLanguage('en');
+
+    cleanup();
+    onReviewRegions.mockReset();
+
+    // 4) RECEIPT_CONTEXT_STALE routes to region view review, while INACTIVE camera never offers region/PPE buttons
+    renderSummary(
+      {
+        siteId: SITE_ID,
+        cameraId: CAMERA.id,
+        desiredRevision: 6,
+        reportedRevision: null,
+        applicationState: 'UNCONFIRMED',
+        viewValidity: 'UNCONFIRMED',
+        reasonCode: 'RECEIPT_CONTEXT_STALE',
+        lastReceiptAt: null,
+        observedAt: nowIso,
+      },
+      { compact: true, onReviewRegions },
+    );
+    const staleContextBtn = await screen.findByRole('button', { name: 'Review camera view' });
+    fireEvent.click(staleContextBtn);
+    expect(onReviewRegions).toHaveBeenCalledWith(staleContextBtn);
+
+    cleanup();
+    onReviewRegions.mockReset();
+
+    renderSummary(
+      {
+        siteId: SITE_ID,
+        cameraId: CAMERA.id,
+        desiredRevision: 6,
+        reportedRevision: null,
+        applicationState: 'UNCONFIRMED',
+        viewValidity: 'UNAVAILABLE',
+        reasonCode: 'CAMERA_INACTIVE',
+        lastReceiptAt: null,
+        observedAt: nowIso,
+      },
+      {
+        compact: true,
+        camera: { ...CAMERA, status: 'INACTIVE' },
+        onReviewRegions,
+        onReviewSource,
+        onReviewPpe,
+      },
+    );
+    const inactiveBox = await screen.findByTestId('camera-application-status');
+    await waitFor(() => {
+      expect(inactiveBox.getAttribute('data-application-state')).toBe('UNCONFIRMED');
+    });
+    expect(screen.queryByTestId('camera-application-next-actions')).toBeNull();
+  });
+
+  it('gives actionable temporary-unavailable recovery before Zone/PPE, separates video from applied AI, and avoids re-register advice in EN and VI', async () => {
+    const nowIso = new Date().toISOString();
+    const onReviewSource = vi.fn();
+    const onReviewRegions = vi.fn();
+
+    renderSummary(
+      {
+        siteId: SITE_ID,
+        cameraId: CAMERA.id,
+        desiredRevision: 6,
+        reportedRevision: null,
+        applicationState: 'UNCONFIRMED',
+        viewValidity: 'UNAVAILABLE',
+        reasonCode: 'VIEW_UNAVAILABLE',
+        lastReceiptAt: null,
+        observedAt: nowIso,
+      },
+      { compact: true, onReviewSource, onReviewRegions },
+    );
+
+    const statusBox = await screen.findByTestId('camera-application-status');
+    const guidance = await within(statusBox).findByTestId('camera-application-reason-guidance');
+    expect(guidance.textContent).toMatch(/temporarily unavailable/i);
+    expect(guidance.textContent).toMatch(/keep this saved camera/i);
+    expect(guidance.textContent).toMatch(/separate from applied AI/i);
+    expect(guidance.textContent).not.toMatch(/re-register|register a new|register a separate/i);
+
+    const actions = within(statusBox).getByRole('group', { name: 'Next actions' });
+    const checkSourceBtn = within(actions).getByRole('button', { name: 'Check camera connection' });
+    const reviewViewBtn = within(actions).getByRole('button', { name: 'Review camera view' });
+    fireEvent.click(checkSourceBtn);
+    expect(onReviewSource).toHaveBeenCalledWith(checkSourceBtn);
+    fireEvent.click(reviewViewBtn);
+    expect(onReviewRegions).toHaveBeenCalledWith(reviewViewBtn);
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      const viText = screen.getByTestId('camera-application-reason-guidance').textContent ?? '';
+      expect(viText).toMatch(/tạm thời không khả dụng/i);
+      expect(viText).toMatch(/Giữ nguyên hồ sơ camera/i);
+      expect(viText).toMatch(/xem video trước khi thiết lập AI/i);
+      expect(viText).not.toMatch(
+        /đăng ký lại|tạo camera mới để thay|\bworker\b|\bBackend\b|\bv2\b/i,
+      );
+    });
+    expect(screen.getByRole('button', { name: 'Kiểm tra kết nối camera' })).toBeTruthy();
+
+    await i18n.changeLanguage('en');
+    cleanup();
+
+    renderSummary(
+      {
+        siteId: SITE_ID,
+        cameraId: CAMERA.id,
+        desiredRevision: 6,
+        reportedRevision: null,
+        applicationState: 'UNCONFIRMED',
+        viewValidity: 'UNCONFIRMED',
+        reasonCode: 'NO_WORKER_GENERATION',
+        lastReceiptAt: null,
+        observedAt: nowIso,
+      },
+      { compact: true, onReviewSource },
+    );
+    const sourceGuidance = await screen.findByTestId('camera-application-reason-guidance');
+    expect(sourceGuidance.textContent).toMatch(/temporarily unavailable/i);
+    expect(sourceGuidance.textContent).toMatch(/separate from applied AI/i);
+    expect(sourceGuidance.textContent).toMatch(/keep this saved camera/i);
+    expect(sourceGuidance.textContent).not.toMatch(/re-register|register a new/i);
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      const viSourceText =
+        screen.getByTestId('camera-application-reason-guidance').textContent ?? '';
+      expect(viSourceText).toMatch(/tạm thời không khả dụng/i);
+      expect(viSourceText).toMatch(/xem video trước khi thiết lập AI/i);
+      expect(viSourceText).not.toMatch(/đăng ký lại|\bworker\b|\bBackend\b|\bv2\b/i);
+    });
+  });
+
+  it('uses amber warning styling for STALE AI confirmation receipts rather than hard REJECTED error rose styling', async () => {
+    const nowIso = new Date().toISOString();
+    const oldIso = new Date(Date.now() - 120_000).toISOString();
+    renderSummary({
+      siteId: SITE_ID,
+      cameraId: CAMERA.id,
+      desiredRevision: 6,
+      reportedRevision: 6,
+      applicationState: 'STALE',
+      viewValidity: 'UNCONFIRMED',
+      reasonCode: 'APPLICATION_RECEIPT_STALE',
+      lastReceiptAt: oldIso,
+      observedAt: nowIso,
+    });
+
+    const staleBox = await screen.findByTestId('camera-application-status');
+    await waitFor(() => {
+      expect(staleBox.getAttribute('data-application-state')).toBe('STALE');
+    });
+    const primary = within(staleBox).getByTestId('camera-application-primary-status');
+    const guidance = within(staleBox).getByTestId('camera-application-reason-guidance');
+    expect(primary.className).toContain('text-amber-900');
+    expect(primary.className).not.toContain('text-rose-800');
+    expect(guidance.className).toContain('border-amber-200');
+    expect(guidance.className).not.toContain('border-rose-200');
+    expect(guidance.textContent).toMatch(/does not mean the camera is offline/i);
   });
 });

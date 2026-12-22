@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Link, useInRouterContext } from 'react-router-dom';
+import { SafeAppLink } from './SafeAppLink';
 import { ApiError } from '@smartsite/api-client';
 import type { AccessSetupResponse } from '@smartsite/contracts';
 import { useManagementClient } from '../../../features/auth/auth-session';
@@ -29,24 +29,7 @@ export interface WorkerFaceZoneStatusCardProps {
   mode: 'enrollment' | 'permissions';
   canReadFaceProfile: boolean;
   setupData?: AccessSetupResponse;
-}
-
-function SafeAppLink({ to, label }: { to: string; label: string }) {
-  const inRouter = useInRouterContext();
-  const className =
-    'inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F66B17]';
-  if (inRouter) {
-    return (
-      <Link to={to} className={className}>
-        {label}
-      </Link>
-    );
-  }
-  return (
-    <a href={to} className={className}>
-      {label}
-    </a>
-  );
+  selectedZoneName?: string;
 }
 
 function faceBadgeLabel(
@@ -120,6 +103,7 @@ export function WorkerFaceZoneStatusCard({
   mode,
   canReadFaceProfile,
   setupData,
+  selectedZoneName,
 }: WorkerFaceZoneStatusCardProps) {
   useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
@@ -242,6 +226,15 @@ export function WorkerFaceZoneStatusCard({
           <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
             {tSafety('zoneAccessWorkflow.zoneColumnTitle')}
           </p>
+          {selectedZoneName ? (
+            <p className="text-xs font-medium text-slate-700 [overflow-wrap:anywhere]">
+              {tSafety('zoneAccessWorkflow.selectedZoneScope', { zone: selectedZoneName })}
+            </p>
+          ) : mode === 'permissions' ? (
+            <p className="text-xs text-slate-600">
+              {tSafety('zoneAccessWorkflow.allZonesScopeHint')}
+            </p>
+          ) : null}
 
           {setupData === undefined && setupQuery.isPending ? (
             <p role="status" className="text-xs text-slate-600">

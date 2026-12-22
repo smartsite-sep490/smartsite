@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SmartSiteManagementClient } from '@smartsite/api-client';
 import type { CameraApplicationStatus } from '@smartsite/contracts/camera-application-status';
@@ -24,6 +24,7 @@ type UsedClientMethod =
   | 'createCamera'
   | 'renameCamera'
   | 'getCameraApplicationStatus'
+  | 'createZone'
   | 'listZones'
   | 'listRegions'
   | 'getCameraConfigurationReference'
@@ -143,6 +144,7 @@ function createMockTransport(): MockTransport {
           observedAt: nowIso,
         } satisfies CameraApplicationStatus;
       }),
+    createZone: vi.fn<SmartSiteManagementClient['createZone']>(),
     listZones: vi.fn<SmartSiteManagementClient['listZones']>().mockResolvedValue({
       items: [makeZone()],
       total: 1,
@@ -204,6 +206,166 @@ describe('CameraSetupView parent workspace integration', () => {
     await waitFor(() => expect(transport.listCameras).toHaveBeenCalled());
     expect(transport.listCameras.mock.calls.every((call) => call[1] === otherSite)).toBe(true);
     expect(screen.queryByRole('option', { name: /Alpha Construction Site/ })).toBeNull();
+  });
+
+  it.each([
+    ['Unrestricted access', 'NONE'],
+    ['Requires permission', 'AUTHORIZATION_REQUIRED'],
+    ['Prohibited for everyone', 'PROHIBITED_FOR_ALL'],
+  ] as const)(
+    'creates the first zone with %s and returns to the same camera',
+    async (label, restrictionPolicy) => {
+      transport.listZones.mockResolvedValue({ items: [], total: 0 });
+      renderWorkspace(makeSession(), `/camera-setup?siteId=${SITE_A_ID}`);
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Edit observation regions (CAM-01)' }),
+      );
+      const create = await screen.findByRole('button', { name: 'Create first zone' });
+      create.focus();
+      fireEvent.click(create);
+      const dialog = await screen.findByRole('dialog');
+      const saved = makeZone({
+        restrictionPolicy,
+        type: 'HAZARDOUS',
+        requiredPpe: ['HARD_HAT', 'SAFETY_VEST'],
+      });
+      transport.createZone.mockImplementationOnce(async () => {
+        // A concurrent creation must not divert the operator to the first option.
+        const other = makeZone({
+          id: 'f025103d-3007-4632-aa8a-c0d024b48329',
+          code: 'AA-01',
+          name: 'A different area',
+        });
+        transport.listZones.mockResolvedValue({ items: [other, saved], total: 2 });
+        return saved;
+      });
+      const form = within(dialog);
+      fireEvent.change(form.getByLabelText(/Zone Code/), { target: { value: saved.code } });
+      fireEvent.change(form.getByLabelText(/Zone Name/), { target: { value: saved.name } });
+      fireEvent.click(form.getByRole('radio', { name: label }));
+      fireEvent.click(form.getByRole('button', { name: 'Save Zone PPE' }));
+      await form.findByText(/created successfully/);
+      expect(transport.createZone).toHaveBeenCalledExactlyOnceWith('token-valid-1', SITE_A_ID, {
+        name: saved.name,
+        code: saved.code,
+        type: 'HAZARDOUS',
+        restrictionPolicy,
+        requiredPpe: saved.requiredPpe,
+      });
+      expect(
+        (form.getByRole('radio', { name: 'Unrestricted access' }) as HTMLInputElement).checked,
+      ).toBe(true);
+      const next = await form.findByRole('button', { name: 'Continue to camera' });
+      await waitFor(() => expect(document.activeElement).toBe(next));
+      fireEvent.click(next);
+      const picker = await screen.findByLabelText('Select Camera', {
+        selector: 'select#select-camera-link',
+      });
+      await waitFor(() => expect((picker as HTMLSelectElement).value).toBe(CAM_1_ID));
+      await waitFor(() =>
+        expect(document.querySelector<HTMLSelectElement>('#select-zone-link')?.value).toBe(
+          saved.id,
+        ),
+      );
+      expect(
+        screen.getByTestId('camera-setup-inline-region-stage').contains(document.activeElement),
+      ).toBe(true);
+    },
+  );
+
+  it.each([
+    ['Create first zone', /Zone Name/, false],
+    ['Configure PPE by Zone', /Zone Name/, false],
+    ['Register camera', /Camera name/, false],
+    ['Register camera', /Camera name/, true],
+    ['Edit camera settings (CAM-01)', /Camera name/, false],
+  ] as const)(
+    'keeps %s draft on region navigation (field %s, settled %s)',
+    async (button, label, alreadyOpen) => {
+      transport.listZones.mockResolvedValue({ items: [], total: 0 });
+      let finishNavigation: ((value: null) => void) | undefined;
+      const pending = new Promise<null>((resolve) => {
+        finishNavigation = resolve;
+      });
+      if (alreadyOpen) finishNavigation?.(null);
+      const router = createMemoryRouter(
+        [
+          {
+            path: '/camera-setup',
+            loader: ({ request }) =>
+              new URL(request.url).searchParams.get('action') === 'regions' ? pending : null,
+            hydrateFallbackElement: <></>,
+            element: <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />,
+          },
+        ],
+        {
+          initialEntries: [
+            `/camera-setup?siteId=${SITE_A_ID}&cameraId=${CAM_1_ID}${alreadyOpen ? '&action=regions' : ''}`,
+          ],
+        },
+      );
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+      if (alreadyOpen) await screen.findByRole('button', { name: 'Create first zone' });
+      else
+        fireEvent.click(
+          await screen.findByRole('button', { name: 'Edit observation regions (CAM-01)' }),
+        );
+      fireEvent.click(await screen.findByRole('button', { name: button }));
+      const dialog = await screen.findByRole('dialog');
+      const input = await within(dialog).findByLabelText(label);
+      fireEvent.change(input, { target: { value: 'North platform' } });
+      if (!alreadyOpen) expect(router.state.navigation.state).toBe('loading');
+      await act(async () => {
+        finishNavigation?.(null);
+        await pending;
+      });
+      expect(router.state.navigation.state).toBe('idle');
+      const settled = new URLSearchParams(router.state.location.search);
+      expect(settled.get('siteId')).toBe(SITE_A_ID);
+      expect(settled.get('cameraId')).toBe(CAM_1_ID);
+      expect(settled.get('action')).toBe(button === 'Create first zone' ? 'regions' : null);
+      expect(screen.queryByRole('dialog')).toBe(dialog);
+      expect(within(dialog).queryByLabelText(label)).toBe(input);
+      expect((input as HTMLInputElement).value).toBe('North platform');
+    },
+  );
+
+  it('moves focus into the inline region stage on Continue to camera even if the opener button was not focused', async () => {
+    transport.listZones.mockResolvedValue({ items: [], total: 0 });
+    renderWorkspace(makeSession(), `/camera-setup?siteId=${SITE_A_ID}`);
+    const regionsTab = await screen.findByRole('button', {
+      name: 'Edit observation regions (CAM-01)',
+    });
+    regionsTab.focus();
+    fireEvent.click(regionsTab);
+    const create = await screen.findByRole('button', { name: 'Create first zone' });
+    // Simulate Safari/WebKit mouse click where focus remains on the still-connected tab button.
+    expect(document.activeElement).toBe(regionsTab);
+    fireEvent.click(create);
+    const dialog = await screen.findByRole('dialog');
+    const saved = makeZone({
+      restrictionPolicy: 'NONE',
+      type: 'HAZARDOUS',
+      requiredPpe: ['HARD_HAT', 'SAFETY_VEST'],
+    });
+    transport.createZone.mockImplementationOnce(async () => {
+      transport.listZones.mockResolvedValue({ items: [saved], total: 1 });
+      return saved;
+    });
+    const form = within(dialog);
+    fireEvent.change(form.getByLabelText(/Zone Code/), { target: { value: saved.code } });
+    fireEvent.change(form.getByLabelText(/Zone Name/), { target: { value: saved.name } });
+    fireEvent.click(form.getByRole('button', { name: 'Save Zone PPE' }));
+    const next = await form.findByRole('button', { name: 'Continue to camera' });
+    await waitFor(() => expect(document.activeElement).toBe(next));
+    fireEvent.click(next);
+    const stage = await screen.findByTestId('camera-setup-inline-region-stage');
+    await waitFor(() => expect(stage.contains(document.activeElement)).toBe(true));
+    expect(stage.className).toContain('focus-visible:outline-2');
   });
 
   beforeEach(async () => {
@@ -277,8 +439,8 @@ describe('CameraSetupView parent workspace integration', () => {
       within(workflowGroup).getByRole('button', { name: 'Configure PPE by Zone' }),
     ).toBeTruthy();
     expect(within(workflowGroup).getByRole('button', { name: 'Register camera' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Regions' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Manage North Gate Camera' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit observation regions (CAM-01)' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit camera settings (CAM-01)' })).toBeTruthy();
     const monitoringNav = screen.getByRole('navigation', { name: 'Open monitoring' });
     expect(
       within(monitoringNav)
@@ -362,7 +524,7 @@ describe('CameraSetupView parent workspace integration', () => {
       expect(screen.getByText('North Gate Camera')).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Regions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit observation regions (CAM-01)' }));
 
     const regionCameraSelect = await screen.findByLabelText(/camera/i, {
       selector: 'select#select-camera-link',
@@ -441,7 +603,7 @@ describe('CameraSetupView parent workspace integration', () => {
       expect(screen.getByText('North Gate v2')).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Manage North Gate v2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit camera settings (CAM-01)' }));
 
     const dialog = await screen.findByRole('dialog');
     const nameInput = within(dialog).getByLabelText(/Camera name/i);
@@ -529,7 +691,7 @@ describe('CameraSetupView parent workspace integration', () => {
       ).toBe('LOADED');
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Manage North Gate v2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit camera settings (CAM-01)' }));
 
     const dialog = await screen.findByRole('dialog');
     const nameInput = within(dialog).getByLabelText(/Camera name/i);

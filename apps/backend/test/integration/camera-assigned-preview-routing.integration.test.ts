@@ -121,8 +121,27 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
       [managerSessionId, managerUserId],
     );
 
+    const safetyUserId = randomUUID();
+    const safetySessionId = randomUUID();
+    let safetyAssigned = true;
     const auth = {
       authenticate: async (token: string) => {
+        if (token === 'tok-safety-a') {
+          return {
+            sessionId: safetySessionId,
+            clientType: 'WEB' as const,
+            user: {
+              id: safetyUserId,
+              username: 'safety-a',
+              displayName: 'Safety',
+              isActive: true,
+              mustChangePassword: false,
+              roleAssignments: safetyAssigned
+                ? [{ role: UserRole.SAFETY_OFFICER, siteId: siteA }]
+                : [],
+            },
+          };
+        }
         if (token === 'tok-manager-a') {
           return {
             sessionId: managerSessionId,
@@ -162,6 +181,8 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
       envState as unknown as BackendEnvironment,
     );
 
+    let warmingResponses = 0;
+    let duringWarmup: (() => Promise<void>) | undefined;
     const upstreamResponder = {
       generationHeader: '' as string | undefined,
       sessionId: '',
@@ -175,6 +196,11 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
         cameraIdHeader: headers.get('x-smartsite-camera-id'),
       });
       const pathname = new URL(url).pathname;
+      if (pathname === '/v1/realtime/video-stream' && warmingResponses > 0) {
+        warmingResponses--;
+        await duringWarmup?.();
+        return new Response(null, { status: 503 });
+      }
       const cameraExternalId = new URL(url).searchParams.get('cameraExternalId') ?? extAssigned;
       const responseHeaders: Record<string, string> = {};
       if (upstreamResponder.generationHeader) {
@@ -385,6 +411,10 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
     envState.SMARTSITE_AI_SOURCE_HOSTS = savedHosts;
 
     // 4. Superseded generation -> old header fails 503, new generation succeeds.
+    upstreamResponder.generationHeader = gen1.workerGenerationId;
+    upstreamResponder.sessionId = gen1.streamSessionId;
+    const replaced = previewService.video('tok-manager-a', siteA, camAssigned);
+    assert.equal((await replaced.next()).value?.sessionId, gen1.streamSessionId);
     const cmd2 = randomUUID();
     const gen2 = await renewCameraWorkerGeneration(
       db,
@@ -409,9 +439,102 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
     upstreamResponder.calls.length = 0;
     upstreamResponder.generationHeader = gen2.workerGenerationId;
     upstreamResponder.sessionId = gen2.streamSessionId;
+    assert.equal((await replaced.next()).done, true);
     const imgGen2 = await imageService.read('tok-manager-a', siteA, camAssigned);
     assert.equal(imgGen2.frame.sessionId, gen2.streamSessionId);
     assert.equal(new URL(upstreamResponder.calls[0]!.url).origin, 'http://127.0.0.1:62035');
+
+    // A cold open has no confirmed predecessor and must not hide an outage.
+    warmingResponses = 2;
+    const cold = previewService.video('tok-manager-a', siteA, camAssigned);
+    await assert.rejects(cold.next(), isHttpStatus(503));
+    assert.equal(warmingResponses, 1);
+    warmingResponses = 0;
+
+    // A lease rotation must continue delivering frames on the open viewer.
+    const viewer = previewService.video('tok-manager-a', siteA, camAssigned);
+    assert.equal((await viewer.next()).value?.sessionId, gen2.streamSessionId);
+    // EOF arrives during PREPARE, before the database transaction commits.
+    const following = viewer.next();
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    const renewalId = randomUUID();
+    const renewed = await renewCameraWorkerGeneration(
+      db,
+      camAssigned,
+      [camAssigned],
+      60_000,
+      undefined,
+      gen2.workerGenerationId,
+      renewalId,
+      undefined,
+      { ...assignment1, hostId: 'edge-a', sourceRevision: 2, activationCommandId: renewalId },
+    );
+    // ISSUE is committed while the AI host is still warming the replacement.
+    warmingResponses = 2;
+    upstreamResponder.generationHeader = renewed.workerGenerationId;
+    upstreamResponder.sessionId = renewed.streamSessionId;
+    assert.equal((await following).value?.sessionId, renewed.streamSessionId);
+    assert.equal(warmingResponses, 0);
+    // A second approved lease can replace a warming successor before its retry.
+    const rotate = async (previous: string) => {
+      const command = randomUUID();
+      return renewCameraWorkerGeneration(
+        db,
+        camAssigned,
+        [camAssigned],
+        60_000,
+        undefined,
+        previous,
+        command,
+        undefined,
+        { ...assignment1, hostId: 'edge-a', sourceRevision: 2, activationCommandId: command },
+      );
+    };
+    const warming = await rotate(renewed.workerGenerationId);
+    upstreamResponder.generationHeader = warming.workerGenerationId;
+    upstreamResponder.sessionId = warming.streamSessionId;
+    duringWarmup = async () => {
+      duringWarmup = undefined;
+      const latest = await rotate(warming.workerGenerationId);
+      upstreamResponder.generationHeader = latest.workerGenerationId;
+      upstreamResponder.sessionId = latest.streamSessionId;
+    };
+    warmingResponses = 1;
+    const afterWarmup = await viewer.next();
+    assert.equal(warmingResponses, 0);
+    assert.notEqual(upstreamResponder.sessionId, warming.streamSessionId);
+    assert.equal(afterWarmup.value?.sessionId, upstreamResponder.sessionId);
+    // Both viewers follow the same lease. Revoking one during the next
+    // warmup must not leak a replacement frame or interrupt the other.
+    const safety = previewService.video('tok-safety-a', siteA, camAssigned);
+    const safetyFirst = await safety.next();
+    assert.equal(safetyFirst.value?.sessionId, afterWarmup.value?.sessionId);
+    const shared = await rotate(upstreamResponder.generationHeader!);
+    upstreamResponder.generationHeader = shared.workerGenerationId;
+    upstreamResponder.sessionId = shared.streamSessionId;
+    const [managerFrame, safetyFrame] = await Promise.all([viewer.next(), safety.next()]);
+    assert.equal(managerFrame.value?.sessionId, shared.streamSessionId);
+    assert.equal(safetyFrame.value?.sessionId, shared.streamSessionId);
+    const retiring = await rotate(shared.workerGenerationId);
+    upstreamResponder.generationHeader = retiring.workerGenerationId;
+    upstreamResponder.sessionId = retiring.streamSessionId;
+    duringWarmup = async () => {
+      duringWarmup = undefined;
+      safetyAssigned = false;
+      const replacement = await rotate(retiring.workerGenerationId);
+      upstreamResponder.generationHeader = replacement.workerGenerationId;
+      upstreamResponder.sessionId = replacement.streamSessionId;
+    };
+    upstreamResponder.calls.length = 0;
+    warmingResponses = 1;
+    await assert.rejects(safety.next(), isHttpStatus(403));
+    assert.equal(warmingResponses, 0);
+    assert.equal(upstreamResponder.calls.length, 1);
+    assert.equal((await viewer.next()).value?.sessionId, upstreamResponder.sessionId);
+    const fresh = previewService.video('tok-manager-a', siteA, camAssigned);
+    assert.equal((await fresh.next()).value?.sessionId, upstreamResponder.sessionId);
+    await fresh.return(undefined);
+    await viewer.return(undefined);
 
     // 5. Expired assignment never falls back to stale static 8090.
     const cmdShort = randomUUID();
@@ -421,7 +544,7 @@ test('PostgreSQL 5433 assigned physical camera preview routing, stale-static ove
       [camAssigned],
       1000,
       undefined,
-      gen2.workerGenerationId,
+      upstreamResponder.generationHeader,
       cmdShort,
       undefined,
       {

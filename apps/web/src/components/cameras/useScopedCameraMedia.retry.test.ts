@@ -181,6 +181,75 @@ describe('raw camera retry boundaries', () => {
     expect(stream).toHaveBeenCalledTimes(2);
   });
 
+  it('recovers a live socket that stops sending frames, but lets late video cancel recovery', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    let deliver!: (frame: CameraMediaFrame) => void;
+    const signals: AbortSignal[] = [];
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockImplementation((_token, _site, _cam, onFrame, options) => {
+        signals.push(options!.signal!);
+        deliver = onFrame;
+        return new Promise<void>(() => {});
+      });
+    const { result, unmount } = renderHook(() => useScopedCameraMedia({ ...scope, client }));
+    await act(async () => deliver(createFreshFrame()));
+    expect(result.current.status).toBe('LIVE');
+    await act(async () => vi.advanceTimersByTimeAsync(5999));
+    expect(result.current.status).toBe('STALLED');
+    expect(result.current.image).toBeNull();
+    await act(async () => deliver(createFreshFrame({ sequenceNumber: '2' })));
+    await act(async () => vi.advanceTimersByTimeAsync(1001));
+    expect(result.current.status).toBe('LIVE');
+    expect(stream).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(4999));
+    expect(signals[0]?.aborted).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => deliver(createFreshFrame({ sequenceNumber: '3' })));
+    expect(result.current.status).toBe('LIVE');
+    unmount();
+    await act(async () => vi.advanceTimersByTimeAsync(30000));
+    expect(stream).toHaveBeenCalledTimes(2);
+  });
+
+  it('recovers a previously live viewer after a silent successor without bypassing access denial', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    let finish!: () => void;
+    const signals: AbortSignal[] = [];
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockImplementation((_token, _site, _cam, onFrame, options) => {
+        signals.push(options!.signal!);
+        if (signals.length === 4) return Promise.reject(new ApiError('http', 'Denied', 403));
+        if (signals.length !== 2)
+          onFrame(createFreshFrame({ sequenceNumber: String(signals.length) }));
+        return new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      });
+    const { result } = renderHook(() => useScopedCameraMedia({ ...scope, client }));
+    await act(async () => {});
+    expect(result.current.status).toBe('LIVE');
+    await act(async () => finish());
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(6000));
+    expect(signals[1]?.aborted).toBe(true);
+    expect(result.current.status).toBe('UNAVAILABLE');
+    expect(result.current.image).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(999));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(3);
+    expect(result.current.status).toBe('LIVE');
+    await act(async () => finish());
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(result.current.status).toBe('HALTED');
+    await act(async () => vi.advanceTimersByTimeAsync(30000));
+    expect(stream).toHaveBeenCalledTimes(4);
+  });
+
   it('leaves Connecting when the stream never supplies a first frame and permits one explicit retry', async () => {
     const client = new SmartSiteManagementClient('http://localhost:3000');
     const signals: AbortSignal[] = [];
@@ -527,7 +596,12 @@ describe('raw camera retry boundaries', () => {
   });
 
   it.each([
-    ['503 unavailable', () => Promise.reject(new ApiError('http', 'Source unavailable', 503)), 'UNAVAILABLE', 503],
+    [
+      '503 unavailable',
+      () => Promise.reject(new ApiError('http', 'Source unavailable', 503)),
+      'UNAVAILABLE',
+      503,
+    ],
     ['EOF disconnect', () => Promise.resolve(), 'UNAVAILABLE', null],
     ['403 halted', () => Promise.reject(new ApiError('http', 'Access denied', 403)), 'HALTED', 403],
   ] as const)(
@@ -703,8 +777,7 @@ describe('raw camera retry boundaries', () => {
       .mockRejectedValue(new ApiError('http', 'Camera video stream unavailable.', 503));
 
     const { rerender } = renderHook(
-      ({ startupUplinkReady }) =>
-        useScopedCameraMedia({ ...scope, client, startupUplinkReady }),
+      ({ startupUplinkReady }) => useScopedCameraMedia({ ...scope, client, startupUplinkReady }),
       { initialProps: { startupUplinkReady: false } },
     );
 

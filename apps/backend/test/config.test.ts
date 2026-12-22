@@ -7,6 +7,13 @@ import path from 'node:path';
 import fs from 'node:fs';
 
 test('physical recovery remains off unless explicitly configured with the paired host', () => {
+  assert.equal(validateEnvironment({}).SMARTSITE_AI_PHYSICAL_RECOVERY_BACKGROUND, false);
+  assert.equal(
+    validateEnvironment({ SMARTSITE_AI_PHYSICAL_RECOVERY_BACKGROUND: 'true' })
+      .SMARTSITE_AI_PHYSICAL_RECOVERY_BACKGROUND,
+    true,
+  );
+  assert.throws(() => validateEnvironment({ SMARTSITE_AI_PHYSICAL_RECOVERY_BACKGROUND: 'yes' }));
   assert.equal(validateEnvironment({}).SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED, false);
   assert.equal(
     validateEnvironment({ SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED: 'true' })

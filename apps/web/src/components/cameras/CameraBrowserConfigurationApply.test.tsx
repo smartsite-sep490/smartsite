@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useEffect } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -912,5 +913,156 @@ describe('Browser camera configuration apply lifecycle (no physical resume on br
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('offers direct browser-mode next-action shortcuts for idle source connection and unfinished setup without issuing physical resume (EN/VI)', async () => {
+    const user = userEvent.setup();
+    const onOpenSource = vi.fn();
+    const onOpenRegions = vi.fn();
+    const onOpenPpe = vi.fn();
+    const resume = vi.fn<NonNullable<CameraSourceClient['resume']>>();
+    const sourceClient: CameraSourceClient = {
+      hosts: vi.fn().mockResolvedValue([]),
+      probe: vi.fn(),
+      resume,
+    };
+
+    // 1) Idle browser camera viewed from another tab -> offers Check camera connection shortcut + honest diff badge
+    const idleCache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const idleUplink = createFakeUplinkClient({ initialState: 'IDLE' });
+    function IdleBrowserFromOtherTabHarness() {
+      const camera = {
+        id: CAM_ID,
+        siteId: SITE_ID,
+        name: 'SAMPLE-M01-1206',
+        configurationVersion: 7,
+      };
+      const controller = useCameraSourceResumeController({
+        apiUrl: API_URL,
+        token: 'test-token',
+        siteId: SITE_ID,
+        camera,
+        setupKey: ['browser-idle-open-source'],
+        canWrite: true,
+        enabled: true,
+        onUnauthorized: vi.fn(),
+        client: sourceClient,
+        browserUplinkClient: idleUplink.client,
+      });
+      const { syncBrowserState } = controller;
+      useEffect(() => {
+        syncBrowserState({
+          selectedSourceKind: 'BROWSER',
+          browserPhase: 'idle',
+          browserUplinkSupported: true,
+          browserUplinkServerActive: false,
+        });
+      }, [syncBrowserState]);
+      return (
+        <CameraApplySavedBar
+          apiUrl={API_URL}
+          token="test-token"
+          siteId={SITE_ID}
+          camera={camera}
+          setupKey={['browser-idle-open-source']}
+          canWrite
+          controller={controller}
+          alwaysShowWhenSupported
+          onOpenSource={onOpenSource}
+          onUnauthorized={vi.fn()}
+          client={sourceClient}
+          browserUplinkClient={idleUplink.client}
+          statusContext={{
+            setupKey: ['browser-idle-open-source'],
+            token: 'test-token',
+            siteId: SITE_ID,
+            enabled: true,
+            onUnauthorized: vi.fn(),
+            client: {
+              getCameraApplicationStatus: async () => {
+                const nowIso = new Date().toISOString();
+                return makeApplicationStatus({
+                  desiredRevision: 7,
+                  reportedRevision: 6,
+                  applicationState: 'PENDING',
+                  reasonCode: 'DESIRED_CONFIGURATION_PENDING',
+                  lastReceiptAt: nowIso,
+                  observedAt: nowIso,
+                });
+              },
+            },
+          }}
+        />
+      );
+    }
+
+    const idleView = render(
+      <QueryClientProvider client={idleCache}>
+        <IdleBrowserFromOtherTabHarness />
+      </QueryClientProvider>,
+    );
+
+    const diffBadge = await screen.findByTestId('camera-apply-saved-vs-reported');
+    expect(diffBadge.textContent).toBe('AI last reported v6');
+    const openSourceBtn = await screen.findByTestId('camera-apply-open-source');
+    expect(openSourceBtn.textContent).toBe('Check camera connection');
+    await user.click(openSourceBtn);
+    expect(onOpenSource).toHaveBeenCalledWith(openSourceBtn);
+    expect(resume).not.toHaveBeenCalled();
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(screen.getByTestId('camera-apply-open-source').textContent).toBe(
+        'Kiểm tra kết nối camera',
+      );
+    });
+    await i18n.changeLanguage('en');
+    idleView.unmount();
+
+    // 2) Active browser camera with CONFIGURATION_NOT_ISSUED -> offers Regions and PPE shortcuts
+    const setupCache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const activeUplink = createFakeUplinkClient({ initialState: 'ACTIVE' });
+    render(
+      <QueryClientProvider client={setupCache}>
+        <CameraApplySavedBar
+          apiUrl={API_URL}
+          token="test-token"
+          siteId={SITE_ID}
+          camera={{ id: CAM_ID, siteId: SITE_ID, name: 'SAMPLE-M01-1206', configurationVersion: 1 }}
+          setupKey={['browser-unfinished-actions']}
+          canWrite
+          alwaysShowWhenSupported
+          onOpenRegions={onOpenRegions}
+          onOpenPpe={onOpenPpe}
+          onUnauthorized={vi.fn()}
+          client={sourceClient}
+          browserUplinkClient={activeUplink.client}
+          statusContext={{
+            setupKey: ['browser-unfinished-actions'],
+            token: 'test-token',
+            siteId: SITE_ID,
+            enabled: true,
+            onUnauthorized: vi.fn(),
+            client: {
+              getCameraApplicationStatus: async () =>
+                makeApplicationStatus({
+                  desiredRevision: 1,
+                  reportedRevision: null,
+                  applicationState: 'PENDING',
+                  reasonCode: 'CONFIGURATION_NOT_ISSUED',
+                }),
+            },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    const openRegionsBtn = await screen.findByTestId('camera-apply-open-regions');
+    const openPpeBtn = screen.getByTestId('camera-apply-open-ppe');
+    await user.click(openRegionsBtn);
+    await user.click(openPpeBtn);
+    expect(onOpenRegions).toHaveBeenCalledWith(openRegionsBtn);
+    expect(onOpenPpe).toHaveBeenCalledWith(openPpeBtn);
+    expect(resume).not.toHaveBeenCalled();
   });
 });

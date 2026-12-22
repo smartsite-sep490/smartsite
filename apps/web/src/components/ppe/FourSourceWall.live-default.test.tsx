@@ -404,6 +404,25 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
       'aligned_exact',
     );
 
+    // Briefly missing analysis must not switch this same session back to the webcam.
+    const liveCanvas = screen.getByTestId('raw-camera-media-canvas');
+    hooks.raw.mockReturnValue({
+      image: null,
+      frame: null,
+      overlayMetadata: null,
+      overlayCandidates: [],
+      hasMatchedPresentation: true,
+      matchedPresentation: null,
+      status: 'STALLED',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(renderWall('Stalled'));
+    expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
+    expect(screen.queryByTestId('raw-camera-media-canvas')).toBe(liveCanvas);
+    expect(liveCanvas.hasAttribute('data-media-sequence')).toBe(false);
+    expect(liveCanvas.closest('[aria-hidden="true"]')).not.toBeNull();
+
     // 3. 403 denied -> fails closed (NO native srcObject, NO snapshot fallback).
     hooks.raw.mockReturnValue({
       image: null,
@@ -842,12 +861,14 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
   });
 
   it.each([
+    ['grid', 401],
+    ['focus', 401],
     ['grid', 409],
     ['focus', 409],
     ['grid', 200],
     ['focus', 200],
   ] as const)(
-    'keeps the latest raw pixels in %s after a Zone conflict (HTTP %s) invalidates a matched pair',
+    'handles %s Zone lookup HTTP %s without leaking denied pixels or invalid geometry',
     async (mode, status) => {
       const context = mockCanvasContext();
       if (status === 200)
@@ -861,7 +882,7 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
         });
       else
         vi.mocked(client.getCameraObservationZones).mockRejectedValue(
-          new ApiError('http', 'Conflict', 409),
+          new ApiError('http', 'Conflict', status),
         );
       const metadata = sampleOverlay();
       const frame = {
@@ -878,11 +899,14 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
         frame: { ...frame, sequenceNumber: '15', capturedAt: '2026-11-22T16:10:00.100Z' },
         overlayMetadata: metadata,
         overlayCandidates: [metadata],
-        matchedPresentation: {
-          image: { ...image, alt: 'older' },
-          frame,
-          overlayMetadata: metadata,
-        },
+        matchedPresentation:
+          status === 401
+            ? null
+            : {
+                image: { ...image, alt: 'older' },
+                frame,
+                overlayMetadata: metadata,
+              },
         hasMatchedPresentation: true,
         status: 'LIVE',
         errorStatus: null,
@@ -913,6 +937,16 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
           )}
         </QueryClientProvider>,
       );
+      if (status === 401) {
+        await waitFor(() => expect(client.getCameraObservationZones).toHaveBeenCalled());
+        await waitFor(() =>
+          expect(
+            screen.queryByTestId('raw-camera-media-canvas')?.hasAttribute('data-media-sequence') ??
+              false,
+          ).toBe(false),
+        );
+        return;
+      }
       await waitFor(() =>
         expect(
           screen.queryByTestId('raw-camera-media-canvas')?.getAttribute('data-overlay-state'),
@@ -1009,6 +1043,38 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
     expect(context.drawImage).not.toHaveBeenCalledWith(latestImage15, 0, 0, 640, 480);
     expect(context.strokeRect).toHaveBeenCalled();
 
+    // An expired seed must clear pixels and metadata while keeping the same drawing surface.
+    context.clearRect.mockClear();
+    hooks.raw.mockReturnValue({
+      image: null,
+      frame: null,
+      overlayMetadata: null,
+      overlayCandidates: [],
+      matchedPresentation: null,
+      status: 'STALLED',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(renderWall('WaitingForFreshFrame'));
+    expect(screen.queryByTestId('raw-camera-media-canvas')).toBe(canvas);
+    expect(canvas.hasAttribute('data-media-sequence')).toBe(false);
+    expect(canvas.hasAttribute('data-media-session')).toBe(false);
+    expect(context.clearRect).toHaveBeenCalled();
+    expect(screen.getByText('Connecting to live AI stream…')).toBeTruthy();
+    expect(canvas.closest('[aria-hidden="true"]')).not.toBeNull();
+    hooks.raw.mockReturnValue({
+      image: null,
+      frame: null,
+      overlayMetadata: null,
+      overlayCandidates: [],
+      matchedPresentation: null,
+      status: 'CONNECTING',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(renderWall('Reconnecting'));
+    expect(screen.queryByTestId('raw-camera-media-canvas')).toBe(canvas);
+    expect(canvas.closest('[aria-hidden="true"]')).not.toBeNull();
     // Unmatched raw (matchedPresentation: null, 100ms behind -> within old 250ms approx window):
     // draws latestImage15 with static polygon only and ZERO moving overlays!
     context.drawImage.mockClear();
@@ -1027,6 +1093,8 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
     });
     view.rerender(renderWall('Unmatched'));
     const unmatchedCanvas = screen.getByTestId('raw-camera-media-canvas');
+    expect(unmatchedCanvas).toBe(canvas);
+    expect(canvas.closest('[aria-hidden="true"]')).toBeNull();
     expect(unmatchedCanvas.getAttribute('data-media-sequence')).toBe('15');
     expect(unmatchedCanvas.getAttribute('data-overlay-state')).toBe('stale_time_alignment');
     expect(context.drawImage).toHaveBeenCalledWith(latestImage15, 0, 0, 640, 480);

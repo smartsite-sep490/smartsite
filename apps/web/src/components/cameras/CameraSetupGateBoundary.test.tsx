@@ -162,7 +162,11 @@ describe('CameraSetup GATE camera boundary (follow-up to #338)', () => {
     const gateItem = within(sourceList).getByRole('listitem', { name: GATE_CAMERA_ACTIVE.name });
 
     expect(zoneItem.getAttribute('aria-current')).toBe('true');
-    expect(within(zoneItem).getByRole('link', { name: /PPE monitoring/i })).toBeTruthy();
+    expect(within(zoneItem).queryByRole('link', { name: /PPE monitoring/i })).toBeNull();
+    const initialMonitoringNav = screen.getByRole('navigation', { name: 'Open monitoring' });
+    expect(
+      within(initialMonitoringNav).getByRole('link', { name: /PPE monitoring/i }),
+    ).toBeTruthy();
 
     // GATE row NEVER exposes PPE/Zone monitoring links or ZONE setup actions; routes to Site Setup
     expect(within(gateItem).getByTestId('camera-row-type-gate')).toBeTruthy();

@@ -29,6 +29,9 @@ configuration, not a universal guarantee against native allocation failures.
 Authorized visible video/preview reads can recover a known exited physical child.
 Two identical EXITED/resource-ready observations must span at least 30 seconds;
 reads coalesce and host inspection runs at most once per five seconds per camera.
+If a background sweep reaches a pending confirmation up to one second early,
+it waits out the remaining cooldown before inspecting the host again. Removing
+the camera from scope or shutting down cancels that confirmation.
 The Backend rechecks current Site/Camera/source/configuration and obtains a fresh
 generation through normal source resume. It never restarts from a preview503 or
 reuses a consumed generation. Manual stop, unknown ownership, insufficient memory,
@@ -36,9 +39,13 @@ expired authority and changed configuration do not trigger recovery.
 
 This path stays disabled while the legacy autonomous SOURCE_GAP recovery policy
 is configured, preventing overlapping restart budgets. There are no idle polling timers. At most three starts per camera are attempted in
-one Backend process, with 128 physical camera entries and one startup allocation
-per host origin in that process. Negative/nonphysical entries can be evicted;
-physical restart budgets are retained. Multiple Backend instances do not share
+one Backend process, with 128 active observation slots and one startup allocation
+per host origin in that process. A background sweep frees slots for cameras
+that leave scope. A separate history retains spent generations for up to 256
+Site/Camera pairs, including outstanding reservations. At capacity,
+`PHYSICAL_RECOVERY_HISTORY_FULL` in the budget warning blocks starts for new
+pairs without forgetting prior attempts. Known pairs retain their remaining
+budget. Multiple Backend instances do not share
 this in-memory budget; multi-instance startup admission requires separately
 coordinated host capacity. Lost/uncertain prepare or commit commands require
 manual reconciliation; this release never retries them with a new command. This
@@ -119,6 +126,15 @@ the scoped Site Manager after the trusted host confirms that exact owner stopped
 It preserves the accepted source, view and PPE bundle; expired running credentials
 are never reused. A restored database whose owner differs from the host journal
 requires reconciliation and cannot be repaired by retrying resume.
+A live viewer can follow a physical worker lease renewal within its original
+ten-minute limit. On clean EOF the Backend briefly waits for the assignment
+transaction (up to 750 ms of backoff), checks access again and opens a new
+generation-bound stream only for the same host, camera, source revision and
+verified probe. Only a confirmed successor returning HTTP 503 gets up to
+four retries (50, 100, 200 and 400 ms) within the original viewer deadline
+and two-second open timeout. Each retry checks access and source ownership.
+The viewer slot stays reserved. Revocation, changed input and
+invalid packets do not carry frames or overlay state into the replacement.
 Browser webcam upload defaults to off. Apply `CameraBrowserUplinkFrame1795824000000`
 before enabling `BROWSER_CAMERA_UPLINK_ENABLED=true` on the Backend. The latest
 authorized frame is temporary and clears on stop. Preview through this endpoint
@@ -168,12 +184,82 @@ retains a maximum of 512 distinct Camera budgets per process; exceeding this bou
 stops the sweep and requires operator attention.
 
 Automatic attempts are limited to at most three per Camera per Backend process.
+For physical recovery, failure during read-only preflight (including host
+capability checks and source lock contention) or at the final readiness check
+resets the observation window without spending a start. Once the host prepare
+command could have been sent, the worker
+generation remains fenced even if a region or configuration version changes.
 This conservative circuit breaker resets only on an explicit process restart;
 it is not a cluster-wide durable retry budget. A failed or uncertain attempt is
 not automatically retried for that generation. Exhaustion/failure emits a safe
 operational log and requires operator attention. Shutdown stops accepting new
 work and drains operations already started. This opt-in source capability does
 not activate a deployed host or qualify unattended multi-instance operation.
+
+### Physical camera recovery without viewers
+
+Set `SMARTSITE_AI_PHYSICAL_RECOVERY_BACKGROUND=true` on one always-on Backend
+process with CPU available between requests. Leave it off on other replicas.
+It defaults to false and requires `SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED`,
+`SMARTSITE_AI_SOURCE_APPLY_ENABLED`, `AI_TRACKED_FRAME_RUNTIME_ENABLED`, a database
+and configured source hosts. Legacy `recovery.automaticResume` disables this path.
+An instance that scales to zero cannot run the timer.
+
+The first sweep starts after 30 seconds. Subsequent sweeps wait 30 seconds after
+completion. Each sweep considers up to 128 active physical LIVE assignments on
+configured Sites, with up to four concurrent checks. Over-capacity or failed
+discovery skips that sweep and logs `PHYSICAL_RECOVERY_DISCOVERY_UNAVAILABLE`.
+While polling is active, preview and video reads skip recovery probes. Otherwise
+authorized reads drive recovery. Each previously observed host occupies one
+check slot and processes its cameras in turn. New cameras are probed
+independently. Host hints never replace a fresh authority check.
+Crash recovery requires confirmed EXITED and repeated positive resource checks.
+Background lease rotation is separate. With a paired renewal-capable host and
+memory admission configured, the sweep prepares a controlled handoff when more
+than 90 seconds and at most five minutes remain on a running physical lease.
+It uses a fresh session and generation (12 hours) without a viewer. A brief
+reader interruption is possible. Check PHYSICAL_LEASE_RENEWED or
+PHYSICAL_LEASE_RENEWAL_UNAVAILABLE. A failed or uncertain handoff requires
+checking the authoritative owner before manual reconciliation. Manual stops, expired assignments, browser uploads, ambiguous
+ownership and unreachable hosts do not trigger restarts.
+
+Check paired browser observations independently of the host exit code.
+Run `node scripts/check-viewer-soak.mjs <directory> <start-ISO> <end-ISO> <max-gap-ms>`
+on local `manager.jsonl` and `safety.jsonl` logs for the same camera. Use an
+explicit UTC interval of at least 12 hours and agree the maximum time between
+advancing frames before the run. Each sample records epoch milliseconds in
+`ts`, media `session`, integer `seq`, `available`, `hidden`, `err` and overlay
+`state`. A pass requires visible, available, error-free `aligned_exact` frames,
+matching session transitions and coverage through both ends of the interval.
+Both viewers must advance in every observed session and catch up with one
+another within the supplied budget. Use UTC timestamps ending in Z, e.g.
+`2026-12-19T16:00:00Z`, and a budget in milliseconds (e.g. 2000).
+Exit 1 means incomplete or discontinuous evidence. Exit 2 means malformed
+input or an unreadable file. Only aggregate measurements are printed. This
+checks sampled browser continuity. Verify worker renewal separately from
+host receipts and never commit raw logs.
+
+Before Zone/PPE setup, an eligible physical camera may have no current view
+or no issued bundle for its current LIVE view. A capable host advertises
+`captureResumeSupported: true` on its private control endpoint. The same
+supervisor can rotate an exited, untracked generation using the stored source.
+It preserves the source revision and never fabricates geometry or policy.
+An older host skips this path. Update Backend first because older strict
+capability readers reject new fields. See [the local rollout plan](docs/camera-continuity-plan.md).
+An accepted start does not prove that a fresh image or AI result has arrived.
+
+`PHYSICAL_RECOVERY_BUDGET_EXHAUSTED` identifies a camera whose next eligible
+generation could not start because it reached the process restart limit.
+Repeated checks of the same blocked generation produce one warning. A changed
+generation, interrupted readiness or lost scope requires a fresh observation
+and cooldown before another warning. None of these resets the spent budget.
+Check the source operator, memory admission and current binding before a
+manual recovery. Do not repeatedly restart the Backend to clear this guard.
+
+`PHYSICAL_RECOVERY_RESUMED` records a successful resume command. Verify fresh
+video and tracked frames separately. To disable polling, remove the background
+flag and restart the designated Backend process. Stopping the process drains
+the current sweep and leaves the cameras under their existing ownership.
 
 The Backend also accepts the explicit `1.1.0` unowned PREPARED receipt for a
 genuinely new allowed Camera. This uses guarded first issuance, not a fabricated

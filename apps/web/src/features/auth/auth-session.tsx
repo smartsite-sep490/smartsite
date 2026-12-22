@@ -12,7 +12,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import { WebSession } from './web-session';
+import { RefreshCooldown, WebSession } from './web-session';
 
 // Create a context for the auth state so we don't have to prop-drill the token
 type AuthState = {
@@ -188,7 +188,9 @@ export function useRestoreSession(apiUrl: string) {
       setAccessToken(response.accessToken);
       return response;
     },
-    retry: false,
+    retry: (failures, error) => failures === 0 && error instanceof RefreshCooldown,
+    retryDelay: (_, error) =>
+      error instanceof RefreshCooldown ? Math.max(0, error.retryAt - Date.now()) + 250 : 0,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,

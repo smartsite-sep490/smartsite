@@ -1,3 +1,4 @@
+import { mediaWidth, mediaHeight, type CameraMediaImage } from './cameraMediaImage';
 import type {
   CameraMediaFrame,
   CameraOverlayMetadataFrame,
@@ -18,13 +19,13 @@ export type CameraPresentationOverlay = CameraOverlayMetadataFrame & {
 };
 
 export interface MatchedCameraPresentation {
-  image: HTMLImageElement;
+  image: CameraMediaImage;
   frame: CameraMediaFrame;
   overlayMetadata: CameraPresentationOverlay;
 }
 
 export interface DecodedRawFrameEntry {
-  image: HTMLImageElement;
+  image: CameraMediaImage;
   frame: CameraMediaFrame;
   sequence: bigint;
   capturedMs: number;
@@ -72,7 +73,7 @@ function isFreshTimestamp(capturedMs: number, nowMs: number, maxAgeMs: number): 
 
 /** Build a validated raw decoded frame entry if bitmap dimensions and lineage hold. */
 export function toDecodedRawFrameEntry(
-  candidate: { image: HTMLImageElement; frame: CameraMediaFrame },
+  candidate: { image: CameraMediaImage; frame: CameraMediaFrame },
   expectedCameraExternalId: string,
 ): DecodedRawFrameEntry | null {
   const { image, frame } = candidate;
@@ -88,8 +89,8 @@ export function toDecodedRawFrameEntry(
     !Number.isInteger(frame.height) ||
     frame.width < 1 ||
     frame.height < 1 ||
-    image.naturalWidth !== frame.width ||
-    image.naturalHeight !== frame.height
+    mediaWidth(image) !== frame.width ||
+    mediaHeight(image) !== frame.height
   ) {
     return null;
   }
@@ -161,7 +162,7 @@ export function pruneDecodedRawFrames(
  */
 export function retainDecodedRawFrame(
   entries: readonly DecodedRawFrameEntry[],
-  candidate: { image: HTMLImageElement; frame: CameraMediaFrame },
+  candidate: { image: CameraMediaImage; frame: CameraMediaFrame },
   options: RetainDecodedRawFrameOptions,
 ): DecodedRawFrameEntry[] {
   const maxFrames = options.maxFrames ?? MAX_RETAINED_DECODED_FRAMES;
@@ -247,8 +248,8 @@ export function isExactCameraPresentationMatch(
     !Number.isInteger(frame.height) ||
     frame.width < 1 ||
     frame.height < 1 ||
-    image.naturalWidth !== frame.width ||
-    image.naturalHeight !== frame.height
+    mediaWidth(image) !== frame.width ||
+    mediaHeight(image) !== frame.height
   ) {
     return false;
   }
