@@ -140,6 +140,7 @@ export function useScopedCameraPreview({
     };
   }, []);
 
+  const consecutiveUnavailable = useRef(0);
   const retryDeadlineRef = useRef<number>(0);
   const prevFetchingRef = useRef<boolean>(false);
   const completedQueryRef = useRef({ dataUpdatedAt: 0, errorUpdateCount: 0 });
@@ -150,6 +151,7 @@ export function useScopedCameraPreview({
   useEffect(() => {
     generationRef.current++;
     decodedRef.current = null;
+    consecutiveUnavailable.current = 0;
     retryDeadlineRef.current = 0;
     prevFetchingRef.current = false;
     completedQueryRef.current = { dataUpdatedAt: 0, errorUpdateCount: 0 };
@@ -296,6 +298,7 @@ export function useScopedCameraPreview({
   // strictly preserving 429 Retry-After deadline, halting permanently on 401/403, and preventing bursts.
   useEffect(() => {
     if (!isScopeReady) {
+      consecutiveUnavailable.current = 0;
       retryDeadlineRef.current = 0;
       prevFetchingRef.current = false;
       completedQueryRef.current = { dataUpdatedAt: 0, errorUpdateCount: 0 };
@@ -307,6 +310,7 @@ export function useScopedCameraPreview({
       queryError instanceof ApiError &&
       (queryError.status === 401 || queryError.status === 403)
     ) {
+      consecutiveUnavailable.current = 0;
       retryDeadlineRef.current = 0;
       prevFetchingRef.current = false;
       return;
@@ -320,7 +324,14 @@ export function useScopedCameraPreview({
       dataUpdatedAt !== completedQueryRef.current.dataUpdatedAt ||
       errorUpdateCount !== completedQueryRef.current.errorUpdateCount;
     if (!isFetching && (prevFetchingRef.current || completionChanged)) {
-      let delayMs = safeCadence;
+      const unavailable = queryError instanceof ApiError && queryError.status === 503;
+      consecutiveUnavailable.current = unavailable
+        ? Math.min(5, consecutiveUnavailable.current + 1)
+        : 0;
+      let delayMs =
+        unavailable && consecutiveUnavailable.current > 1
+          ? Math.min(15000, 1000 * 2 ** (consecutiveUnavailable.current - 1))
+          : safeCadence;
       if (queryError instanceof ApiError && queryError.status === 429) {
         const retryAfter = queryError.retryAfterSeconds ?? 4;
         // Safely honor Retry-After up to 60 seconds, maintaining minimum 1000ms
@@ -336,9 +347,12 @@ export function useScopedCameraPreview({
     if (!isDocumentVisible) return;
 
     const nowMs = Date.now();
-    // Adapt to focused cadence (500ms) dynamically if not bound by 429 rate limit
+    // Adapt to focused cadence (500ms) dynamically outside the rate limit and offline backoff
     if (
-      !(queryError instanceof ApiError && queryError.status === 429) &&
+      !(
+        queryError instanceof ApiError &&
+        (queryError.status === 429 || queryError.status === 503)
+      ) &&
       retryDeadlineRef.current > nowMs + safeCadence
     ) {
       retryDeadlineRef.current = nowMs + safeCadence;
