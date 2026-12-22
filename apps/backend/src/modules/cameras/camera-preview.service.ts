@@ -1,3 +1,4 @@
+import { CameraLiveFeeds } from './camera-live-feeds.js';
 import { CameraPhysicalRecoveryService } from './camera-physical-recovery.service.js';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -183,7 +184,7 @@ async function boundedJson(
 
 @Injectable()
 export class CameraPreviewService implements OnModuleDestroy {
-  private readonly mediaViewers = new Map<string, number>();
+  private readonly feeds = new CameraLiveFeeds();
   private readonly activeMediaControllers = new Set<AbortController>();
   private shuttingDown = false;
   constructor(
@@ -333,15 +334,13 @@ export class CameraPreviewService implements OnModuleDestroy {
       return;
     }
     if (this.shuttingDown) unavailable();
-    const count = this.mediaViewers.get(cameraId) ?? 0;
-    if (count >= 2 || [...this.mediaViewers.values()].reduce((a, b) => a + b, 0) >= 4) {
-      throw new PublicHttpException(HttpStatus.TOO_MANY_REQUESTS, {
-        code: 'RATE_LIMIT_EXCEEDED',
-        message: 'Camera stream viewer limit reached',
-      });
-    }
-    this.mediaViewers.set(cameraId, count + 1);
+    const releaseViewer = this.feeds.reserveViewer(cameraId);
+    let release: (() => void) | undefined;
     try {
+      release =
+        resolved.kind === 'ASSIGNED' && overlayVersion === 2
+          ? undefined
+          : this.feeds.reserve(cameraId);
       // A worker lease owns one upstream HTTP response, not the viewer socket.
       // Rebuild decoder/sequence state on rotation without extending viewer lifetime.
       let source: ActiveCameraUpstreamSource = resolved;
@@ -412,9 +411,8 @@ export class CameraPreviewService implements OnModuleDestroy {
         source = next;
       }
     } finally {
-      const remaining = (this.mediaViewers.get(cameraId) ?? 1) - 1;
-      if (remaining > 0) this.mediaViewers.set(cameraId, remaining);
-      else this.mediaViewers.delete(cameraId);
+      releaseViewer();
+      release?.();
     }
   }
 
@@ -479,19 +477,42 @@ export class CameraPreviewService implements OnModuleDestroy {
       if (overlayVersion !== null) {
         url.searchParams.set('metadataVersion', String(overlayVersion));
       }
+      let lateJoin = false;
+      let firstRaw: bigint | undefined;
       const openStream = async () => {
         try {
-          return await this.fetcher(url.href, {
-            headers: {
-              Authorization: `Bearer ${serviceToken}`,
-              Accept: 'application/x-ndjson',
-              ...(assigned ? { 'X-SmartSite-Camera-Id': cameraId } : {}),
-            },
-            redirect: 'error',
-            cache: 'no-store',
-            signal: controller.signal,
-          });
-        } catch {
+          const open = (upstream: AbortSignal) =>
+            this.fetcher(url.href, {
+              headers: {
+                Authorization: `Bearer ${serviceToken}`,
+                Accept: 'application/x-ndjson',
+                ...(assigned ? { 'X-SmartSite-Camera-Id': cameraId } : {}),
+              },
+              redirect: 'error',
+              cache: 'no-store',
+              signal: upstream,
+            });
+          if (assigned && overlayVersion === 2) {
+            const key = JSON.stringify([
+              siteId,
+              cameraId,
+              camera.externalId,
+              assigned.hostId,
+              origin,
+              assigned.generationId,
+              assigned.streamSessionId,
+            ]);
+            return await abortablePreviewWait(
+              () =>
+                this.feeds.subscribe(cameraId, key, controller.signal, open, (late) => {
+                  lateJoin = late;
+                }),
+              controller.signal,
+            );
+          }
+          return await open(controller.signal);
+        } catch (error) {
+          if (error instanceof PublicHttpException) throw error;
           if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
           if (signal?.aborted || this.shuttingDown) return unavailable();
           return rejectStream('UPSTREAM_FETCH_ERROR');
@@ -633,6 +654,15 @@ export class CameraPreviewService implements OnModuleDestroy {
               if (assigned !== null && sessionKey !== assigned.streamSessionId)
                 rejectStream('ASSIGNED_SESSION_MISMATCH', { packetType: packet.type });
               if (v2) {
+                // AI results for pixels sent before this viewer joined must never
+                // be painted on a newer frame or invalidate a healthy stream.
+                if (lateJoin) {
+                  if (packet.type === 'media-frame') firstRaw ??= BigInt(packet.sequenceNumber);
+                  else if (firstRaw === undefined || BigInt(packet.sequenceNumber) < firstRaw) {
+                    end = pending.indexOf(10);
+                    continue;
+                  }
+                }
                 try {
                   v2.offer(packet as CameraMediaFrame | CameraOverlayV2Frame, Date.now());
                 } catch {
@@ -855,14 +885,7 @@ export class CameraPreviewService implements OnModuleDestroy {
   ): AsyncGenerator<CameraMediaFrame> {
     const uplink = this.browserUplink;
     if (!uplink || this.shuttingDown) return unavailable();
-    const count = this.mediaViewers.get(cameraId) ?? 0;
-    if (count >= 2 || [...this.mediaViewers.values()].reduce((a, b) => a + b, 0) >= 4) {
-      throw new PublicHttpException(HttpStatus.TOO_MANY_REQUESTS, {
-        code: 'RATE_LIMIT_EXCEEDED',
-        message: 'Camera stream viewer limit reached',
-      });
-    }
-    this.mediaViewers.set(cameraId, count + 1);
+    const release = this.feeds.reserve(cameraId);
     const controller = new AbortController();
     this.activeMediaControllers.add(controller);
     const abort = () => controller.abort();
@@ -971,9 +994,7 @@ export class CameraPreviewService implements OnModuleDestroy {
       controller.abort();
       this.activeMediaControllers.delete(controller);
       signal?.removeEventListener('abort', abort);
-      const remaining = (this.mediaViewers.get(cameraId) ?? 1) - 1;
-      if (remaining > 0) this.mediaViewers.set(cameraId, remaining);
-      else this.mediaViewers.delete(cameraId);
+      release();
     }
   }
 

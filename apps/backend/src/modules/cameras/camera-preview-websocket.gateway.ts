@@ -77,7 +77,7 @@ function mapPreviewStreamError(error: unknown): CameraPreviewWebSocketError {
  *
  * Cloud Run HTTP/1.1 does not reliably propagate client disconnect to containers;
  * native WebSocket close/error immediately aborts the underlying CameraPreviewService
- * generator and awaits cleanup so viewer slots (2/camera, 4/instance) are freed promptly.
+ * generator and awaits cleanup so viewers release their shared feed promptly.
  */
 @Injectable()
 export class CameraPreviewWebSocketGateway implements OnModuleDestroy {

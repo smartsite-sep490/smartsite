@@ -195,3 +195,19 @@ Review billing, instance limits and other background jobs with the deployment
 owner before changing infrastructure. See Google's
 [billing settings](https://docs.cloud.google.com/run/docs/configuring/billing-settings)
 and [minimum instances](https://docs.cloud.google.com/run/docs/configuring/min-instances).
+
+## Live viewing capacity (M1)
+
+Assigned physical cameras on metadata v2 multiplex up to eight simultaneous
+viewers per camera, sixteen physical viewers per Backend process. The independent
+upstream budget stays at two per camera and four per process. Browser uploads,
+static sources and legacy modes keep the existing upstream limits. A saturated
+budget still returns 429. This does not change Site roles or permissions.
+
+Only readers of the same Site, camera, external ID, host, origin, generation
+and session share bytes. A late join skips partial input and metadata for
+pre-join pixels. Each viewer keeps independent authorization, frame validation,
+Face matching and expiration. A slow subscriber loses its bounded queue rather
+than blocking other readers. The last subscriber disconnects the upstream.
+Workers still own RTSP capture. Sharing video across Sites requires a separately
+approved physical relay and distinct Site camera registrations on the AI host.
