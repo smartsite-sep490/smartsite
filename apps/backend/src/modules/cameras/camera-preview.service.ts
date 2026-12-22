@@ -1,5 +1,6 @@
 import { CameraPhysicalRecoveryService } from './camera-physical-recovery.service.js';
 import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   HttpStatus,
   Inject,
@@ -139,13 +140,19 @@ function abortablePreviewWait<T>(operation: () => Promise<T>, signal: AbortSigna
   });
 }
 
-async function boundedJson(response: Response, signal: AbortSignal): Promise<unknown> {
+class UnsupportedPreviewQuery extends Error {}
+
+async function boundedJson(
+  response: Response,
+  signal: AbortSignal,
+  queryError = false,
+): Promise<unknown> {
   const rejectBody = (): never => {
     void response.body?.cancel().catch(() => {});
     return unavailable();
   };
   if (
-    !response.ok ||
+    (queryError ? response.status !== 400 : !response.ok) ||
     response.headers.get('content-type')?.split(';', 1)[0]?.trim() !== 'application/json' ||
     !response.body
   )
@@ -250,8 +257,32 @@ export class CameraPreviewService implements OnModuleDestroy {
     }
   }
 
-  videoV2Emissions(token: string, siteId: string, cameraId: string, signal?: AbortSignal) {
-    return this.videoEmissions(token, siteId, cameraId, signal, 2);
+  async *videoV2Emissions(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    signal?: AbortSignal,
+    options?: { allowRawOnUnsupportedQuery: true },
+  ): AsyncGenerator<StreamEmission> {
+    // Negotiation and reconnects share one viewer lifetime.
+    const deadline = Date.now() + 600_000;
+    try {
+      yield* this.videoEmissions(
+        token,
+        siteId,
+        cameraId,
+        signal,
+        2,
+        options?.allowRawOnUnsupportedQuery,
+        deadline,
+      );
+    } catch (error) {
+      if (!(error instanceof UnsupportedPreviewQuery) || signal?.aborted || this.shuttingDown)
+        throw error;
+      // The previous viewer slot has been released. Recheck authorization, camera,
+      // generation and session from scratch. No v1 overlays on a v2 socket.
+      yield* this.videoEmissions(token, siteId, cameraId, signal, null, false, deadline);
+    }
   }
 
   private async *videoEmissions(
@@ -260,6 +291,8 @@ export class CameraPreviewService implements OnModuleDestroy {
     requestedCamera: string,
     signal: AbortSignal | undefined,
     overlayVersion: CameraOverlayMetadataVersion | 2 | null,
+    allowRawOnUnsupportedQuery = false,
+    deadline = Date.now() + 600_000,
   ): AsyncGenerator<StreamEmission> {
     const siteId = uuid(requestedSite).toLowerCase();
     const cameraId = uuid(requestedCamera).toLowerCase();
@@ -284,6 +317,7 @@ export class CameraPreviewService implements OnModuleDestroy {
           siteId,
           cameraId,
           camera.externalId,
+          deadline,
           signal,
         ))
           yield [frame];
@@ -296,6 +330,7 @@ export class CameraPreviewService implements OnModuleDestroy {
       unavailable();
       return;
     }
+    if (Date.now() >= deadline) return;
     if (this.shuttingDown) unavailable();
     const assigned = resolved.kind === 'ASSIGNED' ? resolved.assignment : null;
     const origin = resolved.kind === 'STATIC' ? resolved.origin : resolved.assignment.origin;
@@ -338,7 +373,14 @@ export class CameraPreviewService implements OnModuleDestroy {
       });
       return unavailable();
     };
-    const deadline = setTimeout(abort, 600_000);
+    let viewerExpired = false;
+    const expiry = setTimeout(
+      () => {
+        viewerExpired = true;
+        abort();
+      },
+      Math.max(0, deadline - Date.now()),
+    );
     let idle = setTimeout(abortOnIdle, 2000);
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let pump: Promise<void> | undefined;
@@ -364,6 +406,22 @@ export class CameraPreviewService implements OnModuleDestroy {
         if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
         if (signal?.aborted || this.shuttingDown) return unavailable();
         return rejectStream('UPSTREAM_FETCH_ERROR');
+      }
+      if (allowRawOnUnsupportedQuery && overlayVersion === 2 && response.status === 400) {
+        // Keep the idle deadline active while reading the error body.
+        const body = await boundedJson(response, controller.signal, true);
+        if (
+          body &&
+          typeof body === 'object' &&
+          'detail' in body &&
+          body.detail &&
+          typeof body.detail === 'object' &&
+          'code' in body.detail &&
+          body.detail.code === 'INVALID_PREVIEW_QUERY'
+        ) {
+          throw new UnsupportedPreviewQuery();
+        }
+        unavailable();
       }
       clearTimeout(idle);
       if (
@@ -565,6 +623,7 @@ export class CameraPreviewService implements OnModuleDestroy {
               controller.signal,
             );
           } catch {
+            if (viewerExpired) return;
             return unavailable();
           }
           continue;
@@ -623,13 +682,9 @@ export class CameraPreviewService implements OnModuleDestroy {
         if (failed) unavailable();
         if (packet.sessionId.toLowerCase() !== mediaSession) continue;
         if (age >= 2000) {
-          if (
-            v2Emission?.length === 1 &&
-            packet.type === 'overlay-metadata' &&
-            v2 &&
-            v2.retainedFrameCount > 0
-          )
-            continue;
+          // I/O can outlive the selected frame. Drop the whole expired emission
+          // and reauthorize its replacement, never combining unrelated pixels.
+          if (v2Emission && v2?.hasFreshFrame(Date.now())) continue;
           unavailable();
         }
         if (v2Emission) {
@@ -648,7 +703,7 @@ export class CameraPreviewService implements OnModuleDestroy {
       }
     } finally {
       clearTimeout(idle);
-      clearTimeout(deadline);
+      clearTimeout(expiry);
       controller.abort();
       this.activeMediaControllers.delete(controller);
       signal?.removeEventListener('abort', abort);
@@ -665,6 +720,7 @@ export class CameraPreviewService implements OnModuleDestroy {
     siteId: string,
     cameraId: string,
     externalId: string,
+    deadlineAt: number,
     signal?: AbortSignal,
   ): AsyncGenerator<CameraMediaFrame> {
     const uplink = this.browserUplink;
@@ -682,10 +738,32 @@ export class CameraPreviewService implements OnModuleDestroy {
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
-    const deadline = setTimeout(abort, 600_000);
+    if (Date.now() >= deadlineAt) abort();
+    const deadline = setTimeout(abort, Math.max(0, deadlineAt - Date.now()));
+    const stopped = () => controller.signal.aborted || this.shuttingDown || !uplink.isEnabled();
     try {
-      const first = await uplink.readFreshFrame(siteId, cameraId);
-      if (!first || controller.signal.aborted) return unavailable();
+      if (stopped()) return;
+      let first = await uplink.readFreshFrame(siteId, cameraId);
+      if (!first && !stopped()) {
+        // A publishing lease can be active just before the first upload arrives.
+        const capture = await uplink.status(token, siteId, cameraId);
+        if (capture.supported && capture.state === 'ACTIVE') {
+          for (let attempt = 0; attempt < 4 && !first && !stopped(); attempt++) {
+            try {
+              await delay(200, undefined, { signal: controller.signal });
+            } catch (error) {
+              if (controller.signal.aborted) return;
+              throw error;
+            }
+            if (stopped()) return;
+            await this.authorize(token, siteId);
+            if (stopped()) return;
+            first = await uplink.readFreshFrame(siteId, cameraId);
+          }
+        }
+      }
+      if (stopped()) return;
+      if (!first) return unavailable();
       await this.authorize(token, siteId);
       const initialCamera = await this.camera(siteId, cameraId);
       await this.authorize(token, siteId);
@@ -720,7 +798,7 @@ export class CameraPreviewService implements OnModuleDestroy {
           };
           controller.signal.addEventListener('abort', onAbort, { once: true });
         });
-        if (controller.signal.aborted || this.shuttingDown || !uplink.isEnabled()) {
+        if (stopped()) {
           return;
         }
         await this.authorize(token, siteId);

@@ -207,6 +207,8 @@ async function createPreviewWsRig(options?: {
 
   const upstreamState = {
     unavailable: false,
+    rejectV2: '',
+    rawRequests: 0,
     largeFrames: options?.largeFrames ?? false,
     frameIntervalMs: options?.frameIntervalMs ?? 30,
   };
@@ -225,6 +227,12 @@ async function createPreviewWsRig(options?: {
     }
     const cameraExternalId = url.searchParams.get('cameraExternalId') ?? 'cam-1';
     const metadataVersion = url.searchParams.get('metadataVersion');
+    if (metadataVersion === '2' && upstreamState.rejectV2) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ detail: { code: upstreamState.rejectV2 } }));
+      return;
+    }
+    if (metadataVersion === null) upstreamState.rawRequests++;
     upstreamActiveConnections += 1;
     upstreamTotalConnections += 1;
     if (req.socket) upstreamSockets.add(req.socket);
@@ -1175,5 +1183,59 @@ test('coexists with continuous browser uplink and HTTP bootstrap under a single 
     assert.equal(httpRes.status, 401);
   } finally {
     await app.close();
+  }
+});
+
+test('raw-only camera keeps WS video on explicit v2 rejection without fabricating overlays', async () => {
+  const rig = await createPreviewWsRig();
+  try {
+    rig.upstreamState.rejectV2 = 'INVALID_PREVIEW_QUERY';
+    const { ws, queue } = await openAuthenticatedViewer(
+      rig.wsOrigin,
+      SITE_A,
+      CAMERA_1,
+      rig.authState.validToken,
+      2,
+      { Origin: 'https://smartsite.fun' },
+    );
+    try {
+      for (let i = 0; i < 3; i++) {
+        const packet = parseOptInCameraMediaStreamPayload((await queue.next()).text);
+        assert.equal(packet.type, 'media-frame');
+      }
+      assert.equal(rig.upstreamState.rawRequests, 1);
+    } finally {
+      ws.close(1000);
+      await queue.waitForClose();
+    }
+  } finally {
+    await rig.close();
+  }
+});
+
+test('raw-only camera never retries unrelated bad requests', async () => {
+  const rig = await createPreviewWsRig();
+  try {
+    rig.upstreamState.rejectV2 = 'INVALID_CAMERA';
+    const ws = await connectWs(rig.wsOrigin + wsPath(SITE_A, CAMERA_1), {
+      Origin: 'https://smartsite.fun',
+    });
+    const queue = createMessageQueue(ws);
+    ws.send(
+      JSON.stringify({
+        type: 'authenticate',
+        accessToken: rig.authState.validToken,
+        metadataVersion: 2,
+      }),
+    );
+    assert.deepEqual(parseCameraPreviewWebSocketControl((await queue.next()).text), {
+      type: 'error',
+      status: 503,
+      code: 'UNAVAILABLE',
+    });
+    await queue.waitForClose();
+    assert.equal(rig.upstreamState.rawRequests, 0);
+  } finally {
+    await rig.close();
   }
 });

@@ -5,6 +5,18 @@ import {
   type ManagementSession,
 } from '@smartsite/api-client';
 
+export class RefreshCooldown extends ApiError {
+  constructor(readonly retryAt: number) {
+    super(
+      'http',
+      'Session refresh temporarily limited.',
+      429,
+      undefined,
+      Math.max(1, Math.ceil((retryAt - Date.now()) / 1000)),
+    );
+  }
+}
+
 type Snapshot = {
   token: string | null;
   response: LoginResponse | null;
@@ -28,6 +40,7 @@ export class WebSession {
   private locallySignedOut = false;
   private listeners = new Set<() => void>();
   private controller = new AbortController();
+  private refreshAfter = 0;
   private pendingRefresh?: Promise<LoginResponse>;
   private channel?: BroadcastChannel;
   private readonly name: string;
@@ -163,15 +176,39 @@ export class WebSession {
       throw error;
     }
   }
+  private async rotateCookie() {
+    const key = this.name + ':refresh-after';
+    const now = Date.now();
+    try {
+      const stored = Number(localStorage.getItem(key));
+      if (Number.isSafeInteger(stored) && stored > now && stored - now <= 86_400_000)
+        this.refreshAfter = Math.max(stored, this.refreshAfter);
+    } catch {
+      /* Use the in-memory deadline when storage is unavailable. */
+    }
+    if (this.refreshAfter > now) throw new RefreshCooldown(this.refreshAfter);
+    try {
+      return await this.client.refresh('WEB', undefined, { timeoutMs: 15_000 });
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 429) throw error;
+      const seconds = error.retryAfterSeconds ?? 60;
+      this.refreshAfter = Date.now() + seconds * 1000;
+      try {
+        localStorage.setItem(key, String(this.refreshAfter));
+      } catch {
+        /* In-memory only. */
+      }
+      throw new RefreshCooldown(this.refreshAfter);
+    }
+  }
+
   private refresh(): Promise<LoginResponse> {
     if (this.pendingRefresh) return this.pendingRefresh;
     const epoch = this.snapshot.epoch;
     const pending = this.lock(async () => {
       this.assertEpoch(epoch);
       // Cookie rotation must finish under the lock before a queued logout uses the cookie.
-      const response = await this.client.refresh('WEB', undefined, {
-        timeoutMs: 15_000,
-      });
+      const response = await this.rotateCookie();
       this.assertEpoch(epoch);
       if (this.signedOut()) throw cancelled();
       if (this.snapshot.response && response.user.id !== this.snapshot.response.user.id) {

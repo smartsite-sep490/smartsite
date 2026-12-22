@@ -6,6 +6,7 @@ import {
   type SafetyAlertStatus,
   type SafetyAlertType,
 } from '@smartsite/api-client';
+import { RefreshCooldown } from './features/auth/web-session';
 import { AppLayout, type ActiveTab } from './components/layout/AppLayout';
 const RestrictedZoneView = lazy(() =>
   import('./components/zones/RestrictedZoneView').then((module) => ({
@@ -471,6 +472,40 @@ function PublicOnlyRoute({
   return <>{children}</>;
 }
 
+function RefreshWait({ until, retry }: { until: number; retry?: () => void }) {
+  const { t } = useTranslation();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= until) window.clearInterval(timer);
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [until]);
+  const seconds = Math.max(0, Math.ceil((until - now) / 1000));
+  return (
+    <main className="grid min-h-screen place-items-center bg-slate-50 p-6">
+      <div className="w-full max-w-md space-y-4 rounded-xl border border-slate-200 bg-white p-6 text-center">
+        <h1 className="text-lg font-bold text-slate-900">{t('auth.refreshWait')}</h1>
+        <p role="timer" className="text-sm text-slate-600 tabular-nums">
+          {t(retry ? 'auth.refreshLater' : 'auth.refreshAuto', { seconds })}
+        </p>
+        {retry && (
+          <button
+            type="button"
+            disabled={seconds > 0}
+            onClick={retry}
+            className="rounded-lg bg-slate-900 px-4 py-2 text-white disabled:opacity-50"
+          >
+            {t('accounts.retry')}
+          </button>
+        )}
+      </div>
+    </main>
+  );
+}
+
 export function App() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -528,6 +563,15 @@ export function App() {
     }
     navigate(`/${tab}`);
   };
+
+  if (!accessToken && sessionRestore.failureReason instanceof RefreshCooldown) {
+    return (
+      <RefreshWait
+        until={sessionRestore.failureReason.retryAt}
+        retry={sessionRestore.isError ? () => void sessionRestore.refetch() : undefined}
+      />
+    );
+  }
 
   if (isRestoringSession || (accessToken && !currentUser && !currentUserQuery.isError)) {
     return <AccountWelcomeScreen />;
