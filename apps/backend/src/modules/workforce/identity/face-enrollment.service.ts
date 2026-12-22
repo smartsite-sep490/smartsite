@@ -38,6 +38,8 @@ import {
   type FaceSampleQuality,
 } from './face-enrollment.adapter.js';
 import {
+  SAFETY_FACE_LIVE_CONSENT_VERSION,
+  ENROLLMENT_CONSENT_VERSION_V2,
   expectedSafetyFaceConsentVersion,
   getSafetyFaceTables,
   SAFETY_FACE_CONSENT_VERSION_V1,
@@ -72,6 +74,9 @@ export class ConfirmFaceConsentCommand {
   @ArrayMaxSize(2)
   @IsIn(['SAFETY_MF05', 'SAFETY_MF06'], { each: true })
   safetyPurposes?: SafetyFacePurpose[];
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @Equals(SAFETY_FACE_LIVE_CONSENT_VERSION)
+  liveConsentVersion?: typeof SAFETY_FACE_LIVE_CONSENT_VERSION;
 }
 
 @Injectable()
@@ -166,9 +171,15 @@ export class FaceEnrollmentService {
       );
       if (!clock?.now || session.expiresAt <= clock.now) conflict('Consent session is unavailable');
       const purposes = [...(value.safetyPurposes ?? [])].sort();
-      const safetyVersion = purposes.length
-        ? expectedSafetyFaceConsentVersion(session.consentVersion)
-        : null;
+      if (
+        value.liveConsentVersion &&
+        (session.consentVersion !== ENROLLMENT_CONSENT_VERSION_V2 ||
+          !purposes.includes('SAFETY_MF05'))
+      )
+        conflict('Live display requires current PPE consent');
+      const safetyVersion =
+        value.liveConsentVersion ??
+        (purposes.length ? expectedSafetyFaceConsentVersion(session.consentVersion) : null);
       if (session.consentedAt) {
         if (
           JSON.stringify(session.safetyPurposes) !== JSON.stringify(purposes) ||
@@ -398,8 +409,13 @@ export class FaceEnrollmentService {
         conflict('Face enrollment requires three accepted samples');
       if (
         current.safetyPurposes.length &&
-        (current.safetyConsentVersion !==
-          expectedSafetyFaceConsentVersion(current.consentVersion) ||
+        ((current.safetyConsentVersion !==
+          expectedSafetyFaceConsentVersion(current.consentVersion) &&
+          !(
+            current.safetyConsentVersion === SAFETY_FACE_LIVE_CONSENT_VERSION &&
+            current.consentVersion === ENROLLMENT_CONSENT_VERSION_V2 &&
+            current.safetyPurposes.includes('SAFETY_MF05')
+          )) ||
           !current.consentTokenHash)
       )
         conflict('Safety consent confirmation is unavailable');
@@ -474,6 +490,10 @@ export class FaceEnrollmentService {
         );
         if (!stored?.revision) conflict('Safety Face profile revision is unavailable');
         for (const purpose of current.safetyPurposes) {
+          const grantVersion =
+            purpose === 'SAFETY_MF06'
+              ? expectedSafetyFaceConsentVersion(current.consentVersion)
+              : current.safetyConsentVersion!;
           const receiptBytes = createHash('sha256')
             .update(JSON.stringify(['face-enrollment-safety-v1', current.id, purpose]))
             .digest()
@@ -495,7 +515,7 @@ export class FaceEnrollmentService {
                 profileId: saved.id,
                 profileRevision: stored.revision,
                 purpose,
-                safetyConsentVersion: current.safetyConsentVersion,
+                safetyConsentVersion: grantVersion,
                 consentedAt: occurredAt,
               }),
             )
@@ -507,7 +527,7 @@ export class FaceEnrollmentService {
             profileId: saved.id,
             profileRevision: stored.revision,
             purpose,
-            consentVersion: current.safetyConsentVersion!,
+            consentVersion: grantVersion,
             occurredAt,
             sourceRecordId,
             sourceRecordHash,

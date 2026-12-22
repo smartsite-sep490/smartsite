@@ -265,3 +265,112 @@ it('drops expired v2 packets without advancing stage frontiers or retiring the a
     }),
   ).rejects.toThrowError(/Retired camera stream session/);
 });
+
+const liveFace = { displayName: 'Công Nhân A', expiresAt: new Date(at + 3000).toISOString() };
+const person = {
+  trackId: 21,
+  active: true,
+  label: 'Person',
+  confidence: 0.95,
+  boundingBox: { x1: 0.1, y1: 0.2, x2: 0.4, y2: 0.8 },
+  ppeStatus: { HARD_HAT: 'PRESENT', SAFETY_VEST: 'PRESENT' },
+  alertState: 'COMPLIANT',
+  liveFace,
+};
+const named = {
+  ...tracked(1),
+  detections: [person],
+  zoneDetections: [{ ...person, regionId: 'r1' }],
+};
+const view = (packet: unknown, onOverlayV2Metadata = vi.fn(), now = at + 100) =>
+  processCameraMediaNdjsonStream(body([raw(1), packet]), vi.fn(), {
+    transport: 'websocket',
+    liveFaceRequested: true,
+    overlayMetadataVersion: 2,
+    onOverlayV2Metadata,
+    now: () => now,
+  });
+
+it('delivers backend names on compliant tracked people only to websocket v2 viewers', async () => {
+  const output = vi.fn();
+  await view(named, output);
+  expect(output).toHaveBeenCalledWith(named);
+  await expect(
+    processCameraMediaNdjsonStream(body([raw(1), named]), vi.fn(), {
+      transport: 'websocket',
+      liveFaceRequested: false,
+      overlayMetadataVersion: 2,
+      onOverlayV2Metadata: vi.fn(),
+      now: () => at + 100,
+    }),
+  ).rejects.toThrow();
+  await expect(
+    processCameraMediaNdjsonStream(body([raw(1), named]), vi.fn(), {
+      overlayMetadataVersion: 2,
+      onOverlayV2Metadata: vi.fn(),
+      now: () => at + 100,
+    }),
+  ).rejects.toThrow();
+});
+
+it.each([100, 3101])(
+  'strips invalid viewer TTLs without losing the tracked packet (%i)',
+  async (expiry) => {
+    const output = vi.fn();
+    await view(
+      {
+        ...named,
+        detections: [
+          { ...person, liveFace: { ...liveFace, expiresAt: new Date(at + expiry).toISOString() } },
+        ],
+        zoneDetections: [],
+      },
+      output,
+      at + 100,
+    );
+    expect(output).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(output.mock.calls)).not.toContain('liveFace');
+  },
+);
+
+it('rejects misplaced names, unknown keys, malformed detections and inconsistent names', async () => {
+  for (const packet of [
+    { ...raw(2), liveFace },
+    { ...preliminary(1), liveFace },
+    { ...tracked(1), liveFace },
+    { ...named, detections: [{ ...person, workerId: 'fake' }] },
+    { ...named, detections: [{ ...person, boundingBox: {} }] },
+    { ...named, detections: [{ ...person, liveFace: { ...liveFace, displayName: 'Other' } }] },
+    ...[
+      null,
+      {},
+      { ...liveFace, workerId: 'fake' },
+      { ...liveFace, displayName: ' ' },
+      { ...liveFace, displayName: 'A\u202eB' },
+      { ...liveFace, expiresAt: 'tomorrow' },
+    ].map((face) => ({ ...named, detections: [{ ...person, liveFace: face }] })),
+  ])
+    await expect(view(packet)).rejects.toThrow();
+});
+
+it('rejects duplicate name keys on the original wire message', async () => {
+  const line = JSON.stringify(named).replace(
+    '"displayName":',
+    '"displayName":"fake","displayName":',
+  );
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(new TextEncoder().encode(JSON.stringify(raw(1)) + '\n' + line + '\n'));
+      c.close();
+    },
+  });
+  await expect(
+    processCameraMediaNdjsonStream(stream, vi.fn(), {
+      transport: 'websocket',
+      liveFaceRequested: true,
+      overlayMetadataVersion: 2,
+      onOverlayV2Metadata: vi.fn(),
+      now: () => at + 100,
+    }),
+  ).rejects.toThrow();
+});

@@ -299,6 +299,7 @@ describe('useScopedCameraMedia WebSocket transport opt-in', () => {
         type: 'authenticate',
         accessToken: 'bearer-live-token',
         metadataVersion: 2,
+        liveFace: true,
       }),
     ]);
     expect(result.current.status).toBe('LIVE');
@@ -426,6 +427,7 @@ describe('useScopedCameraMedia WebSocket transport opt-in', () => {
           type: 'authenticate',
           accessToken: 'refreshed-tok-2',
           metadataVersion: 2,
+          liveFace: true,
         }),
       ]);
       expect(result.current.status).toBe('LIVE');

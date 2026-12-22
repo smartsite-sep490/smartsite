@@ -1,3 +1,5 @@
+import { LiveFaceMatcher } from './live-face-matcher.js';
+import { LiveFaceOverlay } from './live-face-overlay.js';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { HttpException, Inject, Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
@@ -97,6 +99,7 @@ export class CameraPreviewWebSocketGateway implements OnModuleDestroy {
     @Optional()
     @Inject(CAMERA_PREVIEW_WS_SEND_TIMEOUT)
     private readonly sendTimeoutMs: number = CAMERA_PREVIEW_WS_SEND_TIMEOUT_MS,
+    @Optional() private readonly face?: LiveFaceMatcher,
   ) {}
 
   async onModuleDestroy(): Promise<void> {
@@ -329,7 +332,12 @@ export class CameraPreviewWebSocketGateway implements OnModuleDestroy {
     const runPreviewStream = async (
       accessToken: string,
       metadataVersion: CameraPreviewWebSocketMetadataVersion,
+      optIn: boolean,
     ): Promise<void> => {
+      const overlay =
+        metadataVersion === 2 && optIn && this.face
+          ? new LiveFaceOverlay(this.face, scope.siteId, controller.signal)
+          : undefined;
       const stream =
         metadataVersion === 2
           ? this.previews.videoV2Emissions(
@@ -366,7 +374,7 @@ export class CameraPreviewWebSocketGateway implements OnModuleDestroy {
             if (controller.signal.aborted || !isStreaming()) return;
             const sent = await this.sendBoundedText(
               client,
-              JSON.stringify(packet),
+              overlay ? overlay.serialize(packet) : JSON.stringify(packet),
               controller.signal,
             );
             if (!sent) {
@@ -436,7 +444,11 @@ export class CameraPreviewWebSocketGateway implements OnModuleDestroy {
 
       state = 'AUTHENTICATING';
       streamStarted = true;
-      streamFinished = runPreviewStream(auth.accessToken, auth.metadataVersion);
+      streamFinished = runPreviewStream(
+        auth.accessToken,
+        auth.metadataVersion,
+        auth.liveFace === true,
+      );
     });
   }
 }

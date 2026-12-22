@@ -237,6 +237,7 @@ export function WorkerEnrollmentView({
   const [currentStep, setCurrentStep] = useState<EnrollmentStep>('consent');
   const [consentAcknowledged, setConsentAcknowledged] = useState(false);
   const [safetyPpeConsent, setSafetyPpeConsent] = useState(false);
+  const [liveNameConsent, setLiveNameConsent] = useState(false);
   const [safetyZoneConsent, setSafetyZoneConsent] = useState(false);
   const selectedSafetyPurposes: readonly SafetyFacePurpose[] = [
     ...(safetyPpeConsent ? (['SAFETY_MF05'] as const) : []),
@@ -599,6 +600,7 @@ export function WorkerEnrollmentView({
     setCurrentStep('consent');
     setConsentAcknowledged(false);
     setSafetyPpeConsent(false);
+    setLiveNameConsent(false);
     setSafetyZoneConsent(false);
     setSubmissionSuccess(false);
     setSubmissionError(null);
@@ -630,6 +632,7 @@ export function WorkerEnrollmentView({
     setCurrentStep('consent');
     setConsentAcknowledged(false);
     setSafetyPpeConsent(false);
+    setLiveNameConsent(false);
     setSafetyZoneConsent(false);
     setSubmissionSuccess(false);
     setSubmissionError(null);
@@ -1070,6 +1073,9 @@ export function WorkerEnrollmentView({
                           'worker_enrollment_view.facial_verification_is_executed_exclusively_at_designated_gate_control_checkpoints',
                         )}
               </li>
+              {safetyPpeConsent && liveNameConsent && (
+                <li>{tr('worker_enrollment_view.live_name_scope')}</li>
+              )}
               <li>
                 {tr(
                   'worker_enrollment_view.workers_or_contractor_representatives_maintain_the_right_to_revoke_their_biometric',
@@ -1090,7 +1096,10 @@ export function WorkerEnrollmentView({
                 type="checkbox"
                 checked={safetyPpeConsent}
                 disabled={isSubmitting}
-                onChange={(e) => setSafetyPpeConsent(e.target.checked)}
+                onChange={(e) => {
+                  setSafetyPpeConsent(e.target.checked);
+                  if (!e.target.checked) setLiveNameConsent(false);
+                }}
                 className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#F66B17] focus:ring-[#F66B17]"
               />
               <span>
@@ -1102,6 +1111,25 @@ export function WorkerEnrollmentView({
                 </span>
               </span>
             </label>
+            {safetyPpeConsent && (
+              <label className="ml-7 flex cursor-pointer items-start gap-3 text-xs text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={liveNameConsent}
+                  disabled={isSubmitting}
+                  onChange={(event) => setLiveNameConsent(event.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#F66B17] focus:ring-[#F66B17]"
+                />
+                <span>
+                  <span className="block font-semibold">
+                    {tr('worker_enrollment_view.live_name_label')}
+                  </span>
+                  <span className="block text-slate-600">
+                    {tr('worker_enrollment_view.live_name_detail')}
+                  </span>
+                </span>
+              </label>
+            )}
             <label className="flex items-start gap-3 text-xs text-slate-800 cursor-pointer">
               <input
                 type="checkbox"
@@ -1152,7 +1180,11 @@ export function WorkerEnrollmentView({
                 setIsSubmitting(true);
                 setSubmissionError(null);
                 void (async () => {
-                  const safetyPurposesKey = selectedSafetyPurposes.join(',');
+                  const liveVersion =
+                    safetyPpeConsent && liveNameConsent
+                      ? (['mf05-live-v1'] as const)
+                      : ([] as const);
+                  const safetyPurposesKey = [...selectedSafetyPurposes, ...liveVersion].join(',');
                   let existingSession = enrollmentSession.current;
                   if (
                     existingSession &&
@@ -1184,6 +1216,7 @@ export function WorkerEnrollmentView({
                     session.id,
                     session.consentToken,
                     selectedSafetyPurposes,
+                    ...liveVersion,
                   );
                   retakeCapture('front');
                 })()
@@ -1597,6 +1630,11 @@ export function WorkerEnrollmentView({
                           'worker_enrollment_view.face_biometric_profile_has_been_encrypted_and_activated_in_the_system_the_worker_c',
                         )}
               </p>
+              {safetyPpeConsent && liveNameConsent && (
+                <p className="mt-2 text-xs text-emerald-800">
+                  {tr('worker_enrollment_view.live_name_scope')}
+                </p>
+              )}
               <button
                 type="button"
                 onClick={handleResetWorkflow}

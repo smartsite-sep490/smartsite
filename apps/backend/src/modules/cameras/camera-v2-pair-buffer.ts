@@ -26,7 +26,7 @@ const invalid = (): never => {
   throw new Error('Invalid camera v2 stream identity');
 };
 // Match the Web canvas thumbnail alignment, including its one-pixel resize rounding bound.
-const dimensionsAligned = (raw: Identity, overlay: Identity): boolean => {
+export const dimensionsAligned = (raw: Identity, overlay: Identity): boolean => {
   if (overlay.width <= 640 && overlay.height <= 640)
     return raw.width === overlay.width && raw.height === overlay.height;
   if (overlay.width >= overlay.height)

@@ -178,11 +178,12 @@ type WearerState = 'PRESENT' | 'MISSING' | 'UNKNOWN';
 export type ScopedPreviewDetection = Omit<
   VideoTestDetection,
   'ppeStatus' | 'confirmedMissingItems'
-> & {
-  ppeStatus: Record<'HARD_HAT' | 'SAFETY_VEST', WearerState> &
-    Partial<Record<PpeItem, WearerState>>;
-  confirmedMissingItems?: readonly PpeItem[];
-};
+> &
+  Pick<CameraPreviewDetection, 'liveFace'> & {
+    ppeStatus: Record<'HARD_HAT' | 'SAFETY_VEST', WearerState> &
+      Partial<Record<PpeItem, WearerState>>;
+    confirmedMissingItems?: readonly PpeItem[];
+  };
 export type ScopedRealtimePreview = Omit<
   CameraPreviewFrame,
   'type' | 'previewVersion' | 'detections' | 'zoneDetections'

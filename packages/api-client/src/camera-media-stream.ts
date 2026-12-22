@@ -5,6 +5,9 @@ import {
   parseOptInCameraMediaStreamPayload,
   parseOptInOverlayMetadataVersion,
   parseCameraOverlayV2Payload,
+  parseCameraOverlayV2Frame,
+  parseCameraViewerJsonPayload,
+  type CameraPreviewDetection,
   type CameraMediaFrame,
   type CameraMediaStreamPacket,
   type CameraOverlayMetadataFrame,
@@ -356,6 +359,59 @@ export function validateCameraOverlayMetadataEnvelope<
   return metadata;
 }
 
+type LiveFace = NonNullable<CameraPreviewDetection['liveFace']>;
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function readLiveFace(value: unknown): LiveFace {
+  if (
+    !record(value) ||
+    Object.keys(value).length !== 2 ||
+    typeof value.displayName !== 'string' ||
+    !value.displayName.trim() ||
+    value.displayName.length > 120 ||
+    /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value.displayName) ||
+    typeof value.expiresAt !== 'string' ||
+    !Number.isFinite(Date.parse(value.expiresAt)) ||
+    new Date(value.expiresAt).toISOString() !== value.expiresAt
+  )
+    throw new Error('Invalid viewer identity metadata.');
+  return { displayName: value.displayName, expiresAt: value.expiresAt };
+}
+
+// Only the authenticated backend viewer can decorate tracked positions. Validate the
+// original bytes first, then apply the unchanged AI packet validator to everything else.
+function parseViewerOverlay(bytes: Uint8Array, now: number): CameraOverlayV2Frame {
+  const packet = parseCameraViewerJsonPayload(bytes);
+  if (!record(packet) || packet.overlayStage !== 'TRACKED_ANALYSIS')
+    return parseCameraOverlayV2Frame(packet);
+  const entries: { key: 'detections' | 'zoneDetections'; index: number; face: LiveFace }[] = [];
+  for (const key of ['detections', 'zoneDetections'] as const) {
+    const people: unknown = packet[key];
+    if (!Array.isArray(people)) continue;
+    people.forEach((person: unknown, index: number) => {
+      if (!record(person) || !Object.hasOwn(person, 'liveFace')) return;
+      entries.push({ key, index, face: readLiveFace(person.liveFace) });
+      delete person.liveFace;
+    });
+  }
+  const validated = parseCameraOverlayV2Frame(packet);
+  if (validated.overlayStage !== 'TRACKED_ANALYSIS') return validated;
+  const names = new Map<number, string>();
+  for (const { key, index, face } of entries) {
+    const person = validated[key][index]!;
+    const prior = names.get(person.trackId);
+    if (prior !== undefined && prior !== face.displayName)
+      throw new Error('Inconsistent viewer identity metadata.');
+    names.set(person.trackId, face.displayName);
+    const ttl = Date.parse(face.expiresAt) - now;
+    if (ttl > 0 && ttl <= 3000) person.liveFace = face;
+  }
+  return validated;
+}
+
 function isAsciiHorizontalWhitespace(bytes: Uint8Array): boolean {
   for (let i = 0; i < bytes.byteLength; i++) {
     const b = bytes[i];
@@ -377,7 +433,7 @@ function isAsciiHorizontalWhitespace(bytes: Uint8Array): boolean {
 export async function processCameraMediaNdjsonStream(
   bodyStream: ReadableStream<Uint8Array>,
   onFrame: (frame: CameraMediaFrame) => void,
-  options?: CameraVideoStreamOptions,
+  options?: CameraVideoStreamOptions & { liveFaceRequested?: boolean },
 ): Promise<void> {
   const optedInVersion = resolveStreamOverlayMetadataVersion(options);
   const parseOptions =
@@ -430,6 +486,7 @@ export async function processCameraMediaNdjsonStream(
 
     if (isAsciiHorizontalWhitespace(lineBytes)) return;
 
+    const packetNow = options?.now ? options.now() : Date.now();
     let packet: CameraMediaStreamPacket | CameraOverlayV2Frame;
     try {
       if (optedInVersion === 2) {
@@ -440,7 +497,9 @@ export async function processCameraMediaNdjsonStream(
           'type' in shape &&
           shape.type === 'media-frame'
             ? parseOptInCameraMediaStreamPayload(lineBytes)
-            : parseCameraOverlayV2Payload(lineBytes);
+            : options?.transport === 'websocket' && options.liveFaceRequested === true
+              ? parseViewerOverlay(lineBytes, packetNow)
+              : parseCameraOverlayV2Payload(lineBytes);
       } else packet = parseOptInCameraMediaStreamPayload(lineBytes, parseOptions);
     } catch (err) {
       let decoded: string;
@@ -462,7 +521,6 @@ export async function processCameraMediaNdjsonStream(
       );
     }
 
-    const packetNow = options?.now ? options.now() : Date.now();
     const fixedNow = () => packetNow;
 
     if (packet.type === 'overlay-metadata') {

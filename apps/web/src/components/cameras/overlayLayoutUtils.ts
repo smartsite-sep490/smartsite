@@ -58,6 +58,7 @@ export type OverlayLabelLocale = 'en' | 'vi';
 
 export interface LabelPlacementOptions {
   compactTrack?: boolean;
+  liveSuggestions?: ReadonlyMap<number, string>;
   canvasWidth: number;
   canvasHeight: number;
   measureTextWidth: (text: string) => number;
@@ -432,6 +433,7 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
     valid: boolean;
   }
 
+  const namedTracks = new Set<number>();
   for (const det of orderedDetections) {
     const box = det.boundingBox!;
     const boxPx: BoundingBoxPixels = {
@@ -548,7 +550,54 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       return null;
     };
 
+    // Keep a single name across Zone memberships. Retain the full status first.
+    const suggestion =
+      det.trackId == null || namedTracks.has(det.trackId)
+        ? undefined
+        : options.liveSuggestions?.get(det.trackId);
+    const fitSuggestion = (): PlacedBadge | null => {
+      if (!suggestion || suggestion.length > 132) return null;
+      const badge = (name: string) => {
+        const text = fullText + ' · ' + name;
+        return pickAvailableBadge(Math.ceil(measureTextWidth(text) + paddingX * 2), text, false);
+      };
+      const full = badge(suggestion);
+      if (full) return full;
+      const split = suggestion.indexOf(': ') + 2;
+      if (split < 3) return null;
+      const prefix = suggestion.slice(0, split);
+      const letters = Array.from(
+        new Intl.Segmenter(locale, { granularity: 'grapheme' }).segment(suggestion.slice(split)),
+        (part) => part.segment,
+      );
+      let low = 8,
+        high = letters.length - 2;
+      let best: PlacedBadge | null = null;
+      while (low <= high) {
+        const n = Math.floor((low + high) / 2);
+        const option = badge(
+          prefix +
+            letters
+              .slice(0, Math.floor(n / 2))
+              .join('')
+              .trimEnd() +
+            '…' +
+            letters
+              .slice(-Math.ceil(n / 2))
+              .join('')
+              .trimStart(),
+        );
+        if (option) {
+          best = option;
+          low = n + 1;
+        } else high = n - 1;
+      }
+      return best;
+    };
+    const named = fitSuggestion();
+    if (named && det.trackId != null) namedTracks.add(det.trackId);
     const chosenBadge =
+      named ??
       pickAvailableBadge(badgeWFull, fullText, false) ??
       pickAvailableBadge(badgeWShort, shortText, true);
 

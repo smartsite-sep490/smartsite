@@ -32,6 +32,42 @@ function createMockDetection(overrides?: Partial<OverlayDetection>): OverlayDete
 }
 
 describe('overlayLayoutUtils - Label formatting and neutral semantics', () => {
+  it('preserves track and signals an abbreviated long name in a narrow tile', () => {
+    const [item] = computeOverlayLabels([createMockDetection()], 'ppe', {
+      compactTrack: true,
+      canvasWidth: 210,
+      canvasHeight: 150,
+      measureTextWidth: (text) => text.length * 6,
+      liveSuggestions: new Map([[1, 'Gợi ý: Nguyễn Hoàng Minh Anh Thảo Ngọc']]),
+    });
+    expect(item!.badge!.text).toMatch(/^#1 · Gợi ý: Ng.*….*Ngọc$/);
+    expect(item!.badge!.rect.width).toBeLessThanOrEqual(202);
+  });
+  it('fits suggested names with PPE and keeps track labels readable in a crowd', () => {
+    const first = createMockDetection();
+    const second = createMockDetection({ trackId: 2 });
+    const face = 'Gợi ý: Người thử';
+    const options = {
+      canvasWidth: 640,
+      canvasHeight: 360,
+      measureTextWidth: (text: string) => text.length * 6,
+      liveSuggestions: new Map([
+        [1, face],
+        [2, face.repeat(10)],
+      ]),
+    };
+    const [a, b] = computeOverlayLabels([first, second], 'ppe', options);
+    expect(a!.badge!.text).toBe('Track #1 · Mũ & Áo: Có · Gợi ý: Người thử');
+    expect(b!.badge!.text).toBe('Track #2 · Mũ & Áo: Có');
+    expect(doRectanglesIntersect(a!.badge!.rect, b!.badge!.rect)).toBe(false);
+    const [plain] = computeOverlayLabels(
+      [{ ...first, liveFace: { displayName: 'Never render on snapshots' } }],
+      'ppe',
+      { ...options, liveSuggestions: undefined },
+    );
+    expect(plain!.badge!.text).toBe('Track #1 · Mũ & Áo: Có');
+  });
+
   it('formats compact neutral label without emojis or false full-safe claims', () => {
     // Both present in frame -> "Mũ & Áo: Có"
     const compliant = createMockDetection({
