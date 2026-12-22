@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import type { SafetyFrameInboxPage } from '@smartsite/contracts/safety-episodes';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { computeCanonicalPayloadHash } from '@smartsite/contracts';
@@ -329,6 +330,13 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
         personObservationIndex: 0,
         evidenceIndex: 0,
       };
+      // A delayed matcher cannot finalize a later observation as the original PPE subject.
+      assert.deepEqual(
+        await db.transaction((manager) =>
+          reader.automaticFaceSource(manager, f.siteId, episodeId, 'SAFETY_MF05', source),
+        ),
+        { state: 'UNAVAILABLE' },
+      );
       const content = await reader.read(request(), f.siteId, episodeId, source);
       assert.deepEqual(content.bytes, later.bytes);
       assert.equal(content.frameSha256, later.sha256);
@@ -358,6 +366,21 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
       const endpoint = `${await httpApp.getUrl()}/api/v1/sites/${f.siteId}/safety-episodes/${episodeId}`;
       const headers = { Authorization: `Bearer ${accessToken}` };
       const inboxEndpoint = `${await httpApp.getUrl()}/api/v1/me/safety-episode-inbox`;
+      // Exercise the same short page and authenticated route used by the Safety bell.
+      const bellUrl = `${inboxEndpoint}/frames?limit=3&siteId=${f.siteId}`;
+      const bellCase = async () => {
+        const response = await fetch(bellUrl, { headers });
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+        const page: SafetyFrameInboxPage = await response.json();
+        const entry = page.items
+          .flatMap((frame) => frame.cases)
+          .find((item) => item.episodeId === episodeId);
+        assert.ok(entry);
+        return entry;
+      };
+      assert.equal((await fetch(bellUrl)).status, 401);
+      assert.equal((await fetch(bellUrl.replace(f.siteId, randomUUID()), { headers })).status, 403);
       const inboxHttp = await fetch(`${inboxEndpoint}?siteId=${f.siteId}`, { headers });
       assert.equal(inboxHttp.status, 200);
       const inboxBody = await inboxHttp.json();
@@ -624,10 +647,19 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
       );
       // The inbox already includes Worker information before any case Face read.
       const automaticInbox = await inbox.listFrames(request(), { siteId: f.siteId });
+      assert.equal((await bellCase()).confirmedIdentity, undefined);
       const automaticCase = automaticInbox.items
         .flatMap((frame) => frame.cases)
         .find((item) => item.episodeId === episodeId);
       assert.equal(automaticCase?.faceSuggestions?.[0]?.worker.id, faceWorkerId);
+      assert.equal(automaticCase?.ppeFaceSource, undefined);
+      const exactCase = await bellCase();
+      assert.ok(exactCase.source);
+      assert.deepEqual(exactCase.ppeFaceSource, {
+        eventId: exactCase.source.eventId,
+        personObservationIndex: exactCase.source.personObservationIndex,
+        sha256: exactCase.source.sha256,
+      });
       assert.equal(faceCalls, 1);
       assert.deepEqual(await automaticFace.drain(drainRequest, f.generation.secret), {
         schemaVersion: '1.0.0',
@@ -724,6 +756,7 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
       const firstDecisionBody = await firstDecision.json();
       assert.equal(firstDecisionBody.revision, 1);
       assert.equal(firstDecisionBody.latestDecision.action, 'CLEAR');
+      assert.equal((await bellCase()).confirmedIdentity, undefined);
       const clearedInbox = await new SafetyEpisodeInboxService(db, guard, () => true).listFrames(
         request(),
         { siteId: f.siteId },
@@ -781,21 +814,17 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
         isActive: true,
       });
       assert.equal(card.latestDecision.id, resolvedId);
-      const confirmedInbox = new SafetyEpisodeInboxService(db, guard, () => true);
-      const confirmedCase = async () =>
-        (await confirmedInbox.listFrames(request(), { siteId: f.siteId })).items
-          .flatMap((frame) => frame.cases)
-          .find((item) => item.episodeId === episodeId);
-      const confirmed = await confirmedCase();
-      assert.equal(confirmed?.confirmedIdentity?.worker.id, workerId);
-      assert.equal(confirmed?.confirmedIdentity?.source.eventId, first.payload.eventId);
-      assert.equal(confirmed?.confirmedIdentity?.verificationMethod, 'MANUAL');
-      assert.equal(confirmed?.faceSuggestions, undefined);
-      assert.ok(confirmed?.source);
+      const confirmed = await bellCase();
+      assert.equal(confirmed.confirmedIdentity?.worker.displayName, 'Synthetic worker');
+      assert.equal(confirmed.confirmedIdentity?.worker.id, workerId);
+      assert.equal(confirmed.confirmedIdentity?.source.eventId, first.payload.eventId);
+      assert.equal(confirmed.confirmedIdentity?.verificationMethod, 'MANUAL');
+      assert.equal(confirmed.faceSuggestions, undefined);
+      assert.ok(confirmed.source);
       assert.equal(
         (
           await db.transaction((manager) =>
-            readConfirmedSafetyIdentities(manager, randomUUID(), [confirmed!]),
+            readConfirmedSafetyIdentities(manager, randomUUID(), [confirmed]),
           )
         ).size,
         0,
@@ -814,7 +843,7 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
       assert.equal((await fetch(cardUrl)).status, 401);
       assert.equal((await fetch(cardUrl.replace(f.siteId, randomUUID()), { headers })).status, 403);
       await db.query('UPDATE worker SET is_active=false WHERE id=$1', [workerId]);
-      assert.equal((await confirmedCase())?.confirmedIdentity, undefined);
+      assert.equal((await bellCase())?.confirmedIdentity, undefined);
       assert.equal((await (await fetch(cardUrl, { headers })).json()).worker.isActive, false);
       await db.query('UPDATE worker SET is_active=true WHERE id=$1', [workerId]);
       const unavailableReader = new TrackedEpisodeFrameQuery(
@@ -845,7 +874,7 @@ for (const version of ['v1', 'v2-uppercase', 'v2-disabled-overlap'] as const)
         [resolutionId, badDecisionId],
       );
       assert.equal((await fetch(firstIdentityUrl, { headers })).status, 409);
-      assert.equal((await confirmedCase())?.confirmedIdentity, undefined);
+      assert.equal((await bellCase())?.confirmedIdentity, undefined);
       const staleReader = new TrackedEpisodeFrameQuery(db, guard, root);
       staleReader.identity = async () => resolved; // The first snapshot preceded the revision change above.
       await assert.rejects(

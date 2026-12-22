@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "f030e3c5eaae7e4ed9b508bbd0fd26c1bacebd24",
+  "releaseCommit": "fdd858b9c7dff29f4dba7497b4a3c55a6c53d697",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -687,7 +687,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-inbox.service.ts",
-      "sha256": "c58fb89db891ad39b96ee88c932b1a8e7be8d68693993d4447d4f25cf7a2c44c"
+      "sha256": "063f376483a79392f6928cc83c9d2612823cfaf0581273a136da5633ce9f39d3"
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-projection.service.ts",
@@ -695,7 +695,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/tracked-episode-frame-query.ts",
-      "sha256": "69c7ef0855c10b9187bca589c5f91314e80c5ed61d6aa500023a2d53034feec2"
+      "sha256": "967a852da4cfcec0caff5125eb6aa637b203a57518824a00b48eca4a4bf7df9b"
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/tracked-ppe-episode-projection.ts",
@@ -1295,7 +1295,7 @@
     },
     {
       "path": "contracts/dist/safety-episode-api.js",
-      "sha256": "2c59b62674e43e5ac1720d0b11d0d74feaa0b5f5ee413513b8248a5232608add"
+      "sha256": "a8ff95fed1d350773776c111da7f54fff2d7fbe169088884cf63a7c1e9da0b92"
     },
     {
       "path": "contracts/dist/safety-episode-subject.js",
@@ -1607,7 +1607,7 @@
     },
     {
       "path": "contracts/src/safety-episode-api.ts",
-      "sha256": "a66990744b8e8898b0e71392bd65247dcf86e70b82b07f8c4804bdcc12d91f0b"
+      "sha256": "c6f35ece382023b986f7c2b2b5b6196b38dfbd87526bd980e8b81d2851f8b9b9"
     },
     {
       "path": "contracts/src/safety-episode-subject.ts",
@@ -1711,7 +1711,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/identity/safety-face-job-store.ts",
-      "sha256": "43a938e01da266869a1c2a5c4a74da7de35e10b65d92882ac6b5bcdce773f9f0"
+      "sha256": "567f9c1d91a7deae1a7b6766222176bb0d9b42011da7ac602970fbf9a457e0f9"
     },
     {
       "path": "apps/backend/src/modules/workforce/identity/safety-face-matcher.ts",
@@ -2449,7 +2449,7 @@
     },
     {
       "path": "modules/safety/alerts/safety-episode-inbox.service.js",
-      "sha256": "817d505fa4a902822730faa72a31cbd54815c4e12c7e0d6ec62e01e298e64d90"
+      "sha256": "d783930809089d75ec54432557c1429bc55a772c4edfbd3e7ce97321a348ff93"
     },
     {
       "path": "modules/safety/alerts/safety-episode-projection.service.js",
@@ -2457,7 +2457,7 @@
     },
     {
       "path": "modules/safety/alerts/tracked-episode-frame-query.js",
-      "sha256": "d045f4ad3f9ed431c090caba394944c936c8a5c724de240549331527cf33658e"
+      "sha256": "31e7afa36ce36f91f440916af060a9625d3de5513a41c58a2f8ba5684e133a98"
     },
     {
       "path": "modules/safety/alerts/tracked-ppe-episode-projection.js",
@@ -2949,7 +2949,7 @@
     },
     {
       "path": "modules/safety/identity/safety-face-job-store.js",
-      "sha256": "ac43150f03191a8bd6dc334b61423fbe85e6d7dba6db7725b65ba9b745dfad66"
+      "sha256": "d4b3ea06c7f99b546522f15f80da170abf6ba8b96aeb1afbba73bd408d49907c"
     },
     {
       "path": "modules/workforce/identity/safety-face-matcher.js",
@@ -3744,7 +3744,7 @@
       {
         "file": "modules/safety/alerts/safety-episode-inbox.service.ts",
         "method": "SafetyEpisodeInboxService.read",
-        "fileSha256": "c58fb89db891ad39b96ee88c932b1a8e7be8d68693993d4447d4f25cf7a2c44c",
+        "fileSha256": "063f376483a79392f6928cc83c9d2612823cfaf0581273a136da5633ce9f39d3",
         "methodBodySha256": "55d96546d9425607631e2608987dcea1a3facc65eecad501fcf291353ba1e961",
         "classification": "OUTSIDE_MASK",
         "rationale": "Writer body unchanged. File delta adds read-only original-observation identity display metadata; no permission, alert write, or identity authority changes.",
@@ -4889,7 +4889,7 @@
       },
       {
         "path": "contracts/dist/safety-episode-api.js",
-        "sha256": "2c59b62674e43e5ac1720d0b11d0d74feaa0b5f5ee413513b8248a5232608add"
+        "sha256": "a8ff95fed1d350773776c111da7f54fff2d7fbe169088884cf63a7c1e9da0b92"
       },
       {
         "path": "contracts/dist/safety-episode-subject.js",
@@ -5069,8 +5069,8 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "f030e3c5eaae7e4ed9b508bbd0fd26c1bacebd24",
-      "reviewer": "Local Windows candidate only. Independent artifact and Linux review pending.",
+      "sourceCommit": "fdd858b9c7dff29f4dba7497b4a3c55a6c53d697",
+      "reviewer": "M6 integration on the M1/M2 camera baseline. Existing reviewed source deltas combined without changing writer bodies. Exact-head Linux reproduction pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
@@ -6106,6 +6106,73 @@
         }
       ],
       "scope": "M1 preview continuity with M2 generation handover. Independent Linux reproduction, human review and epoch activation pending."
+    },
+    "ppeFacePriorReleaseReview": {
+      "sourceCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
+      "reviewer": "Engineering source diff and exact Linux inventory reproduction; independent human artifact review pending",
+      "sourcePackageReviewed": true,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": true,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "ppeFaceSourceReview": {
+      "sourceCommit": "72b9e7a543d94459f21c6c38ede3ef5112721044",
+      "previousReleaseCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
+      "changes": [
+        {
+          "path": "apps/backend/src/modules/safety/alerts/safety-episode-inbox.service.ts",
+          "before": "c58fb89db891ad39b96ee88c932b1a8e7be8d68693993d4447d4f25cf7a2c44c",
+          "after": "063f376483a79392f6928cc83c9d2612823cfaf0581273a136da5633ce9f39d3"
+        },
+        {
+          "path": "apps/backend/src/modules/safety/alerts/tracked-episode-frame-query.ts",
+          "before": "69c7ef0855c10b9187bca589c5f91314e80c5ed61d6aa500023a2d53034feec2",
+          "after": "967a852da4cfcec0caff5125eb6aa637b203a57518824a00b48eca4a4bf7df9b"
+        },
+        {
+          "path": "contracts/dist/safety-episode-api.js",
+          "before": "2c59b62674e43e5ac1720d0b11d0d74feaa0b5f5ee413513b8248a5232608add",
+          "after": "a8ff95fed1d350773776c111da7f54fff2d7fbe169088884cf63a7c1e9da0b92"
+        },
+        {
+          "path": "contracts/src/safety-episode-api.ts",
+          "before": "a66990744b8e8898b0e71392bd65247dcf86e70b82b07f8c4804bdcc12d91f0b",
+          "after": "c6f35ece382023b986f7c2b2b5b6196b38dfbd87526bd980e8b81d2851f8b9b9"
+        },
+        {
+          "path": "apps/backend/src/modules/safety/identity/safety-face-job-store.ts",
+          "before": "43a938e01da266869a1c2a5c4a74da7de35e10b65d92882ac6b5bcdce773f9f0",
+          "after": "567f9c1d91a7deae1a7b6766222176bb0d9b42011da7ac602970fbf9a457e0f9"
+        },
+        {
+          "path": "apps/backend/dist/modules/safety/alerts/safety-episode-inbox.service.js",
+          "before": "817d505fa4a902822730faa72a31cbd54815c4e12c7e0d6ec62e01e298e64d90",
+          "after": "d783930809089d75ec54432557c1429bc55a772c4edfbd3e7ce97321a348ff93"
+        },
+        {
+          "path": "apps/backend/dist/modules/safety/alerts/tracked-episode-frame-query.js",
+          "before": "d045f4ad3f9ed431c090caba394944c936c8a5c724de240549331527cf33658e",
+          "after": "31e7afa36ce36f91f440916af060a9625d3de5513a41c58a2f8ba5684e133a98"
+        },
+        {
+          "path": "apps/backend/dist/modules/safety/identity/safety-face-job-store.js",
+          "before": "ac43150f03191a8bd6dc334b61423fbe85e6d7dba6db7725b65ba9b745dfad66",
+          "after": "d4b3ea06c7f99b546522f15f80da170abf6ba8b96aeb1afbba73bd408d49907c"
+        }
+      ],
+      "writerComparison": "SafetyEpisodeInboxService.read and all following bytes match main. Existing receipt, access and verification writers unchanged. PPE source selection now requires the original observation. Suggestions are not decisions."
+    },
+    "combinedPriorCameraReview": {
+      "sourceCommit": "f030e3c5eaae7e4ed9b508bbd0fd26c1bacebd24",
+      "reviewer": "Local Windows candidate only. Independent artifact and Linux review pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
     }
   }
 }

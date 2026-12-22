@@ -1,3 +1,4 @@
+import type { SafetyFrameInboxPage } from '@smartsite/contracts/safety-episodes';
 import {
   parseTrackedFaceSuggestion,
   type TrackedFaceSuggestion,
@@ -109,4 +110,23 @@ export function collectCachedFrameFaceSuggestions(
     }
   }
   return [...uniqueByWorkerId.values()];
+}
+
+export function hasLinkedPpeSuggestion(
+  entry: Pick<
+    SafetyFrameInboxPage['items'][number]['cases'][number],
+    'confirmedIdentity' | 'faceSuggestions' | 'source' | 'ppeFaceSource'
+  >,
+): boolean {
+  const link = entry.ppeFaceSource;
+  return (
+    entry.confirmedIdentity === undefined &&
+    link !== undefined &&
+    entry.source !== undefined &&
+    entry.source !== null &&
+    link.eventId === entry.source.eventId &&
+    link.personObservationIndex === entry.source.personObservationIndex &&
+    link.sha256 === entry.source.sha256 &&
+    !!entry.faceSuggestions?.some((s) => s.purpose === 'SAFETY_MF05' && s.scoreBand === 'HIGH')
+  );
 }

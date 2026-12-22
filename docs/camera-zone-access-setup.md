@@ -100,7 +100,17 @@ Worker, different observation, invalid subject snapshot or evidence digest leave
 this field absent; a nearby tracked frame never inherits the manual name.
 
 Automatic Face matches retain their separate **Gợi ý danh tính · Chưa xác minh**
-label and current consent/profile checks. Neither displayed name grants Zone
+label and current consent/profile checks. A HIGH SAFETY_MF05 suggestion for a PPE
+finding can show its name on the bell when the optional case field
+`ppeFaceSource` matches the original observation. For example, the event ID,
+personObservationIndex (e.g. 0) and sha256 must all equal those of `source`.
+PPE matching prefers that observation over later tracked frames. A match on a
+different frame, an older server without this field or a Zone-only suggestion
+leaves the bell anonymous. Detail retains technical suggestions for review.
+This additive Backend-to-Web field does not change the AI event contract.
+The bell distinguishes an unverified arrival from a revoked profile and an
+unavailable access check. None of these states establishes a denial or a grant.
+Neither displayed name grants Zone
 access or suppresses PPE findings. Servers omitting the optional field remain
 compatible. This HTTP presentation addition does not change AI event schemas,
 model inputs, raw evidence or persistence schema.

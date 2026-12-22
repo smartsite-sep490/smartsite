@@ -22,6 +22,8 @@ export function FrameInboxSiteFilter({
   siteId,
   cameraId,
   availableCameras = [],
+  preservedStatus,
+  selectedSiteName,
 }: {
   client: ReturnType<typeof useManagementClient>;
   token: string;
@@ -29,6 +31,8 @@ export function FrameInboxSiteFilter({
   siteIds: string[];
   siteId?: string;
   cameraId?: string;
+  preservedStatus?: string;
+  selectedSiteName?: string;
   availableCameras?: readonly FrameCameraOption[];
 }) {
   const { t } = useTranslation();
@@ -71,14 +75,25 @@ export function FrameInboxSiteFilter({
   const revoked =
     sites.error instanceof ApiError && [401, 403, 404].includes(sites.error.status ?? 0);
   const visible = !revoked && (!sites.isError || sites.isFetchNextPageError);
+  const assigned = new Set(siteIds.map((id) => id.toLowerCase()));
   const names = new Map(
     visible
       ? (sites.data?.pages
           .flatMap((page) => page.items)
-          .filter((site) => siteIds.includes(site.id))
-          .map((site) => [site.id, site.name]) ?? [])
+          .filter((site) => assigned.has(site.id.toLowerCase()))
+          .map((site) => [site.id.toLowerCase(), site.name]) ?? [])
       : [],
   );
+
+  if (
+    visible &&
+    siteId &&
+    selectedSiteName &&
+    assigned.has(siteId.toLowerCase()) &&
+    !names.has(siteId.toLowerCase())
+  ) {
+    names.set(siteId.toLowerCase(), selectedSiteName);
+  }
 
   const camerasRevoked =
     cameras.error instanceof ApiError && [401, 403, 404].includes(cameras.error.status ?? 0);
@@ -115,6 +130,7 @@ export function FrameInboxSiteFilter({
       next.delete(key);
     }
     if (nextSiteId) next.set('siteId', nextSiteId);
+    if (preservedStatus) next.set('alertStatus', preservedStatus);
     setParams(next);
   }
 
@@ -133,11 +149,14 @@ export function FrameInboxSiteFilter({
       next.delete(key);
     }
     if (nextCameraId) next.set('cameraId', nextCameraId);
+    if (preservedStatus) next.set('alertStatus', preservedStatus);
     setParams(next);
   }
 
   const activeFilterCount = Number(Boolean(siteId)) + Number(Boolean(cameraId));
-  const activeSiteName = siteId ? (names.get(siteId) ?? t('episodes.siteNamePending')) : undefined;
+  const activeSiteName = siteId
+    ? (names.get(siteId.toLowerCase()) ?? t('episodes.siteNamePending'))
+    : undefined;
   const activeCameraName = cameraId
     ? (cameraMap.get(cameraId) ?? t('frameInbox.cameraNamePending'))
     : undefined;
@@ -259,8 +278,8 @@ export function FrameInboxSiteFilter({
             >
               <option value="">{t('episodes.allSites')}</option>
               {siteIds.map((id) => (
-                <option key={id} value={id} disabled={!names.has(id)}>
-                  {names.get(id) ?? t('episodes.siteNamePending')}
+                <option key={id} value={id} disabled={!names.has(id.toLowerCase())}>
+                  {names.get(id.toLowerCase()) ?? t('episodes.siteNamePending')}
                 </option>
               ))}
             </SmartNativeSelect>
