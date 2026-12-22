@@ -66,6 +66,7 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
   mode: 'ppe' | 'zone',
   options: {
     compactTrack?: boolean;
+    liveSuggestions?: ReadonlyMap<number, string>;
     canvasWidth: number;
     canvasHeight: number;
     locale: OverlayLabelLocale;
@@ -83,6 +84,7 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
     paddingX: 6,
     margin: 4,
     compactTrack: options.compactTrack,
+    liveSuggestions: options.liveSuggestions,
     locale: options.locale,
   });
 

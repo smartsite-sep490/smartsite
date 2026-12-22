@@ -40,6 +40,8 @@ export type CameraPreviewModelObjects = {
 };
 
 export type CameraPreviewDetection = {
+  /** Backend-to-viewer only. Never accepted from a camera producer. */
+  liveFace?: { displayName: string; expiresAt: string };
   trackId: number;
   confidence: number;
   active: boolean;
@@ -568,6 +570,10 @@ export function parseCameraOverlayMetadataFrame(value: unknown): CameraOverlayMe
   }
   check(utf8Encoder.encode(JSON.stringify(value)).byteLength <= MAX_CAMERA_OVERLAY_METADATA_BYTES);
   return structuredClone(value) as CameraOverlayMetadataFrame;
+}
+
+export function parseCameraViewerJsonPayload(payload: string | Uint8Array): unknown {
+  return parseCameraJsonPayload(payload, MAX_CAMERA_OVERLAY_METADATA_BYTES).data;
 }
 
 function parseCameraJsonPayload(

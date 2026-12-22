@@ -1,3 +1,5 @@
+import { WorkforceDirectoryModule } from '../workforce/directory/directory.module.js';
+import { LiveFaceMatcher } from './live-face-matcher.js';
 import { Module } from '@nestjs/common';
 import { CameraSourceController } from './camera-source.controller.js';
 import { CameraSourceService } from './camera-source.service.js';
@@ -31,7 +33,7 @@ import { CameraApplicationStatusController } from './camera-application-status.c
 import { CameraApplicationStatusService } from './camera-application-status.service.js';
 
 @Module({
-  imports: [DatabaseModule, SitesModule, ZonesModule, AuthModule],
+  imports: [WorkforceDirectoryModule, DatabaseModule, SitesModule, ZonesModule, AuthModule],
   controllers: [
     CameraSourceController,
     CameraBrowserUplinkController,
@@ -52,6 +54,7 @@ import { CameraApplicationStatusService } from './camera-application-status.serv
     CameraBrowserWorkerRuntime,
     CameraPpePolicyRuntime,
     CameraPreviewService,
+    LiveFaceMatcher,
     CameraPreviewWebSocketGateway,
     CameraApplicationStatusService,
     { provide: CAMERA_CONFIGURATION_IMAGE_FETCH, useFactory: () => globalThis.fetch },

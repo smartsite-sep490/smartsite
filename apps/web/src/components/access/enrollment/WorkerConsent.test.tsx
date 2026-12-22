@@ -134,6 +134,15 @@ describe('optional safety monitoring face consent scopes (EN/VI)', () => {
       mustExcludeGateOnlyVi: /chỉ được thực hiện tại các điểm kiểm soát cổng chỉ định/i,
     },
     {
+      label: 'PPE plus live names (SAFETY_MF05)',
+      clicks: ['ppe', 'live'] as const,
+      expectedPurposes: ['SAFETY_MF05'],
+      enScopePattern: /designated gate checkpoints plus optional PPE monitoring/i,
+      viScopePattern: /điểm kiểm soát cổng chỉ định và tùy chọn gợi ý danh tính khi giám sát PPE/i,
+      mustExcludeGateOnlyEn: /exclusively at designated gate control checkpoints/i,
+      mustExcludeGateOnlyVi: /chỉ được thực hiện tại các điểm kiểm soát cổng chỉ định/i,
+    },
+    {
       label: 'Restricted Zone only (SAFETY_MF06)',
       clicks: ['zone'] as const,
       expectedPurposes: ['SAFETY_MF06'],
@@ -216,7 +225,22 @@ describe('optional safety monitoring face consent scopes (EN/VI)', () => {
         expect(zoneCheckbox.checked).toBe(false);
 
         for (const target of clicks) {
-          await user.click(target === 'ppe' ? ppeCheckbox : zoneCheckbox);
+          if (target === 'live') {
+            const live = () =>
+              screen.getByLabelText(
+                language === 'vi'
+                  ? /Gợi ý tên tôi trên video trực tiếp/i
+                  : /Suggest my name on live video/i,
+              ) as HTMLInputElement;
+            expect(live().checked).toBe(false);
+            await user.click(live());
+            await user.click(ppeCheckbox);
+            await user.click(ppeCheckbox);
+            expect(live().checked).toBe(false);
+            await user.click(live());
+          } else {
+            await user.click(target === 'ppe' ? ppeCheckbox : zoneCheckbox);
+          }
         }
 
         expect(screen.getByText(language === 'vi' ? viScopePattern : enScopePattern)).toBeTruthy();
@@ -244,6 +268,7 @@ describe('optional safety monitoring face consent scopes (EN/VI)', () => {
             `session-${language}`,
             'd'.repeat(64),
             expectedPurposes,
+            ...(clicks.some((item) => item === 'live') ? ['mf05-live-v1'] : []),
           ),
         );
 

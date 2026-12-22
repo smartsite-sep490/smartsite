@@ -396,6 +396,7 @@ describe('camera preview WebSocket authentication, v1/v2 binding, and lifecycle'
         type: 'authenticate',
         accessToken: 'jwt-v2-token',
         metadataVersion: 2,
+        liveFace: true,
       }),
     ]);
     socket!.emit('message', { data: JSON.stringify({ type: 'ready', metadataVersion: 2 }) });
@@ -414,8 +415,25 @@ describe('camera preview WebSocket authentication, v1/v2 binding, and lifecycle'
     socket!.emit('message', {
       data: JSON.stringify(makeOverlayV2Preliminary('2', '2026-12-07T01:30:00.500Z')),
     });
+    const liveFace = {
+      displayName: 'Worker A',
+      expiresAt: new Date(BASE_NOW_MS + 2500).toISOString(),
+    };
     socket!.emit('message', {
-      data: JSON.stringify(makeOverlayV2Tracked('1', '2026-12-07T01:30:00.200Z')),
+      data: JSON.stringify({
+        ...makeOverlayV2Tracked('1', '2026-12-07T01:30:00.200Z'),
+        detections: [
+          {
+            trackId: 1,
+            active: true,
+            confidence: 0.99,
+            label: 'Person',
+            boundingBox: { x1: 0.1, y1: 0.2, x2: 0.5, y2: 0.9 },
+            ppeStatus: { HARD_HAT: 'PRESENT', SAFETY_VEST: 'PRESENT' },
+            liveFace,
+          },
+        ],
+      }),
     });
     // Cross-camera packet must fail closed via existing strict parser and close socket.
     socket!.emit('message', {
@@ -436,6 +454,7 @@ describe('camera preview WebSocket authentication, v1/v2 binding, and lifecycle'
       ['PRELIMINARY_OBJECT_PREVIEW', '2'],
       ['TRACKED_ANALYSIS', '1'],
     ]);
+    expect(overlaysV2[1]).toMatchObject({ detections: [{ trackId: 1, liveFace }] });
     expect(legacyOverlay).not.toHaveBeenCalled();
     expect(socket!.closeCalls.length).toBeGreaterThanOrEqual(1);
   });
@@ -923,7 +942,12 @@ describe('camera preview WebSocket safe error controls and session refresh', () 
     expect(refreshAccessToken).toHaveBeenCalledWith('stale-tok');
     preSockets[1]!.emit('open');
     expect(preSockets[1]!.sent).toEqual([
-      JSON.stringify({ type: 'authenticate', accessToken: 'refreshed-tok', metadataVersion: 2 }),
+      JSON.stringify({
+        type: 'authenticate',
+        accessToken: 'refreshed-tok',
+        metadataVersion: 2,
+        liveFace: true,
+      }),
     ]);
     preSockets[1]!.emit('message', { data: JSON.stringify({ type: 'ready', metadataVersion: 2 }) });
     await Promise.resolve();
@@ -1381,5 +1405,74 @@ describe('camera preview WebSocket protocol fail-closed protections', () => {
     errSocket!.emit('error', {});
     await expect(errPromise).rejects.toMatchObject({ code: 'network' });
     expect(errSocket!.closeCalls.length).toBe(1);
+  });
+});
+
+describe('live face protocol compatibility', () => {
+  function open() {
+    const sockets: FakeWebSocket[] = [];
+    const request = openCameraPreviewWebSocketStream({
+      apiUrl: 'https://api.smartsite.test',
+      token: 'same-token',
+      siteId: SITE_ID,
+      cameraId: CAMERA_ID,
+      metadataVersion: 2,
+      webSocketFactory: (url) => {
+        const socket = new FakeWebSocket(url);
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    sockets[0]!.emit('open');
+    return { request, sockets };
+  }
+  it('retries a silent 1008 before ready with the same scoped v2 credentials but no live names', async () => {
+    const { request, sockets } = open();
+    const reject = request.catch(() => undefined);
+    sockets[0]!.emit('close', { code: 1008 });
+    await Promise.resolve();
+    expect(sockets).toHaveLength(2);
+    sockets[1]!.emit('open');
+    expect(sockets[1]!.url).toBe(sockets[0]!.url);
+    expect(sockets[1]!.sent).toEqual([
+      JSON.stringify({ type: 'authenticate', accessToken: 'same-token', metadataVersion: 2 }),
+    ]);
+    sockets[1]!.emit('message', { data: JSON.stringify({ type: 'ready', metadataVersion: 2 }) });
+    const result = await reject;
+    expect(result?.liveFaceRequested).toBe(false);
+    result?.close();
+  });
+  it('stops after one compatibility attempt', async () => {
+    const { request, sockets } = open();
+    const rejected = expect(request).rejects.toMatchObject({ code: 'invalid-response' });
+    sockets[0]!.emit('close', { code: 1008 });
+    await Promise.resolve();
+    sockets[1]!.emit('open');
+    sockets[1]!.emit('close', { code: 1008 });
+    await rejected;
+    expect(sockets).toHaveLength(2);
+  });
+  it('does not downgrade an explicit forbidden reply or an established stream', async () => {
+    const explicit = open();
+    explicit.sockets[0]!.emit('close', { code: 1008, reason: 'Forbidden' });
+    await expect(explicit.request).rejects.toMatchObject({ code: 'invalid-response' });
+    expect(explicit.sockets).toHaveLength(1);
+    const denied = open();
+    denied.sockets[0]!.emit('message', {
+      data: JSON.stringify({ type: 'error', status: 403, code: 'FORBIDDEN' }),
+    });
+    denied.sockets[0]!.emit('close', { code: 1008 });
+    await expect(denied.request).rejects.toMatchObject({ status: 403 });
+    expect(denied.sockets).toHaveLength(1);
+    const active = open();
+    active.sockets[0]!.emit('message', {
+      data: JSON.stringify({ type: 'ready', metadataVersion: 2 }),
+    });
+    const stream = await active.request;
+    active.sockets[0]!.emit('close', { code: 1008 });
+    await expect(stream.stream.getReader().read()).rejects.toMatchObject({
+      code: 'invalid-response',
+    });
+    expect(active.sockets).toHaveLength(1);
   });
 });

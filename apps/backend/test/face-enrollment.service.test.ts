@@ -119,3 +119,18 @@ test('profile revocation waits for worker enrollment before selecting the latest
   assert.equal(await enrollment.revokeProfile(actor, workerId), profile);
   assert.deepEqual(calls, ['authorize-worker', 'lock-worker-enrollment', 'select-latest-profile']);
 });
+
+test('live Face display requires an explicit supported version', () => {
+  const base = {
+    consentToken: 'b'.repeat(64),
+    workerConfirmed: true,
+    safetyPurposes: ['SAFETY_MF05'],
+  };
+  assert.equal(
+    command(ConfirmFaceConsentCommand, { ...base, liveConsentVersion: 'mf05-live-v1' })
+      .liveConsentVersion,
+    'mf05-live-v1',
+  );
+  for (const liveConsentVersion of [null, true, 'other'])
+    assert.throws(() => command(ConfirmFaceConsentCommand, { ...base, liveConsentVersion }));
+});

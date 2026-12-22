@@ -3207,6 +3207,7 @@ export class SmartSiteManagementClient {
     sessionId: string,
     consentToken: string,
     safetyPurposes?: readonly SafetyFacePurpose[],
+    liveConsentVersion?: 'mf05-live-v1',
   ) {
     return this.request<FaceEnrollmentSessionResponse>(
       'POST',
@@ -3216,6 +3217,7 @@ export class SmartSiteManagementClient {
         consentToken,
         workerConfirmed: true,
         ...(safetyPurposes === undefined ? {} : { safetyPurposes }),
+        ...(liveConsentVersion === undefined ? {} : { liveConsentVersion }),
       },
     );
   }
@@ -3704,6 +3706,7 @@ export class SmartSiteManagementClient {
           {
             ...options,
             overlayMetadataVersion: opened.ready.metadataVersion,
+            liveFaceRequested: opened.liveFaceRequested,
             onOverlayMetadata: options.onOverlayMetadata
               ? (overlay) => {
                   if (!callerSignal?.aborted) options.onOverlayMetadata?.(overlay);

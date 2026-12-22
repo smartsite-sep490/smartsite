@@ -50,10 +50,14 @@ test('Zone-access consent follows the displayed enrollment version and never upg
     for (const [displayedVersion, expectedSafetyVersion] of [
       ['v1.0-2026', 'safety-face-ppe-zone-v1'],
       ['v2.0-2026', 'safety-face-ppe-zone-v2'],
+      ['v2.0-2026', 'mf05-live-v1'],
       ['v2.0-2026-unrecognized', 'safety-face-ppe-zone-v1'],
     ]) {
       const session = await service.start(actor, workerId, { consentVersion: displayedVersion! });
       const confirmation = {
+        ...(expectedSafetyVersion === 'mf05-live-v1'
+          ? { liveConsentVersion: 'mf05-live-v1' as const }
+          : {}),
         consentToken: session.consentToken,
         workerConfirmed: true,
         safetyPurposes: ['SAFETY_MF05', 'SAFETY_MF06'] as const,
@@ -84,7 +88,11 @@ test('Zone-access consent follows the displayed enrollment version and never upg
         );
         assert.deepEqual(rows, [
           { purpose: 'SAFETY_MF05', consent_version: receipt.version },
-          { purpose: 'SAFETY_MF06', consent_version: receipt.version },
+          {
+            purpose: 'SAFETY_MF06',
+            consent_version:
+              receipt.version === 'mf05-live-v1' ? 'safety-face-ppe-zone-v2' : receipt.version,
+          },
         ]);
       }
     }

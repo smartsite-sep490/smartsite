@@ -58,6 +58,7 @@ export type OverlayLabelLocale = 'en' | 'vi';
 
 export interface LabelPlacementOptions {
   compactTrack?: boolean;
+  liveSuggestions?: ReadonlyMap<number, string>;
   canvasWidth: number;
   canvasHeight: number;
   measureTextWidth: (text: string) => number;
@@ -548,7 +549,18 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
       return null;
     };
 
+    // Try a single combined badge in the existing collision-aware slots.
+    // Keep the original PPE / Zone label if a long name cannot fit.
+    const suggestion = det.trackId == null ? undefined : options.liveSuggestions?.get(det.trackId);
+    const namedText = suggestion ? fullText + ' · ' + suggestion : null;
     const chosenBadge =
+      (namedText
+        ? pickAvailableBadge(
+            Math.ceil(measureTextWidth(namedText) + paddingX * 2),
+            namedText,
+            false,
+          )
+        : null) ??
       pickAvailableBadge(badgeWFull, fullText, false) ??
       pickAvailableBadge(badgeWShort, shortText, true);
 

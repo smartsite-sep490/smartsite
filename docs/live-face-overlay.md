@@ -1,0 +1,37 @@
+# Live Face suggestions on monitoring video
+
+Only a Manager or Safety viewer authorized for the camera Site can request live names.
+In enrollment, the worker chooses PPE monitoring and separately opts in to live
+display in PPE and Zone views, even without an alert. The optional confirmation
+field is `"liveConsentVersion":"mf05-live-v1"` on enrollment v2.0-2026. The MF05
+receipt records that exact edition. MF06 retains its own version. Prior profiles
+need a new explicit enrollment to enable display. A live suggestion never
+confirms a case, grants access, generates an alert or modifies PPE status.
+
+## Wire compatibility
+
+Backend first, then Web. The v2 viewer authentication adds `"liveFace":true`.
+Only a viewer's TRACKED_ANALYSIS detection may acquire the optional field
+`"liveFace":{"displayName":"Example","expiresAt":"2026-12-22T10:00:03.000Z"}`.
+The camera producer, HTTP, legacy clients and preliminary stage keep their old
+contracts. Producer-supplied names are rejected. A legacy silent policy close
+before ready can retry once without the extension, still authenticated.
+
+## Limits and checks
+
+The gateway samples a single isolated track per socket at most every 600 ms,
+with four concurrent jobs per process and no backlog. A matching JPEG and
+normalized rectangle must be available. A minimum 60 x 90 person crop does not
+guarantee usable facial detail. No matching candidates, more than 32 eligible
+profiles, ambiguous matches, stale tracks or service errors withhold names.
+Two HIGH results must agree within three seconds and consent must still match.
+This is a suggestion on a continuous track, not a guarantee against a tracker
+swap. Never use this overlay for authorization. Revocation may take until the
+next check or the remaining label lifetime (at most three seconds from capture).
+The Web only labels exact frames. When space is limited, PPE takes priority.
+
+After approved rollout, verify with a consenting enrolled participant in a safe
+test area. Check both roles, full PPE, no alert, two-person occlusion, departure,
+new track, consent withdrawal, cross-site isolation and unavailable Face.
+Confirm live video continues and no name crosses subjects. Do not retain images
+or name-bearing screenshots in source control.

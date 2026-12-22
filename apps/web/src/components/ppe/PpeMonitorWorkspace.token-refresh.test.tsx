@@ -377,7 +377,7 @@ describe('PpeMonitorWorkspace same-session managed token refresh and revocation 
       expect(canvas.getAttribute('data-media-sequence')).toBe('10');
     });
     expect(cam2Ws1.sent.map((entry) => JSON.parse(entry))).toEqual([
-      { type: 'authenticate', accessToken: 'tok-1', metadataVersion: 2 },
+      { type: 'authenticate', accessToken: 'tok-1', metadataVersion: 2, liveFace: true },
     ]);
 
     // Freeze baseline counts once steady in Focus mode.
@@ -441,7 +441,7 @@ describe('PpeMonitorWorkspace same-session managed token refresh and revocation 
     });
 
     expect(cam2Ws2.sent.map((entry) => JSON.parse(entry))).toEqual([
-      { type: 'authenticate', accessToken: 'tok-2', metadataVersion: 2 },
+      { type: 'authenticate', accessToken: 'tok-2', metadataVersion: 2, liveFace: true },
     ]);
     await waitFor(() => {
       const canvas = screen.getByTestId('raw-camera-media-canvas');

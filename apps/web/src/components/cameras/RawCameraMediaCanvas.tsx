@@ -1,5 +1,5 @@
 import { mediaWidth, mediaHeight, type CameraMediaImage } from './cameraMediaImage';
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { CameraMediaFrame, CameraPreviewFrame } from '@smartsite/contracts/camera-preview';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
@@ -181,18 +181,87 @@ export function RawCameraMediaCanvas({
       : alignedOverlay.zoneDetections;
   }, [isOverlayRenderable, alignedOverlay]);
 
+  // Never retain a name by Track ID between frames. Invalidate the current
+  // bitmap too if the stream stalls before the next detection arrives.
+  const faceClock = useMemo(() => {
+    const deadlines = activeDetections.flatMap(({ liveFace }) =>
+      liveFace ? [Date.parse(liveFace.expiresAt)] : [],
+    );
+    const nextExpiry = () => {
+      const now = Date.now();
+      return deadlines.reduce(
+        (first, value) => (value > now ? Math.min(first, value) : first),
+        Infinity,
+      );
+    };
+    const subscribe = (notify: () => void) => {
+      let timer: number | undefined;
+      const schedule = () => {
+        const expiry = nextExpiry();
+        if (Number.isFinite(expiry)) {
+          timer = window.setTimeout(
+            () => {
+              schedule();
+              notify();
+            },
+            Math.min(2_147_483_647, Math.max(1, expiry - Date.now())),
+          );
+        }
+      };
+      schedule();
+      return () => window.clearTimeout(timer);
+    };
+    return { subscribe, nextExpiry };
+  }, [activeDetections]);
+  const validFrom = useSyncExternalStore(faceClock.subscribe, faceClock.nextExpiry, () => Infinity);
+
+  const liveSuggestions = useMemo(() => {
+    const names = new Map<number, string>();
+    if (
+      !Number.isFinite(validFrom) ||
+      alignedOverlay?.syncPrecision !== 'EXACT' ||
+      alignedOverlay.overlayStage !== 'TRACKED_ANALYSIS'
+    )
+      return names;
+    const seen = new Set<number>();
+    for (const { trackId, liveFace } of activeDetections) {
+      if (trackId == null) continue;
+      if (seen.has(trackId)) {
+        names.delete(trackId);
+        continue;
+      }
+      seen.add(trackId);
+      if (
+        !liveFace ||
+        !(Date.parse(liveFace.expiresAt) >= validFrom) ||
+        !liveFace.displayName.trim()
+      )
+        continue;
+      names.set(
+        trackId,
+        (language === 'vi' ? 'Gợi ý: ' : 'Suggested: ') + liveFace.displayName.trim(),
+      );
+    }
+    return names;
+  }, [activeDetections, alignedOverlay, language, validFrom]);
+
   const accessibleItems = useMemo(() => {
     if (!isOverlayRenderable || !alignedOverlay) return [];
     return activeDetections.map((det) => {
+      const suggestion = det.trackId == null ? undefined : liveSuggestions.get(det.trackId);
+      const suffix = suggestion ? ' ' + suggestion + '.' : '';
       if (alignedOverlay.mode === 'zone') {
         const regionSuffix = det.regionId
           ? ` · ${t('ppe.previewCanvas.regionPrefix')}: ${det.regionId}`
           : '';
-        return `${t('ppe.trackLabel', { id: det.trackId ?? '?' })}${regionSuffix}: ${det.label}.`;
+        return (
+          `${t('ppe.trackLabel', { id: det.trackId ?? '?' })}${regionSuffix}: ${det.label}.` +
+          suffix
+        );
       }
-      return formatPpeCompactLabel(det, language).accessibleSummary;
+      return formatPpeCompactLabel(det, language).accessibleSummary + suffix;
     });
-  }, [isOverlayRenderable, alignedOverlay, activeDetections, t, language]);
+  }, [isOverlayRenderable, alignedOverlay, activeDetections, t, language, liveSuggestions]);
 
   const isZoneMode = observationMode === 'zone' || alignedOverlay?.mode === 'zone';
   const isPreliminaryOverlay = alignedOverlay?.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW';
@@ -345,12 +414,14 @@ export function RawCameraMediaCanvas({
                 targetHeight,
               );
               paintDetectionOverlays(context, alignedOverlay.zoneDetections, 'zone', {
+                liveSuggestions,
                 canvasWidth: targetWidth,
                 canvasHeight: targetHeight,
                 locale: language,
               });
             } else {
               paintDetectionOverlays(context, alignedOverlay.detections, 'ppe', {
+                liveSuggestions,
                 compactTrack,
                 canvasWidth: targetWidth,
                 canvasHeight: targetHeight,
@@ -383,6 +454,7 @@ export function RawCameraMediaCanvas({
     }
   }, [
     image,
+    liveSuggestions,
     compactTrack,
     width,
     height,
