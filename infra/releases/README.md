@@ -12,7 +12,9 @@ the build. The runtime's checks stay enabled.
 
 ## M6 PPE Face inbox proposal (PR #529)
 
-Source `72b9e7a543d94459f21c6c38ede3ef5112721044` limits automatic PPE names to
+Integrated source `fdd858b9c7dff29f4dba7497b4a3c55a6c53d697` retains the camera
+inventory from #526 and #528 on `27fff460`. The original PPE Face delta from
+`72b9e7a543d94459f21c6c38ede3ef5112721044` limits automatic PPE names to
 the original subject and labels them as suggestions. The five source inventory
 changes include the generated contract JS. Three Backend runtime files change.
 The body of `SafetyEpisodeInboxService.read` matches main byte for byte. No new
