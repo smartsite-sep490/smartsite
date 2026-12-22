@@ -219,39 +219,42 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.trackedOverlayMetadata).toBeNull();
     expect(h.hook.result.current.trackedPresentation).toBeNull();
   });
-  it('releases a queued exact preview after the tracked hold without waiting for another packet', async () => {
-    const h = createHarness('cam-1', 'tok-1', 2);
-    await act(async () => {
-      h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS));
-      h.callbacks.onOverlayV2?.({
-        ...makeOverlay('1', BASE_MS),
-        overlayVersion: 2,
-        overlayStage: 'TRACKED_ANALYSIS',
-        detections: [
-          {
-            trackId: 7,
-            confidence: 0.94,
-            active: true,
-            label: 'MISSING HARD HAT',
-            regionId: 'region-crane-01',
-            confirmedMissingItems: ['HARD_HAT'],
-            boundingBox: { x1: 0.25, y1: 0.25, x2: 0.5, y2: 0.75 },
-          },
-        ],
+  it.each(['detections', 'zoneDetections'] as const)(
+    'releases a queued exact preview after the tracked hold for %s without another packet',
+    async (channel) => {
+      const h = createHarness('cam-1', 'tok-1', 2);
+      await act(async () => {
+        h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS));
+        h.callbacks.onOverlayV2?.({
+          ...makeOverlay('1', BASE_MS),
+          overlayVersion: 2,
+          overlayStage: 'TRACKED_ANALYSIS',
+          [channel]: [
+            {
+              trackId: 7,
+              confidence: 0.94,
+              active: true,
+              label: channel === 'zoneDetections' ? 'ZONE ENTRY' : 'MISSING HARD HAT',
+              regionId: 'region-crane-01',
+              confirmedMissingItems: channel === 'zoneDetections' ? [] : ['HARD_HAT'],
+              boundingBox: { x1: 0.25, y1: 0.25, x2: 0.5, y2: 0.75 },
+            },
+          ],
+        });
       });
-    });
-    await act(async () => {
-      h.advanceClock(50);
-      h.callbacks.onFrame?.(makeMediaFrame('2', h.getNowMs()));
-      h.callbacks.onOverlayV2?.(preliminary('2', h.getNowMs()));
-    });
-    act(() => h.advanceClock(149));
-    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('1');
-    act(() => h.advanceClock(1));
-    expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('2');
-    expect(h.hook.result.current.matchedPresentation?.overlayMetadata.detections).toEqual([]);
-    h.hook.unmount();
-  });
+      await act(async () => {
+        h.advanceClock(50);
+        h.callbacks.onFrame?.(makeMediaFrame('2', h.getNowMs()));
+        h.callbacks.onOverlayV2?.(preliminary('2', h.getNowMs()));
+      });
+      act(() => h.advanceClock(149));
+      expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('1');
+      act(() => h.advanceClock(1));
+      expect(h.hook.result.current.matchedPresentation?.frame.sequenceNumber).toBe('2');
+      expect(h.hook.result.current.matchedPresentation?.overlayMetadata.detections).toEqual([]);
+      h.hook.unmount();
+    },
+  );
 
   it('keeps late tracked summaries separate from newer matched preliminary pixels and expires/reset both', async () => {
     const h = createHarness('cam-1', 'tok-1', 2);

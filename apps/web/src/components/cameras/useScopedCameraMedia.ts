@@ -627,9 +627,11 @@ export function useScopedCameraMedia({
       matchedSessionId = exactMatch.presentation.frame.sessionId;
       lastMatched = {
         capturedMs: exactMatch.capturedMs,
-        matchedAt: exactMatch.presentation.overlayMetadata.detections.length
-          ? currentTime
-          : undefined,
+        matchedAt:
+          exactMatch.presentation.overlayMetadata.detections.length ||
+          exactMatch.presentation.overlayMetadata.zoneDetections.length
+            ? currentTime
+            : undefined,
         sessionId: exactMatch.presentation.frame.sessionId,
         sequence: exactMatch.sequence,
         overlayStage: exactMatch.presentation.overlayMetadata.overlayStage,
