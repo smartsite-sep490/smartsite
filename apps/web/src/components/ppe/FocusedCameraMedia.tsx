@@ -43,6 +43,8 @@ registerFeatureCatalog({
     'focus.views': 'Camera view',
     'focus.loading': 'Connecting…',
     'focus.unavailable': 'This source is unavailable.',
+    'focus.liveLimit':
+      'Live viewing is limited. Close another live view of this camera or select AI snapshot.',
     'focus.retry': 'Retry',
     'focus.paused': 'Camera media is disabled while AI work is paused.',
   },
@@ -54,6 +56,8 @@ registerFeatureCatalog({
     'focus.views': 'Chế độ camera',
     'focus.loading': 'Đang kết nối…',
     'focus.unavailable': 'Nguồn này chưa khả dụng.',
+    'focus.liveLimit':
+      'Đang giới hạn lượt xem trực tiếp. Đóng bớt tab đang xem camera này hoặc chọn Ảnh phân tích AI.',
     'focus.retry': 'Thử lại',
     'focus.paused': 'Đang tạm dừng tác vụ AI; xem camera đã tắt.',
   },
@@ -714,7 +718,9 @@ export function FocusedCameraMedia({
                 ? t('focus.paused')
                 : pending
                   ? t('focus.loading')
-                  : trMonitor(unavailableMessageKey)}
+                  : mode === 'live' && !denied && effectiveErrorStatus === 429
+                    ? t('focus.liveLimit')
+                    : trMonitor(unavailableMessageKey)}
             </p>
             {!aiPaused && !pending && !denied && effectiveErrorStatus === 429 && (
               <p className="min-w-0 max-w-md text-xs text-slate-300 leading-relaxed break-words [overflow-wrap:anywhere]">
