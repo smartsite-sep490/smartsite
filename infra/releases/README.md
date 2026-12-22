@@ -10,6 +10,20 @@ copying the exact manifest and source bytes into `/app/reviewed-manifest.json` a
 `/app/reviewed-source`. A missing, changed, synthetic or incomplete artifact fails
 the build. The runtime's checks stay enabled.
 
+## M6 live Face viewer proposal
+
+Candidate source `c87d9e53219fdef89c5945a3c37e091bf539a6f2` adds two Camera
+helpers. Nine existing source pins and five loaded Backend pins change. The
+Camera module registration row binds the full module bytes. It only wires
+read-only live suggestions for scoped viewers. Enrollment uses the new version
+for the opted-in MF05 receipt and keeps MF06 on its existing version.
+No permission, identity confirmation, incident writer or schema is added.
+
+Local packaging verified 443 source and 307 runtime entries. Linux reproduction,
+independent review and operational epoch approval remain pending. Preserve the
+previous revision and paired manifest. Do not switch traffic independently of
+the approved MF06 transition. See [live display](../../docs/live-face-overlay.md).
+
 ## M6 PPE Face inbox proposal (PR #529)
 
 Integrated source `fdd858b9c7dff29f4dba7497b4a3c55a6c53d697` retains the camera

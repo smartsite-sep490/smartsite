@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "fdd858b9c7dff29f4dba7497b4a3c55a6c53d697",
+  "releaseCommit": "c87d9e53219fdef89c5945a3c37e091bf539a6f2",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -607,7 +607,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview-websocket.gateway.ts",
-      "sha256": "db0c9758e4a2b535be09da506cb1fc39b622531ab3bef9bbab445aca4d4a4533"
+      "sha256": "b43e3f8caf3845dae70aaca058e1a167683ed997cda2756e0168a85ba202dcfb"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview.controller.ts",
@@ -651,7 +651,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
-      "sha256": "bbc48f0b39be64c62d485bf5b59080ddce6b371bd37c7ebb45f50ef677cde100"
+      "sha256": "376e8e58bbe63e10c43282a9079c61baf4f1c604e3dac1b62ea497ee86a5aecb"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-worker-generations.ts",
@@ -663,7 +663,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/cameras.module.ts",
-      "sha256": "622170caa441e92c12504d35ad9b0b614ddc84f130c15913e687547ee841671a"
+      "sha256": "6273dbb0a14137a2d671d22e47bd7a32694d0b6a038c873d8c24578a99aa6144"
     },
     {
       "path": "apps/backend/src/modules/gates/gate-registry.ts",
@@ -995,7 +995,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/identity/face-enrollment.service.ts",
-      "sha256": "c1902ac074acda5c6534224db078f125b471ccb70990f3c43d2b6af6e0174571"
+      "sha256": "05cdbc9c387d8aa0c774157b27a259c1d0868d81a527d540097a7abc8fa426a9"
     },
     {
       "path": "apps/backend/src/modules/workforce/management/safety-work-context.service.ts",
@@ -1011,7 +1011,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/safety-face-query-scope.ts",
-      "sha256": "ca7af4581dcadba53dffcb9b7858f5c76dd9c008dd7e2eff73c5025334bb0ee9"
+      "sha256": "49e1731cfcebed03effccf276b2fd42ca2176adada543277f3d3cca3ed04a86e"
     },
     {
       "path": "apps/backend/src/modules/workforce/scheduling/dto/schedule-assignment.dto.ts",
@@ -1227,11 +1227,11 @@
     },
     {
       "path": "contracts/dist/camera-preview-websocket.js",
-      "sha256": "38b49c1ce11142515c7ac786c1a4fb4c3c327cb96409fad4d9f5618b0fdabc76"
+      "sha256": "60209ffd2d3a0d2525af3d8ce713f1c7b70da208c0cf10f51b8354d648f8a1b2"
     },
     {
       "path": "contracts/dist/camera-preview.js",
-      "sha256": "c72d52fa3d56d41f0deddf10c3a8cbeb5fa654a3e573f58ca3a7c6e333ec3373"
+      "sha256": "17e93a02e4f65b0d702d522364c0464ad2fb71b08ecf383bcb5b8145bc4eec08"
     },
     {
       "path": "contracts/dist/camera-region-geometry-confirmation.js",
@@ -1539,11 +1539,11 @@
     },
     {
       "path": "contracts/src/camera-preview-websocket.ts",
-      "sha256": "b6b1241462d3a0d5bf424a352536fd0fafd0bc4e12c37e4fd2eb726188b82051"
+      "sha256": "33729af7f2c8c4b51f3335f9c6aab9e2b1426f43d1e579f4532aac6dff9f7b95"
     },
     {
       "path": "contracts/src/camera-preview.ts",
-      "sha256": "e0bb95a6e61dec810115b3450cb5202f268b09cb1f7f4f635797f690f3ead2c0"
+      "sha256": "3e8b761d602b4ba6e3ad762df8a453e0901bb56d5f6d725604619a337a82df7c"
     },
     {
       "path": "contracts/src/camera-region-geometry-confirmation.ts",
@@ -1768,6 +1768,14 @@
     {
       "path": "apps/backend/src/modules/cameras/camera-region-reference-write.ts",
       "sha256": "c4ae5f6f1a220153df503598796ec15327b9a25f8801df20594cbbe93eae80d0"
+    },
+    {
+      "path": "apps/backend/src/modules/cameras/live-face-matcher.ts",
+      "sha256": "bc4f49d145d002c41922fb0d07b5850e2cf78a5f78f341a410dc76ae4a7650d1"
+    },
+    {
+      "path": "apps/backend/src/modules/cameras/live-face-overlay.ts",
+      "sha256": "a5f3fc5345a88da94fbefb14fb045e1c9d0d2525f5d509d32d541df5b872b815"
     }
   ],
   "runtimeFiles": [
@@ -2369,7 +2377,7 @@
     },
     {
       "path": "modules/cameras/camera-preview-websocket.gateway.js",
-      "sha256": "7c927d5e1a9f362ec66a078ed7eadee708df9cb724c6c2db5df1a0ad32d6927e"
+      "sha256": "e0b70851ccff0228ae50adbcf173cf8d2fddbf2b4c6b33062a77dd61e4fba936"
     },
     {
       "path": "modules/cameras/camera-preview.controller.js",
@@ -2413,7 +2421,7 @@
     },
     {
       "path": "modules/cameras/camera-v2-pair-buffer.js",
-      "sha256": "9ff16689673cb368268bb43dc1aa554b25db317c093ac39d239e2022b595fe0c"
+      "sha256": "d3eb87f5840b898af3c8832fb6e67e074b082de251ab25c5c94f422103004c7a"
     },
     {
       "path": "modules/cameras/camera-worker-generations.js",
@@ -2425,7 +2433,7 @@
     },
     {
       "path": "modules/cameras/cameras.module.js",
-      "sha256": "4cb3b6cf9288d46392ee9d3061b345725c0f71e55800e2ac2fa8783eac437fd1"
+      "sha256": "120eecca4db040be19f6c1a846e03558c8a88978744ae651d23e3e23bdab2ff3"
     },
     {
       "path": "modules/gates/gate-registry.js",
@@ -2757,7 +2765,7 @@
     },
     {
       "path": "modules/workforce/identity/face-enrollment.service.js",
-      "sha256": "9008bac1c538d58e73ca6c67ecbac260b4a11dffe488ff8798c7cb31c611805c"
+      "sha256": "e804cda5fed9e76064d146a07d3e952a28592234e8409fea07a4b64ae027090c"
     },
     {
       "path": "modules/workforce/management/safety-work-context.service.js",
@@ -2773,7 +2781,7 @@
     },
     {
       "path": "modules/workforce/safety-face-query-scope.js",
-      "sha256": "ebc898ed4c65442035a5abf26baf5fd896e35502f5a0e91ea15a543d1888226a"
+      "sha256": "b2e999880827d3e60b155b6826de10375ef9553b6708aabba6fea8e787acf4f5"
     },
     {
       "path": "modules/workforce/scheduling/dto/schedule-assignment.dto.js",
@@ -2990,6 +2998,14 @@
     {
       "path": "modules/cameras/camera-region-reference-write.js",
       "sha256": "194bdeab2ba846813ed3c0b0e3e44caa5e396ba75076ac3578d5da1dbc352b0c"
+    },
+    {
+      "path": "modules/cameras/live-face-matcher.js",
+      "sha256": "553ee231e80cd5a38c68e364176a1ad916d80ac7caf3dd965d71d18421e06150"
+    },
+    {
+      "path": "modules/cameras/live-face-overlay.js",
+      "sha256": "0838a758568f8ff79a86e850862c1148c7d46e5c4c157bf5e7e64bf79a18f687"
     }
   ],
   "writerReview": {
@@ -3724,12 +3740,12 @@
       {
         "file": "modules/cameras/cameras.module.ts",
         "method": "<module>",
-        "fileSha256": "622170caa441e92c12504d35ad9b0b614ddc84f130c15913e687547ee841671a",
-        "methodBodySha256": "d5281d9d1898e9d3df7758488a3ffee9eba079fe8659b84d539ea6e49a2d959b",
+        "fileSha256": "6273dbb0a14137a2d671d22e47bd7a32694d0b6a038c873d8c24578a99aa6144",
+        "methodBodySha256": "6273dbb0a14137a2d671d22e47bd7a32694d0b6a038c873d8c24578a99aa6144",
         "classification": "OUTSIDE_MASK",
         "rationale": "PROPOSED: retained/current policy reader or lifecycle/module dependency; verify exact scope, immutable hash/schema/geometry lineage, fail-closed behavior and all writer delegates. Proposed classification: OUTSIDE_MASK",
-        "callerAndOwner": "Owner approved source4520fec7 and AI525eead on2026-12-11. Registers request-driven recovery provider with no business authority bypass; existing source resume controls remain authoritative.",
-        "sourceReviewProvenance": "OWNER_REVIEWED_PHYSICAL_RECOVERY_PROVIDER_REGISTRATION"
+        "callerAndOwner": "Proposed Camera module registration only: imports WorkforceDirectoryModule and provides LiveFaceMatcher for authorized v2 WS viewers. Full module bytes bound. No Zone grant or alert writes.",
+        "sourceReviewProvenance": "PROPOSED_M6_LIVE_DISPLAY_PENDING_HUMAN_REVIEW"
       },
       {
         "file": "modules/safety/alerts/durable-grouping.service.ts",
@@ -4821,11 +4837,11 @@
       },
       {
         "path": "contracts/dist/camera-preview-websocket.js",
-        "sha256": "38b49c1ce11142515c7ac786c1a4fb4c3c327cb96409fad4d9f5618b0fdabc76"
+        "sha256": "60209ffd2d3a0d2525af3d8ce713f1c7b70da208c0cf10f51b8354d648f8a1b2"
       },
       {
         "path": "contracts/dist/camera-preview.js",
-        "sha256": "c72d52fa3d56d41f0deddf10c3a8cbeb5fa654a3e573f58ca3a7c6e333ec3373"
+        "sha256": "17e93a02e4f65b0d702d522364c0464ad2fb71b08ecf383bcb5b8145bc4eec08"
       },
       {
         "path": "contracts/dist/camera-region-geometry-confirmation.js",
@@ -5069,8 +5085,8 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "fdd858b9c7dff29f4dba7497b4a3c55a6c53d697",
-      "reviewer": "M6 integration on the M1/M2 camera baseline. Existing reviewed source deltas combined without changing writer bodies. Exact-head Linux reproduction pending.",
+      "sourceCommit": "c87d9e53219fdef89c5945a3c37e091bf539a6f2",
+      "reviewer": "M6 proposal only. Live display reads current consent; enrollment keeps MF06 purpose version. Independent review and operational approval pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
@@ -6167,6 +6183,16 @@
     "combinedPriorCameraReview": {
       "sourceCommit": "f030e3c5eaae7e4ed9b508bbd0fd26c1bacebd24",
       "reviewer": "Local Windows candidate only. Independent artifact and Linux review pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorLiveOverlayBaseline": {
+      "sourceCommit": "fdd858b9c7dff29f4dba7497b4a3c55a6c53d697",
+      "reviewer": "M6 integration on the M1/M2 camera baseline. Existing reviewed source deltas combined without changing writer bodies. Exact-head Linux reproduction pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
