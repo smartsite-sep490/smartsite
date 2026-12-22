@@ -187,13 +187,7 @@ export function PolicyFields({
           : 'grid scroll-mt-28 gap-2.5 rounded-xl border border-slate-200 bg-white p-3 min-w-0 focus:outline-2 focus:outline-offset-2 focus:outline-slate-900'
       }
     >
-      <legend
-        className={
-          flat
-            ? 'text-xs font-semibold text-slate-600 mb-1'
-            : 'px-1 text-xs font-semibold text-slate-600'
-        }
-      >
+      <legend className={flat ? 'sr-only' : 'px-1 text-xs font-semibold text-slate-600'}>
         {label}
       </legend>
       <label className="grid gap-1 text-xs font-semibold text-slate-700">
@@ -1684,7 +1678,13 @@ function PolicyEditor({
                       : 'border-slate-300 bg-white'
                   }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    className={
+                      compactOverview && !dirtyScope
+                        ? 'sr-only focus-within:not-sr-only'
+                        : 'flex flex-wrap items-center justify-between gap-2'
+                    }
+                  >
                     <div className="flex flex-wrap items-center gap-2">
                       <h4
                         ref={editorHeading}
@@ -1725,13 +1725,17 @@ function PolicyEditor({
                     id={scopeHintId}
                     data-testid="camera-ppe-editor-scope-badge"
                     data-editing-scope={editingScopeKind}
-                    className={`rounded-xl border px-3 py-1.5 text-xs leading-snug space-y-0.5 ${
-                      editingScopeKind === 'region'
-                        ? 'border-sky-200 bg-sky-50/90 text-sky-950'
-                        : editingScopeKind === 'initial'
-                          ? 'border-amber-200 bg-amber-50/80 text-amber-950'
-                          : 'border-slate-200 bg-slate-100/80 text-slate-900'
-                    }`}
+                    className={
+                      compactOverview && editingScopeKind === 'camera'
+                        ? 'sr-only'
+                        : `rounded-xl border px-3 py-1.5 text-xs leading-snug space-y-0.5 ${
+                            editingScopeKind === 'region'
+                              ? 'border-sky-200 bg-sky-50/90 text-sky-950'
+                              : editingScopeKind === 'initial'
+                                ? 'border-amber-200 bg-amber-50/80 text-amber-950'
+                                : 'border-slate-200 bg-slate-100/80 text-slate-900'
+                          }`
+                    }
                   >
                     <p className="font-semibold break-words">
                       {editingScopeKind === 'initial'
