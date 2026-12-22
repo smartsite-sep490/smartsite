@@ -277,6 +277,10 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     const { rerender } = render(draw(tracked));
     expect(ctx.strokeRect.mock.calls.some(([x]) => x === 198)).toBe(true);
     expect(ctx.strokeRect.mock.calls.some(([x]) => x === 512)).toBe(false);
+    ctx.strokeRect.mockClear();
+    rerender(draw(tracked, true));
+    expect(ctx.strokeRect.mock.calls.some(([x]) => x === 198)).toBe(true);
+    expect(ctx.strokeRect.mock.calls.some(([x]) => x === 512)).toBe(false);
     const head = { ...glove.boundingBox, x1: 0.32, y1: 0.25, x2: 0.42, y2: 0.34 };
     const helmet = (people = tracked.detections, box = head, sequence = tracked.sequenceNumber) =>
       draw({
@@ -776,7 +780,7 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
           ppeStatus: {
             HARD_HAT: 'MISSING',
             SAFETY_VEST: 'PRESENT',
-
+            GLOVES: 'PRESENT',
             GOGGLES: 'PRESENT',
           },
         },

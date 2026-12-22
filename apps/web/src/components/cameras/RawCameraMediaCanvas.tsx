@@ -369,7 +369,7 @@ export function RawCameraMediaCanvas({
       ...objects,
       detections: objects.detections.filter(
         (o) =>
-          (o.className !== 'Mask' && o.className !== 'Goggles') ||
+          (o.className !== 'Mask' && o.className !== 'Goggles' && o.className !== 'Gloves') ||
           matchedObjects?.detections.includes(o),
       ),
     };
