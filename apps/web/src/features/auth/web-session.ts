@@ -299,7 +299,9 @@ export class WebSession {
 
   private async prepareViewers(old: LoginResponse, next: LoginResponse) {
     // Never delay revocation, an account change or the expiry of the original credential.
-    const budget = Math.min(400, Date.parse(old.accessTokenExpiresAt) - Date.now() - 100);
+    // Allow a slow authenticated first frame on proactive rotation only. Keep the
+    // old pixel TTL unchanged and release the cookie lock within one second.
+    const budget = Math.min(1000, Date.parse(old.accessTokenExpiresAt) - Date.now() - 100);
     if (
       !(budget > 0) ||
       !next.user.isActive ||

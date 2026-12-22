@@ -129,6 +129,35 @@ describe('Web session ownership', () => {
       vi.useRealTimers();
     }
   });
+  it.each([
+    { expiresIn: 60000, delay: 650, handover: 650 },
+    { expiresIn: 1600, delay: 1500, handover: 700 },
+  ])(
+    'waits for a slow viewer within the old credential lifetime ($expiresIn ms)',
+    async ({ expiresIn, delay, handover }) => {
+      vi.useFakeTimers();
+      try {
+        const manager = new WebSession('https://api.example.test', {
+          refresh: async () => result('new'),
+        } as never);
+        manager.accept({
+          ...result('old'),
+          accessTokenExpiresAt: new Date(Date.now() + expiresIn).toISOString(),
+        });
+        const stop = manager.watchViewer(
+          'old',
+          () => new Promise<void>((resolve) => setTimeout(resolve, delay)),
+        );
+        await vi.advanceTimersByTimeAsync(expiresIn / 2 + handover - 1);
+        expect(manager.getSnapshot().token).toBe('old');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(manager.getSnapshot().token).toBe('new');
+        stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
   it('does not wait on a stalled camera beyond the handover budget', async () => {
     vi.useFakeTimers();
     try {
@@ -140,7 +169,7 @@ describe('Web session ownership', () => {
         accessTokenExpiresAt: new Date(Date.now() + 60000).toISOString(),
       });
       const stop = manager.watchViewer('old', () => new Promise<void>(() => {}));
-      await vi.advanceTimersByTimeAsync(30399);
+      await vi.advanceTimersByTimeAsync(30999);
       expect(manager.getSnapshot().token).toBe('old');
       await vi.advanceTimersByTimeAsync(1);
       expect(manager.getSnapshot().token).toBe('new');
