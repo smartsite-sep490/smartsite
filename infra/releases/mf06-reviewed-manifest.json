@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "8b89b233a147e8d1110ce601930802b3a5bd3e5b",
+  "releaseCommit": "5a1eb0830a6eb6f9aba00be585ce789125bb5c68",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -715,7 +715,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-assessment-worker-runtime.service.ts",
-      "sha256": "20b5b4839bcd3d574cab912b96e26ffbd0f7182ed98b7f45dba69638e1700c9e"
+      "sha256": "f3af47c3b02989f92bd0d8e840667caf4505342ea5fd61f5f8fbac67be48b671"
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-assessment-worker.service.ts",
@@ -747,7 +747,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-face-preparation.ts",
-      "sha256": "0a205b53098c6cf595ef91ae1dfbe3ad1e344b5714dcace4b9fe8f4c1b017a40"
+      "sha256": "106ae2d7aa9e72c9e259b600495871e123bed0a43271e9f68654807e8d90ec49"
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-frame-media.reader.ts",
@@ -2489,7 +2489,7 @@
     },
     {
       "path": "modules/safety/assessments/mf06-assessment-worker-runtime.service.js",
-      "sha256": "f4ec588e3a65993ece027284b23f16d17f6755de6815894f19fefcc0e6de7be5"
+      "sha256": "a579e95cc8c7dd23c764bff69ec1e86b17bf982916d9551eda87639e2cc3f4c0"
     },
     {
       "path": "modules/safety/assessments/mf06-assessment-worker.service.js",
@@ -2521,7 +2521,7 @@
     },
     {
       "path": "modules/safety/assessments/mf06-face-preparation.js",
-      "sha256": "3315433d0183e7a2860d3f1c18ceedaa54caccdb0ae117a0dd969c5cde333d12"
+      "sha256": "c9b3b0c7d4c05028271297ee2f0a910bd23b1b2a38c7cc0d17e2dcb8018de58f"
     },
     {
       "path": "modules/safety/assessments/mf06-frame-media.reader.js",
@@ -5093,8 +5093,8 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "8b89b233a147e8d1110ce601930802b3a5bd3e5b",
-      "reviewer": "M1 proposal only. Reader transport sharing, unchanged writer inventory. Independent Linux verification and human release review pending.",
+      "sourceCommit": "5a1eb0830a6eb6f9aba00be585ce789125bb5c68",
+      "reviewer": "M7 proposal only. Final resolver outage to unverified review, unchanged writer inventory. Independent Linux verification and human release review pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
@@ -6211,6 +6211,16 @@
     "priorSharedMediaBaseline": {
       "sourceCommit": "92eddf9b14d07291b13ca1ab65838b3fc1b2a6af",
       "reviewer": "M6 proposal only. Live display reads current consent; enrollment keeps MF06 purpose version. Independent review and operational approval pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorZoneReviewBaseline": {
+      "sourceCommit": "8b89b233a147e8d1110ce601930802b3a5bd3e5b",
+      "reviewer": "M1 proposal only. Reader transport sharing, unchanged writer inventory. Independent Linux verification and human release review pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
