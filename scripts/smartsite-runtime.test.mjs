@@ -609,6 +609,31 @@ test('preflight distinguishes SmartSite from a different app serving HTTP 200 on
     await verify([], ['controller']);
     const { runtimeInputFingerprint } = await import('./smartsite-runtime-lib.mjs');
     state.inputFingerprint = runtimeInputFingerprint(config, 'mp4', demo, spec, manifest);
+    const fingerprint = (settings, source) =>
+      runtimeInputFingerprint(settings, source, demo, spec, manifest);
+    const changedBackend = {
+      ...config,
+      backendServiceCredentialPath: path.join(dir, 'other-service'),
+    };
+    const changedCamera = { ...config, tapoCredentialPath: path.join(dir, 'other-camera') };
+    assert.notEqual(fingerprint(changedBackend, 'mp4'), state.inputFingerprint);
+    assert.equal(fingerprint(changedCamera, 'mp4'), state.inputFingerprint);
+    assert.notEqual(fingerprint(changedCamera, 'tapo'), fingerprint(config, 'tapo'));
+    const { matchesRuntimeController } = await import('./smartsite-runtime-lib.mjs');
+    const endpoints = state.endpoints;
+    assert.equal(matchesRuntimeController(state, state.repositoryRoot, endpoints), true);
+    assert.equal(matchesRuntimeController(state, dir, endpoints), false);
+    assert.equal(
+      matchesRuntimeController(state, state.repositoryRoot, {
+        ...endpoints,
+        aiUrl: host + '/other',
+      }),
+      false,
+    );
+    assert.equal(
+      matchesRuntimeController({ ...state, schemaVersion: '2' }, state.repositoryRoot, endpoints),
+      false,
+    );
     await saveState(state);
     await verify([], []);
     for (const [fileName, original] of [

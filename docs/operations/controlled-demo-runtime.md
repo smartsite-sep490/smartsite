@@ -85,7 +85,7 @@ Use `mp4` for a recorded rehearsal or `laptop` for the webcam. A nonzero exit bl
 | `aiApiProcess`, `aiSourceProcess` | Verify the recorded processes still match. Replay may have reached EOF.                   |
 | `backend`, `web`, `aiApi`         | Inspect local readiness. Redirects and non-loopback endpoints fail this check.            |
 
-The controller compares the launch configuration with the selected source manifest, camera configuration, model spec and local paths. A missing, changed or unreadable input, or state saved before fingerprint support, blocks preflight. Restore the original files or stop and start the local controller when it is safe to interrupt the demo. The fingerprint covers the JSON inputs and paths, not model weights, media contents or credentials.
+The controller compares the launch configuration with the selected source manifest, camera configuration, model spec and local paths. A missing, changed or unreadable input, or state saved before fingerprint support, blocks preflight. Restore the original files or stop and start the local controller when it is safe to interrupt the demo. The fingerprint covers JSON inputs and paths, including the backend credential path and the camera credential path for Tapo. It excludes credential contents, model weights and media bytes. Stop and start the demo after rotating credentials in place. A different repository or endpoint also requires a fresh start.
 
 Both the demo configuration and the selected manifest must specify matching nonblank strings for `cameraId`, `cameraExternalId` and `ppeRegionId` before startup or preflight. Missing values on both sides cannot identify a camera.
 

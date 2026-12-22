@@ -293,6 +293,14 @@ function samePath(left, right) {
   return normalize(left) === normalize(right);
 }
 
+export function matchesRuntimeController(state, repositoryRoot, configured) {
+  return (
+    state?.schemaVersion === '1' &&
+    state.repositoryRoot === repositoryRoot &&
+    Object.entries(configured).every(([key, url]) => state.endpoints?.[key] === url)
+  );
+}
+
 // Bind the controller to its launch inputs without reading credentials or saving their contents.
 export function runtimeInputFingerprint(config, source, demo, model, manifest) {
   if (!SOURCES.has(source)) throw new Error('Invalid runtime source');
@@ -304,6 +312,8 @@ export function runtimeInputFingerprint(config, source, demo, model, manifest) {
     config.demoConfigurationPath,
     config.modelSpecPath,
     config.sourceManifests[source],
+    config.backendServiceCredentialPath,
+    ...(source === 'tapo' ? [config.tapoCredentialPath] : []),
   ].map((location) => path.resolve(location));
   return createHash('sha256')
     .update(JSON.stringify([source, locations, demo, model, manifest]))

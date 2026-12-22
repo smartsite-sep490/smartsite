@@ -23,6 +23,7 @@ import {
   selectChildEnvironment,
   splitAiEnvironments,
   runtimeInputFingerprint,
+  matchesRuntimeController,
 } from './smartsite-runtime-lib.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -336,6 +337,14 @@ async function readLaunchInputs(config, source) {
   return { demoConfiguration, modelSpec, sourceManifest, inputFingerprint };
 }
 
+function configuredEndpoints(config) {
+  return {
+    backendUrl: config.backendUrl ?? 'http://127.0.0.1:3000',
+    webUrl: config.webUrl ?? 'http://127.0.0.1:5173',
+    aiUrl: config.aiUrl ?? 'http://127.0.0.1:8000',
+  };
+}
+
 async function start(config, source, build) {
   const paths = runtimePaths(config);
   await Promise.all([
@@ -351,6 +360,7 @@ async function start(config, source, build) {
       liveTrackedPids.add(processState.pid);
     }
   }
+  const configured = configuredEndpoints(config);
   const decision = decideStart(existingState, source, (pid) => liveTrackedPids.has(pid));
   const { demoConfiguration, modelSpec, sourceManifest, inputFingerprint } = await readLaunchInputs(
     config,
@@ -358,7 +368,8 @@ async function start(config, source, build) {
   );
   if (
     (decision.action === 'restart-source' || decision.action === 'already-running') &&
-    existingState.inputFingerprint !== inputFingerprint
+    (!matchesRuntimeController(existingState, repositoryRoot, configured) ||
+      existingState.inputFingerprint !== inputFingerprint)
   ) {
     throw new Error(
       'Runtime inputs changed. Stop the local demo before restarting with a different configuration.',
@@ -372,9 +383,7 @@ async function start(config, source, build) {
   }
 
   const serviceToken = await loadServiceToken(config);
-  const backendUrl = config.backendUrl ?? 'http://127.0.0.1:3000';
-  const webUrl = config.webUrl ?? 'http://127.0.0.1:5173';
-  const aiUrl = config.aiUrl ?? 'http://127.0.0.1:8000';
+  const { backendUrl, webUrl, aiUrl } = configured;
   const composeEnvironment = {
     ...process.env,
     EVIDENCE_LOCAL_HOST_ROOT: config.evidenceRoot,
@@ -536,16 +545,9 @@ async function matchesLocalService(service, response) {
 async function status(config, localOnly = false) {
   const paths = runtimePaths(config);
   const state = await readState(paths.statePath);
-  const configured = {
-    backendUrl: config.backendUrl ?? 'http://127.0.0.1:3000',
-    webUrl: config.webUrl ?? 'http://127.0.0.1:5173',
-    aiUrl: config.aiUrl ?? 'http://127.0.0.1:8000',
-  };
+  const configured = configuredEndpoints(config);
   const endpoints = localOnly ? configured : (state?.endpoints ?? configured);
-  const sameController =
-    state?.schemaVersion === '1' &&
-    state.repositoryRoot === repositoryRoot &&
-    Object.entries(configured).every(([key, url]) => state.endpoints?.[key] === url);
+  const sameController = matchesRuntimeController(state, repositoryRoot, configured);
   const probe = async (service, url) => {
     try {
       if (localOnly) {
