@@ -496,6 +496,22 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
     h.hook.unmount();
   });
+  it('reopens a productive viewer on early clean EOF without extending pixels or looping', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2);
+    for (let seq = 1; seq <= 317; seq++) {
+      await act(async () => h.callbacks.onFrame?.(makeMediaFrame(String(seq), h.getNowMs())));
+      act(() => h.advanceClock(1000));
+    }
+    await act(async () => h.callbacks.resolveStream?.());
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('317');
+    act(() => h.advanceClock(1000));
+    expect(h.hook.result.current.image).toBeNull();
+    await act(async () => h.callbacks.resolveStream?.());
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+    expect(h.hook.result.current.status).toBe('UNAVAILABLE');
+    h.hook.unmount();
+  });
   it('reauthenticates at scheduled viewer EOF while fresh pixels expire on their original deadline', async () => {
     const h = createHarness('cam-1', 'tok-1', 2);
     await act(async () => {

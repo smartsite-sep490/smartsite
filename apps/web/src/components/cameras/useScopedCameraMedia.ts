@@ -26,6 +26,7 @@ const MISSING_RETRY_AFTER_429_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000] as c
 const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
 // Allow the 5s WebSocket handshake to report authorization/rate-limit failures.
 const LIVE_RECONNECT_DEADLINE_MS = 6000;
+const TRANSPORT_RECOVERY_WINDOW_MS = 10_000;
 const STALLED_FRAME_GRACE_MS = 4000;
 const STARTUP_WARMUP_503_DELAY_MS = 1500;
 const STARTUP_WARMUP_MAX_503_ATTEMPTS = 4;
@@ -1310,7 +1311,7 @@ export function useScopedCameraMedia({
             failedAt < policy.nextTransportRecoveryAt
           )
             throw err;
-          policy.nextTransportRecoveryAt = failedAt + 10_000;
+          policy.nextTransportRecoveryAt = failedAt + TRANSPORT_RECOVERY_WINDOW_MS;
           clearFrameDeadline();
           armFrameDeadline();
           continue;
@@ -1321,10 +1322,14 @@ export function useScopedCameraMedia({
           generationRef.current !== streamGeneration ||
           transportSignal.aborted ||
           document.hidden ||
-          endedAt - openedAt < 599_000 ||
+          endedAt - openedAt < TRANSPORT_RECOVERY_WINDOW_MS ||
+          endedAt < policy.nextTransportRecoveryAt ||
           endedAt >= rawExpiresAt
         )
           return;
+        // A relay can close cleanly before the ten-minute cap. Share the
+        // network retry budget and leave the original pixel expiry untouched.
+        policy.nextTransportRecoveryAt = endedAt + TRANSPORT_RECOVERY_WINDOW_MS;
         clearFrameDeadline();
         armFrameDeadline();
       }
