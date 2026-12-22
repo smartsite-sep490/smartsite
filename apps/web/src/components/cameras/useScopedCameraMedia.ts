@@ -709,6 +709,8 @@ export function useScopedCameraMedia({
     } | null = null;
     let matchedSessionId: string | null = null;
     let recoverySequenceFloor: bigint | null = null;
+    let rejoinUntil = 0;
+    let nextRejoinAt = 0;
 
     const clearOverlayState = () => {
       pendingTrackedFrame = null;
@@ -729,6 +731,8 @@ export function useScopedCameraMedia({
       frameRing.current = retainedRawFrames;
       lastMatched = null;
       recoverySequenceFloor = null;
+      rejoinUntil = 0;
+      nextRejoinAt = 0;
       if (matchedTtlTimerRef.current) {
         clearTimeout(matchedTtlTimerRef.current);
         matchedTtlTimerRef.current = null;
@@ -781,9 +785,19 @@ export function useScopedCameraMedia({
       );
       if (!exactMatch) return undefined;
       // Raw pixels resume after expiry; delayed analysis must not rewind that recovery.
-      if (recoverySequenceFloor !== null && exactMatch.sequence < recoverySequenceFloor)
+      if (recoverySequenceFloor !== null && exactMatch.sequence < recoverySequenceFloor) {
+        // Keep decoding, but briefly hold the last visible raw frame when fresh
+        // analysis trails it. Advancing the floor on every decode otherwise makes
+        // a consistently delayed stream impossible to rejoin after one expiry.
+        if (currentTime >= nextRejoinAt && currentTime - exactMatch.capturedMs <= 750) {
+          rejoinUntil = currentTime + 750;
+          nextRejoinAt = currentTime + 3000;
+        }
         return undefined;
+      }
       recoverySequenceFloor = null;
+      rejoinUntil = 0;
+      nextRejoinAt = 0;
       matchedSessionId = exactMatch.presentation.frame.sessionId;
       lastMatched = {
         matchedAt: exactMatch.presentation.overlayMetadata.detections.length
@@ -940,7 +954,7 @@ export function useScopedCameraMedia({
             }
             clearMatchedState();
           }
-          rawExpiresAt = capturedTime + 2000;
+
           viewerFrontier.current = { sessionId: frameToProcess.sessionId, sequence: seq };
           committedSessionId = frameToProcess.sessionId;
           if ('close' in decodedImg) bitmaps.add(decodedImg);
@@ -951,6 +965,15 @@ export function useScopedCameraMedia({
           );
           frameRing.current = retainedRawFrames;
           const remainingTtlMs = Math.max(0, 2000 - ageMs);
+          if (
+            recoverySequenceFloor !== null &&
+            currentTime < rejoinUntil &&
+            currentTime < rawExpiresAt
+          ) {
+            nextToDecode = takeNextPendingFrame();
+            continue;
+          }
+          rawExpiresAt = capturedTime + 2000;
           if (recoverySequenceFloor !== null) {
             recoverySequenceFloor = BigInt(frameToProcess.sequenceNumber);
           }
