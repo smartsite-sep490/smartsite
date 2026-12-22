@@ -235,6 +235,80 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
     expect(document.activeElement).toBe(openJpegBtn);
   });
 
+  it('reopens the same bell frame on mobile without scrolling again on a normal refresh', async () => {
+    const scroll = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scroll,
+    });
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    );
+    try {
+      api.listSafetyFrameInbox.mockResolvedValue({
+        total: 1,
+        unreadCount: 1,
+        items: [makeThreeSubjectFrame()],
+      });
+      queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/incidents?tab=ppe-frames']}>
+            <BellHarness />
+            <SafetyEpisodeWorkspace apiUrl="http://api.invalid" session={session}>
+              <div>Legacy incidents</div>
+            </SafetyEpisodeWorkspace>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const clickBell = async () =>
+        fireEvent.click(await screen.findByTestId('notification-bell-ppe-frame'));
+      await clickBell();
+      const toggle = () => screen.getByTestId('frame-triage-columns');
+      await waitFor(() => expect(toggle().getAttribute('aria-expanded')).toBe('true'));
+      expect(scroll).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await queryClient.invalidateQueries();
+      });
+      expect(scroll).toHaveBeenCalledTimes(1);
+      fireEvent.click(toggle());
+      expect(toggle().getAttribute('aria-expanded')).toBe('false');
+      await clickBell();
+      await waitFor(() => expect(toggle().getAttribute('aria-expanded')).toBe('true'));
+      expect(scroll).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+  });
+  it('keeps reviewed bell frames visible and labels the selected site before its catalog page loads', async () => {
+    api.listSites.mockResolvedValue({ items: [], total: 23 });
+    api.listSafetyFrameInbox.mockResolvedValue({
+      items: [makeThreeSubjectFrame()],
+      total: 1,
+      unreadCount: 1,
+    });
+    const params = new URLSearchParams({
+      tab: 'ppe-frames',
+      siteId: SITE_A,
+      cameraId: CAM_GATE,
+      frameKey: FRAME_KEY,
+    });
+    mountWorkspace('/incidents?' + params);
+    expect(await screen.findByText('Filtered site: Site Alpha')).toBeTruthy();
+    const allFrames = screen.getByRole('link', { name: 'View all frames' });
+    const target = new URL(allFrames.getAttribute('href')!, 'http://local.test');
+    expect(target.searchParams.get('alertStatus')).toBe('ALL');
+    expect(target.searchParams.has('frameKey')).toBe(false);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Camera' }), { target: { value: '' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('current-url').textContent).toContain('alertStatus=ALL'),
+    );
+    expect(screen.getByTestId('current-url').textContent).not.toContain('frameKey=');
+  });
   it('preserves selected site and camera when navigating to subject detail and returning to Inbox', async () => {
     const gateFrame = makeThreeSubjectFrame();
     const yardFrame: SafetyFrameInboxPage['items'][number] = {

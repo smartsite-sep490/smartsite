@@ -118,6 +118,7 @@ export function PpeInboxBellPreview({
                   <Link
                     to={`/incidents?${itemParams}`}
                     onClick={onNavigate}
+                    state={{ fromSafetyBell: true }}
                     data-testid="notification-bell-ppe-frame"
                     className={`group flex min-h-11 items-start gap-2.5 border-l-[3px] px-4 py-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-teal-800 ${
                       unread

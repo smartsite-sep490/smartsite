@@ -1,6 +1,6 @@
 import { useContext, useId, useMemo, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type LoginResponse } from '@smartsite/api-client';
 import { IconChevronDown } from './components/icons';
@@ -118,12 +118,14 @@ function ScopedFramePpeInbox({
   const isUnified = inbox?.mode === 'frames';
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const scopeNoteId = useId();
+  const location = useLocation();
+  const bellVisit = frameKey && location.state?.fromSafetyBell === true ? location.key : undefined;
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [showScopeHelp, setShowScopeHelp] = useState(false);
   const [filterScopeKey, setFilterScopeKey] = useState(() =>
-    JSON.stringify([siteId, cameraId, frameKey]),
+    JSON.stringify([siteId, cameraId, frameKey, bellVisit]),
   );
-  const currentFilterKey = JSON.stringify([siteId, cameraId, frameKey]);
+  const currentFilterKey = JSON.stringify([siteId, cameraId, frameKey, bellVisit]);
   if (filterScopeKey !== currentFilterKey) {
     setFilterScopeKey(currentFilterKey);
     if (unreadOnly) setUnreadOnly(false);
@@ -230,11 +232,14 @@ function ScopedFramePpeInbox({
     !revoked && !query.isPending && (!query.isError || query.isFetchNextPageError);
   const tourScopeKey = `${scope}:${siteId ?? 'all'}:${cameraId ?? 'all'}:${frameKey ?? 'all'}:${unreadOnly ? 'unread' : 'all'}`;
   const tourSteps = useMemo(() => buildFrameInboxTourSteps({ hasFrames }), [hasFrames]);
+  // A bell deep link implies ALL even without a status parameter. Preserve it when dropping the frame key.
+  const preservedStatus =
+    inbox && (params.has('alertStatus') || frameKey) ? inbox.status : undefined;
   const allFramesParams = new URLSearchParams({
     tab: 'ppe-frames',
     ...(siteId ? { siteId } : {}),
     ...(cameraId ? { cameraId } : {}),
-    ...(inbox && params.has('alertStatus') ? { alertStatus: inbox.status } : {}),
+    ...(preservedStatus ? { alertStatus: preservedStatus } : {}),
     ...(alertType ? { alertType } : {}),
   });
 
@@ -347,6 +352,10 @@ function ScopedFramePpeInbox({
               siteId={siteId}
               cameraId={cameraId}
               availableCameras={availableCameras}
+              preservedStatus={preservedStatus}
+              selectedSiteName={
+                siteId ? siteFrames.find((frame) => frame.siteName?.trim())?.siteName : undefined
+              }
             />
           </div>
         </header>
@@ -398,6 +407,7 @@ function ScopedFramePpeInbox({
             scope={scope}
             items={items}
             cameraId={cameraId}
+            bellVisit={bellVisit}
             frameKey={frameKey}
             canDisplayCases={visible}
             onRefetch={() => query.refetch()}
