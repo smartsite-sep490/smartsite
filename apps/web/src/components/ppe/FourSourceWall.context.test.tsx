@@ -242,27 +242,35 @@ describe('FourSourceWall Site/Camera/Zone Context (P0)', () => {
     },
   );
 
-  it('can reload zones in a collapsed grid tile without selecting or enlarging the camera', async () => {
-    const onSelectCamera = vi.fn();
-    const onEnlargeCamera = vi.fn();
-    const lookup = vi
-      .spyOn(client, 'getCameraObservationZones')
-      .mockRejectedValueOnce(new ApiError('http', 'unavailable', 503))
-      .mockResolvedValueOnce(makeZonesResponse({ configurationVersion: 3 }));
-    render(buildWallTree({ locale: 'en', onSelectCamera, onEnlargeCamera }));
-    const tile = await screen.findByTestId(`wall-tile-${CAM_1_ID}`);
-    const details = within(tile).getByTestId(`wall-tile-details-${CAM_1_ID}`);
-    const retry = await within(tile).findByText('Reload zones');
-    expect(details.hasAttribute('open')).toBe(false);
-    expect(details.contains(retry)).toBe(false);
-    fireEvent.click(retry);
-    await waitFor(() => expect(within(tile).queryByText('Reload zones')).toBeNull());
-    await waitFor(() => expect(details.textContent).toMatch(/No zones linked/i));
-    expect(lookup).toHaveBeenCalledTimes(2);
-    expect(onSelectCamera).not.toHaveBeenCalled();
-    expect(onEnlargeCamera).not.toHaveBeenCalled();
-    expect(details.hasAttribute('open')).toBe(false);
-  });
+  it.each([true, false])(
+    'reloads zones without selecting or enlarging a collapsed tile (retry focused: %s)',
+    async (retryFocused) => {
+      const onSelectCamera = vi.fn();
+      const onEnlargeCamera = vi.fn();
+      const lookup = vi
+        .spyOn(client, 'getCameraObservationZones')
+        .mockRejectedValueOnce(new ApiError('http', 'unavailable', 503))
+        .mockResolvedValueOnce(makeZonesResponse({ configurationVersion: 3 }));
+      render(buildWallTree({ locale: 'en', onSelectCamera, onEnlargeCamera }));
+      const tile = await screen.findByTestId(`wall-tile-${CAM_1_ID}`);
+      const details = within(tile).getByTestId(`wall-tile-details-${CAM_1_ID}`);
+      const retry = await within(tile).findByText('Reload zones');
+      expect(details.hasAttribute('open')).toBe(false);
+      expect(details.contains(retry)).toBe(false);
+      const selectCamera = within(tile).getByTestId(`focus-btn-${CAM_1_ID}`);
+      (retryFocused ? retry : selectCamera).focus();
+      fireEvent.click(retry);
+      await waitFor(() => expect(within(tile).queryByText('Reload zones')).toBeNull());
+      await waitFor(() => expect(details.textContent).toMatch(/No zones linked/i));
+      expect(document.activeElement).toBe(
+        retryFocused ? details.querySelector('summary') : selectCamera,
+      );
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(onSelectCamera).not.toHaveBeenCalled();
+      expect(onEnlargeCamera).not.toHaveBeenCalled();
+      expect(details.hasAttribute('open')).toBe(false);
+    },
+  );
 
   it('distinguishes real zero (total=0, unresolvedRegionCount=0) from loading, HTTP error (503/403), partial page failure, and unresolved region bindings', async () => {
     const pendingZero = deferred<CameraObservationZones>();
