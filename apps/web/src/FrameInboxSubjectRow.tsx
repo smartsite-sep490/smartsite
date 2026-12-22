@@ -243,7 +243,7 @@ export function FrameInboxSubjectRow({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1 text-xs [overflow-wrap:anywhere]">
             {contentRevision > 1 && (
               <span
                 data-testid={`frame-subject-revision-${personNumber}`}

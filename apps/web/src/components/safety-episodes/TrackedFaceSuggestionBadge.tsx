@@ -42,7 +42,7 @@ export function TrackedFaceSuggestionBadge({
         data-suggestion-purposes={purposesAttr}
         data-suggestion-score-band={resolved.scoreBand}
         title={tSafety('trackedFaceSuggestion.unverifiedDisclaimer')}
-        className="inline-flex flex-wrap items-center gap-1 rounded-md border border-dashed border-amber-300 bg-amber-50/75 px-2 py-0.5 text-xs text-amber-950"
+        className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1 [overflow-wrap:anywhere] rounded-md border border-dashed border-amber-300 bg-amber-50/75 px-2 py-0.5 text-xs text-amber-950"
       >
         <span className="font-semibold">{tSafety('trackedFaceSuggestion.label')}:</span>
         <span data-testid="tracked-face-suggestion-worker-name" className="font-semibold">
@@ -66,7 +66,7 @@ export function TrackedFaceSuggestionBadge({
       data-suggestion-purpose={resolved.purposes[0]}
       data-suggestion-purposes={purposesAttr}
       data-suggestion-score-band={resolved.scoreBand}
-      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-amber-300 bg-amber-50/70 px-3 py-2 text-xs text-amber-950"
+      className="flex min-w-0 max-w-full flex-wrap items-center justify-between gap-2 [overflow-wrap:anywhere] rounded-lg border border-dashed border-amber-300 bg-amber-50/70 px-3 py-2 text-xs text-amber-950"
     >
       <div className="min-w-0 space-y-0.5">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -170,7 +170,7 @@ export function FrameCachedFaceSuggestionsSummary({
       {confirmed.size > 0 && (
         <div
           data-testid={testId + '-confirmed'}
-          className="mt-1 flex flex-wrap gap-x-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs text-emerald-950"
+          className="mt-1 flex min-w-0 max-w-full flex-wrap gap-x-1 [overflow-wrap:anywhere] rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs text-emerald-950"
         >
           <span className="font-semibold">{tSafety('trackedFaceSuggestion.confirmed')}:</span>
           {[...confirmed.values()].slice(0, MAX_COLLAPSED_WORKERS).map(({ worker }) => (
@@ -203,7 +203,7 @@ export function FrameCachedFaceSuggestionsSummary({
             <span
               key={item.worker.id}
               data-testid="cached-face-suggestion-worker"
-              className="inline-flex items-baseline gap-1"
+              className="inline-flex min-w-0 max-w-full flex-wrap items-baseline gap-1 [overflow-wrap:anywhere]"
             >
               {index > 0 && (
                 <span aria-hidden="true" className="text-amber-700">
