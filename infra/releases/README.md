@@ -10,6 +10,15 @@ copying the exact manifest and source bytes into `/app/reviewed-manifest.json` a
 `/app/reviewed-source`. A missing, changed, synthetic or incomplete artifact fails
 the build. The runtime's checks stay enabled.
 
+## M1 physical camera viewer sharing proposal
+
+Source 8b89b233a147e8d1110ce601930802b3a5bd3e5b changes two Camera files and
+adds the scoped live feed helper. The corresponding three runtime pins are
+included. No authority writers, migrations or source registry changes.
+Linux reproduction and human operational release approval are required before
+merge and the paired MF06 transition. Keep the previous manifest and revision
+together. See [camera capacity](../../docs/camera-source-setup.md).
+
 ## M6 live Face viewer proposal
 
 Candidate source `92eddf9b14d07291b13ca1ab65838b3fc1b2a6af` adds two Camera
