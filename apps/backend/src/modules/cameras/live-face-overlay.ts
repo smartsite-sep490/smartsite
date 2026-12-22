@@ -130,6 +130,8 @@ export class LiveFaceOverlay {
       if ((other && !same(other, d.boundingBox)) || d.confidence < 0.5) blocked.add(d.trackId);
       boxes.set(d.trackId, d.boundingBox);
     }
+    // A person can be absent from both scoped arrays (outside a Zone, or not tracked yet).
+    const rawPeople = packet.modelObjects?.detections.filter((d) => d.className === 'Person') ?? [];
     const current = new Map<number, Track>();
     for (const [id, box] of boxes) {
       if (
@@ -137,6 +139,16 @@ export class LiveFaceOverlay {
         people.some((d) => d.trackId !== id && intersection(box, d.boundingBox) > 0)
       )
         continue;
+      if (rawPeople.length) {
+        const overlaps = rawPeople.filter((d) => intersection(box, d.boundingBox) > 0);
+        const raw = overlaps[0]?.boundingBox;
+        if (
+          !raw ||
+          overlaps.length !== 1 ||
+          intersection(box, raw) < 0.6 * Math.max(area(box), area(raw))
+        )
+          continue;
+      }
       const prev = this.tracks.get(id);
       const track =
         prev && intersection(box, prev.box) >= 0.6 * Math.max(area(box), area(prev.box))
@@ -218,7 +230,7 @@ export class LiveFaceOverlay {
         previous.match.workerId === match.workerId &&
         previous.match.revision === match.revision &&
         previous.match.displayName === match.displayName;
-      if (agree && !(await this.matcher.recheck(this.siteId, previous.match))) {
+      if (agree && !(await this.matcher.recheck(this.siteId, previous.match, signal))) {
         delete track.evidence;
         return;
       }

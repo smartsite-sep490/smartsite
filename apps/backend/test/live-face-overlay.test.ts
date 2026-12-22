@@ -52,7 +52,12 @@ async function fixture() {
     controller.signal,
     () => now,
   );
-  function frame(people = [person], sessionId = 's', delay = 700) {
+  function frame(
+    people = [person],
+    sessionId = 's',
+    delay = 700,
+    modelBoxes?: (typeof person.boundingBox)[],
+  ) {
     now += delay;
     observed = new Promise((resolve) => {
       done = resolve;
@@ -80,6 +85,23 @@ async function fixture() {
       overlayStage: 'TRACKED_ANALYSIS',
       width: 1280,
       height: 720,
+      ...(modelBoxes
+        ? {
+            modelObjects: {
+              modelFamily: 'yolo11s' as const,
+              experimental: true as const,
+              scope: 'OBJECT_DETECTION_ONLY' as const,
+              artifactId: 'fixture',
+              artifactSha256: '0'.repeat(64),
+              detections: modelBoxes.map((box) => ({
+                classId: 0,
+                className: 'Person' as const,
+                confidence: 0.9,
+                boundingBox: { ...box, coordinateSpace: 'NORMALIZED_0_1' as const },
+              })),
+            },
+          }
+        : {}),
       detections: people,
       zoneDetections: people,
       zonePolygons: [],
@@ -151,6 +173,23 @@ test(
     f.frame();
     await f.wait();
     assert.equal(f.frame(undefined, 's', 100), undefined);
+    f.controller.abort();
+  },
+);
+
+test(
+  'a second raw person without a track suppresses an established name immediately',
+  { timeout: 4000 },
+  async () => {
+    const f = await fixture();
+    const box = person.boundingBox;
+    f.frame(undefined, 's', 700, [box]);
+    await f.wait();
+    f.frame(undefined, 's', 700, [box]);
+    await f.wait();
+    assert.ok(f.frame(undefined, 's', 50, [box]));
+    assert.equal(f.frame(undefined, 's', 50, [box, { ...box, x1: 0.45, x2: 0.85 }]), undefined);
+    assert.equal(f.frame(undefined, 's', 50, [box]), undefined);
     f.controller.abort();
   },
 );

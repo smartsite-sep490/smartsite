@@ -162,6 +162,29 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
         expect(named()).toBe(false);
         rerender(draw({ ...data, detections: [person, person], zoneDetections: [person, person] }));
         expect(named()).toBe(false);
+        if (mode === 'zone') {
+          const a = { ...person, regionId: 'a' };
+          const b = { ...person, regionId: 'b' };
+          rerender(draw({ ...data, zoneDetections: [a, b] }));
+          expect(
+            ctx.fillText.mock.calls.filter(([text]) => text.includes('Suggested: Demo Worker')),
+          ).toHaveLength(1);
+          ctx.fillText.mockClear();
+          rerender(
+            draw({
+              ...data,
+              zoneDetections: [a, { ...b, boundingBox: { ...b.boundingBox!, x1: 0.02 } }],
+            }),
+          );
+          expect(named()).toBe(false);
+          rerender(
+            draw({
+              ...data,
+              zoneDetections: [a, { ...b, liveFace: { ...b.liveFace, displayName: 'Other' } }],
+            }),
+          );
+          expect(named()).toBe(false);
+        }
         rerender(draw(data));
         expect(ctx.fillText.mock.calls.map(([text]) => text)).toContainEqual(
           expect.stringMatching(/#7.*Suggested: Demo Worker/),

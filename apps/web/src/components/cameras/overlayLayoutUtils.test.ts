@@ -32,6 +32,17 @@ function createMockDetection(overrides?: Partial<OverlayDetection>): OverlayDete
 }
 
 describe('overlayLayoutUtils - Label formatting and neutral semantics', () => {
+  it('preserves track and signals an abbreviated long name in a narrow tile', () => {
+    const [item] = computeOverlayLabels([createMockDetection()], 'ppe', {
+      compactTrack: true,
+      canvasWidth: 210,
+      canvasHeight: 150,
+      measureTextWidth: (text) => text.length * 6,
+      liveSuggestions: new Map([[1, 'Gợi ý: Nguyễn Hoàng Minh Anh Thảo Ngọc']]),
+    });
+    expect(item!.badge!.text).toMatch(/^#1 · Gợi ý: Ng.*….*Ngọc$/);
+    expect(item!.badge!.rect.width).toBeLessThanOrEqual(202);
+  });
   it('fits suggested names with PPE and keeps track labels readable in a crowd', () => {
     const first = createMockDetection();
     const second = createMockDetection({ trackId: 2 });

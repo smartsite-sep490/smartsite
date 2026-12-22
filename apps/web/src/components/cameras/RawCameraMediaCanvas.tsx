@@ -223,14 +223,37 @@ export function RawCameraMediaCanvas({
       alignedOverlay.overlayStage !== 'TRACKED_ANALYSIS'
     )
       return names;
-    const seen = new Set<number>();
-    for (const { trackId, liveFace } of activeDetections) {
+    const seen = new Map<number, (typeof activeDetections)[number]>();
+    const regions = new Map<number, Set<string>>();
+    for (const det of activeDetections) {
+      const { trackId, liveFace, regionId } = det;
       if (trackId == null) continue;
-      if (seen.has(trackId)) {
-        names.delete(trackId);
+      const first = seen.get(trackId);
+      if (first) {
+        const box = first.boundingBox;
+        const other = det.boundingBox;
+        const prior = regions.get(trackId);
+        // Multiple Zone memberships may legitimately describe one tracked person.
+        if (
+          alignedOverlay.mode !== 'zone' ||
+          !prior ||
+          !regionId ||
+          prior.has(regionId) ||
+          !box ||
+          !other ||
+          box.x1 !== other.x1 ||
+          box.y1 !== other.y1 ||
+          box.x2 !== other.x2 ||
+          box.y2 !== other.y2 ||
+          first.liveFace?.displayName !== liveFace?.displayName ||
+          first.liveFace?.expiresAt !== liveFace?.expiresAt
+        ) {
+          names.delete(trackId);
+        } else prior.add(regionId);
         continue;
       }
-      seen.add(trackId);
+      seen.set(trackId, det);
+      if (regionId) regions.set(trackId, new Set([regionId]));
       if (
         !liveFace ||
         !(Date.parse(liveFace.expiresAt) >= validFrom) ||

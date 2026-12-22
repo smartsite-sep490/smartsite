@@ -17,7 +17,22 @@ const profileRevision = '33333333-3333-4333-8333-333333333333';
 const modelVersion = 'synthetic-v1';
 
 function setup(t: TestContext) {
-  const db = { manager: {} } as DataSource;
+  const db = {
+    transaction: async (level: string, read: (m: unknown) => Promise<unknown>) => {
+      assert.equal(level, 'REPEATABLE READ');
+      const queries: string[] = [];
+      const result = await read({
+        query: async (sql: string) => {
+          queries.push(sql);
+        },
+      });
+      assert.deepEqual(queries, [
+        'SET TRANSACTION READ ONLY',
+        "SET LOCAL statement_timeout = '650ms'",
+      ]);
+      return result;
+    },
+  } as unknown as DataSource;
   const controller = new AbortController();
   const input = { siteId, jpeg: Uint8Array.from([0xff, 0xd8, 0xff]), signal: controller.signal };
   const state = {

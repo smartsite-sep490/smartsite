@@ -86,16 +86,20 @@ export class LiveFaceMatcher {
       profileRevision: result.profileRevision,
       modelVersion,
     };
-    const current = await this.current(siteId, reference);
+    const current = await this.current(siteId, reference, signal);
     if (signal.aborted || !current) return null;
     this.proofs.set(current.match, { siteId, reference, consentId: current.consentId });
     return current.match;
   }
 
-  async recheck(siteId: string, match: LiveFaceMatch): Promise<boolean> {
+  async recheck(
+    siteId: string,
+    match: LiveFaceMatch,
+    signal: AbortSignal = AbortSignal.timeout(1500),
+  ): Promise<boolean> {
     const proof = this.proofs.get(match);
     if (!proof || proof.siteId !== siteId) return false;
-    const current = await this.current(siteId, proof.reference);
+    const current = await this.current(siteId, proof.reference, signal);
     return (
       !!current &&
       current.consentId === proof.consentId &&
@@ -105,44 +109,52 @@ export class LiveFaceMatcher {
     );
   }
 
-  private async current(siteId: string, reference: SafetyFaceProfileReference) {
+  private async current(
+    siteId: string,
+    reference: SafetyFaceProfileReference,
+    signal: AbortSignal,
+  ) {
+    if (signal.aborted) return null;
     try {
-      const profile = await this.profiles.findCurrentForSafety(
-        this.db.manager,
-        siteId,
-        reference,
-        false,
-        purpose,
-        SAFETY_FACE_LIVE_CONSENT_VERSION,
-      );
-      if (
-        profile.state !== 'ELIGIBLE_METADATA' ||
-        profile.siteId !== siteId ||
-        profile.profileRevision !== reference.profileRevision
-      )
-        return null;
-      const worker = await this.workers.findForReview(
-        this.db.manager,
-        siteId,
-        profile.workerId,
-        false,
-      );
-      if (
-        !worker?.isActive ||
-        worker.siteId !== siteId ||
-        worker.id !== profile.workerId ||
-        !worker.displayName.trim()
-      )
-        return null;
-      return {
-        consentId: profile.consentId,
-        match: Object.freeze({
-          workerId: worker.id,
-          displayName: worker.displayName.trim(),
-          profileId: profile.profileId,
-          revision: profile.profileRevision,
-        }),
-      };
+      return await this.db.transaction('REPEATABLE READ', async (manager) => {
+        if (signal.aborted) return null;
+        await manager.query('SET TRANSACTION READ ONLY');
+        await manager.query("SET LOCAL statement_timeout = '650ms'");
+        if (signal.aborted) return null;
+        const profile = await this.profiles.findCurrentForSafety(
+          manager,
+          siteId,
+          reference,
+          false,
+          purpose,
+          SAFETY_FACE_LIVE_CONSENT_VERSION,
+        );
+        if (
+          signal.aborted ||
+          profile.state !== 'ELIGIBLE_METADATA' ||
+          profile.siteId !== siteId ||
+          profile.profileRevision !== reference.profileRevision
+        )
+          return null;
+        const worker = await this.workers.findForReview(manager, siteId, profile.workerId, false);
+        if (
+          signal.aborted ||
+          !worker?.isActive ||
+          worker.siteId !== siteId ||
+          worker.id !== profile.workerId ||
+          !worker.displayName.trim()
+        )
+          return null;
+        return {
+          consentId: profile.consentId,
+          match: Object.freeze({
+            workerId: worker.id,
+            displayName: worker.displayName.trim(),
+            profileId: profile.profileId,
+            revision: profile.profileRevision,
+          }),
+        };
+      });
     } catch {
       // A failed metadata read must remove the name, without interrupting camera playback.
       return null;
