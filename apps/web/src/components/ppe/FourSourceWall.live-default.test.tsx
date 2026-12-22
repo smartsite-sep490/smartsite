@@ -1009,6 +1009,24 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
     expect(context.drawImage).not.toHaveBeenCalledWith(latestImage15, 0, 0, 640, 480);
     expect(context.strokeRect).toHaveBeenCalled();
 
+    // An expired seed must clear pixels and metadata while keeping the same drawing surface.
+    context.clearRect.mockClear();
+    hooks.raw.mockReturnValue({
+      image: null,
+      frame: null,
+      overlayMetadata: null,
+      overlayCandidates: [],
+      matchedPresentation: null,
+      status: 'STALLED',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(renderWall('WaitingForFreshFrame'));
+    expect(screen.queryByTestId('raw-camera-media-canvas')).toBe(canvas);
+    expect(canvas.hasAttribute('data-media-sequence')).toBe(false);
+    expect(canvas.hasAttribute('data-media-session')).toBe(false);
+    expect(context.clearRect).toHaveBeenCalled();
+    expect(screen.getByText('Connecting to live AI stream…')).toBeTruthy();
     // Unmatched raw (matchedPresentation: null, 100ms behind -> within old 250ms approx window):
     // draws latestImage15 with static polygon only and ZERO moving overlays!
     context.drawImage.mockClear();
@@ -1027,6 +1045,7 @@ describe('FourSourceWall selected-tile Live AI multiplexed default and bounded g
     });
     view.rerender(renderWall('Unmatched'));
     const unmatchedCanvas = screen.getByTestId('raw-camera-media-canvas');
+    expect(unmatchedCanvas).toBe(canvas);
     expect(unmatchedCanvas.getAttribute('data-media-sequence')).toBe('15');
     expect(unmatchedCanvas.getAttribute('data-overlay-state')).toBe('stale_time_alignment');
     expect(context.drawImage).toHaveBeenCalledWith(latestImage15, 0, 0, 640, 480);
