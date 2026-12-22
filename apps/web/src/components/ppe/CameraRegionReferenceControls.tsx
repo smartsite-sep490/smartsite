@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '@smartsite/api-client';
 import { CAMERA_BUTTON_STYLES } from '../cameras/camera-dialog-styles';
@@ -53,6 +54,7 @@ export function CameraRegionReferenceStatusCard({
   registerCameraRegionReferenceCatalog();
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const errorMessage = getConfigurationReferenceErrorMessage(error, t);
+  const empty = !isDrawingActive && !reference;
   const isRevisionMismatch = Boolean(
     reference &&
     typeof expectedConfigurationVersion === 'number' &&
@@ -61,14 +63,18 @@ export function CameraRegionReferenceStatusCard({
 
   return (
     <div
-      className={`min-w-0 rounded-2xl border border-slate-200/90 bg-slate-50/90 text-xs text-slate-700 shadow-xs ${
-        isDrawingActive ? 'space-y-1.5 px-3 py-2' : 'space-y-2.5 p-3.5'
-      }`}
+      className={
+        empty
+          ? 'min-w-0 space-y-2 border-t border-slate-200 pt-3 text-xs text-slate-700'
+          : `min-w-0 rounded-2xl border border-slate-200/90 bg-slate-50/90 text-xs text-slate-700 shadow-xs ${
+              isDrawingActive ? 'space-y-1.5 px-3 py-2' : 'space-y-2.5 p-3.5'
+            }`
+      }
     >
       <div className="min-w-0 flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 flex flex-1 flex-wrap items-center gap-2">
           <p className="min-w-0 break-words [overflow-wrap:anywhere] text-xs font-semibold text-[#111111]">
-            {t('regionSetup.reference.heading')}
+            {empty ? t('regionSetup.reference.noneLoadedHint') : t('regionSetup.reference.heading')}
           </p>
 
           {reference && (
@@ -120,7 +126,7 @@ export function CameraRegionReferenceStatusCard({
               ? t('regionSetup.reference.reviewNewBtn')
               : t('regionSetup.reference.getBtn')
           }
-          className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
+          className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
         >
           {isDrawingActive
             ? isLoading
@@ -169,17 +175,30 @@ export function CameraRegionReferenceStatusCard({
       {errorMessage && (
         <div
           role="alert"
-          className="min-w-0 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800"
+          className="min-w-0 flex flex-col gap-2 rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800 sm:flex-row sm:items-start sm:justify-between"
         >
-          <IconAlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-          <span className="min-w-0 break-words [overflow-wrap:anywhere]">{errorMessage}</span>
+          <div className="min-w-0 flex items-start gap-2">
+            <IconAlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+            <span className="min-w-0 break-words [overflow-wrap:anywhere]">{errorMessage}</span>
+          </div>
+          {canRequest &&
+            error &&
+            (error.code === 'timeout' ||
+              error.status === 503 ||
+              error.status === 502 ||
+              error.status === 504 ||
+              error.status === 0) && (
+              <button
+                type="button"
+                data-testid="reference-error-retry-btn"
+                disabled={isLoading}
+                onClick={onRequestReference}
+                className="inline-flex min-h-11 sm:min-h-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-rose-300 bg-white px-3 py-1 text-xs font-semibold text-rose-900 transition-colors hover:bg-rose-100/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-900 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {t('regionSetup.reference.retryBtn')}
+              </button>
+            )}
         </div>
-      )}
-
-      {!isDrawingActive && !reference && !errorMessage && (
-        <p className="min-w-0 break-words [overflow-wrap:anywhere] text-xs text-slate-600">
-          {t('regionSetup.reference.noneLoadedHint')}
-        </p>
       )}
 
       {!isDrawingActive && reference && isExpired && (
@@ -196,40 +215,42 @@ export function CameraRegionReferenceStatusCard({
         </p>
       )}
 
-      <details
-        data-testid="reference-status-details"
-        className="group/ref-details min-w-0 text-[11px] text-slate-500"
-      >
-        <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-slate-500 hover:bg-slate-200/60 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
-          <span className="min-w-0 break-words [overflow-wrap:anywhere]">
-            {t(DETAILS_DISCLOSURE_KEY)}
-          </span>
-          <span
-            aria-hidden="true"
-            className="shrink-0 text-[10px] text-slate-400 transition-transform duration-150 group-open/ref-details:rotate-180"
-          >
-            ▾
-          </span>
-        </summary>
-        <div className="mt-1.5 min-w-0 space-y-1.5 rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs text-slate-600">
-          <p className="min-w-0 break-words [overflow-wrap:anywhere] leading-relaxed text-[#6B6B6B]">
-            {t('regionSetup.reference.purposeNote')}
-          </p>
-          {reference && (
-            <div className="min-w-0 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-slate-600">
-              <span className="min-w-0 max-w-full break-all">
-                {t('regionSetup.reference.sessionMeta', { session: reference.frame.sessionId })}
-              </span>
-              <span className="min-w-0 max-w-full break-all">
-                {t('regionSetup.reference.capturedAt', { time: reference.frame.capturedAt })}
-              </span>
-              <span className="min-w-0 max-w-full break-all">
-                {t('regionSetup.reference.expiresAt', { time: reference.referenceExpiresAt })}
-              </span>
-            </div>
-          )}
-        </div>
-      </details>
+      {!empty && (
+        <details
+          data-testid="reference-status-details"
+          className="group/ref-details min-w-0 text-[11px] text-slate-500"
+        >
+          <summary className="inline-flex min-h-11 sm:min-h-0 cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-slate-500 hover:bg-slate-200/60 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
+            <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+              {t(DETAILS_DISCLOSURE_KEY)}
+            </span>
+            <span
+              aria-hidden="true"
+              className="shrink-0 text-[10px] text-slate-400 transition-transform duration-150 group-open/ref-details:rotate-180"
+            >
+              ▾
+            </span>
+          </summary>
+          <div className="mt-1.5 min-w-0 space-y-1.5 rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-xs text-slate-600">
+            <p className="min-w-0 break-words [overflow-wrap:anywhere] leading-relaxed text-[#6B6B6B]">
+              {t('regionSetup.reference.purposeNote')}
+            </p>
+            {reference && (
+              <div className="min-w-0 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-slate-600">
+                <span className="min-w-0 max-w-full break-all">
+                  {t('regionSetup.reference.sessionMeta', { session: reference.frame.sessionId })}
+                </span>
+                <span className="min-w-0 max-w-full break-all">
+                  {t('regionSetup.reference.capturedAt', { time: reference.frame.capturedAt })}
+                </span>
+                <span className="min-w-0 max-w-full break-all">
+                  {t('regionSetup.reference.expiresAt', { time: reference.referenceExpiresAt })}
+                </span>
+              </div>
+            )}
+          </div>
+        </details>
+      )}
     </div>
   );
 }
@@ -254,12 +275,20 @@ export function CameraRegionCandidateReviewPanel({
   registerCameraRegionReferenceCatalog();
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const { frame } = candidateReference;
+  const reviewRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (document.activeElement !== document.body) return;
+    reviewRef.current?.focus({ preventScroll: true });
+    reviewRef.current?.scrollIntoView?.({ block: 'start' });
+  }, []);
 
   return (
     <div
       role="region"
+      ref={reviewRef}
+      tabIndex={-1}
       aria-label={t('regionSetup.reference.candidateHeading')}
-      className="min-w-0 space-y-3 rounded-2xl border border-amber-300 bg-amber-50/90 p-3.5 text-xs text-amber-950"
+      className="scroll-mt-24 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-800 min-w-0 space-y-3 rounded-2xl border border-amber-300 bg-amber-50/90 p-3.5 text-xs text-amber-950"
     >
       <div className="min-w-0 space-y-1.5">
         <div className="min-w-0 flex flex-wrap items-center justify-between gap-2">
@@ -289,7 +318,7 @@ export function CameraRegionCandidateReviewPanel({
           data-testid="candidate-reference-details"
           className="group/candidate-details min-w-0 text-[11px] text-amber-900"
         >
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-amber-900 hover:bg-amber-100/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-950">
+          <summary className="inline-flex min-h-11 sm:min-h-0 cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-amber-900 hover:bg-amber-100/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-950">
             <span className="min-w-0 break-words [overflow-wrap:anywhere]">
               {t(DETAILS_DISCLOSURE_KEY)}
             </span>
@@ -362,7 +391,7 @@ export function CameraRegionCandidateReviewPanel({
           onClick={onCancelReview}
           disabled={isSaving}
           data-control-priority="subordinate"
-          className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
+          className={`${CAMERA_BUTTON_STYLES.compactSecondary} max-sm:min-h-11 min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
         >
           {t('regionSetup.reference.cancelReviewBtn')}
         </button>
@@ -371,7 +400,7 @@ export function CameraRegionCandidateReviewPanel({
           onClick={onAcceptCandidate}
           disabled={isCandidateExpired || isSaving}
           data-control-priority="primary"
-          className={`${CAMERA_BUTTON_STYLES.primary} min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
+          className={`${CAMERA_BUTTON_STYLES.primary} max-sm:min-h-11 min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
         >
           {t('regionSetup.reference.useNewBtn')}
         </button>

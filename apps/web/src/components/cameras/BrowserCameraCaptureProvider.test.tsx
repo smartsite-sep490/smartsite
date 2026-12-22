@@ -12,9 +12,10 @@ import {
   BrowserCameraContinuousStreamError,
   BrowserCameraUplinkError,
   type BrowserCameraContinuousStreamSession,
-  type SmartSiteManagementClient,
+  SmartSiteManagementClient,
 } from '@smartsite/api-client';
 import { AuthContext } from '../../features/auth/auth-session';
+import { SiteAccessSetupView } from '../access/permissions/SiteAccessSetupView';
 import { WebSession } from '../../features/auth/web-session';
 
 const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
@@ -100,6 +101,7 @@ async function startCapture() {
               <Link to="/regions">Regions</Link>
               <Link to="/ppe">PPE</Link>
               <Link to="/zones">Zone</Link>
+              <Link to="/zone-permissions">Permissions</Link>
               <Link to="/setup">Setup</Link>
               <Link to="/other">Other camera</Link>
             </nav>
@@ -138,6 +140,21 @@ async function startCapture() {
                   />
                 }
               />
+              <Route
+                path="/zone-permissions"
+                element={
+                  <SiteAccessSetupView
+                    apiUrl="https://api.test"
+                    sessionScope="session"
+                    siteId="site"
+                    token={token}
+                    siteRoles={['SITE_MANAGER']}
+                    initialWorkerId="worker-a"
+                    initialZoneId="zone-a"
+                  />
+                }
+              />
+              <Route path="/site-setup" element={<p>Site setup destination</p>} />
               <Route path="*" element={<p>Monitoring</p>} />
             </Routes>
           </BrowserCameraCaptureProvider>
@@ -156,6 +173,46 @@ async function startCapture() {
   await waitFor(() => expect(client.uploadFrame).toHaveBeenCalledTimes(1));
   return { view, Shell, client, track, stream, getUserMedia, onRevoked, onPanelUnauthorized };
 }
+
+it('keeps one browser stream while opening the expired contractor’s Site from Zone permissions', async () => {
+  vi.spyOn(SmartSiteManagementClient.prototype, 'accessSetup').mockResolvedValue({
+    canReviewAssignments: false,
+    canGrantWorkerZones: false,
+    canGrantContractorZones: true,
+    zones: [{ id: 'zone-a', name: 'Assembly' }],
+    workers: [{ id: 'worker-a', name: 'Lan', contractorId: 'builder', faceRegistered: true }],
+    participations: [
+      {
+        id: 'participation',
+        name: 'Build',
+        contractorId: 'builder',
+        validFrom: '2020-01-01T00:00:00Z',
+        validUntil: '2021-01-01T00:00:00Z',
+      },
+    ],
+    assignments: [],
+    contractorPermissions: [],
+    workerPermissions: [],
+  });
+  const { client, track, stream, getUserMedia } = await startCapture();
+  fireEvent.click(screen.getByRole('link', { name: 'Permissions' }));
+  const open = await screen.findByRole('link', { name: 'Open Site setup' });
+  expect(open.getAttribute('href')).toBe('/site-setup?siteId=site');
+  fireEvent.click(open);
+  await screen.findByText('Site setup destination');
+  const before = client.uploadFrame.mock.calls.length;
+  await waitFor(() => expect(client.uploadFrame.mock.calls.length).toBeGreaterThan(before));
+  fireEvent.click(screen.getByRole('link', { name: 'Setup' }));
+  fireEvent.click(await screen.findByRole('radio', { name: /this browser camera/i }));
+  await waitFor(() =>
+    expect(
+      (screen.getByLabelText('Local browser feed for Gate') as HTMLVideoElement).srcObject,
+    ).toBe(stream),
+  );
+  expect(track.stop).not.toHaveBeenCalled();
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
+  expect(client.start).toHaveBeenCalledTimes(1);
+});
 
 it('continues uploading after source-stage and PPE/Zone navigation, restores preview, and stops on authenticated shell teardown', async () => {
   const { view, client, track, stream } = await startCapture();

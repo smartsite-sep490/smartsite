@@ -199,15 +199,25 @@ describe('CameraPpePolicyPanel effective PPE, mode distinction, and saved vs app
     const disabledCard = screen.getByTestId(`camera-ppe-region-card-${REGION_DISABLED_ID}`);
     expect(disabledCard.getAttribute('data-policy-mode')).toBe('DISABLED');
     expect(within(disabledCard).getByText('Maintenance Path')).toBeTruthy();
-    expect(within(disabledCard).getByText('Disabled')).toBeTruthy();
+    expect(within(disabledCard).getByText('PPE off')).toBeTruthy();
+    expect(within(disabledCard).getByText(/Region active/)).toBeTruthy();
     expect(within(disabledCard).getByText('PPE checks disabled')).toBeTruthy();
     expect(within(disabledCard).getByText('Reason: Maintenance corridor')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Edit camera default' }));
+    const editorHeading = screen.getByRole('heading', { name: 'Edit policy scope' });
+    expect(document.activeElement).toBe(editorHeading);
+    expect((screen.getByLabelText('Policy scope') as HTMLSelectElement).value).toBe('');
 
     // Quick-selecting a region shows live effective PPE preview in editor
     await user.click(
       within(inheritCard).getByRole('button', { name: 'Edit policy for Scaffold Area' }),
     );
     const preview = await screen.findByTestId('camera-ppe-draft-preview');
+    expect(document.activeElement).toBe(editorHeading);
+    expect(
+      document.getElementById(editorHeading.getAttribute('aria-describedby')!)?.textContent,
+    ).toContain('Scaffold Area');
     expect(within(preview).getByText('Hard hat')).toBeTruthy();
     expect(within(preview).getByText('Safety vest')).toBeTruthy();
 
@@ -218,9 +228,79 @@ describe('CameraPpePolicyPanel effective PPE, mode distinction, and saved vs app
       expect(within(inheritCard).getByText('Mũ bảo hộ')).toBeTruthy();
       expect(within(explicitCard).getByText('Tùy chỉnh')).toBeTruthy();
       expect(within(explicitCard).getByText('Găng tay')).toBeTruthy();
-      expect(within(disabledCard).getByText('Tắt')).toBeTruthy();
+      expect(within(disabledCard).getByText('Tắt PPE')).toBeTruthy();
+      expect(within(disabledCard).getByText(/Vùng đang hoạt động/)).toBeTruthy();
       expect(within(disabledCard).getByText('Đã tắt kiểm tra PPE')).toBeTruthy();
     });
+  });
+
+  function renderOneRegion(initial: boolean) {
+    const region = makeRegion(REGION_INHERIT_ID, ZONE_1_ID);
+    const context: CameraPpeContext = {
+      setupKey: ['scoped-draft'],
+      token: 'test',
+      siteId: SITE_ID,
+      onUnauthorized: vi.fn(),
+      client: {
+        readSavedPpePolicy: vi
+          .fn()
+          .mockImplementation(async (_token, _site, cameraId, regionId) => ({
+            cameraId,
+            regionId,
+            configurationVersion: 4,
+            savedRevision: initial ? null : 1,
+            policy: initial
+              ? null
+              : regionId
+                ? { mode: 'INHERIT' }
+                : { mode: 'EXPLICIT', requiredPpe: ['HARD_HAT'] },
+          })),
+        listRegions: vi.fn().mockResolvedValue({ items: [region], total: 1 }),
+        listZones: vi
+          .fn()
+          .mockResolvedValue({ items: [makeZone(ZONE_1_ID, 'A', 'Scaffold', [])], total: 1 }),
+        initializePpePolicy: vi.fn(),
+        updateCameraPpePolicy: vi.fn(),
+        updateRegionPpePolicy: vi.fn(),
+        activateRegionWithPpePolicy: vi.fn(),
+      },
+    };
+    renderPanel({ context, camera: makeCamera() });
+  }
+
+  it('preserves a camera draft when a region is edited and reset separately', async () => {
+    renderOneRegion(false);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Camera PPE policy' }));
+    await user.click(await screen.findByRole('checkbox', { name: 'Safety vest' }));
+    const scope = screen.getByLabelText('Policy scope');
+    await user.selectOptions(scope, REGION_INHERIT_ID);
+    expect(screen.getByTestId('camera-ppe-draft-preview').textContent).not.toContain('Safety vest');
+    await user.selectOptions(screen.getByLabelText('Policy mode'), 'DISABLED');
+    await user.click(screen.getByRole('button', { name: 'Reset draft' }));
+    await user.selectOptions(scope, '');
+    expect(
+      (screen.getByRole('checkbox', { name: 'Safety vest' }) as HTMLInputElement).checked,
+    ).toBe(true);
+  });
+
+  it('guides initialization to each unfinished policy and prevents editing a region separately', async () => {
+    renderOneRegion(true);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Camera PPE policy' }));
+    const modes = await screen.findAllByLabelText('Policy mode');
+    expect(screen.queryByRole('button', { name: /Edit policy for/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: /Complete Camera default/ }));
+    expect(document.activeElement).toBe(modes[0]!.closest('fieldset'));
+    await user.selectOptions(modes[0]!, 'EXPLICIT');
+    await user.click(screen.getByRole('checkbox', { name: 'Hard hat' }));
+    await user.click(screen.getByRole('button', { name: /Complete Scaffold/ }));
+    expect(document.activeElement).toBe(modes[1]!.closest('fieldset'));
+    await user.selectOptions(modes[1]!, 'INHERIT');
+    expect(screen.queryByTestId('camera-ppe-save-blocker')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Initialize PPE policies' }).hasAttribute('disabled'),
+    ).toBe(false);
   });
 
   it('never guesses PPE for unconfigured or failed region reads and allows per-region retry', async () => {
@@ -607,5 +687,170 @@ describe('CameraPpePolicyPanel effective PPE, mode distinction, and saved vs app
         /mô hình trên máy xử lý camera đang chạy/i,
       );
     });
+  });
+
+  it('clearly separates saved effective PPE from unsaved draft camera vs region editing, states exact save target, prevents scope mistakes, and maintains mobile touch targets (EN/VI)', async () => {
+    const user = userEvent.setup();
+    const REGION_INACTIVE_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4';
+    const regions = [
+      makeRegion(REGION_INHERIT_ID, ZONE_1_ID, { version: 2, isActive: true }),
+      makeRegion(REGION_INACTIVE_ID, ZONE_2_ID, { version: 1, isActive: false }),
+    ];
+    const zones = [
+      makeZone(ZONE_1_ID, 'Z-01', 'Scaffold Area', []),
+      makeZone(ZONE_2_ID, 'Z-02', 'Loading Bay', []),
+    ];
+    const context: CameraPpeContext = {
+      setupKey: ['camera-ppe-ux-clarity'],
+      token: 'token-1',
+      siteId: SITE_ID,
+      onUnauthorized: vi.fn(),
+      client: {
+        readSavedPpePolicy: vi.fn(async (_t, _s, _c, regionId) => ({
+          cameraId: CAMERA_ID,
+          regionId: regionId ?? null,
+          configurationVersion: 4,
+          savedRevision: regionId === REGION_INACTIVE_ID ? null : 2,
+          policy:
+            regionId === REGION_INACTIVE_ID
+              ? null
+              : regionId
+                ? { mode: 'INHERIT' as const }
+                : { mode: 'EXPLICIT' as const, requiredPpe: ['HARD_HAT' as const] },
+        })),
+        listRegions: vi.fn().mockResolvedValue({ items: regions, total: 2 }),
+        listZones: vi.fn().mockResolvedValue({ items: zones, total: 2 }),
+        initializePpePolicy: vi.fn(),
+        updateCameraPpePolicy: vi.fn(),
+        updateRegionPpePolicy: vi.fn(),
+        activateRegionWithPpePolicy: vi.fn(),
+      },
+    };
+
+    renderPanel({ context, camera: makeCamera(4), canWrite: true });
+    await user.click(screen.getByRole('button', { name: 'Camera PPE policy' }));
+
+    // 1) Distinct Saved effective overview vs Draft editor framing
+    const savedOverview = await screen.findByTestId('camera-ppe-saved-overview');
+    expect(savedOverview.textContent).toContain('Saved effective PPE');
+
+    const editorPane = screen.getByTestId('camera-ppe-editor-pane');
+    expect(editorPane.getAttribute('data-draft-state')).toBe('saved');
+    expect(screen.getByTestId('camera-ppe-saved-match-badge').textContent).toContain(
+      'Matches saved policy',
+    );
+    expect(screen.queryByTestId('camera-ppe-unsaved-draft')).toBeNull();
+
+    const scopeBanner = screen.getByTestId('camera-ppe-editor-scope-badge');
+    expect(scopeBanner.getAttribute('data-editing-scope')).toBe('camera');
+    expect(scopeBanner.textContent).toContain('Editing camera default');
+
+    const saveBtn = screen.getByRole('button', { name: 'Save PPE policy' });
+    expect(
+      document.getElementById(saveBtn.getAttribute('aria-describedby')!)?.textContent,
+    ).toContain('Saves to Camera default (matches saved revision).');
+    const vestCheckbox = screen.getByRole('checkbox', { name: 'Safety vest' });
+    const scopeSelect = screen.getByLabelText('Policy scope') as HTMLSelectElement;
+    // 2) Editing camera default marks draft unsaved and updates save target
+    await user.click(vestCheckbox);
+    expect(editorPane.getAttribute('data-draft-state')).toBe('unsaved');
+    expect(screen.getByTestId('camera-ppe-unsaved-draft')).toBeTruthy();
+    expect(screen.queryByTestId('camera-ppe-saved-match-badge')).toBeNull();
+    expect(screen.getByTestId('camera-ppe-save-target').textContent).toContain(
+      'Saves unsaved changes to Camera default only.',
+    );
+    expect(screen.getByRole('button', { name: 'Reset draft' })).toBeTruthy();
+
+    // 3) Switching to Region shows clear region scope banner + 1-click jump back to parked camera draft
+    await user.selectOptions(scopeSelect, REGION_INHERIT_ID);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId('camera-ppe-editor-scope-badge').getAttribute('data-editing-scope'),
+      ).toBe('region');
+    });
+    expect(screen.getByTestId('camera-ppe-editor-scope-badge').textContent).toContain(
+      'Editing region override: Scaffold Area',
+    );
+    expect(screen.getByTestId('camera-ppe-save-target').textContent).toContain(
+      'Saves to Scaffold Area',
+    );
+
+    const switchBackBtn = screen.getByTestId('camera-ppe-switch-camera-draft');
+    expect(switchBackBtn.textContent).toContain('Switch to camera default draft');
+
+    // Editing region to DISABLED shows region-only impact warning (without breaking reason aria-describedby)
+    await user.selectOptions(screen.getByLabelText('Policy mode'), 'DISABLED');
+    const regionDisableWarn = screen.getByTestId('camera-ppe-disable-impact-warning');
+    expect(regionDisableWarn.textContent).toContain('this region only');
+    expect(screen.getByTestId('camera-ppe-save-target').textContent).toContain(
+      'Saves unsaved changes to Scaffold Area',
+    );
+    const reasonInput = screen.getByLabelText('Reason');
+    await user.type(reasonInput, 'Temporary scaffold maintenance');
+    expect(screen.queryByTestId('camera-ppe-preserved-region-drafts')).toBeNull();
+    expect((reasonInput as HTMLInputElement).value).toBe('Temporary scaffold maintenance');
+
+    // Clicking 1-click jump returns to Camera default with both camera draft & parked-region save note
+    await user.click(switchBackBtn);
+    expect(scopeSelect.value).toBe('');
+    expect(
+      (screen.getByRole('checkbox', { name: 'Safety vest' }) as HTMLInputElement).checked,
+    ).toBe(true);
+    const preservedRegionsNotice = screen.getByTestId('camera-ppe-preserved-region-drafts');
+    expect(
+      scopeSelect.querySelector(`option[value="${REGION_INHERIT_ID}"]`)?.textContent,
+    ).toContain('Unsaved draft');
+    expect(preservedRegionsNotice.textContent).toContain('writes the camera default only');
+
+    // Disabling Camera default warns clearly about inheriting regions
+    await user.selectOptions(screen.getByLabelText('Policy mode'), 'DISABLED');
+    const cameraDisableWarn = screen.getByTestId('camera-ppe-disable-impact-warning');
+    expect(cameraDisableWarn.textContent).toMatch(/1 inheriting region/i);
+
+    // Inactive region activation save target copy
+    await user.selectOptions(scopeSelect, REGION_INACTIVE_ID);
+    await waitFor(() => {
+      expect(screen.getByTestId('camera-ppe-save-target').textContent).toContain(
+        'Activates Loading Bay',
+      );
+    });
+
+    // 4) Vietnamese translation parity with zero internal jargon (worker/Backend/v2)
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(screen.getByTestId('camera-ppe-saved-overview').textContent).toContain(
+        'Quy định PPE đã lưu',
+      );
+      expect(screen.getByTestId('camera-ppe-editor-scope-badge').textContent).toContain(
+        'Đang sửa riêng vùng: Loading Bay',
+      );
+      expect(screen.getByTestId('camera-ppe-save-target').textContent).toContain(
+        'Kích hoạt Loading Bay',
+      );
+      expect(screen.getByTestId('camera-ppe-switch-camera-draft').textContent).toContain(
+        'Mở bản nháp mặc định camera',
+      );
+    });
+    const viPanelText = [
+      screen.getByTestId('camera-ppe-saved-overview').querySelector('h4, p')?.textContent ?? '',
+      screen.getByTestId('camera-ppe-editor-scope-badge').textContent ?? '',
+      screen.getByTestId('camera-ppe-save-target').textContent ?? '',
+      screen.getByTestId('camera-ppe-switch-camera-draft').textContent ?? '',
+    ].join(' ');
+    expect(viPanelText).not.toMatch(/\bworker\b|\bBackend\b|bản v2|\(v2\)|CORE|HOLD/i);
+  });
+
+  it('frames initial PPE setup scope and combined save target clearly before initialization', async () => {
+    renderOneRegion(true);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Camera PPE policy' }));
+    await screen.findAllByLabelText('Policy mode');
+
+    const scopeBanner = screen.getByTestId('camera-ppe-editor-scope-badge');
+    expect(scopeBanner.getAttribute('data-editing-scope')).toBe('initial');
+    expect(scopeBanner.textContent).toContain('Initial setup: Camera default + active regions');
+    expect(screen.getByTestId('camera-ppe-save-target').textContent).toContain(
+      'Initializes Camera default and 1 active region(s) together.',
+    );
   });
 });

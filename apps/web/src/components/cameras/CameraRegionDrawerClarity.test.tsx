@@ -457,5 +457,13 @@ describe('Region drawer human-first labels and duplicate-Zone-name disambiguatio
       expect(listTech.textContent).toContain('Mã định danh khu vực (Zone code): ZONE-DUP-A1');
       expect(listTech.textContent).toContain(`Mã khu vực (Zone ID): ${dupZone1Id}`);
     });
+
+    const coordBadge = screen.getByText('NORMALIZED_0_1');
+    const actionsWrapper = coordBadge.parentElement;
+    expect(actionsWrapper).not.toBeNull();
+    expect(actionsWrapper?.className).toContain('min-w-0');
+    expect(actionsWrapper?.className).toContain('max-w-full');
+    expect(actionsWrapper?.className).toContain('flex-wrap');
+    expect(actionsWrapper?.className).not.toContain('shrink-0');
   });
 });

@@ -152,7 +152,7 @@ export function RegionGeometryConfirmationStatus({
           data-testid="region-geometry-confirmation-details"
           className="group/region-conf-details min-w-0 text-[11px] text-slate-600"
         >
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
+          <summary className="inline-flex min-h-11 sm:min-h-0 cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
             <span className="min-w-0 break-words [overflow-wrap:anywhere]">
               {tConfirmation(CONFIRMATION_KEYS.detailsSummary)}
             </span>

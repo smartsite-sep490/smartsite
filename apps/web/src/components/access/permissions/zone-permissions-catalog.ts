@@ -68,6 +68,22 @@ export const ZONE_PERMISSIONS_EN = {
     'This worker is not available in the current site contractor scope.',
   'zoneAccessWorkflow.openZonePermissionsLink': 'Manage Zone Permissions',
   'zoneAccessWorkflow.openFaceEnrollmentLink': 'Manage Face Enrollment',
+  'zoneAccessWorkflow.backToCameraSetup': 'Back to camera setup',
+  'zoneAccessWorkflow.selectedZoneScope': 'Selected zone: {{zone}}',
+  'zoneAccessWorkflow.allZonesScopeHint':
+    'Showing all zones at this Site. Select a Zone above to check or grant access for one specific Zone.',
+  'zoneAccessWorkflow.registeredWorkersForZoneTitle': 'Face-registered workers for {{zone}}',
+  'zoneAccessWorkflow.registeredWorkersForSiteTitle': 'Face-registered workers at this Site',
+  'zoneAccessWorkflow.registeredWorkersSummary':
+    '{{enrolled}} face-registered · {{configured}} configured · {{needsSetup}} need setup',
+  'zoneAccessWorkflow.registeredWorkersDisclaimer':
+    'Select a registered worker to inspect or configure access. Face enrollment never grants Zone entry on its own.',
+  'zoneAccessWorkflow.registeredWorkerStatusConfigured': 'Configured',
+  'zoneAccessWorkflow.registeredWorkerStatusReadyToGrant': 'Ready to grant',
+  'zoneAccessWorkflow.registeredWorkerStatusAwaitingApproval': 'Awaiting approval',
+  'zoneAccessWorkflow.registeredWorkerStatusNeedsAssignment': 'Needs assignment',
+  'zoneAccessWorkflow.registeredWorkerStatusNeedsContractorZone': 'Needs Contractor Zone',
+  'zoneAccessWorkflow.registeredWorkerStatusUnavailable': 'Unavailable',
 } as const;
 
 export const ZONE_PERMISSIONS_VI: Record<keyof typeof ZONE_PERMISSIONS_EN, string> = {
@@ -140,6 +156,24 @@ export const ZONE_PERMISSIONS_VI: Record<keyof typeof ZONE_PERMISSIONS_EN, strin
     'Công nhân này không thuộc phạm vi nhà thầu tại công trường hiện tại.',
   'zoneAccessWorkflow.openZonePermissionsLink': 'Mở phân quyền khu vực',
   'zoneAccessWorkflow.openFaceEnrollmentLink': 'Mở đăng ký khuôn mặt',
+  'zoneAccessWorkflow.backToCameraSetup': 'Quay lại thiết lập camera',
+  'zoneAccessWorkflow.selectedZoneScope': 'Khu vực đang chọn: {{zone}}',
+  'zoneAccessWorkflow.allZonesScopeHint':
+    'Đang hiển thị tất cả khu vực tại công trường này. Chọn một khu vực ở trên để kiểm tra hoặc cấp quyền cho từng khu vực.',
+  'zoneAccessWorkflow.registeredWorkersForZoneTitle':
+    'Công nhân đã đăng ký khuôn mặt cho khu vực {{zone}}',
+  'zoneAccessWorkflow.registeredWorkersForSiteTitle':
+    'Công nhân đã đăng ký khuôn mặt tại công trường này',
+  'zoneAccessWorkflow.registeredWorkersSummary':
+    '{{enrolled}} đã đăng ký mặt · {{configured}} đã cấu hình · {{needsSetup}} cần thiết lập',
+  'zoneAccessWorkflow.registeredWorkersDisclaimer':
+    'Chọn một công nhân đã đăng ký mặt để kiểm tra hoặc cấu hình quyền. Đăng ký khuôn mặt không tự cấp quyền vào khu vực.',
+  'zoneAccessWorkflow.registeredWorkerStatusConfigured': 'Đã cấu hình',
+  'zoneAccessWorkflow.registeredWorkerStatusReadyToGrant': 'Sẵn sàng cấp quyền',
+  'zoneAccessWorkflow.registeredWorkerStatusAwaitingApproval': 'Chờ duyệt phân công',
+  'zoneAccessWorkflow.registeredWorkerStatusNeedsAssignment': 'Cần phân công',
+  'zoneAccessWorkflow.registeredWorkerStatusNeedsContractorZone': 'Chờ quyền nhà thầu',
+  'zoneAccessWorkflow.registeredWorkerStatusUnavailable': 'Không khả dụng',
 };
 
 registerFeatureCatalog({

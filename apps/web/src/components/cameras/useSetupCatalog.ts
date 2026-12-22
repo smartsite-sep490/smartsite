@@ -43,14 +43,20 @@ export function useSetupCatalog<T extends { id: string }>(
   const hardError = status === 401 || status === 403 || status === 404;
   const baseError = Boolean(query.error && (hardError || !query.isFetchNextPageError));
   const rows = new Map<string, T>();
-  if (enabled && !baseError) {
-    for (const page of query.data?.pages ?? []) {
-      for (const row of page.items) if (!rows.has(row.id)) rows.set(row.id, row);
+  const retainedRows = new Map<string, T>();
+  if (enabled) {
+    const target = !baseError ? rows : !hardError ? retainedRows : null;
+    if (target) {
+      for (const page of query.data?.pages ?? []) {
+        for (const row of page.items) if (!target.has(row.id)) target.set(row.id, row);
+      }
     }
   }
   return {
     ...query,
     rows: [...rows.values()],
+    /** Retained only across transient non-auth errors to keep active drafts mounted; never authority. */
+    retainedRows: [...retainedRows.values()],
     status,
     baseError,
     settledEmpty:

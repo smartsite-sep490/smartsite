@@ -21,6 +21,7 @@ export interface CameraRegistrationDialogProps {
   siteId: string | null;
   siteName: string;
   canManageCamera: boolean;
+  catalogNotice?: React.ReactNode;
   client?: SmartSiteManagementClient;
   onCreated?: (camera: CameraResponse) => void;
   onUnauthorized?: () => void;
@@ -41,6 +42,7 @@ export function CameraRegistrationDialog({
   siteId,
   siteName,
   canManageCamera,
+  catalogNotice,
   client,
   onCreated,
   onUnauthorized,
@@ -103,7 +105,9 @@ export function CameraRegistrationDialog({
         )}
 
         <fieldset disabled={confirmDiscard} className="contents m-0 border-0 p-0 min-w-0">
+          {catalogNotice}
           <CameraRegistrationForm
+            catalogUnavailable={Boolean(catalogNotice)}
             apiUrl={apiUrl}
             token={token}
             sessionScope={sessionScope}
