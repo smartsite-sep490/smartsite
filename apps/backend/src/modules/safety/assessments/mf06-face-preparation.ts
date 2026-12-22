@@ -39,6 +39,7 @@ export class Mf06FacePreparation {
     private readonly evidenceRoot: string,
     private readonly modelVersion: string,
     private readonly privateReader?: Mf06PrivateFrameReader,
+    private readonly maxAttempts?: number,
   ) {}
 
   async prepare(claim: Mf06JobClaim, signal: AbortSignal): Promise<Mf06FacePreparationResult> {
@@ -47,6 +48,7 @@ export class Mf06FacePreparation {
       reason,
     });
     let readingDatabase = false;
+    let resolvingFace = false;
     try {
       if (signal.aborted) return unavailable('ABORTED');
       readingDatabase = true;
@@ -106,6 +108,7 @@ export class Mf06FacePreparation {
       const rebound = bindMf06FaceInvocation(context, media.crop, invocationId, this.modelVersion);
       if (rebound.state !== 'BOUND_UNATTESTED') return unavailable('MEDIA_UNAVAILABLE');
       media = { ...rebound, crop: media.crop };
+      resolvingFace = true;
       const response = snapshotMf06Json(
         await this.resolver.resolve(
           {
@@ -129,6 +132,16 @@ export class Mf06FacePreparation {
         return unavailable('IDENTITY_UNAVAILABLE');
       return { state: 'PREPARED_UNATTESTED', context, media, response };
     } catch (error) {
+      // A final resolver outage must still reach the scoped, unverified Safety
+      // review path. Never convert an abort or a storage failure into evidence.
+      if (
+        resolvingFace &&
+        !signal.aborted &&
+        claim.attemptCount === this.maxAttempts &&
+        error instanceof Mf06RetryableWorkError &&
+        error.code === 'RESOLVER_UNAVAILABLE'
+      )
+        return unavailable('IDENTITY_UNAVAILABLE');
       if (!signal.aborted && error instanceof Mf06RetryableWorkError) throw error;
       if (!signal.aborted && readingDatabase && isTransientDatabaseFailure(error))
         throw new Mf06RetryableWorkError('DATABASE_UNAVAILABLE');

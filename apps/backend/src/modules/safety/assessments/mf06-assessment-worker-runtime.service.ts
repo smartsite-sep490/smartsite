@@ -150,6 +150,7 @@ export class Mf06AssessmentWorkerRuntime implements OnModuleInit, OnModuleDestro
         evidenceRoot ?? '',
         modelVersion,
         privateReader,
+        LEASE_OPTIONS.maxAttempts,
       );
     }
     const candidateMetadata = new Mf06CandidateMetadataService(
