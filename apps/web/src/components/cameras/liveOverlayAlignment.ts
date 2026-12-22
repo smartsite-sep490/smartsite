@@ -60,6 +60,7 @@ export function selectLivePixels(
   alignment: LiveOverlayAlignmentResult,
   showAligned: boolean,
 ) {
+  if (alignment.status === 'ACCESS_RESTRICTED') return null;
   if (alignment.status === 'STALE_GEOMETRY_REVISION') {
     return media.status === 'LIVE' &&
       media.errorStatus === null &&

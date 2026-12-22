@@ -374,15 +374,25 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
     retry: snapshotRetry,
     isPolling,
   } = scopedPreview;
+  const [drawnScope, setDrawnScope] = useState<string | null>(null);
+  const retainSurface =
+    usingLiveTransport &&
+    !isAiWorkPaused &&
+    !(isApplying && isSelected) &&
+    !showLocalFallback &&
+    !liveAccessDenied &&
+    !liveRateLimited;
+  const nextDrawnScope =
+    retainSurface &&
+    (liveRawReady ||
+      (drawnScope === liveScopeKey &&
+        (liveMedia.status === 'STALLED' || liveMedia.status === 'CONNECTING')))
+      ? liveScopeKey
+      : null;
+  if (drawnScope !== nextDrawnScope) setDrawnScope(nextDrawnScope);
   // STALLED clears expired media before the live transport's recovery deadline.
   // Keep the surface mounted, but never show the previous image or overlays.
-  const awaitingFreshFrame =
-    usingLiveTransport &&
-    !liveRawReady &&
-    liveMedia.status === 'STALLED' &&
-    !liveAccessDenied &&
-    !liveRateLimited &&
-    !showLocalFallback;
+  const awaitingFreshFrame = nextDrawnScope !== null && !liveRawReady;
   const preview = isAiWorkPaused ? null : usingLiveTransport ? liveAlignedPreview : rawPreview;
   const status: ScopedPreviewStatus = isAiWorkPaused
     ? 'UNAVAILABLE'
@@ -607,11 +617,8 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
         }}
         className={`relative aspect-video w-full lg:aspect-auto ${stageHeightClass} bg-[#070A10] overflow-hidden`}
       >
-        {!isAiWorkPaused &&
-          !(isApplying && isSelected) &&
-          !showLocalFallback &&
-          usingLiveTransport &&
-          (liveRawReady || awaitingFreshFrame) && (
+        {nextDrawnScope !== null && (
+          <div className="absolute inset-0" aria-hidden={awaitingFreshFrame || undefined}>
             <RawCameraMediaCanvas
               image={displayLiveImage}
               frame={displayLiveFrame}
@@ -622,7 +629,8 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
               showModelObjects={showModelObjects}
               filterClasses={effectiveFilterClasses}
             />
-          )}
+          </div>
+        )}
         {isAiWorkPaused ? (
           <div
             data-testid={`wall-paused-${camera.id}`}
