@@ -9,6 +9,12 @@ import {
 } from '@smartsite/contracts/camera-preview';
 import type { LiveFaceMatcher, LiveFaceMatch } from './live-face-matcher.js';
 
+// Keep exact pairs through short bursts of video ahead of inference. Bound retained
+// JPEG data per viewer as well as count, even when no analysis ever arrives.
+const MAX_FRAME_AGE_MS = 2000;
+const MAX_FRAME_COUNT = 32;
+const MAX_DATA_URL_CHARS = 4 * 1024 * 1024;
+
 type Packet = CameraMediaStreamPacket | CameraOverlayV2Frame;
 type Box = CameraPreviewDetection['boundingBox'];
 type Track = {
@@ -94,8 +100,20 @@ export class LiveFaceOverlay {
         this.sequence = -1n;
         this.lastAt = 0;
       }
+      const now = this.now();
+      const at = Date.parse(packet.capturedAt);
+      if (!Number.isFinite(at) || now - at >= MAX_FRAME_AGE_MS || at - now > 1000) return original;
       this.frames.set(packet.sequenceNumber, packet);
-      if (this.frames.size > 5) this.frames.delete(this.frames.keys().next().value!);
+      let chars = 0;
+      for (const [sequence, frame] of this.frames) {
+        if (now - Date.parse(frame.capturedAt) >= MAX_FRAME_AGE_MS) this.frames.delete(sequence);
+        else chars += frame.imageDataUrl.length;
+      }
+      for (const [sequence, frame] of this.frames) {
+        if (this.frames.size <= MAX_FRAME_COUNT && chars <= MAX_DATA_URL_CHARS) break;
+        this.frames.delete(sequence);
+        chars -= frame.imageDataUrl.length;
+      }
       return original;
     }
     if (packet.overlayVersion !== 2 || packet.overlayStage !== 'TRACKED_ANALYSIS') return original;
@@ -113,7 +131,7 @@ export class LiveFaceOverlay {
       packet.capturedAt !== frame.capturedAt ||
       seq <= this.sequence ||
       at <= this.lastAt ||
-      now - at >= 2000 ||
+      now - at >= MAX_FRAME_AGE_MS ||
       at - now > 1000
     ) {
       this.tracks.clear();

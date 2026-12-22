@@ -57,6 +57,9 @@ async function fixture() {
     sessionId = 's',
     delay = 700,
     modelBoxes?: (typeof person.boundingBox)[],
+    ahead = 0,
+    payloadSize = 0,
+    stepMs = 65,
   ) {
     now += delay;
     observed = new Promise((resolve) => {
@@ -77,6 +80,15 @@ async function fixture() {
       imageDataUrl: 'data:image/jpeg;base64,' + image.toString('base64'),
     };
     assert.equal(overlay.serialize(raw), JSON.stringify(raw));
+    for (let i = 1; i <= ahead; i++) {
+      now += stepMs;
+      overlay.serialize({
+        ...raw,
+        imageDataUrl: payloadSize ? 'x'.repeat(payloadSize) : raw.imageDataUrl,
+        sequenceNumber: String(++seq),
+        capturedAt: new Date(now).toISOString(),
+      });
+    }
     const analysis: CameraOverlayV2Frame = {
       ...common,
       type: 'overlay-metadata',
@@ -191,5 +203,41 @@ test(
     assert.equal(f.frame(undefined, 's', 50, [box, { ...box, x1: 0.45, x2: 0.85 }]), undefined);
     assert.equal(f.frame(undefined, 's', 50, [box]), undefined);
     f.controller.abort();
+  },
+);
+
+test(
+  'exact frame remains available when six newer video frames precede tracked analysis',
+  { timeout: 4000 },
+  async () => {
+    const f = await fixture();
+    for (let i = 0; i < 2; i++) {
+      assert.equal(f.frame(undefined, 's', 300, undefined, 6), undefined);
+      await f.wait();
+    }
+    assert.equal(f.frame(undefined, 's', 300, undefined, 6)?.displayName, match.displayName);
+    f.controller.abort();
+  },
+);
+
+test(
+  'evicted, expired and over-budget pairs invalidate previous matching evidence',
+  { timeout: 4000 },
+  async () => {
+    for (const [ahead, size, stepMs] of [
+      [32, 0, 30],
+      [31, 0, 65],
+      [12, 380000, 65],
+    ] as const) {
+      const f = await fixture();
+      f.frame();
+      await f.wait();
+      f.frame();
+      await f.wait();
+      assert.equal(f.frame(undefined, 's', 10)?.displayName, match.displayName);
+      assert.equal(f.frame(undefined, 's', 300, undefined, ahead, size, stepMs), undefined);
+      assert.equal(f.frame(undefined, 's', 10), undefined);
+      f.controller.abort();
+    }
   },
 );

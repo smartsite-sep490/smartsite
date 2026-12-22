@@ -35,3 +35,5 @@ test area. Check both roles, full PPE, no alert, two-person occlusion, departure
 new track, consent withdrawal, cross-site isolation and unavailable Face.
 Confirm live video continues and no name crosses subjects. Do not retain images
 or name-bearing screenshots in source control.
+
+Each viewer retains up to 32 exact media frames within the existing two-second freshness window, with a combined limit of 4 Mi characters of JPEG data URLs. Expired and evicted frames cannot initiate a match. A later frame is never substituted.
