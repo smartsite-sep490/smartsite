@@ -91,6 +91,20 @@ function BellHarness({ onNavigate = () => undefined }: { onNavigate?: () => void
 
 let queryClient: QueryClient;
 
+function mountBellAndWorkspace() {
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={['/incidents?tab=ppe-frames']}>
+        <BellHarness />
+        <SafetyEpisodeWorkspace apiUrl="http://api.invalid" session={session}>
+          <div>Legacy incidents</div>
+        </SafetyEpisodeWorkspace>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
 function mountWorkspace(
   initialPath: string,
   activeSession: Pick<LoginResponse, 'accessToken' | 'user'> = session,
@@ -196,9 +210,13 @@ afterEach(() => {
 });
 
 describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', () => {
-  it.each([true, false])(
-    'matches accessible names to the exact PPE subject (linked=%s)',
-    async (linked) => {
+  it.each([
+    { scoreBand: 'HIGH', linked: true, visible: true },
+    { scoreBand: 'HIGH', linked: false, visible: false },
+    { scoreBand: 'MEDIUM', linked: true, visible: false },
+  ])(
+    'keeps the Safety bell, accessible summary and expanded PPE subjects consistent (band=$scoreBand, linked=$linked)',
+    async ({ scoreBand, linked, visible }) => {
       const frame = makeThreeSubjectFrame();
       const subject = frame.cases[0]!;
       const source = subject.source!;
@@ -212,7 +230,7 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
           {
             state: 'SUGGESTED',
             purpose: 'SAFETY_MF05',
-            scoreBand: 'HIGH',
+            scoreBand,
             identityEstablished: false,
             authorityEstablished: false,
             worker: {
@@ -226,10 +244,22 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
         ],
       });
       api.listSafetyFrameInbox.mockResolvedValue({ total: 1, unreadCount: 1, items: [frame] });
-      mountWorkspace(`/incidents?tab=ppe-frames&siteId=${SITE_A}`);
+      mountBellAndWorkspace();
+      const bell = await screen.findByTestId('notification-bell-ppe-frame');
+      expect(bell.textContent?.includes('Synthetic Worker')).toBe(visible);
+      fireEvent.click(bell);
       const toggle = await screen.findByTestId('frame-triage-columns');
-      expect(toggle.getAttribute('aria-label')?.includes('Synthetic Worker')).toBe(linked);
-      expect(toggle.textContent?.includes('Synthetic Worker')).toBe(linked);
+      await waitFor(() => expect(toggle.getAttribute('aria-expanded')).toBe('true'));
+      expect(toggle.getAttribute('aria-label')?.includes('Synthetic Worker')).toBe(visible);
+      expect(toggle.textContent?.includes('Synthetic Worker')).toBe(visible);
+      for (const n of [1, 2, 3]) {
+        fireEvent.click(screen.getByRole('button', { name: `Person ${n}` }));
+        const row = await screen.findByTestId(`frame-subject-row-${n}`);
+        await within(row).findByTestId(`frame-subject-findings-${n}`);
+        const badge = within(row).queryByTestId('tracked-face-suggestion-worker-name');
+        if (visible && n === 1) expect(badge?.textContent).toBe('Synthetic Worker');
+        else expect(row.textContent).not.toContain('Synthetic Worker');
+      }
     },
   );
 
@@ -289,17 +319,7 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
         unreadCount: 1,
         items: [makeThreeSubjectFrame()],
       });
-      queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      render(
-        <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={['/incidents?tab=ppe-frames']}>
-            <BellHarness />
-            <SafetyEpisodeWorkspace apiUrl="http://api.invalid" session={session}>
-              <div>Legacy incidents</div>
-            </SafetyEpisodeWorkspace>
-          </MemoryRouter>
-        </QueryClientProvider>,
-      );
+      mountBellAndWorkspace();
       const clickBell = async () =>
         fireEvent.click(await screen.findByTestId('notification-bell-ppe-frame'));
       await clickBell();
