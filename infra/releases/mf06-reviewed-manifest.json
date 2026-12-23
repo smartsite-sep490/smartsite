@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "5a1eb0830a6eb6f9aba00be585ce789125bb5c68",
+  "releaseCommit": "28a63e63451a62c0f9b3c0403a12ad373de94993",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -611,7 +611,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview-websocket.gateway.ts",
-      "sha256": "15c72969b9cc99c1a72545957811b93aae1678ad6c931f32cea8ec4e39357ef6"
+      "sha256": "f99d7c152c518ff11fd3ea61cd416ba7a6d8ebba4085ba8210efe13149899667"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview.controller.ts",
@@ -1779,7 +1779,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-overlay.ts",
-      "sha256": "f06ba4582dee896ec3a4232bd6e30e184495e55d14d0894cc268a7a838ddd99f"
+      "sha256": "4bb6979594c0bbd0a976b3269a7cc1ad345ddf3a0298a0da1211d4c932d8aa4c"
     }
   ],
   "runtimeFiles": [
@@ -2385,7 +2385,7 @@
     },
     {
       "path": "modules/cameras/camera-preview-websocket.gateway.js",
-      "sha256": "3951067e3c150828a7bd952687d66e3923926ccb4bc414907d3b478adbe3f0f8"
+      "sha256": "7db0bc03c3ff479c0a93f174cf21a91749f3eb69864f0f9557f884c294665139"
     },
     {
       "path": "modules/cameras/camera-preview.controller.js",
@@ -3013,7 +3013,7 @@
     },
     {
       "path": "modules/cameras/live-face-overlay.js",
-      "sha256": "64be4020162d2eff8b4bb9d84b10ccd7b4c4c7ce37fdbb74e30a1317b49c27e5"
+      "sha256": "97a1cab45b78b38f2432f09ff5ac0a200432c99f00bc5fcdd365d6f4778d9625"
     }
   ],
   "writerReview": {
@@ -5093,8 +5093,8 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "5a1eb0830a6eb6f9aba00be585ce789125bb5c68",
-      "reviewer": "M7 proposal only. Final resolver outage to unverified review, unchanged writer inventory. Independent Linux verification and human release review pending.",
+      "sourceCommit": "28a63e63451a62c0f9b3c0403a12ad373de94993",
+      "reviewer": "M6 proposal only. Live Face frame retention and anonymous counters. Unchanged writer inventory. Independent Linux verification and human release review pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
@@ -6221,6 +6221,16 @@
     "priorZoneReviewBaseline": {
       "sourceCommit": "8b89b233a147e8d1110ce601930802b3a5bd3e5b",
       "reviewer": "M1 proposal only. Reader transport sharing, unchanged writer inventory. Independent Linux verification and human release review pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorM7FaceFallbackReview": {
+      "sourceCommit": "5a1eb0830a6eb6f9aba00be585ce789125bb5c68",
+      "reviewer": "M7 proposal only. Final resolver outage to unverified review, unchanged writer inventory. Independent Linux verification and human release review pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
