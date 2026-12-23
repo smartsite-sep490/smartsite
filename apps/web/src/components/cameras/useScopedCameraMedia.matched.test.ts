@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { forLivePlayback } from './liveOverlayAlignment';
 import { AuthContext } from '../../features/auth/auth-session';
 import { WebSession } from '../../features/auth/web-session';
 import type { LoginResponse } from '@smartsite/api-client';
@@ -1093,6 +1094,52 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.matchedPresentation).toBeNull();
     h.hook.unmount();
   });
+  it.each([0, 400])(
+    'keeps exact live pairs with 500ms AI lag and %i ms transport latency',
+    async (transport) => {
+      const h = createHarness('cam-1', 'tok-1', 2, true);
+      const first = h.getNowMs() - transport;
+      let visible = 0;
+      const matched: string[] = [];
+      for (let i = 1; i <= 32; i++) {
+        await act(async () => {
+          if (i > 1) h.advanceClock(100);
+          h.callbacks.onFrame?.(makeMediaFrame(String(i), first + (i - 1) * 100));
+          await Promise.resolve();
+          if (i >= 6 && i <= 24)
+            h.callbacks.onOverlayV2?.({
+              ...makeOverlay(String(i - 5), first + (i - 6) * 100),
+              detections: [
+                {
+                  trackId: 7,
+                  confidence: 0.95,
+                  active: true,
+                  label: 'MISSING HARD HAT',
+                  confirmedMissingItems: ['HARD_HAT'],
+                  boundingBox: { x1: i / 100, y1: 0.2, x2: 0.7, y2: 0.9 },
+                },
+              ],
+              overlayVersion: 2,
+              overlayStage: 'TRACKED_ANALYSIS',
+            });
+        });
+        const live = forLivePlayback(h.hook.result.current);
+        const pair = live.matchedPresentation;
+        const next = Number((pair?.frame ?? live.frame)?.sequenceNumber);
+        expect(next).toBeGreaterThanOrEqual(visible);
+        visible = next;
+        if (i >= 12 && i <= 24 && pair) {
+          expect(pair.frame.sequenceNumber).toBe(pair.overlayMetadata.sequenceNumber);
+          expect(pair.frame.capturedAt).toBe(pair.overlayMetadata.capturedAt);
+          expect(pair.overlayMetadata.detections[0]?.boundingBox.x1).toBe(i / 100);
+          matched.push(pair.frame.sequenceNumber);
+        }
+      }
+      expect(matched).toEqual(Array.from({ length: 13 }, (_, i) => String(i + 7)));
+      expect(visible).toBe(32);
+      expect(h.hook.result.current.matchedPresentation).toBeNull();
+    },
+  );
   it('rejoins exact video after expiry when analysis stays 500ms behind raw', async () => {
     const h = createHarness();
     const first = h.getNowMs();

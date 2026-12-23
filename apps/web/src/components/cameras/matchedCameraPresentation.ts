@@ -20,6 +20,8 @@ export type CameraPresentationOverlay = CameraOverlayMetadataFrame & {
 };
 
 export interface MatchedCameraPresentation {
+  /** Playback budget only for an exact pair, never an approximate overlay. */
+  livePairBudgetMs?: number;
   image: CameraMediaImage;
   frame: CameraMediaFrame;
   overlayMetadata: CameraPresentationOverlay;
