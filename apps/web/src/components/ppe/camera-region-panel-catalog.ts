@@ -70,7 +70,7 @@ const CAMERA_REGION_PANEL_EN = {
     'Opens the editor with a fresh frame. Saves only when you confirm.',
   'regionSetup.action.startDrawing': 'Start Drawing Region',
   'regionSetup.action.startDrawingHint': 'Draw the monitoring area on the camera frame.',
-  'regionSetup.action.hintNoZones': 'Create a Zone above before drawing.',
+  'regionSetup.action.hintNoZones': 'Create at least one Zone above before drawing.',
   'regionSetup.link.none': 'No region linked to {zone}. Draw an area to monitor.',
   'regionSetup.link.saved': 'Saved regions enabled for {zone} ({total}).',
   'regionSetup.link.inactive': 'All linked regions are disabled for {zone}.',
@@ -153,8 +153,7 @@ const CAMERA_REGION_PANEL_VI: Record<keyof typeof CAMERA_REGION_PANEL_EN, string
   'regionSetup.region.error.default': 'Không thể tải danh sách vùng quan sát. Vui lòng thử lại.',
   'regionSetup.action.drawingActive': 'Đang vẽ vùng quan sát',
   'regionSetup.action.requestAndDraw': 'Lấy ảnh và vẽ vùng',
-  'regionSetup.action.requestAndDrawHint':
-    'Mở trình vẽ khi có ảnh mới. Chỉ lưu khi bạn xác nhận.',
+  'regionSetup.action.requestAndDrawHint': 'Mở trình vẽ khi có ảnh mới. Chỉ lưu khi bạn xác nhận.',
   'regionSetup.action.startDrawing': 'Bắt đầu vẽ vùng quan sát',
   'regionSetup.action.startDrawingHint': 'Vẽ vùng cần giám sát trên khung hình camera.',
   'regionSetup.action.hintNoZones': 'Tạo khu vực ở trên trước khi vẽ vùng.',

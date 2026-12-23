@@ -143,7 +143,7 @@ export function ZonePpeCreateForm({
               disabled={formDisabled}
               aria-invalid={Boolean(codeError)}
               aria-describedby={codeError ? 'zone-code-error' : undefined}
-              className="w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-800 outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 disabled:bg-slate-50 disabled:text-slate-400"
+              className="w-full min-h-11 sm:min-h-9 min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-800 outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 disabled:bg-slate-50 disabled:text-slate-400"
             />
             {codeError && (
               <p
@@ -172,7 +172,7 @@ export function ZonePpeCreateForm({
               disabled={formDisabled}
               aria-invalid={Boolean(nameError)}
               aria-describedby={nameError ? 'zone-name-error' : undefined}
-              className="w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-800 outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 disabled:bg-slate-50 disabled:text-slate-400"
+              className="w-full min-h-11 sm:min-h-9 min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-800 outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 disabled:bg-slate-50 disabled:text-slate-400"
             />
             {nameError && (
               <p
@@ -293,19 +293,19 @@ export function ZonePpeCreateForm({
           )}
         </fieldset>
 
-        <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200/80">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-200/80">
           <button
             type="button"
             onClick={onClearCreateForm}
             disabled={saving || disabled}
-            className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
+            className="inline-flex min-h-11 sm:min-h-9 items-center justify-center rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
           >
             {t('zoneSetup.action.clearForm')}
           </button>
           <button
             type="submit"
             disabled={formDisabled}
-            className="rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5 shadow-xs"
+            className="inline-flex min-h-11 sm:min-h-9 items-center justify-center gap-1.5 rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50 shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
           >
             {isCreatingZone ? (
               <>

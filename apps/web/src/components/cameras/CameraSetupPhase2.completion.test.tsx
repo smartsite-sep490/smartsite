@@ -232,7 +232,9 @@ describe('Camera Setup Phase 2 completion regressions', () => {
     fireEvent.click(getRefBtn);
 
     // Capture time is visibly shown on the primary reference bar while raw externalId/sessionId stay inside closed technical details
-    const refDetails = (await screen.findByTestId('reference-status-details')) as HTMLDetailsElement;
+    const refDetails = (await screen.findByTestId(
+      'reference-status-details',
+    )) as HTMLDetailsElement;
     expect(refDetails.open).toBe(false);
     const primaryTime = screen.getByTestId('reference-captured-time');
     expect(refDetails.contains(primaryTime)).toBe(false);

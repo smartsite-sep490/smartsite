@@ -33,16 +33,7 @@ export type {
   CameraApplicationStatusResult,
 };
 
-export function CameraApplicationStatusSummary({
-  camera,
-  context,
-  compact = false,
-  taskNavigation = false,
-  suppressPendingReason = false,
-  onReviewRegions,
-  onReviewSource,
-  onReviewPpe,
-}: {
+type SummaryProps = {
   camera: CameraResponse;
   context?: CameraApplicationStatusContext;
   compact?: boolean;
@@ -51,10 +42,26 @@ export function CameraApplicationStatusSummary({
   onReviewRegions?: (trigger: HTMLButtonElement) => void;
   onReviewSource?: (trigger: HTMLButtonElement) => void;
   onReviewPpe?: (trigger: HTMLButtonElement) => void;
-}) {
+};
+
+export function CameraApplicationStatusSummary({ context, ...props }: SummaryProps) {
+  const status = useCameraApplicationStatus(props.camera, context);
+  return <CameraApplicationStatusContent {...props} status={status} />;
+}
+
+export function CameraApplicationStatusContent({
+  camera,
+  status: statusSnapshot,
+  compact = false,
+  taskNavigation = false,
+  suppressPendingReason = false,
+  onReviewRegions,
+  onReviewSource,
+  onReviewPpe,
+}: Omit<SummaryProps, 'context'> & { status: CameraApplicationStatusResult }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const { query, canQuery, errorStatus, verifiedPayload, effectiveState, effectiveReasonCode } =
-    useCameraApplicationStatus(camera, context);
+    statusSnapshot;
 
   if (!verifiedPayload) {
     return (

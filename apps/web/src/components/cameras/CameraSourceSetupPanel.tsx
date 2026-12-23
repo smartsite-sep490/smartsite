@@ -894,11 +894,7 @@ function SourceWorkspace({
               className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9 w-full sm:w-auto`}
               onClick={() => setShowChangeSource((prev) => !prev)}
             >
-              {t(
-                showChangeSource
-                  ? 'cameraSource.hideChangeSource'
-                  : 'cameraSource.changeSource',
-              )}
+              {t(showChangeSource ? 'cameraSource.hideChangeSource' : 'cameraSource.changeSource')}
             </button>
           )}
         </div>

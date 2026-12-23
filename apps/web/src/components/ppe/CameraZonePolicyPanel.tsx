@@ -31,7 +31,6 @@ import {
 } from '../access/permissions/zone-access-readiness';
 import {
   IconAlertTriangle,
-  IconArrowRight,
   IconCheck,
   IconClock,
   IconHardHat,
@@ -157,8 +156,9 @@ const en = {
   'cameraZonePolicy.none':
     'No active Face enrollments are available at this Site. Face enrollment is separate — you can still manage Zone permissions below.',
   'cameraZonePolicy.grant': 'Manage access permissions',
+  'cameraZonePolicy.lockedBadge': 'Locked',
   'cameraZonePolicy.locked':
-    'This Zone policy is locked because a camera region is linked. Create another Zone to use a different policy.',
+    'Policy locked (linked to a camera region). Create another Zone to use a different policy.',
   'cameraZonePolicy.saved':
     'Access policy saved. Link a camera region and apply the configuration to AI.',
 };
@@ -274,8 +274,9 @@ const vi: Record<keyof typeof en, string> = {
   'cameraZonePolicy.none':
     'Chưa có công nhân có mẫu khuôn mặt đang hoạt động tại công trường này. Đăng ký khuôn mặt là bước riêng — bạn vẫn có thể quản lý quyền khu vực bên dưới.',
   'cameraZonePolicy.grant': 'Quản lý quyền ra vào',
+  'cameraZonePolicy.lockedBadge': 'Đã khóa',
   'cameraZonePolicy.locked':
-    'Chính sách đã khóa vì khu vực đã liên kết với vùng camera. Tạo khu vực khác nếu cần đổi chính sách.',
+    'Chính sách đã khóa do đã gắn vùng camera. Tạo khu vực khác nếu cần đổi chính sách.',
   'cameraZonePolicy.saved':
     'Đã lưu chính sách ra vào. Liên kết vùng camera và áp dụng cấu hình cho AI.',
 };
@@ -887,7 +888,6 @@ export function CameraZonePolicyPanel({
                   to={`/zone-permissions?${href}`}
                 >
                   <span>{t('cameraZonePolicy.grant')}</span>
-                  <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
                 </PolicyNavLink>
                 <span className="text-xs text-slate-500">{t('cameraZonePolicy.notice')}</span>
               </div>
@@ -936,7 +936,6 @@ export function CameraZonePolicyPanel({
                     to={`/zone-permissions?${href}`}
                   >
                     <span>{t('cameraZonePolicy.grant')}</span>
-                    <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
                   </PolicyNavLink>
                 ) : (
                   <button
@@ -1073,7 +1072,6 @@ export function CameraZonePolicyPanel({
                             to={`/site-setup?siteId=${encodeURIComponent(siteId)}`}
                           >
                             <span>{t('cameraZonePolicy.openSite')}</span>
-                            <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
                           </PolicyNavLink>
                           <PolicyNavLink
                             data-action-priority="secondary"
@@ -1094,9 +1092,6 @@ export function CameraZonePolicyPanel({
                           to={`/zone-permissions?${href}`}
                         >
                           <span>{t(`cameraZonePolicy.${accessLabel}`)}</span>
-                          {canActOnZonePermissions && (
-                            <IconArrowRight className="h-3.5 w-3.5 shrink-0" />
-                          )}
                         </PolicyNavLink>
                       )}
                     </div>
@@ -1345,6 +1340,14 @@ export function CameraZonePolicyPanel({
                 />
                 {t(`cameraZonePolicy.${zone.restrictionPolicy}`)}
               </span>
+              {zone.configurationLocked && (
+                <span
+                  data-testid="camera-zone-policy-locked-badge"
+                  className="inline-flex items-center rounded bg-slate-200/75 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700"
+                >
+                  {t('cameraZonePolicy.lockedBadge')}
+                </span>
+              )}
             </p>
           )}
         </div>
@@ -1485,7 +1488,7 @@ export function CameraZonePolicyPanel({
             <div className="flex justify-end gap-2">
               <button
                 type="submit"
-                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                className="inline-flex min-h-11 sm:min-h-9 items-center justify-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                 disabled={!canSave}
               >
                 {mode === 'create' ? t('cameraZonePolicy.create') : t('cameraZonePolicy.save')}

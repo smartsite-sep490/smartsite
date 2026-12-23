@@ -16,6 +16,11 @@ import { CameraSourceSetupPanel } from './CameraSourceSetupPanel';
 import { CameraZonePolicyPanel } from '../ppe/CameraZonePolicyPanel';
 import { CameraRegionList } from '../ppe/CameraRegionList';
 import { CameraRegionReferenceStatusCard } from '../ppe/CameraRegionReferenceControls';
+import { ZonePpeList } from '../ppe/ZonePpeList';
+import { registerZonePpeSetupCopy } from '../ppe/zone-ppe-setup-copy';
+import { MemoryRouter } from 'react-router-dom';
+import { CameraRegistrationForm } from './CameraRegistrationForm';
+import { CameraSetupContextBar } from './CameraSetupContextPanel';
 import type { CameraConfigurationReference } from '../ppe/useCameraConfigurationReference';
 
 const SITE_ID = '11111111-1111-4111-8111-111111111205';
@@ -178,10 +183,13 @@ describe('M8 compact camera setup, post-connect live preview, and technical clut
 
     const connectedStage = await screen.findByTestId('camera-source-connected-stage');
     const livePreview = await within(connectedStage).findByTestId('camera-source-live-preview');
-    await waitFor(() =>
-      expect(livePreview.getAttribute('data-live-preview-status')).toBe('LIVE'),
-    );
-    expect(within(livePreview).getByRole('img', { name: /Live preview from North Gate/i })).toBeTruthy();
+    await waitFor(() => expect(livePreview.getAttribute('data-live-preview-status')).toBe('LIVE'));
+    expect(
+      within(livePreview).getByRole('img', { name: /Live preview from North Gate/i }),
+    ).toBeTruthy();
+    const caption = livePreview.querySelector('figcaption');
+    expect(caption).toBeTruthy();
+    expect(caption?.className).not.toContain('absolute');
 
     // Only one primary Watch live action + secondary Change video source; no duplicate Area/PPE buttons
     const watchLive = within(connectedStage).getByTestId('camera-source-watch-live');
@@ -190,7 +198,9 @@ describe('M8 compact camera setup, post-connect live preview, and technical clut
     expect(within(connectedStage).getByTestId('camera-source-change-toggle')).toBeTruthy();
 
     // Stale unapplied test figure is hidden after apply, and source form is collapsed until toggled
-    expect(screen.queryByText(/Connection tested; no source changes have been applied/i)).toBeNull();
+    expect(
+      screen.queryByText(/Connection tested; no source changes have been applied/i),
+    ).toBeNull();
     expect(screen.queryByLabelText('RTSP URL')).toBeNull();
 
     // Toggling Change video source reveals form without losing connected stage
@@ -394,7 +404,11 @@ describe('M8 compact camera setup, post-connect live preview, and technical clut
         />
         <CameraRegionList
           selectedCameraId={CAM_ID}
-          selectedZone={{ id: ZONE_UUID_ID, code: `ZONE-${ZONE_UUID_ID}`, name: 'Scaffold Level 3' }}
+          selectedZone={{
+            id: ZONE_UUID_ID,
+            code: `ZONE-${ZONE_UUID_ID}`,
+            name: 'Scaffold Level 3',
+          }}
           isCameraBaseError={false}
           isLoadingCameras={false}
           allFetchedRegions={[region]}
@@ -431,5 +445,245 @@ describe('M8 compact camera setup, post-connect live preview, and technical clut
 
     await i18n.changeLanguage('vi');
     expect(screen.getByRole('button', { name: 'Sửa vùng' })).toBeTruthy();
+  });
+
+  it('hides generated ZONE-UUID codes and exposes lock status + >=44px mobile controls in ZonePpeList and CameraRegistrationForm', async () => {
+    registerZonePpeSetupCopy();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const lockedUuidZone: ZoneResponse = {
+      id: ZONE_UUID_ID,
+      siteId: SITE_ID,
+      code: `ZONE-${ZONE_UUID_ID.toUpperCase()}`,
+      name: 'Scaffold Level 3',
+      type: 'HAZARDOUS',
+      restrictionPolicy: 'NONE',
+      requiredPpe: ['HARD_HAT', 'SAFETY_VEST'],
+      configurationLocked: true,
+      createdAt: new Date().toISOString(),
+    };
+    const humanZone: ZoneResponse = {
+      ...lockedUuidZone,
+      id: 'cccccccc-cccc-4ccc-8ccc-ccccccccc202',
+      code: 'ZA-01',
+      name: 'Substation',
+      configurationLocked: false,
+    };
+
+    const tZone = (key: string, params?: Record<string, string | number>) =>
+      i18n.t(key, { ns: 'safety', ...params });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ZonePpeList
+          showZoneSection
+          canManageZones
+          scopedZones={[lockedUuidZone, humanZone]}
+          serverTotal={2}
+          isPending={false}
+          isFetching={false}
+          isFetchingNextPage={false}
+          hasNextPage={false}
+          isInitialError={false}
+          isAuthRevoked={false}
+          isTransientNextPageError={false}
+          isZonesSettledEmpty={false}
+          editingZoneId={null}
+          editingZoneName=""
+          renameValidationError={null}
+          renameServerError={null}
+          renameSuccessFeedback={null}
+          isRenamingZone={false}
+          renameInputRef={{ current: null }}
+          renameTriggerRefs={{ current: {} }}
+          t={tZone}
+          onRefetch={vi.fn()}
+          onFetchNextPage={vi.fn()}
+          onStartRename={vi.fn()}
+          onCancelRename={vi.fn()}
+          onEditingZoneNameChange={vi.fn()}
+          onSaveRename={vi.fn()}
+        />
+        <CameraRegistrationForm
+          apiUrl="http://localhost"
+          token="tok"
+          sessionScope="mgr-scope"
+          credentialId={1}
+          siteId={SITE_ID}
+          siteName="North Bridge Site"
+          canManageCamera
+          onCancel={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByText(lockedUuidZone.code)).toBeNull();
+    expect(screen.getByText('ZA-01')).toBeTruthy();
+    expect(screen.getByTestId(`zone-list-locked-${ZONE_UUID_ID}`).textContent).toBe(
+      'Policy locked',
+    );
+    const renameUuidBtn = screen.getByRole('button', { name: 'Rename Scaffold Level 3' });
+    expect(renameUuidBtn.className).toContain('min-h-11');
+    const renameHumanBtn = screen.getByRole('button', { name: 'Rename ZA-01' });
+    expect(renameHumanBtn.className).toContain('min-h-11');
+
+    const regBtn = screen.getByRole('button', { name: 'Register camera' });
+    expect(regBtn.className).toContain('min-h-11');
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancelBtn.className).toContain('min-h-11');
+  });
+
+  it('collapses diagnostics, edit settings, and redundant instructions into one closed details on narrow mobile for healthy LOADED cameras while keeping issues visible', async () => {
+    const origMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(max-width: 1023px)',
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      const activeCam = {
+        id: CAM_ID,
+        siteId: SITE_ID,
+        code: 'CAM-01',
+        name: 'North Gate',
+        externalId: 'edge-cam-north-01',
+        status: 'ACTIVE' as const,
+        type: 'ZONE' as const,
+        gateId: null,
+        configurationVersion: 4,
+        createdAt: new Date().toISOString(),
+      };
+      const secondCam = {
+        ...activeCam,
+        id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbb205',
+        code: 'CAM-02',
+        name: 'South Yard',
+        status: 'INACTIVE' as const,
+      };
+      const nowIso = new Date().toISOString();
+      const getStatus = vi.fn().mockResolvedValue({
+        siteId: SITE_ID,
+        cameraId: CAM_ID,
+        desiredRevision: 4,
+        reportedRevision: 4,
+        applicationState: 'LOADED' as const,
+        viewValidity: 'UNCONFIRMED' as const,
+        reasonCode: null,
+        lastReceiptAt: nowIso,
+        observedAt: nowIso,
+      });
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+      const view = render(
+        <MemoryRouter>
+          <QueryClientProvider client={queryClient}>
+            <CameraSetupContextBar
+              compact
+              siteId={SITE_ID}
+              siteCode="SITE-01"
+              siteName="North Yard"
+              rows={[activeCam, secondCam]}
+              selectedCamera={activeCam}
+              canManageCameras
+              canOpenMonitoring
+              open={vi.fn()}
+              onSelectCamera={vi.fn()}
+              hasSourceTask
+              activeTask="ppe"
+              onOpenPpePolicy={vi.fn()}
+              statusContext={{
+                setupKey: ['mobile-healthy-collapse'],
+                token: 'tok',
+                siteId: SITE_ID,
+                client: { getCameraApplicationStatus: getStatus },
+                enabled: true,
+                onUnauthorized: vi.fn(),
+              }}
+              diagnosticsSlot={<div data-testid="diag-slot">Checklist</div>}
+            />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
+
+      // Healthy LOADED camera on mobile collapses secondary details, edit settings, and live links into one optional closed <details>
+      const details = (await screen.findByTestId(
+        'camera-setup-mobile-healthy-details',
+      )) as HTMLDetailsElement;
+      expect(details.open).toBe(false);
+      expect(getStatus).toHaveBeenCalledTimes(1);
+      expect(
+        within(details).getByRole('button', { name: 'Edit camera settings (CAM-01)' }),
+      ).toBeTruthy();
+      expect(within(details).getByTestId('diag-slot')).toBeTruthy();
+      // Active camera selector and workspace task tabs remain directly accessible outside the disclosure
+      expect(screen.getByTestId('camera-setup-quick-select')).toBeTruthy();
+      expect(screen.getByTestId('camera-setup-task-tabs')).toBeTruthy();
+      expect(details.contains(screen.getByTestId('camera-setup-task-tabs'))).toBe(false);
+
+      // Non-healthy PENDING camera on mobile keeps status & issues expanded (never collapsed)
+      const pendingStatus = vi.fn().mockResolvedValue({
+        siteId: SITE_ID,
+        cameraId: CAM_ID,
+        desiredRevision: 4,
+        reportedRevision: 3,
+        applicationState: 'PENDING' as const,
+        viewValidity: 'UNCONFIRMED' as const,
+        reasonCode: 'DESIRED_CONFIGURATION_PENDING',
+        lastReceiptAt: nowIso,
+        observedAt: nowIso,
+      });
+      view.rerender(
+        <MemoryRouter>
+          <QueryClientProvider client={queryClient}>
+            <CameraSetupContextBar
+              compact
+              siteId={SITE_ID}
+              siteCode="SITE-01"
+              siteName="North Yard"
+              rows={[activeCam, secondCam]}
+              selectedCamera={activeCam}
+              canManageCameras
+              canOpenMonitoring
+              open={vi.fn()}
+              onSelectCamera={vi.fn()}
+              hasSourceTask
+              activeTask="ppe"
+              onOpenPpePolicy={vi.fn()}
+              statusContext={{
+                setupKey: ['mobile-pending-issue'],
+                token: 'tok',
+                siteId: SITE_ID,
+                client: { getCameraApplicationStatus: pendingStatus },
+                enabled: true,
+                onUnauthorized: vi.fn(),
+              }}
+              diagnosticsSlot={<div data-testid="diag-slot">Checklist</div>}
+            />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      );
+
+      await waitFor(() =>
+        expect(screen.queryByTestId('camera-setup-mobile-healthy-details')).toBeNull(),
+      );
+      const pending = await screen.findByTestId('camera-application-primary-status');
+      expect(pending.textContent).toContain('Waiting for AI application');
+      expect(screen.queryByTestId('camera-setup-mobile-healthy-details')).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+    }
   });
 });

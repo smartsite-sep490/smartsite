@@ -97,15 +97,8 @@ export function CameraConnectedLivePreview({
         data-live-preview-status={preview.status}
         className="overflow-hidden rounded-lg border border-slate-200 bg-slate-950"
       >
-        <div className="relative aspect-video max-h-72 w-full bg-slate-950">
-          <img
-            src={liveFrame.imageDataUrl}
-            alt={t('cameraSource.livePreview.imageAlt', { camera: cameraName })}
-            width={liveFrame.width}
-            height={liveFrame.height}
-            className="h-full w-full object-contain"
-          />
-          <figcaption className="pointer-events-none absolute top-2 left-2 flex flex-wrap items-center gap-1.5 rounded-full bg-slate-950/80 px-2.5 py-0.5 text-[11px] font-semibold text-white">
+        <figcaption className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white">
+          <span className="inline-flex items-center gap-1.5">
             <span
               aria-hidden="true"
               className={`h-1.5 w-1.5 rounded-full ${isReplay ? 'bg-amber-400' : 'bg-emerald-400'}`}
@@ -117,12 +110,21 @@ export function CameraConnectedLivePreview({
                   : 'cameraSource.livePreview.liveBadge',
               )}
             </span>
-            {clockLabel && (
-              <span className="font-mono text-[11px] font-normal text-slate-300 tabular-nums">
-                {clockLabel}
-              </span>
-            )}
-          </figcaption>
+          </span>
+          {clockLabel && (
+            <span className="font-mono text-[11px] font-normal text-slate-300 tabular-nums">
+              {clockLabel}
+            </span>
+          )}
+        </figcaption>
+        <div className="aspect-video max-h-64 w-full bg-slate-950">
+          <img
+            src={liveFrame.imageDataUrl}
+            alt={t('cameraSource.livePreview.imageAlt', { camera: cameraName })}
+            width={liveFrame.width}
+            height={liveFrame.height}
+            className="h-full w-full object-contain"
+          />
         </div>
       </figure>
     );
@@ -136,8 +138,12 @@ export function CameraConnectedLivePreview({
         data-live-preview-status="CONNECTING"
         className="overflow-hidden rounded-lg border border-slate-200 bg-slate-950 text-white"
       >
-        {fallbackFrame ? (
-          <div className="relative aspect-video max-h-64 w-full bg-slate-950">
+        <div className="flex items-center gap-2 border-b border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-100">
+          <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-teal-400" />
+          <span>{t('cameraSource.livePreview.connecting')}</span>
+        </div>
+        {fallbackFrame && (
+          <div className="aspect-video max-h-64 w-full bg-slate-950">
             <img
               src={fallbackFrame.imageDataUrl}
               alt={t('cameraSource.livePreview.fallbackAlt', { camera: cameraName })}
@@ -145,15 +151,6 @@ export function CameraConnectedLivePreview({
               height={fallbackFrame.height}
               className="h-full w-full object-contain opacity-80"
             />
-            <span className="absolute top-2 left-2 inline-flex items-center gap-1.5 rounded-full bg-slate-950/85 px-2.5 py-0.5 text-[11px] font-semibold text-slate-100">
-              <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-teal-400" />
-              {t('cameraSource.livePreview.connecting')}
-            </span>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2 px-3 py-2.5 text-xs text-slate-200">
-            <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-teal-400" />
-            <span>{t('cameraSource.livePreview.connecting')}</span>
           </div>
         )}
       </div>

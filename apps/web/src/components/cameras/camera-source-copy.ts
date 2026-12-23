@@ -66,8 +66,7 @@ const en = {
   'cameraSource.running':
     'Source is running (does not prove ongoing live monitoring). Watch live now without Zone or PPE setup.',
   'cameraSource.watchLive': 'Watch live video',
-  'cameraSource.connectedWatchBody':
-    'Source connected. Watch live now without Zone or PPE setup.',
+  'cameraSource.connectedWatchBody': 'Source connected. Watch live now without Zone or PPE setup.',
   'cameraSource.nextConfigureRegions': 'Configure monitoring areas',
   'cameraSource.applyError':
     'Activation was not confirmed. Check the current camera connection status before retrying; the previous source may have stopped.',
@@ -183,7 +182,7 @@ const en = {
   'cameraSource.rtspValidationError':
     'Enter rtsp:// or rtsps:// with the camera IP, port and stream path. This connection currently requires an IP address. Enter the camera account in the fields below.',
   'cameraSource.credentialHelp':
-    'Processing computer must reach this camera on its private LAN (not from cloud). Credentials are used only to test and are never stored in names or alerts.',
+    'Processing host must reach this camera on its private LAN (not from cloud). Credentials stay out of names and alerts.',
   'cameraSource.test': 'Test connection',
   'cameraSource.testing': 'Testing connection…',
   'cameraSource.cancel': 'Cancel test',
@@ -361,8 +360,7 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.cancelApplyConfirm': 'Hủy',
   'cameraSource.changeSource': 'Đổi nguồn hình',
   'cameraSource.hideChangeSource': 'Ẩn chọn nguồn',
-  'cameraSource.running':
-    'Nguồn đang chạy. Xem trực tiếp ngay — chưa cần thiết lập vùng hay PPE.',
+  'cameraSource.running': 'Nguồn đang chạy. Xem trực tiếp ngay — chưa cần thiết lập vùng hay PPE.',
   'cameraSource.watchLive': 'Xem trực tiếp',
   'cameraSource.connectedWatchBody':
     'Đã kết nối nguồn. Xem trực tiếp ngay — chưa cần thiết lập vùng hay PPE.',
@@ -479,7 +477,7 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.rtspValidationError':
     'Nhập rtsp:// hoặc rtsps:// với IP camera, cổng và đường dẫn luồng. Kết nối này hiện cần địa chỉ IP. Nhập tài khoản camera vào hai ô bên dưới.',
   'cameraSource.credentialHelp':
-    'Máy xử lý cần kết nối được camera trong mạng LAN nội bộ (không từ cloud). Tài khoản chỉ dùng khi kiểm tra, không đưa vào tên hay cảnh báo.',
+    'Máy xử lý cần thấy camera trong mạng LAN nội bộ (không từ cloud). Mật khẩu không lưu vào tên hay cảnh báo.',
   'cameraSource.test': 'Kiểm tra kết nối',
   'cameraSource.testing': 'Đang kiểm tra kết nối…',
   'cameraSource.cancel': 'Hủy kiểm tra',
