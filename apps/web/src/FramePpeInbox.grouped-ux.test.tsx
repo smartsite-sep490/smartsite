@@ -196,6 +196,43 @@ afterEach(() => {
 });
 
 describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', () => {
+  it.each([true, false])(
+    'matches accessible names to the exact PPE subject (linked=%s)',
+    async (linked) => {
+      const frame = makeThreeSubjectFrame();
+      const subject = frame.cases[0]!;
+      const source = subject.source!;
+      Object.assign(subject, {
+        ppeFaceSource: {
+          eventId: source.eventId,
+          personObservationIndex: linked ? 0 : 1,
+          sha256: FRAME_SHA,
+        },
+        faceSuggestions: [
+          {
+            state: 'SUGGESTED',
+            purpose: 'SAFETY_MF05',
+            scoreBand: 'HIGH',
+            identityEstablished: false,
+            authorityEstablished: false,
+            worker: {
+              siteId: SITE_A,
+              id: '55555555-5555-4555-8555-555555555555',
+              displayName: 'Synthetic Worker',
+              externalId: 'W01',
+              isActive: true,
+            },
+          },
+        ],
+      });
+      api.listSafetyFrameInbox.mockResolvedValue({ total: 1, unreadCount: 1, items: [frame] });
+      mountWorkspace(`/incidents?tab=ppe-frames&siteId=${SITE_A}`);
+      const toggle = await screen.findByTestId('frame-triage-columns');
+      expect(toggle.getAttribute('aria-label')?.includes('Synthetic Worker')).toBe(linked);
+      expect(toggle.textContent?.includes('Synthetic Worker')).toBe(linked);
+    },
+  );
+
   it('renders one grouped frame for three subjects with all six PPE findings and opens original JPEG via keyboard', async () => {
     const frame = makeThreeSubjectFrame();
     api.listSafetyFrameInbox.mockResolvedValue({ total: 1, unreadCount: 1, items: [frame] });

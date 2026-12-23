@@ -9,6 +9,12 @@ import {
 } from '@smartsite/contracts/camera-preview';
 import type { LiveFaceMatcher, LiveFaceMatch } from './live-face-matcher.js';
 
+// Keep exact pairs through short bursts of video ahead of inference. Bound retained
+// JPEG data per viewer as well as count, even when no analysis ever arrives.
+const MAX_FRAME_AGE_MS = 2000;
+const MAX_FRAME_COUNT = 32;
+const MAX_DATA_URL_CHARS = 4 * 1024 * 1024;
+
 type Packet = CameraMediaStreamPacket | CameraOverlayV2Frame;
 type Box = CameraPreviewDetection['boundingBox'];
 type Track = {
@@ -58,7 +64,23 @@ export class LiveFaceOverlay {
   private tracks = new Map<number, Track>();
   private session = '';
   private sequence = -1n;
+  private lastAnalysis = '';
   private lastAt = 0;
+  private readonly stats = {
+    trackedFrames: 0,
+    rejectedPairs: 0,
+    eligibleFrames: 0,
+    capacitySkips: 0,
+    matchRequests: 0,
+    noCandidate: 0,
+    errors: 0,
+    namedFrames: 0,
+  };
+
+  summary() {
+    return { ...this.stats };
+  }
+
   private pending = false;
   private nextSample = 0;
   constructor(
@@ -72,6 +94,7 @@ export class LiveFaceOverlay {
       () => {
         this.frames.clear();
         this.tracks.clear();
+        this.lastAnalysis = '';
       },
       { once: true },
     );
@@ -91,19 +114,42 @@ export class LiveFaceOverlay {
         this.session = key;
         this.frames.clear();
         this.tracks.clear();
+        this.lastAnalysis = '';
         this.sequence = -1n;
         this.lastAt = 0;
       }
+      const now = this.now();
+      const at = Date.parse(packet.capturedAt);
+      if (!Number.isFinite(at) || now - at >= MAX_FRAME_AGE_MS || at - now > 1000) return original;
       this.frames.set(packet.sequenceNumber, packet);
-      if (this.frames.size > 5) this.frames.delete(this.frames.keys().next().value!);
+      let chars = 0;
+      for (const [sequence, frame] of this.frames) {
+        if (now - Date.parse(frame.capturedAt) >= MAX_FRAME_AGE_MS) this.frames.delete(sequence);
+        else chars += frame.imageDataUrl.length;
+      }
+      for (const [sequence, frame] of this.frames) {
+        if (this.frames.size <= MAX_FRAME_COUNT && chars <= MAX_DATA_URL_CHARS) break;
+        this.frames.delete(sequence);
+        chars -= frame.imageDataUrl.length;
+      }
       return original;
     }
     if (packet.overlayVersion !== 2 || packet.overlayStage !== 'TRACKED_ANALYSIS') return original;
+    this.stats.trackedFrames++;
     const frame = this.frames.get(packet.sequenceNumber);
     this.frames.delete(packet.sequenceNumber);
     const now = this.now(),
       at = Date.parse(packet.capturedAt),
       seq = BigInt(packet.sequenceNumber);
+    // Repeated delivery of the same tracked packet is not another sighting.
+    // Never decorate a replay, renew its lifetime or discard fresh evidence.
+    if (
+      seq === this.sequence &&
+      original === this.lastAnalysis &&
+      now - at < MAX_FRAME_AGE_MS &&
+      at - now <= 1000
+    )
+      return original;
     if (
       !frame ||
       packet.sourceKind !== 'LIVE' ||
@@ -113,14 +159,16 @@ export class LiveFaceOverlay {
       packet.capturedAt !== frame.capturedAt ||
       seq <= this.sequence ||
       at <= this.lastAt ||
-      now - at >= 2000 ||
+      now - at >= MAX_FRAME_AGE_MS ||
       at - now > 1000
     ) {
+      this.stats.rejectedPairs++;
       this.tracks.clear();
       return original;
     }
     if (at - this.lastAt > 900) this.tracks.clear();
     this.sequence = seq;
+    this.lastAnalysis = original.length <= 32_768 ? original : '';
     this.lastAt = at;
     const boxes = new Map<number, Box>(),
       blocked = new Set<number>();
@@ -159,6 +207,7 @@ export class LiveFaceOverlay {
       current.set(id, track);
     }
     this.tracks = current;
+    if (current.size) this.stats.eligibleFrames++;
     if (!this.pending && now >= this.nextSample) {
       const entry = [...current]
         .filter(
@@ -168,6 +217,7 @@ export class LiveFaceOverlay {
             (t.box.y2 - t.box.y1) * frame.height >= 90,
         )
         .sort((a, b) => a[1].sampled - b[1].sampled)[0];
+      if (entry && inFlight >= 4) this.stats.capacitySkips++;
       if (entry && inFlight < 4) {
         this.pending = true;
         inFlight++;
@@ -197,7 +247,9 @@ export class LiveFaceOverlay {
       detections: packet.detections.map(decorate),
       zoneDetections: packet.zoneDetections.map(decorate),
     });
-    return Buffer.byteLength(text) <= MAX_CAMERA_OVERLAY_METADATA_BYTES ? text : original;
+    if (Buffer.byteLength(text) > MAX_CAMERA_OVERLAY_METADATA_BYTES) return original;
+    this.stats.namedFrames++;
+    return text;
   }
 
   private async sample(frame: CameraMediaFrame, id: number, track: Track) {
@@ -208,7 +260,9 @@ export class LiveFaceOverlay {
         delete track.evidence;
         return;
       }
+      this.stats.matchRequests++;
       const match = await this.matcher.match({ siteId: this.siteId, jpeg, signal });
+      if (!match) this.stats.noCandidate++;
       const previous = track.evidence;
       const expires = Date.parse(frame.capturedAt) + 3000;
       if (
@@ -252,6 +306,7 @@ export class LiveFaceOverlay {
       }
       track.evidence = { match, expires, ready: !!agree };
     } catch {
+      this.stats.errors++;
       delete track.evidence;
     }
   }

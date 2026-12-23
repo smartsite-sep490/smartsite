@@ -387,6 +387,7 @@ describe('durable Web notification bell', () => {
       });
       if (mode === 'face-poll') {
         vi.useFakeTimers();
+        vi.setSystemTime(new Date('2030-01-01T00:00:00Z'));
         let matched = false;
         vi.spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox').mockImplementation(
           async () => page(matched),
@@ -402,7 +403,7 @@ describe('durable Web notification bell', () => {
         expect(screen.getByTestId('notification-bell-ppe-frame')).toBeTruthy();
         expect(screen.queryByText(/Synthetic An/)).toBeNull();
         matched = true;
-        await tick(15_050);
+        await tick(3_050);
         expect(screen.getByText(/Synthetic An/)).toBeTruthy();
         expect(screen.queryByTestId('bell-frame-face-suggestions-confirmed')).toBeNull();
         matched = false;

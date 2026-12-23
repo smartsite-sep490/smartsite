@@ -21,7 +21,10 @@ import { FrameMissingEvidenceNotice, FramePhoto, type FrameCase } from './FrameI
 import { FrameInboxSubjectRow } from './FrameInboxSubjectRow';
 import { SafetyInboxContext } from './components/safety-episodes/safety-inbox-context';
 import { FrameCachedFaceSuggestionsSummary } from './components/safety-episodes/TrackedFaceSuggestionBadge';
-import { collectCachedFrameFaceSuggestions } from './components/safety-episodes/tracked-face-suggestion-catalog';
+import {
+  collectCachedFrameFaceSuggestions,
+  hasLinkedPpeSuggestion,
+} from './components/safety-episodes/tracked-face-suggestion-catalog';
 
 const FRAME_INBOX_SCOPE_KEY = 'frameInbox.scopeCountNote';
 
@@ -395,7 +398,7 @@ export function FrameInboxCards({
                     { count: frame.matchedAlertCount },
                   );
             const cachedFrameSuggestions = collectCachedFrameFaceSuggestions(
-              frame.cases,
+              frame.cases.filter(hasLinkedPpeSuggestion),
               frame.siteId,
             );
             const summaryAriaLabel = [
