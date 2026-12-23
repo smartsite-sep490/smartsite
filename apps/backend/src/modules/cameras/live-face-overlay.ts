@@ -64,6 +64,7 @@ export class LiveFaceOverlay {
   private tracks = new Map<number, Track>();
   private session = '';
   private sequence = -1n;
+  private lastAnalysis = '';
   private lastAt = 0;
   private readonly stats = {
     trackedFrames: 0,
@@ -93,6 +94,7 @@ export class LiveFaceOverlay {
       () => {
         this.frames.clear();
         this.tracks.clear();
+        this.lastAnalysis = '';
       },
       { once: true },
     );
@@ -112,6 +114,7 @@ export class LiveFaceOverlay {
         this.session = key;
         this.frames.clear();
         this.tracks.clear();
+        this.lastAnalysis = '';
         this.sequence = -1n;
         this.lastAt = 0;
       }
@@ -138,6 +141,15 @@ export class LiveFaceOverlay {
     const now = this.now(),
       at = Date.parse(packet.capturedAt),
       seq = BigInt(packet.sequenceNumber);
+    // Repeated delivery of the same tracked packet is not another sighting.
+    // Never decorate a replay, renew its lifetime or discard fresh evidence.
+    if (
+      seq === this.sequence &&
+      original === this.lastAnalysis &&
+      now - at < MAX_FRAME_AGE_MS &&
+      at - now <= 1000
+    )
+      return original;
     if (
       !frame ||
       packet.sourceKind !== 'LIVE' ||
@@ -156,6 +168,7 @@ export class LiveFaceOverlay {
     }
     if (at - this.lastAt > 900) this.tracks.clear();
     this.sequence = seq;
+    this.lastAnalysis = original.length <= 32_768 ? original : '';
     this.lastAt = at;
     const boxes = new Map<number, Box>(),
       blocked = new Set<number>();

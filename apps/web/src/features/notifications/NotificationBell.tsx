@@ -117,14 +117,6 @@ function ScopedBell({
         : tr('counts.deletedNotifications', { count: deletedCount });
   const hasSession = !!accessToken;
   const showPpeInbox = enabled && hasSession && !!userId && ppeInboxSiteIds.length > 0;
-  const ppeFrames = usePpeFrameInboxPreview({
-    apiUrl,
-    token: accessToken,
-    userId,
-    siteIds: ppeInboxSiteIds,
-    enabled: showPpeInbox,
-    identityRevision,
-  });
   const key = ['notifications', apiUrl, userId, sessionId];
 
   // Active tab: 'camera' (Camera & PPE Alerts) or 'system' (Schedule & System)
@@ -139,6 +131,16 @@ function ScopedBell({
   const activeTab = tabSelection.available === showPpeInbox ? tabSelection.value : defaultTab;
   const setActiveTab = (value: 'camera' | 'system') =>
     setTabSelection({ available: showPpeInbox, value });
+
+  const ppeFrames = usePpeFrameInboxPreview({
+    apiUrl,
+    token: accessToken,
+    userId,
+    siteIds: ppeInboxSiteIds,
+    enabled: showPpeInbox,
+    watching: open && activeTab === 'camera',
+    identityRevision,
+  });
 
   const query = useInfiniteQuery({
     queryKey: [...key, readStatus],

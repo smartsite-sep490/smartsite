@@ -44,3 +44,10 @@ tracks, capacity skips, requests, null results, exceptions and serialized
 name-bearing frames. Null results include withheld suggestions and service
 unavailability. These counters cannot prove the browser painted a label.
 No images, names, track identifiers or biometric data are logged.
+
+A byte-identical duplicate of the latest accepted tracked packet (up to 32 KiB
+of ASCII JSON) is returned undecorated while fresh. It cannot become a second
+match or extend a name's lifetime. Conflicting duplicates invalidate tracking.
+For a fresh unresolved PPE alert the open camera tab in the Safety bell checks
+again every three seconds during the first twelve seconds after capture. The
+normal interval is fifteen seconds. This reads the existing scoped inbox only.

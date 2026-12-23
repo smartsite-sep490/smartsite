@@ -52,6 +52,7 @@ async function fixture() {
     controller.signal,
     () => now,
   );
+  let replay = () => {};
   function frame(
     people = [person],
     sessionId = 's',
@@ -118,12 +119,22 @@ async function fixture() {
       zoneDetections: people,
       zonePolygons: [],
     };
+    replay = () => {
+      assert.equal(overlay.serialize(analysis), JSON.stringify(analysis));
+    };
     const result = JSON.parse(overlay.serialize(analysis)) as typeof analysis;
     assert.deepEqual(result.detections, result.zoneDetections);
     assert.equal(people[0]?.liveFace, undefined);
     return result.detections[0]?.liveFace;
   }
-  return { frame, config, controller, wait: () => observed, stats: () => overlay.summary() };
+  return {
+    frame,
+    replay: () => replay(),
+    config,
+    controller,
+    wait: () => observed,
+    stats: () => overlay.summary(),
+  };
 }
 test(
   'compliant subject requires two distinct observations, correct crop and current consent',
@@ -267,6 +278,22 @@ test(
       errors: 0,
       namedFrames: 1,
     });
+    f.controller.abort();
+  },
+);
+
+test(
+  'replayed analysis neither counts as a second sample nor erases fresh evidence',
+  { timeout: 4000 },
+  async () => {
+    const f = await fixture();
+    assert.equal(f.frame(), undefined);
+    await f.wait();
+    f.replay();
+    assert.equal(f.frame(), undefined);
+    await f.wait();
+    f.replay();
+    assert.equal(f.frame(undefined, 's', 100)?.displayName, match.displayName);
     f.controller.abort();
   },
 );

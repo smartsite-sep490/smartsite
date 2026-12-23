@@ -11,6 +11,7 @@ export function usePpeFrameInboxPreview({
   userId,
   siteIds,
   enabled,
+  watching = false,
   identityRevision = 0,
 }: {
   apiUrl: string;
@@ -18,6 +19,7 @@ export function usePpeFrameInboxPreview({
   userId: string;
   siteIds: readonly string[];
   enabled: boolean;
+  watching?: boolean;
   identityRevision?: number;
 }) {
   const client = useManagementClient(apiUrl);
@@ -66,11 +68,32 @@ export function usePpeFrameInboxPreview({
         : undefined,
     }),
     enabled: enabled && focused && !!token && sites.length > 0,
-    refetchInterval: (query) =>
-      query.state.error instanceof ApiError &&
-      [401, 403, 404].includes(query.state.error.status ?? 0)
-        ? false
-        : 15_000,
+    refetchInterval: ({ state: { error, data } }) => {
+      if (error instanceof ApiError && [401, 403, 404].includes(error.status ?? 0)) return false;
+      // The frame may arrive before its asynchronous match. Only accelerate
+      // an open preview during the first few seconds of a fresh observation.
+      if (
+        watching &&
+        !error &&
+        data?.items.some((frame) => {
+          const age = Date.now() - Date.parse(frame.capturedAt);
+          return (
+            age >= 0 &&
+            age < 12_000 &&
+            sites.includes(frame.siteId.toLowerCase()) &&
+            frame.cases.some(
+              (entry) =>
+                entry.findingCount > 0 &&
+                entry.source &&
+                !entry.confirmedIdentity &&
+                !entry.faceSuggestions?.length,
+            )
+          );
+        })
+      )
+        return 3_000;
+      return 15_000;
+    },
     refetchIntervalInBackground: false,
     retry: false,
     gcTime: 0,
