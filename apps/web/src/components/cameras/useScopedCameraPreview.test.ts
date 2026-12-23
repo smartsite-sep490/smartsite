@@ -408,6 +408,66 @@ describe('useScopedCameraPreview', () => {
     expect(result.current.preview?.frame.cameraExternalId).toBe('CAM-ORIGIN-B');
   });
 
+  it.each(['switch', 'resume'])(
+    'drops old pixels on same-camera %s before the next response',
+    async (action) => {
+      const time = Date.now();
+      const response = createFakeResponse(
+        siteA,
+        cameraA,
+        'CAM-01',
+        'LIVE',
+        new Date(time).toISOString(),
+        '1',
+      );
+      vi.spyOn(mockClient, 'getCameraPreview')
+        .mockResolvedValueOnce(response)
+        .mockImplementation(() => new Promise(() => {}));
+      const { result, rerender } = renderHook(
+        ({ cameraExternalId, enabled }) =>
+          useScopedCameraPreview({
+            client: mockClient,
+            token: 'test',
+            sessionScope: 'user-1',
+            siteId: siteA,
+            cameraId: cameraA,
+            cameraExternalId,
+            enabled,
+            now: () => time,
+          }),
+        { initialProps: { cameraExternalId: 'CAM-01', enabled: true }, wrapper: createWrapper() },
+      );
+      await waitFor(() => expect(result.current.preview).not.toBeNull());
+      if (action === 'resume') rerender({ cameraExternalId: 'CAM-01', enabled: false });
+      rerender({ cameraExternalId: action === 'switch' ? 'CAM-02' : 'CAM-01', enabled: true });
+      expect(result.current.preview).toBeNull();
+      expect(result.current.isLoading).toBe(true);
+    },
+  );
+
+  it('rejects a fresh snapshot for a different external camera before decoding', async () => {
+    const time = Date.now();
+    vi.spyOn(mockClient, 'getCameraPreview').mockResolvedValue(
+      createFakeResponse(siteA, cameraA, 'OTHER', 'LIVE', new Date(time).toISOString(), '1'),
+    );
+    const { result } = renderHook(
+      () =>
+        useScopedCameraPreview({
+          client: mockClient,
+          token: 'test',
+          sessionScope: 'user-1',
+          siteId: siteA,
+          cameraId: cameraA,
+          cameraExternalId: 'CAM-01',
+          now: () => time,
+        }),
+      { wrapper: createWrapper() },
+    );
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.preview).toBeNull();
+    expect(result.current.error).toBeTruthy();
+  });
+
   it('immediately clears preview and isolates cache upon logout/scope clear (no old pixels retained)', async () => {
     const nowTime = 1700000000000;
     const resp = createFakeResponse(
@@ -710,7 +770,8 @@ describe('useScopedCameraPreview', () => {
   });
 
   it('accepts sequence number reset when stream session changes (sequence 1)', async () => {
-    const nowTime = 1700000000000;
+    let nowTime = 1700000000000;
+    const cache = new QueryClient();
     const session1 = '44444444-4444-4444-8444-444444444444';
     const session2 = '55555555-5555-4555-8555-555555555555';
     const resp1 = createFakeResponse(
@@ -733,9 +794,20 @@ describe('useScopedCameraPreview', () => {
     );
     resp2.frame.sessionId = session2;
 
-    vi.spyOn(mockClient, 'getCameraPreview')
+    const late = createFakeResponse(
+      siteA,
+      cameraA,
+      'CAM-01',
+      'LIVE',
+      new Date(nowTime + 500).toISOString(),
+      '101',
+    );
+    late.frame.sessionId = session1;
+    const read = vi
+      .spyOn(mockClient, 'getCameraPreview')
       .mockResolvedValueOnce(resp1)
-      .mockResolvedValueOnce(resp2);
+      .mockResolvedValueOnce(resp2)
+      .mockResolvedValueOnce(late);
 
     const { result } = renderHook(
       () =>
@@ -747,16 +819,25 @@ describe('useScopedCameraPreview', () => {
           cameraId: cameraA,
           now: () => nowTime,
         }),
-      { wrapper: createWrapper() },
+      { wrapper: createWrapper(cache) },
     );
 
     await waitFor(() => expect(result.current.status).toBe('LIVE'));
     expect(result.current.preview?.frame.sequenceNumber).toBe('100');
 
+    nowTime += 1000;
     result.current.retry();
     await waitFor(() => expect(result.current.preview?.frame.sequenceNumber).toBe('1'));
     expect(result.current.error).toBeNull();
     expect(result.current.status).toBe('LIVE');
+    nowTime += 1000;
+    result.current.retry();
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(cache.isFetching()).toBe(0);
+    });
+    expect(result.current.preview?.frame.sessionId).toBe(session2);
+    expect(result.current.preview?.frame.sequenceNumber).toBe('1');
   });
 
   it('recovers cleanly from 503 error on subsequent successful poll without sticky latch', async () => {

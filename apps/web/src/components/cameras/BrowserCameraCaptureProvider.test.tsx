@@ -1793,3 +1793,160 @@ it.each(['recover', 401, 403, 'bounded', 'no-expiry'] as const)(
     }
   },
 );
+
+it('preserves the webcam tab caveat on the persistent capture bar and distinguishes stalled server acknowledgements from active upload (EN/VI)', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: false });
+  try {
+    await i18n.changeLanguage('en');
+    const track = {
+      stop: vi.fn(),
+      getSettings: () => ({ deviceId: 'usb' }),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+    const stream = { getTracks: () => [track], getVideoTracks: () => [track] };
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue(stream),
+        enumerateDevices: vi
+          .fn()
+          .mockResolvedValue([{ kind: 'videoinput', deviceId: 'usb', label: 'USB camera' }]),
+      },
+    });
+    let allowUploads = true;
+    const client = {
+      status: vi.fn().mockImplementation(async (_api, _token, siteId, cameraId) => ({
+        schemaVersion: '1.0.0',
+        supported: true,
+        siteId,
+        cameraId,
+        state: 'IDLE',
+      })),
+      start: vi.fn().mockResolvedValue({
+        leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+        leaseId: 'lease-stall',
+        recommendedIntervalMs: 500,
+        maxWidth: 640,
+        maxHeight: 480,
+        maxFrameBytes: 100000,
+      }),
+      uploadFrame: vi.fn().mockImplementation(async (_api, _token, _site, _camera, frame) => {
+        if (!allowUploads) {
+          throw new BrowserCameraUplinkError(503, 'HTTP_ERROR', 'Upstream stalled');
+        }
+        return {
+          sequence: frame.sequence,
+          acceptedAt: new Date().toISOString(),
+        };
+      }),
+      stop: vi.fn().mockResolvedValue({}),
+    };
+    const encoder = vi.fn().mockResolvedValue({
+      width: 640,
+      height: 480,
+      jpegBytes: new Uint8Array([255, 216, 255]),
+    });
+    const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    const view = render(
+      <QueryClientProvider client={query}>
+        <MemoryRouter initialEntries={['/setup']}>
+          <BrowserCameraCaptureProvider
+            apiUrl="https://api.test"
+            token="token"
+            authorizedSiteIds={['site']}
+            onRevoked={vi.fn()}
+          >
+            <Link to="/ppe">PPE</Link>
+            <Routes>
+              <Route
+                path="/setup"
+                element={
+                  <CameraSourceSetupPanel
+                    apiUrl="https://api.test"
+                    token="token"
+                    siteId="site"
+                    camera={{ id: 'camera', name: 'Gate Cam', status: 'ACTIVE' }}
+                    setupKey={['stall-banner-test']}
+                    canWrite
+                    onUnauthorized={vi.fn()}
+                    client={{ hosts: vi.fn().mockResolvedValue([]), probe: vi.fn() }}
+                    browserUplinkClient={client}
+                    browserUplinkFrameEncoder={encoder}
+                  />
+                }
+              />
+              <Route path="/ppe" element={<p>Monitoring</p>} />
+            </Routes>
+          </BrowserCameraCaptureProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    fireEvent.click(screen.getByRole('radio', { name: /this browser camera/i }));
+    await act(async () => {
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    fireEvent.click(screen.getByTestId('browser-uplink-start-btn'));
+    await act(async () => {
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(600);
+    });
+
+    // Leave setup tab -> persistent bar preserves webcam tab caveat & source-vs-AI separation
+    fireEvent.click(screen.getByRole('link', { name: 'PPE' }));
+    const bar = screen.getByTestId('browser-capture-ongoing');
+    expect(bar.getAttribute('role')).toBe('status');
+    expect(bar.getAttribute('data-capture-state')).toBe('uploading');
+    // A live region should announce state changes, not each frame counter update.
+    expect(bar.querySelector('[aria-hidden="true"][data-upload-count]')?.textContent).toMatch(
+      /\d+/,
+    );
+    expect(bar.textContent).toContain('Gate Cam');
+    expect(bar.textContent).toMatch(/Keep this tab open/i);
+    expect(bar.textContent).toMatch(/AI.*separately|separate/i);
+    expect(screen.getByRole('button', { name: 'Stop browser camera' }).className).toContain(
+      'min-h-11',
+    );
+
+    await act(async () => {
+      await i18n.changeLanguage('vi');
+    });
+    expect(bar.textContent).toMatch(/Giữ tab này mở/i);
+    expect(bar.textContent).not.toMatch(/\bworker\b|\bBackend\b|\bv2\b/i);
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+
+    // Stall server acknowledgements > 10s -> bar switches to amber alert state while keeping webcam tab caveat
+    allowUploads = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11_000);
+    });
+    expect(bar.getAttribute('data-capture-state')).toBe('stalled');
+    expect(bar.querySelector('[data-upload-count]')).toBeNull();
+    expect(bar.getAttribute('role')).toBe('alert');
+    expect(bar.className).toContain('bg-amber-50');
+    expect(bar.textContent).toMatch(/fallback paused|AI/i);
+    expect(bar.textContent).toMatch(/keep this tab open/i);
+
+    await act(async () => {
+      await i18n.changeLanguage('vi');
+    });
+    expect(bar.textContent).toMatch(/Giữ tab này mở/i);
+    expect(bar.textContent).toMatch(/AI/i);
+    expect(bar.textContent).not.toMatch(/\bworker\b|\bBackend\b|\bv2\b/i);
+
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});

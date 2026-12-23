@@ -8,6 +8,7 @@ import {
   NEGATIVE_PPE_OBJECT_CLASSES,
   SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES,
   parseScopedRealtimePreview,
+  filterTrackedObjectConflicts,
   type ScopedDecodedPreview,
 } from './scopedRealtimePreview';
 import { ScopedRealtimePreviewCanvas } from './ScopedRealtimePreviewCanvas';
@@ -192,7 +193,83 @@ function makePreviewFixture(overrides?: {
 }
 
 describe('ScopedRealtimePreviewCanvas software draw-call and accessible DOM boundaries', () => {
+  it('keeps only a compact upper mask on a single tracked wearer', () => {
+    const { detections } = makePreviewFixture().frame;
+    const mask = (y1: number, y2: number) =>
+      ({
+        classId: 11,
+        className: 'Mask',
+        confidence: 0.88,
+        boundingBox: { x1: 0.26, x2: 0.34, y1, y2, coordinateSpace: 'NORMALIZED_0_1' as const },
+      }) as const;
+    const mouth = mask(0.28, 0.34);
+    const objects = {
+      modelFamily: 'yolo11s',
+      experimental: true,
+      scope: 'OBJECT_DETECTION_ONLY',
+      artifactId: 'person-anchored-ppe',
+      artifactSha256: 'c'.repeat(64),
+      detections: [mouth, mask(0.2, 0.42), mask(0.55, 0.6)],
+    } satisfies Parameters<typeof filterTrackedObjectConflicts>[0];
+    expect(filterTrackedObjectConflicts(objects, detections).detections).toEqual([mouth]);
+    expect(
+      filterTrackedObjectConflicts(objects, [...detections, ...detections]).detections,
+    ).toEqual([]);
+  });
   let mockCtx: MockCanvasContext;
+
+  it('requires one confirmed wearer for glasses in both the image and accessible summary', () => {
+    const base = makePreviewFixture();
+    const person = base.frame.detections[0]!;
+    const wearer = { ...person, ppeStatus: { ...person.ppeStatus, GOGGLES: 'PRESENT' as const } };
+    const draw = (detections: typeof base.frame.detections) => (
+      <ScopedRealtimePreviewCanvas
+        mode="ppe"
+        showModelObjects
+        modelObjectMode="supplemental-positive"
+        filterClasses={SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES}
+        preview={{
+          ...base,
+          frame: {
+            ...base.frame,
+            detections,
+            modelObjects: {
+              modelFamily: 'yolo11s',
+              experimental: true,
+              scope: 'OBJECT_DETECTION_ONLY',
+              artifactId: 'person-anchored-ppe',
+              artifactSha256: 'c'.repeat(64),
+              detections: [
+                {
+                  classId: 9,
+                  className: 'Goggles',
+                  confidence: 0.81,
+                  boundingBox: {
+                    x1: 0.26,
+                    x2: 0.34,
+                    y1: 0.23,
+                    y2: 0.28,
+                    coordinateSpace: 'NORMALIZED_0_1',
+                  },
+                },
+              ],
+            },
+          },
+        }}
+      />
+    );
+    const { rerender, container } = render(draw([wearer]));
+    const painted = () =>
+      mockCtx.fillText.mock.calls.some(([label]) => String(label).includes('81%'));
+    expect(painted()).toBe(true);
+    expect(container.textContent).toContain('81%');
+    for (const people of [[], [person], [wearer, { ...person, trackId: 8 }]]) {
+      mockCtx.fillText.mockClear();
+      rerender(draw(people));
+      expect(painted()).toBe(false);
+      expect(container.textContent).not.toContain('81%');
+    }
+  });
 
   beforeEach(async () => {
     await i18n.changeLanguage('en');
@@ -206,6 +283,85 @@ describe('ScopedRealtimePreviewCanvas software draw-call and accessible DOM boun
     cleanup();
     await i18n.changeLanguage('en');
     vi.restoreAllMocks();
+  });
+
+  it.each(['ppe', 'zone'] as const)(
+    'holds the clear edge in %s snapshots without borrowing a previous session or stale frame',
+    (mode) => {
+      const draw = (time: number, session = false) => {
+        const preview = makePreviewFixture({
+          height: 360,
+          sequenceNumber: String(time),
+          ...(session ? { sessionId: '22222222-2222-4222-8222-222222222222' } : {}),
+        });
+        const key = mode === 'ppe' ? 'detections' : 'zoneDetections';
+        const person = preview.frame[key][0]!;
+        const left = time === 0 ? 128 : 400;
+        const frame = {
+          ...preview.frame,
+          capturedAt: new Date(Date.parse(preview.frame.capturedAt) + time).toISOString(),
+          [key]: [
+            { ...person, trackId: 7, boundingBox: { x1: 0.25, x2: 0.5, y1: 0.25, y2: 0.75 } },
+            {
+              ...person,
+              trackId: 8,
+              boundingBox: { x1: left / 640, x2: (left + 210) / 640, y1: 0.05, y2: 0.25 },
+            },
+          ],
+        };
+        return <ScopedRealtimePreviewCanvas preview={{ ...preview, frame }} mode={mode} />;
+      };
+      const { rerender } = render(draw(0));
+      const labelY = () =>
+        mockCtx.fillText.mock.calls.find(([text]) => String(text).includes('#7'))?.[2];
+      const first = labelY();
+      expect(first).toBeGreaterThan(200);
+      mockCtx.fillText.mockClear();
+      rerender(draw(300));
+      expect(labelY()).toBeCloseTo(first);
+      mockCtx.fillText.mockClear();
+      rerender(draw(400, true));
+      expect(labelY()).toBeLessThan(200);
+      rerender(draw(0));
+      mockCtx.fillText.mockClear();
+      rerender(draw(1000));
+      expect(labelY()).toBeLessThan(200);
+    },
+  );
+
+  it('keeps separate edges for the same track in overlapping zones through reorder and exit', () => {
+    const fixture = makePreviewFixture();
+    const draw = (ms: number, regions: string[]) => {
+      const frame = {
+        ...fixture.frame,
+        sequenceNumber: String(ms),
+        capturedAt: new Date(Date.parse(fixture.frame.capturedAt) + ms).toISOString(),
+        zoneDetections: regions.map((regionId) => ({
+          ...fixture.frame.zoneDetections[0]!,
+          regionId,
+          label: 'Zone ' + regionId,
+          trackId: 7,
+          boundingBox: { x1: 0.25, x2: 0.5, y1: 0.25, y2: 0.75 },
+        })),
+      };
+      return <ScopedRealtimePreviewCanvas mode="zone" preview={{ ...fixture, frame }} />;
+    };
+    const position = (region: string) =>
+      mockCtx.fillText.mock.calls
+        .find(([label]) => String(label).includes('Zone ' + region))
+        ?.slice(1, 3);
+    const { rerender } = render(draw(0, ['A', 'B']));
+    const first = position('A'),
+      second = position('B');
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    expect(first).not.toEqual(second);
+    for (const ms of [0, 100, 200]) {
+      mockCtx.fillText.mockClear();
+      rerender(draw(ms, ms === 0 ? ['A', 'B'] : ms === 100 ? ['B', 'A'] : ['A']));
+      expect(position('A')).toEqual(first);
+      expect(position('B')).toEqual(ms === 200 ? undefined : second);
+    }
   });
 
   it('resets canvas dimensions per frame, draws synchronized image and person overlays, and strokes zone polygons only in zone mode', () => {
@@ -402,7 +558,7 @@ describe('ScopedRealtimePreviewCanvas software draw-call and accessible DOM boun
             ...d,
             boundingBox: {
               x1: 0.1 + idx * 0.03,
-              y1: 0.1,
+              y1: d.className === 'Mask' ? 0.23 : 0.1,
               x2: 0.2 + idx * 0.03,
               y2: 0.3,
               coordinateSpace: 'NORMALIZED_0_1' as const,
@@ -430,6 +586,10 @@ describe('ScopedRealtimePreviewCanvas software draw-call and accessible DOM boun
     expect(texts).toContain('Khẩu trang 79%');
     expect(texts).toContain('Dây đai toàn thân 66%');
     expect(texts).toContain('Móc dây an toàn 84%');
+    const equipmentTags = mockCtx.fillText.mock.calls.filter(
+      ([label]) => label === 'Dây đai toàn thân 66%' || label === 'Móc dây an toàn 84%',
+    );
+    expect(Math.abs(equipmentTags[0]![2] - equipmentTags[1]![2])).toBeGreaterThanOrEqual(14);
     expect(texts.some((t) => t.includes('Person'))).toBe(false);
     expect(texts.some((t) => t.includes('Hardhat'))).toBe(false);
     expect(texts.some((t) => t.includes('Safety Vest'))).toBe(false);
@@ -445,6 +605,30 @@ describe('ScopedRealtimePreviewCanvas software draw-call and accessible DOM boun
     expect(viSr.textContent).not.toContain('Person');
     expect(viSr.textContent).not.toContain('Hardhat');
     expect(viSr.textContent).not.toContain('NO-Mask');
+
+    const person = preview.frame.detections[0]!;
+    mockCtx.fillText.mockClear();
+    rerender(
+      <ScopedRealtimePreviewCanvas
+        preview={{
+          ...preview,
+          frame: {
+            ...preview.frame,
+            detections: [
+              {
+                ...person,
+                ppeStatus: { ...person.ppeStatus, GLOVES: 'MISSING' },
+              },
+            ],
+          },
+        }}
+        mode="ppe"
+        showModelObjects
+        modelObjectMode="supplemental-positive"
+      />,
+    );
+    expect(mockCtx.fillText.mock.calls.map(([label]) => label)).not.toContain('Găng tay 81%');
+    expect(viSr.textContent).not.toContain('Găng tay (81%)');
 
     // Explicit modelObjectMode="supplemental-positive" keeps allowlist even with empty filterClasses=[]
     mockCtx.fillText.mockClear();

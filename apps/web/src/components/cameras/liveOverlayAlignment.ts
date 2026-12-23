@@ -53,7 +53,25 @@ export type LiveOverlayAlignmentReason =
   | 'PREVIEW_AHEAD_OF_RAW'
   | 'STALE_TIME_ALIGNMENT';
 
-/** Keep the image and its frame together when a Zone revision invalidates the AI layer. */
+/** The transport retains exact evidence for longer than live playback can wait. */
+export function forLivePlayback(media: UseScopedCameraMediaResult): UseScopedCameraMediaResult {
+  const latest = media.frame;
+  const paired = media.matchedPresentation?.frame;
+  if (!paired || !latest) return media;
+  const lag = Date.parse(latest.capturedAt) - Date.parse(paired.capturedAt);
+  if (
+    paired.sessionId === latest.sessionId &&
+    paired.cameraExternalId === latest.cameraExternalId &&
+    paired.width === latest.width &&
+    paired.height === latest.height &&
+    lag >= 0 &&
+    lag <= DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+  )
+    return media;
+  return { ...media, matchedPresentation: null };
+}
+
+/** A late overlay must not interrupt healthy video from the same camera and session. */
 export function selectLivePixels(
   media: UseScopedCameraMediaResult,
   cameraExternalId: string,
@@ -61,7 +79,12 @@ export function selectLivePixels(
   showAligned: boolean,
 ) {
   if (alignment.status === 'ACCESS_RESTRICTED') return null;
-  if (alignment.status === 'STALE_GEOMETRY_REVISION') {
+  const latePair =
+    media.matchedPresentation &&
+    (alignment.status === 'STALE_TIME_ALIGNMENT' || alignment.status === 'PREVIEW_AHEAD_OF_RAW') &&
+    media.matchedPresentation.frame.sessionId === media.frame?.sessionId &&
+    media.matchedPresentation.frame.cameraExternalId === cameraExternalId;
+  if (alignment.status === 'STALE_GEOMETRY_REVISION' || latePair) {
     return media.status === 'LIVE' &&
       media.errorStatus === null &&
       media.frame?.cameraExternalId === cameraExternalId
@@ -204,6 +227,24 @@ export function zonePolygonsRevisionSignature(
     .map((polygon) => `${polygon.regionId.trim().toLowerCase()}:${polygon.geometryVersion}`)
     .sort()
     .join('|');
+}
+
+/** Earlier counts are useful only while the same camera view is still under analysis. */
+export function matchesTrackingContext(
+  tracked: CameraPresentationOverlay,
+  current: Pick<
+    AlignedLiveOverlayPayload,
+    'cameraExternalId' | 'sessionId' | 'zoneAnchor' | 'zonePolygons'
+  >,
+): boolean {
+  return (
+    tracked.overlayStage !== 'PRELIMINARY_OBJECT_PREVIEW' &&
+    tracked.cameraExternalId === current.cameraExternalId &&
+    tracked.sessionId === current.sessionId &&
+    tracked.zoneAnchor === current.zoneAnchor &&
+    zonePolygonsRevisionSignature(tracked.zonePolygons) ===
+      zonePolygonsRevisionSignature(current.zonePolygons)
+  );
 }
 
 function areZonePolygonsAuthoritative(
