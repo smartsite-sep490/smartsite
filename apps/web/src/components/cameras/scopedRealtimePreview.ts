@@ -1,3 +1,4 @@
+import type { CameraMediaImage } from './cameraMediaImage';
 import {
   parseCameraPreviewFrame,
   type CameraPreviewDetection,
@@ -193,8 +194,11 @@ export function formatModelObjectLabel(
   obj: Pick<CameraPreviewModelObjectDetection, 'classId' | 'className'>,
   locale: 'en' | 'vi',
   supplementalPositiveOnly = true,
+  confirmedMissing = false,
 ): string {
   if (!supplementalPositiveOnly) {
+    if (confirmedMissing && obj.classId === 2 && obj.className === 'NO-Hardhat')
+      return locale === 'vi' ? 'Thiếu mũ bảo hộ' : 'Missing hardhat';
     if (obj.classId === 6 && obj.className === 'NO-Gloves')
       return locale === 'vi' ? 'Tay trần' : 'Bare hand';
     if (obj.classId === 10 && obj.className === 'NO-Goggles')
@@ -219,11 +223,12 @@ type WearerState = 'PRESENT' | 'MISSING' | 'UNKNOWN';
 export type ScopedPreviewDetection = Omit<
   VideoTestDetection,
   'ppeStatus' | 'confirmedMissingItems'
-> & {
-  ppeStatus: Record<'HARD_HAT' | 'SAFETY_VEST', WearerState> &
-    Partial<Record<PpeItem, WearerState>>;
-  confirmedMissingItems?: readonly PpeItem[];
-};
+> &
+  Pick<CameraPreviewDetection, 'liveFace'> & {
+    ppeStatus: Record<'HARD_HAT' | 'SAFETY_VEST', WearerState> &
+      Partial<Record<PpeItem, WearerState>>;
+    confirmedMissingItems?: readonly PpeItem[];
+  };
 export type ScopedRealtimePreview = Omit<
   CameraPreviewFrame,
   'type' | 'previewVersion' | 'detections' | 'zoneDetections'
@@ -233,7 +238,7 @@ export type ScopedRealtimePreview = Omit<
 };
 export interface ScopedDecodedPreview {
   frame: ScopedRealtimePreview;
-  image: HTMLImageElement;
+  image: CameraMediaImage;
 }
 
 function toDisplayDetection(

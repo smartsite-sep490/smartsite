@@ -431,7 +431,7 @@ describe('RestrictedZoneView same-session managed token refresh and revocation b
       await Promise.resolve();
     });
     expect(ws2.sent.map((entry) => JSON.parse(entry))).toEqual([
-      { type: 'authenticate', accessToken: 'tok-2', metadataVersion: 2 },
+      { type: 'authenticate', accessToken: 'tok-2', metadataVersion: 2, liveFace: true },
     ]);
     await waitFor(() =>
       expect(

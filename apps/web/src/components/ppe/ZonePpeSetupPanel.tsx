@@ -28,10 +28,13 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
     section = 'all',
     initialCameraId,
     initialRegionId,
+    initialZoneId,
     onSelectCamera,
+    onSelectZone,
     onOpenApply,
     onClose,
     embedded = false,
+    catalogUnavailable = false,
     tourUserId = null,
   } = props;
 
@@ -49,11 +52,16 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
     isZonesSettledEmpty,
     zoneCode,
     zoneName,
+    policy,
+    setPolicy,
     selectedPpe,
     codeError,
     nameError,
     ppeError,
     serverError,
+    createdZoneId,
+    createdZoneFocusSeq,
+    dirty,
     successFeedback,
     isCreatingZone,
     saving,
@@ -123,14 +131,23 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
       {showZoneSection && (
         <ZonePpeCreateForm
           canManageZones={canManageZones}
+          disabled={isAuthRevoked}
           zoneCode={zoneCode}
           zoneName={zoneName}
+          policy={policy}
+          onPolicyChange={setPolicy}
           selectedPpe={selectedPpe}
           codeError={codeError}
           nameError={nameError}
           ppeError={ppeError}
           serverError={serverError}
           successFeedback={successFeedback}
+          onContinue={
+            props.onContinueToCamera && createdZoneId && !dirty && !saving && !isAuthRevoked
+              ? () => props.onContinueToCamera?.(createdZoneId)
+              : undefined
+          }
+          continueFocusKey={createdZoneFocusSeq}
           isCreatingZone={isCreatingZone}
           saving={saving}
           zoneCodeInputRef={zoneCodeInputRef}
@@ -180,6 +197,7 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
           {scopedZones.length > 0 ? (
             <ZonePpeCameraRegionPanel
               embedded={section === 'regions'}
+              catalogUnavailable={catalogUnavailable}
               onSelectCamera={onSelectCamera}
               onDraftStateChange={setRegionDraft}
               onUnauthorized={props.onUnauthorized}
@@ -191,6 +209,8 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
               siteId={siteId}
               initialCameraId={initialCameraId}
               initialRegionId={initialRegionId}
+              initialZoneId={initialZoneId}
+              onSelectZone={onSelectZone}
               onOpenApply={onOpenApply}
               zones={scopedZones}
               tourUserId={tourUserId}
@@ -203,12 +223,26 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
               <span className="text-xs text-slate-500">
                 {t(
                   section === 'regions'
-                    ? 'zoneSetup.regionLink.emptyTaskHint'
+                    ? canManageZones
+                      ? 'zoneSetup.regionLink.emptyTaskHint'
+                      : 'zoneSetup.regionLink.needsManager'
                     : canManageZones
                       ? 'zoneSetup.regionLink.emptyHint'
                       : 'zoneSetup.regionLink.emptyReadOnlyHint',
                 )}
               </span>
+              {section === 'regions' &&
+                canManageZones &&
+                !catalogUnavailable &&
+                props.onOpenZones && (
+                  <button
+                    type="button"
+                    onClick={props.onOpenZones}
+                    className="mx-auto mt-3 block min-h-11 rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2"
+                  >
+                    {t('zoneSetup.regionLink.firstZone')}
+                  </button>
+                )}
             </div>
           ) : null}
         </div>

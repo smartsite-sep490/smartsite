@@ -576,7 +576,9 @@ function RestrictedZoneViewInner({
       'regions',
       sessionScope,
     ],
-    queryFn: () => client.listRegions(apiToken, selectedSiteId, selectedCameraId, { limit: 100 }),
+    queryFn: ({ signal }) =>
+      client.listRegions(apiToken, selectedSiteId, selectedCameraId, { limit: 100 }, { signal }),
+    retry: false,
     enabled:
       !!canRead &&
       apiToken.trim().length > 0 &&
@@ -584,15 +586,11 @@ function RestrictedZoneViewInner({
       selectedCameraId.length > 0,
   });
 
-  const activeRegions = useMemo(
-    () => regions.data?.items.filter((r) => r.isActive) ?? [],
-    [regions.data?.items],
-  );
-
-  const selectableRegions = useMemo(
-    () => (activeRegions.length > 0 ? activeRegions : (regions.data?.items ?? [])),
-    [activeRegions, regions.data?.items],
-  );
+  const regionItems = regions.isSuccess ? regions.data.items : undefined;
+  const selectableRegions = useMemo(() => {
+    const active = regionItems?.filter((region) => region.isActive);
+    return active?.length ? active : (regionItems ?? []);
+  }, [regionItems]);
 
   const selectedRegionId = selectableRegions.some((r) => r.id === requestedRegionId)
     ? requestedRegionId
@@ -619,6 +617,12 @@ function RestrictedZoneViewInner({
       typeof client.listZones === 'function',
     retry: false,
   });
+
+  const lookupFailed = regions.isError || siteZones.isError;
+  const retryFailedLookups = () => {
+    if (regions.isError) void regions.refetch({ cancelRefetch: false });
+    if (siteZones.isError) void siteZones.refetch({ cancelRefetch: false });
+  };
 
   const zonesById = useMemo(
     () => buildZoneLookupMap(siteZones.isSuccess ? siteZones.data.items : undefined),
@@ -1337,6 +1341,25 @@ function RestrictedZoneViewInner({
                     data-testid="zone-monitor-selected-region-context"
                     className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-sm"
                   >
+                    {lookupFailed && selectedCamera && (
+                      <div role="alert" className="flex flex-wrap items-center gap-2">
+                        {regions.isError && <span>{tSafety('zoneMonitor.region.loadFailed')}</span>}
+                        {siteZones.isError && (
+                          <span>{tSafety('zoneMonitor.siteZones.loadFailed')}</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={retryFailedLookups}
+                          disabled={
+                            (regions.isError && regions.isFetching) ||
+                            (siteZones.isError && siteZones.isFetching)
+                          }
+                          className="min-h-11 rounded-lg border border-current px-3 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2"
+                        >
+                          {tr('common.retry')}
+                        </button>
+                      </div>
+                    )}
                     {selectedRegionPresentation ? (
                       <>
                         <span
@@ -1376,7 +1399,7 @@ function RestrictedZoneViewInner({
                             : ''}
                         </span>
                       </>
-                    ) : !regions.isPending && selectedCamera ? (
+                    ) : regions.isSuccess && !lookupFailed && selectedCamera ? (
                       <span
                         className={`text-xs font-medium ${
                           isZoneFullscreen ? 'text-slate-300' : 'text-slate-600'

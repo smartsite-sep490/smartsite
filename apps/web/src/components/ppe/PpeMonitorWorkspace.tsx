@@ -394,10 +394,12 @@ function CameraScope({
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const trMonitor = useMonitorReadabilityTranslate();
   const siteScopeKey = `${scope}:${site.id}`;
+  // A direct camera link must not mount or poll other tiles. In-grid selections keep their layout.
+  const initialLayout: LayoutPreference = linkedCameraId ? 'focus' : 'auto';
   const [scopeState, setScopeState] = useState(() => ({
     siteScopeKey,
     chosen: linkedCameraId,
-    layoutPreference: 'auto' as LayoutPreference,
+    layoutPreference: initialLayout as LayoutPreference,
     fullscreenError: false,
     evidenceCameraId: null as string | null,
     focusRawMode: false,
@@ -407,7 +409,7 @@ function CameraScope({
     setScopeState({
       siteScopeKey,
       chosen: linkedCameraId,
-      layoutPreference: 'auto',
+      layoutPreference: initialLayout,
       fullscreenError: false,
       evidenceCameraId: null,
       focusRawMode: false,
@@ -420,7 +422,7 @@ function CameraScope({
       : {
           siteScopeKey,
           chosen: linkedCameraId,
-          layoutPreference: 'auto' as LayoutPreference,
+          layoutPreference: initialLayout as LayoutPreference,
           fullscreenError: false,
           evidenceCameraId: null,
           focusRawMode: false,
@@ -442,7 +444,7 @@ function CameraScope({
             : {
                 siteScopeKey,
                 chosen: linkedCameraId,
-                layoutPreference: 'auto',
+                layoutPreference: initialLayout,
                 fullscreenError: false,
                 evidenceCameraId: null,
                 focusRawMode: false,
@@ -451,7 +453,7 @@ function CameraScope({
         ),
       );
     },
-    [siteScopeKey, linkedCameraId],
+    [siteScopeKey, linkedCameraId, initialLayout],
   );
 
   const setCamera = useCallback(
@@ -466,6 +468,7 @@ function CameraScope({
       setScopeState((prev) => ({
         ...prev,
         chosen: linkedCameraId,
+        layoutPreference: initialLayout,
         focusRawMode: false,
       }));
     }

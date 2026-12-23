@@ -62,7 +62,7 @@ export function PpeInboxBellPreview({
       </div>
       {query.isPending && (
         <p role="status" className="px-4 pb-3 text-sm text-slate-600">
-          {t('episodes.loading')}
+          {t(query.isPaused ? 'common.offline' : 'episodes.loading')}
         </p>
       )}
       {query.isError && (
@@ -94,6 +94,18 @@ export function PpeInboxBellPreview({
               const laterDenials = denials.filter((zone) => zone.laterFrame).length;
               const deniedCount = denials.length - laterDenials;
               const pendingZoneCount = allZones.filter((zone) => zone.status === 'PENDING').length;
+              const unavailable = allZones.filter((zone) => zone.status === 'UNAVAILABLE');
+              const unknownEntry = unavailable.some(
+                (zone) => zone.reasonCode === 'IDENTITY_UNAVAILABLE',
+              );
+              const profileUnavailable = unavailable.some(
+                (zone) => zone.reasonCode === 'PROFILE_REVOKED',
+              );
+              const accessUnavailable = unavailable.some(
+                (zone) =>
+                  zone.reasonCode !== 'IDENTITY_UNAVAILABLE' &&
+                  zone.reasonCode !== 'PROFILE_REVOKED',
+              );
               const safeSiteId = sanitizeSafetyQueryId(siteId);
               const safeCameraId = sanitizeSafetyUuid(cameraId)?.toLowerCase();
               const safeFrameKey = sanitizeSafetyFrameKey(frameKey);
@@ -106,6 +118,7 @@ export function PpeInboxBellPreview({
                   <Link
                     to={`/incidents?${itemParams}`}
                     onClick={onNavigate}
+                    state={{ fromSafetyBell: true }}
                     data-testid="notification-bell-ppe-frame"
                     className={`group flex min-h-11 items-start gap-2.5 border-l-[3px] px-4 py-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-teal-800 ${
                       unread
@@ -122,9 +135,9 @@ export function PpeInboxBellPreview({
                     />
 
                     <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-start justify-between gap-2">
                         <span
-                          className={`truncate text-sm leading-snug ${
+                          className={`min-w-0 [overflow-wrap:anywhere] text-sm leading-snug ${
                             unread ? 'font-semibold text-slate-950' : 'font-medium text-slate-800'
                           }`}
                         >
@@ -138,7 +151,9 @@ export function PpeInboxBellPreview({
                         </time>
                       </div>
 
-                      <span className="block truncate text-xs text-slate-600">{siteName}</span>
+                      <span className="block [overflow-wrap:anywhere] text-xs text-slate-600">
+                        {siteName}
+                      </span>
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-sm">
                         <span className="font-medium text-slate-900 tabular-nums">
@@ -164,6 +179,22 @@ export function PpeInboxBellPreview({
                             </span>
                           </span>
                         )}
+                        {unknownEntry && (
+                          <span className="inline-flex items-center gap-1 font-semibold text-amber-900">
+                            <IconAlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+                            {t('episodes.frameUnknownEntry')}
+                          </span>
+                        )}
+                        {profileUnavailable && (
+                          <span className="font-medium text-amber-900">
+                            {t('episodes.frameProfileUnavailable')}
+                          </span>
+                        )}
+                        {accessUnavailable && (
+                          <span className="font-medium text-amber-900">
+                            {t('episodes.frameAccessUnavailable')}
+                          </span>
+                        )}
                         {pendingZoneCount > 0 && (
                           <span
                             data-testid="bell-frame-zone-pending"
@@ -179,6 +210,7 @@ export function PpeInboxBellPreview({
                       <FrameCachedFaceSuggestionsSummary
                         cases={cases}
                         siteId={siteId}
+                        hideUnverifiedNames
                         testId="bell-frame-face-suggestions"
                       />
                     </div>

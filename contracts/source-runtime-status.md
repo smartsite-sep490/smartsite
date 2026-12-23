@@ -34,12 +34,25 @@ and SOURCE_GAP preparation omit this new field and retain their behavior.
 
 Wrong pins conflict, malformed input is rejected, cross-scope lookup is denied,
 and timeout/unavailable is not permission to replace a reader. Backend recovery
-is default-off, request-driven, bounded and uses existing generation authority.
-Failed startup can have a NULL observation route; only the new guarded physical
-EXITED path may renew this exact assigned owner. Explicit LEGACY routes remain
+is default-off, optionally scheduled, bounded and uses existing generation authority.
+Failed startup can have a NULL observation route; the guarded physical EXITED path may recover this exact assigned owner. Explicit LEGACY routes remain
 ineligible and existing SOURCE_GAP NULL-route rules are unchanged.
 
 An uncertain automatic prepare/commit remains manual reconciliation in this
 release. Its consumed generation/command is never replaced merely because a
 viewer retries. No whole-flow or universal-OOM-recovery claim follows from this
 protocol or its deterministic tests.
+
+### Running lease rotation
+
+See the schema and example named `source-lease-renewal-prepare.json`. On the
+same authenticated prepare-resume endpoint only the pair
+`expectedRuntimeState: "RUNNING"`, `purpose: "LEASE_RENEWAL"` authorizes a
+scheduled handoff. The Backend checks Site, source revision, current generation,
+session and configuration again before prepare. The host checks live ownership,
+unexpired credentials and local memory admission under the activation lock.
+An unknown or stopped owner must never be adopted. Preserve the existing
+configuration or explicit capture-only mode. No in-place extension or grant
+from the host is permitted. Standard prepare, issue and commit semantics apply.
+Older strict hosts reject this additive request before stopping the reader.
+Enable scheduled rotation only after paired support has been verified.

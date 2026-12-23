@@ -10,6 +10,43 @@ copying the exact manifest and source bytes into `/app/reviewed-manifest.json` a
 `/app/reviewed-source`. A missing, changed, synthetic or incomplete artifact fails
 the build. The runtime's checks stay enabled.
 
+## M1 physical camera viewer sharing proposal
+
+Source 8b89b233a147e8d1110ce601930802b3a5bd3e5b changes two Camera files and
+adds the scoped live feed helper. The corresponding three runtime pins are
+included. No authority writers, migrations or source registry changes.
+Linux reproduction and human operational release approval are required before
+merge and the paired MF06 transition. Keep the previous manifest and revision
+together. See [camera capacity](../../docs/camera-source-setup.md).
+
+## M6 live Face viewer proposal
+
+Candidate source `92eddf9b14d07291b13ca1ab65838b3fc1b2a6af` adds two Camera
+helpers. Nine existing source pins and five loaded Backend pins change. The
+Camera module registration row binds the full module bytes. It only wires
+read-only live suggestions for scoped viewers. Enrollment uses the new version
+for the opted-in MF05 receipt and keeps MF06 on its existing version.
+No permission, identity confirmation, incident writer or schema is added.
+
+Local packaging verified 443 source and 307 runtime entries. Linux reproduction,
+independent review and operational epoch approval remain pending. Preserve the
+previous revision and paired manifest. Do not switch traffic independently of
+the approved MF06 transition. See [live display](../../docs/live-face-overlay.md).
+
+## M6 PPE Face inbox proposal (PR #529)
+
+Integrated source `fdd858b9c7dff29f4dba7497b4a3c55a6c53d697` retains the camera
+inventory from #526 and #528 on `27fff460`. The original PPE Face delta from
+`72b9e7a543d94459f21c6c38ede3ef5112721044` limits automatic PPE names to
+the original subject and labels them as suggestions. The five source inventory
+changes include the generated contract JS. Three Backend runtime files change.
+The body of `SafetyEpisodeInboxService.read` matches main byte for byte. No new
+authority writer, schema, permission or manual resolution is introduced.
+
+Windows packaging passed locally. Linux reproduction, independent human review
+and epoch activation are pending. Keep the previous paired image and manifest
+for rollback. Do not activate this candidate without the canonical transition.
+
 ## Enrollment URL and MF06 identity configuration replacement proposal
 
 PR #486 proposes immutable source

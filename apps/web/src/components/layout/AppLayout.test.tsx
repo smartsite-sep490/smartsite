@@ -337,3 +337,65 @@ it('shows Safety operation submenus with a selected route instead of duplicate t
   expect(nav.getByRole('link', { name: 'Checklists' })).toBeTruthy();
   expect(nav.queryByRole('link', { name: 'Safety tasks' })).toBeNull();
 });
+
+it('renders meaningful icons instead of stray initials in collapsed Safety submenus while preserving aria-label, title, focus, and navigation (EN/VI)', async () => {
+  roles = ['SAFETY_OFFICER'];
+  const user = userEvent.setup();
+  const { rerender } = render(
+    <MemoryRouter initialEntries={['/camera-setup?siteId=synthetic-site']}>
+      <AppLayout>
+        <Routes>
+          <Route path="/camera-setup" element={<h1>Camera setup view</h1>} />
+          <Route path="/incidents" element={<h1>Incidents destination</h1>} />
+        </Routes>
+      </AppLayout>
+    </MemoryRouter>,
+  );
+
+  // Collapse sidebar explicitly to verify collapsed presentation
+  await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+
+  const nav = within(screen.getByRole('navigation', { name: 'Main navigation' }));
+  for (const [label, tab, forbiddenInitials] of [
+    ['Alerts', 'alerts', 'A'],
+    ['Incidents', 'incidents', 'I'],
+    ['Checklists', 'checklists', 'C'],
+  ] as const) {
+    const link = nav.getByRole('link', { name: label });
+    expect(link.getAttribute('title')).toBe(label);
+    expect(link.getAttribute('aria-label')).toBe(label);
+    expect(link.getAttribute('href')).toBe(`/incidents?siteId=synthetic-site&tab=${tab}`);
+    expect(link.querySelector('svg')).not.toBeNull();
+    // Collapsed indicator must be an icon, never raw stray initials like "I" or "C"
+    const collapsedIndicator = link.querySelector('[aria-hidden="true"]');
+    expect(collapsedIndicator?.textContent?.trim() ?? '').toBe('');
+    expect(collapsedIndicator?.textContent).not.toContain(forbiddenInitials);
+  }
+
+  // Verify Vietnamese locale renders icons with localized aria-label/title and no "SC"/"PK" initials
+  await i18n.changeLanguage('vi');
+  rerender(
+    <MemoryRouter initialEntries={['/camera-setup?siteId=synthetic-site']}>
+      <AppLayout>
+        <Routes>
+          <Route path="/camera-setup" element={<h1>Camera setup view</h1>} />
+          <Route path="/incidents" element={<h1>Incidents destination</h1>} />
+        </Routes>
+      </AppLayout>
+    </MemoryRouter>,
+  );
+  const viIncidents = nav.getByRole('link', { name: i18n.t('labels.INCIDENTS') });
+  const viChecklists = nav.getByRole('link', { name: i18n.t('labels.CHECKLISTS') });
+  expect(viIncidents.getAttribute('title')).toBe(i18n.t('labels.INCIDENTS'));
+  expect(viChecklists.getAttribute('title')).toBe(i18n.t('labels.CHECKLISTS'));
+  expect(viIncidents.querySelector('[aria-hidden="true"]')?.textContent?.trim() ?? '').toBe('');
+  expect(viChecklists.querySelector('[aria-hidden="true"]')?.textContent?.trim() ?? '').toBe('');
+  expect(viIncidents.querySelector('svg')).not.toBeNull();
+  expect(viChecklists.querySelector('svg')).not.toBeNull();
+
+  // Keyboard focus and navigation remain intact
+  viIncidents.focus();
+  expect(document.activeElement).toBe(viIncidents);
+  await user.click(viIncidents);
+  expect(await screen.findByRole('heading', { name: 'Incidents destination' })).toBeTruthy();
+});

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { within, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -157,7 +158,9 @@ async function setupManager(linkRepresentative = false) {
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={cache}>
-      <SiteSetupView apiUrl="https://api.example.test" />
+      <MemoryRouter>
+        <SiteSetupView apiUrl="https://api.example.test" />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   await screen.findByRole('button', { name: 'Create Representative' });

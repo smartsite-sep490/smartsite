@@ -5,6 +5,23 @@ import {
   type ManagementSession,
 } from '@smartsite/api-client';
 
+const REFRESH_TIMEOUT_MS = 15_000;
+const DEFAULT_COOLDOWN_SECONDS = 60;
+// Reserve both requests, the server backoff and time to prepare the replacement socket.
+const VIEWER_RENEWAL_LEAD_MS = 2 * REFRESH_TIMEOUT_MS + DEFAULT_COOLDOWN_SECONDS * 1000 + 2_000;
+
+export class RefreshCooldown extends ApiError {
+  constructor(readonly retryAt: number) {
+    super(
+      'http',
+      'Session refresh temporarily limited.',
+      429,
+      undefined,
+      Math.max(1, Math.ceil((retryAt - Date.now()) / 1000)),
+    );
+  }
+}
+
 type Snapshot = {
   token: string | null;
   response: LoginResponse | null;
@@ -28,6 +45,7 @@ export class WebSession {
   private locallySignedOut = false;
   private listeners = new Set<() => void>();
   private controller = new AbortController();
+  private refreshAfter = 0;
   private pendingRefresh?: Promise<LoginResponse>;
   private channel?: BroadcastChannel;
   private readonly name: string;
@@ -86,6 +104,7 @@ export class WebSession {
     return operation();
   }
   clear(expired: boolean) {
+    this.viewers.clear();
     this.controller.abort();
     this.controller = new AbortController();
     this.pendingRefresh = undefined;
@@ -163,20 +182,54 @@ export class WebSession {
       throw error;
     }
   }
+  private async rotateCookie() {
+    const key = this.name + ':refresh-after';
+    const now = Date.now();
+    try {
+      const stored = Number(localStorage.getItem(key));
+      if (Number.isSafeInteger(stored) && stored > now && stored - now <= 86_400_000)
+        this.refreshAfter = Math.max(stored, this.refreshAfter);
+    } catch {
+      /* Use the in-memory deadline when storage is unavailable. */
+    }
+    if (this.refreshAfter > now) throw new RefreshCooldown(this.refreshAfter);
+    try {
+      return await this.client.refresh('WEB', undefined, { timeoutMs: REFRESH_TIMEOUT_MS });
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 429) throw error;
+      const seconds = error.retryAfterSeconds ?? DEFAULT_COOLDOWN_SECONDS;
+      this.refreshAfter = Date.now() + seconds * 1000;
+      try {
+        localStorage.setItem(key, String(this.refreshAfter));
+      } catch {
+        /* In-memory only. */
+      }
+      throw new RefreshCooldown(this.refreshAfter);
+    }
+  }
+
   private refresh(): Promise<LoginResponse> {
+    return this.refreshSession(false);
+  }
+
+  private refreshSession(proactive: boolean): Promise<LoginResponse> {
     if (this.pendingRefresh) return this.pendingRefresh;
     const epoch = this.snapshot.epoch;
     const pending = this.lock(async () => {
       this.assertEpoch(epoch);
       // Cookie rotation must finish under the lock before a queued logout uses the cookie.
-      const response = await this.client.refresh('WEB', undefined, {
-        timeoutMs: 15_000,
-      });
+      const response = await this.rotateCookie();
       this.assertEpoch(epoch);
       if (this.signedOut()) throw cancelled();
       if (this.snapshot.response && response.user.id !== this.snapshot.response.user.id) {
         this.clear(false);
         throw cancelled();
+      }
+      if (proactive && this.snapshot.response) {
+        const old = this.snapshot.response;
+        await this.prepareViewers(old, response);
+        this.assertEpoch(epoch);
+        if (this.signedOut() || this.snapshot.response !== old) throw cancelled();
       }
       this.accept(response);
       return response;
@@ -192,6 +245,86 @@ export class WebSession {
     );
     return pending;
   }
+
+  private viewers = new Set<(next: string, client: SmartSiteManagementClient) => Promise<void>>();
+
+  // Schedule only while a live viewer exists. Multiple cameras share the same refresh lock.
+  watchViewer(
+    token: string,
+    prepare: (next: string, client: SmartSiteManagementClient) => Promise<void>,
+  ) {
+    const { response, epoch } = this.snapshot;
+    const remaining = Date.parse(response?.accessTokenExpiresAt ?? '') - Date.now();
+    if (
+      !response ||
+      response.accessToken !== token ||
+      !Number.isFinite(remaining) ||
+      remaining < 1500
+    )
+      return () => {};
+    if (!response.user.isActive || response.user.mustChangePassword) return () => {};
+    this.viewers.add(prepare);
+    const expires = Date.parse(response.accessTokenExpiresAt);
+    const renew = (canRetry: boolean) => {
+      if (
+        this.snapshot.epoch !== epoch ||
+        this.snapshot.token !== token ||
+        !this.viewers.has(prepare) ||
+        Date.now() >= expires
+      )
+        return;
+      void this.refreshSession(true).catch((error: unknown) => {
+        if (this.snapshot.epoch !== epoch || this.snapshot.token !== token) return;
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          this.adapter(epoch).onUnauthorized(token);
+          return;
+        }
+        // One retry within the original credential's lifetime. The refresh lock
+        // rechecks the shared deadline in case another tab extended it.
+        if (canRetry && error instanceof RefreshCooldown && this.viewers.has(prepare)) {
+          const delay = Math.max(0, error.retryAt - Date.now()) + 250;
+          if (Date.now() + delay + 1500 < expires) timer = setTimeout(() => renew(false), delay);
+        }
+      });
+    };
+    let timer = setTimeout(
+      () => renew(true),
+      Math.max(remaining - VIEWER_RENEWAL_LEAD_MS, remaining * 0.5),
+    );
+    return () => {
+      clearTimeout(timer);
+      this.viewers.delete(prepare);
+    };
+  }
+
+  private async prepareViewers(old: LoginResponse, next: LoginResponse) {
+    // Never delay revocation, an account change or the expiry of the original credential.
+    // Allow a slow authenticated first frame on proactive rotation only. Keep the
+    // old pixel TTL unchanged and release the cookie lock within one second.
+    const budget = Math.min(1000, Date.parse(old.accessTokenExpiresAt) - Date.now() - 100);
+    if (
+      !(budget > 0) ||
+      !next.user.isActive ||
+      next.user.mustChangePassword ||
+      JSON.stringify(old.user) !== JSON.stringify(next.user) ||
+      !this.viewers.size
+    )
+      return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled(
+          Array.from(this.viewers, async (prepare) => prepare(next.accessToken, this.client)),
+        ),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, budget);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   adapter(epoch = this.snapshot.epoch): ManagementSession {
     return {
       signal: this.controller.signal,

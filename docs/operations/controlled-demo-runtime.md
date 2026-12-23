@@ -69,6 +69,38 @@ Use the credential-safe source probe and controller health output for that profi
 only the PIDs recorded by this controller, then runs Compose `down` without `-v`, so the local
 PostgreSQL volume and evidence remain intact.
 
+## Before a local MF05/MF06 demo
+
+Use the same config and expected profile as the controller. This command reads local controller state and probes loopback endpoints only. It does not start, stop, rebuild or switch the selected source.
+
+```powershell
+pnpm demo:runtime -- preflight --source tapo --config D:\SmartSiteData\runtime\control.json
+```
+
+Use `mp4` for a recorded rehearsal or `laptop` for the webcam. A nonzero exit blocks the infrastructure check. Check the named blockers with `status` before restarting anything.
+
+| Blocker                           | Check                                                                                     |
+| --------------------------------- | ----------------------------------------------------------------------------------------- |
+| `controller`, `source`            | Confirm the running instance matches this worktree, configured URLs and selected profile. |
+| `aiApiProcess`, `aiSourceProcess` | Verify the recorded processes still match. Replay may have reached EOF.                   |
+| `backend`, `web`, `aiApi`         | Inspect local readiness. Redirects and non-loopback endpoints fail this check.            |
+
+The controller compares the launch configuration with the selected source manifest, camera configuration, model spec and local paths. A missing, changed or unreadable input, or state saved before fingerprint support, blocks preflight. Restore the original files or stop and start the local controller when it is safe to interrupt the demo. The fingerprint covers JSON inputs and paths, including the backend credential path and the camera credential path for Tapo. It excludes credential contents, model weights and media bytes. Stop and start the demo after rotating credentials in place. A different repository or endpoint also requires a fresh start.
+
+Both the demo configuration and the selected manifest must specify matching nonblank strings for `cameraId`, `cameraExternalId` and `ppeRegionId` before startup or preflight. Missing values on both sides cannot identify a camera.
+
+A successful HTTP code alone does not pass. The check expects the SmartSite Web shell, Backend readiness with the database up, and AI API readiness. It rejects response bodies larger than 64 KiB. The AI API can be ready while inference is unavailable. The check probes all three endpoints in parallel, then verifies distinct API and source processes. If the controller state changes during probing, wait for the restart to finish and rerun preflight.
+
+Exit zero verifies infrastructure only. Before showing a live feed, record the revision, source, Site and time window and check the following with local test accounts.
+
+1. Manager and Safety see the same camera with advancing frame times. Check both during a worker renewal. A frozen last frame fails.
+2. With AI temporarily unavailable, video should advance without stale boxes. After recovery confirm overlays match the person and frame.
+3. Switch tabs after a failed save. Resume the draft, retry and verify the applied configuration version. Preserve a pending state until the worker confirms.
+4. In a test region, check that deny-all alerts Safety without Face. In a permission region, an unknown entrant alerts without a name. Authorized entry must still allow a missing-PPE alert.
+5. Verify that a different Site cannot see the event. Stop the demo with the original config and check that the tracked processes have exited.
+
+Record an unavailable or untested step explicitly. A replay does not establish live camera continuity.
+
 ## Limitations
 
 PPE and Zone load camera previews through the Backend. Configure a scoped preview for the selected

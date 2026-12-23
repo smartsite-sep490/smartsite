@@ -6,6 +6,7 @@ export type { SafetyFacePurpose } from '@smartsite/contracts';
 export const ENROLLMENT_CONSENT_VERSION_V2 = 'v2.0-2026' as const;
 export const SAFETY_FACE_CONSENT_VERSION_V1 = 'safety-face-ppe-zone-v1' as const;
 export const SAFETY_FACE_CONSENT_VERSION_V2 = 'safety-face-ppe-zone-v2' as const;
+export const SAFETY_FACE_LIVE_CONSENT_VERSION = 'mf05-live-v1' as const;
 export const MF06_ZONE_AUTHORIZATION_CONSENT_VERSION = SAFETY_FACE_CONSENT_VERSION_V2;
 
 export function expectedSafetyFaceConsentVersion(enrollmentConsentVersion: string): string {

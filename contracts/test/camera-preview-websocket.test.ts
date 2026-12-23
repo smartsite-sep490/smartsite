@@ -11,7 +11,13 @@ test('preview WebSocket accepts only bounded explicit authentication versions', 
     assert.deepEqual(parseCameraPreviewWebSocketAuthentication(JSON.stringify(value)), value);
   }
   const base = { type: 'authenticate', accessToken: 'token', metadataVersion: 1 };
+  const live = { ...base, metadataVersion: 2, liveFace: true };
+  assert.deepEqual(parseCameraPreviewWebSocketAuthentication(JSON.stringify(live)), live);
   for (const value of [
+    { ...base, liveFace: true },
+    { ...live, liveFace: false },
+    { ...live, liveFace: 'true' },
+    { ...live, extra: true },
     null,
     [],
     true,

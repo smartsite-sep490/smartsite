@@ -493,6 +493,10 @@ describe('ObservationIdentityReviewPanel Real DOM Interactions', () => {
       name: /Thu hồi xác minh/i,
     }) as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(false);
+    const bell = ['notification-bell-ppe-inbox', 'current', 0];
+    const inbox = ['frame-ppe-inbox', 'session-1'];
+    const other = ['frame-ppe-inbox', 'session-2'];
+    for (const key of [bell, inbox, other]) queryClient.setQueryData(key, {});
     await user.click(submitBtn);
 
     await waitFor(() => {
@@ -510,6 +514,9 @@ describe('ObservationIdentityReviewPanel Real DOM Interactions', () => {
     expect(passedCommand).not.toHaveProperty('workerId');
     expect(passedCommand).not.toHaveProperty('evidenceIndex');
     expect(passedCommand).not.toHaveProperty('expectedEvidenceSha256');
+    await waitFor(() => expect(queryClient.getQueryState(bell)?.isInvalidated).toBe(true));
+    expect(queryClient.getQueryState(inbox)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(other)?.isInvalidated).toBe(false);
   });
 
   it('409 conflict refresh generates fresh commandId, whereas exact network retry reuses same commandId', async () => {

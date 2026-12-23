@@ -2,7 +2,7 @@ import { uiLocale } from '../../i18n';
 import { translate as tr } from '../../i18n';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { useTranslation } from 'react-i18next';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import '../../i18n';
 import './notification-center-catalog';
 import * as Popover from '@radix-ui/react-popover';
@@ -54,21 +54,44 @@ function formatNotificationTime(isoString: string): string {
   }
 }
 
-export function NotificationBell({
-  apiUrl,
-  userId,
-  enabled = true,
-  assignedWork = false,
-  showApprovalToast = false,
-  ppeInboxSiteIds = [],
-}: {
+type BellProps = {
   apiUrl: string;
   userId: string;
   enabled?: boolean;
   assignedWork?: boolean;
   showApprovalToast?: boolean;
   ppeInboxSiteIds?: readonly string[];
-}) {
+};
+
+export function NotificationBell(props: BellProps) {
+  const { accessToken } = useAuth();
+  const sites = [...new Set(props.ppeInboxSiteIds?.map((id) => id.toLowerCase()))].sort();
+  const scope = JSON.stringify([
+    props.apiUrl,
+    props.userId,
+    props.enabled ?? true,
+    props.assignedWork ?? false,
+    props.showApprovalToast ?? false,
+    sites,
+  ]);
+  // Reset open dialogs, pending actions and cached pages together. Credentials
+  // must never be serialized into a React key or a query key.
+  const session = useMemo(
+    () => ({ accessToken, scope, id: crypto.randomUUID() }),
+    [accessToken, scope],
+  );
+  return <ScopedBell key={session.id} {...props} sessionId={session.id} />;
+}
+
+function ScopedBell({
+  sessionId,
+  apiUrl,
+  userId,
+  enabled = true,
+  assignedWork = false,
+  showApprovalToast = false,
+  ppeInboxSiteIds = [],
+}: BellProps & { sessionId: string }) {
   useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
 
@@ -77,6 +100,7 @@ export function NotificationBell({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [identityRevision, setIdentityRevision] = useState(0);
   const [readStatus, setReadStatus] = useState<'ALL' | 'UNREAD'>('ALL');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [targetSingleDelete, setTargetSingleDelete] = useState<UserNotificationResponse | null>(
@@ -99,8 +123,9 @@ export function NotificationBell({
     userId,
     siteIds: ppeInboxSiteIds,
     enabled: showPpeInbox,
+    identityRevision,
   });
-  const key = ['notifications', apiUrl, userId];
+  const key = ['notifications', apiUrl, userId, sessionId];
 
   // Active tab: 'camera' (Camera & PPE Alerts) or 'system' (Schedule & System)
   const defaultTab = showPpeInbox ? 'camera' : 'system';
@@ -174,21 +199,27 @@ export function NotificationBell({
 
   useEffect(
     () => () => {
-      void queryClient.cancelQueries({ queryKey: ['notifications', apiUrl, userId] });
-      queryClient.removeQueries({ queryKey: ['notifications', apiUrl, userId] });
+      void queryClient.cancelQueries({ queryKey: ['notifications', apiUrl, userId, sessionId] });
+      queryClient.removeQueries({ queryKey: ['notifications', apiUrl, userId, sessionId] });
     },
-    [apiUrl, userId, queryClient, hasSession],
+    [apiUrl, userId, queryClient, sessionId],
   );
 
   const markRead = useMutation({
     mutationFn: (notification: UserNotificationResponse) =>
       client.readNotification(accessToken!, notification.id),
-    onSuccess: (_result, notification) => {
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: key });
-      setOpen(false);
-      navigate(notificationHref(notification, assignedWork));
     },
   });
+  // Per-call callbacks are detached when this session unmounts.
+  const openNotification = (item: UserNotificationResponse) =>
+    markRead.mutate(item, {
+      onSuccess: () => {
+        setOpen(false);
+        navigate(notificationHref(item, assignedWork));
+      },
+    });
 
   const markAll = useMutation({
     mutationFn: () => client.readAllNotifications(accessToken!),
@@ -217,10 +248,13 @@ export function NotificationBell({
 
   const unavailable = query.isError || !enabled;
   const legacyCount = unavailable ? undefined : data?.unreadCount;
+  const frameCount = !showPpeInbox
+    ? 0
+    : ppeFrames.isSuccess
+      ? ppeFrames.data.unreadCount
+      : undefined;
   const count =
-    legacyCount === undefined || (showPpeInbox && !ppeFrames.isSuccess)
-      ? undefined
-      : legacyCount + (showPpeInbox ? (ppeFrames.data?.unreadCount ?? 0) : 0);
+    legacyCount === undefined || frameCount === undefined ? undefined : legacyCount + frameCount;
   const actionError = markRead.isError || markAll.isError;
   const actionPending =
     markRead.isPending || markAll.isPending || deleteRead.isPending || deleteSingle.isPending;
@@ -232,6 +266,20 @@ export function NotificationBell({
     <Popover.Root
       open={open}
       onOpenChange={(value) => {
+        // A confirmed worker can be deactivated between polls. Switch cache
+        // entries before painting the panel instead of showing a stale name.
+        if (
+          value &&
+          showPpeInbox &&
+          ppeFrames.data?.items.some((frame) =>
+            frame.cases.some((entry) => entry.confirmedIdentity || entry.ppeFaceSource),
+          )
+        ) {
+          setIdentityRevision((revision) => revision + 1);
+        } else if (value && showPpeInbox && ppeFrames.isSuccess) {
+          // Another Safety session may have verified a previously unnamed case.
+          void ppeFrames.refetch({ cancelRefetch: false });
+        }
         setOpen(value);
         markRead.reset();
         markAll.reset();
@@ -285,12 +333,10 @@ export function NotificationBell({
           className="z-50 w-[min(460px,calc(100vw-24px))] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg text-slate-900"
         >
           {/* Header */}
-          <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/80 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/80 px-4 py-3">
             <div className="flex items-center gap-2 min-w-0">
               <IconBell className="w-4 h-4 text-slate-700 shrink-0" />
-              <h2 className="text-sm font-semibold text-slate-950 truncate">
-                {tr('common.notifications')}
-              </h2>
+              <h2 className="text-sm font-semibold text-slate-950">{tr('common.notifications')}</h2>
               {count !== undefined && count > 0 && (
                 <span className="text-xs font-semibold tabular-nums text-slate-600 shrink-0">
                   · {tr('common.value_new', { value1: count })}
@@ -298,21 +344,23 @@ export function NotificationBell({
               )}
             </div>
 
-            <button
-              type="button"
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:text-slate-950 hover:bg-slate-200/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
-              disabled={unavailable || !legacyCount || actionPending}
-              onClick={() => markAll.mutate()}
-            >
-              <IconCheck className="w-4 h-4 text-slate-600" />
-              <span>
-                {tr(
-                  showPpeInbox
-                    ? 'notification_bell.mark_other_as_read'
-                    : 'notification_bell.mark_all_as_read',
-                )}
-              </span>
-            </button>
+            {(!showPpeInbox || legacyCount !== 0) && (
+              <button
+                type="button"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:text-slate-950 hover:bg-slate-200/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
+                disabled={unavailable || !legacyCount || actionPending}
+                onClick={() => markAll.mutate()}
+              >
+                <IconCheck className="w-4 h-4 text-slate-600" />
+                <span>
+                  {tr(
+                    showPpeInbox
+                      ? 'notification_bell.mark_other_as_read'
+                      : 'notification_bell.mark_all_as_read',
+                  )}
+                </span>
+              </button>
+            )}
           </div>
 
           {/* Tab Selector — only when PPE inbox is active */}
@@ -621,11 +669,11 @@ export function NotificationBell({
                               <div
                                 role="button"
                                 tabIndex={0}
-                                onClick={() => markRead.mutate(item)}
+                                onClick={() => openNotification(item)}
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter' || e.key === ' ') {
                                     e.preventDefault();
-                                    markRead.mutate(item);
+                                    openNotification(item);
                                   }
                                 }}
                                 className={`relative flex w-full items-start gap-3 border-l-[3px] px-4 py-3 transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-teal-800 cursor-pointer ${

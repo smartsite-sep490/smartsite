@@ -9,6 +9,7 @@ export type CameraPreviewWebSocketMetadataVersion = 1 | 2;
 export type CameraPreviewWebSocketAuthentication = {
   type: 'authenticate';
   accessToken: string;
+  liveFace?: true;
   metadataVersion: CameraPreviewWebSocketMetadataVersion;
 };
 export type CameraPreviewWebSocketReady = {
@@ -71,7 +72,9 @@ export function parseCameraPreviewWebSocketAuthentication(
   raw: string,
 ): CameraPreviewWebSocketAuthentication {
   const value = parseObject(raw);
-  exactKeys(value, ['type', 'accessToken', 'metadataVersion']);
+  const live = Object.hasOwn(value, 'liveFace');
+  if (live && (value.metadataVersion !== 2 || value.liveFace !== true)) invalid();
+  exactKeys(value, ['type', 'accessToken', 'metadataVersion', ...(live ? ['liveFace'] : [])]);
   if (
     value.type !== 'authenticate' ||
     typeof value.accessToken !== 'string' ||
@@ -82,6 +85,7 @@ export function parseCameraPreviewWebSocketAuthentication(
   return {
     type: 'authenticate',
     accessToken: value.accessToken,
+    ...(live ? { liveFace: true as const } : {}),
     metadataVersion: version(value.metadataVersion),
   };
 }

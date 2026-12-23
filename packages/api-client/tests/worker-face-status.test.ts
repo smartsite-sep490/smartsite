@@ -33,3 +33,22 @@ it('sends only the Worker-selected Safety Face purposes during personal confirma
     safetyPurposes: ['SAFETY_MF05'],
   });
 });
+
+it('sends the live consent version only on explicit opt-in', async () => {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 'session-one' })));
+  vi.stubGlobal('fetch', fetchMock);
+  const client = new SmartSiteManagementClient('https://api.example.test');
+  await client.confirmWorkerFaceConsent(
+    'session-one',
+    'a'.repeat(64),
+    ['SAFETY_MF05'],
+    'mf05-live-v1',
+  );
+  const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  expect(JSON.parse(init.body as string)).toEqual({
+    consentToken: 'a'.repeat(64),
+    workerConfirmed: true,
+    safetyPurposes: ['SAFETY_MF05'],
+    liveConsentVersion: 'mf05-live-v1',
+  });
+});

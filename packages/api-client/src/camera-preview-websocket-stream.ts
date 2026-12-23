@@ -38,6 +38,7 @@ export interface OpenCameraPreviewWebSocketStreamOptions {
 
 export interface OpenedCameraPreviewWebSocketStream {
   readonly ready: CameraPreviewWebSocketReady;
+  readonly liveFaceRequested: boolean;
   readonly stream: ReadableStream<Uint8Array>;
   close(): void;
 }
@@ -128,6 +129,7 @@ export function buildCameraPreviewWebSocketUrl(
 export function buildCameraPreviewWebSocketAuthenticationPayload(
   token: string,
   metadataVersion: CameraPreviewWebSocketMetadataVersion,
+  requestLiveFace = true,
 ): string {
   if (metadataVersion !== 1 && metadataVersion !== 2) {
     throw new RangeError('overlayMetadataVersion must be 1 or 2 when specified.');
@@ -139,6 +141,7 @@ export function buildCameraPreviewWebSocketAuthenticationPayload(
     type: 'authenticate',
     accessToken: token,
     metadataVersion,
+    ...(requestLiveFace && metadataVersion === 2 ? { liveFace: true } : {}),
   });
   try {
     parseCameraPreviewWebSocketAuthentication(payload);
@@ -190,21 +193,36 @@ function closeSocketSafely(socket: CameraPreviewWebSocketLike, code: number): vo
  * Opens an authenticated native WebSocket camera preview stream and exposes validated packets
  * as a bounded NDJSON `ReadableStream<Uint8Array>` compatible with `processCameraMediaNdjsonStream`.
  */
-export async function openCameraPreviewWebSocketStream({
-  apiUrl,
-  token,
-  siteId,
-  cameraId,
-  metadataVersion,
-  signal,
-  timeoutMs = DEFAULT_PRE_READY_TIMEOUT_MS,
-  webSocketFactory = defaultWebSocketFactory,
-}: OpenCameraPreviewWebSocketStreamOptions): Promise<OpenedCameraPreviewWebSocketStream> {
+export function openCameraPreviewWebSocketStream(
+  options: OpenCameraPreviewWebSocketStreamOptions,
+): Promise<OpenedCameraPreviewWebSocketStream> {
+  return connectPreview(options, options.metadataVersion === 2);
+}
+
+async function connectPreview(
+  {
+    apiUrl,
+    token,
+    siteId,
+    cameraId,
+    metadataVersion,
+    signal,
+    timeoutMs = DEFAULT_PRE_READY_TIMEOUT_MS,
+    webSocketFactory = defaultWebSocketFactory,
+  }: OpenCameraPreviewWebSocketStreamOptions,
+  liveFaceRequested: boolean,
+): Promise<OpenedCameraPreviewWebSocketStream> {
   if (!isValidPreReadyTimeout(timeoutMs)) {
     throw new RangeError('timeoutMs must be a finite positive integer no greater than 2147483647.');
   }
   const wsUrl = buildCameraPreviewWebSocketUrl(apiUrl, siteId, cameraId);
-  const authPayload = buildCameraPreviewWebSocketAuthenticationPayload(token, metadataVersion);
+  const authPayload = buildCameraPreviewWebSocketAuthenticationPayload(
+    token,
+    metadataVersion,
+    liveFaceRequested,
+  );
+  const deadline = Date.now() + timeoutMs;
+  let retryLegacy = false;
 
   if (signal?.aborted) {
     throw new ApiError('cancelled', 'Camera video stream request cancelled.');
@@ -474,6 +492,13 @@ export async function openCameraPreviewWebSocketStream({
   const onClose = (event: unknown) => {
     const code = extractCloseCode(event);
     if (phase === 'handshake') {
+      // Old gateways reject unknown auth fields with a bare 1008. Actual error
+      // controls terminate and detach the socket before its close event.
+      const silent =
+        event !== null &&
+        typeof event === 'object' &&
+        (!('reason' in event) || event.reason === '');
+      retryLegacy = authSent && liveFaceRequested && code === WS_CLOSE_POLICY_VIOLATION && silent;
       if (code === WS_CLOSE_POLICY_VIOLATION || code === WS_CLOSE_MESSAGE_TOO_BIG) {
         terminateWithError(
           new ApiError('invalid-response', 'Camera video WebSocket closed due to protocol error.'),
@@ -540,11 +565,28 @@ export async function openCameraPreviewWebSocketStream({
       error instanceof Error ? error : new ApiError('network', 'Camera video WebSocket failed.'),
       WS_CLOSE_NORMAL,
     );
+    const remaining = Math.min(timeoutMs, deadline - Date.now());
+    if (retryLegacy && remaining > 0 && !signal?.aborted) {
+      return connectPreview(
+        {
+          apiUrl,
+          token,
+          siteId,
+          cameraId,
+          metadataVersion,
+          signal,
+          timeoutMs: remaining,
+          webSocketFactory,
+        },
+        false,
+      );
+    }
     throw error;
   }
 
   return {
     ready: readyMessage,
+    liveFaceRequested,
     stream,
     close() {
       terminateCleanly(true);
@@ -570,6 +612,8 @@ export async function streamCameraVideoViaWebSocket(
         signal: options.signal,
         expectedCameraExternalId: options.expectedCameraExternalId,
         now: options.now,
+        transport: 'websocket',
+        liveFaceRequested: opened.liveFaceRequested,
         overlayMetadataVersion: opened.ready.metadataVersion,
         onOverlayMetadata: options.onOverlayMetadata
           ? (overlay) => {

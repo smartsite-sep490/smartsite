@@ -7,7 +7,7 @@ import {
 } from '@smartsite/contracts/safety-episodes';
 import type { SafetyEpisodeInboxPage, SafetyEpisodeReadResponse } from '@smartsite/contracts';
 import {
-  readCachedSafetyFace,
+  readCachedSafetyFaceBatch,
   readConfirmedSafetyIdentities,
 } from '../identity/safety-face-job-store.js';
 import type {
@@ -398,7 +398,7 @@ export class SafetyEpisodeInboxService {
       );
       for (const site of new Set(frames.map((frame) => frame.siteId))) {
         const siteFrames = frames.filter((frame) => frame.siteId === site);
-        const cached = await readCachedSafetyFace(
+        const { suggestions: cached, sources } = await readCachedSafetyFaceBatch(
           manager,
           site,
           siteFrames.flatMap((frame) => frame.cases.map((item) => item.episodeId)),
@@ -413,7 +413,20 @@ export class SafetyEpisodeInboxService {
             const suggestions = cached.get(item.episodeId);
             const identity = confirmed.get(item.episodeId);
             if (identity) item.confirmedIdentity = identity;
-            else if (suggestions?.length) item.faceSuggestions = suggestions;
+            else if (suggestions?.length) {
+              item.faceSuggestions = suggestions;
+              const link = sources.get(item.episodeId);
+              if (
+                item.findingCount > 0 &&
+                link &&
+                item.source &&
+                link.eventId === item.source.eventId &&
+                link.personObservationIndex === item.source.personObservationIndex &&
+                link.sha256 === item.source.sha256
+              ) {
+                item.ppeFaceSource = link;
+              }
+            }
           }
       }
       return result;

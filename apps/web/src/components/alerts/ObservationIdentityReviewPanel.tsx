@@ -1,3 +1,4 @@
+import { refreshSafetyInbox } from '../safety-episodes/refresh-safety-inbox';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { localizedError } from '../../i18n/messages';
 import { localizeMessage } from '../../i18n/messages';
@@ -637,6 +638,9 @@ function ObservationIdentitySubjectForm({
       setLastReplayed(result.replayed);
       setSubmitError(null);
       setIsStaleConflict(false);
+
+      // The bell and frame list project this decision independently of the editor.
+      void refreshSafetyInbox(queryClient, sessionScope);
 
       // Invalidate context for all alerts sharing the same eventId
       void queryClient.invalidateQueries({

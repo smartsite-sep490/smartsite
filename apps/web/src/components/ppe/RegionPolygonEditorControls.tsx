@@ -1,21 +1,24 @@
+import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { ZOOM_STEPS } from './region-polygon-geometry';
 import './region-polygon-editor-catalog';
 
 const PRIMARY_CONTROL_BUTTON_CLASS =
-  'rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]';
+  'min-h-11 sm:min-h-0 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]';
 
 const SUBORDINATE_DESTRUCTIVE_BUTTON_CLASS =
-  'rounded-lg border border-transparent bg-transparent px-2 py-1 text-xs font-medium text-slate-600 hover:border-rose-200 hover:bg-rose-50/70 hover:text-rose-800 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]';
+  'min-h-11 sm:min-h-0 rounded-lg border border-transparent bg-transparent px-2 py-1 text-xs font-medium text-slate-600 hover:border-rose-200 hover:bg-rose-50/70 hover:text-rose-800 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]';
 
 const SUBORDINATE_VIEW_RESET_BUTTON_CLASS =
-  'rounded-lg border border-transparent bg-transparent px-2 py-1 text-xs font-medium text-slate-600 hover:border-slate-200 hover:bg-white hover:text-slate-900 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]';
+  'min-h-11 sm:min-h-0 rounded-lg border border-transparent bg-transparent px-2 py-1 text-xs font-medium text-slate-600 hover:border-slate-200 hover:bg-white hover:text-slate-900 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]';
 
 export interface RegionPolygonEditorToolbarProps {
   editingRegion?: { id: string; version: number } | null;
   isConfirmingDiscard: boolean;
   isDirty: boolean;
+  setupChangesOnly?: boolean;
+  discardDisabled?: boolean;
   pointsCount: number;
   coveragePercentLabel?: string | null;
   isLargePolygon?: boolean;
@@ -45,6 +48,8 @@ export function RegionPolygonEditorToolbar({
   editingRegion,
   isConfirmingDiscard,
   isDirty,
+  setupChangesOnly,
+  discardDisabled,
   pointsCount,
   coveragePercentLabel = null,
   isLargePolygon = false,
@@ -70,6 +75,12 @@ export function RegionPolygonEditorToolbar({
   onAddCoordinatePoint,
 }: RegionPolygonEditorToolbarProps) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
+  const keepButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!isConfirmingDiscard || !isDirty) return;
+    keepButton.current?.focus({ preventScroll: true });
+    keepButton.current?.scrollIntoView?.({ block: 'center' });
+  }, [isConfirmingDiscard, isDirty]);
   const editingGroupLabel = t('regionSetup.drawer.editingGroup');
   const viewGroupLabel = t('regionSetup.drawer.viewGroup');
 
@@ -87,24 +98,35 @@ export function RegionPolygonEditorToolbar({
       {isConfirmingDiscard && isDirty && (
         <div
           role="region"
-          aria-label={t('regionSetup.drawer.discardPrompt')}
+          aria-label={t(
+            setupChangesOnly
+              ? 'regionSetup.drawer.discardSetup'
+              : 'regionSetup.drawer.discardPrompt',
+          )}
           className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2"
         >
-          <span className="font-semibold">{t('regionSetup.drawer.discardPrompt')}</span>
-          <div className="flex items-center gap-2">
+          <span className="font-semibold">
+            {t(
+              setupChangesOnly
+                ? 'regionSetup.drawer.discardSetup'
+                : 'regionSetup.drawer.discardPrompt',
+            )}
+          </span>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <button
               type="button"
+              ref={keepButton}
               onClick={onKeepEditing}
-              disabled={isSaving}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
+              disabled={discardDisabled ?? isSaving}
+              className="min-h-11 sm:min-h-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
             >
               {t('regionSetup.drawer.keepEditing')}
             </button>
             <button
               type="button"
               onClick={onConfirmDiscard}
-              disabled={isSaving}
-              className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700"
+              disabled={discardDisabled ?? isSaving}
+              className="min-h-11 sm:min-h-0 rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700"
             >
               {t('regionSetup.drawer.confirmDiscard')}
             </button>
@@ -187,7 +209,7 @@ export function RegionPolygonEditorToolbar({
                 aria-label={t('regionSetup.drawer.coordXLabel')}
                 value={coordXInput}
                 onChange={(e) => onChangeCoordX(e.target.value)}
-                className="w-16 sm:w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-mono tabular-nums text-slate-800 disabled:opacity-40 focus-visible:border-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
+                className="min-h-11 sm:min-h-0 w-16 sm:w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-mono tabular-nums text-slate-800 disabled:opacity-40 focus-visible:border-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
               />
             </label>
             <label className="flex items-center gap-1 text-slate-600">
@@ -201,7 +223,7 @@ export function RegionPolygonEditorToolbar({
                 aria-label={t('regionSetup.drawer.coordYLabel')}
                 value={coordYInput}
                 onChange={(e) => onChangeCoordY(e.target.value)}
-                className="w-16 sm:w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-mono tabular-nums text-slate-800 disabled:opacity-40 focus-visible:border-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
+                className="min-h-11 sm:min-h-0 w-16 sm:w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-mono tabular-nums text-slate-800 disabled:opacity-40 focus-visible:border-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
               />
             </label>
             <button
@@ -259,7 +281,7 @@ export function RegionPolygonEditorToolbar({
                 disabled={zoom <= 1 || isSaving}
                 aria-pressed={isPanMode}
                 data-control-priority="primary"
-                className={`rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
+                className={`min-h-11 sm:min-h-0 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
                   isPanMode
                     ? 'border-[#0F172A] bg-[#0F172A] text-white hover:bg-slate-800'
                     : 'border-slate-200 bg-white text-slate-800 shadow-2xs hover:bg-slate-50'
@@ -322,7 +344,7 @@ export function RegionPolygonEditorFooter({
     <div
       data-testid="polygon-editor-footer"
       data-tour-anchor="polygon-save-footer"
-      className="sticky bottom-0 z-10 min-w-0 space-y-2 rounded-b-xl border-t border-slate-200 bg-white px-2.5 py-2.5"
+      className="sm:sticky sm:bottom-0 sm:z-10 min-w-0 space-y-2 rounded-b-xl border-t border-slate-200 bg-white px-2.5 py-2.5"
     >
       {saveReadinessHint && (
         <p
@@ -335,7 +357,7 @@ export function RegionPolygonEditorFooter({
         </p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-[11px] text-slate-500">
+        <div className="hidden sm:block text-[11px] text-slate-500">
           {t('regionSetup.drawer.shortcutsLabel')}{' '}
           <kbd className="px-1.5 py-0.5 bg-slate-100 rounded-md text-[10px] font-mono border border-slate-200">
             Z
@@ -351,7 +373,7 @@ export function RegionPolygonEditorFooter({
             type="button"
             onClick={onRequestCancel}
             disabled={isSaving}
-            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
+            className="min-h-11 sm:min-h-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
           >
             {t('regionSetup.drawer.cancelDrawing')}
           </button>
@@ -359,7 +381,7 @@ export function RegionPolygonEditorFooter({
             type="button"
             onClick={onSaveRegion}
             disabled={isSaveDisabled}
-            className="rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
+            className="min-h-11 sm:min-h-0 rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
           >
             {isSaving ? (
               <>

@@ -181,6 +181,75 @@ describe('raw camera retry boundaries', () => {
     expect(stream).toHaveBeenCalledTimes(2);
   });
 
+  it('recovers a live socket that stops sending frames, but lets late video cancel recovery', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    let deliver!: (frame: CameraMediaFrame) => void;
+    const signals: AbortSignal[] = [];
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockImplementation((_token, _site, _cam, onFrame, options) => {
+        signals.push(options!.signal!);
+        deliver = onFrame;
+        return new Promise<void>(() => {});
+      });
+    const { result, unmount } = renderHook(() => useScopedCameraMedia({ ...scope, client }));
+    await act(async () => deliver(createFreshFrame()));
+    expect(result.current.status).toBe('LIVE');
+    await act(async () => vi.advanceTimersByTimeAsync(5999));
+    expect(result.current.status).toBe('STALLED');
+    expect(result.current.image).toBeNull();
+    await act(async () => deliver(createFreshFrame({ sequenceNumber: '2' })));
+    await act(async () => vi.advanceTimersByTimeAsync(1001));
+    expect(result.current.status).toBe('LIVE');
+    expect(stream).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(4999));
+    expect(signals[0]?.aborted).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => deliver(createFreshFrame({ sequenceNumber: '3' })));
+    expect(result.current.status).toBe('LIVE');
+    unmount();
+    await act(async () => vi.advanceTimersByTimeAsync(30000));
+    expect(stream).toHaveBeenCalledTimes(2);
+  });
+
+  it('recovers a previously live viewer after a silent successor without bypassing access denial', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    let finish!: () => void;
+    const signals: AbortSignal[] = [];
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockImplementation((_token, _site, _cam, onFrame, options) => {
+        signals.push(options!.signal!);
+        if (signals.length === 4) return Promise.reject(new ApiError('http', 'Denied', 403));
+        if (signals.length !== 2)
+          onFrame(createFreshFrame({ sequenceNumber: String(signals.length) }));
+        return new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      });
+    const { result } = renderHook(() => useScopedCameraMedia({ ...scope, client }));
+    await act(async () => {});
+    expect(result.current.status).toBe('LIVE');
+    await act(async () => finish());
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(6000));
+    expect(signals[1]?.aborted).toBe(true);
+    expect(result.current.status).toBe('UNAVAILABLE');
+    expect(result.current.image).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(999));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(3);
+    expect(result.current.status).toBe('LIVE');
+    await act(async () => finish());
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(result.current.status).toBe('HALTED');
+    await act(async () => vi.advanceTimersByTimeAsync(30000));
+    expect(stream).toHaveBeenCalledTimes(4);
+  });
+
   it('leaves Connecting when the stream never supplies a first frame and permits one explicit retry', async () => {
     const client = new SmartSiteManagementClient('http://localhost:3000');
     const signals: AbortSignal[] = [];
@@ -197,16 +266,17 @@ describe('raw camera retry boundaries', () => {
     expect(result.current.status).toBe('UNAVAILABLE');
     expect(signals[0]?.aborted).toBe(true);
     expect(result.current.image).toBeNull();
-    await act(async () => vi.advanceTimersByTimeAsync(30000));
+    await act(async () => vi.advanceTimersByTimeAsync(1999));
     expect(stream).toHaveBeenCalledTimes(1);
     act(() => result.current.retry());
     expect(result.current.status).toBe('CONNECTING');
     expect(stream).toHaveBeenCalledTimes(2);
     act(() => result.current.retry());
+    await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(stream).toHaveBeenCalledTimes(2);
   });
 
-  it('reopens a silent cold stream without a click after the host recovery window and stops on denial', async () => {
+  it('reopens a silent cold stream without a click after the initial backoff and stops on denial', async () => {
     const client = new SmartSiteManagementClient('http://localhost:3000');
     const stream = vi
       .spyOn(client, 'streamCameraVideo')
@@ -215,7 +285,7 @@ describe('raw camera retry boundaries', () => {
     const { result } = renderHook(() => useScopedCameraMedia({ ...scope, client }));
     await act(async () => vi.advanceTimersByTimeAsync(10_000));
     expect(result.current.status).toBe('UNAVAILABLE');
-    await act(async () => vi.advanceTimersByTimeAsync(44_999));
+    await act(async () => vi.advanceTimersByTimeAsync(1_999));
     expect(stream).toHaveBeenCalledTimes(1);
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(stream).toHaveBeenCalledTimes(2);
@@ -503,6 +573,21 @@ describe('raw camera retry boundaries', () => {
     expect(stream).toHaveBeenCalledTimes(6);
   });
 
+  it('retries a silent first connection and stops on explicit denial', async () => {
+    const client = new SmartSiteManagementClient('http://localhost:3000');
+    const stream = vi
+      .spyOn(client, 'streamCameraVideo')
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockRejectedValue(new ApiError('http', 'Denied', 403));
+    const { result } = renderHook(() => useScopedCameraMedia({ ...scope, client }));
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(result.current.status).toBe('UNAVAILABLE');
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(30000));
+    expect(stream).toHaveBeenCalledTimes(2);
+    expect(result.current.errorStatus).toBe(403);
+  });
   it('retains UNAVAILABLE and startup no-image cause across visibility resume after first-frame deadline, while explicit retry or new camera resets to CONNECTING', async () => {
     const client = new SmartSiteManagementClient('http://localhost:3000');
     vi.spyOn(client, 'streamCameraVideo').mockImplementation(() => new Promise(() => {}));
@@ -529,7 +614,10 @@ describe('raw camera retry boundaries', () => {
     expect(result.current.status).toBe('UNAVAILABLE');
     expect(result.current.error).toContain('fresh video frame');
 
-    // Explicit manual retry resets to CONNECTING on the same camera once deadline expired.
+    // Visibility resumes after backoff. Do not duplicate the in-flight attempt.
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    act(() => result.current.retry());
+    expect(result.current.status).toBe('UNAVAILABLE');
     await act(async () => vi.advanceTimersByTimeAsync(10000));
     expect(result.current.status).toBe('UNAVAILABLE');
     act(() => result.current.retry());
@@ -847,7 +935,7 @@ describe('raw camera retry boundaries', () => {
     expect(stream429).toHaveBeenCalledTimes(2);
     hook429.unmount();
 
-    // (c) 10s first-frame deadline is NEVER auto-resurrected by startupUplinkReady.
+    // (c) Uplink readiness cannot shorten the silent handshake backoff.
     const clientTimeout = new SmartSiteManagementClient('http://localhost:3000');
     const streamTimeout = vi
       .spyOn(clientTimeout, 'streamCameraVideo')
@@ -860,8 +948,10 @@ describe('raw camera retry boundaries', () => {
     await act(async () => vi.advanceTimersByTimeAsync(10000));
     expect(hookTimeout.result.current.status).toBe('UNAVAILABLE');
     hookTimeout.rerender({ startupUplinkReady: true });
-    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    await act(async () => vi.advanceTimersByTimeAsync(1999));
     expect(streamTimeout).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(streamTimeout).toHaveBeenCalledTimes(2);
     hookTimeout.unmount();
 
     // (d) Camera switch cancels pending shortened wake timer and never resurrects camera-a.
@@ -1210,8 +1300,8 @@ describe('raw camera retry boundaries', () => {
     expect(signals[0]?.aborted).toBe(false);
     expect(stream).toHaveBeenCalledTimes(1);
 
-    // Still open through +9999ms after entering STALLED; at +10000ms recycles hung stream -> UNAVAILABLE + 2000ms backoff.
-    await act(async () => vi.advanceTimersByTimeAsync(9999));
+    // Still open through +3999ms after entering STALLED; at +4000ms recycles hung stream -> UNAVAILABLE + 1000ms backoff.
+    await act(async () => vi.advanceTimersByTimeAsync(3999));
     expect(result.current.status).toBe('STALLED');
     expect(signals[0]?.aborted).toBe(false);
     await act(async () => vi.advanceTimersByTimeAsync(1));
@@ -1220,19 +1310,19 @@ describe('raw camera retry boundaries', () => {
     expect(result.current.error).toContain('fresh video frame');
     expect(stream).toHaveBeenCalledTimes(1);
 
-    // Bounded backoff #1: 2000ms -> starts WebSocket attempt #2 (no HTTP fallback).
-    await act(async () => vi.advanceTimersByTimeAsync(1999));
+    // Bounded backoff #1: 1000ms -> starts WebSocket attempt #2 (no HTTP fallback).
+    await act(async () => vi.advanceTimersByTimeAsync(999));
     expect(stream).toHaveBeenCalledTimes(1);
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(stream).toHaveBeenCalledTimes(2);
     expect(observedTransports).toEqual(['websocket', 'websocket']);
     expect(observedVersions).toEqual([2, 2]);
 
-    // Attempt #2 also stalls for 10000ms without a fresh frame -> 4000ms backoff #2.
-    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    // Attempt #2 also stalls for 6000ms without a fresh frame -> 2000ms backoff #2.
+    await act(async () => vi.advanceTimersByTimeAsync(6000));
     expect(signals[1]?.aborted).toBe(true);
     expect(result.current.status).toBe('UNAVAILABLE');
-    await act(async () => vi.advanceTimersByTimeAsync(3999));
+    await act(async () => vi.advanceTimersByTimeAsync(1999));
     expect(stream).toHaveBeenCalledTimes(2);
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(stream).toHaveBeenCalledTimes(3);
@@ -1249,13 +1339,13 @@ describe('raw camera retry boundaries', () => {
     expect(result.current.status).toBe('LIVE');
     expect(result.current.error).toBeNull();
 
-    // Subsequent outage starts back at 2000ms backoff (not 8000ms).
+    // Subsequent outage starts back at 1000ms backoff (not 4000ms).
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     expect(result.current.status).toBe('STALLED');
-    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
     expect(signals[2]?.aborted).toBe(true);
     expect(result.current.status).toBe('UNAVAILABLE');
-    await act(async () => vi.advanceTimersByTimeAsync(1999));
+    await act(async () => vi.advanceTimersByTimeAsync(999));
     expect(stream).toHaveBeenCalledTimes(3);
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(stream).toHaveBeenCalledTimes(4);
@@ -1317,37 +1407,37 @@ describe('raw camera retry boundaries', () => {
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(stream).toHaveBeenCalledTimes(2);
 
-    // Attempt #2 hangs 10000ms during AI restart -> aborts & schedules 2000ms backoff.
-    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    // Attempt #2 hangs 6000ms during AI restart -> aborts & schedules 1000ms backoff.
+    await act(async () => vi.advanceTimersByTimeAsync(6000));
     expect(signals[1]?.aborted).toBe(true);
     expect(result.current.status).toBe('UNAVAILABLE');
 
     // Visibility hide/show during backoff must not flash CONNECTING or burst early.
-    await act(async () => vi.advanceTimersByTimeAsync(500));
+    await act(async () => vi.advanceTimersByTimeAsync(250));
     visibility(true);
     renderedStatuses.length = 0;
-    await act(async () => vi.advanceTimersByTimeAsync(500));
+    await act(async () => vi.advanceTimersByTimeAsync(250));
     visibility(false);
     expect(renderedStatuses).not.toContain('CONNECTING');
     expect(stream).toHaveBeenCalledTimes(2);
 
-    await act(async () => vi.advanceTimersByTimeAsync(999));
+    await act(async () => vi.advanceTimersByTimeAsync(499));
     expect(stream).toHaveBeenCalledTimes(2);
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(stream).toHaveBeenCalledTimes(3);
 
-    // Attempt #3 hangs 10000ms -> schedules 4000ms backoff #2.
-    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    // Attempt #3 hangs 6000ms -> schedules 2000ms backoff #2.
+    await act(async () => vi.advanceTimersByTimeAsync(6000));
     expect(signals[2]?.aborted).toBe(true);
     expect(result.current.status).toBe('UNAVAILABLE');
 
-    // Manual retry after 1000ms cancels the 4000ms backoff and connects immediately as CONNECTING.
+    // Manual retry after 1000ms cancels the 2000ms backoff and connects immediately as CONNECTING.
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     act(() => result.current.retry());
     expect(stream).toHaveBeenCalledTimes(4);
     expect(result.current.status).toBe('CONNECTING');
 
-    // Past remaining 3000ms of cancelled backoff: zero duplicate timer fire.
+    // Past remaining 1000ms of cancelled backoff: zero duplicate timer fire.
     await act(async () => vi.advanceTimersByTimeAsync(3500));
     expect(stream).toHaveBeenCalledTimes(4);
 
@@ -1360,15 +1450,17 @@ describe('raw camera retry boundaries', () => {
     await act(async () => vi.advanceTimersByTimeAsync(30000));
     expect(stream).toHaveBeenCalledTimes(4);
 
-    // Switching to camera-b resets policy cleanly to cold-start behavior (no auto-retry after 10s).
+    // Switching to camera-b resets policy cleanly to cold-start behavior (first retry after a 2s backoff).
     rerender({ cameraId: 'camera-b' });
     expect(result.current.status).toBe('CONNECTING');
     expect(stream).toHaveBeenCalledTimes(5);
     await act(async () => vi.advanceTimersByTimeAsync(10000));
     expect(signals[4]?.aborted).toBe(true);
     expect(result.current.status).toBe('UNAVAILABLE');
-    await act(async () => vi.advanceTimersByTimeAsync(30000));
+    await act(async () => vi.advanceTimersByTimeAsync(1999));
     expect(stream).toHaveBeenCalledTimes(5);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(stream).toHaveBeenCalledTimes(6);
     unmount();
   });
 
@@ -1394,10 +1486,10 @@ describe('raw camera retry boundaries', () => {
     });
     expect(result.current.status).toBe('LIVE');
 
-    // Stall for 5000ms (< 10000ms deadline), then recover in-place on the same open stream.
+    // Stall for 3500ms (< 4000ms deadline), then recover in-place on the same open stream.
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     expect(result.current.status).toBe('STALLED');
-    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    await act(async () => vi.advanceTimersByTimeAsync(3500));
     expect(result.current.status).toBe('STALLED');
     expect(signals[0]?.aborted).toBe(false);
 
@@ -1406,7 +1498,7 @@ describe('raw camera retry boundaries', () => {
     });
     expect(result.current.status).toBe('LIVE');
 
-    // Keep fresh frames arriving past the old 10000ms deadline -> original stream stays alive.
+    // Keep fresh frames arriving past the old 4000ms deadline -> original stream stays alive.
     for (let seq = 3; seq <= 7; seq += 1) {
       await act(async () => vi.advanceTimersByTimeAsync(1500));
       await act(async () => {

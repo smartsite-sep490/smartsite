@@ -72,6 +72,7 @@ export type BadgeOffset = { slot?: LabelSlot; x: number; y: number; width: numbe
 export interface LabelPlacementOptions {
   previousOffsets?: ReadonlyMap<number | string, BadgeOffset>;
   compactTrack?: boolean;
+  liveSuggestions?: ReadonlyMap<number, string>;
   canvasWidth: number;
   canvasHeight: number;
   measureTextWidth: (text: string) => number;
@@ -593,6 +594,7 @@ function placeLabels<T extends OverlayDetection>(
     valid: boolean;
   }
 
+  const namedTracks = new Set<number>();
   for (const { det, index, boxPx, key } of people) {
     const style = resolveDetectionVisualStyle(det, mode);
 
@@ -1047,6 +1049,50 @@ function placeLabels<T extends OverlayDetection>(
           )
         : 0;
     const jump = 1.5 * badgeHeight;
+    // Keep a single name across Zone memberships. Retain the full status first.
+    const suggestion =
+      det.trackId == null || namedTracks.has(det.trackId)
+        ? undefined
+        : options.liveSuggestions?.get(det.trackId);
+    const fitSuggestion = (): PlacedBadge | null => {
+      if (!suggestion || suggestion.length > 132) return null;
+      const badge = (name: string) => {
+        const text = fullText + ' · ' + name;
+        return pickAvailableBadge(Math.ceil(measureTextWidth(text) + paddingX * 2), text, false);
+      };
+      const full = badge(suggestion);
+      if (full) return full;
+      const split = suggestion.indexOf(': ') + 2;
+      if (split < 3) return null;
+      const prefix = suggestion.slice(0, split);
+      const letters = Array.from(
+        new Intl.Segmenter(locale, { granularity: 'grapheme' }).segment(suggestion.slice(split)),
+        (part) => part.segment,
+      );
+      let low = 8,
+        high = letters.length - 2;
+      let best: PlacedBadge | null = null;
+      while (low <= high) {
+        const n = Math.floor((low + high) / 2);
+        const option = badge(
+          prefix +
+            letters
+              .slice(0, Math.floor(n / 2))
+              .join('')
+              .trimEnd() +
+            '…' +
+            letters
+              .slice(-Math.ceil(n / 2))
+              .join('')
+              .trimStart(),
+        );
+        if (option) {
+          best = option;
+          low = n + 1;
+        } else high = n - 1;
+      }
+      return best;
+    };
 
     // For a tall, partly hidden track, reserve a short clear path from
     // the centre or either shoulder of the box. Never route a line over a different person.
@@ -1294,7 +1340,9 @@ function placeLabels<T extends OverlayDetection>(
       (people.length > 1 && (!direct || crossing || keepStem)
         ? linkedBadge(direct ? previous : undefined, direct ?? undefined)
         : null);
-    const chosenBadge = linked ?? direct;
+    const named = fitSuggestion();
+    const chosenBadge = named ?? linked ?? direct;
+    if (named && det.trackId != null) namedTracks.add(det.trackId);
     if (chosenBadge) {
       occupiedRects.push(chosenBadge.rect);
     }

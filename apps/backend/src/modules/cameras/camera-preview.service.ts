@@ -1,5 +1,7 @@
+import { CameraLiveFeeds } from './camera-live-feeds.js';
 import { CameraPhysicalRecoveryService } from './camera-physical-recovery.service.js';
 import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   HttpStatus,
   Inject,
@@ -29,6 +31,8 @@ import { PublicHttpException } from '../../common/http/public-http-exception.js'
 import { CameraStatus } from '../../database/entities/enums.js';
 import { AuthService } from '../auth/auth.service.js';
 import {
+  type ActiveCameraUpstreamSource,
+  isPhysicalPreviewRenewal,
   hasMatchingWorkerGenerationHeader,
   isCameraUpstreamSourceCurrent,
   resolveCameraUpstreamSource,
@@ -139,13 +143,19 @@ function abortablePreviewWait<T>(operation: () => Promise<T>, signal: AbortSigna
   });
 }
 
-async function boundedJson(response: Response, signal: AbortSignal): Promise<unknown> {
+class UnsupportedPreviewQuery extends Error {}
+
+async function boundedJson(
+  response: Response,
+  signal: AbortSignal,
+  queryError = false,
+): Promise<unknown> {
   const rejectBody = (): never => {
     void response.body?.cancel().catch(() => {});
     return unavailable();
   };
   if (
-    !response.ok ||
+    (queryError ? response.status !== 400 : !response.ok) ||
     response.headers.get('content-type')?.split(';', 1)[0]?.trim() !== 'application/json' ||
     !response.body
   )
@@ -174,7 +184,7 @@ async function boundedJson(response: Response, signal: AbortSignal): Promise<unk
 
 @Injectable()
 export class CameraPreviewService implements OnModuleDestroy {
-  private readonly mediaViewers = new Map<string, number>();
+  private readonly feeds = new CameraLiveFeeds();
   private readonly activeMediaControllers = new Set<AbortController>();
   private shuttingDown = false;
   constructor(
@@ -250,8 +260,32 @@ export class CameraPreviewService implements OnModuleDestroy {
     }
   }
 
-  videoV2Emissions(token: string, siteId: string, cameraId: string, signal?: AbortSignal) {
-    return this.videoEmissions(token, siteId, cameraId, signal, 2);
+  async *videoV2Emissions(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    signal?: AbortSignal,
+    options?: { allowRawOnUnsupportedQuery: true },
+  ): AsyncGenerator<StreamEmission> {
+    // Negotiation and reconnects share one viewer lifetime.
+    const deadline = Date.now() + 600_000;
+    try {
+      yield* this.videoEmissions(
+        token,
+        siteId,
+        cameraId,
+        signal,
+        2,
+        options?.allowRawOnUnsupportedQuery,
+        deadline,
+      );
+    } catch (error) {
+      if (!(error instanceof UnsupportedPreviewQuery) || signal?.aborted || this.shuttingDown)
+        throw error;
+      // The previous viewer slot has been released. Recheck authorization, camera,
+      // generation and session from scratch. No v1 overlays on a v2 socket.
+      yield* this.videoEmissions(token, siteId, cameraId, signal, null, false, deadline);
+    }
   }
 
   private async *videoEmissions(
@@ -260,6 +294,8 @@ export class CameraPreviewService implements OnModuleDestroy {
     requestedCamera: string,
     signal: AbortSignal | undefined,
     overlayVersion: CameraOverlayMetadataVersion | 2 | null,
+    allowRawOnUnsupportedQuery = false,
+    deadline = Date.now() + 600_000,
   ): AsyncGenerator<StreamEmission> {
     const siteId = uuid(requestedSite).toLowerCase();
     const cameraId = uuid(requestedCamera).toLowerCase();
@@ -284,6 +320,7 @@ export class CameraPreviewService implements OnModuleDestroy {
           siteId,
           cameraId,
           camera.externalId,
+          deadline,
           signal,
         ))
           yield [frame];
@@ -297,18 +334,105 @@ export class CameraPreviewService implements OnModuleDestroy {
       return;
     }
     if (this.shuttingDown) unavailable();
+    const releaseViewer = this.feeds.reserveViewer(cameraId);
+    let release: (() => void) | undefined;
+    try {
+      release =
+        resolved.kind === 'ASSIGNED' && overlayVersion === 2
+          ? undefined
+          : this.feeds.reserve(cameraId);
+      // A worker lease owns one upstream HTTP response, not the viewer socket.
+      // Rebuild decoder/sequence state on rotation without extending viewer lifetime.
+      let source: ActiveCameraUpstreamSource = resolved;
+      while (!signal?.aborted && !this.shuttingDown && Date.now() < deadline) {
+        const stale = yield* this.readGeneration(
+          token,
+          siteId,
+          cameraId,
+          camera,
+          source,
+          signal,
+          overlayVersion,
+          allowRawOnUnsupportedQuery,
+          deadline,
+          source !== resolved,
+        );
+        if (
+          source.kind !== 'ASSIGNED' ||
+          signal?.aborted ||
+          this.shuttingDown ||
+          Date.now() >= deadline
+        )
+          return;
+        await this.authorize(token, siteId);
+        const current = await this.camera(siteId, cameraId);
+        if (current.externalId !== camera.externalId) unavailable();
+        const lookup = () =>
+          resolveCameraUpstreamSource(
+            this.config,
+            this.database,
+            siteId,
+            cameraId,
+            camera.externalId,
+          );
+        let next = await lookup();
+        // PREPARE closes the old response before ISSUE commits in PostgreSQL.
+        // Wait only on clean EOF while the very same owner is still current.
+        for (const ms of [50, 100, 200, 400]) {
+          if (
+            stale ||
+            next.kind !== 'ASSIGNED' ||
+            next.assignment.generationId !== source.assignment.generationId
+          )
+            break;
+          if (this.shuttingDown || Date.now() + ms >= deadline) return;
+          try {
+            await delay(ms, undefined, { signal });
+          } catch (error) {
+            if (signal?.aborted) return;
+            throw error;
+          }
+          next = await lookup();
+        }
+        if (
+          next.kind !== 'ASSIGNED' ||
+          !(await isPhysicalPreviewRenewal(
+            this.database,
+            siteId,
+            cameraId,
+            source.assignment,
+            next.assignment,
+          ))
+        ) {
+          if (stale) unavailable();
+          return;
+        }
+        await this.authorize(token, siteId);
+        source = next;
+      }
+    } finally {
+      releaseViewer();
+      release?.();
+    }
+  }
+
+  private async *readGeneration(
+    token: string,
+    siteId: string,
+    cameraId: string,
+    camera: { externalId: string },
+    resolved: ActiveCameraUpstreamSource,
+    signal: AbortSignal | undefined,
+    overlayVersion: CameraOverlayMetadataVersion | 2 | null,
+    allowRawOnUnsupportedQuery: boolean,
+    deadlineAt: number,
+    renewing: boolean,
+  ): AsyncGenerator<StreamEmission, 'superseded' | undefined> {
+    if (this.shuttingDown) unavailable();
     const assigned = resolved.kind === 'ASSIGNED' ? resolved.assignment : null;
     const origin = resolved.kind === 'STATIC' ? resolved.origin : resolved.assignment.origin;
     const serviceToken = this.config.get('SMARTSITE_AI_SERVICE_TOKEN', { infer: true });
     if (!serviceToken) unavailable();
-    const count = this.mediaViewers.get(cameraId) ?? 0;
-    if (count >= 2 || [...this.mediaViewers.values()].reduce((a, b) => a + b, 0) >= 4) {
-      throw new PublicHttpException(HttpStatus.TOO_MANY_REQUESTS, {
-        code: 'RATE_LIMIT_EXCEEDED',
-        message: 'Camera stream viewer limit reached',
-      });
-    }
-    this.mediaViewers.set(cameraId, count + 1);
     const controller = new AbortController();
     this.activeMediaControllers.add(controller);
     const abort = () => controller.abort();
@@ -338,7 +462,12 @@ export class CameraPreviewService implements OnModuleDestroy {
       });
       return unavailable();
     };
-    const deadline = setTimeout(abort, 600_000);
+    // Viewer lifetime expiry is a normal EOF, not a transport failure.
+    let viewerExpired = false;
+    const deadline = setTimeout(() => {
+      viewerExpired = true;
+      abort();
+    }, deadlineAt - Date.now());
     let idle = setTimeout(abortOnIdle, 2000);
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let pump: Promise<void> | undefined;
@@ -348,22 +477,98 @@ export class CameraPreviewService implements OnModuleDestroy {
       if (overlayVersion !== null) {
         url.searchParams.set('metadataVersion', String(overlayVersion));
       }
-      let response: Response;
-      try {
-        response = await this.fetcher(url.href, {
-          headers: {
-            Authorization: `Bearer ${serviceToken}`,
-            Accept: 'application/x-ndjson',
-            ...(assigned ? { 'X-SmartSite-Camera-Id': cameraId } : {}),
-          },
-          redirect: 'error',
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-      } catch {
-        if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
-        if (signal?.aborted || this.shuttingDown) return unavailable();
-        return rejectStream('UPSTREAM_FETCH_ERROR');
+      let lateJoin = false;
+      let firstRaw: bigint | undefined;
+      const openStream = async () => {
+        try {
+          const open = (upstream: AbortSignal) =>
+            this.fetcher(url.href, {
+              headers: {
+                Authorization: `Bearer ${serviceToken}`,
+                Accept: 'application/x-ndjson',
+                ...(assigned ? { 'X-SmartSite-Camera-Id': cameraId } : {}),
+              },
+              redirect: 'error',
+              cache: 'no-store',
+              signal: upstream,
+            });
+          if (assigned && overlayVersion === 2) {
+            const key = JSON.stringify([
+              siteId,
+              cameraId,
+              camera.externalId,
+              assigned.hostId,
+              origin,
+              assigned.generationId,
+              assigned.streamSessionId,
+            ]);
+            return await abortablePreviewWait(
+              () =>
+                this.feeds.subscribe(cameraId, key, controller.signal, open, (late) => {
+                  lateJoin = late;
+                }),
+              controller.signal,
+            );
+          }
+          return await open(controller.signal);
+        } catch (error) {
+          if (error instanceof PublicHttpException) throw error;
+          if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
+          if (signal?.aborted || this.shuttingDown) return unavailable();
+          return rejectStream('UPSTREAM_FETCH_ERROR');
+        }
+      };
+      let response = await openStream();
+      // A confirmed lease successor may be committed before its media endpoint
+      // is ready. Keep both the original viewer deadline and the open idle timer.
+      if (renewing && assigned) {
+        for (const ms of [50, 100, 200, 400]) {
+          if (response.status !== 503) break;
+          void response.body?.cancel().catch(() => {});
+          if (Date.now() + ms >= deadlineAt || this.shuttingDown || signal?.aborted) return;
+          try {
+            await delay(ms, undefined, { signal: controller.signal });
+          } catch (error) {
+            if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
+            if (controller.signal.aborted) return;
+            throw error;
+          }
+          await this.authorize(token, siteId);
+          const current = await this.camera(siteId, cameraId);
+          if (current.externalId !== camera.externalId) unavailable();
+          // A second lease may supersede this warming endpoint. Only the
+          // outer loop may validate the successor and resume the viewer.
+          if (
+            !(await isCameraUpstreamSourceCurrent(
+              this.config,
+              this.database,
+              siteId,
+              cameraId,
+              camera.externalId,
+              resolved,
+            ))
+          )
+            return 'superseded';
+          if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
+          if (controller.signal.aborted || this.shuttingDown || Date.now() >= deadlineAt) return;
+          response = await openStream();
+        }
+      }
+      if (allowRawOnUnsupportedQuery && overlayVersion === 2 && response.status === 400) {
+        // Keep the idle deadline active while reading the error body.
+        const body = await boundedJson(response, controller.signal, true);
+        if (
+          body &&
+          typeof body === 'object' &&
+          'detail' in body &&
+          body.detail &&
+          typeof body.detail === 'object' &&
+          'code' in body.detail &&
+          body.detail.code === 'INVALID_PREVIEW_QUERY'
+        ) {
+          throw new UnsupportedPreviewQuery();
+        }
+        unavailable();
       }
       clearTimeout(idle);
       if (
@@ -405,6 +610,8 @@ export class CameraPreviewService implements OnModuleDestroy {
             } catch {
               if (idleTimedOut) return rejectStream('IDLE_TIMEOUT');
               if (signal?.aborted || this.shuttingDown) return unavailable();
+              // Generator cleanup cancels pending reads when the viewer leaves.
+              if (controller.signal.aborted) return;
               return rejectStream('READ_ERROR');
             } finally {
               clearTimeout(idle);
@@ -447,6 +654,15 @@ export class CameraPreviewService implements OnModuleDestroy {
               if (assigned !== null && sessionKey !== assigned.streamSessionId)
                 rejectStream('ASSIGNED_SESSION_MISMATCH', { packetType: packet.type });
               if (v2) {
+                // AI results for pixels sent before this viewer joined must never
+                // be painted on a newer frame or invalidate a healthy stream.
+                if (lateJoin) {
+                  if (packet.type === 'media-frame') firstRaw ??= BigInt(packet.sequenceNumber);
+                  else if (firstRaw === undefined || BigInt(packet.sequenceNumber) < firstRaw) {
+                    end = pending.indexOf(10);
+                    continue;
+                  }
+                }
                 try {
                   v2.offer(packet as CameraMediaFrame | CameraOverlayV2Frame, Date.now());
                 } catch {
@@ -565,6 +781,7 @@ export class CameraPreviewService implements OnModuleDestroy {
               controller.signal,
             );
           } catch {
+            if (viewerExpired) return;
             return unavailable();
           }
           continue;
@@ -610,26 +827,27 @@ export class CameraPreviewService implements OnModuleDestroy {
         if (currentCamera.status === 'rejected') {
           throw currentCamera.reason instanceof Error ? currentCamera.reason : unavailable();
         }
+        if (viewerExpired) return;
         const age = Date.now() - Date.parse(packet.capturedAt);
         if (
           currentCamera.value.externalId !== camera.externalId ||
-          sourceCurrent.status === 'rejected' ||
-          !sourceCurrent.value ||
           !Number.isFinite(age) ||
           age < -1000 ||
           controller.signal.aborted
         )
           unavailable();
         if (failed) unavailable();
+        // A buffered packet may outlive its generation. Never forward it.
+        if (sourceCurrent.status === 'rejected') return unavailable();
+        if (!sourceCurrent.value) {
+          if (assigned) return 'superseded';
+          unavailable();
+        }
         if (packet.sessionId.toLowerCase() !== mediaSession) continue;
         if (age >= 2000) {
-          if (
-            v2Emission?.length === 1 &&
-            packet.type === 'overlay-metadata' &&
-            v2 &&
-            v2.retainedFrameCount > 0
-          )
-            continue;
+          // I/O can outlive the selected frame. Drop the whole expired emission
+          // and reauthorize its replacement, never combining unrelated pixels.
+          if (v2Emission && v2?.hasFreshFrame(Date.now())) continue;
           unavailable();
         }
         if (v2Emission) {
@@ -654,9 +872,6 @@ export class CameraPreviewService implements OnModuleDestroy {
       signal?.removeEventListener('abort', abort);
       void reader?.cancel().catch(() => {});
       await pump;
-      const remaining = (this.mediaViewers.get(cameraId) ?? 1) - 1;
-      if (remaining > 0) this.mediaViewers.set(cameraId, remaining);
-      else this.mediaViewers.delete(cameraId);
     }
   }
 
@@ -665,27 +880,43 @@ export class CameraPreviewService implements OnModuleDestroy {
     siteId: string,
     cameraId: string,
     externalId: string,
+    deadlineAt: number,
     signal?: AbortSignal,
   ): AsyncGenerator<CameraMediaFrame> {
     const uplink = this.browserUplink;
     if (!uplink || this.shuttingDown) return unavailable();
-    const count = this.mediaViewers.get(cameraId) ?? 0;
-    if (count >= 2 || [...this.mediaViewers.values()].reduce((a, b) => a + b, 0) >= 4) {
-      throw new PublicHttpException(HttpStatus.TOO_MANY_REQUESTS, {
-        code: 'RATE_LIMIT_EXCEEDED',
-        message: 'Camera stream viewer limit reached',
-      });
-    }
-    this.mediaViewers.set(cameraId, count + 1);
+    const release = this.feeds.reserve(cameraId);
     const controller = new AbortController();
     this.activeMediaControllers.add(controller);
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
-    const deadline = setTimeout(abort, 600_000);
+    if (Date.now() >= deadlineAt) abort();
+    const deadline = setTimeout(abort, Math.max(0, deadlineAt - Date.now()));
+    const stopped = () => controller.signal.aborted || this.shuttingDown || !uplink.isEnabled();
     try {
-      const first = await uplink.readFreshFrame(siteId, cameraId);
-      if (!first || controller.signal.aborted) return unavailable();
+      if (stopped()) return;
+      let first = await uplink.readFreshFrame(siteId, cameraId);
+      if (!first && !stopped()) {
+        // A publishing lease can be active just before the first upload arrives.
+        const capture = await uplink.status(token, siteId, cameraId);
+        if (capture.supported && capture.state === 'ACTIVE') {
+          for (let attempt = 0; attempt < 4 && !first && !stopped(); attempt++) {
+            try {
+              await delay(200, undefined, { signal: controller.signal });
+            } catch (error) {
+              if (controller.signal.aborted) return;
+              throw error;
+            }
+            if (stopped()) return;
+            await this.authorize(token, siteId);
+            if (stopped()) return;
+            first = await uplink.readFreshFrame(siteId, cameraId);
+          }
+        }
+      }
+      if (stopped()) return;
+      if (!first) return unavailable();
       await this.authorize(token, siteId);
       const initialCamera = await this.camera(siteId, cameraId);
       await this.authorize(token, siteId);
@@ -720,7 +951,7 @@ export class CameraPreviewService implements OnModuleDestroy {
           };
           controller.signal.addEventListener('abort', onAbort, { once: true });
         });
-        if (controller.signal.aborted || this.shuttingDown || !uplink.isEnabled()) {
+        if (stopped()) {
           return;
         }
         await this.authorize(token, siteId);
@@ -763,9 +994,7 @@ export class CameraPreviewService implements OnModuleDestroy {
       controller.abort();
       this.activeMediaControllers.delete(controller);
       signal?.removeEventListener('abort', abort);
-      const remaining = (this.mediaViewers.get(cameraId) ?? 1) - 1;
-      if (remaining > 0) this.mediaViewers.set(cameraId, remaining);
-      else this.mediaViewers.delete(cameraId);
+      release();
     }
   }
 

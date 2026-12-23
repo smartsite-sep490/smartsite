@@ -1324,6 +1324,8 @@ it('shows truthful waiting/unavailable/429/403 hints instead of Connecting when 
   expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByTestId('focused-raw-source-notice').textContent).not.toMatch(/Connecting/i);
 
+  expect(screen.getByRole('status').textContent).toContain('Close another live view');
+
   // 4) 403 halted: access restricted hint (never Connecting) and no Retry button
   hooks.raw.mockReturnValue({
     image: null,

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import {
@@ -278,6 +280,17 @@ test('locks the selected source manifest to the same model and Backend camera co
   };
 
   assert.equal(validateRuntimeInputs(config, demo, manifest), manifest);
+  // Identical omissions in both JSON files must never count as a match.
+  for (const key of ['cameraId', 'cameraExternalId', 'ppeRegionId']) {
+    for (const value of [undefined, null, '', '   ', 42]) {
+      const invalid = JSON.parse(JSON.stringify({ ...demo, [key]: value }));
+      const camera = { ...invalid, source: manifest.cameras[0].source };
+      assert.throws(
+        () => validateRuntimeInputs(config, invalid, { ...manifest, cameras: [camera] }),
+        /missing or invalid identifier/i,
+      );
+    }
+  }
   assert.throws(
     () =>
       validateRuntimeInputs(config, demo, {
@@ -394,5 +407,275 @@ test('keeps durable ingestion with the worker while diagnostic preview stays rea
     assert.equal(split.api.SMARTSITE_AI_BACKEND_INGESTION_URL, '');
     assert.equal(split.api.SMARTSITE_AI_BACKEND_SERVICE_TOKEN, 'local-token');
     assert.equal(combined.SMARTSITE_AI_BACKEND_INGESTION_URL, 'http://127.0.0.1:3000');
+  }
+});
+
+const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
+
+function runPreflight(source, file) {
+  return execFileAsync(
+    process.execPath,
+    ['scripts/smartsite-runtime.mjs', 'preflight', '--source', source, '--config', file],
+    { cwd: repositoryRoot, env: selectChildEnvironment(process.env), timeout: 15_000 },
+  );
+}
+
+test('preflight requires an explicit expected profile and never builds', () => {
+  assert.equal(parseRuntimeArguments(['preflight', '--source', 'tapo']).command, 'preflight');
+  assert.throws(() => parseRuntimeArguments(['preflight']), /requires --source/);
+  assert.throws(
+    () => parseRuntimeArguments(['preflight', '--source', 'mp4', '--build']),
+    /only with start/,
+  );
+  assert.throws(() => parseRuntimeArguments(['stop', '--source', 'mp4']));
+});
+
+test('preflight refuses stale process state even when every port answers', async () => {
+  const { runtimePreflight } = await import('./smartsite-runtime-lib.mjs');
+  const healthy = { reachable: true };
+  const live = { pid: 123, running: true };
+  const snapshot = {
+    stage: 'running',
+    source: 'tapo',
+    processes: { aiApi: live, aiSource: { ...live, pid: 124 } },
+    health: { backend: healthy, web: healthy, aiApi: healthy },
+  };
+  assert.deepEqual(runtimePreflight(snapshot, 'tapo'), { infrastructureReady: true, blockers: [] });
+  assert.deepEqual(
+    runtimePreflight(
+      {
+        ...snapshot,
+        stage: 'cleanup-required',
+        processes: { aiApi: live },
+        health: { backend: healthy, web: { reachable: false } },
+      },
+      'mp4',
+    ).blockers,
+    ['controller', 'source', 'aiSourceProcess', 'web', 'aiApi'],
+  );
+  assert.equal(
+    runtimePreflight(
+      { ...snapshot, processes: { aiApi: { running: false }, aiSource: live } },
+      'tapo',
+    ).infrastructureReady,
+    false,
+  );
+  for (const pid of [live.pid, 0, -1, 1.2, '124', undefined]) {
+    const state = { ...snapshot, processes: { aiApi: live, aiSource: { running: true, pid } } };
+    assert.deepEqual(runtimePreflight(state, 'tapo'), {
+      infrastructureReady: false,
+      blockers: ['aiSourceProcess'],
+    });
+  }
+  assert.equal(runtimePreflight({ ...snapshot, health: {} }, 'tapo').infrastructureReady, false);
+});
+
+test('preflight CLI rejects redirects and missing state without starting processes or exposing config', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'runtime-check-'));
+  const requests = [];
+  const server = createServer((req, res) => {
+    requests.push(req.url);
+    if (req.url === '/') res.writeHead(302, { location: '/must-not-follow' });
+    res.end();
+  });
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    const config = JSON.parse(
+      await readFile(new URL('./smartsite-runtime.config.example.json', import.meta.url), 'utf8'),
+    );
+    const file = path.join(dir, 'config.json');
+    await writeFile(
+      file,
+      JSON.stringify({
+        ...config,
+        dataRoot: dir,
+        backendUrl: origin,
+        webUrl: origin,
+        aiUrl: 'http://private.invalid',
+      }),
+    );
+    await assert.rejects(runPreflight('tapo', file), (error) => {
+      assert.equal(error.code, 1);
+      const result = JSON.parse(error.stdout);
+      assert.equal(result.infrastructureReady, false);
+      assert.deepEqual(result.blockers, [
+        'controller',
+        'source',
+        'aiApiProcess',
+        'aiSourceProcess',
+        'backend',
+        'web',
+        'aiApi',
+      ]);
+      assert.equal(error.stdout.includes(dir), false);
+      assert.equal(error.stdout.includes('private.invalid'), false);
+      return true;
+    });
+    assert.deepEqual(requests.sort(), ['/', '/api/v1/health/ready']);
+    const assertSafeError = async (label) => {
+      await assert.rejects(runPreflight('mp4', file), (error) => {
+        assert.match(error.stderr, new RegExp(label));
+        assert.equal(error.stderr.includes(dir), false);
+        assert.equal(error.stderr.includes('PRIVATE_DATA'), false);
+        return true;
+      });
+    };
+    await mkdir(path.join(dir, 'control'));
+    await writeFile(path.join(dir, 'control', 'state.json'), 'PRIVATE_DATA invalid');
+    await assertSafeError('runtime state');
+    await writeFile(file, 'PRIVATE_DATA invalid');
+    await assertSafeError('runtime config');
+    await rm(file);
+    await assertSafeError('runtime config');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('preflight distinguishes SmartSite from a different app serving HTTP 200 on the same ports', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'preflight-target-'));
+  const web = await readFile(new URL('../apps/web/index.html', import.meta.url), 'utf8');
+  const backend = { status: 'ok', service: 'smartsite-backend', database: 'up' };
+  const ai = { status: 'ready', service: 'smartsite-ai', scope: 'api', inference_ready: false };
+  const payloads = new Map();
+  let onReady;
+  const server = createServer(async (req, res) => {
+    if (req.url === '/health/ready') await onReady?.();
+    const body = payloads.get(req.url) ?? '<html>login</html>';
+    res.setHeader(
+      'Content-Type',
+      typeof body === 'string' ? 'text/html; charset=utf-8' : 'application/json',
+    );
+    res.end(typeof body === 'string' ? body : JSON.stringify(body));
+  });
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const host = 'http://127.0.0.1:' + server.address().port;
+    const config = JSON.parse(
+      await readFile(new URL('./smartsite-runtime.config.example.json', import.meta.url), 'utf8'),
+    );
+    const file = path.join(dir, 'config.json');
+    config.demoConfigurationPath = path.join(dir, 'demo.json');
+    config.modelSpecPath = path.join(dir, 'spec.json');
+    config.sourceManifests.mp4 = path.join(dir, 'source.json');
+    const demo = { cameraId: 'test', cameraExternalId: 'test-1', ppeRegionId: 'area' };
+    const spec = { model: 'test-only' };
+    const manifest = { schemaVersion: '1', modelSpec: config.modelSpecPath, cameras: [demo] };
+    await writeFile(config.demoConfigurationPath, JSON.stringify(demo));
+    await writeFile(config.modelSpecPath, JSON.stringify(spec));
+    await writeFile(config.sourceManifests.mp4, JSON.stringify(manifest));
+    await writeFile(
+      file,
+      JSON.stringify({ ...config, dataRoot: dir, webUrl: host, aiUrl: host, backendUrl: host }),
+    );
+    const verify = async (expected, prefix = ['controller', 'source']) => {
+      await assert.rejects(runPreflight('mp4', file), (err) => {
+        assert.equal(err.code, 1);
+        assert.deepEqual(JSON.parse(err.stdout).blockers, [
+          ...prefix,
+          'aiApiProcess',
+          'aiSourceProcess',
+          ...expected,
+        ]);
+        return true;
+      });
+    };
+    await verify(['backend', 'web', 'aiApi']);
+    payloads.set('/', web);
+    payloads.set('/api/v1/health/ready', { ...backend, database: 'down' });
+    payloads.set('/health/ready', backend);
+    await verify(['backend', 'aiApi']);
+    payloads.set('/api/v1/health/ready', backend);
+    payloads.set('/health/ready', ai);
+    await verify([]);
+    payloads.set('/', web + ' '.repeat(131072));
+    await verify(['web']);
+    payloads.set('/', web);
+    await mkdir(path.join(dir, 'control'));
+    const state = {
+      schemaVersion: '1',
+      stage: 'running',
+      source: 'mp4',
+      repositoryRoot: path.resolve(repositoryRoot),
+      processes: {},
+      endpoints: { backendUrl: host, webUrl: host, aiUrl: host },
+    };
+    const saveState = (value) =>
+      writeFile(path.join(dir, 'control', 'state.json'), JSON.stringify(value));
+    await saveState(state);
+    // Old state cannot prove which camera the running worker actually loaded.
+    await verify([], ['controller']);
+    const { runtimeInputFingerprint } = await import('./smartsite-runtime-lib.mjs');
+    state.inputFingerprint = runtimeInputFingerprint(config, 'mp4', demo, spec, manifest);
+    const fingerprint = (settings, source) =>
+      runtimeInputFingerprint(settings, source, demo, spec, manifest);
+    const changedBackend = {
+      ...config,
+      backendServiceCredentialPath: path.join(dir, 'other-service'),
+    };
+    const changedCamera = { ...config, tapoCredentialPath: path.join(dir, 'other-camera') };
+    assert.notEqual(fingerprint(changedBackend, 'mp4'), state.inputFingerprint);
+    assert.equal(fingerprint(changedCamera, 'mp4'), state.inputFingerprint);
+    assert.notEqual(fingerprint(changedCamera, 'tapo'), fingerprint(config, 'tapo'));
+    const { matchesRuntimeController } = await import('./smartsite-runtime-lib.mjs');
+    const endpoints = state.endpoints;
+    assert.equal(matchesRuntimeController(state, state.repositoryRoot, endpoints), true);
+    assert.equal(matchesRuntimeController(state, dir, endpoints), false);
+    assert.equal(
+      matchesRuntimeController(state, state.repositoryRoot, {
+        ...endpoints,
+        aiUrl: host + '/other',
+      }),
+      false,
+    );
+    assert.equal(
+      matchesRuntimeController({ ...state, schemaVersion: '2' }, state.repositoryRoot, endpoints),
+      false,
+    );
+    await saveState(state);
+    await verify([], []);
+    for (const [fileName, original] of [
+      [config.modelSpecPath, spec],
+      [config.demoConfigurationPath, demo],
+      [config.sourceManifests.mp4, manifest],
+    ]) {
+      await writeFile(fileName, JSON.stringify({ ...original, changed: true }));
+      await verify([], ['controller']);
+      await writeFile(fileName, JSON.stringify(original));
+    }
+    const otherManifest = path.join(dir, 'other-camera.json');
+    await writeFile(otherManifest, JSON.stringify(manifest));
+    const originalConfig = await readFile(file, 'utf8');
+    const switched = JSON.parse(originalConfig);
+    switched.sourceManifests.mp4 = otherManifest;
+    await writeFile(file, JSON.stringify(switched));
+    await verify([], ['controller']);
+    await writeFile(file, originalConfig);
+    await rm(config.sourceManifests.mp4);
+    await verify([], ['controller']);
+    await writeFile(config.sourceManifests.mp4, JSON.stringify(manifest));
+    await verify([], []);
+    onReady = () => saveState({ ...state, stage: 'stopping' });
+    await verify([], ['controller']);
+    onReady = undefined;
+    await saveState({ ...state, repositoryRoot: dir });
+    await verify([], ['controller']);
+    await saveState(state);
+    await writeFile(
+      file,
+      JSON.stringify({
+        ...config,
+        dataRoot: dir,
+        webUrl: host,
+        backendUrl: host,
+        aiUrl: host + '?stale',
+      }),
+    );
+    await verify(['aiApi'], ['controller']);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
   }
 });

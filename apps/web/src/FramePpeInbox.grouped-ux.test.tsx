@@ -235,6 +235,80 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
     expect(document.activeElement).toBe(openJpegBtn);
   });
 
+  it('reopens the same bell frame on mobile without scrolling again on a normal refresh', async () => {
+    const scroll = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scroll,
+    });
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    );
+    try {
+      api.listSafetyFrameInbox.mockResolvedValue({
+        total: 1,
+        unreadCount: 1,
+        items: [makeThreeSubjectFrame()],
+      });
+      queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/incidents?tab=ppe-frames']}>
+            <BellHarness />
+            <SafetyEpisodeWorkspace apiUrl="http://api.invalid" session={session}>
+              <div>Legacy incidents</div>
+            </SafetyEpisodeWorkspace>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const clickBell = async () =>
+        fireEvent.click(await screen.findByTestId('notification-bell-ppe-frame'));
+      await clickBell();
+      const toggle = () => screen.getByTestId('frame-triage-columns');
+      await waitFor(() => expect(toggle().getAttribute('aria-expanded')).toBe('true'));
+      expect(scroll).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await queryClient.invalidateQueries();
+      });
+      expect(scroll).toHaveBeenCalledTimes(1);
+      fireEvent.click(toggle());
+      expect(toggle().getAttribute('aria-expanded')).toBe('false');
+      await clickBell();
+      await waitFor(() => expect(toggle().getAttribute('aria-expanded')).toBe('true'));
+      expect(scroll).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+  });
+  it('keeps reviewed bell frames visible and labels the selected site before its catalog page loads', async () => {
+    api.listSites.mockResolvedValue({ items: [], total: 23 });
+    api.listSafetyFrameInbox.mockResolvedValue({
+      items: [makeThreeSubjectFrame()],
+      total: 1,
+      unreadCount: 1,
+    });
+    const params = new URLSearchParams({
+      tab: 'ppe-frames',
+      siteId: SITE_A,
+      cameraId: CAM_GATE,
+      frameKey: FRAME_KEY,
+    });
+    mountWorkspace('/incidents?' + params);
+    expect(await screen.findByText('Filtered site: Site Alpha')).toBeTruthy();
+    const allFrames = screen.getByRole('link', { name: 'View all frames' });
+    const target = new URL(allFrames.getAttribute('href')!, 'http://local.test');
+    expect(target.searchParams.get('alertStatus')).toBe('ALL');
+    expect(target.searchParams.has('frameKey')).toBe(false);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Camera' }), { target: { value: '' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('current-url').textContent).toContain('alertStatus=ALL'),
+    );
+    expect(screen.getByTestId('current-url').textContent).not.toContain('frameKey=');
+  });
   it('preserves selected site and camera when navigating to subject detail and returning to Inbox', async () => {
     const gateFrame = makeThreeSubjectFrame();
     const yardFrame: SafetyFrameInboxPage['items'][number] = {
@@ -435,6 +509,90 @@ describe('grouped frame Inbox UX (v1.7 three-subject, six-finding contract)', ()
     expect(screen.getByTestId('current-url').textContent).toContain(
       `frameKey=${encodeURIComponent(FRAME_KEY)}`,
     );
+  });
+
+  it('distinguishes an unavailable Face profile from an access outage and filters foreign sites', async () => {
+    const frame = makeThreeSubjectFrame();
+    for (const person of frame.cases) person.zoneEntries = [];
+    frame.cases[0]!.zoneEntries = [
+      {
+        requestId: '00000000-0000-4000-8000-000000000303',
+        zoneId: 'z-2',
+        status: 'UNAVAILABLE',
+        reasonCode: 'PROFILE_REVOKED',
+        provenance: 'UNAVAILABLE',
+      },
+    ];
+    const foreign = {
+      ...frame,
+      siteId: '22222222-2222-4222-8222-222222222222',
+      siteName: 'Foreign site',
+    };
+    api.listSafetyFrameInbox.mockResolvedValue({
+      total: 2,
+      unreadCount: 2,
+      items: [foreign, frame],
+    });
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <BellHarness />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const row = await screen.findByTestId('notification-bell-ppe-frame');
+    expect(row.textContent).not.toContain('Foreign site');
+    expect(row.textContent).not.toContain('Zone access check unavailable');
+    expect(row.textContent).toContain(
+      'Identity unverified because the Face profile is unavailable',
+    );
+    await act(async () => {
+      await i18n.changeLanguage('vi');
+    });
+    expect(row.textContent).toContain(
+      'Chưa xác minh được danh tính vì hồ sơ khuôn mặt không còn khả dụng',
+    );
+  });
+
+  it('distinguishes unknown people from unavailable permission checks in the bell', async () => {
+    const frame = makeThreeSubjectFrame();
+    frame.cases[0]!.zoneEntries = [];
+    frame.cases[1]!.zoneEntries = [];
+    frame.cases[2]!.zoneEntries = [
+      {
+        requestId: '00000000-0000-4000-8000-000000000303',
+        zoneId: 'z-2',
+        status: 'UNAVAILABLE',
+        reasonCode: 'IDENTITY_UNAVAILABLE',
+        provenance: 'UNAVAILABLE',
+      },
+      {
+        requestId: '00000000-0000-4000-8000-000000000306',
+        zoneId: 'z-3',
+        status: 'UNAVAILABLE',
+        reasonCode: 'AUTHORITY_UNAVAILABLE',
+        provenance: 'UNAVAILABLE',
+      },
+    ];
+    api.listSafetyFrameInbox.mockResolvedValue({ total: 1, unreadCount: 1, items: [frame] });
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <BellHarness />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const row = await screen.findByTestId('notification-bell-ppe-frame');
+    expect(row.textContent).toContain('Unknown person entered the zone');
+    expect(row.textContent).toContain('Zone access check unavailable');
+    expect(row.textContent).not.toMatch(/denied Zone entry|pending Zone assessment/i);
+    await act(async () => {
+      await i18n.changeLanguage('vi');
+    });
+    expect(row.textContent).toContain('Người lạ vào khu vực, chưa xác minh được danh tính');
+    expect(row.textContent).toContain('Chưa kiểm tra được quyền vào khu vực');
   });
 
   it('keeps PENDING zone assessment visibly distinct from confirmed DENIED in Bell and Inbox', async () => {

@@ -876,6 +876,7 @@ test('CameraPreviewService returns 503 when browser uplink has no fresh frame (n
   } as unknown as CameraConfigurationService;
   const uplink = {
     isEnabled: () => true,
+    status: async () => ({ supported: true, state: 'IDLE' }),
     readFreshFrame: async () => null,
   } as unknown as CameraBrowserUplinkService;
 

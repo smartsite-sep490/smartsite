@@ -6,6 +6,7 @@ import type { CameraConfigurationReference } from './useCameraConfigurationRefer
 
 export interface ZonePpeCameraRegionPanelProps {
   embedded?: boolean;
+  catalogUnavailable?: boolean;
   apiUrl: string;
   client?: SmartSiteManagementClient;
   token: string;
@@ -14,9 +15,11 @@ export interface ZonePpeCameraRegionPanelProps {
   siteId: string;
   initialCameraId?: string;
   initialRegionId?: string;
+  initialZoneId?: string;
   zones: ZoneResponse[];
   tourUserId?: string | null;
-  onSelectCamera?: (cameraId: string) => void;
+  onSelectCamera?: (cameraId: string) => boolean | void;
+  onSelectZone?: (zoneId: string) => void;
   onDraftStateChange?: (state: { dirty: boolean; saving: boolean }) => void;
   onOpenApply?: () => void;
   onUnauthorized?: () => void;
@@ -69,7 +72,17 @@ const CAMERA_REGION_PANEL_EN = {
   'regionSetup.action.startDrawingHint':
     'Click Start Drawing on camera frame to define observation area',
   'regionSetup.action.hintNoZones':
-    'Create at least one Zone in Configure PPE by Zone before linking camera regions.',
+    'Create at least one Zone using Create Zone above before drawing a region.',
+  'regionSetup.link.none': 'No region linked to {zone}. Draw the area the camera should monitor.',
+  'regionSetup.link.saved':
+    'Saved regions enabled for {zone} · {total}. Check AI application in camera status.',
+  'regionSetup.link.inactive':
+    'All linked regions are disabled for {zone}. Check the saved boundaries.',
+  'regionSetup.link.more':
+    'More regions to check for {zone}. Load the remaining entries before drawing.',
+  'regionSetup.link.review':
+    'Review the saved boundaries for {zone} against the current camera view.',
+  'regionSetup.link.list': 'View saved regions',
   'regionSetup.action.hintNoActiveCamera':
     'Select an enabled camera first. Disabled cameras must be enabled in Manage before loading a reference image.',
   'regionSetup.action.hintNeedReference':
@@ -155,8 +168,16 @@ const CAMERA_REGION_PANEL_VI: Record<keyof typeof CAMERA_REGION_PANEL_EN, string
   'regionSetup.action.startDrawing': 'Bắt đầu vẽ vùng quan sát',
   'regionSetup.action.startDrawingHint':
     'Nhấn Bắt đầu vẽ vùng quan sát trên khung hình camera để xác định phạm vi quan sát',
-  'regionSetup.action.hintNoZones':
-    'Hãy tạo ít nhất một Khu vực trong mục Cấu hình PPE theo Khu vực trước khi gắn vùng quan sát.',
+  'regionSetup.action.hintNoZones': 'Chọn Tạo khu vực ở trên trước khi vẽ vùng quan sát.',
+  'regionSetup.link.none': 'Chưa liên kết vùng cho {zone}. Hãy vẽ phần hình ảnh cần giám sát.',
+  'regionSetup.link.saved':
+    'Đã bật {total} vùng cho {zone} trong cấu hình đã lưu. Xem trạng thái camera để kiểm tra AI đã áp dụng chưa.',
+  'regionSetup.link.inactive':
+    'Các vùng đã liên kết với {zone} đều đang tắt. Hãy kiểm tra các vùng đã lưu.',
+  'regionSetup.link.more':
+    'Chưa tải hết các vùng của camera. Hãy tải thêm để kiểm tra {zone} trước khi vẽ.',
+  'regionSetup.link.review': 'Cần xác nhận lại ranh giới của {zone} trên góc nhìn camera hiện tại.',
+  'regionSetup.link.list': 'Xem vùng đã lưu',
   'regionSetup.action.hintNoActiveCamera':
     'Hãy chọn một camera đang bật. Camera đang tắt cần được bật trong mục Quản lý trước khi lấy ảnh tham chiếu.',
   'regionSetup.action.hintNeedReference':

@@ -614,7 +614,7 @@ function makeTracked180Fixture(
         connection: { driver: { options: { type: 'postgres' }, schema: 'public' } },
         query: async (sql: string) => {
           recordedSqls.push(sql);
-          if (sql.includes('FROM safety_episode')) {
+          if (/FROM safety_episode\s+WHERE id=\$1\b/.test(sql)) {
             return [
               {
                 id: episodeId,
@@ -1752,7 +1752,7 @@ describe('Face subject ownership guard (Task 1 baselines & RED)', () => {
               connection: { driver: { options: { type: 'postgres' }, schema: 'public' } },
               query: async (sql: string) => {
                 sqlLog.push(sql);
-                if (sql.includes('FROM safety_episode')) {
+                if (/FROM safety_episode\s+WHERE id=\$1\b/.test(sql)) {
                   return [
                     {
                       id: episodeId,

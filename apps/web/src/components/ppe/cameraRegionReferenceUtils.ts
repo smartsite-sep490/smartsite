@@ -29,6 +29,8 @@ export class LocalRegionValidationError extends Error {
 export interface EditingRegionScope {
   id: string;
   version: number;
+  /** Retain the editor only across an explicitly accepted reference refresh. */
+  draftBaseVersion?: number;
   expectedConfigurationVersion: number;
   initialPoints: NormalizedPoint[];
   needsViewRevalidation?: boolean;

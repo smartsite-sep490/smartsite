@@ -72,6 +72,7 @@ function createAssignedRoutingHarness() {
     ]) as string | undefined,
     serviceToken: SERVICE_TOKEN as string | undefined,
     browserUplinkEnabled: false,
+    revokedTokens: new Set<string>(),
     revoked: false,
     userActive: true,
     mustChangePassword: false,
@@ -206,11 +207,11 @@ function createAssignedRoutingHarness() {
   } as unknown as ConfigService<BackendEnvironment, true>;
 
   const auth = {
-    async authenticate() {
+    async authenticate(token: string) {
       state.authCalls++;
       const hook = state.onAuthenticate?.(state.authCalls);
       if (hook) await hook;
-      if (state.revoked) throw new UnauthorizedException();
+      if (state.revoked || state.revokedTokens.has(token)) throw new UnauthorizedException();
       return {
         sessionId: '77777777-7777-4777-8777-777777777777',
         clientType: 'WEB',
@@ -1638,4 +1639,94 @@ test('assigned source concurrent packet recheck fails closed on revocation/role-
       await stream.return(undefined);
     }
   }
+});
+
+test('assigned v2 viewers share one upstream, join on a line boundary and disconnect independently', async () => {
+  const h = createAssignedRoutingHarness();
+  let streams = 0;
+  let source!: ReadableStreamDefaultController<Uint8Array>;
+  h.setFetch(async () => {
+    streams++;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          source = c;
+        },
+      }),
+      {
+        headers: { 'Content-Type': 'application/x-ndjson', 'X-SmartSite-Worker-Generation': GEN_1 },
+      },
+    );
+  });
+  const line = (n: number) =>
+    Buffer.from(
+      JSON.stringify({
+        type: 'media-frame',
+        mediaVersion: 1,
+        cameraExternalId: EXT_ID,
+        sessionId: SESSION_1,
+        sequenceNumber: String(n),
+        capturedAt: new Date().toISOString(),
+        width: 120,
+        height: 80,
+        imageDataUrl: JPEG_DATA_URL,
+      }) + '\n',
+    );
+  const views = Array.from({ length: 8 }, (_, i) =>
+    h.previewService.videoV2Emissions('token' + i, SITE_A, CAMERA_ID),
+  );
+  const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+  try {
+    const first = views[0]!.next();
+    await tick();
+    const partial = line(1);
+    source.enqueue(partial.subarray(0, 10));
+    await tick();
+    const others = Promise.allSettled(views.slice(1).map((v) => v.next()));
+    await tick();
+    assert.equal(streams, 1);
+    await assert.rejects(
+      h.previewService.videoV2Emissions('extra', SITE_A, CAMERA_ID).next(),
+      isHttpStatus(429),
+    );
+    source.enqueue(partial.subarray(10));
+    assert.equal((await first).value?.[0].sequenceNumber, '1');
+    await views[0]!.return(undefined);
+    assert.equal(h.upstreamAborted(), false);
+    const oldOverlay = Buffer.from(
+      JSON.stringify({
+        type: 'overlay-metadata',
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+        sourceKind: 'LIVE',
+        cameraExternalId: EXT_ID,
+        sessionId: SESSION_1,
+        sequenceNumber: '1',
+        capturedAt: new Date().toISOString(),
+        width: 120,
+        height: 80,
+        zoneAnchor: 'BOX_CENTER',
+        zonePolygons: [],
+        detections: [],
+        zoneDetections: [],
+      }) + '\n',
+    );
+    source.enqueue(Buffer.concat([oldOverlay, line(2), oldOverlay]));
+    for (const reply of await others) {
+      assert.equal(reply.status, 'fulfilled');
+      assert.equal(reply.value.value?.[0].sequenceNumber, '2');
+    }
+    h.state.revokedTokens.add('token1');
+    const revoked = assert.rejects(views[1]!.next(), UnauthorizedException);
+    const authorized = views[2]!.next();
+    source.enqueue(line(3));
+    await revoked;
+    assert.equal((await authorized).value?.[0].sequenceNumber, '3');
+    assert.equal(streams, 1);
+    assert.equal(h.upstreamAborted(), false);
+  } finally {
+    h.previewService.onModuleDestroy();
+    await Promise.allSettled(views.map((v) => v.return(undefined)));
+  }
+  assert.equal(h.upstreamAborted(), true);
 });

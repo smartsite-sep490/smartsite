@@ -93,6 +93,7 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
   options: {
     previousOffsets?: ReadonlyMap<number | string, BadgeOffset>;
     compactTrack?: boolean;
+    liveSuggestions?: ReadonlyMap<number, string>;
     canvasWidth: number;
     canvasHeight: number;
     locale: OverlayLabelLocale;
@@ -115,6 +116,7 @@ export function paintDetectionOverlays<T extends OverlayDetection>(
     margin: 4,
     previousOffsets: options.previousOffsets,
     compactTrack: options.compactTrack,
+    liveSuggestions: options.liveSuggestions,
     locale: options.locale,
   });
 
@@ -169,6 +171,7 @@ const MODEL_OBJECT_TAG_FONT = 'bold 9px sans-serif';
 export interface PaintModelObjectOverlaysOptions {
   /** Shared by all passes on this frame only. */
   occupiedLabels?: PlacedBadge['rect'][];
+  confirmedMissing?: boolean;
   canvasWidth: number;
   canvasHeight: number;
   locale: OverlayLabelLocale;
@@ -224,7 +227,12 @@ export function paintModelObjectOverlays(
       }
       context.strokeRect(left, top, width, height);
 
-      const label = formatModelObjectLabel(obj, options.locale, supplementalOnly);
+      const label = formatModelObjectLabel(
+        obj,
+        options.locale,
+        supplementalOnly,
+        options.confirmedMissing,
+      );
       const tagText = `${label} ${Math.round(obj.confidence * 100)}%`;
       context.font = MODEL_OBJECT_TAG_FONT;
       const textWidth = context.measureText(tagText).width;
@@ -239,7 +247,10 @@ export function paintModelObjectOverlays(
       const above = top - tagHeight - 2;
       const below = top + height + 2;
       const step = tagHeight + 2;
-      const rows = [above, below, above - step, below + step, above - 2 * step, below + 2 * step];
+      const rows =
+        options.confirmedMissing && obj.className === 'NO-Hardhat'
+          ? [below, above, below + step, above - step]
+          : [above, below, above - step, below + step, above - 2 * step, below + 2 * step];
       const candidates = rows.flatMap((y) =>
         [preferredLeft, left + width - tagWidth].map((x) => ({ x, y })),
       );

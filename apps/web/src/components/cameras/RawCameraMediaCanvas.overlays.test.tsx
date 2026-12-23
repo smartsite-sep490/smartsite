@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '../../i18n';
 import type {
@@ -120,6 +120,93 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     await i18n.changeLanguage('en');
     vi.restoreAllMocks();
   });
+
+  it.each(['ppe', 'zone'] as const)(
+    'clears %s suggestions on ambiguity, frame change or expiry',
+    (mode) => {
+      vi.useFakeTimers();
+      try {
+        const overlay = makeAlignedOverlay(mode);
+        const person = {
+          ...overlay.detections[0]!,
+          label: 'Observed',
+          alertState: 'COMPLIANT' as const,
+          ppeStatus: { HARD_HAT: 'PRESENT' as const, SAFETY_VEST: 'PRESENT' as const },
+          confirmedMissingItems: [],
+          liveFace: {
+            displayName: 'Demo Worker',
+            expiresAt: new Date(Date.now() + 500).toISOString(),
+          },
+        };
+        const image = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
+        const draw = (data: AlignedLiveOverlayPayload) => (
+          <RawCameraMediaCanvas
+            image={image}
+            frame={{ ...overlay, width: 640, height: 360 }}
+            alignedOverlay={data}
+            observationMode={mode}
+            compactTrack
+          />
+        );
+        const data = {
+          ...overlay,
+          overlayStage: 'TRACKED_ANALYSIS' as const,
+          detections: [person],
+          zoneDetections: [person],
+        };
+        const named = () =>
+          ctx.fillText.mock.calls.some(
+            ([text]) => text.includes('Suggested: Demo Worker') && text.includes('#7'),
+          );
+        const { rerender } = render(draw({ ...data, syncPrecision: 'APPROXIMATE' }));
+        expect(named()).toBe(false);
+        rerender(draw({ ...data, detections: [person, person], zoneDetections: [person, person] }));
+        expect(named()).toBe(false);
+        if (mode === 'zone') {
+          const a = { ...person, regionId: 'a' };
+          const b = { ...person, regionId: 'b' };
+          rerender(draw({ ...data, zoneDetections: [a, b] }));
+          expect(
+            ctx.fillText.mock.calls.filter(([text]) => text.includes('Suggested: Demo Worker')),
+          ).toHaveLength(1);
+          ctx.fillText.mockClear();
+          rerender(
+            draw({
+              ...data,
+              zoneDetections: [a, { ...b, boundingBox: { ...b.boundingBox!, x1: 0.02 } }],
+            }),
+          );
+          expect(named()).toBe(false);
+          rerender(
+            draw({
+              ...data,
+              zoneDetections: [a, { ...b, liveFace: { ...b.liveFace, displayName: 'Other' } }],
+            }),
+          );
+          expect(named()).toBe(false);
+        }
+        rerender(draw(data));
+        expect(ctx.fillText.mock.calls.map(([text]) => text)).toContainEqual(
+          expect.stringMatching(/#7.*Suggested: Demo Worker/),
+        );
+        expect(screen.getByText(/Suggested: Demo Worker/)).toBeTruthy();
+        ctx.fillText.mockClear();
+        rerender(draw(overlay));
+        expect(named()).toBe(false);
+        expect(screen.queryByText(/Demo Worker/)).toBeNull();
+        rerender(draw(data));
+        ctx.fillText.mockClear();
+        act(() => {
+          vi.advanceTimersByTime(501);
+        });
+        expect(screen.queryByText(/Demo Worker/)).toBeNull();
+        expect(ctx.fillText).toHaveBeenCalled();
+        expect(named()).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it.each(['ppe', 'zone'] as const)(
     'rejects stale exact %s boxes without hiding live video',
@@ -470,7 +557,7 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     expect(stretched[0] + stretched[2]).toBe(450);
   });
 
-  it('shows only exact single-owner glove evidence without enabling all objects', () => {
+  it('shows only exact single-owner helmet, glove and eyewear evidence without enabling all objects', () => {
     const overlay = makeAlignedOverlay('ppe');
     const person = {
       ...overlay.detections[0]!,
@@ -547,6 +634,34 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
       ctx.strokeRect.mockClear();
       rerender(draw(invalid, true));
       expect(ctx.strokeRect.mock.calls.some(([x]) => x === 198)).toBe(false);
+    }
+    ctx.strokeRect.mockClear();
+    rerender(draw(tracked, true));
+    expect(ctx.strokeRect.mock.calls.some(([x]) => x === 198)).toBe(true);
+    expect(ctx.strokeRect.mock.calls.some(([x]) => x === 512)).toBe(false);
+    const head = { ...glove.boundingBox, x1: 0.32, y1: 0.25, x2: 0.42, y2: 0.34 };
+    const helmet = (people = tracked.detections, box = head, sequence = tracked.sequenceNumber) =>
+      draw({
+        ...tracked,
+        sequenceNumber: sequence,
+        detections: people,
+        modelObjects: {
+          ...tracked.modelObjects!,
+          detections: [{ ...glove, classId: 2, className: 'NO-Hardhat', boundingBox: box }],
+        },
+      });
+    const marked = () => ctx.fillText.mock.calls.some(([text]) => text === 'Missing hardhat 81%');
+    rerender(helmet());
+    expect(marked()).toBe(true);
+    for (const invalid of [
+      helmet([{ ...person, confirmedMissingItems: [] }]),
+      helmet([person, { ...person, trackId: 8 }]),
+      helmet(undefined, { ...head, y1: 0.59, y2: 0.69 }),
+      helmet(undefined, head, '999'),
+    ]) {
+      ctx.fillText.mockClear();
+      rerender(invalid);
+      expect(marked()).toBe(false);
     }
     const bare: AlignedLiveOverlayPayload = {
       ...tracked,
@@ -1065,7 +1180,7 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
           ppeStatus: {
             HARD_HAT: 'MISSING',
             SAFETY_VEST: 'PRESENT',
-
+            GLOVES: 'PRESENT',
             GOGGLES: 'PRESENT',
           },
         },

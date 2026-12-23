@@ -160,6 +160,71 @@ describe('RestrictedZoneView URL selection persistence', () => {
     queryClient.clear();
   });
 
+  it.each([
+    ['listRegions', 'Camera regions could not be loaded.', 'listZones'],
+    ['listZones', 'Site zones could not be loaded.', 'listRegions'],
+  ] as const)(
+    'retries only the failed lookup %s without losing the live camera',
+    async (failed, message, healthy) => {
+      vi.mocked(mockClient.current[failed]).mockRejectedValueOnce(new Error('503'));
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[`/zones?siteId=${SITE_A_ID}&cameraId=${CAM_2_ID}`]}>
+            <RestrictedZoneView
+              apiUrl="https://api.smartsite.local"
+              authenticatedSession={MANAGER_SESSION}
+              linkedSiteId={SITE_A_ID}
+              linkedCameraId={CAM_2_ID}
+            />
+            <LocationProbe />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await screen.findByText(message);
+      const preview = await screen.findByTestId('mock-focused-camera-media');
+      expect(preview.getAttribute('data-camera')).toBe(CAM_2_ID);
+      expect(screen.queryByText('No regions configured on this camera')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await screen.findByText('No regions configured on this camera');
+      expect(screen.queryByText(message)).toBeNull();
+      expect(mockClient.current[failed]).toHaveBeenCalledTimes(2);
+      expect(mockClient.current[healthy]).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('mock-focused-camera-media')).toBe(preview);
+      expect(screen.getByTestId('location-probe').textContent).toBe(
+        `/zones?siteId=${SITE_A_ID}&cameraId=${CAM_2_ID}`,
+      );
+    },
+  );
+
+  it('recovers both lookups with one retry and keeps a second failure actionable', async () => {
+    vi.mocked(mockClient.current.listRegions).mockRejectedValueOnce(new Error('503'));
+    vi.mocked(mockClient.current.listZones)
+      .mockRejectedValueOnce(new Error('503'))
+      .mockRejectedValueOnce(new Error('503'));
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <RestrictedZoneView
+            apiUrl="https://api.smartsite.local"
+            authenticatedSession={MANAGER_SESSION}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByText('Camera regions could not be loaded.');
+    await screen.findByText('Site zones could not be loaded.');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(screen.queryByText('Camera regions could not be loaded.')).toBeNull(),
+    );
+    await waitFor(() => expect(mockClient.current.listZones).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText('No regions configured on this camera')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    await screen.findByText('No regions configured on this camera');
+    expect(mockClient.current.listZones).toHaveBeenCalledTimes(3);
+    expect(mockClient.current.listRegions).toHaveBeenCalledTimes(2);
+  });
+
   it('syncs siteId and cameraId to the URL on selection and responds to external prop updates', async () => {
     const view = render(
       <QueryClientProvider client={queryClient}>

@@ -1,4 +1,5 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { mediaWidth, mediaHeight, type CameraMediaImage } from './cameraMediaImage';
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { CameraMediaFrame, CameraPreviewFrame } from '@smartsite/contracts/camera-preview';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
@@ -204,7 +205,7 @@ function approximateTimingFailure(
 }
 
 export interface RawCameraMediaCanvasProps {
-  image: HTMLImageElement | null;
+  image: CameraMediaImage | null;
   frame?: RawCameraMediaLineage | null;
   geometry?: Pick<CameraPreviewFrame, 'cameraExternalId' | 'sessionId' | 'zonePolygons'> | null;
   staticGeometry?: ValidatedStaticZoneGeometry | null;
@@ -256,8 +257,8 @@ export function RawCameraMediaCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const paintHistory = useRef<PaintHistory | null>(null);
 
-  const resolvedTargetWidth = image ? image.naturalWidth || width : width;
-  const resolvedTargetHeight = image ? image.naturalHeight || height : height;
+  const resolvedTargetWidth = image ? mediaWidth(image) || width : width;
+  const resolvedTargetHeight = image ? mediaHeight(image) || height : height;
   const frameMatchesBitmap =
     (frame?.width === undefined || resolvedTargetWidth === frame.width) &&
     (frame?.height === undefined || resolvedTargetHeight === frame.height);
@@ -355,18 +356,110 @@ export function RawCameraMediaCanvas({
       : alignedOverlay.zoneDetections;
   }, [isOverlayRenderable, alignedOverlay]);
 
+  // Never retain a name by Track ID between frames. Invalidate the current
+  // bitmap too if the stream stalls before the next detection arrives.
+  const faceClock = useMemo(() => {
+    const deadlines = activeDetections.flatMap(({ liveFace }) =>
+      liveFace ? [Date.parse(liveFace.expiresAt)] : [],
+    );
+    const nextExpiry = () => {
+      const now = Date.now();
+      return deadlines.reduce(
+        (first, value) => (value > now ? Math.min(first, value) : first),
+        Infinity,
+      );
+    };
+    const subscribe = (notify: () => void) => {
+      let timer: number | undefined;
+      const schedule = () => {
+        const expiry = nextExpiry();
+        if (Number.isFinite(expiry)) {
+          timer = window.setTimeout(
+            () => {
+              schedule();
+              notify();
+            },
+            Math.min(2_147_483_647, Math.max(1, expiry - Date.now())),
+          );
+        }
+      };
+      schedule();
+      return () => window.clearTimeout(timer);
+    };
+    return { subscribe, nextExpiry };
+  }, [activeDetections]);
+  const validFrom = useSyncExternalStore(faceClock.subscribe, faceClock.nextExpiry, () => Infinity);
+
+  const liveSuggestions = useMemo(() => {
+    const names = new Map<number, string>();
+    if (
+      !Number.isFinite(validFrom) ||
+      alignedOverlay?.syncPrecision !== 'EXACT' ||
+      alignedOverlay.overlayStage !== 'TRACKED_ANALYSIS'
+    )
+      return names;
+    const seen = new Map<number, (typeof activeDetections)[number]>();
+    const regions = new Map<number, Set<string>>();
+    for (const det of activeDetections) {
+      const { trackId, liveFace, regionId } = det;
+      if (trackId == null) continue;
+      const first = seen.get(trackId);
+      if (first) {
+        const box = first.boundingBox;
+        const other = det.boundingBox;
+        const prior = regions.get(trackId);
+        // Multiple Zone memberships may legitimately describe one tracked person.
+        if (
+          alignedOverlay.mode !== 'zone' ||
+          !prior ||
+          !regionId ||
+          prior.has(regionId) ||
+          !box ||
+          !other ||
+          box.x1 !== other.x1 ||
+          box.y1 !== other.y1 ||
+          box.x2 !== other.x2 ||
+          box.y2 !== other.y2 ||
+          first.liveFace?.displayName !== liveFace?.displayName ||
+          first.liveFace?.expiresAt !== liveFace?.expiresAt
+        ) {
+          names.delete(trackId);
+        } else prior.add(regionId);
+        continue;
+      }
+      seen.set(trackId, det);
+      if (regionId) regions.set(trackId, new Set([regionId]));
+      if (
+        !liveFace ||
+        !(Date.parse(liveFace.expiresAt) >= validFrom) ||
+        !liveFace.displayName.trim()
+      )
+        continue;
+      names.set(
+        trackId,
+        (language === 'vi' ? 'Gợi ý: ' : 'Suggested: ') + liveFace.displayName.trim(),
+      );
+    }
+    return names;
+  }, [activeDetections, alignedOverlay, language, validFrom]);
+
   const accessibleItems = useMemo(() => {
     if (!isOverlayRenderable || !alignedOverlay) return [];
     return activeDetections.map((det) => {
+      const suggestion = det.trackId == null ? undefined : liveSuggestions.get(det.trackId);
+      const suffix = suggestion ? ' ' + suggestion + '.' : '';
       if (alignedOverlay.mode === 'zone') {
         const regionSuffix = det.regionId
           ? ` · ${t('ppe.previewCanvas.regionPrefix')}: ${det.regionId}`
           : '';
-        return `${t('ppe.trackLabel', { id: det.trackId ?? '?' })}${regionSuffix}: ${det.label}.`;
+        return (
+          `${t('ppe.trackLabel', { id: det.trackId ?? '?' })}${regionSuffix}: ${det.label}.` +
+          suffix
+        );
       }
-      return formatPpeCompactLabel(det, language).accessibleSummary;
+      return formatPpeCompactLabel(det, language).accessibleSummary + suffix;
     });
-  }, [isOverlayRenderable, alignedOverlay, activeDetections, t, language]);
+  }, [isOverlayRenderable, alignedOverlay, activeDetections, t, language, liveSuggestions]);
 
   const isZoneMode = observationMode === 'zone' || alignedOverlay?.mode === 'zone';
   const isPreliminaryOverlay = alignedOverlay?.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW';
@@ -396,8 +489,10 @@ export function RawCameraMediaCanvas({
     return {
       ...objects,
       detections: objects.detections.filter(({ classId, className, boundingBox }) => {
-        const item =
-          className === 'Gloves' || (classId === 6 && className === 'NO-Gloves')
+        const missingHelmet = classId === 2 && className === 'NO-Hardhat';
+        const item = missingHelmet
+          ? 'HARD_HAT'
+          : className === 'Gloves' || (classId === 6 && className === 'NO-Gloves')
             ? 'GLOVES'
             : className === 'Goggles' || (classId === 10 && className === 'NO-Goggles')
               ? 'GOGGLES'
@@ -411,6 +506,16 @@ export function RawCameraMediaCanvas({
         );
         const owner = owners[0];
         if (owners.length !== 1 || !owner) return false;
+        if (missingHelmet) {
+          const b = owner.boundingBox;
+          // Only mark the actual negative detection. A person box alone cannot locate a head.
+          if (
+            !b ||
+            y > b.y1 + (b.y2 - b.y1) * 0.4 ||
+            boundingBox.y2 - boundingBox.y1 > (b.y2 - b.y1) * 0.5
+          )
+            return false;
+        }
         if (!item) {
           // Mask is object-only on the current preview wire. Reject whole-face boxes.
           return isCompactMask(boundingBox, owner.boundingBox);
@@ -442,7 +547,7 @@ export function RawCameraMediaCanvas({
       ...consistent,
       detections: consistent.detections.filter(
         (o) =>
-          (o.className !== 'Mask' && o.className !== 'Goggles') ||
+          (o.className !== 'Mask' && o.className !== 'Goggles' && o.className !== 'Gloves') ||
           matchedObjects?.detections.includes(o),
       ),
     };
@@ -463,7 +568,9 @@ export function RawCameraMediaCanvas({
             detections: matchedObjects.detections.filter(
               (o) =>
                 o.className.startsWith('NO-') &&
-                (!filterClasses?.length || filterClasses.includes(o.className.slice(3))),
+                (o.className === 'NO-Hardhat' ||
+                  !filterClasses?.length ||
+                  filterClasses.includes(o.className.slice(3))),
             ),
           }
         : null,
@@ -480,7 +587,7 @@ export function RawCameraMediaCanvas({
     );
     return labels.concat(
       (confirmedMissingBoxes?.detections ?? []).map((o) =>
-        formatModelObjectLabel(o, language, false),
+        formatModelObjectLabel(o, language, false, true),
       ),
     );
   }, [
@@ -538,8 +645,8 @@ export function RawCameraMediaCanvas({
     paintHistory.current = steady?.history ?? (keepEdges ? prior : null);
 
     if (image) {
-      const targetWidth = image.naturalWidth || width;
-      const targetHeight = image.naturalHeight || height;
+      const targetWidth = mediaWidth(image) || width;
+      const targetHeight = mediaHeight(image) || height;
       if (canvas.width !== targetWidth) canvas.width = targetWidth;
       if (canvas.height !== targetHeight) canvas.height = targetHeight;
       context.drawImage(image, 0, 0, targetWidth, targetHeight);
@@ -578,6 +685,7 @@ export function RawCameraMediaCanvas({
                 {
                   previousOffsets: steady?.previousOffsets,
                   compactTrack: !zone && compactTrack,
+                  liveSuggestions,
                   canvasWidth: targetWidth,
                   canvasHeight: targetHeight,
                   locale: language,
@@ -588,6 +696,7 @@ export function RawCameraMediaCanvas({
                 const occupiedLabels = occupiedTrackLabels(overlays);
                 if (confirmedMissingBoxes)
                   paintModelObjectOverlays(context, confirmedMissingBoxes, {
+                    confirmedMissing: true,
                     occupiedLabels,
                     canvasWidth: targetWidth,
                     canvasHeight: targetHeight,
@@ -616,6 +725,7 @@ export function RawCameraMediaCanvas({
     }
   }, [
     image,
+    liveSuggestions,
     compactTrack,
     frame,
     frameMatchesBitmap,

@@ -4,18 +4,20 @@ import { loadAllPages } from '../workforce/load-all-pages';
 import { userErrorMessage } from '../../i18n/messages';
 import { translate as tr } from '../../i18n';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useInRouterContext, useLocation, useSearchParams } from 'react-router-dom';
 import {
   IconAlertTriangle,
   IconBuilding2,
   IconCamera,
+  IconChevronLeft,
   IconKey,
   IconRefresh,
   IconShield,
   IconUsers,
 } from '../icons';
+import { sanitizeSafetyQueryId } from '../safety-episodes/safetyUrlParams';
 import { GateObservationView } from './GateObservationView';
 import { SecurityGateDeskView } from './gate/SecurityGateDeskView';
 import { VisitorAccessView } from './visitor/VisitorAccessView';
@@ -132,56 +134,68 @@ function errorMessage(error: unknown): string {
   return userErrorMessage(error);
 }
 
-function RouterLocationSearchBridge({
-  children,
-}: {
-  children: (search: string, onSelectSiteInRouter: (nextSiteId: string) => void) => React.ReactNode;
-}) {
+function RoutedAccessControlView(props: AccessControlViewProps) {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const onSelectSiteInRouter = (nextSiteId: string) => {
+  const restoreSiteFocus = useRef(false);
+  useEffect(() => {
+    if (!restoreSiteFocus.current) return;
+    restoreSiteFocus.current = false;
+    document.getElementById('access-site-select')?.focus({ preventScroll: true });
+  }, [location.search]);
+  const onSelectSiteInRouter = (nextSiteId: string, tab?: AccessSubTab) => {
+    restoreSiteFocus.current = document.activeElement?.id === 'access-site-select';
     const next = new URLSearchParams(searchParams);
     next.set('siteId', nextSiteId);
+    if (tab) next.set('tab', tab);
     next.delete('workerId');
+    next.delete('zoneId');
+    next.delete('cameraId');
     setSearchParams(next, { replace: true });
   };
-  return <>{children(location.search, onSelectSiteInRouter)}</>;
+  return (
+    <AccessControlViewInner
+      key={`${props.section ?? 'access'}:${location.search}`}
+      {...props}
+      locationSearch={location.search}
+      onSiteUrlChange={onSelectSiteInRouter}
+    />
+  );
 }
 
-function SafetyScopedActionLink({ to, label }: { to: string; label: string }) {
+function SafetyScopedActionLink({
+  to,
+  label,
+  testId,
+  leadingIcon,
+}: {
+  to: string;
+  label: string;
+  testId?: string;
+  leadingIcon?: React.ReactNode;
+}) {
   const inRouter = useInRouterContext();
   const className =
-    'inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F66B17]';
+    'inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F66B17]';
   if (inRouter) {
     return (
-      <Link to={to} className={className}>
-        {label}
+      <Link to={to} data-testid={testId} className={className}>
+        {leadingIcon}
+        <span>{label}</span>
       </Link>
     );
   }
   return (
-    <a href={to} className={className}>
-      {label}
+    <a href={to} data-testid={testId} className={className}>
+      {leadingIcon}
+      <span>{label}</span>
     </a>
   );
 }
 
 export function AccessControlView(props: AccessControlViewProps) {
   const inRouter = useInRouterContext();
-  if (inRouter) {
-    return (
-      <RouterLocationSearchBridge>
-        {(search, onSelectSiteInRouter) => (
-          <AccessControlViewInner
-            key={`${props.section ?? 'access'}:${search}`}
-            {...props}
-            locationSearch={search}
-            onSiteUrlChange={onSelectSiteInRouter}
-          />
-        )}
-      </RouterLocationSearchBridge>
-    );
-  }
+  if (inRouter) return <RoutedAccessControlView {...props} />;
   return <AccessControlViewInner {...props} locationSearch={window.location.search} />;
 }
 
@@ -192,7 +206,7 @@ function AccessControlViewInner({
   onSiteUrlChange,
 }: AccessControlViewProps & {
   locationSearch: string;
-  onSiteUrlChange?: (nextSiteId: string) => void;
+  onSiteUrlChange?: (nextSiteId: string, tab?: AccessSubTab) => void;
 }) {
   const { t } = useTranslation();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
@@ -200,10 +214,24 @@ function AccessControlViewInner({
   const { accessToken } = useAuth();
   const currentUserQuery = useCurrentUser(apiUrl);
   const initialSearchParams = new URLSearchParams(locationSearch);
+  const initialSiteIdParam = initialSearchParams.get('siteId') ?? '';
+  const trimmedInitialSiteId = initialSiteIdParam.trim();
   const requestedWorkerId = initialSearchParams.get('workerId') ?? '';
-  const [requestedSiteId, setRequestedSiteId] = useState(
-    () => initialSearchParams.get('siteId') ?? '',
-  );
+  const requestedZoneId = initialSearchParams.get('zoneId') ?? '';
+  const requestedCameraId = sanitizeSafetyQueryId(initialSearchParams.get('cameraId')) ?? '';
+  const safeRequestedZoneId = sanitizeSafetyQueryId(requestedZoneId) ?? '';
+  const [requestedSiteId, setRequestedSiteId] = useState(() => initialSiteIdParam);
+  const [siteSwitchedManually, setSiteSwitchedManually] = useState(false);
+  const [returnZoneOverride, setReturnZoneOverride] = useState<{
+    hasChanged: boolean;
+    zoneId: string;
+  }>({ hasChanged: false, zoneId: '' });
+  const handleResolvedZoneChange = useCallback((nextZoneId: string) => {
+    setReturnZoneOverride({ hasChanged: true, zoneId: nextZoneId });
+  }, []);
+  const effectiveReturnZoneId = returnZoneOverride.hasChanged
+    ? (sanitizeSafetyQueryId(returnZoneOverride.zoneId) ?? '')
+    : safeRequestedZoneId;
   const [accessSubTab, setAccessSubTab] = useState<AccessSubTab | null>(() =>
     section === 'zone-permissions'
       ? 'zone-permissions'
@@ -213,8 +241,10 @@ function AccessControlViewInner({
   );
 
   const handleSelectSite = (nextSiteId: string) => {
+    setSiteSwitchedManually(true);
+    setReturnZoneOverride({ hasChanged: false, zoneId: '' });
     setRequestedSiteId(nextSiteId);
-    onSiteUrlChange?.(nextSiteId);
+    onSiteUrlChange?.(nextSiteId, section === 'access' ? (accessSubTab ?? undefined) : undefined);
   };
 
   // Site Access uses the authenticated app session. It must not create a second
@@ -267,7 +297,6 @@ function AccessControlViewInner({
     ? ''
     : (matchedRequestedSite?.id ?? scopedSites[0]?.id ?? '');
 
-  const activeSiteName = scopedSites.find((site) => site.id === siteId)?.name ?? tr('common.site');
   const siteRoles =
     currentUser?.roleAssignments
       .filter((r) => r.siteId !== null && r.siteId.toLowerCase() === siteId.toLowerCase())
@@ -508,14 +537,26 @@ function AccessControlViewInner({
           )}
 
           {/* Status Indicators & Refresh */}
-          <div className="flex items-center gap-3">
-            <div className="hidden sm:flex items-center gap-2 rounded-lg bg-[#F7F6F3] border border-[#EAEAEA] px-3 py-1.5 text-xs">
-              <span className="h-2 w-2 rounded-full bg-emerald-600" />
-              <span className="font-semibold text-[#6B6B6B]">
-                {tr('common.site')}
-                <span className="font-bold text-[#2F3437]">{activeSiteName}</span>
-              </span>
-            </div>
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            {activeTab === 'zone-permissions' &&
+              requestedCameraId &&
+              siteId &&
+              !siteSwitchedManually &&
+              Boolean(trimmedInitialSiteId) &&
+              siteId.toLowerCase() === trimmedInitialSiteId.toLowerCase() &&
+              siteRoles.includes('SITE_MANAGER') && (
+                <SafetyScopedActionLink
+                  testId="zone-permissions-back-to-camera"
+                  to={`/camera-setup?${new URLSearchParams({
+                    siteId,
+                    cameraId: requestedCameraId,
+                    action: 'regions',
+                    ...(effectiveReturnZoneId ? { zoneId: effectiveReturnZoneId } : {}),
+                  }).toString()}`}
+                  label={tSafety('zoneAccessWorkflow.backToCameraSetup')}
+                  leadingIcon={<IconChevronLeft className="h-3.5 w-3.5 shrink-0" />}
+                />
+              )}
 
             <button
               type="button"
@@ -592,8 +633,9 @@ function AccessControlViewInner({
                   siteId={siteId}
                   sessionScope={sessionScope}
                   siteRoles={siteRoles}
-                  initialWorkerId={requestedWorkerId}
-                  initialZoneId={initialSearchParams.get('zoneId') ?? ''}
+                  initialWorkerId={siteSwitchedManually ? '' : requestedWorkerId}
+                  initialZoneId={siteSwitchedManually ? '' : requestedZoneId}
+                  onResolvedZoneChange={handleResolvedZoneChange}
                 />
               ) : (
                 <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6">

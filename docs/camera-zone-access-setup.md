@@ -17,6 +17,38 @@ polygon has unsaved changes or is saving. A saved Zone outside the first list pa
 is retained through a scoped server query. A failed detail read clears selection
 and prevents drawing against another Zone.
 
+## Drawing and checking the result
+
+Choose the camera and Zone, then use **Get image and draw region** to open
+the editor with a current reference. **Get configuration image** checks the
+camera view separately. Neither action saves geometry. When a reference is
+newer than the camera list, the panel refreshes that list and waits for an
+explicit start on the matching revision. A late region lookup cannot redirect
+a drawing request. Switching Site or camera drops the previous region ID.
+
+The Worker picker shows the prerequisite that needs attention and who can
+act on it. If a Worker lacks a contractor, check the profile first. The
+permission screen remains scoped to the selected Site, Zone and Worker.
+
+After sending a saved configuration to a physical camera host, use **Refresh
+AI status** to read its receipt again. This action sends no apply command.
+A rejection takes precedence over the earlier request acknowledgement.
+Check video freshness separately even when the revision is confirmed.
+
+## Leaving Camera Setup
+
+An unsaved polygon or camera PPE policy prompts the operator to keep editing
+or discard changes when leaving through the app or its browser history.
+Navigation attempted during a save is cancelled. It is never queued for
+later. Reloading or closing the page uses the browser's own warning when
+available. Drafts do not persist across reloads. Mandatory sign-in takes
+priority over draft protection.
+
+When the AI host list fails to refresh after a revision conflict, retrying
+only refreshes the available hosts. After the refresh succeeds, check the
+current configuration and apply it explicitly. A successful background
+refresh also clears the failed lookup state for that camera.
+
 Access setup initially filters Workers to active Face enrollments. This metadata
 does not disclose templates and is not a verified identity, Safety Face consent,
 or an access grant. Existing roles remain authoritative: Manager approves
@@ -68,7 +100,17 @@ Worker, different observation, invalid subject snapshot or evidence digest leave
 this field absent; a nearby tracked frame never inherits the manual name.
 
 Automatic Face matches retain their separate **Gợi ý danh tính · Chưa xác minh**
-label and current consent/profile checks. Neither displayed name grants Zone
+label and current consent/profile checks. A HIGH SAFETY_MF05 suggestion for a PPE
+finding can show its name on the bell when the optional case field
+`ppeFaceSource` matches the original observation. For example, the event ID,
+personObservationIndex (e.g. 0) and sha256 must all equal those of `source`.
+PPE matching prefers that observation over later tracked frames. A match on a
+different frame, an older server without this field or a Zone-only suggestion
+leaves the bell anonymous. Detail retains technical suggestions for review.
+This additive Backend-to-Web field does not change the AI event contract.
+The bell distinguishes an unverified arrival from a revoked profile and an
+unavailable access check. None of these states establishes a denial or a grant.
+Neither displayed name grants Zone
 access or suppresses PPE findings. Servers omitting the optional field remain
 compatible. This HTTP presentation addition does not change AI event schemas,
 model inputs, raw evidence or persistence schema.

@@ -151,7 +151,7 @@ export function CameraRegionList({
             data-testid={`camera-region-list-tech-${region.id}`}
             className="text-[11px] text-slate-500"
           >
-            <summary className="cursor-pointer select-none font-medium text-slate-500 hover:text-slate-800">
+            <summary className="min-h-11 py-3 sm:min-h-0 sm:py-0 cursor-pointer select-none font-medium text-slate-500 hover:text-slate-800">
               {t('regionSetup.list.technicalIdSummary')}
             </summary>
             <div className="mt-0.5 space-y-0.5 font-mono text-[11px] text-slate-600 break-all">
@@ -169,7 +169,7 @@ export function CameraRegionList({
             </div>
           </details>
         </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           {editablePoints && (
             <button
               type="button"
@@ -181,7 +181,7 @@ export function CameraRegionList({
                 }
               }}
               disabled={isEditDisabled}
-              className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
+              className={`max-w-full rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
                 needsRevalidation
                   ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                   : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
@@ -190,7 +190,7 @@ export function CameraRegionList({
               {editLabel}
             </button>
           )}
-          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-white border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] text-slate-600 shrink-0">
+          <span className="inline-flex max-w-full items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-white border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] text-slate-600">
             {region.coordinateSpace}
           </span>
         </div>

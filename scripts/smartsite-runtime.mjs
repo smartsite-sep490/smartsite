@@ -12,15 +12,18 @@ import {
   buildHiddenLaunchOptions,
   buildTapoRtspUrl,
   buildWindowsProcessInspectionScript,
+  runtimePreflight,
   decideStart,
   loadRuntimeConfig,
+  runtimeReadError,
   parseCredentialDocument,
   parseRuntimeArguments,
   processIdentityMatches,
   redactSensitiveText,
   selectChildEnvironment,
   splitAiEnvironments,
-  validateRuntimeInputs,
+  runtimeInputFingerprint,
+  matchesRuntimeController,
 } from './smartsite-runtime-lib.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -43,7 +46,7 @@ async function readJson(filePath, label) {
   try {
     document = JSON.parse(await readFile(filePath, 'utf8'));
   } catch (error) {
-    throw new Error(`cannot read ${label}: ${error.message}`, { cause: error });
+    throw runtimeReadError(label, error);
   }
   if (!document || typeof document !== 'object' || Array.isArray(document)) {
     throw new Error(`${label} must contain a JSON object`);
@@ -126,7 +129,11 @@ async function inspectProcessIdentity(pid) {
 }
 
 async function trackedProcessIsAlive(processState) {
-  if (!processState || !isProcessAlive(processState.pid)) {
+  if (
+    !Number.isSafeInteger(processState?.pid) ||
+    processState.pid <= 0 ||
+    !isProcessAlive(processState.pid)
+  ) {
     return false;
   }
   return processIdentityMatches(
@@ -314,6 +321,30 @@ async function terminateProcess(processState) {
   return { terminated: true };
 }
 
+async function readLaunchInputs(config, source) {
+  const [demoConfiguration, modelSpec, sourceManifest] = await Promise.all([
+    readJson(config.demoConfigurationPath, 'demo configuration'),
+    readJson(config.modelSpecPath, 'model spec'),
+    readJson(config.sourceManifests[source], `${source} source manifest`),
+  ]);
+  const inputFingerprint = runtimeInputFingerprint(
+    config,
+    source,
+    demoConfiguration,
+    modelSpec,
+    sourceManifest,
+  );
+  return { demoConfiguration, modelSpec, sourceManifest, inputFingerprint };
+}
+
+function configuredEndpoints(config) {
+  return {
+    backendUrl: config.backendUrl ?? 'http://127.0.0.1:3000',
+    webUrl: config.webUrl ?? 'http://127.0.0.1:5173',
+    aiUrl: config.aiUrl ?? 'http://127.0.0.1:8000',
+  };
+}
+
 async function start(config, source, build) {
   const paths = runtimePaths(config);
   await Promise.all([
@@ -329,7 +360,21 @@ async function start(config, source, build) {
       liveTrackedPids.add(processState.pid);
     }
   }
+  const configured = configuredEndpoints(config);
   const decision = decideStart(existingState, source, (pid) => liveTrackedPids.has(pid));
+  const { demoConfiguration, modelSpec, sourceManifest, inputFingerprint } = await readLaunchInputs(
+    config,
+    source,
+  );
+  if (
+    (decision.action === 'restart-source' || decision.action === 'already-running') &&
+    (!matchesRuntimeController(existingState, repositoryRoot, configured) ||
+      existingState.inputFingerprint !== inputFingerprint)
+  ) {
+    throw new Error(
+      'Runtime inputs changed. Stop the local demo before restarting with a different configuration.',
+    );
+  }
   if (decision.action === 'already-running') {
     return { status: 'already-running', source, statePath: paths.statePath };
   }
@@ -337,16 +382,8 @@ async function start(config, source, build) {
     await rm(paths.statePath, { force: true });
   }
 
-  const [serviceToken, demoConfiguration, modelSpec, sourceManifest] = await Promise.all([
-    loadServiceToken(config),
-    readJson(config.demoConfigurationPath, 'demo configuration'),
-    readJson(config.modelSpecPath, 'model spec'),
-    readJson(config.sourceManifests[source], `${source} source manifest`),
-  ]);
-  validateRuntimeInputs(config, demoConfiguration, sourceManifest);
-  const backendUrl = config.backendUrl ?? 'http://127.0.0.1:3000';
-  const webUrl = config.webUrl ?? 'http://127.0.0.1:5173';
-  const aiUrl = config.aiUrl ?? 'http://127.0.0.1:8000';
+  const serviceToken = await loadServiceToken(config);
+  const { backendUrl, webUrl, aiUrl } = configured;
   const composeEnvironment = {
     ...process.env,
     EVIDENCE_LOCAL_HOST_ROOT: config.evidenceRoot,
@@ -359,6 +396,7 @@ async function start(config, source, build) {
   let composeStarted = false;
   const makeState = (stage) => ({
     schemaVersion: '1',
+    inputFingerprint,
     instanceId: reuseApi ? existingState.instanceId : randomUUID(),
     source,
     stage,
@@ -470,35 +508,108 @@ async function start(config, source, build) {
   }
 }
 
-async function status(config) {
+// A reused port or a SPA fallback can answer every readiness path with HTTP 200.
+async function matchesLocalService(service, response) {
+  if (response.status !== 200 || !response.body) {
+    await response.body?.cancel();
+    return false;
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > 64 * 1024) return false;
+    chunks.push(chunk);
+  }
+  const body = Buffer.concat(chunks).toString('utf8');
+  const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (service === 'web') {
+    return (
+      type === 'text/html' && /<title>SmartSite\b/iu.test(body) && /<div id="root">/u.test(body)
+    );
+  }
+  if (type !== 'application/json') return false;
+  const data = JSON.parse(body);
+  if (service === 'backend') {
+    return data?.service === 'smartsite-backend' && data.status === 'ok' && data.database === 'up';
+  }
+  // This endpoint reports API startup only. A viewer must still verify fresh inference.
+  return (
+    service === 'aiApi' &&
+    data?.service === 'smartsite-ai' &&
+    data.status === 'ready' &&
+    data.scope === 'api'
+  );
+}
+
+async function status(config, localOnly = false) {
   const paths = runtimePaths(config);
   const state = await readState(paths.statePath);
-  const endpoints = state?.endpoints ?? {
-    backendUrl: config.backendUrl ?? 'http://127.0.0.1:3000',
-    webUrl: config.webUrl ?? 'http://127.0.0.1:5173',
-    aiUrl: config.aiUrl ?? 'http://127.0.0.1:8000',
-  };
-  const probe = async (url) => {
+  const configured = configuredEndpoints(config);
+  const endpoints = localOnly ? configured : (state?.endpoints ?? configured);
+  const sameController = matchesRuntimeController(state, repositoryRoot, configured);
+  const probe = async (service, url) => {
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(2_000) });
+      if (localOnly) {
+        const endpoint = new URL(url);
+        if (
+          !['127.0.0.1', '[::1]', 'localhost'].includes(endpoint.hostname) ||
+          !['http:', 'https:'].includes(endpoint.protocol) ||
+          endpoint.username ||
+          endpoint.search ||
+          endpoint.hash ||
+          endpoint.password
+        ) {
+          return { reachable: false };
+        }
+      }
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(2_000),
+        redirect: localOnly ? 'error' : 'follow',
+      });
+      if (localOnly)
+        return { reachable: await matchesLocalService(service, response), status: response.status };
+      await response.body?.cancel();
       return { reachable: response.ok, status: response.status };
     } catch {
       return { reachable: false };
     }
   };
+  // A replay can end while HTTP checks are pending. Inspect the processes last
+  // and reject a controller that stopped or replaced the source mid-check.
+  const [backend, web, aiApi] = await Promise.all([
+    probe('backend', `${endpoints.backendUrl}/api/v1/health/ready`),
+    probe('web', endpoints.webUrl),
+    probe('aiApi', `${endpoints.aiUrl}/health/ready`),
+  ]);
   const processStatus = {};
   for (const [name, value] of Object.entries(state?.processes ?? {})) {
-    processStatus[name] = { pid: value.pid, running: await trackedProcessIsAlive(value) };
+    processStatus[name] = { pid: value?.pid, running: await trackedProcessIsAlive(value) };
   }
+  let matchesInputs = false;
+  if (
+    localOnly &&
+    sameController &&
+    ['mp4', 'laptop', 'tapo'].includes(state.source) &&
+    state.inputFingerprint
+  ) {
+    try {
+      matchesInputs =
+        (await readLaunchInputs(config, state.source)).inputFingerprint === state.inputFingerprint;
+    } catch {
+      // Missing or invalid launch files must block readiness without printing paths.
+      matchesInputs = false;
+    }
+  }
+  const changed =
+    localOnly &&
+    (!matchesInputs || JSON.stringify(state) !== JSON.stringify(await readState(paths.statePath)));
   return {
     status: state ? 'known' : 'not-started-by-controller',
+    stage: changed ? 'unmatched' : state?.stage,
     source: state?.source,
     processes: processStatus,
-    health: {
-      backend: await probe(`${endpoints.backendUrl}/api/v1/health/ready`),
-      web: await probe(endpoints.webUrl),
-      aiApi: await probe(`${endpoints.aiUrl}/health/ready`),
-    },
+    health: { backend, web, aiApi },
     note: 'Verify fresh frames and matching analysis through the Backend preview for the selected camera.',
     statePath: paths.statePath,
   };
@@ -539,6 +650,14 @@ async function main() {
   let result;
   if (arguments_.command === 'start') {
     result = await start(config, arguments_.source, arguments_.build);
+  } else if (arguments_.command === 'preflight') {
+    const snapshot = await status(config, true);
+    result = {
+      ...runtimePreflight(snapshot, arguments_.source),
+      expectedSource: arguments_.source,
+      note: snapshot.note,
+    };
+    if (!result.infrastructureReady) process.exitCode = 1;
   } else if (arguments_.command === 'status') {
     result = await status(config);
   } else {
