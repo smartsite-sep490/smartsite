@@ -231,8 +231,14 @@ describe('Camera Setup Phase 2 completion regressions', () => {
     await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(getRefBtn);
 
-    // Source, session, and capture time are visibly shown on the reference card
-    const provenance = await screen.findByTestId('reference-provenance-summary');
+    // Capture time is visibly shown on the primary reference bar while raw externalId/sessionId stay inside closed technical details
+    const refDetails = (await screen.findByTestId(
+      'reference-status-details',
+    )) as HTMLDetailsElement;
+    expect(refDetails.open).toBe(false);
+    const primaryTime = screen.getByTestId('reference-captured-time');
+    expect(refDetails.contains(primaryTime)).toBe(false);
+    const provenance = within(refDetails).getByTestId('reference-provenance-summary');
     expect(provenance.textContent).toContain(CAM_101.externalId);
     expect(provenance.textContent).toContain(SESSION_ID.slice(0, 8));
     expect(provenance.querySelector('time')).toBeTruthy();

@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
+import { IconEye } from '../icons';
 import { CAMERA_BUTTON_STYLES, CAMERA_FIELD_STYLES } from './camera-dialog-styles';
 import type { BrowserCameraUplinkController } from './useBrowserCameraUplink';
 
@@ -10,6 +12,7 @@ export interface BrowserCameraUplinkPanelProps {
   cameraInactive: boolean;
   disabled?: boolean;
   controller: BrowserCameraUplinkController;
+  watchLiveHref?: string | null;
   onOpenRegions?: () => void;
 }
 
@@ -19,9 +22,11 @@ export function BrowserCameraUplinkPanel({
   cameraInactive,
   disabled = false,
   controller,
+  watchLiveHref = null,
   onOpenRegions,
 }: BrowserCameraUplinkPanelProps) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
+  const inRouterContext = useInRouterContext();
   const id = useId();
   const previewRef = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
@@ -126,7 +131,7 @@ export function BrowserCameraUplinkPanel({
           <button
             type="button"
             data-testid="browser-uplink-start-btn"
-            className={CAMERA_BUTTON_STYLES.primary}
+            className={`${CAMERA_BUTTON_STYLES.primary} min-h-11 sm:min-h-10`}
             disabled={!canStart}
             onClick={() => void start()}
           >
@@ -137,25 +142,49 @@ export function BrowserCameraUplinkPanel({
             )}
           </button>
         ) : (
-          <button
-            type="button"
-            data-testid="browser-uplink-stop-btn"
-            className={CAMERA_BUTTON_STYLES.secondary}
-            disabled={isBusy}
-            onClick={() => void stop('USER_STOPPED', false)}
-          >
-            {t('cameraSource.browserStopAction')}
-          </button>
-        )}
-        {isUploading && onOpenRegions && (
-          <button
-            type="button"
-            data-testid="browser-uplink-regions-btn"
-            className={CAMERA_BUTTON_STYLES.primary}
-            onClick={onOpenRegions}
-          >
-            {t('cameraSource.nextConfigureRegions')}
-          </button>
+          <>
+            {watchLiveHref &&
+              (inRouterContext ? (
+                <Link
+                  data-testid="camera-source-watch-live"
+                  className={`${CAMERA_BUTTON_STYLES.primary} min-h-11 sm:min-h-9 gap-1.5`}
+                  to={watchLiveHref}
+                >
+                  <IconEye className="h-4 w-4 shrink-0" />
+                  <span>{t('cameraSource.watchLive')}</span>
+                </Link>
+              ) : (
+                <a
+                  data-testid="camera-source-watch-live"
+                  className={`${CAMERA_BUTTON_STYLES.primary} min-h-11 sm:min-h-9 gap-1.5`}
+                  href={watchLiveHref}
+                >
+                  <IconEye className="h-4 w-4 shrink-0" />
+                  <span>{t('cameraSource.watchLive')}</span>
+                </a>
+              ))}
+            {onOpenRegions && (
+              <button
+                type="button"
+                data-testid="browser-uplink-regions-btn"
+                className={`${
+                  watchLiveHref ? CAMERA_BUTTON_STYLES.secondary : CAMERA_BUTTON_STYLES.primary
+                } min-h-11 sm:min-h-9`}
+                onClick={onOpenRegions}
+              >
+                {t('cameraSource.nextConfigureRegions')}
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="browser-uplink-stop-btn"
+              className={`${CAMERA_BUTTON_STYLES.secondary} min-h-11 sm:min-h-9`}
+              disabled={isBusy}
+              onClick={() => void stop('USER_STOPPED', false)}
+            >
+              {t('cameraSource.browserStopAction')}
+            </button>
+          </>
         )}
       </div>
 

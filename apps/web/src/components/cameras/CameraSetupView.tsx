@@ -1118,6 +1118,16 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
         }
       : null;
 
+  const isSourcePanelDisplayed = Boolean(
+    isSourceSetupVisible &&
+    canReadCameras &&
+    catalogSelectedCamera &&
+    isSelectedZoneCamera &&
+    catalogSelectedCamera.status === 'ACTIVE' &&
+    activeTask === 'source' &&
+    !isInlineRegionsOpen,
+  );
+
   const sourceSetupStage =
     site && isSourceSetupVisible && catalogSelectedCamera ? (
       <CameraSourceSetupPanel
@@ -1129,6 +1139,9 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
         setupKey={key}
         canWrite={canManageCameras && !sites.baseError && !cameras.baseError}
         resumeController={sharedResumeController}
+        previewClient={client}
+        sessionScope={session.sessionScope}
+        isVisible={isSourcePanelDisplayed}
         watchLiveHref={
           canOpenMonitoring &&
           !sites.baseError &&
@@ -1144,24 +1157,9 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
               }).toString()}`
             : undefined
         }
-        onOpenRegions={
-          canManageCameras && catalogSelectedCamera.status === 'ACTIVE'
-            ? () => handleSelectWorkspaceTask('regions')
-            : undefined
-        }
         onUnauthorized={() => handleStatusUnauthorized(site.id)}
       />
     ) : undefined;
-
-  const isSourcePanelDisplayed = Boolean(
-    sourceSetupStage &&
-    canReadCameras &&
-    catalogSelectedCamera &&
-    isSelectedZoneCamera &&
-    catalogSelectedCamera.status === 'ACTIVE' &&
-    activeTask === 'source' &&
-    !isInlineRegionsOpen,
-  );
 
   const returnCameraId =
     activeDialog?.kind === 'zones' &&
@@ -1351,7 +1349,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
                 setupKey={key}
                 canWrite={canManageCameras}
                 controller={sharedResumeController}
-                alwaysShowWhenSupported={activeTask === 'source'}
+                alwaysShowWhenSupported={false}
                 suppressHostUnavailableNotice={isSourcePanelDisplayed}
                 suppressNavDuplicates
                 onOpenRegions={
@@ -1626,12 +1624,10 @@ function InlineRegionSetupStage({
       aria-label={t('regionSetup.title')}
       className="min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4 space-y-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
     >
-      <div className="flex items-center justify-between gap-3 border-b border-slate-200/80 pb-2.5 min-w-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-white shrink-0">
-            <IconShield className="h-4 w-4" />
-          </span>
-          <h3 className="text-base font-bold tracking-tight text-slate-950 break-words [overflow-wrap:anywhere]">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 pb-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <IconShield className="h-4 w-4 text-slate-600 shrink-0" />
+          <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-950 break-words [overflow-wrap:anywhere]">
             {t('regionSetup.title')}
           </h3>
         </div>
@@ -1640,7 +1636,7 @@ function InlineRegionSetupStage({
           onClick={panelProps.onClose}
           disabled={saving}
           aria-label={t('zoneSetup.closeAria')}
-          className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <IconX className="h-4 w-4" />
         </button>

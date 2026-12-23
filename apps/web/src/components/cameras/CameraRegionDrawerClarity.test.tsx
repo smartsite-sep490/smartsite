@@ -458,12 +458,12 @@ describe('Region drawer human-first labels and duplicate-Zone-name disambiguatio
       expect(listTech.textContent).toContain(`Mã khu vực (Zone ID): ${dupZone1Id}`);
     });
 
-    const coordBadge = screen.getByText('NORMALIZED_0_1');
-    const actionsWrapper = coordBadge.parentElement;
+    expect(listTech.textContent).toContain('NORMALIZED_0_1');
+    const actionsWrapper = screen.getByTestId(`camera-region-row-actions-${regDup1.id}`);
     expect(actionsWrapper).not.toBeNull();
-    expect(actionsWrapper?.className).toContain('min-w-0');
-    expect(actionsWrapper?.className).toContain('max-w-full');
-    expect(actionsWrapper?.className).toContain('flex-wrap');
-    expect(actionsWrapper?.className).not.toContain('shrink-0');
+    expect(actionsWrapper.className).toContain('min-w-0');
+    expect(actionsWrapper.className).toContain('max-w-full');
+    expect(actionsWrapper.className).toContain('flex-wrap');
+    expect(actionsWrapper.className).not.toContain('shrink-0');
   });
 });

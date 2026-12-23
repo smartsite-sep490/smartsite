@@ -213,7 +213,7 @@ function ZonePpeCameraRegionPanelContent(
       aria-label={embedded ? undefined : t('regionSetup.sectionAria')}
       className={
         embedded
-          ? `${panel.isCurrentScopeActive ? 'space-y-3' : 'space-y-5'} min-w-0`
+          ? 'space-y-3 min-w-0'
           : 'rounded-2xl border border-slate-200/80 bg-white p-6 space-y-5 min-w-0 w-full max-w-full shadow-sm'
       }
     >
@@ -367,35 +367,43 @@ function ZonePpeCameraRegionPanelContent(
         </div>
       )}
 
-      {showLinkStatus && panel.selectedZone && (
-        <div
-          data-testid="region-link-next"
-          className={`flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-sm ${linkState === 'saved' ? 'border-slate-200 bg-slate-50 text-slate-800' : 'border-amber-200 bg-amber-50 text-amber-950'}`}
-        >
-          <p role="status" className="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">
-            {t(`regionSetup.link.${linkState}`, {
-              zone: panel.selectedZone.name,
-              total: activeLinks.length,
-            })}
-          </p>
-          {linkState !== 'none' && (
-            <button
-              type="button"
-              className="min-h-11 rounded-lg border border-current bg-white px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2"
-              onClick={() => {
-                savedRegions.current?.focus({ preventScroll: true });
-                savedRegions.current?.scrollIntoView?.({ block: 'start' });
-              }}
+      {!panel.isCurrentScopeActive && (
+        <div className="min-w-0 space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/55 p-3">
+          {showLinkStatus && panel.selectedZone && (
+            <div
+              data-testid="region-link-next"
+              className={`flex flex-wrap items-center gap-2 text-xs sm:text-sm ${
+                linkState === 'saved'
+                  ? 'text-slate-700'
+                  : 'rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-amber-950'
+              }`}
             >
-              {t('regionSetup.link.list')}
-            </button>
+              <p role="status" className="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">
+                {t(`regionSetup.link.${linkState}`, {
+                  zone: panel.selectedZone.name,
+                  total: activeLinks.length,
+                })}
+              </p>
+              {linkState !== 'none' && (
+                <button
+                  type="button"
+                  className="min-h-11 sm:min-h-8 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer"
+                  onClick={() => {
+                    savedRegions.current?.focus({ preventScroll: true });
+                    savedRegions.current?.scrollIntoView?.({ block: 'start' });
+                  }}
+                >
+                  {t('regionSetup.link.list')}
+                </button>
+              )}
+            </div>
           )}
+
+          {drawControls}
+
+          {referenceControls}
         </div>
       )}
-
-      {!panel.isCurrentScopeActive && drawControls}
-
-      {!panel.isCurrentScopeActive && referenceControls}
 
       {panel.editInterrupted && (
         <p role="alert" className="text-sm text-amber-900">

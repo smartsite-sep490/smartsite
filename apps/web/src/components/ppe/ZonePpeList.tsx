@@ -4,6 +4,14 @@ import { IconAlertTriangle, IconCheck } from '../icons';
 import type { ZonePpeSetupCopyKey } from './zone-ppe-setup-copy';
 import { formatPpeLabel } from './zone-ppe-setup-helpers';
 
+const GENERATED_TECHNICAL_ID_RE =
+  /^(?:(?:ZONE|CAM|CAMERA)[-_])?(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
+
+function isGeneratedTechnicalId(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed.length > 0 && GENERATED_TECHNICAL_ID_RE.test(trimmed);
+}
+
 export interface ZonePpeListProps {
   showZoneSection: boolean;
   canManageZones: boolean;
@@ -115,7 +123,7 @@ export function ZonePpeList({
               type="button"
               onClick={onRefetch}
               disabled={isFetching}
-              className="rounded-lg bg-white px-3 py-1 text-xs font-semibold text-slate-800 border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
+              className="inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg bg-white px-3 py-1 text-xs font-semibold text-slate-800 border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
             >
               {isFetching ? t('zoneSetup.list.retrying') : t('zoneSetup.list.retryInitial')}
             </button>
@@ -145,7 +153,7 @@ export function ZonePpeList({
               type="button"
               onClick={onFetchNextPage}
               disabled={isFetchingNextPage}
-              className="rounded-lg bg-white px-3 py-1 text-xs font-semibold text-slate-800 border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
+              className="inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg bg-white px-3 py-1 text-xs font-semibold text-slate-800 border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
             >
               {isFetchingNextPage
                 ? t('zoneSetup.list.retrying')
@@ -195,7 +203,9 @@ export function ZonePpeList({
                       <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
                         <span>
                           {t('zoneSetup.rename.headingPrefix')}{' '}
-                          <strong className="text-slate-900">{zone.code}</strong>
+                          <strong className="text-slate-900">
+                            {isGeneratedTechnicalId(zone.code) ? zone.name : zone.code}
+                          </strong>
                         </span>
                         {zone.configurationLocked && (
                           <span className="text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
@@ -228,7 +238,7 @@ export function ZonePpeList({
                                 ? `rename-server-error-${zone.id}`
                                 : undefined
                           }
-                          className="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs text-slate-800 outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 disabled:bg-slate-50 disabled:text-slate-400"
+                          className="w-full min-h-11 sm:min-h-9 min-w-0 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs text-slate-800 outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 disabled:bg-slate-50 disabled:text-slate-400"
                         />
                         {renameValidationError && (
                           <p
@@ -250,19 +260,19 @@ export function ZonePpeList({
                         )}
                       </div>
 
-                      <div className="flex items-center justify-end gap-2 pt-1">
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                         <button
                           type="button"
                           onClick={onCancelRename}
                           disabled={isRenamingZone}
-                          className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
+                          className="inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
                         >
                           {t('zoneSetup.rename.cancelBtn')}
                         </button>
                         <button
                           type="submit"
                           disabled={isRenamingZone}
-                          className="rounded-xl bg-[#0F172A] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50 shadow-xs flex items-center gap-1.5"
+                          className="inline-flex min-h-11 sm:min-h-8 items-center justify-center gap-1.5 rounded-xl bg-[#0F172A] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50 shadow-xs"
                         >
                           {isRenamingZone ? (
                             <>
@@ -278,19 +288,42 @@ export function ZonePpeList({
                   );
                 }
 
-                const renameLabel = t('zoneSetup.rename.triggerBtn', { code: zone.code });
+                const showHumanCode = !isGeneratedTechnicalId(zone.code);
+                const renameLabel = t('zoneSetup.rename.triggerBtn', {
+                  code: showHumanCode ? zone.code : zone.name,
+                });
 
                 return (
                   <div
                     key={zone.id}
                     className="rounded-xl border border-slate-200/70 bg-[#F8FAFC] p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-bold text-slate-900">{zone.code}</span>
-                      <span className="text-slate-400">·</span>
-                      <span className="text-slate-700 font-medium truncate">{zone.name}</span>
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      {showHumanCode && (
+                        <>
+                          <span className="font-bold text-slate-900">{zone.code}</span>
+                          <span className="text-slate-400">·</span>
+                        </>
+                      )}
+                      <span
+                        className={
+                          showHumanCode
+                            ? 'text-slate-700 font-medium truncate'
+                            : 'font-bold text-slate-900 truncate'
+                        }
+                      >
+                        {zone.name}
+                      </span>
+                      {zone.configurationLocked && (
+                        <span
+                          data-testid={`zone-list-locked-${zone.id}`}
+                          className="inline-flex items-center rounded bg-slate-200/75 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700"
+                        >
+                          {t('zoneSetup.rename.lockedShortBadge')}
+                        </span>
+                      )}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         {zone.requiredPpe.map((item) => (
                           <span
@@ -310,7 +343,7 @@ export function ZonePpeList({
                           onClick={() => onStartRename(zone)}
                           disabled={isRenamingZone}
                           aria-label={renameLabel}
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer shadow-xs disabled:opacity-40"
+                          className="inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer shadow-xs disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
                         >
                           {renameLabel}
                         </button>
@@ -332,7 +365,7 @@ export function ZonePpeList({
                 onFetchNextPage();
               }}
               disabled={isFetching}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer shadow-xs disabled:opacity-50 flex items-center gap-2"
+              className="inline-flex min-h-11 sm:min-h-9 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
             >
               {isFetchingNextPage && (
                 <span className="w-3.5 h-3.5 rounded-full border-2 border-slate-700 border-t-transparent animate-spin mr-1.5" />

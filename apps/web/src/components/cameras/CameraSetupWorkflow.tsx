@@ -13,11 +13,13 @@ export function CameraSetupWorkflow({
   canWriteZones,
   canReadZones,
   canManageCameras,
+  primaryRegister = true,
   open,
 }: {
   canWriteZones: boolean;
   canReadZones: boolean;
   canManageCameras: boolean;
+  primaryRegister?: boolean;
   open: CameraSetupOpenHandler;
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
@@ -58,7 +60,11 @@ export function CameraSetupWorkflow({
             <button
               type="button"
               data-tour-anchor="camera-setup-source"
-              className="inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg bg-[#0F172A] px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer"
+              className={
+                primaryRegister
+                  ? 'inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg bg-[#0F172A] px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer'
+                  : 'inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-900 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer'
+              }
               onClick={(event) => open('register', undefined, event.currentTarget)}
             >
               {t('cameraSetup.register')}

@@ -37,10 +37,10 @@ const BAR_SURFACE_CLASSES: Record<ApplyBarTone, string> = {
 };
 
 const PRIMARY_APPLY_BTN_CLASS =
-  'inline-flex min-h-8 items-center justify-center rounded-lg bg-teal-800 px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-teal-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:border disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-500 cursor-pointer';
+  'inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg border border-teal-700/45 bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-950 transition-colors hover:border-teal-700/75 hover:bg-teal-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-500 cursor-pointer';
 
 const BROWSER_ACK_BTN_CLASS =
-  'inline-flex min-h-8 items-center justify-center rounded-lg border border-teal-700/30 bg-white px-3 py-1 text-xs font-semibold text-teal-900 transition-colors hover:border-teal-700/60 hover:bg-teal-50/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer';
+  'inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg border border-teal-700/30 bg-white px-3 py-1 text-xs font-semibold text-teal-900 transition-colors hover:border-teal-700/60 hover:bg-teal-50/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer';
 
 interface DerivedApplyStatus {
   isWorkerLoadedCurrent: boolean;

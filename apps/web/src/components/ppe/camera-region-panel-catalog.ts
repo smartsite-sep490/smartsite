@@ -67,28 +67,21 @@ const CAMERA_REGION_PANEL_EN = {
   'regionSetup.action.drawingActive': 'Drawing Active',
   'regionSetup.action.requestAndDraw': 'Get image and draw region',
   'regionSetup.action.requestAndDrawHint':
-    'The editor opens when a fresh image arrives. Nothing is saved until you confirm.',
+    'Opens the editor with a fresh frame. Saves only when you confirm.',
   'regionSetup.action.startDrawing': 'Start Drawing Region',
-  'regionSetup.action.startDrawingHint':
-    'Click Start Drawing on camera frame to define observation area',
-  'regionSetup.action.hintNoZones':
-    'Create at least one Zone using Create Zone above before drawing a region.',
-  'regionSetup.link.none': 'No region linked to {zone}. Draw the area the camera should monitor.',
-  'regionSetup.link.saved':
-    'Saved regions enabled for {zone} · {total}. Check AI application in camera status.',
-  'regionSetup.link.inactive':
-    'All linked regions are disabled for {zone}. Check the saved boundaries.',
-  'regionSetup.link.more':
-    'More regions to check for {zone}. Load the remaining entries before drawing.',
-  'regionSetup.link.review':
-    'Review the saved boundaries for {zone} against the current camera view.',
+  'regionSetup.action.startDrawingHint': 'Draw the monitoring area on the camera frame.',
+  'regionSetup.action.hintNoZones': 'Create at least one Zone above before drawing.',
+  'regionSetup.link.none': 'No region linked to {zone}. Draw an area to monitor.',
+  'regionSetup.link.saved': 'Saved regions enabled for {zone} ({total}).',
+  'regionSetup.link.inactive': 'All linked regions are disabled for {zone}.',
+  'regionSetup.link.more': 'More regions to check for {zone}. Load remaining entries.',
+  'regionSetup.link.review': 'Review the saved boundaries for {zone} on the current view.',
   'regionSetup.link.list': 'View saved regions',
-  'regionSetup.action.hintNoActiveCamera':
-    'Select an enabled camera first. Disabled cameras must be enabled in Manage before loading a reference image.',
+  'regionSetup.action.hintNoActiveCamera': 'Select an enabled camera first.',
   'regionSetup.action.hintNeedReference':
-    'Click Get configuration image above to load a 5-minute reference snapshot before drawing or editing.',
+    'Get a configuration image (5-min validity) to draw or edit.',
   'regionSetup.action.hintExpiredOrRevision':
-    'Load a fresh configuration image for the current camera version before drawing or editing.',
+    'Load a fresh image for the current camera version first.',
   'regionSetup.feedback.saved':
     'Saved observation region (v{version}). Apply the saved camera configuration before live PPE and Zone monitoring uses it.',
   'regionSetup.feedback.reloadHint':
@@ -101,10 +94,8 @@ const CAMERA_REGION_PANEL_EN = {
   'regionSetup.list.retryInitial': 'Retry loading regions',
   'regionSetup.list.emptyHasMore':
     'No linked regions loaded yet for this zone. Loading more camera regions may contain matching areas.',
-  'regionSetup.list.empty':
-    'No observation regions linked to this zone on the selected camera yet.',
-  'regionSetup.list.noCameraSelected':
-    'Please select an active camera to view observation regions.',
+  'regionSetup.list.empty': 'No regions linked to this zone on this camera yet.',
+  'regionSetup.list.noCameraSelected': 'Select an active camera to view regions.',
   'regionSetup.list.versionStatus': 'Version {version} · {status}',
   'regionSetup.list.statusActive': 'Active',
   'regionSetup.list.statusInactive': 'Inactive',
@@ -125,8 +116,7 @@ const CAMERA_REGION_PANEL_EN = {
   'regionSetup.list.editNeedReference': 'Load image & edit',
   'regionSetup.list.loadingReferenceForEdit': 'Loading reference…',
   'regionSetup.list.otherZonesHeading': 'Saved Regions in Other Zones on this Camera ({count})',
-  'regionSetup.list.otherZonesHint':
-    'Select Edit to switch to that Zone, load a fresh reference image if needed, and update the saved polygon.',
+  'regionSetup.list.otherZonesHint': 'Select to switch Zone and edit the saved polygon.',
   'regionSetup.list.restrictedBadge': 'Restricted Zone',
   'regionSetup.feedback.jumpToApplyBtn': 'Go to apply saved configuration',
   'regionSetup.list.retryingMore': 'Retrying more regions…',
@@ -163,43 +153,35 @@ const CAMERA_REGION_PANEL_VI: Record<keyof typeof CAMERA_REGION_PANEL_EN, string
   'regionSetup.region.error.default': 'Không thể tải danh sách vùng quan sát. Vui lòng thử lại.',
   'regionSetup.action.drawingActive': 'Đang vẽ vùng quan sát',
   'regionSetup.action.requestAndDraw': 'Lấy ảnh và vẽ vùng',
-  'regionSetup.action.requestAndDrawHint':
-    'Trình vẽ sẽ mở khi có ảnh mới. Vùng chỉ được lưu khi bạn xác nhận.',
+  'regionSetup.action.requestAndDrawHint': 'Mở trình vẽ khi có ảnh mới. Chỉ lưu khi bạn xác nhận.',
   'regionSetup.action.startDrawing': 'Bắt đầu vẽ vùng quan sát',
-  'regionSetup.action.startDrawingHint':
-    'Nhấn Bắt đầu vẽ vùng quan sát trên khung hình camera để xác định phạm vi quan sát',
-  'regionSetup.action.hintNoZones': 'Chọn Tạo khu vực ở trên trước khi vẽ vùng quan sát.',
-  'regionSetup.link.none': 'Chưa liên kết vùng cho {zone}. Hãy vẽ phần hình ảnh cần giám sát.',
-  'regionSetup.link.saved':
-    'Đã bật {total} vùng cho {zone} trong cấu hình đã lưu. Xem trạng thái camera để kiểm tra AI đã áp dụng chưa.',
-  'regionSetup.link.inactive':
-    'Các vùng đã liên kết với {zone} đều đang tắt. Hãy kiểm tra các vùng đã lưu.',
-  'regionSetup.link.more':
-    'Chưa tải hết các vùng của camera. Hãy tải thêm để kiểm tra {zone} trước khi vẽ.',
-  'regionSetup.link.review': 'Cần xác nhận lại ranh giới của {zone} trên góc nhìn camera hiện tại.',
+  'regionSetup.action.startDrawingHint': 'Vẽ vùng cần giám sát trên khung hình camera.',
+  'regionSetup.action.hintNoZones': 'Tạo khu vực ở trên trước khi vẽ vùng.',
+  'regionSetup.link.none': 'Chưa có vùng cho {zone}. Hãy vẽ vùng cần giám sát.',
+  'regionSetup.link.saved': 'Đã lưu {total} vùng cho {zone}.',
+  'regionSetup.link.inactive': 'Các vùng của {zone} đều đang tắt.',
+  'regionSetup.link.more': 'Còn thêm vùng trên camera. Tải thêm để kiểm tra {zone}.',
+  'regionSetup.link.review': 'Xác nhận lại vùng của {zone} trên góc nhìn hiện tại.',
   'regionSetup.link.list': 'Xem vùng đã lưu',
-  'regionSetup.action.hintNoActiveCamera':
-    'Hãy chọn một camera đang bật. Camera đang tắt cần được bật trong mục Quản lý trước khi lấy ảnh tham chiếu.',
+  'regionSetup.action.hintNoActiveCamera': 'Chọn một camera đang bật trước.',
   'regionSetup.action.hintNeedReference':
-    'Nhấn Lấy ảnh cấu hình ở trên để tải ảnh tham chiếu (5 phút) trước khi vẽ hoặc sửa vùng quan sát.',
+    'Lấy ảnh cấu hình (hiệu lực 5 phút) trước khi vẽ hoặc sửa.',
   'regionSetup.action.hintExpiredOrRevision':
-    'Hãy tải lại ảnh cấu hình mới theo phiên bản camera hiện tại trước khi vẽ hoặc sửa vùng quan sát.',
+    'Tải ảnh mới theo phiên bản camera hiện tại trước khi vẽ hoặc sửa.',
   'regionSetup.feedback.saved':
     'Đã lưu vùng quan sát (v{version}). Hãy áp dụng cấu hình đã lưu để Giám sát PPE và Khu vực hạn chế sử dụng vùng mới này.',
   'regionSetup.feedback.reloadHint':
     'Mới lưu vào cấu hình camera v{configVersion} (trạng thái áp dụng trên camera được xác nhận riêng). Hãy tải lại ảnh tham chiếu mới trước khi lưu thêm chỉnh sửa đa giác.',
   'regionSetup.feedback.reloadReferenceBtn': 'Tải ảnh tham chiếu mới (v{configVersion})',
-  'regionSetup.list.heading': 'Các vùng quan sát hiện có của Camera & Khu vực này',
+  'regionSetup.list.heading': 'Vùng đã lưu của Camera & Khu vực này',
   'regionSetup.list.countSummary': '{linked} đã liên kết (đã tải {loaded}/{total} trên camera)',
   'regionSetup.list.loading': 'Đang tải vùng quan sát…',
   'regionSetup.list.retrying': 'Đang thử tải lại vùng quan sát…',
   'regionSetup.list.retryInitial': 'Thử tải lại vùng quan sát',
   'regionSetup.list.emptyHasMore':
-    'Chưa tải được vùng quan sát nào liên kết với khu vực này. Tải thêm vùng quan sát của camera có thể có vùng phù hợp.',
-  'regionSetup.list.empty':
-    'Chưa có vùng quan sát nào được liên kết với khu vực này trên camera đã chọn.',
-  'regionSetup.list.noCameraSelected':
-    'Vui lòng chọn một camera đang hoạt động để xem các vùng quan sát.',
+    'Chưa tải được vùng nào cho khu vực này. Tải thêm để kiểm tra tiếp.',
+  'regionSetup.list.empty': 'Chưa có vùng nào cho khu vực này trên camera đang chọn.',
+  'regionSetup.list.noCameraSelected': 'Chọn một camera đang bật để xem vùng đã lưu.',
   'regionSetup.list.versionStatus': 'Phiên bản {version} · {status}',
   'regionSetup.list.statusActive': 'Đang hoạt động',
   'regionSetup.list.statusInactive': 'Ngừng hoạt động',
@@ -215,13 +197,12 @@ const CAMERA_REGION_PANEL_VI: Record<keyof typeof CAMERA_REGION_PANEL_EN, string
   'regionSetup.list.technicalRegionId': 'Mã vùng (Region ID): {id}',
   'regionSetup.list.technicalZoneCode': 'Mã định danh khu vực (Zone code): {code}',
   'regionSetup.list.technicalZoneId': 'Mã khu vực (Zone ID): {id}',
-  'regionSetup.list.editGeometry': 'Sửa hình học',
-  'regionSetup.list.revalidateGeometry': 'Xác nhận lại hình học',
-  'regionSetup.list.editNeedReference': 'Lấy ảnh & sửa hình học',
+  'regionSetup.list.editGeometry': 'Sửa vùng',
+  'regionSetup.list.revalidateGeometry': 'Xác nhận lại vùng',
+  'regionSetup.list.editNeedReference': 'Lấy ảnh & sửa vùng',
   'regionSetup.list.loadingReferenceForEdit': 'Đang lấy ảnh tham chiếu…',
-  'regionSetup.list.otherZonesHeading': 'Vùng quan sát đã lưu ở Khu vực khác trên Camera ({count})',
-  'regionSetup.list.otherZonesHint':
-    'Nhấn để tự chuyển sang Khu vực tương ứng, lấy ảnh tham chiếu mới nếu cần và sửa đa giác đã lưu.',
+  'regionSetup.list.otherZonesHeading': 'Vùng đã lưu ở Khu vực khác trên Camera ({count})',
+  'regionSetup.list.otherZonesHint': 'Chọn để chuyển khu vực và sửa vùng đã lưu.',
   'regionSetup.list.restrictedBadge': 'Khu vực hạn chế',
   'regionSetup.feedback.jumpToApplyBtn': 'Đi tới áp dụng cấu hình',
   'regionSetup.list.retryingMore': 'Đang thử tải thêm vùng quan sát…',

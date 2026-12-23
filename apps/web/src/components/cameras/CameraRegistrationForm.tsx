@@ -331,18 +331,18 @@ function ScopedCameraRegistrationForm(
           handleKeepEditing();
         }
       }}
-      className="min-w-0 space-y-4"
+      className="min-w-0 space-y-3"
     >
       <div
         data-testid="camera-registration-source-guidance"
-        className="min-w-0 space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-sm leading-relaxed text-slate-600 break-words"
+        className="min-w-0 space-y-1 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 text-xs sm:text-sm leading-snug text-slate-600 break-words"
       >
         <p className="min-w-0 break-words [overflow-wrap:anywhere]">
           {t('cameraSetup.register.introPrefix')}{' '}
           <strong className="font-semibold text-slate-950 break-words">{props.siteName}</strong>.{' '}
           {t('cameraSetup.register.introSuffix')}
         </p>
-        <p className="min-w-0 break-words [overflow-wrap:anywhere] text-sm text-slate-600">
+        <p className="min-w-0 break-words [overflow-wrap:anywhere] text-xs text-slate-600">
           {t('cameraSetup.register.nextStepGuide')}
         </p>
       </div>
@@ -399,7 +399,7 @@ function ScopedCameraRegistrationForm(
           }}
         />
       )}
-      <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-200 pt-3.5">
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-3">
         {(props.onCancel || props.onCancelRequest) && (
           <button
             ref={cancelButtonRef}
@@ -407,7 +407,7 @@ function ScopedCameraRegistrationForm(
             type="button"
             disabled={create.isPending}
             onClick={cancel}
-            className={CAMERA_BUTTON_STYLES.secondary}
+            className={`${CAMERA_BUTTON_STYLES.secondary} min-h-11 sm:min-h-10`}
           >
             {t('zoneSetup.action.cancel')}
           </button>
@@ -415,7 +415,7 @@ function ScopedCameraRegistrationForm(
         <button
           type="submit"
           disabled={create.isPending || blocked || props.catalogUnavailable}
-          className={CAMERA_BUTTON_STYLES.primary}
+          className={`${CAMERA_BUTTON_STYLES.primary} min-h-11 sm:min-h-10`}
         >
           {create.isPending ? t('cameraSetup.register.submitting') : t('ppe.admin.registerCamera')}
         </button>

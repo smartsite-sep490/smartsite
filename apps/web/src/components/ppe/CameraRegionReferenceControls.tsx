@@ -65,9 +65,9 @@ export function CameraRegionReferenceStatusCard({
     <div
       className={
         empty
-          ? 'min-w-0 space-y-2 border-t border-slate-200 pt-3 text-xs text-slate-700'
-          : `min-w-0 rounded-2xl border border-slate-200/90 bg-slate-50/90 text-xs text-slate-700 shadow-xs ${
-              isDrawingActive ? 'space-y-1.5 px-3 py-2' : 'space-y-2.5 p-3.5'
+          ? 'min-w-0 space-y-2 border-t border-slate-200/80 pt-2.5 text-xs text-slate-700'
+          : `min-w-0 rounded-xl border border-slate-200/90 bg-slate-50/90 text-xs text-slate-700 ${
+              isDrawingActive ? 'space-y-1.5 px-3 py-2' : 'space-y-2 p-3'
             }`
       }
     >
@@ -80,7 +80,7 @@ export function CameraRegionReferenceStatusCard({
           {reference && (
             <div className="min-w-0 flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums">
               <span
-                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-bold uppercase tracking-wider ${
+                className={`inline-flex items-center rounded-full border px-2 py-0.5 font-bold uppercase tracking-wider ${
                   reference.sourceKind === 'LIVE'
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                     : 'border-amber-200 bg-amber-50 text-amber-900'
@@ -90,15 +90,22 @@ export function CameraRegionReferenceStatusCard({
                   ? t('regionSetup.reference.sourceKindReplayBadge')
                   : reference.sourceKind}
               </span>
-              <span className="inline-flex max-w-full items-center break-words rounded-full border border-slate-200 bg-white px-2.5 py-0.5 font-semibold text-slate-700">
+              <span className="inline-flex max-w-full items-center break-words rounded-full border border-slate-200 bg-white px-2 py-0.5 font-semibold text-slate-700">
                 {t('regionSetup.reference.revisionBadge', {
                   version: reference.configurationVersion,
                 })}
               </span>
-              <span className="inline-flex max-w-full items-center break-words rounded-full border border-slate-200 bg-white px-2.5 py-0.5 font-semibold text-slate-700">
+              <span className="inline-flex max-w-full items-center break-words rounded-full border border-slate-200 bg-white px-2 py-0.5 font-semibold text-slate-700">
                 {t('regionSetup.reference.viewMeta', {
                   viewRevision: reference.issuedReference.viewRevision,
                 })}
+              </span>
+              <span className="inline-flex max-w-full items-center break-words font-sans text-xs font-medium text-slate-600">
+                <time data-testid="reference-captured-time" dateTime={reference.frame.capturedAt}>
+                  {t('regionSetup.reference.capturedAt', {
+                    time: formatReferenceTimestamp(reference.frame.capturedAt),
+                  })}
+                </time>
               </span>
               {isDrawingActive && (
                 <span
@@ -109,7 +116,7 @@ export function CameraRegionReferenceStatusCard({
                 </span>
               )}
               {isExpired && (
-                <span className="inline-flex max-w-full items-center break-words rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 font-semibold text-rose-800">
+                <span className="inline-flex max-w-full items-center break-words rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 font-semibold text-rose-800">
                   {t('regionSetup.reference.expiredBadge')}
                 </span>
               )}
@@ -126,7 +133,7 @@ export function CameraRegionReferenceStatusCard({
               ? t('regionSetup.reference.reviewNewBtn')
               : t('regionSetup.reference.getBtn')
           }
-          className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
+          className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-8 min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
         >
           {isDrawingActive
             ? isLoading
@@ -137,40 +144,6 @@ export function CameraRegionReferenceStatusCard({
               : t('regionSetup.reference.getBtn')}
         </button>
       </div>
-
-      {reference && (
-        <div
-          data-testid="reference-provenance-summary"
-          className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl border border-slate-200/80 bg-white px-2.5 py-1.5 text-[11px] text-slate-700"
-        >
-          <span className="min-w-0 max-w-full break-all font-mono font-medium">
-            {t('regionSetup.reference.sourceMeta', {
-              source: reference.frame.cameraExternalId,
-            })}
-          </span>
-          <span aria-hidden="true" className="text-slate-300">
-            ·
-          </span>
-          <span
-            title={reference.frame.sessionId}
-            className="min-w-0 max-w-full break-all font-mono text-slate-600"
-          >
-            {t('regionSetup.reference.sessionMeta', {
-              session: `${reference.frame.sessionId.slice(0, 8)}…`,
-            })}
-          </span>
-          <span aria-hidden="true" className="text-slate-300">
-            ·
-          </span>
-          <span className="min-w-0 max-w-full break-words tabular-nums text-slate-700">
-            <time dateTime={reference.frame.capturedAt}>
-              {t('regionSetup.reference.capturedAt', {
-                time: formatReferenceTimestamp(reference.frame.capturedAt),
-              })}
-            </time>
-          </span>
-        </div>
-      )}
 
       {errorMessage && (
         <div
@@ -236,12 +209,22 @@ export function CameraRegionReferenceStatusCard({
               {t('regionSetup.reference.purposeNote')}
             </p>
             {reference && (
-              <div className="min-w-0 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-slate-600">
+              <div
+                data-testid="reference-provenance-summary"
+                className="min-w-0 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-slate-600"
+              >
+                <span className="min-w-0 max-w-full break-all font-medium text-slate-700">
+                  {t('regionSetup.reference.sourceMeta', {
+                    source: reference.frame.cameraExternalId,
+                  })}
+                </span>
                 <span className="min-w-0 max-w-full break-all">
                   {t('regionSetup.reference.sessionMeta', { session: reference.frame.sessionId })}
                 </span>
                 <span className="min-w-0 max-w-full break-all">
-                  {t('regionSetup.reference.capturedAt', { time: reference.frame.capturedAt })}
+                  <time dateTime={reference.frame.capturedAt}>
+                    {t('regionSetup.reference.capturedAt', { time: reference.frame.capturedAt })}
+                  </time>
                 </span>
                 <span className="min-w-0 max-w-full break-all">
                   {t('regionSetup.reference.expiresAt', { time: reference.referenceExpiresAt })}

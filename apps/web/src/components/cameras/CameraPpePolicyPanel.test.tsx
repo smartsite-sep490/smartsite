@@ -1427,6 +1427,16 @@ describe('CameraPpePolicyPanel save error focus and keyboard accessibility', () 
     expect(syncWrapper.className).toContain('w-full');
     expect(syncWrapper.className).toContain('sm:min-w-[16rem]');
 
+    const overview = screen.getByTestId('camera-ppe-saved-overview');
+    expect(overview.tagName).toBe('DETAILS');
+    const summary = overview.querySelector('summary')!;
+    expect(summary.textContent).toMatch(/Saved effective PPE/i);
+    expect(overview.hasAttribute('open')).toBe(false);
+    fireEvent.click(summary);
+    expect(overview.hasAttribute('open')).toBe(true);
+    fireEvent.click(summary);
+    expect(overview.hasAttribute('open')).toBe(false);
+
     // Make draft dirty -> save bar must stay in normal flow (never sticky bottom-0 covering checkboxes)
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Safety vest' }));
     const saveBar = screen.getByTestId('camera-ppe-save-bar');

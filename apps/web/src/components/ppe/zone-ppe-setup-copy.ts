@@ -54,7 +54,7 @@ const en = {
   'zoneSetup.create.error.default':
     'Failed to create zone. Please verify your inputs and network connection.',
   'zoneSetup.create.success':
-    'Zone "{code}" created successfully. Link this zone to a camera observation region when ready.',
+    'Zone "{code}" created successfully. Link it to a camera region when ready.',
 
   'zoneSetup.rename.validation.controlChars':
     'Zone name must not contain control characters or surrogates.',
@@ -82,16 +82,17 @@ const en = {
   'zoneSetup.list.retryNextPage': 'Retry loading more zones',
   'zoneSetup.list.empty': 'No zones configured for this site yet.',
   'zoneSetup.list.emptyReadOnly':
-    'No zones configured for this site yet. An assigned Site Manager must create zones before camera regions can be linked.',
+    'No zones yet. A Site Manager must create a zone before linking camera regions.',
   'zoneSetup.list.loadingMore': 'Loading more zones...',
   'zoneSetup.list.loadMore': 'Load more zones',
   'zoneSetup.readOnly.notice':
-    'Zone catalog is read-only for your role. Only the assigned Site Manager can create or rename zones for this site.',
+    'Read-only: only the assigned Site Manager can create or rename zones.',
 
   'zoneSetup.rename.headingPrefix': 'Renaming zone:',
   'zoneSetup.rename.policyLockedBadge': 'Policy locked · Name editable',
+  'zoneSetup.rename.lockedShortBadge': 'Policy locked',
   'zoneSetup.rename.lockedPpeGuidance':
-    'Zone-level template PPE locks once linked to a camera region. To edit active required PPE after setup, open Camera PPE policy on the selected camera.',
+    'Linked Zone PPE locks here. Edit active rules in Camera PPE policy on the selected camera.',
   'zoneSetup.rename.newNameLabel': 'New zone name',
   'zoneSetup.rename.cancelBtn': 'Cancel rename',
   'zoneSetup.rename.savingBtn': 'Saving name...',
@@ -167,8 +168,7 @@ const vi: Record<ZonePpeSetupCopyKey, string> = {
   'zoneSetup.create.error.409': 'Mã khu vực này đã tồn tại trong công trường.',
   'zoneSetup.create.error.default':
     'Không thể tạo khu vực. Vui lòng kiểm tra thông tin nhập và kết nối mạng.',
-  'zoneSetup.create.success':
-    'Đã tạo khu vực "{code}" thành công. Hãy gắn khu vực này với vùng quan sát của camera khi sẵn sàng.',
+  'zoneSetup.create.success': 'Đã tạo khu vực "{code}". Gắn với vùng camera khi sẵn sàng.',
 
   'zoneSetup.rename.validation.controlChars':
     'Tên khu vực không được chứa ký tự điều khiển hoặc mã đại diện không hợp lệ.',
@@ -195,18 +195,19 @@ const vi: Record<ZonePpeSetupCopyKey, string> = {
   'zoneSetup.list.nextPageError':
     'Không thể tải thêm khu vực. Vui lòng kiểm tra kết nối mạng và thử lại.',
   'zoneSetup.list.retryNextPage': 'Thử tải thêm khu vực',
-  'zoneSetup.list.empty': 'Chưa có khu vực nào được cấu hình cho công trường này.',
+  'zoneSetup.list.empty': 'Chưa có khu vực nào cho công trường này.',
   'zoneSetup.list.emptyReadOnly':
-    'Chưa có khu vực nào được cấu hình cho công trường này. Chỉ huy công trường (Site Manager) được phân công cần tạo khu vực trước khi liên kết vùng quan sát camera.',
+    'Chưa có khu vực nào. Quản lý công trường cần tạo khu vực trước khi gắn vùng camera.',
   'zoneSetup.list.loadingMore': 'Đang tải thêm khu vực...',
   'zoneSetup.list.loadMore': 'Tải thêm khu vực',
   'zoneSetup.readOnly.notice':
-    'Danh mục khu vực ở chế độ chỉ đọc đối với vai trò của bạn. Chỉ Chỉ huy công trường (Site Manager) được phân công mới có quyền tạo hoặc đổi tên khu vực cho công trường này.',
+    'Chỉ xem: chỉ Quản lý công trường được phân công mới tạo hoặc đổi tên khu vực.',
 
   'zoneSetup.rename.headingPrefix': 'Đang đổi tên khu vực:',
   'zoneSetup.rename.policyLockedBadge': 'Đã khóa chính sách · Có thể đổi tên',
+  'zoneSetup.rename.lockedShortBadge': 'Đã khóa chính sách',
   'zoneSetup.rename.lockedPpeGuidance':
-    'PPE mẫu cấp khu vực sẽ khóa sau khi gắn vùng quan sát camera. Để sửa yêu cầu PPE đang áp dụng sau khi thiết lập, hãy mở Chính sách PPE trên camera đang chọn.',
+    'PPE mẫu của khu vực đã khóa sau khi gắn vùng camera. Sửa PPE đang áp dụng tại tab Chính sách PPE trên camera.',
   'zoneSetup.rename.newNameLabel': 'Tên khu vực mới',
   'zoneSetup.rename.cancelBtn': 'Hủy đổi tên',
   'zoneSetup.rename.savingBtn': 'Đang lưu tên...',

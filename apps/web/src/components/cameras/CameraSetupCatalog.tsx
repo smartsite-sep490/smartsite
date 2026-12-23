@@ -256,6 +256,7 @@ export function CameraSetupCatalog({
             canWriteZones={canWriteZones && !isCatalogUnavailable}
             canReadZones={canReadZones && !isCatalogUnavailable}
             canManageCameras={canManageCameras && !isCatalogUnavailable}
+            primaryRegister={!showMasterDetail && !cameras.settledEmpty}
             open={open}
           />
         </div>
@@ -291,7 +292,7 @@ export function CameraSetupCatalog({
                   role="group"
                   aria-label={t('cameraSetup.filterLabel')}
                   data-testid="camera-setup-status-filter"
-                  className="hidden lg:flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50/70 p-1"
+                  className="hidden lg:flex flex-wrap items-center gap-0.5 rounded-xl border border-slate-200 bg-slate-50/70 p-0.5"
                 >
                   {(
                     [
@@ -306,8 +307,8 @@ export function CameraSetupCatalog({
                       aria-pressed={statusFilter === value}
                       className={
                         statusFilter === value
-                          ? 'inline-flex min-h-7 items-center rounded-lg bg-[#0F172A] px-2 py-0.5 text-xs font-semibold text-white cursor-pointer'
-                          : 'inline-flex min-h-7 items-center rounded-lg px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-white hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer'
+                          ? 'inline-flex min-h-7 items-center rounded-lg bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-950 shadow-2xs ring-1 ring-slate-200 cursor-pointer'
+                          : 'inline-flex min-h-7 items-center rounded-lg px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-white/70 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer'
                       }
                       onClick={() => setStatusFilter(value)}
                     >
@@ -420,7 +421,7 @@ export function CameraSetupCatalog({
                                 disabled={!isSelectedCamera && isDraftSaving}
                                 className={
                                   isSelectedCamera
-                                    ? 'inline-flex min-h-7 items-center rounded-lg bg-[#0F172A] px-2 py-0.5 text-xs font-semibold text-white cursor-pointer'
+                                    ? 'inline-flex min-h-7 items-center rounded-lg border border-slate-300 bg-slate-200/80 px-2 py-0.5 text-xs font-semibold text-slate-900 cursor-pointer'
                                     : 'inline-flex min-h-7 items-center rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer'
                                 }
                                 onClick={(event) => setFocusedCameraId(row.id, event.currentTarget)}
@@ -490,7 +491,7 @@ export function CameraSetupCatalog({
               )}
             </div>
 
-            <div data-testid="camera-setup-detail-pane" className="min-w-0 space-y-3">
+            <div data-testid="camera-setup-detail-pane" className="min-w-0 space-y-2.5">
               <CameraSetupContextBar
                 compact
                 siteId={siteId}

@@ -187,13 +187,7 @@ export function PolicyFields({
           : 'grid scroll-mt-28 gap-2.5 rounded-xl border border-slate-200 bg-white p-3 min-w-0 focus:outline-2 focus:outline-offset-2 focus:outline-slate-900'
       }
     >
-      <legend
-        className={
-          flat
-            ? 'text-xs font-semibold text-slate-600 mb-1'
-            : 'px-1 text-xs font-semibold text-slate-600'
-        }
-      >
+      <legend className={flat ? 'sr-only' : 'px-1 text-xs font-semibold text-slate-600'}>
         {label}
       </legend>
       <label className="grid gap-1 text-xs font-semibold text-slate-700">
@@ -545,7 +539,7 @@ export function CameraPpePolicyPanel({
       data-tour-anchor="camera-setup-ppe-policy"
       className={
         embeddedInTab
-          ? 'min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-3.5'
+          ? 'min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-3'
           : 'min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4 sm:p-5'
       }
     >
@@ -1607,6 +1601,8 @@ function PolicyEditor({
           )}
 
           {(() => {
+            const compactOverview = embeddedInTab && canWrite && !initial;
+            const Overview = compactOverview ? 'details' : 'div';
             const showSavedOverview = !(
               embeddedInTab &&
               initial &&
@@ -1615,28 +1611,36 @@ function PolicyEditor({
             return (
               <div
                 className={
-                  showSavedOverview
+                  showSavedOverview && !compactOverview
                     ? 'grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,0.92fr)_minmax(22rem,1.08fr)] items-start'
                     : 'grid grid-cols-1 gap-4 items-start'
                 }
               >
                 {showSavedOverview && (
-                  <div
+                  <Overview
                     data-testid="camera-ppe-saved-overview"
                     className={
                       embeddedInTab
-                        ? 'space-y-3 min-w-0'
+                        ? 'space-y-2.5 min-w-0'
                         : 'rounded-xl border border-slate-200 bg-slate-50/40 p-3 space-y-3 min-w-0'
                     }
                   >
-                    <div className="space-y-0.5">
-                      <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                    {compactOverview ? (
+                      <summary className="cursor-pointer rounded-md py-2 text-sm font-medium text-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2">
                         {t('cameraPpe.savedOverviewHeading')}
-                      </h4>
-                      <p className="text-xs text-slate-600 leading-relaxed">
-                        {t('cameraPpe.savedOverviewHint')}
-                      </p>
-                    </div>
+                      </summary>
+                    ) : (
+                      <div className="space-y-0.5">
+                        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                          {t('cameraPpe.savedOverviewHeading')}
+                        </h4>
+                        {!embeddedInTab && (
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            {t('cameraPpe.savedOverviewHint')}
+                          </p>
+                        )}
+                      </div>
+                    )}
                     {camera.data && (
                       <CameraDefaultSummaryCard
                         cameraSaved={camera.data}
@@ -1662,7 +1666,7 @@ function PolicyEditor({
                         void regionQueryById.get(targetRegionId)?.refetch();
                       }}
                     />
-                  </div>
+                  </Overview>
                 )}
 
                 <div
@@ -1674,7 +1678,13 @@ function PolicyEditor({
                       : 'border-slate-300 bg-white'
                   }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    className={
+                      compactOverview && !dirtyScope
+                        ? 'sr-only focus-within:not-sr-only'
+                        : 'flex flex-wrap items-center justify-between gap-2'
+                    }
+                  >
                     <div className="flex flex-wrap items-center gap-2">
                       <h4
                         ref={editorHeading}
@@ -1715,13 +1725,17 @@ function PolicyEditor({
                     id={scopeHintId}
                     data-testid="camera-ppe-editor-scope-badge"
                     data-editing-scope={editingScopeKind}
-                    className={`rounded-xl border px-3 py-2 text-xs leading-relaxed space-y-0.5 ${
-                      editingScopeKind === 'region'
-                        ? 'border-sky-200 bg-sky-50/90 text-sky-950'
-                        : editingScopeKind === 'initial'
-                          ? 'border-amber-200 bg-amber-50/80 text-amber-950'
-                          : 'border-slate-200 bg-slate-100/80 text-slate-900'
-                    }`}
+                    className={
+                      compactOverview && editingScopeKind === 'camera'
+                        ? 'sr-only'
+                        : `rounded-xl border px-3 py-1.5 text-xs leading-snug space-y-0.5 ${
+                            editingScopeKind === 'region'
+                              ? 'border-sky-200 bg-sky-50/90 text-sky-950'
+                              : editingScopeKind === 'initial'
+                                ? 'border-amber-200 bg-amber-50/80 text-amber-950'
+                                : 'border-slate-200 bg-slate-100/80 text-slate-900'
+                          }`
+                    }
                   >
                     <p className="font-semibold break-words">
                       {editingScopeKind === 'initial'
@@ -1730,7 +1744,7 @@ function PolicyEditor({
                           ? t('cameraPpe.scopeBannerRegion', { scope: selectedScopeLabel })
                           : t('cameraPpe.scopeBannerCamera')}
                     </p>
-                    <p className="opacity-90 break-words">
+                    <p className={embeddedInTab ? 'sr-only' : 'opacity-90 break-words'}>
                       {editingScopeKind === 'initial'
                         ? t('cameraPpe.scopeBannerInitialHint')
                         : editingScopeKind === 'region'
