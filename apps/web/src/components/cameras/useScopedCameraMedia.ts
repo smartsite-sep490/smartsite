@@ -9,6 +9,7 @@ import { ApiError, SmartSiteManagementClient } from '@smartsite/api-client';
 import { useAuth } from '../../features/auth/auth-session';
 import {
   DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
+  MAX_EXACT_LIVE_BUFFER_MS,
   parseNonNegativeSequence,
 } from './liveOverlayAlignment';
 import {
@@ -727,6 +728,7 @@ export function useScopedCameraMedia({
     const retiredSessions = new Set<string>();
     let trackedFrontier = -1n;
     let lastMatched: {
+      livePairBudgetMs: number;
       capturedMs: number;
       sessionId: string;
       sequence: bigint;
@@ -870,6 +872,13 @@ export function useScopedCameraMedia({
         }
         return undefined;
       }
+      // Measure AI delay relative to decoded video. Both streams share network latency.
+      const rawLeadMs = Math.max(
+        0,
+        (retainedRawFrames.at(-1)?.capturedMs ?? exactMatch.capturedMs) - exactMatch.capturedMs,
+      );
+      const trackedLive =
+        livePlayback && exactMatch.presentation.overlayMetadata.overlayStage === 'TRACKED_ANALYSIS';
       // Raw pixels resume after expiry; delayed analysis must not rewind that recovery.
       if (recoverySequenceFloor !== null && exactMatch.sequence < recoverySequenceFloor) {
         // A continuously one-frame-late stream cannot catch a moving raw
@@ -890,10 +899,12 @@ export function useScopedCameraMedia({
           if (budget > 0) catchUpTimer = setTimeout(flushCatchUp, budget);
         } else if (
           catchUpTimer === undefined &&
+          (!livePlayback || arrival === exactMatch.sequence) &&
           currentTime >= nextRejoinAt &&
-          currentTime - exactMatch.capturedMs <= 750
+          (trackedLive ? rawLeadMs : currentTime - exactMatch.capturedMs) <=
+            MAX_EXACT_LIVE_BUFFER_MS
         ) {
-          rejoinUntil = currentTime + 750;
+          rejoinUntil = currentTime + MAX_EXACT_LIVE_BUFFER_MS;
           nextRejoinAt = currentTime + 3000;
         }
 
@@ -903,7 +914,11 @@ export function useScopedCameraMedia({
       cancelRelease();
       rejoinUntil = nextRejoinAt = 0;
       matchedSessionId = exactMatch.presentation.frame.sessionId;
+      const livePairBudgetMs = trackedLive
+        ? Math.min(MAX_EXACT_LIVE_BUFFER_MS, rawLeadMs + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS)
+        : DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
       lastMatched = {
+        livePairBudgetMs,
         capturedMs: exactMatch.capturedMs,
         matchedAt:
           exactMatch.presentation.overlayMetadata.detections.length ||
@@ -915,7 +930,9 @@ export function useScopedCameraMedia({
         overlayStage: exactMatch.presentation.overlayMetadata.overlayStage,
       };
       scheduleMatchedTtl(exactMatch.capturedMs, currentTime);
-      return exactMatch.presentation;
+      return trackedLive
+        ? { ...exactMatch.presentation, livePairBudgetMs }
+        : exactMatch.presentation;
     };
 
     const isExactPendingRawMatch = (
@@ -1125,7 +1142,8 @@ export function useScopedCameraMedia({
           const lag = lastMatched
             ? Date.parse(frameToProcess.capturedAt) - lastMatched.capturedMs
             : Infinity;
-          const resumeRaw = livePlayback && !(lag >= 0 && lag <= DEFAULT_MAX_MOVING_OVERLAY_LAG_MS);
+          const resumeRaw =
+            livePlayback && !(lastMatched && lag >= 0 && lag <= lastMatched.livePairBudgetMs);
           if (resumeRaw && lastMatched) {
             cancelRelease();
             lastMatched = null;

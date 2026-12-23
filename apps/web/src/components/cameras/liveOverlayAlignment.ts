@@ -19,6 +19,7 @@ import type { CameraPresentationOverlay } from './matchedCameraPresentation';
  * static validated zone geometry active.
  */
 export const DEFAULT_MAX_MOVING_OVERLAY_LAG_MS = 250;
+export const MAX_EXACT_LIVE_BUFFER_MS = 750;
 
 /**
  * Maximum minor capture-timestamp lead before rejecting an analyzed preview as
@@ -65,7 +66,11 @@ export function forLivePlayback(media: UseScopedCameraMediaResult): UseScopedCam
     paired.width === latest.width &&
     paired.height === latest.height &&
     lag >= 0 &&
-    lag <= DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+    lag <=
+      Math.min(
+        MAX_EXACT_LIVE_BUFFER_MS,
+        media.matchedPresentation?.livePairBudgetMs ?? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
+      )
   )
     return media;
   return { ...media, matchedPresentation: null };
