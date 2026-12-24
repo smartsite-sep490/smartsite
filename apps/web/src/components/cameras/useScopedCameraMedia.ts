@@ -766,6 +766,7 @@ export function useScopedCameraMedia({
     let lastDecodeAt = 0;
     let bufferRawUntil = 0;
     let transitBufferUntil = 0;
+    let emptyTransitionUntil = 0;
     let lastPersonAt: number | undefined;
     let lastAnalysisAt: number | undefined;
     let playoutDelayMs = 0;
@@ -810,6 +811,7 @@ export function useScopedCameraMedia({
       lastDecodeAt = 0;
       bufferRawUntil = 0;
       transitBufferUntil = 0;
+      emptyTransitionUntil = 0;
       lastPersonAt = undefined;
       lastAnalysisAt = undefined;
       playoutDelayMs = 0;
@@ -1672,6 +1674,14 @@ export function useScopedCameraMedia({
       const personPacket =
         incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
         (incomingOverlay.detections.length > 0 || incomingOverlay.zoneDetections.length > 0);
+      if (
+        livePlayback &&
+        incomingOverlay.sessionId === committedSessionId &&
+        incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
+        !personPacket
+      ) {
+        emptyTransitionUntil = currentTime + MAX_TRACKED_PERSON_BUFFER_MS;
+      }
       const sparsePerson =
         personPacket &&
         ageMs > MAX_EXACT_LIVE_BUFFER_MS &&
@@ -1684,7 +1694,8 @@ export function useScopedCameraMedia({
         livePlayback &&
         incomingOverlay.sessionId === committedSessionId &&
         incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
-        (latePerson ||
+        (currentTime < emptyTransitionUntil ||
+          latePerson ||
           sparsePerson ||
           retainedOverlayCandidates.some((o) => o.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW'))
       ) {
