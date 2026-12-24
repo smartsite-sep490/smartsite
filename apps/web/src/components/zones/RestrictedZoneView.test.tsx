@@ -370,6 +370,21 @@ describe('RestrictedZoneView Backend Polygon Persistence & Scope Integration', (
     expect(document.body.textContent).not.toContain('PRIVATE_LOGIN_ERROR');
   });
 
+  it('loads an assigned camera catalog in parallel without opening a pending site', async () => {
+    listSitesSpy.mockImplementation(() => new Promise(() => {}));
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RestrictedZoneView
+          authenticatedSession={mockAdminLogin}
+          linkedSiteId="site-alpha"
+          linkedCameraId="cam-1"
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(listCamerasSpy).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('zone-production-camera')).toBeNull();
+    expect(listRegionsSpy).not.toHaveBeenCalled();
+  });
   it('opens the real camera workspace without deep-link parameters for an application session', async () => {
     render(
       <QueryClientProvider client={queryClient}>

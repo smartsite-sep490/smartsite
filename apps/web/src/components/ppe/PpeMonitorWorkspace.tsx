@@ -201,6 +201,12 @@ function MonitorScope({
   const site =
     visibleSites.find((row) => row.id === chosenSite) ??
     (linkedSiteId && chosenSite === linkedSiteId ? undefined : visibleSites[0]);
+  // Overlap metadata only. CameraScope still requires a site returned by the API.
+  const earlySite =
+    sites.isPending && linkedCameraId && chosenSite === linkedSiteId && allowed.has(linkedSiteId)
+      ? linkedSiteId
+      : '';
+  const cameras = useCameraCatalog(scope, client, session, site?.id ?? earlySite);
   const canViewSafetyRecords = Boolean(
     site &&
     session.user.roleAssignments.some((r) => r.role === 'SAFETY_OFFICER' && r.siteId === site.id),
@@ -342,6 +348,7 @@ function MonitorScope({
       )}
       {site ? (
         <CameraScope
+          cameras={cameras}
           {...{ apiUrl, client, session, aiPaused, enableFrameInboxLink, scope }}
           site={site}
           siteSelector={siteSelector}
@@ -364,7 +371,18 @@ function MonitorScope({
   );
 }
 
+function useCameraCatalog(
+  scope: string,
+  client: SmartSiteManagementClient,
+  session: Session,
+  siteId: string,
+) {
+  return useMonitorPages(scope, `cameras:${siteId}`, Boolean(siteId), (offset, signal) =>
+    client.listPreviewCameras(session.accessToken, siteId, { offset, limit: 20 }, { signal }),
+  );
+}
 function CameraScope({
+  cameras,
   apiUrl,
   client,
   session,
@@ -382,6 +400,7 @@ function CameraScope({
 }: Props & {
   client: SmartSiteManagementClient;
   scope: string;
+  cameras: ReturnType<typeof useCameraCatalog>;
   site: { id: string; name: string; code: string };
   siteSelector: ReactNode;
   siteNotices: ReactNode;
@@ -558,9 +577,6 @@ function CameraScope({
     { kind: 'focus-exit' } | { kind: 'grid-enlarge'; cameraId: string } | null
   >(null);
 
-  const cameras = useMonitorPages(scope, `cameras:${site.id}`, true, (offset, signal) =>
-    client.listPreviewCameras(session.accessToken, site.id, { offset, limit: 20 }, { signal }),
-  );
   const siteCameras = cameras.rows.filter((row) => row.siteId === site.id);
   const active = siteCameras.filter((row) => row.status === 'ACTIVE');
   const inactiveCount = siteCameras.filter((row) => row.status !== 'ACTIVE').length;

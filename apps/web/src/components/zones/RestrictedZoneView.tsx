@@ -516,15 +516,28 @@ function RestrictedZoneViewInner({
       (r) => r.role === 'SITE_MANAGER' && r.siteId === selectedSiteId,
     );
 
+  // Only the catalog can load early. Regions and media still use selectedSiteId.
+  const catalogSiteId =
+    selectedSiteId ||
+    (linkedMonitoring &&
+    sites.isPending &&
+    linkedCameraId &&
+    requestedSiteId === linkedSiteId &&
+    session?.user.roleAssignments.some(
+      (r) =>
+        r.siteId === requestedSiteId && (r.role === 'SITE_MANAGER' || r.role === 'SAFETY_OFFICER'),
+    )
+      ? requestedSiteId
+      : '');
   const cameras = useQuery({
-    queryKey: ['zone-admin', apiUrl, userScope, selectedSiteId, 'cameras', sessionScope],
+    queryKey: ['zone-admin', apiUrl, userScope, catalogSiteId, 'cameras', sessionScope],
     queryFn: async () => {
-      const page = await client.listCameras(apiToken, selectedSiteId, { limit: 100 });
+      const page = await client.listCameras(apiToken, catalogSiteId, { limit: 100 });
       const zoneItems = page.items.filter((camera) => camera.type !== 'GATE');
       const gateCount = page.items.length - zoneItems.length;
       return { ...page, items: zoneItems, gateCount };
     },
-    enabled: !!canRead && apiToken.trim().length > 0 && selectedSiteId.length > 0,
+    enabled: !!canRead && apiToken.trim().length > 0 && catalogSiteId.length > 0,
   });
 
   const siteZoneCameras = cameras.isSuccess
@@ -536,7 +549,7 @@ function RestrictedZoneViewInner({
   const inactiveZoneCameraCount = siteZoneCameras.filter(
     (camera) => camera.status !== 'ACTIVE',
   ).length;
-  const gateCameraCount = cameras.isSuccess ? cameras.data.gateCount : 0;
+  const gateCameraCount = selectedSiteId && cameras.isSuccess ? cameras.data.gateCount : 0;
   const selectedCameraId = scopedCameras.some((cam) => cam.id === requestedCameraId)
     ? requestedCameraId
     : linkedMonitoring && requestedCameraId === linkedCameraId

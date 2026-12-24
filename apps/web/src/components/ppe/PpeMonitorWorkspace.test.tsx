@@ -776,3 +776,14 @@ describe('linked camera setup recovery and distinct loading/error/auth boundarie
     expect((await screen.findByTestId('focus')).textContent).toContain(camera.id);
   });
 });
+
+it('requests an assigned camera catalog in parallel but waits for Site validation to render', async () => {
+  entry = `/ppe?siteId=${site}&cameraId=${camera.id}`;
+  state.sites.mockImplementation(() => new Promise(() => {}));
+  render(<PpeMonitorWorkspace apiUrl="https://backend.example" session={session()} aiPaused />, {
+    wrapper,
+  });
+  await waitFor(() => expect(state.cameras).toHaveBeenCalledTimes(1));
+  expect(screen.queryByTestId('focus')).toBeNull();
+  expect(screen.queryByTestId('wall')).toBeNull();
+});
