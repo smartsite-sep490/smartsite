@@ -1311,6 +1311,100 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     }
     expect([...painted]).toEqual([2, 12]);
   });
+  it.each([1100, 1350])(
+    'keeps the first person after an empty live analysis across burst delivery (%i ms transit)',
+    async (transit) => {
+      const h = createHarness('cam-1', 'tok-1', 2, true);
+      const start = BASE_MS - transit;
+      const frames = new Map<number, number>();
+      let time = 0;
+      let visible = 0;
+      const painted = new Set<number>();
+      // Relative capture and delivery times only. The two late results arrive
+      // 168 and 107 ms after their JPEGs, with a preview between detector cycles.
+      const events: [number, number, number | 'empty' | 'person' | 'preview'][] = [
+        [0, 1, 0],
+        [4, 1, 'empty'],
+        [272, 6, 322],
+        [443, 8, 442],
+        [600, 9, 526],
+        [694, 10, 610],
+        [773, 11, 666],
+        [855, 12, 726],
+        [862, 10, 'person'],
+        [946, 13, 810],
+        [1005, 14, 861],
+        [1055, 15, 928],
+        [1103, 16, 1010],
+        [1140, 17, 1042],
+        [1180, 18, 1120],
+        [1217, 19, 1206],
+        [1250, 20, 1241],
+        [1287, 21, 1321],
+        [1288, 19, 'preview'],
+        [1314, 22, 1401],
+        [1355, 23, 1444],
+        [1401, 24, 1524],
+        [1406, 18, 'person'],
+        [1448, 25, 1604],
+        [1492, 26, 1642],
+        [1521, 27, 1722],
+        [1524, 25, 'preview'],
+        [1541, 28, 1803],
+        [1566, 29, 1845],
+        [1580, 30, 1923],
+        [1595, 31, 2002],
+        [1614, 32, 2047],
+        [1627, 33, 2121],
+        [1628, 27, 'person'],
+        [3000, 34, 3000],
+      ];
+      for (const [at, seq, event] of events) {
+        await act(async () => {
+          h.advanceClock(at - time);
+          time = at;
+          if (typeof event === 'number') {
+            frames.set(seq, start + event);
+            h.callbacks.onFrame?.(makeMediaFrame(String(seq), start + event));
+          } else if (event === 'preview') {
+            h.callbacks.onOverlayV2?.(preliminary(String(seq), frames.get(seq)!));
+          } else {
+            h.callbacks.onOverlayV2?.({
+              ...makeOverlay(String(seq), frames.get(seq)!),
+              overlayVersion: 2,
+              overlayStage: 'TRACKED_ANALYSIS',
+              detections:
+                event === 'person'
+                  ? [
+                      {
+                        trackId: 7,
+                        confidence: 0.95,
+                        active: true,
+                        label: 'Person',
+                        boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 },
+                      },
+                    ]
+                  : [],
+            });
+          }
+        });
+        const live = forLivePlayback(h.hook.result.current);
+        const pair = live.matchedPresentation;
+        const next = Number((pair?.frame ?? live.frame)?.sequenceNumber);
+        expect(next).toBeGreaterThanOrEqual(visible);
+        visible = next;
+        if (pair?.overlayMetadata.detections.length) {
+          expect(pair.frame.sequenceNumber).toBe(pair.overlayMetadata.sequenceNumber);
+          expect(pair.frame.capturedAt).toBe(pair.overlayMetadata.capturedAt);
+          painted.add(next);
+        }
+      }
+      expect(visible).toBe(34);
+      expect([...painted]).toEqual([10, 18, 27]);
+      h.hook.unmount();
+    },
+  );
+
   it('rejoins exact video after expiry when analysis stays 500ms behind raw', async () => {
     const h = createHarness();
     const first = h.getNowMs();
