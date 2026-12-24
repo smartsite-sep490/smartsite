@@ -44,6 +44,7 @@ export class CameraV2PairBuffer {
   private deliveredSequence = -1n;
   private readonly retired = new Set<string>();
   private sentLeadingFrame = false;
+  private rescuedTail = false;
   private readonly raw = new Map<bigint, CameraMediaFrame>();
   private readonly seen = new Map<bigint, Identity>();
   private readonly delivered = new Set<bigint>();
@@ -164,8 +165,17 @@ export class CameraV2PairBuffer {
       BigInt(oldest.sequenceNumber) === this.deliveredSequence + 1n;
     // After rescuing the head, keep just one recent runner-up for late tracking.
     // Skip the middle of the burst and resume newest-first under sustained load.
+    // After one extra frame of congestion the leading JPEG is too old.
+    // Spend at most one extra send until normal delivery resumes.
+    if (shortBurst) this.rescuedTail = false;
+    const recoverTail =
+      !this.rescuedTail &&
+      !this.sentLeadingFrame &&
+      this.deliveredSequence >= 0n &&
+      this.raw.size === MAX_RECOVERABLE_BURST + 1 &&
+      this.rawSequence - this.deliveredSequence === BigInt(this.raw.size);
     const penultimate =
-      this.sentLeadingFrame && this.raw.size <= MAX_RECOVERABLE_BURST
+      recoverTail || (this.sentLeadingFrame && this.raw.size <= MAX_RECOVERABLE_BURST)
         ? this.raw.get(this.rawSequence - 1n)
         : undefined;
     this.sentLeadingFrame = rescueLeading;
@@ -176,12 +186,14 @@ export class CameraV2PairBuffer {
           ? penultimate
           : this.raw.get(this.rawSequence);
     if (!frame) return undefined;
+    if (recoverTail && frame === penultimate) this.rescuedTail = true;
     this.markDelivered(BigInt(frame.sequenceNumber));
     return [frame];
   }
 
   clear(): void {
     this.sentLeadingFrame = false;
+    this.rescuedTail = false;
     this.raw.clear();
     this.seen.clear();
     this.delivered.clear();
