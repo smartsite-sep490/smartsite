@@ -59,11 +59,21 @@ function mount(
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  return render(bellTree(userId, onExpired, ppeInboxSiteIds, showApprovalToast));
+}
+
+function bellTree(
+  userId: string,
+  onExpired: () => void,
+  ppeInboxSiteIds?: readonly string[],
+  showApprovalToast = false,
+  accessToken = 'synthetic-token',
+) {
+  return (
     <QueryClientProvider client={queryClient}>
       <AuthContext.Provider
         value={{
-          accessToken: 'synthetic-token',
+          accessToken,
           setAccessToken: vi.fn(),
           isSessionExpired: false,
           triggerSessionExpired: onExpired,
@@ -72,6 +82,7 @@ function mount(
       >
         <MemoryRouter>
           <NotificationBell
+            key={userId}
             apiUrl="https://api.example.test"
             userId={userId}
             showApprovalToast={showApprovalToast}
@@ -80,7 +91,7 @@ function mount(
           <Location />
         </MemoryRouter>
       </AuthContext.Provider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
 }
 
@@ -182,6 +193,255 @@ describe('durable Web notification bell', () => {
     expect(screen.queryByRole('status', { name: 'Shift Swap Approved' })).toBeNull();
   });
 
+  it('scopes a single-site preview before pagination and suppresses mixed-site totals', async () => {
+    const siteId = '11111111-1111-4111-8111-111111111111';
+    const frame = {
+      siteId,
+      frameKey: 'event:33333333-3333-4333-8333-333333333333',
+      cameraId: '44444444-4444-4444-8444-444444444444',
+      siteName: 'Site A',
+      cameraName: 'Camera A',
+      capturedAt: '2030-01-01T00:00:00Z',
+      unread: true,
+      findingCount: 1,
+      cases: [],
+    };
+    vi.mocked(SmartSiteManagementClient.prototype.listNotifications).mockResolvedValue({
+      items: [],
+      total: 0,
+      unreadCount: 0,
+    });
+    const preview = vi
+      .spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox')
+      .mockResolvedValue({
+        total: 12,
+        unreadCount: 12,
+        items: [
+          frame,
+          {
+            ...frame,
+            siteId: '22222222-2222-4222-8222-222222222222',
+            cameraName: 'Foreign camera',
+          },
+        ],
+      });
+    mount('officer-1', vi.fn(), [siteId, siteId]);
+    const bell = await screen.findByRole('button', { name: /notifications/i });
+    fireEvent.click(bell);
+    await screen.findByTestId('notification-bell-ppe-frame');
+    expect(screen.queryByText('Foreign camera')).toBeNull();
+    expect(bell.getAttribute('aria-label')).not.toContain('12');
+    expect(screen.queryByText('(12)')).toBeNull();
+    expect(preview.mock.calls[0]?.[1]).toEqual({ siteId, limit: 3 });
+  });
+
+  it.each(['officer-1', 'officer-2'])(
+    'ignores late PPE pages after scope changes to %s',
+    async (nextUser) => {
+      const siteA = '11111111-1111-4111-8111-111111111111';
+      const siteB = '22222222-2222-4222-8222-222222222222';
+      vi.mocked(SmartSiteManagementClient.prototype.listNotifications).mockResolvedValue({
+        items: [],
+        total: 0,
+        unreadCount: 0,
+      });
+      type InboxPage = Awaited<ReturnType<SmartSiteManagementClient['listSafetyFrameInbox']>>;
+      let deliver!: (page: InboxPage) => void;
+      const delayed = new Promise<InboxPage>((resolve) => {
+        deliver = resolve;
+      });
+      const preview = vi
+        .spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox')
+        .mockReturnValueOnce(delayed)
+        .mockResolvedValue({ items: [], total: 0, unreadCount: 0 });
+      const mounted = mount('officer-1', vi.fn(), [siteA]);
+      await waitFor(() => expect(preview).toHaveBeenCalledTimes(1));
+      const oldSignal = preview.mock.calls[0]?.[2]?.signal;
+      mounted.rerender(bellTree(nextUser, vi.fn(), [siteB]));
+      await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+      expect(oldSignal?.aborted).toBe(true);
+      expect(preview.mock.calls[1]?.[1]).toEqual({ siteId: siteB, limit: 3 });
+      await act(async () => {
+        deliver({
+          items: [
+            {
+              siteId: siteA,
+              frameKey: 'event:33333333-3333-4333-8333-333333333333',
+              cameraId: '44444444-4444-4444-8444-444444444444',
+              siteName: 'Previous site',
+              cameraName: 'Previous camera',
+              capturedAt: '2030-01-01T00:00:00Z',
+              unread: true,
+              findingCount: 1,
+              cases: [],
+            },
+          ],
+          total: 7,
+          unreadCount: 7,
+        });
+        await delayed;
+      });
+      fireEvent.click(await screen.findByRole('button', { name: 'Notifications, 0 unread' }));
+      await screen.findByRole('dialog');
+      expect(screen.queryByTestId('notification-bell-ppe-frame')).toBeNull();
+      expect(screen.queryByText(/Previous camera/)).toBeNull();
+    },
+  );
+
+  it('keeps a multi-site officer preview paginated across assigned sites', async () => {
+    vi.mocked(SmartSiteManagementClient.prototype.listNotifications).mockResolvedValue({
+      items: [],
+      total: 0,
+      unreadCount: 0,
+    });
+    const preview = vi
+      .spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox')
+      .mockResolvedValue({ total: 0, unreadCount: 0, items: [] });
+    mount('officer-1', vi.fn(), [
+      '11111111-1111-4111-8111-111111111111',
+      '22222222-2222-4222-8222-222222222222',
+    ]);
+    await screen.findByRole('button', { name: /notifications.*0 unread/i });
+    expect(preview.mock.calls[0]?.[1]).toEqual({ limit: 3 });
+  });
+
+  it.each(['open', 'focus', 'face-open', 'face-focus', 'face-poll', 'offline', 'face-offline'])(
+    'hides withdrawn names on %s',
+    async (mode) => {
+      const siteId = '11111111-1111-4111-8111-111111111111';
+      const source = {
+        alertId: '22222222-2222-4222-8222-222222222222',
+        eventId: '33333333-3333-4333-8333-333333333333',
+        evidenceIndex: 0,
+        personObservationIndex: 0,
+      };
+      const identity = {
+        source,
+        verificationMethod: 'MANUAL' as const,
+        worker: {
+          siteId,
+          id: '55555555-5555-4555-8555-555555555555',
+          displayName: 'Synthetic An',
+          externalId: 'W01',
+          isActive: true,
+        },
+      };
+      type Page = Awaited<ReturnType<SmartSiteManagementClient['listSafetyFrameInbox']>>;
+      const page = (active: boolean): Page => ({
+        total: 1,
+        unreadCount: 1,
+        items: [
+          {
+            siteId,
+            frameKey: 'event:' + source.eventId,
+            cameraId: '44444444-4444-4444-8444-444444444444',
+            siteName: 'Site A',
+            cameraName: 'Camera A',
+            capturedAt: '2030-01-01T00:00:00Z',
+            unread: true,
+            findingCount: 1,
+            cases: [
+              {
+                recipientId: '66666666-6666-4666-8666-666666666666',
+                episodeId: '77777777-7777-4777-8777-777777777777',
+                findingCount: 1,
+                unread: true,
+                contentRevision: 1,
+                zoneEntries: [],
+                source: { ...source, sha256: 'a'.repeat(64) },
+                ...(active
+                  ? mode.startsWith('face')
+                    ? {
+                        ppeFaceSource: {
+                          eventId: source.eventId,
+                          personObservationIndex: source.personObservationIndex,
+                          sha256: 'a'.repeat(64),
+                        },
+                        faceSuggestions: [
+                          {
+                            state: 'SUGGESTED',
+                            purpose: 'SAFETY_MF05',
+                            worker: identity.worker,
+                            scoreBand: 'HIGH',
+                            identityEstablished: false,
+                            authorityEstablished: false,
+                          },
+                        ],
+                      }
+                    : { confirmedIdentity: identity }
+                  : {}),
+              },
+            ],
+          },
+        ],
+      });
+      let release!: (value: Page) => void;
+      const delayed = new Promise<Page>((resolve) => {
+        release = resolve;
+      });
+      let withdrawn = false;
+      vi.mocked(SmartSiteManagementClient.prototype.listNotifications).mockResolvedValue({
+        items: [],
+        total: 0,
+        unreadCount: 0,
+      });
+      if (mode === 'face-poll') {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2030-01-01T00:00:00Z'));
+        let matched = false;
+        vi.spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox').mockImplementation(
+          async () => page(matched),
+        );
+        const tick = async (ms: number) =>
+          act(async () => {
+            await vi.advanceTimersByTimeAsync(ms);
+          });
+        mount('officer-1', vi.fn(), [siteId]);
+        await tick(50);
+        fireEvent.click(screen.getByRole('button', { name: /notifications.*1 unread/i }));
+        await tick(50);
+        expect(screen.getByTestId('notification-bell-ppe-frame')).toBeTruthy();
+        expect(screen.queryByText(/Synthetic An/)).toBeNull();
+        matched = true;
+        await tick(3_050);
+        expect(screen.getByText(/Synthetic An/)).toBeTruthy();
+        expect(screen.queryByTestId('bell-frame-face-suggestions-confirmed')).toBeNull();
+        matched = false;
+        await tick(15_050);
+        expect(screen.getByTestId('notification-bell-ppe-frame')).toBeTruthy();
+        expect(screen.queryByText(/Synthetic An/)).toBeNull();
+        return;
+      }
+      vi.spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox')
+        .mockResolvedValueOnce(page(false))
+        .mockImplementation(() => (withdrawn ? delayed : Promise.resolve(page(true))));
+      mount('officer-1', vi.fn(), [siteId]);
+      const trigger = await screen.findByRole('button', { name: /notifications.*1 unread/i });
+      fireEvent.click(trigger);
+      await screen.findByText(/Synthetic An/);
+      if (mode.endsWith('offline')) {
+        act(() => onlineManager.setOnline(false));
+        expect(screen.queryByText(/Synthetic An/)).toBeNull();
+        expect(await screen.findByText('Offline')).toBeTruthy();
+        withdrawn = true;
+        await act(async () => onlineManager.setOnline(true));
+      } else if (mode.endsWith('focus')) {
+        act(() => focusManager.setFocused(false));
+        withdrawn = true;
+        await act(async () => focusManager.setFocused(true));
+      } else {
+        fireEvent.click(trigger);
+        await waitFor(() => expect(screen.queryByText(/Synthetic An/)).toBeNull());
+        withdrawn = true;
+        fireEvent.click(trigger);
+      }
+      expect(screen.queryByText(/Synthetic An/)).toBeNull();
+      await act(async () => release(page(false)));
+      await screen.findByTestId('notification-bell-ppe-frame');
+      expect(screen.queryByText(/Synthetic An/)).toBeNull();
+    },
+  );
+
   it('opens one frame containing three people without changing their read state or legacy notices', async () => {
     const siteId = '11111111-1111-4111-8111-111111111111';
     const frameKey = 'event:33333333-3333-4333-8333-333333333333';
@@ -228,6 +488,7 @@ describe('durable Web notification bell', () => {
     );
     expect(screen.getAllByTestId('notification-bell-ppe-frame')).toHaveLength(1);
     expect(await screen.findByText('No other notifications yet.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Mark other notifications as read' })).toBeNull();
     fireEvent.click(item);
     expect(screen.getByTestId('location').textContent).toBe(
       `/incidents?${new URLSearchParams({
@@ -658,6 +919,39 @@ describe('durable Web notification bell', () => {
       await vi.advanceTimersByTimeAsync(10);
     });
     expect(list).toHaveBeenCalledTimes(4);
+  });
+
+  it('drops the old panel and pending navigation when credentials rotate for the same officer', async () => {
+    const list = vi.mocked(SmartSiteManagementClient.prototype.listNotifications);
+    const read = vi.mocked(SmartSiteManagementClient.prototype.readNotification);
+    let finish!: () => void;
+    read.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ id: notification.id, readAt: '2030-01-01T01:00:00Z' });
+        }),
+    );
+    const mounted = mount('officer');
+    fireEvent.click(await screen.findByRole('button', { name: /Notifications, 1/ }));
+    fireEvent.click(await screen.findByText(notification.title));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    list.mockResolvedValue({ items: [], total: 0, unreadCount: 0 });
+    mounted.rerender(bellTree('officer', vi.fn(), undefined, false, 'new-test-session'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await screen.findByRole('button', { name: 'Notifications, 0 unread' });
+    await act(async () => {
+      finish();
+    });
+    expect(screen.getByTestId('location').textContent).toBe('/');
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(
+      JSON.stringify(
+        queryClient
+          .getQueryCache()
+          .getAll()
+          .map((q) => q.queryKey),
+      ),
+    ).not.toContain('new-test-session');
   });
 
   it('removes the account notification cache when unmounted', async () => {

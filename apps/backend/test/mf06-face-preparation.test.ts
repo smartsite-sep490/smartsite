@@ -530,7 +530,7 @@ test('3. pre-abort, mid-await abort, correlation mismatch, unlisted candidate, o
   assert.equal(getterCalls, 0);
 });
 
-test('4. resolver Mf06RetryableWorkError is rethrown when signal stays active, while mid-resolver abort wins as UNAVAILABLE/ABORTED', async (t) => {
+test('4. retry resolver outages until the last lease, preserve database failures and aborts', async (t) => {
   const root = await makeDTempDir(t);
   const frame = await makeSyntheticJpeg(40, 20, '#308040');
   await writeFile(join(root, flatFileName()), frame.bytes);
@@ -563,11 +563,28 @@ test('4. resolver Mf06RetryableWorkError is rethrown when signal stays active, w
     },
     root,
     MODEL_VERSION,
+    undefined,
+    3,
   );
 
   await assert.rejects(
     preparation.prepare(CLAIM, new AbortController().signal),
     (error: unknown) => error === retryableError,
+  );
+
+  const finalClaim = { ...CLAIM, attemptCount: 3 };
+  await assert.rejects(
+    preparation.prepare({ ...CLAIM, attemptCount: 2 }, new AbortController().signal),
+    (error: unknown) => error === retryableError,
+  );
+  assert.deepEqual(await preparation.prepare(finalClaim, new AbortController().signal), {
+    state: 'UNAVAILABLE',
+    reason: 'IDENTITY_UNAVAILABLE',
+  });
+  resolverFailure = new Mf06RetryableWorkError('DATABASE_UNAVAILABLE');
+  await assert.rejects(
+    preparation.prepare(finalClaim, new AbortController().signal),
+    (error: unknown) => error === resolverFailure,
   );
 
   resolverFailure = Object.assign(new Error('Unclassified resolver reset'), { code: 'ECONNRESET' });
@@ -578,7 +595,7 @@ test('4. resolver Mf06RetryableWorkError is rethrown when signal stays active, w
   resolverFailure = retryableError;
 
   shouldAbortInResolver = true;
-  assert.deepEqual(await preparation.prepare(CLAIM, controller.signal), {
+  assert.deepEqual(await preparation.prepare(finalClaim, controller.signal), {
     state: 'UNAVAILABLE',
     reason: 'ABORTED',
   });

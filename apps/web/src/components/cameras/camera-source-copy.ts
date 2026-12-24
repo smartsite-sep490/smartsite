@@ -3,7 +3,13 @@ const en = {
   'cameraSource.applyExplanation':
     'After saving the source, apply this configuration to start AI. You can edit regions and PPE separately.',
   'cameraSource.savedConfiguration': 'Saved monitoring configuration',
-  'cameraSource.completeSetupFirst': 'Complete monitoring areas and PPE policy before applying.',
+  'cameraSource.reportedDiffBadge': 'AI last reported v{{version}}',
+  'cameraSource.notYetConfirmedBadge': 'Not yet confirmed by AI',
+  'cameraSource.completeSetupFirst':
+    'Complete monitoring areas and PPE to apply AI rules. You can check the connection and watch live video without Zone or PPE setup.',
+  'cameraSource.openRegionsAction': 'Open observation regions',
+  'cameraSource.openPpeAction': 'Open PPE policy',
+  'cameraSource.openSourceAction': 'Check camera connection',
   'cameraSource.resume': 'Apply saved configuration',
   'cameraSource.resuming': 'Applying saved configuration…',
   'cameraSource.resumeCurrentConfig': 'Apply current configuration',
@@ -50,13 +56,17 @@ const en = {
   'cameraSource.apply': 'Save and activate source',
   'cameraSource.applying': 'Stopping previous source and activating…',
   'cameraSource.sharedPersistenceNote':
-    'This camera always refers to the same saved physical source from any computer. Replacing it requires confirmation and reviewing monitoring areas on a fresh image—register a new camera for a separate source.',
+    'Uses the same saved physical source on all devices. Replacing it needs confirmation.',
   'cameraSource.confirmApplyPrompt':
     'Replace the shared video source for {{camera}}? This stops the previous source and requires taking a fresh reference image to review monitoring areas.',
   'cameraSource.confirmApplyBtn': 'Confirm source replacement',
   'cameraSource.cancelApplyConfirm': 'Cancel',
+  'cameraSource.changeSource': 'Change video source',
+  'cameraSource.hideChangeSource': 'Hide source options',
   'cameraSource.running':
-    'Source is running in a new session (activation alone does not prove ongoing live monitoring or accurate detections). Take a fresh reference image and confirm regions/PPE before monitoring.',
+    'Source is running (does not prove ongoing live monitoring). Watch live now without Zone or PPE setup.',
+  'cameraSource.watchLive': 'Watch live video',
+  'cameraSource.connectedWatchBody': 'Source connected. Watch live now without Zone or PPE setup.',
   'cameraSource.nextConfigureRegions': 'Configure monitoring areas',
   'cameraSource.applyError':
     'Activation was not confirmed. Check the current camera connection status before retrying; the previous source may have stopped.',
@@ -172,7 +182,7 @@ const en = {
   'cameraSource.rtspValidationError':
     'Enter rtsp:// or rtsps:// with the camera IP, port and stream path. This connection currently requires an IP address. Enter the camera account in the fields below.',
   'cameraSource.credentialHelp':
-    'The processing service must be able to reach this camera network — a private LAN camera is not automatically reachable from cloud. Credentials are sent only for testing and are never included in camera names or alerts.',
+    'Processing host must reach this camera on its private LAN (not from cloud). Credentials stay out of names and alerts.',
   'cameraSource.test': 'Test connection',
   'cameraSource.testing': 'Testing connection…',
   'cameraSource.cancel': 'Cancel test',
@@ -189,13 +199,13 @@ const en = {
   'cameraSource.retryHosts': 'Retry',
   'cameraSource.allHostsOfflineHeading': 'Cannot connect this camera yet',
   'cameraSource.allHostsOffline':
-    'Cannot connect a video source for this camera right now. Try checking again or inspect the technical details below.',
+    'Cannot connect a video source for this camera right now. Keep this saved camera record, check the connection again, or inspect technical details below. Live video is separate from applied AI rules.',
   'cameraSource.unboundHeading': 'Camera is not connected to a video source yet',
   'cameraSource.unboundBody':
     'This camera record is saved, but no video source is assigned to it yet. Ask your operator to assign a source, then check again.',
   'cameraSource.agentUnavailableHeading': 'Camera processing service is currently unreachable',
   'cameraSource.agentUnavailableBody':
-    'Check the network connection or try checking again in a moment.',
+    'Video source connection is temporarily unavailable. Keep this saved camera record, check the network connection, and try checking again.',
   'cameraSource.browserAlternativeNote':
     'Physical RTSP, USB, and recorded sources require a reachable trusted processing host authorized for this camera. To stream immediately from this browser device instead, switch to This browser camera.',
   'cameraSource.switchToBrowserCamera': 'Use this browser camera',
@@ -209,7 +219,7 @@ const en = {
   'cameraSource.unboundSelected':
     'This camera is not connected to a video source yet on the selected connection. Ask your operator to assign it, then check again.',
   'cameraSource.agentUnavailableSelected':
-    'Camera processing service is currently unreachable on the selected connection. Try checking again in a moment.',
+    'Camera source connection is temporarily unavailable on the selected host. Keep this saved camera record and try checking again in a moment.',
   'cameraSource.testOnlyNote':
     'This connection is test-only (cannot activate live monitoring here).',
   'cameraSource.emptyWebcams':
@@ -229,7 +239,13 @@ const en = {
   'cameraSource.error':
     'Could not test this source. Check the selected device, network address and camera credentials.',
   'cameraSource.busy':
-    'This connection is already testing another source. Wait for that test to finish and try again.',
+    'The processing host is busy or has no free camera slot. Wait for the current test to finish or check the host assignment.',
+  'cameraSource.rtspRejected':
+    'The RTSP address was not accepted. Check the port, stream path and whether the camera host allows this address.',
+  'cameraSource.rtspTimeout':
+    'The connection test timed out. Check whether the processing host can reach the camera’s IP address and RTSP port, then retry.',
+  'cameraSource.probeUnavailable':
+    'The camera service is unavailable right now. Keep this saved camera record, check the host connection, and retry the test.',
   'cameraSource.forbidden':
     'Your session no longer permits camera setup at this site. Refresh your session before continuing.',
   'cameraSource.preview': 'Test image from {{camera}}',
@@ -240,7 +256,7 @@ const en = {
   'cameraSource.live': 'LIVE SOURCE',
   'cameraSource.expired': 'This test has expired. Test the source again before applying it.',
   'cameraSource.next':
-    'After connecting the source, use a fresh configuration image to draw its observation regions and choose PPE requirements.',
+    'After connecting the source, you can watch live video immediately — drawing observation regions and setting PPE requirements are optional steps you can do anytime.',
   'cameraSource.stagesLabel': 'Connection and activation stages',
   'cameraSource.stage1Label': '1 · Registered camera',
   'cameraSource.stage1Done': '{{name}} (metadata v{{version}})',
@@ -263,13 +279,34 @@ const en = {
   'cameraSource.replayNoLiveApply':
     'Recorded video is verified as REPLAY for offline review only and cannot be activated as a live AI source.',
   'cameraSource.liveExpiresIn': 'Receipt active (~{{seconds}}s left)',
+  'cameraSource.appliedConfirmedBadge': 'Confirmed by AI',
+  'cameraSource.appliedConfirmedNote':
+    'AI has confirmed v{{version}}. Edit regions or PPE to save a newer version before applying again. Confirmation alone does not prove live video or detection accuracy.',
+  'cameraSource.resumeSentWaiting': 'Request sent · waiting for AI',
+  'cameraSource.refreshReceipt': 'Refresh AI status',
+  'cameraSource.cameraInactiveGuidance':
+    'Camera is disabled in configuration. Enable it in camera settings before applying.',
+  'cameraSource.viewRecoveryGuidance':
+    'Camera reference view needs review. Open observation regions to capture a new image. If there is no picture, check the camera connection.',
+  'cameraSource.rejectedConfigGuidance':
+    'AI could not apply v{{version}}. Review observation regions, PPE policy, or camera connection, then save changes before applying again.',
+  'cameraSource.rejectedSessionGuidance':
+    'AI session for v{{version}} is unavailable; saved settings are kept. Check camera connection or apply saved configuration — live video is separate from AI analysis.',
+  'cameraSource.hostUnavailableKeepRecord':
+    'Keep this saved camera record and retry. Live video and AI rule application are checked separately.',
 };
 const vi: Record<keyof typeof en, string> = {
   'cameraSource.endpointExample': 'rtsp://192.168.1.50:554/stream1',
   'cameraSource.applyExplanation':
     'Đã lưu nguồn hình? Chọn “Áp dụng cấu hình đã lưu” để chạy AI. Bạn có thể chỉnh vùng và PPE riêng.',
   'cameraSource.savedConfiguration': 'Cấu hình giám sát đã lưu',
-  'cameraSource.completeSetupFirst': 'Hoàn tất vùng giám sát và PPE trước khi áp dụng.',
+  'cameraSource.reportedDiffBadge': 'AI đang báo cáo v{{version}}',
+  'cameraSource.notYetConfirmedBadge': 'AI chưa xác nhận',
+  'cameraSource.completeSetupFirst':
+    'Hoàn tất vùng giám sát và PPE để áp dụng quy tắc AI. Bạn có thể kiểm tra kết nối và xem trực tiếp mà không cần thiết lập vùng hay PPE.',
+  'cameraSource.openRegionsAction': 'Mở vùng quan sát',
+  'cameraSource.openPpeAction': 'Mở chính sách PPE',
+  'cameraSource.openSourceAction': 'Kiểm tra kết nối camera',
   'cameraSource.resume': 'Áp dụng cấu hình đã lưu',
   'cameraSource.resuming': 'Đang áp dụng cấu hình đã lưu…',
   'cameraSource.resumeCurrentConfig': 'Áp dụng cấu hình hiện tại',
@@ -316,13 +353,17 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.apply': 'Lưu và kích hoạt nguồn',
   'cameraSource.applying': 'Đang dừng nguồn cũ và kích hoạt…',
   'cameraSource.sharedPersistenceNote':
-    'Camera này luôn giữ cùng một nguồn hình đã lưu dù mở trên máy nào. Đổi nguồn dùng chung cần xác nhận rõ và kiểm tra lại vùng giám sát trên ảnh mới — hãy đăng ký camera mới nếu cần nguồn riêng.',
+    'Camera giữ một nguồn chung trên mọi máy. Đổi nguồn cần xác nhận và kiểm tra lại vùng giám sát.',
   'cameraSource.confirmApplyPrompt':
     'Xác nhận đổi nguồn hình dùng chung cho {{camera}}? Thao tác này sẽ dừng nguồn cũ và yêu cầu lấy ảnh tham chiếu mới để rà soát lại vùng giám sát.',
   'cameraSource.confirmApplyBtn': 'Xác nhận đổi nguồn',
   'cameraSource.cancelApplyConfirm': 'Hủy',
-  'cameraSource.running':
-    'Nguồn đang chạy trong phiên mới (xác nhận kích hoạt chưa tự chứng minh video trực tiếp ổn định hay AI nhận diện chính xác). Hãy lấy ảnh tham chiếu mới và kiểm tra vùng/PPE trước khi giám sát.',
+  'cameraSource.changeSource': 'Đổi nguồn hình',
+  'cameraSource.hideChangeSource': 'Ẩn chọn nguồn',
+  'cameraSource.running': 'Nguồn đang chạy. Xem trực tiếp ngay — chưa cần thiết lập vùng hay PPE.',
+  'cameraSource.watchLive': 'Xem trực tiếp',
+  'cameraSource.connectedWatchBody':
+    'Đã kết nối nguồn. Xem trực tiếp ngay — chưa cần thiết lập vùng hay PPE.',
   'cameraSource.nextConfigureRegions': 'Cấu hình vùng giám sát',
   'cameraSource.applyError':
     'Chưa xác nhận được kích hoạt. Kiểm tra trạng thái kết nối camera trước khi thử lại; nguồn cũ có thể đã dừng.',
@@ -436,7 +477,7 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.rtspValidationError':
     'Nhập rtsp:// hoặc rtsps:// với IP camera, cổng và đường dẫn luồng. Kết nối này hiện cần địa chỉ IP. Nhập tài khoản camera vào hai ô bên dưới.',
   'cameraSource.credentialHelp':
-    'Dịch vụ xử lý phải truy cập được mạng của camera — camera trong mạng LAN nội bộ không tự kết nối được từ cloud. Tài khoản chỉ gửi khi kiểm tra, không đưa vào tên camera hay cảnh báo.',
+    'Máy xử lý cần thấy camera trong mạng LAN nội bộ (không từ cloud). Mật khẩu không lưu vào tên hay cảnh báo.',
   'cameraSource.test': 'Kiểm tra kết nối',
   'cameraSource.testing': 'Đang kiểm tra kết nối…',
   'cameraSource.cancel': 'Hủy kiểm tra',
@@ -453,13 +494,13 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.retryHosts': 'Thử lại',
   'cameraSource.allHostsOfflineHeading': 'Chưa kết nối được camera này',
   'cameraSource.allHostsOffline':
-    'Hiện chưa kết nối được nguồn hình cho camera này. Hãy thử kiểm tra lại hoặc mở chi tiết kỹ thuật bên dưới.',
+    'Chưa có hình. Kiểm tra lại kết nối hoặc mở Chi tiết kỹ thuật. Hồ sơ camera vẫn được giữ.',
   'cameraSource.unboundHeading': 'Camera chưa được kết nối với nguồn hình',
   'cameraSource.unboundBody':
     'Camera mới chỉ lưu thông tin trên hệ thống và chưa được gán nguồn hình. Hãy liên hệ người vận hành để gán nguồn rồi kiểm tra lại.',
   'cameraSource.agentUnavailableHeading': 'Hiện chưa truy cập được dịch vụ xử lý camera',
   'cameraSource.agentUnavailableBody':
-    'Hãy kiểm tra kết nối mạng hoặc thử kiểm tra lại sau ít phút.',
+    'Chưa kết nối được camera. Kiểm tra mạng rồi thử lại trên camera này.',
   'cameraSource.browserAlternativeNote':
     'Nguồn RTSP, USB và video mẫu cần một máy xử lý đáng tin cậy truy cập được và đã được cấp phép cho camera này. Để phát ngay từ thiết bị trình duyệt này mà không cần gán máy xử lý, hãy chuyển sang Camera trên máy này.',
   'cameraSource.switchToBrowserCamera': 'Dùng camera trên máy này',
@@ -473,7 +514,7 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.unboundSelected':
     'Camera chưa được kết nối với nguồn hình trên kết nối đã chọn. Hãy liên hệ người vận hành để gán nguồn rồi kiểm tra lại.',
   'cameraSource.agentUnavailableSelected':
-    'Hiện chưa truy cập được dịch vụ xử lý camera trên kết nối đã chọn. Hãy thử kiểm tra lại sau ít phút.',
+    'Máy xử lý chưa nhận được hình. Hãy thử lại trên camera này.',
   'cameraSource.testOnlyNote':
     'Kết nối hiện tại chỉ hỗ trợ kiểm tra (chưa kích hoạt giám sát trực tiếp tại đây).',
   'cameraSource.emptyWebcams':
@@ -493,7 +534,13 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.error':
     'Không thử được nguồn hình. Kiểm tra thiết bị đã chọn, địa chỉ mạng và thông tin đăng nhập camera.',
   'cameraSource.busy':
-    'Kết nối này đang thử một nguồn khác. Chờ lượt kiểm tra đó kết thúc rồi thử lại.',
+    'Máy xử lý đang bận hoặc đã hết chỗ cho camera. Chờ lượt kiểm tra kết thúc hoặc kiểm tra lại máy được gán cho camera.',
+  'cameraSource.rtspRejected':
+    'Địa chỉ RTSP chưa được chấp nhận. Kiểm tra cổng, đường dẫn luồng và địa chỉ được phép trên máy xử lý.',
+  'cameraSource.rtspTimeout':
+    'Kiểm tra kết nối quá thời gian chờ. Kiểm tra xem máy xử lý có kết nối được đến IP và cổng RTSP của camera rồi thử lại.',
+  'cameraSource.probeUnavailable':
+    'Chưa liên lạc được với máy xử lý. Kiểm tra kết nối rồi thử lại.',
   'cameraSource.forbidden':
     'Phiên hiện tại không còn quyền thiết lập camera tại công trường này. Cập nhật lại phiên trước khi tiếp tục.',
   'cameraSource.preview': 'Ảnh kiểm tra từ {{camera}}',
@@ -504,7 +551,7 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.live': 'NGUỒN TRỰC TIẾP',
   'cameraSource.expired': 'Kết quả kiểm tra đã hết hạn. Hãy kiểm tra lại nguồn trước khi áp dụng.',
   'cameraSource.next':
-    'Sau khi nối nguồn, lấy ảnh cấu hình mới để vẽ vùng quan sát và chọn yêu cầu PPE.',
+    'Sau khi nối nguồn, bạn có thể xem trực tiếp ngay — vẽ vùng quan sát và chọn yêu cầu PPE là các bước tùy chọn có thể thực hiện sau bất cứ lúc nào.',
   'cameraSource.stagesLabel': 'Các bước kết nối và kích hoạt nguồn',
   'cameraSource.stage1Label': '1 · Camera đã đăng ký',
   'cameraSource.stage1Done': '{{name}} (siêu dữ liệu v{{version}})',
@@ -527,5 +574,20 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.replayNoLiveApply':
     'Video đã ghi chỉ được xác minh ở chế độ PHÁT LẠI để xem lại và không thể kích hoạt làm nguồn trực tiếp.',
   'cameraSource.liveExpiresIn': 'Biên nhận còn hiệu lực (~{{seconds}} giây)',
+  'cameraSource.appliedConfirmedBadge': 'AI đã xác nhận',
+  'cameraSource.appliedConfirmedNote':
+    'Hệ thống xử lý đã xác nhận bản cấu hình v{{version}}. Chỉ cần áp dụng lại khi bạn lưu thay đổi mới về vùng hoặc PPE. Xác nhận này không tự chứng minh video trực tiếp hay độ chính xác nhận diện.',
+  'cameraSource.resumeSentWaiting': 'Đã gửi · đang chờ AI',
+  'cameraSource.refreshReceipt': 'Làm mới trạng thái AI',
+  'cameraSource.cameraInactiveGuidance':
+    'Camera đang tắt trong cấu hình. Hãy bật camera trong cài đặt trước khi áp dụng.',
+  'cameraSource.viewRecoveryGuidance':
+    'Mở vùng quan sát để lấy ảnh mới và xác nhận lại vùng. Nếu không có hình, hãy kiểm tra kết nối camera.',
+  'cameraSource.rejectedConfigGuidance':
+    'Hệ thống xử lý chưa áp dụng được bản v{{version}}. Hãy kiểm tra lại vùng quan sát, chính sách PPE hoặc kết nối camera, sau đó lưu thay đổi trước khi áp dụng lại.',
+  'cameraSource.rejectedSessionGuidance':
+    'Phiên AI cho bản v{{version}} tạm gián đoạn; cấu hình đã lưu vẫn được giữ. Kiểm tra kết nối camera hoặc áp dụng lại cấu hình — video trực tiếp tách riêng với phân tích AI.',
+  'cameraSource.hostUnavailableKeepRecord':
+    'Giữ nguyên hồ sơ camera này rồi thử lại. Video trực tiếp và áp dụng quy tắc AI được kiểm tra riêng.',
 };
 registerFeatureCatalog({ en, vi });

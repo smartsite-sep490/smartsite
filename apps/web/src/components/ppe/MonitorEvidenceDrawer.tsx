@@ -1,16 +1,59 @@
 import { useEffect, useId, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import type { CameraResponse } from '@smartsite/contracts/management';
+import { PPE_ITEMS, type PpeItem } from '@smartsite/contracts/ppe-items';
+import { SAFETY_NAMESPACE } from '../../i18n/runtime';
+import { PPE_ITEM_LABEL_KEY, registerCameraPpePolicyCopy } from '../cameras/camera-ppe-policy-copy';
 import { formatClockTime } from '../cameras/monitoringUtils';
 import type { ScopedDecodedPreview } from '../cameras/scopedRealtimePreview';
-import { IconCheck, IconChevronRight, IconHardHat, IconShield, IconX } from '../icons';
+import {
+  IconAlertTriangle,
+  IconCheck,
+  IconChevronRight,
+  IconHardHat,
+  IconShield,
+  IconX,
+} from '../icons';
+
+registerCameraPpePolicyCopy();
 
 type PpePersonDetection = ScopedDecodedPreview['frame']['detections'][number];
+type ScopedPpeItemState = 'CONFIRMED_MISSING' | 'PENDING_MISSING' | 'PRESENT' | 'UNKNOWN';
+
+const CORE_PPE_ITEMS = new Set<PpeItem>(['HARD_HAT', 'SAFETY_VEST']);
+
+const PPE_ROW_TONES: Record<ScopedPpeItemState, { row: string; value: string }> = {
+  PRESENT: {
+    row: 'bg-slate-50',
+    value: 'text-slate-900',
+  },
+  CONFIRMED_MISSING: {
+    row: 'border border-orange-200/80 bg-orange-50/80',
+    value: 'text-orange-950',
+  },
+  PENDING_MISSING: {
+    row: 'border border-amber-200/70 bg-amber-50/70',
+    value: 'text-amber-950',
+  },
+  UNKNOWN: {
+    row: 'bg-slate-50',
+    value: 'text-slate-600',
+  },
+};
+
+function getDisplayPpeItems(detection: PpePersonDetection): readonly PpeItem[] {
+  return PPE_ITEMS.filter((item) => {
+    if (CORE_PPE_ITEMS.has(item)) return true;
+    const status = detection.ppeStatus?.[item];
+    return status === 'PRESENT' || status === 'MISSING' || status === 'UNKNOWN';
+  });
+}
 
 function resolveScopedPpeItemState(
   detection: PpePersonDetection,
-  item: 'HARD_HAT' | 'SAFETY_VEST',
-): 'CONFIRMED_MISSING' | 'PENDING_MISSING' | 'PRESENT' | 'UNKNOWN' {
+  item: PpeItem,
+): ScopedPpeItemState {
   const status = detection.ppeStatus?.[item];
   if (status === 'PRESENT') return 'PRESENT';
   if (status === 'MISSING') {
@@ -58,6 +101,7 @@ export function MonitorEvidenceDrawer({
   snapshot,
   isRawModeActive = false,
 }: MonitorEvidenceDrawerProps) {
+  const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const trMonitor = useMonitorReadabilityTranslate();
   const tWall = useFourSourceWallTranslate();
   const titleId = useId();
@@ -132,6 +176,9 @@ export function MonitorEvidenceDrawer({
     !aiPaused && !isRawModeActive && !isRestricted ? (matchingSnapshot?.preview ?? null) : null;
   const detections: readonly PpePersonDetection[] = activePreview?.frame.detections ?? [];
   const status = aiPaused ? 'UNAVAILABLE' : (matchingSnapshot?.status ?? 'UNAVAILABLE');
+  const hasActiveRawVideo = Boolean(
+    !aiPaused && isRawModeActive && !isRestricted && status === 'LIVE',
+  );
   const telemetry = resolveMonitorTelemetryState({
     isAiPaused: aiPaused,
     hasActiveAiPreview: Boolean(activePreview),
@@ -139,6 +186,7 @@ export function MonitorEvidenceDrawer({
     status,
     errorStatus,
     isRawTransport: !aiPaused && isRawModeActive,
+    hasActiveRawMedia: hasActiveRawVideo,
   });
 
   const capturedIso = activePreview?.frame.capturedAt ?? matchingSnapshot?.capturedAt ?? null;
@@ -148,7 +196,7 @@ export function MonitorEvidenceDrawer({
 
   const statusBadgeText = aiPaused
     ? tWall('ppe.badge.aiPaused')
-    : isRawModeActive
+    : hasActiveRawVideo
       ? trMonitor('monitor.state.rawNoAi')
       : activePreview
         ? matchingSnapshot?.sourceKind === 'REPLAY'
@@ -175,8 +223,13 @@ export function MonitorEvidenceDrawer({
     cameraId: camera.id,
   });
 
-  function renderPpeStatusText(detection: PpePersonDetection, item: 'HARD_HAT' | 'SAFETY_VEST') {
-    const state = resolveScopedPpeItemState(detection, item);
+  function renderPpeItemLabel(item: PpeItem) {
+    if (item === 'HARD_HAT') return trMonitor('monitor.drawer.ppeHardHat');
+    if (item === 'SAFETY_VEST') return trMonitor('monitor.drawer.ppeSafetyVest');
+    return tSafety(PPE_ITEM_LABEL_KEY[item]);
+  }
+
+  function renderPpeStatusText(state: ScopedPpeItemState) {
     if (state === 'CONFIRMED_MISSING') return trMonitor('monitor.drawer.ppeMissingConfirmed');
     if (state === 'PENDING_MISSING') return trMonitor('monitor.drawer.ppeMissingChecking');
     if (state === 'PRESENT') return trMonitor('monitor.drawer.ppePresent');
@@ -246,9 +299,11 @@ export function MonitorEvidenceDrawer({
                 className={`inline-flex items-center gap-1.5 text-sm font-semibold ${
                   activePreview
                     ? 'text-emerald-800'
-                    : aiPaused || isRawModeActive
+                    : aiPaused || hasActiveRawVideo
                       ? 'text-amber-800'
-                      : 'text-rose-700'
+                      : status === 'CONNECTING'
+                        ? 'text-slate-700'
+                        : 'text-rose-700'
                 }`}
               >
                 {statusBadgeText}
@@ -299,28 +354,39 @@ export function MonitorEvidenceDrawer({
                       </p>
                     )}
                     <div className="grid grid-cols-1 gap-1.5 pt-1 text-sm">
-                      <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5">
-                        <span className="font-medium text-slate-700">
-                          {trMonitor('monitor.drawer.ppeHardHat')}
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-semibold text-slate-900">
-                          {resolveScopedPpeItemState(detection, 'HARD_HAT') === 'PRESENT' && (
-                            <IconCheck className="h-4 w-4 text-emerald-600" />
-                          )}
-                          {renderPpeStatusText(detection, 'HARD_HAT')}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5">
-                        <span className="font-medium text-slate-700">
-                          {trMonitor('monitor.drawer.ppeSafetyVest')}
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-semibold text-slate-900">
-                          {resolveScopedPpeItemState(detection, 'SAFETY_VEST') === 'PRESENT' && (
-                            <IconCheck className="h-4 w-4 text-emerald-600" />
-                          )}
-                          {renderPpeStatusText(detection, 'SAFETY_VEST')}
-                        </span>
-                      </div>
+                      {getDisplayPpeItems(detection).map((item) => {
+                        const state = resolveScopedPpeItemState(detection, item);
+                        const tone = PPE_ROW_TONES[state];
+                        return (
+                          <div
+                            key={item}
+                            data-testid={`monitor-drawer-ppe-${item}`}
+                            data-ppe-state={state}
+                            className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 ${tone.row}`}
+                          >
+                            <span className="font-medium text-slate-700">
+                              {renderPpeItemLabel(item)}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 font-semibold ${tone.value}`}
+                            >
+                              {state === 'PRESENT' && (
+                                <IconCheck
+                                  className="h-4 w-4 text-emerald-600"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {state === 'CONFIRMED_MISSING' && (
+                                <IconAlertTriangle
+                                  className="h-4 w-4 text-orange-600"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {renderPpeStatusText(state)}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   </li>
                 ))}

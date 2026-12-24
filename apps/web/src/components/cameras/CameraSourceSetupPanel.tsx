@@ -2,7 +2,9 @@ import { isValidRtspEndpoint } from './rtspEndpoint';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
+import { IconEye } from '../icons';
 import { CAMERA_BUTTON_STYLES, CAMERA_FIELD_STYLES } from './camera-dialog-styles';
 import {
   browserCameraUplinkClient,
@@ -13,10 +15,12 @@ import {
   type CameraSourceClient,
   type CameraSourceDraft,
   type CameraSourceKind,
+  type SmartSiteManagementClient,
   type SourceTestResult,
 } from '@smartsite/api-client';
 import './camera-source-copy';
 import { BrowserCameraUplinkPanel } from './BrowserCameraUplinkPanel';
+import { CameraConnectedLivePreview } from './CameraConnectedLivePreview';
 import type { BrowserCameraFrameEncoder } from './useBrowserCameraUplink';
 import { useSessionBrowserCameraUplink } from './useSessionBrowserCameraUplink';
 import {
@@ -34,12 +38,17 @@ export interface CameraSourceSetupProps {
   siteId: string;
   camera: {
     id: string;
+    siteId?: string;
     name: string;
     configurationVersion?: number;
     status?: 'ACTIVE' | 'INACTIVE';
   };
   setupKey: readonly unknown[];
   canWrite: boolean;
+  watchLiveHref?: string;
+  previewClient?: SmartSiteManagementClient;
+  sessionScope?: string;
+  isVisible?: boolean;
   onUnauthorized: () => void;
   onOpenRegions?: () => void;
   client?: CameraSourceClient;
@@ -47,6 +56,42 @@ export interface CameraSourceSetupProps {
   browserUplinkFrameEncoder?: BrowserCameraFrameEncoder;
   embedded?: boolean;
   resumeController?: CameraSourceResumeController;
+}
+
+function resolveScopedWatchLiveHref({
+  watchLiveHref,
+  siteId,
+  cameraId,
+  cameraSiteId,
+  isCameraInactive,
+  blockedByAuth,
+}: {
+  watchLiveHref?: string;
+  siteId: string;
+  cameraId: string;
+  cameraSiteId?: string;
+  isCameraInactive: boolean;
+  blockedByAuth: boolean;
+}): string | null {
+  if (
+    !watchLiveHref ||
+    isCameraInactive ||
+    blockedByAuth ||
+    !siteId.trim() ||
+    !cameraId.trim() ||
+    (cameraSiteId !== undefined && cameraSiteId !== siteId)
+  ) {
+    return null;
+  }
+  if (!watchLiveHref.startsWith('/ppe?') && !watchLiveHref.startsWith('/zones?')) {
+    return null;
+  }
+  const queryStart = watchLiveHref.indexOf('?');
+  const params = new URLSearchParams(watchLiveHref.slice(queryStart + 1));
+  if (params.get('siteId') !== siteId || params.get('cameraId') !== cameraId) {
+    return null;
+  }
+  return watchLiveHref;
 }
 
 function readNowMs(): number {
@@ -69,6 +114,10 @@ function SourceWorkspace({
   camera,
   setupKey,
   canWrite,
+  watchLiveHref,
+  previewClient,
+  sessionScope,
+  isVisible = true,
   onUnauthorized,
   onOpenRegions,
   client = cameraSourceClient,
@@ -79,6 +128,7 @@ function SourceWorkspace({
 }: CameraSourceSetupProps) {
   const { t } = useTranslation(SAFETY_NAMESPACE),
     id = useId();
+  const inRouterContext = useInRouterContext();
   const [kind, setKind] = useState<CameraSourceKind | 'BROWSER'>('WEBCAM');
   const [userSelectedKind, setUserSelectedKind] = useState(false);
   const [device, setDevice] = useState(''),
@@ -94,6 +144,7 @@ function SourceWorkspace({
     applySupported: boolean;
   } | null>(null);
   const [confirmApply, setConfirmApply] = useState(false);
+  const [showChangeSource, setShowChangeSource] = useState(false);
   const [error, setError] = useState(''),
     [now, setNow] = useState(() => Date.now());
   const operation = useRef<{ version: number; abort?: AbortController }>({ version: 0 });
@@ -329,6 +380,7 @@ function SourceWorkspace({
     retry: false,
     onSuccess: () => {
       setConfirmApply(false);
+      setShowChangeSource(false);
       setPassword('');
       onSourceApplied();
       void cache.invalidateQueries({
@@ -505,7 +557,11 @@ function SourceWorkspace({
         setPassword('');
         setError('cameraSource.forbidden');
         if (status === 401) onUnauthorized();
-      } else setError(status === 409 ? 'cameraSource.busy' : 'cameraSource.error');
+      } else if (status === 409) setError('cameraSource.busy');
+      else if (status === 400 && draft.kind === 'RTSP') setError('cameraSource.rtspRejected');
+      else if (status === 504 && draft.kind === 'RTSP') setError('cameraSource.rtspTimeout');
+      else if (status === 503) setError('cameraSource.probeUnavailable');
+      else setError('cameraSource.error');
     } finally {
       if (operation.current.version === version) setPending(false);
     }
@@ -726,6 +782,139 @@ function SourceWorkspace({
     canWrite &&
     !applying.isSuccess,
   );
+
+  const safeWatchLiveHref = resolveScopedWatchLiveHref({
+    watchLiveHref,
+    siteId,
+    cameraId: camera.id,
+    cameraSiteId: camera.siteId,
+    isCameraInactive,
+    blockedByAuth: revoked || hostAccessDenied || browserUplinkAccessDenied,
+  });
+
+  const renderWatchLiveLink = (priority: 'primary' | 'secondary') => {
+    if (!safeWatchLiveHref) return null;
+    const className = `${
+      priority === 'primary' ? CAMERA_BUTTON_STYLES.primary : CAMERA_BUTTON_STYLES.secondary
+    } min-h-11 sm:min-h-9 gap-1.5 w-full sm:w-auto`;
+    const content = (
+      <>
+        <IconEye className="h-4 w-4 shrink-0" />
+        <span>{t('cameraSource.watchLive')}</span>
+      </>
+    );
+    return inRouterContext ? (
+      <Link data-testid="camera-source-watch-live" className={className} to={safeWatchLiveHref}>
+        {content}
+      </Link>
+    ) : (
+      <a data-testid="camera-source-watch-live" className={className} href={safeWatchLiveHref}>
+        {content}
+      </a>
+    );
+  };
+
+  const showBoundPhysicalWatchBanner = Boolean(
+    browserUplinkUnavailableReason === 'PHYSICAL_SOURCE_BOUND' &&
+    effectiveKind !== 'BROWSER' &&
+    !applying.isSuccess &&
+    safeWatchLiveHref,
+  );
+
+  const canRenderLivePreview = Boolean(
+    previewClient && sessionScope && !isCameraInactive && !revoked,
+  );
+
+  const boundWatchBanner = showBoundPhysicalWatchBanner ? (
+    <div
+      data-testid="camera-source-connected-watch"
+      role="status"
+      className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/75 p-3 text-xs sm:text-sm text-emerald-950"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-[14rem] flex-1 font-medium leading-snug">
+          {t('cameraSource.connectedWatchBody')}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {renderWatchLiveLink(hasLiveApplyCta ? 'secondary' : 'primary')}
+          {onOpenRegions && (
+            <button
+              type="button"
+              className={`${CAMERA_BUTTON_STYLES.secondary} min-h-11 sm:min-h-9 w-full sm:w-auto`}
+              onClick={onOpenRegions}
+            >
+              {t('cameraSource.nextConfigureRegions')}
+            </button>
+          )}
+        </div>
+      </div>
+      {canRenderLivePreview && previewClient && sessionScope && (
+        <CameraConnectedLivePreview
+          apiUrl={apiUrl}
+          client={previewClient}
+          token={token}
+          sessionScope={sessionScope}
+          siteId={siteId}
+          cameraId={camera.id}
+          cameraName={camera.name}
+          enabled={isVisible && !isCameraInactive && !revoked}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
+    </div>
+  ) : null;
+
+  const connectedAfterApplyBanner = applying.isSuccess ? (
+    <div
+      data-testid="camera-source-connected-stage"
+      role="status"
+      className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 text-xs sm:text-sm text-emerald-950"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-[14rem] flex-1 font-medium leading-snug">{t('cameraSource.running')}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {renderWatchLiveLink('primary')}
+          {onOpenRegions && (
+            <button
+              type="button"
+              data-testid="camera-source-next-regions"
+              className={`${
+                safeWatchLiveHref ? CAMERA_BUTTON_STYLES.secondary : CAMERA_BUTTON_STYLES.primary
+              } min-h-11 sm:min-h-9 w-full sm:w-auto`}
+              onClick={onOpenRegions}
+            >
+              {t('cameraSource.nextConfigureRegions')}
+            </button>
+          )}
+          {showSourcePicker && (
+            <button
+              type="button"
+              data-testid="camera-source-change-toggle"
+              aria-expanded={showChangeSource}
+              className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9 w-full sm:w-auto`}
+              onClick={() => setShowChangeSource((prev) => !prev)}
+            >
+              {t(showChangeSource ? 'cameraSource.hideChangeSource' : 'cameraSource.changeSource')}
+            </button>
+          )}
+        </div>
+      </div>
+      {canRenderLivePreview && previewClient && sessionScope && (
+        <CameraConnectedLivePreview
+          apiUrl={apiUrl}
+          client={previewClient}
+          token={token}
+          sessionScope={sessionScope}
+          siteId={siteId}
+          cameraId={camera.id}
+          cameraName={camera.name}
+          enabled={isVisible && !isCameraInactive && !revoked}
+          fallbackFrame={result?.frame ?? null}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
+    </div>
+  ) : null;
 
   const openConnectionDetailsAndFocus = () => {
     if (detailsRef.current) {
@@ -1038,14 +1227,22 @@ function SourceWorkspace({
     <div className="flex flex-wrap gap-2 pt-0.5">
       <button
         type="button"
-        className={hasLiveApplyCta ? CAMERA_BUTTON_STYLES.secondary : CAMERA_BUTTON_STYLES.primary}
+        className={`${
+          hasLiveApplyCta || applying.isSuccess || showBoundPhysicalWatchBanner
+            ? CAMERA_BUTTON_STYLES.secondary
+            : CAMERA_BUTTON_STYLES.primary
+        } min-h-11 sm:min-h-10`}
         disabled={!canTest}
         onClick={() => void test()}
       >
         {t(pending ? 'cameraSource.testing' : 'cameraSource.test')}
       </button>
       {pending && (
-        <button type="button" className={CAMERA_BUTTON_STYLES.secondary} onClick={reset}>
+        <button
+          type="button"
+          className={`${CAMERA_BUTTON_STYLES.secondary} min-h-11 sm:min-h-10`}
+          onClick={reset}
+        >
           {t('cameraSource.cancel')}
         </button>
       )}
@@ -1124,7 +1321,7 @@ function SourceWorkspace({
   return (
     <section
       data-testid="camera-source-setup-panel"
-      className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white"
+      className="min-w-0 scroll-mt-20 overflow-hidden rounded-xl border border-slate-200 bg-white"
       aria-labelledby={`${id}-heading`}
     >
       <header
@@ -1141,10 +1338,11 @@ function SourceWorkspace({
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h2
               id={`${id}-heading`}
+              tabIndex={-1}
               className={
                 embedded
-                  ? 'text-sm sm:text-base font-bold tracking-tight text-slate-950'
-                  : 'mt-0.5 text-lg font-bold tracking-tight text-slate-950'
+                  ? 'scroll-mt-20 text-sm sm:text-base font-bold tracking-tight text-slate-950 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900'
+                  : 'mt-0.5 scroll-mt-20 text-lg font-bold tracking-tight text-slate-950 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900'
               }
             >
               {t('cameraSource.title')}
@@ -1171,11 +1369,6 @@ function SourceWorkspace({
                     ? 'cameraSource.inactiveBadge'
                     : 'cameraSource.inactiveBadgeBlocked',
                 )}
-              </span>
-            )}
-            {embedded && hasUsableHost && (
-              <span className="hidden md:inline text-xs text-slate-500">
-                {t('cameraSource.stepFlowHint')}
               </span>
             )}
           </div>
@@ -1218,10 +1411,12 @@ function SourceWorkspace({
           </p>
         )}
         {!embedded && stageSummaryList}
+        {connectedAfterApplyBanner}
+        {boundWatchBanner}
 
         {!showSourcePicker ? (
           physicalHostPrerequisite
-        ) : (
+        ) : applying.isSuccess && !showChangeSource ? null : (
           <>
             <fieldset className="min-w-0 space-y-2" disabled={blocked}>
               <legend className="sr-only">{t('cameraSource.title')}</legend>
@@ -1229,17 +1424,14 @@ function SourceWorkspace({
                 <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
                   {t('cameraSource.groupLive')}
                 </p>
-                <div className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-2">
+                <div className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-3">
                   {renderSourceOption('BROWSER', !browserUplinkSupported, browserOptionBadgeKey)}
                   {renderSourceOption('RTSP')}
                   {renderSourceOption('WEBCAM')}
                 </div>
               </div>
               <div data-testid="camera-source-group-secondary" className="space-y-1">
-                <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
-                  {t('cameraSource.groupSecondary')}
-                </p>
-                <div className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-2">
+                <div className="grid min-w-0 grid-cols-1 gap-1.5">
                   {renderSourceOption('VIDEO', true, 'cameraSource.badgeReplay')}
                 </div>
               </div>
@@ -1252,6 +1444,7 @@ function SourceWorkspace({
                   cameraInactive={isCameraInactive}
                   disabled={blocked}
                   controller={browserUplink}
+                  watchLiveHref={safeWatchLiveHref}
                   onOpenRegions={onOpenRegions}
                 />
               ) : browserUplinkStatus.isPending ? (
@@ -1314,7 +1507,8 @@ function SourceWorkspace({
                     )}
                   </p>
                   {browserUplinkUnavailableReason === 'PHYSICAL_SOURCE_BOUND' && (
-                    <div className="pt-0.5">
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {!applying.isSuccess && renderWatchLiveLink('primary')}
                       <button
                         type="button"
                         data-testid="camera-source-view-physical-btn"
@@ -1749,25 +1943,7 @@ function SourceWorkspace({
             {t('cameraSource.applyError')}
           </p>
         )}
-        {applying.isSuccess && (
-          <div
-            role="status"
-            className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 text-sm font-medium text-emerald-950"
-          >
-            <p className="min-w-0 flex-1 leading-relaxed">{t('cameraSource.running')}</p>
-            {onOpenRegions && (
-              <button
-                type="button"
-                data-testid="camera-source-next-regions"
-                className={CAMERA_BUTTON_STYLES.primary}
-                onClick={onOpenRegions}
-              >
-                {t('cameraSource.nextConfigureRegions')}
-              </button>
-            )}
-          </div>
-        )}
-        {activeResult && (
+        {activeResult && !applying.isSuccess && (
           <figure className="max-w-3xl space-y-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/50 p-4">
             <figcaption className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-semibold text-slate-950">

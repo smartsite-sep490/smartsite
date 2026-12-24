@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { parseRegionPpePolicy } from '@smartsite/contracts/camera-ppe-policy';
+import { CAMERA_BUTTON_STYLES } from '../cameras/camera-dialog-styles';
 import { EffectivePpePreviewBox } from '../cameras/CameraPpeOverview';
 import { PolicyFields } from '../cameras/CameraPpePolicyPanel';
 import {
@@ -64,6 +65,7 @@ export interface ZonePpeCameraRegionDrawerProps {
   editingRegion?: EditingRegionScope | null;
   tourUserId?: string | null;
   lastSavedDraft: string | null;
+  saveDisabled?: boolean;
   isLoadingReference?: boolean;
   onRequestFreshReference?: () => void;
   onAcceptCandidateReference: (candidate: CameraConfigurationReference) => void;
@@ -138,7 +140,9 @@ export function ZonePpeCameraRegionDrawer(props: ZonePpeCameraRegionDrawerProps)
     props.siteId.trim(),
     props.selectedCamera.id.trim(),
     props.selectedZone.id.trim(),
-    props.editingRegion ? `${props.editingRegion.id}:${props.editingRegion.version}` : 'create',
+    props.editingRegion
+      ? `${props.editingRegion.id}:${props.editingRegion.draftBaseVersion ?? props.editingRegion.version}`
+      : 'create',
   ].join('::');
   // Unmounting the previous owner/scope aborts its write and suppresses callbacks.
   return <ZonePpeCameraRegionDrawerContent key={drawerScopeKey} {...props} client={client} />;
@@ -156,6 +160,7 @@ function ZonePpeCameraRegionDrawerContent(
     candidateReference,
     editingRegion,
     lastSavedDraft,
+    saveDisabled = false,
     isLoadingReference = false,
     onRequestFreshReference,
     onDraftStateChange,
@@ -218,9 +223,37 @@ function ZonePpeCameraRegionDrawerContent(
   const [serverConflict, setServerConflict] = useState<RegionSaveConflictClassification | null>(
     null,
   );
+  const [serverErrorKind, setServerErrorKind] = useState<
+    'SAVE_TIMEOUT' | 'SAVE_NETWORK_LOST' | null
+  >(null);
+  const [timeoutChecked, setTimeoutChecked] = useState(false);
+  const [checkingSave, setCheckingSave] = useState(false);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const [postConflictAcceptedRefIdentity, setPostConflictAcceptedRefIdentity] = useState<
+    string | null
+  >(null);
+  const serverErrorAlertRef = useRef<HTMLDivElement>(null);
+  const [serverErrorFocusSeq, setServerErrorFocusSeq] = useState(0);
+  const lastFocusedServerErrorSeqRef = useRef(0);
+  const queueServerErrorFocus = () => setServerErrorFocusSeq((seq) => seq + 1);
 
   const validationError = validationErrorKey ? t(validationErrorKey) : null;
   const serverError = serverErrorKey ? t(serverErrorKey) : null;
+
+  useEffect(() => {
+    if (
+      !serverError ||
+      serverErrorFocusSeq === 0 ||
+      serverErrorFocusSeq === lastFocusedServerErrorSeqRef.current
+    ) {
+      return;
+    }
+    const alertEl = serverErrorAlertRef.current;
+    if (!alertEl) return;
+    lastFocusedServerErrorSeqRef.current = serverErrorFocusSeq;
+    alertEl.focus({ preventScroll: true });
+    alertEl.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+  }, [serverError, serverErrorFocusSeq]);
 
   const isReferenceExpired = useConfigurationReferenceExpired(frozenReference);
   const isCandidateExpired = useConfigurationReferenceExpired(candidateReference);
@@ -237,108 +270,122 @@ function ZonePpeCameraRegionDrawerContent(
     confirmedConsentKey === currentConsentBindingKey;
 
   const isMountedRef = useRef(true);
+  const contextRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    contextRef.current?.focus({ preventScroll: true });
+    contextRef.current?.scrollIntoView?.({ block: 'start' });
+  }, []);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const submittingRef = useRef(false);
+  const checkingSaveRef = useRef(false);
   const onDraftStateChangeRef = useRef(onDraftStateChange);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      submittingRef.current = false;
+      checkingSaveRef.current = false;
       abortControllerRef.current?.abort();
       onDraftStateChangeRef.current?.({ dirty: false, saving: false });
     };
   }, []);
 
   const createRegionMutation = useMutation({
+    retry: false,
     mutationFn: async (submittedPoints: NormalizedPoint[]) => {
-      const geoErrorKey = validatePolygonGeometry(submittedPoints);
-      if (geoErrorKey) throw new LocalRegionValidationError(geoErrorKey);
-      const submittedDraftKey = JSON.stringify(submittedPoints);
-      if (submittedDraftKey === lastSavedDraft) {
-        throw new LocalRegionValidationError('regionSetup.validation.alreadySaved');
-      }
-      if (
-        isConfigurationReferenceExpiredAt(frozenReference, Date.now()) ||
-        !isConfigurationReferenceScopeMatched(frozenReference, siteId, selectedCamera)
-      ) {
-        throw new LocalRegionValidationError('regionSetup.error.referenceExpired');
-      }
-      const submittedConsentKey = `${getConfigurationReferenceIdentity(frozenReference)}::${submittedDraftKey}`;
-      if (!isReferenceViewConfirmed || confirmedConsentKey !== submittedConsentKey) {
-        throw new Error('regionSetup.error.saveDefault');
-      }
-      const confirmReferenceView: true = isReferenceViewConfirmed;
+      try {
+        const geoErrorKey = validatePolygonGeometry(submittedPoints);
+        if (geoErrorKey) throw new LocalRegionValidationError(geoErrorKey);
+        const submittedDraftKey = JSON.stringify(submittedPoints);
+        if (submittedDraftKey === lastSavedDraft) {
+          throw new LocalRegionValidationError('regionSetup.validation.alreadySaved');
+        }
+        if (
+          isConfigurationReferenceExpiredAt(frozenReference, Date.now()) ||
+          !isConfigurationReferenceScopeMatched(frozenReference, siteId, selectedCamera)
+        ) {
+          throw new LocalRegionValidationError('regionSetup.error.referenceExpired');
+        }
+        const submittedConsentKey = `${getConfigurationReferenceIdentity(frozenReference)}::${submittedDraftKey}`;
+        if (!isReferenceViewConfirmed || confirmedConsentKey !== submittedConsentKey) {
+          throw new Error('regionSetup.error.saveDefault');
+        }
+        const confirmReferenceView: true = isReferenceViewConfirmed;
 
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
-      const freshCamera = await client.getCamera(props.token, siteId, selectedCamera.id, {
-        signal: controller.signal,
-      });
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+        const freshCamera = await client.getCamera(props.token, siteId, selectedCamera.id, {
+          signal: controller.signal,
+        });
 
-      if (!isMountedRef.current || controller.signal.aborted) {
-        throw new LocalRegionValidationError('regionSetup.error.cancelled');
-      }
-      if (
-        isConfigurationReferenceExpiredAt(frozenReference, Date.now()) ||
-        !isConfigurationReferenceScopeMatched(frozenReference, siteId, selectedCamera)
-      ) {
-        throw new LocalRegionValidationError('regionSetup.error.referenceExpired');
-      }
-      if (
-        freshCamera.id !== selectedCamera.id ||
-        freshCamera.siteId !== siteId ||
-        freshCamera.status !== 'ACTIVE' ||
-        freshCamera.externalId !== selectedCamera.externalId ||
-        freshCamera.externalId !== frozenReference.frame.cameraExternalId
-      ) {
-        throw new LocalRegionValidationError('regionSetup.error.cameraChangedOrInactive');
-      }
+        if (!isMountedRef.current || controller.signal.aborted) {
+          throw new LocalRegionValidationError('regionSetup.error.cancelled');
+        }
+        if (
+          isConfigurationReferenceExpiredAt(frozenReference, Date.now()) ||
+          !isConfigurationReferenceScopeMatched(frozenReference, siteId, selectedCamera)
+        ) {
+          throw new LocalRegionValidationError('regionSetup.error.referenceExpired');
+        }
+        if (
+          freshCamera.id !== selectedCamera.id ||
+          freshCamera.siteId !== siteId ||
+          freshCamera.status !== 'ACTIVE' ||
+          freshCamera.externalId !== selectedCamera.externalId ||
+          freshCamera.externalId !== frozenReference.frame.cameraExternalId
+        ) {
+          throw new LocalRegionValidationError('regionSetup.error.cameraChangedOrInactive');
+        }
 
-      const expectedConfigurationVersion = frozenReference.configurationVersion;
-      if (
-        frozenReference.issuedReference.configurationVersion !== expectedConfigurationVersion ||
-        (editingRegion &&
-          editingRegion.expectedConfigurationVersion !== expectedConfigurationVersion) ||
-        freshCamera.configurationVersion !== expectedConfigurationVersion
-      ) {
-        throw new ApiError('http', 'Configuration version conflict', 409);
-      }
+        const expectedConfigurationVersion = frozenReference.configurationVersion;
+        if (
+          frozenReference.issuedReference.configurationVersion !== expectedConfigurationVersion ||
+          (editingRegion &&
+            editingRegion.expectedConfigurationVersion !== expectedConfigurationVersion) ||
+          freshCamera.configurationVersion !== expectedConfigurationVersion
+        ) {
+          throw new ApiError('http', 'Configuration version conflict', 409);
+        }
 
-      const reqOpts = { signal: controller.signal };
-      const baseCommand = {
-        expectedConfigurationVersion,
-        referenceId: frozenReference.issuedReference.referenceId,
-        viewRevision: frozenReference.issuedReference.viewRevision,
-        confirmReferenceView,
-        polygon: { coordinates: submittedPoints },
-      };
-      if (editingRegion) {
-        return client.updateReferencePolygon(
+        const reqOpts = { signal: controller.signal };
+        const baseCommand = {
+          expectedConfigurationVersion,
+          referenceId: frozenReference.issuedReference.referenceId,
+          viewRevision: frozenReference.issuedReference.viewRevision,
+          confirmReferenceView,
+          polygon: { coordinates: submittedPoints },
+        };
+        if (editingRegion) {
+          return await client.updateReferencePolygon(
+            props.token,
+            siteId,
+            selectedCamera.id,
+            editingRegion.id,
+            baseCommand,
+            reqOpts,
+          );
+        }
+        const createCommand = { ...baseCommand, zoneId: selectedZone.id };
+        if (usesV2 && ppePolicy) {
+          return await client.createPolicyReferenceRegion(
+            props.token,
+            siteId,
+            selectedCamera.id,
+            { ...createCommand, ppePolicy },
+            reqOpts,
+          );
+        }
+        return await client.createReferenceRegion(
           props.token,
           siteId,
           selectedCamera.id,
-          editingRegion.id,
-          baseCommand,
+          createCommand,
           reqOpts,
         );
+      } finally {
+        submittingRef.current = false;
       }
-      const createCommand = { ...baseCommand, zoneId: selectedZone.id };
-      if (usesV2 && ppePolicy) {
-        return client.createPolicyReferenceRegion(
-          props.token,
-          siteId,
-          selectedCamera.id,
-          { ...createCommand, ppePolicy },
-          reqOpts,
-        );
-      }
-      return client.createReferenceRegion(
-        props.token,
-        siteId,
-        selectedCamera.id,
-        createCommand,
-        reqOpts,
-      );
     },
     onSuccess: (data: ReferenceRegionMutationResponse, submittedPoints: NormalizedPoint[]) => {
       if (!isMountedRef.current) return;
@@ -363,6 +410,7 @@ function ZonePpeCameraRegionDrawerContent(
         setServerErrorKey('regionSetup.error.wrongScope');
         return;
       }
+      setPostConflictAcceptedRefIdentity(null);
       invalidateRegionMutationQueries(queryClient, props);
       props.onSaveSuccess(
         data,
@@ -379,8 +427,12 @@ function ZonePpeCameraRegionDrawerContent(
         }
         if (err.status === 409) {
           const conflict = classifyRegionSaveConflict(err, Boolean(editingRegion));
+          setPostConflictAcceptedRefIdentity(null);
+          setServerErrorKind(null);
+          setTimeoutChecked(false);
           setServerErrorKey(conflict.errorKey);
           setServerConflict(conflict);
+          queueServerErrorFocus();
           if (conflict.shouldInvalidateQueries) {
             invalidateRegionMutationQueries(queryClient, props);
           }
@@ -399,12 +451,43 @@ function ZonePpeCameraRegionDrawerContent(
           }
           return;
         }
+        if (err.code === 'cancelled') return;
+        if (err.code === 'timeout' || err.status === 408 || err.status === 504) {
+          setPostConflictAcceptedRefIdentity(null);
+          setServerConflict(null);
+          setServerErrorKind('SAVE_TIMEOUT');
+          setCheckFailed(false);
+          setTimeoutChecked(false);
+          setServerErrorKey(
+            editingRegion ? 'regionSetup.error.saveTimeoutEdit' : 'regionSetup.error.saveTimeout',
+          );
+          queueServerErrorFocus();
+          return;
+        }
+        if (err.code === 'network' || err.status === 502 || err.status === 503) {
+          setPostConflictAcceptedRefIdentity(null);
+          setServerConflict(null);
+          setServerErrorKind('SAVE_NETWORK_LOST');
+          setCheckFailed(false);
+          setTimeoutChecked(false);
+          setServerErrorKey(
+            editingRegion
+              ? 'regionSetup.error.saveNetworkLostEdit'
+              : 'regionSetup.error.saveNetworkLost',
+          );
+          queueServerErrorFocus();
+          return;
+        }
       }
       if (err instanceof Error && err.name === 'AbortError') return;
+      setPostConflictAcceptedRefIdentity(null);
       setServerConflict(null);
+      setServerErrorKind(null);
+      setTimeoutChecked(false);
       setServerErrorKey(
         err instanceof LocalRegionValidationError ? err.errorKey : 'regionSetup.error.saveDefault',
       );
+      queueServerErrorFocus();
     },
   });
 
@@ -413,8 +496,100 @@ function ZonePpeCameraRegionDrawerContent(
     setDraftPoints(nextPoints);
   };
 
+  const isBlockedByConflictReload = Boolean(serverConflict?.allowReferenceReload);
+  const isUncertainSaveError =
+    serverErrorKind === 'SAVE_TIMEOUT' || serverErrorKind === 'SAVE_NETWORK_LOST';
+  const isBlockedByUncertainSave = isUncertainSaveError && !timeoutChecked;
+
+  const handleCheckTimeoutSavedStatus = async () => {
+    if (
+      submittingRef.current ||
+      checkingSaveRef.current ||
+      createRegionMutation.isPending ||
+      checkingSave
+    ) {
+      return;
+    }
+    checkingSaveRef.current = true;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setCheckingSave(true);
+    setTimeoutChecked(false);
+    setCheckFailed(false);
+    try {
+      const fresh = await client.getCamera(props.token, siteId, selectedCamera.id, {
+        signal: controller.signal,
+      });
+      if (!isMountedRef.current || controller.signal.aborted) return;
+      if (
+        fresh.id !== selectedCamera.id ||
+        fresh.siteId !== siteId ||
+        fresh.externalId !== selectedCamera.externalId ||
+        fresh.status !== 'ACTIVE'
+      ) {
+        setCheckFailed(true);
+        queueServerErrorFocus();
+        return;
+      }
+      if (fresh.configurationVersion !== frozenReference.configurationVersion) {
+        invalidateRegionMutationQueries(queryClient, props);
+        const conflict = classifyRegionSaveConflict(
+          new ApiError('http', 'Configuration version conflict', 409),
+          Boolean(editingRegion),
+        );
+        setServerErrorKind(null);
+        setServerConflict(conflict);
+        setServerErrorKey(conflict.errorKey);
+        queueServerErrorFocus();
+        return;
+      }
+      queryClient.invalidateQueries({
+        queryKey: [
+          'ppe-monitoring',
+          props.apiUrl,
+          props.sessionScope,
+          props.internalNonce,
+          siteId,
+          'cameras',
+          selectedCamera.id,
+          'regions',
+        ],
+      });
+      if (!editingRegion) await savedPolicy.refetch({ throwOnError: true });
+      if (isMountedRef.current && !controller.signal.aborted) {
+        setTimeoutChecked(true);
+        queueServerErrorFocus();
+      }
+    } catch (error) {
+      if (!isMountedRef.current || controller.signal.aborted) return;
+      if (
+        error instanceof ApiError &&
+        (error.status === 401 || error.status === 403 || error.status === 404)
+      ) {
+        props.onScopeRevoked(error.status);
+        return;
+      }
+      setCheckFailed(true);
+      queueServerErrorFocus();
+    } finally {
+      checkingSaveRef.current = false;
+      if (isMountedRef.current) setCheckingSave(false);
+    }
+  };
+
   const handleSaveRegion = () => {
-    if (createRegionMutation.isPending || !policyReady) return;
+    if (
+      saveDisabled ||
+      submittingRef.current ||
+      checkingSaveRef.current ||
+      createRegionMutation.isPending ||
+      checkingSave ||
+      !policyReady ||
+      isBlockedByConflictReload ||
+      isBlockedByUncertainSave
+    ) {
+      return;
+    }
     if (
       isConfigurationReferenceExpiredAt(frozenReference, Date.now()) ||
       !isConfigurationReferenceScopeMatched(frozenReference, siteId, selectedCamera)
@@ -427,8 +602,11 @@ function ZonePpeCameraRegionDrawerContent(
       return setValidationErrorKey('regionSetup.validation.alreadySaved');
     }
     if (!isReferenceViewConfirmed) return;
+    submittingRef.current = true;
     setValidationErrorKey(null);
     setServerConflict(null);
+    setServerErrorKind(null);
+    setTimeoutChecked(false);
     setServerErrorKey(null);
     createRegionMutation.mutate(draftPoints.map(([x, y]) => [x, y]));
   };
@@ -442,20 +620,24 @@ function ZonePpeCameraRegionDrawerContent(
     ) {
       return;
     }
+    const acceptedAfterEditConflict = Boolean(
+      editingRegion &&
+      (serverConflict?.allowReferenceReload ||
+        (Boolean(serverError) && (isReferenceRevisionStale || isReferenceExpired))),
+    );
+    const acceptedRefIdentity = getConfigurationReferenceIdentity(candidateReference);
     setConfirmedConsentKey(null);
     setValidationErrorKey(null);
     setServerConflict(null);
+    setServerErrorKind(null);
+    setTimeoutChecked(false);
     setServerErrorKey(null);
+    setPostConflictAcceptedRefIdentity(acceptedAfterEditConflict ? acceptedRefIdentity : null);
     props.onAcceptCandidateReference(candidateReference);
   };
 
   const { width, height, imageDataUrl } = frozenReference.frame;
-  const isDirty =
-    currentDraftKey !== JSON.stringify(initialPoints) && currentDraftKey !== lastSavedDraft;
-  useEffect(() => {
-    onDraftStateChangeRef.current = onDraftStateChange;
-    onDraftStateChange?.({ dirty: isDirty, saving: createRegionMutation.isPending });
-  }, [isDirty, createRegionMutation.isPending, onDraftStateChange]);
+  const hasPolicyDraft = Boolean(!editingRegion && usesV2 && policyDraft.mode !== '');
   const canvasFrame = useMemo(
     () => ({ width, height, imageDataUrl }),
     [height, imageDataUrl, width],
@@ -479,13 +661,104 @@ function ZonePpeCameraRegionDrawerContent(
   const geometryErrorKey = draftPoints.length >= 3 ? validatePolygonGeometry(draftPoints) : null;
   const isConsentDisabled =
     createRegionMutation.isPending || isReferenceExpired || !isReferenceScopeValid;
-  const canReloadReferenceForServerError = Boolean(serverConflict?.allowReferenceReload);
+  const canRecoverByReferenceReload =
+    !isBlockedByUncertainSave &&
+    serverConflict?.kind !== 'GATE_CAMERA_UNSUPPORTED' &&
+    serverConflict?.kind !== 'MAX_ACTIVE_REGIONS' &&
+    serverConflict?.kind !== 'ZONE_POLICY_HISTORY_UNAVAILABLE';
+  const needsReferenceReloadAfterError = Boolean(
+    canRecoverByReferenceReload && (isReferenceRevisionStale || isReferenceExpired),
+  );
+  const canReloadReferenceForServerError = Boolean(
+    serverConflict?.allowReferenceReload ||
+    serverErrorKey === 'regionSetup.error.referenceExpired' ||
+    needsReferenceReloadAfterError,
+  );
   const showReloadInServerErrorAlert = Boolean(
     onRequestFreshReference && !candidateReference && canReloadReferenceForServerError,
   );
-  const showStaleRevisionBanner = Boolean(
-    !serverError && isReferenceRevisionStale && onRequestFreshReference && !candidateReference,
+  const showStaleRecoveryNoteInServerError = Boolean(
+    showReloadInServerErrorAlert &&
+    !serverConflict?.allowReferenceReload &&
+    serverErrorKey !== 'regionSetup.error.referenceExpired' &&
+    needsReferenceReloadAfterError,
   );
+  const canSavePolygon =
+    !saveDisabled &&
+    isReferenceViewConfirmed &&
+    policyReady &&
+    !isReferenceRevisionStale &&
+    !geometryErrorKey &&
+    !isBlockedByConflictReload &&
+    !isBlockedByUncertainSave &&
+    !checkingSave;
+  const showRetrySaveInServerErrorAlert = Boolean(
+    canSavePolygon &&
+    draftPoints.length >= 3 &&
+    !isReferenceExpired &&
+    currentDraftKey !== lastSavedDraft &&
+    ((isUncertainSaveError && timeoutChecked) ||
+      (!serverConflict &&
+        !isUncertainSaveError &&
+        serverErrorKey === 'regionSetup.error.saveDefault')),
+  );
+  const showStaleRevisionBanner = Boolean(
+    !serverError &&
+    (isReferenceRevisionStale || isReferenceExpired) &&
+    onRequestFreshReference &&
+    !candidateReference,
+  );
+  const isPostConflictReconfirmPending = Boolean(
+    editingRegion &&
+    isReferenceScopeValid &&
+    postConflictAcceptedRefIdentity &&
+    postConflictAcceptedRefIdentity === getConfigurationReferenceIdentity(frozenReference) &&
+    !candidateReference &&
+    !serverError &&
+    !isReferenceExpired &&
+    !isReferenceRevisionStale &&
+    !isReferenceViewConfirmed &&
+    draftPoints.length > 0 &&
+    currentDraftKey !== lastSavedDraft,
+  );
+  const reconfirmRef = useRef<HTMLDivElement>(null);
+  const consentRef = useRef<HTMLInputElement>(null);
+  const reviewing = Boolean(candidateReference);
+  const wasReviewing = useRef(reviewing);
+  useEffect(() => {
+    const reviewClosed = wasReviewing.current && !reviewing;
+    wasReviewing.current = reviewing;
+    if (reviewing || document.activeElement !== document.body) return;
+    if (!reviewClosed && !isPostConflictReconfirmPending) return;
+    const consent = consentRef.current;
+    const target =
+      reconfirmRef.current ??
+      serverErrorAlertRef.current ??
+      (consent && !consent.disabled && !consent.checked ? consent : contextRef.current);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'center' });
+  }, [reviewing, isPostConflictReconfirmPending]);
+  // A revalidation may only change consent, with no polygon edit. Keep
+  // unresolved saves, but an expired replacement is not a pending edit.
+  const hasPendingRevalidationOrError = Boolean(
+    currentDraftKey !== lastSavedDraft &&
+    isReferenceScopeValid &&
+    draftPoints.length > 0 &&
+    (isBlockedByUncertainSave ||
+      isBlockedByConflictReload ||
+      (editingRegion && (isReferenceViewConfirmed || isPostConflictReconfirmPending))),
+  );
+  const isDirty =
+    (currentDraftKey !== JSON.stringify(initialPoints) && currentDraftKey !== lastSavedDraft) ||
+    hasPolicyDraft ||
+    hasPendingRevalidationOrError;
+  useEffect(() => {
+    onDraftStateChangeRef.current = onDraftStateChange;
+    onDraftStateChange?.({
+      dirty: isDirty,
+      saving: createRegionMutation.isPending || checkingSave,
+    });
+  }, [isDirty, createRegionMutation.isPending, checkingSave, onDraftStateChange]);
   const reloadReferenceButtonLabel =
     serverConflict?.kind !== 'REFERENCE_INVALID' &&
     targetCameraVersion > frozenReference.configurationVersion
@@ -507,15 +780,29 @@ function ZonePpeCameraRegionDrawerContent(
             refVersion: frozenReference.configurationVersion,
             camVersion: targetCameraVersion,
           })
-        : draftPoints.length < 3
-          ? t('regionSetup.drawer.readinessMinPoints', { remaining: 3 - draftPoints.length })
-          : geometryErrorKey
-            ? t(geometryErrorKey)
-            : !isReferenceViewConfirmed
-              ? t('regionSetup.drawer.readinessConfirmView')
-              : !policyReady
-                ? t('regionSetup.drawer.readinessPolicy')
-                : t('regionSetup.drawer.readinessReady');
+        : isBlockedByConflictReload
+          ? t('regionSetup.error.readinessConflictReload')
+          : isBlockedByUncertainSave
+            ? t(
+                serverErrorKind === 'SAVE_NETWORK_LOST'
+                  ? 'regionSetup.error.readinessNetworkCheck'
+                  : 'regionSetup.error.readinessTimeoutCheck',
+              )
+            : draftPoints.length < 3
+              ? t('regionSetup.drawer.readinessMinPoints', { remaining: 3 - draftPoints.length })
+              : geometryErrorKey
+                ? t(geometryErrorKey)
+                : !isReferenceViewConfirmed
+                  ? isPostConflictReconfirmPending
+                    ? t('regionSetup.error.readinessConflictReconfirm', {
+                        version: frozenReference.configurationVersion,
+                      })
+                    : t('regionSetup.drawer.readinessConfirmView')
+                  : !policyReady
+                    ? t('regionSetup.drawer.readinessPolicy')
+                    : isUncertainSaveError && timeoutChecked
+                      ? t('regionSetup.error.readinessRetryNow')
+                      : t('regionSetup.drawer.readinessReady');
 
   const cameraDisplayLabel =
     selectedCamera.name.trim() && selectedCamera.name.trim() !== selectedCamera.code.trim()
@@ -546,8 +833,10 @@ function ZonePpeCameraRegionDrawerContent(
         <div className="min-w-0 flex-1 space-y-1">
           <p
             data-testid="polygon-authoring-context"
+            ref={contextRef}
+            tabIndex={-1}
             title={authoringContextSummary}
-            className="min-w-0 break-words [overflow-wrap:anywhere] text-xs font-medium text-slate-700"
+            className="scroll-mt-24 min-w-0 break-words [overflow-wrap:anywhere] text-sm font-semibold text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2"
           >
             {authoringContextSummary}
           </p>
@@ -555,7 +844,7 @@ function ZonePpeCameraRegionDrawerContent(
             data-testid="polygon-authoring-tech-details"
             className="text-[11px] text-slate-500"
           >
-            <summary className="cursor-pointer select-none font-medium text-slate-500 hover:text-slate-800">
+            <summary className="min-h-11 py-3 sm:min-h-0 sm:py-0 cursor-pointer select-none font-medium text-slate-500 hover:text-slate-800">
               {t('regionSetup.drawer.technicalDetailsSummary')}
             </summary>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-slate-600 break-all">
@@ -606,6 +895,7 @@ function ZonePpeCameraRegionDrawerContent(
         />
       )}
       <RegionPolygonCanvasEditor
+        hasPendingChanges={isDirty}
         points={draftPoints}
         initialPoints={initialPoints}
         lastSavedDraft={lastSavedDraft}
@@ -615,9 +905,7 @@ function ZonePpeCameraRegionDrawerContent(
         frame={canvasFrame}
         isImageStale={isReferenceExpired}
         isSaving={createRegionMutation.isPending}
-        canSave={
-          isReferenceViewConfirmed && policyReady && !isReferenceRevisionStale && !geometryErrorKey
-        }
+        canSave={canSavePolygon}
         saveReadinessHint={saveReadinessHint}
         inspectorSlot={
           <div data-tour-anchor="polygon-frozen-reference" className="min-w-0 space-y-2.5">
@@ -644,15 +932,74 @@ function ZonePpeCameraRegionDrawerContent(
             )}
             {serverError && (
               <div
+                ref={serverErrorAlertRef}
+                tabIndex={-1}
                 role="alert"
                 data-testid="polygon-server-error"
                 data-conflict-kind={serverConflict?.kind ?? undefined}
-                className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800 space-y-2"
+                data-error-kind={serverErrorKind ?? undefined}
+                className="scroll-mt-24 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800 space-y-2 focus:outline-2 focus:outline-offset-2 focus:outline-red-900"
               >
                 <div className="flex items-start gap-2">
                   <IconAlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
                   <span className="min-w-0 break-words">{serverError}</span>
                 </div>
+                {isUncertainSaveError && timeoutChecked && (
+                  <p
+                    role="status"
+                    data-testid="polygon-timeout-checked-note"
+                    className="rounded-md border border-red-200/80 bg-white/80 px-2 py-1.5 text-xs text-slate-700 break-words"
+                  >
+                    {t('regionSetup.error.timeoutCheckedNote')}
+                  </p>
+                )}
+                {isUncertainSaveError && checkFailed && (
+                  <p data-testid="polygon-timeout-check-failed">
+                    {t('regionSetup.error.timeoutCheckFailed')}
+                  </p>
+                )}
+                {isUncertainSaveError && !timeoutChecked && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      data-testid="polygon-timeout-check-saved"
+                      disabled={createRegionMutation.isPending || checkingSave}
+                      aria-busy={checkingSave}
+                      onClick={handleCheckTimeoutSavedStatus}
+                      className="inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-900 hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-900 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {t('regionSetup.error.timeoutCheckBtn')}
+                    </button>
+                  </div>
+                )}
+                {showRetrySaveInServerErrorAlert && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      data-testid="polygon-error-retry-save"
+                      disabled={createRegionMutation.isPending || checkingSave}
+                      aria-busy={createRegionMutation.isPending || undefined}
+                      onClick={handleSaveRegion}
+                      className="inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-900 hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-900 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {t('regionSetup.error.retrySaveBtn')}
+                    </button>
+                  </div>
+                )}
+                {showStaleRecoveryNoteInServerError && (
+                  <p
+                    role="status"
+                    data-testid="polygon-error-stale-recovery-note"
+                    className="rounded-md border border-red-200/80 bg-white/80 px-2 py-1.5 text-xs text-slate-700 break-words"
+                  >
+                    {isReferenceRevisionStale
+                      ? t('regionSetup.error.staleRevisionRecoveryNote', {
+                          refVersion: frozenReference.configurationVersion,
+                          camVersion: targetCameraVersion,
+                        })
+                      : t('regionSetup.error.expiredReferenceRecoveryNote')}
+                  </p>
+                )}
                 {showReloadInServerErrorAlert && (
                   <div className="flex justify-end">
                     <button
@@ -660,7 +1007,7 @@ function ZonePpeCameraRegionDrawerContent(
                       data-testid="polygon-conflict-reload-reference"
                       disabled={isLoadingReference || createRegionMutation.isPending}
                       onClick={onRequestFreshReference}
-                      className="rounded-lg border border-red-300 bg-white px-2.5 py-1 text-xs font-semibold text-red-900 hover:bg-red-100 transition-colors cursor-pointer disabled:opacity-50"
+                      className="inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-900 hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-900 transition-colors cursor-pointer disabled:opacity-50"
                     >
                       {reloadReferenceButtonLabel}
                     </button>
@@ -675,10 +1022,12 @@ function ZonePpeCameraRegionDrawerContent(
                 className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-950 space-y-2"
               >
                 <p className="min-w-0 break-words">
-                  {t('regionSetup.drawer.readinessRevisionStale', {
-                    refVersion: frozenReference.configurationVersion,
-                    camVersion: targetCameraVersion,
-                  })}
+                  {isReferenceRevisionStale
+                    ? t('regionSetup.drawer.readinessRevisionStale', {
+                        refVersion: frozenReference.configurationVersion,
+                        camVersion: targetCameraVersion,
+                      })
+                    : t('regionSetup.drawer.readinessExpired')}
                 </p>
                 <div className="flex justify-end">
                   <button
@@ -686,7 +1035,7 @@ function ZonePpeCameraRegionDrawerContent(
                     data-testid="polygon-stale-reload-reference"
                     disabled={isLoadingReference || createRegionMutation.isPending}
                     onClick={onRequestFreshReference}
-                    className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-amber-950 hover:bg-amber-100 transition-colors cursor-pointer disabled:opacity-50"
+                    className="inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-semibold text-amber-950 hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-900 transition-colors cursor-pointer disabled:opacity-50"
                   >
                     {reloadReferenceButtonLabel}
                   </button>
@@ -700,32 +1049,53 @@ function ZonePpeCameraRegionDrawerContent(
             )}
             {!editingRegion &&
               (savedPolicy.isError ? (
-                <div role="alert">
-                  {t('cameraPpe.error')}{' '}
-                  <button type="button" onClick={() => void savedPolicy.refetch()}>
-                    {t('cameraPpe.retry')}
+                <div
+                  role="alert"
+                  className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-900 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>{t('cameraPpe.error')}</span>
+                  <button
+                    type="button"
+                    disabled={savedPolicy.isFetching}
+                    aria-busy={savedPolicy.isFetching || undefined}
+                    className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-8`}
+                    onClick={() => {
+                      if (savedPolicy.isFetching) return;
+                      void savedPolicy.refetch();
+                    }}
+                  >
+                    {t(savedPolicy.isFetching ? 'cameraPpe.retrying' : 'cameraPpe.retry')}
                   </button>
                 </div>
               ) : savedPolicy.isPending ? (
                 <p role="status">{t('cameraPpe.loading')}</p>
               ) : savedPolicy.data?.configurationVersion !==
                 frozenReference.configurationVersion ? (
-                <p
-                  role="alert"
-                  className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900"
-                >
-                  {t('regionSetup.drawer.readinessRevisionStale', {
-                    refVersion: frozenReference.configurationVersion,
-                    camVersion:
-                      savedPolicy.data?.configurationVersion ?? selectedCamera.configurationVersion,
-                  })}
-                </p>
+                !showStaleRevisionBanner && !showReloadInServerErrorAlert && !candidateReference ? (
+                  <p
+                    role="alert"
+                    className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900"
+                  >
+                    {t('regionSetup.drawer.readinessRevisionStale', {
+                      refVersion: frozenReference.configurationVersion,
+                      camVersion:
+                        savedPolicy.data?.configurationVersion ??
+                        selectedCamera.configurationVersion,
+                    })}
+                  </p>
+                ) : null
               ) : (
                 usesV2 && (
                   <fieldset disabled={createRegionMutation.isPending} className="min-w-0 space-y-2">
                     <PolicyFields
                       value={policyDraft}
-                      onChange={setPolicyDraft}
+                      onChange={(nextPolicy) => {
+                        setPolicyDraft(nextPolicy);
+                        if (serverConflict?.kind === 'PPE_POLICY_CONFLICT') {
+                          setServerConflict(null);
+                          setServerErrorKey(null);
+                        }
+                      }}
                       allowInherit
                       label={t('regionSetup.drawer.regionPpePolicyLegend')}
                     />
@@ -733,7 +1103,26 @@ function ZonePpeCameraRegionDrawerContent(
                   </fieldset>
                 )
               ))}
+            {isPostConflictReconfirmPending && (
+              <div
+                role="status"
+                ref={reconfirmRef}
+                tabIndex={-1}
+                data-testid="polygon-post-conflict-reconfirm-notice"
+                className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-800 rounded-lg border border-sky-200 bg-sky-50 p-2.5 text-xs leading-relaxed text-sky-950 space-y-1"
+              >
+                <p className="font-semibold text-sky-950">
+                  {t('regionSetup.error.409AcceptedDraftTitle', {
+                    version: frozenReference.configurationVersion,
+                  })}
+                </p>
+                <p className="min-w-0 break-words [overflow-wrap:anywhere]">
+                  {t('regionSetup.error.409AcceptedReconfirmNotice')}
+                </p>
+              </div>
+            )}
             <RegionReferenceViewConsentCheckbox
+              inputRef={consentRef}
               checked={isReferenceViewConfirmed}
               disabled={isConsentDisabled}
               onCheckedChange={(nextChecked) => {
@@ -752,7 +1141,10 @@ function ZonePpeCameraRegionDrawerContent(
         onChangePoints={handleDraftPointsChange}
         onValidationError={setValidationErrorKey}
         onClearServerError={() => {
+          if (isBlockedByUncertainSave || isBlockedByConflictReload) return;
           setServerConflict(null);
+          setServerErrorKind(null);
+          setTimeoutChecked(false);
           setServerErrorKey(null);
         }}
         onSaveRegion={handleSaveRegion}

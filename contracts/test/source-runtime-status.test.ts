@@ -100,3 +100,28 @@ test('guarded EXITED prepare canonical example rejects absent guard and foreign 
   assert.equal(check(missing), false);
   assert.equal(check({ ...example, permission: 'allowed' }), false);
 });
+
+test('guarded running renewal prepare canonical example rejects absent guard and foreign fields', () => {
+  const guardedSchema = JSON.parse(
+    readFileSync(
+      new URL('../schemas/v1.0/source-lease-renewal-prepare.json', import.meta.url),
+      'utf8',
+    ),
+  );
+  const check = new Ajv2020.default({ strict: true }).compile(guardedSchema);
+  const example = JSON.parse(
+    readFileSync(
+      new URL('../../examples/v1.0/source-lease-renewal-prepare.json', import.meta.url),
+      'utf8',
+    ),
+  );
+  assert.equal(check(example), true);
+  assert.equal(check({ ...example, expectedRuntimeState: 'STOPPED' }), false);
+  assert.equal(check({ ...example, configuration: { mode: 'CAPTURE_ONLY' } }), true);
+  assert.equal(check({ ...example, expectedRuntimeState: 'EXITED' }), false);
+  assert.equal(check({ ...example, purpose: 'OTHER' }), false);
+  const missing = { ...example };
+  delete missing.expectedRuntimeState;
+  assert.equal(check(missing), false);
+  assert.equal(check({ ...example, permission: 'allowed' }), false);
+});

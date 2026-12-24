@@ -192,6 +192,8 @@ export interface SafetyFrameInboxPage {
       faceSuggestions?: Extract<TrackedFaceSuggestion, { state: 'SUGGESTED' }>[];
       /** Current manual resolution bound to this case's original source, never a nearby track. */
       confirmedIdentity?: SafetyFrameConfirmedIdentity;
+      /** Optional provenance for a HIGH MF05 suggestion, never a decision or Zone authority. */
+      ppeFaceSource?: { eventId: string; personObservationIndex: number; sha256: string };
       source: (TrackedEpisodeMediaSource & { sha256: string }) | null;
       frameEvidence?: { alertId: string; eventId: string; evidenceIndex: number };
       zoneEntries: Array<{
@@ -372,6 +374,24 @@ export function parseSafetyFrameInboxPage(value: unknown): SafetyFrameInboxPage 
             entry.frameEvidence.evidenceIndex >= 256)
         )
           return null;
+        if (entry.ppeFaceSource !== undefined) {
+          const link = entry.ppeFaceSource;
+          if (
+            !object(link) ||
+            Object.keys(link).sort().join(',') !== 'eventId,personObservationIndex,sha256' ||
+            !object(entry.source) ||
+            entry.findingCount < 1 ||
+            link.eventId !== entry.source.eventId ||
+            link.personObservationIndex !== entry.source.personObservationIndex ||
+            link.sha256 !== entry.source.sha256 ||
+            entry.confirmedIdentity !== undefined ||
+            !Array.isArray(entry.faceSuggestions) ||
+            !entry.faceSuggestions.some(
+              (s) => s.purpose === 'SAFETY_MF05' && s.scoreBand === 'HIGH',
+            )
+          )
+            return null;
+        }
         const requests = new Set<string>();
         for (const zone of entry.zoneEntries) {
           if (

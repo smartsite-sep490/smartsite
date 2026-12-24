@@ -6,6 +6,7 @@ import { SiteZoneSetup } from './SiteZoneSetup';
 import { ContractorZoneSetup } from './ContractorZoneSetup';
 import { ManagerContractorDetails } from '../../dashboard/ManagerContractorDetails';
 import React, { useState, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useManagementClient, useAuth, useCurrentUser } from '../../../features/auth/auth-session';
 import {
@@ -37,12 +38,18 @@ interface SiteSetupViewProps {
   apiUrl: string;
 }
 
-export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
-  useTranslation();
+type SetupTab = 'contractors' | 'representatives' | 'zones' | 'zone-assignments' | 'gates';
 
+function requestedSite(params: URLSearchParams) {
+  const values = params.getAll('siteId');
+  // Only an omitted parameter permits automatic selection.
+  if (values.length === 0) return null;
+  return values.length === 1 ? values[0]! : '';
+}
+
+function useSiteScope(apiUrl: string, selectedSiteId: string | null) {
   const { accessToken } = useAuth();
   const { data: currentUser } = useCurrentUser(apiUrl);
-  const queryClient = useQueryClient();
   const client = useManagementClient(apiUrl);
 
   const isAdmin =
@@ -53,18 +60,125 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
     false;
   const canSetup = isAdmin || hasManagerRole;
 
-  // Navigation & Selection state
-  const [selectedSiteId, setSelectedSiteId] = useState<string | null>(() =>
-    new URLSearchParams(window.location.search).get('siteId'),
+  const sitesQuery = useQuery({
+    queryKey: ['site-setup', apiUrl, currentUser?.id, 'sites'],
+    queryFn: ({ signal }) =>
+      loadAllPages((options) => client.listSites(accessToken!, options), signal),
+    enabled: Boolean(accessToken && canSetup),
+  });
+
+  // TanStack retains the last successful directory after a failed refetch.
+  // Drop its scope so an open editor cannot submit against stale access.
+  const directory = sitesQuery.isSuccess ? sitesQuery.data : undefined;
+  const sites = useMemo(
+    () =>
+      (directory?.items ?? []).filter(
+        (site) =>
+          isAdmin ||
+          currentUser?.roleAssignments.some(
+            (r) => r.role === 'SITE_MANAGER' && r.siteId === site.id,
+          ),
+      ),
+    [directory, isAdmin, currentUser],
   );
+  const setupKey = ['site-setup', apiUrl, currentUser?.id];
+
+  // Auto-select first site if none selected
+  const selectedSite = useMemo(() => {
+    if (selectedSiteId !== null) {
+      const found = sites.find((s) => s.id === selectedSiteId);
+      return found ?? null;
+    }
+    return sites[0] ?? null;
+  }, [sites, selectedSiteId]);
+
+  const activeSiteId = selectedSite?.id ?? null;
+  const isManager =
+    currentUser?.roleAssignments.some(
+      (r) => r.role === 'SITE_MANAGER' && r.siteId === activeSiteId,
+    ) ?? false;
+
+  return {
+    currentUser,
+    accessToken,
+    client,
+    isAdmin,
+    isManager,
+    canSetup,
+    sitesQuery,
+    sites,
+    setupKey,
+    selectedSite,
+    activeSiteId,
+  };
+}
+
+export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
+  const [params, setParams] = useSearchParams();
+  const selectedSiteId = requestedSite(params);
+  const scope = useSiteScope(apiUrl, selectedSiteId);
+  const [activeTab, setActiveTab] = useState<SetupTab>('contractors');
+
+  // Keep the tab, but never carry a draft or open action into a different Site.
+  return (
+    <SiteWorkspace
+      key={JSON.stringify([
+        scope.currentUser?.id,
+        scope.activeSiteId,
+        scope.sitesQuery.isError,
+        scope.isAdmin,
+        scope.isManager,
+      ])}
+      scope={scope}
+      apiUrl={apiUrl}
+      selectedSiteId={selectedSiteId}
+      setSelectedSiteId={(id) => {
+        const next = new URLSearchParams(params);
+        next.set('siteId', id);
+        setParams(next);
+      }}
+      activeTab={activeTab}
+      setActiveTab={setActiveTab}
+    />
+  );
+}
+
+function SiteWorkspace({
+  scope,
+  apiUrl,
+  selectedSiteId,
+  setSelectedSiteId,
+  activeTab,
+  setActiveTab,
+}: SiteSetupViewProps & {
+  scope: ReturnType<typeof useSiteScope>;
+  selectedSiteId: string | null;
+  setSelectedSiteId: (id: string) => void;
+  activeTab: SetupTab;
+  setActiveTab: (tab: SetupTab) => void;
+}) {
+  useTranslation();
+
+  const queryClient = useQueryClient();
+  const {
+    currentUser,
+    accessToken,
+    client,
+    isAdmin,
+    isManager,
+    canSetup,
+    sitesQuery,
+    sites,
+    setupKey,
+    selectedSite,
+    activeSiteId,
+  } = scope;
+
+  // Navigation & Selection state
   const [detailContractor, setDetailContractor] = useState<{
     siteId: string;
     contractorId: string;
   } | null>(null);
-  const [activeTab, setActiveTab] = useState<
-    'contractors' | 'representatives' | 'zones' | 'zone-assignments' | 'gates'
-  >('contractors');
-
   // Modal open states
   const [showCreateSiteModal, setShowCreateSiteModal] = useState(false);
   const [showCreateRepModal, setShowCreateRepModal] = useState(false);
@@ -109,41 +223,6 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
   const [createManagerError, setCreateManagerError] = useState<string | null>(null);
 
   // ── Queries ─────────────────────────────────────────────────────────────────
-  const sitesQuery = useQuery({
-    queryKey: ['site-setup', apiUrl, currentUser?.id, 'sites'],
-    queryFn: ({ signal }) =>
-      loadAllPages((options) => client.listSites(accessToken!, options), signal),
-    enabled: Boolean(accessToken && canSetup),
-  });
-
-  const sites = useMemo(
-    () =>
-      (sitesQuery.data?.items ?? []).filter(
-        (site) =>
-          isAdmin ||
-          currentUser?.roleAssignments.some(
-            (r) => r.role === 'SITE_MANAGER' && r.siteId === site.id,
-          ),
-      ),
-    [sitesQuery.data, isAdmin, currentUser],
-  );
-  const setupKey = ['site-setup', apiUrl, currentUser?.id];
-
-  // Auto-select first site if none selected
-  const selectedSite = useMemo(() => {
-    if (selectedSiteId) {
-      const found = sites.find((s) => s.id === selectedSiteId);
-      return found ?? null;
-    }
-    return sites[0] ?? null;
-  }, [sites, selectedSiteId]);
-
-  const activeSiteId = selectedSite?.id ?? null;
-  const isManager =
-    currentUser?.roleAssignments.some(
-      (r) => r.role === 'SITE_MANAGER' && r.siteId === activeSiteId,
-    ) ?? false;
-
   const contractorsQuery = useQuery({
     queryKey: [...setupKey, 'contractors', activeSiteId],
     queryFn: ({ signal }) =>
@@ -222,6 +301,14 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
   );
 
   // ── Mutations ───────────────────────────────────────────────────────────────
+  // A late create response must not navigate away from a different workspace.
+  const mounted = React.useRef(false);
+  React.useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const createSiteMutation = useMutation({
     mutationFn: (input: { code: string; name: string }) => client.createSite(accessToken!, input),
     onSuccess: (newSite) => {
@@ -232,7 +319,7 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
       setShowCreateSiteModal(false);
       queryClient.invalidateQueries({ queryKey: [...setupKey, 'sites'] });
       void queryClient.invalidateQueries({ queryKey: ['account-management', apiUrl] });
-      setSelectedSiteId(newSite.id);
+      if (mounted.current) setSelectedSiteId(newSite.id);
     },
     onError: (error) => notifyWorkflowFailure(error, true),
   });
@@ -605,35 +692,6 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
   const selectSite = (siteId: string) => {
     if (siteId === activeSiteId || siteWritePending) return;
     setSelectedSiteId(siteId);
-    setDetailContractor(null);
-    setRenameSite(null);
-    setEditProfile(null);
-    setShowCreateSiteModal(false);
-    setShowCreateRepModal(false);
-    setShowAssignRepModal(false);
-    setShowAssignManagerModal(false);
-    setShowCreateManagerModal(false);
-    setRepUsername('');
-    setRepDisplayName('');
-    setRepPassword('');
-    setShowRepPassword(false);
-    setRepContractorId('');
-    setRepNewContractorName('');
-    setPreselectedContractorId('');
-    setRepStartDate(new Date().toLocaleDateString('en-CA'));
-    setRepEndDate('');
-    setExistingRepId('');
-    setAssignRepContractorId('');
-    setSelectedManagerId('');
-    setManagerUsername('');
-    setManagerDisplayName('');
-    setManagerPassword('');
-    setShowManagerPassword(false);
-    setRevokeManagerId(null);
-    setRepError(null);
-    setAssignRepError(null);
-    setManagerError(null);
-    setCreateManagerError(null);
   };
 
   return (
@@ -654,7 +712,7 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
           </h1>
           <p className="mt-1 text-sm text-slate-500">{tr('siteSetup.subtitle')}</p>
         </div>
-        {isAdmin && (
+        {isAdmin && sitesQuery.isSuccess && (
           <Button
             variant="outline"
             leftIcon={<IconPlus className="h-4 w-4" />}
@@ -703,7 +761,7 @@ export function SiteSetupView({ apiUrl }: SiteSetupViewProps) {
         </Button>
       </div>
 
-      {selectedSiteId && sitesQuery.isSuccess && !selectedSite && (
+      {selectedSiteId !== null && sitesQuery.isSuccess && !selectedSite && (
         <p
           role="alert"
           className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"

@@ -446,3 +446,38 @@ export async function verifyContinuousIngestCameraSnapshot(
 
   return { status: 'OK' };
 }
+
+// Activation command IDs change on renewal. The verified probe and source
+// revision, together with host and camera scope, identify the physical input.
+export async function isPhysicalPreviewRenewal(
+  database: Pick<DataSource, 'query'> | undefined,
+  siteId: string,
+  cameraId: string,
+  previous: AssignedPhysicalPreviewSource,
+  next: AssignedPhysicalPreviewSource,
+): Promise<boolean> {
+  if (
+    !database ||
+    previous.hostId !== next.hostId ||
+    previous.origin !== next.origin ||
+    previous.generationId === next.generationId ||
+    previous.streamSessionId === next.streamSessionId
+  )
+    return false;
+  const rows = await database.query<Array<{ renewed: boolean }>>(
+    `SELECT true AS renewed
+       FROM camera_worker_generation p
+       JOIN camera_worker_generation n
+         ON n.site_id=p.site_id AND n.camera_id=p.camera_id
+        AND n.physical_host_id=p.physical_host_id
+        AND n.physical_source_revision=p.physical_source_revision
+        AND n.physical_probe_receipt_id=p.physical_probe_receipt_id
+      WHERE p.site_id=$1 AND p.camera_id=$2 AND p.id=$3 AND n.id=$4
+        AND p.physical_source_kind='LIVE' AND n.physical_source_kind='LIVE'
+        AND NOT p.is_current AND p.superseded_at IS NOT NULL AND p.revoked_at IS NULL
+        AND n.is_current AND n.superseded_at IS NULL AND n.revoked_at IS NULL
+        AND n.issued_at <= clock_timestamp() AND n.expires_at > clock_timestamp()`,
+    [siteId, cameraId, previous.generationId, next.generationId],
+  );
+  return rows[0]?.renewed === true;
+}

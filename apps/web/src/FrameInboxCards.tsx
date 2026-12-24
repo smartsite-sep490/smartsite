@@ -21,7 +21,10 @@ import { FrameMissingEvidenceNotice, FramePhoto, type FrameCase } from './FrameI
 import { FrameInboxSubjectRow } from './FrameInboxSubjectRow';
 import { SafetyInboxContext } from './components/safety-episodes/safety-inbox-context';
 import { FrameCachedFaceSuggestionsSummary } from './components/safety-episodes/TrackedFaceSuggestionBadge';
-import { collectCachedFrameFaceSuggestions } from './components/safety-episodes/tracked-face-suggestion-catalog';
+import {
+  collectCachedFrameFaceSuggestions,
+  hasLinkedPpeSuggestion,
+} from './components/safety-episodes/tracked-face-suggestion-catalog';
 
 const FRAME_INBOX_SCOPE_KEY = 'frameInbox.scopeCountNote';
 
@@ -34,6 +37,7 @@ export interface FrameInboxCardsProps {
   items: readonly SafetyAlertInboxPage['items'][number][];
   cameraId?: string;
   frameKey?: string;
+  bellVisit?: string;
   canDisplayCases?: boolean;
   onRefetch: () => Promise<unknown>;
 }
@@ -63,6 +67,7 @@ export function FrameInboxCards({
   items,
   cameraId,
   frameKey,
+  bellVisit,
   canDisplayCases = true,
   onRefetch,
 }: FrameInboxCardsProps) {
@@ -71,6 +76,12 @@ export function FrameInboxCards({
   const queryClient = useQueryClient();
   const isMountedRef = useRef(true);
   const [open, setOpen] = useState<string>();
+  const [lastVisit, setLastVisit] = useState(bellVisit);
+  if (lastVisit !== bellVisit) {
+    setLastVisit(bellVisit);
+    if (bellVisit && open === '') setOpen(undefined);
+  }
+  const evidenceRef = useRef<HTMLElement>(null);
   const [activeRecipientId, setActiveRecipientId] = useState<string>();
   const [openFrame, setOpenFrame] = useState<FrameInboxItem>();
   const [openPersonCropIds, setOpenPersonCropIds] = useState<Record<string, boolean>>({});
@@ -81,6 +92,21 @@ export function FrameInboxCards({
   const currentOpenFrame = frames.find(
     (frame) => open === frameIdentity(frame) || (open === undefined && frame.frameKey === frameKey),
   );
+  const targetVisible =
+    !!currentOpenFrame && currentOpenFrame.frameKey === frameKey && canDisplayCases;
+  const scrolledVisit = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (
+      !window.matchMedia?.('(max-width: 639px)').matches ||
+      !bellVisit ||
+      !targetVisible ||
+      scrolledVisit.current === bellVisit ||
+      !evidenceRef.current
+    )
+      return;
+    scrolledVisit.current = bellVisit;
+    evidenceRef.current.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+  }, [bellVisit, targetVisible]);
   const pinnedFrameIsOpen =
     openFrame &&
     (open === frameIdentity(openFrame) || (open === undefined && openFrame.frameKey === frameKey));
@@ -372,7 +398,7 @@ export function FrameInboxCards({
                     { count: frame.matchedAlertCount },
                   );
             const cachedFrameSuggestions = collectCachedFrameFaceSuggestions(
-              frame.cases,
+              frame.cases.filter(hasLinkedPpeSuggestion),
               frame.siteId,
             );
             const summaryAriaLabel = [
@@ -411,7 +437,8 @@ export function FrameInboxCards({
             return (
               <article
                 key={key}
-                className={`min-w-0 border-l-[3px] transition-colors ${
+                ref={expanded && frame.frameKey === frameKey ? evidenceRef : undefined}
+                className={`scroll-mt-20 min-w-0 border-l-[3px] transition-colors ${
                   selectedFrameKeys[key] && frame.unread
                     ? 'border-l-teal-700 bg-teal-50/40'
                     : expanded
@@ -534,6 +561,7 @@ export function FrameInboxCards({
                         <FrameCachedFaceSuggestionsSummary
                           cases={frame.cases}
                           siteId={frame.siteId}
+                          hideUnverifiedNames
                           testId="frame-summary-face-suggestions"
                         />
                       </div>

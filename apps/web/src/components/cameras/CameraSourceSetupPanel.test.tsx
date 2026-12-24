@@ -174,6 +174,31 @@ describe('source-specific camera setup', () => {
     });
   });
 
+  it.each([
+    [400, 'RTSP address was not accepted'],
+    [409, 'busy or has no free camera slot'],
+    [503, 'camera service is unavailable'],
+    [504, 'timed out'],
+  ] as const)(
+    'explains RTSP probe %i without changing the draft or applying',
+    async (status, message) => {
+      const probe = vi.fn().mockRejectedValue(new SourceSetupError(status));
+      const apply = vi.fn();
+      setup({ hosts: async () => [host], probe, apply });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('radio', { name: /IP camera \/ RTSP/i }));
+      const url = screen.getByLabelText<HTMLInputElement>('RTSP URL');
+      await user.type(url, 'rtsp://192.0.2.50/stream');
+      await user.click(screen.getByRole('button', { name: 'Test connection' }));
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain(message);
+      expect(alert.textContent).not.toContain('192.0.2.50');
+      expect(url.value).toBe('rtsp://192.0.2.50/stream');
+      expect(probe).toHaveBeenCalledTimes(1);
+      expect(apply).not.toHaveBeenCalled();
+    },
+  );
+
   it('preserves explicit RTSP testing when the deployed Backend has no automatic route', async () => {
     const probeAutomaticRtsp = vi.fn();
     const capable = { ...host, capabilities: { ...host.capabilities, applySupported: true } };
@@ -989,12 +1014,15 @@ describe('source-specific camera setup', () => {
         expect(screen.getByTestId('camera-source-connection-status').textContent).toBe(
           'Đã ghi nhận kích hoạt',
         );
-        expect(screen.getByRole('button', { name: 'Kiểm tra kết nối' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Đổi nguồn hình' })).toBeTruthy();
       });
+      await user.click(screen.getByRole('button', { name: 'Đổi nguồn hình' }));
+      expect(screen.getByRole('button', { name: 'Kiểm tra kết nối' })).toBeTruthy();
       const panelText = screen.getByTestId('camera-source-setup-panel').textContent ?? '';
       expect(panelText).not.toMatch(/máy AI/i);
-      expect(details.textContent).toMatch(/Máy xử lý camera/i);
-      expect(details.textContent).toMatch(/duy trì trực tuyến/i);
+      const viDetails = screen.getByTestId('camera-source-connection-details');
+      expect(viDetails.textContent).toMatch(/Máy xử lý camera/i);
+      expect(viDetails.textContent).toMatch(/duy trì trực tuyến/i);
     });
 
     it('puts multi-host selection inside collapsed connection details with an accessible actionable choice prompt, binds chosen host, cancels in-flight probe on host switch, and surfaces 409 busy honestly (EN/VI)', async () => {
@@ -2068,6 +2096,232 @@ describe('source-specific camera setup', () => {
           expect.objectContaining({ cameraId: 'cam-active', supported: false, canWrite: false }),
         ),
       );
+    });
+
+    it('shows an immediate Watch live video primary action after RTSP connects without requiring Zone or PPE and rejects mismatched or inactive scopes (EN/VI)', async () => {
+      const user = userEvent.setup();
+      const onOpenRegions = vi.fn();
+      const rtspHost: SourceHost = {
+        id: 'rtsp-edge',
+        label: 'Site RTSP Box',
+        available: true,
+        capabilities: {
+          sourceKinds: ['RTSP'],
+          webcams: [],
+          videos: [],
+          browserCameraSupported: false,
+          applySupported: true,
+          sourceRevision: 1,
+        },
+      };
+      const probe = vi.fn<CameraSourceClient['probe']>().mockResolvedValue({
+        state: 'TESTED',
+        receiptId: 'rtsp-watch-receipt',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        sourceKind: 'LIVE',
+        frame: {
+          width: 640,
+          height: 360,
+          capturedAt: new Date().toISOString(),
+          imageDataUrl: 'data:image/jpeg;base64,/9j/2Q==',
+        },
+      });
+      const apply = vi.fn<NonNullable<CameraSourceClient['apply']>>().mockResolvedValue({
+        state: 'RUNNING',
+        commandId: 'cmd-rtsp-watch',
+        sourceKind: 'LIVE',
+        sourceRevision: 2,
+        currentGenerationId: 'gen-rtsp-watch',
+      });
+
+      const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const view = render(
+        <QueryClientProvider client={cache}>
+          <CameraSourceSetupPanel
+            embedded
+            apiUrl="http://localhost"
+            token="tok"
+            siteId="site-a"
+            camera={{
+              id: 'cam-rtsp',
+              siteId: 'site-a',
+              name: 'Tapo Yard',
+              configurationVersion: 1,
+              status: 'ACTIVE',
+            }}
+            setupKey={['rtsp-watch-now']}
+            canWrite
+            watchLiveHref="/ppe?siteId=site-a&cameraId=cam-rtsp"
+            onUnauthorized={vi.fn()}
+            onOpenRegions={onOpenRegions}
+            client={{ hosts: async () => [rtspHost], probe, apply }}
+            browserUplinkClient={defaultUnsupportedBrowserUplinkClient}
+          />
+        </QueryClientProvider>,
+      );
+
+      await user.type(await screen.findByLabelText('RTSP URL'), 'rtsp://192.168.1.50:554/stream1');
+      await user.click(screen.getByRole('button', { name: 'Test connection' }));
+      await user.click(await screen.findByRole('button', { name: 'Save and activate source' }));
+      await user.click(screen.getByRole('button', { name: 'Confirm source replacement' }));
+
+      const watchLink = await screen.findByTestId('camera-source-watch-live');
+      expect(watchLink.getAttribute('href')).toBe('/ppe?siteId=site-a&cameraId=cam-rtsp');
+      expect(watchLink.textContent).toMatch(/Watch live video/i);
+      expect(watchLink.className).toContain('bg-[#0F172A]');
+      expect(watchLink.className).toContain('min-h-11');
+
+      // Status copy explains immediate live watching without Zone/PPE and keeps regions secondary
+      const runningBanner = watchLink.closest('[role="status"]');
+      expect(runningBanner?.textContent).toMatch(/without.*Zone|PPE/i);
+      expect(runningBanner?.textContent).not.toMatch(/before monitoring/i);
+      const nextRegionsBtn = screen.getByTestId('camera-source-next-regions');
+      expect(nextRegionsBtn.className).not.toContain('bg-[#0F172A]');
+      await user.click(nextRegionsBtn);
+      expect(onOpenRegions).toHaveBeenCalledTimes(1);
+
+      // Vietnamese parity without internal jargon or forced pre-monitoring requirement
+      await i18n.changeLanguage('vi');
+      expect(screen.getByTestId('camera-source-watch-live').textContent).toMatch(/Xem trực tiếp/i);
+      expect(runningBanner?.textContent).toMatch(/chưa cần.*vùng|PPE/i);
+      expect(runningBanner?.textContent).not.toMatch(
+        /trước khi giám sát|\bworker\b|\bBackend\b|\bv2\b/i,
+      );
+      await i18n.changeLanguage('en');
+
+      // Fail-closed: wrong siteId, wrong cameraId, external URL, or INACTIVE camera never renders Watch live
+      for (const badProps of [
+        { watchLiveHref: '/ppe?siteId=site-b&cameraId=cam-rtsp', status: 'ACTIVE' as const },
+        { watchLiveHref: '/ppe?siteId=site-a&cameraId=cam-other', status: 'ACTIVE' as const },
+        {
+          watchLiveHref: 'https://evil.example/ppe?siteId=site-a&cameraId=cam-rtsp',
+          status: 'ACTIVE' as const,
+        },
+        { watchLiveHref: '/ppe?siteId=site-a&cameraId=cam-rtsp', status: 'INACTIVE' as const },
+      ]) {
+        view.rerender(
+          <QueryClientProvider client={cache}>
+            <CameraSourceSetupPanel
+              embedded
+              apiUrl="http://localhost"
+              token="tok"
+              siteId="site-a"
+              camera={{
+                id: 'cam-rtsp',
+                siteId: 'site-a',
+                name: 'Tapo Yard',
+                configurationVersion: 1,
+                status: badProps.status,
+              }}
+              setupKey={['rtsp-watch-now']}
+              canWrite
+              watchLiveHref={badProps.watchLiveHref}
+              onUnauthorized={vi.fn()}
+              onOpenRegions={onOpenRegions}
+              client={{ hosts: async () => [rtspHost], probe, apply }}
+              browserUplinkClient={defaultUnsupportedBrowserUplinkClient}
+            />
+          </QueryClientProvider>,
+        );
+        expect(screen.queryByTestId('camera-source-watch-live')).toBeNull();
+      }
+    });
+
+    it('surfaces an immediate Watch live video action for an already-connected RTSP source (PHYSICAL_SOURCE_BOUND) without Zone or PPE and updates scope on camera switch (EN/VI)', async () => {
+      const user = userEvent.setup();
+      const rtspHost: SourceHost = {
+        id: 'rtsp-edge',
+        label: 'Site RTSP Box',
+        available: true,
+        capabilities: {
+          sourceKinds: ['RTSP'],
+          webcams: [],
+          videos: [],
+          browserCameraSupported: false,
+          applySupported: true,
+          sourceRevision: 3,
+        },
+      };
+      const boundBrowserClient: BrowserCameraUplinkClient = {
+        status: vi.fn().mockImplementation(async (_api, _tok, siteId, cameraId) => ({
+          schemaVersion: '1.0.0' as const,
+          supported: false,
+          unsupportedReason: 'PHYSICAL_SOURCE_BOUND' as const,
+          siteId,
+          cameraId,
+          state: 'IDLE' as const,
+          activeLeaseId: null,
+          ownedByCurrentUser: false,
+          lastSequence: null,
+          lastFrameCapturedAt: null,
+          leaseExpiresAt: null,
+          width: null,
+          height: null,
+        })),
+        start: vi.fn(),
+        uploadFrame: vi.fn(),
+        stop: vi.fn(),
+      };
+      const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const renderCam = (cameraId: string, name: string) => (
+        <QueryClientProvider client={cache}>
+          <CameraSourceSetupPanel
+            embedded
+            apiUrl="http://localhost"
+            token="tok"
+            siteId="site-a"
+            camera={{
+              id: cameraId,
+              siteId: 'site-a',
+              name,
+              configurationVersion: 1,
+              status: 'ACTIVE',
+            }}
+            setupKey={['rtsp-bound-watch']}
+            canWrite
+            watchLiveHref={`/ppe?siteId=site-a&cameraId=${cameraId}`}
+            onUnauthorized={vi.fn()}
+            client={{ hosts: async () => [rtspHost], probe: vi.fn() }}
+            browserUplinkClient={boundBrowserClient}
+          />
+        </QueryClientProvider>
+      );
+
+      const view = render(renderCam('cam-rtsp-1', 'Tapo North'));
+
+      const connectedWatch = await screen.findByTestId('camera-source-connected-watch');
+      expect(connectedWatch.getAttribute('role')).toBe('status');
+      expect(connectedWatch.textContent).toMatch(/without.*Zone|PPE/i);
+      const watchLinks = screen.getAllByTestId('camera-source-watch-live');
+      expect(watchLinks).toHaveLength(1);
+      expect(watchLinks[0]?.getAttribute('href')).toBe('/ppe?siteId=site-a&cameraId=cam-rtsp-1');
+      expect(watchLinks[0]?.className).toContain('min-h-11');
+
+      // Vietnamese parity
+      await i18n.changeLanguage('vi');
+      expect(screen.getByTestId('camera-source-connected-watch').textContent).toMatch(
+        /chưa cần.*vùng|PPE/i,
+      );
+      expect(screen.getByTestId('camera-source-watch-live').textContent).toMatch(/Xem trực tiếp/i);
+      await i18n.changeLanguage('en');
+
+      // Switching to browser tab on bound RTSP camera still offers exactly one scoped Watch live link
+      await user.click(screen.getByRole('radio', { name: /This browser camera/i }));
+      await screen.findByTestId('camera-source-browser-unavailable');
+      const browserTabWatchLinks = screen.getAllByTestId('camera-source-watch-live');
+      expect(browserTabWatchLinks).toHaveLength(1);
+      expect(browserTabWatchLinks[0]?.getAttribute('href')).toBe(
+        '/ppe?siteId=site-a&cameraId=cam-rtsp-1',
+      );
+
+      // Switching camera updates Watch live link strictly to the new camera without stale cam-rtsp-1
+      view.rerender(renderCam('cam-rtsp-2', 'Tapo South'));
+      await waitFor(() =>
+        expect(screen.getByTestId('camera-source-watch-live').getAttribute('href')).toBe(
+          '/ppe?siteId=site-a&cameraId=cam-rtsp-2',
+        ),
+      );
+      expect(document.querySelector('a[href*="cam-rtsp-1"]')).toBeNull();
     });
   });
 });

@@ -38,7 +38,9 @@ export const MONITOR_READABILITY_EN = {
   'monitor.state.aiPaused': 'AI paused',
   'monitor.state.rawNoAi': 'Raw source only (AI overlay off)',
   'monitor.state.liveSynced': 'Live · AI synced',
+  'monitor.state.trackingPending': 'Live · Tracking pending',
   'monitor.state.liveApprox': 'Live · AI ~{lagMs}ms',
+  'monitor.people.staleZones': 'People count unavailable until zones reload.',
   'monitor.state.refreshZones': 'Live video · refresh zones',
   'monitor.liveHint.refreshZones':
     'Zone settings changed. AI overlays are hidden. Reload zones or refresh the camera list to load the latest settings.',
@@ -53,6 +55,9 @@ export const MONITOR_READABILITY_EN = {
   'monitor.people.liveLocalSeparateAi':
     'Local camera fallback active · waiting for AI overlays (no AI boxes on native video)',
   'monitor.people.liveLocalNoAi': 'Local camera fallback active (no AI overlays on native video)',
+  'monitor.people.latest': 'Latest analysis',
+  'monitor.people.analyzing': 'Counting people…',
+  'monitor.liveRetry': 'Live video will retry automatically. You can leave this page open.',
   'monitor.people.liveAwaitingAi': 'Live video active · waiting for matching AI overlays',
   'monitor.people.liveOverlayLag': 'Live video active · moving boxes withheld (AI lag {lagMs}ms)',
   'monitor.liveHint.local':
@@ -63,9 +68,12 @@ export const MONITOR_READABILITY_EN = {
     'Waiting for a fresh frame from the camera source; no AI overlays until aligned live frames arrive.',
   'monitor.liveHint.unavailable':
     'No fresh live frame is available; no AI overlays until aligned live frames arrive. Retry or check Camera Setup.',
+  'monitor.liveHint.preliminary': 'Object boxes are live. People counts update after tracking.',
   'monitor.liveHint.synced': 'Image and AI results use the same captured frame.',
   'monitor.liveHint.lag':
     'Live video stays smooth; moving boxes resume when AI catches up. Open AI snapshot for the latest analyzed frame.',
+  'monitor.liveHint.lagGrid':
+    'Live video stays smooth; moving boxes resume when AI catches up. Enlarge camera to open AI snapshot.',
   'monitor.liveHint.pending':
     'Live video active; no AI overlays yet until a matched live frame arrives.',
   'monitor.wall.connectingLive': 'Connecting to live AI stream…',
@@ -140,7 +148,9 @@ export const MONITOR_READABILITY_VI: Record<MonitorReadabilityKey, string> = {
   'monitor.state.aiPaused': 'Tạm dừng AI',
   'monitor.state.rawNoAi': 'Nguồn gốc trực tiếp (tắt lớp phủ AI)',
   'monitor.state.liveSynced': 'Trực tiếp · Đồng bộ AI',
+  'monitor.state.trackingPending': 'Trực tiếp · Đang chờ AI theo dõi người',
   'monitor.state.liveApprox': 'Trực tiếp · AI trễ ~{lagMs}ms',
+  'monitor.people.staleZones': 'Cần tải lại khu vực để xem số người.',
   'monitor.state.refreshZones': 'Video trực tiếp · cần tải lại khu vực',
   'monitor.liveHint.refreshZones':
     'Cấu hình vùng đã thay đổi. Lớp AI đang tạm ẩn. Tải lại khu vực hoặc làm mới danh sách camera để nhận cấu hình mới.',
@@ -156,6 +166,9 @@ export const MONITOR_READABILITY_VI: Record<MonitorReadabilityKey, string> = {
     'Đang xem dự phòng từ máy này · chờ lớp phủ AI (không vẽ khung AI trên video gốc)',
   'monitor.people.liveLocalNoAi':
     'Đang xem dự phòng từ máy này (không vẽ lớp phủ AI trên video gốc)',
+  'monitor.people.latest': 'Lần phân tích gần nhất',
+  'monitor.people.analyzing': 'Đang đếm người…',
+  'monitor.liveRetry': 'Hệ thống sẽ tự kết nối lại video. Bạn có thể giữ nguyên trang này.',
   'monitor.people.liveAwaitingAi': 'Video đang chạy · chờ lớp phủ AI khớp',
   'monitor.people.liveOverlayLag': 'Video đang chạy · tạm ẩn khung di chuyển (AI trễ {lagMs}ms)',
   'monitor.liveHint.local':
@@ -166,9 +179,13 @@ export const MONITOR_READABILITY_VI: Record<MonitorReadabilityKey, string> = {
     'Đang chờ khung hình mới từ nguồn camera; chưa hiển thị lớp phủ AI cho đến khi nhận được khung khớp.',
   'monitor.liveHint.unavailable':
     'Chưa có khung hình trực tiếp mới; chưa hiển thị lớp phủ AI cho đến khi nhận được khung khớp. Hãy thử lại hoặc kiểm tra Thiết lập Camera.',
+  'monitor.liveHint.preliminary':
+    'Khung vật thể đang cập nhật. Số người sẽ cập nhật khi AI theo dõi xong.',
   'monitor.liveHint.synced': 'Hình ảnh và kết quả AI được đồng bộ theo cùng khung hình.',
   'monitor.liveHint.lag':
     'Video vẫn phát mượt; khung di chuyển sẽ hiện lại khi AI bắt kịp. Mở Ảnh phân tích AI để xem khung mới nhất.',
+  'monitor.liveHint.lagGrid':
+    'Video vẫn phát mượt; khung di chuyển sẽ hiện lại khi AI bắt kịp. Phóng to camera để mở Ảnh phân tích AI.',
   'monitor.liveHint.pending':
     'Video trực tiếp đang chạy; chưa có lớp phủ AI cho đến khi nhận được khung khớp.',
   'monitor.wall.connectingLive': 'Đang kết nối luồng trực tiếp kèm AI…',

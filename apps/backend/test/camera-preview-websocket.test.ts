@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import sharp from 'sharp';
+import type { LiveFaceMatcher } from '../src/modules/cameras/live-face-matcher.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createConnection, type AddressInfo, type Socket } from 'node:net';
@@ -199,6 +201,8 @@ async function createPreviewWsRig(options?: {
   uplinkEnabled?: boolean;
   largeFrames?: boolean;
   frameIntervalMs?: number;
+  face?: LiveFaceMatcher;
+  jpeg?: string;
 }) {
   let upstreamActiveConnections = 0;
   let upstreamTotalConnections = 0;
@@ -207,6 +211,8 @@ async function createPreviewWsRig(options?: {
 
   const upstreamState = {
     unavailable: false,
+    rejectV2: '',
+    rawRequests: 0,
     largeFrames: options?.largeFrames ?? false,
     frameIntervalMs: options?.frameIntervalMs ?? 30,
   };
@@ -225,6 +231,12 @@ async function createPreviewWsRig(options?: {
     }
     const cameraExternalId = url.searchParams.get('cameraExternalId') ?? 'cam-1';
     const metadataVersion = url.searchParams.get('metadataVersion');
+    if (metadataVersion === '2' && upstreamState.rejectV2) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ detail: { code: upstreamState.rejectV2 } }));
+      return;
+    }
+    if (metadataVersion === null) upstreamState.rawRequests++;
     upstreamActiveConnections += 1;
     upstreamTotalConnections += 1;
     if (req.socket) upstreamSockets.add(req.socket);
@@ -240,9 +252,9 @@ async function createPreviewWsRig(options?: {
       if (closed || res.destroyed) return;
       const nowIso = new Date().toISOString();
       const currentSeq = String(seq++);
-      const imageDataUrl = upstreamState.largeFrames
-        ? LARGE_VALID_JPEG_DATA_URL
-        : VALID_TINY_JPEG_DATA_URL;
+      const imageDataUrl =
+        options?.jpeg ??
+        (upstreamState.largeFrames ? LARGE_VALID_JPEG_DATA_URL : VALID_TINY_JPEG_DATA_URL);
       const media = {
         type: 'media-frame',
         mediaVersion: 1,
@@ -286,7 +298,19 @@ async function createPreviewWsRig(options?: {
             width: 640,
             height: 480,
             zonePolygons: [],
-            detections: [],
+            detections: options?.jpeg
+              ? [
+                  {
+                    trackId: 17,
+                    active: false,
+                    label: 'PERSON',
+                    confidence: 0.95,
+                    boundingBox: { x1: 0.1, y1: 0.1, x2: 0.8, y2: 0.9 },
+                    ppeStatus: { HARD_HAT: 'PRESENT', SAFETY_VEST: 'PRESENT' },
+                    alertState: 'COMPLIANT',
+                  },
+                ]
+              : [],
             zoneDetections: [],
           })}\n`,
         );
@@ -425,6 +449,7 @@ async function createPreviewWsRig(options?: {
     previews,
     options?.authTimeoutMs,
     options?.sendTimeoutMs,
+    options?.face,
   );
 
   const server = createServer((_req, res) => {
@@ -473,10 +498,18 @@ async function openAuthenticatedViewer(
   token: string,
   metadataVersion: CameraPreviewWebSocketMetadataVersion,
   headers?: Record<string, string>,
+  liveFace = false,
 ) {
   const ws = await connectWs(`${wsOrigin}${wsPath(siteId, cameraId)}`, headers);
   const queue = createMessageQueue(ws);
-  ws.send(JSON.stringify({ type: 'authenticate', accessToken: token, metadataVersion }));
+  ws.send(
+    JSON.stringify({
+      type: 'authenticate',
+      accessToken: token,
+      metadataVersion,
+      ...(liveFace ? { liveFace: true } : {}),
+    }),
+  );
   const first = await queue.next();
   assert.equal(first.isBinary, false);
   const ready = parseCameraPreviewWebSocketControl(first.text);
@@ -1177,3 +1210,126 @@ test('coexists with continuous browser uplink and HTTP bootstrap under a single 
     await app.close();
   }
 });
+
+test('raw-only camera keeps WS video on explicit v2 rejection without fabricating overlays', async () => {
+  const rig = await createPreviewWsRig();
+  try {
+    rig.upstreamState.rejectV2 = 'INVALID_PREVIEW_QUERY';
+    const { ws, queue } = await openAuthenticatedViewer(
+      rig.wsOrigin,
+      SITE_A,
+      CAMERA_1,
+      rig.authState.validToken,
+      2,
+      { Origin: 'https://smartsite.fun' },
+    );
+    try {
+      for (let i = 0; i < 3; i++) {
+        const packet = parseOptInCameraMediaStreamPayload((await queue.next()).text);
+        assert.equal(packet.type, 'media-frame');
+      }
+      assert.equal(rig.upstreamState.rawRequests, 1);
+    } finally {
+      ws.close(1000);
+      await queue.waitForClose();
+    }
+  } finally {
+    await rig.close();
+  }
+});
+
+test('raw-only camera never retries unrelated bad requests', async () => {
+  const rig = await createPreviewWsRig();
+  try {
+    rig.upstreamState.rejectV2 = 'INVALID_CAMERA';
+    const ws = await connectWs(rig.wsOrigin + wsPath(SITE_A, CAMERA_1), {
+      Origin: 'https://smartsite.fun',
+    });
+    const queue = createMessageQueue(ws);
+    ws.send(
+      JSON.stringify({
+        type: 'authenticate',
+        accessToken: rig.authState.validToken,
+        metadataVersion: 2,
+      }),
+    );
+    assert.deepEqual(parseCameraPreviewWebSocketControl((await queue.next()).text), {
+      type: 'error',
+      status: 503,
+      code: 'UNAVAILABLE',
+    });
+    await queue.waitForClose();
+    assert.equal(rig.upstreamState.rawRequests, 0);
+  } finally {
+    await rig.close();
+  }
+});
+
+test(
+  'only an opted-in v2 socket shows an isolated compliant person as a suggestion',
+  { timeout: 15000 },
+  async () => {
+    const jpeg =
+      'data:image/jpeg;base64,' +
+      (
+        await sharp({ create: { width: 640, height: 480, channels: 3, background: '#777' } })
+          .jpeg()
+          .toBuffer()
+      ).toString('base64');
+    let calls = 0;
+    const rig = await createPreviewWsRig({
+      jpeg,
+      frameIntervalMs: 120,
+      face: {
+        async match({ siteId }: { siteId: string }) {
+          assert.equal(siteId, SITE_A);
+          calls++;
+          return {
+            workerId: 'hidden-worker',
+            displayName: 'Sample',
+            profileId: 'hidden-profile',
+            revision: 'r',
+          };
+        },
+        async recheck() {
+          return true;
+        },
+      } as unknown as LiveFaceMatcher,
+    });
+    try {
+      for (const optIn of [false, true]) {
+        const { ws, queue } = await openAuthenticatedViewer(
+          rig.wsOrigin,
+          SITE_A,
+          CAMERA_1,
+          rig.authState.validToken,
+          2,
+          { Origin: 'https://smartsite.fun' },
+          optIn,
+        );
+        try {
+          let seen = false;
+          for (let i = 0; i < (optIn ? 44 : 8); i++) {
+            const { text } = await queue.next();
+            assert.doesNotMatch(text, /hidden-worker|hidden-profile/);
+            const packet = JSON.parse(text);
+            if (packet.detections?.[0]?.liveFace) {
+              assert.equal(packet.detections[0].alertState, 'COMPLIANT');
+              assert.equal(packet.detections[0].liveFace.displayName, 'Sample');
+              seen = true;
+              break;
+            }
+          }
+          assert.equal(seen, optIn);
+          if (!optIn) assert.equal(calls, 0);
+          else assert.ok(calls >= 2);
+        } finally {
+          ws.close(1000);
+          await queue.waitForClose();
+        }
+      }
+    } finally {
+      await rig.close();
+    }
+  },
+);

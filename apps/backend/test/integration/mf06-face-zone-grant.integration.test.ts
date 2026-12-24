@@ -39,6 +39,7 @@ import { Mf06AssessmentStore } from '../../src/modules/safety/assessments/mf06-a
 import { SafetyEpisodeInboxService } from '../../src/modules/safety/alerts/safety-episode-inbox.service.js';
 import { Mf06CandidateMetadataService } from '../../src/modules/safety/assessments/mf06-candidate-metadata.service.js';
 import { Mf06ClaimContextReader } from '../../src/modules/safety/assessments/mf06-claim-context.reader.js';
+import { TrackedSafetyProjection } from '../../src/modules/safety/alerts/tracked-safety-projection.js';
 import { Mf06EnqueueService } from '../../src/modules/safety/assessments/mf06-enqueue.service.js';
 import { bindMf06FaceInvocation } from '../../src/modules/safety/assessments/mf06-face-binding.js';
 import { Mf06FacePreparation } from '../../src/modules/safety/assessments/mf06-face-preparation.js';
@@ -1128,7 +1129,7 @@ test('6. NONE and PROHIBITED_FOR_ALL bypass Face preparation, and provenance mis
   }
 });
 
-test('7. sealed tracked permission Zone: ALLOWED stays quiet, UNKNOWN notifies Safety without a Worker, and DENIED groups separately', async () => {
+test('7. sealed tracked permission Zone: ALLOWED preserves PPE, UNKNOWN notifies Safety without a Worker, and DENIED groups separately', async () => {
   const trackedOwned = createIsolatedTestDatabase();
   const tdb = trackedOwned.dataSource;
   let trackedPreAuthoritySource: DataSource | undefined;
@@ -1357,6 +1358,8 @@ test('7. sealed tracked permission Zone: ALLOWED stays quiet, UNKNOWN notifies S
     const tConfig = new ConfigService<BackendEnvironment, true>({
       NODE_ENV: 'test',
       AUTH_JWT_SECRET: 'synthetic-tracked-mf06-secret-32-bytes',
+      MF06_ENQUEUE_ENABLED: true,
+      MF06_ENQUEUE_MAX_OUTSTANDING: 16,
     });
     const auth = new AuthService(tdb, new AuthTokenService(new JwtService(), tConfig));
     const guard = new UserAuthGuard(auth);
@@ -1401,11 +1404,7 @@ test('7. sealed tracked permission Zone: ALLOWED stays quiet, UNKNOWN notifies S
         maxSourceSequenceGap: '10',
         maxSegmentRows: 32,
       },
-      {
-        async project(manager, frame) {
-          await new Mf06EnqueueService(tdb).enqueueSealedFrame(manager, frame);
-        },
-      },
+      new TrackedSafetyProjection(tdb, tConfig, { maxRecipients: 8 }),
     );
 
     // Synthetic test wrapper ONLY to exercise TRUSTED_SERVICE notification projection;
@@ -1455,6 +1454,7 @@ test('7. sealed tracked permission Zone: ALLOWED stays quiet, UNKNOWN notifies S
       segmentId: string,
       matched: { profileReferenceHash: string; profileRevision: string } | null,
       previousEventId?: string,
+      missingHelmet = false,
     ) => {
       await new Promise((r) => setTimeout(r, 10));
       const [clock] = await tdb.query<Array<{ ts: string }>>(
@@ -1486,6 +1486,19 @@ test('7. sealed tracked permission Zone: ALLOWED stays quiet, UNKNOWN notifies S
               ? ('OUTSIDE_TO_INSIDE' as const)
               : ('INSIDE_ENTRY_UNOBSERVED' as const),
           },
+          // The person is inside a Region with its own PPE policy. Camera fallback does not apply.
+          ...(missingHelmet
+            ? [
+                {
+                  type: 'PPE',
+                  trackId: 1,
+                  ppeItem: 'HARD_HAT',
+                  regionId: f.ppeRegionId!,
+                  geometryVersion: 1,
+                  status: 'MISSING',
+                },
+              ]
+            : []),
         ],
         evidence: [
           {
@@ -1677,6 +1690,18 @@ test('7. sealed tracked permission Zone: ALLOWED stays quiet, UNKNOWN notifies S
     assert.deepEqual(await tdb.query('SELECT count(*)::int AS n FROM alert_detection_mapping'), [
       { n: 3 },
     ]);
+    // Same person, same sealed frame: Zone authorization must never suppress PPE.
+    const missing = await admitAndAssess('14', randomUUID(), allowedWorker, undefined, true);
+    assert.equal(missing.assessment.outcome, 'ALLOWED');
+    assert.equal(missing.assessment.workerId, allowedWorker.workerId);
+    // The two denied detections above must remain the only intrusion detections.
+    assert.deepEqual(
+      await tdb.query(
+        'SELECT detection_count FROM safety_alert WHERE site_id=$1 AND candidate_subtype=$2',
+        [f.siteId, 'ZONE_ENTRY_UNAUTHORIZED'],
+      ),
+      [{ detection_count: 2 }],
+    );
     const officerLogin = await auth.login(officerId, officerPassword, AuthClientType.WEB);
     const officerRequest: AuthenticatedRequest = {
       headers: { authorization: `Bearer ${officerLogin.accessToken}` },
@@ -1684,6 +1709,23 @@ test('7. sealed tracked permission Zone: ALLOWED stays quiet, UNKNOWN notifies S
     const inbox = await new SafetyEpisodeInboxService(tdb, guard, () => true).listFrames(
       officerRequest,
       { siteId: f.siteId, cameraId: f.cameraId },
+    );
+    const matchingCases = inbox.items
+      .flatMap((frame) => frame.cases)
+      .filter((entry) => entry.source?.eventId === missing.eventId);
+    assert.equal(matchingCases.length, 1);
+    const helmetCase = matchingCases[0]!;
+    assert.equal(helmetCase.findingCount, 1);
+    assert.deepEqual(
+      helmetCase.zoneEntries.map(({ status, reasonCode }) => [status, reasonCode]),
+      [['ALLOWED', 'AUTHORIZED']],
+    );
+    assert.deepEqual(
+      await tdb.query('SELECT candidate_subtype FROM safety_alert WHERE id=$1 AND site_id=$2', [
+        helmetCase.source!.alertId,
+        f.siteId,
+      ]),
+      [{ candidate_subtype: 'PPE_HARD_HAT_MISSING' }],
     );
     assert.equal(
       inbox.items

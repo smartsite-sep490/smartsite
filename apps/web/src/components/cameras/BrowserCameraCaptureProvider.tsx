@@ -43,13 +43,19 @@ function isTransientRefreshError(error: unknown): boolean {
 
 registerFeatureCatalog({
   en: {
-    'cameraCapture.ongoing': 'Browser camera → {{camera}} · {{count}} frames uploaded',
+    'cameraCapture.delayed':
+      '{{camera}} · Upload delayed. AI cannot update. Keep this tab open to retry.',
+    'cameraCapture.ongoing': '{{camera}} · Keep this tab open to stream. AI runs separately.',
+    'cameraCapture.count': '{{count}} frames uploaded',
     'cameraCapture.stop': 'Stop browser camera',
     'cameraCapture.otherCamera':
       'Stop the ongoing browser capture before selecting another camera.',
   },
   vi: {
-    'cameraCapture.ongoing': 'Camera trình duyệt → {{camera}} · đã gửi {{count}} khung hình',
+    'cameraCapture.delayed':
+      '{{camera}} · Gửi hình bị chậm. AI chưa cập nhật được. Giữ tab này mở để thử lại.',
+    'cameraCapture.ongoing': '{{camera}} · Giữ tab này mở để phát webcam. AI xử lý riêng.',
+    'cameraCapture.count': 'Đã gửi {{count}} khung hình',
     'cameraCapture.stop': 'Dừng camera trình duyệt',
     'cameraCapture.otherCamera': 'Dừng phiên camera đang chạy trước khi chọn camera khác.',
   },
@@ -414,16 +420,41 @@ export function BrowserCameraCaptureProvider({
       />
       {busy && (
         <div
-          role="status"
+          role={controller.uplinkStalled ? 'alert' : 'status'}
           data-testid="browser-capture-ongoing"
-          className="sticky top-0 z-40 flex flex-wrap items-center justify-between gap-2 border-b border-teal-200 bg-teal-50 px-4 py-2 text-sm text-teal-950"
+          data-capture-state={controller.uplinkStalled ? 'stalled' : 'uploading'}
+          className={`sticky top-0 z-40 flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-sm ${
+            controller.uplinkStalled
+              ? 'border-amber-300 bg-amber-50 text-amber-950'
+              : 'border-teal-200 bg-teal-50 text-teal-950'
+          }`}
         >
-          <span>
-            {t('cameraCapture.ongoing', { camera: target?.cameraName, count: framesUploaded })}
+          <span className="flex min-w-0 flex-1 items-center gap-2 break-words [overflow-wrap:anywhere]">
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                controller.uplinkStalled ? 'bg-amber-600' : 'bg-teal-600'
+              }`}
+            />
+            <span>
+              {controller.uplinkStalled
+                ? t('cameraCapture.delayed', { camera: target?.cameraName })
+                : t('cameraCapture.ongoing', { camera: target?.cameraName })}
+              {!controller.uplinkStalled && (
+                <span aria-hidden="true" data-upload-count="" className="tabular-nums">
+                  {' · '}
+                  {t('cameraCapture.count', { count: framesUploaded })}
+                </span>
+              )}
+            </span>
           </span>
           <button
             type="button"
-            className="rounded border border-teal-700 px-3 py-1 focus-visible:outline-2"
+            className={`inline-flex min-h-11 sm:min-h-8 shrink-0 cursor-pointer items-center justify-center rounded border px-3 py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50 ${
+              controller.uplinkStalled
+                ? 'border-amber-700 bg-white/80 hover:bg-amber-100'
+                : 'border-teal-700 bg-white/80 hover:bg-teal-100'
+            }`}
             onClick={() => void stop('USER_STOPPED')}
             disabled={phase === 'stopping'}
           >

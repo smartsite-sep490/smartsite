@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -14,7 +15,7 @@ export function buildWindowsProcessInspectionScript(pid) {
   ].join(' ');
 }
 
-const COMMANDS = new Set(['start', 'status', 'stop']);
+const COMMANDS = new Set(['start', 'status', 'preflight', 'stop']);
 const SOURCES = new Set(['mp4', 'laptop', 'tapo']);
 const CONFIG_KEYS = new Set([
   'schemaVersion',
@@ -73,7 +74,7 @@ export function parseRuntimeArguments(arguments_) {
   const normalizedArguments = arguments_[0] === '--' ? arguments_.slice(1) : arguments_;
   const [command, ...options] = normalizedArguments;
   if (!COMMANDS.has(command)) {
-    throw new Error('command must be one of start, status, stop');
+    throw new Error('command must be one of start, status, preflight, stop');
   }
 
   const parsed = {
@@ -101,11 +102,12 @@ export function parseRuntimeArguments(arguments_) {
   if (parsed.source !== undefined && !SOURCES.has(parsed.source)) {
     throw new Error('source must be one of mp4, laptop, tapo');
   }
-  if (command === 'start' && parsed.source === undefined) {
-    throw new Error('start requires --source with one of mp4, laptop, tapo');
+  const expectsSource = command === 'start' || command === 'preflight';
+  if (expectsSource && parsed.source === undefined) {
+    throw new Error(command + ' requires --source with one of mp4, laptop, tapo');
   }
-  if (command !== 'start' && parsed.source !== undefined) {
-    throw new Error('--source is valid only with start');
+  if (!expectsSource && parsed.source !== undefined) {
+    throw new Error('--source is valid only with start or preflight');
   }
   if (command !== 'start' && parsed.build) {
     throw new Error('--build is valid only with start');
@@ -291,6 +293,33 @@ function samePath(left, right) {
   return normalize(left) === normalize(right);
 }
 
+export function matchesRuntimeController(state, repositoryRoot, configured) {
+  return (
+    state?.schemaVersion === '1' &&
+    state.repositoryRoot === repositoryRoot &&
+    Object.entries(configured).every(([key, url]) => state.endpoints?.[key] === url)
+  );
+}
+
+// Bind the controller to its launch inputs without reading credentials or saving their contents.
+export function runtimeInputFingerprint(config, source, demo, model, manifest) {
+  if (!SOURCES.has(source)) throw new Error('Invalid runtime source');
+  validateRuntimeInputs(config, demo, manifest);
+  const locations = [
+    config.aiRepo,
+    config.pythonPath,
+    config.evidenceRoot,
+    config.demoConfigurationPath,
+    config.modelSpecPath,
+    config.sourceManifests[source],
+    config.backendServiceCredentialPath,
+    ...(source === 'tapo' ? [config.tapoCredentialPath] : []),
+  ].map((location) => path.resolve(location));
+  return createHash('sha256')
+    .update(JSON.stringify([source, locations, demo, model, manifest]))
+    .digest('hex');
+}
+
 export function validateRuntimeInputs(config, demoConfiguration, sourceManifest) {
   assertPlainObject(config, 'runtime config');
   assertPlainObject(demoConfiguration, 'demo configuration');
@@ -314,7 +343,11 @@ export function validateRuntimeInputs(config, demoConfiguration, sourceManifest)
     ['cameraExternalId', 'cameraExternalId'],
     ['ppeRegionId', 'ppeRegionId'],
   ]) {
-    if (camera[manifestKey] !== demoConfiguration[demoKey]) {
+    const expected = demoConfiguration[demoKey];
+    if (typeof expected !== 'string' || !expected.trim()) {
+      throw new Error(`Missing or invalid identifier in demo configuration: ${demoKey}`);
+    }
+    if (camera[manifestKey] !== expected) {
       throw new Error(`source manifest ${manifestKey} does not match demo configuration`);
     }
   }
@@ -397,12 +430,44 @@ function validateRuntimeConfig(config) {
   return config;
 }
 
+export function runtimeReadError(label, error) {
+  // JSON.parse can echo the offending input and filesystem errors contain full paths.
+  const reason =
+    error instanceof SyntaxError
+      ? 'invalid JSON'
+      : error.code === 'ENOENT'
+        ? 'file not found'
+        : 'file inaccessible';
+  return new Error(`cannot read ${label}: ${reason}`, { cause: error });
+}
+
 export async function loadRuntimeConfig(configPath) {
   let parsed;
   try {
     parsed = JSON.parse(await readFile(configPath, 'utf8'));
   } catch (error) {
-    throw new Error(`cannot read runtime config: ${error.message}`, { cause: error });
+    throw runtimeReadError('runtime config', error);
   }
   return validateRuntimeConfig(parsed);
+}
+
+export function runtimePreflight(snapshot, source) {
+  const blockers = [];
+  if (snapshot.stage !== 'running') blockers.push('controller');
+  if (!SOURCES.has(source) || snapshot.source !== source) blockers.push('source');
+  for (const name of ['aiApi', 'aiSource']) {
+    const current = snapshot.processes?.[name];
+    if (
+      current?.running !== true ||
+      !Number.isSafeInteger(current.pid) ||
+      current.pid <= 0 ||
+      (name === 'aiSource' && current.pid === snapshot.processes.aiApi?.pid)
+    ) {
+      blockers.push(name + 'Process');
+    }
+  }
+  for (const name of ['backend', 'web', 'aiApi']) {
+    if (snapshot.health[name]?.reachable !== true) blockers.push(name);
+  }
+  return { infrastructureReady: blockers.length === 0, blockers };
 }

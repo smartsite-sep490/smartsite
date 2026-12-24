@@ -2,6 +2,7 @@ import { SiteAccessSetupView } from './permissions/SiteAccessSetupView';
 import { ZoneDecisionHistory } from './permissions/ZoneDecisionHistory';
 // @vitest-environment jsdom
 import React from 'react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { render, screen, cleanup, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -236,6 +237,48 @@ describe('Site Access ERD integration', () => {
       expect((screen.getByLabelText(/^Site$/) as HTMLSelectElement).value).toBe('site-beta'),
     );
   });
+  it('keeps the current access tab and keyboard focus while clearing linked IDs on Site switch', async () => {
+    authSessionMock.user = {
+      ...mockAdminLoginResponse.user,
+      roleAssignments: [
+        { role: 'SITE_MANAGER', siteId: 'site-alpha' },
+        { role: 'SITE_MANAGER', siteId: 'site-beta' },
+      ],
+    };
+    const user = userEvent.setup();
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/access',
+          element: <AccessControlView apiUrl="https://api.example.test" section="access" />,
+        },
+      ],
+      {
+        initialEntries: [
+          '/access?siteId=site-alpha&tab=attendance&workerId=worker-1&cameraId=camera-1&zoneId=zone-1',
+        ],
+      },
+    );
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    await user.click(await screen.findByTestId('access-tab-zone-permissions'));
+    const select = document.getElementById('access-site-select') as HTMLSelectElement;
+    await user.selectOptions(select, 'site-beta');
+    await waitFor(() =>
+      expect(screen.getByTestId('access-tab-zone-permissions').getAttribute('aria-current')).toBe(
+        'page',
+      ),
+    );
+    const params = new URLSearchParams(router.state.location.search);
+    expect(params.get('siteId')).toBe('site-beta');
+    for (const key of ['cameraId', 'zoneId', 'workerId']) expect(params.has(key)).toBe(false);
+    expect(document.activeElement?.id).toBe('access-site-select');
+  });
   it('selects only the explicit site for a mixed Admin and Site Manager', async () => {
     authSessionMock.user = {
       ...mockAdminLoginResponse.user,
@@ -302,6 +345,7 @@ describe('Site Access ERD integration', () => {
     const user = userEvent.setup();
     vi.mocked(SmartSiteManagementClient.prototype.accessSetup).mockResolvedValue({
       ...setupData,
+      participations: [{ ...setupData.participations[0]!, validUntil: '2099-01-01T00:00:00Z' }],
       workers: [
         ...setupData.workers,
         { id: 'worker-2', name: 'Worker Two', contractorId: 'contractor-1', faceRegistered: true },
@@ -525,5 +569,28 @@ describe('Site Access ERD integration', () => {
     expect(screen.queryByRole('button', { name: i18n.t('visitor.approve') })).toBeNull();
     expect(screen.queryByRole('button', { name: i18n.t('visitor.reject') })).toBeNull();
     expect(screen.queryByRole('button', { name: i18n.t('visitor.cancel') })).toBeNull();
+  });
+
+  it('shows only the empty state instead of a scrollable header without decisions', async () => {
+    vi.mocked(SmartSiteManagementClient.prototype.listZoneEntryDecisions).mockResolvedValueOnce({
+      ...mockDecisionsList,
+      items: [],
+      total: 0,
+    });
+    mount('history');
+    await screen.findByText(i18n.t('zone_decision_history.no_entry_decisions_at_this_site'));
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('keeps ZoneDecisionHistory columns horizontally scrollable and spaced on narrow mobile viewports', async () => {
+    mount('history');
+    const table = await screen.findByRole('table');
+    expect(table.className).toMatch(/min-w-/);
+    const headers = within(table).getAllByRole('columnheader');
+    expect(headers).toHaveLength(5);
+    for (const header of headers) {
+      expect(header.className).toContain('px-3');
+      expect(header.className).toContain('whitespace-nowrap');
+    }
   });
 });

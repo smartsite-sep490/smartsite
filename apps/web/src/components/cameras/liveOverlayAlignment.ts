@@ -1,3 +1,4 @@
+import { mediaWidth, mediaHeight } from './cameraMediaImage';
 import type {
   CameraMediaFrame,
   CameraPreviewFrame,
@@ -18,6 +19,7 @@ import type { CameraPresentationOverlay } from './matchedCameraPresentation';
  * static validated zone geometry active.
  */
 export const DEFAULT_MAX_MOVING_OVERLAY_LAG_MS = 250;
+export const MAX_EXACT_LIVE_BUFFER_MS = 750;
 
 /**
  * Maximum minor capture-timestamp lead before rejecting an analyzed preview as
@@ -52,14 +54,42 @@ export type LiveOverlayAlignmentReason =
   | 'PREVIEW_AHEAD_OF_RAW'
   | 'STALE_TIME_ALIGNMENT';
 
-/** Keep the image and its frame together when a Zone revision invalidates the AI layer. */
+/** The transport retains exact evidence for longer than live playback can wait. */
+export function forLivePlayback(media: UseScopedCameraMediaResult): UseScopedCameraMediaResult {
+  const latest = media.frame;
+  const paired = media.matchedPresentation?.frame;
+  if (!paired || !latest) return media;
+  const lag = Date.parse(latest.capturedAt) - Date.parse(paired.capturedAt);
+  if (
+    paired.sessionId === latest.sessionId &&
+    paired.cameraExternalId === latest.cameraExternalId &&
+    paired.width === latest.width &&
+    paired.height === latest.height &&
+    lag >= 0 &&
+    lag <=
+      Math.min(
+        MAX_EXACT_LIVE_BUFFER_MS,
+        media.matchedPresentation?.livePairBudgetMs ?? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
+      )
+  )
+    return media;
+  return { ...media, matchedPresentation: null };
+}
+
+/** A late overlay must not interrupt healthy video from the same camera and session. */
 export function selectLivePixels(
   media: UseScopedCameraMediaResult,
   cameraExternalId: string,
   alignment: LiveOverlayAlignmentResult,
   showAligned: boolean,
 ) {
-  if (alignment.status === 'STALE_GEOMETRY_REVISION') {
+  if (alignment.status === 'ACCESS_RESTRICTED') return null;
+  const latePair =
+    media.matchedPresentation &&
+    (alignment.status === 'STALE_TIME_ALIGNMENT' || alignment.status === 'PREVIEW_AHEAD_OF_RAW') &&
+    media.matchedPresentation.frame.sessionId === media.frame?.sessionId &&
+    media.matchedPresentation.frame.cameraExternalId === cameraExternalId;
+  if (alignment.status === 'STALE_GEOMETRY_REVISION' || latePair) {
     return media.status === 'LIVE' &&
       media.errorStatus === null &&
       media.frame?.cameraExternalId === cameraExternalId
@@ -163,7 +193,7 @@ export interface LiveOverlayAlignmentInput {
   observationMode: 'ppe' | 'zone';
   expectedCameraExternalId?: string | null;
   rawStatus: ScopedMediaStatus;
-  rawImage: Pick<HTMLImageElement, 'naturalWidth' | 'naturalHeight'> | null;
+  rawImage: Pick<HTMLImageElement, 'naturalWidth' | 'naturalHeight'> | ImageBitmap | null;
   rawFrame: LiveRawFrameMetadata | null;
   preview: ScopedDecodedPreview | null;
   /** Optional pixel-free canonical overlay-metadata packet from the multiplexed stream. */
@@ -202,6 +232,24 @@ export function zonePolygonsRevisionSignature(
     .map((polygon) => `${polygon.regionId.trim().toLowerCase()}:${polygon.geometryVersion}`)
     .sort()
     .join('|');
+}
+
+/** Earlier counts are useful only while the same camera view is still under analysis. */
+export function matchesTrackingContext(
+  tracked: CameraPresentationOverlay,
+  current: Pick<
+    AlignedLiveOverlayPayload,
+    'cameraExternalId' | 'sessionId' | 'zoneAnchor' | 'zonePolygons'
+  >,
+): boolean {
+  return (
+    tracked.overlayStage !== 'PRELIMINARY_OBJECT_PREVIEW' &&
+    tracked.cameraExternalId === current.cameraExternalId &&
+    tracked.sessionId === current.sessionId &&
+    tracked.zoneAnchor === current.zoneAnchor &&
+    zonePolygonsRevisionSignature(tracked.zonePolygons) ===
+      zonePolygonsRevisionSignature(current.zonePolygons)
+  );
 }
 
 function areZonePolygonsAuthoritative(
@@ -413,15 +461,15 @@ export function resolveLiveOverlayAlignment(
     return { status: 'MISMATCH_DIMENSIONS', overlay: null, staticGeometry: null };
   }
 
-  if (rawImage.naturalWidth !== rawFrame.width || rawImage.naturalHeight !== rawFrame.height) {
+  if (mediaWidth(rawImage) !== rawFrame.width || mediaHeight(rawImage) !== rawFrame.height) {
     return { status: 'MISMATCH_DIMENSIONS', overlay: null, staticGeometry: null };
   }
 
   if (
     previewImage &&
-    (previewImage.naturalWidth > 0 || previewImage.naturalHeight > 0) &&
-    (previewImage.naturalWidth !== previewFrame.width ||
-      previewImage.naturalHeight !== previewFrame.height)
+    (mediaWidth(previewImage) > 0 || mediaHeight(previewImage) > 0) &&
+    (mediaWidth(previewImage) !== previewFrame.width ||
+      mediaHeight(previewImage) !== previewFrame.height)
   ) {
     return { status: 'MISMATCH_DIMENSIONS', overlay: null, staticGeometry: null };
   }

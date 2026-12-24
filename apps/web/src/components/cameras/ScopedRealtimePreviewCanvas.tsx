@@ -2,21 +2,24 @@ import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { translate as tr } from '../../i18n';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
-import { paintModelObjectOverlays } from './canvasOverlayPainter';
+import {
+  paintModelObjectOverlays,
+  EDGE_HISTORY_MS,
+  labelOffsets,
+  paintDetectionOverlays,
+  occupiedTrackLabels,
+} from './canvasOverlayPainter';
 import { registerScopedPreviewCanvasCatalog } from './scoped-preview-canvas-catalog';
 import {
   filterModelObjectDetections,
+  filterTrackedObjectConflicts,
   formatModelObjectLabel,
   isSupplementalPositiveFilter,
   type ScopedDecodedPreview,
-  type ScopedPreviewDetection,
 } from './scopedRealtimePreview';
-import {
-  computeOverlayLabels,
-  formatPpeCompactLabel,
-  type OverlayLabelLocale,
-  type PlacedDetectionOverlay,
-} from './overlayLayoutUtils';
+import { formatPpeCompactLabel, type OverlayLabelLocale } from './overlayLayoutUtils';
+
+import { parseNonNegativeSequence, zonePolygonsRevisionSignature } from './liveOverlayAlignment';
 
 registerScopedPreviewCanvasCatalog();
 
@@ -43,6 +46,12 @@ export function ScopedRealtimePreviewCanvas({
     ? 'vi'
     : 'en';
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const labelHistory = useRef<{
+    scope: string;
+    time: number;
+    sequence: bigint;
+    offsets: ReturnType<typeof labelOffsets>;
+  } | null>(null);
   const shouldPaintModelObjects = Boolean(showModelObjects);
   const effectiveSupplementalOnly =
     modelObjectMode === 'supplemental-positive'
@@ -69,11 +78,23 @@ export function ScopedRealtimePreviewCanvas({
     });
   }, [detections, mode, t, language]);
 
+  const visibleObjects = useMemo(() => {
+    const objects = preview.frame.modelObjects;
+    if (!objects || mode !== 'ppe' || !shouldPaintModelObjects) return null;
+    return effectiveSupplementalOnly ? filterTrackedObjectConflicts(objects, detections) : objects;
+  }, [
+    preview.frame.modelObjects,
+    mode,
+    shouldPaintModelObjects,
+    effectiveSupplementalOnly,
+    detections,
+  ]);
+
   const accessibleModelObjects = useMemo(() => {
     if (mode !== 'ppe' || !shouldPaintModelObjects) {
       return [];
     }
-    const filtered = filterModelObjectDetections(preview.frame.modelObjects, {
+    const filtered = filterModelObjectDetections(visibleObjects, {
       filterClasses,
       supplementalPositiveOnly: effectiveSupplementalOnly,
     });
@@ -89,7 +110,7 @@ export function ScopedRealtimePreviewCanvas({
       });
     });
   }, [
-    preview.frame.modelObjects,
+    visibleObjects,
     mode,
     shouldPaintModelObjects,
     filterClasses,
@@ -146,54 +167,39 @@ export function ScopedRealtimePreviewCanvas({
       }
     }
 
-    // 5. Compute deterministic collision-avoiding label placements on exact-frame coordinates
-    const overlays: PlacedDetectionOverlay<ScopedPreviewDetection>[] = computeOverlayLabels(
-      detections,
+    const scope = JSON.stringify([
       mode,
-      {
-        canvasWidth: frame.width,
-        canvasHeight: frame.height,
-        measureTextWidth: (text) => context.measureText(text).width,
-        badgeHeight: 18,
-        paddingX: 6,
-        margin: 4,
-        locale: language,
-      },
-    );
-
-    // 6. Draw exact Person bounding boxes (no lerp, no child PPE boxes fabricated)
-    // All valid Person boxes are stroked even when badge is omitted due to crowding
-    for (const item of overlays) {
-      const { boxPx, style } = item;
-      context.lineWidth = style.lineWidth;
-      context.strokeStyle = style.boxStroke;
-      context.strokeRect(boxPx.left, boxPx.top, boxPx.width, boxPx.height);
-    }
-
-    // 7. Draw neutral compact badges if collision-free slot was available
-    for (const item of overlays) {
-      if (!item.badge) continue;
-      const { rect, text } = item.badge;
-      const { style } = item;
-
-      // Badge pill background
-      context.fillStyle = style.badgeBg;
-      context.fillRect(rect.left, rect.top, rect.width, rect.height);
-
-      // Badge border
-      context.strokeStyle = style.badgeBorder;
-      context.lineWidth = 1;
-      context.strokeRect(rect.left, rect.top, rect.width, rect.height);
-
-      // Badge text
-      context.fillStyle = style.badgeText;
-      context.font = renderFont;
-      context.fillText(text, rect.left + 6, Math.round(rect.top + rect.height / 2));
-    }
+      frame.cameraExternalId,
+      frame.sessionId,
+      frame.width,
+      frame.height,
+      frame.zoneAnchor,
+      zonePolygonsRevisionSignature(frame.zonePolygons),
+    ]);
+    const sequence = parseNonNegativeSequence(frame.sequenceNumber);
+    const time = Date.parse(frame.capturedAt);
+    const prior = labelHistory.current;
+    const previousOffsets =
+      prior?.scope === scope &&
+      sequence !== null &&
+      sequence >= prior.sequence &&
+      time >= prior.time &&
+      time - prior.time <= EDGE_HISTORY_MS
+        ? prior.offsets
+        : undefined;
+    const overlays = paintDetectionOverlays(context, detections, mode, {
+      canvasWidth: frame.width,
+      canvasHeight: frame.height,
+      locale: language,
+      previousOffsets,
+    });
+    labelHistory.current =
+      sequence === null ? null : { scope, time, sequence, offsets: labelOffsets(mode, overlays) };
 
     // 8. Draw supplemental/experimental modelObjects bounding boxes if toggled on in PPE mode
-    if (mode === 'ppe' && shouldPaintModelObjects && frame.modelObjects) {
-      paintModelObjectOverlays(context, frame.modelObjects, {
+    if (visibleObjects) {
+      paintModelObjectOverlays(context, visibleObjects, {
+        occupiedLabels: occupiedTrackLabels(overlays),
         canvasWidth: frame.width,
         canvasHeight: frame.height,
         locale: language,
@@ -205,7 +211,7 @@ export function ScopedRealtimePreviewCanvas({
     preview,
     mode,
     detections,
-    shouldPaintModelObjects,
+    visibleObjects,
     filterClasses,
     effectiveSupplementalOnly,
     language,

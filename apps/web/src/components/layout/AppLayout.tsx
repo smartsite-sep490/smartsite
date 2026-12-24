@@ -5,7 +5,10 @@ import {
   IconUsers,
   IconKey,
   IconHardHat,
+  IconAlertCircle,
   IconAlertTriangle,
+  IconBell,
+  IconCheckCircle2,
   IconHome,
   IconBuilding,
   IconCalendar,
@@ -434,40 +437,56 @@ export function AppLayout({ currentTab: propCurrentTab, onSelectTab, children }:
                         {item.id === 'incidents' && (
                           <div
                             className={
-                              'mt-1 space-y-1 border-l border-white/15 ' +
-                              (isCollapsed ? 'ml-0 pl-0' : 'ml-0 pl-0 lg:ml-5 lg:pl-3')
+                              'mt-1 space-y-1 ' +
+                              (isCollapsed
+                                ? 'ml-0 pl-0'
+                                : 'ml-0 pl-0 lg:ml-5 lg:border-l lg:border-white/15 lg:pl-3')
                             }
                             aria-label={t('shell.incidents')}
                           >
-                            {operationTabs.map((entry) => (
-                              <Link
-                                key={entry.tab}
-                                to={safetyViewHref(entry.view, searchParams)}
-                                title={t(entry.label)}
-                                aria-label={t(entry.label)}
-                                aria-current={
-                                  operationsActive && safetyView === entry.view ? 'page' : undefined
-                                }
-                                className={
-                                  'flex min-h-9 items-center rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ' +
-                                  (operationsActive && safetyView === entry.view
-                                    ? 'bg-[var(--accent)] text-white'
-                                    : 'text-slate-300 hover:bg-white/10 hover:text-white')
-                                }
-                              >
-                                <span className={isCollapsed ? 'hidden' : 'hidden lg:inline'}>
-                                  {t(entry.label)}
-                                </span>
-                                <span className={isCollapsed ? '' : 'lg:hidden'} aria-hidden="true">
-                                  {t(entry.label)
-                                    .split(' ')
-                                    .map((word) => word[0])
-                                    .slice(0, 2)
-                                    .join('')
-                                    .toUpperCase()}
-                                </span>
-                              </Link>
-                            ))}
+                            {operationTabs.map((entry) => {
+                              const EntryIcon =
+                                entry.view === 'Alerts'
+                                  ? IconBell
+                                  : entry.view === 'Checklists'
+                                    ? IconCheckCircle2
+                                    : IconAlertCircle;
+                              return (
+                                <Link
+                                  key={entry.tab}
+                                  to={safetyViewHref(entry.view, searchParams)}
+                                  title={t(entry.label)}
+                                  aria-label={t(entry.label)}
+                                  aria-current={
+                                    operationsActive && safetyView === entry.view
+                                      ? 'page'
+                                      : undefined
+                                  }
+                                  className={
+                                    'flex min-h-9 items-center rounded-lg px-2.5 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80 ' +
+                                    (isCollapsed
+                                      ? 'justify-center '
+                                      : 'justify-center lg:justify-start ') +
+                                    (operationsActive && safetyView === entry.view
+                                      ? 'bg-[var(--accent)] text-white'
+                                      : 'text-slate-300 hover:bg-white/10 hover:text-white')
+                                  }
+                                >
+                                  <span className={isCollapsed ? 'hidden' : 'hidden lg:inline'}>
+                                    {t(entry.label)}
+                                  </span>
+                                  <span
+                                    className={
+                                      (isCollapsed ? 'inline-flex' : 'inline-flex lg:hidden') +
+                                      ' items-center justify-center'
+                                    }
+                                    aria-hidden="true"
+                                  >
+                                    <EntryIcon className="h-3.5 w-3.5 shrink-0" />
+                                  </span>
+                                </Link>
+                              );
+                            })}
                           </div>
                         )}
                       </div>

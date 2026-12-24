@@ -155,8 +155,20 @@ export async function readCachedSafetyFace(
   siteId: string,
   episodeIds: readonly string[],
 ): Promise<Map<string, Extract<TrackedFaceSuggestion, { state: 'SUGGESTED' }>[]>> {
+  return (await readCachedSafetyFaceBatch(manager, siteId, episodeIds)).suggestions;
+}
+
+type FaceSource = NonNullable<
+  SafetyFrameInboxPage['items'][number]['cases'][number]['ppeFaceSource']
+>;
+export async function readCachedSafetyFaceBatch(
+  manager: EntityManager,
+  siteId: string,
+  episodeIds: readonly string[],
+) {
+  const sources = new Map<string, FaceSource>();
   const result = new Map<string, Extract<TrackedFaceSuggestion, { state: 'SUGGESTED' }>[]>();
-  if (!episodeIds.length) return result;
+  if (!episodeIds.length) return { suggestions: result, sources };
   const t = tables(manager);
   const rows: {
     episodeId: string;
@@ -165,9 +177,12 @@ export async function readCachedSafetyFace(
     externalId: string;
     displayName: string;
     scoreBand: 'LOW' | 'MEDIUM' | 'HIGH';
+    eventId: string;
+    personObservationIndex: number;
+    sha256: string;
   }[] = await manager.query(
     `
-    SELECT j.episode_id AS "episodeId",j.purpose,w.id AS "workerId",w.external_id AS "externalId",w.display_name AS "displayName",j.score_band AS "scoreBand"
+    SELECT j.episode_id AS "episodeId",j.purpose,w.id AS "workerId",w.external_id AS "externalId",w.display_name AS "displayName",j.score_band AS "scoreBand",j.source_event_id AS "eventId",j.person_observation_index AS "personObservationIndex",j.frame_sha256 AS "sha256"
     FROM ${t.job} j JOIN ${t.profileTable} p ON p.id=j.profile_id AND p.safety_revision=j.profile_revision
       AND p.model_version=j.model_version AND p.status='ACTIVE' AND p.revoked_at IS NULL AND p.deleted_at IS NULL
     JOIN ${t.workerTable} w ON w.id=p.worker_id AND w.id=j.worker_id AND w.site_id=j.site_id AND w.is_active=true
@@ -187,6 +202,13 @@ export async function readCachedSafetyFace(
     [siteId, [...episodeIds]],
   );
   for (const row of rows) {
+    if (row.purpose === 'SAFETY_MF05' && row.scoreBand === 'HIGH') {
+      sources.set(row.episodeId, {
+        eventId: row.eventId,
+        personObservationIndex: row.personObservationIndex,
+        sha256: row.sha256,
+      });
+    }
     const values = result.get(row.episodeId) ?? [];
     values.push({
       state: 'SUGGESTED',
@@ -206,8 +228,11 @@ export async function readCachedSafetyFace(
   }
   // Conflicting per-purpose matches never label a single tracked person as two Workers.
   for (const [id, values] of result)
-    if (new Set(values.map((v) => v.worker.id)).size > 1) result.delete(id);
-  return result;
+    if (new Set(values.map((v) => v.worker.id)).size > 1) {
+      result.delete(id);
+      sources.delete(id);
+    }
+  return { suggestions: result, sources };
 }
 /** Batch display metadata only; the inbox has already authorized recipients in this Site. */
 export async function readConfirmedSafetyIdentities(

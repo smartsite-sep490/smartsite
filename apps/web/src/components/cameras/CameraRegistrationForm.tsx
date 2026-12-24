@@ -22,6 +22,7 @@ export interface CameraRegistrationFormProps {
   siteId: string | null;
   siteName: string;
   canManageCamera: boolean;
+  catalogUnavailable?: boolean;
   client?: SmartSiteManagementClient;
   onCreated?: (camera: CameraResponse) => void;
   onUnauthorized?: () => void;
@@ -214,6 +215,7 @@ function ScopedCameraRegistrationForm(
     }
   }, [confirmDiscard]);
 
+  const pendingSelection = useRef<CameraResponse | null>(null);
   const create = useMutation({
     mutationKey: ['camera-registration', props.scopeKey],
     retry: false,
@@ -234,7 +236,8 @@ function ScopedCameraRegistrationForm(
         kind: 'success',
         key: 'ppe.admin.registrationSuccess',
       });
-      props.onCreated?.(camera);
+      if (props.catalogUnavailable) pendingSelection.current = camera;
+      else props.onCreated?.(camera);
     },
     onError: (error) => {
       if (!active.current) return;
@@ -254,13 +257,29 @@ function ScopedCameraRegistrationForm(
       }
     },
   });
+  // A catalog refetch can fail while the POST succeeds. Hand off the saved
+  // camera once, when the current workspace can select it again.
+  const { onCreated, catalogUnavailable, canManageCamera } = props;
+  useLayoutEffect(() => {
+    if (!pendingSelection.current || catalogUnavailable || !canManageCamera) return;
+    const saved = pendingSelection.current;
+    pendingSelection.current = null;
+    onCreated?.(saved);
+  }, [catalogUnavailable, canManageCamera, onCreated]);
   useLayoutEffect(() => {
     onDraftStateChange?.({ dirty, saving: create.isPending });
   }, [dirty, create.isPending, onDraftStateChange]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!active.current || submitting.current || blocked || !props.canManageCamera) return;
+    if (
+      !active.current ||
+      submitting.current ||
+      blocked ||
+      props.catalogUnavailable ||
+      !props.canManageCamera
+    )
+      return;
     const trimmedExternalId = draft.externalId.trim();
     const input = { ...draft, code: draft.code.trim(), name: draft.name.trim() };
     const invalid = validate(input);
@@ -312,18 +331,18 @@ function ScopedCameraRegistrationForm(
           handleKeepEditing();
         }
       }}
-      className="min-w-0 space-y-4"
+      className="min-w-0 space-y-3"
     >
       <div
         data-testid="camera-registration-source-guidance"
-        className="min-w-0 space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-sm leading-relaxed text-slate-600 break-words"
+        className="min-w-0 space-y-1 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 text-xs sm:text-sm leading-snug text-slate-600 break-words"
       >
         <p className="min-w-0 break-words [overflow-wrap:anywhere]">
           {t('cameraSetup.register.introPrefix')}{' '}
           <strong className="font-semibold text-slate-950 break-words">{props.siteName}</strong>.{' '}
           {t('cameraSetup.register.introSuffix')}
         </p>
-        <p className="min-w-0 break-words [overflow-wrap:anywhere] text-sm text-slate-600">
+        <p className="min-w-0 break-words [overflow-wrap:anywhere] text-xs text-slate-600">
           {t('cameraSetup.register.nextStepGuide')}
         </p>
       </div>
@@ -380,7 +399,7 @@ function ScopedCameraRegistrationForm(
           }}
         />
       )}
-      <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-200 pt-3.5">
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-3">
         {(props.onCancel || props.onCancelRequest) && (
           <button
             ref={cancelButtonRef}
@@ -388,15 +407,15 @@ function ScopedCameraRegistrationForm(
             type="button"
             disabled={create.isPending}
             onClick={cancel}
-            className={CAMERA_BUTTON_STYLES.secondary}
+            className={`${CAMERA_BUTTON_STYLES.secondary} min-h-11 sm:min-h-10`}
           >
             {t('zoneSetup.action.cancel')}
           </button>
         )}
         <button
           type="submit"
-          disabled={create.isPending || blocked}
-          className={CAMERA_BUTTON_STYLES.primary}
+          disabled={create.isPending || blocked || props.catalogUnavailable}
+          className={`${CAMERA_BUTTON_STYLES.primary} min-h-11 sm:min-h-10`}
         >
           {create.isPending ? t('cameraSetup.register.submitting') : t('ppe.admin.registerCamera')}
         </button>

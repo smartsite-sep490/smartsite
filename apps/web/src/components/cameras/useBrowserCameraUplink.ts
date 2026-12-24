@@ -89,6 +89,7 @@ export interface BrowserCameraUplinkController {
   framesUploaded: number;
   framesDropped: number;
   lastAcceptedAt: string | null;
+  uplinkStalled?: boolean;
   intervalMs: number;
   start: () => Promise<void>;
   stop: (reason?: BrowserCameraUplinkStopReason, keepalive?: boolean) => Promise<void>;
@@ -99,6 +100,7 @@ const defaultFrameEncoder: BrowserCameraFrameEncoder = (video, limits) =>
   encodeVideoFrameToJpeg(video, limits);
 
 const CONTINUOUS_UPGRADE_INITIAL_DELAY_MS = 5_000;
+const MONITOR_ACK_TIMEOUT_MS = 10_000;
 const CONTINUOUS_UPGRADE_MAX_DELAY_MS = 30_000;
 const CONTINUOUS_UPGRADE_MAX_BACKOFF_EXPONENT = 3;
 const CONTINUOUS_BOOTSTRAP_PROBE_DELAY_MS = 5_000;
@@ -243,6 +245,17 @@ export function useBrowserCameraUplink({
   const [framesDropped, setFramesDropped] = useState(0);
   const [lastAcceptedAt, setLastAcceptedAt] = useState<string | null>(null);
   const [intervalMs, setIntervalMs] = useState(BROWSER_CAMERA_UPLINK_DEFAULT_INTERVAL_MS);
+  // Receipt progress drives monitor freshness across both transports. A camera
+  // can keep playing locally while its upload is blocked. Leave capture alive.
+  const [stalledAtSequence, setStalledAtSequence] = useState<number | null>(null);
+  useEffect(() => {
+    if (phase !== 'uploading') return;
+    const timer = window.setTimeout(
+      () => setStalledAtSequence(framesUploaded),
+      MONITOR_ACK_TIMEOUT_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [phase, framesUploaded]);
 
   useEffect(() => {
     if (!supported || !canWrite || cameraInactive) return;
@@ -792,6 +805,7 @@ export function useBrowserCameraUplink({
     setPhase('starting');
     setIssue(null);
     setFramesUploaded(0);
+    setStalledAtSequence(null);
     setFramesDropped(0);
     setLastAcceptedAt(null);
 
@@ -2166,6 +2180,7 @@ export function useBrowserCameraUplink({
     transportMode,
     videoRef,
     phase: effectivePhase,
+    uplinkStalled: effectivePhase === 'uploading' && stalledAtSequence === framesUploaded,
     issue: effectiveIssue,
     devices,
     selectedDeviceId,

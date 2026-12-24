@@ -19,6 +19,165 @@ const result = (token: string): LoginResponse => ({
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Web session ownership', () => {
+  it('leaves room for a full refresh cooldown and warms both cameras before expiry', async () => {
+    vi.useFakeTimers();
+    try {
+      const expires = Date.now() + 180_000;
+      const refresh = vi
+        .fn()
+        .mockRejectedValueOnce(new ApiError('http', 'busy', 429))
+        .mockResolvedValue(result('new'));
+      const session = new WebSession('https://api.example.test', { refresh } as never);
+      session.accept({ ...result('old'), accessTokenExpiresAt: new Date(expires).toISOString() });
+      const first = vi.fn();
+      const second = vi.fn();
+      const closeFirst = session.watchViewer('old', first);
+      const closeSecond = session.watchViewer('old', second);
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(refresh).toHaveBeenCalledOnce();
+      expect(first).not.toHaveBeenCalled();
+      expect(second).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(refresh).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(29_001);
+      expect(session.getSnapshot().token).toBe('new');
+      expect(refresh).toHaveBeenCalledTimes(2);
+      expect(first).toHaveBeenCalledOnce();
+      expect(second).toHaveBeenCalledOnce();
+      closeFirst();
+      closeSecond();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it.each([
+    [5, false, 2],
+    [5, true, 1],
+    [60, false, 1],
+  ] as const)('respects viewer backoff %is with closed=%s', async (seconds, closed, calls) => {
+    vi.useFakeTimers();
+    try {
+      const refresh = vi
+        .fn()
+        .mockRejectedValueOnce(new ApiError('http', 'limited', 429, undefined, seconds))
+        .mockResolvedValue(result('new'));
+      const manager = new WebSession('https://api.example.test', { refresh } as never);
+      manager.accept({
+        ...result('old'),
+        accessTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const warm = vi.fn();
+      const stop = manager.watchViewer('old', warm);
+      await vi.advanceTimersByTimeAsync(30_001);
+      if (closed) stop();
+      await vi.advanceTimersByTimeAsync(seconds * 1000 - 2);
+      expect(refresh).toHaveBeenCalledOnce();
+      expect(manager.getSnapshot().token).toBe('old');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(refresh).toHaveBeenCalledTimes(calls);
+      expect(warm).toHaveBeenCalledTimes(calls - 1);
+      expect(manager.getSnapshot().token).toBe(calls === 2 ? 'new' : 'old');
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('warms a live viewer before publishing a scheduled same-user rotation only', async () => {
+    vi.useFakeTimers();
+    try {
+      const old = {
+        ...result('old'),
+        accessTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      const refresh = vi.fn().mockResolvedValueOnce(result('new'));
+      const manager = new WebSession('https://api.example.test', { refresh } as never);
+      manager.accept(old);
+      const warm = vi.fn(async (next: string) => {
+        expect(manager.getSnapshot().token).toBe('old');
+        expect(next).toBe('new');
+      });
+      const stop = manager.watchViewer('old', warm);
+      await vi.advanceTimersByTimeAsync(55_000);
+      expect(warm).toHaveBeenCalledOnce();
+      expect(manager.getSnapshot().token).toBe('new');
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('skips viewer preparation if a refresh changes roles or the viewer has closed', async () => {
+    vi.useFakeTimers();
+    try {
+      const old = {
+        ...result('old'),
+        accessTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      const refresh = vi
+        .fn()
+        .mockResolvedValue({ ...result('new'), user: { ...old.user, roleAssignments: [] } });
+      const manager = new WebSession('https://api.example.test', { refresh } as never);
+      manager.accept(old);
+      const warm = vi.fn();
+      manager.watchViewer('old', warm)();
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(refresh).not.toHaveBeenCalled();
+      manager.watchViewer('old', warm);
+      await vi.advanceTimersByTimeAsync(24_000);
+      expect(warm).not.toHaveBeenCalled();
+      expect(manager.getSnapshot().token).toBe('new');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it.each([
+    { expiresIn: 60000, delay: 650, handover: 650 },
+    { expiresIn: 1600, delay: 1500, handover: 700 },
+  ])(
+    'waits for a slow viewer within the old credential lifetime ($expiresIn ms)',
+    async ({ expiresIn, delay, handover }) => {
+      vi.useFakeTimers();
+      try {
+        const manager = new WebSession('https://api.example.test', {
+          refresh: async () => result('new'),
+        } as never);
+        manager.accept({
+          ...result('old'),
+          accessTokenExpiresAt: new Date(Date.now() + expiresIn).toISOString(),
+        });
+        const stop = manager.watchViewer(
+          'old',
+          () => new Promise<void>((resolve) => setTimeout(resolve, delay)),
+        );
+        await vi.advanceTimersByTimeAsync(expiresIn / 2 + handover - 1);
+        expect(manager.getSnapshot().token).toBe('old');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(manager.getSnapshot().token).toBe('new');
+        stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+  it('does not wait on a stalled camera beyond the handover budget', async () => {
+    vi.useFakeTimers();
+    try {
+      const manager = new WebSession('https://api.example.test', {
+        refresh: async () => result('new'),
+      } as never);
+      manager.accept({
+        ...result('old'),
+        accessTokenExpiresAt: new Date(Date.now() + 60000).toISOString(),
+      });
+      const stop = manager.watchViewer('old', () => new Promise<void>(() => {}));
+      await vi.advanceTimersByTimeAsync(30999);
+      expect(manager.getSnapshot().token).toBe('old');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(manager.getSnapshot().token).toBe('new');
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('invalidates previous adapters when an explicit access token replaces the session', () => {
     const manager = new WebSession('https://api.example.test', {} as never);
     manager.accept(result('old'));

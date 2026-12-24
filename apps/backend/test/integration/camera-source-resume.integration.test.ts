@@ -58,6 +58,7 @@ test('source resume coordinates an accepted configuration without replacing sour
     async function setup(
       mode:
         | 'success'
+        | 'capture'
         | 'unsupported'
         | 'revoked'
         | 'changed'
@@ -74,6 +75,7 @@ test('source resume coordinates an accepted configuration without replacing sour
       knownRunning = false,
       wireVersion: '2.0.0' | '2.1.0' = '2.0.0',
       physicalRecovery = false,
+      running = false,
     ) {
       const f = await seedTrackedFrameFixture(
         db,
@@ -98,6 +100,7 @@ test('source resume coordinates an accepted configuration without replacing sour
         SMARTSITE_AI_SERVICE_TOKEN: 'synthetic-service-token',
         SMARTSITE_AI_SOURCE_APPLY_ENABLED: true,
         SMARTSITE_AI_PHYSICAL_RECOVERY_ENABLED: physicalRecovery,
+        SMARTSITE_AI_PHYSICAL_RECOVERY_BACKGROUND: physicalRecovery,
         AI_TRACKED_FRAME_RUNTIME_ENABLED: physicalRecovery,
         AI_CONFIGURATION_CAMERA_IDS: allowCamera ? [f.cameraId] : [],
         SMARTSITE_AI_SOURCE_HOSTS: JSON.stringify([
@@ -156,7 +159,9 @@ test('source resume coordinates an accepted configuration without replacing sour
             browserCameraSupported: false,
             applySupported: true,
             configurationResumeSupported: mode !== 'unsupported',
-            ...(physicalRecovery ? { runtimeStatusSupported: true } : {}),
+            ...(physicalRecovery
+              ? { runtimeStatusSupported: true, captureResumeSupported: true }
+              : {}),
             sourceRevision: 4,
           });
         const body = JSON.parse(String(init?.body));
@@ -168,10 +173,10 @@ test('source resume coordinates an accepted configuration without replacing sour
             schemaVersion: '1.0.0',
             sourceRevision: 4,
             generationBinding: activeBinding,
-            state: 'EXITED',
+            state: running ? 'RUNNING' : 'EXITED',
             admissionConfigured: true,
-            resourcesReady: true,
-            resourceReason: 'READY',
+            resourcesReady: !running,
+            resourceReason: running ? 'NOT_CHECKED' : 'READY',
           });
         }
         if (path.endsWith('/resume-status')) {
@@ -204,16 +209,23 @@ test('source resume coordinates an accepted configuration without replacing sour
           return Response.json(completed.get(body.commandId));
         }
         if (path.endsWith('/prepare-resume')) {
-          if (physicalRecovery) assert.equal(body.expectedRuntimeState, 'EXITED');
+          if (physicalRecovery)
+            assert.equal(body.expectedRuntimeState, running ? 'RUNNING' : 'EXITED');
+          if (running) assert.equal(body.purpose, 'LEASE_RENEWAL');
           if (mode === 'guardStopped')
             return Response.json({ code: 'SOURCE_RUNTIME_CHANGED' }, { status: 409 });
           assert.deepEqual(body.generationBinding, activeBinding);
           preparedBinding = { ...activeBinding };
-          assert.deepEqual(body.configuration, {
-            configurationVersion: f.context.configurationVersion,
-            viewRevision: 1,
-            bundleSha256: f.context.bundleSha256,
-          });
+          assert.deepEqual(
+            body.configuration,
+            mode === 'capture'
+              ? { mode: 'CAPTURE_ONLY' }
+              : {
+                  configurationVersion: f.context.configurationVersion,
+                  viewRevision: 1,
+                  bundleSha256: f.context.bundleSha256,
+                },
+          );
           if (mode === 'revoked') permitted = false;
           if (mode === 'changed')
             await db.query('UPDATE camera SET configuration_version=$2 WHERE id=$1', [
@@ -270,6 +282,121 @@ test('source resume coordinates an accepted configuration without replacing sour
         service: new CameraSourceService(config, auth, cameras, fetcher, db),
       };
     }
+    await t.test('rotate only expiring active physical leases, even without a viewer', async () => {
+      for (const mode of ['success', 'capture'] as const) {
+        const f = await setup(
+          mode,
+          {
+            hostId: 'edge',
+            sourceKind: 'LIVE',
+            sourceRevision: 4,
+            probeReceiptId: randomUUID(),
+            activationCommandId: randomUUID(),
+          },
+          false,
+          false,
+          240000,
+          false,
+          '2.1.0',
+          true,
+          true,
+        );
+        if (mode === 'capture')
+          await db.query(
+            'UPDATE camera_view_revision SET is_current=false,retired_at=clock_timestamp() WHERE camera_id=$1',
+            [f.cameraId],
+          );
+        const renew = () => f.service.renewPhysicalLease(f.siteId, f.cameraId, () => true);
+        const target = (await f.service.backgroundRecoveryTargetsWithOrigin()).find(
+          (row) => row.cameraId === f.cameraId,
+        );
+        assert.equal(target?.renewalDue, true);
+        assert.equal(await f.service.renewPhysicalLease(f.siteId, f.cameraId, () => false), false);
+        assert.equal(
+          await f.service.renewPhysicalLease(randomUUID(), f.cameraId, () => true),
+          false,
+        );
+        let checks = 0;
+        await assert.rejects(
+          f.service.renewPhysicalLease(f.siteId, f.cameraId, () => ++checks < 3),
+        );
+        assert.ok(!f.calls.includes('prepare-resume'));
+        const seen = new Set([f.generation.workerGenerationId]);
+        for (let cycle = 1; cycle <= 3; cycle++) {
+          // In this isolated schema only, shorten two leases at issuance. Issued
+          // credentials remain immutable, and the final lease uses the real TTL.
+          if (cycle === 1) {
+            await db.query(`
+              CREATE OR REPLACE FUNCTION short_test_lease() RETURNS trigger LANGUAGE plpgsql AS $$
+              BEGIN
+                NEW.expires_at := NEW.issued_at + interval '4 minutes';
+                RETURN NEW;
+              END $$;
+              CREATE TRIGGER short_test_lease BEFORE INSERT ON camera_worker_generation
+              FOR EACH ROW EXECUTE FUNCTION short_test_lease();
+            `);
+          }
+          if (cycle === 3)
+            await db.query('DROP TRIGGER short_test_lease ON camera_worker_generation');
+          assert.equal(await renew(), true);
+          const rows = await db.query(
+            "SELECT id,expires_at>clock_timestamp()+interval '11 hours' AS fresh FROM camera_worker_generation WHERE camera_id=$1 AND is_current",
+            [f.cameraId],
+          );
+          assert.equal(rows.length, 1);
+          assert.equal(rows[0].fresh, cycle === 3);
+          if (cycle === 3) assert.equal(await renew(), false);
+          seen.add(rows[0].id);
+          assert.equal(seen.size, cycle + 1);
+          assert.equal(f.calls.filter((v) => v === 'commit-resume').length, cycle);
+        }
+        await db.query("UPDATE camera SET status='INACTIVE' WHERE id=$1", [f.cameraId]);
+      }
+    });
+    await t.test(
+      'background recovery rotates the capture owner without a current view or policy',
+      async () => {
+        const assignment: PhysicalSourceAssignment = {
+          hostId: 'edge',
+          sourceKind: 'LIVE',
+          sourceRevision: 4,
+          probeReceiptId: randomUUID(),
+          activationCommandId: randomUUID(),
+        };
+        const f = await setup('capture', assignment, false, false, 120000, false, '2.1.0', true);
+        await db.query(
+          'UPDATE camera_view_revision SET is_current=false, retired_at=clock_timestamp() WHERE camera_id=$1',
+          [f.cameraId],
+        );
+        assert.deepEqual(await f.service.backgroundRecoveryTargets(), [
+          { siteId: f.siteId, cameraId: f.cameraId },
+        ]);
+        const candidate = await f.service.physicalRuntimeCandidate(f.siteId, f.cameraId);
+        assert.equal(candidate?.viewRevision, null);
+        const source = {
+          cameraId: f.cameraId,
+          generationId: f.generation.workerGenerationId,
+          streamSessionId: f.generation.streamSessionId,
+        };
+        await assert.rejects(f.service.resumeAfterRuntimeExit(source, async () => false));
+        assert.ok(!f.calls.includes('prepare-resume'));
+        const resumed = await f.service.resumeAfterRuntimeExit(source, async () => {
+          // A concurrent sweep cannot issue a second generation under the same camera lock.
+          await assert.rejects(
+            f.service.resumeAfterRuntimeExit(source, async () => true),
+            (error: unknown) => error instanceof PublicHttpException && error.getStatus() === 409,
+          );
+          return true;
+        });
+        assert.ok('mode' in resumed && resumed.mode === 'CAPTURE_ONLY');
+        assert.ok(!('bundleSha256' in resumed));
+        assert.notEqual(resumed.currentGenerationId, source.generationId);
+        assert.equal(resumed.sourceRevision, 4);
+        assert.equal(f.calls.filter((v) => v === 'commit-resume').length, 1);
+        await assert.rejects(f.service.resumeAfterRuntimeExit(source, async () => true));
+        await db.query("UPDATE camera SET status='INACTIVE' WHERE id=$1", [f.cameraId]);
+      },
+    );
     await t.test(
       'request-driven owned-exit recovery uses exact status pins and guarded fresh generation',
       async () => {
@@ -281,6 +408,9 @@ test('source resume coordinates an accepted configuration without replacing sour
           activationCommandId: randomUUID(),
         };
         const f = await setup('success', assignment, false, false, 120000, false, '2.1.0', true);
+        assert.deepEqual(await f.service.backgroundRecoveryTargets(), [
+          { siteId: f.siteId, cameraId: f.cameraId },
+        ]);
         const candidate = await f.service.physicalRuntimeCandidate(f.siteId, f.cameraId);
         assert.equal(candidate?.status.state, 'EXITED');
         assert.equal(candidate?.status.resourcesReady, true);
@@ -310,6 +440,7 @@ test('source resume coordinates an accepted configuration without replacing sour
           [resumed.currentGenerationId],
         );
         await db.query("UPDATE camera SET status='INACTIVE' WHERE id=$1", [f.cameraId]);
+        assert.deepEqual(await f.service.backgroundRecoveryTargets(), []);
         assert.equal(await f.service.physicalRuntimeCandidate(f.siteId, f.cameraId), null);
       },
     );

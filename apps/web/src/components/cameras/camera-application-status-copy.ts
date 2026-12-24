@@ -1,6 +1,11 @@
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 
 const en = {
+  'cameraSetup.appStatus.nextActionsLabel': 'Next actions',
+  'cameraSetup.appStatus.reviewRegions': 'Review camera view',
+  'cameraSetup.appStatus.openRegions': 'Open observation regions',
+  'cameraSetup.appStatus.reviewSource': 'Check camera connection',
+  'cameraSetup.appStatus.reviewPpe': 'Review PPE policy',
   'cameraSetup.revisionLabel': 'Saved config version',
   'cameraSetup.savedConfigVersionStatus':
     'Saved config version v{{version}}; worker application status unavailable.',
@@ -30,9 +35,9 @@ const en = {
   'cameraSetup.appStatus.reasonLine': 'Reason: {{reason}}',
   'cameraSetup.appStatus.reason.CAMERA_INACTIVE': 'Camera is disabled in configuration.',
   'cameraSetup.appStatus.reason.NO_WORKER_GENERATION':
-    'No active AI session is connected for this camera.',
+    'Video source or AI session is temporarily unavailable for this camera.',
   'cameraSetup.appStatus.reason.WORKER_GENERATION_STALE':
-    'Previous AI session expired or was replaced.',
+    'Previous camera session expired or restarted; AI confirmation has not refreshed yet.',
   'cameraSetup.appStatus.reason.VIEW_UNAVAILABLE': 'Current reference view is unavailable.',
   'cameraSetup.appStatus.reason.CONFIGURATION_NOT_ISSUED':
     'Configuration package is not ready to send to AI yet.',
@@ -47,13 +52,13 @@ const en = {
   'cameraSetup.appStatus.action.CAMERA_INACTIVE':
     'Next step: enable this camera in configuration before AI can apply it.',
   'cameraSetup.appStatus.action.NO_WORKER_GENERATION':
-    'Next step: verify the AI device is connected and running for this camera source, then refresh status.',
+    'Next step: check or reconnect the video source in Connect camera, then refresh status — keep this saved camera record. Live video availability is separate from applied AI rules.',
   'cameraSetup.appStatus.action.WORKER_GENERATION_STALE':
-    'Next step: check AI device status or restart the camera session, then refresh status.',
+    'Next step: check the connection in Connect camera and refresh status — keep this saved camera record. Live video recovery is separate from applied AI rules before Zone or PPE settings are confirmed.',
   'cameraSetup.appStatus.action.VIEW_UNAVAILABLE':
-    'Next step: check camera capture availability and load a fresh configuration image in Regions.',
+    'Next step: if the video source is temporarily unavailable, check the connection in Connect camera first (keep this saved camera record), then load a fresh configuration image in Regions. Live video is separate from applied AI rules.',
   'cameraSetup.appStatus.action.CONFIGURATION_NOT_ISSUED':
-    'Next step: complete active region and PPE configuration, then refresh status.',
+    'Next step: configure Monitoring areas or PPE policy independently whenever you want applied AI rules, then refresh status — live video does not require completing Zone or PPE first.',
   'cameraSetup.appStatus.action.NO_APPLICATION_RECEIPT':
     'Next step: wait a moment and click Refresh status to confirm AI has received the settings.',
   'cameraSetup.appStatus.action.RECEIPT_CONTEXT_STALE':
@@ -69,6 +74,11 @@ const en = {
 };
 
 const vi: Record<keyof typeof en, string> = {
+  'cameraSetup.appStatus.nextActionsLabel': 'Thao tác tiếp theo',
+  'cameraSetup.appStatus.reviewRegions': 'Kiểm tra góc nhìn và vùng',
+  'cameraSetup.appStatus.openRegions': 'Mở vùng quan sát',
+  'cameraSetup.appStatus.reviewSource': 'Kiểm tra kết nối camera',
+  'cameraSetup.appStatus.reviewPpe': 'Kiểm tra chính sách PPE',
   'cameraSetup.revisionLabel': 'Phiên bản cấu hình đã lưu',
   'cameraSetup.savedConfigVersionStatus':
     'Phiên bản cấu hình đã lưu v{{version}}; chưa có trạng thái áp dụng từ máy xử lý camera.',
@@ -101,9 +111,9 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSetup.appStatus.reasonLine': 'Lý do: {{reason}}',
   'cameraSetup.appStatus.reason.CAMERA_INACTIVE': 'Camera đang tắt trong cấu hình.',
   'cameraSetup.appStatus.reason.NO_WORKER_GENERATION':
-    'Chưa có phiên xử lý đang hoạt động cho camera này.',
+    'Nguồn hình hoặc phiên xử lý AI của camera này đang tạm thời không khả dụng.',
   'cameraSetup.appStatus.reason.WORKER_GENERATION_STALE':
-    'Phiên xử lý trước đó đã hết hạn hoặc bị thay thế.',
+    'Phiên camera trước đó đã hết hạn hoặc khởi động lại; xác nhận AI chưa được làm mới.',
   'cameraSetup.appStatus.reason.VIEW_UNAVAILABLE': 'Chưa có khung tham chiếu hiện tại.',
   'cameraSetup.appStatus.reason.CONFIGURATION_NOT_ISSUED':
     'Cấu hình chưa sẵn sàng để áp dụng cho camera này.',
@@ -119,13 +129,13 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSetup.appStatus.action.CAMERA_INACTIVE':
     'Bước tiếp theo: bật camera trong cấu hình trước khi áp dụng.',
   'cameraSetup.appStatus.action.NO_WORKER_GENERATION':
-    'Bước tiếp theo: kiểm tra kết nối nguồn hình cho camera này trên máy xử lý camera, rồi làm mới trạng thái.',
+    'Giữ nguyên hồ sơ camera. Kiểm tra kết nối rồi làm mới trạng thái. Bạn có thể xem video trước khi thiết lập AI.',
   'cameraSetup.appStatus.action.WORKER_GENERATION_STALE':
-    'Bước tiếp theo: kiểm tra kết nối máy xử lý camera hoặc khởi động lại phiên camera, sau đó làm mới trạng thái.',
+    'Giữ nguyên hồ sơ camera. Làm mới trạng thái để kiểm tra phiên mới. Bạn có thể xem video trước khi thiết lập AI.',
   'cameraSetup.appStatus.action.VIEW_UNAVAILABLE':
-    'Bước tiếp theo: kiểm tra nguồn thu hình camera và lấy ảnh cấu hình mới trong mục Vùng quan sát.',
+    'Nguồn hình tạm thời không khả dụng. Giữ nguyên hồ sơ camera và thử lấy ảnh cấu hình mới. Bạn có thể xem video trước khi thiết lập AI.',
   'cameraSetup.appStatus.action.CONFIGURATION_NOT_ISSUED':
-    'Bước tiếp theo: hoàn tất vùng quan sát đang bật và chính sách PPE, rồi làm mới trạng thái.',
+    'Bước tiếp theo: bạn có thể cấu hình riêng Vùng quan sát hoặc Chính sách PPE khi cần áp dụng quy tắc AI, rồi làm mới trạng thái — video trực tiếp không yêu cầu hoàn tất vùng hay PPE trước.',
   'cameraSetup.appStatus.action.NO_APPLICATION_RECEIPT':
     'Bước tiếp theo: chờ một chút rồi nhấn Làm mới trạng thái để kiểm tra xác nhận áp dụng.',
   'cameraSetup.appStatus.action.RECEIPT_CONTEXT_STALE':

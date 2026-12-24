@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
+  "releaseCommit": "28a63e63451a62c0f9b3c0403a12ad373de94993",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -83,7 +83,7 @@
     },
     {
       "path": "apps/backend/src/config/environment.ts",
-      "sha256": "8b3f3780af1650bfbd15891d8c80e4cd045c5edb6f087da34b6316b128fe8b53"
+      "sha256": "4868a8f0b0ea58505bed7353396258f0fe26e2caa87bf4499a205baa5103c586"
     },
     {
       "path": "apps/backend/src/config/mf06-worker-environment.ts",
@@ -503,7 +503,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-assigned-preview-source.ts",
-      "sha256": "d22d65540ede215c2f1021369464d91173843bcaeb219b3a0eacc107edc75bd7"
+      "sha256": "18d35f06bdb2ecca70030577fe3b17dee979eeacdc29bb785fd691e24e1128c5"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-browser-continuous-ingest.service.ts",
@@ -570,6 +570,10 @@
       "sha256": "f7878dd5cf927a559b2558f5d5ac8aaf069ff6e0a1a5486fdf61e147a6f089e3"
     },
     {
+      "path": "apps/backend/src/modules/cameras/camera-live-feeds.ts",
+      "sha256": "865019b3abcf19dd0d8c873362f41853aac33732bbf9fd010d45cef84e26b8a4"
+    },
+    {
       "path": "apps/backend/src/modules/cameras/camera-monitoring-access.ts",
       "sha256": "36915c7f87368985ec22f6b8ce118df6a7fd6dc746d50e5a5ce2ab75ec6ea6a3"
     },
@@ -607,7 +611,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview-websocket.gateway.ts",
-      "sha256": "84de3e4e5766cce75c0e5e7bfacb751ba9d45cb1d010942804ef23cd4334ed4b"
+      "sha256": "f99d7c152c518ff11fd3ea61cd416ba7a6d8ebba4085ba8210efe13149899667"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview.controller.ts",
@@ -615,7 +619,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
-      "sha256": "a8d432d69478cd70daaffdbcd50ded080d587691c35f8d909386882e0c1ba56e"
+      "sha256": "4017d7f76198cfdd63cc502547638daaecac3c5701028cbf50d2c73a6b2a103a"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-region-revisions.ts",
@@ -631,7 +635,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-source-contract.ts",
-      "sha256": "28ea0f4759e15d24cfdea2365a3dde4be107b183b30681be45c024c29a97aea4"
+      "sha256": "67b6467e11eb9e2467aeba836d9d3b5a162aae02fc620e4f269d5f124aec72c3"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-source-ownership.ts",
@@ -647,15 +651,15 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-source.service.ts",
-      "sha256": "31171e55cecc6a9db11b02296cd41154dea5ae15316cdbf82b20d0ab45bd8b90"
+      "sha256": "fd0c477906eee79cac14e80b9dac6db762950c52fa584da9ec5e0279f6059ebe"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
-      "sha256": "24a8ef6274275ad3cca78ead1e4a42209b82b4c9e43d8002be192ad53aea8386"
+      "sha256": "376e8e58bbe63e10c43282a9079c61baf4f1c604e3dac1b62ea497ee86a5aecb"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-worker-generations.ts",
-      "sha256": "f3eb16281bb377f873668db715f717fcd828c315d5ed6300ff37e97c9215d3e0"
+      "sha256": "35b9429b5ce1ecf1da3e4b534a6f2cc2f8fb1d8b427a4f2862672e094e87b694"
     },
     {
       "path": "apps/backend/src/modules/cameras/cameras.controller.ts",
@@ -663,7 +667,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/cameras.module.ts",
-      "sha256": "622170caa441e92c12504d35ad9b0b614ddc84f130c15913e687547ee841671a"
+      "sha256": "6273dbb0a14137a2d671d22e47bd7a32694d0b6a038c873d8c24578a99aa6144"
     },
     {
       "path": "apps/backend/src/modules/gates/gate-registry.ts",
@@ -687,7 +691,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-inbox.service.ts",
-      "sha256": "c58fb89db891ad39b96ee88c932b1a8e7be8d68693993d4447d4f25cf7a2c44c"
+      "sha256": "063f376483a79392f6928cc83c9d2612823cfaf0581273a136da5633ce9f39d3"
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-projection.service.ts",
@@ -695,7 +699,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/tracked-episode-frame-query.ts",
-      "sha256": "69c7ef0855c10b9187bca589c5f91314e80c5ed61d6aa500023a2d53034feec2"
+      "sha256": "967a852da4cfcec0caff5125eb6aa637b203a57518824a00b48eca4a4bf7df9b"
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/tracked-ppe-episode-projection.ts",
@@ -711,7 +715,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-assessment-worker-runtime.service.ts",
-      "sha256": "20b5b4839bcd3d574cab912b96e26ffbd0f7182ed98b7f45dba69638e1700c9e"
+      "sha256": "f3af47c3b02989f92bd0d8e840667caf4505342ea5fd61f5f8fbac67be48b671"
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-assessment-worker.service.ts",
@@ -743,7 +747,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-face-preparation.ts",
-      "sha256": "0a205b53098c6cf595ef91ae1dfbe3ad1e344b5714dcace4b9fe8f4c1b017a40"
+      "sha256": "106ae2d7aa9e72c9e259b600495871e123bed0a43271e9f68654807e8d90ec49"
     },
     {
       "path": "apps/backend/src/modules/safety/assessments/mf06-frame-media.reader.ts",
@@ -995,7 +999,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/identity/face-enrollment.service.ts",
-      "sha256": "c1902ac074acda5c6534224db078f125b471ccb70990f3c43d2b6af6e0174571"
+      "sha256": "05cdbc9c387d8aa0c774157b27a259c1d0868d81a527d540097a7abc8fa426a9"
     },
     {
       "path": "apps/backend/src/modules/workforce/management/safety-work-context.service.ts",
@@ -1011,7 +1015,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/safety-face-query-scope.ts",
-      "sha256": "ca7af4581dcadba53dffcb9b7858f5c76dd9c008dd7e2eff73c5025334bb0ee9"
+      "sha256": "49e1731cfcebed03effccf276b2fd42ca2176adada543277f3d3cca3ed04a86e"
     },
     {
       "path": "apps/backend/src/modules/workforce/scheduling/dto/schedule-assignment.dto.ts",
@@ -1227,11 +1231,11 @@
     },
     {
       "path": "contracts/dist/camera-preview-websocket.js",
-      "sha256": "38b49c1ce11142515c7ac786c1a4fb4c3c327cb96409fad4d9f5618b0fdabc76"
+      "sha256": "60209ffd2d3a0d2525af3d8ce713f1c7b70da208c0cf10f51b8354d648f8a1b2"
     },
     {
       "path": "contracts/dist/camera-preview.js",
-      "sha256": "c72d52fa3d56d41f0deddf10c3a8cbeb5fa654a3e573f58ca3a7c6e333ec3373"
+      "sha256": "17e93a02e4f65b0d702d522364c0464ad2fb71b08ecf383bcb5b8145bc4eec08"
     },
     {
       "path": "contracts/dist/camera-region-geometry-confirmation.js",
@@ -1295,7 +1299,7 @@
     },
     {
       "path": "contracts/dist/safety-episode-api.js",
-      "sha256": "2c59b62674e43e5ac1720d0b11d0d74feaa0b5f5ee413513b8248a5232608add"
+      "sha256": "a8ff95fed1d350773776c111da7f54fff2d7fbe169088884cf63a7c1e9da0b92"
     },
     {
       "path": "contracts/dist/safety-episode-subject.js",
@@ -1539,11 +1543,11 @@
     },
     {
       "path": "contracts/src/camera-preview-websocket.ts",
-      "sha256": "b6b1241462d3a0d5bf424a352536fd0fafd0bc4e12c37e4fd2eb726188b82051"
+      "sha256": "33729af7f2c8c4b51f3335f9c6aab9e2b1426f43d1e579f4532aac6dff9f7b95"
     },
     {
       "path": "contracts/src/camera-preview.ts",
-      "sha256": "e0bb95a6e61dec810115b3450cb5202f268b09cb1f7f4f635797f690f3ead2c0"
+      "sha256": "3e8b761d602b4ba6e3ad762df8a453e0901bb56d5f6d725604619a337a82df7c"
     },
     {
       "path": "contracts/src/camera-region-geometry-confirmation.ts",
@@ -1607,7 +1611,7 @@
     },
     {
       "path": "contracts/src/safety-episode-api.ts",
-      "sha256": "a66990744b8e8898b0e71392bd65247dcf86e70b82b07f8c4804bdcc12d91f0b"
+      "sha256": "c6f35ece382023b986f7c2b2b5b6196b38dfbd87526bd980e8b81d2851f8b9b9"
     },
     {
       "path": "contracts/src/safety-episode-subject.ts",
@@ -1711,7 +1715,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/identity/safety-face-job-store.ts",
-      "sha256": "43a938e01da266869a1c2a5c4a74da7de35e10b65d92882ac6b5bcdce773f9f0"
+      "sha256": "567f9c1d91a7deae1a7b6766222176bb0d9b42011da7ac602970fbf9a457e0f9"
     },
     {
       "path": "apps/backend/src/modules/workforce/identity/safety-face-matcher.ts",
@@ -1747,15 +1751,15 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-physical-recovery.service.ts",
-      "sha256": "7d875f3232316863576e7828e57bc527643ed4c8c1f2d87868bc943db96b1462"
+      "sha256": "b02b187bb4a1c4d2cc7558b6385d7ce09995462376a52c918a8acd51e01fd026"
     },
     {
       "path": "apps/backend/src/modules/cameras/physical-runtime-recovery.ts",
-      "sha256": "51d34ce83d11ab31f61ea2f139bcd898ff5118ead254a6a52accb35593917e1a"
+      "sha256": "1dbb4c3340064c476b0b7de7a892cce91c5f054735dfbc966ff843d2382c4121"
     },
     {
       "path": "contracts/src/source-runtime-status.ts",
-      "sha256": "26a8ca927a7fc01787d15467af4ea3282b4919b4209da83d7f1d2d62379ac6d6"
+      "sha256": "c3eb38fd4d8676fed4a9c6406c8946a34127d5b29f18f1985c91361656c2479c"
     },
     {
       "path": "contracts/dist/source-runtime-status.js",
@@ -1768,6 +1772,14 @@
     {
       "path": "apps/backend/src/modules/cameras/camera-region-reference-write.ts",
       "sha256": "c4ae5f6f1a220153df503598796ec15327b9a25f8801df20594cbbe93eae80d0"
+    },
+    {
+      "path": "apps/backend/src/modules/cameras/live-face-matcher.ts",
+      "sha256": "a273d35eb73f2ca238ff813061cb086aa46066f724fe3ffb6951c07b247a97ee"
+    },
+    {
+      "path": "apps/backend/src/modules/cameras/live-face-overlay.ts",
+      "sha256": "4bb6979594c0bbd0a976b3269a7cc1ad345ddf3a0298a0da1211d4c932d8aa4c"
     }
   ],
   "runtimeFiles": [
@@ -1845,7 +1857,7 @@
     },
     {
       "path": "config/environment.js",
-      "sha256": "a1603ea5476cd2048db612d023dd477cfbdee0ead46e937b9313062f9222bf4b"
+      "sha256": "31aef1ed124d66be223e08d71bb49c03726e9c3d55ad9f473396eb4000d87537"
     },
     {
       "path": "config/mf06-worker-environment.js",
@@ -2265,7 +2277,7 @@
     },
     {
       "path": "modules/cameras/camera-assigned-preview-source.js",
-      "sha256": "ca4ffcae22afbab03bdd711284f9f004a86973ab7217b56dd9f81222726373cb"
+      "sha256": "b3302bcae2c0f2e889939f60ccf5879c5eca3e44d1c357d1a18858e474f82361"
     },
     {
       "path": "modules/cameras/camera-browser-continuous-ingest.service.js",
@@ -2332,6 +2344,10 @@
       "sha256": "b33d2bf1224e884c03a5a4a1e8eb4b363baa4f035146f912b690e6abd97cb8c9"
     },
     {
+      "path": "modules/cameras/camera-live-feeds.js",
+      "sha256": "c694130e7da0ad4c2d937272c722c76a131de4d6484d8af5d5a886787287d19e"
+    },
+    {
       "path": "modules/cameras/camera-monitoring-access.js",
       "sha256": "9ebef2405396029da01934ca597168d8b80343b0143a52b52886186243b9d3e8"
     },
@@ -2369,7 +2385,7 @@
     },
     {
       "path": "modules/cameras/camera-preview-websocket.gateway.js",
-      "sha256": "afc5d37813dc4af2b76060e48bd1a1b80723315a4400aa92af0a9f225b6910bf"
+      "sha256": "7db0bc03c3ff479c0a93f174cf21a91749f3eb69864f0f9557f884c294665139"
     },
     {
       "path": "modules/cameras/camera-preview.controller.js",
@@ -2377,7 +2393,7 @@
     },
     {
       "path": "modules/cameras/camera-preview.service.js",
-      "sha256": "615969f82084c35199ddf24f1c4503b886b337cbad18754417488a1f95055871"
+      "sha256": "cd2799e272141fdb09982b2eb25be5946b9ed5c69ce9a6480517642cce84a54a"
     },
     {
       "path": "modules/cameras/camera-region-revisions.js",
@@ -2393,7 +2409,7 @@
     },
     {
       "path": "modules/cameras/camera-source-contract.js",
-      "sha256": "c7206ea0b5490e08669a27595c5c4d071c209321e6870f6dc8cd5dec4799eff4"
+      "sha256": "f9375c41f9026219bfebcba0e6aa01a48428d0d90562233a4ddc4568d39e8d9a"
     },
     {
       "path": "modules/cameras/camera-source-ownership.js",
@@ -2409,15 +2425,15 @@
     },
     {
       "path": "modules/cameras/camera-source.service.js",
-      "sha256": "3a62fc17f41c55e1513235a21897395ccf3f31149bbfe3d4a09517075266475a"
+      "sha256": "b869acf9fa4dd5e66a55cc284ca34a30a6b936f3a7ed518cf4321e9f2e4d6581"
     },
     {
       "path": "modules/cameras/camera-v2-pair-buffer.js",
-      "sha256": "c1a1def6ff8f22c77ee5b6c2cd6cedf2f6d2752e3403e64ea05af45f1878d84d"
+      "sha256": "d3eb87f5840b898af3c8832fb6e67e074b082de251ab25c5c94f422103004c7a"
     },
     {
       "path": "modules/cameras/camera-worker-generations.js",
-      "sha256": "80091afefcf3a3cadcaff14d69da5fccc50f5da79c8f65d92af6e3fd547e12cf"
+      "sha256": "2bf78f97eb90c138e78692544e1db20248b621c4357bbf3a2595a3e023b66918"
     },
     {
       "path": "modules/cameras/cameras.controller.js",
@@ -2425,7 +2441,7 @@
     },
     {
       "path": "modules/cameras/cameras.module.js",
-      "sha256": "4cb3b6cf9288d46392ee9d3061b345725c0f71e55800e2ac2fa8783eac437fd1"
+      "sha256": "120eecca4db040be19f6c1a846e03558c8a88978744ae651d23e3e23bdab2ff3"
     },
     {
       "path": "modules/gates/gate-registry.js",
@@ -2449,7 +2465,7 @@
     },
     {
       "path": "modules/safety/alerts/safety-episode-inbox.service.js",
-      "sha256": "817d505fa4a902822730faa72a31cbd54815c4e12c7e0d6ec62e01e298e64d90"
+      "sha256": "d783930809089d75ec54432557c1429bc55a772c4edfbd3e7ce97321a348ff93"
     },
     {
       "path": "modules/safety/alerts/safety-episode-projection.service.js",
@@ -2457,7 +2473,7 @@
     },
     {
       "path": "modules/safety/alerts/tracked-episode-frame-query.js",
-      "sha256": "d045f4ad3f9ed431c090caba394944c936c8a5c724de240549331527cf33658e"
+      "sha256": "31e7afa36ce36f91f440916af060a9625d3de5513a41c58a2f8ba5684e133a98"
     },
     {
       "path": "modules/safety/alerts/tracked-ppe-episode-projection.js",
@@ -2473,7 +2489,7 @@
     },
     {
       "path": "modules/safety/assessments/mf06-assessment-worker-runtime.service.js",
-      "sha256": "f4ec588e3a65993ece027284b23f16d17f6755de6815894f19fefcc0e6de7be5"
+      "sha256": "a579e95cc8c7dd23c764bff69ec1e86b17bf982916d9551eda87639e2cc3f4c0"
     },
     {
       "path": "modules/safety/assessments/mf06-assessment-worker.service.js",
@@ -2505,7 +2521,7 @@
     },
     {
       "path": "modules/safety/assessments/mf06-face-preparation.js",
-      "sha256": "3315433d0183e7a2860d3f1c18ceedaa54caccdb0ae117a0dd969c5cde333d12"
+      "sha256": "c9b3b0c7d4c05028271297ee2f0a910bd23b1b2a38c7cc0d17e2dcb8018de58f"
     },
     {
       "path": "modules/safety/assessments/mf06-frame-media.reader.js",
@@ -2757,7 +2773,7 @@
     },
     {
       "path": "modules/workforce/identity/face-enrollment.service.js",
-      "sha256": "9008bac1c538d58e73ca6c67ecbac260b4a11dffe488ff8798c7cb31c611805c"
+      "sha256": "e804cda5fed9e76064d146a07d3e952a28592234e8409fea07a4b64ae027090c"
     },
     {
       "path": "modules/workforce/management/safety-work-context.service.js",
@@ -2773,7 +2789,7 @@
     },
     {
       "path": "modules/workforce/safety-face-query-scope.js",
-      "sha256": "ebc898ed4c65442035a5abf26baf5fd896e35502f5a0e91ea15a543d1888226a"
+      "sha256": "b2e999880827d3e60b155b6826de10375ef9553b6708aabba6fea8e787acf4f5"
     },
     {
       "path": "modules/workforce/scheduling/dto/schedule-assignment.dto.js",
@@ -2949,7 +2965,7 @@
     },
     {
       "path": "modules/safety/identity/safety-face-job-store.js",
-      "sha256": "ac43150f03191a8bd6dc334b61423fbe85e6d7dba6db7725b65ba9b745dfad66"
+      "sha256": "d4b3ea06c7f99b546522f15f80da170abf6ba8b96aeb1afbba73bd408d49907c"
     },
     {
       "path": "modules/workforce/identity/safety-face-matcher.js",
@@ -2977,11 +2993,11 @@
     },
     {
       "path": "modules/cameras/camera-physical-recovery.service.js",
-      "sha256": "75ec7753ab3726054e02d0991d60214d6e70b7d88358748b1b8f9efcd8f7445e"
+      "sha256": "5990a5494c4db239622578034ea8ecd16bb37bd772ea04f6053807f5286167b7"
     },
     {
       "path": "modules/cameras/physical-runtime-recovery.js",
-      "sha256": "79f50ddbd100b6e2e04f04c43908e5f52e503bd1243f947c49933d8beb9cad0d"
+      "sha256": "853acb49c1539555bdff614457677f9a5bb66c765c836658c33ec7ca5e21d31c"
     },
     {
       "path": "modules/cameras/camera-physical-view-continuity.js",
@@ -2990,6 +3006,14 @@
     {
       "path": "modules/cameras/camera-region-reference-write.js",
       "sha256": "194bdeab2ba846813ed3c0b0e3e44caa5e396ba75076ac3578d5da1dbc352b0c"
+    },
+    {
+      "path": "modules/cameras/live-face-matcher.js",
+      "sha256": "baf2de0f338e27abc9e25e7dc9d47e2b02569b3819b5da99d169282b9f6153e5"
+    },
+    {
+      "path": "modules/cameras/live-face-overlay.js",
+      "sha256": "97a1cab45b78b38f2432f09ff5ac0a200432c99f00bc5fcdd365d6f4778d9625"
     }
   ],
   "writerReview": {
@@ -3724,12 +3748,12 @@
       {
         "file": "modules/cameras/cameras.module.ts",
         "method": "<module>",
-        "fileSha256": "622170caa441e92c12504d35ad9b0b614ddc84f130c15913e687547ee841671a",
-        "methodBodySha256": "d5281d9d1898e9d3df7758488a3ffee9eba079fe8659b84d539ea6e49a2d959b",
+        "fileSha256": "6273dbb0a14137a2d671d22e47bd7a32694d0b6a038c873d8c24578a99aa6144",
+        "methodBodySha256": "6273dbb0a14137a2d671d22e47bd7a32694d0b6a038c873d8c24578a99aa6144",
         "classification": "OUTSIDE_MASK",
         "rationale": "PROPOSED: retained/current policy reader or lifecycle/module dependency; verify exact scope, immutable hash/schema/geometry lineage, fail-closed behavior and all writer delegates. Proposed classification: OUTSIDE_MASK",
-        "callerAndOwner": "Owner approved source4520fec7 and AI525eead on2026-12-11. Registers request-driven recovery provider with no business authority bypass; existing source resume controls remain authoritative.",
-        "sourceReviewProvenance": "OWNER_REVIEWED_PHYSICAL_RECOVERY_PROVIDER_REGISTRATION"
+        "callerAndOwner": "Proposed Camera module registration only: imports WorkforceDirectoryModule and provides LiveFaceMatcher for authorized v2 WS viewers. Full module bytes bound. No Zone grant or alert writes.",
+        "sourceReviewProvenance": "PROPOSED_M6_LIVE_DISPLAY_PENDING_HUMAN_REVIEW"
       },
       {
         "file": "modules/safety/alerts/durable-grouping.service.ts",
@@ -3744,7 +3768,7 @@
       {
         "file": "modules/safety/alerts/safety-episode-inbox.service.ts",
         "method": "SafetyEpisodeInboxService.read",
-        "fileSha256": "c58fb89db891ad39b96ee88c932b1a8e7be8d68693993d4447d4f25cf7a2c44c",
+        "fileSha256": "063f376483a79392f6928cc83c9d2612823cfaf0581273a136da5633ce9f39d3",
         "methodBodySha256": "55d96546d9425607631e2608987dcea1a3facc65eecad501fcf291353ba1e961",
         "classification": "OUTSIDE_MASK",
         "rationale": "Writer body unchanged. File delta adds read-only original-observation identity display metadata; no permission, alert write, or identity authority changes.",
@@ -4821,11 +4845,11 @@
       },
       {
         "path": "contracts/dist/camera-preview-websocket.js",
-        "sha256": "38b49c1ce11142515c7ac786c1a4fb4c3c327cb96409fad4d9f5618b0fdabc76"
+        "sha256": "60209ffd2d3a0d2525af3d8ce713f1c7b70da208c0cf10f51b8354d648f8a1b2"
       },
       {
         "path": "contracts/dist/camera-preview.js",
-        "sha256": "c72d52fa3d56d41f0deddf10c3a8cbeb5fa654a3e573f58ca3a7c6e333ec3373"
+        "sha256": "17e93a02e4f65b0d702d522364c0464ad2fb71b08ecf383bcb5b8145bc4eec08"
       },
       {
         "path": "contracts/dist/camera-region-geometry-confirmation.js",
@@ -4889,7 +4913,7 @@
       },
       {
         "path": "contracts/dist/safety-episode-api.js",
-        "sha256": "2c59b62674e43e5ac1720d0b11d0d74feaa0b5f5ee413513b8248a5232608add"
+        "sha256": "a8ff95fed1d350773776c111da7f54fff2d7fbe169088884cf63a7c1e9da0b92"
       },
       {
         "path": "contracts/dist/safety-episode-subject.js",
@@ -5069,11 +5093,11 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
-      "reviewer": "Engineering source diff and exact Linux inventory reproduction; independent human artifact review pending",
-      "sourcePackageReviewed": true,
+      "sourceCommit": "28a63e63451a62c0f9b3c0403a12ad373de94993",
+      "reviewer": "M6 proposal only. Live Face frame retention and anonymous counters. Unchanged writer inventory. Independent Linux verification and human release review pending.",
+      "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
-      "linuxRuntimeReproduced": true,
+      "linuxRuntimeReproduced": false,
       "humanArtifactApprovalRecorded": false,
       "epochActivationApproved": false,
       "cameraActivationApproved": false
@@ -5876,6 +5900,343 @@
       "epochActivationApproved": false,
       "cameraActivationApproved": false,
       "conditionalActivation": "Existing user authorization permits conditional continuation; require green CI, exact package qualification, backup, current epoch transition and post-rollout checks."
+    },
+    "m2PriorReleaseReview": {
+      "sourceCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
+      "reviewer": "Engineering source diff and exact Linux inventory reproduction; independent human artifact review pending",
+      "sourcePackageReviewed": true,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": true,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "m2CameraSourceReview": {
+      "sourceCommit": "29199815bdb20984c00109d73c76bf5ad8c01024",
+      "baselineMain": "658c8f68547306b17ff326668fc56705863e8dc6",
+      "changes": [
+        {
+          "path": "apps/backend/src/config/environment.ts",
+          "before": "8b3f3780af1650bfbd15891d8c80e4cd045c5edb6f087da34b6316b128fe8b53",
+          "after": "4868a8f0b0ea58505bed7353396258f0fe26e2caa87bf4499a205baa5103c586"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/camera-source-contract.ts",
+          "before": "28ea0f4759e15d24cfdea2365a3dde4be107b183b30681be45c024c29a97aea4",
+          "after": "67b6467e11eb9e2467aeba836d9d3b5a162aae02fc620e4f269d5f124aec72c3"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/camera-source.service.ts",
+          "before": "31171e55cecc6a9db11b02296cd41154dea5ae15316cdbf82b20d0ab45bd8b90",
+          "after": "1b84a3d4990d16fb87f1d8cece3fd6d6fcaf61127962809c49d34a8c134628d8"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/camera-worker-generations.ts",
+          "before": "f3eb16281bb377f873668db715f717fcd828c315d5ed6300ff37e97c9215d3e0",
+          "after": "35b9429b5ce1ecf1da3e4b534a6f2cc2f8fb1d8b427a4f2862672e094e87b694"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/camera-physical-recovery.service.ts",
+          "before": "7d875f3232316863576e7828e57bc527643ed4c8c1f2d87868bc943db96b1462",
+          "after": "438ed859b3bfda20a10f68cb2b7877bffa9e06143b954cc4e2319d9888d3fcd2"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/physical-runtime-recovery.ts",
+          "before": "51d34ce83d11ab31f61ea2f139bcd898ff5118ead254a6a52accb35593917e1a",
+          "after": "e80bf75ee0469e289b762e364ad5110fae309366b71e12e8bec42d476c99b581"
+        },
+        {
+          "path": "config/environment.js",
+          "before": "a1603ea5476cd2048db612d023dd477cfbdee0ead46e937b9313062f9222bf4b",
+          "after": "31aef1ed124d66be223e08d71bb49c03726e9c3d55ad9f473396eb4000d87537"
+        },
+        {
+          "path": "modules/cameras/camera-source-contract.js",
+          "before": "c7206ea0b5490e08669a27595c5c4d071c209321e6870f6dc8cd5dec4799eff4",
+          "after": "f9375c41f9026219bfebcba0e6aa01a48428d0d90562233a4ddc4568d39e8d9a"
+        },
+        {
+          "path": "modules/cameras/camera-source.service.js",
+          "before": "3a62fc17f41c55e1513235a21897395ccf3f31149bbfe3d4a09517075266475a",
+          "after": "29b55bd3fac26959405dd3cd6da8801b27d4c61f279059bcdc45df21979185cb"
+        },
+        {
+          "path": "modules/cameras/camera-worker-generations.js",
+          "before": "80091afefcf3a3cadcaff14d69da5fccc50f5da79c8f65d92af6e3fd547e12cf",
+          "after": "2bf78f97eb90c138e78692544e1db20248b621c4357bbf3a2595a3e023b66918"
+        },
+        {
+          "path": "modules/cameras/camera-physical-recovery.service.js",
+          "before": "75ec7753ab3726054e02d0991d60214d6e70b7d88358748b1b8f9efcd8f7445e",
+          "after": "6605a94c278ffc9369c1c1088464ae14162ece78b35c5f0ec2ce2bd71de0b299"
+        },
+        {
+          "path": "modules/cameras/physical-runtime-recovery.js",
+          "before": "79f50ddbd100b6e2e04f04c43908e5f52e503bd1243f947c49933d8beb9cad0d",
+          "after": "84abc4b28198f1f2057b25fa401403f5cc040a3d9292af96a3eb4847f4b6be3b"
+        }
+      ],
+      "scope": "Scoped physical camera recovery, disabled by default. No authority writer body or contract pin edits. Review pending."
+    },
+    "m2WorkerRenewalReview": {
+      "sourceCommit": "2025aa15bc01f72f4cdf44949125802f44db26f6",
+      "priorSourceCommit": "29199815bdb20984c00109d73c76bf5ad8c01024",
+      "changes": [
+        {
+          "path": "apps/backend/src/modules/cameras/camera-assigned-preview-source.ts",
+          "before": "d22d65540ede215c2f1021369464d91173843bcaeb219b3a0eacc107edc75bd7",
+          "after": "18d35f06bdb2ecca70030577fe3b17dee979eeacdc29bb785fd691e24e1128c5"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
+          "before": "a8d432d69478cd70daaffdbcd50ded080d587691c35f8d909386882e0c1ba56e",
+          "after": "6fe7cde0f7e1e57267807bb626ae40ab191191c7cbbbaa18c2f9c1d4dbf8ecd4"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/camera-source.service.ts",
+          "before": "1b84a3d4990d16fb87f1d8cece3fd6d6fcaf61127962809c49d34a8c134628d8",
+          "after": "fd0c477906eee79cac14e80b9dac6db762950c52fa584da9ec5e0279f6059ebe"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/camera-physical-recovery.service.ts",
+          "before": "438ed859b3bfda20a10f68cb2b7877bffa9e06143b954cc4e2319d9888d3fcd2",
+          "after": "b02b187bb4a1c4d2cc7558b6385d7ce09995462376a52c918a8acd51e01fd026"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/physical-runtime-recovery.ts",
+          "before": "e80bf75ee0469e289b762e364ad5110fae309366b71e12e8bec42d476c99b581",
+          "after": "1dbb4c3340064c476b0b7de7a892cce91c5f054735dfbc966ff843d2382c4121"
+        },
+        {
+          "path": "contracts/src/source-runtime-status.ts",
+          "before": "26a8ca927a7fc01787d15467af4ea3282b4919b4209da83d7f1d2d62379ac6d6",
+          "after": "c3eb38fd4d8676fed4a9c6406c8946a34127d5b29f18f1985c91361656c2479c"
+        },
+        {
+          "path": "modules/cameras/camera-assigned-preview-source.js",
+          "before": "ca4ffcae22afbab03bdd711284f9f004a86973ab7217b56dd9f81222726373cb",
+          "after": "b3302bcae2c0f2e889939f60ccf5879c5eca3e44d1c357d1a18858e474f82361"
+        },
+        {
+          "path": "modules/cameras/camera-preview.service.js",
+          "before": "615969f82084c35199ddf24f1c4503b886b337cbad18754417488a1f95055871",
+          "after": "185b0114a0028832cc70558315943dcec80cb07a205aee1efd3537b97216a7e3"
+        },
+        {
+          "path": "modules/cameras/camera-source.service.js",
+          "before": "29b55bd3fac26959405dd3cd6da8801b27d4c61f279059bcdc45df21979185cb",
+          "after": "b869acf9fa4dd5e66a55cc284ca34a30a6b936f3a7ed518cf4321e9f2e4d6581"
+        },
+        {
+          "path": "modules/cameras/camera-physical-recovery.service.js",
+          "before": "6605a94c278ffc9369c1c1088464ae14162ece78b35c5f0ec2ce2bd71de0b299",
+          "after": "5990a5494c4db239622578034ea8ecd16bb37bd772ea04f6053807f5286167b7"
+        },
+        {
+          "path": "modules/cameras/physical-runtime-recovery.js",
+          "before": "84abc4b28198f1f2057b25fa401403f5cc040a3d9292af96a3eb4847f4b6be3b",
+          "after": "853acb49c1539555bdff614457677f9a5bb66c765c836658c33ec7ca5e21d31c"
+        }
+      ],
+      "scope": "Proposed physical worker lease renewal and preview handover. SourceLeaseRenewalPrepare is a type-only contract addition. No authority writer changes. Independent review and paired AI provenance pending."
+    },
+    "m1PriorReleaseReview": {
+      "sourceCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
+      "reviewer": "Engineering source diff and exact Linux inventory reproduction; independent human artifact review pending",
+      "sourcePackageReviewed": true,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": true,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "m1CameraSourceReview": {
+      "sourceCommit": "c9ff4f50df3dfbf95752df2446b3995bff7e303f",
+      "baselineMain": "658c8f68547306b17ff326668fc56705863e8dc6",
+      "changes": [
+        {
+          "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
+          "before": "a8d432d69478cd70daaffdbcd50ded080d587691c35f8d909386882e0c1ba56e",
+          "after": "3afdbb538fbb3cc78730320eab1d0abaea0bebce0afb466751119a135e09b5d8"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
+          "before": "24a8ef6274275ad3cca78ead1e4a42209b82b4c9e43d8002be192ad53aea8386",
+          "after": "bbc48f0b39be64c62d485bf5b59080ddce6b371bd37c7ebb45f50ef677cde100"
+        },
+        {
+          "path": "modules/cameras/camera-preview.service.js",
+          "before": "615969f82084c35199ddf24f1c4503b886b337cbad18754417488a1f95055871",
+          "after": "05aacf7b41f8236d7e6651d022c7803f3040dacd4a8d324ed1b2772fc15f31bf"
+        },
+        {
+          "path": "modules/cameras/camera-v2-pair-buffer.js",
+          "before": "c1a1def6ff8f22c77ee5b6c2cd6cedf2f6d2752e3403e64ea05af45f1878d84d",
+          "after": "9ff16689673cb368268bb43dc1aa554b25db317c093ac39d239e2022b595fe0c"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/camera-preview-websocket.gateway.ts",
+          "before": "84de3e4e5766cce75c0e5e7bfacb751ba9d45cb1d010942804ef23cd4334ed4b",
+          "after": "db0c9758e4a2b535be09da506cb1fc39b622531ab3bef9bbab445aca4d4a4533"
+        },
+        {
+          "path": "modules/cameras/camera-preview-websocket.gateway.js",
+          "before": "afc5d37813dc4af2b76060e48bd1a1b80723315a4400aa92af0a9f225b6910bf",
+          "after": "7c927d5e1a9f362ec66a078ed7eadee708df9cb724c6c2db5df1a0ad32d6927e"
+        }
+      ],
+      "scope": "Camera preview freshness and authorized raw video on explicit unsupported overlay query. No authority writer body or contract pin edits. Review pending. The raw fallback inherits the viewer deadline from the first request."
+    },
+    "m2CombinedPreviewReview": {
+      "sourceCommit": "f030e3c5eaae7e4ed9b508bbd0fd26c1bacebd24",
+      "priorSourceCommit": "2025aa15bc01f72f4cdf44949125802f44db26f6",
+      "m1SourceCommit": "c9ff4f50df3dfbf95752df2446b3995bff7e303f",
+      "changes": [
+        {
+          "path": "apps/backend/src/modules/cameras/camera-preview-websocket.gateway.ts",
+          "before": "84de3e4e5766cce75c0e5e7bfacb751ba9d45cb1d010942804ef23cd4334ed4b",
+          "fromM1": "db0c9758e4a2b535be09da506cb1fc39b622531ab3bef9bbab445aca4d4a4533",
+          "after": "db0c9758e4a2b535be09da506cb1fc39b622531ab3bef9bbab445aca4d4a4533"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
+          "before": "6fe7cde0f7e1e57267807bb626ae40ab191191c7cbbbaa18c2f9c1d4dbf8ecd4",
+          "fromM1": "3afdbb538fbb3cc78730320eab1d0abaea0bebce0afb466751119a135e09b5d8",
+          "after": "27be4eec643e4a3e937fe707990ffe6fdc1313f5c2e61d1abc73159ae428b0d1"
+        },
+        {
+          "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
+          "before": "24a8ef6274275ad3cca78ead1e4a42209b82b4c9e43d8002be192ad53aea8386",
+          "fromM1": "bbc48f0b39be64c62d485bf5b59080ddce6b371bd37c7ebb45f50ef677cde100",
+          "after": "bbc48f0b39be64c62d485bf5b59080ddce6b371bd37c7ebb45f50ef677cde100"
+        },
+        {
+          "path": "modules/cameras/camera-preview-websocket.gateway.js",
+          "before": "afc5d37813dc4af2b76060e48bd1a1b80723315a4400aa92af0a9f225b6910bf",
+          "fromM1": "7c927d5e1a9f362ec66a078ed7eadee708df9cb724c6c2db5df1a0ad32d6927e",
+          "after": "7c927d5e1a9f362ec66a078ed7eadee708df9cb724c6c2db5df1a0ad32d6927e"
+        },
+        {
+          "path": "modules/cameras/camera-preview.service.js",
+          "before": "185b0114a0028832cc70558315943dcec80cb07a205aee1efd3537b97216a7e3",
+          "fromM1": "05aacf7b41f8236d7e6651d022c7803f3040dacd4a8d324ed1b2772fc15f31bf",
+          "after": "9a60cec30b137ec5ca9494e897f5acf0a17245260e600ce76be97a74b65cf131"
+        },
+        {
+          "path": "modules/cameras/camera-v2-pair-buffer.js",
+          "before": "c1a1def6ff8f22c77ee5b6c2cd6cedf2f6d2752e3403e64ea05af45f1878d84d",
+          "fromM1": "9ff16689673cb368268bb43dc1aa554b25db317c093ac39d239e2022b595fe0c",
+          "after": "9ff16689673cb368268bb43dc1aa554b25db317c093ac39d239e2022b595fe0c"
+        }
+      ],
+      "scope": "M1 preview continuity with M2 generation handover. Independent Linux reproduction, human review and epoch activation pending."
+    },
+    "ppeFacePriorReleaseReview": {
+      "sourceCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
+      "reviewer": "Engineering source diff and exact Linux inventory reproduction; independent human artifact review pending",
+      "sourcePackageReviewed": true,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": true,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "ppeFaceSourceReview": {
+      "sourceCommit": "72b9e7a543d94459f21c6c38ede3ef5112721044",
+      "previousReleaseCommit": "e4ef85572689142334b61d16e3ce0c51dd895f73",
+      "changes": [
+        {
+          "path": "apps/backend/src/modules/safety/alerts/safety-episode-inbox.service.ts",
+          "before": "c58fb89db891ad39b96ee88c932b1a8e7be8d68693993d4447d4f25cf7a2c44c",
+          "after": "063f376483a79392f6928cc83c9d2612823cfaf0581273a136da5633ce9f39d3"
+        },
+        {
+          "path": "apps/backend/src/modules/safety/alerts/tracked-episode-frame-query.ts",
+          "before": "69c7ef0855c10b9187bca589c5f91314e80c5ed61d6aa500023a2d53034feec2",
+          "after": "967a852da4cfcec0caff5125eb6aa637b203a57518824a00b48eca4a4bf7df9b"
+        },
+        {
+          "path": "contracts/dist/safety-episode-api.js",
+          "before": "2c59b62674e43e5ac1720d0b11d0d74feaa0b5f5ee413513b8248a5232608add",
+          "after": "a8ff95fed1d350773776c111da7f54fff2d7fbe169088884cf63a7c1e9da0b92"
+        },
+        {
+          "path": "contracts/src/safety-episode-api.ts",
+          "before": "a66990744b8e8898b0e71392bd65247dcf86e70b82b07f8c4804bdcc12d91f0b",
+          "after": "c6f35ece382023b986f7c2b2b5b6196b38dfbd87526bd980e8b81d2851f8b9b9"
+        },
+        {
+          "path": "apps/backend/src/modules/safety/identity/safety-face-job-store.ts",
+          "before": "43a938e01da266869a1c2a5c4a74da7de35e10b65d92882ac6b5bcdce773f9f0",
+          "after": "567f9c1d91a7deae1a7b6766222176bb0d9b42011da7ac602970fbf9a457e0f9"
+        },
+        {
+          "path": "apps/backend/dist/modules/safety/alerts/safety-episode-inbox.service.js",
+          "before": "817d505fa4a902822730faa72a31cbd54815c4e12c7e0d6ec62e01e298e64d90",
+          "after": "d783930809089d75ec54432557c1429bc55a772c4edfbd3e7ce97321a348ff93"
+        },
+        {
+          "path": "apps/backend/dist/modules/safety/alerts/tracked-episode-frame-query.js",
+          "before": "d045f4ad3f9ed431c090caba394944c936c8a5c724de240549331527cf33658e",
+          "after": "31e7afa36ce36f91f440916af060a9625d3de5513a41c58a2f8ba5684e133a98"
+        },
+        {
+          "path": "apps/backend/dist/modules/safety/identity/safety-face-job-store.js",
+          "before": "ac43150f03191a8bd6dc334b61423fbe85e6d7dba6db7725b65ba9b745dfad66",
+          "after": "d4b3ea06c7f99b546522f15f80da170abf6ba8b96aeb1afbba73bd408d49907c"
+        }
+      ],
+      "writerComparison": "SafetyEpisodeInboxService.read and all following bytes match main. Existing receipt, access and verification writers unchanged. PPE source selection now requires the original observation. Suggestions are not decisions."
+    },
+    "combinedPriorCameraReview": {
+      "sourceCommit": "f030e3c5eaae7e4ed9b508bbd0fd26c1bacebd24",
+      "reviewer": "Local Windows candidate only. Independent artifact and Linux review pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorLiveOverlayBaseline": {
+      "sourceCommit": "fdd858b9c7dff29f4dba7497b4a3c55a6c53d697",
+      "reviewer": "M6 integration on the M1/M2 camera baseline. Existing reviewed source deltas combined without changing writer bodies. Exact-head Linux reproduction pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorSharedMediaBaseline": {
+      "sourceCommit": "92eddf9b14d07291b13ca1ab65838b3fc1b2a6af",
+      "reviewer": "M6 proposal only. Live display reads current consent; enrollment keeps MF06 purpose version. Independent review and operational approval pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorZoneReviewBaseline": {
+      "sourceCommit": "8b89b233a147e8d1110ce601930802b3a5bd3e5b",
+      "reviewer": "M1 proposal only. Reader transport sharing, unchanged writer inventory. Independent Linux verification and human release review pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorM7FaceFallbackReview": {
+      "sourceCommit": "5a1eb0830a6eb6f9aba00be585ce789125bb5c68",
+      "reviewer": "M7 proposal only. Final resolver outage to unverified review, unchanged writer inventory. Independent Linux verification and human release review pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
     }
   }
 }

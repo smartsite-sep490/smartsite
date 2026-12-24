@@ -5,8 +5,13 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SmartSiteManagementClient, type LoginResponse } from '@smartsite/api-client';
+import type {
+  CameraMediaFrame,
+  CameraOverlayMetadataFrame,
+} from '@smartsite/contracts/camera-preview';
 import type { CameraResponse } from '@smartsite/contracts/management';
 import i18n, { LANGUAGE_STORAGE_KEY } from '../../i18n';
+import type { MatchedCameraPresentation } from '../cameras/matchedCameraPresentation';
 import type { ScopedDecodedPreview } from '../cameras/scopedRealtimePreview';
 import type { ScopedPreviewStatus } from '../cameras/useScopedCameraPreview';
 import { FocusedCameraMedia } from './FocusedCameraMedia';
@@ -20,6 +25,10 @@ const mockState = vi.hoisted(() => ({
   errorStatus: null as number | null,
   isLoading: false,
   rawImage: null as HTMLImageElement | null,
+  rawFrame: null as CameraMediaFrame | null,
+  rawOverlayMetadata: null as CameraOverlayMetadataFrame | null,
+  rawMatchedPresentation: null as MatchedCameraPresentation | null,
+  rawHasMatchedPresentation: false,
   rawStatus: 'LIVE' as 'LIVE' | 'CONNECTING' | 'HALTED',
   sites: vi.fn(),
   cameras: vi.fn(),
@@ -56,7 +65,13 @@ vi.mock('../cameras/useScopedCameraPreview', () => ({
 vi.mock('../cameras/useScopedCameraMedia', () => ({
   useScopedCameraMedia: () => ({
     image: mockState.rawImage,
-    frame: mockState.rawImage ? { capturedAt: '2026-11-16T03:00:00.000Z' } : null,
+    frame:
+      mockState.rawFrame ??
+      (mockState.rawImage ? { capturedAt: '2026-11-16T03:00:00.000Z' } : null),
+    overlayMetadata: mockState.rawOverlayMetadata,
+    overlayCandidates: mockState.rawOverlayMetadata ? [mockState.rawOverlayMetadata] : [],
+    matchedPresentation: mockState.rawMatchedPresentation,
+    hasMatchedPresentation: mockState.rawHasMatchedPresentation,
     status: mockState.rawStatus,
     errorStatus: null,
     retry: vi.fn(),
@@ -154,6 +169,10 @@ describe('Camera Monitor Queue 2 readability, state distinction, and layout cont
     mockState.errorStatus = null;
     mockState.isLoading = false;
     mockState.rawImage = null;
+    mockState.rawFrame = null;
+    mockState.rawOverlayMetadata = null;
+    mockState.rawMatchedPresentation = null;
+    mockState.rawHasMatchedPresentation = false;
     mockState.rawStatus = 'LIVE';
     mockState.sites.mockReset().mockResolvedValue({
       items: [{ id: SITE_ID, code: 'SITE-01', name: 'Alpha Yard' }],
@@ -452,5 +471,97 @@ describe('Camera Monitor Queue 2 readability, state distinction, and layout cont
     expect(screen.getByTestId('monitor-inspect-camera-setup').getAttribute('href')).toBe(
       `/camera-setup?siteId=${SITE_ID}`,
     );
+  });
+
+  it('directs grid operators to Enlarge camera instead of a missing AI snapshot button when an outdated matched frame falls back to live video (EN/VI)', async () => {
+    const SESSION_A = '33333333-3333-4333-8333-333333333333';
+    const olderImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+    const latestImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+    const olderFrame: CameraMediaFrame = {
+      type: 'media-frame',
+      mediaVersion: 1,
+      cameraExternalId: CAM_01.externalId,
+      sessionId: SESSION_A,
+      sequenceNumber: '12',
+      capturedAt: '2026-11-16T03:00:00.000Z',
+      width: 640,
+      height: 480,
+      imageDataUrl: 'data:image/jpeg;base64,/9j/2Q==',
+    };
+    const latestFrame: CameraMediaFrame = {
+      ...olderFrame,
+      sequenceNumber: '15',
+      capturedAt: '2026-11-16T03:00:00.251Z',
+    };
+    const olderMeta: CameraOverlayMetadataFrame = {
+      type: 'overlay-metadata',
+      overlayVersion: 1,
+      sourceKind: 'LIVE',
+      cameraExternalId: CAM_01.externalId,
+      sessionId: SESSION_A,
+      sequenceNumber: '12',
+      capturedAt: olderFrame.capturedAt,
+      width: 640,
+      height: 480,
+      zoneAnchor: 'BOTTOM_CENTER',
+      zonePolygons: [],
+      detections: [],
+      zoneDetections: [],
+    };
+    mockState.rawImage = latestImage;
+    mockState.rawFrame = latestFrame;
+    mockState.rawOverlayMetadata = olderMeta;
+    mockState.rawMatchedPresentation = {
+      image: olderImage,
+      frame: olderFrame,
+      overlayMetadata: olderMeta,
+    };
+    mockState.rawHasMatchedPresentation = true;
+    mockState.rawStatus = 'LIVE';
+
+    const onEnlarge = vi.fn();
+    const liveClient = {
+      ...mockClient,
+      streamCameraVideo: vi.fn(),
+    } as unknown as SmartSiteManagementClient;
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <FourSourceWallTile
+          apiUrl="http://127.0.0.1:3000"
+          client={liveClient}
+          token="tok"
+          sessionScope="scope-1"
+          credentialId={1}
+          siteId={SITE_ID}
+          camera={CAM_01}
+          isSelected
+          onSelect={vi.fn()}
+          onEnlarge={onEnlarge}
+          enabled
+          showModelObjects={false}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByRole('button', { name: /AI snapshot|Ảnh phân tích AI/i })).toBeNull();
+    const hint = screen.getByTestId(`wall-overlay-recovery-hint-${CAM_01.id}`);
+    expect(hint.textContent).toMatch(/moving boxes resume when AI catches up/i);
+    expect(hint.textContent).toMatch(/Enlarge camera to open AI snapshot/i);
+    expect(hint.textContent).not.toMatch(/\bOpen AI snapshot\b/);
+
+    const enlargeBtn = screen.getByRole('button', { name: /Enlarge camera/i });
+    fireEvent.click(enlargeBtn);
+    expect(onEnlarge).toHaveBeenCalledWith(CAM_01.id);
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      const viHint = screen.getByTestId(`wall-overlay-recovery-hint-${CAM_01.id}`).textContent;
+      expect(viHint).toMatch(/khung di chuyển sẽ hiện lại khi AI bắt kịp/i);
+      expect(viHint).toMatch(/Phóng to camera để mở Ảnh phân tích AI/i);
+      expect(viHint).not.toMatch(/Mở Ảnh phân tích AI để xem/i);
+      expect(viHint).not.toMatch(/\bworker\b|\bBackend\b|\bframe\b/i);
+    });
+    expect(screen.getByRole('button', { name: /Phóng to camera/i })).toBeTruthy();
   });
 });

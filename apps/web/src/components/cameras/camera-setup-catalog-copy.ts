@@ -57,6 +57,9 @@ const en = {
   'cameraSetup.tabSource': 'Connect camera',
   'cameraSetup.tabRegions': 'Monitoring areas',
   'cameraSetup.tabPpe': 'PPE policy',
+  'cameraSetup.sourceHelp': 'Check the video source and connection',
+  'cameraSetup.regionHelp': 'Draw boundaries and manage entry permissions',
+  'cameraSetup.ppeHelp': 'Review required gear by camera and region',
   'cameraSetup.diagnosticsDisclosure': 'Setup checklist & diagnostics',
   'cameraSetup.sourceStageSummaryDisclosure': 'Connection & application stages',
 };
@@ -119,6 +122,9 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSetup.tabSource': 'Kết nối camera',
   'cameraSetup.tabRegions': 'Cấu hình vùng giám sát',
   'cameraSetup.tabPpe': 'Chính sách PPE',
+  'cameraSetup.sourceHelp': 'Kiểm tra nguồn hình và kết nối',
+  'cameraSetup.regionHelp': 'Vẽ vùng và quản lý quyền ra vào',
+  'cameraSetup.ppeHelp': 'Xem trang bị bắt buộc theo camera và vùng',
   'cameraSetup.diagnosticsDisclosure': 'Tiến độ thiết lập & chẩn đoán',
   'cameraSetup.sourceStageSummaryDisclosure': 'Các giai đoạn kết nối & áp dụng',
 };

@@ -12,20 +12,20 @@ const en = {
   'cameraSetup.field.name': 'Camera name',
   'cameraSetup.field.externalId': 'Camera connection ID',
   'cameraSetup.register.dialogDescription':
-    'Save a camera record for this site. Connecting the live video source is a separate step.',
+    'Save a camera record. Connecting live video is a separate step.',
   'cameraSetup.register.authRequired':
     'A Site Manager session assigned to the selected Site is required to register a camera.',
   'cameraSetup.register.introPrefix': 'Add a camera to',
   'cameraSetup.register.introSuffix':
-    'Saving creates the camera record only — it does not connect video or make the camera connected and ready.',
+    'Saving creates the record only — it does not connect video or mark it connected and ready.',
   'cameraSetup.register.nextStepGuide':
-    'Next: open Connect camera to test and connect a video source, then configure monitoring areas and PPE. Do not paste RTSP URLs or passwords here.',
+    'Next: open Connect camera to link a video source. Do not paste RTSP URLs or passwords here.',
   'cameraSetup.register.nameHelp':
-    'Clear display name shown across setup, monitoring, and alerts (for example, Floor 3 Entrance).',
-  'cameraSetup.register.codeHelp': 'Short unique label on this site (for example, CAM-03).',
+    'Display name shown across setup and alerts (e.g. Floor 3 Entrance).',
+  'cameraSetup.register.codeHelp': 'Short unique code on this site (e.g. CAM-03).',
   'cameraSetup.register.optionalTag': 'Optional',
   'cameraSetup.register.sourceHelp':
-    'Optional. Leave blank to auto-generate a unique connection ID for browser camera or later source binding, or enter a pre-configured ID (for example, cam-floor-3). Entering an ID here saves the record only and does not establish a running connection—do not enter an RTSP/HTTP URL, password, or token.',
+    'Optional. Leave blank to auto-generate an ID, or enter an existing ID (no RTSP/HTTP URL or password).',
   'cameraSetup.register.submitting': 'Registering…',
   'cameraSetup.register.validation.code':
     'Camera code must contain 1–64 characters without control characters.',
@@ -60,21 +60,19 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSetup.field.name': 'Tên camera',
   'cameraSetup.field.externalId': 'Mã kết nối camera',
   'cameraSetup.register.dialogDescription':
-    'Lưu hồ sơ camera cho công trường này. Việc kết nối nguồn hình trực tiếp được thực hiện riêng sau khi lưu.',
+    'Lưu hồ sơ camera. Kết nối luồng hình là bước riêng sau khi lưu.',
   'cameraSetup.register.authRequired':
     'Cần phiên Quản lý công trường được phân công tại công trường đã chọn để đăng ký camera.',
   'cameraSetup.register.introPrefix': 'Thêm camera cho',
   'cameraSetup.register.introSuffix':
-    'Thao tác lưu chỉ tạo hồ sơ camera — chưa kết nối luồng hình và chưa chuyển camera sang trạng thái đã kết nối và sẵn sàng.',
+    'Lưu chỉ tạo hồ sơ camera — chưa kết nối luồng hình hay sẵn sàng giám sát.',
   'cameraSetup.register.nextStepGuide':
-    'Tiếp theo: mở Kết nối camera để kiểm tra và nối nguồn hình, rồi cấu hình vùng giám sát và PPE. Không dán địa chỉ RTSP hay mật khẩu tại đây.',
-  'cameraSetup.register.nameHelp':
-    'Tên dễ hiểu hiển thị trên màn thiết lập, giám sát và cảnh báo (ví dụ: Lối vào tầng 3).',
-  'cameraSetup.register.codeHelp':
-    'Mã ngắn gọn để phân biệt camera trong công trường (ví dụ: CAM-03).',
+    'Tiếp theo: mở Kết nối camera để nối nguồn hình. Không dán địa chỉ RTSP hay mật khẩu tại đây.',
+  'cameraSetup.register.nameHelp': 'Tên hiển thị trên thiết lập và cảnh báo (VD: Lối vào tầng 3).',
+  'cameraSetup.register.codeHelp': 'Mã ngắn duy nhất tại công trường (VD: CAM-03).',
   'cameraSetup.register.optionalTag': 'Tùy chọn',
   'cameraSetup.register.sourceHelp':
-    'Tùy chọn. Để trống để hệ thống tự tạo mã kết nối duy nhất cho camera trên trình duyệt hoặc gắn nguồn sau, hoặc nhập mã đã cấu hình sẵn (ví dụ: cam-tang-3). Nhập mã tại đây chỉ lưu hồ sơ, chưa tạo kết nối video đang chạy — không nhập URL RTSP/HTTP, mật khẩu hoặc token.',
+    'Tùy chọn. Để trống để tự tạo mã, hoặc nhập mã sẵn có (không nhập URL RTSP/HTTP hay mật khẩu).',
   'cameraSetup.register.submitting': 'Đang đăng ký…',
   'cameraSetup.register.validation.code':
     'Mã camera phải có từ 1–64 ký tự và không chứa ký tự điều khiển.',

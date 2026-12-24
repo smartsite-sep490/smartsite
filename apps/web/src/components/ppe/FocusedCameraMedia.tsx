@@ -10,7 +10,12 @@ import { useScopedCameraMedia } from '../cameras/useScopedCameraMedia';
 import { ScopedRealtimePreviewCanvas } from '../cameras/ScopedRealtimePreviewCanvas';
 import { RawCameraMediaCanvas } from '../cameras/RawCameraMediaCanvas';
 import { LocalBrowserMediaPreview } from '../cameras/LocalBrowserMediaPreview';
-import { resolveLiveOverlayAlignment, selectLivePixels } from '../cameras/liveOverlayAlignment';
+import {
+  matchesTrackingContext,
+  resolveLiveOverlayAlignment,
+  forLivePlayback,
+  selectLivePixels,
+} from '../cameras/liveOverlayAlignment';
 import {
   SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES,
   toScopedOverlayMetadataPreview,
@@ -43,6 +48,8 @@ registerFeatureCatalog({
     'focus.views': 'Camera view',
     'focus.loading': 'Connecting…',
     'focus.unavailable': 'This source is unavailable.',
+    'focus.liveLimit':
+      'Live viewing is limited. Close another live view of this camera or select AI snapshot.',
     'focus.retry': 'Retry',
     'focus.paused': 'Camera media is disabled while AI work is paused.',
   },
@@ -54,6 +61,8 @@ registerFeatureCatalog({
     'focus.views': 'Chế độ camera',
     'focus.loading': 'Đang kết nối…',
     'focus.unavailable': 'Nguồn này chưa khả dụng.',
+    'focus.liveLimit':
+      'Đang giới hạn lượt xem trực tiếp. Đóng bớt tab đang xem camera này hoặc chọn Ảnh phân tích AI.',
     'focus.retry': 'Thử lại',
     'focus.paused': 'Đang tạm dừng tác vụ AI; xem camera đã tắt.',
   },
@@ -183,7 +192,9 @@ export function FocusedCameraMedia({
     browserCapture.controller.phase === 'uploading',
   );
   const localBrowserStream =
-    isSameBrowserCaptureUploading && browserCapture?.controller.stream
+    isSameBrowserCaptureUploading &&
+    !browserCapture?.controller.uplinkStalled &&
+    browserCapture?.controller.stream
       ? browserCapture.controller.stream
       : null;
   const startupUplinkReady = Boolean(
@@ -197,13 +208,15 @@ export function FocusedCameraMedia({
     enabled: !aiPaused && mode === 'ai',
   });
   // Both capturing browsers and remote viewers subscribe to the live AI multiplexed stream.
-  const raw = useScopedCameraMedia({
+  const transport = useScopedCameraMedia({
     ...options,
     enabled: !aiPaused && mode === 'live',
     isLive: mode === 'live',
     overlayMetadataVersion: 2,
+    livePlayback: true,
     startupUplinkReady,
   });
+  const raw = forLivePlayback(transport);
   const current = mode === 'ai' ? snapshot : raw;
   const effectiveErrorStatus =
     current.errorStatus === 401 || zonesErrorStatus === 401 ? 401 : (current.errorStatus ?? null);
@@ -284,7 +297,13 @@ export function FocusedCameraMedia({
     !rawHasAiMultiplexed &&
     !isPresentationLatched,
   );
+  const summaryPacket =
+    hasAlignedLiveOverlay &&
+    matchedPresentation?.overlayMetadata.overlayStage === 'TRACKED_ANALYSIS'
+      ? matchedPresentation.overlayMetadata
+      : raw.trackedOverlayMetadata;
   const recentPacket =
+    hasAlignedLiveOverlay &&
     zonesErrorStatus !== 409 &&
     observationMode === 'ppe' &&
     mode === 'live' &&
@@ -292,11 +311,13 @@ export function FocusedCameraMedia({
     !denied &&
     !showLocalFallback &&
     raw.status === 'LIVE' &&
-    raw.trackedOverlayMetadata &&
-    raw.trackedOverlayMetadata.cameraExternalId === camera.externalId &&
-    raw.trackedOverlayMetadata.sessionId === raw.frame?.sessionId &&
-    raw.trackedOverlayMetadata.overlayStage === 'TRACKED_ANALYSIS'
-      ? raw.trackedOverlayMetadata
+    summaryPacket &&
+    summaryPacket.cameraExternalId === camera.externalId &&
+    summaryPacket.sessionId === displayLiveFrame?.sessionId &&
+    overlayAlignment.overlay &&
+    matchesTrackingContext(summaryPacket, overlayAlignment.overlay) &&
+    summaryPacket.overlayStage === 'TRACKED_ANALYSIS'
+      ? summaryPacket
       : null;
   const hasVisibleAlignedLiveOverlay = hasAlignedLiveOverlay && !showLocalFallback;
   const pending =
@@ -304,7 +325,7 @@ export function FocusedCameraMedia({
       ? snapshot.isLoading
       : !showLocalFallback &&
         (raw.status === 'CONNECTING' ||
-          (isPresentationLatched && !hasAlignedLiveOverlay && raw.status === 'LIVE'));
+          (isPresentationLatched && !rawReady && raw.status === 'LIVE'));
   const present =
     !aiPaused &&
     (mode === 'ai' ? !!snapshot.preview : showLocalFallback || Boolean(displayLiveImage));
@@ -322,7 +343,7 @@ export function FocusedCameraMedia({
     if (!hasVisibleAlignedLiveOverlay || !displayLiveImage || !matchedOverlay) return null;
     if (matchedOverlay.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW') {
       const tracked = raw.trackedPresentation;
-      if (!tracked) return null;
+      if (!tracked || !matchesTrackingContext(tracked.overlayMetadata, matchedOverlay)) return null;
       // Evidence keeps its original analyzed pixels; it is never painted over newer live video.
       return {
         image: tracked.image,
@@ -388,18 +409,18 @@ export function FocusedCameraMedia({
         : null
     : null;
   const isPreliminaryPresentation =
-    overlayAlignment.overlay?.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW';
-  const hasTrackedLiveAnalysis =
     hasVisibleAlignedLiveOverlay &&
-    (!isPreliminaryPresentation || Boolean(raw.trackedOverlayMetadata));
+    overlayAlignment.overlay?.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW';
+  // Use the same analyzed pixels as the evidence viewer. The latest metadata
+  // can already belong to a later frame, or have no matching image at all.
+  const hasTrackedLiveAnalysis = liveAlignedPreview !== null;
   const detectionsCount =
     mode === 'ai'
       ? (snapshot.preview?.frame?.detections?.length ?? 0)
-      : hasTrackedLiveAnalysis
-        ? ((raw.trackedOverlayMetadata ?? overlayAlignment.overlay)?.detections.length ?? 0)
-        : 0;
+      : (liveAlignedPreview?.frame.detections.length ?? 0);
   const isNonSnapshotMode = !aiPaused && mode !== 'ai';
   const isRawWithoutAi = !aiPaused && mode === 'live' && !hasVisibleAlignedLiveOverlay;
+  const hasActiveRawWithoutAi = isRawWithoutAi && present;
   const telemetry = resolveMonitorTelemetryState({
     isAiPaused: aiPaused,
     hasActiveAiPreview: (mode === 'ai' && Boolean(snapshot.preview)) || hasTrackedLiveAnalysis,
@@ -485,7 +506,9 @@ export function FocusedCameraMedia({
       : camera.name
     : camera.code;
 
+  const trackingPending = isPreliminaryPresentation && !hasTrackedLiveAnalysis;
   const isLiveBadge =
+    !trackingPending &&
     !aiPaused &&
     present &&
     ((mode === 'ai' && snapshot.sourceKind !== 'REPLAY') || hasVisibleAlignedLiveOverlay);
@@ -497,7 +520,7 @@ export function FocusedCameraMedia({
       ? trMonitor('monitor.state.liveLocalNoAi')
       : trMonitor('monitor.state.liveLocalCamera')
     : hasVisibleAlignedLiveOverlay
-      ? trMonitor('monitor.state.liveSynced')
+      ? trMonitor(trackingPending ? 'monitor.state.trackingPending' : 'monitor.state.liveSynced')
       : rawReady && overlayAlignment.status === 'STALE_GEOMETRY_REVISION'
         ? trMonitor('monitor.state.refreshZones')
         : liveOverlayWithheldForLag
@@ -509,7 +532,9 @@ export function FocusedCameraMedia({
     : showLocalFallback
       ? trMonitor('monitor.liveHint.local')
       : hasVisibleAlignedLiveOverlay
-        ? trMonitor('monitor.liveHint.synced')
+        ? isPreliminaryPresentation
+          ? trMonitor('monitor.liveHint.preliminary')
+          : trMonitor('monitor.liveHint.synced')
         : rawReady && overlayAlignment.status === 'STALE_GEOMETRY_REVISION'
           ? trMonitor('monitor.liveHint.refreshZones')
           : liveOverlayWithheldForLag
@@ -544,7 +569,7 @@ export function FocusedCameraMedia({
             className={`inline-flex max-w-full items-center gap-1.5 text-sm font-semibold whitespace-normal break-words [overflow-wrap:anywhere] ${
               isLiveBadge
                 ? 'text-emerald-300'
-                : aiPaused || isRawWithoutAi || isReplayBadge
+                : aiPaused || hasActiveRawWithoutAi || isReplayBadge || trackingPending
                   ? 'text-amber-200'
                   : pending
                     ? 'text-slate-200'
@@ -555,7 +580,7 @@ export function FocusedCameraMedia({
               className={`h-2 w-2 shrink-0 rounded-full ${
                 isLiveBadge
                   ? 'bg-emerald-400'
-                  : isReplayBadge || aiPaused || isRawWithoutAi
+                  : isReplayBadge || aiPaused || hasActiveRawWithoutAi || trackingPending
                     ? 'bg-amber-400'
                     : pending
                       ? 'bg-slate-400'
@@ -714,8 +739,17 @@ export function FocusedCameraMedia({
                 ? t('focus.paused')
                 : pending
                   ? t('focus.loading')
-                  : trMonitor(unavailableMessageKey)}
+                  : mode === 'live' && !denied && effectiveErrorStatus === 429
+                    ? t('focus.liveLimit')
+                    : trMonitor(unavailableMessageKey)}
             </p>
+            {!aiPaused &&
+              !pending &&
+              mode === 'live' &&
+              raw.status === 'UNAVAILABLE' &&
+              effectiveErrorStatus === 503 && (
+                <p className="max-w-md text-sm text-sky-200">{trMonitor('monitor.liveRetry')}</p>
+              )}
             {!aiPaused && !pending && !denied && effectiveErrorStatus === 429 && (
               <p className="min-w-0 max-w-md text-xs text-slate-300 leading-relaxed break-words [overflow-wrap:anywhere]">
                 {tWall('ppe.viewport.snapshotCooldown429')}
@@ -758,29 +792,39 @@ export function FocusedCameraMedia({
                     : 'text-amber-300'
               }`}
             >
-              {telemetry.peopleState.kind === 'ACTIVE_COUNT'
-                ? tWall('ppe.wall.personDetectionsCount', { count: telemetry.peopleState.count })
-                : telemetry.peopleState.kind === 'ZERO_CLEAR_FRAME'
-                  ? tWall('ppe.wall.noPersonDetectionsDisclaimer')
-                  : telemetry.peopleState.kind === 'PAUSED'
-                    ? trMonitor('monitor.people.paused')
-                    : telemetry.peopleState.kind === 'RAW_SOURCE_NO_AI'
-                      ? showLocalFallback
-                        ? rawUnavailable
-                          ? trMonitor('monitor.people.liveLocalNoAi')
-                          : trMonitor('monitor.people.liveLocalSeparateAi')
-                        : !present
-                          ? pending
-                            ? trMonitor('monitor.people.connecting')
-                            : trMonitor('monitor.people.unavailable')
-                          : liveOverlayWithheldForLag
-                            ? trMonitor('monitor.people.liveOverlayLag', {
-                                lagMs: Math.max(1, Math.round(overlayAlignment.timeDeltaMs ?? 0)),
-                              })
-                            : trMonitor('monitor.people.liveAwaitingAi')
-                      : telemetry.peopleState.kind === 'CONNECTING'
-                        ? trMonitor('monitor.people.connecting')
-                        : trMonitor('monitor.people.unavailable')}
+              {isPreliminaryPresentation && hasTrackedLiveAnalysis && (
+                <span className="text-slate-300">{trMonitor('monitor.people.latest')} · </span>
+              )}
+              {isPreliminaryPresentation && !hasTrackedLiveAnalysis
+                ? trMonitor('monitor.people.analyzing')
+                : telemetry.peopleState.kind === 'ACTIVE_COUNT'
+                  ? tWall('ppe.wall.personDetectionsCount', { count: telemetry.peopleState.count })
+                  : telemetry.peopleState.kind === 'ZERO_CLEAR_FRAME'
+                    ? tWall('ppe.wall.noPersonDetectionsDisclaimer')
+                    : telemetry.peopleState.kind === 'PAUSED'
+                      ? trMonitor('monitor.people.paused')
+                      : telemetry.peopleState.kind === 'RAW_SOURCE_NO_AI'
+                        ? showLocalFallback
+                          ? rawUnavailable
+                            ? trMonitor('monitor.people.liveLocalNoAi')
+                            : trMonitor('monitor.people.liveLocalSeparateAi')
+                          : !present
+                            ? pending
+                              ? trMonitor('monitor.people.connecting')
+                              : trMonitor('monitor.people.unavailable')
+                            : rawReady && overlayAlignment.status === 'STALE_GEOMETRY_REVISION'
+                              ? trMonitor('monitor.people.staleZones')
+                              : liveOverlayWithheldForLag
+                                ? trMonitor('monitor.people.liveOverlayLag', {
+                                    lagMs: Math.max(
+                                      1,
+                                      Math.round(overlayAlignment.timeDeltaMs ?? 0),
+                                    ),
+                                  })
+                                : trMonitor('monitor.people.liveAwaitingAi')
+                        : telemetry.peopleState.kind === 'CONNECTING'
+                          ? trMonitor('monitor.people.connecting')
+                          : trMonitor('monitor.people.unavailable')}
             </span>
             {mode !== 'ai' && liveHintText && (
               <span

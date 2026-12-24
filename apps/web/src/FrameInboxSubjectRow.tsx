@@ -1,3 +1,4 @@
+import { parseSafetyFrameConfirmedIdentity } from '@smartsite/contracts/safety-episodes';
 import { useContext, useEffect, useId, useState } from 'react';
 import type { SafetyEpisodeReadResponse } from '@smartsite/contracts/safety-episodes';
 import { useQuery } from '@tanstack/react-query';
@@ -29,6 +30,7 @@ import {
   SafetyEpisodeReviewPanel,
   type SubjectFindingItem,
 } from './components/safety-episodes/SafetyEpisodeReviewPanel';
+import { hasLinkedPpeSuggestion } from './components/safety-episodes/tracked-face-suggestion-catalog';
 import { TrackedFaceSuggestionBadge } from './components/safety-episodes/TrackedFaceSuggestionBadge';
 
 function humanizeSnakeCode(code: string): string {
@@ -94,6 +96,9 @@ export function FrameInboxSubjectRow({
   const [seenRevision, setSeenRevision] = useState(0);
   const inbox = useContext(SafetyInboxContext);
   const isTrackedFrame = frameKey.startsWith('tracked:');
+  const confirmed = isTrackedFrame
+    ? parseSafetyFrameConfirmedIdentity(entry.confirmedIdentity, siteId, entry.source)
+    : null;
   const canLoadFindings =
     (entry.findingCount > 0 ||
       Boolean(inbox && (entry.hasZoneFinding || entry.zoneEntries?.length))) &&
@@ -239,7 +244,7 @@ export function FrameInboxSubjectRow({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1 text-xs [overflow-wrap:anywhere]">
             {contentRevision > 1 && (
               <span
                 data-testid={`frame-subject-revision-${personNumber}`}
@@ -254,15 +259,24 @@ export function FrameInboxSubjectRow({
               </span>
             )}
             <span data-testid={`frame-subject-identity-${personNumber}`} className="text-slate-600">
-              {tSafety('frameInbox.identityUnconfirmedBadge')}
+              {confirmed ? (
+                <span className="font-semibold text-emerald-800">
+                  {tSafety('trackedFaceSuggestion.confirmed')}: {confirmed.worker.displayName} (
+                  {confirmed.worker.externalId})
+                </span>
+              ) : (
+                tSafety('frameInbox.identityUnconfirmedBadge')
+              )}
             </span>
-            {entry.faceSuggestions && entry.faceSuggestions.length > 0 && (
-              <TrackedFaceSuggestionBadge
-                suggestions={entry.faceSuggestions}
-                siteId={siteId}
-                variant="inline"
-              />
-            )}
+            {hasLinkedPpeSuggestion(entry) &&
+              entry.faceSuggestions &&
+              entry.faceSuggestions.length > 0 && (
+                <TrackedFaceSuggestionBadge
+                  suggestions={entry.faceSuggestions}
+                  siteId={siteId}
+                  variant="inline"
+                />
+              )}
             <span
               className={`inline-flex items-center gap-1.5 ${
                 unread ? 'font-semibold text-teal-800' : 'text-slate-500'

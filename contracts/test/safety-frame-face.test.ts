@@ -146,3 +146,29 @@ test('confirmed inbox identity is exact-source, active and separate from suggest
     null,
   );
 });
+
+test('PPE preview requires HIGH MF05 evidence from the exact inbox subject', () => {
+  const link = { eventId: id('6'), personObservationIndex: 0, sha256: 'a'.repeat(64) };
+  const check = (ppeFaceSource: unknown, candidate = suggestion, findingCount = 2) => {
+    const value = page([candidate]);
+    const frame = value.items[0]!;
+    frame.findingCount = findingCount;
+    Object.assign(frame.cases[0]!, {
+      findingCount,
+      source: { ...link, alertId: id('7'), evidenceIndex: 0 },
+      ppeFaceSource,
+    });
+    return parseSafetyFrameInboxPage(value);
+  };
+  assert.ok(check(link));
+  for (const change of [
+    { eventId: id('9') },
+    { personObservationIndex: 1 },
+    { sha256: 'b'.repeat(64) },
+    { extra: true },
+  ])
+    assert.equal(check({ ...link, ...change }), null);
+  assert.equal(check(link, { ...suggestion, scoreBand: 'MEDIUM' }), null);
+  assert.equal(check(link, { ...suggestion, purpose: 'SAFETY_MF06' }), null);
+  assert.equal(check(link, suggestion, 0), null);
+});

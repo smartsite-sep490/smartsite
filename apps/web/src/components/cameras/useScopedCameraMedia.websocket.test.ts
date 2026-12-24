@@ -299,6 +299,7 @@ describe('useScopedCameraMedia WebSocket transport opt-in', () => {
         type: 'authenticate',
         accessToken: 'bearer-live-token',
         metadataVersion: 2,
+        liveFace: true,
       }),
     ]);
     expect(result.current.status).toBe('LIVE');
@@ -307,6 +308,30 @@ describe('useScopedCameraMedia WebSocket transport opt-in', () => {
     expect(result.current.matchedPresentation?.frame.sequenceNumber).toBe('1');
     expect(result.current.matchedPresentation?.overlayMetadata.sequenceNumber).toBe('1');
     expect(result.current.trackedPresentation?.overlayMetadata.sequenceNumber).toBe('1');
+    // A replacement lease can reset sequence numbers while the socket stays open.
+    let finishDecode!: () => void;
+    const slowDecode = new Promise<void>((resolve) => {
+      finishDecode = resolve;
+    });
+    vi.spyOn(Image.prototype, 'decode').mockReturnValueOnce(slowDecode);
+    const replacement = {
+      ...makeFrame('1', BASE_NOW_MS),
+      sessionId: '12fc004a-1c77-4128-aeda-d40889a647c3',
+    };
+    await act(async () => {
+      ws1.emit('message', { data: JSON.stringify(replacement) });
+      await Promise.resolve();
+    });
+    expect(result.current.frame?.sessionId).toBe(SESSION_1);
+    expect(result.current.image).not.toBeNull();
+    expect(result.current.trackedPresentation).toBeNull();
+    expect(result.current.matchedPresentation).toBeNull();
+    await act(async () => {
+      finishDecode();
+      await slowDecode;
+    });
+    expect(result.current.frame?.sessionId).toBe(replacement.sessionId);
+    expect(result.current.trackedOverlayMetadata).toBeNull();
 
     // Switch camera (simulating PPE -> Zone navigation): first socket must close immediately!
     rerender({ cameraId: CAMERA_B });
@@ -402,6 +427,7 @@ describe('useScopedCameraMedia WebSocket transport opt-in', () => {
           type: 'authenticate',
           accessToken: 'refreshed-tok-2',
           metadataVersion: 2,
+          liveFace: true,
         }),
       ]);
       expect(result.current.status).toBe('LIVE');

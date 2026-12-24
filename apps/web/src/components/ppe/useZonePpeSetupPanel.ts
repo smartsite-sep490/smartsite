@@ -29,6 +29,7 @@ export function useZonePpeSetupPanel({
   canReadZones = false,
   section = 'all',
   onDraftStateChange,
+  onUnauthorized,
 }: ZonePpeSetupPanelInternalProps) {
   registerZonePpeSetupCopy();
   const { t: rawT } = useTranslation(SAFETY_NAMESPACE);
@@ -54,6 +55,7 @@ export function useZonePpeSetupPanel({
 
   // Create form state (structured keys/params for live locale retranslation)
   const [zoneCode, setZoneCode] = useState('');
+  const [policy, setPolicy] = useState<ZoneResponse['restrictionPolicy']>('NONE');
   const [zoneName, setZoneName] = useState('');
   const [selectedPpe, setSelectedPpe] = useState<CanonicalPpeItem[]>(['HARD_HAT', 'SAFETY_VEST']);
   const [savedPpe, setSavedPpe] = useState<CanonicalPpeItem[]>(['HARD_HAT', 'SAFETY_VEST']);
@@ -61,7 +63,10 @@ export function useZonePpeSetupPanel({
   const [nameErrorKey, setNameErrorKey] = useState<ZonePpeSetupCopyKey | null>(null);
   const [ppeErrorKey, setPpeErrorKey] = useState<ZonePpeSetupCopyKey | null>(null);
   const [serverErrorKey, setServerErrorKey] = useState<ZonePpeSetupCopyKey | null>(null);
-  const [createdZoneCode, setCreatedZoneCode] = useState<string | null>(null);
+  const [createdZone, setCreatedZone] = useState<{ id: string; code: string; seq: number } | null>(
+    null,
+  );
+  const createSuccessSeqRef = useRef(0);
 
   const zoneCodeInputRef = useRef<HTMLInputElement>(null);
   const zoneNameInputRef = useRef<HTMLInputElement>(null);
@@ -128,11 +133,37 @@ export function useZonePpeSetupPanel({
     return isAuthOrScopeError(zonesQuery.error);
   }, [zonesQuery.isError, zonesQuery.error]);
 
+  const zonesErrorStatus = useMemo(() => {
+    if (!zonesQuery.isError) return undefined;
+    const err = zonesQuery.error;
+    if (err instanceof ApiError) return err.status;
+    if (err && typeof err === 'object' && 'status' in err && typeof err.status === 'number') {
+      return err.status;
+    }
+    return undefined;
+  }, [zonesQuery.isError, zonesQuery.error]);
+
+  const lastUnauthorizedErrorRef = useRef<unknown>(null);
+  useEffect(() => {
+    if (
+      zonesQuery.isError &&
+      zonesErrorStatus === 401 &&
+      lastUnauthorizedErrorRef.current !== zonesQuery.error
+    ) {
+      lastUnauthorizedErrorRef.current = zonesQuery.error;
+      onUnauthorized?.();
+    } else if (!zonesQuery.isError) {
+      lastUnauthorizedErrorRef.current = null;
+    }
+  }, [zonesQuery.isError, zonesQuery.error, zonesErrorStatus, onUnauthorized]);
+
   const isTransientNextPageError = useMemo(() => {
     if (!zonesQuery.isError) return false;
     if (isAuthOrScopeError(zonesQuery.error)) return false;
     return zonesQuery.isFetchNextPageError && Boolean(rawPages?.length);
   }, [zonesQuery.isError, zonesQuery.isFetchNextPageError, zonesQuery.error, rawPages]);
+
+  const [regionDraft, setRegionDraft] = useState({ dirty: false, saving: false });
 
   const isInitialError = useMemo(() => {
     if (!zonesQuery.isError) return false;
@@ -140,10 +171,14 @@ export function useZonePpeSetupPanel({
     return !isTransientNextPageError;
   }, [zonesQuery.isError, zonesQuery.error, isTransientNextPageError]);
 
+  const preserveZonesDuringDraft = Boolean(
+    (regionDraft.dirty || regionDraft.saving) && isInitialError && allZones.length > 0,
+  );
+
   const scopedZones = useMemo(() => {
-    if (isAuthRevoked || isInitialError) return [];
+    if (isAuthRevoked || (isInitialError && !preserveZonesDuringDraft)) return [];
     return allZones;
-  }, [isAuthRevoked, isInitialError, allZones]);
+  }, [isAuthRevoked, isInitialError, preserveZonesDuringDraft, allZones]);
 
   const isZonesSettledEmpty =
     zonesQuery.isSuccess &&
@@ -167,56 +202,84 @@ export function useZonePpeSetupPanel({
     setRenamedZoneName(null);
   }
 
+  // Writes can settle after the drawer closes or the credential nonce rotates.
+  // Refresh only lists for the original Site/session, never camera streams or grants.
+  const invalidateZoneLists = () => {
+    void queryClient.invalidateQueries({
+      predicate: ({ queryKey: key }) => {
+        if (key[1] !== apiUrl) return false;
+        if (key[0] === 'zone-admin') {
+          return key[3] === siteId && key[4] === 'zones' && key[5] === sessionScope;
+        }
+        if (key[2] !== sessionScope) return false;
+        return (
+          (key[0] === 'ppe-monitoring' && key[4] === siteId && key[5] === 'zones') ||
+          (key[0] === 'access-control' &&
+            key[3] === siteId &&
+            (key[4] === 'zones' || key[4] === 'access-setup')) ||
+          (key[0] === 'camera-setup' &&
+            key[6] === 'ppe-policy' &&
+            key[7] === siteId &&
+            key[9] === 'zones' &&
+            key[10] === siteId.trim().toLowerCase())
+        );
+      },
+    });
+  };
+
   const createZoneMutation = useMutation({
     mutationFn: async (payload: {
       code: string;
       name: string;
       type: 'HAZARDOUS';
-      restrictionPolicy: 'NONE';
+      restrictionPolicy: ZoneResponse['restrictionPolicy'];
       requiredPpe: string[];
     }) => {
-      if (!canManageZones) {
+      if (!canManageZones || isAuthRevoked) {
         throw new ApiError('http', 'Forbidden', 403);
       }
       return client.createZone(token, siteId, payload);
     },
     onSuccess: (data) => {
       isCreateSubmitting.current = false;
+      if (data.siteId === siteId) invalidateZoneLists();
       if (!isMountedRef.current || !canManageZones) return;
 
       if (data.siteId !== siteId) {
         setServerErrorKey('zoneSetup.create.error.wrongScope');
-        setCreatedZoneCode(null);
+        setCreatedZone(null);
         return;
       }
 
-      void queryClient.invalidateQueries({ queryKey: zonesQueryKey });
-      setCreatedZoneCode(data.code);
+      createSuccessSeqRef.current += 1;
+      setCreatedZone({ id: data.id, code: data.code, seq: createSuccessSeqRef.current });
       setServerErrorKey(null);
       setCodeErrorKey(null);
       setNameErrorKey(null);
       setPpeErrorKey(null);
       setZoneCode('');
       setZoneName('');
+      setPolicy('NONE');
       setSavedPpe(selectedPpe);
     },
     onError: (err: unknown) => {
       isCreateSubmitting.current = false;
       if (!isMountedRef.current || !canManageZones) return;
-      setCreatedZoneCode(null);
+      setCreatedZone(null);
       setServerErrorKey(mapCreateServerErrorKey(err));
     },
   });
 
   const renameZoneMutation = useMutation({
     mutationFn: async ({ zoneId, name }: { zoneId: string; name: string }) => {
-      if (!canManageZones) {
+      if (!canManageZones || isAuthRevoked) {
         throw new ApiError('http', 'Forbidden', 403);
       }
       return client.renameZone(token, siteId, zoneId, name);
     },
     onSuccess: (data, variables) => {
       isRenameSubmitting.current = false;
+      if (data.siteId === siteId && data.id === variables.zoneId) invalidateZoneLists();
       if (!isMountedRef.current || !canManageZones) return;
 
       if (data.siteId !== siteId || data.id !== variables.zoneId) {
@@ -225,7 +288,6 @@ export function useZonePpeSetupPanel({
         return;
       }
 
-      void queryClient.invalidateQueries({ queryKey: zonesQueryKey });
       setRenamedZoneName(data.name);
       setRenameServerErrorKey(null);
       setRenameValidationErrorKey(null);
@@ -241,7 +303,6 @@ export function useZonePpeSetupPanel({
     },
   });
 
-  const [regionDraft, setRegionDraft] = useState({ dirty: false, saving: false });
   if (
     (!showRegionSection || scopedZones.length === 0) &&
     (regionDraft.dirty || regionDraft.saving)
@@ -253,6 +314,7 @@ export function useZonePpeSetupPanel({
     canManageZones &&
     (zoneCode !== '' ||
       zoneName !== '' ||
+      policy !== 'NONE' ||
       selectedPpe.length !== savedPpe.length ||
       selectedPpe.some((item) => !savedPpe.includes(item)) ||
       (editingZoneId !== null && editingZoneName !== originalZoneName));
@@ -279,7 +341,7 @@ export function useZonePpeSetupPanel({
   }, [canManageZones, editingZoneId, renameZoneMutation.isPending]);
 
   const togglePpe = (item: CanonicalPpeItem) => {
-    if (!canManageZones) return;
+    if (!canManageZones || isAuthRevoked) return;
     setSelectedPpe((prev) =>
       prev.includes(item) ? prev.filter((i) => i !== item) : [...prev, item],
     );
@@ -298,17 +360,18 @@ export function useZonePpeSetupPanel({
     }
     setZoneCode('');
     setZoneName('');
+    setPolicy('NONE');
     setSelectedPpe([...savedPpe]);
     setCodeErrorKey(null);
     setNameErrorKey(null);
     setPpeErrorKey(null);
     setServerErrorKey(null);
-    setCreatedZoneCode(null);
+    setCreatedZone(null);
     zoneCodeInputRef.current?.focus();
   };
 
   const handleStartRename = (zone: ZoneResponse) => {
-    if (!canManageZones || renameZoneMutation.isPending) return;
+    if (!canManageZones || isAuthRevoked || renameZoneMutation.isPending) return;
     setEditingZoneId(zone.id);
     setEditingZoneName(zone.name);
     setOriginalZoneName(zone.name);
@@ -327,7 +390,13 @@ export function useZonePpeSetupPanel({
   };
 
   const handleSaveRename = (zone: ZoneResponse) => {
-    if (!canManageZones || renameZoneMutation.isPending || isRenameSubmitting.current) return;
+    if (
+      !canManageZones ||
+      isAuthRevoked ||
+      renameZoneMutation.isPending ||
+      isRenameSubmitting.current
+    )
+      return;
 
     if (hasControlOrSurrogate(editingZoneName)) {
       setRenameValidationErrorKey('zoneSetup.rename.validation.controlChars');
@@ -360,7 +429,14 @@ export function useZonePpeSetupPanel({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canManageZones || createZoneMutation.isPending || isCreateSubmitting.current) return;
+    if (
+      !canManageZones ||
+      isAuthRevoked ||
+      createZoneMutation.isPending ||
+      isCreateSubmitting.current
+    ) {
+      return;
+    }
 
     setCodeErrorKey(null);
     setNameErrorKey(null);
@@ -413,7 +489,7 @@ export function useZonePpeSetupPanel({
       code: trimmedCode,
       name: trimmedName,
       type: 'HAZARDOUS',
-      restrictionPolicy: 'NONE',
+      restrictionPolicy: policy,
       requiredPpe: selectedPpe,
     });
   };
@@ -448,13 +524,18 @@ export function useZonePpeSetupPanel({
     isZonesSettledEmpty,
     zoneCode,
     zoneName,
+    policy,
+    setPolicy,
     selectedPpe,
     codeError: codeErrorKey ? t(codeErrorKey) : null,
     nameError: nameErrorKey ? t(nameErrorKey) : null,
     ppeError: ppeErrorKey ? t(ppeErrorKey) : null,
     serverError: serverErrorKey ? t(serverErrorKey) : null,
+    createdZoneId: createdZone?.id,
+    createdZoneFocusSeq: createdZone?.seq ?? 0,
+    dirty,
     successFeedback:
-      createdZoneCode !== null ? t('zoneSetup.create.success', { code: createdZoneCode }) : null,
+      createdZone !== null ? t('zoneSetup.create.success', { code: createdZone.code }) : null,
     isCreatingZone: createZoneMutation.isPending,
     saving,
     zoneCodeInputRef,

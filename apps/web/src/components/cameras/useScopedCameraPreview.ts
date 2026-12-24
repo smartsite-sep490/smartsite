@@ -17,6 +17,7 @@ export interface UseScopedCameraPreviewOptions {
   sessionScope?: string | null;
   siteId?: string | null;
   cameraId?: string | null;
+  cameraExternalId?: string | null;
   enabled?: boolean;
   now?: () => number;
   cadenceMs?: number;
@@ -102,6 +103,7 @@ export function useScopedCameraPreview({
   sessionScope,
   siteId,
   cameraId,
+  cameraExternalId,
   enabled = true,
   now,
   cadenceMs,
@@ -140,6 +142,7 @@ export function useScopedCameraPreview({
     };
   }, []);
 
+  const consecutiveUnavailable = useRef(0);
   const retryDeadlineRef = useRef<number>(0);
   const prevFetchingRef = useRef<boolean>(false);
   const completedQueryRef = useRef({ dataUpdatedAt: 0, errorUpdateCount: 0 });
@@ -150,10 +153,11 @@ export function useScopedCameraPreview({
   useEffect(() => {
     generationRef.current++;
     decodedRef.current = null;
+    consecutiveUnavailable.current = 0;
     retryDeadlineRef.current = 0;
     prevFetchingRef.current = false;
     completedQueryRef.current = { dataUpdatedAt: 0, errorUpdateCount: 0 };
-  }, [apiUrl, sessionScope, siteId, cameraId, token, enabled, managementClient]);
+  }, [apiUrl, sessionScope, siteId, cameraId, cameraExternalId, token, enabled, managementClient]);
 
   const credentialId = useMemo(
     () => authIdentity(queryClient, token ?? null),
@@ -173,8 +177,19 @@ export function useScopedCameraPreview({
       siteId ?? '',
       cameraId ?? '',
       injectedClientId,
+      cameraExternalId ?? null,
+      enabled,
     ],
-    [apiUrl, credentialId, sessionScope, siteId, cameraId, injectedClientId],
+    [
+      apiUrl,
+      credentialId,
+      sessionScope,
+      siteId,
+      cameraId,
+      injectedClientId,
+      cameraExternalId,
+      enabled,
+    ],
   );
   const [stateScope, setStateScope] = useState(queryKey);
   const scopeMatches = stateScope === queryKey;
@@ -221,6 +236,9 @@ export function useScopedCameraPreview({
 
       // Canonical validation of the wire frame
       const canonicalFrame = parseRealtimePreview(response.frame);
+      if (cameraExternalId != null && canonicalFrame.cameraExternalId !== cameraExternalId) {
+        throw new ApiError('invalid-response', 'Camera preview source does not match request');
+      }
 
       // Check timestamps: reject stale frames (>5s) and future frames (>30s)
       const currentTime = now ? now() : Date.now();
@@ -242,10 +260,20 @@ export function useScopedCameraPreview({
       const seq = BigInt(canonicalFrame.sequenceNumber);
       const currentSessionId = canonicalFrame.sessionId;
       const previous = queryClient.getQueryData<{
+        response: typeof response;
         canonicalFrame: RealtimePreview;
         receivedAt: number;
+        isDuplicate: boolean;
+        retiredSessions: readonly string[];
       }>(queryKey);
 
+      // Share the frontier between viewers of this exact scope. Late replies
+      // must not restore old pixels or refresh the replacement frame's TTL.
+      let retiredSessions = previous?.retiredSessions ?? [];
+      if (previous && retiredSessions.includes(currentSessionId)) return previous;
+      if (previous && previous.canonicalFrame.sessionId !== currentSessionId) {
+        retiredSessions = [...retiredSessions, previous.canonicalFrame.sessionId].slice(-8);
+      }
       let isDuplicate = false;
       if (previous?.canonicalFrame.sessionId === currentSessionId) {
         const previousSequence = BigInt(previous.canonicalFrame.sequenceNumber);
@@ -262,6 +290,7 @@ export function useScopedCameraPreview({
         response,
         canonicalFrame,
         isDuplicate,
+        retiredSessions,
         receivedAt: isDuplicate && previous ? previous.receivedAt : currentTime,
       };
     },
@@ -296,6 +325,7 @@ export function useScopedCameraPreview({
   // strictly preserving 429 Retry-After deadline, halting permanently on 401/403, and preventing bursts.
   useEffect(() => {
     if (!isScopeReady) {
+      consecutiveUnavailable.current = 0;
       retryDeadlineRef.current = 0;
       prevFetchingRef.current = false;
       completedQueryRef.current = { dataUpdatedAt: 0, errorUpdateCount: 0 };
@@ -307,6 +337,7 @@ export function useScopedCameraPreview({
       queryError instanceof ApiError &&
       (queryError.status === 401 || queryError.status === 403)
     ) {
+      consecutiveUnavailable.current = 0;
       retryDeadlineRef.current = 0;
       prevFetchingRef.current = false;
       return;
@@ -320,7 +351,14 @@ export function useScopedCameraPreview({
       dataUpdatedAt !== completedQueryRef.current.dataUpdatedAt ||
       errorUpdateCount !== completedQueryRef.current.errorUpdateCount;
     if (!isFetching && (prevFetchingRef.current || completionChanged)) {
-      let delayMs = safeCadence;
+      const unavailable = queryError instanceof ApiError && queryError.status === 503;
+      consecutiveUnavailable.current = unavailable
+        ? Math.min(5, consecutiveUnavailable.current + 1)
+        : 0;
+      let delayMs =
+        unavailable && consecutiveUnavailable.current > 1
+          ? Math.min(15000, 1000 * 2 ** (consecutiveUnavailable.current - 1))
+          : safeCadence;
       if (queryError instanceof ApiError && queryError.status === 429) {
         const retryAfter = queryError.retryAfterSeconds ?? 4;
         // Safely honor Retry-After up to 60 seconds, maintaining minimum 1000ms
@@ -336,9 +374,12 @@ export function useScopedCameraPreview({
     if (!isDocumentVisible) return;
 
     const nowMs = Date.now();
-    // Adapt to focused cadence (500ms) dynamically if not bound by 429 rate limit
+    // Adapt to focused cadence (500ms) dynamically outside the rate limit and offline backoff
     if (
-      !(queryError instanceof ApiError && queryError.status === 429) &&
+      !(
+        queryError instanceof ApiError &&
+        (queryError.status === 429 || queryError.status === 503)
+      ) &&
       retryDeadlineRef.current > nowMs + safeCadence
     ) {
       retryDeadlineRef.current = nowMs + safeCadence;
@@ -372,7 +413,10 @@ export function useScopedCameraPreview({
   ]);
 
   // Handle image decode when fresh query data arrives; query.isError cancels pending decode immediately
-  const responseData = query.data;
+  // A quick return to snapshot mode can reattach before gcTime: 0 runs.
+  // Wait for this subscription's fetch instead of decoding cached pixels.
+  const awaitingFreshRead = query.isFetching && !query.isFetchedAfterMount;
+  const responseData = awaitingFreshRead ? undefined : query.data;
   useEffect(() => {
     if (!responseData || !isScopeReady || query.isError) {
       return;
@@ -561,7 +605,11 @@ export function useScopedCameraPreview({
     return null;
   }, [isScopeReady, effectiveQueryError]);
 
-  const isInitialLoading = !hasSettled && query.isLoading && !activePreview;
+  const isInitialLoading =
+    isScopeReady &&
+    !activePreview &&
+    !effectiveQueryError &&
+    (awaitingFreshRead || (!hasSettled && query.isLoading));
 
   const status: ScopedPreviewStatus = useMemo(() => {
     if (!isScopeReady) return 'UNAVAILABLE';

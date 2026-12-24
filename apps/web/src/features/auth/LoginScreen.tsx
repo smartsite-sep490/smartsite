@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next';
 import React, { useRef, useState } from 'react';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
+import { ApiError } from '@smartsite/api-client';
+import { useLoginCooldown } from './useLoginCooldown';
 import { useLogin } from './auth-session';
 import { AuthErrorNotice } from './AuthErrorNotice';
 import { IconArrowRight, IconUser, IconKey } from '../../components/icons';
@@ -28,6 +30,9 @@ export function LoginScreen({ onBack, onNavigateToRegister, notice }: LoginScree
   const panelRef = useRef<HTMLDivElement>(null);
 
   const loginMutation = useLogin(apiUrl);
+  const submitting = useRef(false);
+  const { remaining, pause } = useLoginCooldown(apiUrl);
+  const limited = loginMutation.error instanceof ApiError && loginMutation.error.status === 429;
 
   useGSAP(
     () => {
@@ -38,8 +43,19 @@ export function LoginScreen({ onBack, onNavigateToRegister, notice }: LoginScree
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (loginMutation.isPending) return;
-    loginMutation.mutate({ username: username.trim(), password });
+    if (submitting.current || loginMutation.isPending || remaining > 0) return;
+    submitting.current = true;
+    loginMutation.mutate(
+      { username: username.trim(), password },
+      {
+        onError(error) {
+          if (error instanceof ApiError && error.status === 429) pause(error.retryAfterSeconds);
+        },
+        onSettled() {
+          submitting.current = false;
+        },
+      },
+    );
   };
 
   return (
@@ -234,12 +250,21 @@ export function LoginScreen({ onBack, onNavigateToRegister, notice }: LoginScree
                 {localizeMessage(notice)}
               </p>
             )}
-            <AuthErrorNotice error={loginMutation.error} />
+            {remaining > 0 ? (
+              <p
+                role="status"
+                className="rounded-lg border border-amber-400/30 bg-amber-950/50 p-3 text-sm text-amber-100"
+              >
+                {tr('auth.error.rateLimitDelay', { seconds: remaining })}
+              </p>
+            ) : (
+              !limited && <AuthErrorNotice error={loginMutation.error} />
+            )}
 
             <div className="pt-2">
               <button
                 type="submit"
-                disabled={loginMutation.isPending}
+                disabled={loginMutation.isPending || remaining > 0}
                 className="group relative w-full flex items-center justify-center gap-2 py-4 bg-[#F66B17] hover:bg-[#D94E07] transition-all rounded-xl overflow-hidden active:scale-[0.98] shadow-[0_0_20px_rgba(246,107,23,0.3)]"
               >
                 <span className="font-bold text-white tracking-wide text-sm">

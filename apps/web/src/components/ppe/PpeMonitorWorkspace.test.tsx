@@ -335,7 +335,11 @@ it('opens the linked camera rather than the first camera in the authorized page'
     wrapper,
   });
 
-  expect((await screen.findByTestId('wall')).textContent).toBe(target.id);
+  expect((await screen.findByTestId('focus')).textContent).toContain(target.id);
+  expect(screen.queryByTestId('wall')).toBeNull();
+  fireEvent.click(screen.getByTestId('focused-exit-to-grid'));
+  expect(screen.getByTestId('wall').textContent).toBe(target.id);
+  expect(screen.queryByTestId('focus')).toBeNull();
 });
 
 it('does not show another camera while waiting for the linked camera on a later page', async () => {
@@ -353,7 +357,8 @@ it('does not show another camera while waiting for the linked camera on a later 
   const loadMore = await screen.findByRole('button', { name: 'Load more' });
   expect(screen.queryByTestId('wall')).toBeNull();
   fireEvent.click(loadMore);
-  expect((await screen.findByTestId('wall')).textContent).toBe(target.id);
+  expect((await screen.findByTestId('focus')).textContent).toContain(target.id);
+  expect(screen.queryByTestId('wall')).toBeNull();
 });
 
 it('keeps a linked site outside the authorized list from selecting another site', async () => {
