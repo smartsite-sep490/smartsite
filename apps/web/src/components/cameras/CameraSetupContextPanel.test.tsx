@@ -455,11 +455,13 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
       </QueryClientProvider>,
     );
 
-    // 1) Flat Linear-style tab list (no bg-slate-100 pill box, no step badges) + attention on Regions tab
+    // 1) Vertical numbered guided flow (1. Connect -> 2. Zone -> 3. PPE, no bg-slate-100 pill box) + attention on Regions step
     const tabs = screen.getByTestId('camera-setup-task-tabs');
+    expect(tabs.getAttribute('role')).toBe('list');
     expect(tabs.className).toContain('divide-y');
     expect(tabs.className).not.toContain('bg-slate-100');
-    expect(tabs.querySelectorAll('[data-testid^="camera-workspace-step-"]')).toHaveLength(0);
+    const stepBadges = Array.from(tabs.querySelectorAll('[data-testid^="camera-workspace-step-"]'));
+    expect(stepBadges.map((el) => el.textContent)).toEqual(['1', '2', '3']);
 
     await waitFor(() => {
       expect(

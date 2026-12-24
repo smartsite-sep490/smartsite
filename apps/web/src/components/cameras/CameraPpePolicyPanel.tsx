@@ -539,7 +539,7 @@ export function CameraPpePolicyPanel({
       data-tour-anchor="camera-setup-ppe-policy"
       className={
         embeddedInTab
-          ? 'min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-3'
+          ? 'min-w-0 scroll-mt-20 border-t border-slate-100 bg-white px-3.5 py-3'
           : 'min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4 sm:p-5'
       }
     >

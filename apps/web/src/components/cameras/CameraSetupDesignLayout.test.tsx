@@ -1121,4 +1121,52 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       HTMLElement.prototype.scrollIntoView = origScrollIntoView;
     }
   });
+
+  it('does not infer Zone or PPE step completion from global LOADED when camera has no zones, and reflects real per-step evidence once loaded (EN/VI)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[`/camera-setup?siteId=${SITE_ID}`]}>
+          <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    // Default mock returns global LOADED for CAM-01 with listRegions=[] (no zones)
+    const primaryStatus = await screen.findByTestId('camera-application-primary-status');
+    await waitFor(() =>
+      expect(primaryStatus.textContent).toContain('AI has received the configuration'),
+    );
+
+    const regionsStepBtn = screen.getByTestId('camera-workspace-tab-regions');
+    const ppeStepBtn = screen.getByTestId('selected-camera-open-ppe');
+
+    // Per-step region evidence confirms 0 active regions -> honest "No areas yet", NOT completed/Applied/Saved
+    await waitFor(() =>
+      expect(regionsStepBtn.getAttribute('data-step-status')).toBe('not-configured'),
+    );
+    expect(regionsStepBtn.textContent).toContain('No areas yet');
+    expect(regionsStepBtn.textContent).not.toMatch(/Applied|Saved/);
+
+    // Before PPE policy has been fetched, PPE step stays neutral (never inferred from global LOADED)
+    expect(ppeStepBtn.getAttribute('data-step-status')).toBe('neutral');
+    expect(ppeStepBtn.textContent).not.toMatch(/Applied|Saved/);
+
+    // Opening PPE fetches real saved camera PPE policy -> PPE step updates to Saved while Regions still reports No areas yet
+    fireEvent.click(ppeStepBtn);
+    await waitFor(() => expect(ppeStepBtn.getAttribute('data-step-status')).toBe('configured'));
+    expect(ppeStepBtn.textContent).toContain('Saved');
+    expect(regionsStepBtn.getAttribute('data-step-status')).toBe('not-configured');
+    expect(regionsStepBtn.textContent).toContain('No areas yet');
+
+    // Vietnamese parity: no false completion on Regions, honest Saved on PPE, no internal jargon
+    await i18n.changeLanguage('vi');
+    expect(regionsStepBtn.textContent).toContain('Chưa có vùng');
+    expect(regionsStepBtn.textContent).not.toMatch(/Đã áp dụng|Đã lưu/);
+    expect(ppeStepBtn.textContent).toContain('Đã lưu');
+    // Step headings exclude the expanded policy editor and its diagnostic disclosures.
+    expect([regionsStepBtn.textContent, ppeStepBtn.textContent].join(' ')).not.toMatch(
+      /\bworker\b|\bBackend\b|\bv2\b/i,
+    );
+  });
 });

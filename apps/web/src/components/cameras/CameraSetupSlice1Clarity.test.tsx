@@ -375,7 +375,13 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
     });
   });
 
-  it('gives Site Managers mobile monitoring navigation preserving selected site/camera, status labels in quick camera selector, and independent workspace tabs', async () => {
+  it('gives Site Managers mobile monitoring navigation preserving selected site/camera, status labels in quick camera selector, and independent workspace tabs', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'false');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
     const nowIso = new Date().toISOString();
     mockUseManagementClient.mockReturnValue({
       listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
@@ -458,7 +464,8 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
     // Workspace tasks are independent destinations
     const tabsGroup = screen.getByTestId('camera-setup-task-tabs');
     const stepBadges = tabsGroup.querySelectorAll('[data-testid^="camera-workspace-step-"]');
-    expect(stepBadges).toHaveLength(0);
+    expect(Array.from(stepBadges, (el) => el.textContent)).toEqual(['1', '2']);
+    expect(within(tabsGroup).queryByTestId('camera-workspace-tab-source')).toBeNull();
     expect(within(tabsGroup).getAllByRole('button').length).toBeGreaterThanOrEqual(2);
   });
 

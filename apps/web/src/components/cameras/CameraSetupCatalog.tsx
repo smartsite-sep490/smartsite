@@ -1,7 +1,9 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useCallback, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import type { CameraResponse } from '@smartsite/contracts/management';
+import type { SavedPpePolicy } from '@smartsite/api-client';
+import type { CameraResponse, RegionResponse } from '@smartsite/contracts/management';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import type { ZonePpeCapabilities } from '../ppe/zone-ppe-scope';
 import type { useSetupCatalog } from './useSetupCatalog';
@@ -11,6 +13,7 @@ import type { CameraApplicationStatusContext } from './CameraApplicationStatusSu
 import {
   CameraSetupContextBar,
   CameraSetupRowMetadata,
+  type CameraGuidedStepEvidence,
   type CameraWorkspaceTask,
 } from './CameraSetupContextPanel';
 import { CameraSetupChecklist } from './CameraSetupTour';
@@ -35,6 +38,105 @@ function SourceTask({ visible, children }: { visible: boolean; children: ReactNo
   if (visible && !visited) setVisited(true);
   if (!visited && !visible) return null;
   return <div hidden={!visible}>{children}</div>;
+}
+
+function useObservedQueryState<TData>(queryKey: readonly unknown[] | null) {
+  const queryClient = useQueryClient();
+  const serializedKey = queryKey ? JSON.stringify(queryKey) : null;
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!serializedKey) return () => {};
+      return queryClient.getQueryCache().subscribe(onStoreChange);
+    },
+    [queryClient, serializedKey],
+  );
+  const getSnapshot = useCallback(() => {
+    if (!queryKey) return undefined;
+    return queryClient.getQueryState<TData>(queryKey);
+  }, [queryClient, queryKey]);
+  return useSyncExternalStore(subscribe, getSnapshot, () => undefined);
+}
+
+// Observes already-fetched per-step region and PPE policy cache entries without issuing extra API
+// requests, keeping individual step badges honest even when global application status is LOADED.
+function CameraGuidedStepEvidenceGate({
+  selectedCamera,
+  policyContext,
+  enabled,
+  children,
+}: {
+  selectedCamera: CameraResponse | null;
+  policyContext?: CameraPpeContext;
+  enabled: boolean;
+  children: (evidence: CameraGuidedStepEvidence | undefined) => ReactNode;
+}) {
+  const setupKey = policyContext?.setupKey;
+  const policySiteId = policyContext?.siteId;
+  const selectedCameraId = selectedCamera?.id;
+  const canObserve = Boolean(
+    enabled &&
+    selectedCamera &&
+    selectedCamera.status === 'ACTIVE' &&
+    setupKey &&
+    policySiteId &&
+    selectedCameraId,
+  );
+  const regionsQueryKey = useMemo(
+    () =>
+      canObserve && setupKey && selectedCameraId
+        ? [...setupKey, 'ppe-policy', selectedCameraId, 'regions']
+        : null,
+    [canObserve, setupKey, selectedCameraId],
+  );
+  const ppeQueryKey = useMemo(
+    () =>
+      canObserve && setupKey && policySiteId && selectedCameraId
+        ? [...setupKey, 'ppe-policy', policySiteId, selectedCameraId, 'camera']
+        : null,
+    [canObserve, policySiteId, selectedCameraId, setupKey],
+  );
+
+  const regionsState = useObservedQueryState<RegionResponse[]>(regionsQueryKey);
+  const ppeState = useObservedQueryState<SavedPpePolicy & { expanded?: boolean }>(ppeQueryKey);
+
+  const evidence: CameraGuidedStepEvidence | undefined = useMemo(() => {
+    if (!canObserve || !selectedCameraId) return undefined;
+
+    let regions: CameraGuidedStepEvidence['regions'] = { state: 'unknown' };
+    if (
+      regionsState?.status === 'success' &&
+      regionsState.fetchStatus !== 'fetching' &&
+      !regionsState.isInvalidated &&
+      Array.isArray(regionsState.data) &&
+      regionsState.data.every((row) => row.cameraId === selectedCameraId)
+    ) {
+      const activeRegions = regionsState.data.filter((row) => row.isActive);
+      if (activeRegions.length === 0) {
+        regions = { state: 'not-configured', activeCount: 0 };
+      } else if (
+        activeRegions.some((row) => row.geometryConfirmation?.status !== 'MANUALLY_CONFIRMED')
+      ) {
+        regions = { state: 'attention', activeCount: activeRegions.length };
+      } else {
+        regions = { state: 'configured', activeCount: activeRegions.length };
+      }
+    }
+
+    let ppe: CameraGuidedStepEvidence['ppe'] = { state: 'unknown' };
+    if (
+      ppeState?.status === 'success' &&
+      ppeState.fetchStatus !== 'fetching' &&
+      !ppeState.isInvalidated &&
+      ppeState.data &&
+      ppeState.data.cameraId === selectedCameraId
+    ) {
+      ppe = { state: ppeState.data.policy !== null ? 'configured' : 'not-configured' };
+    }
+
+    return { source: 'unknown', regions, ppe };
+  }, [canObserve, ppeState, regionsState, selectedCameraId]);
+
+  return <>{children(evidence)}</>;
 }
 
 export function CameraSetupCatalog({
@@ -492,145 +594,163 @@ export function CameraSetupCatalog({
             </div>
 
             <div data-testid="camera-setup-detail-pane" className="min-w-0 space-y-2.5">
-              <CameraSetupContextBar
-                compact
-                siteId={siteId}
-                siteCode={siteCode}
-                siteName={siteName}
-                rows={scopedRows}
+              <CameraGuidedStepEvidenceGate
                 selectedCamera={selectedCamera}
-                canManageCameras={canManageCameras}
-                catalogUnavailable={isCatalogUnavailable}
-                canOpenMonitoring={canOpenMonitoring}
-                open={open}
-                onSelectCamera={scopedRows.length > 1 ? setFocusedCameraId : undefined}
-                hasSourceTask={!isSelectedGateCamera && Boolean(sourceSetupStage)}
-                activeTask={effectiveActiveTask}
-                regionDraft={regionDraft}
-                ppeDraft={ppeDraft}
-                onSelectTask={handleSelectTask}
-                onOpenPpePolicy={
-                  policyContext && selectedCamera && !isSelectedGateCamera
-                    ? () => handleSelectTask('ppe', undefined, selectedCamera.id)
-                    : undefined
-                }
-                statusContext={isSelectedGateCamera ? undefined : statusContext}
-                applySlot={isSelectedGateCamera ? undefined : applySavedBar}
-                diagnosticsSlot={
-                  !cameras.isPending && !isSelectedGateCamera ? (
-                    <CameraSetupChecklist
-                      compact
-                      siteId={siteId}
-                      selectedCamera={selectedCamera}
-                      policyContext={policyContext}
-                      statusContext={statusContext}
-                    />
-                  ) : undefined
-                }
-              />
+                policyContext={policyContext}
+                enabled={!cameras.isPending && !isSelectedGateCamera}
+              >
+                {(stepEvidence) => (
+                  <CameraSetupContextBar
+                    compact
+                    siteId={siteId}
+                    siteCode={siteCode}
+                    siteName={siteName}
+                    rows={scopedRows}
+                    selectedCamera={selectedCamera}
+                    canManageCameras={canManageCameras}
+                    catalogUnavailable={isCatalogUnavailable}
+                    canOpenMonitoring={canOpenMonitoring}
+                    open={open}
+                    onSelectCamera={scopedRows.length > 1 ? setFocusedCameraId : undefined}
+                    hasSourceTask={!isSelectedGateCamera && Boolean(sourceSetupStage)}
+                    activeTask={effectiveActiveTask}
+                    regionDraft={regionDraft}
+                    ppeDraft={ppeDraft}
+                    onSelectTask={handleSelectTask}
+                    onOpenPpePolicy={
+                      policyContext && selectedCamera && !isSelectedGateCamera
+                        ? () => handleSelectTask('ppe', undefined, selectedCamera.id)
+                        : undefined
+                    }
+                    statusContext={isSelectedGateCamera ? undefined : statusContext}
+                    applySlot={isSelectedGateCamera ? undefined : applySavedBar}
+                    diagnosticsSlot={
+                      !cameras.isPending && !isSelectedGateCamera ? (
+                        <CameraSetupChecklist
+                          compact
+                          siteId={siteId}
+                          selectedCamera={selectedCamera}
+                          policyContext={policyContext}
+                          statusContext={statusContext}
+                        />
+                      ) : undefined
+                    }
+                    disabledStageSlot={
+                      selectedCamera && !isSelectedGateCamera && isSelectedDisabled ? (
+                        <div
+                          data-testid="camera-setup-disabled-stage"
+                          className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50/70 px-3 py-2"
+                        >
+                          <p className="min-w-0 flex-1 text-xs sm:text-sm leading-snug text-slate-700 break-words [overflow-wrap:anywhere]">
+                            <span className="font-semibold text-slate-900">
+                              {t('cameraSetup.disabledStageHeading')}:{' '}
+                            </span>
+                            {t(
+                              canManageCameras
+                                ? 'cameraSetup.disabledStageBody'
+                                : 'cameraSetup.disabledStageReadOnlyBody',
+                              {
+                                name: selectedCamera.name,
+                                code: selectedCamera.code,
+                                version: selectedCamera.configurationVersion,
+                              },
+                            )}
+                          </p>
+                          {canManageCameras && (
+                            <button
+                              type="button"
+                              disabled={isDraftSaving || isCatalogUnavailable}
+                              className={CAMERA_BUTTON_STYLES.compactSecondary}
+                              onClick={(event) =>
+                                open('manage', selectedCamera.id, event.currentTarget)
+                              }
+                            >
+                              {t('cameraSetup.disabledStageAction', { code: selectedCamera.code })}
+                            </button>
+                          )}
+                        </div>
+                      ) : undefined
+                    }
+                    stepEvidence={stepEvidence}
+                    stepBodies={
+                      selectedCamera && !isSelectedGateCamera
+                        ? {
+                            source: sourceSetupStage ? (
+                              <SourceTask
+                                key={`${siteId ?? selectedCamera.siteId}:${selectedCamera.id}`}
+                                visible={isSelectedDisabled || effectiveActiveTask === 'source'}
+                              >
+                                {sourceSetupStage}
+                              </SourceTask>
+                            ) : undefined,
+                            regions:
+                              !isSelectedDisabled && inlineRegionStage ? (
+                                <div hidden={effectiveActiveTask !== 'regions'}>
+                                  {inlineRegionStage}
+                                </div>
+                              ) : undefined,
+                            ppe:
+                              policyContext &&
+                              (isSelectedDisabled ||
+                                effectiveActiveTask === 'ppe' ||
+                                ppeDraft?.dirty ||
+                                ppeDraft?.saving ||
+                                ppeDraft?.hasError ||
+                                (!sourceSetupStage && effectiveActiveTask === null)) ? (
+                                <div
+                                  hidden={
+                                    !isSelectedDisabled &&
+                                    effectiveActiveTask !== 'ppe' &&
+                                    (Boolean(sourceSetupStage) || effectiveActiveTask !== null)
+                                  }
+                                >
+                                  <CameraPpePolicyPanel
+                                    onDraftStateChange={onPpeDraftChange}
+                                    key={`${siteId ?? selectedCamera.siteId}:${selectedCamera.id}:${ppeReset}`}
+                                    cameraId={selectedCamera.id}
+                                    camera={selectedCamera}
+                                    context={policyContext}
+                                    statusContext={statusContext}
+                                    canWrite={canManageCameras}
+                                    saveDisabled={isCatalogUnavailable}
+                                    embeddedInTab
+                                    defaultOpen={
+                                      !isSelectedDisabled &&
+                                      (effectiveActiveTask === 'ppe' ||
+                                        autoExpandPpeCameraId === selectedCamera.id)
+                                    }
+                                    onOpenChange={
+                                      !isSelectedDisabled
+                                        ? (isOpen) => {
+                                            if (isOpen && effectiveActiveTask !== 'ppe') {
+                                              handleSelectTask('ppe', undefined, selectedCamera.id);
+                                            }
+                                          }
+                                        : undefined
+                                    }
+                                    onOpenReference={
+                                      !isSelectedDisabled
+                                        ? (trigger) => open('regions', selectedCamera.id, trigger)
+                                        : undefined
+                                    }
+                                    onOpenApply={onOpenApply}
+                                    visible={
+                                      isSelectedDisabled ||
+                                      effectiveActiveTask === 'ppe' ||
+                                      (!sourceSetupStage && effectiveActiveTask === null)
+                                    }
+                                    expandSignal={activePpeExpandSignal}
+                                  />
+                                </div>
+                              ) : undefined,
+                          }
+                        : undefined
+                    }
+                  />
+                )}
+              </CameraGuidedStepEvidenceGate>
               {selectedCamera && isSelectedGateCamera ? (
                 <CameraGateBoundaryCard camera={selectedCamera} siteId={siteId} />
-              ) : selectedCamera ? (
-                <>
-                  {isSelectedDisabled && (
-                    <div
-                      data-testid="camera-setup-disabled-stage"
-                      className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-3.5 py-2.5"
-                    >
-                      <p className="min-w-0 flex-1 text-xs sm:text-sm leading-snug text-slate-700 break-words [overflow-wrap:anywhere]">
-                        <span className="font-semibold text-slate-900">
-                          {t('cameraSetup.disabledStageHeading')}:{' '}
-                        </span>
-                        {t(
-                          canManageCameras
-                            ? 'cameraSetup.disabledStageBody'
-                            : 'cameraSetup.disabledStageReadOnlyBody',
-                          {
-                            name: selectedCamera.name,
-                            code: selectedCamera.code,
-                            version: selectedCamera.configurationVersion,
-                          },
-                        )}
-                      </p>
-                      {canManageCameras && (
-                        <button
-                          type="button"
-                          disabled={isDraftSaving || isCatalogUnavailable}
-                          className={CAMERA_BUTTON_STYLES.compactSecondary}
-                          onClick={(event) =>
-                            open('manage', selectedCamera.id, event.currentTarget)
-                          }
-                        >
-                          {t('cameraSetup.disabledStageAction', { code: selectedCamera.code })}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  {!isSelectedDisabled && inlineRegionStage && (
-                    <div hidden={effectiveActiveTask !== 'regions'}>{inlineRegionStage}</div>
-                  )}
-                  {sourceSetupStage && (
-                    <SourceTask
-                      key={`${siteId ?? selectedCamera.siteId}:${selectedCamera.id}`}
-                      visible={isSelectedDisabled || effectiveActiveTask === 'source'}
-                    >
-                      {sourceSetupStage}
-                    </SourceTask>
-                  )}
-                  {policyContext &&
-                  (isSelectedDisabled ||
-                    effectiveActiveTask === 'ppe' ||
-                    ppeDraft?.dirty ||
-                    ppeDraft?.saving ||
-                    ppeDraft?.hasError ||
-                    (!sourceSetupStage && effectiveActiveTask === null)) ? (
-                    <div
-                      hidden={
-                        !isSelectedDisabled &&
-                        effectiveActiveTask !== 'ppe' &&
-                        (Boolean(sourceSetupStage) || effectiveActiveTask !== null)
-                      }
-                    >
-                      <CameraPpePolicyPanel
-                        onDraftStateChange={onPpeDraftChange}
-                        key={`${siteId ?? selectedCamera.siteId}:${selectedCamera.id}:${ppeReset}`}
-                        cameraId={selectedCamera.id}
-                        camera={selectedCamera}
-                        context={policyContext}
-                        statusContext={statusContext}
-                        canWrite={canManageCameras}
-                        saveDisabled={isCatalogUnavailable}
-                        embeddedInTab
-                        defaultOpen={
-                          !isSelectedDisabled &&
-                          (effectiveActiveTask === 'ppe' ||
-                            autoExpandPpeCameraId === selectedCamera.id)
-                        }
-                        onOpenChange={
-                          !isSelectedDisabled
-                            ? (isOpen) => {
-                                if (isOpen && effectiveActiveTask !== 'ppe') {
-                                  handleSelectTask('ppe', undefined, selectedCamera.id);
-                                }
-                              }
-                            : undefined
-                        }
-                        onOpenReference={
-                          !isSelectedDisabled
-                            ? (trigger) => open('regions', selectedCamera.id, trigger)
-                            : undefined
-                        }
-                        onOpenApply={onOpenApply}
-                        visible={
-                          isSelectedDisabled ||
-                          effectiveActiveTask === 'ppe' ||
-                          (!sourceSetupStage && effectiveActiveTask === null)
-                        }
-                        expandSignal={activePpeExpandSignal}
-                      />
-                    </div>
-                  ) : null}
-                </>
               ) : null}
             </div>
           </div>
