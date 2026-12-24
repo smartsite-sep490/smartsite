@@ -1249,10 +1249,18 @@ export function useScopedCameraMedia({
               ? MAX_TRACKED_PERSON_BUFFER_MS
               : MAX_PLAYOUT_DELAY_MS + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
             : MAX_PLAYOUT_DELAY_MS;
+          // Reserve a full detector cycle on fresh video as an empty scene
+          // changes. Keep raw playback moving when delivery itself is slow.
+          const emptyDelay =
+            freshVideo &&
+            lastAnalysisAt !== undefined &&
+            currentTime - lastAnalysisAt > MAX_TRACKED_PERSON_BUFFER_MS / 2
+              ? MAX_TRACKED_PERSON_BUFFER_MS / 2
+              : EMPTY_SCENE_DELAY_MS;
           const delayMs = holdForLatePair
             ? personDelay
             : Math.min(
-                recentPerson ? personDelay : EMPTY_SCENE_DELAY_MS,
+                recentPerson ? personDelay : emptyDelay,
                 Math.max(
                   inTransitWindow ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS : 0,
                   bufferRawUntil -
