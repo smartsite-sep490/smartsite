@@ -747,6 +747,7 @@ export function useScopedCameraMedia({
     };
     let preferTrackedUntil = 0;
     let bufferRawUntil = 0;
+    let transitBufferUntil = 0;
     let lastAnalysisAt: number | undefined;
     let playoutDelayMs = 0;
     let rejoinUntil = 0;
@@ -787,6 +788,7 @@ export function useScopedCameraMedia({
       recoverySequenceFloor = null;
       preferTrackedUntil = 0;
       bufferRawUntil = 0;
+      transitBufferUntil = 0;
       lastAnalysisAt = undefined;
       playoutDelayMs = 0;
       rejoinUntil = 0;
@@ -1164,30 +1166,49 @@ export function useScopedCameraMedia({
           const lag = lastMatched
             ? Date.parse(frameToProcess.capturedAt) - lastMatched.capturedMs
             : Infinity;
+          const inTransitWindow = currentTime < transitBufferUntil;
+          // Hand back to buffered video before the expiring pair would jump straight to the newest decoded image.
+          const oldestBufferedCapture =
+            currentTime - MAX_MATCHED_PRESENTATION_AGE_MS + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
           const resumeRaw =
-            livePlayback && !(lastMatched && lag >= 0 && lag <= lastMatched.livePairBudgetMs);
+            livePlayback &&
+            !(
+              lastMatched &&
+              lag >= 0 &&
+              lag <= lastMatched.livePairBudgetMs &&
+              (!inTransitWindow || lastMatched.capturedMs > oldestBufferedCapture)
+            );
           // During a brief detector gap keep moving through retained pixels, leaving
           // headroom for the next exact analysis. The watermark can never go back.
           const floor = recoverySequenceFloor ?? lastMatched?.sequence;
+          // A congested stream can deliver tracked metadata before the first
+          // preview. Reserve a short window for that first person, without
+          // extending pixel lifetime or delaying a healthy low-latency feed.
           const delayMs = Math.min(
             MAX_PLAYOUT_DELAY_MS,
-            bufferRawUntil -
-              currentTime +
-              playoutDelayMs +
-              (bufferRawUntil - currentTime > DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
-                ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
-                : 0),
+            Math.max(
+              inTransitWindow ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS : 0,
+              bufferRawUntil -
+                currentTime +
+                playoutDelayMs +
+                (bufferRawUntil - currentTime > DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+                  ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+                  : 0),
+            ),
           );
           const delayed =
             resumeRaw &&
-            currentTime < bufferRawUntil &&
+            (currentTime < bufferRawUntil || inTransitWindow) &&
             floor !== undefined &&
             !retainedOverlayCandidates.some(
               (o) =>
                 o.overlayStage === 'TRACKED_ANALYSIS' && isExactPendingRawMatch(frameToProcess, o),
             )
               ? retainedRawFrames.find(
-                  (entry) => entry.sequence >= floor && entry.capturedMs >= capturedTime - delayMs,
+                  (entry) =>
+                    entry.sequence >= floor &&
+                    entry.capturedMs >= capturedTime - delayMs &&
+                    (!inTransitWindow || entry.capturedMs > oldestBufferedCapture),
                 )
               : undefined;
           const visibleFrame = delayed?.frame ?? frameToProcess;
@@ -1480,6 +1501,15 @@ export function useScopedCameraMedia({
             return aSequence < bSequence ? -1 : aSequence > bSequence ? 1 : 0;
           })
           .slice(-MAX_RETAINED_OVERLAY_CANDIDATES);
+      }
+      if (
+        livePlayback &&
+        incomingOverlay.sessionId === committedSessionId &&
+        incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
+        currentTime - (retainedRawFrames.at(-1)?.capturedMs ?? currentTime) >
+          MAX_EXACT_LIVE_BUFFER_MS
+      ) {
+        transitBufferUntil = currentTime + MAX_TRACKED_PERSON_BUFFER_MS;
       }
       if (
         livePlayback &&
