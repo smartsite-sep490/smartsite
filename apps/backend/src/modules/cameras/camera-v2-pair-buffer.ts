@@ -160,8 +160,19 @@ export class CameraV2PairBuffer {
       this.raw.size <= MAX_RECOVERABLE_BURST &&
       age <= MAX_LEADING_AGE_MS &&
       BigInt(oldest.sequenceNumber) === this.deliveredSequence + 1n;
+    // After rescuing the head, keep just one recent runner-up for late tracking.
+    // Skip the middle of the burst and resume newest-first under sustained load.
+    const penultimate =
+      this.sentLeadingFrame && this.raw.size <= MAX_RECOVERABLE_BURST
+        ? this.raw.get(this.rawSequence - 1n)
+        : undefined;
     this.sentLeadingFrame = rescueLeading;
-    const frame = shortBurst || rescueLeading ? oldest : this.raw.get(this.rawSequence);
+    const frame =
+      shortBurst || rescueLeading
+        ? oldest
+        : penultimate && now - Date.parse(penultimate.capturedAt) <= MAX_BURST_AGE_MS
+          ? penultimate
+          : this.raw.get(this.rawSequence);
     if (!frame) return undefined;
     this.markDelivered(BigInt(frame.sequenceNumber));
     return [frame];
