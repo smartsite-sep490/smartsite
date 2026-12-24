@@ -760,6 +760,7 @@ export function useScopedCameraMedia({
     };
     let preferTrackedUntil = 0;
     let personBufferUntil = 0;
+    let lastDecodeAt = 0;
     let bufferRawUntil = 0;
     let transitBufferUntil = 0;
     let lastAnalysisAt: number | undefined;
@@ -802,6 +803,7 @@ export function useScopedCameraMedia({
       recoverySequenceFloor = null;
       preferTrackedUntil = 0;
       personBufferUntil = 0;
+      lastDecodeAt = 0;
       bufferRawUntil = 0;
       transitBufferUntil = 0;
       lastAnalysisAt = undefined;
@@ -1140,6 +1142,7 @@ export function useScopedCameraMedia({
             );
           }
           committedSize = { width: frameToProcess.width, height: frameToProcess.height };
+          const openingFrame = committedSessionId === null || sessionChanged || viewChanged;
           const firstViewSequence = viewStartSeq;
           const viewCandidates =
             sessionChanged || viewChanged
@@ -1183,8 +1186,16 @@ export function useScopedCameraMedia({
             : Infinity;
           const inTransitWindow = currentTime < transitBufferUntil;
           // Hand back to buffered video before the expiring pair would jump straight to the newest decoded image.
+          // Reserve one observed decode interval before expiry for an active person.
+          // Bursty delivery must still leave at least one 25 fps frame to paint.
+          const decodeInterval = currentTime - lastDecodeAt;
+          lastDecodeAt = currentTime;
           const oldestBufferedCapture =
-            currentTime - MAX_MATCHED_PRESENTATION_AGE_MS + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
+            currentTime -
+            MAX_MATCHED_PRESENTATION_AGE_MS +
+            (currentTime < personBufferUntil
+              ? Math.min(DEFAULT_MAX_MOVING_OVERLAY_LAG_MS, Math.max(1000 / 25, decodeInterval))
+              : DEFAULT_MAX_MOVING_OVERLAY_LAG_MS);
           const resumeRaw =
             livePlayback &&
             !(
@@ -1354,7 +1365,21 @@ export function useScopedCameraMedia({
                 return;
               }
               if (!handoff || retainedOverlaySessionId !== receivedSessionId) clearOverlayState();
+              // A cached opening pair can expire before the live burst arrives.
+              // Discard all pixels and metadata, but budget one detector cycle for the burst.
+              const holdForNextAnalysis =
+                livePlayback &&
+                !handoff &&
+                openingFrame &&
+                visibleTtl < DEFAULT_MAX_MOVING_OVERLAY_LAG_MS &&
+                matchedSessionId === frameToProcess.sessionId;
               clearMatchedState();
+              if (holdForNextAnalysis) {
+                bufferRawUntil = (now ? now() : Date.now()) + MAX_TRACKED_PERSON_BUFFER_MS;
+                playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
+                transitBufferUntil = bufferRawUntil;
+                personBufferUntil = bufferRawUntil;
+              }
               setCommittedState({
                 scopeKey: currentScopeKey,
                 image: null,
@@ -1550,17 +1575,28 @@ export function useScopedCameraMedia({
           nextRejoinAt = currentTime + REJOIN_COOLDOWN_MS;
         }
       }
+      // A late first analysis can arrive before its preliminary preview.
+      // Keep room for the next exact pair without extending any image lifetime.
+      const latePerson =
+        currentTime < personBufferUntil &&
+        currentTime - Date.parse(incomingOverlay.capturedAt) > MAX_MATCHED_PRESENTATION_AGE_MS / 2;
       if (
         livePlayback &&
         incomingOverlay.sessionId === committedSessionId &&
         incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
-        retainedOverlayCandidates.some((o) => o.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW')
+        (latePerson ||
+          retainedOverlayCandidates.some((o) => o.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW'))
       ) {
         // Allow more jitter for slower detector cycles. Reduce the delay near expiry.
         const period =
           lastAnalysisAt === undefined ? MAX_EXACT_LIVE_BUFFER_MS : currentTime - lastAnalysisAt;
         lastAnalysisAt = currentTime;
-        playoutDelayMs = period > MAX_TRACKED_PERSON_BUFFER_MS / 2 ? MAX_PLAYOUT_DELAY_MS : 0;
+        // One quick result does not mean the detector has caught up.
+        if (latePerson || period > MAX_TRACKED_PERSON_BUFFER_MS / 2)
+          playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
+        else if (currentTime < personBufferUntil && playoutDelayMs === MAX_PLAYOUT_DELAY_MS)
+          playoutDelayMs = MAX_PLAYOUT_DELAY_MS - DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
+        else playoutDelayMs = 0;
         bufferRawUntil = currentTime + MAX_TRACKED_PERSON_BUFFER_MS;
       }
       // A preview can arrive after the analysis rather than before it.
