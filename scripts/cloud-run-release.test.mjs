@@ -175,6 +175,9 @@ exit 127
   const buildTrigger = options.buildTrigger ?? 'trigger-123';
   const latestBuildId = options.latestBuildId ?? BUILD_ID;
   const curlExit = options.curlExit ?? 0;
+  const sleepBin = join(shimDir, 'sleep');
+  await writeFile(sleepBin, '#!/bin/sh\nexit 0\n');
+  await chmod(sleepBin, 0o755);
   const reportedPython = options.pythonLocation ?? toPosixPath(pythonBin);
 
   const gcloudBin = join(shimDir, 'gcloud');
@@ -197,6 +200,7 @@ case "$*" in
     printf '%s\\n' '${buildTrigger}'
     ;;
   *"builds list"*)
+    ${options.supersedeAfterProbe ? `if test -f "${toPosixPath(curlLog)}"; then echo newer; exit 0; fi` : ''}
     printf '%s\\n' '${latestBuildId}'
     ;;
   *"artifacts docker images describe"*)
@@ -226,6 +230,8 @@ esac
     curlBin,
     `#!/bin/sh
 printf '%s\\n' "$*" >> "${toPosixPath(curlLog)}"
+if [ "$(wc -l < "${toPosixPath(curlLog)}")" -le ${options.transient ?? 0} ]; then echo 503; exit 0; fi
+echo ${options.httpStatus ?? 200}
 exit ${curlExit}
 `,
     'utf8',
@@ -406,3 +412,26 @@ test('cloudbuild.backend.yaml runs preflight before build and push', async () =>
   assert.ok(preflightIndex < buildIndex, 'preflight must execute before build');
   assert.ok(buildIndex < pushIndex, 'build must execute before push');
 });
+
+test('promote waits for candidate readiness across a short MF06 transition', async (t) => {
+  const fx = await createShims(t, { transient: 4 });
+  const res = await runReleaseScript(fx.shimDir, 'promote');
+  assert.equal(res.code, 42, res.stderr);
+  assert.equal((await readFile(fx.curlLog, 'utf8')).trim().split('\n').length, 5);
+});
+test('promote checks for a superseding build again after readiness', async (t) => {
+  const fx = await createShims(t, { supersedeAfterProbe: true });
+  const res = await runReleaseScript(fx.shimDir, 'promote');
+  assert.match(res.stderr, /Superseded Main build/);
+  assert.doesNotMatch(await readFile(fx.gcloudLog, 'utf8'), /update-traffic/);
+});
+for (const status of [302, 403, 503]) {
+  test('promote never sends traffic to a candidate returning ' + status, async (t) => {
+    const fx = await createShims(t, { httpStatus: status });
+    const res = await runReleaseScript(fx.shimDir, 'promote');
+    assert.equal(res.code, 22, res.stderr);
+    const attempts = (await readFile(fx.curlLog, 'utf8')).trim().split('\n').length;
+    assert.equal(attempts, status === 503 ? 16 : 1);
+    assert.doesNotMatch(await readFile(fx.gcloudLog, 'utf8'), /update-traffic/);
+  });
+}

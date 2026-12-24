@@ -68,8 +68,32 @@ case "${1:-}" in
     check_current_trigger_build 'true' 'Superseded Main build: traffic was not changed'
     url="$(gcloud run services describe "$SERVICE" "${common[@]}" --format='json(status.traffic)' |
       "$python_bin" -c 'import json,sys; rows=json.load(sys.stdin)["status"]["traffic"]; print(next(r["url"] for r in rows if r.get("tag")=="main-candidate" and r.get("revisionName")==sys.argv[1]))' "$candidate")"
-    curl --fail --silent --show-error --connect-timeout 5 --max-time 20 \
-      --retry 2 --retry-delay 2 "${url}/api/v1/health/ready" > /dev/null
+    # A verified revision can still be waiting for the approved MF06 epoch.
+    # Retry transient failures only. Redirects and authorization errors fail closed.
+    for attempt in {1..16}; do
+      status="$(curl --silent --show-error --connect-timeout 5 --max-time 10 \
+        --output /dev/null --write-out '%{http_code}' "${url}/api/v1/health/ready")" || {
+        code=$?
+        if (( code == 28 && attempt < 3 )); then
+          sleep 3
+          continue
+        fi
+        exit "$code"
+      }
+      case "$status" in
+        200) break ;;
+        502|503|504)
+          if (( attempt < 16 )); then
+            echo "Candidate not ready (HTTP $status, attempt $attempt/16)" >&2
+            sleep 3
+            continue
+          fi
+          ;;
+      esac
+      echo "Candidate readiness failed (HTTP $status), leaving traffic unchanged" >&2
+      exit 22
+    done
+    check_current_trigger_build 'true' 'Superseded Main build: traffic was not changed'
     gcloud run services update-traffic "$SERVICE" "${common[@]}" --to-revisions="${candidate}=100"
     gcloud run services describe "$SERVICE" "${common[@]}" --format='json(status.traffic)' \
       > /workspace/.cloud-run-serving.json
