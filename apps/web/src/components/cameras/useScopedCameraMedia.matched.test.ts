@@ -1303,12 +1303,12 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     );
     h.hook.unmount();
   });
-  it.each([47, 49, 50, 51])(
-    'keeps a late person after a faster detector cycle without rewinding the video at frame %i',
+  it.each([47, 49, 50, 51, 53, 54, 55])(
+    'respects the exact live pairing budget without rewinding at frame %i',
     async (arrival) => {
       const h = createHarness('cam-1', 'tok-1', 2, true);
       const start = h.getNowMs() - 650;
-      // 15 fps. The detector speeds up briefly, then takes 10–14 frames to reply.
+      // 15 fps. The detector speeds up briefly, then takes 10–18 frames to reply.
       const arrivals = new Map([
         [8, 1],
         [17, 10],
@@ -1349,8 +1349,14 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
         visible = current;
       }
       const pair = forLivePlayback(h.hook.result.current).matchedPresentation;
-      expect(pair?.frame.sequenceNumber).toBe('37');
-      expect(pair?.overlayMetadata.sequenceNumber).toBe('37');
+      if (arrival === 55) {
+        // 18 x 67 ms is beyond the 1.2 s exact live pairing budget.
+        expect(pair?.frame.sequenceNumber).not.toBe('37');
+        expect(pair?.overlayMetadata.sequenceNumber).not.toBe('37');
+      } else {
+        expect(pair?.frame.sequenceNumber).toBe('37');
+        expect(pair?.overlayMetadata.sequenceNumber).toBe('37');
+      }
       h.hook.unmount();
     },
   );
