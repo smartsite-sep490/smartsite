@@ -156,7 +156,9 @@ export class CameraV2PairBuffer {
     const rescueLeading =
       !this.sentLeadingFrame &&
       this.deliveredSequence >= 0n &&
-      this.raw.size > MAX_BURST_FRAMES &&
+      // A short contiguous batch can also miss the age budget during authorization.
+      !shortBurst &&
+      this.raw.size >= 3 &&
       this.raw.size <= MAX_RECOVERABLE_BURST &&
       age <= MAX_LEADING_AGE_MS &&
       BigInt(oldest.sequenceNumber) === this.deliveredSequence + 1n;

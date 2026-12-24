@@ -194,3 +194,16 @@ test('v2 sends a newer raw before an evicted tracked summary at startup and afte
     assert.equal(buffer.take(now + 100), undefined);
   }
 });
+
+test('v2 keeps the exact head of a delayed three-frame burst for late person analysis', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(raw(1), now + 2);
+  buffer.take(now + 2);
+  for (const seq of [68, 135, 202])
+    buffer.offer({ ...raw(seq), sequenceNumber: String(1 + (seq - 1) / 67) }, now + 365);
+  assert.equal(buffer.take(now + 365)?.[0].sequenceNumber, '2');
+  const late = { ...tracked(68), sequenceNumber: '2' };
+  buffer.offer(late, now + 400);
+  assert.deepEqual(buffer.take(now + 400), [late]);
+  assert.equal(buffer.take(now + 402)?.[0].sequenceNumber, '4');
+});
