@@ -222,3 +222,36 @@ test('v2 preserves a fresh runner-up across a six-frame jump but catches up on r
   for (let i = 8; i <= 12; i++) send(i);
   assert.equal(buffer.take(now + 850)?.[0].sequenceNumber, '12');
 });
+
+test('v2 does not let a newer preview evict the middle JPEG of a bounded live batch', () => {
+  for (const withPreview of [true, false])
+    for (const [gap, offset] of [
+      [5, 2],
+      [3, 2],
+      [2, 1],
+      [4, 3],
+      [3, 1],
+    ] as const) {
+      const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+      buffer.offer(raw(1), now + 1);
+      buffer.take(now + 1);
+      const end = gap * 67 + 1;
+      for (let i = 1; i <= gap; i++)
+        buffer.offer({ ...raw(i * 67 + 1), sequenceNumber: String(i + 1) }, now + end);
+      if (withPreview)
+        buffer.offer({ ...preview(end), sequenceNumber: String(gap + 1) }, now + end);
+      const delivered = [];
+      for (let i = 0; i < gap; i++) {
+        const packet = buffer.take(now + end + 10 * i)?.[0];
+        if (packet?.type === 'media-frame') delivered.push(Number(packet.sequenceNumber));
+      }
+      const analysis = { ...tracked(offset * 67 + 1), sequenceNumber: String(offset + 1) };
+      buffer.offer(analysis, now + end + 100);
+      assert.deepEqual(buffer.take(now + end + 100), [analysis]);
+      assert.ok(delivered.includes(offset + 1));
+      assert.deepEqual(
+        delivered,
+        Array.from({ length: gap }, (_, i) => i + 2),
+      );
+    }
+});

@@ -43,6 +43,7 @@ export class CameraV2PairBuffer {
   private rawCaptured: bigint | undefined;
   private deliveredSequence = -1n;
   private readonly retired = new Set<string>();
+  private batchEnd = -1n;
   private sentLeadingFrame = false;
   private rescuedTail = false;
   private readonly raw = new Map<bigint, CameraMediaFrame>();
@@ -122,6 +123,35 @@ export class CameraV2PairBuffer {
 
   take(now: number): CameraV2Emission | undefined {
     this.prune(now);
+    // A preview is not a complete detector result. Do not let it advance
+    // past JPEGs a later person packet may still reference. Drain only a
+    // bounded, contiguous batch that is not growing while we send it.
+    const head = this.raw.get(this.deliveredSequence + 1n);
+    const tail = this.raw.get(this.rawSequence);
+    if (this.batchEnd <= this.deliveredSequence || this.latest.has('TRACKED_ANALYSIS'))
+      this.batchEnd = -1n;
+    if (
+      head &&
+      this.deliveredSequence >= 0n &&
+      this.raw.size >= 2 &&
+      this.raw.size <= MAX_RECOVERABLE_BURST &&
+      !this.latest.has('TRACKED_ANALYSIS') &&
+      this.rawSequence - this.deliveredSequence === BigInt(this.raw.size) &&
+      (this.batchEnd === this.rawSequence ||
+        (this.batchEnd === -1n &&
+          !this.sentLeadingFrame &&
+          tail &&
+          (this.latest.has('PRELIMINARY_OBJECT_PREVIEW') ||
+            now - Date.parse(tail.capturedAt) <= MAX_BURST_AGE_MS))) &&
+      now - Date.parse(head.capturedAt) <= MAX_LEADING_AGE_MS &&
+      this.latest.get('PRELIMINARY_OBJECT_PREVIEW')?.sequenceNumber !== head.sequenceNumber
+    ) {
+      this.sentLeadingFrame =
+        now - Date.parse(head.capturedAt) > MAX_BURST_AGE_MS || this.raw.size > MAX_BURST_FRAMES;
+      this.batchEnd = this.rawSequence;
+      this.markDelivered(BigInt(head.sequenceNumber));
+      return [head];
+    }
     for (const stage of ['TRACKED_ANALYSIS', 'PRELIMINARY_OBJECT_PREVIEW'] as const) {
       const metadata = this.latest.get(stage);
       if (!metadata) continue;
@@ -156,6 +186,7 @@ export class CameraV2PairBuffer {
     // can then use its exact JPEG. Never drain an extended backlog at viewer speed.
     const rescueLeading =
       !this.sentLeadingFrame &&
+      this.batchEnd === -1n &&
       this.deliveredSequence >= 0n &&
       // A short contiguous batch can also miss the age budget during authorization.
       !shortBurst &&
@@ -171,6 +202,7 @@ export class CameraV2PairBuffer {
     const recoverTail =
       !this.rescuedTail &&
       !this.sentLeadingFrame &&
+      this.batchEnd === -1n &&
       this.deliveredSequence >= 0n &&
       this.raw.size === MAX_RECOVERABLE_BURST + 1 &&
       this.rawSequence - this.deliveredSequence === BigInt(this.raw.size);
@@ -194,6 +226,7 @@ export class CameraV2PairBuffer {
   clear(): void {
     this.sentLeadingFrame = false;
     this.rescuedTail = false;
+    this.batchEnd = -1n;
     this.raw.clear();
     this.seen.clear();
     this.delivered.clear();
