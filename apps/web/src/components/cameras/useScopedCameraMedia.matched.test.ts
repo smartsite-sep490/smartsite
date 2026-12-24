@@ -1366,11 +1366,13 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
           if (typeof event === 'number') {
             frames.set(seq, start + event);
             h.callbacks.onFrame?.(makeMediaFrame(String(seq), start + event));
+          } else if (event === 'preview') {
+            h.callbacks.onOverlayV2?.(preliminary(String(seq), frames.get(seq)!));
           } else {
             h.callbacks.onOverlayV2?.({
               ...makeOverlay(String(seq), frames.get(seq)!),
               overlayVersion: 2,
-              overlayStage: event === 'preview' ? 'PRELIMINARY_OBJECT_PREVIEW' : 'TRACKED_ANALYSIS',
+              overlayStage: 'TRACKED_ANALYSIS',
               detections:
                 event === 'person'
                   ? [
