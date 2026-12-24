@@ -200,9 +200,6 @@ export function NonWorkPassages({
                   <p className="mt-2 whitespace-pre-wrap break-words text-sm font-medium leading-relaxed text-slate-800">
                     {visit.reason}
                   </p>
-                  <span className="mt-3 inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-500">
-                    {tr('nonWork.noPay')}
-                  </span>
                 </div>
                 <div>
                   <p className="text-[11px] font-medium text-slate-500">{tr('nonWork.operator')}</p>

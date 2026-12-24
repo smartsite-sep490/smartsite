@@ -233,7 +233,11 @@ export class QrAccessService {
       reasonCode: input.reasonCode,
       assignmentVersion: input.assignmentVersion ?? null,
       sitePolicyVersion: site.accessPolicyVersion,
-      scheduleStatus: input.scheduleStatus ?? 'NOT_APPLICABLE',
+      // Keep the existing coarse database enum; remaining shifts are rechecked on confirmation.
+      scheduleStatus:
+        input.scheduleStatus === 'SHIFTS_ENDED'
+          ? 'OUTSIDE_SHIFT'
+          : (input.scheduleStatus ?? 'NOT_APPLICABLE'),
       status:
         input.method === 'MANUAL'
           ? 'PENDING'
@@ -264,7 +268,7 @@ export class QrAccessService {
     return {
       id: attempt.id,
       status: attempt.status,
-      scheduleStatus: attempt.scheduleStatus,
+      scheduleStatus: input.scheduleStatus ?? attempt.scheduleStatus,
       expiresAt: attempt.expiresAt.toISOString(),
     };
   }
@@ -430,6 +434,12 @@ export class QrAccessService {
             ? 'OTHER'
             : 'WORK'
           : (value.passagePurpose ?? 'WORK');
+      if (
+        attempt.direction === 'IN' &&
+        purpose === 'WORK' &&
+        evaluation.scheduleStatus === 'SHIFTS_ENDED'
+      )
+        invalid('No remaining shift today. Select OTHER and record a reason for entry');
       if (purpose === 'OTHER' && attempt.direction === 'IN') {
         if (evaluation.scheduleStatus === 'SCHEDULED')
           invalid('A non-work visit must be confirmed outside a current shift');
@@ -494,7 +504,8 @@ export class QrAccessService {
       attempt.status = 'USED';
       attempt.usedAt = event.occurredAt;
       attempt.authorizationStatus = 'ALLOWED';
-      attempt.scheduleStatus = evaluation.scheduleStatus;
+      attempt.scheduleStatus =
+        evaluation.scheduleStatus === 'SHIFTS_ENDED' ? 'OUTSIDE_SHIFT' : evaluation.scheduleStatus;
       attempt.workerAssignmentId = evaluation.assignment?.id ?? null;
       attempt.assignmentVersion = evaluation.assignment?.version ?? null;
       const confirmedSite = await manager.getRepository(SiteEntity).findOneByOrFail({ id: siteId });

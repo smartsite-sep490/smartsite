@@ -1,6 +1,7 @@
 export interface AccessAttemptResponse {
   id: string;
   status: 'PENDING' | 'READY' | 'DENIED' | 'USED' | 'EXPIRED';
+  /** SHIFTS_ENDED permits only OTHER entry; OUTSIDE_SHIFT has a later shift today. */
   scheduleStatus: string;
   expiresAt: string;
 }

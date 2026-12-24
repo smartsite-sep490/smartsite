@@ -495,6 +495,7 @@ const automaticFaceOutcomes = [
   'documents-invalid',
   'outside-work',
   'outside-other',
+  'outside-ended',
 ] as const;
 it.each(automaticFaceOutcomes)(
   'handles automatic Face outcome %s without adding another passage',
@@ -514,11 +515,14 @@ it.each(automaticFaceOutcomes)(
       attempt: {
         id: 'attempt-face',
         status: denied ? 'DENIED' : 'READY',
-        scheduleStatus: outcome.startsWith('outside')
-          ? 'OUTSIDE_SHIFT'
-          : outcome === 'no-schedule'
-            ? 'NO_SCHEDULE'
-            : 'SCHEDULED',
+        scheduleStatus:
+          outcome === 'outside-ended'
+            ? 'SHIFTS_ENDED'
+            : outcome.startsWith('outside')
+              ? 'OUTSIDE_SHIFT'
+              : outcome === 'no-schedule'
+                ? 'NO_SCHEDULE'
+                : 'SCHEDULED',
         expiresAt: '2030-01-01T00:05:00Z',
       },
       worker: {
@@ -643,7 +647,11 @@ it.each(automaticFaceOutcomes)(
       fireEvent.change(purpose, {
         target: { value: outcome === 'outside-work' ? 'WORK' : 'OTHER' },
       });
-      if (outcome === 'outside-other') {
+      if (outcome === 'outside-ended') {
+        expect(screen.queryByRole('option', { name: 'Work / wait for shift' })).toBeNull();
+        expect(screen.getByText(/All shifts today have ended/)).toBeTruthy();
+      }
+      if (outcome === 'outside-other' || outcome === 'outside-ended') {
         expect((button as HTMLButtonElement).disabled).toBe(true);
         fireEvent.change(screen.getByLabelText(/Reason \(required/), {
           target: { value: 'Collect personal belongings' },

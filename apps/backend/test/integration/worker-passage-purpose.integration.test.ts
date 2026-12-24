@@ -11,6 +11,7 @@ import { approvedWorkerDocuments } from '../support/approved-worker-documents.js
 import { createTestConfig } from '../support/config.js';
 import { QrAccessService } from '../../src/modules/workforce/access/qr-access.service.js';
 import { AttendanceReportsService } from '../../src/modules/workforce/attendance/attendance-reports.service.js';
+import { evaluateWorkerAccess } from '../../src/modules/workforce/access/worker-access-evaluation.js';
 import {
   SiteEntity,
   UserEntity,
@@ -30,7 +31,8 @@ import {
   AttendanceDayEntity,
 } from '../../src/database/entities/index.js';
 
-test('non-work Face and QR confirmations retain scoped Gate history without creating attendance or reusing purpose', async () => {
+test('non-work Face and QR confirmations retain scoped Gate history without creating attendance or reusing purpose', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2030-01-15T12:00:00Z') });
   await dataSource.initialize();
   await dataSource.runMigrations();
   const siteId = randomUUID(),
@@ -133,8 +135,9 @@ test('non-work Face and QR confirmations retain scoped Gate history without crea
       workDate: date,
       isActive: true,
     });
-    const attempt = (direction: 'IN' | 'OUT', method: 'FACE' | 'QR' = 'FACE') =>
-      dataSource.transaction((m) =>
+    const attempt = (direction: 'IN' | 'OUT', method: 'FACE' | 'QR' = 'FACE') => {
+      t.mock.timers.tick(1000);
+      return dataSource.transaction((m) =>
         service.recordAttempt(m, {
           actor: security,
           siteId,
@@ -148,6 +151,7 @@ test('non-work Face and QR confirmations retain scoped Gate history without crea
           scheduleStatus: 'OUTSIDE_SHIFT',
         }),
       );
+    };
     const first = await attempt('IN');
     await assert.rejects(
       service.confirmPassage(security, siteId, first.id, { idempotencyKey: randomUUID() }),
@@ -289,6 +293,88 @@ test('non-work Face and QR confirmations retain scoped Gate history without crea
     assert.equal(
       (await service.confirmPassage(security, siteId, scheduled.id, withNote)).id,
       noted.id,
+    );
+    // An unfinished session from an expired shift must not absorb a new waiting entry.
+    await dataSource.getRepository(ShiftEntity).update(shiftId, {
+      startsAt: new Date(+now - 120000),
+      endsAt: new Date(+now - 60000),
+    });
+    await dataSource.getRepository(AttendanceDayEntity).update(
+      { workerId },
+      {
+        startsAt: new Date(+now - 120000),
+        endsAt: new Date(+now - 60000),
+      },
+    );
+    const nextShiftId = randomUUID(),
+      nextScheduleId = randomUUID();
+    await dataSource.getRepository(ShiftEntity).save({
+      id: nextShiftId,
+      siteId,
+      name: 'Next shift',
+      timezone: 'UTC',
+      startsAt: new Date(+now + 60000),
+      endsAt: new Date(+now + 3600000),
+    });
+    await dataSource.getRepository(WorkerScheduleEntity).save({
+      id: nextScheduleId,
+      siteId,
+      workerId,
+      shiftId: nextShiftId,
+      scheduleVersionId: versionId,
+      workDate: date,
+      isActive: true,
+    });
+    const waiting = await attempt('IN');
+    await service.confirmPassage(security, siteId, waiting.id, {
+      idempotencyKey: randomUUID(),
+      passagePurpose: 'WORK',
+      separatePassage: true,
+      reviewNote: 'Verified new physical passage',
+    });
+    const nextDay = await dataSource
+      .getRepository(AttendanceDayEntity)
+      .findOneByOrFail({ scheduleId: nextScheduleId });
+    const nextSessions = await dataSource
+      .getRepository(AttendanceSessionEntity)
+      .findBy({ dayId: nextDay.id });
+    assert.equal(nextSessions.length, 1);
+    assert.ok(nextSessions[0]!.effectiveInAt);
+    assert.equal(nextDay.regularMinutes, 0);
+    const oldSessions = await dataSource
+      .getRepository(AttendanceSessionEntity)
+      .findBy({ shiftAssignmentId: schedule.id });
+    assert.ok(oldSessions.some((s) => s.effectiveInAt && !s.effectiveOutAt));
+    const waitingOut = await attempt('OUT');
+    await service.confirmPassage(security, siteId, waitingOut.id, { idempotencyKey: randomUUID() });
+    await dataSource.getRepository(ShiftEntity).update(nextShiftId, {
+      startsAt: new Date(+now - 120000),
+      endsAt: new Date(+now - 60000),
+    });
+    const worker = await dataSource.getRepository(WorkerEntity).findOneByOrFail({ id: workerId });
+    assert.equal(
+      (await evaluateWorkerAccess(dataSource.manager, worker, siteId, testGateId, 'IN', now))
+        .scheduleStatus,
+      'SHIFTS_ENDED',
+    );
+    const ended = await attempt('IN');
+    const beforeEnded = await dataSource.getRepository(AttendanceEventEntity).countBy({ workerId });
+    await assert.rejects(
+      service.confirmPassage(security, siteId, ended.id, {
+        idempotencyKey: randomUUID(),
+        passagePurpose: 'WORK',
+      }),
+      /No remaining shift/,
+    );
+    const otherAfterEnd = await service.confirmPassage(security, siteId, ended.id, {
+      idempotencyKey: randomUUID(),
+      passagePurpose: 'OTHER',
+      reviewNote: 'Collect belongings after shift',
+    });
+    assert.equal(otherAfterEnd.passagePurpose, 'OTHER');
+    assert.equal(
+      await dataSource.getRepository(AttendanceEventEntity).countBy({ workerId }),
+      beforeEnded,
     );
     await assert.rejects(
       dataSource
