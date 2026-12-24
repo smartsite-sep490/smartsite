@@ -142,6 +142,7 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
         _cameraId: string,
         onFrame: (frame: CameraMediaFrame) => void,
         options?: {
+          signal?: AbortSignal;
           overlayMetadataVersion?: 1 | 2;
           onOverlayMetadata?: (frame: CameraOverlayMetadataFrame) => void;
           onOverlayV2Metadata?: (frame: CameraOverlayV2Frame) => void;
@@ -681,6 +682,87 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     act(() => h.callbacks.onOverlayV2?.(tracked('2')));
     expect(h.hook.result.current.trackedOverlayMetadata).toBeNull();
     expect(h.hook.result.current.overlayCandidates.map((row) => row.sequenceNumber)).toEqual(['3']);
+    h.hook.unmount();
+  });
+  it('retires a silent fast live socket before expiry, without extending pixels or bypassing denial', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    for (let i = 1; i <= 110; i++) {
+      act(() => h.advanceClock(100));
+      await act(async () => h.callbacks.onFrame?.(makeMediaFrame(String(i), h.getNowMs())));
+    }
+    const signal = h.streamCameraVideo.mock.calls[0]![4]?.signal;
+    const rejectOld = h.callbacks.rejectStream;
+    signal?.addEventListener('abort', () => rejectOld?.(new ApiError('cancelled', 'cancelled')));
+    await act(async () => h.advanceClock(700));
+    expect(signal?.aborted).toBe(false);
+    await act(async () => h.callbacks.onFrame?.(makeMediaFrame('111', h.getNowMs())));
+    await act(async () => h.advanceClock(900));
+    expect(signal?.aborted).toBe(false);
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('111');
+    act(() => h.advanceClock(1100));
+    expect(h.hook.result.current.image).toBeNull();
+    await act(async () => h.callbacks.rejectStream?.(new ApiError('http', 'Forbidden', 403)));
+    act(() => h.advanceClock(10000));
+    expect(h.hook.result.current.status).toBe('HALTED');
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+    h.hook.unmount();
+  });
+  it('resumes from a new live socket, ignores the old backlog and limits repeat reconnects', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const old = h.callbacks.onFrame;
+    const signal = h.streamCameraVideo.mock.calls[0]![4]?.signal;
+    const rejectOld = h.callbacks.rejectStream;
+    signal?.addEventListener('abort', () => rejectOld?.(new ApiError('cancelled', 'cancelled')));
+    for (let i = 1; i <= 110; i++) {
+      act(() => h.advanceClock(100));
+      await act(async () => old?.(makeMediaFrame(String(i), h.getNowMs())));
+    }
+    await act(async () => h.advanceClock(900));
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+    await act(async () => h.callbacks.onFrame?.(makeMediaFrame('126', h.getNowMs())));
+    await act(async () => old?.(makeMediaFrame('127', h.getNowMs())));
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('126');
+    expect(h.hook.result.current.status).toBe('LIVE');
+    await act(async () => h.advanceClock(1600));
+    expect(h.streamCameraVideo.mock.calls[1]![4]?.signal?.aborted).toBe(false);
+    h.hook.unmount();
+  });
+
+  it('keeps the original socket when it recovers before the replacement decodes', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const original = h.callbacks.onFrame;
+    for (let i = 1; i <= 110; i++) {
+      act(() => h.advanceClock(100));
+      await act(async () => original?.(makeMediaFrame(String(i), h.getNowMs())));
+    }
+    await act(async () => h.advanceClock(900));
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+    await act(async () => original?.(makeMediaFrame('120', h.getNowMs())));
+    expect(h.streamCameraVideo.mock.calls[0]![4]?.signal?.aborted).toBe(false);
+    expect(h.streamCameraVideo.mock.calls[1]![4]?.signal?.aborted).toBe(true);
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('120');
+    h.hook.unmount();
+  });
+  it('closes both viewer sockets when a stalled camera leaves scope', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    for (let i = 1; i <= 110; i++) {
+      act(() => h.advanceClock(100));
+      await act(async () => h.callbacks.onFrame?.(makeMediaFrame(String(i), h.getNowMs())));
+    }
+    await act(async () => h.advanceClock(900));
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+    h.hook.unmount();
+    for (const call of h.streamCameraVideo.mock.calls) expect(call[4]?.signal?.aborted).toBe(true);
+  });
+  it('does not retire a naturally slow live feed between samples', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    for (let i = 1; i <= 15; i++) {
+      await act(async () => h.callbacks.onFrame?.(makeMediaFrame(String(i), h.getNowMs())));
+      act(() => h.advanceClock(1700));
+    }
+    expect(h.streamCameraVideo.mock.calls[0]![4]?.signal?.aborted).toBe(false);
+    expect(h.streamCameraVideo).toHaveBeenCalledTimes(1);
     h.hook.unmount();
   });
   it('reopens once immediately after a live v2 transport loss even if the tab paused past TTL', async () => {

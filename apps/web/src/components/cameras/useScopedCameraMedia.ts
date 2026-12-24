@@ -36,6 +36,7 @@ const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
 // Allow the 5s WebSocket handshake to report authorization/rate-limit failures.
 const LIVE_RECONNECT_DEADLINE_MS = 6000;
 const TRANSPORT_RECOVERY_WINDOW_MS = 10_000;
+const FAST_VIEWER_SILENCE_MS = 900;
 const STALLED_FRAME_GRACE_MS = 4000;
 const STARTUP_WARMUP_503_DELAY_MS = 1500;
 const STARTUP_WARMUP_MAX_503_ATTEMPTS = 4;
@@ -217,7 +218,11 @@ function prepareViewer(
     discardSeed();
     ready();
   };
-  void done.then(finish, finish);
+  let failure: unknown;
+  void done.then(finish, (error) => {
+    failure = error;
+    finish();
+  });
   const close = () => {
     controller.abort();
     discardSeed();
@@ -226,6 +231,13 @@ function prepareViewer(
   return {
     token,
     prepared,
+    shouldReplace(at: number) {
+      // Propagate terminal rejections through the normal viewer error policy.
+      if (ended) return failure instanceof ApiError && failure.status !== undefined;
+      if (!image || !seed) return false;
+      const age = at - Date.parse(seed.capturedAt);
+      return age >= -1000 && age < 2000;
+    },
     close,
     adopt(
       signal: AbortSignal,
@@ -1455,6 +1467,7 @@ export function useScopedCameraMedia({
       } else {
         runDecodeLoop(incomingFrame, decoded);
       }
+      return true;
     };
 
     const onOverlayMetadata = (incomingOverlay: CameraPresentationOverlay) => {
@@ -1704,17 +1717,77 @@ export function useScopedCameraMedia({
     viewerSocket.current = socket;
     const transportSignal = AbortSignal.any([controller.signal, socket.signal]);
     const watchViewer = async () => {
+      let next = warm.current;
+      warm.current = null;
+      let replacement: ReturnType<typeof prepareViewer> | undefined;
+      const cancelReplacement = () => {
+        replacement?.close();
+        replacement = undefined;
+      };
       for (;;) {
         const openedAt = now ? now() : Date.now();
+        // A half-open socket emits neither EOF nor network errors. Only race
+        // the pixel TTL on established, high-cadence live feeds. Slow sources
+        // and cold handshakes keep the normal no-frame deadline.
+        const attempt = new AbortController();
+        const signal = AbortSignal.any([transportSignal, attempt.signal]);
+        let silence: ReturnType<typeof setTimeout> | undefined;
+        let previous = 0;
+        let fastFrames = 0;
+        const receive = (frame: CameraMediaFrame, image?: CameraMediaImage) => {
+          if (signal.aborted) {
+            releaseMediaImage(image);
+            return;
+          }
+          if (!onFrame(frame, image) || !livePlayback || requestedMetadataVersion !== 2) return;
+          const at = now ? now() : Date.now();
+          cancelReplacement();
+          fastFrames =
+            at - previous <= 300 ? Math.min(10, fastFrames + 1) : Math.max(0, fastFrames - 2);
+          previous = at;
+          clearTimeout(silence);
+          if (
+            fastFrames < 8 ||
+            at - openedAt < TRANSPORT_RECOVERY_WINDOW_MS ||
+            at < policy.nextTransportRecoveryAt
+          )
+            return;
+          silence = setTimeout(() => {
+            if (
+              !signal.aborted &&
+              !document.hidden &&
+              generationRef.current === streamGeneration &&
+              rawExpiresAt > 0
+            ) {
+              policy.nextTransportRecoveryAt =
+                (now ? now() : Date.now()) + TRANSPORT_RECOVERY_WINDOW_MS;
+              const candidate = prepareViewer(
+                managementClient,
+                token,
+                siteId,
+                cameraId,
+                cameraExternalId,
+                viewerFrontier.current,
+              );
+              replacement = candidate;
+              void candidate.prepared.then(() => {
+                if (replacement !== candidate || signal.aborted) return;
+                if (candidate.shouldReplace(now ? now() : Date.now())) attempt.abort();
+                else cancelReplacement();
+              });
+            }
+          }, FAST_VIEWER_SILENCE_MS);
+        };
+        transportSignal.addEventListener('abort', cancelReplacement, { once: true });
         try {
-          const pending = warm.current;
-          warm.current = null;
+          const pending = next;
+          next = null;
           if (pending && pending.token === token && requestedMetadataVersion === 2) {
-            await pending.adopt(transportSignal, onFrame, onOverlayV2Metadata);
+            await pending.adopt(signal, receive, onOverlayV2Metadata);
           } else {
             pending?.close();
-            await managementClient.streamCameraVideo(token, siteId, cameraId, onFrame, {
-              signal: transportSignal,
+            await managementClient.streamCameraVideo(token, siteId, cameraId, receive, {
+              signal,
               expectedCameraExternalId: cameraExternalId,
               now,
               ...(requestedMetadataVersion !== undefined
@@ -1734,6 +1807,16 @@ export function useScopedCameraMedia({
           // previously productive stream, never an HTTP or protocol rejection.
           const failedAt = now ? now() : Date.now();
           if (
+            attempt.signal.aborted &&
+            !transportSignal.aborted &&
+            err instanceof ApiError &&
+            err.code === 'cancelled'
+          ) {
+            next = replacement ?? null;
+            replacement = undefined;
+            continue;
+          }
+          if (
             !(err instanceof ApiError) ||
             err.code !== 'network' ||
             err.status !== undefined ||
@@ -1749,6 +1832,10 @@ export function useScopedCameraMedia({
           clearFrameDeadline();
           armFrameDeadline();
           continue;
+        } finally {
+          clearTimeout(silence);
+          transportSignal.removeEventListener('abort', cancelReplacement);
+          cancelReplacement();
         }
         const endedAt = now ? now() : Date.now();
         if (
