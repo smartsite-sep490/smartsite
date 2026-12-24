@@ -27,6 +27,9 @@ import {
 export type { MatchedCameraPresentation } from './matchedCameraPresentation';
 
 const MAX_RETAINED_OVERLAY_CANDIDATES = 4;
+// A 15 fps stream needs 18 intervals plus the source image at the 1.2s limit.
+// The independent pixel and capture-age caps still apply.
+const LIVE_PERSON_FRAME_LIMIT = 19;
 const EMPTY_OVERLAY_CANDIDATES: readonly CameraOverlayMetadataFrame[] = [];
 const MAX_PLAYOUT_DELAY_MS = 750;
 const EMPTY_SCENE_DELAY_MS = 450;
@@ -1184,7 +1187,14 @@ export function useScopedCameraMedia({
           retainedRawFrames = retainDecodedRawFrame(
             retainedRawFrames,
             { image: decodedImg, frame: frameToProcess },
-            { expectedCameraExternalId: cameraExternalId, nowMs: currentTime },
+            {
+              expectedCameraExternalId: cameraExternalId,
+              nowMs: currentTime,
+              maxFrames:
+                livePlayback && currentTime < personBufferUntil
+                  ? LIVE_PERSON_FRAME_LIMIT
+                  : undefined,
+            },
           );
           frameRing.current = retainedRawFrames;
 
@@ -1232,13 +1242,25 @@ export function useScopedCameraMedia({
           const freshVideo = ageMs <= MAX_EXACT_LIVE_BUFFER_MS;
           const recentPerson = currentTime < personBufferUntil;
           const holdForLatePair = recentPerson && freshVideo && playoutDelayMs > 0;
+          const slowAnalysis =
+            lastAnalysisAt !== undefined && currentTime - lastAnalysisAt > MAX_PLAYOUT_DELAY_MS;
           const personDelay = freshVideo
-            ? MAX_PLAYOUT_DELAY_MS + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+            ? slowAnalysis
+              ? MAX_TRACKED_PERSON_BUFFER_MS
+              : MAX_PLAYOUT_DELAY_MS + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
             : MAX_PLAYOUT_DELAY_MS;
+          // Reserve a full detector cycle on fresh video as an empty scene
+          // changes. Keep raw playback moving when delivery itself is slow.
+          const emptyDelay =
+            freshVideo &&
+            lastAnalysisAt !== undefined &&
+            currentTime - lastAnalysisAt > MAX_TRACKED_PERSON_BUFFER_MS / 2
+              ? MAX_TRACKED_PERSON_BUFFER_MS / 2
+              : EMPTY_SCENE_DELAY_MS;
           const delayMs = holdForLatePair
             ? personDelay
             : Math.min(
-                recentPerson ? personDelay : EMPTY_SCENE_DELAY_MS,
+                recentPerson ? personDelay : emptyDelay,
                 Math.max(
                   inTransitWindow ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS : 0,
                   bufferRawUntil -
@@ -1574,13 +1596,19 @@ export function useScopedCameraMedia({
               candidate.capturedAt !== incomingOverlay.capturedAt,
           ),
           incomingOverlay,
-        ]
-          .sort((a, b) => {
-            const aSequence = BigInt(a.sequenceNumber);
-            const bSequence = BigInt(b.sequenceNumber);
-            return aSequence < bSequence ? -1 : aSequence > bSequence ? 1 : 0;
-          })
-          .slice(-MAX_RETAINED_OVERLAY_CANDIDATES);
+        ].sort((a, b) => {
+          const aSequence = BigInt(a.sequenceNumber);
+          const bSequence = BigInt(b.sequenceNumber);
+          return aSequence < bSequence ? -1 : aSequence > bSequence ? 1 : 0;
+        });
+        if (retainedOverlayCandidates.length > MAX_RETAINED_OVERLAY_CANDIDATES) {
+          // Keep the only tracked result when newer previews would evict it.
+          const keepFirst =
+            livePlayback &&
+            retainedOverlayCandidates[0]?.overlayStage === 'TRACKED_ANALYSIS' &&
+            !retainedOverlayCandidates.slice(1).some((o) => o.overlayStage === 'TRACKED_ANALYSIS');
+          retainedOverlayCandidates.splice(keepFirst ? 1 : 0, 1);
+        }
       }
       if (
         livePlayback &&
@@ -1634,7 +1662,12 @@ export function useScopedCameraMedia({
         else if (currentTime < personBufferUntil && playoutDelayMs === MAX_PLAYOUT_DELAY_MS)
           playoutDelayMs = MAX_PLAYOUT_DELAY_MS - DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
         else playoutDelayMs = 0;
-        bufferRawUntil = currentTime + MAX_TRACKED_PERSON_BUFFER_MS;
+        bufferRawUntil =
+          currentTime +
+          MAX_TRACKED_PERSON_BUFFER_MS +
+          (currentTime < personBufferUntil && ageMs > MAX_EXACT_LIVE_BUFFER_MS
+            ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+            : 0);
       }
       // A preview can arrive after the analysis rather than before it.
       const personDeadline =
@@ -1656,6 +1689,8 @@ export function useScopedCameraMedia({
       const activeSessionForMatch = committedSessionId ?? incomingOverlay.sessionId;
       retainedRawFrames = pruneDecodedRawFrames(retainedRawFrames, {
         expectedSessionId: activeSessionForMatch,
+        maxFrames:
+          livePlayback && currentTime < personBufferUntil ? LIVE_PERSON_FRAME_LIMIT : undefined,
         nowMs: currentTime,
       });
       frameRing.current = retainedRawFrames;
