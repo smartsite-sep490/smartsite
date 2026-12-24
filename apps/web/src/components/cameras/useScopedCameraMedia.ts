@@ -10,6 +10,7 @@ import { useAuth } from '../../features/auth/auth-session';
 import {
   DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
   MAX_EXACT_LIVE_BUFFER_MS,
+  MAX_TRACKED_PERSON_BUFFER_MS,
   parseNonNegativeSequence,
 } from './liveOverlayAlignment';
 import {
@@ -27,6 +28,8 @@ export type { MatchedCameraPresentation } from './matchedCameraPresentation';
 
 const MAX_RETAINED_OVERLAY_CANDIDATES = 4;
 const EMPTY_OVERLAY_CANDIDATES: readonly CameraOverlayMetadataFrame[] = [];
+const MAX_PLAYOUT_DELAY_MS = 600;
+const REJOIN_COOLDOWN_MS = 3000;
 const MISSING_RETRY_AFTER_429_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000] as const;
 const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
 // Allow the 5s WebSocket handshake to report authorization/rate-limit failures.
@@ -742,6 +745,10 @@ export function useScopedCameraMedia({
       clearTimeout(releaseTimer);
       releaseTimer = undefined;
     };
+    let preferTrackedUntil = 0;
+    let bufferRawUntil = 0;
+    let lastAnalysisAt: number | undefined;
+    let playoutDelayMs = 0;
     let rejoinUntil = 0;
     let nextRejoinAt = 0;
 
@@ -778,6 +785,10 @@ export function useScopedCameraMedia({
       frameRing.current = retainedRawFrames;
       lastMatched = null;
       recoverySequenceFloor = null;
+      preferTrackedUntil = 0;
+      bufferRawUntil = 0;
+      lastAnalysisAt = undefined;
+      playoutDelayMs = 0;
       rejoinUntil = 0;
       nextRejoinAt = 0;
       if (matchedTtlTimerRef.current) {
@@ -823,7 +834,9 @@ export function useScopedCameraMedia({
     ): MatchedCameraPresentation | undefined => {
       const exactMatch = findNewestExactMatchedPresentation(
         retainedRawFrames,
-        retainedOverlayCandidates,
+        livePlayback && currentTime < Math.max(bufferRawUntil, preferTrackedUntil)
+          ? retainedOverlayCandidates.filter((o) => o.overlayStage === 'TRACKED_ANALYSIS')
+          : retainedOverlayCandidates,
         {
           expectedCameraExternalId: cameraExternalId,
           nowMs: currentTime,
@@ -880,6 +893,14 @@ export function useScopedCameraMedia({
       const trackedLive =
         livePlayback && exactMatch.presentation.overlayMetadata.overlayStage === 'TRACKED_ANALYSIS';
       // Raw pixels resume after expiry; delayed analysis must not rewind that recovery.
+      if (
+        livePlayback &&
+        !trackedLive &&
+        rawLeadMs > DEFAULT_MAX_MOVING_OVERLAY_LAG_MS &&
+        recoverySequenceFloor !== null &&
+        exactMatch.sequence >= recoverySequenceFloor
+      )
+        return undefined;
       if (recoverySequenceFloor !== null && exactMatch.sequence < recoverySequenceFloor) {
         // A continuously one-frame-late stream cannot catch a moving raw
         // watermark. Wait for the visible frame, never the rejected pair.
@@ -905,7 +926,7 @@ export function useScopedCameraMedia({
             MAX_EXACT_LIVE_BUFFER_MS
         ) {
           rejoinUntil = currentTime + MAX_EXACT_LIVE_BUFFER_MS;
-          nextRejoinAt = currentTime + 3000;
+          nextRejoinAt = currentTime + REJOIN_COOLDOWN_MS;
         }
 
         return undefined;
@@ -914,17 +935,18 @@ export function useScopedCameraMedia({
       cancelRelease();
       rejoinUntil = nextRejoinAt = 0;
       matchedSessionId = exactMatch.presentation.frame.sessionId;
-      const livePairBudgetMs = trackedLive
-        ? Math.min(MAX_EXACT_LIVE_BUFFER_MS, rawLeadMs + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS)
-        : DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
+      const { detections, zoneDetections } = exactMatch.presentation.overlayMetadata;
+      const hasPerson = detections.length > 0 || zoneDetections.length > 0;
+      const livePairBudgetMs =
+        trackedLive && hasPerson
+          ? Math.min(MAX_TRACKED_PERSON_BUFFER_MS, rawLeadMs + MAX_EXACT_LIVE_BUFFER_MS)
+          : trackedLive
+            ? Math.min(MAX_EXACT_LIVE_BUFFER_MS, rawLeadMs + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS)
+            : DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
       lastMatched = {
         livePairBudgetMs,
         capturedMs: exactMatch.capturedMs,
-        matchedAt:
-          exactMatch.presentation.overlayMetadata.detections.length ||
-          exactMatch.presentation.overlayMetadata.zoneDetections.length
-            ? currentTime
-            : undefined,
+        matchedAt: hasPerson ? currentTime : undefined,
         sessionId: exactMatch.presentation.frame.sessionId,
         sequence: exactMatch.sequence,
         overlayStage: exactMatch.presentation.overlayMetadata.overlayStage,
@@ -1128,7 +1150,7 @@ export function useScopedCameraMedia({
             { expectedCameraExternalId: cameraExternalId, nowMs: currentTime },
           );
           frameRing.current = retainedRawFrames;
-          const remainingTtlMs = Math.max(0, 2000 - ageMs);
+
           if (
             recoverySequenceFloor !== null &&
             currentTime < rejoinUntil &&
@@ -1137,22 +1159,44 @@ export function useScopedCameraMedia({
             nextToDecode = takeNextPendingFrame();
             continue;
           }
-          rawExpiresAt = capturedTime + 2000;
+
           // Once raw playback resumes, a late pair must not rewind visible pixels.
           const lag = lastMatched
             ? Date.parse(frameToProcess.capturedAt) - lastMatched.capturedMs
             : Infinity;
           const resumeRaw =
             livePlayback && !(lastMatched && lag >= 0 && lag <= lastMatched.livePairBudgetMs);
+          // During a brief detector gap keep moving through retained pixels, leaving
+          // headroom for the next exact analysis. The watermark can never go back.
+          const floor = recoverySequenceFloor ?? lastMatched?.sequence;
+          const delayMs = Math.min(
+            MAX_PLAYOUT_DELAY_MS,
+            bufferRawUntil - currentTime + playoutDelayMs,
+          );
+          const delayed =
+            resumeRaw &&
+            currentTime < bufferRawUntil &&
+            floor !== undefined &&
+            !retainedOverlayCandidates.some(
+              (o) =>
+                o.overlayStage === 'TRACKED_ANALYSIS' && isExactPendingRawMatch(frameToProcess, o),
+            )
+              ? retainedRawFrames.find(
+                  (entry) => entry.sequence >= floor && entry.capturedMs >= capturedTime - delayMs,
+                )
+              : undefined;
+          const visibleFrame = delayed?.frame ?? frameToProcess;
+          rawExpiresAt = (delayed?.capturedMs ?? capturedTime) + 2000;
+          const visibleTtl = Math.max(0, rawExpiresAt - currentTime);
           if (resumeRaw && lastMatched) {
             cancelRelease();
             lastMatched = null;
           }
           if (resumeRaw || recoverySequenceFloor !== null) {
-            recoverySequenceFloor = BigInt(frameToProcess.sequenceNumber);
+            recoverySequenceFloor = BigInt(visibleFrame.sequenceNumber);
           }
           const matchedFromFrame =
-            remainingTtlMs > 0
+            visibleTtl > 0 && !delayed
               ? resolveExactMatchForSession(frameToProcess.sessionId, currentTime)
               : undefined;
 
@@ -1170,8 +1214,8 @@ export function useScopedCameraMedia({
               prev.matchedPresentation.frame.sessionId === frameToProcess.sessionId;
             return {
               scopeKey: currentScopeKey,
-              image: decodedImg,
-              frame: frameToProcess,
+              image: delayed?.image ?? decodedImg,
+              frame: visibleFrame,
               overlayMetadata: viewCandidates
                 ? (viewCandidates.at(-1) ?? null)
                 : keepOverlay
@@ -1222,7 +1266,7 @@ export function useScopedCameraMedia({
             stallTimerRef.current = null;
           }
 
-          if (remainingTtlMs <= 0) {
+          if (visibleTtl <= 0) {
             armFrameDeadline(STALLED_FRAME_GRACE_MS);
             // Frame already reached 2s age threshold
             inFlightDecodeGeneration++;
@@ -1278,7 +1322,7 @@ export function useScopedCameraMedia({
                 error: null,
                 errorStatus: null,
               });
-            }, remainingTtlMs);
+            }, visibleTtl);
           }
 
           // Check if a retained tracked frame or newer frame arrived while decoding
@@ -1429,6 +1473,39 @@ export function useScopedCameraMedia({
           })
           .slice(-MAX_RETAINED_OVERLAY_CANDIDATES);
       }
+      if (
+        livePlayback &&
+        incomingOverlay.sessionId === committedSessionId &&
+        incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
+        (incomingOverlay.detections.length || incomingOverlay.zoneDetections.length)
+      ) {
+        preferTrackedUntil = currentTime + MAX_EXACT_LIVE_BUFFER_MS;
+        // Rejoin from the visible preview without rewinding to an older person.
+        if (
+          lastMatched?.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW' &&
+          incomingSequence < lastMatched.sequence &&
+          currentTime >= nextRejoinAt &&
+          lastMatched.capturedMs - Date.parse(incomingOverlay.capturedAt) <=
+            MAX_EXACT_LIVE_BUFFER_MS
+        ) {
+          recoverySequenceFloor = lastMatched.sequence;
+          rejoinUntil = preferTrackedUntil;
+          nextRejoinAt = currentTime + REJOIN_COOLDOWN_MS;
+        }
+      }
+      if (
+        livePlayback &&
+        incomingOverlay.sessionId === committedSessionId &&
+        incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
+        retainedOverlayCandidates.some((o) => o.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW')
+      ) {
+        // Allow more jitter for slower detector cycles. Reduce the delay near expiry.
+        const period =
+          lastAnalysisAt === undefined ? MAX_EXACT_LIVE_BUFFER_MS : currentTime - lastAnalysisAt;
+        lastAnalysisAt = currentTime;
+        playoutDelayMs = period > MAX_PLAYOUT_DELAY_MS ? MAX_PLAYOUT_DELAY_MS : 0;
+        bufferRawUntil = currentTime + MAX_TRACKED_PERSON_BUFFER_MS;
+      }
       const snapshotCandidates = [...retainedOverlayCandidates];
       const newestOverlay = snapshotCandidates[snapshotCandidates.length - 1]!;
       const activeSessionForMatch = committedSessionId ?? incomingOverlay.sessionId;
@@ -1452,6 +1529,12 @@ export function useScopedCameraMedia({
           return prev;
         return {
           ...prev,
+          ...(livePlayback &&
+          exactMatch &&
+          prev.frame &&
+          BigInt(exactMatch.frame.sequenceNumber) > BigInt(prev.frame.sequenceNumber)
+            ? { frame: exactMatch.frame, image: exactMatch.image }
+            : {}),
           overlayMetadata: newestOverlay,
           overlayCandidates: snapshotCandidates,
           ...(exactMatch ? { matchedPresentation: exactMatch, hasMatchedPresentation: true } : {}),
