@@ -766,6 +766,7 @@ export function useScopedCameraMedia({
     let lastDecodeAt = 0;
     let bufferRawUntil = 0;
     let transitBufferUntil = 0;
+    let lastPersonAt: number | undefined;
     let lastAnalysisAt: number | undefined;
     let playoutDelayMs = 0;
     let rejoinUntil = 0;
@@ -809,6 +810,7 @@ export function useScopedCameraMedia({
       lastDecodeAt = 0;
       bufferRawUntil = 0;
       transitBufferUntil = 0;
+      lastPersonAt = undefined;
       lastAnalysisAt = undefined;
       playoutDelayMs = 0;
       rejoinUntil = 0;
@@ -1667,6 +1669,14 @@ export function useScopedCameraMedia({
       }
       // A late first analysis can arrive before its preliminary preview.
       // Keep room for the next exact pair without extending any image lifetime.
+      const personPacket =
+        incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
+        (incomingOverlay.detections.length > 0 || incomingOverlay.zoneDetections.length > 0);
+      const sparsePerson =
+        personPacket &&
+        ageMs > MAX_EXACT_LIVE_BUFFER_MS &&
+        (lastPersonAt === undefined || currentTime - lastPersonAt > EMPTY_SCENE_DELAY_MS);
+      if (personPacket) lastPersonAt = currentTime;
       const latePerson =
         currentTime < personBufferUntil &&
         currentTime - Date.parse(incomingOverlay.capturedAt) > MAX_MATCHED_PRESENTATION_AGE_MS / 2;
@@ -1675,6 +1685,7 @@ export function useScopedCameraMedia({
         incomingOverlay.sessionId === committedSessionId &&
         incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
         (latePerson ||
+          sparsePerson ||
           retainedOverlayCandidates.some((o) => o.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW'))
       ) {
         // Allow more jitter for slower detector cycles. Reduce the delay near expiry.
@@ -1682,7 +1693,7 @@ export function useScopedCameraMedia({
           lastAnalysisAt === undefined ? MAX_EXACT_LIVE_BUFFER_MS : currentTime - lastAnalysisAt;
         lastAnalysisAt = currentTime;
         // One quick result does not mean the detector has caught up.
-        if (latePerson || period > MAX_TRACKED_PERSON_BUFFER_MS / 2)
+        if (latePerson || sparsePerson || period > MAX_TRACKED_PERSON_BUFFER_MS / 2)
           playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
         else if (currentTime < personBufferUntil && playoutDelayMs === MAX_PLAYOUT_DELAY_MS)
           playoutDelayMs = MAX_PLAYOUT_DELAY_MS - DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
