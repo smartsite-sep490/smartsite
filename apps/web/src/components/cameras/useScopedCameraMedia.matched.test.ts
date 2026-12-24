@@ -1263,6 +1263,46 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(painted).toEqual([8, 14, 20, 26, 32]);
     expect(visible).toBeGreaterThanOrEqual(44);
   });
+  it('discards near-expiry startup pixels but still pairs the next delayed person', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const base = h.getNowMs() - 1875;
+    const track = (seq: string, captured: number) =>
+      h.callbacks.onOverlayV2?.({
+        ...makeOverlay(seq, captured),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+        detections: [
+          {
+            trackId: 1,
+            confidence: 0.95,
+            active: true,
+            label: 'Person',
+            boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 },
+          },
+        ],
+      });
+    await act(async () => h.callbacks.onFrame?.(makeMediaFrame('1', base)));
+    await act(async () => track('1', base));
+    act(() => h.advanceClock(130));
+    expect(h.hook.result.current.image).toBeNull();
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    // The feed catches up in a burst after the initial cached pair expires.
+    let elapsed = 130;
+    for (const [index, at] of [
+      460, 620, 710, 795, 870, 970, 1040, 1070, 1120, 1160, 1205, 1240,
+    ].entries()) {
+      await act(async () => {
+        h.advanceClock(at - elapsed);
+        elapsed = at;
+        h.callbacks.onFrame?.(makeMediaFrame(String(index + 16), base + 980 + index * 70));
+      });
+    }
+    await act(async () => track('19', base + 1190));
+    expect(forLivePlayback(h.hook.result.current).matchedPresentation?.frame.sequenceNumber).toBe(
+      '19',
+    );
+    h.hook.unmount();
+  });
   it('keeps a late person after a faster detector cycle without rewinding the video', async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     const start = h.getNowMs() - 650;

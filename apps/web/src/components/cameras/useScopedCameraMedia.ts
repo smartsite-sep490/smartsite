@@ -1142,6 +1142,7 @@ export function useScopedCameraMedia({
             );
           }
           committedSize = { width: frameToProcess.width, height: frameToProcess.height };
+          const openingFrame = committedSessionId === null || sessionChanged || viewChanged;
           const firstViewSequence = viewStartSeq;
           const viewCandidates =
             sessionChanged || viewChanged
@@ -1364,7 +1365,21 @@ export function useScopedCameraMedia({
                 return;
               }
               if (!handoff || retainedOverlaySessionId !== receivedSessionId) clearOverlayState();
+              // A cached opening pair can expire before the live burst arrives.
+              // Discard all pixels and metadata, but budget one detector cycle for the burst.
+              const holdForNextAnalysis =
+                livePlayback &&
+                !handoff &&
+                openingFrame &&
+                visibleTtl < DEFAULT_MAX_MOVING_OVERLAY_LAG_MS &&
+                matchedSessionId === frameToProcess.sessionId;
               clearMatchedState();
+              if (holdForNextAnalysis) {
+                bufferRawUntil = (now ? now() : Date.now()) + MAX_TRACKED_PERSON_BUFFER_MS;
+                playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
+                transitBufferUntil = bufferRawUntil;
+                personBufferUntil = bufferRawUntil;
+              }
               setCommittedState({
                 scopeKey: currentScopeKey,
                 image: null,
