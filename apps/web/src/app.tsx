@@ -8,16 +8,16 @@ import {
 } from '@smartsite/api-client';
 import { RefreshCooldown } from './features/auth/web-session';
 import { AppLayout, type ActiveTab } from './components/layout/AppLayout';
-const RestrictedZoneView = lazy(() =>
+const loadRestrictedZoneView = () =>
   import('./components/zones/RestrictedZoneView').then((module) => ({
     default: module.RestrictedZoneView,
-  })),
-);
-const PpeMonitorWorkspace = lazy(() =>
+  }));
+const RestrictedZoneView = lazy(loadRestrictedZoneView);
+const loadPpeMonitorWorkspace = () =>
   import('./components/ppe/PpeMonitorWorkspace').then((module) => ({
     default: module.PpeMonitorWorkspace,
-  })),
-);
+  }));
+const PpeMonitorWorkspace = lazy(loadPpeMonitorWorkspace);
 import { SafetyRouteBoundary } from './components/layout/SafetyRouteBoundary';
 import { CameraSetupBoundary } from './components/cameras/CameraSetupBoundary';
 import { BrowserCameraCaptureProvider } from './components/cameras/BrowserCameraCaptureProvider';
@@ -100,11 +100,11 @@ function AccountWelcomeScreen() {
   );
 }
 
-const CameraSetupRoute = lazy(() =>
+const loadCameraSetupRoute = () =>
   import('./components/cameras/CameraSetupRoute').then(({ CameraSetupRoute }) => ({
     default: CameraSetupRoute,
-  })),
-);
+  }));
+const CameraSetupRoute = lazy(loadCameraSetupRoute);
 
 interface ProtectedRoutesProps {
   defaultAuthTab: string;
@@ -522,6 +522,22 @@ export function App() {
   const { isLoading: isRestoringSession } = sessionRestore;
   const currentUserQuery = useCurrentUser(apiUrl);
   const currentUser = currentUserQuery.data;
+
+  // Fetch code only during session restoration. The protected route remains
+  // responsible for Site validation, catalog reads and opening the socket.
+  useEffect(() => {
+    if (!isRestoringSession) return;
+    const load =
+      location.pathname === '/ppe'
+        ? loadPpeMonitorWorkspace
+        : location.pathname === '/zones'
+          ? loadRestrictedZoneView
+          : location.pathname === '/camera-setup'
+            ? loadCameraSetupRoute
+            : undefined;
+    // A speculative chunk failure must not prevent login or route recovery.
+    if (load) void load().catch(() => undefined);
+  }, [isRestoringSession, location.pathname]);
 
   const defaultAuthTab = defaultWorkspace(currentUser?.roleAssignments ?? []);
   // Only resume read-only monitoring for this account's assigned site.
