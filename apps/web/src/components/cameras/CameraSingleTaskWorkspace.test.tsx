@@ -86,6 +86,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
   });
 
   it.each(['back', 'site', 'picker', 'history'])('guards %s exit', async (exit) => {
+    const consoleError = vi.spyOn(console, 'error');
     const secondSite = '22222222-2222-4222-8222-222222222222';
     const manager = makeSession();
     manager.user.roleAssignments = [
@@ -378,6 +379,13 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       await waitFor(() => expect(router.state.location.pathname).not.toBe('/camera-setup'));
     } finally {
       globalThis.Image = origImage;
+      expect(
+        consoleError.mock.calls.some(
+          (args) =>
+            args.join(' ').includes('Cannot update a component') &&
+            args.join(' ').includes('CameraGuidedStepEvidenceGate'),
+        ),
+      ).toBe(false);
     }
   });
 

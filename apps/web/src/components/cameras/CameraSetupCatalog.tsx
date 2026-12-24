@@ -1,5 +1,5 @@
 import { useCallback, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { hashKey, notifyManager, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import type { SavedPpePolicy } from '@smartsite/api-client';
@@ -42,11 +42,20 @@ function SourceTask({ visible, children }: { visible: boolean; children: ReactNo
 
 function useObservedQueryState<TData>(queryKey: readonly unknown[] | null) {
   const queryClient = useQueryClient();
-  const serializedKey = queryKey ? JSON.stringify(queryKey) : null;
+  const serializedKey = queryKey ? hashKey(queryKey) : null;
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       if (!serializedKey) return () => {};
-      return queryClient.getQueryCache().subscribe(onStoreChange);
+      // A mounted editor can add queries during render. React must only
+      // observe the selected step after TanStack has batched those changes.
+      const notify = notifyManager.batchCalls(onStoreChange);
+      return queryClient.getQueryCache().subscribe((event) => {
+        if (
+          (event.type === 'added' || event.type === 'updated' || event.type === 'removed') &&
+          event.query.queryHash === serializedKey
+        )
+          notify();
+      });
     },
     [queryClient, serializedKey],
   );
