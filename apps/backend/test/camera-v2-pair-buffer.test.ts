@@ -93,6 +93,21 @@ test('v2 preserves a short raw burst for tracked results arriving after the burs
   assert.equal(buffer.retainedBytes, 0);
 });
 
+test('v2 keeps the leading JPEG of a five-frame authorization burst but jumps live under continued pressure', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(raw(772), now + 780);
+  assert.deepEqual(buffer.take(now + 780), [raw(772)]);
+  for (let seq = 773; seq <= 777; seq++) buffer.offer(raw(seq), now + 1090);
+  assert.deepEqual(buffer.take(now + 1090), [raw(773)]);
+  buffer.offer(raw(778), now + 1100);
+  assert.deepEqual(buffer.take(now + 1100), [raw(778)]);
+  buffer.offer(tracked(773), now + 1140);
+  assert.deepEqual(buffer.take(now + 1140), [tracked(773)]);
+  assert.equal(buffer.take(now + 1140), undefined);
+  for (let seq = 779; seq <= 783; seq++) buffer.offer(raw(seq), now + 1220);
+  assert.deepEqual(buffer.take(now + 1220), [raw(783)]);
+});
+
 test('v2 skips backlog for a slow viewer and never replays skipped pixels', () => {
   const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
   for (let seq = 1; seq <= 8; seq++) buffer.offer(raw(seq), now + 20);

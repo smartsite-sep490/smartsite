@@ -12,6 +12,8 @@ type Stage = CameraOverlayV2Frame['overlayStage'];
 // Up to three 15 fps frames may arrive during one viewer authorization round trip.
 const MAX_BURST_FRAMES = 3;
 const MAX_BURST_AGE_MS = 250;
+const MAX_RECOVERABLE_BURST = 5;
+const MAX_LEADING_AGE_MS = 375;
 type Identity = Pick<CameraMediaFrame, 'capturedAt' | 'width' | 'height'>;
 // Inputs have passed the canonical RFC3339 validator; retain its microsecond precision.
 const captureMicros = (timestamp: string): bigint => {
@@ -41,6 +43,7 @@ export class CameraV2PairBuffer {
   private rawCaptured: bigint | undefined;
   private deliveredSequence = -1n;
   private readonly retired = new Set<string>();
+  private sentLeadingFrame = false;
   private readonly raw = new Map<bigint, CameraMediaFrame>();
   private readonly seen = new Map<bigint, Identity>();
   private readonly delivered = new Set<bigint>();
@@ -145,18 +148,27 @@ export class CameraV2PairBuffer {
     // Keep short bursts in order so a late analysis can still match a delivered JPEG.
     // Under sustained backpressure jump to live instead of draining a growing queue.
     const oldest = this.raw.values().next().value;
-    const frame =
-      oldest &&
-      this.raw.size <= MAX_BURST_FRAMES &&
-      now - Date.parse(oldest.capturedAt) <= MAX_BURST_AGE_MS
-        ? oldest
-        : this.raw.get(this.rawSequence);
+    if (!oldest) return undefined;
+    const age = now - Date.parse(oldest.capturedAt);
+    const shortBurst = this.raw.size <= MAX_BURST_FRAMES && age <= MAX_BURST_AGE_MS;
+    // Rescue one contiguous leading frame after a brief stall. A late tracker result
+    // can then use its exact JPEG. Never drain an extended backlog at viewer speed.
+    const rescueLeading =
+      !this.sentLeadingFrame &&
+      this.deliveredSequence >= 0n &&
+      this.raw.size > MAX_BURST_FRAMES &&
+      this.raw.size <= MAX_RECOVERABLE_BURST &&
+      age <= MAX_LEADING_AGE_MS &&
+      BigInt(oldest.sequenceNumber) === this.deliveredSequence + 1n;
+    this.sentLeadingFrame = rescueLeading;
+    const frame = shortBurst || rescueLeading ? oldest : this.raw.get(this.rawSequence);
     if (!frame) return undefined;
     this.markDelivered(BigInt(frame.sequenceNumber));
     return [frame];
   }
 
   clear(): void {
+    this.sentLeadingFrame = false;
     this.raw.clear();
     this.seen.clear();
     this.delivered.clear();
