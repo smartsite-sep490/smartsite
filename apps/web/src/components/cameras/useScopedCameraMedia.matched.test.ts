@@ -1360,9 +1360,14 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       h.hook.unmount();
     },
   );
-  it.each([18, 21])(
-    'keeps the first person after empty analyses and a missed detector beat without rewinding at frame %i',
-    async (firstPerson) => {
+  it.each([
+    [18, true],
+    [21, true],
+    [18, false],
+    [21, false],
+  ] as const)(
+    'keeps the first person after empty analyses and a missed detector beat without rewinding at frame %i (preview %s)',
+    async (firstPerson, previews) => {
       const h = createHarness('cam-1', 'tok-1', 2, true);
       const start = h.getNowMs() - 300;
       const trackedAt = new Map([
@@ -1379,7 +1384,7 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
           if (i > 1) h.advanceClock(100);
           h.callbacks.onFrame?.(makeMediaFrame(String(i), start + (i - 1) * 100));
           await Promise.resolve();
-          if (i % 2 === 1 && i >= 3)
+          if (previews && i % 2 === 1 && i >= 3)
             h.callbacks.onOverlayV2?.(preliminary(String(i - 1), start + (i - 2) * 100));
           const seq = trackedAt.get(i);
           if (seq)
