@@ -1005,7 +1005,24 @@ export function useScopedCameraMedia({
     // A WebSocket burst can replace the JPEG before its matching analysis
     // arrives in the same decode turn. Only the chosen pair incurs a decode.
     const burst: CameraMediaFrame[] = [];
+    let decodeStartedAt = 0;
+    let extraDecodes = 0;
     const takeNextPendingFrame = (): CameraMediaFrame | null => {
+      // A tracked result often arrives a detector cycle after its JPEG. Retain
+      // short bursts in capture order only while the decoder has spare time.
+      const tick = now ? now() : Date.now();
+      if (
+        burst.length &&
+        !pendingTrackedFrame &&
+        pendingFrame &&
+        tick < personBufferUntil &&
+        tick - decodeStartedAt < 40 &&
+        extraDecodes < MAX_RETAINED_OVERLAY_CANDIDATES &&
+        tick - Date.parse(burst[0]!.capturedAt) < MAX_TRACKED_PERSON_BUFFER_MS
+      ) {
+        extraDecodes++;
+        return burst.shift()!;
+      }
       burst.length = 0;
       if (pendingTrackedFrame !== null) {
         const trackedCandidate = pendingTrackedFrame;
@@ -1036,6 +1053,8 @@ export function useScopedCameraMedia({
       initialFrame: CameraMediaFrame,
       initialImage?: CameraMediaImage,
     ) => {
+      decodeStartedAt = now ? now() : Date.now();
+      extraDecodes = 0;
       isDecoding = true;
       let nextToDecode: CameraMediaFrame | null = initialFrame;
 
@@ -1241,7 +1260,13 @@ export function useScopedCameraMedia({
           // fresh video. Leave room for rendering before the 2 s capture TTL.
           const freshVideo = ageMs <= MAX_EXACT_LIVE_BUFFER_MS;
           const recentPerson = currentTime < personBufferUntil;
-          const holdForLatePair = recentPerson && freshVideo && playoutDelayMs > 0;
+          const holdForLatePair =
+            recentPerson &&
+            freshVideo &&
+            (playoutDelayMs > 0 ||
+              (lastAnalysisAt !== undefined &&
+                currentTime - lastAnalysisAt > EMPTY_SCENE_DELAY_MS &&
+                currentTime - lastAnalysisAt <= MAX_PLAYOUT_DELAY_MS));
           const slowAnalysis =
             lastAnalysisAt !== undefined && currentTime - lastAnalysisAt > MAX_PLAYOUT_DELAY_MS;
           const personDelay = freshVideo

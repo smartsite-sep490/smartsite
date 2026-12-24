@@ -2351,6 +2351,42 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     h.hook.unmount();
   });
 
+  it('pairs a middle JPEG when person analysis arrives after a short decode burst', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const person = (seq: string, ms: number) =>
+      h.callbacks.onOverlayV2?.({
+        ...makeOverlay(seq, ms),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+        detections: [
+          {
+            trackId: 7,
+            confidence: 0.95,
+            active: true,
+            label: 'Person',
+            boundingBox: { x1: 0.1, y1: 0.1, x2: 0.6, y2: 0.8 },
+          },
+        ],
+      });
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS));
+    });
+    act(() => person('1', BASE_MS));
+    const imageDataUrl = 'data:image/jpeg;base64,defer-decode-person';
+    act(() => {
+      h.advanceClock(400);
+      h.callbacks.onFrame?.(makeMediaFrame('2', BASE_MS + 67, { imageDataUrl }));
+      for (let i = 3; i <= 6; i++)
+        h.callbacks.onFrame?.(makeMediaFrame(String(i), BASE_MS + 67 * (i - 1)));
+    });
+    await act(async () => deferredDecodes.get(imageDataUrl)?.());
+    act(() => {
+      h.advanceClock(280);
+      person('4', BASE_MS + 201);
+    });
+    expect(h.hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('4');
+    h.hook.unmount();
+  });
   it('recovers an exact superseded burst frame without decoding the entire backlog', async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     const imageDataUrl = 'data:image/jpeg;base64,defer-decode-burst';
