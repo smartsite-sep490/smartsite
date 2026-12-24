@@ -12,6 +12,7 @@ vi.mock('./components/dashboard/DashboardView', () => ({
 import type { RoleAssignmentResponse } from '@smartsite/contracts/management';
 
 const accountState = vi.hoisted(() => ({
+  signedIn: true,
   mustChangePassword: false,
   roleAssignments: [] as RoleAssignmentResponse[],
 }));
@@ -28,7 +29,7 @@ vi.mock('@smartsite/api-client', async () => {
 vi.mock('./features/auth/auth-session', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./features/auth/auth-session')>()),
   useAuth: () => ({
-    accessToken: 'test-token',
+    accessToken: accountState.signedIn ? 'test-token' : null,
     isSessionExpired: false,
     dismissSessionExpired: vi.fn(),
   }),
@@ -41,6 +42,10 @@ vi.mock('./features/auth/auth-session', async (importOriginal) => ({
     },
   }),
   SessionExpiredModal: () => null,
+}));
+
+vi.mock('./features/auth/LoginScreen', () => ({
+  LoginScreen: () => <h1>Login</h1>,
 }));
 
 vi.mock('./features/auth/ChangePasswordScreen', () => ({
@@ -138,6 +143,7 @@ describe('App Navigation and Context Lifecycle', () => {
   let queryClient: QueryClient;
 
   beforeEach(() => {
+    accountState.signedIn = true;
     accountState.mustChangePassword = false;
     accountState.roleAssignments = [{ role: 'ADMIN', siteId: null }];
     queryClient = new QueryClient({
@@ -146,6 +152,41 @@ describe('App Navigation and Context Lifecycle', () => {
       },
     });
   });
+
+  it.each([
+    ['SITE_MANAGER', 'site-alpha', '/zones', '/zones?siteId=site-alpha&cameraId=cam-2'],
+    ['SAFETY_OFFICER', 'site-alpha', '/ppe', '/ppe?siteId=site-alpha&cameraId=cam-2'],
+    ['SITE_MANAGER', 'site-beta', '/zones', '/dashboard'],
+    ['SECURITY_OFFICER', 'site-alpha', '/ppe', '/access'],
+    ['SITE_MANAGER', 'site-alpha', '/incidents', '/dashboard'],
+  ] as const)(
+    'resumes only a scoped monitor after login for %s at %s entering %s',
+    async (role, siteId, path, expected) => {
+      accountState.signedIn = false;
+      accountState.roleAssignments = [{ role, siteId }];
+      function LocationDisplay() {
+        const { pathname, search } = useLocation();
+        return <output data-testid="current-route">{pathname + search}</output>;
+      }
+      const view = () => (
+        <MemoryRouter
+          initialEntries={[
+            path + '?siteId=site-alpha&cameraId=cam-2&action=edit&next=//example.com',
+          ]}
+        >
+          <QueryClientProvider client={queryClient}>
+            <App />
+            <LocationDisplay />
+          </QueryClientProvider>
+        </MemoryRouter>
+      );
+      const { rerender } = render(view());
+      expect(await screen.findByRole('heading', { name: 'Login' })).toBeTruthy();
+      accountState.signedIn = true;
+      rerender(view());
+      expect(screen.getByTestId('current-route').textContent).toBe(expected);
+    },
+  );
 
   it.each(['/access', '/site-setup', '/schedule-setup', '/dashboard'])(
     'opens protected route %s without a forced password-change screen',

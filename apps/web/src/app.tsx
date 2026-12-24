@@ -129,7 +129,14 @@ function ProtectedRoutes({
   const incidentLink = new URLSearchParams(location.search);
 
   if (!accessToken) {
-    return <Navigate to="/login" replace />;
+    const monitor =
+      location.pathname === '/ppe' || location.pathname === '/zones'
+        ? location.pathname
+        : undefined;
+    const state = monitor
+      ? { monitor, siteId: incidentLink.get('siteId'), cameraId: incidentLink.get('cameraId') }
+      : undefined;
+    return <Navigate to="/login" replace state={state} />;
   }
 
   if (currentUser.isPending) {
@@ -517,6 +524,20 @@ export function App() {
   const currentUser = currentUserQuery.data;
 
   const defaultAuthTab = defaultWorkspace(currentUser?.roleAssignments ?? []);
+  // Only resume read-only monitoring for this account's assigned site.
+  // History state is untrusted. Never follow a user-provided redirect URL.
+  const { monitor, siteId, cameraId } = location.state ?? {};
+  const loginTarget =
+    (monitor === '/ppe' || monitor === '/zones') &&
+    typeof siteId === 'string' &&
+    siteId &&
+    typeof cameraId === 'string' &&
+    cameraId &&
+    currentUser?.roleAssignments.some(
+      (a) => a.siteId === siteId && workspaceTabs([a]).includes(monitor.slice(1)),
+    )
+      ? monitor.slice(1) + '?' + new URLSearchParams({ siteId, cameraId })
+      : defaultAuthTab;
   const [alertsContext, setAlertsContext] = useState<AlertsNavigationContext | undefined>();
   const previousPathnameRef = useRef(location.pathname);
 
@@ -641,7 +662,7 @@ export function App() {
         <Route
           path="/login"
           element={
-            <PublicOnlyRoute defaultAuthTab={defaultAuthTab}>
+            <PublicOnlyRoute defaultAuthTab={loginTarget}>
               <LoginScreen
                 onBack={() => navigate('/')}
                 onNavigateToRegister={() => navigate('/register')}
