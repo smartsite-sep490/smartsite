@@ -1116,6 +1116,7 @@ function ScopedSecurityGateDeskView({
                     <label className="block text-xs font-semibold text-slate-700">
                       {tr('gatePurpose.label')}
                       <select
+                        aria-label={tr('gatePurpose.label')}
                         value={passagePurpose}
                         onChange={(event) =>
                           setPassagePurpose(event.target.value as '' | 'WORK' | 'OTHER')
@@ -1123,9 +1124,16 @@ function ScopedSecurityGateDeskView({
                         className="mt-1 block w-full rounded-xl border border-slate-300 p-2 text-sm"
                       >
                         <option value="">{tr('gatePurpose.choose')}</option>
-                        <option value="WORK">{tr('gatePurpose.work')}</option>
+                        {currentAttempt.scheduleStatus !== 'SHIFTS_ENDED' && (
+                          <option value="WORK">{tr('gatePurpose.work')}</option>
+                        )}
                         <option value="OTHER">{tr('gatePurpose.other')}</option>
                       </select>
+                      {currentAttempt.scheduleStatus === 'SHIFTS_ENDED' && (
+                        <span role="status" className="mt-2 block">
+                          {tr('gatePurpose.shiftsEnded')}
+                        </span>
+                      )}
                     </label>
                   )}
                   {Boolean(

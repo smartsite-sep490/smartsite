@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "28a63e63451a62c0f9b3c0403a12ad373de94993",
+  "releaseCommit": "5b6f41b60bc6894cfa3a73b1fa3f786fa28e83d9",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -871,7 +871,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/access/qr-access.service.ts",
-      "sha256": "ec006fc7bff4d7e1e975d69927e115a7ec1c37e0a4dbcf198184593e24e44c5c"
+      "sha256": "c1b030b861e72d278276b0036e98c2c30d90276bf670a7d17909c422d5a1cae7"
     },
     {
       "path": "apps/backend/src/modules/workforce/access/site-access-setup.controller.ts",
@@ -883,7 +883,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/access/worker-access-evaluation.ts",
-      "sha256": "e9b6312bac61a094f5d29da5e354b40f3bb8c4b48e696d1b9d7a42125d3627a7"
+      "sha256": "a0882e25594463431f545bb6b098b3ee907440a9a8be6793c0634f1e1c19edad"
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-calculation.ts",
@@ -895,7 +895,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-reconciliation.service.ts",
-      "sha256": "430da7baa0d4c9c31605294247ef4f92707cf4dfd1884b882612da567cc6aace"
+      "sha256": "84ba35da9b5f5091ad19580ba5fdf1514639f123533ea2e90e8d2a97c3ea464f"
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-review-policy.ts",
@@ -1479,7 +1479,7 @@
     },
     {
       "path": "contracts/src/access-flow-api.ts",
-      "sha256": "f644fac747ed702f00e3ee644385e78fc5075fe1548a2adbb436437a7755193c"
+      "sha256": "aa526a13115e82c7486eedc9ceb5a74eb01e266a93573ce018200600d83b4cf8"
     },
     {
       "path": "contracts/src/access-setup-api.ts",
@@ -2645,7 +2645,7 @@
     },
     {
       "path": "modules/workforce/access/qr-access.service.js",
-      "sha256": "868c2a528e605b4601d540a6d945fdb4fd724dfffba2221b248c936f34802547"
+      "sha256": "16b5efbd123db20b98a345947aa1041fd984f05fe57cd5f2bc8a8dd08a89f84f"
     },
     {
       "path": "modules/workforce/access/site-access-setup.controller.js",
@@ -2657,7 +2657,7 @@
     },
     {
       "path": "modules/workforce/access/worker-access-evaluation.js",
-      "sha256": "4656ef73ee9091cb11803a08ea60d5a67bbd4face9e9e115e58a50b296b8242f"
+      "sha256": "8629cf9d90aa7f5db140afab0127aa30afc266040c1bbef734160b902da4124b"
     },
     {
       "path": "modules/workforce/attendance/attendance-calculation.js",
@@ -2669,7 +2669,7 @@
     },
     {
       "path": "modules/workforce/attendance/attendance-reconciliation.service.js",
-      "sha256": "5be15da60a0205394e83b46dd12f61713e5130ad066939cede61626ffe9cfc88"
+      "sha256": "508089fa55657eaa3d33b56832ba34f2e51c712c130f51798b682d8f341250fb"
     },
     {
       "path": "modules/workforce/attendance/attendance-review-policy.js",
@@ -4178,12 +4178,12 @@
       {
         "file": "modules/workforce/access/qr-access.service.ts",
         "method": "<module>",
-        "fileSha256": "ec006fc7bff4d7e1e975d69927e115a7ec1c37e0a4dbcf198184593e24e44c5c",
-        "methodBodySha256": "0bbbd6fe3f99c70352fb203fdbc950f02a4b2c2c03b99036a327e67443479c1a",
+        "fileSha256": "c1b030b861e72d278276b0036e98c2c30d90276bf670a7d17909c422d5a1cae7",
+        "methodBodySha256": "167a58d808e6fc41fbed8883142203bc7f2e0d13ed7d7845a1d39683b613438b",
         "classification": "OUTSIDE_MASK",
-        "rationale": "OUTSIDE_MASK_WORKER_PASSAGE_PURPOSE_AND_ATTENDANCE_SEPARATION",
-        "callerAndOwner": "Source e4ef85572689142334b61d16e3ce0c51dd895f73: engineering review of scoped Face/QR passage confirmation, purpose-bound retries, OTHER entry/exit pairing and attendance exclusion. Existing authentication, Site role, Worker permission and schedule checks remain enforced. This change grants no Site/Zone entitlement and writes no authority history. Human artifact review remains pending.",
-        "sourceReviewProvenance": "SOURCE_PACKAGE_REVIEWED_MODIFIED_NON_AUTHORITY_BODY"
+        "rationale": "PROPOSED_OUTSIDE_MASK_WAITING_SHIFT_ENTRY_VALIDATION",
+        "callerAndOwner": "Source 5b6f41b60bc6894cfa3a73b1fa3f786fa28e83d9: scoped Face/QR confirmation rechecks remaining shifts and rejects WORK after the final shift. Existing account, role, Site, Worker entitlement and OTHER reason checks remain. No authority history writer, permission grant or payroll formula changes. Independent human review pending.",
+        "sourceReviewProvenance": "PROPOSED_NON_AUTHORITY_SOURCE_DELTA_HUMAN_REVIEW_PENDING"
       },
       {
         "file": "modules/workforce/access/site-access-setup.service.ts",
@@ -4218,7 +4218,7 @@
       {
         "file": "modules/workforce/attendance/attendance-reconciliation.service.ts",
         "method": "AttendanceReconciliationService.refresh",
-        "fileSha256": "430da7baa0d4c9c31605294247ef4f92707cf4dfd1884b882612da567cc6aace",
+        "fileSha256": "84ba35da9b5f5091ad19580ba5fdf1514639f123533ea2e90e8d2a97c3ea464f",
         "methodBodySha256": "5d4fc01d96c6f5f998761b782a3fbfff96d26bd42fc2813313a5a9585ea0f0e0",
         "classification": "OUTSIDE_MASK",
         "rationale": "OUTSIDE_MASK_NON_AUTHORITY_ATTENDANCE_PROJECTION_UPDATED",
@@ -5093,11 +5093,11 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "28a63e63451a62c0f9b3c0403a12ad373de94993",
-      "reviewer": "M6 proposal only. Live Face frame retention and anonymous counters. Unchanged writer inventory. Independent Linux verification and human release review pending.",
+      "sourceCommit": "5b6f41b60bc6894cfa3a73b1fa3f786fa28e83d9",
+      "reviewer": "Proposed waiting-shift entry inventory. Engineering source delta inspection and Linux byte reproduction completed; independent human artifact review and operational approval pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
-      "linuxRuntimeReproduced": false,
+      "linuxRuntimeReproduced": true,
       "humanArtifactApprovalRecorded": false,
       "epochActivationApproved": false,
       "cameraActivationApproved": false
@@ -6235,6 +6235,102 @@
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
       "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "waitingShiftEntryPriorReleaseReview": {
+      "sourceCommit": "28a63e63451a62c0f9b3c0403a12ad373de94993",
+      "reviewer": "M6 proposal only. Live Face frame retention and anonymous counters. Unchanged writer inventory. Independent Linux verification and human release review pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "waitingShiftEntryReview": {
+      "sourceCommit": "5b6f41b60bc6894cfa3a73b1fa3f786fa28e83d9",
+      "previousReleaseCommit": "28a63e63451a62c0f9b3c0403a12ad373de94993",
+      "previousManifestSha256": "59ccdefaab565c28332db9027a809769ff12dda802b2503b3633a613de16adf1",
+      "sourcePins": [
+        {
+          "path": "apps/backend/src/modules/workforce/access/qr-access.service.ts",
+          "before": "ec006fc7bff4d7e1e975d69927e115a7ec1c37e0a4dbcf198184593e24e44c5c",
+          "after": "c1b030b861e72d278276b0036e98c2c30d90276bf670a7d17909c422d5a1cae7"
+        },
+        {
+          "path": "apps/backend/src/modules/workforce/access/worker-access-evaluation.ts",
+          "before": "e9b6312bac61a094f5d29da5e354b40f3bb8c4b48e696d1b9d7a42125d3627a7",
+          "after": "a0882e25594463431f545bb6b098b3ee907440a9a8be6793c0634f1e1c19edad"
+        },
+        {
+          "path": "apps/backend/src/modules/workforce/attendance/attendance-reconciliation.service.ts",
+          "before": "430da7baa0d4c9c31605294247ef4f92707cf4dfd1884b882612da567cc6aace",
+          "after": "84ba35da9b5f5091ad19580ba5fdf1514639f123533ea2e90e8d2a97c3ea464f"
+        },
+        {
+          "path": "contracts/src/access-flow-api.ts",
+          "before": "f644fac747ed702f00e3ee644385e78fc5075fe1548a2adbb436437a7755193c",
+          "after": "aa526a13115e82c7486eedc9ceb5a74eb01e266a93573ce018200600d83b4cf8"
+        }
+      ],
+      "runtimePins": [
+        {
+          "path": "modules/workforce/access/qr-access.service.js",
+          "before": "868c2a528e605b4601d540a6d945fdb4fd724dfffba2221b248c936f34802547",
+          "after": "16b5efbd123db20b98a345947aa1041fd984f05fe57cd5f2bc8a8dd08a89f84f"
+        },
+        {
+          "path": "modules/workforce/access/worker-access-evaluation.js",
+          "before": "4656ef73ee9091cb11803a08ea60d5a67bbd4face9e9e115e58a50b296b8242f",
+          "after": "8629cf9d90aa7f5db140afab0127aa30afc266040c1bbef734160b902da4124b"
+        },
+        {
+          "path": "modules/workforce/attendance/attendance-reconciliation.service.js",
+          "before": "5be15da60a0205394e83b46dd12f61713e5130ad066939cede61626ffe9cfc88",
+          "after": "508089fa55657eaa3d33b56832ba34f2e51c712c130f51798b682d8f341250fb"
+        }
+      ],
+      "writerDelta": [
+        {
+          "file": "modules/workforce/access/qr-access.service.ts",
+          "method": "<module>",
+          "classification": "OUTSIDE_MASK",
+          "beforeFile": "ec006fc7bff4d7e1e975d69927e115a7ec1c37e0a4dbcf198184593e24e44c5c",
+          "afterFile": "c1b030b861e72d278276b0036e98c2c30d90276bf670a7d17909c422d5a1cae7",
+          "beforeBody": "0bbbd6fe3f99c70352fb203fdbc950f02a4b2c2c03b99036a327e67443479c1a",
+          "afterBody": "167a58d808e6fc41fbed8883142203bc7f2e0d13ed7d7845a1d39683b613438b"
+        },
+        {
+          "file": "modules/workforce/attendance/attendance-reconciliation.service.ts",
+          "method": "AttendanceReconciliationService.refresh",
+          "classification": "OUTSIDE_MASK",
+          "beforeFile": "430da7baa0d4c9c31605294247ef4f92707cf4dfd1884b882612da567cc6aace",
+          "afterFile": "84ba35da9b5f5091ad19580ba5fdf1514639f123533ea2e90e8d2a97c3ea464f",
+          "beforeBody": "5d4fc01d96c6f5f998761b782a3fbfff96d26bd42fc2813313a5a9585ea0f0e0",
+          "afterBody": "5d4fc01d96c6f5f998761b782a3fbfff96d26bd42fc2813313a5a9585ea0f0e0"
+        }
+      ],
+      "unchangedInventoriedBodies": 174,
+      "attendanceRefreshBodyUnchanged": true,
+      "sourceRegistryUnchanged": true,
+      "classificationsUnchanged": true,
+      "contractRuntimePinsUnchanged": true,
+      "validation": {
+        "linuxNode": "v24.19.0",
+        "allSourceAndRuntimeBytesReproduced": true,
+        "sourcePinCount": 444,
+        "runtimePinCount": 308,
+        "contractRuntimePinCount": 78,
+        "pnpmCheckPassed": true,
+        "postgresIntegrationPassed": 923,
+        "postgresIntegrationFailed": 0,
+        "linuxPackagingPassed": true,
+        "packagingTestsPassed": 28
+      },
+      "scope": "Reject WORK after the final assigned shift, choose an unambiguous next shift after a completed predecessor, preserve overnight checkout and leave existing attendance formulas, overtime approval, leave review, Site/Zone permissions and authority writers unchanged. No schema or historical attendance edits.",
+      "humanReviewPending": true,
+      "operationalAcceptance": false,
       "epochActivationApproved": false,
       "cameraActivationApproved": false
     }

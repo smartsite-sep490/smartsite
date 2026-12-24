@@ -360,8 +360,27 @@ export class AttendanceReconciliationService implements OnModuleInit, OnModuleDe
             r.endsAt > passage.occurredAt,
         ),
     );
+    const upcoming = choices
+      .filter((v) => v.shift.startsAt > passage.occurredAt)
+      .sort((a, b) => +a.shift.startsAt - +b.shift.startsAt);
+    // Retain deferred reconciliation when several wholly future shifts are ambiguous.
+    // A completed predecessor must never absorb entry while waiting for the next shift.
+    const next =
+      (choices.length === 1 || choices.some((v) => v.shift.endsAt <= passage.occurredAt)) &&
+      upcoming.length &&
+      (upcoming.length === 1 || +upcoming[0]!.shift.startsAt < +upcoming[1]!.shift.startsAt)
+        ? upcoming[0]
+        : undefined;
     const selected =
-      active.length === 1 ? active[0] : choices.length === 1 ? choices[0] : undefined;
+      active.length === 1
+        ? active[0]
+        : passage.direction === 'IN'
+          ? active.length === 0
+            ? next
+            : undefined
+          : choices.length === 1
+            ? choices[0]
+            : undefined;
     if (open && !open.dayId) {
       const timezone = selected?.shift.timezone ?? 'Asia/Ho_Chi_Minh';
       const newDate = selected?.schedule.workDate ?? workDateAt(passage.occurredAt, timezone);
@@ -399,11 +418,19 @@ export class AttendanceReconciliationService implements OnModuleInit, OnModuleDe
             return false;
           }
         }).length === 1;
+      const assignedOvernight =
+        passage.direction === 'OUT' &&
+        !!previousDay.scheduleId &&
+        !!previousDay.startsAt &&
+        !!previousDay.endsAt &&
+        !!open.effectiveInAt &&
+        open.effectiveInAt < previousDay.endsAt &&
+        workDateAt(previousDay.startsAt, previousDay.timezone) !== newDate &&
+        workDateAt(previousDay.endsAt, previousDay.timezone) === newDate;
       if (
-        ((newDate !== previousDay.workDate && !unassignedOvernight) ||
+        ((newDate !== previousDay.workDate && !unassignedOvernight && !assignedOvernight) ||
           (passage.direction === 'IN' &&
-            selected &&
-            selected.schedule.id !== previousDay.scheduleId)) &&
+            (!selected || selected.schedule.id !== previousDay.scheduleId))) &&
         +passage.occurredAt >= previousEnd
       ) {
         // Neither IN nor OUT on a new workday repairs yesterday's missing checkout.

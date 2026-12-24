@@ -58,7 +58,8 @@ export interface FaceGateVerificationResponse {
     /** Legacy approval-history status; not a prerequisite for Gate entry. */
     assignmentStatus: string;
     /** Additive Gate context. Older servers may omit this field. */
-    scheduleStatus?: 'SCHEDULED' | 'OUTSIDE_SHIFT' | 'NO_SCHEDULE' | 'NOT_APPLICABLE';
+    scheduleStatus?:
+      'SCHEDULED' | 'OUTSIDE_SHIFT' | 'SHIFTS_ENDED' | 'NO_SCHEDULE' | 'NOT_APPLICABLE';
   };
 }
 

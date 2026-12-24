@@ -21,7 +21,7 @@ const props = {
   timezone: 'UTC',
   sessionScope: 'test',
 };
-it('shows the reason, operator, open visit and no-pay status separately from payroll', async () => {
+it('shows the reason, operator and open visit without a per-visit payroll badge', async () => {
   await i18n.changeLanguage('en');
   const history = vi
     .spyOn(SmartSiteManagementClient.prototype, 'nonWorkPassages')
@@ -49,7 +49,7 @@ it('shows the reason, operator, open visit and no-pay status separately from pay
   );
   expect(await screen.findByText(/Collect belongings/)).toBeTruthy();
   expect(screen.getByText(/Inside site, OUT not recorded/)).toBeTruthy();
-  expect(screen.getByText(/Not counted as work/)).toBeTruthy();
+  expect(screen.queryByText('Not counted as work')).toBeNull();
   expect(screen.getByText(/Synthetic Security/)).toBeTruthy();
   expect(history).toHaveBeenCalledWith(
     'synthetic-token',

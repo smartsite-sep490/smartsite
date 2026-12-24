@@ -87,13 +87,26 @@ export async function evaluateWorkerAccess(
           { siteId, workerId: worker.id, at },
         )
         .getExists()));
+  const upcomingToday = shifts.some((shift, index) => {
+    if (!shift || !schedules[index]) return false;
+    try {
+      return (
+        schedules[index].workDate === workDateAt(at, shift.timezone) &&
+        scheduledShiftWindow(shift, schedules[index].workDate).startsAt > at
+      );
+    } catch {
+      return false;
+    }
+  });
   const scheduleStatus =
     direction === 'OUT'
       ? ('NOT_APPLICABLE' as const)
       : scheduled
         ? ('SCHEDULED' as const)
         : assignedToday
-          ? ('OUTSIDE_SHIFT' as const)
+          ? upcomingToday
+            ? ('OUTSIDE_SHIFT' as const)
+            : ('SHIFTS_ENDED' as const)
           : ('NO_SCHEDULE' as const);
   // A trusted identity may always record departure, including after revocation or expiry.
   if (direction === 'OUT')
