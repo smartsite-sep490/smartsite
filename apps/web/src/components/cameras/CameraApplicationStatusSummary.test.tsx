@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@smartsite/api-client';
 import type { CameraApplicationStatus } from '@smartsite/contracts/camera-application-status';
@@ -162,6 +162,42 @@ describe('CameraApplicationStatusSummary plain-language status & technical detai
     expect(within(details).getByText('Mã lý do: DESIRED_CONFIGURATION_PENDING')).toBeTruthy();
   });
 
+  it('renews a visible receipt and expires it when the next response stalls', async () => {
+    vi.useFakeTimers();
+    try {
+      const now = new Date().toISOString();
+      const { getCameraApplicationStatus } = renderSummary({
+        siteId: SITE_ID,
+        cameraId: CAMERA.id,
+        desiredRevision: 6,
+        reportedRevision: 6,
+        applicationState: 'LOADED',
+        viewValidity: 'UNCONFIRMED',
+        reasonCode: null,
+        lastReceiptAt: now,
+        observedAt: now,
+      });
+      const advance = async (ms: number) => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      };
+      await advance(10);
+      const state = () =>
+        screen.getByTestId('camera-application-status').getAttribute('data-application-state');
+      expect(state()).toBe('LOADED');
+      await advance(30_000);
+      expect(getCameraApplicationStatus).toHaveBeenCalledTimes(2);
+      getCameraApplicationStatus.mockImplementation(() => new Promise(() => {}));
+      await advance(31_000);
+      expect(getCameraApplicationStatus).toHaveBeenCalledTimes(3);
+      expect(state()).toBe('LOADED');
+      await advance(30_000);
+      expect(state()).toBe('STALE');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('uses honest plain copy for LOADED and renders UNCONFIRMED view validity as a neutral slate reminder in EN and VI', async () => {
     const nowIso = new Date().toISOString();
     renderSummary({

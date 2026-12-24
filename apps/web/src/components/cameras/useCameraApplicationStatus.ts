@@ -112,7 +112,18 @@ export function useCameraApplicationStatus(
     },
     retry: false,
     gcTime: 0,
-    refetchOnWindowFocus: false,
+    // Refresh only receipts that can age out. TanStack pauses intervals in hidden tabs.
+    refetchInterval: ({ state }) => {
+      if (state.status !== 'success') return false;
+      const status = state.data?.status;
+      return status?.applicationState === 'LOADED' || status?.applicationState === 'STALE'
+        ? CAMERA_APPLICATION_RECEIPT_MAX_AGE_MS / 2
+        : false;
+    },
+    refetchOnWindowFocus: ({ state }) =>
+      state.status === 'success' &&
+      (state.data?.status.applicationState === 'LOADED' ||
+        state.data?.status.applicationState === 'STALE'),
   });
 
   const errorStatus = setupErrorStatus(query.error);
@@ -126,7 +137,7 @@ export function useCameraApplicationStatus(
   const verifiedPayload =
     canQuery &&
     query.isSuccess &&
-    !query.isFetching &&
+    (!query.isFetching || query.data.status.applicationState === 'LOADED') &&
     !query.isError &&
     query.data.status.siteId.toLowerCase() === context!.siteId.toLowerCase() &&
     query.data.status.cameraId.toLowerCase() === camera.id.toLowerCase() &&
