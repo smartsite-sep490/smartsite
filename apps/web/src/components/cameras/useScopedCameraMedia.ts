@@ -29,6 +29,7 @@ export type { MatchedCameraPresentation } from './matchedCameraPresentation';
 const MAX_RETAINED_OVERLAY_CANDIDATES = 4;
 const EMPTY_OVERLAY_CANDIDATES: readonly CameraOverlayMetadataFrame[] = [];
 const MAX_PLAYOUT_DELAY_MS = 750;
+const EMPTY_SCENE_DELAY_MS = 450;
 const REJOIN_COOLDOWN_MS = 3000;
 const MISSING_RETRY_AFTER_429_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000] as const;
 const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
@@ -746,6 +747,7 @@ export function useScopedCameraMedia({
       releaseTimer = undefined;
     };
     let preferTrackedUntil = 0;
+    let personBufferUntil = 0;
     let bufferRawUntil = 0;
     let transitBufferUntil = 0;
     let lastAnalysisAt: number | undefined;
@@ -787,6 +789,7 @@ export function useScopedCameraMedia({
       lastMatched = null;
       recoverySequenceFloor = null;
       preferTrackedUntil = 0;
+      personBufferUntil = 0;
       bufferRawUntil = 0;
       transitBufferUntil = 0;
       lastAnalysisAt = undefined;
@@ -1185,7 +1188,9 @@ export function useScopedCameraMedia({
           // preview. Reserve a short window for that first person, without
           // extending pixel lifetime or delaying a healthy low-latency feed.
           const delayMs = Math.min(
-            MAX_PLAYOUT_DELAY_MS,
+            // Empty analyses need only enough headroom for someone entering the scene.
+            // Keep the full jitter budget while a person or Zone track is recent.
+            currentTime < personBufferUntil ? MAX_PLAYOUT_DELAY_MS : EMPTY_SCENE_DELAY_MS,
             Math.max(
               inTransitWindow ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS : 0,
               bufferRawUntil -
@@ -1518,6 +1523,7 @@ export function useScopedCameraMedia({
         (incomingOverlay.detections.length || incomingOverlay.zoneDetections.length)
       ) {
         preferTrackedUntil = currentTime + MAX_EXACT_LIVE_BUFFER_MS;
+        personBufferUntil = currentTime + MAX_MATCHED_PRESENTATION_AGE_MS;
         // Rejoin from the visible preview without rewinding to an older person.
         if (
           lastMatched?.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW' &&

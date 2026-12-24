@@ -1405,6 +1405,47 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     },
   );
 
+  it('advances live video between empty analyses when delivery slows down', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const start = BASE_MS - 500;
+    let previous = 0;
+    const shown = new Set<number>();
+    for (const [seq, capture, arrival] of [
+      [1, 0, 0],
+      [2, 71, 70],
+      [3, 111, 109],
+      [4, 191, 298],
+      [5, 270, 462],
+      [6, 312, 706],
+      [9, 520, 740],
+      [10, 602, 878],
+      [11, 671, 1088],
+    ] as const) {
+      await act(async () => {
+        h.advanceClock(arrival - previous);
+        previous = arrival;
+        h.callbacks.onFrame?.(makeMediaFrame(String(seq), start + capture));
+        await Promise.resolve();
+        if (seq === 3) {
+          h.callbacks.onOverlayV2?.(preliminary('2', start + 71));
+          h.callbacks.onOverlayV2?.({
+            ...makeOverlay('1', start),
+            overlayVersion: 2,
+            overlayStage: 'TRACKED_ANALYSIS',
+          });
+        }
+        if (seq === 9 || seq === 10)
+          h.callbacks.onOverlayV2?.(preliminary(String(seq), start + capture));
+      });
+      const live = forLivePlayback(h.hook.result.current);
+      if (seq >= 3)
+        shown.add(Number((live.matchedPresentation?.frame ?? live.frame)?.sequenceNumber));
+    }
+    expect(shown.size).toBeGreaterThanOrEqual(3);
+    expect([...shown].at(-1)).toBeGreaterThanOrEqual(5);
+    h.hook.unmount();
+  });
+
   it('rejoins exact video after expiry when analysis stays 500ms behind raw', async () => {
     const h = createHarness();
     const first = h.getNowMs();
