@@ -986,7 +986,11 @@ export function useScopedCameraMedia({
       frame.sequenceNumber === overlay.sequenceNumber &&
       frame.capturedAt === overlay.capturedAt;
 
+    // A WebSocket burst can replace the JPEG before its matching analysis
+    // arrives in the same decode turn. Only the chosen pair incurs a decode.
+    const burst: CameraMediaFrame[] = [];
     const takeNextPendingFrame = (): CameraMediaFrame | null => {
+      burst.length = 0;
       if (pendingTrackedFrame !== null) {
         const trackedCandidate = pendingTrackedFrame;
         pendingTrackedFrame = null;
@@ -1403,6 +1407,7 @@ export function useScopedCameraMedia({
         isDecoding = false;
         pendingFrame = null;
         pendingTrackedFrame = null;
+        burst.length = 0;
       }
     };
 
@@ -1486,7 +1491,18 @@ export function useScopedCameraMedia({
       }
       receivedSessionId = incomingFrame.sessionId;
       if (isDecoding || catchUpTimer !== undefined) {
-        // Retain ONLY newest pending frame, dropping older queued ones
+        if (
+          livePlayback &&
+          isDecoding &&
+          requestedMetadataVersion === 2 &&
+          pendingFrame &&
+          pendingFrame.sessionId === incomingFrame.sessionId &&
+          pendingFrame.width === incomingFrame.width &&
+          pendingFrame.height === incomingFrame.height
+        ) {
+          burst.push(pendingFrame);
+          if (burst.length > MAX_RETAINED_OVERLAY_CANDIDATES) burst.shift();
+        } else burst.length = 0;
         releaseMediaImage(decoded);
         pendingFrame = incomingFrame;
       } else {
@@ -1709,6 +1725,9 @@ export function useScopedCameraMedia({
         trackedFrontier = BigInt(packet.sequenceNumber);
         if (isDecoding && isExactPendingRawMatch(pendingFrame, packet)) {
           pendingTrackedFrame = pendingFrame;
+        } else if (isDecoding && (packet.detections.length || packet.zoneDetections.length)) {
+          const exact = burst.find((frame) => isExactPendingRawMatch(frame, packet));
+          if (exact) pendingTrackedFrame = exact;
         }
         setCommittedState((prev) => {
           const previous = prev.trackedOverlayMetadata;
