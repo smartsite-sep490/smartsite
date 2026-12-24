@@ -28,7 +28,7 @@ export type { MatchedCameraPresentation } from './matchedCameraPresentation';
 
 const MAX_RETAINED_OVERLAY_CANDIDATES = 4;
 const EMPTY_OVERLAY_CANDIDATES: readonly CameraOverlayMetadataFrame[] = [];
-const MAX_PLAYOUT_DELAY_MS = 600;
+const MAX_PLAYOUT_DELAY_MS = 750;
 const REJOIN_COOLDOWN_MS = 3000;
 const MISSING_RETRY_AFTER_429_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000] as const;
 const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
@@ -1171,7 +1171,12 @@ export function useScopedCameraMedia({
           const floor = recoverySequenceFloor ?? lastMatched?.sequence;
           const delayMs = Math.min(
             MAX_PLAYOUT_DELAY_MS,
-            bufferRawUntil - currentTime + playoutDelayMs,
+            bufferRawUntil -
+              currentTime +
+              playoutDelayMs +
+              (bufferRawUntil - currentTime > DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+                ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+                : 0),
           );
           const delayed =
             resumeRaw &&
@@ -1189,6 +1194,9 @@ export function useScopedCameraMedia({
           rawExpiresAt = (delayed?.capturedMs ?? capturedTime) + 2000;
           const visibleTtl = Math.max(0, rawExpiresAt - currentTime);
           if (resumeRaw && lastMatched) {
+            // An expired pair must never advance the visible watermark after fallback.
+            if (matchedTtlTimerRef.current) clearTimeout(matchedTtlTimerRef.current);
+            matchedTtlTimerRef.current = null;
             cancelRelease();
             lastMatched = null;
           }
@@ -1503,7 +1511,7 @@ export function useScopedCameraMedia({
         const period =
           lastAnalysisAt === undefined ? MAX_EXACT_LIVE_BUFFER_MS : currentTime - lastAnalysisAt;
         lastAnalysisAt = currentTime;
-        playoutDelayMs = period > MAX_PLAYOUT_DELAY_MS ? MAX_PLAYOUT_DELAY_MS : 0;
+        playoutDelayMs = period > MAX_TRACKED_PERSON_BUFFER_MS / 2 ? MAX_PLAYOUT_DELAY_MS : 0;
         bufferRawUntil = currentTime + MAX_TRACKED_PERSON_BUFFER_MS;
       }
       // A preview can arrive after the analysis rather than before it.
@@ -1516,7 +1524,7 @@ export function useScopedCameraMedia({
         incomingOverlay.sessionId === committedSessionId &&
         incomingOverlay.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW' &&
         currentTime < personDeadline &&
-        currentTime >= bufferRawUntil
+        personDeadline + MAX_TRACKED_PERSON_BUFFER_MS - MAX_EXACT_LIVE_BUFFER_MS > bufferRawUntil
       ) {
         playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
         bufferRawUntil = personDeadline + MAX_TRACKED_PERSON_BUFFER_MS - MAX_EXACT_LIVE_BUFFER_MS;

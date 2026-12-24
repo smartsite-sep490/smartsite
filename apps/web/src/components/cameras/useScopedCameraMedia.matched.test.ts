@@ -1270,6 +1270,47 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     }
     expect([...painted]).toEqual([1, 7]);
   });
+  it('skips a missing JPEG and recovers the next person after the previous pair expires', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const start = h.getNowMs() - 700;
+    const painted = new Set<number>();
+    let previous = 0;
+    for (let i = 1; i <= 22; i++) {
+      await act(async () => {
+        if (i > 1) h.advanceClock(100);
+        if (i !== 7) h.callbacks.onFrame?.(makeMediaFrame(String(i), start + (i - 1) * 100));
+        await Promise.resolve();
+        if (i === 2 || i === 6 || i === 11 || i === 14)
+          h.callbacks.onOverlayV2?.(preliminary(String(i - 1), start + (i - 2) * 100));
+        const seq = i === 3 ? 2 : i === 9 ? 7 : i === 16 ? 12 : 0;
+        if (seq)
+          h.callbacks.onOverlayV2?.({
+            ...makeOverlay(String(seq), start + (seq - 1) * 100),
+            overlayVersion: 2,
+            overlayStage: 'TRACKED_ANALYSIS',
+            detections: [
+              {
+                trackId: 7,
+                confidence: 0.95,
+                active: true,
+                label: 'Person',
+                boundingBox: { x1: 0.1, y1: 0.2, x2: 0.7, y2: 0.9 },
+              },
+            ],
+          });
+      });
+      const live = forLivePlayback(h.hook.result.current);
+      const pair = live.matchedPresentation;
+      const selected = Number((pair?.frame ?? live.frame)?.sequenceNumber);
+      expect(selected).toBeGreaterThanOrEqual(previous);
+      previous = selected;
+      if (pair?.overlayMetadata.detections.length) {
+        expect(pair.frame.sequenceNumber).toBe(pair.overlayMetadata.sequenceNumber);
+        painted.add(selected);
+      }
+    }
+    expect([...painted]).toEqual([2, 12]);
+  });
   it('rejoins exact video after expiry when analysis stays 500ms behind raw', async () => {
     const h = createHarness();
     const first = h.getNowMs();
