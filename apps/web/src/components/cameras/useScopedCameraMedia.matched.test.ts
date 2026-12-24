@@ -2286,6 +2286,68 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     h.hook.unmount();
   });
 
+  it('recovers an exact superseded burst frame without decoding the entire backlog', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const imageDataUrl = 'data:image/jpeg;base64,defer-decode-burst';
+    act(() => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS, { imageDataUrl }));
+      for (let i = 2; i <= 6; i++) h.callbacks.onFrame?.(makeMediaFrame(String(i), BASE_MS));
+      h.callbacks.onOverlayV2?.({
+        ...makeOverlay('3', BASE_MS),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+        detections: [
+          {
+            trackId: 1,
+            confidence: 0.95,
+            active: true,
+            label: 'Person',
+            boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 },
+          },
+        ],
+      });
+    });
+    await act(async () => deferredDecodes.get(imageDataUrl)?.());
+    expect(h.hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('3');
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-4')).toBe(false);
+    expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-6')).toBe(true);
+    h.hook.unmount();
+  });
+  it.each(['evicted', 'wrong capture', 'session switch'])(
+    'rejects a superseded burst pair after %s',
+    async (reason) => {
+      const h = createHarness('cam-1', 'tok-1', 2, true);
+      const imageDataUrl = 'data:image/jpeg;base64,defer-decode-burst';
+      act(() => {
+        h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS, { imageDataUrl }));
+        for (let i = 2; i <= 8; i++) h.callbacks.onFrame?.(makeMediaFrame(String(i), BASE_MS));
+        if (reason === 'session switch')
+          h.callbacks.onFrame?.(makeMediaFrame('9', BASE_MS, { sessionId: SESSION_2 }));
+        h.callbacks.onOverlayV2?.({
+          ...makeOverlay(
+            reason === 'evicted' ? '2' : '5',
+            reason === 'wrong capture' ? BASE_MS - 1 : BASE_MS,
+          ),
+          overlayVersion: 2,
+          overlayStage: 'TRACKED_ANALYSIS',
+          detections: [
+            {
+              trackId: 1,
+              confidence: 0.95,
+              active: true,
+              label: 'Person',
+              boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 },
+            },
+          ],
+        });
+      });
+      await act(async () => deferredDecodes.get(imageDataUrl)?.());
+      expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-2')).toBe(false);
+      expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-5')).toBe(false);
+      expect(h.hook.result.current.trackedPresentation).toBeFalsy();
+      h.hook.unmount();
+    },
+  );
   it('keeps pendingTrackedFrame bounded to 1 newest tracked slot and clears it on session change or EOF', async () => {
     const h1 = createHarness('cam-1', 'tok-1', 2);
     const seq1BoundedUrl = 'data:image/jpeg;base64,defer-decode-bounded';
