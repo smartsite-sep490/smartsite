@@ -693,14 +693,14 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     const signal = h.streamCameraVideo.mock.calls[0]![4]?.signal;
     const rejectOld = h.callbacks.rejectStream;
     signal?.addEventListener('abort', () => rejectOld?.(new ApiError('cancelled', 'cancelled')));
-    await act(async () => h.advanceClock(700));
+    await act(async () => h.advanceClock(400));
     expect(signal?.aborted).toBe(false);
     await act(async () => h.callbacks.onFrame?.(makeMediaFrame('111', h.getNowMs())));
-    await act(async () => h.advanceClock(900));
+    await act(async () => h.advanceClock(550));
     expect(signal?.aborted).toBe(false);
     expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
     expect(h.hook.result.current.frame?.sequenceNumber).toBe('111');
-    act(() => h.advanceClock(1100));
+    act(() => h.advanceClock(1450));
     expect(h.hook.result.current.image).toBeNull();
     await act(async () => h.callbacks.rejectStream?.(new ApiError('http', 'Forbidden', 403)));
     act(() => h.advanceClock(10000));
@@ -1619,6 +1619,59 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     h.hook.unmount();
   });
 
+  it('reserves the next exact person after a cached opening pair arrives before decode', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const start = BASE_MS - 1290;
+    const track = (seq: number, ms: number) =>
+      h.callbacks.onOverlayV2?.({
+        ...makeOverlay(String(seq), start + ms),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+        detections: [
+          {
+            trackId: 7,
+            confidence: 0.95,
+            active: true,
+            label: 'Person',
+            boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 },
+          },
+        ],
+      });
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', start));
+      track(1, 0);
+    });
+    let last = 0;
+    for (const [seq, capture, at] of [
+      [6, 309, 285],
+      [7, 396, 463],
+      [8, 472, 617],
+      [9, 509, 711],
+      [10, 587, 805],
+      [11, 677, 895],
+      [12, 710, 968],
+      [13, 786, 1017],
+      [14, 850, 1080],
+      [15, 918, 1130],
+      [16, 987, 1169],
+      [17, 1070, 1207],
+    ] as const) {
+      await act(async () => {
+        h.advanceClock(at - last);
+        last = at;
+        h.callbacks.onFrame?.(makeMediaFrame(String(seq), start + capture));
+        if (seq === 12) h.callbacks.onOverlayV2?.(preliminary('10', start + 587));
+      });
+    }
+    await act(async () => {
+      h.advanceClock(34);
+      track(10, 587);
+    });
+    expect(forLivePlayback(h.hook.result.current).matchedPresentation?.frame.sequenceNumber).toBe(
+      '10',
+    );
+    h.hook.unmount();
+  });
   it('rejoins exact video after expiry when analysis stays 500ms behind raw', async () => {
     const h = createHarness();
     const first = h.getNowMs();

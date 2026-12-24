@@ -36,7 +36,7 @@ const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
 // Allow the 5s WebSocket handshake to report authorization/rate-limit failures.
 const LIVE_RECONNECT_DEADLINE_MS = 6000;
 const TRANSPORT_RECOVERY_WINDOW_MS = 10_000;
-const FAST_VIEWER_SILENCE_MS = 900;
+const FAST_VIEWER_SILENCE_MS = 550;
 const STALLED_FRAME_GRACE_MS = 4000;
 const STARTUP_WARMUP_503_DELAY_MS = 1500;
 const STARTUP_WARMUP_MAX_503_ATTEMPTS = 4;
@@ -962,6 +962,19 @@ export function useScopedCameraMedia({
           : trackedLive
             ? Math.min(MAX_EXACT_LIVE_BUFFER_MS, rawLeadMs + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS)
             : DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
+      // Metadata may beat JPEG decoding on the opening pair. In that case
+      // the receive callback had no committed session to prime playback.
+      if (
+        trackedLive &&
+        hasPerson &&
+        currentTime >= personBufferUntil &&
+        currentTime - exactMatch.capturedMs > MAX_EXACT_LIVE_BUFFER_MS
+      ) {
+        personBufferUntil = currentTime + MAX_MATCHED_PRESENTATION_AGE_MS;
+        bufferRawUntil = currentTime + MAX_TRACKED_PERSON_BUFFER_MS;
+        transitBufferUntil = personBufferUntil;
+        playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
+      }
       lastMatched = {
         livePairBudgetMs,
         capturedMs: exactMatch.capturedMs,
