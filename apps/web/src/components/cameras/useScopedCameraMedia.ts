@@ -1506,6 +1506,21 @@ export function useScopedCameraMedia({
         playoutDelayMs = period > MAX_PLAYOUT_DELAY_MS ? MAX_PLAYOUT_DELAY_MS : 0;
         bufferRawUntil = currentTime + MAX_TRACKED_PERSON_BUFFER_MS;
       }
+      // A preview can arrive after the analysis rather than before it.
+      const personDeadline =
+        lastMatched?.matchedAt !== undefined
+          ? lastMatched.matchedAt + MAX_EXACT_LIVE_BUFFER_MS
+          : preferTrackedUntil;
+      if (
+        livePlayback &&
+        incomingOverlay.sessionId === committedSessionId &&
+        incomingOverlay.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW' &&
+        currentTime < personDeadline &&
+        currentTime >= bufferRawUntil
+      ) {
+        playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
+        bufferRawUntil = personDeadline + MAX_TRACKED_PERSON_BUFFER_MS - MAX_EXACT_LIVE_BUFFER_MS;
+      }
       const snapshotCandidates = [...retainedOverlayCandidates];
       const newestOverlay = snapshotCandidates[snapshotCandidates.length - 1]!;
       const activeSessionForMatch = committedSessionId ?? incomingOverlay.sessionId;
