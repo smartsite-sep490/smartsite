@@ -1321,7 +1321,11 @@ function SourceWorkspace({
   return (
     <section
       data-testid="camera-source-setup-panel"
-      className="min-w-0 scroll-mt-20 overflow-hidden rounded-xl border border-slate-200 bg-white"
+      className={
+        embedded
+          ? 'min-w-0 scroll-mt-20 overflow-hidden border-t border-slate-100 bg-white'
+          : 'min-w-0 scroll-mt-20 overflow-hidden rounded-xl border border-slate-200 bg-white'
+      }
       aria-labelledby={`${id}-heading`}
     >
       <header

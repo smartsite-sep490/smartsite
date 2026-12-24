@@ -1622,7 +1622,7 @@ function InlineRegionSetupStage({
       tabIndex={-1}
       data-testid="camera-setup-inline-region-stage"
       aria-label={t('regionSetup.title')}
-      className="min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4 space-y-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+      className="min-w-0 scroll-mt-20 border-t border-slate-100 bg-white px-3.5 py-3 space-y-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
     >
       <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 pb-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0">

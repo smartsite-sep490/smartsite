@@ -1,6 +1,6 @@
-import { IconAlertTriangle, IconEye, IconGrid, IconHardHat, IconRadio } from '../icons';
+import { IconAlertTriangle, IconEye } from '../icons';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
-import { useId, useSyncExternalStore, type ReactNode } from 'react';
+import { useId, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import type { CameraResponse } from '@smartsite/contracts/management';
@@ -111,6 +111,17 @@ const en = {
   'cameraSetup.navResumePpeBtn': 'Resume PPE',
   'cameraSetup.mobileHealthyApplied': 'Applied',
   'cameraSetup.mobileDetailsToggle': 'Details & settings',
+  'cameraSetup.savedVersionShort': 'Saved v{{version}}',
+  'cameraSetup.stepStatusConnected': 'Connected',
+  'cameraSetup.stepStatusSaved': 'Saved',
+  'cameraSetup.stepStatusSavedCount': 'Saved ({{count}})',
+  'cameraSetup.stepStatusNoAreas': 'No areas yet',
+  'cameraSetup.stepStatusNotSet': 'Not set',
+  'cameraSetup.stepStatusNotConnected': 'Not connected',
+  'cameraSetup.stepEditAction': 'Edit',
+  'cameraSetup.stepOpenAction': 'Open',
+  'cameraSetup.stepNextRegions': 'Next: {{step}}. Monitoring areas',
+  'cameraSetup.stepNextPpe': 'Next: {{step}}. PPE policy',
 };
 
 const vi: Record<keyof typeof en, string> = {
@@ -200,6 +211,17 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSetup.navResumePpeBtn': 'Mở lại PPE',
   'cameraSetup.mobileHealthyApplied': 'Đã nhận cấu hình',
   'cameraSetup.mobileDetailsToggle': 'Chi tiết & cài đặt',
+  'cameraSetup.savedVersionShort': 'Đã lưu v{{version}}',
+  'cameraSetup.stepStatusConnected': 'Đã kết nối',
+  'cameraSetup.stepStatusSaved': 'Đã lưu',
+  'cameraSetup.stepStatusSavedCount': 'Đã lưu ({{count}})',
+  'cameraSetup.stepStatusNoAreas': 'Chưa có vùng',
+  'cameraSetup.stepStatusNotSet': 'Chưa đặt',
+  'cameraSetup.stepStatusNotConnected': 'Chưa kết nối',
+  'cameraSetup.stepEditAction': 'Sửa',
+  'cameraSetup.stepOpenAction': 'Mở',
+  'cameraSetup.stepNextRegions': 'Tiếp: {{step}}. Vùng giám sát',
+  'cameraSetup.stepNextPpe': 'Tiếp: {{step}}. Chính sách PPE',
 };
 
 registerFeatureCatalog({ en, vi });
@@ -333,6 +355,26 @@ function resolveCameraNavGuidance(params: {
   return null;
 }
 
+export interface CameraGuidedStepBodies {
+  source?: ReactNode;
+  regions?: ReactNode;
+  ppe?: ReactNode;
+}
+
+export type CameraGuidedStepEvidenceState =
+  'configured' | 'not-configured' | 'attention' | 'unknown';
+
+export interface CameraGuidedStepEvidence {
+  source?: CameraGuidedStepEvidenceState;
+  regions?: {
+    state: CameraGuidedStepEvidenceState;
+    activeCount?: number;
+  };
+  ppe?: {
+    state: CameraGuidedStepEvidenceState;
+  };
+}
+
 interface CompactTaskNavProps {
   taskId: string;
   selectedCamera: CameraResponse;
@@ -342,6 +384,9 @@ interface CompactTaskNavProps {
   activeTask: CameraWorkspaceTask | null;
   regionDraft?: { dirty: boolean; saving: boolean };
   ppeDraft?: { dirty: boolean; saving: boolean };
+  disabledStageSlot?: ReactNode;
+  stepBodies?: CameraGuidedStepBodies;
+  stepEvidence?: CameraGuidedStepEvidence;
   onSelectTask?: (task: CameraWorkspaceTask, trigger?: HTMLButtonElement) => void;
   onOpenPpePolicy?: () => void;
   open: CameraSetupOpenHandler;
@@ -359,6 +404,9 @@ function CompactTaskNavBody({
   activeTask,
   regionDraft,
   ppeDraft,
+  disabledStageSlot,
+  stepBodies,
+  stepEvidence,
   onSelectTask,
   onOpenPpePolicy,
   open,
@@ -370,8 +418,6 @@ function CompactTaskNavBody({
   const showTaskSwitcher = Boolean(
     isSelectedActive && (hasSourceTask || canManageCameras || Boolean(onOpenPpePolicy)),
   );
-  const visibleTabCount =
-    Number(hasSourceTask) + Number(canManageCameras) + Number(Boolean(onOpenPpePolicy));
   const guidance = resolveCameraNavGuidance({
     isSelectedActive,
     canManageCameras,
@@ -398,17 +444,6 @@ function CompactTaskNavBody({
           : null
       : null;
 
-  const taskTabBase =
-    'group flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 px-2 py-1.5 text-center transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-slate-900 cursor-pointer sm:flex-row sm:items-center sm:justify-center sm:gap-2 sm:px-3 sm:py-2 sm:text-left';
-  const taskTabActive = `${taskTabBase} border-b-2 border-b-slate-900 bg-slate-50/95 text-slate-950`;
-  const taskTabIdle = `${taskTabBase} bg-white text-slate-700 hover:bg-slate-50/70 hover:text-slate-950`;
-  const gridColsClass =
-    visibleTabCount >= 3
-      ? 'min-[360px]:grid-cols-3'
-      : visibleTabCount === 2
-        ? 'min-[360px]:grid-cols-2'
-        : 'grid-cols-1';
-
   const triggerTask = (task: CameraWorkspaceTask, trigger: HTMLButtonElement) => {
     if (onSelectTask) {
       onSelectTask(task, trigger);
@@ -433,208 +468,335 @@ function CompactTaskNavBody({
           ? 'cameraSetup.navGoPpe'
           : null);
 
+  const isDraftSaving = Boolean(regionDraft?.saving || ppeDraft?.saving);
+  const hasStepBodies = Boolean(stepBodies);
+
+  const hasAnyStepBody = Boolean(stepBodies?.source || stepBodies?.regions || stepBodies?.ppe);
+  const showStepsContainer = Boolean(
+    showTaskSwitcher || hasAnyStepBody || (!isSelectedActive && disabledStageSlot),
+  );
+
+  // Keep fixed step slots mounted across ACTIVE <-> INACTIVE background refreshes so
+  // open PPE drafts and source probes never lose React component state.
+  let stepCounter = 0;
+  const sourceNumber = hasSourceTask ? ++stepCounter : 0;
+  const regionsNumber = canManageCameras ? ++stepCounter : 0;
+  const ppeNumber = onOpenPpePolicy ? stepCounter + 1 : 0;
+
+  const guidedSteps: Array<{
+    key: CameraWorkspaceTask;
+    number: number;
+    showHeader: boolean;
+    testId: string;
+    label: string;
+    ariaLabel: string;
+    helpKey: 'cameraSetup.sourceHelp' | 'cameraSetup.regionHelp' | 'cameraSetup.ppeHelp';
+    draft?: { dirty: boolean; saving: boolean };
+    body?: ReactNode;
+  }> = [
+    {
+      key: 'source',
+      number: sourceNumber,
+      showHeader: Boolean(showTaskSwitcher && hasSourceTask),
+      testId: 'camera-workspace-tab-source',
+      label: t('cameraSetup.tabSource'),
+      ariaLabel: t('cameraSetup.tabSource'),
+      helpKey: 'cameraSetup.sourceHelp',
+      body: stepBodies?.source,
+    },
+    {
+      key: 'regions',
+      number: regionsNumber,
+      showHeader: Boolean(showTaskSwitcher && canManageCameras),
+      testId: 'camera-workspace-tab-regions',
+      label: t('cameraSetup.tabRegions'),
+      ariaLabel: t('cameraSetup.editSelectedRegions', { code: selectedCamera.code }),
+      helpKey: 'cameraSetup.regionHelp',
+      draft: regionDraft,
+      body: stepBodies?.regions,
+    },
+    {
+      key: 'ppe',
+      number: ppeNumber,
+      showHeader: Boolean(showTaskSwitcher && onOpenPpePolicy),
+      testId: 'selected-camera-open-ppe',
+      label: t('cameraSetup.tabPpe'),
+      ariaLabel: t('cameraSetup.configureSelectedPpe', { code: selectedCamera.code }),
+      helpKey: 'cameraSetup.ppeHelp',
+      draft: ppeDraft,
+      body: stepBodies?.ppe,
+    },
+  ];
+  const visibleHeaderSteps = guidedSteps.filter((step) => step.showHeader);
+
+  if (!guidance && !showStepsContainer) {
+    return null;
+  }
+
   return (
-    <div className="space-y-2">
-      {showTaskSwitcher && (
-        <div
-          role="group"
-          aria-label={t('cameraSetup.workspaceTabsLabel')}
-          data-testid="camera-setup-task-tabs"
-          data-tour-anchor="camera-setup-regions"
-          className={`grid w-full min-w-0 grid-cols-1 divide-y divide-slate-200/80 overflow-hidden rounded-lg border border-slate-200 bg-white min-[360px]:divide-x min-[360px]:divide-y-0 ${gridColsClass}`}
-        >
-          {hasSourceTask && (
-            <button
-              type="button"
-              data-testid="camera-workspace-tab-source"
-              data-tab-attention={guidance?.attentionTask === 'source' ? 'true' : undefined}
-              aria-label={t('cameraSetup.tabSource')}
-              aria-describedby={`${taskId}-source`}
-              aria-pressed={activeTask === 'source'}
-              className={activeTask === 'source' ? taskTabActive : taskTabIdle}
-              onClick={(event) => triggerTask('source', event.currentTarget)}
-            >
-              <IconRadio
-                className={`h-4 w-4 shrink-0 sm:mt-0.5 ${
-                  activeTask === 'source' ? 'text-slate-900' : 'text-slate-400'
-                }`}
-              />
-              <span className="min-w-0 w-full sm:flex-1 space-y-0.5">
-                <span className="flex flex-wrap items-center justify-center gap-x-1 gap-y-0.5 text-[11px] font-semibold leading-tight sm:justify-start sm:gap-x-1.5 sm:text-[13px] sm:leading-snug">
-                  <span className="break-words">{t('cameraSetup.tabSource')}</span>
-                  {guidance?.attentionTask === 'source' && (
-                    <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-900">
-                      <span
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
-                      />
-                      <span className="sr-only sm:not-sr-only">
-                        {t('cameraSetup.navTabAttention')}
-                      </span>
-                    </span>
-                  )}
-                </span>
-                <span id={`${taskId}-source`} className="sr-only">
-                  {t('cameraSetup.sourceHelp')}
-                </span>
-              </span>
-            </button>
-          )}
-          {canManageCameras && (
-            <button
-              type="button"
-              data-testid="camera-workspace-tab-regions"
-              data-tab-attention={guidance?.attentionTask === 'regions' ? 'true' : undefined}
-              aria-describedby={`${taskId}-regions`}
-              aria-label={t('cameraSetup.editSelectedRegions', {
-                code: selectedCamera.code,
-              })}
-              aria-pressed={activeTask === 'regions'}
-              className={activeTask === 'regions' ? taskTabActive : taskTabIdle}
-              onClick={(event) => triggerTask('regions', event.currentTarget)}
-            >
-              <IconGrid
-                className={`h-4 w-4 shrink-0 sm:mt-0.5 ${
-                  activeTask === 'regions' ? 'text-slate-900' : 'text-slate-400'
-                }`}
-              />
-              <span className="min-w-0 w-full sm:flex-1 space-y-0.5">
-                <span className="flex flex-wrap items-center justify-center gap-x-1 gap-y-0.5 text-[11px] font-semibold leading-tight sm:justify-start sm:gap-x-1.5 sm:text-[13px] sm:leading-snug">
-                  <span className="break-words">{t('cameraSetup.tabRegions')}</span>
-                  {regionDraft?.dirty || regionDraft?.saving ? (
-                    <span
-                      role="status"
-                      className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-950"
-                    >
-                      {t(regionDraft.saving ? 'cameraSetup.taskSaving' : 'cameraSetup.taskUnsaved')}
-                    </span>
-                  ) : (
-                    guidance?.attentionTask === 'regions' && (
-                      <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-900">
-                        <span
-                          aria-hidden="true"
-                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
-                        />
-                        <span className="sr-only sm:not-sr-only">
-                          {t('cameraSetup.navTabAttention')}
-                        </span>
-                      </span>
-                    )
-                  )}
-                </span>
-                <span id={`${taskId}-regions`} className="sr-only">
-                  {t('cameraSetup.regionHelp')}
-                </span>
-              </span>
-            </button>
-          )}
-          {onOpenPpePolicy && (
-            <button
-              type="button"
-              data-testid="selected-camera-open-ppe"
-              data-tab-attention={guidance?.attentionTask === 'ppe' ? 'true' : undefined}
-              aria-describedby={`${taskId}-ppe`}
-              aria-label={t('cameraSetup.configureSelectedPpe', {
-                code: selectedCamera.code,
-              })}
-              aria-pressed={activeTask === 'ppe'}
-              className={activeTask === 'ppe' ? taskTabActive : taskTabIdle}
-              onClick={(event) => triggerTask('ppe', event.currentTarget)}
-            >
-              <IconHardHat
-                className={`h-4 w-4 shrink-0 sm:mt-0.5 ${
-                  activeTask === 'ppe' ? 'text-slate-900' : 'text-slate-400'
-                }`}
-              />
-              <span className="min-w-0 w-full sm:flex-1 space-y-0.5">
-                <span className="flex flex-wrap items-center justify-center gap-x-1 gap-y-0.5 text-[11px] font-semibold leading-tight sm:justify-start sm:gap-x-1.5 sm:text-[13px] sm:leading-snug">
-                  <span className="break-words">{t('cameraSetup.tabPpe')}</span>
-                  {(ppeDraft?.dirty || ppeDraft?.saving) && (
-                    <span
-                      role="status"
-                      className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-950"
-                    >
-                      {t(ppeDraft.saving ? 'cameraSetup.taskSaving' : 'cameraSetup.taskUnsaved')}
-                    </span>
-                  )}
-                  {guidance?.attentionTask === 'ppe' && !ppeDraft?.dirty && !ppeDraft?.saving && (
-                    <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-900">
-                      <span
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
-                      />
-                      <span className="sr-only sm:not-sr-only">
-                        {t('cameraSetup.navTabAttention')}
-                      </span>
-                    </span>
-                  )}
-                </span>
-                <span id={`${taskId}-ppe`} className="sr-only">
-                  {t('cameraSetup.ppeHelp')}
-                </span>
-              </span>
-            </button>
-          )}
-        </div>
-      )}
+    <div className="min-w-0">
       {guidance && (
         <div
-          data-testid="camera-setup-nav-guidance"
-          data-nav-state={guidance.state}
-          data-draft-resume-task={guidance.draftResumeTask}
-          className={`flex flex-col gap-2 rounded-lg px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
-            guidance.draftResumeTask
-              ? 'bg-slate-900 text-white'
-              : guidance.state === 'blocked'
-                ? 'bg-amber-50/75 text-amber-950 ring-1 ring-inset ring-amber-200/80'
-                : 'bg-slate-50/90 text-slate-800 ring-1 ring-inset ring-slate-200/90'
-          }`}
+          className={
+            showStepsContainer
+              ? 'border-b border-slate-200/80 px-3 py-2 sm:px-3.5'
+              : 'px-3 py-2 sm:px-3.5'
+          }
         >
-          <div className="flex min-w-0 items-start gap-2">
-            {guidance.draftResumeTask ? (
-              <span
-                aria-hidden="true"
-                className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-amber-400"
-              />
-            ) : guidance.state === 'blocked' ? (
-              <IconAlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
-            ) : (
-              <span
-                aria-hidden="true"
-                className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-900"
-              />
-            )}
-            <p className="min-w-0 leading-snug font-medium [overflow-wrap:anywhere]">
-              {t(guidance.messageKey, { code: selectedCamera.code })}
-            </p>
-          </div>
-          {parkedTask && (
-            <button
-              type="button"
-              className="min-h-11 shrink-0 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-slate-900 sm:min-h-9"
-              onClick={(event) => triggerTask(parkedTask, event.currentTarget)}
-            >
-              {t(
-                parkedTask === 'ppe'
-                  ? 'cameraSetup.navResumePpeBtn'
-                  : 'cameraSetup.navResumeRegionsBtn',
+          <div
+            data-testid="camera-setup-nav-guidance"
+            data-nav-state={guidance.state}
+            data-draft-resume-task={guidance.draftResumeTask}
+            className={`flex flex-col gap-2 rounded-lg px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
+              guidance.draftResumeTask
+                ? 'bg-slate-900 text-white'
+                : guidance.state === 'blocked'
+                  ? 'bg-amber-50/75 text-amber-950 ring-1 ring-inset ring-amber-200/80'
+                  : 'bg-slate-50/90 text-slate-800 ring-1 ring-inset ring-slate-200/90'
+            }`}
+          >
+            <div className="flex min-w-0 items-start gap-2">
+              {guidance.draftResumeTask ? (
+                <span
+                  aria-hidden="true"
+                  className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-amber-400"
+                />
+              ) : guidance.state === 'blocked' ? (
+                <IconAlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-900"
+                />
               )}
-            </button>
-          )}
-          {guidance.targetTask && targetActionLabelKey && (
-            <button
-              type="button"
-              data-testid="camera-setup-nav-next-btn"
-              className={
-                guidance.draftResumeTask
-                  ? 'inline-flex min-h-11 w-full shrink-0 cursor-pointer items-center justify-center rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:min-h-8 sm:w-auto'
-                  : 'inline-flex min-h-11 w-full shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:min-h-8 sm:w-auto'
-              }
-              onClick={(event) => triggerTask(guidance.targetTask!, event.currentTarget)}
-            >
-              <span>{t(targetActionLabelKey)}</span>
-            </button>
-          )}
+              <p className="min-w-0 leading-snug font-medium [overflow-wrap:anywhere]">
+                {t(guidance.messageKey, { code: selectedCamera.code })}
+              </p>
+            </div>
+            {parkedTask && (
+              <button
+                type="button"
+                className="min-h-11 shrink-0 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-slate-900 sm:min-h-9"
+                onClick={(event) => triggerTask(parkedTask, event.currentTarget)}
+              >
+                {t(
+                  parkedTask === 'ppe'
+                    ? 'cameraSetup.navResumePpeBtn'
+                    : 'cameraSetup.navResumeRegionsBtn',
+                )}
+              </button>
+            )}
+            {guidance.targetTask && targetActionLabelKey && (
+              <button
+                type="button"
+                data-testid="camera-setup-nav-next-btn"
+                className={
+                  guidance.draftResumeTask
+                    ? 'inline-flex min-h-11 w-full shrink-0 cursor-pointer items-center justify-center rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:min-h-8 sm:w-auto'
+                    : 'inline-flex min-h-11 w-full shrink-0 cursor-pointer items-center justify-center rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:min-h-8 sm:w-auto'
+                }
+                onClick={(event) => triggerTask(guidance.targetTask!, event.currentTarget)}
+              >
+                <span>{t(targetActionLabelKey)}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {showStepsContainer && (
+        <div
+          role={showTaskSwitcher ? 'list' : undefined}
+          aria-label={showTaskSwitcher ? t('cameraSetup.workspaceTabsLabel') : undefined}
+          data-testid={showTaskSwitcher ? 'camera-setup-task-tabs' : undefined}
+          data-tour-anchor={showTaskSwitcher ? 'camera-setup-regions' : undefined}
+          className="w-full min-w-0 divide-y divide-slate-200/80 rounded-b-xl bg-white"
+        >
+          {!isSelectedActive && disabledStageSlot ? (
+            <div className="px-3 py-2.5 sm:px-3.5">{disabledStageSlot}</div>
+          ) : null}
+          {guidedSteps.map((step) => {
+            if (!step.showHeader && !step.body) return null;
+            const isActive = step.showHeader && activeTask === step.key;
+            const isDirtyOrSaving = Boolean(step.draft?.dirty || step.draft?.saving);
+            const isNavAttention = step.showHeader && guidance?.attentionTask === step.key;
+            const evidenceState: CameraGuidedStepEvidenceState =
+              step.key === 'source'
+                ? (stepEvidence?.source ?? 'unknown')
+                : step.key === 'regions'
+                  ? (stepEvidence?.regions?.state ?? 'unknown')
+                  : (stepEvidence?.ppe?.state ?? 'unknown');
+            const regionActiveCount =
+              step.key === 'regions' ? stepEvidence?.regions?.activeCount : undefined;
+            const isStepAttention = Boolean(
+              isNavAttention || (step.showHeader && evidenceState === 'attention'),
+            );
+            // Never infer individual step completion from global LOADED alone: require explicit per-step evidence.
+            const isConfigured = Boolean(
+              step.showHeader &&
+              !isDirtyOrSaving &&
+              !isStepAttention &&
+              evidenceState === 'configured',
+            );
+            const isNotConfigured = Boolean(
+              step.showHeader &&
+              !isDirtyOrSaving &&
+              !isStepAttention &&
+              evidenceState === 'not-configured',
+            );
+            const stepStatusAttr = isDirtyOrSaving
+              ? 'dirty'
+              : isStepAttention
+                ? 'attention'
+                : isConfigured
+                  ? 'configured'
+                  : isNotConfigured
+                    ? 'not-configured'
+                    : 'neutral';
+            const headerIndex = visibleHeaderSteps.findIndex((item) => item.key === step.key);
+            const nextStep = headerIndex >= 0 ? visibleHeaderSteps[headerIndex + 1] : undefined;
+            const showNextStepAction = Boolean(
+              hasStepBodies &&
+              isActive &&
+              nextStep &&
+              (nextStep.key === 'regions' || nextStep.key === 'ppe'),
+            );
+            const numberTone = isActive
+              ? 'bg-slate-900 text-white'
+              : isDirtyOrSaving || isStepAttention
+                ? 'bg-amber-100 text-amber-950 ring-1 ring-inset ring-amber-300'
+                : isConfigured
+                  ? 'bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-200'
+                  : 'bg-slate-100 text-slate-700';
+
+            const configuredLabel =
+              step.key === 'source'
+                ? t('cameraSetup.stepStatusConnected')
+                : step.key === 'regions' &&
+                    typeof regionActiveCount === 'number' &&
+                    regionActiveCount > 0
+                  ? t('cameraSetup.stepStatusSavedCount', { count: regionActiveCount })
+                  : t('cameraSetup.stepStatusSaved');
+            const notConfiguredLabel =
+              step.key === 'regions'
+                ? t('cameraSetup.stepStatusNoAreas')
+                : step.key === 'ppe'
+                  ? t('cameraSetup.stepStatusNotSet')
+                  : t('cameraSetup.stepStatusNotConnected');
+
+            return (
+              <div
+                key={step.key}
+                role={step.showHeader ? 'listitem' : undefined}
+                data-testid={step.showHeader ? `camera-guided-step-${step.key}` : undefined}
+                data-step-active={step.showHeader ? (isActive ? 'true' : 'false') : undefined}
+                className="min-w-0 last:rounded-b-xl"
+              >
+                {step.showHeader && (
+                  <button
+                    type="button"
+                    data-testid={step.testId}
+                    data-tab-attention={isNavAttention ? 'true' : undefined}
+                    data-step-status={stepStatusAttr}
+                    aria-label={step.ariaLabel}
+                    aria-describedby={`${taskId}-${step.key}`}
+                    aria-pressed={isActive}
+                    aria-expanded={hasStepBodies ? isActive : undefined}
+                    className={`group flex min-h-11 w-full min-w-0 cursor-pointer items-center justify-between gap-2.5 px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-slate-900 sm:px-3.5 ${
+                      isActive
+                        ? 'border-l-[3px] border-l-slate-900 bg-slate-50/95 text-slate-950'
+                        : 'border-l-[3px] border-l-transparent bg-white text-slate-700 hover:bg-slate-50/70 hover:text-slate-950'
+                    }`}
+                    onClick={(event) => triggerTask(step.key, event.currentTarget)}
+                  >
+                    <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <span
+                        data-testid={`camera-workspace-step-${step.key}`}
+                        aria-hidden="true"
+                        className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold tabular-nums ${numberTone}`}
+                      >
+                        {step.number}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-semibold leading-snug">
+                          <span className="break-words">{step.label}</span>
+                          {isDirtyOrSaving ? (
+                            <span
+                              role="status"
+                              className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-950"
+                            >
+                              {t(
+                                step.draft?.saving
+                                  ? 'cameraSetup.taskSaving'
+                                  : 'cameraSetup.taskUnsaved',
+                              )}
+                            </span>
+                          ) : isStepAttention ? (
+                            <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-900">
+                              <span
+                                aria-hidden="true"
+                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+                              />
+                              <span>{t('cameraSetup.navTabAttention')}</span>
+                            </span>
+                          ) : isConfigured ? (
+                            <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800">
+                              <span
+                                aria-hidden="true"
+                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600"
+                              />
+                              <span>{configuredLabel}</span>
+                            </span>
+                          ) : isNotConfigured ? (
+                            <span className="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                              <span>{notConfiguredLabel}</span>
+                            </span>
+                          ) : null}
+                        </span>
+                        <span id={`${taskId}-${step.key}`} className="sr-only">
+                          {t(step.helpKey)}
+                        </span>
+                      </span>
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-slate-500 group-hover:text-slate-800"
+                    >
+                      {!isActive && (
+                        <span>
+                          {t(
+                            isConfigured || isDirtyOrSaving
+                              ? 'cameraSetup.stepEditAction'
+                              : 'cameraSetup.stepOpenAction',
+                          )}
+                        </span>
+                      )}
+                      <span className="text-slate-400">{isActive ? '▾' : '▸'}</span>
+                    </span>
+                  </button>
+                )}
+                {step.body}
+                {showNextStepAction && nextStep && (
+                  <div className="flex items-center justify-end border-t border-slate-100 bg-slate-50/40 px-3.5 py-2">
+                    <button
+                      type="button"
+                      data-testid={`camera-step-next-${nextStep.key}`}
+                      disabled={isDraftSaving}
+                      className="inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={(event) => triggerTask(nextStep.key, event.currentTarget)}
+                    >
+                      {t(
+                        nextStep.key === 'regions'
+                          ? 'cameraSetup.stepNextRegions'
+                          : 'cameraSetup.stepNextPpe',
+                        { step: nextStep.number },
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
@@ -866,6 +1028,9 @@ export interface CameraSetupContextBarProps {
   onSelectTask?: (task: CameraWorkspaceTask, trigger?: HTMLButtonElement) => void;
   applySlot?: ReactNode;
   diagnosticsSlot?: ReactNode;
+  disabledStageSlot?: ReactNode;
+  stepBodies?: CameraGuidedStepBodies;
+  stepEvidence?: CameraGuidedStepEvidence;
 }
 
 function CompactSelectedCameraStatusGate({
@@ -878,14 +1043,45 @@ function CompactSelectedCameraStatusGate({
   children: (isHealthyLoaded: boolean, result: CameraApplicationStatusResult) => ReactNode;
 }) {
   const statusResult = useCameraApplicationStatus(selectedCamera, statusContext);
+  const scopeKey = JSON.stringify([
+    statusContext.setupKey,
+    statusContext.siteId,
+    selectedCamera.id,
+    selectedCamera.configurationVersion,
+    statusContext.enabled,
+  ]);
   const viewValidity = statusResult.verifiedPayload?.status.viewValidity;
-  const isHealthyLoaded = Boolean(
+  const currentlyHealthy = Boolean(
+    statusResult.canQuery &&
+    statusResult.verifiedPayload &&
     statusResult.effectiveState === 'LOADED' &&
     !statusResult.query.isError &&
     !statusResult.query.isPending &&
+    !statusResult.query.isFetching &&
     viewValidity !== 'NEEDS_REVALIDATION' &&
     viewValidity !== 'UNAVAILABLE',
   );
+  const isSettledUnhealthy = Boolean(
+    !statusResult.canQuery ||
+    statusResult.query.isError ||
+    (!statusResult.query.isFetching && !statusResult.query.isPending && !currentlyHealthy),
+  );
+  const [latchedHealthyScope, setLatchedHealthyScope] = useState<string | null>(null);
+
+  let nextLatchedScope = latchedHealthyScope;
+  if (latchedHealthyScope !== null && latchedHealthyScope !== scopeKey) {
+    nextLatchedScope = null;
+  }
+  if (currentlyHealthy) {
+    nextLatchedScope = scopeKey;
+  } else if (isSettledUnhealthy) {
+    nextLatchedScope = null;
+  }
+  if (nextLatchedScope !== latchedHealthyScope) {
+    setLatchedHealthyScope(nextLatchedScope);
+  }
+
+  const isHealthyLoaded = currentlyHealthy || nextLatchedScope === scopeKey;
   return <>{children(isHealthyLoaded, statusResult)}</>;
 }
 
@@ -910,6 +1106,9 @@ export function CameraSetupContextBar({
   onSelectTask,
   applySlot,
   diagnosticsSlot,
+  disabledStageSlot,
+  stepBodies,
+  stepEvidence,
 }: CameraSetupContextBarProps) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const taskId = useId();
@@ -1131,7 +1330,10 @@ export function CameraSetupContextBar({
                         className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600"
                       />
                       <span>
-                        {t('cameraSetup.enabled')} · v{selectedCamera.configurationVersion}
+                        {t('cameraSetup.enabled')} ·{' '}
+                        {t('cameraSetup.savedVersionShort', {
+                          version: selectedCamera.configurationVersion,
+                        })}
                       </span>
                       <span aria-hidden="true" className="text-slate-300">
                         ·
@@ -1151,14 +1353,6 @@ export function CameraSetupContextBar({
                     </span>
                   </summary>
                   <div className="mt-2 space-y-2.5 border-t border-slate-200/80 pt-2.5">
-                    {canOpenMonitoring && Boolean(selectedMonitorQuery) && (
-                      <LiveMonitoringStrip
-                        selectedCamera={selectedCamera}
-                        monitorQuery={selectedMonitorQuery}
-                        canManageCameras={canManageCameras}
-                        compact
-                      />
-                    )}
                     {manageCameraButton && (
                       <div className="flex flex-wrap items-center gap-2">{manageCameraButton}</div>
                     )}
@@ -1204,8 +1398,10 @@ export function CameraSetupContextBar({
                           isSelectedActive ? 'bg-emerald-600' : 'bg-slate-400'
                         }`}
                       />
-                      {t(isSelectedActive ? 'cameraSetup.enabled' : 'cameraSetup.disabled')} · v
-                      {selectedCamera.configurationVersion}
+                      {t(isSelectedActive ? 'cameraSetup.enabled' : 'cameraSetup.disabled')} ·{' '}
+                      {t('cameraSetup.savedVersionShort', {
+                        version: selectedCamera.configurationVersion,
+                      })}
                     </span>
                   </div>
 
@@ -1250,37 +1446,35 @@ export function CameraSetupContextBar({
             )}
           </div>
 
-          {!collapseMobileHealthy &&
-            !isSelectedGate &&
-            canOpenMonitoring &&
-            Boolean(selectedMonitorQuery) && (
-              <LiveMonitoringStrip
-                selectedCamera={selectedCamera}
-                monitorQuery={selectedMonitorQuery}
-                canManageCameras={canManageCameras}
-                compact
-              />
-            )}
+          {!isSelectedGate && canOpenMonitoring && Boolean(selectedMonitorQuery) && (
+            <LiveMonitoringStrip
+              selectedCamera={selectedCamera}
+              monitorQuery={selectedMonitorQuery}
+              canManageCameras={canManageCameras}
+              compact
+            />
+          )}
 
           {!isSelectedGate && (
-            <div className="px-3 py-1.5 sm:px-3.5">
-              <CompactTaskNavBody
-                effectiveState={snapshot?.effectiveState}
-                effectiveReasonCode={snapshot?.effectiveReasonCode}
-                viewValidity={snapshot?.verifiedPayload?.status.viewValidity}
-                taskId={taskId}
-                selectedCamera={selectedCamera}
-                isSelectedActive={isSelectedActive}
-                canManageCameras={canManageCameras}
-                hasSourceTask={hasSourceTask}
-                activeTask={activeTask}
-                regionDraft={regionDraft}
-                ppeDraft={ppeDraft}
-                onSelectTask={onSelectTask}
-                onOpenPpePolicy={onOpenPpePolicy}
-                open={open}
-              />
-            </div>
+            <CompactTaskNavBody
+              effectiveState={snapshot?.effectiveState}
+              effectiveReasonCode={snapshot?.effectiveReasonCode}
+              viewValidity={snapshot?.verifiedPayload?.status.viewValidity}
+              taskId={taskId}
+              selectedCamera={selectedCamera}
+              isSelectedActive={isSelectedActive}
+              canManageCameras={canManageCameras}
+              hasSourceTask={hasSourceTask}
+              activeTask={activeTask}
+              regionDraft={regionDraft}
+              ppeDraft={ppeDraft}
+              disabledStageSlot={disabledStageSlot}
+              stepBodies={stepBodies}
+              stepEvidence={stepEvidence}
+              onSelectTask={onSelectTask}
+              onOpenPpePolicy={onOpenPpePolicy}
+              open={open}
+            />
           )}
         </div>
       );

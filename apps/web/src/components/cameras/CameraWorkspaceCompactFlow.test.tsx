@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -12,6 +12,7 @@ import {
 } from '@smartsite/api-client';
 import type { RegionResponse, ZoneResponse } from '@smartsite/contracts/management';
 import i18n, { LANGUAGE_STORAGE_KEY } from '../../i18n';
+import './camera-setup-catalog-copy';
 import { CameraSourceSetupPanel } from './CameraSourceSetupPanel';
 import { CameraZonePolicyPanel } from '../ppe/CameraZonePolicyPanel';
 import { CameraRegionList } from '../ppe/CameraRegionList';
@@ -614,7 +615,7 @@ describe('M8 compact camera setup, post-connect live preview, and technical clut
         </MemoryRouter>,
       );
 
-      // Healthy LOADED camera on mobile collapses secondary details, edit settings, and live links into one optional closed <details>
+      // Healthy LOADED camera on mobile collapses secondary details & edit settings into one optional closed <details>
       const details = (await screen.findByTestId(
         'camera-setup-mobile-healthy-details',
       )) as HTMLDetailsElement;
@@ -624,10 +625,34 @@ describe('M8 compact camera setup, post-connect live preview, and technical clut
         within(details).getByRole('button', { name: 'Edit camera settings (CAM-01)' }),
       ).toBeTruthy();
       expect(within(details).getByTestId('diag-slot')).toBeTruthy();
-      // Active camera selector and workspace task tabs remain directly accessible outside the disclosure
+      // Active camera selector, immediate live monitoring, and guided steps remain directly accessible outside the disclosure
       expect(screen.getByTestId('camera-setup-quick-select')).toBeTruthy();
+      const liveMonitoring = screen.getByTestId('camera-setup-live-monitoring');
+      expect(details.contains(liveMonitoring)).toBe(false);
       expect(screen.getByTestId('camera-setup-task-tabs')).toBeTruthy();
       expect(details.contains(screen.getByTestId('camera-setup-task-tabs'))).toBe(false);
+
+      // Background poll while healthy must NOT toggle the collapsed mobile layout; a real 503 failure expands it immediately
+      let rejectPoll: ((err: unknown) => void) | undefined;
+      getStatus.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectPoll = reject;
+          }),
+      );
+      await act(async () => {
+        void queryClient.invalidateQueries({ queryKey: ['mobile-healthy-collapse'] });
+      });
+      await waitFor(() => expect(getStatus).toHaveBeenCalledTimes(2));
+      expect(screen.getByTestId('camera-setup-mobile-healthy-details')).toBeTruthy();
+
+      await act(async () => {
+        rejectPoll?.(new ApiError('http', 'Service Unavailable', 503));
+      });
+      await waitFor(() =>
+        expect(screen.queryByTestId('camera-setup-mobile-healthy-details')).toBeNull(),
+      );
+      expect(screen.getByTestId('camera-application-status')).toBeTruthy();
 
       // Non-healthy PENDING camera on mobile keeps status & issues expanded (never collapsed)
       const pendingStatus = vi.fn().mockResolvedValue({
@@ -685,5 +710,357 @@ describe('M8 compact camera setup, post-connect live preview, and technical clut
         value: origMatchMedia,
       });
     }
+  });
+
+  it('renders vertical numbered guided flow (1. Connection -> 2. Zone -> 3. PPE) with inline step bodies, direct editing of completed steps, immediate monitoring, saved-vs-applied status, and recovery (EN/VI)', async () => {
+    const user = userEvent.setup();
+    const nowIso = new Date().toISOString();
+    const activeCam = {
+      id: CAM_ID,
+      siteId: SITE_ID,
+      code: 'CAM-01',
+      name: 'North Gate',
+      externalId: 'edge-cam-north-01',
+      status: 'ACTIVE' as const,
+      type: 'ZONE' as const,
+      gateId: null,
+      configurationVersion: 4,
+      createdAt: nowIso,
+    };
+    const onSelectTask = vi.fn();
+    const onOpenPpePolicy = vi.fn();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    const stepBodies = {
+      source: <div data-testid="guided-body-source">Source workspace</div>,
+      regions: <div data-testid="guided-body-regions">Regions workspace</div>,
+      ppe: <div data-testid="guided-body-ppe">PPE workspace</div>,
+    };
+
+    // 1) Initial setup on Step 1 (Connection) before Zone/PPE are configured: numbered 1 -> 2 -> 3, immediate monitoring, saved vs pending status
+    const notIssuedStatus = vi.fn().mockResolvedValue({
+      siteId: SITE_ID,
+      cameraId: CAM_ID,
+      desiredRevision: 4,
+      reportedRevision: null,
+      applicationState: 'PENDING' as const,
+      viewValidity: 'UNCONFIRMED' as const,
+      reasonCode: 'CONFIGURATION_NOT_ISSUED',
+      lastReceiptAt: null,
+      observedAt: nowIso,
+    });
+    const view = render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <CameraSetupContextBar
+            compact
+            siteId={SITE_ID}
+            siteCode="SITE-01"
+            siteName="North Yard"
+            rows={[activeCam]}
+            selectedCamera={activeCam}
+            canManageCameras
+            canOpenMonitoring
+            open={vi.fn()}
+            hasSourceTask
+            activeTask="source"
+            onSelectTask={onSelectTask}
+            onOpenPpePolicy={onOpenPpePolicy}
+            stepBodies={stepBodies}
+            statusContext={{
+              setupKey: ['guided-flow-initial'],
+              token: 'tok',
+              siteId: SITE_ID,
+              client: { getCameraApplicationStatus: notIssuedStatus },
+              enabled: true,
+              onUnauthorized: vi.fn(),
+            }}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    const stepList = screen.getByTestId('camera-setup-task-tabs');
+    expect(stepList.getAttribute('role')).toBe('list');
+    const stepNumbers = Array.from(
+      stepList.querySelectorAll('[data-testid^="camera-workspace-step-"]'),
+    ).map((node) => node.textContent);
+    expect(stepNumbers).toEqual(['1', '2', '3']);
+
+    // Inline step body lives directly inside Step 1 with Next -> Step 2 progression
+    const step1Item = screen.getByTestId('camera-guided-step-source');
+    expect(within(step1Item).getByTestId('guided-body-source')).toBeTruthy();
+    const nextToRegions = within(step1Item).getByTestId('camera-step-next-regions');
+    expect(nextToRegions.textContent).toBe('Next: 2. Monitoring areas');
+    await user.click(nextToRegions);
+    expect(onSelectTask).toHaveBeenCalledWith('regions', nextToRegions);
+
+    // Immediate monitoring links are directly visible before Steps 2 & 3 are completed
+    const monitorStrip = screen.getByTestId('camera-setup-live-monitoring');
+    expect(
+      within(monitorStrip).getByRole('link', { name: 'PPE monitoring' }).getAttribute('href'),
+    ).toBe(`/ppe?siteId=${SITE_ID}&cameraId=${CAM_ID}`);
+    expect(
+      within(monitorStrip).getByRole('link', { name: 'Zone monitoring' }).getAttribute('href'),
+    ).toBe(`/zones?siteId=${SITE_ID}&cameraId=${CAM_ID}`);
+
+    // Saved version vs waiting-for-AI status stay visibly distinct
+    expect(screen.getByText(/Saved v4/)).toBeTruthy();
+    expect((await screen.findByTestId('camera-application-primary-status')).textContent).toContain(
+      'Waiting for AI application',
+    );
+
+    // 2) Global LOADED with NO per-step evidence must keep individual steps neutral (never infer completion from LOADED alone)
+    const loadedStatus = vi.fn().mockResolvedValue({
+      siteId: SITE_ID,
+      cameraId: CAM_ID,
+      desiredRevision: 4,
+      reportedRevision: 4,
+      applicationState: 'LOADED' as const,
+      viewValidity: 'UNCONFIRMED' as const,
+      reasonCode: null,
+      lastReceiptAt: nowIso,
+      observedAt: nowIso,
+    });
+    view.rerender(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <CameraSetupContextBar
+            compact
+            siteId={SITE_ID}
+            siteCode="SITE-01"
+            siteName="North Yard"
+            rows={[activeCam]}
+            selectedCamera={activeCam}
+            canManageCameras
+            canOpenMonitoring
+            open={vi.fn()}
+            hasSourceTask
+            activeTask="ppe"
+            onSelectTask={onSelectTask}
+            onOpenPpePolicy={onOpenPpePolicy}
+            stepBodies={stepBodies}
+            statusContext={{
+              setupKey: ['guided-flow-loaded-no-evidence'],
+              token: 'tok',
+              siteId: SITE_ID,
+              client: { getCameraApplicationStatus: loadedStatus },
+              enabled: true,
+              onUnauthorized: vi.fn(),
+            }}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('camera-application-primary-status').textContent).toContain(
+        'AI has received the configuration',
+      ),
+    );
+    const neutralStep1Btn = screen.getByTestId('camera-workspace-tab-source');
+    const neutralStep2Btn = screen.getByTestId('camera-workspace-tab-regions');
+    const neutralStep3Btn = screen.getByTestId('selected-camera-open-ppe');
+    expect(neutralStep1Btn.getAttribute('data-step-status')).toBe('neutral');
+    expect(neutralStep2Btn.getAttribute('data-step-status')).toBe('neutral');
+    expect(neutralStep3Btn.getAttribute('data-step-status')).toBe('neutral');
+    expect(neutralStep1Btn.textContent).toContain('Open');
+    expect(neutralStep1Btn.textContent).not.toMatch(/Applied|Saved|Connected/);
+    expect(neutralStep2Btn.textContent).toContain('Open');
+    expect(neutralStep2Btn.textContent).not.toMatch(/Applied|Saved|Connected/);
+    // All steps remain directly clickable regardless of global LOADED state
+    await user.click(neutralStep1Btn);
+    expect(onSelectTask).toHaveBeenCalledWith('source', neutralStep1Btn);
+    await user.click(neutralStep2Btn);
+    expect(onSelectTask).toHaveBeenCalledWith('regions', neutralStep2Btn);
+
+    // 3) Global LOADED with NO active zone/region MUST show honest "No areas yet" (never complete/Applied)
+    view.rerender(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <CameraSetupContextBar
+            compact
+            siteId={SITE_ID}
+            siteCode="SITE-01"
+            siteName="North Yard"
+            rows={[activeCam]}
+            selectedCamera={activeCam}
+            canManageCameras
+            canOpenMonitoring
+            open={vi.fn()}
+            hasSourceTask
+            activeTask="ppe"
+            onSelectTask={onSelectTask}
+            onOpenPpePolicy={onOpenPpePolicy}
+            stepBodies={stepBodies}
+            stepEvidence={{
+              source: 'unknown',
+              regions: { state: 'not-configured', activeCount: 0 },
+              ppe: { state: 'unknown' },
+            }}
+            statusContext={{
+              setupKey: ['guided-flow-loaded-no-zone'],
+              token: 'tok',
+              siteId: SITE_ID,
+              client: { getCameraApplicationStatus: loadedStatus },
+              enabled: true,
+              onUnauthorized: vi.fn(),
+            }}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('camera-application-primary-status').textContent).toContain(
+        'AI has received the configuration',
+      ),
+    );
+    const noZoneStep2Btn = screen.getByTestId('camera-workspace-tab-regions');
+    expect(noZoneStep2Btn.getAttribute('data-step-status')).toBe('not-configured');
+    expect(noZoneStep2Btn.textContent).toContain('No areas yet');
+    expect(noZoneStep2Btn.textContent).toContain('Open');
+    expect(noZoneStep2Btn.textContent).not.toMatch(/Applied|Saved/);
+    expect(screen.getByTestId('camera-workspace-tab-source').getAttribute('data-step-status')).toBe(
+      'neutral',
+    );
+    expect(screen.getByTestId('selected-camera-open-ppe').getAttribute('data-step-status')).toBe(
+      'neutral',
+    );
+
+    await i18n.changeLanguage('vi');
+    expect(screen.getByTestId('camera-workspace-tab-regions').textContent).toContain(
+      'Chưa có vùng',
+    );
+    expect(screen.getByTestId('camera-workspace-tab-regions').textContent).toContain('Mở');
+    expect(screen.getByTestId('camera-workspace-tab-regions').textContent).not.toMatch(
+      /Đã áp dụng|Đã lưu/,
+    );
+    await i18n.changeLanguage('en');
+
+    // 4) Explicit per-step evidence shows honest Saved/Edit badges on configured steps while keeping missing steps neutral
+    view.rerender(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <CameraSetupContextBar
+            compact
+            siteId={SITE_ID}
+            siteCode="SITE-01"
+            siteName="North Yard"
+            rows={[activeCam]}
+            selectedCamera={activeCam}
+            canManageCameras
+            canOpenMonitoring
+            open={vi.fn()}
+            hasSourceTask
+            activeTask="source"
+            onSelectTask={onSelectTask}
+            onOpenPpePolicy={onOpenPpePolicy}
+            stepBodies={stepBodies}
+            stepEvidence={{
+              source: 'unknown',
+              regions: { state: 'configured', activeCount: 2 },
+              ppe: { state: 'configured' },
+            }}
+            statusContext={{
+              setupKey: ['guided-flow-loaded-per-step'],
+              token: 'tok',
+              siteId: SITE_ID,
+              client: { getCameraApplicationStatus: loadedStatus },
+              enabled: true,
+              onUnauthorized: vi.fn(),
+            }}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('camera-application-primary-status').textContent).toContain(
+        'AI has received the configuration',
+      ),
+    );
+    const configuredStep1Btn = screen.getByTestId('camera-workspace-tab-source');
+    const configuredStep2Btn = screen.getByTestId('camera-workspace-tab-regions');
+    const configuredStep3Btn = screen.getByTestId('selected-camera-open-ppe');
+    expect(configuredStep1Btn.getAttribute('data-step-status')).toBe('neutral');
+    expect(configuredStep2Btn.getAttribute('data-step-status')).toBe('configured');
+    expect(configuredStep2Btn.textContent).toContain('Saved (2)');
+    expect(configuredStep2Btn.textContent).toContain('Edit');
+    expect(configuredStep3Btn.getAttribute('data-step-status')).toBe('configured');
+    expect(configuredStep3Btn.textContent).toContain('Saved');
+    expect(configuredStep3Btn.textContent).toContain('Edit');
+    await user.click(configuredStep2Btn);
+    expect(onSelectTask).toHaveBeenCalledWith('regions', configuredStep2Btn);
+    await user.click(configuredStep3Btn);
+    expect(onSelectTask).toHaveBeenCalledWith('ppe', configuredStep3Btn);
+
+    // Vietnamese parity without internal jargon
+    await i18n.changeLanguage('vi');
+    expect(screen.getByText(/Đã lưu v4/)).toBeTruthy();
+    expect(screen.getByTestId('camera-workspace-tab-regions').textContent).toContain('Đã lưu (2)');
+    expect(screen.getByTestId('camera-workspace-tab-regions').textContent).toContain('Sửa');
+    expect(screen.getByTestId('selected-camera-open-ppe').textContent).toContain('Đã lưu');
+    expect(screen.getByTestId('selected-camera-open-ppe').textContent).toContain('Sửa');
+    expect(screen.getByTestId('camera-setup-task-tabs').textContent).not.toMatch(
+      /\bworker\b|\bBackend\b|\bv2\b/i,
+    );
+    await i18n.changeLanguage('en');
+
+    // 5) Recovery on source outage while parked region draft exists: flags Step 1 attention + keeps Step 2 Unsaved + recovery CTA
+    const sourceOutageStatus = vi.fn().mockResolvedValue({
+      siteId: SITE_ID,
+      cameraId: CAM_ID,
+      desiredRevision: 4,
+      reportedRevision: null,
+      applicationState: 'UNCONFIRMED' as const,
+      viewValidity: 'UNCONFIRMED' as const,
+      reasonCode: 'NO_WORKER_GENERATION',
+      lastReceiptAt: null,
+      observedAt: nowIso,
+    });
+    view.rerender(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <CameraSetupContextBar
+            compact
+            siteId={SITE_ID}
+            siteCode="SITE-01"
+            siteName="North Yard"
+            rows={[activeCam]}
+            selectedCamera={activeCam}
+            canManageCameras
+            canOpenMonitoring
+            open={vi.fn()}
+            hasSourceTask
+            activeTask="ppe"
+            regionDraft={{ dirty: true, saving: false }}
+            onSelectTask={onSelectTask}
+            onOpenPpePolicy={onOpenPpePolicy}
+            stepBodies={stepBodies}
+            statusContext={{
+              setupKey: ['guided-flow-recovery'],
+              token: 'tok',
+              siteId: SITE_ID,
+              client: { getCameraApplicationStatus: sourceOutageStatus },
+              enabled: true,
+              onUnauthorized: vi.fn(),
+            }}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('camera-workspace-tab-source').getAttribute('data-tab-attention'),
+      ).toBe('true'),
+    );
+    expect(screen.getByTestId('camera-workspace-tab-regions').textContent).toContain('Unsaved');
+    expect(screen.getByRole('button', { name: 'Resume areas' })).toBeTruthy();
+    const recoverBtn = screen.getByTestId('camera-setup-nav-next-btn');
+    expect(recoverBtn.textContent).toBe('Go to Connect camera');
+    await user.click(recoverBtn);
+    expect(onSelectTask).toHaveBeenCalledWith('source', recoverBtn);
   });
 });
