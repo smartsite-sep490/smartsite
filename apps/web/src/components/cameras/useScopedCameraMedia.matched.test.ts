@@ -1303,54 +1303,57 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     );
     h.hook.unmount();
   });
-  it('keeps a late person after a faster detector cycle without rewinding the video', async () => {
-    const h = createHarness('cam-1', 'tok-1', 2, true);
-    const start = h.getNowMs() - 650;
-    // 15 fps. The detector speeds up briefly, then takes ten frames to reply.
-    const arrivals = new Map([
-      [8, 1],
-      [17, 10],
-      [26, 19],
-      [33, 28],
-      [47, 37],
-    ]);
-    let visible = 0;
-    for (let i = 1; i <= 47; i++) {
-      await act(async () => {
-        if (i > 1) h.advanceClock(67);
-        h.callbacks.onFrame?.(makeMediaFrame(String(i), start + (i - 1) * 67));
-        await Promise.resolve();
-        if (i % 4 === 0)
-          h.callbacks.onOverlayV2?.(preliminary(String(i - 2), start + (i - 3) * 67));
-        const seq = arrivals.get(i);
-        if (seq)
-          h.callbacks.onOverlayV2?.({
-            ...makeOverlay(String(seq), start + (seq - 1) * 67),
-            overlayVersion: 2,
-            overlayStage: 'TRACKED_ANALYSIS',
-            detections: [
-              {
-                trackId: 7,
-                confidence: 0.95,
-                active: true,
-                label: 'Person',
-                boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 },
-              },
-            ],
-          });
-      });
-      const live = forLivePlayback(h.hook.result.current);
-      const current = Number(
-        live.matchedPresentation?.frame.sequenceNumber ?? live.frame?.sequenceNumber,
-      );
-      expect(current).toBeGreaterThanOrEqual(visible);
-      visible = current;
-    }
-    const pair = forLivePlayback(h.hook.result.current).matchedPresentation;
-    expect(pair?.frame.sequenceNumber).toBe('37');
-    expect(pair?.overlayMetadata.sequenceNumber).toBe('37');
-    h.hook.unmount();
-  });
+  it.each([47, 49, 50, 51])(
+    'keeps a late person after a faster detector cycle without rewinding the video at frame %i',
+    async (arrival) => {
+      const h = createHarness('cam-1', 'tok-1', 2, true);
+      const start = h.getNowMs() - 650;
+      // 15 fps. The detector speeds up briefly, then takes 10–14 frames to reply.
+      const arrivals = new Map([
+        [8, 1],
+        [17, 10],
+        [26, 19],
+        [33, 28],
+        [arrival, 37],
+      ]);
+      let visible = 0;
+      for (let i = 1; i <= arrival; i++) {
+        await act(async () => {
+          if (i > 1) h.advanceClock(67);
+          h.callbacks.onFrame?.(makeMediaFrame(String(i), start + (i - 1) * 67));
+          await Promise.resolve();
+          if (i % 4 === 0)
+            h.callbacks.onOverlayV2?.(preliminary(String(i - 2), start + (i - 3) * 67));
+          const seq = arrivals.get(i);
+          if (seq)
+            h.callbacks.onOverlayV2?.({
+              ...makeOverlay(String(seq), start + (seq - 1) * 67),
+              overlayVersion: 2,
+              overlayStage: 'TRACKED_ANALYSIS',
+              detections: [
+                {
+                  trackId: 7,
+                  confidence: 0.95,
+                  active: true,
+                  label: 'Person',
+                  boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 },
+                },
+              ],
+            });
+        });
+        const live = forLivePlayback(h.hook.result.current);
+        const current = Number(
+          live.matchedPresentation?.frame.sequenceNumber ?? live.frame?.sequenceNumber,
+        );
+        expect(current).toBeGreaterThanOrEqual(visible);
+        visible = current;
+      }
+      const pair = forLivePlayback(h.hook.result.current).matchedPresentation;
+      expect(pair?.frame.sequenceNumber).toBe('37');
+      expect(pair?.overlayMetadata.sequenceNumber).toBe('37');
+      h.hook.unmount();
+    },
+  );
   it('keeps the first person after empty analyses and a missed detector beat without rewinding', async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     const start = h.getNowMs() - 300;

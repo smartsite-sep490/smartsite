@@ -1214,20 +1214,28 @@ export function useScopedCameraMedia({
           // A congested stream can deliver tracked metadata before the first
           // preview. Reserve a short window for that first person, without
           // extending pixel lifetime or delaying a healthy low-latency feed.
-          const delayMs = Math.min(
-            // Empty analyses need only enough headroom for someone entering the scene.
-            // Keep the full jitter budget while a person or Zone track is recent.
-            currentTime < personBufferUntil ? MAX_PLAYOUT_DELAY_MS : EMPTY_SCENE_DELAY_MS,
-            Math.max(
-              inTransitWindow ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS : 0,
-              bufferRawUntil -
-                currentTime +
-                playoutDelayMs +
-                (bufferRawUntil - currentTime > DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
-                  ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
-                  : 0),
-            ),
-          );
+          // Allow one extra jitter interval only when a recent person has
+          // fresh video. Leave room for rendering before the 2 s capture TTL.
+          const freshVideo = ageMs <= MAX_EXACT_LIVE_BUFFER_MS;
+          const recentPerson = currentTime < personBufferUntil;
+          const holdForLatePair = recentPerson && freshVideo && playoutDelayMs > 0;
+          const personDelay = freshVideo
+            ? MAX_PLAYOUT_DELAY_MS + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+            : MAX_PLAYOUT_DELAY_MS;
+          const delayMs = holdForLatePair
+            ? personDelay
+            : Math.min(
+                recentPerson ? personDelay : EMPTY_SCENE_DELAY_MS,
+                Math.max(
+                  inTransitWindow ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS : 0,
+                  bufferRawUntil -
+                    currentTime +
+                    playoutDelayMs +
+                    (bufferRawUntil - currentTime > DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+                      ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+                      : 0),
+                ),
+              );
           const delayed =
             resumeRaw &&
             (currentTime < bufferRawUntil || inTransitWindow) &&
