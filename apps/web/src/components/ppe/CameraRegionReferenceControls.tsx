@@ -37,6 +37,7 @@ export interface CameraRegionReferenceStatusCardProps {
   error: ApiError | null;
   canRequest: boolean;
   isDrawingActive: boolean;
+  compactEmpty?: boolean;
   onRequestReference: () => void;
 }
 
@@ -48,6 +49,7 @@ export function CameraRegionReferenceStatusCard({
   error,
   canRequest,
   isDrawingActive,
+  compactEmpty = false,
   onRequestReference,
 }: CameraRegionReferenceStatusCardProps) {
   registerCameraRegionPanelCatalog();
@@ -61,23 +63,40 @@ export function CameraRegionReferenceStatusCard({
     reference.configurationVersion !== expectedConfigurationVersion,
   );
 
+  if (empty && compactEmpty && !errorMessage) {
+    return (
+      <button
+        type="button"
+        onClick={onRequestReference}
+        disabled={!canRequest || isLoading}
+        aria-label={t('regionSetup.reference.getBtn')}
+        title={t('regionSetup.reference.noneLoadedHint')}
+        className="inline-flex min-h-11 sm:min-h-10 min-w-0 max-w-full shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 break-words [overflow-wrap:anywhere] whitespace-normal text-center"
+      >
+        {isLoading ? t('regionSetup.reference.loadingBtn') : t('regionSetup.reference.getBtn')}
+      </button>
+    );
+  }
+
   return (
     <div
       className={
         empty
           ? 'min-w-0 space-y-1.5 border-t border-slate-100 pt-2 text-xs text-slate-600'
-          : `min-w-0 rounded-xl border border-slate-200/90 bg-slate-50/90 text-xs text-slate-700 ${
-              isDrawingActive ? 'space-y-1.5 px-3 py-2' : 'space-y-2 p-3'
+          : `min-w-0 rounded-lg border border-slate-200/80 bg-slate-50/75 text-xs text-slate-700 ${
+              isDrawingActive ? 'space-y-1 px-3 py-1.5' : 'space-y-2 p-3'
             }`
       }
     >
       <div className="min-w-0 flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 flex flex-1 flex-wrap items-center gap-2">
+        <div className="min-w-0 flex flex-1 flex-wrap items-center gap-1.5">
           <p
             className={
-              empty
-                ? 'min-w-0 break-words [overflow-wrap:anywhere] text-xs text-slate-600'
-                : 'min-w-0 break-words [overflow-wrap:anywhere] text-xs font-semibold text-[#111111]'
+              isDrawingActive && reference
+                ? 'sr-only'
+                : empty
+                  ? 'min-w-0 break-words [overflow-wrap:anywhere] text-xs text-slate-600'
+                  : 'min-w-0 break-words [overflow-wrap:anywhere] text-xs font-semibold text-[#111111]'
             }
           >
             {empty ? t('regionSetup.reference.noneLoadedHint') : t('regionSetup.reference.heading')}
@@ -116,7 +135,7 @@ export function CameraRegionReferenceStatusCard({
               {isDrawingActive && (
                 <span
                   data-testid="reference-drawing-active-badge"
-                  className="inline-flex max-w-full items-center break-words rounded-full border border-slate-900/15 bg-slate-900 px-2.5 py-0.5 font-sans text-[11px] font-semibold text-white"
+                  className="inline-flex max-w-full items-center break-words rounded-full border border-teal-200 bg-teal-50 px-2 py-0.5 font-sans text-[11px] font-semibold text-teal-900"
                 >
                   {t('regionSetup.action.drawingActive')}
                 </span>
@@ -139,7 +158,11 @@ export function CameraRegionReferenceStatusCard({
               ? t('regionSetup.reference.reviewNewBtn')
               : t('regionSetup.reference.getBtn')
           }
-          className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-8 min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`}
+          className={
+            empty
+              ? 'inline-flex min-h-11 sm:min-h-7 min-w-0 max-w-full shrink-0 cursor-pointer items-center justify-center rounded-lg px-2 py-1 text-xs font-medium text-slate-600 underline decoration-slate-300 underline-offset-4 transition-colors hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 break-words [overflow-wrap:anywhere] whitespace-normal text-left'
+              : `${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-8 min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-normal text-left`
+          }
         >
           {isDrawingActive
             ? isLoading

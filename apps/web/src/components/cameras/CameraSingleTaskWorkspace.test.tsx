@@ -282,15 +282,15 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
         return;
       }
       if (exit === 'picker') {
-        const picker = await within(inlineStage).findByLabelText(/camera/i, {
-          selector: 'select#select-camera-link',
-        });
+        const picker = (await screen.findByTestId(
+          'camera-setup-quick-select',
+        )) as HTMLSelectElement;
         const other = await within(picker).findByRole<HTMLOptionElement>('option', {
           name: /CAM-02/,
         });
         fireEvent.change(picker, { target: { value: other.value } });
         await waitFor(() => expect(router.state.location.search).toContain(other.value));
-        fireEvent.click(within(inlineStage).getByRole('button', { name: 'Close' }));
+        fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
         expect(new URLSearchParams(router.state.location.search).get('cameraId')).toBe(other.value);
         return;
       }
@@ -301,7 +301,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
 
       // Load reference & draw 1 unsaved vertex
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -1360,7 +1360,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -1656,7 +1656,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       expect(zoneSelect.value).toBe(ZONE_2_ID);
 
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -1917,8 +1917,8 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       const ppeAlert = await within(ppePanel).findByRole('alert');
 
       fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
-      const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
-      fireEvent.click(within(inlineStage).getByRole('button', { name: 'Close' }));
+      await screen.findByTestId('camera-setup-inline-region-stage');
+      fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
 
       expect(screen.queryByTestId('camera-setup-inline-region-stage')).toBeNull();
       expect(screen.getByTestId('selected-camera-open-ppe').getAttribute('aria-pressed')).toBe(
@@ -1933,7 +1933,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
       const inlineStage2 = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage2).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -2142,7 +2142,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -2160,10 +2160,10 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(within(inlineStage).getByRole('button', { name: 'Add Point' }));
       expect(within(inlineStage).getByText(/Points:\s*1\s*\/\s*32/i)).toBeTruthy();
 
-      // 3) Attempt switching camera inside Monitoring areas via select#select-camera-link -> CAM-02
-      const regionCameraPicker = (await within(inlineStage).findByLabelText(/camera/i, {
-        selector: 'select#select-camera-link',
-      })) as HTMLSelectElement;
+      // 3) Attempt switching camera via workspace quick-select -> CAM-02
+      const regionCameraPicker = (await screen.findByTestId(
+        'camera-setup-quick-select',
+      )) as HTMLSelectElement;
       fireEvent.change(regionCameraPicker, { target: { value: CAM_2_ID } });
 
       // Must show ONE unified discard banner (not a double confirmation) and keep CAM-01 on Keep editing
@@ -2175,13 +2175,13 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       expect(screen.getByTestId('camera-workspace-tab-regions').textContent).toContain('Unsaved');
       expect(screen.getByTestId('selected-camera-open-ppe').textContent).toContain('Unsaved');
 
-      // Dirty guard on Close (x) must still fire after Keep editing (proving dirty state was not cleared)
-      fireEvent.click(within(inlineStage).getByRole('button', { name: 'Close' }));
+      // Dirty guard on closing Monitoring areas must still fire after Keep editing (proving dirty state was not cleared)
+      fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
       expect(within(inlineStage).getByRole('button', { name: 'Discard changes' })).toBeTruthy();
       fireEvent.click(within(inlineStage).getByRole('button', { name: 'Keep editing' }));
       expect(within(inlineStage).getByText(/Points:\s*1\s*\/\s*32/i)).toBeTruthy();
 
-      // Confirming Discard once on select#select-camera-link cleanly discards BOTH drafts and switches to CAM-02 (no second prompt!)
+      // Confirming Discard once on workspace camera switch cleanly discards BOTH drafts and switches to CAM-02 (no second prompt!)
       fireEvent.change(regionCameraPicker, { target: { value: CAM_2_ID } });
       fireEvent.click(within(inlineStage).getByRole('button', { name: 'Discard changes' }));
       await waitFor(() =>
@@ -2356,7 +2356,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -2603,7 +2603,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -2886,8 +2886,8 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       // 2) Open Monitoring areas on CAM-01 without editing, then close Regions ->
       //    returns to CAM-01 PPE policy with the failed activation error & scope preserved
       fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
-      const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
-      fireEvent.click(within(inlineStage).getByRole('button', { name: 'Close' }));
+      await screen.findByTestId('camera-setup-inline-region-stage');
+      fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
       await waitFor(() => {
         expect(screen.getByTestId('selected-camera-open-ppe').getAttribute('aria-pressed')).toBe(
           'true',
@@ -3358,7 +3358,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -3616,7 +3616,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -3868,7 +3868,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -4181,7 +4181,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -4234,7 +4234,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const stage2 = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn2 = await within(stage2).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn2 as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn2);
@@ -4281,7 +4281,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const stage3 = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn3 = await within(stage3).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn3 as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn3);
@@ -4718,9 +4718,9 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
           (within(returnedStage).getByLabelText('Select Zone') as HTMLSelectElement).value,
         ).toBe(ZONE_RESTRICTED_ID);
         // The camera catalog and zone list resolve independently on remount.
-        expect(
-          (within(returnedStage).getByLabelText('Select Camera') as HTMLSelectElement).value,
-        ).toBe(CAM_S2_ID);
+        expect(screen.getByRole('region', { name: 'Selected camera' }).textContent).toContain(
+          'CAM-B2',
+        );
       });
 
       // 4) Switch to Connect camera (parks regions and clears action=regions), then navigate/go back
@@ -4748,7 +4748,8 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
 
       // 5) Close Monitoring areas completely (unmounts stage), then navigate back to action=regions
       //    -> Monitoring areas MUST reopen cleanly (no stale autoOpenedActionRef).
-      fireEvent.click(within(returnedStage).getByRole('button', { name: 'Close' }));
+      expect(returnedStage).toBeTruthy();
+      fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
       await waitFor(() => {
         expect(screen.queryByTestId('camera-setup-inline-region-stage')).toBeNull();
       });

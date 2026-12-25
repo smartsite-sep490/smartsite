@@ -2352,3 +2352,24 @@ it.each([
     expect(status?.includes('Individual access expired')).toBe(expired);
   },
 );
+
+it('previews face-registered site workers right inside the Edit access policy dialog when Requires permission is selected (EN/VI)', async () => {
+  const user = userEvent.setup();
+  mount({ ...zone, restrictionPolicy: 'NONE' });
+
+  await user.click(screen.getByRole('button', { name: 'Edit access policy' }));
+  expect(screen.queryByTestId('camera-zone-dialog-enrolled-preview')).toBeNull();
+  expect(client.accessSetup).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole('radio', { name: 'Requires permission' }));
+  const preview = await screen.findByTestId('camera-zone-dialog-enrolled-preview');
+  expect(await within(preview).findByText('An')).toBeTruthy();
+  expect(within(preview).queryByText('Binh')).toBeNull();
+  expect(within(preview).getByText('Not granted')).toBeTruthy();
+  expect(within(preview).queryByRole('combobox')).toBeNull();
+  expect(within(preview).queryByRole('link')).toBeNull();
+
+  await i18n.changeLanguage('vi');
+  expect(preview.textContent).toContain('Công nhân đã đăng ký khuôn mặt tại công trường (1)');
+  expect(preview.textContent).toContain('Chưa cấp quyền');
+});

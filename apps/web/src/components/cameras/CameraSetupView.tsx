@@ -12,7 +12,6 @@ import { browserCameraUplinkClient } from '@smartsite/api-client';
 import type { CameraResponse } from '@smartsite/contracts/management';
 import type { SharedSession } from '../../types/shared-session';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
-import { IconX } from '../icons';
 import { getOpaqueTokenNonce, getZonePpeScopeKey } from '../ppe/zone-ppe-scope';
 import { registerZonePpeDialogCopy } from '../ppe/zone-ppe-dialog-copy';
 import { ZonePpeSetupDialog } from '../ppe/ZonePpeSetupDialog';
@@ -29,7 +28,11 @@ import { CameraRegistrationDialog } from './CameraRegistrationDialog';
 import { CameraSetupCatalog } from './CameraSetupCatalog';
 import type { PolicyDraftState } from './CameraPpePolicyPanel';
 import { CameraSetupTour } from './CameraSetupTour';
-import type { CameraSetupOpenHandler, CameraSetupOpenKind } from './CameraSetupWorkflow';
+import {
+  CameraSetupWorkflow,
+  type CameraSetupOpenHandler,
+  type CameraSetupOpenKind,
+} from './CameraSetupWorkflow';
 import { useCameraSetupWorkspace } from './useCameraSetupWorkspace';
 
 registerZonePpeDialogCopy();
@@ -299,6 +302,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     }));
   }, []);
   const [ppeReset, setPpeReset] = useState(0);
+  const [inlineRegionDrawingActive, setInlineRegionDrawingActive] = useState(false);
   const focusedCameraId =
     site && focusSelection?.siteId === site.id && focusSelection.requestedId === requestedCameraId
       ? focusSelection.cameraId
@@ -996,7 +1000,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     const stickyBar = document.getElementById('camera-sticky-apply-bar');
     if (!stickyBar) return;
     handledApplyFocusSeqRef.current = applyFocusRequestSeq;
-    stickyBar.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    stickyBar.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
     const applyBtn = stickyBar.querySelector('button');
     if (applyBtn instanceof HTMLButtonElement && !applyBtn.disabled) {
       applyBtn.focus();
@@ -1007,7 +1011,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     ? () => {
         const stickyBar = document.getElementById('camera-sticky-apply-bar');
         if (stickyBar) {
-          stickyBar.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          stickyBar.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
           const applyBtn = stickyBar.querySelector('button');
           if (applyBtn instanceof HTMLButtonElement && !applyBtn.disabled) {
             applyBtn.focus();
@@ -1146,6 +1150,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           catalogUnavailable: sites.baseError || cameras.baseError,
           onClose: requestCloseInlineRegions,
           onDraftStateChange: setInlineRegionDraft,
+          onDrawingActiveChange: setInlineRegionDrawingActive,
         }
       : null;
 
@@ -1201,6 +1206,153 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     )
       ? activeDialog.cameraId
       : null;
+  const isCatalogUnavailable = cameras.baseError || sites.baseError;
+  const headerCanManageCameras =
+    capabilities.canManageRegions && (!cameras.baseError || preserveCamerasForDraft);
+  const headerCanWriteZones = capabilities.canManageZones || headerCanManageCameras;
+  const headerHasLoadedCameraPages = Boolean(cameras.data?.pages.length) && !cameras.baseError;
+  const headerEnabledCount = siteRows.filter((row) => row.status === 'ACTIVE').length;
+  const headerShowMasterDetail =
+    canReadCameras && (!cameras.baseError || preserveCamerasForDraft) && siteRows.length > 0;
+  const headerSiteHeadingLabel =
+    site?.code && site?.name ? `${site.code} · ${site.name}` : (site?.name ?? site?.code ?? '');
+
+  const siteSelectorControls = (
+    <>
+      <h1 className="sr-only">{t('cameraSetup.title')}</h1>
+      <div className="flex min-w-0 w-full items-center gap-2 sm:w-auto sm:min-w-[15rem] sm:max-w-sm">
+        <label
+          className="shrink-0 text-xs font-semibold text-slate-600"
+          htmlFor="camera-setup-site"
+        >
+          {t('cameraSetup.site')}
+        </label>
+        <div className="min-w-0 flex-1 overflow-hidden">
+          <SmartNativeSelect
+            id="camera-setup-site"
+            value={site?.id ?? ''}
+            disabled={sites.baseError || sites.isPending || editorDraft.saving}
+            className="min-h-10 sm:min-h-8 h-auto w-full min-w-0 max-w-full rounded-lg border border-slate-200/90 bg-white px-2.5 py-1 text-xs sm:text-[13px] font-medium text-slate-900 shadow-2xs transition-colors hover:border-slate-300 focus-visible:border-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+            onChange={(event) => {
+              guardedSelectSite(event.target.value, event.currentTarget);
+            }}
+          >
+            <option value="" disabled>
+              {t('cameraSetup.chooseSite')}
+            </option>
+            {(sites.rows.length > 0 ? sites.rows : site ? [site] : []).map((row) => (
+              <option key={row.id} value={row.id}>
+                {row.code} · {row.name}
+              </option>
+            ))}
+          </SmartNativeSelect>
+        </div>
+        {sites.hasNextPage && !sites.baseError && (
+          <button
+            className={CAMERA_BUTTON_STYLES.compactSecondary}
+            type="button"
+            disabled={sites.isFetching}
+            onClick={sites.loadMore}
+          >
+            {t('cameraSetup.sitesMore')}
+          </button>
+        )}
+      </div>
+      {site && (
+        <>
+          <h2 data-testid="camera-setup-site-heading" className="sr-only">
+            {t('cameraSetup.cameras')}
+            {headerSiteHeadingLabel ? ` · ${headerSiteHeadingLabel}` : ''}
+          </h2>
+          {headerHasLoadedCameraPages && (
+            <span
+              data-testid="camera-setup-inventory-summary"
+              className="inline-flex items-center rounded-md border border-slate-200/80 bg-slate-50 px-2 py-0.5 text-xs font-medium tabular-nums text-slate-600"
+            >
+              {cameras.hasNextPage
+                ? t('cameraSetup.inventorySummaryPaged', {
+                    enabled: headerEnabledCount,
+                    loaded: siteRows.length,
+                    total: Math.max(cameras.total, siteRows.length),
+                  })
+                : t('cameraSetup.inventorySummary', {
+                    enabled: headerEnabledCount,
+                    total: Math.max(cameras.total, siteRows.length),
+                  })}
+            </span>
+          )}
+        </>
+      )}
+    </>
+  );
+
+  const headerUtilityControls = (
+    <div className="flex w-full sm:w-auto min-w-0 flex-wrap items-center gap-1.5 sm:justify-end lg:shrink-0 [&_[data-testid=safety-task-tour-invitation]]:hidden sm:[&_[data-testid=safety-task-tour-invitation]]:flex">
+      <span className="hidden sm:inline-flex">
+        <CameraSetupTour
+          userId={session.user.id}
+          tourScopeKey={`${tourScopeKey}:${catalogSelectedCamera?.id ?? 'none'}`}
+          isAuthorized={isTourAuthorized}
+          hasSiteScope={Boolean(site && !sites.isPending && !sites.baseError)}
+          canManageCameras={canManageCameras}
+          canAccessZones={canAccessTourZones}
+          selectedCamera={catalogSelectedCamera}
+        />
+      </span>
+      {canOpenMonitoring && !hasSelectedCameraMonitorStrip && (
+        <nav
+          className="inline-flex items-stretch divide-x divide-slate-200 overflow-hidden rounded-lg border border-slate-200/90 bg-slate-50/60"
+          aria-label={t('cameraSetup.monitor')}
+        >
+          <Link
+            className="inline-flex min-h-9 sm:min-h-8 items-center justify-center px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-white hover:text-slate-950 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-slate-900 whitespace-nowrap"
+            to={site ? `/ppe?${headerReturnParams}` : '/ppe'}
+          >
+            {t('cameraSetup.monitorPpe')}
+          </Link>
+          <Link
+            className="inline-flex min-h-9 sm:min-h-8 items-center justify-center px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-white hover:text-slate-950 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-slate-900 whitespace-nowrap"
+            to={site ? `/zones?${headerReturnParams}` : '/zones'}
+          >
+            {t('cameraSetup.monitorZones')}
+          </Link>
+        </nav>
+      )}
+      {site && (
+        <CameraSetupWorkflow
+          canWriteZones={headerCanWriteZones && !isCatalogUnavailable}
+          canReadZones={canReadZones && !isCatalogUnavailable}
+          canManageCameras={headerCanManageCameras && !isCatalogUnavailable}
+          primaryRegister={!headerShowMasterDetail && !cameras.settledEmpty}
+          open={guardedOpen}
+        />
+      )}
+    </div>
+  );
+
+  const siteNotices = (
+    <>
+      {sites.isPending && (
+        <p role="status" className="mt-2 text-xs text-slate-600">
+          {t('cameraSetup.loading')}
+        </p>
+      )}
+      {errorNotice(sites)}
+      {sites.settledEmpty && (
+        <p role="status" className="mt-2 text-xs text-slate-600">
+          {t('cameraSetup.noSites')}
+        </p>
+      )}
+      {Boolean(
+        requestedSite && !site && !sites.isPending && !sites.baseError && sites.rows.length > 0,
+      ) && (
+        <p role="status" className="mt-2 text-xs text-slate-700">
+          {t('cameraSetup.linkedSelection')}
+        </p>
+      )}
+    </>
+  );
+
   return (
     <div
       ref={workspaceRootRef}
@@ -1235,100 +1387,18 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
         setPendingInlineExit({ kind: 'navigate', to: href });
       }}
     >
-      <header data-tour-anchor="camera-setup-scope" className="border-b border-slate-200/80 pb-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <h1 className="sr-only">{t('cameraSetup.title')}</h1>
-            <div className="flex min-w-0 w-full items-center gap-2 sm:w-auto sm:min-w-[16rem] sm:flex-1 sm:max-w-md">
-              <label
-                className="shrink-0 text-xs font-semibold text-slate-700"
-                htmlFor="camera-setup-site"
-              >
-                {t('cameraSetup.site')}
-              </label>
-              <div className="min-w-0 flex-1 overflow-hidden">
-                <SmartNativeSelect
-                  id="camera-setup-site"
-                  value={site?.id ?? ''}
-                  disabled={sites.baseError || sites.isPending || editorDraft.saving}
-                  className="min-h-8 sm:min-h-9 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs sm:text-sm font-medium text-slate-900 shadow-2xs transition-colors hover:border-slate-400 focus-visible:border-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
-                  onChange={(event) => {
-                    guardedSelectSite(event.target.value, event.currentTarget);
-                  }}
-                >
-                  <option value="" disabled>
-                    {t('cameraSetup.chooseSite')}
-                  </option>
-                  {(sites.rows.length > 0 ? sites.rows : site ? [site] : []).map((row) => (
-                    <option key={row.id} value={row.id}>
-                      {row.code} · {row.name}
-                    </option>
-                  ))}
-                </SmartNativeSelect>
-              </div>
-              {sites.hasNextPage && !sites.baseError && (
-                <button
-                  className={CAMERA_BUTTON_STYLES.compactSecondary}
-                  type="button"
-                  disabled={sites.isFetching}
-                  onClick={sites.loadMore}
-                >
-                  {t('cameraSetup.sitesMore')}
-                </button>
-              )}
-            </div>
+      <header
+        data-tour-anchor="camera-setup-scope"
+        data-testid="camera-setup-command-bar"
+        className="border-b border-slate-200/80 pb-2.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+            {siteSelectorControls}
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5 lg:shrink-0 [&_[data-testid=safety-task-tour-invitation]]:hidden sm:[&_[data-testid=safety-task-tour-invitation]]:flex">
-            <span className="hidden sm:inline-flex">
-              <CameraSetupTour
-                userId={session.user.id}
-                tourScopeKey={`${tourScopeKey}:${catalogSelectedCamera?.id ?? 'none'}`}
-                isAuthorized={isTourAuthorized}
-                hasSiteScope={Boolean(site && !sites.isPending && !sites.baseError)}
-                canManageCameras={canManageCameras}
-                canAccessZones={canAccessTourZones}
-                selectedCamera={catalogSelectedCamera}
-              />
-            </span>
-            {canOpenMonitoring && !hasSelectedCameraMonitorStrip && (
-              <nav
-                className="flex flex-wrap items-center gap-1.5"
-                aria-label={t('cameraSetup.monitor')}
-              >
-                <Link
-                  className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-8`}
-                  to={site ? `/ppe?${headerReturnParams}` : '/ppe'}
-                >
-                  {t('cameraSetup.monitorPpe')}
-                </Link>
-                <Link
-                  className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-8`}
-                  to={site ? `/zones?${headerReturnParams}` : '/zones'}
-                >
-                  {t('cameraSetup.monitorZones')}
-                </Link>
-              </nav>
-            )}
-          </div>
+          {headerUtilityControls}
         </div>
-        {sites.isPending && (
-          <p role="status" className="mt-2 text-xs text-slate-600">
-            {t('cameraSetup.loading')}
-          </p>
-        )}
-        {errorNotice(sites)}
-        {sites.settledEmpty && (
-          <p role="status" className="mt-2 text-xs text-slate-600">
-            {t('cameraSetup.noSites')}
-          </p>
-        )}
-        {Boolean(
-          requestedSite && !site && !sites.isPending && !sites.baseError && sites.rows.length > 0,
-        ) && (
-          <p role="status" className="mt-2 text-xs text-slate-700">
-            {t('cameraSetup.linkedSelection')}
-          </p>
-        )}
+        {siteNotices}
       </header>
       {site && !isInlineRegionsOpen && effectivePendingInlineExit && (
         <CameraDiscardBanner
@@ -1340,7 +1410,9 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       )}
       {site && (
         <CameraSetupCatalog
+          hideHeader
           regionDraft={inlineRegionDraft}
+          isRegionDrawingActive={isInlineRegionsOpen && inlineRegionDrawingActive}
           ppeDraft={ppeDraft}
           onPpeDraftChange={handlePpeDraft}
           ppeReset={ppeReset}
@@ -1384,6 +1456,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
                 alwaysShowWhenSupported={false}
                 suppressHostUnavailableNotice={isSourcePanelDisplayed}
                 suppressNavDuplicates
+                docked
                 onOpenRegions={
                   activeTask !== 'regions'
                     ? (trigger) => handleSelectWorkspaceTask('regions', trigger)
@@ -1681,32 +1754,22 @@ function InlineRegionSetupStage({
         />
       )}
       <ZonePpeSetupPanel {...panelProps} embedded />
-      <div
-        data-testid="camera-region-step-footer"
-        className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2"
-      >
-        <button
-          type="button"
-          onClick={panelProps.onClose}
-          disabled={saving}
-          aria-label={t('zoneSetup.closeAria')}
-          className="inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center justify-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+      {onNextPpe && nextPpeStepNumber !== undefined && (
+        <div
+          data-testid="camera-region-step-footer"
+          className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-2"
         >
-          <IconX className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>{t('zoneSetup.closeAria')}</span>
-        </button>
-        {onNextPpe && nextPpeStepNumber !== undefined && (
           <button
             type="button"
             data-testid="camera-step-next-ppe"
             disabled={saving}
-            className="inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+            className="scroll-mb-36 sm:scroll-mb-24 inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
             onClick={(event) => onNextPpe(event.currentTarget)}
           >
             {t('cameraSetup.stepNextPpe', { step: nextPpeStepNumber })}
           </button>
-        )}
-      </div>
+        </div>
+      )}
     </section>
   );
 }

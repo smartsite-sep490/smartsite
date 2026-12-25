@@ -176,12 +176,14 @@ export function CameraSetupCatalog({
   ppeExpandSignal: controlledPpeExpandSignal,
   autoExpandPpeCameraId = null,
   regionDraft,
+  isRegionDrawingActive = false,
   ppeDraft,
   ppeReset = 0,
   onPpeDraftChange,
   onOpenApply,
   preserveCamerasForDraft = false,
   hasSiteError = false,
+  hideHeader = false,
 }: {
   siteId?: string;
   siteCode?: string;
@@ -213,12 +215,14 @@ export function CameraSetupCatalog({
   ppeExpandSignal?: number;
   autoExpandPpeCameraId?: string | null;
   regionDraft?: PolicyDraftState;
+  isRegionDrawingActive?: boolean;
   ppeDraft?: PolicyDraftState;
   ppeReset?: number;
   onPpeDraftChange?: (state: PolicyDraftState) => void;
   onOpenApply?: () => void;
   preserveCamerasForDraft?: boolean;
   hasSiteError?: boolean;
+  hideHeader?: boolean;
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const catalogId = useId();
@@ -251,6 +255,13 @@ export function CameraSetupCatalog({
     capabilities.canManageRegions && (!cameras.baseError || preserveCamerasForDraft);
   const canWriteZones = capabilities.canManageZones || canManageCameras;
   const isDraftSaving = Boolean(ppeDraft?.saving || regionDraft?.saving);
+  const shouldDockYieldSticky = Boolean(
+    isRegionDrawingActive ||
+    regionDraft?.dirty ||
+    regionDraft?.saving ||
+    ppeDraft?.dirty ||
+    ppeDraft?.saving,
+  );
   const hasLoadedCameraPages = Boolean(cameras.data?.pages.length) && !cameras.baseError;
   const scopedRows = siteId ? rows.filter((row) => row.siteId === siteId) : rows;
   const enabledCount = scopedRows.filter((row) => row.status === 'ACTIVE').length;
@@ -341,52 +352,59 @@ export function CameraSetupCatalog({
   return (
     <div>
       <section className={primarySurface} aria-label={t('cameraSetup.cameras')}>
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pb-2">
-          <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <h2
-              data-testid="camera-setup-site-heading"
-              className="text-sm font-bold tracking-tight text-slate-950"
-            >
-              {t('cameraSetup.cameras')}
-              {siteHeadingLabel && <span className="sr-only"> · {siteHeadingLabel}</span>}
-            </h2>
-            {hasLoadedCameraPages && (
-              <span
-                data-testid="camera-setup-inventory-summary"
-                className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold tabular-nums text-slate-700"
+        {!hideHeader && (
+          <div
+            data-testid="camera-setup-command-bar"
+            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-200/80 pb-2.5"
+          >
+            <div className="min-w-0 flex flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+              <h2
+                data-testid="camera-setup-site-heading"
+                className="text-sm font-bold tracking-tight text-slate-950"
               >
-                {cameras.hasNextPage
-                  ? t('cameraSetup.inventorySummaryPaged', {
-                      enabled: enabledCount,
-                      loaded: scopedRows.length,
-                      total: Math.max(cameras.total, scopedRows.length),
-                    })
-                  : t('cameraSetup.inventorySummary', {
-                      enabled: enabledCount,
-                      total: Math.max(cameras.total, scopedRows.length),
-                    })}
-              </span>
-            )}
+                {t('cameraSetup.cameras')}
+                {siteHeadingLabel && <span className="sr-only"> · {siteHeadingLabel}</span>}
+              </h2>
+              {hasLoadedCameraPages && (
+                <span
+                  data-testid="camera-setup-inventory-summary"
+                  className="inline-flex items-center rounded-md border border-slate-200/80 bg-slate-50 px-2 py-0.5 text-xs font-medium tabular-nums text-slate-600"
+                >
+                  {cameras.hasNextPage
+                    ? t('cameraSetup.inventorySummaryPaged', {
+                        enabled: enabledCount,
+                        loaded: scopedRows.length,
+                        total: Math.max(cameras.total, scopedRows.length),
+                      })
+                    : t('cameraSetup.inventorySummary', {
+                        enabled: enabledCount,
+                        total: Math.max(cameras.total, scopedRows.length),
+                      })}
+                </span>
+              )}
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:justify-end">
+              <CameraSetupWorkflow
+                canWriteZones={canWriteZones && !isCatalogUnavailable}
+                canReadZones={canReadZones && !isCatalogUnavailable}
+                canManageCameras={canManageCameras && !isCatalogUnavailable}
+                primaryRegister={!showMasterDetail && !cameras.settledEmpty}
+                open={open}
+              />
+            </div>
           </div>
-          <CameraSetupWorkflow
-            canWriteZones={canWriteZones && !isCatalogUnavailable}
-            canReadZones={canReadZones && !isCatalogUnavailable}
-            canManageCameras={canManageCameras && !isCatalogUnavailable}
-            primaryRegister={!showMasterDetail && !cameras.settledEmpty}
-            open={open}
-          />
-        </div>
+        )}
         {canReadCameras && showMasterDetail && (
           <div
             data-testid="camera-setup-workspace-grid"
-            className="mt-2 grid grid-cols-1 items-start gap-3.5 lg:grid-cols-[14.5rem_minmax(0,1fr)] xl:grid-cols-[15rem_minmax(0,1fr)]"
+            className={`${hideHeader ? 'mt-0.5' : 'mt-3'} grid grid-cols-1 items-start gap-4 lg:grid-cols-[15.25rem_minmax(0,1fr)] xl:grid-cols-[15.75rem_minmax(0,1fr)]`}
           >
             <div
               data-testid="camera-setup-source-rail"
               className={`${
                 hasMobileCatalogControls
-                  ? 'min-w-0 space-y-2 lg:space-y-0 lg:flex lg:flex-col lg:gap-2.5'
-                  : 'hidden min-w-0 lg:flex lg:flex-col lg:gap-2.5'
+                  ? 'min-w-0 space-y-2 lg:space-y-0 lg:flex lg:flex-col lg:gap-2'
+                  : 'hidden min-w-0 lg:flex lg:flex-col lg:gap-2'
               } lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)]`}
             >
               {hasLoadedCameraPages && (
@@ -408,7 +426,7 @@ export function CameraSetupCatalog({
                   role="group"
                   aria-label={t('cameraSetup.filterLabel')}
                   data-testid="camera-setup-status-filter"
-                  className="hidden lg:flex shrink-0 flex-wrap items-center gap-0.5 rounded-xl border border-slate-200 bg-slate-50/70 p-0.5"
+                  className="hidden lg:grid lg:grid-cols-3 shrink-0 items-center gap-0.5 rounded-lg bg-slate-100/90 p-0.5 ring-1 ring-inset ring-slate-200/80"
                 >
                   {(
                     [
@@ -423,8 +441,8 @@ export function CameraSetupCatalog({
                       aria-pressed={statusFilter === value}
                       className={
                         statusFilter === value
-                          ? 'inline-flex min-h-7 items-center rounded-lg bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-950 shadow-2xs ring-1 ring-slate-200 cursor-pointer'
-                          : 'inline-flex min-h-7 items-center rounded-lg px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-white/70 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer'
+                          ? 'inline-flex min-h-7 items-center justify-center rounded-md bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-950 shadow-2xs ring-1 ring-slate-200/80 cursor-pointer'
+                          : 'inline-flex min-h-7 items-center justify-center rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] cursor-pointer'
                       }
                       onClick={() => setStatusFilter(value)}
                     >
@@ -435,7 +453,7 @@ export function CameraSetupCatalog({
               )}
               <ul
                 data-testid="camera-setup-source-list"
-                className="hidden lg:block lg:min-h-0 lg:flex-initial divide-y divide-slate-200 lg:overflow-x-hidden lg:overflow-y-auto lg:overscroll-contain lg:scroll-py-2 rounded-xl border border-slate-200 bg-white"
+                className="hidden lg:block lg:min-h-0 lg:flex-initial divide-y divide-slate-200/75 lg:overflow-x-hidden lg:overflow-y-auto lg:overscroll-contain lg:scroll-py-2 rounded-xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
               >
                 {filteredRows.length === 0 ? (
                   <li
@@ -466,113 +484,96 @@ export function CameraSetupCatalog({
                         key={row.id}
                         aria-labelledby={nameId}
                         aria-current={isSelectedCamera ? 'true' : undefined}
-                        className={`min-w-0 space-y-1.5 border-l-[3px] px-3 py-2.5 transition-colors ${
+                        className={`min-w-0 border-l-[3px] px-2.5 py-2 transition-colors ${
                           isSelectedCamera
-                            ? 'border-l-[#0F172A] bg-slate-100/75'
-                            : 'border-l-transparent bg-white hover:bg-slate-50/70'
+                            ? 'border-l-[#0F172A] bg-slate-100/80'
+                            : 'border-l-transparent bg-white hover:bg-slate-50/80'
                         }`}
                       >
-                        <div className="min-w-0 space-y-1">
-                          <h3
-                            id={nameId}
-                            className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-sm leading-snug font-semibold tracking-tight text-slate-950"
-                          >
-                            {isGateCamera ? (
-                              <button
-                                type="button"
-                                disabled={!isSelectedCamera && isDraftSaving}
-                                className="cursor-pointer rounded-md text-left hover:underline decoration-slate-400 underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
-                                onClick={(event) => setFocusedCameraId(row.id, event.currentTarget)}
+                        <div className="flex min-w-0 items-start justify-between gap-1.5">
+                          {rows.length > 1 ? (
+                            <button
+                              type="button"
+                              aria-pressed={isSelectedCamera}
+                              aria-label={t(
+                                isSelectedCamera
+                                  ? 'cameraSetup.selectedCameraBtn'
+                                  : 'cameraSetup.selectCameraBtn',
+                                { code: row.code },
+                              )}
+                              disabled={!isSelectedCamera && isDraftSaving}
+                              onClick={(event) => setFocusedCameraId(row.id, event.currentTarget)}
+                              className="group min-w-0 flex-1 cursor-pointer rounded-md px-0.5 py-0.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              <span
+                                id={nameId}
+                                className={`block min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[13px] leading-snug tracking-tight ${
+                                  isSelectedCamera
+                                    ? 'font-semibold text-slate-950'
+                                    : isEnabled
+                                      ? 'font-medium text-slate-800 group-hover:text-slate-950'
+                                      : 'font-medium text-slate-500 group-hover:text-slate-800'
+                                }`}
                               >
                                 {row.name}
-                              </button>
-                            ) : canManageCameras ? (
-                              <button
-                                type="button"
-                                disabled={
-                                  ((!isSelectedCamera || !isEnabled) && isDraftSaving) ||
-                                  (!isEnabled && isCatalogUnavailable)
-                                }
-                                aria-haspopup={!isEnabled ? 'dialog' : undefined}
-                                className="cursor-pointer rounded-md text-left hover:underline decoration-slate-400 underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
-                                onClick={(event) => {
-                                  if (isEnabled) {
-                                    setFocusedCameraId(row.id, event.currentTarget);
-                                    return;
-                                  }
-                                  setFocusedCameraId(row.id, event.currentTarget);
-                                  open('manage', row.id, event.currentTarget);
-                                }}
-                              >
-                                {row.name}
-                              </button>
-                            ) : (
-                              row.name
-                            )}
-                          </h3>
-                          <CameraSetupRowMetadata
-                            row={row}
-                            isEnabled={isEnabled}
-                            showTechnicalDetails={false}
-                          />
-                          {isGateCamera ? (
-                            <p className="text-xs leading-5 text-slate-500">
-                              {t('cameraSetup.gateRowHint')}
-                            </p>
+                              </span>
+                              <div className="mt-1">
+                                <CameraSetupRowMetadata
+                                  row={row}
+                                  isEnabled={isEnabled}
+                                  showTechnicalDetails={false}
+                                />
+                              </div>
+                            </button>
                           ) : (
-                            !isEnabled &&
-                            canManageCameras && (
-                              <p id={hintId} className="sr-only">
-                                {t('cameraSetup.inactiveHint')}
-                              </p>
-                            )
+                            <div className="min-w-0 flex-1 px-0.5 py-0.5">
+                              <h3
+                                id={nameId}
+                                className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[13px] leading-snug font-semibold tracking-tight text-slate-950"
+                              >
+                                {row.name}
+                              </h3>
+                              <div className="mt-1">
+                                <CameraSetupRowMetadata
+                                  row={row}
+                                  isEnabled={isEnabled}
+                                  showTechnicalDetails={false}
+                                />
+                              </div>
+                            </div>
+                          )}
+                          {!isGateCamera && !isEnabled && canManageCameras && (
+                            <button
+                              type="button"
+                              disabled={isDraftSaving || isCatalogUnavailable}
+                              className={`${railInlineAction} mt-0.5 shrink-0 disabled:cursor-not-allowed disabled:opacity-50`}
+                              aria-label={t('cameraSetup.manage', { name: row.name })}
+                              aria-describedby={hintId}
+                              onClick={(event) => {
+                                setFocusedCameraId(row.id, event.currentTarget);
+                                open('manage', row.id, event.currentTarget);
+                              }}
+                            >
+                              {t('cameraSetup.manageAction')}
+                            </button>
                           )}
                         </div>
-                        {(rows.length > 1 || isGateCamera || (!isEnabled && canManageCameras)) && (
-                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-0.5">
-                            {rows.length > 1 && (
-                              <button
-                                type="button"
-                                aria-pressed={isSelectedCamera}
-                                disabled={!isSelectedCamera && isDraftSaving}
-                                className={
-                                  isSelectedCamera
-                                    ? 'inline-flex min-h-7 items-center rounded-lg border border-slate-300 bg-slate-200/80 px-2 py-0.5 text-xs font-semibold text-slate-900 cursor-pointer'
-                                    : 'inline-flex min-h-7 items-center rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer'
-                                }
-                                onClick={(event) => setFocusedCameraId(row.id, event.currentTarget)}
-                              >
-                                {t(
-                                  isSelectedCamera
-                                    ? 'cameraSetup.selectedCameraBtn'
-                                    : 'cameraSetup.selectCameraBtn',
-                                  { code: row.code },
-                                )}
-                              </button>
-                            )}
-                            {isGateCamera ? (
-                              <Link className={`${railInlineAction} shrink-0`} to={gateConfigHref}>
-                                {t('cameraSetup.gateOpenConfigAction')}
-                              </Link>
-                            ) : (
-                              !isEnabled &&
-                              canManageCameras && (
-                                <button
-                                  type="button"
-                                  disabled={isDraftSaving || isCatalogUnavailable}
-                                  className={`${railInlineAction} shrink-0 disabled:cursor-not-allowed disabled:opacity-50`}
-                                  aria-label={t('cameraSetup.manage', { name: row.name })}
-                                  aria-describedby={hintId}
-                                  onClick={(event) => {
-                                    setFocusedCameraId(row.id, event.currentTarget);
-                                    open('manage', row.id, event.currentTarget);
-                                  }}
-                                >
-                                  {t('cameraSetup.manageAction')}
-                                </button>
-                              )
-                            )}
+                        {isGateCamera ? (
+                          <div className="mt-1 flex flex-wrap items-center justify-between gap-1 px-0.5">
+                            <p className="text-[11px] leading-4 text-slate-500">
+                              {t('cameraSetup.gateRowHint')}
+                            </p>
+                            <Link className={`${railInlineAction} shrink-0`} to={gateConfigHref}>
+                              {t('cameraSetup.gateOpenConfigAction')}
+                            </Link>
                           </div>
+                        ) : (
+                          !isEnabled &&
+                          canManageCameras && (
+                            <p id={hintId} className="sr-only">
+                              {t('cameraSetup.inactiveHint')}
+                            </p>
+                          )
                         )}
                       </li>
                     );
@@ -607,7 +608,10 @@ export function CameraSetupCatalog({
               )}
             </div>
 
-            <div data-testid="camera-setup-detail-pane" className="min-w-0 space-y-2.5">
+            <div
+              data-testid="camera-setup-detail-pane"
+              className="min-w-0 space-y-2.5 pb-6 sm:pb-4"
+            >
               <CameraGuidedStepEvidenceGate
                 selectedCamera={selectedCamera}
                 policyContext={policyContext}
@@ -637,7 +641,7 @@ export function CameraSetupCatalog({
                         : undefined
                     }
                     statusContext={isSelectedGateCamera ? undefined : statusContext}
-                    applySlot={isSelectedGateCamera ? undefined : applySavedBar}
+                    hasExternalApplyBar={Boolean(!isSelectedGateCamera && applySavedBar)}
                     diagnosticsSlot={
                       !cameras.isPending && !isSelectedGateCamera ? (
                         <CameraSetupChecklist
@@ -653,10 +657,10 @@ export function CameraSetupCatalog({
                       selectedCamera && !isSelectedGateCamera && isSelectedDisabled ? (
                         <div
                           data-testid="camera-setup-disabled-stage"
-                          className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50/70 px-3 py-2"
+                          className="flex min-w-0 flex-wrap items-center justify-between gap-2"
                         >
-                          <p className="min-w-0 flex-1 text-xs sm:text-sm leading-snug text-slate-700 break-words [overflow-wrap:anywhere]">
-                            <span className="font-semibold text-slate-900">
+                          <p className="min-w-0 flex-1 text-xs sm:text-sm leading-snug text-slate-800 break-words [overflow-wrap:anywhere]">
+                            <span className="font-semibold text-slate-950">
                               {t('cameraSetup.disabledStageHeading')}:{' '}
                             </span>
                             {t(
@@ -674,7 +678,7 @@ export function CameraSetupCatalog({
                             <button
                               type="button"
                               disabled={isDraftSaving || isCatalogUnavailable}
-                              className={CAMERA_BUTTON_STYLES.compactSecondary}
+                              className="inline-flex min-h-9 sm:min-h-8 shrink-0 items-center justify-center rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                               onClick={(event) =>
                                 open('manage', selectedCamera.id, event.currentTarget)
                               }
@@ -722,6 +726,11 @@ export function CameraSetupCatalog({
                                     effectiveActiveTask !== 'ppe' &&
                                     (Boolean(sourceSetupStage) || effectiveActiveTask !== null)
                                   }
+                                  className={
+                                    isSelectedDisabled
+                                      ? 'border-t border-slate-200/80 bg-slate-50/40'
+                                      : undefined
+                                  }
                                 >
                                   <CameraPpePolicyPanel
                                     onDraftStateChange={onPpeDraftChange}
@@ -768,6 +777,19 @@ export function CameraSetupCatalog({
                   />
                 )}
               </CameraGuidedStepEvidenceGate>
+              {selectedCamera && !isSelectedGateCamera && applySavedBar ? (
+                <div
+                  data-testid="camera-setup-apply-dock"
+                  data-dock-sticky={shouldDockYieldSticky ? 'false' : 'true'}
+                  className={
+                    shouldDockYieldSticky
+                      ? 'empty:hidden'
+                      : 'sticky bottom-2 sm:bottom-3 z-20 max-h-[40vh] overflow-y-auto overscroll-contain lg:max-h-none lg:overflow-visible empty:hidden'
+                  }
+                >
+                  {applySavedBar}
+                </div>
+              ) : null}
               {selectedCamera && isSelectedGateCamera ? (
                 <CameraGateBoundaryCard camera={selectedCamera} siteId={siteId} />
               ) : null}

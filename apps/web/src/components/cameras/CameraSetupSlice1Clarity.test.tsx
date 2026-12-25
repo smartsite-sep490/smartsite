@@ -217,9 +217,8 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
     const testBtn = screen.getByRole('button', { name: /Test connection/i }) as HTMLButtonElement;
     expect(testBtn.disabled).toBe(true);
 
-    await user.click(screen.getByRole('radio', { name: /Recorded video/i }));
-    const emptyVideos = await screen.findByTestId('camera-source-empty-videos');
-    expect(emptyVideos.textContent).toMatch(/No approved videos found/i);
+    expect(screen.queryByRole('radio', { name: /Recorded video|Video đã ghi/i })).toBeNull();
+    expect(screen.queryByTestId('camera-source-group-secondary')).toBeNull();
   });
 
   it('supports post-setup per-region PPE policy editing alongside camera defaults using strictly canonical contract PPE_ITEMS (EN/VI)', async () => {

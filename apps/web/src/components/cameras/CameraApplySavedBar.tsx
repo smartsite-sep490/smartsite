@@ -36,8 +36,22 @@ const BAR_SURFACE_CLASSES: Record<ApplyBarTone, string> = {
     'min-w-0 rounded-lg border border-slate-200 border-l-[3px] border-l-teal-700 bg-slate-50/90 px-3 py-2 text-xs',
 };
 
+const DOCKED_BAR_SURFACE_CLASSES: Record<ApplyBarTone, string> = {
+  confirmed:
+    'min-w-0 rounded-xl border border-emerald-200 bg-white px-3 py-2 sm:px-3.5 sm:py-2.5 text-xs shadow-[0_8px_24px_rgba(15,23,42,0.10)]',
+  error:
+    'min-w-0 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 sm:px-3.5 sm:py-2.5 text-xs shadow-[0_8px_24px_rgba(15,23,42,0.10)]',
+  warning:
+    'min-w-0 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 sm:px-3.5 sm:py-2.5 text-xs shadow-[0_8px_24px_rgba(15,23,42,0.10)]',
+  default:
+    'min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 sm:px-3.5 sm:py-2.5 text-xs shadow-[0_8px_24px_rgba(15,23,42,0.12)]',
+};
+
 const PRIMARY_APPLY_BTN_CLASS =
   'inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg border border-teal-700/45 bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-950 transition-colors hover:border-teal-700/75 hover:bg-teal-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-500 cursor-pointer';
+
+const DOCKED_PRIMARY_APPLY_BTN_CLASS =
+  'inline-flex min-h-11 sm:min-h-8 w-full sm:w-auto items-center justify-center rounded-lg bg-[#0F172A] px-3.5 py-1 text-xs font-semibold text-white transition-all hover:bg-slate-800 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 cursor-pointer';
 
 const BROWSER_ACK_BTN_CLASS =
   'inline-flex min-h-11 sm:min-h-8 items-center justify-center rounded-lg border border-teal-700/30 bg-white px-3 py-1 text-xs font-semibold text-teal-900 transition-colors hover:border-teal-700/60 hover:bg-teal-50/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer';
@@ -123,6 +137,7 @@ export interface CameraApplySavedBarProps {
   alwaysShowWhenSupported?: boolean;
   suppressHostUnavailableNotice?: boolean;
   suppressNavDuplicates?: boolean;
+  docked?: boolean;
   onOpenRegions?: (trigger: HTMLButtonElement) => void;
   onOpenPpe?: (trigger: HTMLButtonElement) => void;
   onOpenSource?: (trigger: HTMLButtonElement) => void;
@@ -149,6 +164,7 @@ export function CameraApplySavedBar(props: CameraApplySavedBarProps) {
 function CameraApplyBarShell({
   mode,
   tone,
+  docked = false,
   configurationVersion,
   statusBadge,
   actions,
@@ -156,21 +172,34 @@ function CameraApplyBarShell({
 }: {
   mode?: 'browser';
   tone: ApplyBarTone;
+  docked?: boolean;
   configurationVersion: number;
   statusBadge: ReactNode;
   actions: ReactNode;
   children?: ReactNode;
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
+  const dotTone =
+    tone === 'confirmed'
+      ? 'bg-emerald-600'
+      : tone === 'error'
+        ? 'bg-rose-600'
+        : tone === 'warning'
+          ? 'bg-amber-500'
+          : 'bg-teal-600';
   return (
     <div
       id="camera-sticky-apply-bar"
       data-testid="camera-sticky-apply-bar"
       data-apply-mode={mode}
-      className={BAR_SURFACE_CLASSES[tone]}
+      data-apply-docked={docked ? 'true' : undefined}
+      className={docked ? DOCKED_BAR_SURFACE_CLASSES[tone] : BAR_SURFACE_CLASSES[tone]}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
+          {docked && (
+            <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dotTone}`} />
+          )}
           <span className="font-semibold text-slate-950">
             {t('cameraSource.savedConfiguration')}
           </span>
@@ -179,7 +208,17 @@ function CameraApplyBarShell({
           </span>
           {statusBadge}
         </div>
-        {actions ? <div className="flex flex-wrap items-center gap-1.5">{actions}</div> : null}
+        {actions ? (
+          <div
+            className={
+              docked
+                ? 'flex w-full sm:w-auto flex-wrap items-center gap-1.5'
+                : 'flex flex-wrap items-center gap-1.5'
+            }
+          >
+            {actions}
+          </div>
+        ) : null}
       </div>
       {children}
     </div>
@@ -195,6 +234,7 @@ function CameraApplySavedBarView({
   alwaysShowWhenSupported = false,
   suppressHostUnavailableNotice = false,
   suppressNavDuplicates = false,
+  docked = false,
   onOpenRegions,
   onOpenPpe,
   onOpenSource,
@@ -482,6 +522,7 @@ function CameraApplySavedBarView({
       <CameraApplyBarShell
         mode="browser"
         tone={browserTone}
+        docked={docked}
         configurationVersion={camera.configurationVersion}
         statusBadge={statusBadge}
         actions={browserActions}
@@ -526,7 +567,11 @@ function CameraApplySavedBarView({
       <div
         role="status"
         data-host-state={hostUnavailableState.state}
-        className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+        className={
+          docked
+            ? 'flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 sm:px-3.5 sm:py-2.5 text-xs text-amber-950 shadow-[0_8px_24px_rgba(15,23,42,0.10)]'
+            : 'flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950'
+        }
       >
         <div className="min-w-0 flex-1 space-y-0.5">
           <p className="font-semibold text-amber-950">{t(hostUnavailableState.headingKey)}</p>
@@ -540,7 +585,11 @@ function CameraApplySavedBarView({
         <button
           type="button"
           data-testid="camera-recheck-ai-host"
-          className="inline-flex min-h-11 sm:min-h-8 shrink-0 items-center justify-center rounded-lg border border-amber-400 bg-white px-3 py-1 text-xs font-semibold hover:bg-amber-100 disabled:opacity-60 cursor-pointer"
+          className={
+            docked
+              ? 'inline-flex min-h-11 sm:min-h-8 w-full sm:w-auto shrink-0 items-center justify-center rounded-lg border border-amber-400 bg-white px-3 py-1 text-xs font-semibold hover:bg-amber-100 disabled:opacity-60 cursor-pointer'
+              : 'inline-flex min-h-11 sm:min-h-8 shrink-0 items-center justify-center rounded-lg border border-amber-400 bg-white px-3 py-1 text-xs font-semibold hover:bg-amber-100 disabled:opacity-60 cursor-pointer'
+          }
           disabled={hosts.isFetching || sourceBusy}
           onClick={() => void refreshHosts()}
         >
@@ -624,7 +673,13 @@ function CameraApplySavedBarView({
             </span>
           )}
         </summary>
-        <div className="mt-1.5 min-w-[14rem] rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm lg:absolute lg:right-0 lg:z-20">
+        <div
+          className={
+            docked
+              ? 'mt-1.5 min-w-[14rem] rounded-xl border border-slate-200 bg-white p-2.5 shadow-md lg:absolute lg:bottom-full lg:right-0 lg:z-20 lg:mb-2 lg:mt-0'
+              : 'mt-1.5 min-w-[14rem] rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm lg:absolute lg:right-0 lg:z-20'
+          }
+        >
           <label htmlFor={hostSelectId} className="mb-1 block text-xs font-semibold text-slate-800">
             {t('cameraSource.host')}
           </label>
@@ -699,7 +754,7 @@ function CameraApplySavedBarView({
         <button
           type="button"
           data-testid="camera-sticky-apply-btn"
-          className={PRIMARY_APPLY_BTN_CLASS}
+          className={docked ? DOCKED_PRIMARY_APPLY_BTN_CLASS : PRIMARY_APPLY_BTN_CLASS}
           disabled={!supportsResumeOnSelected || blocked || resuming.isSuccess}
           onClick={handleTriggerResume}
         >
@@ -802,7 +857,7 @@ function CameraApplySavedBarView({
         { version: camera.configurationVersion },
       )}
     </p>
-  ) : !isWorkerLoadedCurrent && !resuming.isPending ? (
+  ) : !docked && !isWorkerLoadedCurrent && !resuming.isPending ? (
     <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
       {t('cameraSource.applyExplanation')}
     </p>
@@ -811,6 +866,7 @@ function CameraApplySavedBarView({
   return (
     <CameraApplyBarShell
       tone={physicalTone}
+      docked={docked}
       configurationVersion={camera.configurationVersion}
       statusBadge={statusBadge}
       actions={physicalActions}

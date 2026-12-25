@@ -21,6 +21,7 @@ export interface ZonePpeCameraRegionPanelProps {
   onSelectCamera?: (cameraId: string) => boolean | void;
   onSelectZone?: (zoneId: string) => void;
   onDraftStateChange?: (state: { dirty: boolean; saving: boolean }) => void;
+  onDrawingActiveChange?: (active: boolean) => void;
   onOpenApply?: () => void;
   onUnauthorized?: () => void;
   onClose?: () => void;
@@ -65,7 +66,7 @@ const CAMERA_REGION_PANEL_EN = {
   'regionSetup.camera.error.default': 'Could not load cameras. Please try again.',
   'regionSetup.region.error.default': 'Could not load regions. Please try again.',
   'regionSetup.action.drawingActive': 'Drawing Active',
-  'regionSetup.action.requestAndDraw': 'Get image and draw region',
+  'regionSetup.action.requestAndDraw': 'Draw new region',
   'regionSetup.action.requestAndDrawHint':
     'Opens the editor with a fresh frame. Saves only when you confirm.',
   'regionSetup.action.startDrawing': 'Start Drawing Region',
@@ -152,7 +153,7 @@ const CAMERA_REGION_PANEL_VI: Record<keyof typeof CAMERA_REGION_PANEL_EN, string
   'regionSetup.camera.error.default': 'Không thể tải danh sách camera. Vui lòng thử lại.',
   'regionSetup.region.error.default': 'Không thể tải danh sách vùng quan sát. Vui lòng thử lại.',
   'regionSetup.action.drawingActive': 'Đang vẽ vùng quan sát',
-  'regionSetup.action.requestAndDraw': 'Lấy ảnh và vẽ vùng',
+  'regionSetup.action.requestAndDraw': 'Vẽ vùng mới',
   'regionSetup.action.requestAndDrawHint': 'Mở trình vẽ khi có ảnh mới. Chỉ lưu khi bạn xác nhận.',
   'regionSetup.action.startDrawing': 'Bắt đầu vẽ vùng quan sát',
   'regionSetup.action.startDrawingHint': 'Vẽ vùng cần giám sát trên khung hình camera.',

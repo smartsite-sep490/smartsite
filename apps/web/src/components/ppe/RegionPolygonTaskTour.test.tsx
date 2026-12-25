@@ -171,8 +171,8 @@ describe('RegionPolygonTaskTour (P8-S3 camera-side polygon guided tour)', () => 
     fireEvent.change(policySelect, { target: { value: 'INHERIT' } });
     expect(policySelect.value).toBe('INHERIT');
 
-    expect(await screen.findByTestId('safety-task-tour-invitation')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('safety-task-tour-invitation-start'));
+    expect(screen.queryByTestId('safety-task-tour-invitation')).toBeNull();
+    fireEvent.click(screen.getByTestId('safety-task-tour-trigger'));
 
     // Step 1: Selecting / verifying camera & zone
     const step1 = await screen.findByTestId('safety-task-tour');

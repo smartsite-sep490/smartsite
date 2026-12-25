@@ -13,6 +13,7 @@ import { extractRegionPolygonCoordinates, type NormalizedPoint } from './region-
 registerCameraRegionPanelCatalog();
 
 export interface CameraRegionListProps {
+  embeddedInSection?: boolean;
   selectedCameraId: string;
   selectedZone?: { id?: string; code: string; name: string; restrictionPolicy?: string } | null;
   zones?: ZoneResponse[];
@@ -41,6 +42,7 @@ export interface CameraRegionListProps {
 }
 
 export function CameraRegionList({
+  embeddedInSection = false,
   selectedCameraId,
   selectedZone = null,
   zones,
@@ -118,9 +120,9 @@ export function CameraRegionList({
       <div
         key={region.id}
         data-testid={isOtherZone ? `other-zone-region-row-${region.id}` : undefined}
-        className="rounded-xl border border-slate-200/70 bg-[#F8FAFC] p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs min-w-0"
+        className="rounded-xl border border-slate-200/70 bg-[#F8FAFC] p-3 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 text-xs min-w-0"
       >
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="min-w-0 sm:flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
             <span
               title={regionTitle}
@@ -133,7 +135,9 @@ export function CameraRegionList({
                 {t('regionSetup.list.restrictedBadge')}
               </span>
             )}
-            <span className="text-slate-400">·</span>
+            <span aria-hidden="true" className="hidden sm:inline text-slate-400">
+              ·
+            </span>
             <span className="text-slate-600 shrink-0">
               {t('regionSetup.list.versionStatus', {
                 version: region.version,
@@ -185,7 +189,7 @@ export function CameraRegionList({
                 }
               }}
               disabled={isEditDisabled}
-              className={`min-h-11 sm:min-h-8 max-w-full rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
+              className={`min-h-11 sm:min-h-8 w-full sm:w-auto max-w-full rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
                 needsRevalidation
                   ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                   : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
@@ -200,7 +204,11 @@ export function CameraRegionList({
   };
 
   return (
-    <div className="border-t border-slate-200/80 pt-4 space-y-2.5">
+    <div
+      className={
+        embeddedInSection ? 'space-y-2.5' : 'border-t border-slate-200/80 pt-4 space-y-2.5'
+      }
+    >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 min-w-0">
         <span className="text-xs font-bold text-slate-800">{t('regionSetup.list.heading')}</span>
         {!isCameraBaseError &&

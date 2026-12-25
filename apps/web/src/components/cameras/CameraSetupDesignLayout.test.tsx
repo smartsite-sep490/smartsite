@@ -3,7 +3,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, type SmartSiteManagementClient } from '@smartsite/api-client';
+import {
+  ApiError,
+  browserCameraUplinkClient,
+  cameraSourceClient,
+  SourceSetupError,
+  type SmartSiteManagementClient,
+} from '@smartsite/api-client';
 import type { CameraApplicationStatus } from '@smartsite/contracts/camera-application-status';
 import type {
   CameraResponse,
@@ -199,9 +205,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
     const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
     expect(inlineStage).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(
-      await within(inlineStage).findByRole('button', { name: /Get configuration image/i }),
-    ).toBeTruthy();
+    expect(await within(inlineStage).findByRole('button', { name: /View image/i })).toBeTruthy();
 
     // Selecting the disabled camera shows an honest disabled-source stage with clear Open Manage CTA
     fireEvent.click(within(sourceRail).getByRole('button', { name: 'Select CAM-02' }));
@@ -297,7 +301,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
 
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -426,7 +430,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
 
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -613,7 +617,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
 
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -651,7 +655,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       );
       const inlineStage2 = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn2 = await within(inlineStage2).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn2 as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn2);
@@ -1109,8 +1113,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       const siteHeading = await screen.findByTestId('camera-setup-site-heading');
       // Full site scope remains accessible to screen readers, while visually concise next to the Site selector
       expect(siteHeading.textContent).toContain('SITE-A');
-      const srSiteScope = siteHeading.querySelector('.sr-only');
-      expect(srSiteScope?.textContent).toContain('SITE-A');
+      expect(siteHeading.className).toContain('sr-only');
 
       // Opening Monitoring areas cleanly (no discard prompt) must NOT jump-scroll the Site bar under the sticky header
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
@@ -1196,7 +1199,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
     expect(ppeToggle.className).not.toContain('text-base');
 
     // Open Step 2 (Monitoring areas) directly: inline stage uses sr-only heading (no empty top close-only row),
-    // supports accessible collapse from the step header, and shares one footer row for Close + Next
+    // supports accessible collapse from the step tab, and renders a clean right-aligned Next footer without a stray Close button
     fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
     const regionStage = await screen.findByTestId('camera-setup-inline-region-stage');
     const stageHeading = within(regionStage).getByRole('heading', {
@@ -1204,21 +1207,13 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       name: 'Link Zone to Camera Region',
     });
     expect(stageHeading.className).toContain('sr-only');
-    const zoneSelect = await within(regionStage).findByLabelText('Select Zone');
-    const closeRegionBtn = within(regionStage).getByRole('button', { name: 'Close' });
-    expect(closeRegionBtn.className).toContain('min-h-11');
-    // Close lives in the shared footer AFTER form controls (never in an empty close-only row above Select Zone)
-    expect(
-      Boolean(
-        zoneSelect.compareDocumentPosition(closeRegionBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ),
-    ).toBe(true);
+    await within(regionStage).findByLabelText('Select Zone');
+    expect(within(regionStage).queryByRole('button', { name: 'Close' })).toBeNull();
     const regionFooter = within(regionStage).getByTestId('camera-region-step-footer');
-    expect(regionFooter.contains(closeRegionBtn)).toBe(true);
     expect(within(regionFooter).getByTestId('camera-step-next-ppe')).toBeTruthy();
     expect(screen.getAllByTestId('camera-step-next-ppe')).toHaveLength(1);
 
-    // Clicking the active Monitoring areas step header collapses Step 2 cleanly (accessible accordion toggle)
+    // Clicking the active Monitoring areas step header collapses Step 2 cleanly (accessible tab toggle)
     expect(screen.getByTestId('camera-workspace-tab-regions').getAttribute('aria-expanded')).toBe(
       'true',
     );
@@ -1228,10 +1223,10 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       'false',
     );
 
-    // Reopen Step 2, close via shared footer Close button, and switch to empty Site B
+    // Reopen Step 2, close cleanly via the step tab, and switch to empty Site B
     fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
-    const reopenedRegionStage = await screen.findByTestId('camera-setup-inline-region-stage');
-    fireEvent.click(within(reopenedRegionStage).getByRole('button', { name: 'Close' }));
+    await screen.findByTestId('camera-setup-inline-region-stage');
+    fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
     expect(screen.queryByTestId('camera-setup-inline-region-stage')).toBeNull();
     fireEvent.change(screen.getByLabelText('Site', { selector: 'select#camera-setup-site' }), {
       target: { value: SITE_B_ID },
@@ -1338,16 +1333,16 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
         ),
       );
 
-      // 3) Simulate Zone step heading clipped above viewport under the 64px fixed header, then click Zone step explicitly
-      const regionsStep = screen.getByTestId('camera-guided-step-regions');
-      expect(regionsStep.className.split(/\s+/)).toContain('scroll-mt-20');
-      vi.spyOn(regionsStep, 'getBoundingClientRect').mockReturnValue({
+      // 3) Simulate task tab bar clipped above viewport under the 64px fixed header, then click Zone step explicitly
+      const taskTabs = screen.getByTestId('camera-setup-task-tabs');
+      expect(taskTabs.className.split(/\s+/)).toContain('scroll-mt-20');
+      const taskTabsRectSpy = vi.spyOn(taskTabs, 'getBoundingClientRect').mockReturnValue({
         top: -120,
-        bottom: 320,
+        bottom: -60,
         left: 320,
         right: 1280,
         width: 960,
-        height: 440,
+        height: 60,
         x: 320,
         y: -120,
         toJSON: () => ({}),
@@ -1359,7 +1354,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
 
       await waitFor(() =>
         expect(scrollCalls).toContainEqual({
-          testId: 'camera-guided-step-regions',
+          testId: 'camera-setup-task-tabs',
           arg: { behavior: 'auto', block: 'start' },
         }),
       );
@@ -1371,16 +1366,14 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       });
       expect(scrollCalls.length).toBe(callsAfterZoneClick);
 
-      // 4) Explicit step change to PPE when heading starts under the fixed header (top=24 < 80px) scrolls PPE step into view
-      const ppeStep = screen.getByTestId('camera-guided-step-ppe');
-      expect(ppeStep.className.split(/\s+/)).toContain('scroll-mt-20');
-      const ppeRectSpy = vi.spyOn(ppeStep, 'getBoundingClientRect').mockReturnValue({
+      // 4) Explicit step change to PPE when tab bar starts under the fixed header (top=24 < 80px) scrolls tab bar into view so active tab title stays unclipped
+      taskTabsRectSpy.mockReturnValue({
         top: 24,
-        bottom: 384,
+        bottom: 84,
         left: 320,
         right: 1280,
         width: 960,
-        height: 360,
+        height: 60,
         x: 320,
         y: 24,
         toJSON: () => ({}),
@@ -1391,21 +1384,21 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       await screen.findByTestId('camera-ppe-policy-panel');
       await waitFor(() =>
         expect(scrollCalls).toContainEqual({
-          testId: 'camera-guided-step-ppe',
+          testId: 'camera-setup-task-tabs',
           arg: { behavior: 'auto', block: 'start' },
         }),
       );
 
-      // 5) Explicit step change when target step is already comfortably visible below the header (top=220 on 920px viewport) must NOT jump-scroll
-      vi.spyOn(regionsStep, 'getBoundingClientRect').mockReturnValue({
-        top: 220,
-        bottom: 660,
+      // 5) Explicit step change when tab bar is already comfortably visible below the header (top=140 on 920px viewport) must NOT jump-scroll
+      taskTabsRectSpy.mockReturnValue({
+        top: 140,
+        bottom: 200,
         left: 320,
         right: 1280,
         width: 960,
-        height: 440,
+        height: 60,
         x: 320,
-        y: 220,
+        y: 140,
         toJSON: () => ({}),
       });
       scrollCalls.length = 0;
@@ -1413,14 +1406,14 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       await screen.findByTestId('camera-setup-inline-region-stage');
       expect(scrollCalls).toHaveLength(0);
 
-      // 6) Explicit step change when target step is pushed below the fold (top=820 on 920px viewport) scrolls it into view
-      ppeRectSpy.mockReturnValue({
+      // 6) Explicit step change when tab bar is pushed below the fold (top=820 on 920px viewport) scrolls tab bar into view
+      taskTabsRectSpy.mockReturnValue({
         top: 820,
-        bottom: 1180,
+        bottom: 880,
         left: 320,
         right: 1280,
         width: 960,
-        height: 360,
+        height: 60,
         x: 320,
         y: 820,
         toJSON: () => ({}),
@@ -1429,7 +1422,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       fireEvent.click(screen.getByTestId('selected-camera-open-ppe'));
       await waitFor(() =>
         expect(scrollCalls).toContainEqual({
-          testId: 'camera-guided-step-ppe',
+          testId: 'camera-setup-task-tabs',
           arg: { behavior: 'auto', block: 'start' },
         }),
       );
@@ -1488,32 +1481,20 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
         </QueryClientProvider>,
       );
 
-      const regionsStep = await screen.findByTestId('camera-guided-step-regions');
-      const ppeStep = screen.getByTestId('camera-guided-step-ppe');
+      const taskTabs = await screen.findByTestId('camera-setup-task-tabs');
       // Initial mount must never auto-scroll
       expect(scrollCalls).toHaveLength(0);
 
-      // Simulate exact Chrome QA mobile 390x920 positions: Zone title at y=483, PPE title at y=539
-      vi.spyOn(regionsStep, 'getBoundingClientRect').mockReturnValue({
+      // Simulate mobile 360/390 viewport where tab bar starts low on screen (y=483)
+      const taskTabsRectSpy = vi.spyOn(taskTabs, 'getBoundingClientRect').mockReturnValue({
         top: 483,
-        bottom: 943,
+        bottom: 547,
         left: 12,
         right: 378,
         width: 366,
-        height: 460,
+        height: 64,
         x: 12,
         y: 483,
-        toJSON: () => ({}),
-      });
-      vi.spyOn(ppeStep, 'getBoundingClientRect').mockReturnValue({
-        top: 539,
-        bottom: 1059,
-        left: 12,
-        right: 378,
-        width: 366,
-        height: 520,
-        x: 12,
-        y: 539,
         toJSON: () => ({}),
       });
 
@@ -1523,12 +1504,12 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       });
       expect(scrollCalls).toHaveLength(0);
 
-      // 1) Explicit click on Zone step at y=483 moves Zone header below sticky nav so primary action is above fold
+      // 1) Explicit click on Zone step at y=483 moves tab bar cleanly below sticky nav (scroll-mt-20) so selected tab title + first control stay visible
       fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
       await screen.findByTestId('camera-setup-inline-region-stage');
       await waitFor(() =>
         expect(scrollCalls).toContainEqual({
-          testId: 'camera-guided-step-regions',
+          testId: 'camera-setup-task-tabs',
           arg: { behavior: 'auto', block: 'start' },
         }),
       );
@@ -1540,13 +1521,24 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       });
       expect(scrollCalls.length).toBe(callsAfterZone);
 
-      // 2) Explicit click on PPE step at y=539 moves PPE header below sticky nav so primary action is above fold
+      // 2) Explicit click on PPE step when tab bar is low (y=539) moves tab bar below sticky nav so PPE tab title + first control are visible
+      taskTabsRectSpy.mockReturnValue({
+        top: 539,
+        bottom: 603,
+        left: 12,
+        right: 378,
+        width: 366,
+        height: 64,
+        x: 12,
+        y: 539,
+        toJSON: () => ({}),
+      });
       scrollCalls.length = 0;
       fireEvent.click(screen.getByTestId('selected-camera-open-ppe'));
       await screen.findByTestId('camera-ppe-policy-panel');
       await waitFor(() =>
         expect(scrollCalls).toContainEqual({
-          testId: 'camera-guided-step-ppe',
+          testId: 'camera-setup-task-tabs',
           arg: { behavior: 'auto', block: 'start' },
         }),
       );
@@ -1567,6 +1559,382 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
         writable: true,
         value: origMatchMedia,
       });
+    }
+  });
+
+  it('flattens nested cards inside embedded Zone and PPE steps and docks Apply at the sticky bottom of the detail pane without jumping away from the active step', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[`/camera-setup?siteId=${SITE_ID}`]}>
+            <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      // Apply dock lives at sticky bottom of detail pane (outside top camera header) with empty:hidden collapse
+      const detailPane = await screen.findByTestId('camera-setup-detail-pane');
+      const stickyHeader = within(detailPane).getByTestId('camera-setup-sticky-header');
+      const applyDock = within(detailPane).getByTestId('camera-setup-apply-dock');
+      const dockTokens = applyDock.className.split(/\s+/);
+      expect(dockTokens).toContain('sticky');
+      expect(dockTokens).toContain('bottom-2');
+      expect(dockTokens).toContain('sm:bottom-3');
+      expect(dockTokens).toContain('z-20');
+      expect(dockTokens).toContain('empty:hidden');
+      expect(applyDock.getAttribute('data-dock-sticky')).toBe('true');
+      expect(stickyHeader.contains(applyDock)).toBe(false);
+      expect(
+        Boolean(stickyHeader.compareDocumentPosition(applyDock) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ).toBe(true);
+
+      // Embedded Zone step unifies draw action + saved regions inside region-observation-section BEFORE Zone access policy, and keeps Get configuration image subtle
+      fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
+      const regionStage = await screen.findByTestId('camera-setup-inline-region-stage');
+      const obsSection = await within(regionStage).findByTestId('region-observation-section');
+      const actionArea = await within(obsSection).findByTestId('region-action-area');
+      expect(actionArea.className).not.toContain('bg-slate-50/55');
+      expect(actionArea.className).not.toContain('rounded-xl');
+      const secondaryRefBtn = await within(obsSection).findByRole('button', {
+        name: 'View image',
+      });
+      expect(secondaryRefBtn.className).not.toContain('border-slate-300');
+      const accessPolicySection = within(regionStage).getByRole('region', {
+        name: 'Zone access policy',
+      });
+      expect(
+        Boolean(
+          obsSection.compareDocumentPosition(accessPolicySection) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+      ).toBe(true);
+
+      // Embedded PPE step flattens nested outer card border when draft is clean
+      fireEvent.click(screen.getByTestId('selected-camera-open-ppe'));
+      const ppePanel = await screen.findByTestId('camera-ppe-policy-panel');
+      const editorPane = await within(ppePanel).findByTestId('camera-ppe-editor-pane');
+      expect(editorPane.className).not.toContain('border-slate-300');
+      expect(editorPane.className).not.toContain('rounded-xl');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps the Apply dock out of the way of active mobile editors, separates Saved vs AI-applied status, and preserves camera and step progress across Apply 503 retry (390x920, EN/VI)', async () => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'true');
+    const origInnerWidth = window.innerWidth;
+    const origInnerHeight = window.innerHeight;
+    const origMatchMedia = window.matchMedia;
+    const origImage = globalThis.Image;
+
+    let currentConfigVersion = 2;
+    let currentRequiredPpe: Array<'HARD_HAT' | 'SAFETY_VEST'> = ['HARD_HAT', 'SAFETY_VEST'];
+    const nowIso = new Date().toISOString();
+    const expIso = new Date(Date.now() + 240_000).toISOString();
+    const sha = 'b'.repeat(64);
+    const tinyJpegBytes = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x01, 0x68, 0x02, 0x80, 0x01, 0x01, 0x11, 0x00,
+      0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x00, 0xff, 0xd9,
+    ]);
+    const tinyJpeg = `data:image/jpeg;base64,${btoa(String.fromCharCode(...tinyJpegBytes))}`;
+    globalThis.Image = class MockImg {
+      naturalWidth = 640;
+      naturalHeight = 360;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      decode = () => Promise.resolve();
+      set src(_v: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    } as unknown as typeof Image;
+
+    const updateCameraPpePolicy = vi.fn().mockImplementation(async (_tok, _site, _cam, cmd) => {
+      currentConfigVersion = 3;
+      if (cmd.policy?.mode === 'EXPLICIT') {
+        currentRequiredPpe = cmd.policy.requiredPpe;
+      }
+      return {
+        cameraId: CAM_ACTIVE_ID,
+        commandId: cmd.commandId,
+        configurationVersion: 3,
+        viewRevision: 1,
+        bundleSha256: 'a'.repeat(64),
+        replayed: false,
+      };
+    });
+
+    const currentMock = mockUseManagementClient();
+    mockUseManagementClient.mockReturnValue({
+      ...currentMock,
+      listCameras: vi
+        .fn<SmartSiteManagementClient['listCameras']>()
+        .mockImplementation(async (_tok, targetSiteId) =>
+          targetSiteId === SITE_ID
+            ? ({
+                items: [
+                  { ...CAM_ACTIVE, configurationVersion: currentConfigVersion },
+                  CAM_INACTIVE,
+                ],
+                total: 2,
+              } satisfies Page<CameraResponse>)
+            : ({ items: [], total: 0 } satisfies Page<CameraResponse>),
+        ),
+      getCamera: vi.fn<SmartSiteManagementClient['getCamera']>().mockImplementation(async () => ({
+        ...CAM_ACTIVE,
+        configurationVersion: currentConfigVersion,
+      })),
+      getCameraConfigurationReference: vi.fn().mockImplementation(async () => ({
+        viewValidity: 'UNCONFIRMED',
+        image: {
+          schemaVersion: 1,
+          purpose: 'REGION_CONFIGURATION',
+          sourceKind: 'LIVE',
+          siteId: SITE_ID,
+          cameraId: CAM_ACTIVE_ID,
+          configurationVersion: currentConfigVersion,
+          referenceExpiresAt: expIso,
+          frame: {
+            cameraExternalId: CAM_ACTIVE.externalId,
+            sessionId: 'ffffffff-ffff-4fff-8fff-fffffffffff1',
+            sequenceNumber: '1',
+            capturedAt: nowIso,
+            width: 640,
+            height: 360,
+            imageDataUrl: tinyJpeg,
+            imageSha256: sha,
+          },
+        },
+        reference: {
+          schemaVersion: '1.0.0',
+          purpose: 'REGION_CONFIGURATION',
+          sourceKind: 'LIVE',
+          referenceId: '66666666-6666-4666-8666-666666666601',
+          siteId: SITE_ID,
+          cameraId: CAM_ACTIVE_ID,
+          sessionId: 'ffffffff-ffff-4fff-8fff-fffffffffff1',
+          imageSha256: sha,
+          width: 640,
+          height: 360,
+          capturedAt: nowIso,
+          issuedAt: nowIso,
+          expiresAt: expIso,
+          configurationVersion: currentConfigVersion,
+          viewRevision: 1,
+        },
+      })),
+      getCameraApplicationStatus: vi
+        .fn<SmartSiteManagementClient['getCameraApplicationStatus']>()
+        .mockImplementation(
+          async (_tok, siteId, cameraId) =>
+            ({
+              siteId,
+              cameraId,
+              desiredRevision: currentConfigVersion,
+              reportedRevision: 2,
+              applicationState: currentConfigVersion > 2 ? 'PENDING' : 'LOADED',
+              viewValidity: 'UNCONFIRMED',
+              reasonCode: currentConfigVersion > 2 ? 'DESIRED_CONFIGURATION_PENDING' : null,
+              lastReceiptAt: nowIso,
+              observedAt: nowIso,
+            }) satisfies CameraApplicationStatus,
+        ),
+      readSavedPpePolicy: vi
+        .fn<SmartSiteManagementClient['readSavedPpePolicy']>()
+        .mockImplementation(async (_tok, _site, cameraId, regionId = null) => ({
+          cameraId,
+          regionId,
+          configurationVersion: currentConfigVersion,
+          savedRevision: currentConfigVersion,
+          policy: { mode: 'EXPLICIT', requiredPpe: currentRequiredPpe },
+        })),
+      updateCameraPpePolicy,
+    });
+
+    const hostsSpy = vi.spyOn(cameraSourceClient, 'hosts').mockResolvedValue([
+      {
+        id: 'edge-mobile-1',
+        label: 'Site Edge Host',
+        available: true,
+        capabilities: {
+          sourceKinds: ['WEBCAM', 'RTSP'],
+          webcams: [{ id: 'usb0', label: 'USB 0' }],
+          videos: [],
+          browserCameraSupported: false,
+          applySupported: true,
+          configurationResumeSupported: true,
+          sourceRevision: 4,
+        },
+      },
+    ]);
+    const resumeSpy = vi
+      .spyOn(cameraSourceClient, 'resume')
+      .mockRejectedValueOnce(new SourceSetupError(503))
+      .mockResolvedValue({
+        commandId: 'cmd-mobile-1',
+        state: 'STARTED',
+        sourceRevision: 4,
+        configurationVersion: 3,
+        currentGenerationId: 'gen-mobile-1',
+        viewRevision: 1,
+        bundleSha256: 'a'.repeat(64),
+      });
+    const browserStatusSpy = vi.spyOn(browserCameraUplinkClient, 'status').mockResolvedValue({
+      schemaVersion: '1.0.0',
+      supported: false,
+      unsupportedReason: 'FEATURE_DISABLED',
+      siteId: SITE_ID,
+      cameraId: CAM_ACTIVE_ID,
+      state: 'IDLE',
+      activeLeaseId: null,
+      ownedByCurrentUser: false,
+      lastSequence: null,
+      lastFrameCapturedAt: null,
+      leaseExpiresAt: null,
+      width: null,
+      height: null,
+    });
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      writable: true,
+      value: 920,
+    });
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(max-width: 1023px)',
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[`/camera-setup?siteId=${SITE_ID}`]}>
+            <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      const detailPane = await screen.findByTestId('camera-setup-detail-pane');
+      expect(detailPane.className.split(/\s+/)).toContain('pb-6');
+      const applyDock = within(detailPane).getByTestId('camera-setup-apply-dock');
+
+      // 0) Opening Step 2 polygon drawing editor yields dock sticky immediately (even with 0 points) so it never collides with polygon-editor-footer
+      fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
+      const regionStage = await screen.findByTestId('camera-setup-inline-region-stage');
+      const drawBtn = await within(regionStage).findByRole('button', {
+        name: 'Draw new region',
+      });
+      fireEvent.click(drawBtn);
+      const polygonFooter = await within(regionStage).findByTestId('polygon-editor-footer');
+      await waitFor(() => expect(applyDock.getAttribute('data-dock-sticky')).toBe('false'));
+      expect(applyDock.className.split(/\s+/)).not.toContain('sticky');
+
+      // Closing the polygon editor restores sticky dock immediately
+      fireEvent.click(within(polygonFooter).getByRole('button', { name: 'Cancel Drawing' }));
+      await waitFor(() => expect(applyDock.getAttribute('data-dock-sticky')).toBe('true'));
+      expect(applyDock.className.split(/\s+/)).toContain('sticky');
+
+      // 1) Open Step 3 (PPE) and make an unsaved draft -> dock yields sticky positioning so it NEVER covers Save PPE on 390x920 mobile
+      fireEvent.click(screen.getByTestId('selected-camera-open-ppe'));
+      const ppePanel = await screen.findByTestId('camera-ppe-policy-panel');
+      const vestCheckbox = (await within(ppePanel).findByRole('checkbox', {
+        name: 'Safety vest',
+      })) as HTMLInputElement;
+      expect(vestCheckbox.checked).toBe(true);
+      fireEvent.click(vestCheckbox);
+      expect(vestCheckbox.checked).toBe(false);
+
+      await waitFor(() => expect(applyDock.getAttribute('data-dock-sticky')).toBe('false'));
+      expect(applyDock.className.split(/\s+/)).not.toContain('sticky');
+
+      // 2) Save PPE (v2 -> v3): dock re-engages sticky right below Step 3, clearly distinguishing Saved v3 vs AI last reported v2
+      const savePpeBtn = within(ppePanel).getByRole('button', { name: 'Save PPE policy' });
+      expect(savePpeBtn.className.split(/\s+/)).toContain('scroll-mb-32');
+      fireEvent.click(savePpeBtn);
+
+      await waitFor(() => expect(updateCameraPpePolicy).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(applyDock.getAttribute('data-dock-sticky')).toBe('true'));
+      expect(applyDock.className.split(/\s+/)).toContain('sticky');
+      expect(applyDock.className.split(/\s+/)).toContain('max-h-[40vh]');
+
+      const applyBar = await within(applyDock).findByTestId('camera-sticky-apply-bar');
+      expect(applyBar.textContent).toContain('v3');
+      expect(within(applyBar).getByTestId('camera-apply-saved-vs-reported').textContent).toContain(
+        'AI last reported v2',
+      );
+      expect(within(applyBar).queryByTestId('camera-apply-confirmed-badge')).toBeNull();
+
+      // 3) Click Apply right from Step 3 -> 503 fails honestly while keeping CAM-01, Step 3 active, and saved PPE intact
+      const applyBtn = within(applyBar).getByTestId('camera-sticky-apply-btn');
+      expect(applyBtn.className.split(/\s+/)).toContain('min-h-11');
+      expect(applyBtn.className.split(/\s+/)).toContain('w-full');
+      fireEvent.click(applyBtn);
+
+      expect(await within(applyBar).findByRole('alert')).toBeTruthy();
+      expect(screen.getByTestId('selected-camera-open-ppe').getAttribute('aria-pressed')).toBe(
+        'true',
+      );
+      expect((screen.getByTestId('camera-setup-quick-select') as HTMLSelectElement).value).toBe(
+        CAM_ACTIVE_ID,
+      );
+      expect(
+        (within(ppePanel).getByRole('checkbox', { name: 'Safety vest' }) as HTMLInputElement)
+          .checked,
+      ).toBe(false);
+
+      // 4) Retry inside dock replays exact same commandId and reports honest waiting state (never false Confirmed)
+      const retryApplyBtn = within(applyBar).getByRole('button', {
+        name: 'Retry the same request',
+      });
+      fireEvent.click(retryApplyBtn);
+
+      await waitFor(() => expect(resumeSpy).toHaveBeenCalledTimes(2));
+      expect(resumeSpy.mock.calls[1]?.[5]).toEqual(resumeSpy.mock.calls[0]?.[5]);
+      await waitFor(() =>
+        expect(within(applyBar).getByTestId('camera-sticky-apply-btn').textContent).toContain(
+          'Request sent · waiting for AI',
+        ),
+      );
+      expect(within(applyBar).queryByTestId('camera-apply-confirmed-badge')).toBeNull();
+
+      // Vietnamese parity without internal jargon
+      await i18n.changeLanguage('vi');
+      expect(applyBar.textContent).not.toMatch(/\bworker\b|\bBackend\b|\bv2\b/i);
+      await i18n.changeLanguage('en');
+    } finally {
+      hostsSpy.mockRestore();
+      resumeSpy.mockRestore();
+      browserStatusSpy.mockRestore();
+      vi.unstubAllEnvs();
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: origInnerWidth,
+      });
+      Object.defineProperty(window, 'innerHeight', {
+        configurable: true,
+        writable: true,
+        value: origInnerHeight,
+      });
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+      globalThis.Image = origImage;
     }
   });
 });
