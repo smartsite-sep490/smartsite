@@ -24,6 +24,7 @@ const captureMicros = (timestamp: string): bigint => {
 const FRAME_TTL_MS = 2000;
 const MAX_DRAIN_AGE_MS = 1000;
 const MAX_DRAIN_FRAMES = 12;
+const MAX_OUT_OF_BAND_TRACKED_SLIP_MS = 150;
 const fresh = (frame: Identity, now: number) => {
   const age = now - Date.parse(frame.capturedAt);
   return Number.isFinite(age) && age >= -1000 && age < FRAME_TTL_MS;
@@ -163,6 +164,12 @@ export class CameraV2PairBuffer {
       this.delivered.size >= 3 &&
       this.raw.size <= MAX_RECOVERABLE_BURST &&
       tailImproving;
+    const establishedTrackedSlip =
+      established &&
+      recentTracked &&
+      !this.sentLeadingFrame &&
+      this.raw.size <= MAX_TAIL_RESCUE_FRAMES &&
+      tailImproving;
     if (this.raw.size <= 1) {
       this.drainAgeMs = undefined;
       this.drainSlipped = false;
@@ -182,7 +189,7 @@ export class CameraV2PairBuffer {
           return [head];
         }
       } else if (
-        trackedRecovery &&
+        (trackedRecovery || establishedTrackedSlip) &&
         !this.drainSlipped &&
         this.drainAgeMs !== undefined &&
         this.drainAgeMs !== -Infinity &&
@@ -247,7 +254,14 @@ export class CameraV2PairBuffer {
             this.drainAgeMs ?? MAX_DRAIN_AGE_MS,
             now - Date.parse(frame.capturedAt),
           );
+        const wasAborted = this.drainAgeMs === -Infinity;
         this.markDelivered(seq, frame.capturedAt, now);
+        // Once a mid-buffer jump clears an aborted backlog down to a short
+        // contiguous tail, allow the remaining fresh frames to drain in order.
+        if (wasAborted && this.raw.size <= MAX_RECOVERABLE_BURST) {
+          this.drainAgeMs = undefined;
+          this.drainSlipped = false;
+        }
         return [frame, metadata];
       }
       if (
@@ -256,8 +270,15 @@ export class CameraV2PairBuffer {
       ) {
         // An out-of-band tracked result costs a send cycle without advancing
         // the JPEG cursor. Allow one bounded scheduling slip, never past 1s.
-        if (stage === 'TRACKED_ANALYSIS' && this.drainAgeMs !== undefined)
-          this.drainAgeMs = Math.min(MAX_DRAIN_AGE_MS, this.drainAgeMs + 40);
+        if (
+          stage === 'TRACKED_ANALYSIS' &&
+          this.drainAgeMs !== undefined &&
+          this.drainAgeMs !== -Infinity
+        )
+          this.drainAgeMs = Math.min(
+            MAX_DRAIN_AGE_MS,
+            this.drainAgeMs + MAX_OUT_OF_BAND_TRACKED_SLIP_MS,
+          );
         return [metadata];
       }
       // Establish a delivered raw frontier before forwarding a summary whose JPEG was evicted.
