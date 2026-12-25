@@ -133,6 +133,7 @@ async function fixture() {
     config,
     controller,
     wait: () => observed,
+    now: () => now,
     stats: () => overlay.summary(),
   };
 }
@@ -295,5 +296,36 @@ test(
     f.replay();
     assert.equal(f.frame(undefined, 's', 100)?.displayName, match.displayName);
     f.controller.abort();
+  },
+);
+
+test(
+  'slow HIGH matches agree on continuous video without extending the visible label lifetime',
+  { timeout: 6000 },
+  async () => {
+    for (const valid of [true, false]) {
+      const f = await fixture();
+      try {
+        for (let sample = 0; sample < 2; sample++) {
+          let resolve!: (value: LiveFaceMatch) => void;
+          f.config.result = new Promise((r) => {
+            resolve = r;
+          });
+          assert.equal(f.frame(undefined, 's', 100), undefined);
+
+          for (let i = 0; i < 4; i++) assert.equal(f.frame(undefined, 's', 400), undefined);
+          if (sample === 1) f.config.valid = valid;
+          resolve(match);
+          await f.wait();
+        }
+        assert.equal(f.config.calls, 2);
+        const shown = f.frame(undefined, 's', 100);
+        assert.equal(shown?.displayName, valid ? match.displayName : undefined);
+        if (shown) assert.equal(Date.parse(shown.expiresAt) - f.now(), 1300);
+        await f.wait();
+      } finally {
+        f.controller.abort();
+      }
+    }
   },
 );

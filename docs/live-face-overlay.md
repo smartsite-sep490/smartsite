@@ -24,7 +24,11 @@ with four concurrent jobs per process and no backlog. A matching JPEG and
 normalized rectangle must be available. A minimum 60 x 90 person crop does not
 guarantee usable facial detail. No matching candidates, more than 32 eligible
 profiles, ambiguous matches, stale tracks or service errors withhold names.
-Two HIGH results must agree within three seconds and consent must still match.
+The second sample must begin before the first capture expires. Both HIGH results
+must agree within three seconds of the first result and consent must still match.
+Face can use up to 2.7 seconds for HTTP within the remaining capture budget.
+An expired label stays hidden while the second comparison is pending. Only a
+fresh second capture on the same continuous track can supply a new label.
 This is a suggestion on a continuous track, not a guarantee against a tracker
 swap. Never use this overlay for authorization. Revocation may take until the
 next check or the remaining label lifetime (at most three seconds from capture).
