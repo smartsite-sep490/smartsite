@@ -13,6 +13,7 @@ type Stage = CameraOverlayV2Frame['overlayStage'];
 const MAX_BURST_FRAMES = 3;
 const MAX_BURST_AGE_MS = 250;
 const MAX_RECOVERABLE_BURST = 5;
+const MAX_TAIL_RESCUE_FRAMES = 8;
 const MAX_LEADING_AGE_MS = 375;
 type Identity = Pick<CameraMediaFrame, 'capturedAt' | 'width' | 'height'>;
 // Inputs have passed the canonical RFC3339 validator; retain its microsecond precision.
@@ -43,6 +44,7 @@ export class CameraV2PairBuffer {
   private rawCaptured: bigint | undefined;
   private deliveredSequence = -1n;
   private readonly retired = new Set<string>();
+  private batchEnd = -1n;
   private sentLeadingFrame = false;
   private rescuedTail = false;
   private readonly raw = new Map<bigint, CameraMediaFrame>();
@@ -122,6 +124,35 @@ export class CameraV2PairBuffer {
 
   take(now: number): CameraV2Emission | undefined {
     this.prune(now);
+    // A preview is not a complete detector result. Do not let it advance
+    // past JPEGs a later person packet may still reference. Drain only a
+    // bounded, contiguous batch that is not growing while we send it.
+    const head = this.raw.get(this.deliveredSequence + 1n);
+    const tail = this.raw.get(this.rawSequence);
+    if (this.batchEnd <= this.deliveredSequence || this.latest.has('TRACKED_ANALYSIS'))
+      this.batchEnd = -1n;
+    if (
+      head &&
+      this.deliveredSequence >= 0n &&
+      this.raw.size >= 2 &&
+      this.raw.size <= MAX_RECOVERABLE_BURST &&
+      !this.latest.has('TRACKED_ANALYSIS') &&
+      this.rawSequence - this.deliveredSequence === BigInt(this.raw.size) &&
+      (this.batchEnd === this.rawSequence ||
+        (this.batchEnd === -1n &&
+          !this.sentLeadingFrame &&
+          tail &&
+          (this.latest.has('PRELIMINARY_OBJECT_PREVIEW') ||
+            now - Date.parse(tail.capturedAt) <= MAX_BURST_AGE_MS))) &&
+      now - Date.parse(head.capturedAt) <= MAX_LEADING_AGE_MS &&
+      this.latest.get('PRELIMINARY_OBJECT_PREVIEW')?.sequenceNumber !== head.sequenceNumber
+    ) {
+      this.sentLeadingFrame =
+        now - Date.parse(head.capturedAt) > MAX_BURST_AGE_MS || this.raw.size > MAX_BURST_FRAMES;
+      this.batchEnd = this.rawSequence;
+      this.markDelivered(BigInt(head.sequenceNumber));
+      return [head];
+    }
     for (const stage of ['TRACKED_ANALYSIS', 'PRELIMINARY_OBJECT_PREVIEW'] as const) {
       const metadata = this.latest.get(stage);
       if (!metadata) continue;
@@ -156,6 +187,7 @@ export class CameraV2PairBuffer {
     // can then use its exact JPEG. Never drain an extended backlog at viewer speed.
     const rescueLeading =
       !this.sentLeadingFrame &&
+      this.batchEnd === -1n &&
       this.deliveredSequence >= 0n &&
       // A short contiguous batch can also miss the age budget during authorization.
       !shortBurst &&
@@ -165,14 +197,16 @@ export class CameraV2PairBuffer {
       BigInt(oldest.sequenceNumber) === this.deliveredSequence + 1n;
     // After rescuing the head, keep just one recent runner-up for late tracking.
     // Skip the middle of the burst and resume newest-first under sustained load.
-    // After one extra frame of congestion the leading JPEG is too old.
+    // At 15 fps a half-second stall can queue eight frames. Rescue only one fresh JPEG.
     // Spend at most one extra send until normal delivery resumes.
     if (shortBurst) this.rescuedTail = false;
     const recoverTail =
       !this.rescuedTail &&
       !this.sentLeadingFrame &&
+      this.batchEnd === -1n &&
       this.deliveredSequence >= 0n &&
-      this.raw.size === MAX_RECOVERABLE_BURST + 1 &&
+      this.raw.size > MAX_RECOVERABLE_BURST &&
+      this.raw.size <= MAX_TAIL_RESCUE_FRAMES &&
       this.rawSequence - this.deliveredSequence === BigInt(this.raw.size);
     const penultimate =
       recoverTail || (this.sentLeadingFrame && this.raw.size <= MAX_RECOVERABLE_BURST)
@@ -186,7 +220,7 @@ export class CameraV2PairBuffer {
           ? penultimate
           : this.raw.get(this.rawSequence);
     if (!frame) return undefined;
-    if (recoverTail && frame === penultimate) this.rescuedTail = true;
+    if (this.raw.size > MAX_RECOVERABLE_BURST) this.rescuedTail = true;
     this.markDelivered(BigInt(frame.sequenceNumber));
     return [frame];
   }
@@ -194,6 +228,7 @@ export class CameraV2PairBuffer {
   clear(): void {
     this.sentLeadingFrame = false;
     this.rescuedTail = false;
+    this.batchEnd = -1n;
     this.raw.clear();
     this.seen.clear();
     this.delivered.clear();
