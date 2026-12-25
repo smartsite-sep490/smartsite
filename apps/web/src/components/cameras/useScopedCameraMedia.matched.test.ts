@@ -2682,6 +2682,30 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       h.hook.unmount();
     },
   );
+  it.each([12, 45])(
+    'handles delayed person analysis after a seven-frame burst with %i ms of decode time',
+    async (decodeMs) => {
+      const { h, person } = await establishPerson();
+      const imageDataUrl = 'data:image/jpeg;base64,defer-decode-person';
+      act(() => {
+        h.advanceClock(847);
+        h.callbacks.onFrame?.(makeMediaFrame('2', BASE_MS + 120, { imageDataUrl }));
+        for (let i = 3; i <= 8; i++)
+          h.callbacks.onFrame?.(makeMediaFrame(String(i), BASE_MS + 240 + (i - 3) * 60));
+        h.advanceClock(decodeMs);
+      });
+      await act(async () => deferredDecodes.get(imageDataUrl)?.());
+      act(() => {
+        h.advanceClock(57 - decodeMs);
+        person('3', BASE_MS + 240);
+      });
+      expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-8')).toBe(true);
+      expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-3')).toBe(decodeMs < 40);
+      if (decodeMs < 40)
+        expect(h.hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('3');
+      h.hook.unmount();
+    },
+  );
   it('pairs a middle JPEG when person analysis arrives after a short decode burst', async () => {
     const { h, person } = await establishPerson();
     const imageDataUrl = 'data:image/jpeg;base64,defer-decode-person';
