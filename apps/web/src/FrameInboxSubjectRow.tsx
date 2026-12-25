@@ -270,7 +270,7 @@ export function FrameInboxSubjectRow({
               <TrackedFaceSuggestionBadge
                 suggestions={entry.faceSuggestions}
                 siteId={siteId}
-                variant="inline"
+                variant="subject"
               />
             )}
             <span

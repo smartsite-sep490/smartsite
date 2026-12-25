@@ -423,7 +423,7 @@ describe('FrameInboxCards & FrameInboxSubjectRow — cached faceSuggestions in c
       expect(
         within(toggles[0]!).getByTestId('frame-summary-face-suggestions').textContent,
       ).toContain(mode === 'exact' ? '+1 khác' : 'W-099');
-      expect(within(row1).getByTestId('tracked-face-suggestion').textContent).toContain(
+      expect(within(row1).getByTestId('tracked-face-suggestion').textContent).not.toContain(
         'Chưa xác minh',
       );
       expect(within(row1).getByTestId('frame-subject-identity-1').textContent).toBe(

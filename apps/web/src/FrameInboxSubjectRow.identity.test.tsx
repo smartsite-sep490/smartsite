@@ -167,7 +167,7 @@ describe('FrameInboxSubjectRow — identity state clarity, Zone separation, and 
     expect(badge.textContent).toContain('Suggested identity');
     expect(badge.textContent).toContain('Nguyen Van Minh');
     expect(badge.textContent).toContain('W-042');
-    expect(badge.textContent).toContain('Unverified');
+    expect(badge.textContent).not.toContain('Unverified');
     expect(badge.getAttribute('data-suggestion-purposes')).toBe('SAFETY_MF05,SAFETY_MF06');
 
     expect(identity.textContent).toBe('Awaiting Safety confirmation');
@@ -179,7 +179,7 @@ describe('FrameInboxSubjectRow — identity state clarity, Zone separation, and 
     });
 
     expect(badge.textContent).toContain('Gợi ý danh tính');
-    expect(badge.textContent).toContain('Chưa xác minh');
+    expect(badge.textContent).not.toContain('Chưa xác minh');
     expect(identity.textContent).toBe('Chờ Cán bộ an toàn xác nhận');
     expect(row.textContent).not.toContain('Danh tính: Chưa xác nhận');
     queryClient.clear();
