@@ -1012,12 +1012,27 @@ export function useScopedCameraMedia({
     // A WebSocket burst can replace the JPEG before its matching analysis
     // arrives in the same decode turn. Only the chosen pair incurs a decode.
     const burst: CameraMediaFrame[] = [];
+    // Analysis can arrive after more than four JPEGs in the same decode turn.
+    // Keep a small compressed lookback for an exact hit, never extra bitmap work.
+    const rememberBurst = (frame: CameraMediaFrame) => {
+      burst.push(frame);
+      const maxFrames =
+        (now ? now() : Date.now()) < personBufferUntil ? 8 : MAX_RETAINED_OVERLAY_CANDIDATES;
+      if (burst.length > maxFrames) burst.splice(0, burst.length - maxFrames);
+      if (burst.length > MAX_RETAINED_OVERLAY_CANDIDATES) {
+        let chars = burst.reduce((sum, item) => sum + item.imageDataUrl.length, 0);
+        while (burst.length > MAX_RETAINED_OVERLAY_CANDIDATES && chars > 1024 * 1024)
+          chars -= burst.shift()!.imageDataUrl.length;
+      }
+    };
     let decodeStartedAt = 0;
     let extraDecodes = 0;
     const takeNextPendingFrame = (): CameraMediaFrame | null => {
       // A tracked result often arrives a detector cycle after its JPEG. Retain
       // short bursts in capture order only while the decoder has spare time.
       const tick = now ? now() : Date.now();
+      if (burst.length > MAX_RETAINED_OVERLAY_CANDIDATES)
+        burst.splice(0, burst.length - MAX_RETAINED_OVERLAY_CANDIDATES);
       if (
         burst.length &&
         !pendingTrackedFrame &&
@@ -1587,8 +1602,7 @@ export function useScopedCameraMedia({
           pendingFrame.width === incomingFrame.width &&
           pendingFrame.height === incomingFrame.height
         ) {
-          burst.push(pendingFrame);
-          if (burst.length > MAX_RETAINED_OVERLAY_CANDIDATES) burst.shift();
+          rememberBurst(pendingFrame);
         } else burst.length = 0;
         releaseMediaImage(decoded);
         pendingFrame = incomingFrame;

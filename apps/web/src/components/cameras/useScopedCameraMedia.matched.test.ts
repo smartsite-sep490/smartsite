@@ -2629,7 +2629,7 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     h.hook.unmount();
   });
 
-  it('pairs a middle JPEG when person analysis arrives after a short decode burst', async () => {
+  async function establishPerson() {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     const person = (seq: string, ms: number) =>
       h.callbacks.onOverlayV2?.({
@@ -2650,6 +2650,40 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS));
     });
     act(() => person('1', BASE_MS));
+    return { h, person };
+  }
+  it.each([false, true])(
+    'bounds the seven-frame JPEG burst while pairing the second frame (oversized: %s)',
+    async (oversized) => {
+      const { h, person } = await establishPerson();
+      const imageDataUrl = 'data:image/jpeg;base64,defer-decode-person';
+      act(() => {
+        h.advanceClock(940);
+        h.callbacks.onFrame?.(makeMediaFrame('2', BASE_MS + 103, { imageDataUrl }));
+        for (let i = 3; i <= 8; i++)
+          h.callbacks.onFrame?.(
+            makeMediaFrame(
+              String(i),
+              BASE_MS + 163 + 69 * (i - 3),
+              oversized && i === 3
+                ? { imageDataUrl: 'data:image/jpeg;base64,' + 'a'.repeat(1024 * 1024) }
+                : {},
+            ),
+          );
+        h.advanceClock(18);
+        person('3', BASE_MS + 163);
+      });
+      await act(async () => deferredDecodes.get(imageDataUrl)?.());
+      if (oversized)
+        expect(h.hook.result.current.trackedPresentation?.frame.sequenceNumber).not.toBe('3');
+      else expect(h.hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('3');
+      expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-4')).toBe(oversized);
+      expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-8')).toBe(true);
+      h.hook.unmount();
+    },
+  );
+  it('pairs a middle JPEG when person analysis arrives after a short decode burst', async () => {
+    const { h, person } = await establishPerson();
     const imageDataUrl = 'data:image/jpeg;base64,defer-decode-person';
     act(() => {
       h.advanceClock(400);
