@@ -1600,6 +1600,7 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     transit: number,
     events: [number, number, number | 'person' | 'empty' | 'preview'][],
     expected: number[],
+    finalSequence = 34,
   ) {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     const start = BASE_MS - transit;
@@ -1647,10 +1648,33 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
         painted.add(next);
       }
     }
-    expect(visible).toBe(34);
+    expect(visible).toBe(finalSequence);
     expect([...painted]).toEqual(expected);
     h.hook.unmount();
   }
+  it.each([
+    [false, 970, 610],
+    [false, 930, 900],
+    [true, 730, 300],
+  ] as const)(
+    'waits for the next person after empty=%s, interval=%i, capture gap=%i',
+    async (empty, interval, gap) => {
+      const events: [number, number, number | 'person' | 'empty' | 'preview'][] = [];
+      for (let at = 0; at <= 1800 + interval + 180; at += 60) events.push([at, 1 + at / 60, at]);
+      for (let at = 0; at <= 1800; at += 600)
+        events.push([at === 0 ? 5 : at + 180, 1 + at / 60, empty ? 'empty' : 'person']);
+      events.push([240, 4, 'preview']);
+      if (empty) events.push([2200, 35, 'preview']);
+      const next = 31 + Math.round(gap / 60);
+      events.push([1980 + interval, next, 'person']);
+      await assertStartupPairs(
+        400,
+        events.sort((a, b) => a[0] - b[0]),
+        empty ? [next] : [1, 11, 21, 31, next],
+        next,
+      );
+    },
+  );
   it.each([1100, 1350])(
     'keeps the first person after an empty live analysis across burst delivery (%i ms transit)',
     async (transit) => {

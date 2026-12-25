@@ -1288,13 +1288,16 @@ export function useScopedCameraMedia({
           // fresh video. Leave room for rendering before the 2 s capture TTL.
           const freshVideo = ageMs <= MAX_EXACT_LIVE_BUFFER_MS;
           const recentPerson = currentTime < personBufferUntil;
+          // Leave one jitter interval after the normal playout budget. At
+          // one second without analysis hand control back to moving raw video.
           const holdForLatePair =
             recentPerson &&
             freshVideo &&
             (playoutDelayMs > 0 ||
               (lastAnalysisAt !== undefined &&
                 currentTime - lastAnalysisAt > EMPTY_SCENE_DELAY_MS &&
-                currentTime - lastAnalysisAt <= MAX_PLAYOUT_DELAY_MS));
+                currentTime - lastAnalysisAt <
+                  MAX_PLAYOUT_DELAY_MS + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS));
           const slowAnalysis =
             lastAnalysisAt !== undefined && currentTime - lastAnalysisAt > MAX_PLAYOUT_DELAY_MS;
           const personDelay = freshVideo
@@ -1307,7 +1310,7 @@ export function useScopedCameraMedia({
           const emptyDelay =
             freshVideo &&
             lastAnalysisAt !== undefined &&
-            currentTime - lastAnalysisAt > MAX_TRACKED_PERSON_BUFFER_MS / 2
+            currentTime - lastAnalysisAt > EMPTY_SCENE_DELAY_MS
               ? MAX_TRACKED_PERSON_BUFFER_MS / 2
               : EMPTY_SCENE_DELAY_MS;
           const delayMs = holdForLatePair
@@ -1713,6 +1716,12 @@ export function useScopedCameraMedia({
       ) {
         emptyTransitionUntil = currentTime + MAX_TRACKED_PERSON_BUFFER_MS;
       }
+      // A low-cadence detector may have no preliminary packets between
+      // people. Renew the buffer on its next sample, not on every fast frame.
+      const spacedPerson =
+        personPacket &&
+        lastPersonAt !== undefined &&
+        currentTime - lastPersonAt > EMPTY_SCENE_DELAY_MS;
       const sparsePerson =
         personPacket &&
         ageMs > MAX_EXACT_LIVE_BUFFER_MS &&
@@ -1725,7 +1734,8 @@ export function useScopedCameraMedia({
         livePlayback &&
         incomingOverlay.sessionId === committedSessionId &&
         incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
-        (currentTime < emptyTransitionUntil ||
+        (spacedPerson ||
+          currentTime < emptyTransitionUntil ||
           latePerson ||
           sparsePerson ||
           retainedOverlayCandidates.some((o) => o.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW'))
