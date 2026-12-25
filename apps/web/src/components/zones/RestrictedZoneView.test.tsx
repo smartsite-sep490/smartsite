@@ -5,6 +5,13 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { RestrictedZoneView } from './RestrictedZoneView';
+import { AuthContext } from '../../features/auth/auth-session';
+import type { WebSession } from '../../features/auth/web-session';
+import {
+  MONITOR_CAMERA_HANDOFF_TTL_MS,
+  readMonitorCameraHandoff,
+  recordMonitorCameraHandoff,
+} from '../cameras/monitor-camera-handoff';
 import { SmartSiteManagementClient, ApiError } from '@smartsite/api-client';
 import type { LoginResponse, SiteResponse, Page } from '@smartsite/api-client';
 import {
@@ -480,6 +487,294 @@ describe('RestrictedZoneView Backend Polygon Persistence & Scope Integration', (
     await screen.findByTestId('zone-production-camera');
     resolveSites({ items: [], total: 0 });
     await waitFor(() => expect(screen.queryByTestId('zone-production-camera')).toBeNull());
+  });
+
+  const makeManagedAuth = (epoch = 1) => {
+    const manager = {
+      adapter: () => undefined,
+      getSnapshot: () => ({
+        token: mockAdminLogin.accessToken,
+        epoch,
+        expired: false,
+        logoutUnconfirmed: false,
+        passwordChanged: false,
+        response: mockAdminLogin,
+      }),
+    } as unknown as WebSession;
+    return {
+      manager,
+      authValue: {
+        manager,
+        epoch,
+        accessToken: mockAdminLogin.accessToken,
+        setAccessToken: () => undefined,
+        isSessionExpired: false,
+        triggerSessionExpired: () => undefined,
+        dismissSessionExpired: () => undefined,
+      },
+    };
+  };
+
+  it('opens an active linked camera and starts listRegions immediately from fresh same-session handoff while both listSites and listCameras are pending', async () => {
+    const { manager, authValue } = makeManagedAuth();
+    recordMonitorCameraHandoff({
+      queryClient,
+      apiUrl: 'http://localhost:3000',
+      manager,
+      epoch: 1,
+      accessToken: mockAdminLogin.accessToken,
+      user: mockAdminLogin.user,
+      siteId: 'site-alpha',
+      cameras: mockCamerasPage.items,
+    });
+
+    let resolveSites!: (value: Page<SiteResponse>) => void;
+    let resolveCameras!: (value: Page<CameraResponse>) => void;
+    listSitesSpy.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSites = resolve;
+        }),
+    );
+    listCamerasSpy.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCameras = resolve;
+        }),
+    );
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={authValue}>
+          <RestrictedZoneView
+            authenticatedSession={mockAdminLogin}
+            linkedSiteId="site-alpha"
+            linkedCameraId="cam-1"
+          />
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    const cameraEl = await screen.findByTestId('zone-production-camera');
+    expect(cameraEl.getAttribute('data-site')).toBe('site-alpha');
+    expect(cameraEl.getAttribute('data-camera')).toBe('cam-1');
+    await waitFor(() => expect(listRegionsSpy).toHaveBeenCalledTimes(1));
+
+    resolveCameras(mockCamerasPage);
+    resolveSites(mockSitesPage);
+    await waitFor(() =>
+      expect(screen.getByTestId('zone-production-camera').getAttribute('data-camera')).toBe(
+        'cam-1',
+      ),
+    );
+    expect(screen.getByTestId('zone-production-camera')).toBe(cameraEl);
+  });
+
+  it('revokes an early handoff camera immediately when listCameras returns 403 or INACTIVE, or when listSites rejects 403 or omits the site', async () => {
+    const { manager, authValue } = makeManagedAuth();
+    const seed = () =>
+      recordMonitorCameraHandoff({
+        queryClient,
+        apiUrl: 'http://localhost:3000',
+        manager,
+        epoch: 1,
+        accessToken: mockAdminLogin.accessToken,
+        user: mockAdminLogin.user,
+        siteId: 'site-alpha',
+        cameras: mockCamerasPage.items,
+      });
+
+    // 1) listCameras rejects 403
+    seed();
+    let rejectCameras!: (reason: unknown) => void;
+    listSitesSpy.mockImplementation(() => new Promise(() => {}));
+    listCamerasSpy.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectCameras = reject;
+        }),
+    );
+    const v1 = render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={authValue}>
+          <RestrictedZoneView
+            authenticatedSession={mockAdminLogin}
+            linkedSiteId="site-alpha"
+            linkedCameraId="cam-1"
+          />
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId('zone-production-camera');
+    rejectCameras(new ApiError('http', 'Forbidden', 403));
+    await waitFor(() => expect(screen.queryByTestId('zone-production-camera')).toBeNull());
+    expect(
+      readMonitorCameraHandoff({
+        queryClient,
+        apiUrl: 'http://localhost:3000',
+        manager,
+        epoch: 1,
+        accessToken: mockAdminLogin.accessToken,
+        user: mockAdminLogin.user,
+        siteId: 'site-alpha',
+        cameraId: 'cam-1',
+      }),
+    ).toBeUndefined();
+    v1.unmount();
+    queryClient.clear();
+
+    // 2) listCameras returns INACTIVE
+    seed();
+    let resolveCameras!: (value: Page<CameraResponse>) => void;
+    listCamerasSpy.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCameras = resolve;
+        }),
+    );
+    const v2 = render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={authValue}>
+          <RestrictedZoneView
+            authenticatedSession={mockAdminLogin}
+            linkedSiteId="site-alpha"
+            linkedCameraId="cam-1"
+          />
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId('zone-production-camera');
+    resolveCameras({
+      items: [{ ...mockCamerasPage.items[0]!, status: 'INACTIVE' }],
+      total: 1,
+    });
+    await waitFor(() => expect(screen.queryByTestId('zone-production-camera')).toBeNull());
+    v2.unmount();
+    queryClient.clear();
+
+    // 3) listSites rejects 403
+    seed();
+    let rejectSites!: (reason: unknown) => void;
+    listSitesSpy.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSites = reject;
+        }),
+    );
+    listCamerasSpy.mockImplementation(() => new Promise(() => {}));
+    const v3 = render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={authValue}>
+          <RestrictedZoneView
+            authenticatedSession={mockAdminLogin}
+            linkedSiteId="site-alpha"
+            linkedCameraId="cam-1"
+          />
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId('zone-production-camera');
+    rejectSites(new ApiError('http', 'Forbidden', 403));
+    await waitFor(() => expect(screen.queryByTestId('zone-production-camera')).toBeNull());
+    expect(
+      readMonitorCameraHandoff({
+        queryClient,
+        apiUrl: 'http://localhost:3000',
+        manager,
+        epoch: 1,
+        accessToken: mockAdminLogin.accessToken,
+        user: mockAdminLogin.user,
+        siteId: 'site-alpha',
+        cameraId: 'cam-1',
+      }),
+    ).toBeUndefined();
+    v3.unmount();
+    queryClient.clear();
+
+    // 4) listSites omits site
+    seed();
+    let resolveSites!: (value: Page<SiteResponse>) => void;
+    listSitesSpy.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSites = resolve;
+        }),
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={authValue}>
+          <RestrictedZoneView
+            authenticatedSession={mockAdminLogin}
+            linkedSiteId="site-alpha"
+            linkedCameraId="cam-1"
+          />
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId('zone-production-camera');
+    resolveSites({ items: [], total: 0 });
+    await waitFor(() => expect(screen.queryByTestId('zone-production-camera')).toBeNull());
+  });
+
+  it('ignores handoff from a different epoch or expired TTL while listCameras is pending', async () => {
+    const { manager } = makeManagedAuth(1);
+    const { authValue: nextEpochAuth } = makeManagedAuth(2);
+    listSitesSpy.mockImplementation(() => new Promise(() => {}));
+    listCamerasSpy.mockImplementation(() => new Promise(() => {}));
+
+    recordMonitorCameraHandoff({
+      queryClient,
+      apiUrl: 'http://localhost:3000',
+      manager,
+      epoch: 1,
+      accessToken: mockAdminLogin.accessToken,
+      user: mockAdminLogin.user,
+      siteId: 'site-alpha',
+      cameras: mockCamerasPage.items,
+    });
+    const v1 = render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={nextEpochAuth}>
+          <RestrictedZoneView
+            authenticatedSession={mockAdminLogin}
+            linkedSiteId="site-alpha"
+            linkedCameraId="cam-1"
+          />
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(listCamerasSpy).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('zone-production-camera')).toBeNull();
+    expect(listRegionsSpy).not.toHaveBeenCalled();
+    v1.unmount();
+    queryClient.clear();
+
+    const { manager: expiredMgr, authValue: expiredAuth } = makeManagedAuth(1);
+    recordMonitorCameraHandoff({
+      queryClient,
+      apiUrl: 'http://localhost:3000',
+      manager: expiredMgr,
+      epoch: 1,
+      accessToken: mockAdminLogin.accessToken,
+      user: mockAdminLogin.user,
+      siteId: 'site-alpha',
+      cameras: mockCamerasPage.items,
+      now: Date.now() - MONITOR_CAMERA_HANDOFF_TTL_MS - 1_000,
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={expiredAuth}>
+          <RestrictedZoneView
+            authenticatedSession={mockAdminLogin}
+            linkedSiteId="site-alpha"
+            linkedCameraId="cam-1"
+          />
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(listCamerasSpy).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('zone-production-camera')).toBeNull();
+    expect(listRegionsSpy).not.toHaveBeenCalled();
   });
   it('opens the real camera workspace without deep-link parameters for an application session', async () => {
     render(

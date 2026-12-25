@@ -1,7 +1,7 @@
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { loadAllPages } from '../workforce/load-all-pages';
 import { FocusedCameraMedia } from '../ppe/FocusedCameraMedia';
-import { useManagementClient } from '../../features/auth/auth-session';
+import { useAuth, useManagementClient } from '../../features/auth/auth-session';
 import { authErrorMessage } from '../../features/auth/auth-errors';
 import { localizedError, localizeMessage, userErrorMessage } from '../../i18n/messages';
 import { translate as tr } from '../../i18n';
@@ -23,6 +23,11 @@ import {
 import { ZoneMonitorEmptyState } from './ZoneMonitorEmptyState';
 import { Link, useInRouterContext, useSearchParams } from 'react-router-dom';
 import { buildCameraSelectionSearch } from '../cameras/camera-navigation';
+import {
+  clearMonitorCameraHandoff,
+  readMonitorCameraHandoff,
+  recordMonitorCameraHandoff,
+} from '../cameras/monitor-camera-handoff';
 import { hasMonitorRoleAccess, useMonitorSessionIdentity } from '../cameras/monitor-session-scope';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, type LoginResponse } from '@smartsite/api-client';
@@ -155,6 +160,7 @@ function RestrictedZoneViewInner({
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
 
   const client = useManagementClient(apiUrl);
+  const { manager, epoch } = useAuth();
   const queryClient = useQueryClient();
   const activeSession = useRef<{ token: string; userId: string } | null>(null);
   const lifecycleGeneration = useRef(0);
@@ -538,20 +544,84 @@ function RestrictedZoneViewInner({
     enabled: !!canRead && apiToken.trim().length > 0 && catalogSiteId.length > 0,
   });
 
+  const handoffCamera =
+    linkedMonitoring &&
+    session &&
+    canRead &&
+    !isResettingSession &&
+    isAssignedLinkedSite &&
+    !sites.isError &&
+    (sites.isPending || Boolean(apiSelectedSiteId)) &&
+    cameras.isPending &&
+    !cameras.isError
+      ? readMonitorCameraHandoff({
+          queryClient,
+          apiUrl,
+          manager,
+          epoch,
+          accessToken: apiToken,
+          user: session.user,
+          siteId: requestedSiteId,
+          cameraId: linkedCameraId!,
+        })
+      : undefined;
+
+  useEffect(() => {
+    if (!linkedMonitoring || !session) return;
+    const siteErrStatus = sites.error instanceof ApiError ? sites.error.status : undefined;
+    const camErrStatus = cameras.error instanceof ApiError ? cameras.error.status : undefined;
+    if (
+      siteErrStatus === 401 ||
+      siteErrStatus === 403 ||
+      camErrStatus === 401 ||
+      camErrStatus === 403
+    ) {
+      clearMonitorCameraHandoff(queryClient);
+      return;
+    }
+    if (catalogSiteId && cameras.isSuccess && cameras.data) {
+      recordMonitorCameraHandoff({
+        queryClient,
+        apiUrl,
+        manager,
+        epoch,
+        accessToken: apiToken,
+        user: session.user,
+        siteId: catalogSiteId,
+        cameras: cameras.data.items,
+      });
+    }
+  }, [
+    linkedMonitoring,
+    session,
+    queryClient,
+    apiUrl,
+    manager,
+    epoch,
+    apiToken,
+    catalogSiteId,
+    sites.error,
+    cameras.isSuccess,
+    cameras.error,
+    cameras.data,
+  ]);
+
   // listCameras already enforces UserAuthGuard, SiteConfigurationGuard, and site
-  // existence on the backend. Once it returns the exact active non-gate linked camera,
+  // existence on the backend. Once it returns the exact active non-gate linked camera
+  // (or a fresh same-session handoff exists while validation requests are in flight),
   // mount live media and region lookups without waiting for GET /sites.
   const verifiedEarlySiteId =
     !apiSelectedSiteId &&
     sites.isPending &&
     isAssignedLinkedSite &&
-    cameras.isSuccess &&
-    cameras.data.items.some(
-      (camera) =>
-        camera.siteId === requestedSiteId &&
-        camera.id === linkedCameraId &&
-        camera.status === 'ACTIVE',
-    )
+    (Boolean(handoffCamera) ||
+      (cameras.isSuccess &&
+        cameras.data.items.some(
+          (camera) =>
+            camera.siteId === requestedSiteId &&
+            camera.id === linkedCameraId &&
+            camera.status === 'ACTIVE',
+        )))
       ? requestedSiteId
       : '';
   const selectedSiteId = apiSelectedSiteId || verifiedEarlySiteId;
@@ -568,11 +638,15 @@ function RestrictedZoneViewInner({
   const gateCameraCount = selectedSiteId && cameras.isSuccess ? cameras.data.gateCount : 0;
   const selectedCameraId = scopedCameras.some((cam) => cam.id === requestedCameraId)
     ? requestedCameraId
-    : linkedMonitoring && requestedCameraId === linkedCameraId
-      ? ''
-      : (scopedCameras[0]?.id ?? '');
+    : handoffCamera && requestedCameraId === handoffCamera.id
+      ? handoffCamera.id
+      : linkedMonitoring && requestedCameraId === linkedCameraId
+        ? ''
+        : (scopedCameras[0]?.id ?? '');
 
-  const selectedCamera = cameras.data?.items.find((c) => c.id === selectedCameraId);
+  const selectedCamera =
+    cameras.data?.items.find((c) => c.id === selectedCameraId) ??
+    (handoffCamera && selectedCameraId === handoffCamera.id ? handoffCamera : undefined);
 
   const stageEmptyState = resolveZoneMonitorStageState({
     sitesPending: sites.isPending,
@@ -1290,7 +1364,11 @@ function RestrictedZoneViewInner({
                 <label className={selectLabelClass}>
                   <span className="shrink-0">{tr('common.camera')}</span>
                   <SmartNativeSelect
-                    value={selectedCameraId}
+                    value={
+                      scopedCameras.some((cam) => cam.id === selectedCameraId)
+                        ? selectedCameraId
+                        : ''
+                    }
                     onChange={(e) => {
                       const nextCamId = e.target.value;
                       activeScopeRef.current = {

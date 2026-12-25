@@ -6,7 +6,15 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LoginResponse } from '@smartsite/api-client';
 import { ApiError } from '@smartsite/api-client';
+import type { CameraResponse } from '@smartsite/contracts/management';
 import i18n, { LANGUAGE_STORAGE_KEY } from '../../i18n';
+import { AuthContext } from '../../features/auth/auth-session';
+import type { WebSession } from '../../features/auth/web-session';
+import {
+  MONITOR_CAMERA_HANDOFF_TTL_MS,
+  readMonitorCameraHandoff,
+  recordMonitorCameraHandoff,
+} from '../cameras/monitor-camera-handoff';
 import { PpeMonitorWorkspace } from './PpeMonitorWorkspace';
 
 const state = vi.hoisted(() => ({ sites: vi.fn(), cameras: vi.fn() }));
@@ -868,5 +876,291 @@ it('unmounts early linked camera immediately when listSites rejects 403 or omits
   await screen.findByTestId('focus');
   resolveSites({ items: [], total: 0 });
   expect(await screen.findByText('The linked site is unavailable.')).toBeTruthy();
+  expect(screen.queryByTestId('focus')).toBeNull();
+});
+
+const handoffCameraFixture: CameraResponse = { ...camera, status: 'ACTIVE' };
+
+const makeManagedAuth = (
+  authSession: Pick<LoginResponse, 'accessToken' | 'user'>,
+  epoch = 1,
+  snapshotEpoch = epoch,
+) => {
+  const manager = {
+    getSnapshot: () => ({
+      token: authSession.accessToken,
+      epoch: snapshotEpoch,
+      expired: false,
+      logoutUnconfirmed: false,
+      passwordChanged: false,
+      response: {
+        accessToken: authSession.accessToken,
+        tokenType: 'Bearer',
+        accessTokenExpiresAt: '2026-12-26T00:00:00.000Z',
+        refreshTokenExpiresAt: '2026-12-27T00:00:00.000Z',
+        user: authSession.user,
+      },
+    }),
+  } as unknown as WebSession;
+  return {
+    manager,
+    authValue: {
+      manager,
+      epoch,
+      accessToken: authSession.accessToken,
+      setAccessToken: () => undefined,
+      isSessionExpired: false,
+      triggerSessionExpired: () => undefined,
+      dismissSessionExpired: () => undefined,
+    },
+  };
+};
+
+it('opens an active linked camera immediately from fresh same-session handoff while both listSites and listPreviewCameras are pending, without remounting on settle', async () => {
+  entry = `/ppe?siteId=${site}&cameraId=${camera.id}`;
+  const authSession = session();
+  const { manager, authValue } = makeManagedAuth(authSession);
+  recordMonitorCameraHandoff({
+    queryClient: query,
+    apiUrl: 'https://backend.example',
+    manager,
+    epoch: 1,
+    accessToken: authSession.accessToken,
+    user: authSession.user,
+    siteId: site,
+    cameras: [handoffCameraFixture],
+  });
+
+  let resolveSites!: (value: {
+    items: { id: string; name: string; code: string }[];
+    total: number;
+  }) => void;
+  let resolveCameras!: (value: { items: CameraResponse[]; total: number }) => void;
+  state.sites.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveSites = resolve;
+      }),
+  );
+  state.cameras.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveCameras = resolve;
+      }),
+  );
+
+  render(
+    <AuthContext.Provider value={authValue}>
+      <PpeMonitorWorkspace apiUrl="https://backend.example" session={authSession} aiPaused />
+    </AuthContext.Provider>,
+    { wrapper },
+  );
+
+  const focused = await screen.findByTestId('focus');
+  expect(focused.textContent).toContain(camera.id);
+  expect(state.sites).toHaveBeenCalledTimes(1);
+  expect(state.cameras).toHaveBeenCalledTimes(1);
+
+  resolveCameras({ items: [handoffCameraFixture], total: 1 });
+  resolveSites({ items: [{ id: site, name: 'Site A', code: 'A' }], total: 1 });
+  await waitFor(() =>
+    expect((screen.getByRole('combobox', { name: 'Site' }) as HTMLSelectElement).value).toBe(site),
+  );
+  expect(screen.getByTestId('focus')).toBe(focused);
+});
+
+it('revokes an early handoff camera immediately when listPreviewCameras returns 403 or INACTIVE, or when listSites rejects 403 or omits the site', async () => {
+  entry = `/ppe?siteId=${site}&cameraId=${camera.id}`;
+  const authSession = session();
+  const { manager, authValue } = makeManagedAuth(authSession);
+
+  const seed = () =>
+    recordMonitorCameraHandoff({
+      queryClient: query,
+      apiUrl: 'https://backend.example',
+      manager,
+      epoch: 1,
+      accessToken: authSession.accessToken,
+      user: authSession.user,
+      siteId: site,
+      cameras: [handoffCameraFixture],
+    });
+
+  // 1) listPreviewCameras rejects 403
+  seed();
+  let rejectCameras!: (reason: unknown) => void;
+  state.sites.mockImplementation(() => new Promise(() => {}));
+  state.cameras.mockImplementation(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectCameras = reject;
+      }),
+  );
+  const v1 = render(
+    <AuthContext.Provider value={authValue}>
+      <PpeMonitorWorkspace apiUrl="https://backend.example" session={authSession} aiPaused />
+    </AuthContext.Provider>,
+    { wrapper },
+  );
+  await screen.findByTestId('focus');
+  rejectCameras(new ApiError('http', 'Forbidden', 403));
+  expect((await screen.findByTestId('monitor-camera-auth-error')).getAttribute('role')).toBe(
+    'alert',
+  );
+  expect(screen.queryByTestId('focus')).toBeNull();
+  expect(
+    readMonitorCameraHandoff({
+      queryClient: query,
+      apiUrl: 'https://backend.example',
+      manager,
+      epoch: 1,
+      accessToken: authSession.accessToken,
+      user: authSession.user,
+      siteId: site,
+      cameraId: camera.id,
+    }),
+  ).toBeUndefined();
+  v1.unmount();
+  query.clear();
+
+  // 2) listPreviewCameras returns INACTIVE
+  seed();
+  let resolveCameras!: (value: { items: CameraResponse[]; total: number }) => void;
+  state.cameras.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveCameras = resolve;
+      }),
+  );
+  const v2 = render(
+    <AuthContext.Provider value={authValue}>
+      <PpeMonitorWorkspace apiUrl="https://backend.example" session={authSession} aiPaused />
+    </AuthContext.Provider>,
+    { wrapper },
+  );
+  await screen.findByTestId('focus');
+  resolveCameras({ items: [{ ...handoffCameraFixture, status: 'INACTIVE' }], total: 1 });
+  await waitFor(() => expect(screen.queryByTestId('focus')).toBeNull());
+  v2.unmount();
+  query.clear();
+
+  // 3) listSites rejects 403
+  seed();
+  let rejectSites!: (reason: unknown) => void;
+  state.sites.mockImplementation(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectSites = reject;
+      }),
+  );
+  state.cameras.mockImplementation(() => new Promise(() => {}));
+  const v3 = render(
+    <AuthContext.Provider value={authValue}>
+      <PpeMonitorWorkspace apiUrl="https://backend.example" session={authSession} aiPaused />
+    </AuthContext.Provider>,
+    { wrapper },
+  );
+  await screen.findByTestId('focus');
+  rejectSites(new ApiError('http', 'Forbidden', 403));
+  expect((await screen.findByTestId('monitor-site-auth-error')).getAttribute('role')).toBe(
+    'alert',
+  );
+  expect(screen.queryByTestId('focus')).toBeNull();
+  expect(
+    readMonitorCameraHandoff({
+      queryClient: query,
+      apiUrl: 'https://backend.example',
+      manager,
+      epoch: 1,
+      accessToken: authSession.accessToken,
+      user: authSession.user,
+      siteId: site,
+      cameraId: camera.id,
+    }),
+  ).toBeUndefined();
+  v3.unmount();
+  query.clear();
+
+  // 4) listSites omits linked site
+  seed();
+  let resolveSites!: (value: { items: []; total: number }) => void;
+  state.sites.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveSites = resolve;
+      }),
+  );
+  render(
+    <AuthContext.Provider value={authValue}>
+      <PpeMonitorWorkspace apiUrl="https://backend.example" session={authSession} aiPaused />
+    </AuthContext.Provider>,
+    { wrapper },
+  );
+  await screen.findByTestId('focus');
+  resolveSites({ items: [], total: 0 });
+  expect(await screen.findByText('The linked site is unavailable.')).toBeTruthy();
+  expect(screen.queryByTestId('focus')).toBeNull();
+});
+
+it('ignores handoff from a different epoch, expired TTL, or unmanaged session while listPreviewCameras is pending', async () => {
+  entry = `/ppe?siteId=${site}&cameraId=${camera.id}`;
+  const authSession = session();
+  const { manager } = makeManagedAuth(authSession, 1);
+  const { authValue: nextEpochAuth } = makeManagedAuth(authSession, 2);
+
+  state.sites.mockImplementation(() => new Promise(() => {}));
+  state.cameras.mockImplementation(() => new Promise(() => {}));
+
+  // Unmanaged session
+  recordMonitorCameraHandoff({
+    queryClient: query,
+    apiUrl: 'https://backend.example',
+    manager,
+    epoch: 1,
+    accessToken: authSession.accessToken,
+    user: authSession.user,
+    siteId: site,
+    cameras: [handoffCameraFixture],
+  });
+  const v1 = render(
+    <PpeMonitorWorkspace apiUrl="https://backend.example" session={authSession} aiPaused />,
+    { wrapper },
+  );
+  await waitFor(() => expect(state.cameras).toHaveBeenCalledTimes(1));
+  expect(screen.queryByTestId('focus')).toBeNull();
+  v1.unmount();
+
+  // Different epoch
+  const v2 = render(
+    <AuthContext.Provider value={nextEpochAuth}>
+      <PpeMonitorWorkspace apiUrl="https://backend.example" session={authSession} aiPaused />
+    </AuthContext.Provider>,
+    { wrapper },
+  );
+  await waitFor(() => expect(state.cameras).toHaveBeenCalledTimes(2));
+  expect(screen.queryByTestId('focus')).toBeNull();
+  v2.unmount();
+  query.clear();
+
+  // Expired TTL
+  const { manager: expiredMgr, authValue: expiredAuth } = makeManagedAuth(authSession, 1);
+  recordMonitorCameraHandoff({
+    queryClient: query,
+    apiUrl: 'https://backend.example',
+    manager: expiredMgr,
+    epoch: 1,
+    accessToken: authSession.accessToken,
+    user: authSession.user,
+    siteId: site,
+    cameras: [handoffCameraFixture],
+    now: Date.now() - MONITOR_CAMERA_HANDOFF_TTL_MS - 1_000,
+  });
+  render(
+    <AuthContext.Provider value={expiredAuth}>
+      <PpeMonitorWorkspace apiUrl="https://backend.example" session={authSession} aiPaused />
+    </AuthContext.Provider>,
+    { wrapper },
+  );
+  await waitFor(() => expect(state.cameras).toHaveBeenCalledTimes(3));
   expect(screen.queryByTestId('focus')).toBeNull();
 });
