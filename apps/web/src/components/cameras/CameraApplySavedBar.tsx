@@ -1,9 +1,11 @@
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   cameraSourceClient,
   type BrowserCameraUplinkClient,
   type CameraSourceClient,
+  type SmartSiteManagementClient,
 } from '@smartsite/api-client';
 import type { CameraApplicationStatus } from '@smartsite/contracts/camera-application-status';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
@@ -132,6 +134,8 @@ export interface CameraApplySavedBarProps {
   statusContext?: CameraApplicationStatusContext;
   onUnauthorized: () => void;
   client?: CameraSourceClient;
+  policyClient?: Pick<SmartSiteManagementClient, 'readSavedPpePolicy'> &
+    Partial<Pick<SmartSiteManagementClient, 'readSavedPpePolicyV21'>>;
   browserUplinkClient?: BrowserCameraUplinkClient;
   controller?: CameraSourceResumeController;
   alwaysShowWhenSupported?: boolean;
@@ -226,6 +230,10 @@ function CameraApplyBarShell({
 }
 
 function CameraApplySavedBarView({
+  policyClient,
+  setupKey,
+  token,
+  siteId,
   camera,
   canWrite,
   statusContext,
@@ -295,6 +303,50 @@ function CameraApplySavedBarView({
     resumeHostId,
     clickSeq,
   ]);
+
+  // A webcam upload is not evidence that a worker has a usable policy.
+  const canGuideBrowser = Boolean(
+    policyClient &&
+    canWrite &&
+    !revoked &&
+    !hostAccessDenied &&
+    !browserUplinkAccessDenied &&
+    isBrowserMode &&
+    isBrowserStreamActive &&
+    !isBrowserStopping &&
+    !isCameraInactive &&
+    statusContext?.enabled &&
+    camera.siteId === siteId &&
+    rawAppStatus?.desiredRevision === camera.configurationVersion &&
+    (needsSetup || appStatus.effectiveReasonCode === 'NO_WORKER_GENERATION'),
+  );
+  const needsBrowserReference = canGuideBrowser && rawAppStatus?.viewValidity === 'UNAVAILABLE';
+  const checkPolicy = canGuideBrowser && !needsViewRecovery && !needsBrowserReference;
+  const policy = useQuery({
+    queryKey: [
+      ...setupKey,
+      'ppe-policy',
+      siteId,
+      camera.id,
+      'browser-start',
+      camera.configurationVersion,
+    ],
+    enabled: checkPolicy,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      if (!policyClient) throw new Error('Policy reader unavailable');
+      const args = [token, siteId, camera.id, null, { signal }] as const;
+      const expanded = await policyClient.readSavedPpePolicyV21?.(...args);
+      if (expanded && expanded.policy !== null) return false;
+      const saved = await policyClient.readSavedPpePolicy(...args);
+      return (
+        saved.cameraId === camera.id &&
+        saved.configurationVersion === camera.configurationVersion &&
+        saved.policy === null
+      );
+    },
+  });
+  const needsBrowserPolicy = checkPolicy && policy.isSuccess && policy.data === true;
 
   if (!canWrite || revoked || hostAccessDenied || browserUplinkAccessDenied) {
     return null;
@@ -373,12 +425,18 @@ function CameraApplySavedBarView({
     if (!alwaysShowWhenSupported && isAppliedCurrent && !isBrowserStopping) {
       return null;
     }
-    if (suppressNavDuplicates && (needsViewRecovery || needsSetup) && !isBrowserStopping) {
+    if (
+      !needsBrowserPolicy &&
+      !needsBrowserReference &&
+      suppressNavDuplicates &&
+      (needsViewRecovery || needsSetup) &&
+      !isBrowserStopping
+    ) {
       return null;
     }
 
     const browserTone: ApplyBarTone =
-      needsSetup || isCameraInactive || needsViewRecovery
+      needsBrowserPolicy || needsSetup || isCameraInactive || needsViewRecovery
         ? 'warning'
         : isRejected && isBrowserStreamActive && !isBrowserStopping
           ? 'error'
@@ -386,7 +444,11 @@ function CameraApplySavedBarView({
             ? 'confirmed'
             : 'default';
 
-    const browserActions = needsSetup ? (
+    const browserActions = needsBrowserReference ? (
+      openRegionsButton
+    ) : needsBrowserPolicy ? (
+      openPpeButton
+    ) : needsSetup ? (
       <>
         {openSourceButton}
         {openRegionsButton}
@@ -424,7 +486,19 @@ function CameraApplySavedBarView({
       openSourceButton
     );
 
-    const browserBody = needsSetup ? (
+    const browserBody = needsBrowserReference ? (
+      <p role="status" className="mt-1 text-xs text-amber-900">
+        {t('cameraSource.browserReferenceNeeded')}
+      </p>
+    ) : needsBrowserPolicy ? (
+      <p
+        role="status"
+        data-testid="camera-browser-policy-needed"
+        className="mt-1 text-xs text-amber-900"
+      >
+        {t('cameraSource.browserPolicyNeeded')}
+      </p>
+    ) : needsSetup ? (
       <p
         role="status"
         data-testid="camera-setup-incomplete-guidance"
@@ -503,9 +577,11 @@ function CameraApplySavedBarView({
       </>
     ) : (
       <>
-        <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
-          {t('cameraSource.browserAutoApplyNote')}
-        </p>
+        {!checkingBrowserAck && (
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
+            {t('cameraSource.browserAutoApplyNote')}
+          </p>
+        )}
         {checkingBrowserAck && (
           <p
             role="status"
@@ -524,7 +600,7 @@ function CameraApplySavedBarView({
         tone={browserTone}
         docked={docked}
         configurationVersion={camera.configurationVersion}
-        statusBadge={statusBadge}
+        statusBadge={needsBrowserPolicy || needsBrowserReference ? null : statusBadge}
         actions={browserActions}
       >
         {browserBody}

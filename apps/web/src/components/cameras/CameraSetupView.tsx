@@ -1446,6 +1446,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
             catalogSelectedCamera.status === 'ACTIVE' &&
             canManageCameras ? (
               <CameraApplySavedBar
+                policyClient={client}
                 apiUrl={apiUrl}
                 token={session.accessToken}
                 siteId={site.id}

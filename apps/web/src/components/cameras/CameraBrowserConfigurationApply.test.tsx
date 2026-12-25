@@ -204,6 +204,14 @@ describe('Browser camera configuration apply lifecycle (no physical resume on br
       resume,
     };
     const uplink = createFakeUplinkClient();
+    const openPpe = vi.fn();
+    const readSavedPpePolicy = vi.fn(async () => ({
+      cameraId: CAM_ID,
+      regionId: null,
+      policy: null,
+      savedRevision: null,
+      configurationVersion: 7,
+    }));
     let appStatusResponse = makeApplicationStatus({
       applicationState: 'PENDING',
       reportedRevision: 6,
@@ -249,6 +257,9 @@ describe('Browser camera configuration apply lifecycle (no physical resume on br
             camera={camera}
             setupKey={['browser-apply-repro']}
             canWrite
+            policyClient={{ readSavedPpePolicy }}
+            onOpenRegions={vi.fn()}
+            onOpenPpe={openPpe}
             controller={controller}
             alwaysShowWhenSupported={alwaysShowWhenSupported}
             statusContext={{
@@ -340,7 +351,8 @@ describe('Browser camera configuration apply lifecycle (no physical resume on br
     await i18n.changeLanguage('vi');
     await waitFor(() => {
       expect(bar.textContent).toMatch(/tự áp dụng/i);
-      expect(bar.textContent).toMatch(/chưa tự chứng minh/i);
+      expect(bar.textContent).toMatch(/Đang kiểm tra trạng thái AI/i);
+      expect(bar.textContent).not.toMatch(/Đang gửi hình chưa tự chứng minh/i);
       expect(within(bar).getByTestId('camera-sticky-browser-ack-btn').textContent).toMatch(
         /Kiểm tra trạng thái cấu hình/i,
       );
@@ -384,6 +396,29 @@ describe('Browser camera configuration apply lifecycle (no physical resume on br
     expect(screen.queryByTestId('camera-sticky-apply-btn')).toBeNull();
     expect(uplink.spies.stop).not.toHaveBeenCalled();
 
+    expect(readSavedPpePolicy).not.toHaveBeenCalled();
+    appStatusResponse = makeApplicationStatus({
+      applicationState: 'UNCONFIRMED',
+      reportedRevision: null,
+      reasonCode: 'NO_WORKER_GENERATION',
+      viewValidity: 'UNAVAILABLE',
+    });
+    await user.click(screen.getByTestId('camera-sticky-browser-ack-btn'));
+    await within(bar).findByText(/capture a reference image/i);
+    expect(within(bar).getByTestId('camera-apply-open-regions').hasAttribute('disabled')).toBe(
+      false,
+    );
+    expect(readSavedPpePolicy).not.toHaveBeenCalled();
+    appStatusResponse = { ...appStatusResponse, viewValidity: 'UNCONFIRMED' };
+    await queryClient.invalidateQueries({ queryKey: ['browser-apply-repro'] });
+    await within(bar).findByText(/Initialize PPE/i);
+    expect(within(bar).queryByTestId('camera-browser-ack-status')).toBeNull();
+    await user.click(within(bar).getByTestId('camera-apply-open-ppe'));
+    expect(openPpe).toHaveBeenCalledTimes(1);
+    expect(resume).not.toHaveBeenCalled();
+    appStatusResponse = makeApplicationStatus();
+    await queryClient.invalidateQueries({ queryKey: ['browser-apply-repro'] });
+    await within(bar).findByTestId('camera-sticky-browser-ack-btn');
     // Only once Backend returns fresh LOADED for desiredRevision=7 does confirmation appear
     const nowIso = new Date().toISOString();
     appStatusResponse = makeApplicationStatus({
