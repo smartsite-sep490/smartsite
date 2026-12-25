@@ -1622,10 +1622,7 @@ export function CameraSetupContextBar({
                           : 'inline-flex '
                       }min-w-0 max-w-full flex-wrap items-center gap-1.5 break-words [overflow-wrap:anywhere] text-[15px] sm:text-[17px] font-semibold tracking-tight text-slate-950 tabular-nums`}
                     >
-                      {selectedCamera.name}
-                      <span className="inline-flex items-center rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-slate-600">
-                        {selectedCamera.code}
-                      </span>
+                      {`${selectedCamera.name} · ${selectedCamera.code}`}
                     </p>
                     {isSelectedGate && (
                       <span
