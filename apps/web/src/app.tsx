@@ -134,9 +134,7 @@ function ProtectedRoutes({
   const logout = useLogout(apiUrl);
   const location = useLocation();
   const navigate = useNavigate();
-  const warmableTabs = accessToken
-    ? workspaceTabs(currentUser.data?.roleAssignments ?? [])
-    : [];
+  const warmableTabs = accessToken ? workspaceTabs(currentUser.data?.roleAssignments ?? []) : [];
   const canWarmPpe = warmableTabs.includes('ppe');
   const canWarmZones = warmableTabs.includes('zones');
   useEffect(() => {

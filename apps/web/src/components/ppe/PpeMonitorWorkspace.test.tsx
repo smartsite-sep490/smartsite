@@ -1062,9 +1062,7 @@ it('revokes an early handoff camera immediately when listPreviewCameras returns 
   );
   await screen.findByTestId('focus');
   rejectSites(new ApiError('http', 'Forbidden', 403));
-  expect((await screen.findByTestId('monitor-site-auth-error')).getAttribute('role')).toBe(
-    'alert',
-  );
+  expect((await screen.findByTestId('monitor-site-auth-error')).getAttribute('role')).toBe('alert');
   expect(screen.queryByTestId('focus')).toBeNull();
   expect(
     readMonitorCameraHandoff({

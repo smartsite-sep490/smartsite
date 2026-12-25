@@ -125,8 +125,17 @@ export function resolveManagedSessionBinding(params: MonitorHandoffSessionParams
 function matchesCameraSetupQueryKey(
   queryClient: QueryClient,
   queryKey: readonly unknown[],
-  params: { apiUrl: string; manager: WebSession; epoch: number; accessToken: string; user: AccountResponse },
+  params: {
+    apiUrl: string;
+    manager: WebSession;
+    epoch: number;
+    accessToken: string;
+    user: AccountResponse;
+  },
 ): boolean {
+  // Real useCameraSetupWorkspace queryKey shape:
+  // [0]='camera-setup', [1]=apiUrl, [2]=session.sessionScope, [3]=user.id,
+  // [4]=opaqueTokenNonce, [5]=roleAssignments, [6]=siteId|'sites', [7]='cameras'|'selected-camera'
   const expectedSetupScope = JSON.stringify([
     'main-web-session',
     normalizeApiUrl(params.apiUrl),
@@ -173,44 +182,76 @@ function enforceHandoffBound(queryClient: QueryClient): void {
 }
 
 /**
- * Stores verified active camera handoff records exclusively inside TanStack Query's QueryCache
- * with bounded TTL and entry count. Disabled or GATE cameras immediately evict their cache entry.
+ * Stores observer-verified active camera handoff records exclusively inside TanStack Query's
+ * QueryCache with bounded TTL and entry count. Never resets TTL from stale or older cached data.
+ * Disabled or GATE cameras immediately evict their cache entry.
  */
 export function recordMonitorCameraHandoff(
   params: MonitorHandoffSessionParams & {
     queryClient: QueryClient;
     siteId: string;
     cameras: readonly CameraResponse[];
+    updatedAt?: number;
     now?: number;
   },
 ): void {
-  const { queryClient, siteId, cameras, now = Date.now() } = params;
+  const { queryClient, siteId, cameras, updatedAt, now } = params;
   const scopeKey = resolveManagedSessionBinding(params);
   if (!scopeKey || !params.user || !hasAssignedSiteRole(params.user, siteId)) {
     return;
   }
-  queryClient.setQueryDefaults([MONITOR_CAMERA_HANDOFF_QUERY_PREFIX], {
-    gcTime: MONITOR_CAMERA_HANDOFF_TTL_MS,
-    staleTime: MONITOR_CAMERA_HANDOFF_TTL_MS,
-  });
+  const clockNow = now ?? Date.now();
+  const recordedAt = updatedAt ?? clockNow;
+  if (!Number.isFinite(recordedAt) || recordedAt <= 0 || !Number.isFinite(clockNow)) {
+    return;
+  }
+  const age = clockNow - recordedAt;
+  if (age < 0 || age > MONITOR_CAMERA_HANDOFF_TTL_MS) {
+    for (const camera of cameras) {
+      if (!camera || typeof camera !== 'object' || camera.siteId !== siteId || !camera.id) continue;
+      queryClient.removeQueries({
+        queryKey: monitorCameraHandoffKey(scopeKey, siteId, camera.id),
+        exact: true,
+      });
+    }
+    return;
+  }
+  let wroteEligible = false;
   for (const camera of cameras) {
     if (!camera || typeof camera !== 'object' || camera.siteId !== siteId || !camera.id) continue;
     const entryKey = monitorCameraHandoffKey(scopeKey, siteId, camera.id);
+    const existing = queryClient.getQueryState<CameraResponse>(entryKey);
+    if (
+      existing &&
+      existing.status === 'success' &&
+      !existing.isInvalidated &&
+      existing.dataUpdatedAt > recordedAt
+    ) {
+      continue;
+    }
     if (isEligibleCamera(camera, siteId)) {
+      if (!wroteEligible) {
+        queryClient.setQueryDefaults([MONITOR_CAMERA_HANDOFF_QUERY_PREFIX], {
+          gcTime: MONITOR_CAMERA_HANDOFF_TTL_MS,
+          staleTime: MONITOR_CAMERA_HANDOFF_TTL_MS,
+        });
+        wroteEligible = true;
+      }
       queryClient.setQueryData<CameraResponse>(entryKey, structuredClone(camera), {
-        updatedAt: now,
+        updatedAt: recordedAt,
       });
     } else {
       queryClient.removeQueries({ queryKey: entryKey, exact: true });
     }
   }
-  enforceHandoffBound(queryClient);
+  if (wroteEligible) {
+    enforceHandoffBound(queryClient);
+  }
 }
 
 /**
- * Reads a fresh, same-session verified camera exclusively from TanStack Query's QueryCache:
- * prefers live scoped successful camera-setup entries without duplicating them, then falls back
- * to the bounded monitor-camera-handoff entry inside the same QueryCache.
+ * Pure, O(1), side-effect-free read of the observer-written handoff entry in QueryCache.
+ * Never mutates the cache and never scans unrelated setup queries during render.
  */
 export function readMonitorCameraHandoff(
   params: MonitorHandoffSessionParams & {
@@ -222,67 +263,25 @@ export function readMonitorCameraHandoff(
 ): CameraResponse | undefined {
   const { queryClient, siteId, cameraId, now = Date.now() } = params;
   const scopeKey = resolveManagedSessionBinding(params);
-  if (
-    !scopeKey ||
-    !params.manager ||
-    typeof params.epoch !== 'number' ||
-    !params.accessToken ||
-    !params.user ||
-    !cameraId ||
-    !hasAssignedSiteRole(params.user, siteId)
-  ) {
+  if (!scopeKey || !params.user || !cameraId || !hasAssignedSiteRole(params.user, siteId)) {
     return undefined;
   }
   const entryKey = monitorCameraHandoffKey(scopeKey, siteId, cameraId);
-
-  // 1) Prefer an existing live scoped successful camera-setup QueryCache entry directly.
-  for (const query of queryClient.getQueryCache().getAll()) {
-    const key = query.queryKey;
-    if (
-      key[6] !== siteId ||
-      (key[7] !== 'cameras' && key[7] !== 'selected-camera') ||
-      !matchesCameraSetupQueryKey(queryClient, key, {
-        apiUrl: params.apiUrl,
-        manager: params.manager,
-        epoch: params.epoch,
-        accessToken: params.accessToken,
-        user: params.user,
-      })
-    ) {
-      continue;
-    }
-    const qState = query.state;
-    if (qState.status !== 'success' || qState.isInvalidated || qState.error !== null) {
-      continue;
-    }
-    const age = now - qState.dataUpdatedAt;
-    if (!Number.isFinite(age) || age < 0 || age > MONITOR_CAMERA_HANDOFF_TTL_MS) {
-      continue;
-    }
-    const match = extractSetupCameras(key[7], qState.data).find(
-      (candidate) => candidate && candidate.id === cameraId && candidate.siteId === siteId,
-    );
-    if (match) {
-      if (isEligibleCamera(match, siteId)) {
-        return match;
-      }
-      queryClient.removeQueries({ queryKey: entryKey, exact: true });
-      return undefined;
-    }
-  }
-
-  // 2) Fall back to the bounded monitor-camera-handoff entry owned by the same QueryCache.
   const state = queryClient.getQueryState<CameraResponse>(entryKey);
-  if (!state || state.status !== 'success' || state.isInvalidated || state.error !== null || !state.data) {
+  if (
+    !state ||
+    state.status !== 'success' ||
+    state.isInvalidated ||
+    state.error !== null ||
+    !state.data
+  ) {
     return undefined;
   }
   const age = now - state.dataUpdatedAt;
   if (!Number.isFinite(age) || age < 0 || age > MONITOR_CAMERA_HANDOFF_TTL_MS) {
-    queryClient.removeQueries({ queryKey: entryKey, exact: true });
     return undefined;
   }
   if (!isEligibleCamera(state.data, siteId) || state.data.id !== cameraId) {
-    queryClient.removeQueries({ queryKey: entryKey, exact: true });
     return undefined;
   }
   return state.data;
@@ -297,6 +296,7 @@ export function syncSetupCameraQueryToHandoff(
     actionType: SetupHandoffSyncAction;
     data?: unknown;
     error?: unknown;
+    updatedAt?: number;
     now?: number;
   },
 ): void {
@@ -306,7 +306,15 @@ export function syncSetupCameraQueryToHandoff(
   if (!scopeKey || !manager || typeof epoch !== 'number' || !accessToken || !user) {
     return;
   }
-  if (!matchesCameraSetupQueryKey(queryClient, queryKey, { apiUrl, manager, epoch, accessToken, user })) {
+  if (
+    !matchesCameraSetupQueryKey(queryClient, queryKey, {
+      apiUrl,
+      manager,
+      epoch,
+      accessToken,
+      user,
+    })
+  ) {
     return;
   }
   const siteOrSection = queryKey[6];
@@ -345,14 +353,16 @@ export function syncSetupCameraQueryToHandoff(
       user,
       siteId: siteOrSection,
       cameras,
+      updatedAt: params.updatedAt,
       now: params.now,
     });
   }
 }
 
 /**
- * Observes same-session camera-setup QueryCache updates so setup-to-live transitions
- * retain only bounded QueryCache-owned handoff entries while fresh API checks still run.
+ * Observes live same-session camera-setup QueryCache updates only (no initial whole-cache
+ * scan that could resurrect stale entries after denial/invalidation) while fresh API checks
+ * remain compulsory for every monitoring view and media subscription.
  */
 export function useMonitorCameraHandoffObserver(params: MonitorHandoffSessionParams): void {
   const { apiUrl, manager, epoch, accessToken, user } = params;
@@ -364,22 +374,6 @@ export function useMonitorCameraHandoffObserver(params: MonitorHandoffSessionPar
       return;
     }
     const cache = queryClient.getQueryCache();
-    for (const query of cache.getAll()) {
-      if (query.state.status === 'success' && !query.state.isInvalidated) {
-        syncSetupCameraQueryToHandoff({
-          queryClient,
-          apiUrl,
-          manager,
-          epoch,
-          accessToken,
-          user,
-          queryKey: query.queryKey,
-          actionType: 'success',
-          data: query.state.data,
-          now: query.state.dataUpdatedAt,
-        });
-      }
-    }
     return cache.subscribe((event) => {
       if (event.type !== 'updated') return;
       const type = event.action.type;
@@ -394,7 +388,7 @@ export function useMonitorCameraHandoffObserver(params: MonitorHandoffSessionPar
           queryKey: event.query.queryKey,
           actionType: 'success',
           data: event.action.data,
-          now: event.query.state.dataUpdatedAt,
+          updatedAt: event.query.state.dataUpdatedAt,
         });
       } else if (type === 'error') {
         syncSetupCameraQueryToHandoff({

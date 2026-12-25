@@ -579,7 +579,7 @@ function RestrictedZoneViewInner({
       clearMonitorCameraHandoff(queryClient);
       return;
     }
-    if (catalogSiteId && cameras.isSuccess && cameras.data) {
+    if (catalogSiteId && cameras.isSuccess && cameras.data && cameras.dataUpdatedAt > 0) {
       recordMonitorCameraHandoff({
         queryClient,
         apiUrl,
@@ -589,6 +589,7 @@ function RestrictedZoneViewInner({
         user: session.user,
         siteId: catalogSiteId,
         cameras: cameras.data.items,
+        updatedAt: cameras.dataUpdatedAt,
       });
     }
   }, [
@@ -604,6 +605,7 @@ function RestrictedZoneViewInner({
     cameras.isSuccess,
     cameras.error,
     cameras.data,
+    cameras.dataUpdatedAt,
   ]);
 
   // listCameras already enforces UserAuthGuard, SiteConfigurationGuard, and site

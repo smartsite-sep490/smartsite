@@ -267,7 +267,7 @@ function MonitorScope({
       clearMonitorCameraHandoff(queryClient);
       return;
     }
-    if (recordSiteId && !cameras.isPending && !cameras.isError) {
+    if (recordSiteId && !cameras.isPending && !cameras.isError && cameras.dataUpdatedAt > 0) {
       const verifiedCameras = cameras.rows.filter((row) => row.siteId === recordSiteId);
       if (verifiedCameras.length > 0) {
         recordMonitorCameraHandoff({
@@ -279,6 +279,7 @@ function MonitorScope({
           user: session.user,
           siteId: recordSiteId,
           cameras: verifiedCameras,
+          updatedAt: cameras.dataUpdatedAt,
         });
       }
     }
@@ -295,6 +296,7 @@ function MonitorScope({
     cameras.isError,
     cameras.error,
     cameras.rows,
+    cameras.dataUpdatedAt,
   ]);
   const canViewSafetyRecords = Boolean(
     site &&
