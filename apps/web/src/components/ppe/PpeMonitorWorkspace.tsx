@@ -207,6 +207,19 @@ function MonitorScope({
       ? linkedSiteId
       : '';
   const cameras = useCameraCatalog(scope, client, session, site?.id ?? earlySite);
+  // listPreviewCameras already enforces UserAuthGuard, active site-role access,
+  // site existence, and post-read revocation on the backend. Once it returns the
+  // exact active linked camera, open Focus media without waiting for GET /sites.
+  const hasVerifiedEarlyCamera = Boolean(
+    earlySite &&
+    !cameras.isPending &&
+    !cameras.isError &&
+    cameras.rows.some(
+      (row) => row.siteId === earlySite && row.id === linkedCameraId && row.status === 'ACTIVE',
+    ),
+  );
+  const activeSite =
+    site ?? (hasVerifiedEarlyCamera ? { id: earlySite, code: '', name: '' } : undefined);
   const canViewSafetyRecords = Boolean(
     site &&
     session.user.roleAssignments.some((r) => r.role === 'SAFETY_OFFICER' && r.siteId === site.id),
@@ -346,19 +359,22 @@ function MonitorScope({
           {t('monitor.paused')}
         </p>
       )}
-      {site ? (
+      {activeSite ? (
         <CameraScope
           cameras={cameras}
           {...{ apiUrl, client, session, aiPaused, enableFrameInboxLink, scope }}
-          site={site}
+          site={activeSite}
           siteSelector={siteSelector}
           siteNotices={siteNotices}
-          canManageCameras={session.user.roleAssignments.some(
-            (r) => r.role === 'SITE_MANAGER' && r.siteId === site.id,
+          canManageCameras={Boolean(
+            site &&
+            session.user.roleAssignments.some(
+              (r) => r.role === 'SITE_MANAGER' && r.siteId === site.id,
+            ),
           )}
           isSiteMetadataError={sites.isError}
           canViewSafetyRecords={canViewSafetyRecords}
-          linkedCameraId={site.id === linkedSiteId ? linkedCameraId : ''}
+          linkedCameraId={activeSite.id === linkedSiteId ? linkedCameraId : ''}
           onSyncCameraUrl={syncMonitorSelection}
         />
       ) : (
@@ -1010,8 +1026,8 @@ function CameraScope({
               token={session.accessToken}
               sessionScope={scope}
               siteId={site.id}
-              siteCode={site.code}
-              siteName={site.name}
+              siteCode={site.code || undefined}
+              siteName={site.name || undefined}
               camera={selected}
               aiPaused={!!aiPaused}
               showModelObjects={showSupplementalObjects}
