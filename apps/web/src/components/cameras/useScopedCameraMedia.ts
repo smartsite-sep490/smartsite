@@ -833,6 +833,7 @@ export function useScopedCameraMedia({
         MAX_MATCHED_PRESENTATION_AGE_MS - (referenceTimeMs - capturedMs),
       );
       if (remainingMatchedTtlMs <= 0) {
+        lastMatched = null;
         recoverySequenceFloor = retainedRawFrames.at(-1)?.sequence ?? null;
         setCommittedState((prev) => {
           if (prev.scopeKey !== currentScopeKey || prev.matchedPresentation === null) return prev;
@@ -845,6 +846,7 @@ export function useScopedCameraMedia({
           return;
         }
         matchedTtlTimerRef.current = null;
+        lastMatched = null;
         recoverySequenceFloor = retainedRawFrames.at(-1)?.sequence ?? null;
         setCommittedState((prev) => {
           if (prev.scopeKey !== currentScopeKey || prev.matchedPresentation === null) return prev;
@@ -1425,8 +1427,15 @@ export function useScopedCameraMedia({
               errorStatus: null,
             });
           } else {
-            stallTimerRef.current = setTimeout(() => {
+            const expireVisible = () => {
               if (generationRef.current !== streamGeneration || controller.signal.aborted) {
+                return;
+              }
+              // An exact analysis may advance the displayed JPEG between decodes.
+              // Expire at its capture deadline, never at metadata arrival + TTL.
+              const remaining = rawExpiresAt - (now ? now() : Date.now());
+              if (remaining > 0 && receivedSessionId === frameToProcess.sessionId) {
+                stallTimerRef.current = setTimeout(expireVisible, remaining);
                 return;
               }
               armFrameDeadline(STALLED_FRAME_GRACE_MS);
@@ -1473,7 +1482,8 @@ export function useScopedCameraMedia({
                 error: null,
                 errorStatus: null,
               });
-            }, visibleTtl);
+            };
+            stallTimerRef.current = setTimeout(expireVisible, visibleTtl);
           }
 
           // Check if a retained tracked frame or newer frame arrived while decoding
@@ -1751,6 +1761,14 @@ export function useScopedCameraMedia({
         incomingSequence,
       );
 
+      if (
+        livePlayback &&
+        exactMatch &&
+        exactMatch.frame.sessionId === committedSessionId &&
+        stallTimerRef.current
+      ) {
+        rawExpiresAt = Math.max(rawExpiresAt, Date.parse(exactMatch.frame.capturedAt) + 2000);
+      }
       setCommittedState((prev) => {
         // Keep replacement metadata buffered until its JPEG is decoded.
         if (
