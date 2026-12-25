@@ -854,3 +854,37 @@ test('v2 allows one bounded slip up to tail-rescue size on established tracked s
   expired.offer(trackedAt(2, 1067), now + 3067);
   assert.equal(expired.take(now + 3067), undefined);
 });
+
+test('v2 hasReadyEmission is non-destructive and ignores un-emittable overlays', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  assert.equal(buffer.hasReadyEmission(now + 10), false);
+
+  // Skip 2..9 so seq 2 was never delivered; preview(2) is un-emittable and must not report ready.
+  buffer.offer(raw(1), now + 10);
+  assert.deepEqual(buffer.take(now + 10), [raw(1)]);
+  for (let seq = 2; seq <= 10; seq += 1) buffer.offer(raw(seq), now + 10);
+  assert.deepEqual(buffer.take(now + 10), [raw(10)]);
+  buffer.offer(preview(2), now + 10);
+  assert.equal(buffer.hasReadyEmission(now + 10), false);
+
+  // Deliverable late tracked summary for already-delivered seq reports ready without consuming it.
+  buffer.offer(tracked(1), now + 10);
+  assert.equal(buffer.hasReadyEmission(now + 10), true);
+  assert.deepEqual(buffer.take(now + 10), [tracked(1)]);
+  assert.equal(buffer.hasReadyEmission(now + 10), false);
+
+  // Offering raw frames reports ready without consuming JPEGs or blocking late exact pairing.
+  for (let seq = 11; seq <= 22; seq += 1) buffer.offer(raw(seq), now + 10);
+  assert.equal(buffer.hasReadyEmission(now + 10), true);
+  assert.equal(buffer.retainedFrameCount, 12);
+  buffer.offer(tracked(19), now + 10);
+  assert.deepEqual(buffer.take(now + 10), [raw(19), tracked(19)]);
+
+  // Stale preliminary behind the tracked frontier must not report ready.
+  const supersededPreview = new bufferApi.CameraV2PairBuffer('cam-1');
+  supersededPreview.offer(raw(1), now + 10);
+  supersededPreview.offer(tracked(1), now + 10);
+  assert.deepEqual(supersededPreview.take(now + 10), [raw(1), tracked(1)]);
+  supersededPreview.offer(preview(1), now + 10);
+  assert.equal(supersededPreview.hasReadyEmission(now + 10), false);
+});
