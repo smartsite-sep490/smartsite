@@ -11,6 +11,7 @@ import type { LiveFaceMatcher, LiveFaceMatch } from './live-face-matcher.js';
 
 // Keep exact pairs through short bursts of video ahead of inference. Bound retained
 // JPEG data per viewer as well as count, even when no analysis ever arrives.
+const FACE_LIFETIME_MS = 3000;
 const MAX_FRAME_AGE_MS = 2000;
 const MAX_FRAME_COUNT = 32;
 const MAX_DATA_URL_CHARS = 4 * 1024 * 1024;
@@ -20,7 +21,7 @@ type Box = CameraPreviewDetection['boundingBox'];
 type Track = {
   box: Box;
   sampled: number;
-  evidence?: { match: LiveFaceMatch; expires: number; ready: boolean };
+  evidence?: { match: LiveFaceMatch; expires: number; matchedAt: number; ready: boolean };
 };
 type Matcher = Pick<LiveFaceMatcher, 'match' | 'recheck'>;
 function intersection(a: Box, b: Box) {
@@ -253,7 +254,13 @@ export class LiveFaceOverlay {
   }
 
   private async sample(frame: CameraMediaFrame, id: number, track: Track) {
-    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(2100)]);
+    const expires = Date.parse(frame.capturedAt) + FACE_LIFETIME_MS;
+    const remaining = expires - this.now();
+    if (remaining <= 0) return;
+    // Only compare against evidence still fresh when this exact pair was sampled.
+    // Its label may expire while Face runs. Never extend it on the video.
+    const previous = track.evidence;
+    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(Math.min(2850, remaining))]);
     try {
       const jpeg = await crop(frame, track.box);
       if (!jpeg || signal.aborted || this.tracks.get(id) !== track) {
@@ -263,8 +270,7 @@ export class LiveFaceOverlay {
       this.stats.matchRequests++;
       const match = await this.matcher.match({ siteId: this.siteId, jpeg, signal });
       if (!match) this.stats.noCandidate++;
-      const previous = track.evidence;
-      const expires = Date.parse(frame.capturedAt) + 3000;
+      const matchedAt = this.now();
       if (
         !match ||
         !match.displayName.trim() ||
@@ -279,7 +285,7 @@ export class LiveFaceOverlay {
       }
       const agree =
         previous &&
-        previous.expires > this.now() &&
+        matchedAt - previous.matchedAt < FACE_LIFETIME_MS &&
         previous.match.profileId === match.profileId &&
         previous.match.workerId === match.workerId &&
         previous.match.revision === match.revision &&
@@ -292,7 +298,7 @@ export class LiveFaceOverlay {
         signal.aborted ||
         this.tracks.get(id) !== track ||
         expires <= this.now() ||
-        (agree && previous.expires <= this.now())
+        (agree && this.now() - previous.matchedAt >= FACE_LIFETIME_MS)
       ) {
         delete track.evidence;
         return;
@@ -304,7 +310,7 @@ export class LiveFaceOverlay {
           return;
         }
       }
-      track.evidence = { match, expires, ready: !!agree };
+      track.evidence = { match, expires, matchedAt, ready: !!agree };
     } catch {
       this.stats.errors++;
       delete track.evidence;

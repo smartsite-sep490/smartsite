@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "2cb545fba443acf6672d182c204bb977aa0c503c",
+  "releaseCommit": "1f885d3372f5fa8299d65f0c9928ef7795df5f88",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -1775,11 +1775,11 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-matcher.ts",
-      "sha256": "a273d35eb73f2ca238ff813061cb086aa46066f724fe3ffb6951c07b247a97ee"
+      "sha256": "51867e236efdd21b137f25bb19024278c8a6ed6605b9e9028530e97dfe441b77"
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-overlay.ts",
-      "sha256": "4bb6979594c0bbd0a976b3269a7cc1ad345ddf3a0298a0da1211d4c932d8aa4c"
+      "sha256": "856521a3060c523578c719e9fdce139f6141d7150aa2005069dbff83d34b6780"
     }
   ],
   "runtimeFiles": [
@@ -3009,11 +3009,11 @@
     },
     {
       "path": "modules/cameras/live-face-matcher.js",
-      "sha256": "baf2de0f338e27abc9e25e7dc9d47e2b02569b3819b5da99d169282b9f6153e5"
+      "sha256": "48b9aaa923200fbbb85116bafc29ba6257f7bff9383e92c0dcee0de2fc04ad66"
     },
     {
       "path": "modules/cameras/live-face-overlay.js",
-      "sha256": "97a1cab45b78b38f2432f09ff5ac0a200432c99f00bc5fcdd365d6f4778d9625"
+      "sha256": "d109f4082ba7a920485ac719c7286efc8cc6b19feb4724d96cc568fa73759df4"
     }
   ],
   "writerReview": {
