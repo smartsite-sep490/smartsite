@@ -1501,6 +1501,57 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       expect([...painted]).toEqual([2, 12]);
     },
   );
+  it('keeps fresh raw during a delayed empty tracker burst at startup', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const start = BASE_MS - 1535;
+    const frames = new Map<number, number>();
+    let time = 0;
+    const events: [number, number, number | 'track' | 'pre'][] = [
+      [0, 1, 0],
+      [5, 1, 'track'],
+      [317, 7, 400],
+      [319, 7, 'pre'],
+      [528, 10, 597],
+      [655, 11, 684],
+      [767, 12, 718],
+      [880, 13, 807],
+      [881, 11, 'pre'],
+      [952, 14, 877],
+      [1017, 15, 923],
+      [1019, 10, 'track'],
+      [1075, 16, 1001],
+      [1124, 17, 1081],
+      [1169, 18, 1125],
+      [1216, 19, 1207],
+      [1218, 18, 'pre'],
+      [1267, 20, 1281],
+      [1329, 21, 1317],
+      [1330, 19, 'pre'],
+      [1396, 22, 1407],
+    ];
+    for (const [at, seq, event] of events) {
+      await act(async () => {
+        h.advanceClock(at - time);
+        time = at;
+      });
+      if (at) expect(forLivePlayback(h.hook.result.current).frame, String(at)).not.toBeNull();
+      await act(async () => {
+        if (typeof event === 'number') {
+          frames.set(seq, start + event);
+          h.callbacks.onFrame?.(makeMediaFrame(String(seq), start + event));
+        } else if (event === 'pre')
+          h.callbacks.onOverlayV2?.(preliminary(String(seq), frames.get(seq)!));
+        else
+          h.callbacks.onOverlayV2?.({
+            ...makeOverlay(String(seq), frames.get(seq)!),
+            overlayVersion: 2,
+            overlayStage: 'TRACKED_ANALYSIS',
+            detections: [],
+          });
+      });
+    }
+    h.hook.unmount();
+  });
   it.each([1100, 1350])(
     'keeps the first person after an empty live analysis across burst delivery (%i ms transit)',
     async (transit) => {
