@@ -41,6 +41,9 @@ const en = {
   'frameInbox.scopeCountNote':
     'Counts reflect people with recorded checks in this frame only (flagged cases, not current live person count or total scene headcount).',
   'frameInbox.identityUnconfirmedBadge': 'Identity: Unconfirmed',
+  'frameInbox.identityAwaitingSafetyConfirmation': 'Awaiting Safety confirmation',
+  'frameInbox.identitySeparateFromZoneAllowed':
+    'Zone access and identity are reviewed separately. Name not verified.',
   'frameInbox.subjectFindingsError': 'Could not load findings for this person.',
   'frameInbox.markCaseRead': 'Mark case as read',
   'frameInbox.caseReviewHint': 'Open case to review saved evidence and findings',
@@ -135,6 +138,9 @@ const vi: Record<keyof typeof en, string> = {
   'frameInbox.scopeCountNote':
     'Số lượng hiển thị chỉ tính các trường hợp cần kiểm tra trong khung hình này (số ca được gắn cờ, không phải số người trực tiếp hiện tại hay tổng quân số tại hiện trường).',
   'frameInbox.identityUnconfirmedBadge': 'Danh tính: Chưa xác nhận',
+  'frameInbox.identityAwaitingSafetyConfirmation': 'Chờ Cán bộ an toàn xác nhận',
+  'frameInbox.identitySeparateFromZoneAllowed':
+    'Quyền vào vùng và danh tính được xét riêng. Chưa xác minh tên.',
   'frameInbox.subjectFindingsError': 'Không tải được phát hiện của người này.',
   'frameInbox.markCaseRead': 'Đánh dấu ca đã đọc',
   'frameInbox.caseReviewHint': 'Mở hồ sơ để xem bằng chứng và phát hiện đã lưu',

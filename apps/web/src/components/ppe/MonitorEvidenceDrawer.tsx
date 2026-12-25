@@ -341,7 +341,7 @@ export function MonitorEvidenceDrawer({
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-950">
                         <IconHardHat className="h-4 w-4 shrink-0 text-amber-700" />
-                        <span>
+                        <span data-testid={`monitor-drawer-person-${index + 1}`}>
                           {trMonitor('monitor.drawer.personObservation', { index: index + 1 })}
                         </span>
                       </span>
