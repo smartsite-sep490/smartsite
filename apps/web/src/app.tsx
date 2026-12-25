@@ -20,6 +20,7 @@ const loadPpeMonitorWorkspace = () =>
 const PpeMonitorWorkspace = lazy(loadPpeMonitorWorkspace);
 import { SafetyRouteBoundary } from './components/layout/SafetyRouteBoundary';
 import { CameraSetupBoundary } from './components/cameras/CameraSetupBoundary';
+import { useMonitorCameraHandoffObserver } from './components/cameras/monitor-camera-handoff';
 import { BrowserCameraCaptureProvider } from './components/cameras/BrowserCameraCaptureProvider';
 import { buildCameraTabTarget } from './components/cameras/camera-navigation';
 import { DashboardView } from './components/dashboard/DashboardView';
@@ -120,15 +121,20 @@ function ProtectedRoutes({
   onNavigate,
 }: ProtectedRoutesProps) {
   const { t } = useTranslation();
-  const { accessToken, epoch, triggerSessionExpired } = useAuth();
+  const { manager, accessToken, epoch, triggerSessionExpired } = useAuth();
   const currentUser = useCurrentUser(apiUrl);
+  useMonitorCameraHandoffObserver({
+    apiUrl,
+    manager,
+    epoch,
+    accessToken,
+    user: currentUser.data,
+  });
   const profile = currentUser;
   const logout = useLogout(apiUrl);
   const location = useLocation();
   const navigate = useNavigate();
-  const warmableTabs = accessToken
-    ? workspaceTabs(currentUser.data?.roleAssignments ?? [])
-    : [];
+  const warmableTabs = accessToken ? workspaceTabs(currentUser.data?.roleAssignments ?? []) : [];
   const canWarmPpe = warmableTabs.includes('ppe');
   const canWarmZones = warmableTabs.includes('zones');
   useEffect(() => {

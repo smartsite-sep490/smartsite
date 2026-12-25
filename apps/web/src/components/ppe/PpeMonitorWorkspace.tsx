@@ -1,13 +1,15 @@
 import { PpeBoxGuide } from './PpeBoxGuide';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ApiError } from '@smartsite/api-client';
+import type { CameraResponse } from '@smartsite/contracts/management';
 import { MonitorWorkspaceTour } from './MonitorWorkspaceTour';
 import { useTranslation } from 'react-i18next';
 import type { LoginResponse } from '@smartsite/api-client';
 import type { SmartSiteManagementClient } from '@smartsite/api-client';
-import { useManagementClient } from '../../features/auth/auth-session';
+import { useAuth, useManagementClient } from '../../features/auth/auth-session';
 import { FourSourceWall, type ScopedWallSnapshot } from './FourSourceWall';
 import { FocusedCameraMedia } from './FocusedCameraMedia';
 import { MonitorEvidenceDrawer } from './MonitorEvidenceDrawer';
@@ -16,6 +18,11 @@ import { useMonitorReadabilityTranslate } from './monitor-readability';
 import { registerFeatureCatalog } from '../../i18n/feature-catalog-registry';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import { buildCameraSelectionSearch } from '../cameras/camera-navigation';
+import {
+  clearMonitorCameraHandoff,
+  readMonitorCameraHandoff,
+  recordMonitorCameraHandoff,
+} from '../cameras/monitor-camera-handoff';
 import { hasMonitorRoleAccess, useMonitorSessionIdentity } from '../cameras/monitor-session-scope';
 
 registerFeatureCatalog({
@@ -159,6 +166,8 @@ function MonitorScope({
 }) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const trMonitor = useMonitorReadabilityTranslate();
+  const queryClient = useQueryClient();
+  const { manager, epoch } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [chosenSite, setSite] = useState(linkedSiteId);
   const [prevLinkedSiteId, setPrevLinkedSiteId] = useState(linkedSiteId);
@@ -207,9 +216,31 @@ function MonitorScope({
       ? linkedSiteId
       : '';
   const cameras = useCameraCatalog(scope, client, session, site?.id ?? earlySite);
+  const handoffSiteId =
+    linkedCameraId &&
+    chosenSite === linkedSiteId &&
+    allowed.has(linkedSiteId) &&
+    !sites.isError &&
+    (sites.isPending || Boolean(site))
+      ? linkedSiteId
+      : '';
+  const handoffCamera =
+    handoffSiteId && cameras.isPending && !cameras.isError
+      ? readMonitorCameraHandoff({
+          queryClient,
+          apiUrl,
+          manager,
+          epoch,
+          accessToken: session.accessToken,
+          user: session.user,
+          siteId: handoffSiteId,
+          cameraId: linkedCameraId,
+        })
+      : undefined;
   // listPreviewCameras already enforces UserAuthGuard, active site-role access,
   // site existence, and post-read revocation on the backend. Once it returns the
-  // exact active linked camera, open Focus media without waiting for GET /sites.
+  // exact active linked camera (or a fresh same-session handoff exists while
+  // validation requests are in flight), open Focus media without waiting for GET /sites.
   const hasVerifiedEarlyCamera = Boolean(
     earlySite &&
     !cameras.isPending &&
@@ -219,7 +250,54 @@ function MonitorScope({
     ),
   );
   const activeSite =
-    site ?? (hasVerifiedEarlyCamera ? { id: earlySite, code: '', name: '' } : undefined);
+    site ??
+    (hasVerifiedEarlyCamera || handoffCamera
+      ? { id: earlySite || handoffSiteId, code: '', name: '' }
+      : undefined);
+  const recordSiteId = site?.id ?? earlySite;
+  useEffect(() => {
+    const siteErrStatus = sites.error instanceof ApiError ? sites.error.status : undefined;
+    const camErrStatus = cameras.error instanceof ApiError ? cameras.error.status : undefined;
+    if (
+      siteErrStatus === 401 ||
+      siteErrStatus === 403 ||
+      camErrStatus === 401 ||
+      camErrStatus === 403
+    ) {
+      clearMonitorCameraHandoff(queryClient);
+      return;
+    }
+    if (recordSiteId && !cameras.isPending && !cameras.isError && cameras.dataUpdatedAt > 0) {
+      const verifiedCameras = cameras.rows.filter((row) => row.siteId === recordSiteId);
+      if (verifiedCameras.length > 0) {
+        recordMonitorCameraHandoff({
+          queryClient,
+          apiUrl,
+          manager,
+          epoch,
+          accessToken: session.accessToken,
+          user: session.user,
+          siteId: recordSiteId,
+          cameras: verifiedCameras,
+          updatedAt: cameras.dataUpdatedAt,
+        });
+      }
+    }
+  }, [
+    queryClient,
+    apiUrl,
+    manager,
+    epoch,
+    session.accessToken,
+    session.user,
+    recordSiteId,
+    sites.error,
+    cameras.isPending,
+    cameras.isError,
+    cameras.error,
+    cameras.rows,
+    cameras.dataUpdatedAt,
+  ]);
   const canViewSafetyRecords = Boolean(
     site &&
     session.user.roleAssignments.some((r) => r.role === 'SAFETY_OFFICER' && r.siteId === site.id),
@@ -258,6 +336,13 @@ function MonitorScope({
     sites.isError &&
     sites.error instanceof ApiError &&
     [401, 403].includes(sites.error.status ?? 0);
+  const earlyCameraAuthDenied =
+    !site &&
+    !siteAuthDenied &&
+    Boolean(earlySite) &&
+    cameras.isError &&
+    cameras.error instanceof ApiError &&
+    [401, 403].includes(cameras.error.status ?? 0);
 
   const siteNotices = (
     <>
@@ -362,6 +447,7 @@ function MonitorScope({
       {activeSite ? (
         <CameraScope
           cameras={cameras}
+          handoffCamera={handoffCamera}
           {...{ apiUrl, client, session, aiPaused, enableFrameInboxLink, scope }}
           site={activeSite}
           siteSelector={siteSelector}
@@ -380,7 +466,17 @@ function MonitorScope({
       ) : (
         <div className="flex min-w-0 flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
           {siteSelector}
-          {siteNotices}
+          {earlyCameraAuthDenied ? (
+            <div
+              role="alert"
+              data-testid="monitor-camera-auth-error"
+              className="w-full rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm font-medium text-amber-950"
+            >
+              {t('monitor.denied')}
+            </div>
+          ) : (
+            siteNotices
+          )}
         </div>
       )}
     </section>
@@ -399,6 +495,7 @@ function useCameraCatalog(
 }
 function CameraScope({
   cameras,
+  handoffCamera,
   apiUrl,
   client,
   session,
@@ -417,6 +514,7 @@ function CameraScope({
   client: SmartSiteManagementClient;
   scope: string;
   cameras: ReturnType<typeof useCameraCatalog>;
+  handoffCamera?: CameraResponse;
   site: { id: string; name: string; code: string };
   siteSelector: ReactNode;
   siteNotices: ReactNode;
@@ -608,8 +706,19 @@ function CameraScope({
   const linkedCameraSetupHref = verifiedLinkedCamera
     ? `/camera-setup?siteId=${encodeURIComponent(site.id)}&cameraId=${encodeURIComponent(verifiedLinkedCamera.id)}`
     : `/camera-setup?siteId=${encodeURIComponent(site.id)}`;
+  const verifiedHandoffSelected =
+    cameras.isPending &&
+    !cameras.isError &&
+    handoffCamera &&
+    chosen === handoffCamera.id &&
+    handoffCamera.siteId === site.id &&
+    handoffCamera.status === 'ACTIVE' &&
+    handoffCamera.type !== 'GATE'
+      ? handoffCamera
+      : undefined;
   const selected =
     active.find((row) => row.id === chosen) ??
+    verifiedHandoffSelected ??
     (linkedCameraId && chosen === linkedCameraId ? undefined : active[0]);
   const evidenceCamera =
     canViewSafetyRecords && evidenceCameraId
