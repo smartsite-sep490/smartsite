@@ -272,3 +272,32 @@ test('v2 retains one recent runner-up on an eight-frame gap without draining rep
     assert.equal(buffer.take(now + (count + 8) * 67)?.[0].sequenceNumber, String(count + 8));
   }
 });
+
+test('established stream drains short transport stalls while delivery is catching up', () => {
+  for (const count of [3, 5, 6, 7, 11]) {
+    const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+    const frame = (n: number) => ({ ...raw(n * 67), sequenceNumber: String(n) });
+    for (let n = 1; n <= 3; n++) {
+      buffer.offer(frame(n), now + n * 67);
+      buffer.take(now + n * 67);
+    }
+    const at = now + (count + 3) * 67 + 270;
+    for (let n = 4; n <= count + 3; n++) buffer.offer(frame(n), at);
+    buffer.offer({ ...preview((count + 3) * 67), sequenceNumber: String(count + 3) }, at);
+    for (let i = 0; i < count; i++) {
+      assert.equal(buffer.take(at + i * 15)?.[0].sequenceNumber, String(i + 4));
+      if (i === 1) buffer.offer(frame(count + 4), at + 20);
+    }
+    assert.ok(buffer.retainedFrameCount <= 1);
+  }
+});
+
+test('a slow viewer cannot keep draining old frames after a second stall', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let n = 1; n <= 14; n++) {
+    buffer.offer({ ...raw(n * 67), sequenceNumber: String(n) }, now + n * 67);
+    if (n <= 3) buffer.take(now + n * 67);
+  }
+  assert.equal(buffer.take(now + 950)?.[0].sequenceNumber, '4');
+  assert.equal(buffer.take(now + 1250)?.[0].sequenceNumber, '14');
+});
