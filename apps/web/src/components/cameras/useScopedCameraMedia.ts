@@ -234,10 +234,11 @@ function prepareViewer(
   return {
     token,
     prepared,
-    shouldReplace(at: number) {
+    shouldReplace(at: number, accepted: ViewerFrontier | null, retired: ReadonlySet<string>) {
       // Propagate terminal rejections through the normal viewer error policy.
       if (ended) return failure instanceof ApiError && failure.status !== undefined;
-      if (!image || !seed) return false;
+      if (!image || !seed || retired.has(seed.sessionId) || repeatsViewerFrame(seed, accepted))
+        return false;
       const age = at - Date.parse(seed.capturedAt);
       return age >= -1000 && age < 2000;
     },
@@ -1900,7 +1901,9 @@ export function useScopedCameraMedia({
       let next = warm.current;
       warm.current = null;
       let replacement: ReturnType<typeof prepareViewer> | undefined;
+      let replacementDeadline: ReturnType<typeof setTimeout> | undefined;
       const cancelReplacement = () => {
+        clearTimeout(replacementDeadline);
         replacement?.close();
         replacement = undefined;
       };
@@ -1914,6 +1917,7 @@ export function useScopedCameraMedia({
         let silence: ReturnType<typeof setTimeout> | undefined;
         let previous = 0;
         let fastFrames = 0;
+        let accepted = viewerFrontier.current;
         const receive = (frame: CameraMediaFrame, image?: CameraMediaImage) => {
           if (signal.aborted) {
             releaseMediaImage(image);
@@ -1921,7 +1925,10 @@ export function useScopedCameraMedia({
           }
           if (!onFrame(frame, image) || !livePlayback || requestedMetadataVersion !== 2) return;
           const at = now ? now() : Date.now();
-          cancelReplacement();
+          // A burst near the image expiry boundary is not a recovered live feed.
+          // Keep the existing race alive while the first socket drains its backlog.
+          accepted = { sessionId: frame.sessionId, sequence: BigInt(frame.sequenceNumber) };
+          if (at - Date.parse(frame.capturedAt) <= MAX_PLAYOUT_DELAY_MS) cancelReplacement();
           fastFrames =
             at - previous <= 300 ? Math.min(10, fastFrames + 1) : Math.max(0, fastFrames - 2);
           previous = at;
@@ -1937,6 +1944,7 @@ export function useScopedCameraMedia({
               !signal.aborted &&
               !document.hidden &&
               generationRef.current === streamGeneration &&
+              !replacement &&
               rawExpiresAt > 0
             ) {
               policy.nextTransportRecoveryAt =
@@ -1950,9 +1958,11 @@ export function useScopedCameraMedia({
                 viewerFrontier.current,
               );
               replacement = candidate;
+              replacementDeadline = setTimeout(cancelReplacement, LIVE_RECONNECT_DEADLINE_MS);
               void candidate.prepared.then(() => {
                 if (replacement !== candidate || signal.aborted) return;
-                if (candidate.shouldReplace(now ? now() : Date.now())) attempt.abort();
+                if (candidate.shouldReplace(now ? now() : Date.now(), accepted, retiredSessions))
+                  attempt.abort();
                 else cancelReplacement();
               });
             }
