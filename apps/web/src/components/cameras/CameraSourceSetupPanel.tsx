@@ -1331,7 +1331,7 @@ function SourceWorkspace({
       <header
         className={
           embedded
-            ? 'border-b border-slate-200/80 px-4 py-2.5'
+            ? 'relative border-b border-slate-100 bg-slate-50/40 px-3.5 py-2'
             : 'border-b border-slate-200 px-4 py-3.5 sm:px-5'
         }
       >
@@ -1345,7 +1345,7 @@ function SourceWorkspace({
               tabIndex={-1}
               className={
                 embedded
-                  ? 'scroll-mt-20 text-sm sm:text-base font-bold tracking-tight text-slate-950 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900'
+                  ? 'sr-only scroll-mt-20 focus:outline-none'
                   : 'mt-0.5 scroll-mt-20 text-lg font-bold tracking-tight text-slate-950 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900'
               }
             >

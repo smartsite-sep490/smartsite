@@ -200,7 +200,7 @@ export function CameraRegionSelectionControls({
             data-testid="region-zone-selection-tech"
             className="group/tech text-xs sm:text-[11px] text-slate-500"
           >
-            <summary className="inline-flex min-h-11 sm:min-h-8 cursor-pointer select-none items-center rounded-lg px-2 py-1 font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
+            <summary className="inline-flex min-h-11 sm:min-h-6 cursor-pointer select-none items-center rounded-lg px-1.5 py-0.5 font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
               <IconChevronRight
                 aria-hidden="true"
                 className="mr-1 h-4 w-4 group-open/tech:rotate-90"

@@ -1169,4 +1169,404 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       /\bworker\b|\bBackend\b|\bv2\b/i,
     );
   });
+
+  it('keeps empty-site diagnostics collapsed below onboarding and removes duplicate visible headings inside embedded Steps 2 and 3 (EN/VI)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[`/camera-setup?siteId=${SITE_ID}`]}>
+          <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const detailPane = await screen.findByTestId('camera-setup-detail-pane');
+    const diagnostics = within(detailPane).getByTestId(
+      'camera-setup-diagnostics-disclosure',
+    ) as HTMLDetailsElement;
+    expect(diagnostics.open).toBe(false);
+
+    // Non-mandatory order: jump straight to Step 3 (PPE) without visiting Step 2 first
+    fireEvent.click(screen.getByTestId('selected-camera-open-ppe'));
+    const ppePanel = await screen.findByTestId('camera-ppe-policy-panel');
+    const ppeToggle = within(ppePanel).getByRole('button', { name: 'Camera PPE policy' });
+    expect(ppeToggle.getAttribute('aria-expanded')).toBe('true');
+    // Embedded open Step 3 toggle stays compact instead of repeating a large bold section heading
+    expect(ppeToggle.className).toContain('text-xs');
+    expect(ppeToggle.className).not.toContain('text-base');
+
+    // Open Step 2 (Monitoring areas) directly: inline stage uses sr-only heading (no empty top close-only row),
+    // supports accessible collapse from the step header, and shares one footer row for Close + Next
+    fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
+    const regionStage = await screen.findByTestId('camera-setup-inline-region-stage');
+    const stageHeading = within(regionStage).getByRole('heading', {
+      level: 3,
+      name: 'Link Zone to Camera Region',
+    });
+    expect(stageHeading.className).toContain('sr-only');
+    const zoneSelect = await within(regionStage).findByLabelText('Select Zone');
+    const closeRegionBtn = within(regionStage).getByRole('button', { name: 'Close' });
+    expect(closeRegionBtn.className).toContain('min-h-11');
+    // Close lives in the shared footer AFTER form controls (never in an empty close-only row above Select Zone)
+    expect(
+      Boolean(
+        zoneSelect.compareDocumentPosition(closeRegionBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    const regionFooter = within(regionStage).getByTestId('camera-region-step-footer');
+    expect(regionFooter.contains(closeRegionBtn)).toBe(true);
+    expect(within(regionFooter).getByTestId('camera-step-next-ppe')).toBeTruthy();
+    expect(screen.getAllByTestId('camera-step-next-ppe')).toHaveLength(1);
+
+    // Clicking the active Monitoring areas step header collapses Step 2 cleanly (accessible accordion toggle)
+    expect(screen.getByTestId('camera-workspace-tab-regions').getAttribute('aria-expanded')).toBe(
+      'true',
+    );
+    fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
+    expect(screen.queryByTestId('camera-setup-inline-region-stage')).toBeNull();
+    expect(screen.getByTestId('camera-workspace-tab-regions').getAttribute('aria-expanded')).toBe(
+      'false',
+    );
+
+    // Reopen Step 2, close via shared footer Close button, and switch to empty Site B
+    fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
+    const reopenedRegionStage = await screen.findByTestId('camera-setup-inline-region-stage');
+    fireEvent.click(within(reopenedRegionStage).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByTestId('camera-setup-inline-region-stage')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Site', { selector: 'select#camera-setup-site' }), {
+      target: { value: SITE_B_ID },
+    });
+    const emptyBox = await screen.findByTestId('camera-setup-empty-catalog');
+    const emptyDiagnostics = screen.getByTestId(
+      'camera-setup-diagnostics-disclosure',
+    ) as HTMLDetailsElement;
+    expect(emptyDiagnostics.open).toBe(false);
+    expect(
+      Boolean(
+        emptyBox.compareDocumentPosition(emptyDiagnostics) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(within(emptyDiagnostics).getByTestId('camera-setup-checklist')).toBeTruthy();
+
+    // Only one primary dark Register camera CTA on empty site
+    const emptyPrimaryBtns = Array.from(emptyBox.querySelectorAll('button')).filter((btn) =>
+      btn.className.includes('bg-[#0F172A]'),
+    );
+    expect(emptyPrimaryBtns).toHaveLength(1);
+    expect(emptyPrimaryBtns[0]?.textContent).toBe('Register camera');
+
+    // Vietnamese empty-site copy remains clean and free of internal jargon
+    await i18n.changeLanguage('vi');
+    expect(emptyBox.textContent).not.toMatch(/\bworker\b|\bBackend\b|\bv2\b/i);
+    expect(emptyDiagnostics.querySelector('summary')?.textContent).toMatch(/chẩn đoán/i);
+  });
+
+  it('scrolls long 12-camera desktop inventory independently and brings the active step heading and controls cleanly below the fixed header on explicit step changes (1440x920)', async () => {
+    const twelveCameras: CameraResponse[] = Array.from({ length: 12 }, (_, idx) => {
+      const n = String(idx + 1).padStart(2, '0');
+      return {
+        type: 'ZONE' as const,
+        gateId: null,
+        id: `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa${n}`,
+        siteId: SITE_ID,
+        code: `CAM-${n}`,
+        name: `Yard Camera ${n}`,
+        externalId: `prov-yard-${n}`,
+        status: 'ACTIVE' as const,
+        configurationVersion: 2,
+        createdAt: '2026-03-01T00:00:00.000Z',
+      };
+    });
+    const lastCamera = twelveCameras[11]!;
+    const currentMock = mockUseManagementClient();
+    mockUseManagementClient.mockReturnValue({
+      ...currentMock,
+      listCameras: vi.fn<SmartSiteManagementClient['listCameras']>().mockResolvedValue({
+        items: twelveCameras,
+        total: twelveCameras.length,
+      } satisfies Page<CameraResponse>),
+      getCamera: vi
+        .fn<SmartSiteManagementClient['getCamera']>()
+        .mockImplementation(
+          async (_tok, _site, camId) =>
+            twelveCameras.find((cam) => cam.id === camId) ?? twelveCameras[0]!,
+        ),
+    });
+
+    const origInnerHeight = window.innerHeight;
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollCalls: Array<{ testId: string | null; arg: unknown }> = [];
+    HTMLElement.prototype.scrollIntoView = function (arg?: boolean | ScrollIntoViewOptions) {
+      scrollCalls.push({ testId: this.getAttribute('data-testid'), arg });
+    };
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      writable: true,
+      value: 920,
+    });
+
+    try {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[`/camera-setup?siteId=${SITE_ID}`]}>
+            <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      // 1) Desktop camera inventory rail is viewport-bounded and scrolls independently without stretching the workspace
+      const sourceRail = await screen.findByTestId('camera-setup-source-rail');
+      const railTokens = sourceRail.className.split(/\s+/);
+      expect(railTokens).toContain('lg:sticky');
+      expect(railTokens).toContain('lg:top-20');
+      expect(railTokens).toContain('lg:flex');
+      expect(railTokens).toContain('lg:flex-col');
+      expect(railTokens).toContain('lg:max-h-[calc(100vh-6rem)]');
+
+      const sourceList = screen.getByTestId('camera-setup-source-list');
+      const listTokens = sourceList.className.split(/\s+/);
+      expect(listTokens).toContain('lg:min-h-0');
+      expect(listTokens).toContain('lg:overflow-y-auto');
+      expect(listTokens).toContain('lg:overscroll-contain');
+
+      // 2) Select the 12th (last) camera from the inventory list
+      fireEvent.click(within(sourceRail).getByRole('button', { name: 'Select CAM-12' }));
+      await waitFor(() =>
+        expect(screen.getByTestId('camera-setup-detail-pane').textContent).toContain(
+          lastCamera.code,
+        ),
+      );
+
+      // 3) Simulate Zone step heading clipped above viewport under the 64px fixed header, then click Zone step explicitly
+      const regionsStep = screen.getByTestId('camera-guided-step-regions');
+      expect(regionsStep.className.split(/\s+/)).toContain('scroll-mt-20');
+      vi.spyOn(regionsStep, 'getBoundingClientRect').mockReturnValue({
+        top: -120,
+        bottom: 320,
+        left: 320,
+        right: 1280,
+        width: 960,
+        height: 440,
+        x: 320,
+        y: -120,
+        toJSON: () => ({}),
+      });
+
+      scrollCalls.length = 0;
+      fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
+      await screen.findByTestId('camera-setup-inline-region-stage');
+
+      await waitFor(() =>
+        expect(scrollCalls).toContainEqual({
+          testId: 'camera-guided-step-regions',
+          arg: { behavior: 'auto', block: 'start' },
+        }),
+      );
+
+      // Background refresh must not re-trigger step scrolling once handled
+      const callsAfterZoneClick = scrollCalls.length;
+      await act(async () => {
+        await queryClient.invalidateQueries();
+      });
+      expect(scrollCalls.length).toBe(callsAfterZoneClick);
+
+      // 4) Explicit step change to PPE when heading starts under the fixed header (top=24 < 80px) scrolls PPE step into view
+      const ppeStep = screen.getByTestId('camera-guided-step-ppe');
+      expect(ppeStep.className.split(/\s+/)).toContain('scroll-mt-20');
+      const ppeRectSpy = vi.spyOn(ppeStep, 'getBoundingClientRect').mockReturnValue({
+        top: 24,
+        bottom: 384,
+        left: 320,
+        right: 1280,
+        width: 960,
+        height: 360,
+        x: 320,
+        y: 24,
+        toJSON: () => ({}),
+      });
+
+      scrollCalls.length = 0;
+      fireEvent.click(screen.getByTestId('selected-camera-open-ppe'));
+      await screen.findByTestId('camera-ppe-policy-panel');
+      await waitFor(() =>
+        expect(scrollCalls).toContainEqual({
+          testId: 'camera-guided-step-ppe',
+          arg: { behavior: 'auto', block: 'start' },
+        }),
+      );
+
+      // 5) Explicit step change when target step is already comfortably visible below the header (top=220 on 920px viewport) must NOT jump-scroll
+      vi.spyOn(regionsStep, 'getBoundingClientRect').mockReturnValue({
+        top: 220,
+        bottom: 660,
+        left: 320,
+        right: 1280,
+        width: 960,
+        height: 440,
+        x: 320,
+        y: 220,
+        toJSON: () => ({}),
+      });
+      scrollCalls.length = 0;
+      fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
+      await screen.findByTestId('camera-setup-inline-region-stage');
+      expect(scrollCalls).toHaveLength(0);
+
+      // 6) Explicit step change when target step is pushed below the fold (top=820 on 920px viewport) scrolls it into view
+      ppeRectSpy.mockReturnValue({
+        top: 820,
+        bottom: 1180,
+        left: 320,
+        right: 1280,
+        width: 960,
+        height: 360,
+        x: 320,
+        y: 820,
+        toJSON: () => ({}),
+      });
+      scrollCalls.length = 0;
+      fireEvent.click(screen.getByTestId('selected-camera-open-ppe'));
+      await waitFor(() =>
+        expect(scrollCalls).toContainEqual({
+          testId: 'camera-guided-step-ppe',
+          arg: { behavior: 'auto', block: 'start' },
+        }),
+      );
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+      Object.defineProperty(window, 'innerHeight', {
+        configurable: true,
+        writable: true,
+        value: origInnerHeight,
+      });
+    }
+  });
+
+  it('moves Zone (y=483) and PPE (y=539) headers below sticky nav on explicit mobile 390x920 step click without auto-scrolling on initial load or background refresh', async () => {
+    const origInnerHeight = window.innerHeight;
+    const origInnerWidth = window.innerWidth;
+    const origMatchMedia = window.matchMedia;
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollCalls: Array<{ testId: string | null; arg: unknown }> = [];
+
+    HTMLElement.prototype.scrollIntoView = function (arg?: boolean | ScrollIntoViewOptions) {
+      scrollCalls.push({ testId: this.getAttribute('data-testid'), arg });
+    };
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 390,
+    });
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      writable: true,
+      value: 920,
+    });
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(max-width: 1023px)',
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[`/camera-setup?siteId=${SITE_ID}`]}>
+            <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      const regionsStep = await screen.findByTestId('camera-guided-step-regions');
+      const ppeStep = screen.getByTestId('camera-guided-step-ppe');
+      // Initial mount must never auto-scroll
+      expect(scrollCalls).toHaveLength(0);
+
+      // Simulate exact Chrome QA mobile 390x920 positions: Zone title at y=483, PPE title at y=539
+      vi.spyOn(regionsStep, 'getBoundingClientRect').mockReturnValue({
+        top: 483,
+        bottom: 943,
+        left: 12,
+        right: 378,
+        width: 366,
+        height: 460,
+        x: 12,
+        y: 483,
+        toJSON: () => ({}),
+      });
+      vi.spyOn(ppeStep, 'getBoundingClientRect').mockReturnValue({
+        top: 539,
+        bottom: 1059,
+        left: 12,
+        right: 378,
+        width: 366,
+        height: 520,
+        x: 12,
+        y: 539,
+        toJSON: () => ({}),
+      });
+
+      // Background refresh before click must NOT auto-scroll
+      await act(async () => {
+        await queryClient.invalidateQueries();
+      });
+      expect(scrollCalls).toHaveLength(0);
+
+      // 1) Explicit click on Zone step at y=483 moves Zone header below sticky nav so primary action is above fold
+      fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
+      await screen.findByTestId('camera-setup-inline-region-stage');
+      await waitFor(() =>
+        expect(scrollCalls).toContainEqual({
+          testId: 'camera-guided-step-regions',
+          arg: { behavior: 'auto', block: 'start' },
+        }),
+      );
+
+      // Background refresh after click must NOT re-scroll
+      const callsAfterZone = scrollCalls.length;
+      await act(async () => {
+        await queryClient.invalidateQueries();
+      });
+      expect(scrollCalls.length).toBe(callsAfterZone);
+
+      // 2) Explicit click on PPE step at y=539 moves PPE header below sticky nav so primary action is above fold
+      scrollCalls.length = 0;
+      fireEvent.click(screen.getByTestId('selected-camera-open-ppe'));
+      await screen.findByTestId('camera-ppe-policy-panel');
+      await waitFor(() =>
+        expect(scrollCalls).toContainEqual({
+          testId: 'camera-guided-step-ppe',
+          arg: { behavior: 'auto', block: 'start' },
+        }),
+      );
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: origInnerWidth,
+      });
+      Object.defineProperty(window, 'innerHeight', {
+        configurable: true,
+        writable: true,
+        value: origInnerHeight,
+      });
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+    }
+  });
 });

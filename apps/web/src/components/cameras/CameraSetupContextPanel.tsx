@@ -1,6 +1,6 @@
 import { IconAlertTriangle, IconEye } from '../icons';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
-import { useId, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import type { CameraResponse } from '@smartsite/contracts/management';
@@ -24,6 +24,41 @@ import type { CameraSetupOpenHandler } from './CameraSetupWorkflow';
 registerCameraGateBoundaryCopy();
 
 export type CameraWorkspaceTask = 'source' | 'regions' | 'ppe';
+
+export interface CameraStepScrollRequest {
+  cameraId: string;
+  task: CameraWorkspaceTask;
+  seq: number;
+}
+
+const FIXED_HEADER_CLEARANCE_PX = 80;
+const MIN_STEP_VISIBLE_WINDOW_PX = 540;
+const MIN_STEP_VISIBLE_VIEWPORT_RATIO = 0.6;
+const COMFORTABLE_TOP_BAND_PX = 260;
+const STEP_SCROLL_SETTLE_MS = 1200;
+
+function scrollStepIntoViewIfObscured(stepEl: HTMLElement): boolean {
+  const rect = stepEl.getBoundingClientRect();
+  if (rect.height <= 0) return false;
+  const viewportHeight = window.innerHeight || document.documentElement?.clientHeight || 0;
+  const clippedAboveHeader = rect.top < FIXED_HEADER_CLEARANCE_PX;
+  const requiredVisibleRoom =
+    viewportHeight > 0
+      ? Math.min(
+          MIN_STEP_VISIBLE_WINDOW_PX,
+          Math.round(viewportHeight * MIN_STEP_VISIBLE_VIEWPORT_RATIO),
+        )
+      : 0;
+  const remainingRoom = viewportHeight - rect.top;
+  const littleRoomRemains =
+    viewportHeight > 0 &&
+    rect.top > FIXED_HEADER_CLEARANCE_PX &&
+    (remainingRoom < requiredVisibleRoom ||
+      (rect.top > COMFORTABLE_TOP_BAND_PX && rect.bottom > viewportHeight));
+  if (!clippedAboveHeader && !littleRoomRemains) return false;
+  stepEl.scrollIntoView?.({ behavior: 'auto', block: 'start' });
+  return true;
+}
 
 const en = {
   'cameraSetup.taskUnsaved': 'Unsaved',
@@ -92,11 +127,11 @@ const en = {
   'cameraSetup.navBlockedDisabledReadOnly':
     'This camera is disabled in configuration. Only the assigned Site Manager can enable it.',
   'cameraSetup.navBlockedReference':
-    'Blocked: confirm a fresh reference image in Monitoring areas before applying AI rules (check Connect camera if the video source is temporarily unavailable; keep this saved camera record).',
+    'Blocked: confirm a fresh reference image in Monitoring areas before applying AI rules (keep this saved camera record).',
   'cameraSetup.navBlockedSource':
     'Source temporarily unavailable: check or reconnect the video source in Connect camera and refresh — keep this saved camera record. Live video is separate from applied AI rules.',
   'cameraSetup.navBlockedNotIssued':
-    'Optional setup: save Monitoring areas or PPE policy independently whenever you want automated rules applied — live monitoring can be opened independently when a video source is active.',
+    'Optional setup: connect the camera or configure Monitoring areas and PPE policy independently in any order.',
   'cameraSetup.liveMonitoringTitle': 'Live monitoring',
   'cameraSetup.liveMonitoringHint':
     'Live video depends on an active video source. Areas and PPE rules are optional and can be set independently.',
@@ -191,11 +226,11 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSetup.navBlockedDisabledReadOnly':
     'Camera này đang tắt trong cấu hình. Chỉ Quản lý công trường được phân công mới có thể bật.',
   'cameraSetup.navBlockedReference':
-    'Xác nhận ảnh cấu hình mới trong Cấu hình vùng giám sát để áp dụng quy tắc AI.',
+    'Cần xác nhận ảnh cấu hình mới trong Cấu hình vùng giám sát để áp dụng quy tắc AI (giữ nguyên hồ sơ camera này).',
   'cameraSetup.navBlockedSource':
     'Nguồn hình tạm thời không khả dụng. Kiểm tra kết nối camera. Bạn có thể xem video trước khi thiết lập AI.',
   'cameraSetup.navBlockedNotIssued':
-    'Thiết lập tùy chọn: bạn có thể lưu riêng Vùng giám sát hoặc Chính sách PPE khi cần áp dụng quy tắc tự động — vẫn có thể mở giám sát trực tiếp độc lập khi nguồn hình đang hoạt động.',
+    'Thiết lập tùy chọn: bạn có thể kết nối camera, vẽ vùng giám sát hoặc đặt chính sách PPE độc lập theo bất kỳ thứ tự nào.',
   'cameraSetup.liveMonitoringTitle': 'Giám sát trực tiếp',
   'cameraSetup.liveMonitoringHint':
     'Có thể xem ngay khi có hình từ camera. Vùng giám sát và PPE là hai tùy chọn độc lập, có thể thiết lập sau.',
@@ -358,6 +393,7 @@ function resolveCameraNavGuidance(params: {
 export interface CameraGuidedStepBodies {
   source?: ReactNode;
   regions?: ReactNode;
+  regionsHasInlineFooter?: boolean;
   ppe?: ReactNode;
 }
 
@@ -387,6 +423,7 @@ interface CompactTaskNavProps {
   disabledStageSlot?: ReactNode;
   stepBodies?: CameraGuidedStepBodies;
   stepEvidence?: CameraGuidedStepEvidence;
+  stepScrollRequest?: CameraStepScrollRequest | null;
   onSelectTask?: (task: CameraWorkspaceTask, trigger?: HTMLButtonElement) => void;
   onOpenPpePolicy?: () => void;
   open: CameraSetupOpenHandler;
@@ -407,6 +444,7 @@ function CompactTaskNavBody({
   disabledStageSlot,
   stepBodies,
   stepEvidence,
+  stepScrollRequest,
   onSelectTask,
   onOpenPpePolicy,
   open,
@@ -415,6 +453,13 @@ function CompactTaskNavBody({
   viewValidity,
 }: CompactTaskNavProps) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
+  const stepItemRefs = useRef<Partial<Record<CameraWorkspaceTask, HTMLDivElement | null>>>({});
+  const [localScrollRequest, setLocalScrollRequest] = useState<CameraStepScrollRequest | null>(
+    null,
+  );
+  const handledScrollKeyRef = useRef<string | null>(null);
+  const effectiveScrollRequest =
+    stepScrollRequest !== undefined ? stepScrollRequest : localScrollRequest;
   const showTaskSwitcher = Boolean(
     isSelectedActive && (hasSourceTask || canManageCameras || Boolean(onOpenPpePolicy)),
   );
@@ -445,6 +490,13 @@ function CompactTaskNavBody({
       : null;
 
   const triggerTask = (task: CameraWorkspaceTask, trigger: HTMLButtonElement) => {
+    if (stepScrollRequest === undefined) {
+      setLocalScrollRequest((prev) => ({
+        cameraId: selectedCamera.id,
+        task,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+    }
     if (onSelectTask) {
       onSelectTask(task, trigger);
       return;
@@ -457,6 +509,58 @@ function CompactTaskNavBody({
       onOpenPpePolicy?.();
     }
   };
+
+  useEffect(() => {
+    if (!effectiveScrollRequest || !activeTask) return;
+    if (
+      effectiveScrollRequest.cameraId !== selectedCamera.id ||
+      effectiveScrollRequest.task !== activeTask
+    ) {
+      return;
+    }
+    const scrollKey = `${effectiveScrollRequest.cameraId}:${effectiveScrollRequest.task}:${effectiveScrollRequest.seq}`;
+    if (handledScrollKeyRef.current === scrollKey) return;
+    const stepEl = stepItemRefs.current[activeTask];
+    if (!stepEl) return;
+    handledScrollKeyRef.current = scrollKey;
+    const didScroll = scrollStepIntoViewIfObscured(stepEl);
+    if (
+      !didScroll ||
+      typeof ResizeObserver !== 'function' ||
+      stepEl.getBoundingClientRect().top <= FIXED_HEADER_CLEARANCE_PX + 16
+    ) {
+      return;
+    }
+    let settled = false;
+    let timerId: number | null = null;
+    const observer = new ResizeObserver(() => {
+      if (settled) return;
+      scrollStepIntoViewIfObscured(stepEl);
+      if (stepEl.getBoundingClientRect().top <= FIXED_HEADER_CLEARANCE_PX + 16) {
+        stopWatching();
+      }
+    });
+    const stopWatching = () => {
+      if (settled) return;
+      settled = true;
+      observer.disconnect();
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+      window.removeEventListener('wheel', stopWatching, true);
+      window.removeEventListener('touchstart', stopWatching, true);
+      window.removeEventListener('pointerdown', stopWatching, true);
+      window.removeEventListener('keydown', stopWatching, true);
+    };
+    observer.observe(stepEl);
+    window.addEventListener('wheel', stopWatching, { passive: true, capture: true });
+    window.addEventListener('touchstart', stopWatching, { passive: true, capture: true });
+    window.addEventListener('pointerdown', stopWatching, { passive: true, capture: true });
+    window.addEventListener('keydown', stopWatching, { passive: true, capture: true });
+    timerId = window.setTimeout(stopWatching, STEP_SCROLL_SETTLE_MS);
+    return stopWatching;
+  }, [activeTask, effectiveScrollRequest, selectedCamera.id]);
 
   const targetActionLabelKey: keyof typeof en | null =
     guidance?.targetActionLabelKey ??
@@ -659,6 +763,7 @@ function CompactTaskNavBody({
               hasStepBodies &&
               isActive &&
               nextStep &&
+              !(step.key === 'regions' && stepBodies?.regionsHasInlineFooter) &&
               (nextStep.key === 'regions' || nextStep.key === 'ppe'),
             );
             const numberTone = isActive
@@ -687,10 +792,13 @@ function CompactTaskNavBody({
             return (
               <div
                 key={step.key}
+                ref={(node) => {
+                  stepItemRefs.current[step.key] = node;
+                }}
                 role={step.showHeader ? 'listitem' : undefined}
                 data-testid={step.showHeader ? `camera-guided-step-${step.key}` : undefined}
                 data-step-active={step.showHeader ? (isActive ? 'true' : 'false') : undefined}
-                className="min-w-0 last:rounded-b-xl"
+                className="min-w-0 scroll-mt-20 last:rounded-b-xl"
               >
                 {step.showHeader && (
                   <button
@@ -1031,6 +1139,7 @@ export interface CameraSetupContextBarProps {
   disabledStageSlot?: ReactNode;
   stepBodies?: CameraGuidedStepBodies;
   stepEvidence?: CameraGuidedStepEvidence;
+  stepScrollRequest?: CameraStepScrollRequest | null;
 }
 
 function CompactSelectedCameraStatusGate({
@@ -1109,6 +1218,7 @@ export function CameraSetupContextBar({
   disabledStageSlot,
   stepBodies,
   stepEvidence,
+  stepScrollRequest,
 }: CameraSetupContextBarProps) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
   const taskId = useId();
@@ -1215,6 +1325,7 @@ export function CameraSetupContextBar({
             status={snapshot}
             taskNavigation
             suppressPendingReason={Boolean(applySlot)}
+            suppressOptionalSetupDuplicates={Boolean(stepBodies)}
             onReviewRegions={
               canManageCameras && isSelectedActive && activeTask !== 'regions'
                 ? (trigger) => {
@@ -1471,6 +1582,7 @@ export function CameraSetupContextBar({
               disabledStageSlot={disabledStageSlot}
               stepBodies={stepBodies}
               stepEvidence={stepEvidence}
+              stepScrollRequest={stepScrollRequest}
               onSelectTask={onSelectTask}
               onOpenPpePolicy={onOpenPpePolicy}
               open={open}

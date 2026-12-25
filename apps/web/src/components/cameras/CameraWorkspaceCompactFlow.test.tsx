@@ -1063,4 +1063,145 @@ describe('M8 compact camera setup, post-connect live preview, and technical clut
     await user.click(recoverBtn);
     expect(onSelectTask).toHaveBeenCalledWith('source', recoverBtn);
   });
+
+  it('suppresses duplicate CONFIGURATION_NOT_ISSUED reason banner and action buttons when inline guided steps 1 -> 2 -> 3 are rendered, while preserving immediate monitoring, non-mandatory order, and EN/VI copy', async () => {
+    const user = userEvent.setup();
+    const nowIso = new Date().toISOString();
+    const activeCam = {
+      id: CAM_ID,
+      siteId: SITE_ID,
+      code: 'CAM-01',
+      name: 'North Gate',
+      externalId: 'edge-cam-north-01',
+      status: 'ACTIVE' as const,
+      type: 'ZONE' as const,
+      gateId: null,
+      configurationVersion: 2,
+      createdAt: nowIso,
+    };
+    const onSelectTask = vi.fn();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <CameraSetupContextBar
+            compact
+            siteId={SITE_ID}
+            siteCode="SITE-01"
+            siteName="North Yard"
+            rows={[activeCam]}
+            selectedCamera={activeCam}
+            canManageCameras
+            canOpenMonitoring
+            open={vi.fn()}
+            hasSourceTask
+            activeTask="source"
+            onSelectTask={onSelectTask}
+            onOpenPpePolicy={vi.fn()}
+            stepBodies={{
+              source: <div data-testid="dedup-step-source">Source workspace</div>,
+              regions: <div data-testid="dedup-step-regions">Regions workspace</div>,
+              ppe: <div data-testid="dedup-step-ppe">PPE workspace</div>,
+            }}
+            statusContext={{
+              setupKey: ['guided-not-issued-dedup'],
+              token: 'tok',
+              siteId: SITE_ID,
+              client: {
+                getCameraApplicationStatus: vi.fn().mockResolvedValue({
+                  siteId: SITE_ID,
+                  cameraId: CAM_ID,
+                  desiredRevision: 2,
+                  reportedRevision: null,
+                  applicationState: 'PENDING' as const,
+                  viewValidity: 'UNCONFIRMED' as const,
+                  reasonCode: 'CONFIGURATION_NOT_ISSUED',
+                  lastReceiptAt: null,
+                  observedAt: nowIso,
+                }),
+              },
+              enabled: true,
+              onUnauthorized: vi.fn(),
+            }}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('camera-setup-nav-guidance').textContent).toMatch(
+        /optional setup/i,
+      ),
+    );
+    // Inline guided steps already list 1 -> 2 -> 3 directly below, so no duplicate reason box or jump buttons appear in status summary
+    expect(screen.queryByTestId('camera-application-reason-guidance')).toBeNull();
+    expect(screen.queryByTestId('camera-application-next-actions')).toBeNull();
+    expect(screen.getByTestId('camera-setup-nav-guidance').textContent).toMatch(/any order/i);
+
+    // Non-mandatory order: manager can jump directly to Step 3 (PPE) before completing Step 1 or Step 2
+    const step3Btn = screen.getByTestId('selected-camera-open-ppe');
+    await user.click(step3Btn);
+    expect(onSelectTask).toHaveBeenCalledWith('ppe', step3Btn);
+
+    // Immediate live monitoring remains available outside collapsed disclosures
+    const liveStrip = screen.getByTestId('camera-setup-live-monitoring');
+    expect(within(liveStrip).getByRole('link', { name: 'PPE monitoring' })).toBeTruthy();
+    expect(within(liveStrip).getByRole('link', { name: 'Zone monitoring' })).toBeTruthy();
+
+    await i18n.changeLanguage('vi');
+    const viGuidance = screen.getByTestId('camera-setup-nav-guidance').textContent ?? '';
+    expect(viGuidance).toMatch(/tùy chọn/i);
+    expect(viGuidance).toMatch(/bất kỳ thứ tự/i);
+    expect(viGuidance).not.toMatch(/\bworker\b|\bBackend\b|\bv2\b/i);
+    await i18n.changeLanguage('en');
+  });
+
+  it('keeps embedded Step 1 source heading sr-only (accessible and focusable) with collapsed stage details and one primary action', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CameraSourceSetupPanel
+          embedded
+          apiUrl="http://localhost"
+          token="tok-live"
+          siteId={SITE_ID}
+          camera={{
+            id: CAM_ID,
+            siteId: SITE_ID,
+            name: 'North Gate',
+            configurationVersion: 4,
+            status: 'ACTIVE',
+          }}
+          setupKey={['embedded-step1-compact-heading']}
+          canWrite
+          isVisible
+          onUnauthorized={vi.fn()}
+          client={{ hosts: async () => [RTSP_HOST], probe: vi.fn() }}
+          browserUplinkClient={UNSUPPORTED_BROWSER_UPLINK}
+        />
+      </QueryClientProvider>,
+    );
+
+    const panel = await screen.findByTestId('camera-source-setup-panel');
+    const testBtn = await within(panel).findByRole('button', { name: 'Test connection' });
+    const heading = within(panel).getByRole('heading', { level: 2, name: 'Connect camera' });
+    expect(heading.className).toContain('sr-only');
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+    heading.focus();
+    expect(document.activeElement).toBe(heading);
+
+    const stageDisclosure = within(panel).getByTestId(
+      'camera-source-stages-disclosure',
+    ) as HTMLDetailsElement;
+    expect(stageDisclosure.open).toBe(false);
+    expect(within(panel).getByTestId('camera-source-connection-status')).toBeTruthy();
+
+    // Only one primary dark CTA inside Step 1 before testing
+    const primaryButtons = Array.from(panel.querySelectorAll('button')).filter((btn) =>
+      btn.className.includes('bg-[#0F172A]'),
+    );
+    expect(primaryButtons).toHaveLength(1);
+    expect(primaryButtons[0]).toBe(testBtn);
+  });
 });

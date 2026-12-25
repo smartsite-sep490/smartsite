@@ -65,7 +65,7 @@ export function CameraRegionReferenceStatusCard({
     <div
       className={
         empty
-          ? 'min-w-0 space-y-2 border-t border-slate-200/80 pt-2.5 text-xs text-slate-700'
+          ? 'min-w-0 space-y-1.5 border-t border-slate-100 pt-2 text-xs text-slate-600'
           : `min-w-0 rounded-xl border border-slate-200/90 bg-slate-50/90 text-xs text-slate-700 ${
               isDrawingActive ? 'space-y-1.5 px-3 py-2' : 'space-y-2 p-3'
             }`
@@ -73,7 +73,13 @@ export function CameraRegionReferenceStatusCard({
     >
       <div className="min-w-0 flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 flex flex-1 flex-wrap items-center gap-2">
-          <p className="min-w-0 break-words [overflow-wrap:anywhere] text-xs font-semibold text-[#111111]">
+          <p
+            className={
+              empty
+                ? 'min-w-0 break-words [overflow-wrap:anywhere] text-xs text-slate-600'
+                : 'min-w-0 break-words [overflow-wrap:anywhere] text-xs font-semibold text-[#111111]'
+            }
+          >
             {empty ? t('regionSetup.reference.noneLoadedHint') : t('regionSetup.reference.heading')}
           </p>
 

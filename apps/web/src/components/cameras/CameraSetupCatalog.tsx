@@ -14,6 +14,7 @@ import {
   CameraSetupContextBar,
   CameraSetupRowMetadata,
   type CameraGuidedStepEvidence,
+  type CameraStepScrollRequest,
   type CameraWorkspaceTask,
 } from './CameraSetupContextPanel';
 import { CameraSetupChecklist } from './CameraSetupTour';
@@ -168,7 +169,9 @@ export function CameraSetupCatalog({
   sourceSetupStage,
   applySavedBar,
   inlineRegionStage,
+  inlineRegionHasFooter = false,
   activeTask: controlledActiveTask,
+  stepScrollRequest,
   onSelectTask,
   ppeExpandSignal: controlledPpeExpandSignal,
   autoExpandPpeCameraId = null,
@@ -199,7 +202,9 @@ export function CameraSetupCatalog({
   sourceSetupStage?: ReactNode;
   applySavedBar?: ReactNode;
   inlineRegionStage?: ReactNode;
+  inlineRegionHasFooter?: boolean;
   activeTask?: CameraWorkspaceTask | null;
+  stepScrollRequest?: CameraStepScrollRequest | null;
   onSelectTask?: (
     task: CameraWorkspaceTask,
     trigger?: HTMLButtonElement,
@@ -380,15 +385,15 @@ export function CameraSetupCatalog({
               data-testid="camera-setup-source-rail"
               className={`${
                 hasMobileCatalogControls
-                  ? 'min-w-0 space-y-2 lg:space-y-2.5'
-                  : 'hidden min-w-0 space-y-2.5 lg:block'
-              } lg:sticky lg:top-20`}
+                  ? 'min-w-0 space-y-2 lg:space-y-0 lg:flex lg:flex-col lg:gap-2.5'
+                  : 'hidden min-w-0 lg:flex lg:flex-col lg:gap-2.5'
+              } lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)]`}
             >
               {hasLoadedCameraPages && (
                 <div
                   className={
                     !cameras.baseError && cameras.hasNextPage
-                      ? 'flex flex-wrap items-center justify-between gap-2 px-0.5'
+                      ? 'shrink-0 flex flex-wrap items-center justify-between gap-2 px-0.5'
                       : 'sr-only'
                   }
                 >
@@ -403,7 +408,7 @@ export function CameraSetupCatalog({
                   role="group"
                   aria-label={t('cameraSetup.filterLabel')}
                   data-testid="camera-setup-status-filter"
-                  className="hidden lg:flex flex-wrap items-center gap-0.5 rounded-xl border border-slate-200 bg-slate-50/70 p-0.5"
+                  className="hidden lg:flex shrink-0 flex-wrap items-center gap-0.5 rounded-xl border border-slate-200 bg-slate-50/70 p-0.5"
                 >
                   {(
                     [
@@ -430,7 +435,7 @@ export function CameraSetupCatalog({
               )}
               <ul
                 data-testid="camera-setup-source-list"
-                className="hidden lg:block divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white"
+                className="hidden lg:block lg:min-h-0 lg:flex-initial divide-y divide-slate-200 lg:overflow-x-hidden lg:overflow-y-auto lg:overscroll-contain lg:scroll-py-2 rounded-xl border border-slate-200 bg-white"
               >
                 {filteredRows.length === 0 ? (
                   <li
@@ -476,7 +481,7 @@ export function CameraSetupCatalog({
                               <button
                                 type="button"
                                 disabled={!isSelectedCamera && isDraftSaving}
-                                className="cursor-pointer rounded-md text-left hover:underline decoration-slate-400 underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
+                                className="cursor-pointer rounded-md text-left hover:underline decoration-slate-400 underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
                                 onClick={(event) => setFocusedCameraId(row.id, event.currentTarget)}
                               >
                                 {row.name}
@@ -489,7 +494,7 @@ export function CameraSetupCatalog({
                                   (!isEnabled && isCatalogUnavailable)
                                 }
                                 aria-haspopup={!isEnabled ? 'dialog' : undefined}
-                                className="cursor-pointer rounded-md text-left hover:underline decoration-slate-400 underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
+                                className="cursor-pointer rounded-md text-left hover:underline decoration-slate-400 underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50"
                                 onClick={(event) => {
                                   if (isEnabled) {
                                     setFocusedCameraId(row.id, event.currentTarget);
@@ -578,7 +583,7 @@ export function CameraSetupCatalog({
                 <p
                   role="status"
                   data-testid="camera-setup-linked-notice"
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600"
+                  className="shrink-0 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600"
                 >
                   {t(
                     cameras.hasNextPage
@@ -588,7 +593,7 @@ export function CameraSetupCatalog({
                 </p>
               )}
               {!cameras.baseError && cameras.hasNextPage && (
-                <div className="pt-0.5 lg:pt-1">
+                <div className="shrink-0 pt-0.5 lg:pt-1">
                   <button
                     type="button"
                     data-testid="camera-setup-load-more"
@@ -681,6 +686,7 @@ export function CameraSetupCatalog({
                       ) : undefined
                     }
                     stepEvidence={stepEvidence}
+                    stepScrollRequest={stepScrollRequest}
                     stepBodies={
                       selectedCamera && !isSelectedGateCamera
                         ? {
@@ -698,6 +704,10 @@ export function CameraSetupCatalog({
                                   {inlineRegionStage}
                                 </div>
                               ) : undefined,
+                            regionsHasInlineFooter:
+                              !isSelectedDisabled && Boolean(inlineRegionStage)
+                                ? inlineRegionHasFooter
+                                : false,
                             ppe:
                               policyContext &&
                               (isSelectedDisabled ||
@@ -765,15 +775,7 @@ export function CameraSetupCatalog({
           </div>
         )}
         {canReadCameras && !showMasterDetail && (
-          <div className="mt-4 space-y-4">
-            {!cameras.baseError && !cameras.isPending && (
-              <CameraSetupChecklist
-                siteId={siteId}
-                selectedCamera={selectedCamera}
-                policyContext={policyContext}
-                statusContext={statusContext}
-              />
-            )}
+          <div className="mt-3 space-y-3">
             {!cameras.baseError && !canManageCameras && (
               <CameraSetupContextBar
                 siteId={siteId}
@@ -834,6 +836,31 @@ export function CameraSetupCatalog({
                   </div>
                 )}
               </div>
+            )}
+            {!cameras.baseError && !cameras.isPending && (
+              <details
+                data-testid="camera-setup-diagnostics-disclosure"
+                className="group min-w-0 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs text-slate-600"
+              >
+                <summary className="inline-flex min-h-11 sm:min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-lg font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
+                  <span>{t('cameraSetup.diagnosticsDisclosure')}</span>
+                  <span
+                    aria-hidden="true"
+                    className="text-xs text-slate-400 transition-transform duration-150 group-open:rotate-180"
+                  >
+                    ▾
+                  </span>
+                </summary>
+                <div className="mt-2 border-t border-slate-200/80 pt-2.5">
+                  <CameraSetupChecklist
+                    compact
+                    siteId={siteId}
+                    selectedCamera={selectedCamera}
+                    policyContext={policyContext}
+                    statusContext={statusContext}
+                  />
+                </div>
+              </details>
             )}
             {showLinkedCameraNotice && (
               <p

@@ -39,6 +39,7 @@ type SummaryProps = {
   compact?: boolean;
   taskNavigation?: boolean;
   suppressPendingReason?: boolean;
+  suppressOptionalSetupDuplicates?: boolean;
   onReviewRegions?: (trigger: HTMLButtonElement) => void;
   onReviewSource?: (trigger: HTMLButtonElement) => void;
   onReviewPpe?: (trigger: HTMLButtonElement) => void;
@@ -55,6 +56,7 @@ export function CameraApplicationStatusContent({
   compact = false,
   taskNavigation = false,
   suppressPendingReason = false,
+  suppressOptionalSetupDuplicates = false,
   onReviewRegions,
   onReviewSource,
   onReviewPpe,
@@ -169,8 +171,14 @@ export function CameraApplicationStatusContent({
     (effectiveReasonCode === 'DESIRED_CONFIGURATION_PENDING' ||
       effectiveReasonCode === 'NO_APPLICATION_RECEIPT' ||
       effectiveReasonCode === 'APPLICATION_RECEIPT_STALE');
+  const handledByOptionalSetupSteps =
+    suppressOptionalSetupDuplicates &&
+    camera.status === 'ACTIVE' &&
+    effectiveState !== 'LOADED' &&
+    effectiveReasonCode === 'CONFIGURATION_NOT_ISSUED';
   const handledByTaskNavigation =
     handledByApplyBar ||
+    handledByOptionalSetupSteps ||
     (taskNavigation &&
       camera.status === 'ACTIVE' &&
       effectiveState !== 'LOADED' &&
