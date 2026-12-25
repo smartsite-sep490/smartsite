@@ -162,6 +162,93 @@ describe('CameraApplicationStatusSummary plain-language status & technical detai
     expect(within(details).getByText('Mã lý do: DESIRED_CONFIGURATION_PENDING')).toBeTruthy();
   });
 
+  it.each(['PENDING', 'NO_APPLICATION_RECEIPT', 'NO_WORKER_GENERATION'] as const)(
+    'automatically picks up the current receipt after %s without flickering or reapplying',
+    async (reason) => {
+      vi.useFakeTimers();
+      try {
+        const now = new Date().toISOString();
+        const pending = reason === 'PENDING';
+        const { getCameraApplicationStatus } = renderSummary({
+          siteId: SITE_ID,
+          cameraId: CAMERA.id,
+          desiredRevision: 6,
+          reportedRevision: pending ? 5 : null,
+          applicationState: pending ? 'PENDING' : 'UNCONFIRMED',
+          viewValidity: 'UNCONFIRMED',
+          reasonCode: pending ? 'DESIRED_CONFIGURATION_PENDING' : reason,
+          lastReceiptAt: pending ? now : null,
+          observedAt: now,
+        });
+        const advance = async (ms: number) => {
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(ms);
+          });
+        };
+        const state = () =>
+          screen.getByTestId('camera-application-status').getAttribute('data-application-state');
+        await advance(10);
+        let finish!: () => void;
+        getCameraApplicationStatus.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () =>
+                resolve({
+                  siteId: SITE_ID,
+                  cameraId: CAMERA.id,
+                  desiredRevision: 6,
+                  reportedRevision: 6,
+                  applicationState: 'LOADED',
+                  viewValidity: 'UNCONFIRMED',
+                  reasonCode: null,
+                  lastReceiptAt: now,
+                  observedAt: now,
+                });
+            }),
+        );
+        await advance(3100);
+        expect(getCameraApplicationStatus).toHaveBeenCalledTimes(2);
+        expect(state()).toBe(pending ? 'PENDING' : 'UNCONFIRMED');
+        finish();
+        await advance(10);
+        expect(state()).toBe('LOADED');
+        await advance(20000);
+        expect(getCameraApplicationStatus).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+  it('backs off a missing worker and stops refreshing after access is denied', async () => {
+    vi.useFakeTimers();
+    try {
+      const { getCameraApplicationStatus } = renderSummary({
+        siteId: SITE_ID,
+        cameraId: CAMERA.id,
+        desiredRevision: 6,
+        reportedRevision: null,
+        applicationState: 'UNCONFIRMED',
+        viewValidity: 'UNCONFIRMED',
+        reasonCode: 'NO_WORKER_GENERATION',
+        lastReceiptAt: null,
+        observedAt: new Date().toISOString(),
+      });
+      const advance = async (ms: number) => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      };
+      await advance(46100);
+      expect(getCameraApplicationStatus).toHaveBeenCalledTimes(5);
+      getCameraApplicationStatus.mockRejectedValue({ status: 403 });
+      await advance(30000);
+      expect(getCameraApplicationStatus).toHaveBeenCalledTimes(6);
+      await advance(90000);
+      expect(getCameraApplicationStatus).toHaveBeenCalledTimes(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('renews a visible receipt and expires it when the next response stalls', async () => {
     vi.useFakeTimers();
     try {
