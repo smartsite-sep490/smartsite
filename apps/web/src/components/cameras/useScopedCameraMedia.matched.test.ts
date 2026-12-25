@@ -1786,6 +1786,135 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     );
     h.hook.unmount();
   });
+
+  it('reschedules raw stall expiry when an exact tracked match promotes a delayed frame', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const tracked = (
+      seq: string,
+      capturedMs: number,
+      hasPerson: boolean,
+    ): CameraOverlayV2Frame => ({
+      ...makeOverlay(seq, capturedMs),
+      overlayVersion: 2,
+      overlayStage: 'TRACKED_ANALYSIS',
+      detections: hasPerson
+        ? [
+            {
+              trackId: 7,
+              confidence: 0.95,
+              active: true,
+              label: 'Person',
+              boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 },
+            },
+          ]
+        : [],
+    });
+
+    // t = 0: empty opening pair arms delayed playout buffering (transit > 750ms).
+    await act(async () => h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS - 1000)));
+    await act(async () => h.callbacks.onOverlayV2?.(tracked('1', BASE_MS - 1000, false)));
+
+    // t = 200..300: seq 3 decodes while delayed playout holds visible pixels at seq 2
+    // (capturedAt = BASE_MS - 600 -> old stall deadline at BASE_MS + 1400).
+    await act(async () => {
+      h.advanceClock(200);
+      h.callbacks.onFrame?.(makeMediaFrame('2', BASE_MS - 600));
+    });
+    await act(async () => {
+      h.advanceClock(100);
+      h.callbacks.onFrame?.(makeMediaFrame('3', BASE_MS - 200));
+    });
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('2');
+
+    // t = 400: exact tracked analysis promotes visible frame/image from delayed seq 2 to seq 3
+    // (capturedAt = BASE_MS - 200 -> true 2s capture deadline at BASE_MS + 1800).
+    await act(async () => {
+      h.advanceClock(100);
+      h.callbacks.onOverlayV2?.(tracked('3', BASE_MS - 200, true));
+    });
+    const promoted = forLivePlayback(h.hook.result.current);
+    expect(promoted.status).toBe('LIVE');
+    expect(promoted.frame?.sequenceNumber).toBe('3');
+    expect(promoted.matchedPresentation?.frame.sequenceNumber).toBe('3');
+
+    // t = 1401: past superseded seq 2's 2s TTL (BASE_MS + 1400), but seq 3 still has 399ms left.
+    act(() => h.advanceClock(1001));
+    const afterSupersededExpiry = forLivePlayback(h.hook.result.current);
+    expect(afterSupersededExpiry.status).toBe('LIVE');
+    expect(afterSupersededExpiry.image).not.toBeNull();
+    expect(afterSupersededExpiry.frame?.sequenceNumber).toBe('3');
+    expect(afterSupersededExpiry.matchedPresentation?.frame.sequenceNumber).toBe('3');
+
+    // t = 1800: expires cleanly at seq 3's own 2s capture deadline (never extends lifetime).
+    act(() => h.advanceClock(399));
+    expect(h.hook.result.current.status).toBe('STALLED');
+    expect(h.hook.result.current.image).toBeNull();
+    expect(h.hook.result.current.frame).toBeNull();
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    h.hook.unmount();
+  });
+
+  it('keeps delayed playout buffering active after matched TTL expiry on low-transit streams', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const trackedPerson = (seq: string, capturedMs: number): CameraOverlayV2Frame => ({
+      ...makeOverlay(seq, capturedMs),
+      overlayVersion: 2,
+      overlayStage: 'TRACKED_ANALYSIS',
+      detections: [
+        {
+          trackId: 7,
+          confidence: 0.95,
+          active: true,
+          label: 'Person',
+          boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 },
+        },
+      ],
+    });
+
+    // t = 0: opening tracked person at 700ms transit (<= 750ms -> transitBufferUntil stays 0).
+    await act(async () => h.callbacks.onFrame?.(makeMediaFrame('1', BASE_MS - 700)));
+    await act(async () => h.callbacks.onOverlayV2?.(trackedPerson('1', BASE_MS - 700)));
+
+    // t = 100..700: seq 2..8 arrive within seq 1's 750ms budget so recoverySequenceFloor stays null.
+    for (let seq = 2; seq <= 8; seq += 1) {
+      await act(async () => {
+        h.advanceClock(100);
+        h.callbacks.onFrame?.(makeMediaFrame(String(seq), BASE_MS - 700 + (seq - 1) * 100));
+      });
+    }
+
+    // t = 700: late tracked person for seq 2 (1300ms old, rawLead = 600ms -> livePairBudgetMs = 1200,
+    // bufferRawUntil = BASE_MS + 2150, matchedTtl fires at BASE_MS + 1400; transitBufferUntil still 0).
+    await act(async () => h.callbacks.onOverlayV2?.(trackedPerson('2', BASE_MS - 600)));
+    expect(forLivePlayback(h.hook.result.current).matchedPresentation?.frame.sequenceNumber).toBe(
+      '2',
+    );
+
+    // t = 1400: seq 2 reaches its 2s capture TTL and expires matchedPresentation to null.
+    act(() => h.advanceClock(700));
+    expect(h.hook.result.current.matchedPresentation).toBeNull();
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('8');
+
+    // t = 1500: seq 9 arrives within expired seq 2's 1200ms lag budget (lag = 1100ms).
+    // Expired lastMatched must not suppress resumeRaw/delayed playout buffering (hold seq 8).
+    await act(async () => {
+      h.advanceClock(100);
+      h.callbacks.onFrame?.(makeMediaFrame('9', BASE_MS + 500));
+    });
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('8');
+
+    // t = 1550: delayed tracked person for seq 8 arrives and must pair without being dropped.
+    await act(async () => {
+      h.advanceClock(50);
+      h.callbacks.onOverlayV2?.(trackedPerson('8', BASE_MS));
+    });
+    const recovered = forLivePlayback(h.hook.result.current);
+    expect(recovered.matchedPresentation?.frame.sequenceNumber).toBe('8');
+    expect(recovered.matchedPresentation?.overlayMetadata.sequenceNumber).toBe('8');
+    expect(recovered.matchedPresentation?.overlayMetadata.detections).toHaveLength(1);
+    h.hook.unmount();
+  });
+
   it('rejoins exact video after expiry when analysis stays 500ms behind raw', async () => {
     const h = createHarness();
     const first = h.getNowMs();
