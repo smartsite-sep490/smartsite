@@ -77,6 +77,15 @@ function getRemainingLoadedFreshnessMs(
   return Math.max(0, CAMERA_APPLICATION_RECEIPT_MAX_AGE_MS - serverAgeMs - elapsedClientMs);
 }
 
+function awaitingWorker(status?: CameraApplicationStatus) {
+  return (
+    status?.applicationState === 'PENDING' ||
+    (status?.applicationState === 'UNCONFIRMED' &&
+      (status.reasonCode === 'NO_APPLICATION_RECEIPT' ||
+        status.reasonCode === 'NO_WORKER_GENERATION'))
+  );
+}
+
 export function useCameraApplicationStatus(
   camera: Pick<CameraResponse, 'id' | 'siteId' | 'configurationVersion'>,
   context?: CameraApplicationStatusContext,
@@ -112,17 +121,22 @@ export function useCameraApplicationStatus(
     },
     retry: false,
     gcTime: 0,
-    // Refresh only receipts that can age out. TanStack pauses intervals in hidden tabs.
+    // A worker can ACK after the temporary resume watcher stops, or while Setup is closed.
     refetchInterval: ({ state }) => {
       if (state.status !== 'success') return false;
       const status = state.data?.status;
+      // Per revision, back off from 3 to 30 seconds. A successful ACK returns
+      // to normal freshness checks. TanStack pauses polling in hidden tabs.
+      if (awaitingWorker(status))
+        return Math.min(30000, 3000 * 2 ** Math.min(4, Math.max(0, state.dataUpdateCount - 1)));
       return status?.applicationState === 'LOADED' || status?.applicationState === 'STALE'
         ? CAMERA_APPLICATION_RECEIPT_MAX_AGE_MS / 2
         : false;
     },
     refetchOnWindowFocus: ({ state }) =>
       state.status === 'success' &&
-      (state.data?.status.applicationState === 'LOADED' ||
+      (awaitingWorker(state.data?.status) ||
+        state.data?.status.applicationState === 'LOADED' ||
         state.data?.status.applicationState === 'STALE'),
   });
 
@@ -137,7 +151,9 @@ export function useCameraApplicationStatus(
   const verifiedPayload =
     canQuery &&
     query.isSuccess &&
-    (!query.isFetching || query.data.status.applicationState === 'LOADED') &&
+    (!query.isFetching ||
+      awaitingWorker(query.data.status) ||
+      query.data.status.applicationState === 'LOADED') &&
     !query.isError &&
     query.data.status.siteId.toLowerCase() === context!.siteId.toLowerCase() &&
     query.data.status.cameraId.toLowerCase() === camera.id.toLowerCase() &&
