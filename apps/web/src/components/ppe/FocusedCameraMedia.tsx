@@ -572,7 +572,7 @@ export function FocusedCameraMedia({
                 : aiPaused || hasActiveRawWithoutAi || isReplayBadge || trackingPending
                   ? 'text-amber-200'
                   : pending
-                    ? 'text-slate-300'
+                    ? 'text-slate-200'
                     : 'text-rose-200'
             }`}
           >
