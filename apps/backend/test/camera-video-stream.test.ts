@@ -153,6 +153,276 @@ test('v2 discards a late summary expiring during authorization and continues fre
   }
 });
 
+test('v2 keeps the exact JPEG pair when tracked metadata arrives during delayed authorization', async () => {
+  const h = createHarness();
+  const originalNow = Date.now;
+  const now = originalNow();
+  Date.now = () => now;
+  const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  const rawFrames = Array.from({ length: 12 }, (_, index) => {
+    const seq = index + 1;
+    return mediaFrame({
+      sequenceNumber: String(seq),
+      capturedAt: new Date(now - (12 - seq) * 50).toISOString(),
+    });
+  });
+  const raw9 = rawFrames[8]!;
+  const tracked9 = {
+    ...overlayFrame({
+      sequenceNumber: raw9.sequenceNumber,
+      capturedAt: raw9.capturedAt,
+    }),
+    overlayVersion: 2,
+    overlayStage: 'TRACKED_ANALYSIS',
+  };
+  let upstream!: ReadableStreamDefaultController<Uint8Array>;
+  h.state.handler = () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          upstream = controller;
+          controller.enqueue(encoder.encode(rawFrames.map((v) => JSON.stringify(v) + '\n').join('')));
+        },
+      }),
+      { headers: { 'Content-Type': 'application/x-ndjson' } },
+    );
+  h.state.onAuthCheck = async (count) => {
+    if (count !== 2) return;
+    upstream.enqueue(encoder.encode(JSON.stringify(tracked9) + '\n'));
+    await pause(15);
+  };
+  const stream = h.service.videoV2Emissions('token', SITE_A, CAM_1);
+  try {
+    const first = await stream.next();
+    assert.equal(first.done, false);
+    assert.deepEqual(first.value, [raw9, tracked9]);
+    assert.equal(
+      h.state.authCalls,
+      3,
+      'one initial scope check and one rechecked cycle with no extra auth call',
+    );
+    upstream.close();
+    let lastMediaSeq = BigInt(raw9.sequenceNumber);
+    while (true) {
+      const next = await stream.next();
+      if (next.done) break;
+      for (const packet of next.value) {
+        if (packet.type === 'media-frame') {
+          const seq = BigInt(packet.sequenceNumber);
+          assert.ok(seq > lastMediaSeq, `expected strictly monotonic sequence after ${lastMediaSeq}, got ${seq}`);
+          lastMediaSeq = seq;
+        }
+      }
+    }
+  } finally {
+    Date.now = originalNow;
+    await stream.return(undefined);
+  }
+});
+
+test('v2 denies delivery when auth is revoked or role downgraded during delayed authorization', async () => {
+  const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  for (const scenario of ['revoked', 'downgraded'] as const) {
+    const h = createHarness();
+    const now = Date.now();
+    const rawFrames = Array.from({ length: 12 }, (_, index) => {
+      const seq = index + 1;
+      return mediaFrame({
+        sequenceNumber: String(seq),
+        capturedAt: new Date(now - (12 - seq) * 50).toISOString(),
+      });
+    });
+    const raw9 = rawFrames[8]!;
+    const tracked9 = {
+      ...overlayFrame({
+        sequenceNumber: raw9.sequenceNumber,
+        capturedAt: raw9.capturedAt,
+      }),
+      overlayVersion: 2,
+      overlayStage: 'TRACKED_ANALYSIS',
+    };
+    let upstream!: ReadableStreamDefaultController<Uint8Array>;
+    h.state.handler = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            upstream = controller;
+            controller.enqueue(
+              encoder.encode(rawFrames.map((v) => JSON.stringify(v) + '\n').join('')),
+            );
+          },
+        }),
+        { headers: { 'Content-Type': 'application/x-ndjson' } },
+      );
+    h.state.onAuthCheck = async (count) => {
+      if (count !== 2) return;
+      upstream.enqueue(encoder.encode(JSON.stringify(tracked9) + '\n'));
+      await pause(15);
+      if (scenario === 'revoked') h.state.revoked = true;
+      else h.state.roleAssignments = [{ role: UserRole.WORKER, siteId: SITE_A }];
+    };
+    let emitted = 0;
+    const stream = h.service.videoV2Emissions('token', SITE_A, CAM_1);
+    try {
+      await assert.rejects(
+        async () => {
+          const next = await stream.next();
+          if (!next.done) emitted += 1;
+        },
+        (error: unknown) => {
+          if (scenario === 'revoked') return error instanceof UnauthorizedException;
+          return error instanceof PublicHttpException && error.getStatus() === 403;
+        },
+      );
+      assert.equal(emitted, 0);
+    } finally {
+      await stream.return(undefined);
+    }
+  }
+});
+
+test('v2 fails closed when camera externalId changes, deactivates, or source retargets during delayed authorization', async () => {
+  const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  for (const scenario of ['externalIdChanged', 'deactivated', 'retargeted'] as const) {
+    const h = createHarness();
+    const now = Date.now();
+    const rawFrames = Array.from({ length: 12 }, (_, index) => {
+      const seq = index + 1;
+      return mediaFrame({
+        sequenceNumber: String(seq),
+        capturedAt: new Date(now - (12 - seq) * 50).toISOString(),
+      });
+    });
+    const raw9 = rawFrames[8]!;
+    const tracked9 = {
+      ...overlayFrame({
+        sequenceNumber: raw9.sequenceNumber,
+        capturedAt: raw9.capturedAt,
+      }),
+      overlayVersion: 2,
+      overlayStage: 'TRACKED_ANALYSIS',
+    };
+    let upstream!: ReadableStreamDefaultController<Uint8Array>;
+    h.state.handler = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            upstream = controller;
+            controller.enqueue(
+              encoder.encode(rawFrames.map((v) => JSON.stringify(v) + '\n').join('')),
+            );
+          },
+        }),
+        { headers: { 'Content-Type': 'application/x-ndjson' } },
+      );
+    h.state.onAuthCheck = async (count) => {
+      if (count !== 2) return;
+      upstream.enqueue(encoder.encode(JSON.stringify(tracked9) + '\n'));
+      if (scenario === 'externalIdChanged')
+        h.cameraMap.get(CAM_1)!.externalId = 'camera-1-retargeted';
+      else if (scenario === 'deactivated') h.cameraMap.get(CAM_1)!.status = CameraStatus.INACTIVE;
+      else h.state.sources['camera-1'] = 'http://127.0.0.1:9999';
+      await pause(15);
+    };
+    let emitted = 0;
+    const stream = h.service.videoV2Emissions('token', SITE_A, CAM_1);
+    try {
+      await assert.rejects(
+        async () => {
+          const next = await stream.next();
+          if (!next.done) emitted += 1;
+        },
+        (error: unknown) => error instanceof PublicHttpException && error.getStatus() === 503,
+      );
+      assert.equal(emitted, 0);
+    } finally {
+      await stream.return(undefined);
+    }
+  }
+});
+
+test('v2 switches cleanly to a new session during delayed authorization and rejects retired session', async () => {
+  const h = createHarness();
+  const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  const now = Date.now();
+  const session1Raw = mediaFrame({
+    sessionId: SESSION_1,
+    sequenceNumber: '1',
+    capturedAt: new Date(now - 100).toISOString(),
+  });
+  const session2Raw = mediaFrame({
+    sessionId: SESSION_2,
+    sequenceNumber: '1',
+    capturedAt: new Date(now - 50).toISOString(),
+  });
+  const retiredSession1Raw = mediaFrame({
+    sessionId: SESSION_1,
+    sequenceNumber: '2',
+    capturedAt: new Date(now).toISOString(),
+  });
+  let upstream!: ReadableStreamDefaultController<Uint8Array>;
+  h.state.handler = () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          upstream = controller;
+          controller.enqueue(encoder.encode(JSON.stringify(session1Raw) + '\n'));
+        },
+      }),
+      { headers: { 'Content-Type': 'application/x-ndjson' } },
+    );
+  h.state.onAuthCheck = async (count) => {
+    if (count !== 2) return;
+    upstream.enqueue(encoder.encode(JSON.stringify(session2Raw) + '\n'));
+    await pause(15);
+  };
+  const stream = h.service.videoV2Emissions('token', SITE_A, CAM_1);
+  try {
+    const first = await stream.next();
+    assert.equal(first.done, false);
+    assert.deepEqual(first.value, [session2Raw]);
+    assert.equal(
+      h.state.authCalls,
+      3,
+      'session switch during auth must not emit old session or add an extra auth cycle',
+    );
+    upstream.enqueue(encoder.encode(JSON.stringify(retiredSession1Raw) + '\n'));
+    await assert.rejects(
+      stream.next(),
+      (error: unknown) => error instanceof PublicHttpException && error.getStatus() === 503,
+    );
+  } finally {
+    await stream.return(undefined);
+  }
+});
+
+test('v2 fails closed when the only buffered frame expires during delayed authorization', async () => {
+  const h = createHarness();
+  const originalNow = Date.now;
+  let now = originalNow();
+  Date.now = () => now;
+  const expiring = mediaFrame({ capturedAt: new Date(now - 1900).toISOString() });
+  h.state.handler = () => ndjsonResponse([JSON.stringify(expiring) + '\n']);
+  h.state.onAuthCheck = (count) => {
+    if (count === 2) now += 200;
+  };
+  let emitted = 0;
+  const stream = h.service.videoV2Emissions('token', SITE_A, CAM_1);
+  try {
+    await assert.rejects(
+      async () => {
+        const next = await stream.next();
+        if (!next.done) emitted += 1;
+      },
+      (error: unknown) => error instanceof PublicHttpException && error.getStatus() === 503,
+    );
+    assert.equal(emitted, 0);
+  } finally {
+    Date.now = originalNow;
+    await stream.return(undefined);
+  }
+});
+
 const VALID_BROWSER_JPEG = Buffer.from([
   255, 216, 255, 192, 0, 17, 8, 0, 80, 0, 120, 3, 1, 17, 0, 2, 17, 0, 3, 17, 0, 255, 217,
 ]);

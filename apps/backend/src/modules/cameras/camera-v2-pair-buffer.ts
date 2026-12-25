@@ -69,6 +69,22 @@ export class CameraV2PairBuffer {
     this.prune(now);
     return this.raw.size > 0;
   }
+  hasReadyEmission(now: number): boolean {
+    this.prune(now);
+    if (this.raw.size > 0) return true;
+    for (const [stage, metadata] of this.latest) {
+      if (!fresh(metadata, now)) continue;
+      const seq = BigInt(metadata.sequenceNumber);
+      if (
+        stage === 'PRELIMINARY_OBJECT_PREVIEW' &&
+        seq <= (this.frontiers.get('TRACKED_ANALYSIS')?.sequence ?? -1n)
+      )
+        continue;
+      if (seq <= this.deliveredSequence && (stage === 'TRACKED_ANALYSIS' || this.delivered.has(seq)))
+        return true;
+    }
+    return false;
+  }
   get retainedBytes() {
     return this.bytes;
   }
