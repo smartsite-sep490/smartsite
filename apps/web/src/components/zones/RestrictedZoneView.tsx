@@ -503,32 +503,30 @@ function RestrictedZoneViewInner({
         (r) => r.siteId === site.id && ['SITE_MANAGER', 'SAFETY_OFFICER'].includes(r.role),
       ),
     ) ?? [];
-  const selectedSiteId =
+  const apiSelectedSiteId =
     (!linkedMonitoring || sites.isSuccess) &&
     scopedSites.some((site) => site.id === requestedSiteId)
       ? requestedSiteId
       : linkedMonitoring && requestedSiteId === linkedSiteId
         ? ''
         : (scopedSites[0]?.id ?? '');
-  const canConfigure =
-    !session ||
-    session.user.roleAssignments.some(
-      (r) => r.role === 'SITE_MANAGER' && r.siteId === selectedSiteId,
-    );
-
-  // Only the catalog can load early. Regions and media still use selectedSiteId.
-  const catalogSiteId =
-    selectedSiteId ||
-    (linkedMonitoring &&
-    sites.isPending &&
+  const isAssignedLinkedSite = Boolean(
+    linkedMonitoring &&
     linkedCameraId &&
     requestedSiteId === linkedSiteId &&
     session?.user.roleAssignments.some(
       (r) =>
         r.siteId === requestedSiteId && (r.role === 'SITE_MANAGER' || r.role === 'SAFETY_OFFICER'),
-    )
-      ? requestedSiteId
-      : '');
+    ),
+  );
+  const canConfigure =
+    !session ||
+    session.user.roleAssignments.some(
+      (r) => r.role === 'SITE_MANAGER' && r.siteId === apiSelectedSiteId,
+    );
+
+  const catalogSiteId =
+    apiSelectedSiteId || (sites.isPending && isAssignedLinkedSite ? requestedSiteId : '');
   const cameras = useQuery({
     queryKey: ['zone-admin', apiUrl, userScope, catalogSiteId, 'cameras', sessionScope],
     queryFn: async () => {
@@ -539,6 +537,24 @@ function RestrictedZoneViewInner({
     },
     enabled: !!canRead && apiToken.trim().length > 0 && catalogSiteId.length > 0,
   });
+
+  // listCameras already enforces UserAuthGuard, SiteConfigurationGuard, and site
+  // existence on the backend. Once it returns the exact active non-gate linked camera,
+  // mount live media and region lookups without waiting for GET /sites.
+  const verifiedEarlySiteId =
+    !apiSelectedSiteId &&
+    sites.isPending &&
+    isAssignedLinkedSite &&
+    cameras.isSuccess &&
+    cameras.data.items.some(
+      (camera) =>
+        camera.siteId === requestedSiteId &&
+        camera.id === linkedCameraId &&
+        camera.status === 'ACTIVE',
+    )
+      ? requestedSiteId
+      : '';
+  const selectedSiteId = apiSelectedSiteId || verifiedEarlySiteId;
 
   const siteZoneCameras = cameras.isSuccess
     ? cameras.data.items.filter((camera) => camera.siteId === selectedSiteId)
@@ -1242,7 +1258,7 @@ function RestrictedZoneViewInner({
                 <label className={selectLabelClass}>
                   <span className="shrink-0">{tr('common.site_fa7955')}</span>
                   <SmartNativeSelect
-                    value={selectedSiteId}
+                    value={apiSelectedSiteId}
                     onChange={(e) => {
                       const nextSiteId = e.target.value;
                       activeScopeRef.current = {
@@ -1262,7 +1278,7 @@ function RestrictedZoneViewInner({
                     disabled={sites.isPending || !scopedSites.length}
                     className={selectControlClass}
                   >
-                    {!selectedSiteId && <option value="">{tr('common.unavailable')}</option>}
+                    {!apiSelectedSiteId && <option value="">{tr('common.unavailable')}</option>}
                     {scopedSites.map((site) => (
                       <option key={site.id} value={site.id}>
                         {site.code} · {site.name}

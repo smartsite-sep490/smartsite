@@ -370,9 +370,41 @@ describe('RestrictedZoneView Backend Polygon Persistence & Scope Integration', (
     expect(document.body.textContent).not.toContain('PRIVATE_LOGIN_ERROR');
   });
 
-  it('loads an assigned camera catalog in parallel without opening a pending site', async () => {
-    listSitesSpy.mockImplementation(() => new Promise(() => {}));
+  it('opens an assigned active linked camera immediately once listCameras validates it while listSites is still pending', async () => {
+    let resolveSites!: (value: Page<SiteResponse>) => void;
+    listSitesSpy.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSites = resolve;
+        }),
+    );
     render(
+      <QueryClientProvider client={queryClient}>
+        <RestrictedZoneView
+          authenticatedSession={mockAdminLogin}
+          linkedSiteId="site-alpha"
+          linkedCameraId="cam-1"
+        />
+      </QueryClientProvider>,
+    );
+    const camera = await screen.findByTestId('zone-production-camera');
+    expect(camera.getAttribute('data-site')).toBe('site-alpha');
+    expect(camera.getAttribute('data-camera')).toBe('cam-1');
+    await waitFor(() => expect(listRegionsSpy).toHaveBeenCalledTimes(1));
+
+    resolveSites(mockSitesPage);
+    await waitFor(() =>
+      expect(screen.getByTestId('zone-production-camera').getAttribute('data-camera')).toBe(
+        'cam-1',
+      ),
+    );
+    expect(screen.getByTestId('zone-production-camera')).toBe(camera);
+  });
+
+  it('stays fail-closed while listSites is pending if cameras are pending or the linked camera is inactive', async () => {
+    listSitesSpy.mockImplementation(() => new Promise(() => {}));
+    listCamerasSpy.mockImplementation(() => new Promise(() => {}));
+    const pendingView = render(
       <QueryClientProvider client={queryClient}>
         <RestrictedZoneView
           authenticatedSession={mockAdminLogin}
@@ -384,6 +416,70 @@ describe('RestrictedZoneView Backend Polygon Persistence & Scope Integration', (
     await waitFor(() => expect(listCamerasSpy).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId('zone-production-camera')).toBeNull();
     expect(listRegionsSpy).not.toHaveBeenCalled();
+    pendingView.unmount();
+    queryClient.clear();
+
+    listCamerasSpy.mockResolvedValue({
+      items: [{ ...mockCamerasPage.items[0]!, status: 'INACTIVE' }],
+      total: 1,
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RestrictedZoneView
+          authenticatedSession={mockAdminLogin}
+          linkedSiteId="site-alpha"
+          linkedCameraId="cam-1"
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(listCamerasSpy).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByTestId('zone-production-camera')).toBeNull();
+    expect(listRegionsSpy).not.toHaveBeenCalled();
+  });
+
+  it('unmounts early linked camera immediately when listSites rejects 403 or omits the linked site', async () => {
+    let rejectSites!: (reason: unknown) => void;
+    listSitesSpy.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSites = reject;
+        }),
+    );
+    const deniedView = render(
+      <QueryClientProvider client={queryClient}>
+        <RestrictedZoneView
+          authenticatedSession={mockAdminLogin}
+          linkedSiteId="site-alpha"
+          linkedCameraId="cam-1"
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId('zone-production-camera');
+    rejectSites(new ApiError('http', 'Forbidden', 403));
+    await waitFor(() => expect(screen.queryByTestId('zone-production-camera')).toBeNull());
+    deniedView.unmount();
+    queryClient.clear();
+
+    let resolveSites!: (value: Page<SiteResponse>) => void;
+    listSitesSpy.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSites = resolve;
+        }),
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RestrictedZoneView
+          authenticatedSession={mockAdminLogin}
+          linkedSiteId="site-alpha"
+          linkedCameraId="cam-1"
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId('zone-production-camera');
+    resolveSites({ items: [], total: 0 });
+    await waitFor(() => expect(screen.queryByTestId('zone-production-camera')).toBeNull());
   });
   it('opens the real camera workspace without deep-link parameters for an application session', async () => {
     render(

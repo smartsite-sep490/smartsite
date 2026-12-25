@@ -126,6 +126,21 @@ function ProtectedRoutes({
   const logout = useLogout(apiUrl);
   const location = useLocation();
   const navigate = useNavigate();
+  const warmableTabs = accessToken
+    ? workspaceTabs(currentUser.data?.roleAssignments ?? [])
+    : [];
+  const canWarmPpe = warmableTabs.includes('ppe');
+  const canWarmZones = warmableTabs.includes('zones');
+  useEffect(() => {
+    if (location.pathname === '/camera-setup') {
+      if (canWarmPpe) void loadPpeMonitorWorkspace().catch(() => undefined);
+      if (canWarmZones) void loadRestrictedZoneView().catch(() => undefined);
+    } else if (location.pathname === '/ppe' && canWarmZones) {
+      void loadRestrictedZoneView().catch(() => undefined);
+    } else if (location.pathname === '/zones' && canWarmPpe) {
+      void loadPpeMonitorWorkspace().catch(() => undefined);
+    }
+  }, [location.pathname, canWarmPpe, canWarmZones]);
   const incidentLink = new URLSearchParams(location.search);
 
   if (!accessToken) {

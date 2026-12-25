@@ -777,13 +777,96 @@ describe('linked camera setup recovery and distinct loading/error/auth boundarie
   });
 });
 
-it('requests an assigned camera catalog in parallel but waits for Site validation to render', async () => {
+it('opens an assigned active linked camera immediately once listPreviewCameras validates it while listSites is still pending, without remounting when sites settle', async () => {
   entry = `/ppe?siteId=${site}&cameraId=${camera.id}`;
-  state.sites.mockImplementation(() => new Promise(() => {}));
+  let resolveSites!: (value: {
+    items: { id: string; name: string; code: string }[];
+    total: number;
+  }) => void;
+  state.sites.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveSites = resolve;
+      }),
+  );
+  state.cameras.mockResolvedValue({ items: [camera], total: 1 });
+
   render(<PpeMonitorWorkspace apiUrl="https://backend.example" session={session()} aiPaused />, {
     wrapper,
   });
+
+  const focused = await screen.findByTestId('focus');
+  expect(focused.textContent).toContain(camera.id);
+  expect(screen.queryByTestId('wall')).toBeNull();
+  expect(state.cameras).toHaveBeenCalledTimes(1);
+
+  resolveSites({ items: [{ id: site, name: 'Site A', code: 'A' }], total: 1 });
+  await waitFor(() =>
+    expect((screen.getByRole('combobox', { name: 'Site' }) as HTMLSelectElement).value).toBe(site),
+  );
+  expect(screen.getByTestId('focus')).toBe(focused);
+});
+
+it('stays fail-closed while listSites is pending if cameras are pending or the linked camera is inactive', async () => {
+  entry = `/ppe?siteId=${site}&cameraId=${camera.id}`;
+  state.sites.mockImplementation(() => new Promise(() => {}));
+  state.cameras.mockImplementation(() => new Promise(() => {}));
+
+  const pendingView = render(
+    <PpeMonitorWorkspace apiUrl="https://backend.example" session={session()} aiPaused />,
+    { wrapper },
+  );
   await waitFor(() => expect(state.cameras).toHaveBeenCalledTimes(1));
   expect(screen.queryByTestId('focus')).toBeNull();
   expect(screen.queryByTestId('wall')).toBeNull();
+  pendingView.unmount();
+  query.clear();
+
+  state.cameras.mockResolvedValue({ items: [{ ...camera, status: 'INACTIVE' }], total: 1 });
+  render(<PpeMonitorWorkspace apiUrl="https://backend.example" session={session()} aiPaused />, {
+    wrapper,
+  });
+  await waitFor(() => expect(state.cameras).toHaveBeenCalledTimes(2));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.queryByTestId('focus')).toBeNull();
+  expect(screen.queryByTestId('wall')).toBeNull();
+});
+
+it('unmounts early linked camera immediately when listSites rejects 403 or omits the linked site', async () => {
+  entry = `/ppe?siteId=${site}&cameraId=${camera.id}`;
+  let rejectSites!: (reason: unknown) => void;
+  state.sites.mockImplementation(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectSites = reject;
+      }),
+  );
+  state.cameras.mockResolvedValue({ items: [camera], total: 1 });
+
+  const deniedView = render(
+    <PpeMonitorWorkspace apiUrl="https://backend.example" session={session()} aiPaused />,
+    { wrapper },
+  );
+  await screen.findByTestId('focus');
+  rejectSites(new ApiError('http', 'Forbidden', 403));
+  const authAlert = await screen.findByTestId('monitor-site-auth-error');
+  expect(authAlert.getAttribute('role')).toBe('alert');
+  expect(screen.queryByTestId('focus')).toBeNull();
+  deniedView.unmount();
+  query.clear();
+
+  let resolveSites!: (value: { items: []; total: number }) => void;
+  state.sites.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveSites = resolve;
+      }),
+  );
+  render(<PpeMonitorWorkspace apiUrl="https://backend.example" session={session()} aiPaused />, {
+    wrapper,
+  });
+  await screen.findByTestId('focus');
+  resolveSites({ items: [], total: 0 });
+  expect(await screen.findByText('The linked site is unavailable.')).toBeTruthy();
+  expect(screen.queryByTestId('focus')).toBeNull();
 });
