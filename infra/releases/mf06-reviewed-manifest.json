@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "1f885d3372f5fa8299d65f0c9928ef7795df5f88",
+  "releaseCommit": "9e3bf3a580ac75f111bbfe89ff8c795a7e604b3c",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -1779,7 +1779,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-overlay.ts",
-      "sha256": "856521a3060c523578c719e9fdce139f6141d7150aa2005069dbff83d34b6780"
+      "sha256": "07f283ebe7fbcf0d87cdf4b368704420750d332a32d53ee10c0e329e3d52751e"
     }
   ],
   "runtimeFiles": [
@@ -3013,7 +3013,7 @@
     },
     {
       "path": "modules/cameras/live-face-overlay.js",
-      "sha256": "d109f4082ba7a920485ac719c7286efc8cc6b19feb4724d96cc568fa73759df4"
+      "sha256": "cca2eb151f51df65eb047f7f11516defb2b94238fd3436a5bf4d1c855a4cdb4e"
     }
   ],
   "writerReview": {
