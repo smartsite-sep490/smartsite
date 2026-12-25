@@ -2,7 +2,7 @@ import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { CameraApplySavedBar } from './CameraApplySavedBar';
 import { useCameraDraftNavigation } from './useCameraDraftNavigation';
 import { CameraSourceSetupPanel } from './CameraSourceSetupPanel';
-import type { CameraWorkspaceTask } from './CameraSetupContextPanel';
+import type { CameraStepScrollRequest, CameraWorkspaceTask } from './CameraSetupContextPanel';
 import { useCameraSourceResumeController } from './useCameraSourceResumeController';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -12,7 +12,7 @@ import { browserCameraUplinkClient } from '@smartsite/api-client';
 import type { CameraResponse } from '@smartsite/contracts/management';
 import type { SharedSession } from '../../types/shared-session';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
-import { IconShield, IconX } from '../icons';
+import { IconX } from '../icons';
 import { getOpaqueTokenNonce, getZonePpeScopeKey } from '../ppe/zone-ppe-scope';
 import { registerZonePpeDialogCopy } from '../ppe/zone-ppe-dialog-copy';
 import { ZonePpeSetupDialog } from '../ppe/ZonePpeSetupDialog';
@@ -290,6 +290,14 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     cameraId: string;
     seq: number;
   } | null>(null);
+  const [stepScrollRequest, setStepScrollRequest] = useState<CameraStepScrollRequest | null>(null);
+  const requestStepScroll = useCallback((cameraId: string, task: CameraWorkspaceTask) => {
+    setStepScrollRequest((prev) => ({
+      cameraId,
+      task,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+  }, []);
   const [ppeReset, setPpeReset] = useState(0);
   const focusedCameraId =
     site && focusSelection?.siteId === site.id && focusSelection.requestedId === requestedCameraId
@@ -351,11 +359,15 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     (sites.baseError && !preserveSiteForDraft) || (cameras.baseError && !preserveCamerasForDraft);
   if (
     isHardCatalogFailure &&
-    (pendingInlineExit !== null || parkedRegion !== null || ppeExpandRequest !== null)
+    (pendingInlineExit !== null ||
+      parkedRegion !== null ||
+      ppeExpandRequest !== null ||
+      stepScrollRequest !== null)
   ) {
     if (pendingInlineExit !== null) setPendingInlineExit(null);
     if (parkedRegion !== null) setParkedRegion(null);
     if (ppeExpandRequest !== null) setPpeExpandRequest(null);
+    if (stepScrollRequest !== null) setStepScrollRequest(null);
   } else if (!hasEditor && pendingInlineExit !== null) {
     setPendingInlineExit(null);
   }
@@ -391,6 +403,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
   const keepEditing = () => {
     blockedRoute?.reset();
     setPendingInlineExit(null);
+    setStepScrollRequest(null);
     requestRestoreEditorFocus();
   };
 
@@ -406,6 +419,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     const switchingCamera = cameraId !== catalogSelectedCamera?.id;
     if (switchingCamera) {
       setPpeExpandRequest(null);
+      setStepScrollRequest(null);
     }
     setPendingInlineExit(null);
     setFocusSelection({
@@ -464,6 +478,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     setFocusSelection(null);
     setTaskSelection(null);
     setPpeExpandRequest(null);
+    setStepScrollRequest(null);
     setPpeDraftState(null);
     setCreatedFocusRequest(null);
     selectSite(nextSiteId);
@@ -487,6 +502,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       if (editorDraft.saving) return;
       if (openKind === 'regions' && cameraId && cameraId === catalogSelectedCamera?.id) {
         setParkedRegion(null);
+        requestStepScroll(cameraId, 'regions');
         if (!hasRegionEditor) open('regions', cameraId, trigger);
         else syncCameraSelection(cameraId, true, 'regions');
         return;
@@ -502,6 +518,9 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       }
     }
     setPendingInlineExit(null);
+    if (openKind === 'regions' && cameraId) {
+      requestStepScroll(cameraId, 'regions');
+    }
     open(openKind, cameraId, trigger);
   };
 
@@ -566,6 +585,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       setFocusSelection(null);
       setTaskSelection(null);
       setPpeExpandRequest(null);
+      setStepScrollRequest(null);
       setPpeDraftState(null);
       close();
       pending.proceed();
@@ -576,12 +596,14 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       setFocusSelection(null);
       setTaskSelection(null);
       setPpeExpandRequest(null);
+      setStepScrollRequest(null);
       setPpeDraftState(null);
       selectSite(pending.siteId);
       return;
     }
     if (pending?.kind === 'navigate') {
       invalidateRegionSetupCaches(site.id);
+      setStepScrollRequest(null);
       close();
       void navigate(pending.to);
       return;
@@ -600,6 +622,8 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       }
       if (pending.openKind !== 'regions') {
         invalidateRegionSetupCaches(site.id);
+      } else if (pending.cameraId) {
+        requestStepScroll(pending.cameraId, 'regions');
       }
       open(pending.openKind, pending.cameraId, pending.trigger ?? undefined);
       return;
@@ -628,6 +652,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           : (matchedRequestedCamera?.id ?? '');
         const nextScopeKey = `${site.id}:${targetId}:${nextAction}:${nextMatchedId}`;
         setTaskSelection({ scopeKey: nextScopeKey, task: pending.task });
+        requestStepScroll(targetId, pending.task);
         if (pending.task === 'ppe') {
           setPpeExpandRequest((prev) => ({
             siteId: site.id,
@@ -769,6 +794,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
     const switchingCamera = effectiveCameraId !== catalogSelectedCamera?.id;
     if (nextTask === 'ppe' && activeTask === 'ppe' && !switchingCamera) {
       setPendingInlineExit(null);
+      requestStepScroll(effectiveCameraId, 'ppe');
       setPpeExpandRequest((prev) => ({
         siteId: site.id,
         cameraId: effectiveCameraId,
@@ -777,6 +803,10 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       return;
     }
     if (nextTask === 'regions') {
+      if (activeTask === 'regions' && !switchingCamera) {
+        requestCloseInlineRegions();
+        return;
+      }
       if (effectiveCameraId !== catalogSelectedCamera?.id) {
         if (hasEditor) {
           if (editorDraft.saving) return;
@@ -832,6 +862,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
       : (matchedRequestedCamera?.id ?? '');
     const nextScopeKey = `${site.id}:${effectiveCameraId}:${nextAction}:${nextMatchedId}`;
     setTaskSelection({ scopeKey: nextScopeKey, task: nextTask });
+    requestStepScroll(effectiveCameraId, nextTask);
     if (nextTask === 'ppe') {
       setPpeExpandRequest((prev) => ({
         siteId: site.id,
@@ -1315,6 +1346,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           ppeReset={ppeReset}
           key={site.id}
           activeTask={activeTask}
+          stepScrollRequest={stepScrollRequest}
           onSelectTask={handleSelectWorkspaceTask}
           ppeExpandSignal={
             ppeExpandRequest &&
@@ -1411,6 +1443,7 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
           preserveCamerasForDraft={preserveCamerasForDraft}
           hasSiteError={sites.baseError}
           open={guardedOpen}
+          inlineRegionHasFooter
           inlineRegionStage={
             inlineRegionPanelProps && inlineRegionScopeKey ? (
               <InlineRegionSetupStage
@@ -1420,6 +1453,16 @@ function SetupWorkspace({ apiUrl, session }: { apiUrl: string; session: SharedSe
                 visible={isInlineRegionsOpen}
                 confirmDiscard={isInlineRegionsOpen && Boolean(effectivePendingInlineExit)}
                 saving={editorDraft.saving}
+                nextPpeStepNumber={isSourceSetupVisible ? 3 : 2}
+                onNextPpe={
+                  canReadCameras &&
+                  !revoked &&
+                  (!sites.baseError || preserveSiteForDraft) &&
+                  (!cameras.baseError || preserveCamerasForDraft) &&
+                  catalogSelectedCamera?.type !== 'GATE'
+                    ? (trigger) => handleSelectWorkspaceTask('ppe', trigger)
+                    : undefined
+                }
                 onBeforeFocus={captureDiscardFocusFromBanner}
                 onKeepEditing={keepEditing}
                 onDiscardChanges={confirmDiscardEditor}
@@ -1567,6 +1610,8 @@ function InlineRegionSetupStage({
   visible,
   confirmDiscard,
   saving,
+  nextPpeStepNumber,
+  onNextPpe,
   onBeforeFocus,
   onKeepEditing,
   onDiscardChanges,
@@ -1576,6 +1621,8 @@ function InlineRegionSetupStage({
   visible: boolean;
   confirmDiscard: boolean;
   saving: boolean;
+  nextPpeStepNumber?: number;
+  onNextPpe?: (trigger: HTMLButtonElement) => void;
   onBeforeFocus?: (previousFocus: HTMLElement | null) => void;
   onKeepEditing: () => void;
   onDiscardChanges: () => void;
@@ -1622,25 +1669,9 @@ function InlineRegionSetupStage({
       tabIndex={-1}
       data-testid="camera-setup-inline-region-stage"
       aria-label={t('regionSetup.title')}
-      className="min-w-0 scroll-mt-20 border-t border-slate-100 bg-white px-3.5 py-3 space-y-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+      className="min-w-0 scroll-mt-20 border-t border-slate-100 bg-white px-3.5 py-2.5 space-y-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 pb-2 min-w-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <IconShield className="h-4 w-4 text-slate-600 shrink-0" />
-          <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-950 break-words [overflow-wrap:anywhere]">
-            {t('regionSetup.title')}
-          </h3>
-        </div>
-        <button
-          type="button"
-          onClick={panelProps.onClose}
-          disabled={saving}
-          aria-label={t('zoneSetup.closeAria')}
-          className="inline-flex min-h-11 min-w-11 sm:min-h-8 sm:min-w-8 items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <IconX className="h-4 w-4" />
-        </button>
-      </div>
+      <h3 className="sr-only">{t('regionSetup.title')}</h3>
       {confirmDiscard && (
         <CameraDiscardBanner
           disabled={saving}
@@ -1650,6 +1681,32 @@ function InlineRegionSetupStage({
         />
       )}
       <ZonePpeSetupPanel {...panelProps} embedded />
+      <div
+        data-testid="camera-region-step-footer"
+        className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2"
+      >
+        <button
+          type="button"
+          onClick={panelProps.onClose}
+          disabled={saving}
+          aria-label={t('zoneSetup.closeAria')}
+          className="inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center justify-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <IconX className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{t('zoneSetup.closeAria')}</span>
+        </button>
+        {onNextPpe && nextPpeStepNumber !== undefined && (
+          <button
+            type="button"
+            data-testid="camera-step-next-ppe"
+            disabled={saving}
+            className="inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={(event) => onNextPpe(event.currentTarget)}
+          >
+            {t('cameraSetup.stepNextPpe', { step: nextPpeStepNumber })}
+          </button>
+        )}
+      </div>
     </section>
   );
 }

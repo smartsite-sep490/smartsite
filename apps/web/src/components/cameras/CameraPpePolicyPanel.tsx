@@ -504,7 +504,9 @@ export function CameraPpePolicyPanel({
     ) {
       // A tall panel can span the viewport. Nearest then leaves the heading offscreen.
       if (embeddedInTab) toggleRef.current?.focus({ preventScroll: true });
-      sectionRef.current?.scrollIntoView?.({ behavior: 'instant', block: 'start' });
+      if (!embeddedInTab || !sectionRef.current?.closest('[data-testid^="camera-guided-step-"]')) {
+        sectionRef.current?.scrollIntoView?.({ behavior: 'instant', block: 'start' });
+      }
     }
   }, [visible, editor.hasError, expandSignal, dismissedSignal, embeddedInTab]);
 
@@ -539,18 +541,22 @@ export function CameraPpePolicyPanel({
       data-tour-anchor="camera-setup-ppe-policy"
       className={
         embeddedInTab
-          ? 'min-w-0 scroll-mt-20 border-t border-slate-100 bg-white px-3.5 py-3'
+          ? 'min-w-0 scroll-mt-20 border-t border-slate-100 bg-white px-3.5 py-2.5'
           : 'min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4 sm:p-5'
       }
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 space-y-0.5">
           <button
             type="button"
             ref={toggleRef}
             aria-expanded={open}
             disabled={editor.saving}
-            className="inline-flex min-h-11 sm:min-h-9 items-center gap-2 rounded-lg text-left text-base font-bold tracking-tight text-slate-950 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer"
+            className={
+              embeddedInTab && open
+                ? 'inline-flex min-h-11 sm:min-h-7 items-center gap-1.5 rounded-lg text-left text-xs font-semibold text-slate-600 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer'
+                : 'inline-flex min-h-11 sm:min-h-9 items-center gap-2 rounded-lg text-left text-base font-bold tracking-tight text-slate-950 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer'
+            }
             onClick={toggleOpen}
           >
             <span>{t('cameraPpe.title')}</span>
