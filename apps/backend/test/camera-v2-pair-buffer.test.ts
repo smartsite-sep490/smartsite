@@ -255,3 +255,20 @@ test('v2 does not let a newer preview evict the middle JPEG of a bounded live ba
       );
     }
 });
+
+test('v2 retains one recent runner-up on an eight-frame gap without draining repeated stalls', () => {
+  for (const count of [7, 8, 9]) {
+    const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+    const send = (seq: number) =>
+      buffer.offer({ ...raw(seq * 67), sequenceNumber: String(seq) }, now + seq * 67);
+    send(1);
+    buffer.take(now + 67);
+    for (let i = 2; i <= count + 1; i++) send(i);
+    assert.equal(
+      buffer.take(now + (count + 1) * 67)?.[0].sequenceNumber,
+      String(count > 8 ? count + 1 : count),
+    );
+    for (let i = count + 2; i <= count + 8; i++) send(i);
+    assert.equal(buffer.take(now + (count + 8) * 67)?.[0].sequenceNumber, String(count + 8));
+  }
+});

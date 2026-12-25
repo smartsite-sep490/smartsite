@@ -13,6 +13,7 @@ type Stage = CameraOverlayV2Frame['overlayStage'];
 const MAX_BURST_FRAMES = 3;
 const MAX_BURST_AGE_MS = 250;
 const MAX_RECOVERABLE_BURST = 5;
+const MAX_TAIL_RESCUE_FRAMES = 8;
 const MAX_LEADING_AGE_MS = 375;
 type Identity = Pick<CameraMediaFrame, 'capturedAt' | 'width' | 'height'>;
 // Inputs have passed the canonical RFC3339 validator; retain its microsecond precision.
@@ -196,7 +197,7 @@ export class CameraV2PairBuffer {
       BigInt(oldest.sequenceNumber) === this.deliveredSequence + 1n;
     // After rescuing the head, keep just one recent runner-up for late tracking.
     // Skip the middle of the burst and resume newest-first under sustained load.
-    // After one extra frame of congestion the leading JPEG is too old.
+    // At 15 fps a half-second stall can queue eight frames. Rescue only one fresh JPEG.
     // Spend at most one extra send until normal delivery resumes.
     if (shortBurst) this.rescuedTail = false;
     const recoverTail =
@@ -204,7 +205,8 @@ export class CameraV2PairBuffer {
       !this.sentLeadingFrame &&
       this.batchEnd === -1n &&
       this.deliveredSequence >= 0n &&
-      this.raw.size === MAX_RECOVERABLE_BURST + 1 &&
+      this.raw.size > MAX_RECOVERABLE_BURST &&
+      this.raw.size <= MAX_TAIL_RESCUE_FRAMES &&
       this.rawSequence - this.deliveredSequence === BigInt(this.raw.size);
     const penultimate =
       recoverTail || (this.sentLeadingFrame && this.raw.size <= MAX_RECOVERABLE_BURST)
@@ -218,7 +220,7 @@ export class CameraV2PairBuffer {
           ? penultimate
           : this.raw.get(this.rawSequence);
     if (!frame) return undefined;
-    if (recoverTail && frame === penultimate) this.rescuedTail = true;
+    if (this.raw.size > MAX_RECOVERABLE_BURST) this.rescuedTail = true;
     this.markDelivered(BigInt(frame.sequenceNumber));
     return [frame];
   }
