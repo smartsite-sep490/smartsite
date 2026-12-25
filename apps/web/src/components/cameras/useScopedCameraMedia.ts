@@ -1010,10 +1010,10 @@ export function useScopedCameraMedia({
       frame.capturedAt === overlay.capturedAt;
 
     // A WebSocket burst can replace the JPEG before its matching analysis
-    // arrives in the same decode turn. Only the chosen pair incurs a decode.
+    // arrives in the same decode turn. Prioritize a known match over speculative decoding.
     const burst: CameraMediaFrame[] = [];
     // Analysis can arrive after more than four JPEGs in the same decode turn.
-    // Keep a small compressed lookback for an exact hit, never extra bitmap work.
+    // Keep a small compressed lookback for an exact hit, with bounded decode work.
     const rememberBurst = (frame: CameraMediaFrame) => {
       burst.push(frame);
       const maxFrames =
@@ -1031,15 +1031,17 @@ export function useScopedCameraMedia({
       // A tracked result often arrives a detector cycle after its JPEG. Retain
       // short bursts in capture order only while the decoder has spare time.
       const tick = now ? now() : Date.now();
-      if (burst.length > MAX_RETAINED_OVERLAY_CANDIDATES)
-        burst.splice(0, burst.length - MAX_RETAINED_OVERLAY_CANDIDATES);
+      // A tracked packet may follow the decode turn. Preserve one extra early
+      // candidate on fast decoders, still subject to the 40 ms catch-up limit.
+      const budget = MAX_RETAINED_OVERLAY_CANDIDATES + Number(tick - decodeStartedAt < 16);
+      if (burst.length > budget) burst.splice(0, burst.length - budget);
       if (
         burst.length &&
         !pendingTrackedFrame &&
         pendingFrame &&
         tick < personBufferUntil &&
         tick - decodeStartedAt < 40 &&
-        extraDecodes < MAX_RETAINED_OVERLAY_CANDIDATES &&
+        extraDecodes < budget &&
         tick - Date.parse(burst[0]!.capturedAt) < MAX_TRACKED_PERSON_BUFFER_MS
       ) {
         extraDecodes++;
