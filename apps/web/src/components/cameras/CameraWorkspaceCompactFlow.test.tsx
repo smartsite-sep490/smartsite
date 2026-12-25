@@ -864,9 +864,7 @@ describe('M8 compact camera setup, post-connect live preview, and technical clut
     expect(neutralStep1Btn.getAttribute('data-step-status')).toBe('neutral');
     expect(neutralStep2Btn.getAttribute('data-step-status')).toBe('neutral');
     expect(neutralStep3Btn.getAttribute('data-step-status')).toBe('neutral');
-    expect(neutralStep1Btn.textContent).toContain('Open');
     expect(neutralStep1Btn.textContent).not.toMatch(/Applied|Saved|Connected/);
-    expect(neutralStep2Btn.textContent).toContain('Open');
     expect(neutralStep2Btn.textContent).not.toMatch(/Applied|Saved|Connected/);
     // All steps remain directly clickable regardless of global LOADED state
     await user.click(neutralStep1Btn);
@@ -919,7 +917,6 @@ describe('M8 compact camera setup, post-connect live preview, and technical clut
     const noZoneStep2Btn = screen.getByTestId('camera-workspace-tab-regions');
     expect(noZoneStep2Btn.getAttribute('data-step-status')).toBe('not-configured');
     expect(noZoneStep2Btn.textContent).toContain('No areas yet');
-    expect(noZoneStep2Btn.textContent).toContain('Open');
     expect(noZoneStep2Btn.textContent).not.toMatch(/Applied|Saved/);
     expect(screen.getByTestId('camera-workspace-tab-source').getAttribute('data-step-status')).toBe(
       'neutral',
@@ -932,7 +929,6 @@ describe('M8 compact camera setup, post-connect live preview, and technical clut
     expect(screen.getByTestId('camera-workspace-tab-regions').textContent).toContain(
       'Chưa có vùng',
     );
-    expect(screen.getByTestId('camera-workspace-tab-regions').textContent).toContain('Mở');
     expect(screen.getByTestId('camera-workspace-tab-regions').textContent).not.toMatch(
       /Đã áp dụng|Đã lưu/,
     );
@@ -986,10 +982,8 @@ describe('M8 compact camera setup, post-connect live preview, and technical clut
     expect(configuredStep1Btn.getAttribute('data-step-status')).toBe('neutral');
     expect(configuredStep2Btn.getAttribute('data-step-status')).toBe('configured');
     expect(configuredStep2Btn.textContent).toContain('Saved (2)');
-    expect(configuredStep2Btn.textContent).toContain('Edit');
     expect(configuredStep3Btn.getAttribute('data-step-status')).toBe('configured');
     expect(configuredStep3Btn.textContent).toContain('Saved');
-    expect(configuredStep3Btn.textContent).toContain('Edit');
     await user.click(configuredStep2Btn);
     expect(onSelectTask).toHaveBeenCalledWith('regions', configuredStep2Btn);
     await user.click(configuredStep3Btn);
@@ -999,9 +993,7 @@ describe('M8 compact camera setup, post-connect live preview, and technical clut
     await i18n.changeLanguage('vi');
     expect(screen.getByText(/Đã lưu v4/)).toBeTruthy();
     expect(screen.getByTestId('camera-workspace-tab-regions').textContent).toContain('Đã lưu (2)');
-    expect(screen.getByTestId('camera-workspace-tab-regions').textContent).toContain('Sửa');
     expect(screen.getByTestId('selected-camera-open-ppe').textContent).toContain('Đã lưu');
-    expect(screen.getByTestId('selected-camera-open-ppe').textContent).toContain('Sửa');
     expect(screen.getByTestId('camera-setup-task-tabs').textContent).not.toMatch(
       /\bworker\b|\bBackend\b|\bv2\b/i,
     );
@@ -1137,7 +1129,10 @@ describe('M8 compact camera setup, post-connect live preview, and technical clut
     // Inline guided steps already list 1 -> 2 -> 3 directly below, so no duplicate reason box or jump buttons appear in status summary
     expect(screen.queryByTestId('camera-application-reason-guidance')).toBeNull();
     expect(screen.queryByTestId('camera-application-next-actions')).toBeNull();
-    expect(screen.getByTestId('camera-setup-nav-guidance').textContent).toMatch(/any order/i);
+    const navGuidance = screen.getByTestId('camera-setup-nav-guidance');
+    expect(navGuidance.textContent).toMatch(/any order/i);
+    // Informational CONFIGURATION_NOT_ISSUED renders as quiet unboxed caption instead of nested ring-1 banner card
+    expect(navGuidance.className).not.toContain('ring-1');
 
     // Non-mandatory order: manager can jump directly to Step 3 (PPE) before completing Step 1 or Step 2
     const step3Btn = screen.getByTestId('selected-camera-open-ppe');

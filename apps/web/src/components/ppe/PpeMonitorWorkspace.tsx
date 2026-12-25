@@ -312,12 +312,12 @@ function MonitorScope({
       void sites.fetchNextPage({ cancelRefetch: false });
   }, [visibleSites.length, allowed, chosenSite, site, sites]);
   const siteSelector = (
-    <label className="flex w-full sm:w-auto sm:flex-[1_1_12.5rem] lg:max-w-[16rem] flex-wrap sm:flex-nowrap items-center gap-2 min-w-0 text-sm font-semibold text-slate-700">
+    <label className="flex w-full sm:w-auto sm:flex-[1_1_10rem] sm:min-w-[9.75rem] lg:max-w-[11.75rem] items-center gap-1.5 min-w-0 text-xs font-semibold text-slate-600">
       <span className="shrink-0">{t('monitor.site')}</span>
       <SmartNativeSelect
         name="monitorSite"
         data-tour-anchor="monitor-site-scope"
-        className="block h-10 flex-1 min-w-0 max-w-full truncate rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-normal text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:bg-slate-50 disabled:text-slate-500"
+        className="block h-9 flex-1 min-w-0 max-w-full truncate rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-xs font-medium text-slate-900 shadow-2xs hover:border-slate-300 focus-visible:border-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:bg-slate-50 disabled:text-slate-500"
         value={site?.id ?? ''}
         onChange={(e) => selectSite(e.target.value)}
         disabled={sites.isPending || !visibleSites.length}
@@ -406,35 +406,33 @@ function MonitorScope({
     </>
   );
 
-  return (
-    <section className="space-y-3 min-w-0">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-[min(100%,20rem)] flex-1">
-          <h1 className="text-2xl sm:text-[1.75rem] font-bold tracking-tight text-slate-950">
-            {t('monitor.title')}
-          </h1>
-          <p className="mt-0.5 text-sm text-slate-600">{t('monitor.hint')}</p>
-        </div>
-        {site && canViewSafetyRecords && (
-          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-            {enableFrameInboxLink && (
-              <Link
-                data-testid="monitor-frame-inbox-link"
-                className="inline-flex min-h-10 max-w-full items-center rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 sm:whitespace-nowrap hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                to={`/incidents?tab=ppe-frames&siteId=${encodeURIComponent(site.id)}`}
-              >
-                {trMonitor('monitor.frameInbox')}
-              </Link>
-            )}
-            <Link
-              className="inline-flex min-h-10 max-w-full items-center rounded-lg bg-[#0F172A] px-4 py-2 text-sm font-semibold text-white sm:whitespace-nowrap hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-              data-tour-anchor="monitor-safety-records"
-              to={`/incidents?tab=episodes&siteId=${encodeURIComponent(site.id)}`}
-            >
-              {t('monitor.evidence')}
-            </Link>
-          </div>
+  const safetyRecordLinks =
+    site && canViewSafetyRecords ? (
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+        {enableFrameInboxLink && (
+          <Link
+            data-testid="monitor-frame-inbox-link"
+            className="inline-flex min-h-9 sm:min-h-8 max-w-full items-center rounded-lg border border-slate-200/90 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 sm:whitespace-nowrap hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+            to={`/incidents?tab=ppe-frames&siteId=${encodeURIComponent(site.id)}`}
+          >
+            {trMonitor('monitor.frameInbox')}
+          </Link>
         )}
+        <Link
+          className="inline-flex min-h-9 sm:min-h-8 max-w-full items-center rounded-lg bg-[#0F172A] px-3 py-1 text-xs font-semibold text-white sm:whitespace-nowrap hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+          data-tour-anchor="monitor-safety-records"
+          to={`/incidents?tab=episodes&siteId=${encodeURIComponent(site.id)}`}
+        >
+          {t('monitor.evidence')}
+        </Link>
+      </div>
+    ) : null;
+
+  return (
+    <section className="space-y-2.5 min-w-0">
+      <header className="sr-only">
+        <h1>{t('monitor.title')}</h1>
+        <p>{t('monitor.hint')}</p>
       </header>
       {aiPaused && !site && (
         <p
@@ -452,6 +450,7 @@ function MonitorScope({
           site={activeSite}
           siteSelector={siteSelector}
           siteNotices={siteNotices}
+          safetyRecordLinks={safetyRecordLinks}
           canManageCameras={Boolean(
             site &&
             session.user.roleAssignments.some(
@@ -464,7 +463,7 @@ function MonitorScope({
           onSyncCameraUrl={syncMonitorSelection}
         />
       ) : (
-        <div className="flex min-w-0 flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5 rounded-xl border border-slate-200/90 bg-white px-3 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           {siteSelector}
           {earlyCameraAuthDenied ? (
             <div
@@ -505,6 +504,7 @@ function CameraScope({
   site,
   siteSelector,
   siteNotices,
+  safetyRecordLinks,
   canManageCameras,
   isSiteMetadataError,
   canViewSafetyRecords,
@@ -518,6 +518,7 @@ function CameraScope({
   site: { id: string; name: string; code: string };
   siteSelector: ReactNode;
   siteNotices: ReactNode;
+  safetyRecordLinks?: ReactNode;
   canManageCameras: boolean;
   isSiteMetadataError: boolean;
   canViewSafetyRecords: boolean;
@@ -812,16 +813,23 @@ function CameraScope({
     showModelObjects: showSupplementalObjects,
   };
 
+  const hasCameraLoadAlert = Boolean(
+    cameraAuthDenied || (cameras.isError && !cameras.isFetchNextPageError),
+  );
+
   return (
-    <div className="space-y-3">
-      <div className="flex min-w-0 flex-wrap items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 shadow-2xs">
+    <div className="space-y-2.5">
+      <div
+        data-testid="ppe-monitor-command-bar"
+        className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 py-2 sm:px-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+      >
         {siteSelector}
-        <label className="flex w-full sm:w-auto sm:flex-[1_1_13rem] lg:max-w-[17rem] flex-wrap sm:flex-nowrap items-center gap-2 min-w-0 text-sm font-semibold text-slate-700">
+        <label className="flex w-full sm:w-auto sm:flex-[1_1_10.5rem] sm:min-w-[10.25rem] lg:max-w-[12.25rem] items-center gap-1.5 min-w-0 text-xs font-semibold text-slate-600">
           <span className="shrink-0">{t('monitor.camera')}</span>
           <SmartNativeSelect
             name="monitorCamera"
             data-tour-anchor="monitor-camera-select"
-            className="block h-10 flex-1 min-w-0 max-w-full truncate rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-normal text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:bg-slate-50 disabled:text-slate-500"
+            className="block h-9 flex-1 min-w-0 max-w-full truncate rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-xs font-medium text-slate-900 shadow-2xs hover:border-slate-300 focus-visible:border-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:bg-slate-50 disabled:text-slate-500"
             value={selected?.id ?? ''}
             onChange={(e) => selectCamera(e.target.value)}
             disabled={!active.length}
@@ -835,20 +843,20 @@ function CameraScope({
           </SmartNativeSelect>
         </label>
         {selected && (
-          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
             <div
               role="group"
               aria-label={trMonitor('monitor.layout.groupAria')}
               data-testid="monitor-layout-controls"
               data-tour-anchor="monitor-focus-toggle"
-              className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-0.5"
+              className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-slate-100/90 p-0.5 ring-1 ring-inset ring-slate-200/80"
             >
               <button
                 type="button"
                 data-testid="monitor-grid-btn"
                 aria-pressed={!focus}
                 onClick={() => setLayoutMode('grid')}
-                className="inline-flex min-h-10 min-w-0 max-w-full items-center rounded-lg border border-transparent px-3 py-1.5 text-sm font-medium text-slate-700 tabular-nums whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] transition-colors hover:bg-white hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 aria-pressed:border-[#0F172A] aria-pressed:bg-[#0F172A] aria-pressed:font-semibold aria-pressed:text-white cursor-pointer"
+                className="inline-flex min-h-10 min-w-0 max-w-full items-center rounded-md border border-transparent px-2 py-1.5 text-sm font-medium text-slate-600 tabular-nums whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] transition-colors hover:bg-white/80 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 aria-pressed:border-[#0F172A] aria-pressed:bg-[#0F172A] aria-pressed:font-semibold aria-pressed:text-white cursor-pointer"
               >
                 {gridButtonLabel}
               </button>
@@ -862,7 +870,7 @@ function CameraScope({
                     setLayoutMode('focus');
                   }
                 }}
-                className="inline-flex min-h-10 min-w-0 max-w-full items-center rounded-lg border border-transparent px-3 py-1.5 text-sm font-medium text-slate-700 tabular-nums whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] transition-colors hover:bg-white hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 aria-pressed:border-[#0F172A] aria-pressed:bg-[#0F172A] aria-pressed:font-semibold aria-pressed:text-white cursor-pointer"
+                className="inline-flex min-h-10 min-w-0 max-w-full items-center rounded-md border border-transparent px-2 py-1.5 text-sm font-medium text-slate-600 tabular-nums whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] transition-colors hover:bg-white/80 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 aria-pressed:border-[#0F172A] aria-pressed:bg-[#0F172A] aria-pressed:font-semibold aria-pressed:text-white cursor-pointer"
               >
                 {trMonitor('monitor.layout.focus1')}
               </button>
@@ -872,7 +880,7 @@ function CameraScope({
               type="button"
               data-testid="monitor-fullscreen-btn"
               aria-pressed={isFullscreen}
-              className="inline-flex min-h-10 min-w-0 max-w-full items-center rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-sm font-medium text-slate-800 whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer"
+              className="inline-flex min-h-9 sm:min-h-8 min-w-0 max-w-full items-center rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-xs font-medium text-slate-700 whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer"
               data-tour-anchor="monitor-fullscreen"
               onClick={() => {
                 setFullscreenError(false);
@@ -895,11 +903,11 @@ function CameraScope({
                 title={t('ppeBoxes.title')}
                 aria-label={`${t('ppeBoxes.label')} — ${t('ppeBoxes.title')}`}
                 onClick={toggleSupplementalObjects}
-                className="inline-flex min-h-10 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 aria-pressed:border-sky-600 aria-pressed:bg-sky-50 aria-pressed:font-semibold aria-pressed:text-sky-950 cursor-pointer"
+                className="inline-flex min-h-9 sm:min-h-8 min-w-0 max-w-full items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-xs font-medium text-slate-700 whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 aria-pressed:border-sky-600 aria-pressed:bg-sky-50 aria-pressed:font-semibold aria-pressed:text-sky-950 cursor-pointer"
               >
                 <span
                   aria-hidden="true"
-                  className={`h-2 w-2 shrink-0 rounded-full ${
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                     showSupplementalObjects ? 'bg-sky-500' : 'bg-slate-400'
                   }`}
                 />
@@ -908,11 +916,15 @@ function CameraScope({
             )}
           </div>
         )}
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:ml-auto">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:ml-auto">
           <p
             role="status"
             data-testid="monitor-catalog-status"
-            className="min-w-0 max-w-full text-xs font-medium tabular-nums text-slate-600 break-words [overflow-wrap:anywhere]"
+            className={
+              hasCameraLoadAlert
+                ? 'sr-only'
+                : 'min-w-0 max-w-full rounded-md bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-slate-500 ring-1 ring-inset ring-slate-200/80 break-words [overflow-wrap:anywhere]'
+            }
           >
             {cameras.isPending
               ? t('monitor.loading')
@@ -920,6 +932,24 @@ function CameraScope({
                 ? t('monitor.error')
                 : t('monitor.loaded', { loaded: cameras.rows.length, total: cameras.total ?? '—' })}
           </p>
+          <MonitorWorkspaceTour
+            userId={session.user.id}
+            scope={scope}
+            observationMode="ppe"
+            siteId={site.id}
+            selectedCameraId={selected?.id}
+            isMetadataReady={
+              !cameras.isPending &&
+              (!cameras.isError ||
+                (cameras.isFetchNextPageError &&
+                  !(
+                    cameras.error instanceof ApiError &&
+                    [401, 403, 404].includes(cameras.error.status ?? 0)
+                  )))
+            }
+            hasActiveCamera={Boolean(selected)}
+          />
+          {safetyRecordLinks}
         </div>
         {siteNotices}
         {aiPaused && !selected && (
@@ -1188,25 +1218,6 @@ function CameraScope({
             isRawModeActive={Boolean(focus && evidenceCamera?.id === selected?.id && focusRawMode)}
           />
         )}
-      </div>
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
-        <MonitorWorkspaceTour
-          userId={session.user.id}
-          scope={scope}
-          observationMode="ppe"
-          siteId={site.id}
-          selectedCameraId={selected?.id}
-          isMetadataReady={
-            !cameras.isPending &&
-            (!cameras.isError ||
-              (cameras.isFetchNextPageError &&
-                !(
-                  cameras.error instanceof ApiError &&
-                  [401, 403, 404].includes(cameras.error.status ?? 0)
-                )))
-          }
-          hasActiveCamera={Boolean(selected)}
-        />
       </div>
     </div>
   );

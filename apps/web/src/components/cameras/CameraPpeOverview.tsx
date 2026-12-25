@@ -215,15 +215,34 @@ export function SavedVsAppliedBanner({
       state.kind === 'rejected');
 
   if (compact) {
+    const compactQuietTone =
+      (state.kind === 'applied' && ppePolicyConfigured) ||
+      (Boolean(onOpenApply) && (state.kind === 'not-yet-applied' || state.kind === 'checking'));
+    const compactDotTone =
+      state.kind === 'applied' && ppePolicyConfigured
+        ? 'bg-emerald-600'
+        : state.kind === 'stale' || state.kind === 'rejected'
+          ? 'bg-rose-600'
+          : state.kind === 'not-yet-applied' || state.kind === 'unconfirmed' || !ppePolicyConfigured
+            ? 'bg-amber-500'
+            : 'bg-slate-400';
     return (
       <div
         data-testid="camera-ppe-sync-status"
         data-sync-state={state.kind}
         data-ppe-policy-state={ppePolicyConfigured ? 'configured' : 'missing'}
-        className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium ${workerTone}`}
+        className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-xs font-medium ${
+          compactQuietTone ? 'border-slate-200/80 bg-slate-50/70 text-slate-600' : workerTone
+        }`}
       >
-        <span className="min-w-0 break-words [overflow-wrap:anywhere]">{workerText}</span>
-        <span className="font-mono text-xs tabular-nums opacity-80">{savedLabel}</span>
+        <span className="inline-flex min-w-0 items-center gap-1.5 break-words [overflow-wrap:anywhere]">
+          <span
+            aria-hidden="true"
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${compactDotTone}`}
+          />
+          <span>{workerText}</span>
+        </span>
+        <span className="font-mono text-xs tabular-nums text-slate-500">{savedLabel}</span>
       </div>
     );
   }

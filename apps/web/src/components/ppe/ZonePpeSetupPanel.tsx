@@ -200,6 +200,7 @@ function ZonePpeSetupPanelInternal(props: ZonePpeSetupPanelInternalProps) {
               catalogUnavailable={catalogUnavailable}
               onSelectCamera={onSelectCamera}
               onDraftStateChange={setRegionDraft}
+              onDrawingActiveChange={props.onDrawingActiveChange}
               onUnauthorized={props.onUnauthorized}
               apiUrl={apiUrl}
               client={client}

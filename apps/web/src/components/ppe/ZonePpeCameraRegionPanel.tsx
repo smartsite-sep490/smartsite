@@ -61,6 +61,7 @@ function ZonePpeCameraRegionPanelContent(
     siteId,
     tourUserId,
     onDraftStateChange,
+    onDrawingActiveChange,
     onClose,
     internalNonce,
   } = props;
@@ -78,6 +79,12 @@ function ZonePpeCameraRegionPanelContent(
   useLayoutEffect(() => {
     onDraftStateChange?.({ dirty: combinedDirty, saving: combinedSaving });
   }, [combinedDirty, combinedSaving, onDraftStateChange]);
+  useLayoutEffect(() => {
+    onDrawingActiveChange?.(panel.isCurrentScopeActive);
+    return () => {
+      onDrawingActiveChange?.(false);
+    };
+  }, [panel.isCurrentScopeActive, onDrawingActiveChange]);
   const handleDrawerDraftChange = useCallback((state: { dirty: boolean; saving: boolean }) => {
     setDrawerDraft(state);
     if (!state.dirty) setPendingScopeSwitch(null);
@@ -174,37 +181,48 @@ function ZonePpeCameraRegionPanelContent(
       error={panel.configReference.error}
       canRequest={panel.canRequestReference}
       isDrawingActive={panel.isCurrentScopeActive}
+      compactEmpty={embedded}
       onRequestReference={panel.handleRequestReference}
     />
   );
+  const isEmptyReferenceInline =
+    embedded &&
+    !panel.isCurrentScopeActive &&
+    !panel.statusCardReference &&
+    !panel.configReference.error;
   const drawControls = (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <button
-        type="button"
-        aria-busy={panel.configReference.isLoading}
-        onClick={requestBeforeDrawing ? panel.handleRequestAndDraw : panel.handleStartDrawing}
-        disabled={
-          (!panel.canStartDrawing && !requestBeforeDrawing) ||
-          panel.configReference.isLoading ||
-          Boolean(panel.pendingEditRegionId)
-        }
-        className="min-h-11 w-full sm:w-auto rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-      >
-        {panel.configReference.isLoading
-          ? t('regionSetup.reference.loadingBtn')
-          : t(
-              requestBeforeDrawing
-                ? 'regionSetup.action.requestAndDraw'
-                : 'regionSetup.action.startDrawing',
-            )}
-      </button>
+    <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5">
+      <div className="flex min-w-0 sm:flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
+        <button
+          type="button"
+          aria-busy={panel.configReference.isLoading}
+          onClick={requestBeforeDrawing ? panel.handleRequestAndDraw : panel.handleStartDrawing}
+          disabled={
+            (!panel.canStartDrawing && !requestBeforeDrawing) ||
+            panel.configReference.isLoading ||
+            Boolean(panel.pendingEditRegionId)
+          }
+          className="min-h-11 sm:min-h-9 w-full sm:w-auto rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 active:scale-[0.99] transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
+        >
+          {panel.configReference.isLoading
+            ? t('regionSetup.reference.loadingBtn')
+            : t(
+                requestBeforeDrawing
+                  ? 'regionSetup.action.requestAndDraw'
+                  : 'regionSetup.action.startDrawing',
+              )}
+        </button>
 
-      <span
-        data-testid="region-start-drawing-hint"
-        className="min-w-0 flex-1 basis-48 text-xs text-slate-700"
-      >
-        {t(requestBeforeDrawing ? 'regionSetup.action.requestAndDrawHint' : startDrawingHintKey)}
-      </span>
+        <span
+          data-testid="region-start-drawing-hint"
+          className="min-w-0 basis-full sm:basis-48 sm:flex-1 text-xs text-slate-600"
+        >
+          {t(requestBeforeDrawing ? 'regionSetup.action.requestAndDrawHint' : startDrawingHintKey)}
+        </span>
+      </div>
+      {isEmptyReferenceInline && (
+        <div className="self-start sm:self-center">{referenceControls}</div>
+      )}
     </div>
   );
   return (
@@ -294,31 +312,33 @@ function ZonePpeCameraRegionPanelContent(
         </div>
       )}
 
-      <CameraRegionSelectionControls
-        zones={zones}
-        selectedZoneId={panel.selectedZoneId}
-        onZoneChange={requestZoneChange}
-        selectedCameraId={panel.selectedCameraId}
-        onCameraChange={requestCameraChange}
-        allFetchedCameras={panel.allFetchedCameras}
-        visibleActiveCameras={panel.visibleActiveCameras}
-        cameraServerTotal={panel.cameraServerTotal}
-        isCamerasInitialLoading={panel.isCamerasInitialLoading}
-        cameraError={panel.cameraError}
-        isCameraBaseError={panel.isCameraBaseError}
-        isTransientNextCameraError={panel.isTransientNextCameraError}
-        isFetchingCameras={panel.camerasInfiniteQuery.isFetching}
-        hasNextCameraPage={Boolean(panel.camerasInfiniteQuery.hasNextPage)}
-        isSaving={combinedSaving}
-        onRetryInitialCameras={() => {
-          if (panel.camerasInfiniteQuery.isFetching) return;
-          void panel.camerasInfiniteQuery.refetch({ cancelRefetch: false });
-        }}
-        onFetchNextCameras={() => {
-          if (panel.camerasInfiniteQuery.isFetching) return;
-          void panel.camerasInfiniteQuery.fetchNextPage({ cancelRefetch: false });
-        }}
-      />
+      {!embedded && (
+        <CameraRegionSelectionControls
+          zones={zones}
+          selectedZoneId={panel.selectedZoneId}
+          onZoneChange={requestZoneChange}
+          selectedCameraId={panel.selectedCameraId}
+          onCameraChange={requestCameraChange}
+          allFetchedCameras={panel.allFetchedCameras}
+          visibleActiveCameras={panel.visibleActiveCameras}
+          cameraServerTotal={panel.cameraServerTotal}
+          isCamerasInitialLoading={panel.isCamerasInitialLoading}
+          cameraError={panel.cameraError}
+          isCameraBaseError={panel.isCameraBaseError}
+          isTransientNextCameraError={panel.isTransientNextCameraError}
+          isFetchingCameras={panel.camerasInfiniteQuery.isFetching}
+          hasNextCameraPage={Boolean(panel.camerasInfiniteQuery.hasNextPage)}
+          isSaving={combinedSaving}
+          onRetryInitialCameras={() => {
+            if (panel.camerasInfiniteQuery.isFetching) return;
+            void panel.camerasInfiniteQuery.refetch({ cancelRefetch: false });
+          }}
+          onFetchNextCameras={() => {
+            if (panel.camerasInfiniteQuery.isFetching) return;
+            void panel.camerasInfiniteQuery.fetchNextPage({ cancelRefetch: false });
+          }}
+        />
+      )}
 
       {pendingScopeSwitch && hasActiveRegionPanelDraft && (
         <div
@@ -367,81 +387,347 @@ function ZonePpeCameraRegionPanelContent(
         </div>
       )}
 
-      {!panel.isCurrentScopeActive && (
-        <div className="min-w-0 space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/55 p-3">
-          {showLinkStatus && panel.selectedZone && (
-            <div
-              data-testid="region-link-next"
-              className={`flex flex-wrap items-center gap-2 text-xs sm:text-sm ${
-                linkState === 'saved'
-                  ? 'text-slate-700'
-                  : 'rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-amber-950'
-              }`}
-            >
-              <p role="status" className="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">
-                {t(`regionSetup.link.${linkState}`, {
-                  zone: panel.selectedZone.name,
-                  total: activeLinks.length,
-                })}
-              </p>
-              {linkState !== 'none' && (
+      <div
+        data-testid="region-observation-section"
+        className={embedded ? 'min-w-0 divide-y divide-slate-200/80' : 'min-w-0 space-y-3'}
+      >
+        {embedded && !panel.isCurrentScopeActive ? (
+          <div data-testid="region-action-area" className="min-w-0 space-y-2.5 pb-3.5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <div className="min-w-0 flex-1 sm:max-w-md">
+                <CameraRegionSelectionControls
+                  zones={zones}
+                  selectedZoneId={panel.selectedZoneId}
+                  onZoneChange={requestZoneChange}
+                  selectedCameraId={panel.selectedCameraId}
+                  onCameraChange={requestCameraChange}
+                  allFetchedCameras={panel.allFetchedCameras}
+                  visibleActiveCameras={panel.visibleActiveCameras}
+                  cameraServerTotal={panel.cameraServerTotal}
+                  isCamerasInitialLoading={panel.isCamerasInitialLoading}
+                  cameraError={panel.cameraError}
+                  isCameraBaseError={panel.isCameraBaseError}
+                  isTransientNextCameraError={panel.isTransientNextCameraError}
+                  isFetchingCameras={panel.camerasInfiniteQuery.isFetching}
+                  hasNextCameraPage={Boolean(panel.camerasInfiniteQuery.hasNextPage)}
+                  isSaving={combinedSaving}
+                  hideCameraSelector
+                  hideZoneTechnicalDetails
+                  onRetryInitialCameras={() => {
+                    if (panel.camerasInfiniteQuery.isFetching) return;
+                    void panel.camerasInfiniteQuery.refetch({ cancelRefetch: false });
+                  }}
+                  onFetchNextCameras={() => {
+                    if (panel.camerasInfiniteQuery.isFetching) return;
+                    void panel.camerasInfiniteQuery.fetchNextPage({ cancelRefetch: false });
+                  }}
+                />
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
+                {isEmptyReferenceInline && referenceControls}
                 <button
                   type="button"
-                  className="min-h-11 sm:min-h-8 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer"
-                  onClick={() => {
-                    savedRegions.current?.focus({ preventScroll: true });
-                    savedRegions.current?.scrollIntoView?.({ block: 'start' });
-                  }}
+                  aria-busy={panel.configReference.isLoading}
+                  onClick={
+                    requestBeforeDrawing ? panel.handleRequestAndDraw : panel.handleStartDrawing
+                  }
+                  disabled={
+                    (!panel.canStartDrawing && !requestBeforeDrawing) ||
+                    panel.configReference.isLoading ||
+                    Boolean(panel.pendingEditRegionId)
+                  }
+                  className="min-h-11 sm:min-h-10 w-full sm:w-auto shrink-0 rounded-xl bg-[#0F172A] px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 active:scale-[0.99] transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
                 >
-                  {t('regionSetup.link.list')}
+                  {panel.configReference.isLoading
+                    ? t('regionSetup.reference.loadingBtn')
+                    : t(
+                        requestBeforeDrawing
+                          ? 'regionSetup.action.requestAndDraw'
+                          : 'regionSetup.action.startDrawing',
+                      )}
                 </button>
-              )}
+              </div>
             </div>
-          )}
-
-          {drawControls}
-
-          {referenceControls}
-        </div>
-      )}
-
-      {panel.editInterrupted && (
-        <p role="alert" className="text-sm text-amber-900">
-          {t('regionSetup.review.interrupted')}
-        </p>
-      )}
-      {!panel.isCurrentScopeActive && panel.canRequestReference && reviewRegions.length > 0 && (
-        <section
-          aria-label={t('regionSetup.review.title')}
-          className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
-        >
-          <h3 className="font-semibold">
-            {t('regionSetup.review.title')} ({reviewRegions.length})
-          </h3>
-          <p className="mt-1">{t('regionSetup.review.hint')}</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {reviewRegions.map(({ region, zone, points }, index) => (
-              <button
-                key={region.id}
-                type="button"
-                className="min-h-11 max-w-full break-words rounded-lg border border-amber-600 bg-white px-3 py-2 font-semibold hover:bg-amber-100 disabled:opacity-60"
-                disabled={
-                  drawerDraft.dirty ||
-                  drawerDraft.saving ||
-                  panel.configReference.isLoading ||
-                  panel.regionsInfiniteQuery.isFetching
-                }
-                onClick={() => panel.handleEditSavedRegion(region, points)}
+            {showLinkStatus && panel.selectedZone && linkState !== 'saved' && (
+              <div
+                data-testid="region-link-next"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-950"
               >
-                {panel.pendingEditRegionId === region.id && panel.configReference.isLoading
-                  ? t('regionSetup.list.loadingReferenceForEdit')
-                  : t('regionSetup.review.action', { zone: zone.name, index: index + 1 })}
-              </button>
-            ))}
+                <p
+                  role="status"
+                  className="flex min-w-0 flex-1 basis-56 items-center gap-1.5 [overflow-wrap:anywhere]"
+                >
+                  <span>
+                    {t(`regionSetup.link.${linkState}`, {
+                      zone: panel.selectedZone.name,
+                      total: activeLinks.length,
+                    })}
+                  </span>
+                </p>
+                {linkState !== 'none' && (
+                  <button
+                    type="button"
+                    className="min-h-11 sm:min-h-8 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer"
+                    onClick={() => {
+                      savedRegions.current?.focus({ preventScroll: true });
+                      savedRegions.current?.scrollIntoView?.({ block: 'start' });
+                    }}
+                  >
+                    {t('regionSetup.link.list')}
+                  </button>
+                )}
+              </div>
+            )}
+            {!isEmptyReferenceInline && referenceControls}
           </div>
-          {panel.regionsInfiniteQuery.hasNextPage && <p>{t('regionSetup.review.more')}</p>}
-        </section>
-      )}
+        ) : embedded && panel.isCurrentScopeActive ? (
+          <div className="pb-3">
+            <CameraRegionSelectionControls
+              zones={zones}
+              selectedZoneId={panel.selectedZoneId}
+              onZoneChange={requestZoneChange}
+              selectedCameraId={panel.selectedCameraId}
+              onCameraChange={requestCameraChange}
+              allFetchedCameras={panel.allFetchedCameras}
+              visibleActiveCameras={panel.visibleActiveCameras}
+              cameraServerTotal={panel.cameraServerTotal}
+              isCamerasInitialLoading={panel.isCamerasInitialLoading}
+              cameraError={panel.cameraError}
+              isCameraBaseError={panel.isCameraBaseError}
+              isTransientNextCameraError={panel.isTransientNextCameraError}
+              isFetchingCameras={panel.camerasInfiniteQuery.isFetching}
+              hasNextCameraPage={Boolean(panel.camerasInfiniteQuery.hasNextPage)}
+              isSaving={combinedSaving}
+              hideCameraSelector
+              hideZoneTechnicalDetails
+              onRetryInitialCameras={() => {
+                if (panel.camerasInfiniteQuery.isFetching) return;
+                void panel.camerasInfiniteQuery.refetch({ cancelRefetch: false });
+              }}
+              onFetchNextCameras={() => {
+                if (panel.camerasInfiniteQuery.isFetching) return;
+                void panel.camerasInfiniteQuery.fetchNextPage({ cancelRefetch: false });
+              }}
+            />
+          </div>
+        ) : (
+          !panel.isCurrentScopeActive && (
+            <div
+              data-testid="region-action-area"
+              className="min-w-0 space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/55 p-3"
+            >
+              {showLinkStatus && panel.selectedZone && (
+                <div
+                  data-testid="region-link-next"
+                  className={`flex flex-wrap items-center justify-between gap-2 text-xs ${
+                    linkState === 'saved'
+                      ? 'text-slate-600'
+                      : 'rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-amber-950'
+                  }`}
+                >
+                  <p
+                    role="status"
+                    className="flex min-w-0 flex-1 basis-56 items-center gap-1.5 [overflow-wrap:anywhere]"
+                  >
+                    {linkState === 'saved' && (
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+                      />
+                    )}
+                    <span>
+                      {t(`regionSetup.link.${linkState}`, {
+                        zone: panel.selectedZone.name,
+                        total: activeLinks.length,
+                      })}
+                    </span>
+                  </p>
+                  {linkState !== 'none' && (
+                    <button
+                      type="button"
+                      className={
+                        linkState === 'saved'
+                          ? 'inline-flex min-h-11 sm:min-h-6 items-center rounded-md px-1.5 py-0.5 text-xs font-medium text-slate-600 underline decoration-slate-300 underline-offset-4 hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer'
+                          : 'min-h-11 sm:min-h-8 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer'
+                      }
+                      onClick={() => {
+                        savedRegions.current?.focus({ preventScroll: true });
+                        savedRegions.current?.scrollIntoView?.({ block: 'start' });
+                      }}
+                    >
+                      {t('regionSetup.link.list')}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {drawControls}
+
+              {!isEmptyReferenceInline && referenceControls}
+            </div>
+          )
+        )}
+
+        {panel.editInterrupted && (
+          <p
+            role="alert"
+            className={embedded ? 'px-3.5 py-2.5 text-sm text-amber-900' : 'text-sm text-amber-900'}
+          >
+            {t('regionSetup.review.interrupted')}
+          </p>
+        )}
+        {!panel.isCurrentScopeActive && panel.canRequestReference && reviewRegions.length > 0 && (
+          <section
+            aria-label={t('regionSetup.review.title')}
+            className={
+              embedded
+                ? 'bg-amber-50/80 px-3.5 py-3 text-sm text-amber-950'
+                : 'rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950'
+            }
+          >
+            <h3 className="font-semibold">
+              {t('regionSetup.review.title')} ({reviewRegions.length})
+            </h3>
+            <p className="mt-1">{t('regionSetup.review.hint')}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {reviewRegions.map(({ region, zone, points }, index) => (
+                <button
+                  key={region.id}
+                  type="button"
+                  className="min-h-11 max-w-full break-words rounded-lg border border-amber-600 bg-white px-3 py-2 font-semibold hover:bg-amber-100 disabled:opacity-60"
+                  disabled={
+                    drawerDraft.dirty ||
+                    drawerDraft.saving ||
+                    panel.configReference.isLoading ||
+                    panel.regionsInfiniteQuery.isFetching
+                  }
+                  onClick={() => panel.handleEditSavedRegion(region, points)}
+                >
+                  {panel.pendingEditRegionId === region.id && panel.configReference.isLoading
+                    ? t('regionSetup.list.loadingReferenceForEdit')
+                    : t('regionSetup.review.action', { zone: zone.name, index: index + 1 })}
+                </button>
+              ))}
+            </div>
+            {panel.regionsInfiniteQuery.hasNextPage && <p>{t('regionSetup.review.more')}</p>}
+          </section>
+        )}
+
+        {(panel.activeMutationScopeError || panel.isCurrentScopeActive) && (
+          <div
+            className={
+              embedded
+                ? panel.isCurrentScopeActive
+                  ? 'space-y-2.5 py-3'
+                  : 'space-y-3 py-3'
+                : panel.isCurrentScopeActive
+                  ? 'space-y-2.5'
+                  : 'space-y-3'
+            }
+          >
+            {panel.activeMutationScopeError && (
+              <p
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800"
+              >
+                {t(
+                  panel.activeMutationScopeError.status === 401
+                    ? 'regionSetup.error.401'
+                    : panel.activeMutationScopeError.status === 403
+                      ? 'regionSetup.error.403'
+                      : 'regionSetup.reference.error.404',
+                )}
+              </p>
+            )}
+
+            {panel.isCurrentScopeActive && referenceControls}
+
+            {panel.isCurrentScopeActive &&
+              panel.drawingScope &&
+              panel.selectedCamera &&
+              panel.selectedZone && (
+                <ZonePpeCameraRegionDrawer
+                  key={`${apiUrl}:${sessionScope}:${internalNonce}:${siteId}:${panel.selectedCameraId}:${panel.selectedZoneId}:${panel.drawingScope.editingRegion?.id ?? 'new'}`}
+                  apiUrl={apiUrl}
+                  client={panel.client}
+                  token={token}
+                  sessionScope={sessionScope}
+                  credentialId={credentialId}
+                  internalNonce={internalNonce}
+                  siteId={siteId}
+                  selectedCamera={panel.selectedCamera}
+                  selectedZone={panel.selectedZone}
+                  frozenReference={panel.drawingScope.reference}
+                  candidateReference={panel.candidateReference}
+                  editingRegion={panel.drawingScope.editingRegion}
+                  tourUserId={tourUserId}
+                  lastSavedDraft={panel.lastSavedDraft}
+                  saveDisabled={catalogUnavailable}
+                  isLoadingReference={panel.configReference.isLoading}
+                  onRequestFreshReference={panel.handleRequestReference}
+                  onAcceptCandidateReference={panel.handleAcceptCandidateReference}
+                  onScopeRevoked={panel.handleScopeRevoked}
+                  onCancelCandidateReview={panel.handleCancelCandidateReview}
+                  onSaveSuccess={panel.handleSaveSuccess}
+                  onDraftStateChange={handleDrawerDraftChange}
+                  onClose={() => {
+                    setPendingScopeSwitch(null);
+                    setDrawerDraft({ dirty: false, saving: false });
+                    onDraftStateChange?.({ dirty: false, saving: false });
+                    panel.handleCloseDrawer();
+                  }}
+                />
+              )}
+          </div>
+        )}
+
+        <div
+          ref={savedRegions}
+          tabIndex={-1}
+          role="group"
+          aria-label={t('regionSetup.list.heading')}
+          className={
+            embedded
+              ? 'scroll-mt-24 py-3 focus-visible:outline-2 focus-visible:outline-offset-2'
+              : 'scroll-mt-24 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2'
+          }
+        >
+          <CameraRegionList
+            embeddedInSection={embedded}
+            selectedCameraId={panel.selectedCameraId}
+            selectedZone={panel.selectedZone}
+            zones={zones}
+            currentViewRevision={viewRevision}
+            isCameraBaseError={panel.isCameraBaseError}
+            isLoadingCameras={panel.camerasInfiniteQuery.isLoading}
+            allFetchedRegions={panel.allFetchedRegions}
+            allCameraRegions={panel.visibleAllCameraRegions}
+            visibleLinkedRegions={panel.visibleLinkedRegions}
+            regionServerTotal={panel.regionServerTotal}
+            isRegionsInitialLoading={panel.isRegionsInitialLoading}
+            regionError={panel.regionError}
+            isRegionBaseError={panel.isRegionBaseError}
+            isTransientNextRegionError={panel.isTransientNextRegionError}
+            isFetchingRegions={panel.regionsInfiniteQuery.isFetching}
+            hasNextRegionPage={Boolean(panel.regionsInfiniteQuery.hasNextPage)}
+            canStartDrawing={panel.canStartDrawing}
+            canRequestReference={panel.canRequestReference}
+            isLoadingReference={panel.configReference.isLoading}
+            pendingEditRegionId={panel.pendingEditRegionId}
+            isCurrentScopeActive={panel.isCurrentScopeActive}
+            onStartEditingRegion={panel.handleStartEditingRegion}
+            onEditSavedRegion={panel.handleEditSavedRegion}
+            onRetryInitialRegions={() => {
+              if (panel.regionsInfiniteQuery.isFetching) return;
+              void panel.regionsInfiniteQuery.refetch({ cancelRefetch: false });
+            }}
+            onFetchNextRegions={() => {
+              if (panel.regionsInfiniteQuery.isFetching) return;
+              void panel.regionsInfiniteQuery.fetchNextPage({ cancelRefetch: false });
+            }}
+          />
+        </div>
+      </div>
 
       <CameraZonePolicyPanel
         key={`${siteId}:${panel.selectedZoneId}`}
@@ -456,104 +742,6 @@ function ZonePpeCameraRegionPanelContent(
         onDraftStateChange={handleZonePolicyDraftChange}
         onUnauthorized={props.onUnauthorized}
       />
-
-      <div className={panel.isCurrentScopeActive ? 'space-y-2.5' : 'space-y-3'}>
-        {panel.activeMutationScopeError && (
-          <p
-            role="alert"
-            className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800"
-          >
-            {t(
-              panel.activeMutationScopeError.status === 401
-                ? 'regionSetup.error.401'
-                : panel.activeMutationScopeError.status === 403
-                  ? 'regionSetup.error.403'
-                  : 'regionSetup.reference.error.404',
-            )}
-          </p>
-        )}
-
-        {panel.isCurrentScopeActive && referenceControls}
-
-        {panel.isCurrentScopeActive &&
-          panel.drawingScope &&
-          panel.selectedCamera &&
-          panel.selectedZone && (
-            <ZonePpeCameraRegionDrawer
-              key={`${apiUrl}:${sessionScope}:${internalNonce}:${siteId}:${panel.selectedCameraId}:${panel.selectedZoneId}:${panel.drawingScope.editingRegion?.id ?? 'new'}`}
-              apiUrl={apiUrl}
-              client={panel.client}
-              token={token}
-              sessionScope={sessionScope}
-              credentialId={credentialId}
-              internalNonce={internalNonce}
-              siteId={siteId}
-              selectedCamera={panel.selectedCamera}
-              selectedZone={panel.selectedZone}
-              frozenReference={panel.drawingScope.reference}
-              candidateReference={panel.candidateReference}
-              editingRegion={panel.drawingScope.editingRegion}
-              tourUserId={tourUserId}
-              lastSavedDraft={panel.lastSavedDraft}
-              saveDisabled={catalogUnavailable}
-              isLoadingReference={panel.configReference.isLoading}
-              onRequestFreshReference={panel.handleRequestReference}
-              onAcceptCandidateReference={panel.handleAcceptCandidateReference}
-              onScopeRevoked={panel.handleScopeRevoked}
-              onCancelCandidateReview={panel.handleCancelCandidateReview}
-              onSaveSuccess={panel.handleSaveSuccess}
-              onDraftStateChange={handleDrawerDraftChange}
-              onClose={() => {
-                setPendingScopeSwitch(null);
-                setDrawerDraft({ dirty: false, saving: false });
-                onDraftStateChange?.({ dirty: false, saving: false });
-                panel.handleCloseDrawer();
-              }}
-            />
-          )}
-      </div>
-
-      <div
-        ref={savedRegions}
-        tabIndex={-1}
-        role="group"
-        aria-label={t('regionSetup.list.heading')}
-        className="scroll-mt-24 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2"
-      >
-        <CameraRegionList
-          selectedCameraId={panel.selectedCameraId}
-          selectedZone={panel.selectedZone}
-          zones={zones}
-          currentViewRevision={viewRevision}
-          isCameraBaseError={panel.isCameraBaseError}
-          isLoadingCameras={panel.camerasInfiniteQuery.isLoading}
-          allFetchedRegions={panel.allFetchedRegions}
-          allCameraRegions={panel.visibleAllCameraRegions}
-          visibleLinkedRegions={panel.visibleLinkedRegions}
-          regionServerTotal={panel.regionServerTotal}
-          isRegionsInitialLoading={panel.isRegionsInitialLoading}
-          regionError={panel.regionError}
-          isRegionBaseError={panel.isRegionBaseError}
-          isTransientNextRegionError={panel.isTransientNextRegionError}
-          isFetchingRegions={panel.regionsInfiniteQuery.isFetching}
-          hasNextRegionPage={Boolean(panel.regionsInfiniteQuery.hasNextPage)}
-          canStartDrawing={panel.canStartDrawing}
-          canRequestReference={panel.canRequestReference}
-          isLoadingReference={panel.configReference.isLoading}
-          pendingEditRegionId={panel.pendingEditRegionId}
-          isCurrentScopeActive={panel.isCurrentScopeActive}
-          onStartEditingRegion={panel.handleStartEditingRegion}
-          onEditSavedRegion={panel.handleEditSavedRegion}
-          onRetryInitialRegions={() => {
-            if (panel.regionsInfiniteQuery.isFetching) return;
-            void panel.regionsInfiniteQuery.refetch({ cancelRefetch: false });
-          }}
-          onFetchNextRegions={() => {
-            if (panel.regionsInfiniteQuery.isFetching) return;
-            void panel.regionsInfiniteQuery.fetchNextPage({ cancelRefetch: false });
-          }}
-        />
-      </div>
     </div>
   );
 }

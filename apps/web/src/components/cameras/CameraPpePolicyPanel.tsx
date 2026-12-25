@@ -538,14 +538,18 @@ export function CameraPpePolicyPanel({
     <section
       ref={sectionRef}
       data-testid="camera-ppe-policy-panel"
-      data-tour-anchor="camera-setup-ppe-policy"
+      data-tour-anchor={embeddedInTab ? undefined : 'camera-setup-ppe-policy'}
       className={
         embeddedInTab
-          ? 'min-w-0 scroll-mt-20 border-t border-slate-100 bg-white px-3.5 py-2.5'
+          ? 'min-w-0 scroll-mt-20 bg-white px-3.5 py-3 sm:px-4'
           : 'min-w-0 scroll-mt-20 rounded-xl border border-slate-200 bg-white p-4 sm:p-5'
       }
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div
+        className={
+          embeddedInTab && open ? 'sr-only' : 'flex flex-wrap items-center justify-between gap-2'
+        }
+      >
         <div className="min-w-0 space-y-0.5">
           <button
             type="button"
@@ -1458,9 +1462,7 @@ function PolicyEditor({
     <div
       ref={retryAnchor}
       tabIndex={-1}
-      className={
-        embeddedInTab ? 'mt-2 grid gap-2.5 text-sm min-w-0' : 'mt-4 grid gap-4 text-sm min-w-0'
-      }
+      className={embeddedInTab ? 'grid gap-3 text-sm min-w-0' : 'mt-4 grid gap-4 text-sm min-w-0'}
     >
       {activeDenialStatus !== null ? (
         <div
@@ -1529,15 +1531,22 @@ function PolicyEditor({
           <div
             className={
               embeddedInTab
-                ? 'flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between'
+                ? 'flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between'
                 : 'grid gap-2.5'
             }
           >
             <div
               className={
-                embeddedInTab
-                  ? 'min-w-0 w-full sm:w-auto sm:flex-1 sm:min-w-[16rem]'
-                  : 'min-w-0 flex-1'
+                embeddedInTab &&
+                Boolean(onOpenApply) &&
+                !initial &&
+                (savedVsApplied.kind === 'applied' ||
+                  savedVsApplied.kind === 'not-yet-applied' ||
+                  savedVsApplied.kind === 'checking')
+                  ? 'sr-only'
+                  : embeddedInTab
+                    ? 'min-w-0 w-full sm:w-auto sm:flex-1 sm:min-w-[16rem]'
+                    : 'min-w-0 flex-1'
               }
             >
               <SavedVsAppliedBanner
@@ -1559,11 +1568,11 @@ function PolicyEditor({
               data-testid="camera-ppe-capability-note"
               className={
                 embeddedInTab
-                  ? 'group min-w-0 w-full sm:w-auto py-1 text-xs text-slate-600'
+                  ? 'group min-w-0 w-full sm:w-auto py-0.5 text-xs text-slate-500'
                   : 'group min-w-0 w-full sm:w-auto rounded-lg border border-slate-200 bg-slate-50/50 px-2.5 py-1.5 text-xs text-slate-600'
               }
             >
-              <summary className="inline-flex cursor-pointer list-none items-center gap-1 font-medium text-slate-700 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
+              <summary className="inline-flex cursor-pointer list-none items-center gap-1 font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
                 <span>{t('cameraPpe.capabilityNoteSummary')}</span>
                 <span
                   aria-hidden="true"
@@ -1632,7 +1641,7 @@ function PolicyEditor({
                     }
                   >
                     {compactOverview ? (
-                      <summary className="cursor-pointer rounded-md py-2 text-sm font-medium text-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2">
+                      <summary className="cursor-pointer rounded-md py-1 text-xs font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2">
                         {t('cameraPpe.savedOverviewHeading')}
                       </summary>
                     ) : (
@@ -1678,10 +1687,14 @@ function PolicyEditor({
                 <div
                   data-testid="camera-ppe-editor-pane"
                   data-draft-state={canWrite && dirtyScope ? 'unsaved' : 'saved'}
-                  className={`xl:sticky xl:top-4 rounded-xl border p-3 sm:p-3.5 space-y-3 min-w-0 transition-colors ${
-                    canWrite && dirtyScope
-                      ? 'border-amber-300 bg-white ring-1 ring-amber-200/70'
-                      : 'border-slate-300 bg-white'
+                  className={`xl:sticky xl:top-4 space-y-3 min-w-0 transition-colors ${
+                    embeddedInTab
+                      ? canWrite && dirtyScope
+                        ? 'rounded-xl border border-amber-300 bg-amber-50/20 p-3 ring-1 ring-amber-200/60'
+                        : 'border-t border-slate-100 pt-3'
+                      : canWrite && dirtyScope
+                        ? 'rounded-xl border border-amber-300 bg-white p-3 sm:p-3.5 ring-1 ring-amber-200/70'
+                        : 'rounded-xl border border-slate-300 bg-white p-3 sm:p-3.5'
                   }`}
                 >
                   <div
@@ -1964,7 +1977,11 @@ function PolicyEditor({
                     {canWrite && (
                       <div
                         data-testid="camera-ppe-save-bar"
-                        className="-mx-3 -mb-3 sm:-mx-3.5 sm:-mb-3.5 mt-1 rounded-b-xl border-t border-slate-200 bg-slate-50/70 px-3 py-3 sm:px-3.5 space-y-2"
+                        className={
+                          embeddedInTab
+                            ? 'mt-1 border-t border-slate-100 pt-2.5 space-y-2'
+                            : '-mx-3 -mb-3 sm:-mx-3.5 sm:-mb-3.5 mt-1 rounded-b-xl border-t border-slate-200 bg-slate-50/70 px-3 py-3 sm:px-3.5 space-y-2'
+                        }
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p
@@ -2036,7 +2053,7 @@ function PolicyEditor({
                             ref={saveButtonRef}
                             type="button"
                             aria-busy={mutation.isPending || undefined}
-                            className={`${CAMERA_BUTTON_STYLES.primary} min-h-11 w-full sm:min-h-10 sm:w-auto justify-center`}
+                            className={`${CAMERA_BUTTON_STYLES.primary} scroll-mb-32 sm:scroll-mb-24 min-h-11 w-full sm:min-h-10 sm:w-auto justify-center`}
                             aria-describedby={saveButtonDescribedBy}
                             disabled={!canSubmitSave}
                             onClick={() => handleSavePolicy()}

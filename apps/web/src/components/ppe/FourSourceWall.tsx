@@ -596,32 +596,32 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
           : 'border-slate-800 hover:border-slate-700'
       }`}
     >
-      <div className="relative z-10 px-3.5 py-2.5 bg-slate-950/95 border-b border-white/10 flex flex-wrap items-center justify-between text-white gap-x-3 gap-y-1.5 pointer-events-none">
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+      <div className="relative z-10 px-3.5 py-2.5 bg-slate-950/95 border-b border-white/10 flex flex-wrap items-center justify-between text-white gap-x-3 gap-y-1 pointer-events-none">
+        <div className="flex min-w-[11rem] flex-1 items-center gap-2 overflow-hidden">
           <span
             title={
               camera.name && camera.code && camera.name !== camera.code
                 ? `${camera.name} (${camera.code})`
                 : camera.name || camera.code
             }
-            className="pointer-events-auto min-w-0 flex-1 font-semibold text-sm sm:text-base tracking-tight text-white truncate"
+            className="pointer-events-auto min-w-0 flex-1 font-semibold text-sm tracking-tight text-white truncate"
           >
             {camera.name || camera.code}
           </span>
           {isSelected && (
             <span
               data-testid={`focused-badge-${camera.id}`}
-              className="rounded-md border border-amber-400/35 bg-amber-400/15 px-2 py-0.5 text-xs font-medium text-amber-200 shrink-0"
+              className="rounded-md border border-amber-400/35 bg-amber-400/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-200 shrink-0"
             >
               {t('ppe.wall.context.focusedBadge')}
             </span>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0 ml-auto">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
           <span
             data-testid={`wall-source-badge-${camera.id}`}
-            className={`inline-flex items-center gap-1.5 text-sm font-semibold ${
+            className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
               isAiWorkPaused
                 ? 'text-amber-200'
                 : isLive
@@ -632,7 +632,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
             }`}
           >
             <span
-              className={`w-2 h-2 rounded-full ${
+              className={`w-1.5 h-1.5 rounded-full ${
                 isLive
                   ? 'bg-emerald-400'
                   : isReplay || isAiWorkPaused || isLiveUnaligned || trackingPending
@@ -652,7 +652,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
                       ? t('ppe.wall.sourceConnecting')
                       : t('ppe.wall.sourceUnavailable')}
           </span>
-          <span className="font-mono text-xs font-medium tabular-nums text-slate-300">
+          <span className="font-mono text-[11px] font-medium tabular-nums text-slate-400">
             {formattedCapturedAt}
           </span>
         </div>
@@ -789,7 +789,7 @@ export function FourSourceWallTile(props: FourSourceWallTileProps) {
 
       <div
         data-testid={`wall-metadata-bar-${camera.id}`}
-        className="relative z-10 px-3.5 py-2.5 bg-slate-950/95 border-t border-white/10 text-white text-sm space-y-2"
+        className="relative z-10 flex-1 flex flex-col justify-between gap-2 px-3.5 py-2 bg-[#090E1A] border-t border-white/10 text-white text-xs"
       >
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <span
@@ -1012,7 +1012,7 @@ export function FourSourceWall(props: FourSourceWallProps) {
   return (
     <div
       data-testid="four-source-wall-grid"
-      className={`grid ${gridColumnsClass} items-start w-full min-w-0`}
+      className={`grid ${gridColumnsClass} items-stretch w-full min-w-0`}
     >
       {activeCameras.map((camera, idx) => (
         <FourSourceWallTile

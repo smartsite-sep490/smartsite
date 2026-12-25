@@ -1,3 +1,4 @@
+import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { isValidRtspEndpoint } from './rtspEndpoint';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -14,7 +15,6 @@ import {
   type BrowserCameraUplinkClient,
   type CameraSourceClient,
   type CameraSourceDraft,
-  type CameraSourceKind,
   type SmartSiteManagementClient,
   type SourceTestResult,
 } from '@smartsite/api-client';
@@ -94,6 +94,8 @@ function resolveScopedWatchLiveHref({
   return watchLiveHref;
 }
 
+type SelectableSourceKind = 'WEBCAM' | 'RTSP' | 'BROWSER';
+
 function readNowMs(): number {
   return Date.now();
 }
@@ -129,10 +131,9 @@ function SourceWorkspace({
   const { t } = useTranslation(SAFETY_NAMESPACE),
     id = useId();
   const inRouterContext = useInRouterContext();
-  const [kind, setKind] = useState<CameraSourceKind | 'BROWSER'>('WEBCAM');
+  const [kind, setKind] = useState<SelectableSourceKind>('WEBCAM');
   const [userSelectedKind, setUserSelectedKind] = useState(false);
   const [device, setDevice] = useState(''),
-    [asset, setAsset] = useState(''),
     [endpoint, setEndpoint] = useState('');
   const [username, setUsername] = useState(''),
     [password, setPassword] = useState('');
@@ -280,7 +281,7 @@ function SourceWorkspace({
     browserUplink.phase === 'uploading' ||
     browserUplink.phase === 'stopping' ||
     scopedBrowserUplinkStatus?.state === 'ACTIVE';
-  const defaultKind: CameraSourceKind | 'BROWSER' =
+  const defaultKind: SelectableSourceKind =
     browserUplinkSupported &&
     (isBrowserCaptureActiveOrStopping || controllerSelectedSourceKind === 'BROWSER')
       ? 'BROWSER'
@@ -293,19 +294,16 @@ function SourceWorkspace({
               ? 'RTSP'
               : browserUplinkSupported
                 ? 'BROWSER'
-                : availableHosts.some((entry) => entry.capabilities?.sourceKinds.includes('VIDEO'))
-                  ? 'VIDEO'
-                  : 'WEBCAM'
+                : 'WEBCAM'
           : kind;
-  const effectiveKind: CameraSourceKind | 'BROWSER' = userSelectedKind ? kind : defaultKind;
+  const effectiveKind: SelectableSourceKind = userSelectedKind ? kind : defaultKind;
 
-  const localSource = effectiveKind === 'WEBCAM' || effectiveKind === 'VIDEO';
+  const localSource = effectiveKind === 'WEBCAM';
   const inventoryHosts = hostId ? (host?.available ? [host] : []) : availableHosts;
   const sourceOptions = localSource
     ? inventoryHosts.flatMap((entry) => {
-        if (!entry.capabilities?.sourceKinds.includes(effectiveKind)) return [];
-        const sources =
-          effectiveKind === 'WEBCAM' ? entry.capabilities.webcams : entry.capabilities.videos;
+        if (!entry.capabilities?.sourceKinds.includes('WEBCAM')) return [];
+        const sources = entry.capabilities.webcams;
         return sources.map((source) => ({
           ...source,
           host: entry,
@@ -314,9 +312,7 @@ function SourceWorkspace({
         }));
       })
     : [];
-  const selectedSource = sourceOptions.find(
-    (item) => item.key === (effectiveKind === 'WEBCAM' ? device : asset),
-  );
+  const selectedSource = sourceOptions.find((item) => item.key === device);
   const sourceLabelCounts = new Map<string, number>();
   for (const { label } of sourceOptions) {
     sourceLabelCounts.set(label, (sourceLabelCounts.get(label) ?? 0) + 1);
@@ -497,15 +493,13 @@ function SourceWorkspace({
   const draft: CameraSourceDraft | null =
     effectiveKind === 'WEBCAM' && selectedSource
       ? { kind: effectiveKind, deviceId: selectedSource.id }
-      : effectiveKind === 'VIDEO' && selectedSource
-        ? { kind: effectiveKind, assetId: selectedSource.id }
-        : effectiveKind === 'RTSP' && trimmedEndpoint && !rtspInvalid
-          ? {
-              kind: effectiveKind,
-              endpoint: trimmedEndpoint,
-              ...(username || password ? { username, password } : {}),
-            }
-          : null;
+      : effectiveKind === 'RTSP' && trimmedEndpoint && !rtspInvalid
+        ? {
+            kind: effectiveKind,
+            endpoint: trimmedEndpoint,
+            ...(username || password ? { username, password } : {}),
+          }
+        : null;
   const canTest = Boolean(
     canWrite &&
     !revoked &&
@@ -967,7 +961,7 @@ function SourceWorkspace({
                 : ('cameraSource.BROWSERHelp' as const);
 
   const renderSourceOption = (
-    option: CameraSourceKind | 'BROWSER',
+    option: SelectableSourceKind,
     secondary = false,
     badgeKey?:
       | 'cameraSource.statusChecking'
@@ -976,8 +970,7 @@ function SourceWorkspace({
       | 'cameraSource.badgeBoundToOtherSource'
       | 'cameraSource.badgeStaticPreview'
       | 'cameraSource.badgeStatusError'
-      | 'cameraSource.badgeBrowserReady'
-      | 'cameraSource.badgeReplay',
+      | 'cameraSource.badgeBrowserReady',
   ) => (
     <label
       key={option}
@@ -1434,11 +1427,6 @@ function SourceWorkspace({
                   {renderSourceOption('WEBCAM')}
                 </div>
               </div>
-              <div data-testid="camera-source-group-secondary" className="space-y-1">
-                <div className="grid min-w-0 grid-cols-1 gap-1.5">
-                  {renderSourceOption('VIDEO', true, 'cameraSource.badgeReplay')}
-                </div>
-              </div>
             </fieldset>
             {effectiveKind === 'BROWSER' ? (
               browserUplinkSupported ? (
@@ -1624,7 +1612,7 @@ function SourceWorkspace({
                             <label htmlFor={`${id}-device`} className={CAMERA_FIELD_STYLES.label}>
                               {t('cameraSource.device')}
                             </label>
-                            <select
+                            <SmartNativeSelect
                               id={`${id}-device`}
                               className={CAMERA_FIELD_STYLES.input}
                               value={selectedSource?.value ?? ''}
@@ -1640,7 +1628,7 @@ function SourceWorkspace({
                             >
                               <option value="">{t('cameraSource.chooseDevice')}</option>
                               {sourceChoices}
-                            </select>
+                            </SmartNativeSelect>
                             {sourceOptions.length === 0 && (
                               <p
                                 role="status"
@@ -1648,45 +1636,6 @@ function SourceWorkspace({
                                 className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs leading-relaxed text-amber-950"
                               >
                                 {t('cameraSource.emptyWebcams')}
-                              </p>
-                            )}
-                          </div>
-                        )}
-                        {effectiveKind === 'VIDEO' && (
-                          <div className="space-y-1.5">
-                            <p
-                              data-testid="camera-source-video-scope"
-                              className="text-xs leading-relaxed text-slate-600"
-                            >
-                              {t('cameraSource.videoScope')}
-                            </p>
-                            <label htmlFor={`${id}-asset`} className={CAMERA_FIELD_STYLES.label}>
-                              {t('cameraSource.video')}
-                            </label>
-                            <select
-                              id={`${id}-asset`}
-                              className={CAMERA_FIELD_STYLES.input}
-                              value={selectedSource?.value ?? ''}
-                              disabled={blocked || sourceOptions.length === 0}
-                              onChange={(e) =>
-                                change(() =>
-                                  setAsset(
-                                    sourceOptions.find((item) => item.value === e.target.value)
-                                      ?.key ?? '',
-                                  ),
-                                )
-                              }
-                            >
-                              <option value="">{t('cameraSource.chooseVideo')}</option>
-                              {sourceChoices}
-                            </select>
-                            {sourceOptions.length === 0 && (
-                              <p
-                                role="status"
-                                data-testid="camera-source-empty-videos"
-                                className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs leading-relaxed text-amber-950"
-                              >
-                                {t('cameraSource.emptyVideos')}
                               </p>
                             )}
                           </div>
@@ -1754,7 +1703,7 @@ function SourceWorkspace({
                           <label className={CAMERA_FIELD_STYLES.label} htmlFor={`${id}-host`}>
                             {t('cameraSource.host')}
                           </label>
-                          <select
+                          <SmartNativeSelect
                             ref={hostSelectRef}
                             id={`${id}-host`}
                             className={CAMERA_FIELD_STYLES.input}
@@ -1764,7 +1713,6 @@ function SourceWorkspace({
                               change(() => {
                                 selectHostId(e.target.value);
                                 setDevice('');
-                                setAsset('');
                                 setPassword('');
                               })
                             }
@@ -1784,7 +1732,7 @@ function SourceWorkspace({
                                     )}`}
                               </option>
                             ))}
-                          </select>
+                          </SmartNativeSelect>
                         </div>
                         <button
                           type="button"

@@ -161,7 +161,9 @@ describe('CameraSetupCatalog row hierarchy and action semantics', () => {
     expect(inactiveItem.getAttribute('aria-current')).toBe('true');
     expect(activeItem.getAttribute('aria-current')).toBeNull();
 
-    fireEvent.click(within(inactiveItem).getByRole('button', { name: CAMERA_ROWS[1].name }));
+    fireEvent.click(
+      within(inactiveItem).getByRole('button', { name: `Manage ${CAMERA_ROWS[1].name}` }),
+    );
     expect(open).toHaveBeenLastCalledWith('manage', CAM_INACTIVE_ID, expect.any(HTMLButtonElement));
   });
 });

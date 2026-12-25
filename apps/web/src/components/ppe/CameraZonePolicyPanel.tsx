@@ -161,6 +161,14 @@ const en = {
     'Policy locked (linked to a camera region). Create another Zone to use a different policy.',
   'cameraZonePolicy.saved':
     'Access policy saved. Link a camera region and apply the configuration to AI.',
+  'cameraZonePolicy.dialogEnrolledTitle': 'Workers with registered face at this Site ({{count}})',
+  'cameraZonePolicy.dialogEnrolledEmpty':
+    'No workers have an active face enrollment at this Site yet. Face enrollment does not grant access automatically.',
+  'cameraZonePolicy.dialogEnrolledEditHint':
+    'Face enrollment does not grant Zone access automatically. Save this policy to review prerequisites and manage permissions below.',
+  'cameraZonePolicy.dialogEnrolledHasAccess': 'Active access',
+  'cameraZonePolicy.dialogEnrolledNoAccess': 'Not granted',
+  'cameraZonePolicy.dialogEnrolledFaceReady': 'Face registered',
 };
 const vi: Record<keyof typeof en, string> = {
   'cameraZonePolicy.requirements': 'Điều kiện cấp quyền',
@@ -279,6 +287,15 @@ const vi: Record<keyof typeof en, string> = {
     'Chính sách đã khóa do đã gắn vùng camera. Tạo khu vực khác nếu cần đổi chính sách.',
   'cameraZonePolicy.saved':
     'Đã lưu chính sách ra vào. Liên kết vùng camera và áp dụng cấu hình cho AI.',
+  'cameraZonePolicy.dialogEnrolledTitle':
+    'Công nhân đã đăng ký khuôn mặt tại công trường ({{count}})',
+  'cameraZonePolicy.dialogEnrolledEmpty':
+    'Chưa có công nhân nào đăng ký khuôn mặt tại công trường này. Đăng ký khuôn mặt không tự cấp quyền ra vào.',
+  'cameraZonePolicy.dialogEnrolledEditHint':
+    'Đăng ký khuôn mặt không tự cấp quyền ra vào. Lưu chính sách này để kiểm tra điều kiện và cấp quyền chi tiết ngay bên dưới.',
+  'cameraZonePolicy.dialogEnrolledHasAccess': 'Đang có quyền',
+  'cameraZonePolicy.dialogEnrolledNoAccess': 'Chưa cấp quyền',
+  'cameraZonePolicy.dialogEnrolledFaceReady': 'Đã đăng ký mặt',
 };
 registerFeatureCatalog({ en, vi });
 
@@ -376,12 +393,18 @@ export function CameraZonePolicyPanel({
   const hasZoneSiteMismatch = Boolean(zone && hasZoneId && hasScope && zone.siteId !== siteId);
   const requiresPermission =
     !mode && zoneMatchesSite && zone?.restrictionPolicy === 'AUTHORIZATION_REQUIRED';
+  const dialogPreviewsWorkers = Boolean(
+    mode !== null &&
+    policy === 'AUTHORIZATION_REQUIRED' &&
+    hasScope &&
+    (mode === 'create' || zoneMatchesSite),
+  );
   const showMissingScopeForAuthZone =
     !mode && !disabled && !hasScope && zone?.restrictionPolicy === 'AUTHORIZATION_REQUIRED';
   const setup = useQuery({
     queryKey: ['camera-zone-workers', siteId, credentialNonce],
     queryFn: () => client.accessSetup(token, siteId),
-    enabled: requiresPermission && !disabled && hasScope,
+    enabled: (requiresPermission || dialogPreviewsWorkers) && !disabled && hasScope,
     retry: false,
     gcTime: 0,
   });
@@ -430,7 +453,7 @@ export function CameraZonePolicyPanel({
   const scoped =
     setup.data &&
     zone &&
-    requiresPermission &&
+    (requiresPermission || (mode === 'edit' && policy === 'AUTHORIZATION_REQUIRED')) &&
     !setup.isError &&
     !disabled &&
     setup.data.zones.some((z) => z.id === zone.id)
@@ -1482,17 +1505,77 @@ export function CameraZonePolicyPanel({
               </label>
             )}
             <ZoneAccessPolicyField policy={policy} onChange={setPolicy} disabled={busy} />
-            {mode === 'create' && policy === 'AUTHORIZATION_REQUIRED' && (
-              <p>{t('cameraZonePolicy.draft')}</p>
-            )}
-            <div className="flex justify-end gap-2">
-              <button
-                type="submit"
-                className="inline-flex min-h-11 sm:min-h-9 items-center justify-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
-                disabled={!canSave}
+            {dialogPreviewsWorkers && (
+              <div
+                data-testid="camera-zone-dialog-enrolled-preview"
+                className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/75 p-3 text-xs text-slate-700"
               >
-                {mode === 'create' ? t('cameraZonePolicy.create') : t('cameraZonePolicy.save')}
-              </button>
+                <p className="font-semibold text-slate-900">
+                  {t('cameraZonePolicy.dialogEnrolledTitle', {
+                    count: setup.isSuccess ? enrolled.length : 0,
+                  })}
+                </p>
+                {setup.isPending ? (
+                  <p role="status" className="text-slate-500">
+                    {tr('site_access_setup_view.loading_site_access_setup')}
+                  </p>
+                ) : setup.isError ? (
+                  <p role="alert" className="text-rose-700">
+                    {userErrorMessage(setup.error)}
+                  </p>
+                ) : enrolled.length === 0 ? (
+                  <p className="leading-relaxed text-slate-600">
+                    {t('cameraZonePolicy.dialogEnrolledEmpty')}
+                  </p>
+                ) : (
+                  <ul className="max-h-36 divide-y divide-slate-200/70 overflow-auto rounded-lg border border-slate-200/80 bg-white px-2.5">
+                    {enrolled.map((worker) => {
+                      const hasZoneAccess = Boolean(
+                        mode === 'edit' &&
+                        scoped &&
+                        evaluateWorkerZoneAccessReadiness(scoped, worker.id, now)
+                          .hasActiveConfiguredPermission,
+                      );
+                      return (
+                        <li
+                          key={worker.id}
+                          className="flex flex-wrap items-center justify-between gap-2 py-1.5"
+                        >
+                          <span className="min-w-0 font-medium text-slate-900 [overflow-wrap:anywhere]">
+                            {workerLabel(worker)}
+                          </span>
+                          <span
+                            className={
+                              mode === 'edit'
+                                ? hasZoneAccess
+                                  ? 'rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800'
+                                  : 'rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600'
+                                : 'rounded bg-sky-50 px-1.5 py-0.5 text-[11px] font-medium text-sky-800'
+                            }
+                          >
+                            {mode === 'edit'
+                              ? t(
+                                  hasZoneAccess
+                                    ? 'cameraZonePolicy.dialogEnrolledHasAccess'
+                                    : 'cameraZonePolicy.dialogEnrolledNoAccess',
+                                )
+                              : t('cameraZonePolicy.dialogEnrolledFaceReady')}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                <p className="leading-relaxed text-slate-500">
+                  {t(
+                    mode === 'create'
+                      ? 'cameraZonePolicy.draft'
+                      : 'cameraZonePolicy.dialogEnrolledEditHint',
+                  )}
+                </p>
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
                 className={buttonClass}
@@ -1502,6 +1585,13 @@ export function CameraZonePolicyPanel({
                 }}
               >
                 {t('cameraZonePolicy.cancel')}
+              </button>
+              <button
+                type="submit"
+                className="inline-flex min-h-11 sm:min-h-9 cursor-pointer items-center justify-center rounded-lg bg-[#0F172A] px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={!canSave}
+              >
+                {mode === 'create' ? t('cameraZonePolicy.create') : t('cameraZonePolicy.save')}
               </button>
             </div>
             {save.error && (

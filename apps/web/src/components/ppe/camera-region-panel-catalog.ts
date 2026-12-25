@@ -21,6 +21,7 @@ export interface ZonePpeCameraRegionPanelProps {
   onSelectCamera?: (cameraId: string) => boolean | void;
   onSelectZone?: (zoneId: string) => void;
   onDraftStateChange?: (state: { dirty: boolean; saving: boolean }) => void;
+  onDrawingActiveChange?: (active: boolean) => void;
   onOpenApply?: () => void;
   onUnauthorized?: () => void;
   onClose?: () => void;

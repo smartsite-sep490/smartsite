@@ -1113,12 +1113,6 @@ function RestrictedZoneViewInner({
       ({ role, siteId: rSiteId }) => role === 'SAFETY_OFFICER' && rSiteId === selectedSiteId,
     ),
   );
-  const activeRoleLabelKey = session?.user.roleAssignments.some(
-    ({ role, siteId: rSiteId }) =>
-      role === 'SITE_MANAGER' && (!selectedSiteId || rSiteId === selectedSiteId),
-  )
-    ? 'accounts.role.SITE_MANAGER'
-    : 'accounts.role.SAFETY_OFFICER';
   const cameraSetupParams = new URLSearchParams();
   if (selectedSiteId) cameraSetupParams.set('siteId', selectedSiteId);
   if (selectedCameraId) cameraSetupParams.set('cameraId', selectedCameraId);
@@ -1131,17 +1125,17 @@ function RestrictedZoneViewInner({
 
   if (linkedMonitoring) {
     const setupButtonClass = isZoneFullscreen
-      ? 'inline-flex min-h-10 max-w-full items-center justify-center rounded-lg border border-white/20 bg-white/10 px-3.5 py-2 text-sm font-semibold text-white sm:whitespace-nowrap hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
-      : 'inline-flex min-h-10 max-w-full items-center justify-center rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 sm:whitespace-nowrap hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900';
+      ? 'inline-flex min-h-8 max-w-full items-center justify-center rounded-lg border border-white/20 bg-white/10 px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-medium text-white whitespace-nowrap hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
+      : 'inline-flex min-h-8 max-w-full items-center justify-center rounded-lg border border-slate-200/90 bg-white px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-medium text-slate-700 whitespace-nowrap hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900';
     const selectControlClass = isZoneFullscreen
-      ? 'h-10 min-h-10 flex-1 min-w-0 max-w-full truncate rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm font-normal text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50'
-      : 'h-10 min-h-10 flex-1 min-w-0 max-w-full truncate rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-normal text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:bg-slate-50 disabled:text-slate-500';
+      ? 'h-10 min-h-10 flex-1 min-w-0 max-w-full truncate rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs sm:text-sm font-normal text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50'
+      : 'h-10 min-h-10 flex-1 min-w-0 max-w-full truncate rounded-lg border border-slate-200/90 bg-white px-2.5 py-1.5 text-xs sm:text-sm font-normal text-slate-900 shadow-2xs hover:border-slate-300 focus-visible:border-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:bg-slate-50 disabled:text-slate-500';
     const selectLabelClass = isZoneFullscreen
-      ? 'flex w-full sm:w-auto sm:flex-[1_1_12rem] lg:max-w-[16rem] flex-wrap sm:flex-nowrap items-center gap-2 min-w-0 text-sm font-semibold text-slate-200'
-      : 'flex w-full sm:w-auto sm:flex-[1_1_12rem] lg:max-w-[16rem] flex-wrap sm:flex-nowrap items-center gap-2 min-w-0 text-sm font-semibold text-slate-700';
+      ? 'flex w-full sm:w-auto sm:flex-[1_1_11rem] lg:max-w-[15rem] items-center gap-1.5 sm:gap-2 min-w-0 text-[11px] sm:text-xs font-semibold text-slate-300'
+      : 'flex w-full sm:w-auto sm:flex-[1_1_11rem] lg:max-w-[15rem] items-center gap-1.5 sm:gap-2 min-w-0 text-[11px] sm:text-xs font-semibold text-slate-600';
     const regionSelectLabelClass = isZoneFullscreen
-      ? 'flex w-full sm:w-auto sm:flex-[1.5_1_16rem] lg:max-w-[26rem] flex-wrap sm:flex-nowrap items-center gap-2 min-w-0 text-sm font-semibold text-slate-200'
-      : 'flex w-full sm:w-auto sm:flex-[1.5_1_16rem] lg:max-w-[26rem] flex-wrap sm:flex-nowrap items-center gap-2 min-w-0 text-sm font-semibold text-slate-700';
+      ? 'flex w-full sm:w-auto sm:flex-[1.4_1_14rem] lg:max-w-[24rem] items-center gap-1.5 sm:gap-2 min-w-0 text-[11px] sm:text-xs font-semibold text-slate-300'
+      : 'flex w-full sm:w-auto sm:flex-[1.4_1_14rem] lg:max-w-[24rem] items-center gap-1.5 sm:gap-2 min-w-0 text-[11px] sm:text-xs font-semibold text-slate-600';
     const policyBadgeClass = (kind: ZonePolicyKind) => {
       if (kind === 'PROHIBITED') {
         return isZoneFullscreen
@@ -1211,126 +1205,28 @@ function RestrictedZoneViewInner({
         ) : (
           <>
             <header
-              className={
-                isZoneFullscreen
-                  ? 'flex flex-col gap-2.5 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between rounded-xl border border-white/15 bg-slate-900 px-4 py-2.5 text-white'
-                  : 'flex flex-col gap-2.5 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between'
-              }
+              className={isZoneFullscreen ? 'flex items-center justify-between gap-2' : 'sr-only'}
             >
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h1
-                    className={`text-2xl sm:text-[1.75rem] font-bold tracking-tight ${
-                      isZoneFullscreen ? 'text-white' : 'text-slate-950'
-                    }`}
-                  >
-                    {tr('common.restricted_zone_monitoring')}
-                  </h1>
-                  {session &&
-                    (() => {
-                      const roleLabel = tr(activeRoleLabelKey);
-                      const displayName = session.user.displayName;
-                      const nameIncludesRole = displayName
-                        .toLowerCase()
-                        .includes(roleLabel.toLowerCase());
-                      return (
-                        <span
-                          className={`inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-lg border px-2.5 py-0.5 text-xs font-medium ${
-                            isZoneFullscreen
-                              ? 'border-white/20 bg-white/10 text-slate-200'
-                              : 'border-slate-200 bg-slate-100 text-slate-700'
-                          }`}
-                        >
-                          <span>{displayName}</span>
-                          {!nameIncludesRole && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>{roleLabel}</span>
-                            </>
-                          )}
-                        </span>
-                      );
-                    })()}
-                </div>
-                <p className={`text-sm ${isZoneFullscreen ? 'text-slate-300' : 'text-slate-600'}`}>
-                  {tSafety('zoneMonitor.header.subtitle')}
-                </p>
-              </div>
-
-              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                {canAccessCameraSetup &&
-                  selectedCameraId &&
-                  (inRouter ? (
-                    <Link
-                      to={editPolygonHref}
-                      data-testid="zones-edit-polygon-link"
-                      className={setupButtonClass}
-                    >
-                      {tSafety('zoneMonitor.toolbar.editPolygon')}
-                    </Link>
-                  ) : (
-                    <a
-                      href={editPolygonHref}
-                      data-testid="zones-edit-polygon-link"
-                      className={setupButtonClass}
-                    >
-                      {tSafety('zoneMonitor.toolbar.editPolygon')}
-                    </a>
-                  ))}
-                {canAccessCameraSetup &&
-                  (inRouter ? (
-                    <Link to={cameraSetupHref} className={setupButtonClass}>
-                      {tr('shell.cameraSetup')}
-                    </Link>
-                  ) : (
-                    <a href={cameraSetupHref} className={setupButtonClass}>
-                      {tr('shell.cameraSetup')}
-                    </a>
-                  ))}
-                {onNavigate && canViewSafetyRecords && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onNavigate('incidents', {
-                        alertType: 'RESTRICTED_ZONE_INTRUSION',
-                        siteId: selectedSiteId || undefined,
-                      })
-                    }
-                    className={`inline-flex min-h-10 max-w-full items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold sm:whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
-                      isZoneFullscreen
-                        ? 'bg-white text-slate-950 hover:bg-slate-100 focus-visible:outline-white'
-                        : 'bg-[#0F172A] text-white hover:bg-slate-800 focus-visible:outline-slate-900'
-                    }`}
-                  >
-                    {tr('shell.incidents')}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  data-testid="zones-fullscreen-toggle"
-                  aria-pressed={isZoneFullscreen}
-                  onClick={() => void toggleZoneFullscreen()}
-                  className={`inline-flex min-h-10 max-w-full items-center justify-center gap-1.5 rounded-lg border px-3.5 py-2 text-sm font-medium sm:whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
-                    isZoneFullscreen
-                      ? 'border-white/25 bg-white/15 text-white hover:bg-white/25 focus-visible:outline-white'
-                      : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50 focus-visible:outline-slate-900'
-                  }`}
-                >
-                  <IconMaximize className="h-4 w-4 shrink-0" />
-                  <span>{tr('common.fullscreen')}</span>
-                </button>
-              </div>
+              <h1
+                className={
+                  isZoneFullscreen ? 'text-base font-semibold tracking-tight text-white' : undefined
+                }
+              >
+                {tr('common.restricted_zone_monitoring')}
+              </h1>
+              <p className="sr-only">{tSafety('zoneMonitor.header.subtitle')}</p>
             </header>
 
             <section
               aria-label={tr('common.restricted_zone_monitoring')}
+              data-testid="zone-monitor-command-bar"
               className={
                 isZoneFullscreen
-                  ? 'min-w-0 space-y-2.5 rounded-xl border border-white/15 bg-slate-900 px-3.5 py-2.5 text-white'
-                  : 'min-w-0 space-y-2.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-slate-900 shadow-2xs'
+                  ? 'min-w-0 space-y-1.5 sm:space-y-2 rounded-xl border border-white/15 bg-slate-900 px-2.5 py-2 sm:px-3 text-white'
+                  : 'min-w-0 space-y-1.5 sm:space-y-2 rounded-xl border border-slate-200/90 bg-white px-2.5 py-2 sm:px-3 text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.03)]'
               }
             >
-              <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
                 <label className={selectLabelClass}>
                   <span className="shrink-0">{tr('common.site_fa7955')}</span>
                   <SmartNativeSelect
@@ -1436,13 +1332,77 @@ function RestrictedZoneViewInner({
                     ))}
                   </SmartNativeSelect>
                 </label>
+
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:ml-auto">
+                  {canAccessCameraSetup &&
+                    selectedCameraId &&
+                    (inRouter ? (
+                      <Link
+                        to={editPolygonHref}
+                        data-testid="zones-edit-polygon-link"
+                        className={setupButtonClass}
+                      >
+                        {tSafety('zoneMonitor.toolbar.editPolygon')}
+                      </Link>
+                    ) : (
+                      <a
+                        href={editPolygonHref}
+                        data-testid="zones-edit-polygon-link"
+                        className={setupButtonClass}
+                      >
+                        {tSafety('zoneMonitor.toolbar.editPolygon')}
+                      </a>
+                    ))}
+                  {canAccessCameraSetup &&
+                    (inRouter ? (
+                      <Link to={cameraSetupHref} className={setupButtonClass}>
+                        {tr('shell.cameraSetup')}
+                      </Link>
+                    ) : (
+                      <a href={cameraSetupHref} className={setupButtonClass}>
+                        {tr('shell.cameraSetup')}
+                      </a>
+                    ))}
+                  {onNavigate && canViewSafetyRecords && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onNavigate('incidents', {
+                          alertType: 'RESTRICTED_ZONE_INTRUSION',
+                          siteId: selectedSiteId || undefined,
+                        })
+                      }
+                      className={`inline-flex min-h-9 sm:min-h-8 max-w-full items-center justify-center rounded-lg px-3 py-1 text-xs font-semibold sm:whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                        isZoneFullscreen
+                          ? 'bg-white text-slate-950 hover:bg-slate-100 focus-visible:outline-white'
+                          : 'bg-[#0F172A] text-white hover:bg-slate-800 focus-visible:outline-slate-900'
+                      }`}
+                    >
+                      {tr('shell.incidents')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="zones-fullscreen-toggle"
+                    aria-pressed={isZoneFullscreen}
+                    onClick={() => void toggleZoneFullscreen()}
+                    className={`inline-flex min-h-8 max-w-full items-center justify-center gap-1 rounded-lg border px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-medium whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                      isZoneFullscreen
+                        ? 'border-white/25 bg-white/15 text-white hover:bg-white/25 focus-visible:outline-white'
+                        : 'border-slate-200/90 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-slate-900'
+                    }`}
+                  >
+                    <IconMaximize className="h-3.5 w-3.5 shrink-0" />
+                    <span>{tr('common.fullscreen')}</span>
+                  </button>
+                </div>
               </div>
 
               {(selectedRegionPresentation ||
                 selectedCamera ||
                 (!regions.isPending && regionPresentations.length === 0)) && (
                 <div
-                  className={`flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t pt-2 ${
+                  className={`flex min-w-0 flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 border-t pt-1.5 sm:pt-2 ${
                     isZoneFullscreen ? 'border-white/10' : 'border-slate-100'
                   }`}
                 >
@@ -1571,7 +1531,7 @@ function RestrictedZoneViewInner({
                     )}
                     <details className="relative text-xs">
                       <summary
-                        className={`inline-flex min-h-8 cursor-pointer items-center rounded-lg border px-2.5 py-1 text-xs font-medium select-none focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                        className={`inline-flex min-h-7 sm:min-h-8 cursor-pointer items-center rounded-lg border px-2 sm:px-2.5 py-0.5 sm:py-1 text-[11px] sm:text-xs font-medium select-none focus-visible:outline-2 focus-visible:outline-offset-2 ${
                           isZoneFullscreen
                             ? 'border-white/20 bg-white/10 text-slate-200 hover:bg-white/20 focus-visible:outline-white'
                             : 'border-slate-200 bg-slate-50/80 text-slate-700 hover:bg-slate-100 focus-visible:outline-slate-900'
@@ -1580,7 +1540,7 @@ function RestrictedZoneViewInner({
                         {tSafety('zoneMonitor.toolbar.boundarySummary')}
                       </summary>
                       <p
-                        className={`mt-2 max-w-md rounded-lg border p-3 text-xs leading-relaxed sm:absolute sm:right-0 sm:z-20 sm:w-80 sm:shadow-lg ${
+                        className={`absolute left-0 sm:left-auto sm:right-0 top-full z-30 mt-1.5 w-[min(calc(100vw-5.5rem),20rem)] rounded-lg border p-3 text-xs leading-relaxed shadow-lg ${
                           isZoneFullscreen
                             ? 'border-slate-700 bg-slate-900 text-slate-200'
                             : 'border-slate-200 bg-white text-slate-700'

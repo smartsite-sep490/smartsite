@@ -42,6 +42,7 @@ export interface ZonePpeSetupPanelProps {
   catalogUnavailable?: boolean;
   tourUserId?: string | null;
   onDraftStateChange?: (state: { dirty: boolean; saving: boolean }) => void;
+  onDrawingActiveChange?: (active: boolean) => void;
   onUnauthorized?: () => void;
 }
 
