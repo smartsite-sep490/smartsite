@@ -237,7 +237,8 @@ export function buildCameraSetupWorkspaceTourSteps(
     },
     {
       id: 'camera-setup-checklist',
-      anchorSelector: '[data-tour-anchor="camera-setup-checklist"]',
+      anchorSelector:
+        '[data-tour-anchor="camera-setup-diagnostics"], [data-tour-anchor="camera-setup-checklist"]',
       titleKey: 'cameraSetup.tour.checklist.empty.title',
       bodyKey: 'cameraSetup.tour.checklist.empty.body',
       isAllowed: () => options.hasSiteScope && !options.hasSelectedCamera,

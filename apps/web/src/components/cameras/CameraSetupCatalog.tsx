@@ -842,7 +842,10 @@ export function CameraSetupCatalog({
                 data-testid="camera-setup-diagnostics-disclosure"
                 className="group min-w-0 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs text-slate-600"
               >
-                <summary className="inline-flex min-h-11 sm:min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-lg font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
+                <summary
+                  data-tour-anchor="camera-setup-diagnostics"
+                  className="inline-flex min-h-11 sm:min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-lg font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+                >
                   <span>{t('cameraSetup.diagnosticsDisclosure')}</span>
                   <span
                     aria-hidden="true"
