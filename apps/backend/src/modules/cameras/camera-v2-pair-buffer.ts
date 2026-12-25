@@ -44,6 +44,7 @@ export class CameraV2PairBuffer {
   private rawCaptured: bigint | undefined;
   private deliveredSequence = -1n;
   private readonly retired = new Set<string>();
+  private drainAgeMs: number | undefined;
   private batchEnd = -1n;
   private sentLeadingFrame = false;
   private rescuedTail = false;
@@ -129,6 +130,30 @@ export class CameraV2PairBuffer {
     // bounded, contiguous batch that is not growing while we send it.
     const head = this.raw.get(this.deliveredSequence + 1n);
     const tail = this.raw.get(this.rawSequence);
+    // Once a viewer has established a cadence, an upstream stall can release
+    // several frames at once. Keep order while capture age is decreasing,
+    // even when a new frame arrives during the drain. On sustained pressure
+    // go back to live selection until the viewer has caught up.
+    if (this.raw.size <= 1) this.drainAgeMs = undefined;
+    if (
+      head &&
+      this.raw.size >= 2 &&
+      this.delivered.has(this.deliveredSequence - 1n) &&
+      this.delivered.has(this.deliveredSequence - 2n) &&
+      this.rawSequence - this.deliveredSequence === BigInt(this.raw.size) &&
+      !this.latest.has('TRACKED_ANALYSIS')
+    ) {
+      const ageMs = now - Date.parse(head.capturedAt);
+      if (this.raw.size <= 12 && ageMs < (this.drainAgeMs ?? 1000)) {
+        this.drainAgeMs = ageMs;
+        if (this.latest.get('PRELIMINARY_OBJECT_PREVIEW')?.sequenceNumber !== head.sequenceNumber) {
+          this.markDelivered(this.deliveredSequence + 1n);
+          return [head];
+        }
+      } else {
+        this.drainAgeMs = -Infinity;
+      }
+    }
     if (this.batchEnd <= this.deliveredSequence || this.latest.has('TRACKED_ANALYSIS'))
       this.batchEnd = -1n;
     if (
@@ -226,6 +251,7 @@ export class CameraV2PairBuffer {
   }
 
   clear(): void {
+    this.drainAgeMs = undefined;
     this.sentLeadingFrame = false;
     this.rescuedTail = false;
     this.batchEnd = -1n;
