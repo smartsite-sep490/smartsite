@@ -1237,7 +1237,7 @@ export function useScopedCameraMedia({
             : Infinity;
           const inTransitWindow = currentTime < transitBufferUntil;
           // Hand back to buffered video before the expiring pair would jump straight to the newest decoded image.
-          // Reserve one observed decode interval before expiry for an active person.
+          // Reserve one decode interval and a 60 Hz paint tick before expiry.
           // Bursty delivery must still leave at least one 25 fps frame to paint.
           const decodeInterval = currentTime - lastDecodeAt;
           lastDecodeAt = currentTime;
@@ -1245,7 +1245,10 @@ export function useScopedCameraMedia({
             currentTime -
             MAX_MATCHED_PRESENTATION_AGE_MS +
             (currentTime < personBufferUntil
-              ? Math.min(DEFAULT_MAX_MOVING_OVERLAY_LAG_MS, Math.max(1000 / 25, decodeInterval))
+              ? Math.min(
+                  DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
+                  Math.max(1000 / 25, decodeInterval) + 1000 / 60,
+                )
               : DEFAULT_MAX_MOVING_OVERLAY_LAG_MS);
           const resumeRaw =
             livePlayback &&
@@ -1313,7 +1316,7 @@ export function useScopedCameraMedia({
                   (entry) =>
                     entry.sequence >= floor &&
                     entry.capturedMs >= capturedTime - delayMs &&
-                    (!inTransitWindow || entry.capturedMs > oldestBufferedCapture),
+                    entry.capturedMs > oldestBufferedCapture,
                 )
               : undefined;
           const visibleFrame = delayed?.frame ?? frameToProcess;
@@ -1448,7 +1451,7 @@ export function useScopedCameraMedia({
                 livePlayback &&
                 !handoff &&
                 openingFrame &&
-                visibleTtl < DEFAULT_MAX_MOVING_OVERLAY_LAG_MS &&
+                visibleTtl < EMPTY_SCENE_DELAY_MS &&
                 matchedSessionId === frameToProcess.sessionId;
               clearMatchedState();
               if (holdForNextAnalysis) {

@@ -1552,15 +1552,64 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     }
     h.hook.unmount();
   });
+  async function assertStartupPairs(
+    transit: number,
+    events: [number, number, number | 'person' | 'empty' | 'preview'][],
+    expected: number[],
+  ) {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const start = BASE_MS - transit;
+    const frames = new Map<number, number>();
+    let time = 0;
+    let visible = 0;
+    const painted = new Set<number>();
+    for (const [at, seq, event] of events) {
+      await act(async () => {
+        h.advanceClock(at - time);
+        time = at;
+        if (typeof event === 'number') {
+          frames.set(seq, start + event);
+          h.callbacks.onFrame?.(makeMediaFrame(String(seq), start + event));
+        } else if (event === 'preview') {
+          h.callbacks.onOverlayV2?.(preliminary(String(seq), frames.get(seq)!));
+        } else {
+          h.callbacks.onOverlayV2?.({
+            ...makeOverlay(String(seq), frames.get(seq)!),
+            overlayVersion: 2,
+            overlayStage: 'TRACKED_ANALYSIS',
+            detections:
+              event === 'person'
+                ? [
+                    {
+                      trackId: 7,
+                      confidence: 0.95,
+                      active: true,
+                      label: 'Person',
+                      boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 },
+                    },
+                  ]
+                : [],
+          });
+        }
+      });
+      const live = forLivePlayback(h.hook.result.current);
+      const pair = live.matchedPresentation;
+      const next = Number((pair?.frame ?? live.frame)?.sequenceNumber);
+      expect(next).toBeGreaterThanOrEqual(visible);
+      visible = next;
+      if (pair?.overlayMetadata.detections.length) {
+        expect(pair.frame.sequenceNumber).toBe(pair.overlayMetadata.sequenceNumber);
+        expect(pair.frame.capturedAt).toBe(pair.overlayMetadata.capturedAt);
+        painted.add(next);
+      }
+    }
+    expect(visible).toBe(34);
+    expect([...painted]).toEqual(expected);
+    h.hook.unmount();
+  }
   it.each([1100, 1350])(
     'keeps the first person after an empty live analysis across burst delivery (%i ms transit)',
     async (transit) => {
-      const h = createHarness('cam-1', 'tok-1', 2, true);
-      const start = BASE_MS - transit;
-      const frames = new Map<number, number>();
-      let time = 0;
-      let visible = 0;
-      const painted = new Set<number>();
       // Relative capture and delivery times only. The two late results arrive
       // 168 and 107 ms after their JPEGs, with a preview between detector cycles.
       const events: [number, number, number | 'empty' | 'person' | 'preview'][] = [
@@ -1600,49 +1649,46 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
         [1628, 27, 'person'],
         [3000, 34, 3000],
       ];
-      for (const [at, seq, event] of events) {
-        await act(async () => {
-          h.advanceClock(at - time);
-          time = at;
-          if (typeof event === 'number') {
-            frames.set(seq, start + event);
-            h.callbacks.onFrame?.(makeMediaFrame(String(seq), start + event));
-          } else if (event === 'preview') {
-            h.callbacks.onOverlayV2?.(preliminary(String(seq), frames.get(seq)!));
-          } else {
-            h.callbacks.onOverlayV2?.({
-              ...makeOverlay(String(seq), frames.get(seq)!),
-              overlayVersion: 2,
-              overlayStage: 'TRACKED_ANALYSIS',
-              detections:
-                event === 'person'
-                  ? [
-                      {
-                        trackId: 7,
-                        confidence: 0.95,
-                        active: true,
-                        label: 'Person',
-                        boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 },
-                      },
-                    ]
-                  : [],
-            });
-          }
-        });
-        const live = forLivePlayback(h.hook.result.current);
-        const pair = live.matchedPresentation;
-        const next = Number((pair?.frame ?? live.frame)?.sequenceNumber);
-        expect(next).toBeGreaterThanOrEqual(visible);
-        visible = next;
-        if (pair?.overlayMetadata.detections.length) {
-          expect(pair.frame.sequenceNumber).toBe(pair.overlayMetadata.sequenceNumber);
-          expect(pair.frame.capturedAt).toBe(pair.overlayMetadata.capturedAt);
-          painted.add(next);
-        }
-      }
-      expect(visible).toBe(34);
-      expect([...painted]).toEqual([10, 18, 27]);
-      h.hook.unmount();
+      await assertStartupPairs(transit, events, [10, 18, 27]);
+    },
+  );
+
+  it.each([1200, 1350, 1450, 1500, 1550, 1600, 1650, 1700])(
+    'keeps the second person packet during stream startup (%i ms transit)',
+    async (transit) => {
+      // Relative arrivals only. The second tracked result trails its JPEG by 279 ms.
+      const events: [number, number, number | 'person' | 'preview'][] = [
+        [0, 1, 0],
+        [17, 1, 'person'],
+        [326, 9, 530],
+        [534, 11, 646],
+        [656, 12, 717],
+        [659, 9, 'preview'],
+        [767, 13, 803],
+        [884, 15, 923],
+        [959, 16, 997],
+        [1031, 17, 1035],
+        [1034, 12, 'preview'],
+        [1077, 18, 1122],
+        [1129, 19, 1200],
+        [1175, 20, 1234],
+        [1228, 21, 1328],
+        [1276, 22, 1399],
+        [1344, 23, 1435],
+        [1406, 24, 1524],
+        [1408, 19, 'person'],
+        [1459, 25, 1594],
+        [1479, 26, 1637],
+        [1504, 27, 1715],
+        [1527, 28, 1796],
+        [1530, 25, 'preview'],
+        [1549, 29, 1844],
+        [1579, 30, 1926],
+        [1582, 28, 'preview'],
+        [1598, 31, 1998],
+        [3000, 34, 3000],
+      ];
+      await assertStartupPairs(transit, events, [1, 19]);
     },
   );
 
