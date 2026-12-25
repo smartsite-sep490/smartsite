@@ -71,7 +71,7 @@ export function CameraRegionReferenceStatusCard({
         disabled={!canRequest || isLoading}
         aria-label={t('regionSetup.reference.getBtn')}
         title={t('regionSetup.reference.noneLoadedHint')}
-        className="inline-flex min-h-11 sm:min-h-8 min-w-0 max-w-full shrink-0 cursor-pointer items-center justify-center rounded-lg px-2 py-1 text-xs font-medium text-slate-600 underline decoration-slate-300 underline-offset-4 transition-colors hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 break-words [overflow-wrap:anywhere] whitespace-normal text-left"
+        className="inline-flex min-h-11 sm:min-h-10 min-w-0 max-w-full shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 break-words [overflow-wrap:anywhere] whitespace-normal text-center"
       >
         {isLoading ? t('regionSetup.reference.loadingBtn') : t('regionSetup.reference.getBtn')}
       </button>

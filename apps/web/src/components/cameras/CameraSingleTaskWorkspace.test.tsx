@@ -301,7 +301,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
 
       // Load reference & draw 1 unsaved vertex
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -1360,7 +1360,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -1656,7 +1656,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       expect(zoneSelect.value).toBe(ZONE_2_ID);
 
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -1933,7 +1933,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
       const inlineStage2 = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage2).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -2142,7 +2142,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -2356,7 +2356,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -2603,7 +2603,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -3358,7 +3358,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -3616,7 +3616,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -3868,7 +3868,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -4181,7 +4181,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -4234,7 +4234,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const stage2 = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn2 = await within(stage2).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn2 as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn2);
@@ -4281,7 +4281,7 @@ describe('Camera Setup progressive single-task workspace & sticky Apply bar', ()
       fireEvent.click(await screen.findByTestId('camera-workspace-tab-regions'));
       const stage3 = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn3 = await within(stage3).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn3 as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn3);

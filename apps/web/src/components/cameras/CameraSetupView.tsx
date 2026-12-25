@@ -1763,7 +1763,7 @@ function InlineRegionSetupStage({
             type="button"
             data-testid="camera-step-next-ppe"
             disabled={saving}
-            className="scroll-mb-32 sm:scroll-mb-24 inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+            className="scroll-mb-36 sm:scroll-mb-24 inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
             onClick={(event) => onNextPpe(event.currentTarget)}
           >
             {t('cameraSetup.stepNextPpe', { step: nextPpeStepNumber })}

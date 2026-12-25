@@ -93,8 +93,8 @@ it('offers a single explicit draw action for an unlinked Zone and prevents dupli
   const notice = await screen.findByTestId('region-link-next');
   expect(notice.textContent).toContain('No region linked');
   expect(reference).not.toHaveBeenCalled();
-  const action = screen.getByRole('button', { name: 'Get image and draw region' });
-  expect(screen.getAllByRole('button', { name: 'Get image and draw region' })).toHaveLength(1);
+  const action = screen.getByRole('button', { name: 'Draw new region' });
+  expect(screen.getAllByRole('button', { name: 'Draw new region' })).toHaveLength(1);
   fireEvent.click(action);
   fireEvent.click(action);
   expect(reference).toHaveBeenCalledTimes(1);
@@ -111,7 +111,7 @@ it('keeps the chosen Zone when a deep link resolves after starting to draw', asy
     }),
   );
   reference.mockReturnValue(new Promise(() => {}));
-  fireEvent.click(await screen.findByRole('button', { name: 'Get image and draw region' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Draw new region' }));
   expect(reference).toHaveBeenCalledTimes(1);
   await act(async () =>
     finish({ items: [{ ...region, zoneId: '22222222-2222-4222-8222-222222222202' }], total: 1 }),
@@ -301,7 +301,7 @@ it('preserves the drawn polygon and selected camera when background camera refre
     );
 
     // In embedded mode the camera is already anchored by the parent workspace; verify cam2Id is scoped when drawing
-    fireEvent.click(await screen.findByRole('button', { name: 'Get image and draw region' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Draw new region' }));
     const authoringCtx = await screen.findByTestId('polygon-authoring-context');
     expect(authoringCtx.textContent).toContain('CAM-02');
 

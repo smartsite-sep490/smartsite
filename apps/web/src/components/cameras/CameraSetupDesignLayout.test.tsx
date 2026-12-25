@@ -205,9 +205,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
     const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
     expect(inlineStage).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(
-      await within(inlineStage).findByRole('button', { name: /Get configuration image/i }),
-    ).toBeTruthy();
+    expect(await within(inlineStage).findByRole('button', { name: /View image/i })).toBeTruthy();
 
     // Selecting the disabled camera shows an honest disabled-source stage with clear Open Manage CTA
     fireEvent.click(within(sourceRail).getByRole('button', { name: 'Select CAM-02' }));
@@ -303,7 +301,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
 
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -432,7 +430,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
 
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -619,7 +617,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       const inlineStage = await screen.findByTestId('camera-setup-inline-region-stage');
 
       const getRefBtn = await within(inlineStage).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
@@ -657,7 +655,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       );
       const inlineStage2 = await screen.findByTestId('camera-setup-inline-region-stage');
       const getRefBtn2 = await within(inlineStage2).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       await waitFor(() => expect((getRefBtn2 as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn2);
@@ -1335,16 +1333,16 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
         ),
       );
 
-      // 3) Simulate Zone step heading clipped above viewport under the 64px fixed header, then click Zone step explicitly
-      const regionsStep = screen.getByTestId('camera-guided-step-regions');
-      expect(regionsStep.className.split(/\s+/)).toContain('scroll-mt-20');
-      vi.spyOn(regionsStep, 'getBoundingClientRect').mockReturnValue({
+      // 3) Simulate task tab bar clipped above viewport under the 64px fixed header, then click Zone step explicitly
+      const taskTabs = screen.getByTestId('camera-setup-task-tabs');
+      expect(taskTabs.className.split(/\s+/)).toContain('scroll-mt-20');
+      const taskTabsRectSpy = vi.spyOn(taskTabs, 'getBoundingClientRect').mockReturnValue({
         top: -120,
-        bottom: 320,
+        bottom: -60,
         left: 320,
         right: 1280,
         width: 960,
-        height: 440,
+        height: 60,
         x: 320,
         y: -120,
         toJSON: () => ({}),
@@ -1356,7 +1354,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
 
       await waitFor(() =>
         expect(scrollCalls).toContainEqual({
-          testId: 'camera-guided-step-regions',
+          testId: 'camera-setup-task-tabs',
           arg: { behavior: 'auto', block: 'start' },
         }),
       );
@@ -1368,16 +1366,14 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       });
       expect(scrollCalls.length).toBe(callsAfterZoneClick);
 
-      // 4) Explicit step change to PPE when heading starts under the fixed header (top=24 < 80px) scrolls PPE step into view
-      const ppeStep = screen.getByTestId('camera-guided-step-ppe');
-      expect(ppeStep.className.split(/\s+/)).toContain('scroll-mt-20');
-      const ppeRectSpy = vi.spyOn(ppeStep, 'getBoundingClientRect').mockReturnValue({
+      // 4) Explicit step change to PPE when tab bar starts under the fixed header (top=24 < 80px) scrolls tab bar into view so active tab title stays unclipped
+      taskTabsRectSpy.mockReturnValue({
         top: 24,
-        bottom: 384,
+        bottom: 84,
         left: 320,
         right: 1280,
         width: 960,
-        height: 360,
+        height: 60,
         x: 320,
         y: 24,
         toJSON: () => ({}),
@@ -1388,21 +1384,21 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       await screen.findByTestId('camera-ppe-policy-panel');
       await waitFor(() =>
         expect(scrollCalls).toContainEqual({
-          testId: 'camera-guided-step-ppe',
+          testId: 'camera-setup-task-tabs',
           arg: { behavior: 'auto', block: 'start' },
         }),
       );
 
-      // 5) Explicit step change when target step is already comfortably visible below the header (top=220 on 920px viewport) must NOT jump-scroll
-      vi.spyOn(regionsStep, 'getBoundingClientRect').mockReturnValue({
-        top: 220,
-        bottom: 660,
+      // 5) Explicit step change when tab bar is already comfortably visible below the header (top=140 on 920px viewport) must NOT jump-scroll
+      taskTabsRectSpy.mockReturnValue({
+        top: 140,
+        bottom: 200,
         left: 320,
         right: 1280,
         width: 960,
-        height: 440,
+        height: 60,
         x: 320,
-        y: 220,
+        y: 140,
         toJSON: () => ({}),
       });
       scrollCalls.length = 0;
@@ -1410,14 +1406,14 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       await screen.findByTestId('camera-setup-inline-region-stage');
       expect(scrollCalls).toHaveLength(0);
 
-      // 6) Explicit step change when target step is pushed below the fold (top=820 on 920px viewport) scrolls it into view
-      ppeRectSpy.mockReturnValue({
+      // 6) Explicit step change when tab bar is pushed below the fold (top=820 on 920px viewport) scrolls tab bar into view
+      taskTabsRectSpy.mockReturnValue({
         top: 820,
-        bottom: 1180,
+        bottom: 880,
         left: 320,
         right: 1280,
         width: 960,
-        height: 360,
+        height: 60,
         x: 320,
         y: 820,
         toJSON: () => ({}),
@@ -1426,7 +1422,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       fireEvent.click(screen.getByTestId('selected-camera-open-ppe'));
       await waitFor(() =>
         expect(scrollCalls).toContainEqual({
-          testId: 'camera-guided-step-ppe',
+          testId: 'camera-setup-task-tabs',
           arg: { behavior: 'auto', block: 'start' },
         }),
       );
@@ -1485,32 +1481,20 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
         </QueryClientProvider>,
       );
 
-      const regionsStep = await screen.findByTestId('camera-guided-step-regions');
-      const ppeStep = screen.getByTestId('camera-guided-step-ppe');
+      const taskTabs = await screen.findByTestId('camera-setup-task-tabs');
       // Initial mount must never auto-scroll
       expect(scrollCalls).toHaveLength(0);
 
-      // Simulate exact Chrome QA mobile 390x920 positions: Zone title at y=483, PPE title at y=539
-      vi.spyOn(regionsStep, 'getBoundingClientRect').mockReturnValue({
+      // Simulate mobile 360/390 viewport where tab bar starts low on screen (y=483)
+      const taskTabsRectSpy = vi.spyOn(taskTabs, 'getBoundingClientRect').mockReturnValue({
         top: 483,
-        bottom: 943,
+        bottom: 547,
         left: 12,
         right: 378,
         width: 366,
-        height: 460,
+        height: 64,
         x: 12,
         y: 483,
-        toJSON: () => ({}),
-      });
-      vi.spyOn(ppeStep, 'getBoundingClientRect').mockReturnValue({
-        top: 539,
-        bottom: 1059,
-        left: 12,
-        right: 378,
-        width: 366,
-        height: 520,
-        x: 12,
-        y: 539,
         toJSON: () => ({}),
       });
 
@@ -1520,12 +1504,12 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       });
       expect(scrollCalls).toHaveLength(0);
 
-      // 1) Explicit click on Zone step at y=483 moves Zone header below sticky nav so primary action is above fold
+      // 1) Explicit click on Zone step at y=483 moves tab bar cleanly below sticky nav (scroll-mt-20) so selected tab title + first control stay visible
       fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
       await screen.findByTestId('camera-setup-inline-region-stage');
       await waitFor(() =>
         expect(scrollCalls).toContainEqual({
-          testId: 'camera-guided-step-regions',
+          testId: 'camera-setup-task-tabs',
           arg: { behavior: 'auto', block: 'start' },
         }),
       );
@@ -1537,13 +1521,24 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       });
       expect(scrollCalls.length).toBe(callsAfterZone);
 
-      // 2) Explicit click on PPE step at y=539 moves PPE header below sticky nav so primary action is above fold
+      // 2) Explicit click on PPE step when tab bar is low (y=539) moves tab bar below sticky nav so PPE tab title + first control are visible
+      taskTabsRectSpy.mockReturnValue({
+        top: 539,
+        bottom: 603,
+        left: 12,
+        right: 378,
+        width: 366,
+        height: 64,
+        x: 12,
+        y: 539,
+        toJSON: () => ({}),
+      });
       scrollCalls.length = 0;
       fireEvent.click(screen.getByTestId('selected-camera-open-ppe'));
       await screen.findByTestId('camera-ppe-policy-panel');
       await waitFor(() =>
         expect(scrollCalls).toContainEqual({
-          testId: 'camera-guided-step-ppe',
+          testId: 'camera-setup-task-tabs',
           arg: { behavior: 'auto', block: 'start' },
         }),
       );
@@ -1603,7 +1598,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       expect(actionArea.className).not.toContain('bg-slate-50/55');
       expect(actionArea.className).not.toContain('rounded-xl');
       const secondaryRefBtn = await within(obsSection).findByRole('button', {
-        name: 'Get configuration image',
+        name: 'View image',
       });
       expect(secondaryRefBtn.className).not.toContain('border-slate-300');
       const accessPolicySection = within(regionStage).getByRole('region', {
@@ -1840,7 +1835,7 @@ describe('CameraSetupView master-detail layout, inline primary preview/polygon s
       fireEvent.click(screen.getByTestId('camera-workspace-tab-regions'));
       const regionStage = await screen.findByTestId('camera-setup-inline-region-stage');
       const drawBtn = await within(regionStage).findByRole('button', {
-        name: 'Get image and draw region',
+        name: 'Draw new region',
       });
       fireEvent.click(drawBtn);
       const polygonFooter = await within(regionStage).findByTestId('polygon-editor-footer');

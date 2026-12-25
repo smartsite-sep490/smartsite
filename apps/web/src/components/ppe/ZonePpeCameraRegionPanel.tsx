@@ -423,7 +423,7 @@ function ZonePpeCameraRegionPanelContent(
                   }}
                 />
               </div>
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:justify-end">
                 {isEmptyReferenceInline && referenceControls}
                 <button
                   type="button"
@@ -436,7 +436,9 @@ function ZonePpeCameraRegionPanelContent(
                     panel.configReference.isLoading ||
                     Boolean(panel.pendingEditRegionId)
                   }
-                  className="min-h-11 sm:min-h-10 w-full sm:w-auto shrink-0 rounded-xl bg-[#0F172A] px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 active:scale-[0.99] transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
+                  className={`${
+                    isEmptyReferenceInline ? 'w-full sm:w-auto' : 'col-span-2 w-full sm:w-auto'
+                  } min-h-11 sm:min-h-10 shrink-0 rounded-xl bg-[#0F172A] px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 active:scale-[0.99] transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]`}
                 >
                   {panel.configReference.isLoading
                     ? t('regionSetup.reference.loadingBtn')
@@ -448,6 +450,11 @@ function ZonePpeCameraRegionPanelContent(
                 </button>
               </div>
             </div>
+            {(zones.length === 0 || !panel.selectedCamera) && (
+              <p data-testid="region-start-drawing-hint" className="text-xs text-slate-600">
+                {t(startDrawingHintKey)}
+              </p>
+            )}
             {showLinkStatus && panel.selectedZone && linkState !== 'saved' && (
               <div
                 data-testid="region-link-next"

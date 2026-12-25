@@ -72,7 +72,7 @@ const en = {
     'Open PPE or Zone monitoring as soon as video starts. You can draw areas and set PPE rules later.',
   'cameraSetup.stage3Title': 'Monitoring areas & reference image (optional)',
   'cameraSetup.stage3Body':
-    'In Monitoring areas, select Get configuration image. Confirm the view and draw the boundary within five minutes.',
+    'In Monitoring areas, select View image or Draw new region. Confirm the view and draw the boundary within five minutes.',
   'cameraSetup.stage4Title': 'PPE policy & applied status (optional)',
   'cameraSetup.stage4Body':
     'Set a camera default or choose rules for each area. Check the applied status to see whether the AI has received your changes.',
@@ -174,7 +174,7 @@ const vi: Record<keyof typeof en, string> = {
     'Khi có hình, mở Giám sát bảo hộ hoặc Khu vực hạn chế để xem ngay. Bạn có thể vẽ vùng và đặt quy định PPE sau.',
   'cameraSetup.stage3Title': 'Vùng giám sát & ảnh tham chiếu (tùy chọn)',
   'cameraSetup.stage3Body':
-    'Trong Vùng giám sát, chọn Lấy ảnh cấu hình. Kiểm tra góc nhìn rồi vẽ vùng trong vòng 5 phút.',
+    'Trong Vùng giám sát, chọn Xem ảnh hoặc Vẽ vùng mới. Kiểm tra góc nhìn rồi vẽ vùng trong vòng 5 phút.',
   'cameraSetup.stage4Title': 'Chính sách PPE & trạng thái áp dụng (tùy chọn)',
   'cameraSetup.stage4Body':
     'Đặt quy định chung cho camera hoặc chọn riêng cho từng vùng. Sau khi lưu, xem trạng thái áp dụng để biết máy AI đã nhận thay đổi chưa.',
@@ -459,7 +459,9 @@ function CompactTaskNavBody({
   viewValidity,
 }: CompactTaskNavProps) {
   const { t } = useTranslation(SAFETY_NAMESPACE);
+  const tabBarRef = useRef<HTMLDivElement | null>(null);
   const stepItemRefs = useRef<Partial<Record<CameraWorkspaceTask, HTMLDivElement | null>>>({});
+  const hasStepBodies = Boolean(stepBodies);
   const [localScrollRequest, setLocalScrollRequest] = useState<CameraStepScrollRequest | null>(
     null,
   );
@@ -526,14 +528,15 @@ function CompactTaskNavBody({
     }
     const scrollKey = `${effectiveScrollRequest.cameraId}:${effectiveScrollRequest.task}:${effectiveScrollRequest.seq}`;
     if (handledScrollKeyRef.current === scrollKey) return;
-    const stepEl = stepItemRefs.current[activeTask];
-    if (!stepEl) return;
+    const stepBodyEl = stepItemRefs.current[activeTask];
+    const scrollTarget = hasStepBodies && tabBarRef.current ? tabBarRef.current : stepBodyEl;
+    if (!scrollTarget) return;
     handledScrollKeyRef.current = scrollKey;
-    const didScroll = scrollStepIntoViewIfObscured(stepEl);
+    const didScroll = scrollStepIntoViewIfObscured(scrollTarget);
     if (
       !didScroll ||
       typeof ResizeObserver !== 'function' ||
-      stepEl.getBoundingClientRect().top <= FIXED_HEADER_CLEARANCE_PX + 16
+      scrollTarget.getBoundingClientRect().top <= FIXED_HEADER_CLEARANCE_PX + 16
     ) {
       return;
     }
@@ -541,8 +544,8 @@ function CompactTaskNavBody({
     let timerId: number | null = null;
     const observer = new ResizeObserver(() => {
       if (settled) return;
-      scrollStepIntoViewIfObscured(stepEl);
-      if (stepEl.getBoundingClientRect().top <= FIXED_HEADER_CLEARANCE_PX + 16) {
+      scrollStepIntoViewIfObscured(scrollTarget);
+      if (scrollTarget.getBoundingClientRect().top <= FIXED_HEADER_CLEARANCE_PX + 16) {
         stopWatching();
       }
     });
@@ -559,14 +562,17 @@ function CompactTaskNavBody({
       window.removeEventListener('pointerdown', stopWatching, true);
       window.removeEventListener('keydown', stopWatching, true);
     };
-    observer.observe(stepEl);
+    observer.observe(scrollTarget);
+    if (stepBodyEl && stepBodyEl !== scrollTarget) {
+      observer.observe(stepBodyEl);
+    }
     window.addEventListener('wheel', stopWatching, { passive: true, capture: true });
     window.addEventListener('touchstart', stopWatching, { passive: true, capture: true });
     window.addEventListener('pointerdown', stopWatching, { passive: true, capture: true });
     window.addEventListener('keydown', stopWatching, { passive: true, capture: true });
     timerId = window.setTimeout(stopWatching, STEP_SCROLL_SETTLE_MS);
     return stopWatching;
-  }, [activeTask, effectiveScrollRequest, selectedCamera.id]);
+  }, [activeTask, effectiveScrollRequest, hasStepBodies, selectedCamera.id]);
 
   const targetActionLabelKey: keyof typeof en | null =
     guidance?.targetActionLabelKey ??
@@ -579,7 +585,6 @@ function CompactTaskNavBody({
           : null);
 
   const isDraftSaving = Boolean(regionDraft?.saving || ppeDraft?.saving);
-  const hasStepBodies = Boolean(stepBodies);
 
   const hasAnyStepBody = Boolean(stepBodies?.source || stepBodies?.regions || stepBodies?.ppe);
   const showStepsContainer = Boolean(
@@ -728,11 +733,12 @@ function CompactTaskNavBody({
         <div className="w-full min-w-0 rounded-b-xl bg-white">
           {showTaskSwitcher && (
             <div
+              ref={tabBarRef}
               role="list"
               aria-label={t('cameraSetup.workspaceTabsLabel')}
               data-testid="camera-setup-task-tabs"
               data-tour-anchor="camera-setup-regions"
-              className="grid w-full min-w-0 max-w-full grid-cols-3 border-b border-slate-200/90 bg-slate-50/45 sm:flex sm:items-stretch sm:gap-1 sm:overflow-x-auto sm:px-3.5"
+              className="grid w-full min-w-0 max-w-full grid-cols-3 scroll-mt-20 border-b border-slate-200/90 bg-slate-50/45 sm:flex sm:items-stretch sm:gap-1 sm:overflow-x-auto sm:px-3.5"
             >
               {visibleHeaderSteps.map((step) => {
                 const isActive = activeTask === step.key;
@@ -931,7 +937,7 @@ function CompactTaskNavBody({
                         type="button"
                         data-testid={`camera-step-next-${nextStep.key}`}
                         disabled={isDraftSaving}
-                        className="inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="scroll-mb-36 sm:scroll-mb-24 inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                         onClick={(event) => triggerTask(nextStep.key, event.currentTarget)}
                       >
                         {t(

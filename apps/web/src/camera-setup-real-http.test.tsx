@@ -98,7 +98,7 @@ it.runIf(process.env.SMARTSITE_C02_OWNED_FIXTURE === '1')(
           await screen.findByRole('combobox', { name: 'Select Zone' }),
           zone.id,
         );
-        await user.click(screen.getByRole('button', { name: 'Get configuration image' }));
+        await user.click(screen.getByRole('button', { name: 'View image' }));
         const start = screen.getByRole('button', { name: 'Start Drawing Region' });
         await waitFor(() => expect((start as HTMLButtonElement).disabled).toBe(false));
         await user.click(start);

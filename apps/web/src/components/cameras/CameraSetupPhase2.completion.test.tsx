@@ -227,7 +227,7 @@ describe('Camera Setup Phase 2 completion regressions', () => {
       </QueryClientProvider>,
     );
 
-    const getRefBtn = await screen.findByRole('button', { name: 'Get configuration image' });
+    const getRefBtn = await screen.findByRole('button', { name: 'View image' });
     await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(getRefBtn);
 
@@ -259,7 +259,7 @@ describe('Camera Setup Phase 2 completion regressions', () => {
     // Non-v2 camera tour skips absent polygon-ppe-policy anchor cleanly without pausing or submitting
     fireEvent.click(screen.getByTestId('safety-task-tour-trigger'));
     const tour = await screen.findByTestId('safety-task-tour');
-    expect(tour.getAttribute('data-tour-step')).toBe('polygon-camera-scope');
+    expect(tour.getAttribute('data-tour-step')).toBe('polygon-zone-scope');
     fireEvent.click(screen.getByTestId('safety-task-tour-next'));
     expect(screen.getByTestId('safety-task-tour').getAttribute('data-tour-step')).toBe(
       'polygon-frozen-reference',
@@ -524,7 +524,7 @@ describe('Camera Setup Phase 2 completion regressions', () => {
         </QueryClientProvider>,
       );
 
-      const getRefBtn = await screen.findByRole('button', { name: 'Get configuration image' });
+      const getRefBtn = await screen.findByRole('button', { name: 'View image' });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
 
