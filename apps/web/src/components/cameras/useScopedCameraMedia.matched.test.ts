@@ -729,6 +729,50 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     h.hook.unmount();
   });
 
+  it.each([true, false])(
+    'does not mistake a late burst for recovery (candidate ahead: %s)',
+    async (ahead) => {
+      const h = createHarness('cam-1', 'tok-1', 2, true);
+      const original = h.callbacks.onFrame;
+      const signal = h.streamCameraVideo.mock.calls[0]![4]?.signal;
+      const rejectOld = h.callbacks.rejectStream;
+      signal?.addEventListener('abort', () => rejectOld?.(new ApiError('cancelled', 'cancelled')));
+      for (let i = 1; i <= 110; i++) {
+        act(() => h.advanceClock(100));
+        await act(async () => original?.(makeMediaFrame(String(i), h.getNowMs())));
+      }
+      await act(async () => h.advanceClock(1950));
+      const backup = h.callbacks.onFrame;
+      await act(async () => original?.(makeMediaFrame('111', h.getNowMs() - 1850)));
+      expect(h.streamCameraVideo.mock.calls[1]![4]?.signal?.aborted).toBe(false);
+      await act(async () => original?.(makeMediaFrame('113', h.getNowMs() - 1650)));
+      await act(async () =>
+        backup?.(makeMediaFrame(ahead ? '128' : '112', h.getNowMs() - (ahead ? 150 : 1750))),
+      );
+      expect(signal?.aborted).toBe(ahead);
+      expect(h.hook.result.current.frame?.sequenceNumber).toBe(ahead ? '128' : '113');
+      expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+      h.hook.unmount();
+    },
+  );
+
+  it('bounds a silent backup even when the old feed keeps delivering late frames', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const old = h.callbacks.onFrame;
+    for (let i = 1; i <= 110; i++) {
+      act(() => h.advanceClock(100));
+      await act(async () => old?.(makeMediaFrame(String(i), h.getNowMs())));
+    }
+    await act(async () => h.advanceClock(1600));
+    const backup = h.streamCameraVideo.mock.calls[1]![4]?.signal;
+    for (let i = 111; i <= 163; i++) {
+      act(() => h.advanceClock(100));
+      await act(async () => old?.(makeMediaFrame(String(i), h.getNowMs() - 1500)));
+    }
+    expect(backup?.aborted).toBe(true);
+    expect(h.streamCameraVideo.mock.calls[0]![4]?.signal?.aborted).toBe(false);
+    h.hook.unmount();
+  });
   it('keeps the original socket when it recovers before the replacement decodes', async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     const original = h.callbacks.onFrame;
