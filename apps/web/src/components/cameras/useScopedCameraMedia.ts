@@ -1224,7 +1224,8 @@ export function useScopedCameraMedia({
           if (
             recoverySequenceFloor !== null &&
             currentTime < rejoinUntil &&
-            currentTime < rawExpiresAt
+            // Leave one delivery interval to publish fresh pixels before the old frame expires.
+            currentTime + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS < rawExpiresAt
           ) {
             nextToDecode = takeNextPendingFrame();
             continue;
