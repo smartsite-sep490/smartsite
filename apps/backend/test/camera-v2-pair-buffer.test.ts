@@ -301,3 +301,77 @@ test('a slow viewer cannot keep draining old frames after a second stall', () =>
   assert.equal(buffer.take(now + 950)?.[0].sequenceNumber, '4');
   assert.equal(buffer.take(now + 1250)?.[0].sequenceNumber, '14');
 });
+
+test('v2 keeps draining ordered JPEGs after an exact tracked pair skips one frame in a burst', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  const frame = (n: number) => ({ ...raw(n * 67), sequenceNumber: String(n) });
+  for (let n = 1; n <= 3; n++) {
+    buffer.offer(frame(n), now + n * 67);
+    buffer.take(now + n * 67);
+  }
+  const at = now + 800;
+  for (let n = 4; n <= 11; n++) buffer.offer(frame(n), at);
+  const tracked5 = { ...tracked(5 * 67), sequenceNumber: '5' };
+  const preview11 = { ...preview(11 * 67), sequenceNumber: '11' };
+  buffer.offer(tracked5, at);
+  buffer.offer(preview11, at);
+
+  assert.deepEqual(buffer.take(at), [frame(5), tracked5]);
+
+  const delivered: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    const emission = buffer.take(at + (i + 1) * 15);
+    if (emission?.[0]?.type === 'media-frame') {
+      delivered.push(Number(emission[0].sequenceNumber));
+    }
+  }
+  assert.deepEqual(delivered, [6, 7, 8, 9, 10, 11]);
+
+  const late7 = { ...tracked(7 * 67), sequenceNumber: '7' };
+  buffer.offer(late7, at + 110);
+  assert.deepEqual(buffer.take(at + 110), [late7]);
+  assert.equal(buffer.retainedFrameCount, 0);
+});
+
+test('v2 does not abandon ordered drain when a late tracked summary arrives mid-drain', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  const frame = (n: number) => ({ ...raw(n * 67), sequenceNumber: String(n) });
+  for (let n = 1; n <= 3; n++) {
+    buffer.offer(frame(n), now + n * 67);
+    buffer.take(now + n * 67);
+  }
+  for (let n = 4; n <= 9; n++) buffer.offer(frame(n), now + 650);
+  assert.deepEqual(buffer.take(now + 650), [frame(4)]);
+
+  const late4 = { ...tracked(4 * 67), sequenceNumber: '4' };
+  buffer.offer(late4, now + 680);
+  assert.deepEqual(buffer.take(now + 690), [late4]);
+
+  const delivered: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    const emission = buffer.take(now + 730 + i * 40);
+    if (emission?.[0]?.type === 'media-frame') {
+      delivered.push(Number(emission[0].sequenceNumber));
+    }
+  }
+  assert.deepEqual(delivered, [5, 6, 7, 8, 9]);
+
+  const late6 = { ...tracked(6 * 67), sequenceNumber: '6' };
+  buffer.offer(late6, now + 920);
+  assert.deepEqual(buffer.take(now + 920), [late6]);
+  assert.equal(buffer.retainedFrameCount, 0);
+});
+
+test('v2 discards expired exact metadata without disconnecting the next live frame', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(raw(1), now + 1);
+  buffer.take(now + 1);
+  buffer.offer(raw(2001), now + 2001);
+  assert.throws(() => buffer.offer({ ...tracked(1), width: 777 }, now + 2001));
+  assert.throws(() => buffer.offer({ ...tracked(1), cameraExternalId: 'other' }, now + 2001));
+  buffer.offer(tracked(1), now + 2001);
+  assert.throws(() => buffer.offer(tracked(1), now + 2001));
+  buffer.offer(tracked(2001), now + 2002);
+  assert.deepEqual(buffer.take(now + 2003), [raw(2001), tracked(2001)]);
+  assert.equal(buffer.take(now + 2004), undefined);
+});

@@ -21,9 +21,12 @@ const captureMicros = (timestamp: string): bigint => {
   const fraction = /\.(\d{1,6})(?:Z|[+-]\d{2}:\d{2})$/.exec(timestamp)?.[1] ?? '';
   return BigInt(Date.parse(timestamp)) * 1000n + BigInt(fraction.slice(3).padEnd(3, '0'));
 };
+const FRAME_TTL_MS = 2000;
+const MAX_DRAIN_AGE_MS = 1000;
+const MAX_DRAIN_FRAMES = 12;
 const fresh = (frame: Identity, now: number) => {
   const age = now - Date.parse(frame.capturedAt);
-  return Number.isFinite(age) && age >= -1000 && age < 2000;
+  return Number.isFinite(age) && age >= -1000 && age < FRAME_TTL_MS;
 };
 const invalid = (): never => {
   throw new Error('Invalid camera v2 stream identity');
@@ -68,7 +71,10 @@ export class CameraV2PairBuffer {
   }
 
   offer(packet: CameraMediaFrame | CameraOverlayV2Frame, now: number): void {
-    if (packet.cameraExternalId !== this.cameraExternalId || !fresh(packet, now)) invalid();
+    if (packet.cameraExternalId !== this.cameraExternalId) invalid();
+    const expiredOverlay =
+      packet.type === 'overlay-metadata' && now - Date.parse(packet.capturedAt) >= FRAME_TTL_MS;
+    if (!expiredOverlay && !fresh(packet, now)) invalid();
     const sequence = BigInt(packet.sequenceNumber);
     const captured = captureMicros(packet.capturedAt);
     const session = packet.sessionId.toLowerCase();
@@ -120,6 +126,9 @@ export class CameraV2PairBuffer {
     const previous = this.frontiers.get(packet.overlayStage);
     if (previous && (sequence <= previous.sequence || captured < previous.captured)) invalid();
     this.frontiers.set(packet.overlayStage, { sequence, captured });
+    // Late inference is not a broken video stream. Validate identity and advance
+    // the replay frontier above, but never publish expired detections.
+    if (expiredOverlay) return;
     this.latest.set(packet.overlayStage, structuredClone(packet));
   }
 
@@ -134,17 +143,19 @@ export class CameraV2PairBuffer {
     // several frames at once. Keep order while capture age is decreasing,
     // even when a new frame arrives during the drain. On sustained pressure
     // go back to live selection until the viewer has caught up.
+    const established =
+      this.delivered.has(this.deliveredSequence - 1n) &&
+      this.delivered.has(this.deliveredSequence - 2n);
     if (this.raw.size <= 1) this.drainAgeMs = undefined;
     if (
       head &&
       this.raw.size >= 2 &&
-      this.delivered.has(this.deliveredSequence - 1n) &&
-      this.delivered.has(this.deliveredSequence - 2n) &&
+      (this.drainAgeMs !== undefined || established) &&
       this.rawSequence - this.deliveredSequence === BigInt(this.raw.size) &&
       !this.latest.has('TRACKED_ANALYSIS')
     ) {
       const ageMs = now - Date.parse(head.capturedAt);
-      if (this.raw.size <= 12 && ageMs < (this.drainAgeMs ?? 1000)) {
+      if (this.raw.size <= MAX_DRAIN_FRAMES && ageMs < (this.drainAgeMs ?? MAX_DRAIN_AGE_MS)) {
         this.drainAgeMs = ageMs;
         if (this.latest.get('PRELIMINARY_OBJECT_PREVIEW')?.sequenceNumber !== head.sequenceNumber) {
           this.markDelivered(this.deliveredSequence + 1n);
@@ -191,14 +202,26 @@ export class CameraV2PairBuffer {
         continue;
       const frame = this.raw.get(seq);
       if (frame && seq > this.deliveredSequence) {
+        // A tracked pair can skip a JPEG. Keep the established viewer's
+        // cadence across that jump only while the backlog is getting younger.
+        if (stage === 'TRACKED_ANALYSIS' && established && this.raw.size <= MAX_DRAIN_FRAMES)
+          this.drainAgeMs = Math.min(
+            this.drainAgeMs ?? MAX_DRAIN_AGE_MS,
+            now - Date.parse(frame.capturedAt),
+          );
         this.markDelivered(seq);
         return [frame, metadata];
       }
       if (
         seq <= this.deliveredSequence &&
         (stage === 'TRACKED_ANALYSIS' || this.delivered.has(seq))
-      )
+      ) {
+        // An out-of-band tracked result costs a send cycle without advancing
+        // the JPEG cursor. Allow one bounded scheduling slip, never past 1s.
+        if (stage === 'TRACKED_ANALYSIS' && this.drainAgeMs !== undefined)
+          this.drainAgeMs = Math.min(MAX_DRAIN_AGE_MS, this.drainAgeMs + 40);
         return [metadata];
+      }
       // Establish a delivered raw frontier before forwarding a summary whose JPEG was evicted.
       if (stage === 'TRACKED_ANALYSIS') this.latest.set(stage, metadata);
     }
