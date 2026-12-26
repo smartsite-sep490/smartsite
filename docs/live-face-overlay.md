@@ -55,3 +55,9 @@ match or extend a name's lifetime. Conflicting duplicates invalidate tracking.
 For a fresh unresolved PPE alert the open camera tab in the Safety bell checks
 again every three seconds during the first twelve seconds after capture. The
 normal interval is fifteen seconds. This reads the existing scoped inbox only.
+
+For a one-Hz camera, adjacent tracked frames up to 1,100 ms apart may retain
+continuity only for a single isolated person in both frames with the same track ID,
+consecutive sequence numbers and intersection covering at least 85% of the larger
+box. Other tracks reset after 900 ms. This does not extend the three-second label
+expiry or change confirmation or consent requirements.

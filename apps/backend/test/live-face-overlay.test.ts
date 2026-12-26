@@ -329,3 +329,40 @@ test(
     }
   },
 );
+
+test(
+  'one isolated continuous 1 Hz webcam track can show two fresh HIGH matches',
+  { timeout: 6000 },
+  async () => {
+    for (const mode of ['stable', 'drift', 'second', 'skip', 'changed', 'expired', 'overlap']) {
+      const f = await fixture();
+      const slow = () => f.frame(undefined, 's', 1013);
+      assert.equal(slow(), undefined);
+      await f.wait();
+      assert.equal(f.frame(undefined, 's', 1013, undefined, mode === 'skip' ? 1 : 0), undefined);
+      await f.wait();
+      const shifted = { ...person, boundingBox: { ...person.boundingBox, x1: 0.28, x2: 0.68 } };
+      const other = {
+        ...person,
+        trackId: 8,
+        boundingBox: { ...person.boundingBox, x1: 0.61, x2: 0.99 },
+      };
+      const people =
+        mode === 'drift'
+          ? [shifted]
+          : mode === 'second'
+            ? [person, other]
+            : mode === 'changed'
+              ? [{ ...person, trackId: 8 }]
+              : mode === 'overlap'
+                ? [person, { ...person, trackId: 8 }]
+                : [person];
+      assert.equal(
+        f.frame(people, 's', mode === 'expired' ? 1200 : 1013)?.displayName,
+        mode === 'stable' ? match.displayName : undefined,
+        mode,
+      );
+      f.controller.abort();
+    }
+  },
+);

@@ -21,6 +21,7 @@ type Box = CameraPreviewDetection['boundingBox'];
 type Track = {
   box: Box;
   sampled: number;
+  isolated: boolean;
   evidence?: { match: LiveFaceMatch; expires: number; matchedAt: number; ready: boolean };
 };
 type Matcher = Pick<LiveFaceMatcher, 'match' | 'recheck'>;
@@ -167,7 +168,11 @@ export class LiveFaceOverlay {
       this.tracks.clear();
       return original;
     }
-    if (at - this.lastAt > 900) this.tracks.clear();
+    // A one-Hz webcam would reset on every frame at the ordinary 900 ms cutoff.
+    // Only bridge one consecutive sample of a stable, isolated person.
+    const gap = at - this.lastAt;
+    const slow = gap > 900;
+    if (slow && (gap > 1100 || seq !== this.sequence + 1n)) this.tracks.clear();
     this.sequence = seq;
     this.lastAnalysis = original.length <= 32_768 ? original : '';
     this.lastAt = at;
@@ -181,6 +186,7 @@ export class LiveFaceOverlay {
     }
     // A person can be absent from both scoped arrays (outside a Zone, or not tracked yet).
     const rawPeople = packet.modelObjects?.detections.filter((d) => d.className === 'Person') ?? [];
+    const isolated = boxes.size === 1 && rawPeople.length <= 1;
     const current = new Map<number, Track>();
     for (const [id, box] of boxes) {
       if (
@@ -200,9 +206,12 @@ export class LiveFaceOverlay {
       }
       const prev = this.tracks.get(id);
       const track =
-        prev && intersection(box, prev.box) >= 0.6 * Math.max(area(box), area(prev.box))
+        prev &&
+        (!slow || (isolated && prev.isolated)) &&
+        intersection(box, prev.box) >= (slow ? 0.85 : 0.6) * Math.max(area(box), area(prev.box))
           ? prev
-          : { box, sampled: 0 };
+          : { box, sampled: 0, isolated };
+      track.isolated = isolated;
       track.box = box;
       if (track.evidence && track.evidence.expires <= now) delete track.evidence;
       current.set(id, track);
