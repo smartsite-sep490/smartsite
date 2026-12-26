@@ -24,7 +24,7 @@ const captureMicros = (timestamp: string): bigint => {
 const FRAME_TTL_MS = 2000;
 const MAX_DRAIN_AGE_MS = 1000;
 const MAX_DRAIN_FRAMES = 12;
-const MAX_OUT_OF_BAND_TRACKED_SLIP_MS = 150;
+const MAX_OUT_OF_BAND_SEND_MS = 150;
 const fresh = (frame: Identity, now: number) => {
   const age = now - Date.parse(frame.capturedAt);
   return Number.isFinite(age) && age >= -1000 && age < FRAME_TTL_MS;
@@ -80,7 +80,10 @@ export class CameraV2PairBuffer {
         seq <= (this.frontiers.get('TRACKED_ANALYSIS')?.sequence ?? -1n)
       )
         continue;
-      if (seq <= this.deliveredSequence && (stage === 'TRACKED_ANALYSIS' || this.delivered.has(seq)))
+      if (
+        seq <= this.deliveredSequence &&
+        (stage === 'TRACKED_ANALYSIS' || this.delivered.has(seq))
+      )
         return true;
     }
     return false;
@@ -202,6 +205,29 @@ export class CameraV2PairBuffer {
       !this.latest.has('TRACKED_ANALYSIS')
     ) {
       const ageMs = now - Date.parse(head.capturedAt);
+      // A preview for the last delivered JPEG can otherwise consume a send
+      // *after* the single slip has been spent. Budget that send first, only
+      // for an exact, already delivered preview on a healthy tracked stream.
+      const preview = this.latest.get('PRELIMINARY_OBJECT_PREVIEW');
+      if (
+        preview &&
+        established &&
+        recentTracked &&
+        trackedFrontier.sequence < this.deliveredSequence &&
+        BigInt(preview.sequenceNumber) === this.deliveredSequence &&
+        fresh(preview, now) &&
+        !this.drainSlipped &&
+        this.drainAgeMs !== undefined &&
+        this.drainAgeMs !== -Infinity &&
+        ageMs >= this.drainAgeMs &&
+        ageMs < MAX_DRAIN_AGE_MS &&
+        this.raw.size <= MAX_RECOVERABLE_BURST &&
+        tailImproving
+      ) {
+        this.latest.delete('PRELIMINARY_OBJECT_PREVIEW');
+        this.drainAgeMs = Math.min(MAX_DRAIN_AGE_MS, this.drainAgeMs + MAX_OUT_OF_BAND_SEND_MS);
+        return [preview];
+      }
       if (this.raw.size <= MAX_DRAIN_FRAMES && ageMs < (this.drainAgeMs ?? MAX_DRAIN_AGE_MS)) {
         this.drainAgeMs = ageMs;
         if (this.latest.get('PRELIMINARY_OBJECT_PREVIEW')?.sequenceNumber !== head.sequenceNumber) {
@@ -295,10 +321,7 @@ export class CameraV2PairBuffer {
           this.drainAgeMs !== undefined &&
           this.drainAgeMs !== -Infinity
         )
-          this.drainAgeMs = Math.min(
-            MAX_DRAIN_AGE_MS,
-            this.drainAgeMs + MAX_OUT_OF_BAND_TRACKED_SLIP_MS,
-          );
+          this.drainAgeMs = Math.min(MAX_DRAIN_AGE_MS, this.drainAgeMs + MAX_OUT_OF_BAND_SEND_MS);
         return [metadata];
       }
       // Establish a delivered raw frontier before forwarding a summary whose JPEG was evicted.

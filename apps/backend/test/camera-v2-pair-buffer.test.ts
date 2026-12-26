@@ -554,12 +554,7 @@ test('v2 bounds tracked recovery to tracked evidence, one slip, drain continuity
       continued.take(now + 1940),
       continued.take(now + 1950),
     ],
-    [
-      [frameAt(9, 1536)],
-      [frameAt(10, 1603)],
-      [frameAt(11, 1670)],
-      [frameAt(12, 1737)],
-    ],
+    [[frameAt(9, 1536)], [frameAt(10, 1603)], [frameAt(11, 1670)], [frameAt(12, 1737)]],
   );
 
   // 2. Without recent TRACKED_ANALYSIS evidence, non-established burst still jumps to live.
@@ -725,6 +720,76 @@ test('v2 absorbs a bounded out-of-band tracked send cycle without burning the si
   buffer.offer(trackedAt(8, 1469), now + 2160);
   assert.deepEqual(buffer.take(now + 2160), [trackedAt(8, 1469)]);
   assert.equal(buffer.take(now + 2160), undefined);
+});
+
+test('v2 absorbs a bounded out-of-band preview send cycle during established tracked drain without skipping later tracked JPEGs', () => {
+  const frameAt = (seq: number, capOffsetMs: number) => ({
+    ...raw(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number) => ({
+    ...tracked(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const previewAt = (seq: number, capOffsetMs: number) => ({
+    ...preview(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(frameAt(1, 1000), now + 1005);
+  buffer.take(now + 1005);
+  buffer.offer(frameAt(2, 1067), now + 1072);
+  buffer.take(now + 1072);
+  buffer.offer(frameAt(3, 1134), now + 1139);
+  buffer.take(now + 1139);
+  buffer.offer(trackedAt(3, 1134), now + 1150);
+  assert.deepEqual(buffer.take(now + 1150), [trackedAt(3, 1134)]);
+
+  for (let seq = 4; seq <= 7; seq += 1) {
+    buffer.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 1797);
+  }
+  assert.deepEqual(buffer.take(now + 1797), [frameAt(4, 1201)]);
+
+  // Out-of-band preview for delivered frame 4 costs a send cycle before the next JPEG send
+  // (mirroring the tracked slip timing: age 596 -> 717) without burning the single drain slip.
+  buffer.offer(previewAt(4, 1201), now + 1887);
+  const step1 = buffer.take(now + 1887);
+  assert.deepEqual(step1, [previewAt(4, 1201)]);
+  const step2 = buffer.take(now + 1985);
+
+  // One subsequent short stall (head age 761 > 717, tail age 493 < 717) must still drain in order
+  // so frame 8's exact JPEG is delivered before tracked(8) arrives.
+  buffer.offer(frameAt(8, 1469), now + 2096);
+  buffer.offer(frameAt(9, 1536), now + 2096);
+  buffer.offer(frameAt(10, 1603), now + 2096);
+  const burstEmissions = [
+    buffer.take(now + 2096),
+    buffer.take(now + 2106),
+    buffer.take(now + 2116),
+    buffer.take(now + 2126),
+    buffer.take(now + 2136),
+  ];
+
+  const deliveredRaw: CameraMediaFrame[] = [];
+  for (const emission of [step1, step2, ...burstEmissions]) {
+    for (const packet of emission ?? []) {
+      if (packet.type === 'media-frame') deliveredRaw.push(packet);
+    }
+  }
+  assert.deepEqual(deliveredRaw, [
+    frameAt(5, 1268),
+    frameAt(6, 1335),
+    frameAt(7, 1402),
+    frameAt(8, 1469),
+    frameAt(9, 1536),
+    frameAt(10, 1603),
+  ]);
+
+  buffer.offer(trackedAt(8, 1469), now + 2160);
+  assert.deepEqual(buffer.take(now + 2160), [trackedAt(8, 1469)]);
+  assert.equal(buffer.take(now + 2160), undefined);
+  assert.equal(buffer.retainedFrameCount, 0);
 });
 
 test('v2 allows one bounded slip up to tail-rescue size on established tracked streams while enforcing hard limits', () => {
