@@ -170,16 +170,20 @@ export class CameraV2PairBuffer {
       trackedFrontier !== undefined &&
       now - Number(trackedFrontier.captured / 1000n) < FRAME_TTL_MS;
     const contiguous = this.rawSequence - this.deliveredSequence === BigInt(this.raw.size);
-    const tailImproving =
-      tail !== undefined &&
-      this.deliveredAgeMs !== undefined &&
-      now - Date.parse(tail.capturedAt) < this.deliveredAgeMs;
+    const tailAgeChange =
+      tail && this.deliveredAgeMs !== undefined
+        ? now - Date.parse(tail.capturedAt) - this.deliveredAgeMs
+        : Infinity;
+    const tailImproving = tailAgeChange < 0;
+    // After a startup preview jump an exact tracked pair can establish cadence
+    // with just two delivered JPEGs. Allow equal age once, never a growing delay.
+    const startupPair =
+      recentTracked && this.delivered.size === 2 && this.delivered.has(trackedFrontier.sequence);
     const trackedRecovery =
       recentTracked &&
       !this.sentLeadingFrame &&
-      this.delivered.size >= 3 &&
       this.raw.size <= MAX_RECOVERABLE_BURST &&
-      tailImproving;
+      ((this.delivered.size >= 3 && tailImproving) || (startupPair && tailAgeChange <= 0));
     const establishedTrackedSlip =
       established &&
       recentTracked &&
