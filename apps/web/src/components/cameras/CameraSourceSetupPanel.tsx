@@ -1116,10 +1116,10 @@ function SourceWorkspace({
       role="status"
       data-testid="camera-source-host-prerequisite"
       data-host-state="empty"
-      className="min-w-0 space-y-3 rounded-xl border border-amber-200/90 border-l-[3px] border-l-amber-600 bg-amber-50/60 p-4 text-amber-950"
+      className="min-w-0 space-y-3 rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/60 p-4 text-slate-800"
     >
       <div className="space-y-1">
-        <p className="text-xs font-medium tracking-wide text-amber-900/80">
+        <p className="text-xs font-medium tracking-wide text-amber-800">
           {t('cameraSource.prerequisiteLabel')}
         </p>
         <h3 className="text-sm font-semibold tracking-tight text-slate-950">
@@ -1150,10 +1150,10 @@ function SourceWorkspace({
       role="status"
       data-testid="camera-source-host-prerequisite"
       data-host-state={unavailableGate.state}
-      className="min-w-0 space-y-3 rounded-xl border border-amber-200/90 border-l-[3px] border-l-amber-600 bg-amber-50/60 p-4 text-amber-950"
+      className="min-w-0 space-y-3 rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/60 p-4 text-slate-800"
     >
       <div className="space-y-1">
-        <p className="text-xs font-medium tracking-wide text-amber-900/80">
+        <p className="text-xs font-medium tracking-wide text-amber-800">
           {t('cameraSource.prerequisiteLabel')}
         </p>
         <h3 className="text-sm font-semibold tracking-tight text-slate-950">
@@ -1183,7 +1183,7 @@ function SourceWorkspace({
       </div>
       <details
         data-testid="camera-source-unavailable-details"
-        className="group min-w-0 rounded-lg border border-amber-200/80 bg-white/80 px-3 py-2 text-xs text-slate-700"
+        className="group min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700"
       >
         <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-md py-0.5 font-medium text-slate-700 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
           <span>{t('cameraSource.technicalDetailsToggle')}</span>
@@ -1465,7 +1465,7 @@ function SourceWorkspace({
                       : browserUplinkUnavailableReason === 'PHYSICAL_SOURCE_BOUND' ||
                           browserUplinkUnavailableReason === 'STATIC_PREVIEW_SOURCE'
                         ? 'space-y-2 rounded-xl border border-slate-300 border-l-[3px] border-l-slate-700 bg-slate-50/90 px-3.5 py-2.5 text-sm text-slate-900'
-                        : 'space-y-1 rounded-xl border border-amber-200 border-l-[3px] border-l-amber-600 bg-amber-50/70 px-3.5 py-2.5 text-sm text-amber-950'
+                        : 'space-y-1 rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-800'
                   }
                 >
                   <p className="font-semibold text-slate-950">
@@ -1562,7 +1562,7 @@ function SourceWorkspace({
                   <div
                     role="status"
                     data-testid="camera-source-host-choice-required"
-                    className="flex min-w-0 flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200/90 border-l-[3px] border-l-amber-600 bg-amber-50/60 px-3.5 py-2.5 text-sm text-slate-800"
+                    className="flex min-w-0 flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-800"
                   >
                     <p className="min-w-0 flex-1 leading-relaxed break-words">
                       {t('cameraSource.multipleHostsPrompt')}
@@ -1633,7 +1633,7 @@ function SourceWorkspace({
                               <p
                                 role="status"
                                 data-testid="camera-source-empty-devices"
-                                className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs leading-relaxed text-amber-950"
+                                className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs leading-relaxed text-slate-700"
                               >
                                 {t('cameraSource.emptyWebcams')}
                               </p>
@@ -1945,7 +1945,7 @@ function SourceWorkspace({
               {t(isExpired ? 'cameraSource.expired' : 'cameraSource.notApplied')}
             </p>
             {activeResult.sourceKind === 'REPLAY' && (
-              <p className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-sm text-amber-950">
+              <p className="rounded-lg border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/70 px-3 py-2 text-xs text-slate-700">
                 {t('cameraSource.replayNoLiveApply')}
               </p>
             )}
@@ -1953,7 +1953,7 @@ function SourceWorkspace({
               <p
                 role="status"
                 data-testid="camera-source-inactive-enable-required"
-                className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-sm text-amber-950"
+                className="rounded-lg border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/70 px-3 py-2 text-xs text-slate-700"
               >
                 {t('cameraSource.inactiveEnableToActivate')}
               </p>
@@ -1976,7 +1976,7 @@ function SourceWorkspace({
                       role="region"
                       aria-label={t('cameraSource.apply')}
                       data-testid="camera-source-apply-confirm"
-                      className="space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/75 p-3 text-sm text-amber-950"
+                      className="space-y-2.5 rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/80 p-3 text-sm text-slate-800"
                     >
                       <p className="leading-relaxed">
                         {t('cameraSource.confirmApplyPrompt', { camera: camera.name })}
