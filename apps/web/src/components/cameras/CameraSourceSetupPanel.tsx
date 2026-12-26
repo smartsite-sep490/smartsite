@@ -516,15 +516,10 @@ function SourceWorkspace({
   }, [pending, applying.isPending, setSourceBusy]);
 
   useEffect(() => {
-    if (resuming.isPending || resuming.isSuccess) {
-      setPendingApply(null);
-      setApplyFailureKind((prev) => (prev === 'transient' ? null : prev));
-      setConfirmApply(false);
-    }
     if (!resuming.isPending) {
       resumeSubmitLockRef.current = false;
     }
-  }, [resuming.isPending, resuming.isSuccess, resuming.status]);
+  }, [resuming.isPending, resuming.status]);
 
   const browserUplinkServerActive = scopedBrowserUplinkStatus?.state === 'ACTIVE';
 
@@ -546,11 +541,12 @@ function SourceWorkspace({
   const displayedPassword = resuming.isSuccess || revoked ? '' : password;
 
   useEffect(() => {
+    const probe = operation.current;
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      operation.current.version++;
-      operation.current.abort?.abort();
+      probe.version++;
+      probe.abort?.abort();
       abortInFlightApply();
       resumeSubmitLockRef.current = false;
     };
