@@ -1253,6 +1253,23 @@ export function useScopedCameraMedia({
             clearMatchedState();
           }
 
+          // Before any preview, a widening transit gap can let raw playback
+          // overtake the first track. Only reserve time on the second JPEG,
+          // bounded by one matching interval and the existing image TTL.
+          if (
+            livePlayback &&
+            overlayMetadataVersion === 2 &&
+            !openingFrame &&
+            matchedSessionId === null &&
+            retainedRawFrames.length === 1 &&
+            bufferRawUntil === 0 &&
+            ageMs > MAX_EXACT_LIVE_BUFFER_MS &&
+            ageMs - (lastDecodeAt - retainedRawFrames[0]!.capturedMs) >
+              DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+          ) {
+            bufferRawUntil = currentTime + MAX_EXACT_LIVE_BUFFER_MS;
+            playoutDelayMs = EMPTY_SCENE_DELAY_MS;
+          }
           viewerFrontier.current = { sessionId: frameToProcess.sessionId, sequence: seq };
           committedSessionId = frameToProcess.sessionId;
           if ('close' in decodedImg) bitmaps.add(decodedImg);
