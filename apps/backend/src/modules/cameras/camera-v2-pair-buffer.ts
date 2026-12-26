@@ -11,6 +11,7 @@ export type CameraV2Emission =
 type Stage = CameraOverlayV2Frame['overlayStage'];
 // Up to three 15 fps frames may arrive during one viewer authorization round trip.
 const MAX_BURST_FRAMES = 3;
+const FRAME_INTERVAL_MS = 1000 / 15;
 const MAX_BURST_AGE_MS = 250;
 const MAX_RECOVERABLE_BURST = 5;
 const MAX_TAIL_RESCUE_FRAMES = 8;
@@ -188,12 +189,26 @@ export class CameraV2PairBuffer {
       !this.sentLeadingFrame &&
       this.raw.size <= MAX_RECOVERABLE_BURST &&
       ((this.delivered.size >= 3 && tailImproving) || (startupPair && tailAgeChange <= 0));
+    // A capture pause can produce two JPEGs less than one 15 fps interval
+    // apart. The newest age may briefly increase even though the queue has
+    // drained to two. Spend the existing single slip on the first JPEG only.
+    const previous = this.seen.get(this.deliveredSequence);
+    const pairGapMs = head && tail ? Date.parse(tail.capturedAt) - Date.parse(head.capturedAt) : 0;
+    const compressedPair =
+      this.raw.size === 2 &&
+      head &&
+      previous &&
+      tailAgeChange < FRAME_INTERVAL_MS &&
+      now - Date.parse(head.capturedAt) < MAX_DRAIN_AGE_MS / 2 &&
+      Date.parse(head.capturedAt) - Date.parse(previous.capturedAt) > FRAME_INTERVAL_MS &&
+      pairGapMs > 0 &&
+      pairGapMs < FRAME_INTERVAL_MS;
     const establishedTrackedSlip =
       established &&
       recentTracked &&
       !this.sentLeadingFrame &&
       this.raw.size <= MAX_TAIL_RESCUE_FRAMES &&
-      tailImproving;
+      (tailImproving || compressedPair);
     if (this.raw.size <= 1) {
       this.drainAgeMs = undefined;
       this.drainSlipped = false;
