@@ -2799,6 +2799,142 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('4');
     h.hook.unmount();
   });
+  it('retains fresher decoded frames for exact person pairing when a delayed visible frame expires during a short raw gap (#2 seq=3813)', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const person = (seq: string, ms: number) =>
+      h.callbacks.onOverlayV2?.({
+        ...makeOverlay(seq, ms),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+        detections: [
+          {
+            trackId: 7,
+            confidence: 0.95,
+            active: true,
+            label: 'Person',
+            boundingBox: { x1: 0.1, y1: 0.1, x2: 0.6, y2: 0.8 },
+          },
+        ],
+      });
+    const gapFrameUrl = 'data:image/jpeg;base64,defer-decode-3815-gap';
+
+    // Replay the measured inter-arrival gaps, yielding to each JPEG decoder.
+    let elapsed = 0;
+    for (const [seq, captured, arrival] of [
+      [3804, 0, 1562],
+      [3805, 50, 1599],
+      [3806, 116, 1629],
+      [3807, 169, 1662],
+      [3808, 297, 1691],
+      [3809, 352, 1712],
+      [3810, 411, 1740],
+      [3811, 470, 1757],
+      [3812, 531, 1782],
+      [3813, 585, 1834],
+      [3814, 662, 1910],
+    ] as const) {
+      await act(async () => {
+        h.advanceClock(arrival - elapsed);
+        elapsed = arrival;
+        h.callbacks.onFrame?.(makeMediaFrame(String(seq), BASE_MS + captured));
+      });
+      if (seq === 3807) {
+        act(() => {
+          h.advanceClock(4);
+          elapsed += 4;
+          person('3804', BASE_MS);
+        });
+      }
+    }
+    // Delayed playback keeps near-expiry 3807 visible while 3812..3814 are already decoded.
+    expect(h.hook.result.current.frame?.sequenceNumber).toBe('3807');
+
+    act(() => {
+      h.advanceClock(259); // 3807 expires in the raw gap
+      h.advanceClock(119); // t = BASE_MS + 2288
+      h.callbacks.onFrame?.(makeMediaFrame('3815', BASE_MS + 709, { imageDataUrl: gapFrameUrl }));
+      h.advanceClock(13); // t = BASE_MS + 2301 (3813 is 1716ms old, 284ms TTL left)
+      person('3813', BASE_MS + 585);
+    });
+
+    try {
+      expect(h.hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('3813');
+      expect(forLivePlayback(h.hook.result.current).matchedPresentation?.frame.sequenceNumber).toBe(
+        '3813',
+      );
+      act(() => {
+        h.advanceClock(284); // t = BASE_MS + 2585 (exact cap(3813) + 2000ms)
+      });
+      expect(h.hook.result.current.matchedPresentation).toBeNull();
+    } finally {
+      await act(async () => deferredDecodes.get(gapFrameUrl)?.());
+      h.hook.unmount();
+    }
+  });
+  it('drops only stale burst head entries so newer fresh burst frames still decode and pair exact person analysis (#3 seq=3822)', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const person = (seq: string, ms: number) =>
+      h.callbacks.onOverlayV2?.({
+        ...makeOverlay(seq, ms),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+        detections: [
+          {
+            trackId: 7,
+            confidence: 0.95,
+            active: true,
+            label: 'Person',
+            boundingBox: { x1: 0.1, y1: 0.1, x2: 0.6, y2: 0.8 },
+          },
+        ],
+      });
+    const burstUrl = 'data:image/jpeg;base64,defer-decode-3815-burst';
+    const T_BURST = BASE_MS + 1600;
+
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('3804', BASE_MS));
+    });
+    act(() => {
+      h.advanceClock(1000); // personBufferUntil = BASE_MS + 3000, bufferRawUntil = BASE_MS + 2200
+      person('3804', BASE_MS);
+      h.advanceClock(600); // t = T_BURST
+      h.callbacks.onFrame?.(makeMediaFrame('3815', T_BURST - 1579, { imageDataUrl: burstUrl }));
+      h.advanceClock(6);
+      h.callbacks.onFrame?.(makeMediaFrame('3816', T_BURST - 1517));
+      h.advanceClock(5);
+      h.callbacks.onFrame?.(makeMediaFrame('3817', T_BURST - 1352));
+      h.advanceClock(6);
+      h.callbacks.onFrame?.(makeMediaFrame('3818', T_BURST - 1334)); // burst[0] after budget=4 splice
+      h.advanceClock(3);
+      h.callbacks.onFrame?.(makeMediaFrame('3820', T_BURST - 1220));
+      h.advanceClock(2);
+      h.callbacks.onFrame?.(makeMediaFrame('3821', T_BURST - 1135));
+      h.advanceClock(4);
+      h.callbacks.onFrame?.(makeMediaFrame('3822', T_BURST - 1094)); // 1125ms old at dt=+31ms
+      h.advanceClock(3);
+      h.callbacks.onFrame?.(makeMediaFrame('3823', T_BURST - 1039)); // pendingFrame
+      h.advanceClock(2); // dt = +31ms (16 <= 31 < 40 -> budget=4)
+    });
+
+    await act(async () => deferredDecodes.get(burstUrl)?.());
+
+    act(() => {
+      h.advanceClock(16); // dt = +47ms (+21ms after raw 3822)
+      person('3822', T_BURST - 1094);
+    });
+
+    try {
+      expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-3818')).toBe(false);
+      expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-3822')).toBe(true);
+      expect(decodedImagesByUrl.has('data:image/jpeg;base64,seq-3823')).toBe(true);
+      expect(h.hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('3822');
+      expect(forLivePlayback(h.hook.result.current).matchedPresentation?.frame.sequenceNumber).toBe(
+        '3822',
+      );
+    } finally {
+      h.hook.unmount();
+    }
+  });
   it('recovers an exact superseded burst frame without decoding the entire backlog', async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     const imageDataUrl = 'data:image/jpeg;base64,defer-decode-burst';
