@@ -48,7 +48,7 @@ import {
   WorkerScheduleEntity,
   ShiftEntity,
 } from '../../../database/entities/index.js';
-import { evaluateWorkerAccess } from './worker-access-evaluation.js';
+import { auditGateDecision, evaluateWorkerAccess } from './worker-access-evaluation.js';
 import { requireWorkerDocuments } from '../documents/worker-compliance.js';
 import { auditAccess } from '../shared/access-audit.js';
 import { AttendanceReconciliationService } from '../attendance/attendance-reconciliation.service.js';
@@ -390,7 +390,11 @@ export class QrAccessService {
         new Date(),
         true,
       );
-      if (evaluation.decision.reasonCode === 'NO_SCHEDULE') {
+      const otherOnly =
+        attempt.direction === 'IN' &&
+        evaluation.decision.authorization === 'MANUAL_REVIEW' &&
+        evaluation.decision.reasonCode === 'NO_SCHEDULE';
+      if (otherOnly && value.passagePurpose !== 'OTHER') {
         attempt.status = 'DENIED';
         attempt.authorizationStatus = 'DENIED';
         attempt.reasonCode = 'NO_SCHEDULE';
@@ -410,8 +414,14 @@ export class QrAccessService {
         // Commit the denial and warning before mapping it to an HTTP error.
         return { deniedNoSchedule: true as const };
       }
-      if (evaluation.decision.authorization !== 'ALLOWED')
+      if (evaluation.decision.authorization !== 'ALLOWED' && !otherOnly)
         conflict('Worker permission changed. Verify again');
+      if (
+        attempt.direction === 'IN' &&
+        attempt.scheduleStatus === 'NO_SCHEDULE' &&
+        value.passagePurpose !== 'OTHER'
+      )
+        conflict('Schedule changed. Verify again before starting a work passage');
       const previous = await manager.getRepository(GateEventEntity).findOne({
         where: { siteId, workerId: worker.id },
         order: { occurredAt: 'DESC', createdAt: 'DESC', id: 'DESC' },
@@ -598,7 +608,11 @@ export class QrAccessService {
         attemptId: value.requestId,
       });
       const status =
-        evaluation.decision.authorization === 'ALLOWED' ? ('READY' as const) : ('DENIED' as const);
+        evaluation.decision.reasonCode === 'NO_SCHEDULE'
+          ? ('PENDING' as const)
+          : evaluation.decision.authorization === 'ALLOWED'
+            ? ('READY' as const)
+            : ('DENIED' as const);
       await manager.getRepository(AccessAttemptEntity).update(attempt.id, {
         status,
         reviewedBy: actor.id,
@@ -1626,7 +1640,7 @@ export class QrAccessService {
         workerExternalId: worker.externalId,
         contractorName: contractor?.name ?? null,
         username: account.username,
-        decision,
+        decision: auditGateDecision(decision),
       });
       const result = {
         ...decision,
@@ -1661,7 +1675,9 @@ export class QrAccessService {
           decision: log.decision,
         },
       };
-      if (decision.authorization !== 'ALLOWED') credential.consumedAt = now;
+      const pendingOther =
+        decision.authorization === 'MANUAL_REVIEW' && decision.reasonCode === 'NO_SCHEDULE';
+      if (decision.authorization !== 'ALLOWED' && !pendingOther) credential.consumedAt = now;
       credential.requestHash = fingerprint;
       credential.result = result;
       session.consumedAt = now;

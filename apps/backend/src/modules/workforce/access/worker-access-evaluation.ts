@@ -14,6 +14,19 @@ import { scheduledShiftWindow, workDateAt } from '../attendance/attendance-calcu
 import { workerDocumentsAllowEntry } from '../documents/worker-compliance.js';
 
 /** QR, Face and manual checks share Site authorization, valid at every gate in that Site. */
+/**
+ * Audit-log view of a decision. A Worker without any schedule today is identity- and
+ * eligibility-verified like SHIFTS_ENDED; only a Security-confirmed OTHER purpose may
+ * complete the passage, and WORK is still rejected when confirming.
+ */
+export function auditGateDecision<T extends { authorization: string; reasonCode: string }>(
+  decision: T,
+): T {
+  return decision.authorization === 'MANUAL_REVIEW' && decision.reasonCode === 'NO_SCHEDULE'
+    ? { ...decision, authorization: 'ALLOWED' }
+    : decision;
+}
+
 export async function evaluateWorkerAccess(
   manager: EntityManager,
   worker: WorkerEntity,
@@ -159,7 +172,7 @@ export async function evaluateWorkerAccess(
     scheduleStatus,
     decision: {
       authorization:
-        reason === 'AUTHORIZATION_DATA_UNAVAILABLE'
+        reason === 'AUTHORIZATION_DATA_UNAVAILABLE' || reason === 'NO_SCHEDULE'
           ? 'MANUAL_REVIEW'
           : reason
             ? 'DENIED'

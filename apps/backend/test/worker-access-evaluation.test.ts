@@ -103,11 +103,14 @@ function fixture(
     },
   } as unknown as EntityManager;
 }
-test('entry requires a valid assignment for this workday, not merely historical or future schedules', async () => {
+test('missing, past and future schedules require Security review for OTHER only', async () => {
   for (const date of [null, '2026-10-10', '2026-10-12']) {
     const result = await evaluateWorkerAccess(fixture(date), worker, 'site', 'gate1', 'IN', at);
     assert.equal(result.scheduleStatus, 'NO_SCHEDULE');
-    assert.deepEqual(result.decision, { authorization: 'DENIED', reasonCode: 'NO_SCHEDULE' });
+    assert.deepEqual(result.decision, {
+      authorization: 'MANUAL_REVIEW',
+      reasonCode: 'NO_SCHEDULE',
+    });
   }
   assert.equal(
     (await evaluateWorkerAccess(fixture('2026-10-11'), worker, 'site', 'gate1', 'IN', at)).decision

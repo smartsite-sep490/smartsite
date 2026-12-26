@@ -10,6 +10,8 @@ RUN pnpm --filter @smartsite/contracts --filter @smartsite/api-client --filter @
 RUN pnpm --filter @smartsite/contracts build
 ARG VITE_API_URL=http://localhost:3000
 ENV VITE_API_URL=$VITE_API_URL
+ARG VITE_SMARTSITE_ENABLE_SOURCE_SETUP=false
+ENV VITE_SMARTSITE_ENABLE_SOURCE_SETUP=$VITE_SMARTSITE_ENABLE_SOURCE_SETUP
 RUN pnpm --filter @smartsite/web build
 
 FROM nginxinc/nginx-unprivileged:1.28-alpine AS runtime

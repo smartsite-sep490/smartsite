@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "0ca2aef64ae70380fdf42935994132d185a37774",
+  "releaseCommit": "bc989b128510428f6f8ef71ca26f50cf518df432",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -867,11 +867,11 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/access/face-gate.service.ts",
-      "sha256": "a29bf2c6ea8a1c1d28a137d8c0b549463513a87b9e71e8fc46d6109074d54f8d"
+      "sha256": "b8e4dd665426f4fa038003f54d7316378532b327ca538129646610a7581838ed"
     },
     {
       "path": "apps/backend/src/modules/workforce/access/qr-access.service.ts",
-      "sha256": "c1b030b861e72d278276b0036e98c2c30d90276bf670a7d17909c422d5a1cae7"
+      "sha256": "84e15f9368ef4f7c93135473c58b79e523148dbb245201629a9a279857c17da9"
     },
     {
       "path": "apps/backend/src/modules/workforce/access/site-access-setup.controller.ts",
@@ -883,7 +883,7 @@
     },
     {
       "path": "apps/backend/src/modules/workforce/access/worker-access-evaluation.ts",
-      "sha256": "a0882e25594463431f545bb6b098b3ee907440a9a8be6793c0634f1e1c19edad"
+      "sha256": "585c742ce737827a8dba1e1200443440220e0deb9ce152563825750ff3dbbedf"
     },
     {
       "path": "apps/backend/src/modules/workforce/attendance/attendance-calculation.ts",
@@ -1479,7 +1479,7 @@
     },
     {
       "path": "contracts/src/access-flow-api.ts",
-      "sha256": "aa526a13115e82c7486eedc9ceb5a74eb01e266a93573ce018200600d83b4cf8"
+      "sha256": "7bcdafc467e8d062925087b12895ce2da8960b9bc4e6d64e276792f1c27d204c"
     },
     {
       "path": "contracts/src/access-setup-api.ts",
@@ -2641,11 +2641,11 @@
     },
     {
       "path": "modules/workforce/access/face-gate.service.js",
-      "sha256": "6d425070d2252c24128476ca546aa0cbd065dc5e03f44c94b12c0b7909b20daa"
+      "sha256": "a214f8ad77ebad1ca9a930f78117416e2e267c1718bcb1fb6eca90007045ed38"
     },
     {
       "path": "modules/workforce/access/qr-access.service.js",
-      "sha256": "16b5efbd123db20b98a345947aa1041fd984f05fe57cd5f2bc8a8dd08a89f84f"
+      "sha256": "4f9f05ec45e004f1bcab72c4bd8435a3c5f11d158c940cf0fadb94218613b41c"
     },
     {
       "path": "modules/workforce/access/site-access-setup.controller.js",
@@ -2657,7 +2657,7 @@
     },
     {
       "path": "modules/workforce/access/worker-access-evaluation.js",
-      "sha256": "8629cf9d90aa7f5db140afab0127aa30afc266040c1bbef734160b902da4124b"
+      "sha256": "08b128a03e546aa6123841b5786c9c96c27558305f3cc2c2fcfbaf0cc6f2ab01"
     },
     {
       "path": "modules/workforce/attendance/attendance-calculation.js",
@@ -4168,21 +4168,21 @@
       {
         "file": "modules/workforce/access/face-gate.service.ts",
         "method": "FaceGateService.evaluate",
-        "fileSha256": "a29bf2c6ea8a1c1d28a137d8c0b549463513a87b9e71e8fc46d6109074d54f8d",
-        "methodBodySha256": "09f5baecb2e98e4bb2a145eff8c66f8261afe188f62e8464a039232bc7db5154",
+        "fileSha256": "b8e4dd665426f4fa038003f54d7316378532b327ca538129646610a7581838ed",
+        "methodBodySha256": "016a38a8e9058a3c41aa844076cfe73cc11103656cef8149ede247b0c68198fd",
         "classification": "OUTSIDE_MASK",
-        "rationale": "createHash.update hashes profile reference; authority entities only read; gate log/attendance/notification storage outside masks.",
-        "callerAndOwner": "Canonical module owner; unchanged file and AST method body reconciled against 8e60f046 in ROOT-WRITER-DELTA-REVIEW.md.",
-        "sourceReviewProvenance": "INHERITED_UNCHANGED_REVIEWED_BODY"
+        "rationale": "PROPOSED_OUTSIDE_MASK_NO_SCHEDULE_OTHER_ENTRY",
+        "callerAndOwner": "Source 93e6720f0007be3b91025d11ba5c882f579f97c7: identity-verified and otherwise eligible Workers without a schedule require Security-confirmed OTHER with a reason. WORK remains blocked, QR stays pending until confirmation, and audit history retains the eligibility display. Site, Contractor and document entitlement checks remain. No authority source writer or attendance formula changes. Independent human artifact review pending.",
+        "sourceReviewProvenance": "PROPOSED_NON_AUTHORITY_SOURCE_DELTA_HUMAN_REVIEW_PENDING"
       },
       {
         "file": "modules/workforce/access/qr-access.service.ts",
         "method": "<module>",
-        "fileSha256": "c1b030b861e72d278276b0036e98c2c30d90276bf670a7d17909c422d5a1cae7",
-        "methodBodySha256": "167a58d808e6fc41fbed8883142203bc7f2e0d13ed7d7845a1d39683b613438b",
+        "fileSha256": "84e15f9368ef4f7c93135473c58b79e523148dbb245201629a9a279857c17da9",
+        "methodBodySha256": "f20c8546cac5db58f694bd8df2f5a011a264cbf59b4118bf90968a774f804277",
         "classification": "OUTSIDE_MASK",
-        "rationale": "PROPOSED_OUTSIDE_MASK_WAITING_SHIFT_ENTRY_VALIDATION",
-        "callerAndOwner": "Source 5b6f41b60bc6894cfa3a73b1fa3f786fa28e83d9: scoped Face/QR confirmation rechecks remaining shifts and rejects WORK after the final shift. Existing account, role, Site, Worker entitlement and OTHER reason checks remain. No authority history writer, permission grant or payroll formula changes. Independent human review pending.",
+        "rationale": "PROPOSED_OUTSIDE_MASK_NO_SCHEDULE_OTHER_ENTRY",
+        "callerAndOwner": "Source 93e6720f0007be3b91025d11ba5c882f579f97c7: identity-verified and otherwise eligible Workers without a schedule require Security-confirmed OTHER with a reason. WORK remains blocked, QR stays pending until confirmation, and audit history retains the eligibility display. Site, Contractor and document entitlement checks remain. No authority source writer or attendance formula changes. Independent human artifact review pending.",
         "sourceReviewProvenance": "PROPOSED_NON_AUTHORITY_SOURCE_DELTA_HUMAN_REVIEW_PENDING"
       },
       {
@@ -5093,8 +5093,8 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "5b6f41b60bc6894cfa3a73b1fa3f786fa28e83d9",
-      "reviewer": "Proposed waiting-shift entry inventory. Engineering source delta inspection and Linux byte reproduction completed; independent human artifact review and operational approval pending.",
+      "sourceCommit": "bc989b128510428f6f8ef71ca26f50cf518df432",
+      "reviewer": "Combined main camera-buffer and no-schedule OTHER inventory. Exact immutable merge source; independent human artifact review and operational acceptance pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": true,
@@ -6329,6 +6329,147 @@
         "packagingTestsPassed": 28
       },
       "scope": "Reject WORK after the final assigned shift, choose an unambiguous next shift after a completed predecessor, preserve overnight checkout and leave existing attendance formulas, overtime approval, leave review, Site/Zone permissions and authority writers unchanged. No schema or historical attendance edits.",
+      "humanReviewPending": true,
+      "operationalAcceptance": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "noScheduleOtherPriorReleaseReview": {
+      "sourceCommit": "5b6f41b60bc6894cfa3a73b1fa3f786fa28e83d9",
+      "reviewer": "Proposed waiting-shift entry inventory. Engineering source delta inspection and Linux byte reproduction completed; independent human artifact review and operational approval pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": true,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "noScheduleOtherEntryReview": {
+      "sourceCommit": "93e6720f0007be3b91025d11ba5c882f579f97c7",
+      "previousReleaseCommit": "5757d3ab581134c6e21209b54cb83b939c25ed9c",
+      "previousManifestSha256": "ba123974e43679f0aabaeda585031043fed4c39d18d08360b96da3f9aef66860",
+      "sourcePins": [
+        {
+          "path": "apps/backend/src/modules/workforce/access/face-gate.service.ts",
+          "before": "a29bf2c6ea8a1c1d28a137d8c0b549463513a87b9e71e8fc46d6109074d54f8d",
+          "after": "b8e4dd665426f4fa038003f54d7316378532b327ca538129646610a7581838ed"
+        },
+        {
+          "path": "apps/backend/src/modules/workforce/access/qr-access.service.ts",
+          "before": "c1b030b861e72d278276b0036e98c2c30d90276bf670a7d17909c422d5a1cae7",
+          "after": "84e15f9368ef4f7c93135473c58b79e523148dbb245201629a9a279857c17da9"
+        },
+        {
+          "path": "apps/backend/src/modules/workforce/access/worker-access-evaluation.ts",
+          "before": "a0882e25594463431f545bb6b098b3ee907440a9a8be6793c0634f1e1c19edad",
+          "after": "585c742ce737827a8dba1e1200443440220e0deb9ce152563825750ff3dbbedf"
+        },
+        {
+          "path": "contracts/src/access-flow-api.ts",
+          "before": "aa526a13115e82c7486eedc9ceb5a74eb01e266a93573ce018200600d83b4cf8",
+          "after": "7bcdafc467e8d062925087b12895ce2da8960b9bc4e6d64e276792f1c27d204c"
+        }
+      ],
+      "runtimePins": [
+        {
+          "path": "modules/workforce/access/face-gate.service.js",
+          "before": "6d425070d2252c24128476ca546aa0cbd065dc5e03f44c94b12c0b7909b20daa",
+          "after": "a214f8ad77ebad1ca9a930f78117416e2e267c1718bcb1fb6eca90007045ed38"
+        },
+        {
+          "path": "modules/workforce/access/qr-access.service.js",
+          "before": "16b5efbd123db20b98a345947aa1041fd984f05fe57cd5f2bc8a8dd08a89f84f",
+          "after": "4f9f05ec45e004f1bcab72c4bd8435a3c5f11d158c940cf0fadb94218613b41c"
+        },
+        {
+          "path": "modules/workforce/access/worker-access-evaluation.js",
+          "before": "8629cf9d90aa7f5db140afab0127aa30afc266040c1bbef734160b902da4124b",
+          "after": "08b128a03e546aa6123841b5786c9c96c27558305f3cc2c2fcfbaf0cc6f2ab01"
+        }
+      ],
+      "writerDelta": [
+        {
+          "file": "modules/workforce/access/face-gate.service.ts",
+          "method": "FaceGateService.evaluate",
+          "beforeFile": "a29bf2c6ea8a1c1d28a137d8c0b549463513a87b9e71e8fc46d6109074d54f8d",
+          "afterFile": "b8e4dd665426f4fa038003f54d7316378532b327ca538129646610a7581838ed",
+          "beforeBody": "09f5baecb2e98e4bb2a145eff8c66f8261afe188f62e8464a039232bc7db5154",
+          "afterBody": "016a38a8e9058a3c41aa844076cfe73cc11103656cef8149ede247b0c68198fd",
+          "classification": "OUTSIDE_MASK"
+        },
+        {
+          "file": "modules/workforce/access/qr-access.service.ts",
+          "method": "<module>",
+          "beforeFile": "c1b030b861e72d278276b0036e98c2c30d90276bf670a7d17909c422d5a1cae7",
+          "afterFile": "84e15f9368ef4f7c93135473c58b79e523148dbb245201629a9a279857c17da9",
+          "beforeBody": "167a58d808e6fc41fbed8883142203bc7f2e0d13ed7d7845a1d39683b613438b",
+          "afterBody": "f20c8546cac5db58f694bd8df2f5a011a264cbf59b4118bf90968a774f804277",
+          "classification": "OUTSIDE_MASK"
+        }
+      ],
+      "sourceRegistryUnchanged": true,
+      "sourceIndexUnchanged": true,
+      "classificationsUnchanged": true,
+      "contractRuntimePinsUnchanged": true,
+      "validation": {
+        "linuxNode": "v24.19.0",
+        "allSourceAndRuntimeBytesReproduced": true,
+        "sourcePinCount": 444,
+        "runtimePinCount": 308,
+        "contractRuntimePinCount": 78,
+        "linuxPackagingPassed": true,
+        "packagingAndReconciliationTestsPassed": 28
+      },
+      "scope": "Eligible Workers without a schedule may enter only for OTHER after Security confirmation and a reason. Face and QR verification remain required; personal passages stay outside attendance. Existing permission checks, WORK calculations, overnight handling and overtime approval remain. No schema, historical data, CI workflow or deployment changes.",
+      "humanReviewPending": true,
+      "operationalAcceptance": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "combinedNoScheduleMainPriorReleaseReview": {
+      "sourceCommit": "93e6720f0007be3b91025d11ba5c882f579f97c7",
+      "reviewer": "Proposed no-schedule OTHER entry inventory. Source delta inspection and Linux byte reproduction completed; independent human artifact review and operational approval pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": true,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "combinedNoScheduleMainReview": {
+      "sourceCommit": "bc989b128510428f6f8ef71ca26f50cf518df432",
+      "mainCommit": "711ba170c029bec6c6d1a422ca59ca0311d07819",
+      "inheritedNonWorkSourceCommit": "93e6720f0007be3b91025d11ba5c882f579f97c7",
+      "previousBranchManifestSha256": "15fa90f8cd7cd61a0c8954badb839db3af898e5af6649ca8315105e792b36711",
+      "sourcePins": [
+        {
+          "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
+          "before": "09b001649e9a49f28b82c9f0fb9f61f7bd6b1f18bbf7b5ec5ff042761139d991",
+          "after": "fd25c08d5a7e31ab9249d161d10efcf1bc6d1a3e254ed1973d40269fa8eaae6e"
+        }
+      ],
+      "runtimePins": [
+        {
+          "path": "modules/cameras/camera-v2-pair-buffer.js",
+          "before": "4656e20cb82d4666b46f61ee92d1928cad7f60a3cc0d45a1ec8d3291f9a71621",
+          "after": "b7451f3ca500577b5e375847a63b9a697edbe842cb904ad99f380430b8e6fc24"
+        }
+      ],
+      "accessAndContractPinsRetained": true,
+      "writerRowsUnchanged": true,
+      "sourceRegistryUnchanged": true,
+      "sourceIndexUnchanged": true,
+      "classificationsUnchanged": true,
+      "validation": {
+        "linuxNode": "v24.19.0",
+        "allSourceAndRuntimeBytesReproduced": true,
+        "sourcePinCount": 444,
+        "runtimePinCount": 308,
+        "linuxPackagingPassed": true,
+        "packagingAndReconciliationTestsPassed": 28,
+        "typecheckPassed": true,
+        "gateAndCameraUiTestsPassed": 149
+      },
       "humanReviewPending": true,
       "operationalAcceptance": false,
       "epochActivationApproved": false,

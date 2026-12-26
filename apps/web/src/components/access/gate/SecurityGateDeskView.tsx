@@ -308,7 +308,7 @@ function ScopedSecurityGateDeskView({
       setPassagePurpose('');
       setReviewNote('');
       setScanMessage(
-        r.authorization === 'ALLOWED'
+        r.authorization === 'ALLOWED' || r.reasonCode === 'NO_SCHEDULE'
           ? teamText('teamWeb.gateAwaitingShort')
           : getSafeReasonMessage(r.reasonCode),
       );
@@ -1124,11 +1124,16 @@ function ScopedSecurityGateDeskView({
                         className="mt-1 block w-full rounded-xl border border-slate-300 p-2 text-sm"
                       >
                         <option value="">{tr('gatePurpose.choose')}</option>
-                        {currentAttempt.scheduleStatus !== 'SHIFTS_ENDED' && (
+                        {currentAttempt.scheduleStatus === 'OUTSIDE_SHIFT' && (
                           <option value="WORK">{tr('gatePurpose.work')}</option>
                         )}
                         <option value="OTHER">{tr('gatePurpose.other')}</option>
                       </select>
+                      {currentAttempt.scheduleStatus === 'NO_SCHEDULE' && (
+                        <span role="status" className="mt-2 block">
+                          {tr('gatePurpose.noSchedule')}
+                        </span>
+                      )}
                       {currentAttempt.scheduleStatus === 'SHIFTS_ENDED' && (
                         <span role="status" className="mt-2 block">
                           {tr('gatePurpose.shiftsEnded')}
@@ -1242,7 +1247,7 @@ function ScopedSecurityGateDeskView({
               )}
 
               {/* Manual Review Action */}
-              {uiState.type === 'MANUAL_REVIEW' && (
+              {uiState.type === 'MANUAL_REVIEW' && lastDecision?.reasonCode !== 'NO_SCHEDULE' && (
                 <button
                   type="button"
                   disabled
@@ -1473,13 +1478,22 @@ function ScopedSecurityGateDeskView({
                   <td className="px-3.5 py-2.5">
                     <span
                       className={`inline-flex items-center gap-1 font-bold ${
-                        evt.outcome === 'ALLOWED' ? 'text-emerald-700' : 'text-red-700'
+                        evt.outcome === 'ALLOWED'
+                          ? 'text-emerald-700'
+                          : evt.outcome === 'MANUAL_REVIEW'
+                            ? 'text-amber-700'
+                            : 'text-red-700'
                       }`}
                     >
                       {evt.outcome === 'ALLOWED' ? (
                         <>
                           <IconCheck className="h-3.5 w-3.5" />
                           <span>{tr('common.allowed')}</span>
+                        </>
+                      ) : evt.outcome === 'MANUAL_REVIEW' ? (
+                        <>
+                          <IconClock className="h-3.5 w-3.5" />
+                          <span>{tr('common.awaiting_confirmation')}</span>
                         </>
                       ) : (
                         <>

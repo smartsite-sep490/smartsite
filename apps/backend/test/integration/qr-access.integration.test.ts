@@ -559,16 +559,25 @@ test('real PostgreSQL visitor approval, group counts, expiring QR, replay and wo
       direction: 'IN' as const,
       requestId: randomUUID(),
     };
-    const deniedResults = await Promise.all([
+    const reviewResults = await Promise.all([
       service.workerGate(security, siteId, gateId, noShiftScan),
       service.workerGate(security, siteId, gateId, noShiftScan),
     ]);
-    assert.equal(deniedResults[0].reasonCode, 'NO_SCHEDULE');
-    assert.equal(deniedResults[0].authorization, 'DENIED');
-    assert.equal(deniedResults[0].attempt?.status, 'DENIED');
-    assert.equal(deniedResults[0].attempt?.id, deniedResults[1].attempt?.id);
+    assert.equal(reviewResults[0].reasonCode, 'NO_SCHEDULE');
+    assert.equal(reviewResults[0].authorization, 'MANUAL_REVIEW');
+    assert.equal(reviewResults[0].attempt?.status, 'PENDING');
+    // Audit history shows identity/eligibility as allowed (like SHIFTS_ENDED); purpose is confirmed later.
+    assert.equal(reviewResults[0].log?.decision.authorization, 'ALLOWED');
+    assert.equal(reviewResults[0].attempt?.id, reviewResults[1].attempt?.id);
+    assert.equal(
+      await dataSource.getRepository(UserNotificationEntity).countBy({
+        recipientUserId: accountId,
+        event: 'ENTRY_DENIED_NO_SCHEDULE',
+      }),
+      0,
+    );
     await assert.rejects(
-      service.confirmPassage(security, siteId, deniedResults[0].attempt!.id, {
+      service.confirmPassage(security, siteId, reviewResults[0].attempt!.id, {
         idempotencyKey: randomUUID(),
         reviewNote: 'Security cannot bypass a missing shift',
       }),
@@ -583,6 +592,37 @@ test('real PostgreSQL visitor approval, group counts, expiring QR, replay and wo
         .countBy({ recipientUserId: accountId, event: 'ENTRY_DENIED_NO_SCHEDULE' }),
       1,
     );
+    // A new Worker QR for a personal visit must remain usable until Security confirms.
+    const visitFallback = await service.cameraFallback(security, siteId, gateId, {
+      direction: 'IN',
+      reason: 'CAMERA_UNAVAILABLE',
+    });
+    const visitPass = await service.workerPass(workerActor, siteId, {
+      fallbackSessionId: visitFallback.id,
+    });
+    const visitScan = await service.workerGate(security, siteId, gateId, {
+      token: visitPass.token,
+      direction: 'IN',
+      requestId: randomUUID(),
+    });
+    const visitEntry = await service.confirmPassage(security, siteId, visitScan.attempt!.id, {
+      idempotencyKey: randomUUID(),
+      passagePurpose: 'OTHER',
+      reviewNote: 'Collect personal items',
+    });
+    assert.equal(visitEntry.passagePurpose, 'OTHER');
+    const visitExit = await service.manualWorker(security, siteId, gateId, {
+      requestId: randomUUID(),
+      workerId,
+      direction: 'OUT',
+      identityConfirmed: true,
+      reviewNote: 'Leaving after collecting personal items',
+    });
+    const closedVisit = await service.confirmPassage(security, siteId, visitExit.id, {
+      idempotencyKey: randomUUID(),
+    });
+    assert.equal(closedVisit.entryEventId, visitEntry.id);
+    assert.equal(await dataSource.getRepository(AttendanceEventEntity).countBy({ workerId }), 0);
     const assigned = await assignTestShift(dataSource, siteId, workerId);
     // Each gate accepts its own QR fallback without any per-gate Worker grant.
     for (const entryGate of [
@@ -636,7 +676,7 @@ test('real PostgreSQL visitor approval, group counts, expiring QR, replay and wo
       identityConfirmed: true,
       reviewNote: 'Old assigned shift does not count today',
     });
-    assert.equal(historical.status, 'DENIED');
+    assert.equal(historical.status, 'PENDING');
     assert.equal(historical.scheduleStatus, 'NO_SCHEDULE');
     await dataSource
       .getRepository(WorkerScheduleEntity)
@@ -766,7 +806,10 @@ test('real PostgreSQL visitor approval, group counts, expiring QR, replay and wo
     );
     const attempt = workerResults[0].attempt!;
     assert.equal(attempt.status, 'READY');
-    assert.equal(await dataSource.getRepository(GateEventEntity).countBy({ workerId }), 0);
+    assert.equal(
+      await dataSource.getRepository(GateEventEntity).countBy({ workerId, passagePurpose: 'WORK' }),
+      0,
+    );
     const confirm = {
       idempotencyKey: randomUUID(),
       reviewNote: 'Security verified scheduled entry',
@@ -776,7 +819,10 @@ test('real PostgreSQL visitor approval, group counts, expiring QR, replay and wo
       service.confirmPassage(security, siteId, attempt.id, confirm),
     ]);
     assert.equal(passages[0].id, passages[1].id);
-    assert.equal(await dataSource.getRepository(GateEventEntity).countBy({ workerId }), 1);
+    assert.equal(
+      await dataSource.getRepository(GateEventEntity).countBy({ workerId, passagePurpose: 'WORK' }),
+      1,
+    );
     const newAttempt = (
       direction: 'IN' | 'OUT',
       method: 'FACE' | 'QR' = 'FACE',
@@ -811,7 +857,10 @@ test('real PostgreSQL visitor approval, group counts, expiring QR, replay and wo
         /Already checked in/,
       );
     }
-    assert.equal(await dataSource.getRepository(GateEventEntity).countBy({ workerId }), 1);
+    assert.equal(
+      await dataSource.getRepository(GateEventEntity).countBy({ workerId, passagePurpose: 'WORK' }),
+      1,
+    );
     assert.equal(
       await dataSource.getRepository(AttendanceEventEntity).countBy({ workerId }),
       rawCount,
@@ -882,7 +931,10 @@ test('real PostgreSQL visitor approval, group counts, expiring QR, replay and wo
       idempotencyKey: randomUUID(),
       reviewNote: 'Worker returned after the recorded exit',
     });
-    assert.equal(await dataSource.getRepository(GateEventEntity).countBy({ workerId }), 4);
+    assert.equal(
+      await dataSource.getRepository(GateEventEntity).countBy({ workerId, passagePurpose: 'WORK' }),
+      4,
+    );
     await assert.rejects(
       service.workerGate(security, siteId, gateId, { ...scan, requestId: randomUUID() }),
       /already been used/,
