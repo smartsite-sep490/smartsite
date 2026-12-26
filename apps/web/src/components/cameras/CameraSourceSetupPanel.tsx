@@ -96,6 +96,30 @@ function resolveScopedWatchLiveHref({
 
 type SelectableSourceKind = 'WEBCAM' | 'RTSP' | 'BROWSER';
 
+type PendingApplyCommand = {
+  apiUrl: string;
+  siteId: string;
+  cameraId: string;
+  hostId: string;
+  commandId: string;
+  receiptId: string;
+  expectedRevision: number;
+};
+
+type ApplyMutationVariables = {
+  command: PendingApplyCommand;
+  abort: AbortController;
+  gen: number;
+  isRetry: boolean;
+};
+
+function isRetryableSourceApplyError(error: unknown): boolean {
+  if (error instanceof SourceSetupError) {
+    return error.status >= 500 || error.status === 408 || error.status === 429;
+  }
+  return true;
+}
+
 function readNowMs(): number {
   return Date.now();
 }
@@ -142,13 +166,21 @@ function SourceWorkspace({
   const [testedTarget, setTestedTarget] = useState<{
     hostId: string;
     sourceRevision: number;
+    observedHostRevision: number | undefined;
     applySupported: boolean;
   } | null>(null);
   const [confirmApply, setConfirmApply] = useState(false);
+  const [pendingApply, setPendingApply] = useState<PendingApplyCommand | null>(null);
+  const [applyFailureKind, setApplyFailureKind] = useState<'transient' | 'conflict' | null>(null);
   const [showChangeSource, setShowChangeSource] = useState(false);
   const [error, setError] = useState(''),
     [now, setNow] = useState(() => Date.now());
   const operation = useRef<{ version: number; abort?: AbortController }>({ version: 0 });
+  const mountedRef = useRef(true);
+  const applyGenRef = useRef(0);
+  const applyAbortRef = useRef<AbortController | null>(null);
+  const applySubmitLockRef = useRef(false);
+  const resumeSubmitLockRef = useRef(false);
   const uplinkAuthFailureNotifiedRef = useRef(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const hostSelectRef = useRef<HTMLSelectElement>(null);
@@ -340,41 +372,92 @@ function SourceWorkspace({
       ? rtspCandidateHosts[0]
       : undefined;
   const routeHost = localSource ? selectedSource?.host : (host ?? inferredRtspHost);
-  const testedHostAvailable = availableHosts.some((entry) => entry.id === testedTarget?.hostId);
+  const currentTestedHost = testedTarget
+    ? availableHosts.find((entry) => entry.id === testedTarget.hostId)
+    : undefined;
+  const testedHostAvailable = Boolean(currentTestedHost);
   const testedSourceAvailable =
     testedHostAvailable && (!localSource || selectedSource?.host.id === testedTarget?.hostId);
+  const currentHostRevision = currentTestedHost?.capabilities?.sourceRevision;
+  const testedTargetUnchanged = Boolean(
+    testedTarget &&
+    currentTestedHost?.capabilities?.applySupported === true &&
+    (currentHostRevision === testedTarget.observedHostRevision ||
+      currentHostRevision === testedTarget.sourceRevision),
+  );
   const canApplyTestedSource = testedSourceAvailable && testedTarget?.applySupported === true;
 
+  const abortInFlightApply = useCallback(() => {
+    applyGenRef.current += 1;
+    applyAbortRef.current?.abort();
+    applyAbortRef.current = null;
+    applySubmitLockRef.current = false;
+  }, []);
+
   const applying = useMutation({
-    mutationFn: async () => {
+    mutationFn: async ({ command, abort, gen, isRetry }: ApplyMutationVariables) => {
       if (
+        !mountedRef.current ||
+        abort.signal.aborted ||
+        gen !== applyGenRef.current ||
         isCameraInactive ||
+        revoked ||
+        hostAccessDenied ||
+        browserUplinkAccessDenied ||
+        !canWrite ||
         hosts.isError ||
         !result ||
         result.sourceKind !== 'LIVE' ||
+        result.receiptId !== command.receiptId ||
         !canApplyTestedSource ||
         !testedTarget ||
+        !testedTargetUnchanged ||
+        testedTarget.hostId !== command.hostId ||
+        testedTarget.sourceRevision !== command.expectedRevision ||
+        command.apiUrl !== apiUrl ||
+        command.siteId !== siteId ||
+        command.cameraId !== camera.id ||
         !client.apply ||
         resuming.isPending ||
-        now >= Date.parse(result.expiresAt)
+        (isRetry && resuming.isSuccess) ||
+        Date.now() >= Date.parse(result.expiresAt)
       )
         throw new SourceSetupError(409);
       return client.apply(
-        apiUrl,
+        command.apiUrl,
         token,
-        siteId,
-        camera.id,
-        testedTarget.hostId,
+        command.siteId,
+        command.cameraId,
+        command.hostId,
         {
-          commandId: crypto.randomUUID(),
-          receiptId: result.receiptId,
-          expectedRevision: testedTarget.sourceRevision,
+          commandId: command.commandId,
+          receiptId: command.receiptId,
+          expectedRevision: command.expectedRevision,
         },
-        new AbortController().signal,
+        abort.signal,
       );
     },
     retry: false,
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
+      if (applyAbortRef.current === variables.abort) {
+        applyAbortRef.current = null;
+      }
+      if (variables.gen === applyGenRef.current) {
+        applySubmitLockRef.current = false;
+      }
+      if (
+        !mountedRef.current ||
+        variables.abort.signal.aborted ||
+        variables.gen !== applyGenRef.current ||
+        revoked ||
+        hostAccessDenied ||
+        browserUplinkAccessDenied
+      ) {
+        return;
+      }
+      setSourceBusy(false);
+      setPendingApply(null);
+      setApplyFailureKind(null);
       setConfirmApply(false);
       setShowChangeSource(false);
       setPassword('');
@@ -386,12 +469,41 @@ function SourceWorkspace({
           !q.queryKey.includes('camera-browser-uplink-status-progress'),
       });
     },
-    onError: (e) => {
+    onError: (e, variables) => {
+      if (applyAbortRef.current === variables.abort) {
+        applyAbortRef.current = null;
+      }
+      if (variables.gen === applyGenRef.current) {
+        applySubmitLockRef.current = false;
+      }
+      if (
+        !mountedRef.current ||
+        variables.abort.signal.aborted ||
+        variables.gen !== applyGenRef.current ||
+        revoked ||
+        hostAccessDenied ||
+        browserUplinkAccessDenied
+      ) {
+        return;
+      }
+      setSourceBusy(false);
       setConfirmApply(false);
       if (e instanceof SourceSetupError && [401, 403].includes(e.status)) {
+        setPendingApply(null);
+        setApplyFailureKind(null);
         markRevoked();
         setPassword('');
         onUnauthorized();
+        return;
+      }
+      if (isRetryableSourceApplyError(e)) {
+        setApplyFailureKind('transient');
+        return;
+      }
+      setPendingApply(null);
+      setApplyFailureKind('conflict');
+      if (e instanceof SourceSetupError && e.status === 409) {
+        void refreshHosts();
       }
     },
   });
@@ -402,6 +514,17 @@ function SourceWorkspace({
       setSourceBusy(false);
     };
   }, [pending, applying.isPending, setSourceBusy]);
+
+  useEffect(() => {
+    if (resuming.isPending || resuming.isSuccess) {
+      setPendingApply(null);
+      setApplyFailureKind((prev) => (prev === 'transient' ? null : prev));
+      setConfirmApply(false);
+    }
+    if (!resuming.isPending) {
+      resumeSubmitLockRef.current = false;
+    }
+  }, [resuming.isPending, resuming.isSuccess, resuming.status]);
 
   const browserUplinkServerActive = scopedBrowserUplinkStatus?.state === 'ACTIVE';
 
@@ -422,13 +545,16 @@ function SourceWorkspace({
 
   const displayedPassword = resuming.isSuccess || revoked ? '' : password;
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       operation.current.version++;
       operation.current.abort?.abort();
-    },
-    [],
-  );
+      abortInFlightApply();
+      resumeSubmitLockRef.current = false;
+    };
+  }, [abortInFlightApply]);
   useEffect(() => {
     if (!result) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -438,8 +564,9 @@ function SourceWorkspace({
     if (hostAccessDenied) {
       operation.current.version++;
       operation.current.abort?.abort();
+      abortInFlightApply();
     }
-  }, [hostAccessDenied]);
+  }, [abortInFlightApply, hostAccessDenied]);
   useEffect(() => {
     if (
       browserUplinkAccessDenied &&
@@ -451,11 +578,13 @@ function SourceWorkspace({
       uplinkAuthFailureNotifiedRef.current = true;
       operation.current.version++;
       operation.current.abort?.abort();
+      abortInFlightApply();
       markRevoked();
       setPassword('');
       onUnauthorized();
     }
   }, [
+    abortInFlightApply,
     browserUplinkAccessDenied,
     controller.browserUplinkAccessDenied,
     hostAccessDenied,
@@ -475,10 +604,14 @@ function SourceWorkspace({
   const reset = () => {
     operation.current.version++;
     operation.current.abort?.abort();
+    applyGenRef.current += 1;
+    applySubmitLockRef.current = false;
     setPending(false);
     setResult(null);
     setTestedTarget(null);
     setConfirmApply(false);
+    setPendingApply(null);
+    setApplyFailureKind(null);
     setError('');
   };
   const change = (update: () => void) => {
@@ -528,11 +661,14 @@ function SourceWorkspace({
         ? {
             hostId: automatic.hostId,
             sourceRevision: automatic.sourceRevision,
+            observedHostRevision: availableHosts.find((entry) => entry.id === automatic.hostId)
+              ?.capabilities?.sourceRevision,
             applySupported: true,
           }
         : routeHost && {
             hostId: routeHost.id,
             sourceRevision: routeHost.capabilities?.sourceRevision ?? 0,
+            observedHostRevision: routeHost.capabilities?.sourceRevision,
             applySupported: routeHost.capabilities?.applySupported === true,
           };
       if (!target) return;
@@ -573,6 +709,94 @@ function SourceWorkspace({
   }
   const activeResult = result && testedSourceAvailable && !hosts.isError ? result : null;
   const isExpired = Boolean(activeResult && now >= Date.parse(activeResult.expiresAt));
+  const matchesPendingApply = Boolean(
+    pendingApply &&
+    activeResult &&
+    testedTarget &&
+    testedTargetUnchanged &&
+    pendingApply.apiUrl === apiUrl &&
+    pendingApply.siteId === siteId &&
+    pendingApply.cameraId === camera.id &&
+    pendingApply.hostId === testedTarget.hostId &&
+    pendingApply.receiptId === activeResult.receiptId &&
+    pendingApply.expectedRevision === testedTarget.sourceRevision,
+  );
+  const showRetryApplyAction = Boolean(
+    applying.isError &&
+    applyFailureKind === 'transient' &&
+    matchesPendingApply &&
+    !resuming.isPending &&
+    !resuming.isSuccess,
+  );
+  const triggerApply = (retryExisting: boolean) => {
+    if (
+      applySubmitLockRef.current ||
+      resumeSubmitLockRef.current ||
+      blocked ||
+      pending ||
+      isCameraInactive ||
+      hosts.isError ||
+      applying.isSuccess ||
+      resuming.isPending ||
+      (retryExisting && resuming.isSuccess) ||
+      !activeResult ||
+      activeResult.sourceKind !== 'LIVE' ||
+      Date.now() >= Date.parse(activeResult.expiresAt) ||
+      !canApplyTestedSource ||
+      !testedTarget ||
+      !testedTargetUnchanged ||
+      !client.apply
+    ) {
+      return;
+    }
+    let command: PendingApplyCommand;
+    if (retryExisting) {
+      if (!pendingApply || applyFailureKind !== 'transient' || !matchesPendingApply) {
+        return;
+      }
+      command = pendingApply;
+    } else {
+      if (applying.isError) return;
+      command = {
+        apiUrl,
+        siteId,
+        cameraId: camera.id,
+        hostId: testedTarget.hostId,
+        commandId: crypto.randomUUID(),
+        receiptId: activeResult.receiptId,
+        expectedRevision: testedTarget.sourceRevision,
+      };
+      setPendingApply(command);
+      setApplyFailureKind(null);
+    }
+    applyGenRef.current += 1;
+    const gen = applyGenRef.current;
+    applyAbortRef.current?.abort();
+    const abort = new AbortController();
+    applyAbortRef.current = abort;
+    applySubmitLockRef.current = true;
+    setSourceBusy(true);
+    applying.mutate({ command, abort, gen, isRetry: retryExisting });
+  };
+  const handleResumeClick = () => {
+    if (
+      resumeSubmitLockRef.current ||
+      applySubmitLockRef.current ||
+      blocked ||
+      pending ||
+      refreshingCaps ||
+      hosts.isError ||
+      resuming.isPending ||
+      resuming.isSuccess
+    ) {
+      return;
+    }
+    resumeSubmitLockRef.current = true;
+    setPendingApply(null);
+    setApplyFailureKind((prev) => (prev === 'transient' ? null : prev));
+    setConfirmApply(false);
+    triggerResume();
+  };
   const remainingSeconds =
     activeResult && !isExpired
       ? Math.max(1, Math.ceil((Date.parse(activeResult.expiresAt) - now) / 1000))
@@ -1855,7 +2079,7 @@ function SourceWorkspace({
                 disabled={
                   blocked || pending || refreshingCaps || hosts.isError || resuming.isSuccess
                 }
-                onClick={triggerResume}
+                onClick={handleResumeClick}
               >
                 {t(
                   getCameraResumeButtonCopyKey({
@@ -1892,7 +2116,11 @@ function SourceWorkspace({
             role="alert"
             className="rounded-xl border border-rose-200 bg-rose-50/80 p-3 text-sm text-rose-900"
           >
-            {t('cameraSource.applyError')}
+            {t(
+              applyFailureKind === 'conflict'
+                ? 'cameraSource.applyConflictError'
+                : 'cameraSource.applyError',
+            )}
           </p>
         )}
         {activeResult && !applying.isSuccess && (
@@ -1971,7 +2199,23 @@ function SourceWorkspace({
                   >
                     {t('cameraSource.sharedPersistenceNote')}
                   </p>
-                  {confirmApply ? (
+                  {showRetryApplyAction ? (
+                    <button
+                      type="button"
+                      data-testid="camera-source-apply-retry-btn"
+                      className={CAMERA_BUTTON_STYLES.primary}
+                      disabled={
+                        blocked ||
+                        hosts.isError ||
+                        isExpired ||
+                        !canApplyTestedSource ||
+                        !testedTargetUnchanged
+                      }
+                      onClick={() => triggerApply(true)}
+                    >
+                      {t(applying.isPending ? 'cameraSource.applying' : 'cameraSource.retryApply')}
+                    </button>
+                  ) : confirmApply ? (
                     <div
                       role="region"
                       aria-label={t('cameraSource.apply')}
@@ -1985,8 +2229,14 @@ function SourceWorkspace({
                         <button
                           type="button"
                           className={CAMERA_BUTTON_STYLES.primary}
-                          disabled={blocked || hosts.isError || applying.isError || isExpired}
-                          onClick={() => applying.mutate()}
+                          disabled={
+                            blocked ||
+                            hosts.isError ||
+                            applying.isError ||
+                            isExpired ||
+                            !testedTargetUnchanged
+                          }
+                          onClick={() => triggerApply(false)}
                         >
                           {t(
                             applying.isPending
@@ -2008,7 +2258,13 @@ function SourceWorkspace({
                     <button
                       type="button"
                       className={CAMERA_BUTTON_STYLES.primary}
-                      disabled={blocked || hosts.isError || applying.isError || isExpired}
+                      disabled={
+                        blocked ||
+                        hosts.isError ||
+                        applying.isError ||
+                        isExpired ||
+                        !testedTargetUnchanged
+                      }
                       onClick={() => setConfirmApply(true)}
                     >
                       {t(applying.isPending ? 'cameraSource.applying' : 'cameraSource.apply')}

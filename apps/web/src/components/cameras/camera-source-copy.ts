@@ -54,6 +54,7 @@ const en = {
   'cameraSource.statusNotConnected': 'Source not checked',
   'cameraSource.statusChecking': 'Checking…',
   'cameraSource.apply': 'Save and activate source',
+  'cameraSource.retryApply': 'Retry source activation',
   'cameraSource.applying': 'Stopping previous source and activating…',
   'cameraSource.sharedPersistenceNote':
     'Uses the same saved physical source on all devices. Replacing it needs confirmation.',
@@ -70,6 +71,8 @@ const en = {
   'cameraSource.nextConfigureRegions': 'Configure monitoring areas',
   'cameraSource.applyError':
     'Activation was not confirmed. Check the current camera connection status before retrying; the previous source may have stopped.',
+  'cameraSource.applyConflictError':
+    'Could not activate this source because the camera source or state changed. Test the connection again before activating.',
   'cameraSource.intro':
     'Choose a video input and test the connection for this camera. Saving a camera name does not connect its video.',
   'cameraSource.host': 'Camera processing computer',
@@ -351,6 +354,7 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.statusNotConnected': 'Chưa kiểm tra nguồn',
   'cameraSource.statusChecking': 'Đang kiểm tra',
   'cameraSource.apply': 'Lưu và kích hoạt nguồn',
+  'cameraSource.retryApply': 'Thử kích hoạt lại nguồn',
   'cameraSource.applying': 'Đang dừng nguồn cũ và kích hoạt…',
   'cameraSource.sharedPersistenceNote':
     'Camera giữ một nguồn chung trên mọi máy. Đổi nguồn cần xác nhận và kiểm tra lại vùng giám sát.',
@@ -367,6 +371,8 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.nextConfigureRegions': 'Cấu hình vùng giám sát',
   'cameraSource.applyError':
     'Chưa xác nhận được kích hoạt. Kiểm tra trạng thái kết nối camera trước khi thử lại; nguồn cũ có thể đã dừng.',
+  'cameraSource.applyConflictError':
+    'Không thể kích hoạt nguồn này vì nguồn hoặc trạng thái camera đã thay đổi. Hãy kiểm tra kết nối lại trước khi kích hoạt.',
   'cameraSource.intro':
     'Chọn nguồn hình và kiểm tra kết nối cho camera này. Lưu tên camera chưa đồng nghĩa camera đã có hình.',
   'cameraSource.host': 'Máy xử lý camera',
