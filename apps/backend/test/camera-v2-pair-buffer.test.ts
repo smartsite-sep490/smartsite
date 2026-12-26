@@ -1330,3 +1330,52 @@ test('v2 does not let a newer preview bypass startup falling-behind or aborted-d
   ]);
   assert.equal(aborted.take(now + capOf(4) + 541), undefined);
 });
+
+test('v2 keeps the first JPEG of a compressed pair after an established capture pause', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  // Observed capture spacing around frame 2977. A single slow send costs
+  // more than the gap between the queued JPEGs, but both are still fresh.
+  const capture = [0, 60, 123, 183, 288, 399, 408];
+  const frame = (n: number) => ({ ...raw(capture[n]!), sequenceNumber: String(n) });
+  const analysis = (n: number) => ({ ...tracked(capture[n]!), sequenceNumber: String(n) });
+  for (let n = 1; n <= 3; n++) {
+    buffer.offer(frame(n), now + 610);
+    assert.deepEqual(buffer.take(now + 610), [frame(n)]);
+  }
+  buffer.offer(analysis(3), now + 625);
+  assert.deepEqual(buffer.take(now + 625), [analysis(3)]);
+  for (let n = 4; n <= 6; n++) buffer.offer(frame(n), now + 710);
+  assert.deepEqual(buffer.take(now + 710), [frame(4)]);
+  assert.deepEqual(buffer.take(now + 870), [frame(5)]);
+  assert.deepEqual(buffer.take(now + 895), [frame(6)]);
+  buffer.offer(analysis(5), now + 959);
+  assert.deepEqual(buffer.take(now + 959), [analysis(5)]);
+  assert.equal(buffer.take(now + 960), undefined);
+});
+
+test('v2 compressed pair recovery rejects equal timestamps, slow viewers and stale heads', () => {
+  for (const [age, sendDelay, exact, tailCapture] of [
+    [422, 160, true, 408],
+    [400, 190, false, 408],
+    [470, 160, false, 408],
+    [422, 160, false, 399],
+  ] as const) {
+    const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+    for (let n = 1; n <= 3; n++) {
+      buffer.offer(raw(n), now + 10);
+      buffer.take(now + 10);
+    }
+    buffer.offer(tracked(3), now + 20);
+    buffer.take(now + 20);
+    const first = { ...raw(288), sequenceNumber: '4' };
+    const head = { ...raw(399), sequenceNumber: '5' };
+    const tail = { ...raw(tailCapture), sequenceNumber: '6' };
+    const analysis = { ...tracked(tailCapture), sequenceNumber: '6' };
+    const start = now + 288 + age;
+    for (const frame of [first, head, tail]) buffer.offer(frame, start);
+    assert.deepEqual(buffer.take(start), [first]);
+    if (exact) buffer.offer(analysis, start + sendDelay);
+    assert.deepEqual(buffer.take(start + sendDelay), exact ? [tail, analysis] : [tail]);
+    assert.equal(buffer.take(start + sendDelay + 1), undefined);
+  }
+});
