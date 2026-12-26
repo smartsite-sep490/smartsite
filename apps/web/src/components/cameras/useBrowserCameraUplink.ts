@@ -176,7 +176,7 @@ export function useBrowserCameraUplink({
   const mountedRef = useRef(true);
   const scopeResetNeededRef = useRef(false);
   const tokenRef = useRef(token);
-  const lastNonEmptyTokenRef = useRef(token);
+  const lastAuthorizedTokenRef = useRef(token);
   const onRevokedRef = useRef(onRevoked);
   const refreshAccessTokenRef = useRef(refreshAccessToken);
   const pendingTokenRefreshRef = useRef<{
@@ -202,12 +202,12 @@ export function useBrowserCameraUplink({
       pendingTokenRefreshRef.current = null;
     }
     tokenRef.current = token;
-    if (token.trim()) {
-      lastNonEmptyTokenRef.current = token;
+    if (canWrite && token.trim()) {
+      lastAuthorizedTokenRef.current = token;
     }
     onRevokedRef.current = onRevoked;
     refreshAccessTokenRef.current = refreshAccessToken;
-  }, [onRevoked, refreshAccessToken, token]);
+  }, [canWrite, onRevoked, refreshAccessToken, token]);
 
   const scopeKey = `${apiUrl}\u0000${siteId}\u0000${cameraId}`;
   const scopeKeyRef = useRef(scopeKey);
@@ -423,7 +423,7 @@ export function useBrowserCameraUplink({
             return { outcome: 'revoke' };
           }
           tokenRef.current = nextToken;
-          lastNonEmptyTokenRef.current = nextToken;
+          lastAuthorizedTokenRef.current = nextToken;
           return { outcome: 'refreshed', token: nextToken };
         } catch (refreshErr) {
           if (
@@ -467,8 +467,7 @@ export function useBrowserCameraUplink({
       keepalive: boolean,
       ownerToken?: string,
     ) => {
-      const stopToken =
-        ownerToken ?? (tokenRef.current.trim() ? tokenRef.current : lastNonEmptyTokenRef.current);
+      const stopToken = ownerToken ?? lastAuthorizedTokenRef.current;
       const stopPromise = (async () => {
         try {
           await client.stop(
@@ -2147,9 +2146,7 @@ export function useBrowserCameraUplink({
         scopeResetNeededRef.current = true;
       }
       if (activeLease) {
-        const cleanupToken = tokenRef.current.trim()
-          ? tokenRef.current
-          : lastNonEmptyTokenRef.current;
+        const cleanupToken = lastAuthorizedTokenRef.current;
         void client
           .stop(
             apiUrl,
