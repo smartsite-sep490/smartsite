@@ -215,8 +215,7 @@ it('clears old counts and stops polling when access is revoked', async () => {
   expect(list).toHaveBeenCalledTimes(requests);
 });
 
-it('opens an exact Bell target directly and sends its Site and frame filters', async () => {
-  vi.useFakeTimers();
+async function openBellFrame() {
   const frameKey = 'event:target-frame';
   list.mockResolvedValue({
     total: 1,
@@ -261,6 +260,53 @@ it('opens an exact Bell target directly and sends its Site and frame filters', a
   await mount(
     '/incidents?' + new URLSearchParams({ tab: 'ppe-frames', siteId: 'site-1', frameKey }),
   );
+  return frameKey;
+}
+
+it.each([
+  new ApiError('http', 'Server error', 500),
+  new ApiError('timeout', 'Timeout'),
+  new ApiError('network', 'Disconnected'),
+])('keeps the expanded case on a transient %s poll and clears it on a 403', async (error) => {
+  vi.useFakeTimers();
+  await openBellFrame();
+  const link = screen.getByRole('link', { name: 'Mở hồ sơ người 1' });
+  list.mockRejectedValueOnce(error);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_010);
+  });
+  expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Mở hồ sơ người 1' })).toBe(link);
+  list.mockRejectedValueOnce(new ApiError('http', 'Forbidden', 403));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(screen.queryByRole('link', { name: 'Mở hồ sơ người 1' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+});
+
+it('coalesces rapid retries after a failed background poll', async () => {
+  vi.useFakeTimers();
+  await openBellFrame();
+  list.mockRejectedValueOnce(new ApiError('http', 'Timeout', 500));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_010);
+  });
+  const retry = screen.getByRole('button', { name: 'Thử lại' });
+  const before = list.mock.calls.length;
+  await act(async () => {
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(list).toHaveBeenCalledTimes(before + 1);
+  expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+});
+
+it('opens an exact Bell target directly and sends its Site and frame filters', async () => {
+  vi.useFakeTimers();
+  const frameKey = await openBellFrame();
   expect(list.mock.calls[0]![1]).toMatchObject({ siteId: 'site-1', frameKey });
   expect(screen.getByRole('link', { name: 'Mở hồ sơ người 1' })).toBeTruthy();
   expect(

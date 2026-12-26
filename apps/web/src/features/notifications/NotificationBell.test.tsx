@@ -1025,3 +1025,266 @@ it('shows processing status independently from the unread badge', async () => {
   expect(await screen.findByText('Resolved')).toBeTruthy();
   expect(screen.getByText(/Your missing attendance/)).toBeTruthy();
 });
+
+describe('Safety bell PPE frames transient failure retry and access-denial guards', () => {
+  const siteId = '11111111-1111-4111-8111-111111111111';
+  const sampleFrame = {
+    siteId,
+    frameKey: 'tracked:' + 'a'.repeat(64) + ':frame-1',
+    cameraId: '44444444-4444-4444-8444-444444444444',
+    siteName: 'Site A',
+    cameraName: 'Camera A',
+    capturedAt: '2030-01-01T00:00:00Z',
+    unread: true,
+    findingCount: 1,
+    cases: [
+      {
+        recipientId: '66666666-6666-4666-8666-666666666666',
+        episodeId: '77777777-7777-4777-8777-777777777777',
+        findingCount: 1,
+        unread: true,
+        contentRevision: 1,
+        source: null,
+        zoneEntries: [],
+      },
+    ],
+  };
+
+  it('shows bell error indicator and accessible manual Retry on transient failure (EN/VI), prevents duplicate clicks while fetching, and recovers', async () => {
+    type InboxPage = Awaited<ReturnType<SmartSiteManagementClient['listSafetyFrameInbox']>>;
+    vi.mocked(SmartSiteManagementClient.prototype.listNotifications).mockResolvedValue({
+      items: [],
+      total: 0,
+      unreadCount: 0,
+    });
+    const preview = vi
+      .spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox')
+      .mockRejectedValue(new ApiError('http', 'Synthetic 503 outage', 503));
+
+    mount('officer-1', vi.fn(), [siteId]);
+
+    expect(await screen.findByTestId('notification-bell-unavailable-dot')).toBeTruthy();
+    const trigger = screen.getByRole('button', { name: 'Notifications' });
+    expect(screen.queryByRole('button', { name: /0 unread/i })).toBeNull();
+
+    fireEvent.click(trigger);
+
+    const errorAlert = await screen.findByTestId('notification-bell-ppe-error');
+    expect(errorAlert.getAttribute('role')).toBe('alert');
+    expect(errorAlert.textContent).toContain('Could not load notifications.');
+    expect(errorAlert.textContent).not.toContain('Synthetic 503 outage');
+
+    const retryButton = screen.getByTestId('notification-bell-ppe-retry') as HTMLButtonElement;
+    await waitFor(() => expect(retryButton.disabled).toBe(false));
+    expect(screen.getByRole('button', { name: 'Retry' })).toBe(retryButton);
+
+    await act(async () => {
+      await i18n.changeLanguage('vi');
+    });
+    expect(screen.getByTestId('notification-bell-ppe-error').textContent).toContain(
+      'Không tải được thông báo.',
+    );
+    expect(screen.getByRole('button', { name: 'Thử lại' })).toBe(retryButton);
+
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+
+    let resolveRetry!: (value: InboxPage) => void;
+    const retryPromise = new Promise<InboxPage>((resolve) => {
+      resolveRetry = resolve;
+    });
+    const callsBeforeManualRetry = preview.mock.calls.length;
+    preview.mockImplementationOnce(() => retryPromise);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(retryButton.disabled).toBe(true));
+    expect(retryButton.getAttribute('aria-busy')).toBe('true');
+
+    fireEvent.click(retryButton);
+    expect(preview).toHaveBeenCalledTimes(callsBeforeManualRetry + 1);
+
+    await act(async () => {
+      resolveRetry({ total: 1, unreadCount: 1, items: [sampleFrame] });
+      await retryPromise;
+    });
+
+    expect(await screen.findByTestId('notification-bell-ppe-frame')).toBeTruthy();
+    expect(screen.queryByTestId('notification-bell-ppe-error')).toBeNull();
+    expect(screen.queryByTestId('notification-bell-unavailable-dot')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Notifications, 1 unread' })).toBeTruthy();
+  });
+
+  it('retries a transiently failed PPE preview when reopening the Safety bell', async () => {
+    vi.mocked(SmartSiteManagementClient.prototype.listNotifications).mockResolvedValue({
+      items: [],
+      total: 0,
+      unreadCount: 0,
+    });
+    const preview = vi
+      .spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox')
+      .mockRejectedValue(new ApiError('network', 'Temporary failure'));
+
+    mount('officer-1', vi.fn(), [siteId]);
+
+    expect(await screen.findByTestId('notification-bell-unavailable-dot')).toBeTruthy();
+    const trigger = screen.getByRole('button', { name: 'Notifications' });
+    fireEvent.click(trigger);
+
+    await screen.findByTestId('notification-bell-ppe-error');
+    const retryButton = screen.getByTestId('notification-bell-ppe-retry') as HTMLButtonElement;
+    await waitFor(() => expect(retryButton.disabled).toBe(false));
+
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    preview.mockResolvedValue({ total: 1, unreadCount: 1, items: [sampleFrame] });
+    fireEvent.click(trigger);
+
+    expect(await screen.findByTestId('notification-bell-ppe-frame')).toBeTruthy();
+    expect(screen.queryByTestId('notification-bell-ppe-error')).toBeNull();
+    expect(screen.queryByTestId('notification-bell-unavailable-dot')).toBeNull();
+  });
+
+  it.each([401, 403, 404] as const)(
+    'never shows manual Retry or retries on reopen, focus/reconnect, or polling after HTTP %s',
+    async (status) => {
+      vi.useFakeTimers();
+      vi.mocked(SmartSiteManagementClient.prototype.listNotifications).mockResolvedValue({
+        items: [],
+        total: 0,
+        unreadCount: 0,
+      });
+      const preview = vi
+        .spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox')
+        .mockRejectedValue(new ApiError('http', 'Denied', status));
+      const tick = async (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+
+      mount('officer-1', vi.fn(), [siteId]);
+      await tick(50);
+
+      expect(preview).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('notification-bell-unavailable-dot')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /0 unread/i })).toBeNull();
+
+      const trigger = screen.getByRole('button', { name: 'Notifications' });
+      fireEvent.click(trigger);
+      await tick(50);
+
+      const errorAlert = screen.getByTestId('notification-bell-ppe-error');
+      expect(errorAlert.textContent).toContain('Access denied or inbox unavailable.');
+      expect(screen.queryByTestId('notification-bell-ppe-retry')).toBeNull();
+      expect(screen.queryByRole('button', { name: /retry/i })).toBeNull();
+      expect(preview).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await i18n.changeLanguage('vi');
+      });
+      expect(screen.getByTestId('notification-bell-ppe-error').textContent).toContain(
+        'Không có quyền truy cập hoặc hộp thư cảnh báo hiện không khả dụng.',
+      );
+      expect(screen.queryByRole('button', { name: /thử lại/i })).toBeNull();
+
+      // Close and reopen, toggle focus/online across separate renders, and advance polling timers: zero retries.
+      const viTrigger = screen.getByRole('button', { name: 'Thông báo' });
+      fireEvent.click(viTrigger);
+      await tick(50);
+      fireEvent.click(viTrigger);
+      await tick(50);
+      act(() => focusManager.setFocused(false));
+      await tick(50);
+      act(() => focusManager.setFocused(true));
+      await tick(50);
+      act(() => onlineManager.setOnline(false));
+      await tick(50);
+      act(() => onlineManager.setOnline(true));
+      await tick(30_050);
+
+      expect(preview).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('notification-bell-ppe-retry')).toBeNull();
+    },
+  );
+
+  it('hides prior confirmed worker names and blocks reopen retries when access is revoked with 403', async () => {
+    vi.useFakeTimers();
+    const source = {
+      alertId: '22222222-2222-4222-8222-222222222222',
+      eventId: '33333333-3333-4333-8333-333333333333',
+      evidenceIndex: 0,
+      personObservationIndex: 0,
+    };
+    const confirmedPage = {
+      total: 1,
+      unreadCount: 1,
+      items: [
+        {
+          ...sampleFrame,
+          cases: [
+            {
+              ...sampleFrame.cases[0]!,
+              source: { ...source, sha256: 'a'.repeat(64) },
+              confirmedIdentity: {
+                source,
+                verificationMethod: 'MANUAL' as const,
+                worker: {
+                  siteId,
+                  id: '55555555-5555-4555-8555-555555555555',
+                  displayName: 'Synthetic An',
+                  externalId: 'W01',
+                  isActive: true,
+                },
+              },
+            },
+          ],
+        },
+      ],
+    };
+    vi.mocked(SmartSiteManagementClient.prototype.listNotifications).mockResolvedValue({
+      items: [],
+      total: 0,
+      unreadCount: 0,
+    });
+    const preview = vi
+      .spyOn(SmartSiteManagementClient.prototype, 'listSafetyFrameInbox')
+      .mockResolvedValueOnce(confirmedPage)
+      .mockResolvedValueOnce(confirmedPage)
+      .mockRejectedValue(new ApiError('http', 'Forbidden', 403));
+    const tick = async (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+
+    mount('officer-1', vi.fn(), [siteId]);
+    await tick(50);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications, 1 unread' }));
+    await tick(50);
+    expect(screen.getByText(/Synthetic An/)).toBeTruthy();
+    expect(preview).toHaveBeenCalledTimes(2);
+
+    await tick(15_050);
+
+    expect(preview).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText(/Synthetic An/)).toBeNull();
+    expect(screen.queryByTestId('notification-bell-ppe-frame')).toBeNull();
+    expect(screen.getByTestId('notification-bell-ppe-error').textContent).toContain(
+      'Access denied or inbox unavailable.',
+    );
+    expect(screen.queryByTestId('notification-bell-ppe-retry')).toBeNull();
+    expect(screen.getByTestId('notification-bell-unavailable-dot')).toBeTruthy();
+
+    // Closing and reopening with stale confirmedIdentity in query cache must NOT retry.
+    const trigger = screen.getByRole('button', { name: 'Notifications' });
+    fireEvent.click(trigger);
+    await tick(50);
+    fireEvent.click(trigger);
+    await tick(30_050);
+
+    expect(preview).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText(/Synthetic An/)).toBeNull();
+    expect(screen.queryByTestId('notification-bell-ppe-retry')).toBeNull();
+  });
+});
