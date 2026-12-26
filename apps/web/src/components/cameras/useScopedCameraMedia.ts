@@ -863,9 +863,16 @@ export function useScopedCameraMedia({
       currentTime: number,
       arrival?: bigint,
     ): MatchedCameraPresentation | undefined => {
+      const latestRawAgeMs = currentTime - (retainedRawFrames.at(-1)?.capturedMs ?? currentTime);
+      const suppressPreliminary =
+        livePlayback &&
+        (currentTime < Math.max(bufferRawUntil, preferTrackedUntil, transitBufferUntil) ||
+          (currentTime < personBufferUntil &&
+            currentTime < bufferRawUntil + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS &&
+            latestRawAgeMs > MAX_EXACT_LIVE_BUFFER_MS));
       const exactMatch = findNewestExactMatchedPresentation(
         retainedRawFrames,
-        livePlayback && currentTime < Math.max(bufferRawUntil, preferTrackedUntil)
+        suppressPreliminary
           ? retainedOverlayCandidates.filter((o) => o.overlayStage === 'TRACKED_ANALYSIS')
           : retainedOverlayCandidates,
         {
@@ -962,6 +969,7 @@ export function useScopedCameraMedia({
 
         return undefined;
       }
+      const wasFirstMatch = matchedSessionId === null;
       recoverySequenceFloor = null;
       cancelRelease();
       rejoinUntil = nextRejoinAt = 0;
@@ -983,8 +991,21 @@ export function useScopedCameraMedia({
         currentTime - exactMatch.capturedMs > MAX_EXACT_LIVE_BUFFER_MS
       ) {
         personBufferUntil = currentTime + MAX_MATCHED_PRESENTATION_AGE_MS;
-        bufferRawUntil = currentTime + MAX_TRACKED_PERSON_BUFFER_MS;
+        bufferRawUntil = personBufferUntil;
         transitBufferUntil = personBufferUntil;
+        playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
+      } else if (
+        livePlayback &&
+        !trackedLive &&
+        wasFirstMatch &&
+        currentTime >= transitBufferUntil &&
+        currentTime - exactMatch.capturedMs > MAX_EXACT_LIVE_BUFFER_MS
+      ) {
+        // An opening preliminary preview on a high-transit stream indicates
+        // active AI before the first tracked packet finishes; buffer follow-up
+        // raw frames within their capture TTL without delaying the initial image.
+        transitBufferUntil = currentTime + MAX_MATCHED_PRESENTATION_AGE_MS;
+        bufferRawUntil = transitBufferUntil;
         playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
       }
       lastMatched = {
@@ -1282,13 +1303,25 @@ export function useScopedCameraMedia({
             ageMs + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS * 2 < MAX_MATCHED_PRESENTATION_AGE_MS
               ? Math.min(decodeInterval, 1000 / 15)
               : decodeInterval;
+          const transitReserve = currentTime < Math.max(personBufferUntil, transitBufferUntil);
           const oldestBufferedCapture =
             currentTime -
             MAX_MATCHED_PRESENTATION_AGE_MS +
-            (currentTime < personBufferUntil
+            (transitReserve
               ? Math.min(
                   DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
                   Math.max(1000 / 25, reserveMs) + 1000 / 60,
+                )
+              : DEFAULT_MAX_MOVING_OVERLAY_LAG_MS);
+          // Hand back an active matched pair one 15 fps source interval before
+          // its TTL timer would expose the newest decoded frame across a gap.
+          const handbackBufferedCapture =
+            currentTime -
+            MAX_MATCHED_PRESENTATION_AGE_MS +
+            (transitReserve
+              ? Math.min(
+                  DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
+                  Math.max(1000 / 15, reserveMs) + 1000 / 60,
                 )
               : DEFAULT_MAX_MOVING_OVERLAY_LAG_MS);
           const resumeRaw =
@@ -1297,7 +1330,7 @@ export function useScopedCameraMedia({
               lastMatched &&
               lag >= 0 &&
               lag <= lastMatched.livePairBudgetMs &&
-              (!inTransitWindow || lastMatched.capturedMs > oldestBufferedCapture)
+              (!inTransitWindow || lastMatched.capturedMs > handbackBufferedCapture)
             );
           // During a brief detector gap keep moving through retained pixels, leaving
           // headroom for the next exact analysis. The watermark can never go back.
@@ -1360,7 +1393,8 @@ export function useScopedCameraMedia({
                   (entry) =>
                     entry.sequence >= floor &&
                     entry.capturedMs >= capturedTime - delayMs &&
-                    entry.capturedMs > oldestBufferedCapture,
+                    entry.capturedMs >
+                      (lastMatched ? handbackBufferedCapture : oldestBufferedCapture),
                 )
               : undefined;
           const visibleFrame = delayed?.frame ?? frameToProcess;
