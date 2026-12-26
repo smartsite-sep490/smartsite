@@ -1721,6 +1721,58 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     },
   );
 
+  it('returns to raw playback after analysis stops, even when transit stays high', async () => {
+    await assertStartupPairs(
+      200,
+      [
+        [0, 1, 0],
+        [1, 1, 'person'],
+        [1350, 2, 700],
+        [1550, 3, 900],
+      ],
+      [1],
+      3,
+    );
+  });
+
+  it.each([
+    300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800, 850, 900, 950, 1000, 1050, 1100, 1150,
+    1200,
+  ])(
+    'keeps a fresh second tracked JPEG after a slow preview jump (%i ms transit)',
+    async (transit) => {
+      await assertStartupPairs(
+        transit,
+        [
+          [0, 1, 0],
+          [6, 1, 'person'],
+          [369, 7, 360],
+          [372, 7, 'preview'],
+          [558, 9, 487],
+          [700, 10, 607],
+          [820, 11, 659],
+          [906, 12, 717],
+          [982, 13, 780],
+          [1054, 14, 842],
+          [1110, 15, 906],
+          [1164, 16, 962],
+          [1170, 13, 'preview'],
+          [1232, 17, 1025],
+          [1313, 18, 1083],
+          [1322, 10, 'person'],
+          [1373, 19, 1197],
+          [1412, 20, 1260],
+          [1437, 21, 1347],
+          [1465, 22, 1385],
+          [1491, 23, 1438],
+          [1518, 24, 1495],
+          [3000, 34, 3000],
+        ],
+        [1, 10],
+      );
+    },
+  );
+
   it.each([1200, 1350, 1450, 1500, 1550, 1600, 1650, 1700])(
     'keeps the second person packet during stream startup (%i ms transit)',
     async (transit) => {

@@ -1255,19 +1255,32 @@ export function useScopedCameraMedia({
           const lag = lastMatched
             ? Date.parse(frameToProcess.capturedAt) - lastMatched.capturedMs
             : Infinity;
-          const inTransitWindow = currentTime < transitBufferUntil;
+          // A fresh opening pair can be followed by slower raw frames. Bridge
+          // that transition only within the existing person deadline.
+          const slowPersonBurst =
+            currentTime < personBufferUntil &&
+            currentTime < bufferRawUntil + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS &&
+            ageMs > MAX_EXACT_LIVE_BUFFER_MS;
+          const inTransitWindow = currentTime < transitBufferUntil || slowPersonBurst;
           // Hand back to buffered video before the expiring pair would jump straight to the newest decoded image.
           // Reserve one decode interval and a 60 Hz paint tick before expiry.
           // Bursty delivery must still leave at least one 25 fps frame to paint.
           const decodeInterval = currentTime - lastDecodeAt;
           lastDecodeAt = currentTime;
+          // With room for a full jitter interval, reserve one source frame
+          // rather than extrapolating a single network stall as decode time.
+          const reserveMs =
+            slowPersonBurst &&
+            ageMs + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS * 2 < MAX_MATCHED_PRESENTATION_AGE_MS
+              ? Math.min(decodeInterval, 1000 / 15)
+              : decodeInterval;
           const oldestBufferedCapture =
             currentTime -
             MAX_MATCHED_PRESENTATION_AGE_MS +
             (currentTime < personBufferUntil
               ? Math.min(
                   DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
-                  Math.max(1000 / 25, decodeInterval) + 1000 / 60,
+                  Math.max(1000 / 25, reserveMs) + 1000 / 60,
                 )
               : DEFAULT_MAX_MOVING_OVERLAY_LAG_MS);
           const resumeRaw =
