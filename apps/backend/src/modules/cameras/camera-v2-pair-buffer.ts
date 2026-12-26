@@ -177,7 +177,10 @@ export class CameraV2PairBuffer {
     const trackedRecovery =
       recentTracked &&
       !this.sentLeadingFrame &&
-      this.delivered.size >= 3 &&
+      // A startup preview jump can leave only two delivered JPEGs. The first
+      // exact tracked pair already establishes a usable recovery anchor.
+      (this.delivered.size >= 3 ||
+        (this.delivered.size === 2 && this.delivered.has(trackedFrontier.sequence))) &&
       this.raw.size <= MAX_RECOVERABLE_BURST &&
       tailImproving;
     const establishedTrackedSlip =
