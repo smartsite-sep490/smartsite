@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "5757d3ab581134c6e21209b54cb83b939c25ed9c",
+  "releaseCommit": "0ca2aef64ae70380fdf42935994132d185a37774",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -655,7 +655,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
-      "sha256": "09b001649e9a49f28b82c9f0fb9f61f7bd6b1f18bbf7b5ec5ff042761139d991"
+      "sha256": "fd25c08d5a7e31ab9249d161d10efcf1bc6d1a3e254ed1973d40269fa8eaae6e"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-worker-generations.ts",
@@ -2429,7 +2429,7 @@
     },
     {
       "path": "modules/cameras/camera-v2-pair-buffer.js",
-      "sha256": "4656e20cb82d4666b46f61ee92d1928cad7f60a3cc0d45a1ec8d3291f9a71621"
+      "sha256": "b7451f3ca500577b5e375847a63b9a697edbe842cb904ad99f380430b8e6fc24"
     },
     {
       "path": "modules/cameras/camera-worker-generations.js",
