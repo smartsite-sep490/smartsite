@@ -1280,3 +1280,53 @@ test('v2 keeps a short JPEG lead for later tracking instead of jumping to the la
   b.offer(result, now + 1610);
   assert.deepEqual(b.take(now + 1610), [frame(3), result]);
 });
+
+test('v2 does not let a newer preview bypass startup falling-behind or aborted-drain live catch-up', () => {
+  const frameAt = (seq: number, capOffsetMs: number) => ({
+    ...raw(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number) => ({
+    ...tracked(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const previewAt = (seq: number, capOffsetMs: number) => ({
+    ...preview(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const capOf = (seq: number) => 1000 + (seq - 1) * 67;
+
+  // Probe A: Startup backlog whose newest JPEG is falling behind must still jump live
+  // even when preview(7) arrives with the burst.
+  const startup = new bufferApi.CameraV2PairBuffer('cam-1');
+  startup.offer(raw(1), now + 10);
+  startup.offer(tracked(1), now + 10);
+  assert.deepEqual(startup.take(now + 10), [raw(1), tracked(1)]);
+  startup.offer(raw(2), now + 15);
+  assert.deepEqual(startup.take(now + 15), [raw(2)]);
+  for (let n = 3; n <= 7; n += 1) startup.offer(raw(n), now + 480);
+  startup.offer(preview(7), now + 480);
+  assert.deepEqual(startup.take(now + 480), [raw(7), preview(7)]);
+  assert.equal(startup.take(now + 481), undefined);
+
+  // Probe B: After two stalls abort drain (drainAgeMs === -Infinity), preview(9) must not
+  // keep draining raw(6..8) while head raw(6) is still under 500ms.
+  const aborted = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let s = 1; s <= 3; s += 1) {
+    aborted.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    aborted.take(now + capOf(s) + 5);
+  }
+  aborted.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+  aborted.take(now + capOf(3) + 16);
+  for (let s = 4; s <= 7; s += 1) aborted.offer(frameAt(s, capOf(s)), now + capOf(4) + 300);
+  assert.deepEqual(aborted.take(now + capOf(4) + 300), [frameAt(4, capOf(4))]); // drainAgeMs=300
+  aborted.offer(frameAt(8, capOf(8)), now + capOf(4) + 420);
+  assert.deepEqual(aborted.take(now + capOf(4) + 420), [frameAt(5, capOf(5))]); // consumes drainSlipped
+  aborted.offer(frameAt(9, capOf(9)), now + capOf(4) + 540);
+  aborted.offer(previewAt(9, capOf(9)), now + capOf(4) + 540);
+  assert.deepEqual(aborted.take(now + capOf(4) + 540), [
+    frameAt(9, capOf(9)),
+    previewAt(9, capOf(9)),
+  ]);
+  assert.equal(aborted.take(now + capOf(4) + 541), undefined);
+});

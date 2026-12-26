@@ -295,23 +295,25 @@ export class CameraV2PairBuffer {
         seq <= (this.frontiers.get('TRACKED_ANALYSIS')?.sequence ?? -1n)
       )
         continue;
-      // Keep the preview eligible without skipping a JPEG that could still
-      // receive tracked metadata. Only lead a short contiguous queue for
-      // half a drain window, or finish its last JPEG before an older preview.
-      if (
-        stage === 'PRELIMINARY_OBJECT_PREVIEW' &&
-        recentTracked &&
-        head &&
-        contiguous &&
-        ((this.raw.size === 1 && seq < this.deliveredSequence && this.delivered.has(seq)) ||
-          (this.raw.size <= MAX_TAIL_RESCUE_FRAMES &&
-            seq > this.deliveredSequence + 1n &&
-            this.raw.has(seq) &&
-            now - Date.parse(head.capturedAt) < MAX_DRAIN_AGE_MS / 2))
-      ) {
-        this.latest.set(stage, metadata);
-        this.markDelivered(this.deliveredSequence + 1n, head.capturedAt, now);
-        return [head];
+      // Preserve the last JPEG of a recovered burst ahead of an old preview.
+      // For newer previews, only lead while tracked evidence is recent and
+      // no recovery slip was spent. A slowing startup must jump back to live.
+      if (stage === 'PRELIMINARY_OBJECT_PREVIEW' && recentTracked && head && contiguous) {
+        const finishTail =
+          this.raw.size === 1 && seq < this.deliveredSequence && this.delivered.has(seq);
+        const protectNext =
+          !this.drainSlipped &&
+          (!startupPair || tailAgeChange <= 0) &&
+          now - Number(trackedFrontier.captured / 1000n) < MAX_DRAIN_AGE_MS - MAX_BURST_AGE_MS &&
+          this.raw.size <= MAX_TAIL_RESCUE_FRAMES &&
+          seq > this.deliveredSequence + 1n &&
+          this.raw.has(seq) &&
+          now - Date.parse(head.capturedAt) < MAX_DRAIN_AGE_MS / 2;
+        if (finishTail || protectNext) {
+          this.latest.set(stage, metadata);
+          this.markDelivered(this.deliveredSequence + 1n, head.capturedAt, now);
+          return [head];
+        }
       }
       const frame = this.raw.get(seq);
       if (frame && seq > this.deliveredSequence) {
