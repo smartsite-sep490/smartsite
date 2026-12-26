@@ -1160,3 +1160,123 @@ test('v2 does not drain the startup backlog when even the newest JPEG is falling
   assert.deepEqual(q.take(now + 480), [raw(7)]);
   assert.equal(q.take(now + 481), undefined);
 });
+
+test('v2 does not let delayed preview preempt recoverable JPEGs under overload bounds', () => {
+  const frameAt = (seq: number, capOffsetMs: number) => ({
+    ...raw(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number) => ({
+    ...tracked(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const previewAt = (seq: number, capOffsetMs: number) => ({
+    ...preview(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const capOf = (seq: number) => 1000 + (seq - 1) * 67;
+
+  // CASE 1: High-age cliff near MAX_DRAIN_AGE_MS (1000ms).
+  // preview(4) (age 1017ms) must not push head raw(5) (age 950ms) over 1000ms and drop 5..7.
+  const cliff = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let s = 1; s <= 3; s += 1) {
+    cliff.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    cliff.take(now + capOf(s) + 5);
+  }
+  cliff.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+  cliff.take(now + capOf(3) + 16);
+  for (let s = 4; s <= 7; s += 1) cliff.offer(frameAt(s, capOf(s)), now + 2061);
+  assert.deepEqual(cliff.take(now + 2061), [frameAt(4, capOf(4))]); // age 860
+  cliff.offer(previewAt(4, capOf(4)), now + 2210);
+  cliff.offer(frameAt(8, capOf(8)), now + 2218);
+  assert.deepEqual(
+    [
+      cliff.take(now + 2218), // head raw(5) age 950, tail raw(8) age 749 < 860
+      cliff.take(now + 2275), // +57ms
+      cliff.take(now + 2332),
+      cliff.take(now + 2389),
+    ],
+    [
+      [frameAt(5, capOf(5))],
+      [frameAt(6, capOf(6))],
+      [frameAt(7, capOf(7))],
+      [frameAt(8, capOf(8))],
+    ],
+  );
+
+  // CASE 2: Ancient/distant preview(4) (age 1899ms, 22 frames behind deliveredSequence 26)
+  // must not preempt fresh raw(27) (age 358ms).
+  const ancient = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let s = 1; s <= 25; s += 1) {
+    ancient.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    ancient.take(now + capOf(s) + 5);
+    if (s === 3) {
+      ancient.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+      ancient.take(now + capOf(3) + 16);
+    }
+  }
+  for (let s = 26; s <= 29; s += 1) ancient.offer(frameAt(s, capOf(s)), now + 3020);
+  assert.deepEqual(ancient.take(now + 3020), [frameAt(26, capOf(26))]); // age 345
+  ancient.offer(previewAt(4, capOf(4)), now + 3095);
+  assert.deepEqual(ancient.take(now + 3100), [frameAt(27, capOf(27))]);
+
+  // CASE 4: sentLeadingFrame=true must block preview slip budget and abort to live.
+  const leading = new bufferApi.CameraV2PairBuffer('cam-1');
+  leading.offer(frameAt(1, capOf(1)), now + capOf(1) + 5);
+  leading.take(now + capOf(1) + 5);
+  for (let s = 2; s <= 5; s += 1) leading.offer(frameAt(s, capOf(s)), now + capOf(2) + 300);
+  assert.deepEqual(leading.take(now + capOf(2) + 300), [frameAt(2, capOf(2))]);
+  assert.deepEqual(leading.take(now + capOf(3) + 260), [frameAt(3, capOf(3))]);
+  assert.deepEqual(leading.take(now + capOf(4) + 260), [frameAt(4, capOf(4))]);
+  leading.offer(trackedAt(4, capOf(4)), now + capOf(4) + 265);
+  leading.take(now + capOf(4) + 265);
+  for (let s = 6; s <= 8; s += 1) leading.offer(frameAt(s, capOf(s)), now + capOf(5) + 400);
+  assert.deepEqual(leading.take(now + capOf(5) + 400), [frameAt(5, capOf(5))]);
+  leading.offer(previewAt(5, capOf(5)), now + capOf(5) + 480);
+  assert.deepEqual(leading.take(now + capOf(5) + 490), [previewAt(5, capOf(5))]);
+  assert.deepEqual(leading.take(now + capOf(5) + 540), [frameAt(8, capOf(8))]);
+
+  // CASE 5: Single stall > MAX_OUT_OF_BAND_SEND_MS (150ms) must not flip tailImproving
+  // via a preview send and drop recoverable raw(5..7).
+  const overStall = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let s = 1; s <= 3; s += 1) {
+    overStall.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    overStall.take(now + capOf(s) + 5);
+  }
+  overStall.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+  overStall.take(now + capOf(3) + 16);
+  for (let s = 4; s <= 7; s += 1) overStall.offer(frameAt(s, capOf(s)), now + capOf(4) + 500);
+  assert.deepEqual(overStall.take(now + capOf(4) + 500), [frameAt(4, capOf(4))]); // age 500
+  overStall.offer(previewAt(4, capOf(4)), now + capOf(4) + 740);
+  overStall.offer(frameAt(8, capOf(8)), now + capOf(4) + 750);
+  assert.deepEqual(
+    [
+      overStall.take(now + capOf(4) + 750), // head raw(5) age 683 >= 500 + 150
+      overStall.take(now + capOf(4) + 800), // +50ms
+      overStall.take(now + capOf(4) + 850),
+      overStall.take(now + capOf(4) + 900),
+    ],
+    [
+      [frameAt(5, capOf(5))],
+      [frameAt(6, capOf(6))],
+      [frameAt(7, capOf(7))],
+      [frameAt(8, capOf(8))],
+    ],
+  );
+});
+
+test('v2 keeps a short JPEG lead for later tracking instead of jumping to the latest preview', () => {
+  const b = new bufferApi.CameraV2PairBuffer('cam-1');
+  const at = (s: number) => 1000 + s * 67;
+  const frame = (s: number) => ({ ...raw(at(s)), sequenceNumber: String(s) });
+  b.offer(frame(1), now + 1100);
+  b.take(now + 1100);
+  b.offer({ ...tracked(at(1)), sequenceNumber: '1' }, now + 1110);
+  b.take(now + 1110);
+  for (let s = 2; s <= 5; s++) b.offer(frame(s), now + 1550);
+  b.offer({ ...preview(at(5)), sequenceNumber: '5' }, now + 1550);
+  assert.deepEqual(b.take(now + 1550), [frame(2)]);
+  const result = { ...tracked(at(3)), sequenceNumber: '3' };
+  b.offer(result, now + 1610);
+  assert.deepEqual(b.take(now + 1610), [frame(3), result]);
+});

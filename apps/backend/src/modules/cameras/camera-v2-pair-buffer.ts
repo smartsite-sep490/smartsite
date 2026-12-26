@@ -217,6 +217,9 @@ export class CameraV2PairBuffer {
         recentTracked &&
         trackedFrontier.sequence < previewSeq &&
         previewSeq <= this.deliveredSequence &&
+        this.deliveredSequence - previewSeq <= 1n &&
+        !this.sentLeadingFrame &&
+        now - Date.parse(preview.capturedAt) < MAX_DRAIN_AGE_MS &&
         this.delivered.has(previewSeq) &&
         fresh(preview, now) &&
         !this.drainSlipped &&
@@ -224,7 +227,8 @@ export class CameraV2PairBuffer {
         this.drainAgeMs !== undefined &&
         this.drainAgeMs !== -Infinity &&
         ageMs >= this.drainAgeMs &&
-        ageMs < MAX_DRAIN_AGE_MS &&
+        ageMs < this.drainAgeMs + MAX_OUT_OF_BAND_SEND_MS &&
+        ageMs + MAX_OUT_OF_BAND_SEND_MS < MAX_DRAIN_AGE_MS &&
         this.raw.size <= MAX_RECOVERABLE_BURST &&
         tailImproving
       ) {
@@ -291,6 +295,24 @@ export class CameraV2PairBuffer {
         seq <= (this.frontiers.get('TRACKED_ANALYSIS')?.sequence ?? -1n)
       )
         continue;
+      // Keep the preview eligible without skipping a JPEG that could still
+      // receive tracked metadata. Only lead a short contiguous queue for
+      // half a drain window, or finish its last JPEG before an older preview.
+      if (
+        stage === 'PRELIMINARY_OBJECT_PREVIEW' &&
+        recentTracked &&
+        head &&
+        contiguous &&
+        ((this.raw.size === 1 && seq < this.deliveredSequence && this.delivered.has(seq)) ||
+          (this.raw.size <= MAX_TAIL_RESCUE_FRAMES &&
+            seq > this.deliveredSequence + 1n &&
+            this.raw.has(seq) &&
+            now - Date.parse(head.capturedAt) < MAX_DRAIN_AGE_MS / 2))
+      ) {
+        this.latest.set(stage, metadata);
+        this.markDelivered(this.deliveredSequence + 1n, head.capturedAt, now);
+        return [head];
+      }
       const frame = this.raw.get(seq);
       if (frame && seq > this.deliveredSequence) {
         // A tracked pair can skip a JPEG. Keep the established viewer's
