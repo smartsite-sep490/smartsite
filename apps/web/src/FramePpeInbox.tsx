@@ -174,7 +174,14 @@ function ScopedFramePpeInbox({
 
   const revoked =
     query.error instanceof ApiError && [401, 403, 404].includes(query.error.status ?? 0);
-  const visible = !revoked && (!query.isError || query.isFetchNextPageError);
+  const transientRefresh =
+    query.isRefetchError &&
+    query.error instanceof ApiError &&
+    (query.error.code === 'network' ||
+      query.error.code === 'timeout' ||
+      query.error.status === 429 ||
+      (query.error.status ?? 0) >= 500);
+  const visible = !revoked && (!query.isError || query.isFetchNextPageError || transientRefresh);
   const allowedSiteSet = new Set(siteIds.map((id) => id.toLowerCase()));
   const siteItems = visible
     ? (query.data?.pages
@@ -376,6 +383,7 @@ function ScopedFramePpeInbox({
                 <button
                   type="button"
                   className="inline-flex h-9 items-center rounded-lg border border-amber-400/80 bg-white px-3 text-sm font-semibold text-amber-950 transition-colors hover:bg-amber-100/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800"
+                  disabled={query.isFetching}
                   onClick={() =>
                     void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())
                   }

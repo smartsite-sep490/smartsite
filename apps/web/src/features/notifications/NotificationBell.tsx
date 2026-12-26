@@ -11,7 +11,7 @@ import { useNavigate } from 'react-router-dom';
 import { type UserNotificationResponse } from '@smartsite/api-client';
 import { useManagementClient, useAuth } from '../auth/auth-session';
 import { PpeInboxBellPreview } from './PpeInboxBellPreview';
-import { usePpeFrameInboxPreview } from './usePpeFrameInboxPreview';
+import { isPpeFramePreviewAccessDenied, usePpeFrameInboxPreview } from './usePpeFrameInboxPreview';
 import {
   IconBell,
   IconCheck,
@@ -249,6 +249,10 @@ function ScopedBell({
   });
 
   const unavailable = query.isError || !enabled;
+  const ppeFramesUnavailable = showPpeInbox && ppeFrames.isError;
+  const ppeFramesAccessDenied =
+    ppeFramesUnavailable && isPpeFramePreviewAccessDenied(ppeFrames.error);
+  const bellUnavailable = unavailable || ppeFramesUnavailable;
   const legacyCount = unavailable ? undefined : data?.unreadCount;
   const frameCount = !showPpeInbox
     ? 0
@@ -270,17 +274,19 @@ function ScopedBell({
       onOpenChange={(value) => {
         // A confirmed worker can be deactivated between polls. Switch cache
         // entries before painting the panel instead of showing a stale name.
-        if (
-          value &&
-          showPpeInbox &&
-          ppeFrames.data?.items.some((frame) =>
-            frame.cases.some((entry) => entry.confirmedIdentity || entry.ppeFaceSource),
-          )
-        ) {
-          setIdentityRevision((revision) => revision + 1);
-        } else if (value && showPpeInbox && ppeFrames.isSuccess) {
-          // Another Safety session may have verified a previously unnamed case.
-          void ppeFrames.refetch({ cancelRefetch: false });
+        // Never retry or clear a denied (401/403/404) preview on reopen.
+        if (value && showPpeInbox && !ppeFramesAccessDenied) {
+          if (
+            ppeFrames.data?.items.some((frame) =>
+              frame.cases.some((entry) => entry.confirmedIdentity || entry.ppeFaceSource),
+            )
+          ) {
+            setIdentityRevision((revision) => revision + 1);
+          } else if (ppeFrames.isSuccess || (ppeFramesUnavailable && !ppeFrames.isFetching)) {
+            // Another Safety session may have verified a previously unnamed case,
+            // or a transient preview failure can be retried when reopening the bell.
+            void ppeFrames.refetch({ cancelRefetch: false });
+          }
         }
         setOpen(value);
         markRead.reset();
@@ -317,8 +323,9 @@ function ScopedBell({
               {count > 99 ? '99+' : count}
             </span>
           )}
-          {unavailable && (
+          {bellUnavailable && (
             <span
+              data-testid="notification-bell-unavailable-dot"
               className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-500 border-2 border-white"
               aria-hidden="true"
             />
