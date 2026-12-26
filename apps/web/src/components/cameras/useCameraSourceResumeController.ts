@@ -68,7 +68,7 @@ export interface CameraSourceResumeController {
   syncBrowserState: (snapshot: CameraBrowserModeSnapshot) => void;
   checkBrowserAck: () => void;
   canResume: boolean;
-  triggerResume: () => void;
+  triggerResume: () => boolean;
 }
 
 export function useCameraSourceResumeController({
@@ -647,9 +647,10 @@ export function useCameraSourceResumeController({
       resuming.isPending ||
       resuming.isSuccess
     ) {
-      return;
+      return false;
     }
     resuming.mutate();
+    return true;
   }, [hosts.isError, isBrowserMode, resuming]);
 
   return {
