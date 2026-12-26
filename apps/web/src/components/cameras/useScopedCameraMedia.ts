@@ -736,6 +736,7 @@ export function useScopedCameraMedia({
     let pendingFrame: CameraMediaFrame | null = null;
     let pendingTrackedFrame: CameraMediaFrame | null = null;
     let rawExpiresAt = 0;
+    let resumeExpiry: (() => void) | undefined;
     let committedSessionId: string | null = null;
     let viewStartSeq = -1n;
     let committedSize: { width: number; height: number } | null = null;
@@ -801,6 +802,7 @@ export function useScopedCameraMedia({
     };
 
     const clearMatchedState = () => {
+      resumeExpiry = undefined;
       cancelCatchUp();
       cancelRelease();
       retainedRawFrames = [];
@@ -1362,6 +1364,7 @@ export function useScopedCameraMedia({
                 )
               : undefined;
           const visibleFrame = delayed?.frame ?? frameToProcess;
+          resumeExpiry = undefined;
           rawExpiresAt = (delayed?.capturedMs ?? capturedTime) + 2000;
           const visibleTtl = Math.max(0, rawExpiresAt - currentTime);
           if (resumeRaw && lastMatched) {
@@ -1478,6 +1481,7 @@ export function useScopedCameraMedia({
                 stallTimerRef.current = setTimeout(expireVisible, remaining);
                 return;
               }
+              stallTimerRef.current = null;
               armFrameDeadline(STALLED_FRAME_GRACE_MS);
               // Expire the visible pair, not a new session still decoding.
               // Its own frame age is checked again before commit.
@@ -1510,6 +1514,7 @@ export function useScopedCameraMedia({
                     }).filter((entry) => entry.capturedMs + 2000 > rawExpiresAt)
                   : [];
               clearMatchedState();
+              if (stillFresh.length) resumeExpiry = expireVisible;
               retainedRawFrames = stillFresh;
               frameRing.current = stillFresh;
               if (holdForNextAnalysis) {
@@ -1816,13 +1821,25 @@ export function useScopedCameraMedia({
         incomingSequence,
       );
 
+      // A buffered JPEG can match after the previous visible image expired.
+      // Restore it only within the same live session and its own capture deadline.
+      let recovered = false;
       if (
         livePlayback &&
         exactMatch &&
         exactMatch.frame.sessionId === committedSessionId &&
-        stallTimerRef.current
+        committedSessionId === receivedSessionId
       ) {
-        rawExpiresAt = Math.max(rawExpiresAt, Date.parse(exactMatch.frame.capturedAt) + 2000);
+        const deadline = Date.parse(exactMatch.frame.capturedAt) + MAX_MATCHED_PRESENTATION_AGE_MS;
+        if (stallTimerRef.current) {
+          rawExpiresAt = Math.max(rawExpiresAt, deadline);
+        } else if (resumeExpiry && deadline > rawExpiresAt && deadline > currentTime) {
+          clearFrameDeadline();
+          rawExpiresAt = deadline;
+          stallTimerRef.current = setTimeout(resumeExpiry, deadline - currentTime);
+          resumeExpiry = undefined;
+          recovered = true;
+        }
       }
       setCommittedState((prev) => {
         // Keep replacement metadata buffered until its JPEG is decoded.
@@ -1835,9 +1852,14 @@ export function useScopedCameraMedia({
           ...prev,
           ...(livePlayback &&
           exactMatch &&
-          prev.frame &&
-          BigInt(exactMatch.frame.sequenceNumber) > BigInt(prev.frame.sequenceNumber)
-            ? { frame: exactMatch.frame, image: exactMatch.image }
+          ((recovered && !prev.frame && prev.status === 'STALLED') ||
+            (prev.frame &&
+              BigInt(exactMatch.frame.sequenceNumber) > BigInt(prev.frame.sequenceNumber)))
+            ? {
+                frame: exactMatch.frame,
+                image: exactMatch.image,
+                status: recovered ? ('LIVE' as const) : prev.status,
+              }
             : {}),
           overlayMetadata: newestOverlay,
           overlayCandidates: snapshotCandidates,

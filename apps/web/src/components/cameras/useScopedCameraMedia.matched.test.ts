@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
-import { forLivePlayback } from './liveOverlayAlignment';
+import {
+  forLivePlayback,
+  resolveLiveOverlayAlignment,
+  selectLivePixels,
+} from './liveOverlayAlignment';
+import { toScopedOverlayMetadataPreview } from './scopedRealtimePreview';
 import { AuthContext } from '../../features/auth/auth-session';
 import { WebSession } from '../../features/auth/web-session';
 import type { LoginResponse } from '@smartsite/api-client';
@@ -18,7 +23,7 @@ import type {
   CameraOverlayMetadataFrame,
   CameraOverlayV2Frame,
 } from '@smartsite/contracts/camera-preview';
-import { useScopedCameraMedia } from './useScopedCameraMedia';
+import { useScopedCameraMedia, type UseScopedCameraMediaResult } from './useScopedCameraMedia';
 
 const SESSION_1 = '11111111-1111-4111-8111-111111111111';
 const SESSION_2 = '22222222-2222-4222-8222-222222222222';
@@ -2799,11 +2804,58 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.trackedPresentation?.frame.sequenceNumber).toBe('4');
     h.hook.unmount();
   });
-  it('retains fresher decoded frames for exact person pairing when a delayed visible frame expires during a short raw gap (#2 seq=3813)', async () => {
+  const resolveVisibleLivePair = (transport: UseScopedCameraMediaResult) => {
+    const raw = forLivePlayback(transport);
+    const matchedPresentation = raw.matchedPresentation ?? null;
+    const presentationOverlayMetadata = matchedPresentation?.overlayMetadata ?? raw.overlayMetadata;
+    const liveOverlayFrame = presentationOverlayMetadata
+      ? toScopedOverlayMetadataPreview(presentationOverlayMetadata)
+      : null;
+    const presentationImage = matchedPresentation?.image ?? raw.image;
+    const presentationFrame = matchedPresentation?.frame ?? raw.frame;
+    const alignment = resolveLiveOverlayAlignment({
+      aiPaused: false,
+      observationMode: 'ppe',
+      expectedCameraExternalId: 'cam-ext-1',
+      rawStatus: raw.status,
+      rawImage: presentationImage,
+      rawFrame: presentationFrame,
+      preview: null,
+      overlayMetadata: liveOverlayFrame,
+      candidatePreviews: matchedPresentation && liveOverlayFrame ? [liveOverlayFrame] : [],
+      previewSourceKind: liveOverlayFrame ? 'LIVE' : null,
+      previewStatus: liveOverlayFrame
+        ? 'LIVE'
+        : raw.status === 'CONNECTING'
+          ? 'CONNECTING'
+          : 'UNAVAILABLE',
+      previewErrorStatus: raw.errorStatus,
+      previewIsLoading: raw.status === 'CONNECTING',
+      maxMovingLagMs: 0,
+      maxPreviewAheadMs: 0,
+      allowApproximate: false,
+      forbidMovingOverlay: !matchedPresentation,
+    });
+    const pixels = selectLivePixels(
+      raw,
+      'cam-ext-1',
+      alignment,
+      alignment.status === 'ALIGNED_EXACT',
+    );
+    return {
+      raw,
+      alignment,
+      pixels,
+      displayLiveImage: pixels?.image ?? null,
+      displayLiveFrame: pixels?.frame ?? null,
+    };
+  };
+
+  const replaySeq3813UntilVisible3807Expires = async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
-    const person = (seq: string, ms: number) =>
+    const person = (seq: string, ms: number, sessionId = SESSION_1) =>
       h.callbacks.onOverlayV2?.({
-        ...makeOverlay(seq, ms),
+        ...makeOverlay(seq, ms, { sessionId }),
         overlayVersion: 2,
         overlayStage: 'TRACKED_ANALYSIS',
         detections: [
@@ -2816,7 +2868,6 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
           },
         ],
       });
-    const gapFrameUrl = 'data:image/jpeg;base64,defer-decode-3815-gap';
 
     // Replay the measured inter-arrival gaps, yielding to each JPEG decoder.
     let elapsed = 0;
@@ -2850,7 +2901,22 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.frame?.sequenceNumber).toBe('3807');
 
     act(() => {
-      h.advanceClock(259); // 3807 expires in the raw gap
+      h.advanceClock(259); // t = BASE_MS + 2169: 3807 expires in the raw gap
+    });
+    const stalled = resolveVisibleLivePair(h.hook.result.current);
+    expect(h.hook.result.current.status).toBe('STALLED');
+    expect(h.hook.result.current.frame).toBeNull();
+    expect(stalled.displayLiveImage).toBeNull();
+    expect(stalled.displayLiveFrame).toBeNull();
+
+    return { h, person };
+  };
+
+  it('retains fresher decoded frames for exact person pairing and visible live playback via selectLivePixels when a delayed visible frame expires during a short raw gap (#2 seq=3813)', async () => {
+    const { h, person } = await replaySeq3813UntilVisible3807Expires();
+    const gapFrameUrl = 'data:image/jpeg;base64,defer-decode-3815-gap';
+
+    act(() => {
       h.advanceClock(119); // t = BASE_MS + 2288
       h.callbacks.onFrame?.(makeMediaFrame('3815', BASE_MS + 709, { imageDataUrl: gapFrameUrl }));
       h.advanceClock(13); // t = BASE_MS + 2301 (3813 is 1716ms old, 284ms TTL left)
@@ -2862,12 +2928,121 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       expect(forLivePlayback(h.hook.result.current).matchedPresentation?.frame.sequenceNumber).toBe(
         '3813',
       );
+      // Real FocusedCameraMedia / FourSourceWall playback path must render seq=3813 while 3815 decodes.
+      const recovered = resolveVisibleLivePair(h.hook.result.current);
+      expect(h.hook.result.current.status).toBe('LIVE');
+      expect(h.hook.result.current.frame?.sequenceNumber).toBe('3813');
+      expect(recovered.alignment.status).toBe('ALIGNED_EXACT');
+      expect(recovered.displayLiveFrame?.sequenceNumber).toBe('3813');
+      expect(recovered.displayLiveImage).toBe(
+        decodedImagesByUrl.get('data:image/jpeg;base64,seq-3813'),
+      );
+
+      // Fresh TTL boundary: 1ms before cap(3813) + 2000ms remains visibly LIVE.
       act(() => {
-        h.advanceClock(284); // t = BASE_MS + 2585 (exact cap(3813) + 2000ms)
+        h.advanceClock(283); // t = BASE_MS + 2584 (1ms TTL left)
       });
+      const beforeExpiry = resolveVisibleLivePair(h.hook.result.current);
+      expect(h.hook.result.current.status).toBe('LIVE');
+      expect(beforeExpiry.alignment.status).toBe('ALIGNED_EXACT');
+      expect(beforeExpiry.displayLiveFrame?.sequenceNumber).toBe('3813');
+
+      // Exact capture TTL expiry boundary: must re-expire cleanly to STALLED without extending lifetime.
+      act(() => {
+        h.advanceClock(1); // t = BASE_MS + 2585 (exact cap(3813) + 2000ms)
+      });
+      const expired = resolveVisibleLivePair(h.hook.result.current);
       expect(h.hook.result.current.matchedPresentation).toBeNull();
+      expect(h.hook.result.current.status).toBe('STALLED');
+      expect(h.hook.result.current.frame).toBeNull();
+      expect(h.hook.result.current.image).toBeNull();
+      expect(expired.displayLiveImage).toBeNull();
+      expect(expired.displayLiveFrame).toBeNull();
     } finally {
       await act(async () => deferredDecodes.get(gapFrameUrl)?.());
+      h.hook.unmount();
+    }
+  });
+
+  it('enforces exact fresh TTL boundaries after display expiry: refuses expired retained frames and expires a recovered fresher frame at its exact capture deadline', async () => {
+    const { h, person } = await replaySeq3813UntilVisible3807Expires();
+    try {
+      // Advance to t = BASE_MS + 2585: seq=3813 (cap +585) is exactly 2000ms old (expired),
+      // while seq=3814 (cap +662) is 1923ms old (77ms TTL left).
+      act(() => {
+        h.advanceClock(416);
+        person('3813', BASE_MS + 585);
+      });
+      const rejectedExpired = resolveVisibleLivePair(h.hook.result.current);
+      expect(h.hook.result.current.status).toBe('STALLED');
+      expect(h.hook.result.current.matchedPresentation).toBeNull();
+      expect(h.hook.result.current.frame).toBeNull();
+      expect(rejectedExpired.displayLiveImage).toBeNull();
+      expect(rejectedExpired.displayLiveFrame).toBeNull();
+
+      // Still-fresh seq=3814 recovers visible playback, then expires at exact cap(3814) + 2000ms.
+      act(() => {
+        person('3814', BASE_MS + 662);
+      });
+      const live3814 = resolveVisibleLivePair(h.hook.result.current);
+      expect(h.hook.result.current.status).toBe('LIVE');
+      expect(live3814.alignment.status).toBe('ALIGNED_EXACT');
+      expect(live3814.displayLiveFrame?.sequenceNumber).toBe('3814');
+
+      act(() => {
+        h.advanceClock(76); // t = BASE_MS + 2661 (1ms left)
+      });
+      expect(resolveVisibleLivePair(h.hook.result.current).displayLiveFrame?.sequenceNumber).toBe(
+        '3814',
+      );
+
+      act(() => {
+        h.advanceClock(1); // t = BASE_MS + 2662 (exact cap(3814) + 2000ms)
+      });
+      const expired3814 = resolveVisibleLivePair(h.hook.result.current);
+      expect(h.hook.result.current.status).toBe('STALLED');
+      expect(h.hook.result.current.matchedPresentation).toBeNull();
+      expect(h.hook.result.current.frame).toBeNull();
+      expect(expired3814.displayLiveImage).toBeNull();
+      expect(expired3814.displayLiveFrame).toBeNull();
+    } finally {
+      h.hook.unmount();
+    }
+  });
+
+  it('never revives retired-session retained frames during a replacement-session handoff after display expiry', async () => {
+    const { h, person } = await replaySeq3813UntilVisible3807Expires();
+    const session2Url = 'data:image/jpeg;base64,defer-decode-session2-handoff';
+    try {
+      // Replacement SESSION_2 starts arriving while STALLED; old SESSION_1 must be retired immediately.
+      act(() => {
+        h.advanceClock(100); // t = BASE_MS + 2269 (3813 still fresh by capture time, but retired by handoff)
+        h.callbacks.onFrame?.(
+          makeMediaFrame('1', BASE_MS + 2200, {
+            sessionId: SESSION_2,
+            imageDataUrl: session2Url,
+          }),
+        );
+        // Late retired SESSION_1 metadata must NOT recover old retained 3813.
+        person('3813', BASE_MS + 585, SESSION_1);
+        // Pending SESSION_2 metadata before SESSION_2 JPEG finishes decoding must NOT pair with SESSION_1 pixels.
+        person('1', BASE_MS + 2200, SESSION_2);
+      });
+      const duringHandoff = resolveVisibleLivePair(h.hook.result.current);
+      expect(h.hook.result.current.status).toBe('STALLED');
+      expect(h.hook.result.current.matchedPresentation).toBeNull();
+      expect(duringHandoff.displayLiveImage).toBeNull();
+      expect(duringHandoff.displayLiveFrame).toBeNull();
+
+      // Once SESSION_2 JPEG finishes decoding, exact SESSION_2 pair becomes visibly LIVE.
+      await act(async () => deferredDecodes.get(session2Url)?.());
+      const liveSession2 = resolveVisibleLivePair(h.hook.result.current);
+      expect(h.hook.result.current.status).toBe('LIVE');
+      expect(liveSession2.alignment.status).toBe('ALIGNED_EXACT');
+      expect(liveSession2.displayLiveFrame?.sessionId).toBe(SESSION_2);
+      expect(liveSession2.displayLiveFrame?.sequenceNumber).toBe('1');
+    } finally {
+      await act(async () => deferredDecodes.get(session2Url)?.());
       h.hook.unmount();
     }
   });
