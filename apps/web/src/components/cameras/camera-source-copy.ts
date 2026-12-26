@@ -8,6 +8,10 @@ const en = {
   'cameraSource.completeSetupFirst':
     'Complete monitoring areas and PPE to apply AI rules. You can check the connection and watch live video without Zone or PPE setup.',
   'cameraSource.openRegionsAction': 'Open observation regions',
+  'cameraSource.browserReferenceNeeded':
+    'Capture a reference image in step 2, then save PPE in step 3. Keep the webcam tab open.',
+  'cameraSource.browserPolicyNeeded':
+    'Initialize PPE in step 3 to start AI. Keep the webcam tab open.',
   'cameraSource.openPpeAction': 'Open PPE policy',
   'cameraSource.openSourceAction': 'Check camera connection',
   'cameraSource.resume': 'Apply saved configuration',
@@ -34,7 +38,7 @@ const en = {
   'cameraSource.browserCheckStatus': 'Check configuration status',
   'cameraSource.browserCheckingStatus': 'Checking configuration status…',
   'cameraSource.browserAckCheckingNote':
-    'Checking for a newer configuration confirmation below. Uploading browser frames alone does not confirm the saved settings are applied.',
+    'Checking AI status. Uploading video does not confirm that settings have applied.',
   'cameraSource.browserConfigConfirmed':
     'Saved configuration confirmation received for this camera.',
   'cameraSource.title': 'Connect camera',
@@ -305,6 +309,10 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.completeSetupFirst':
     'Hoàn tất vùng giám sát và PPE để áp dụng quy tắc AI. Bạn có thể kiểm tra kết nối và xem trực tiếp mà không cần thiết lập vùng hay PPE.',
   'cameraSource.openRegionsAction': 'Mở vùng quan sát',
+  'cameraSource.browserReferenceNeeded':
+    'Ở bước 2, chọn “Lấy ảnh cấu hình”, sau đó lưu PPE ở bước 3. Giữ tab phát webcam mở.',
+  'cameraSource.browserPolicyNeeded':
+    'Khởi tạo chính sách PPE ở bước 3 để bật AI. Giữ tab phát webcam mở.',
   'cameraSource.openPpeAction': 'Mở chính sách PPE',
   'cameraSource.openSourceAction': 'Kiểm tra kết nối camera',
   'cameraSource.resume': 'Áp dụng cấu hình đã lưu',
@@ -331,7 +339,7 @@ const vi: Record<keyof typeof en, string> = {
   'cameraSource.browserCheckStatus': 'Kiểm tra trạng thái cấu hình',
   'cameraSource.browserCheckingStatus': 'Đang kiểm tra trạng thái cấu hình…',
   'cameraSource.browserAckCheckingNote':
-    'Đang kiểm tra xác nhận áp dụng cấu hình mới ở bên dưới. Việc đang gửi khung hình từ trình duyệt chưa tự chứng minh cấu hình đã được áp dụng.',
+    'Đang kiểm tra trạng thái AI. Cấu hình sẽ tự áp dụng khi AI tải xong.',
   'cameraSource.browserConfigConfirmed':
     'Đã nhận xác nhận áp dụng cho phiên bản cấu hình hiện tại của camera này.',
   'cameraSource.title': 'Kết nối camera',
