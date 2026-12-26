@@ -285,7 +285,7 @@ export function PolicyFields({
             <p
               id={explicitErrorId}
               data-testid="ppe-policy-explicit-validation"
-              className="rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-sm font-medium text-amber-900 break-words"
+              className="text-xs font-medium text-rose-700 break-words"
             >
               {t('cameraPpe.validationExplicitEmpty')}
             </p>
@@ -372,7 +372,7 @@ export function PolicyFields({
             <p
               id={disabledErrorId}
               data-testid="ppe-policy-disabled-validation"
-              className="rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-sm font-medium text-amber-900 break-words"
+              className="text-xs font-medium text-rose-700 break-words"
             >
               {t(disabledValidationKey)}
             </p>
@@ -1539,7 +1539,6 @@ function PolicyEditor({
               className={
                 embeddedInTab &&
                 Boolean(onOpenApply) &&
-                !initial &&
                 (savedVsApplied.kind === 'applied' ||
                   savedVsApplied.kind === 'not-yet-applied' ||
                   savedVsApplied.kind === 'checking')
@@ -1587,36 +1586,37 @@ function PolicyEditor({
               </div>
             </details>
           </div>
-          {((initial && applicationStatus.verifiedPayload?.status.viewValidity === 'UNAVAILABLE') ||
-            (!embeddedInTab &&
-              applicationStatus.verifiedPayload?.status.viewValidity === 'NEEDS_REVALIDATION')) && (
-            <div
-              role="status"
-              data-testid="camera-ppe-reference-guidance"
-              className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950 space-y-2"
-            >
-              <p>
-                {t(
-                  initial &&
-                    applicationStatus.verifiedPayload?.status.viewValidity === 'UNAVAILABLE'
-                    ? 'cameraPpe.referenceRequired'
-                    : 'cameraPpe.referenceRevalidationRequired',
+          {!embeddedInTab &&
+            ((initial &&
+              applicationStatus.verifiedPayload?.status.viewValidity === 'UNAVAILABLE') ||
+              applicationStatus.verifiedPayload?.status.viewValidity === 'NEEDS_REVALIDATION') && (
+              <div
+                role="status"
+                data-testid="camera-ppe-reference-guidance"
+                className="rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/75 p-3 text-sm text-slate-800 space-y-2"
+              >
+                <p>
+                  {t(
+                    initial &&
+                      applicationStatus.verifiedPayload?.status.viewValidity === 'UNAVAILABLE'
+                      ? 'cameraPpe.referenceRequired'
+                      : 'cameraPpe.referenceRevalidationRequired',
+                  )}
+                </p>
+                {canWrite && onOpenReference && (
+                  <button
+                    type="button"
+                    className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
+                    onClick={(event) => onOpenReference(event.currentTarget)}
+                  >
+                    {t('cameraPpe.openReference')}
+                  </button>
                 )}
-              </p>
-              {canWrite && onOpenReference && (
-                <button
-                  type="button"
-                  className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
-                  onClick={(event) => onOpenReference(event.currentTarget)}
-                >
-                  {t('cameraPpe.openReference')}
-                </button>
-              )}
-            </div>
-          )}
+              </div>
+            )}
 
           {(() => {
-            const compactOverview = embeddedInTab && canWrite && !initial;
+            const compactOverview = embeddedInTab && canWrite;
             const Overview = compactOverview ? 'details' : 'div';
             const showSavedOverview = !(
               embeddedInTab &&
@@ -1690,16 +1690,16 @@ function PolicyEditor({
                   className={`xl:sticky xl:top-4 space-y-3 min-w-0 transition-colors ${
                     embeddedInTab
                       ? canWrite && dirtyScope
-                        ? 'rounded-xl border border-amber-300 bg-amber-50/20 p-3 ring-1 ring-amber-200/60'
+                        ? 'rounded-xl border border-slate-300 bg-white p-3 shadow-2xs'
                         : 'border-t border-slate-100 pt-3'
                       : canWrite && dirtyScope
-                        ? 'rounded-xl border border-amber-300 bg-white p-3 sm:p-3.5 ring-1 ring-amber-200/70'
+                        ? 'rounded-xl border border-slate-300 bg-white p-3 sm:p-3.5 shadow-2xs'
                         : 'rounded-xl border border-slate-300 bg-white p-3 sm:p-3.5'
                   }`}
                 >
                   <div
                     className={
-                      compactOverview && !dirtyScope
+                      compactOverview && !initial && !dirtyScope
                         ? 'sr-only focus-within:not-sr-only'
                         : 'flex flex-wrap items-center justify-between gap-2'
                     }
@@ -1716,8 +1716,12 @@ function PolicyEditor({
                       {canWrite && dirtyScope ? (
                         <span
                           data-testid="camera-ppe-unsaved-draft"
-                          className="rounded-md border border-amber-300 bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-950"
+                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-100/90 px-2 py-0.5 text-xs font-semibold text-slate-800"
                         >
+                          <span
+                            aria-hidden="true"
+                            className="h-1.5 w-1.5 rounded-full bg-amber-500"
+                          />
                           {t('cameraPpe.unsavedDraftBadge')}
                         </span>
                       ) : (
@@ -1750,9 +1754,7 @@ function PolicyEditor({
                         : `rounded-xl border px-3 py-1.5 text-xs leading-snug space-y-0.5 ${
                             editingScopeKind === 'region'
                               ? 'border-sky-200 bg-sky-50/90 text-sky-950'
-                              : editingScopeKind === 'initial'
-                                ? 'border-amber-200 bg-amber-50/80 text-amber-950'
-                                : 'border-slate-200 bg-slate-100/80 text-slate-900'
+                              : 'border-slate-200 bg-slate-50/80 text-slate-800'
                           }`
                     }
                   >
@@ -1782,7 +1784,7 @@ function PolicyEditor({
                     <div
                       role="status"
                       data-testid="camera-ppe-parked-camera-notice"
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/80 px-3 py-2 text-xs text-slate-800"
                     >
                       <p className="min-w-0 flex-1 break-words">{t('cameraPpe.parkedCamera')}</p>
                       <button
@@ -1803,13 +1805,13 @@ function PolicyEditor({
                     <div
                       role="status"
                       data-testid="camera-ppe-preserved-region-drafts"
-                      className="rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-sm text-amber-950 space-y-1"
+                      className="rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/80 px-3 py-2 text-xs text-slate-800 space-y-1"
                     >
                       <p className="font-medium break-words">
                         {t('cameraPpe.preservedRegionDrafts', { count: otherDraftCount })}
                       </p>
                       {!regionId && (
-                        <p className="text-xs leading-relaxed text-amber-900 break-words">
+                        <p className="text-xs leading-relaxed text-slate-600 break-words">
                           {t('cameraPpe.parkedRegionsSaveNote')}
                         </p>
                       )}
@@ -1882,10 +1884,10 @@ function PolicyEditor({
                       <p
                         role="note"
                         data-testid="camera-ppe-disable-impact-warning"
-                        className={`rounded-xl border px-3 py-2 text-xs leading-relaxed break-words ${
+                        className={`rounded-lg border px-3 py-2 text-xs leading-relaxed break-words ${
                           regionId
                             ? 'border-sky-200 bg-sky-50/70 text-sky-950'
-                            : 'border-amber-300 bg-amber-50 text-amber-950 font-medium'
+                            : 'border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/75 text-slate-700 font-medium'
                         }`}
                       >
                         {regionId
@@ -1941,7 +1943,7 @@ function PolicyEditor({
                     {canWrite && (needsInput || upgradeBlocked) && (
                       <div
                         data-testid="camera-ppe-save-blocker"
-                        className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950"
+                        className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs text-slate-700"
                       >
                         <p id={saveHintId} role="status">
                           {t(

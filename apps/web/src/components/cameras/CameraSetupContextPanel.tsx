@@ -666,7 +666,7 @@ function CompactTaskNavBody({
               guidance.draftResumeTask
                 ? 'flex flex-col gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs text-white sm:flex-row sm:items-center sm:justify-between sm:gap-3'
                 : guidance.state === 'blocked'
-                  ? 'flex flex-col gap-2 rounded-lg bg-amber-50/75 px-3 py-2 text-xs text-amber-950 ring-1 ring-inset ring-amber-200/80 sm:flex-row sm:items-center sm:justify-between sm:gap-3'
+                  ? 'flex flex-col gap-2 rounded-lg border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/80 px-3 py-2 text-xs text-slate-800 sm:flex-row sm:items-center sm:justify-between sm:gap-3'
                   : hasStepBodies
                     ? 'flex min-w-0 items-center gap-2 py-0.5 text-xs text-slate-500'
                     : 'flex flex-col gap-2 rounded-lg bg-slate-50/90 px-3 py-2 text-xs text-slate-800 ring-1 ring-inset ring-slate-200/90 sm:flex-row sm:items-center sm:justify-between sm:gap-3'
