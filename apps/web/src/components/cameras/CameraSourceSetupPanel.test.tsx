@@ -84,7 +84,7 @@ function setup(
   };
 }
 describe('source-specific camera setup', () => {
-  it('routes a USB camera and a demo video to their own hosts even when source IDs match', async () => {
+  it('routes a USB camera to its own host when source IDs match and omits the Recorded video card', async () => {
     const probe = vi.fn<CameraSourceClient['probe']>().mockRejectedValue(new SourceSetupError(409));
     const second = { ...host, id: 'edge-b', label: 'South building' };
     setup({ hosts: async () => [host, second], probe });
@@ -92,6 +92,8 @@ describe('source-specific camera setup', () => {
 
     const devices = await screen.findByLabelText('Device');
     expect(screen.queryByTestId('camera-source-host-choice-required')).toBeNull();
+    expect(screen.queryByRole('radio', { name: /Recorded video|Video đã ghi/i })).toBeNull();
+    expect(screen.queryByTestId('camera-source-group-secondary')).toBeNull();
     const usb = within(devices).getByRole('option', { name: /USB Camera.*South building/ });
     await user.selectOptions(devices, usb);
     await user.click(screen.getByRole('button', { name: 'Test connection' }));
@@ -99,13 +101,6 @@ describe('source-specific camera setup', () => {
       'edge-b',
       { kind: 'WEBCAM', deviceId: 'usb0' },
     ]);
-
-    await user.click(screen.getByRole('radio', { name: /Recorded video/i }));
-    const videos = await screen.findByLabelText(/^(Video|Video file)$/);
-    const clip = within(videos).getByRole('option', { name: /Demo clip.*AI at Site A/ });
-    await user.selectOptions(videos, clip);
-    await user.click(screen.getByRole('button', { name: 'Test connection' }));
-    expect(probe.mock.calls[1]?.slice(4, 6)).toEqual(['edge', { kind: 'VIDEO', assetId: 'clip' }]);
   });
 
   it('clears a lost USB selection instead of reusing its device ID on the remaining host', async () => {
@@ -426,9 +421,14 @@ describe('source-specific camera setup', () => {
     await user.type(pwInput, 'secret-pass-1');
     expect(pwInput.value).toBe('secret-pass-1');
 
-    // Switching to Recorded video clears transient RTSP password cleanly
-    await user.click(screen.getByRole('radio', { name: /Recorded video|Video đã ghi/ }));
-    await user.selectOptions(screen.getByLabelText(/Video/), 'clip');
+    // Switching away from RTSP clears transient RTSP password cleanly and keeps REPLAY receipts non-activatable
+    expect(screen.queryByRole('radio', { name: /Recorded video|Video đã ghi/i })).toBeNull();
+    await user.click(
+      screen.getByRole('radio', {
+        name: /USB camera connected at site|Camera USB tại công trường/i,
+      }),
+    );
+    await user.selectOptions(screen.getByLabelText(/Device|Thiết bị/), 'usb0');
     await user.click(screen.getByRole('button', { name: /Test connection|Kiểm tra kết nối/ }));
     await screen.findByRole('img');
     expect(screen.getByText(/RECORDED VIDEO · REPLAY/i)).toBeTruthy();
@@ -585,7 +585,7 @@ describe('source-specific camera setup', () => {
       expect(screen.queryByTestId('camera-source-host-prerequisite')).toBeNull();
       expect(screen.getByRole('radio', { name: /USB camera connected at site/i })).toBeTruthy();
       expect(screen.getByRole('radio', { name: /IP camera \/ RTSP/i })).toBeTruthy();
-      expect(screen.getByRole('radio', { name: /Recorded video/i })).toBeTruthy();
+      expect(screen.queryByRole('radio', { name: /Recorded video/i })).toBeNull();
 
       // Browser camera option remains explicitly unsupported and explains webcam0 belongs to the connected site machine, not viewing computer
       await user.click(screen.getByRole('radio', { name: /This browser camera/i }));
@@ -1518,9 +1518,9 @@ describe('source-specific camera setup', () => {
         expect(details.textContent).toContain('edge-internal-99');
         expect(details.textContent).toContain('7');
 
-        // Live vs secondary grouping badges are explicit
+        // Live source grouping is shown without the removed Recorded video secondary box
         expect(screen.getByTestId('camera-source-group-live')).toBeTruthy();
-        expect(screen.getByTestId('camera-source-group-secondary')).toBeTruthy();
+        expect(screen.queryByTestId('camera-source-group-secondary')).toBeNull();
 
         // Switch to RTSP -> ONLY RTSP fields render (no Device/Video select), concise private-LAN reachability note shown
         await user.click(screen.getByRole('radio', { name: /IP camera \/ RTSP/i }));
@@ -1558,16 +1558,12 @@ describe('source-specific camera setup', () => {
         expect(screen.queryByTestId('camera-source-rtsp-error')).toBeNull();
         expect(testBtn.disabled).toBe(false);
 
-        // Switch to Recorded video -> secondary testing scope shown, no file upload input, no internal host name leak, RTSP password cleared
-        await user.click(screen.getByRole('radio', { name: /Recorded video/i }));
+        // Recorded video testing box is removed; switching to USB camera clears transient RTSP password and avoids file upload inputs
+        expect(screen.queryByRole('radio', { name: /Recorded video/i })).toBeNull();
+        expect(screen.queryByTestId('camera-source-group-secondary')).toBeNull();
+        await user.click(screen.getByRole('radio', { name: /USB camera connected at site/i }));
         expect(screen.queryByLabelText('RTSP URL')).toBeNull();
         expect(document.querySelector('input[type="file"]')).toBeNull();
-        expect(screen.getByTestId('camera-source-video-scope').textContent).toMatch(
-          /Secondary testing option|recorded playback/i,
-        );
-        expect(screen.getByTestId('camera-source-empty-videos').textContent).not.toContain(
-          'Edge-Internal-Box-99',
-        );
 
         // Switch back to RTSP -> password was cleared on source switch
         await user.click(screen.getByRole('radio', { name: /IP camera \/ RTSP/i }));
@@ -1585,7 +1581,7 @@ describe('source-specific camera setup', () => {
           screen.queryByRole('button', { name: /Test connection|Save and activate/i }),
         ).toBeNull();
 
-        // Vietnamese parity across RTSP reachability, browser notice, and recorded demo framing
+        // Vietnamese parity across RTSP reachability, browser notice, and absence of recorded video box
         await i18n.changeLanguage('vi');
         await waitFor(() => {
           expect(screen.getByTestId('camera-source-browser-unavailable').textContent).toMatch(
@@ -1596,10 +1592,7 @@ describe('source-specific camera setup', () => {
         expect(screen.getByTestId('camera-source-rtsp-reachability').textContent).toMatch(
           /LAN nội bộ/i,
         );
-        await user.click(screen.getByRole('radio', { name: /Video đã ghi/i }));
-        expect(screen.getByTestId('camera-source-video-scope').textContent).toMatch(
-          /Tùy chọn kiểm tra phụ/i,
-        );
+        expect(screen.queryByRole('radio', { name: /Video đã ghi/i })).toBeNull();
       } finally {
         Object.defineProperty(navigator, 'mediaDevices', {
           configurable: true,
@@ -1850,11 +1843,7 @@ describe('source-specific camera setup', () => {
           name: /This browser camera/i,
         }),
       ).toBeTruthy();
-      expect(
-        within(screen.getByTestId('camera-source-group-secondary')).queryByRole('radio', {
-          name: /This browser camera/i,
-        }),
-      ).toBeNull();
+      expect(screen.queryByTestId('camera-source-group-secondary')).toBeNull();
       expect(browserUplinkClient.start).not.toHaveBeenCalled();
 
       // 1) No host configured (empty) -> RTSP shows prerequisite gate AND all 3 RTSP fields with disabled Test button

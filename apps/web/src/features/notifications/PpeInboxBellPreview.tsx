@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -7,9 +8,12 @@ import {
 } from '../../components/safety-episodes/safetyUrlParams';
 import { uiLocale } from '../../i18n';
 import { translate as tr } from '../../i18n';
-import { IconAlertTriangle, IconClock, IconHardHat } from '../../components/icons';
+import { IconAlertTriangle, IconClock, IconHardHat, IconRefreshCw } from '../../components/icons';
 import { FrameCachedFaceSuggestionsSummary } from '../../components/safety-episodes/TrackedFaceSuggestionBadge';
-import type { usePpeFrameInboxPreview } from './usePpeFrameInboxPreview';
+import {
+  isPpeFramePreviewAccessDenied,
+  type usePpeFrameInboxPreview,
+} from './usePpeFrameInboxPreview';
 
 const inboxHref = '/incidents?tab=ppe-frames';
 
@@ -47,6 +51,11 @@ export function PpeInboxBellPreview({
   const rows = query.isSuccess
     ? query.data.items.filter(({ siteId }) => allowed.has(siteId.toLowerCase()))
     : [];
+  const accessDenied = query.isError && isPpeFramePreviewAccessDenied(query.error);
+  const [manualRetry, setManualRetry] = useState(false);
+  const showFailure = query.isError || (manualRetry && query.isPending);
+  const canRetry = showFailure && !accessDenied;
+  const retrying = manualRetry || query.isFetching;
 
   return (
     <section aria-label={t('episodes.frameTitle')} className="border-b border-slate-200/80">
@@ -60,15 +69,40 @@ export function PpeInboxBellPreview({
           {t('episodes.all')}
         </Link>
       </div>
-      {query.isPending && (
+      {query.isPending && !manualRetry && (
         <p role="status" className="px-4 pb-3 text-sm text-slate-600">
           {t(query.isPaused ? 'common.offline' : 'episodes.loading')}
         </p>
       )}
-      {query.isError && (
-        <p role="alert" className="px-4 pb-3 text-sm text-rose-700">
-          {t('episodes.unavailable')}
-        </p>
+      {showFailure && (
+        <div
+          role="alert"
+          data-testid="notification-bell-ppe-error"
+          className="mx-4 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-950"
+        >
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere] font-medium">
+            {t(accessDenied ? 'frameInbox.unavailable' : 'frameInbox.loadError')}
+          </span>
+          {canRetry && (
+            <button
+              type="button"
+              data-testid="notification-bell-ppe-retry"
+              disabled={retrying}
+              aria-busy={retrying || undefined}
+              onClick={() => {
+                if (accessDenied || retrying) return;
+                setManualRetry(true);
+                void query.refetch({ cancelRefetch: false }).finally(() => setManualRetry(false));
+              }}
+              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-amber-400/80 bg-white px-3 py-1.5 text-sm font-semibold text-amber-950 transition-colors hover:bg-amber-100/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+            >
+              <IconRefreshCw
+                className={`h-4 w-4 shrink-0 text-amber-900 ${retrying ? 'animate-spin' : ''}`}
+              />
+              <span>{t('common.retry')}</span>
+            </button>
+          )}
+        </div>
       )}
       {query.isSuccess && rows.length === 0 && (
         <p role="status" className="px-4 pb-3 text-sm text-slate-600">

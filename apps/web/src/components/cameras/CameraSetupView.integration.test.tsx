@@ -258,10 +258,10 @@ describe('CameraSetupView parent workspace integration', () => {
       const next = await form.findByRole('button', { name: 'Continue to camera' });
       await waitFor(() => expect(document.activeElement).toBe(next));
       fireEvent.click(next);
-      const picker = await screen.findByLabelText('Select Camera', {
-        selector: 'select#select-camera-link',
-      });
-      await waitFor(() => expect((picker as HTMLSelectElement).value).toBe(CAM_1_ID));
+      await screen.findByTestId('camera-setup-inline-region-stage');
+      expect(screen.getByRole('region', { name: 'Selected camera' }).textContent).toContain(
+        'CAM-01',
+      );
       await waitFor(() =>
         expect(document.querySelector<HTMLSelectElement>('#select-zone-link')?.value).toBe(
           saved.id,
@@ -431,7 +431,7 @@ describe('CameraSetupView parent workspace integration', () => {
     fireEvent.change(siteSelect, { target: { value: SITE_A_ID } });
 
     await waitFor(() => {
-      expect(screen.getByText('North Gate Camera')).toBeTruthy();
+      expect(screen.getAllByText('North Gate Camera').length).toBeGreaterThan(0);
     });
 
     const workflowGroup = screen.getByRole('group', { name: 'Camera setup actions' });
@@ -521,39 +521,24 @@ describe('CameraSetupView parent workspace integration', () => {
     renderWorkspace(session, `/camera-setup?siteId=${SITE_A_ID}`);
 
     await waitFor(() => {
-      expect(screen.getByText('North Gate Camera')).toBeTruthy();
+      expect(screen.getAllByText('North Gate Camera').length).toBeGreaterThan(0);
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit observation regions (CAM-01)' }));
+    // Load page 2 via left rail so CAM-02 becomes selectable, open Monitoring areas, then switch site
+    fireEvent.click(await screen.findByTestId('camera-setup-load-more'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Select CAM-02' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit observation regions (CAM-02)' }));
+    await screen.findByTestId('camera-setup-inline-region-stage');
 
-    const regionCameraSelect = await screen.findByLabelText(/camera/i, {
-      selector: 'select#select-camera-link',
-    });
-    await waitFor(() => {
-      expect(within(regionCameraSelect).getByRole('option', { name: /CAM-02/ })).toBeTruthy();
-    });
-
-    fireEvent.change(regionCameraSelect, { target: { value: CAM_2_ID } });
-
-    await waitFor(() => {
-      expect(transport.getCamera).toHaveBeenCalledWith(
-        session.accessToken,
-        SITE_A_ID,
-        CAM_2_ID,
-        expect.objectContaining({ signal: expect.any(AbortSignal) }),
-      );
-    });
-    expect(capturedLookupSignal?.aborted).toBe(false);
-
-    // Switching site while getCamera is in flight aborts the lookup and closes the region dialog
     const siteSelect = screen.getByLabelText('Site', { selector: 'select#camera-setup-site' });
     fireEvent.change(siteSelect, { target: { value: SITE_B_ID } });
 
     await waitFor(() => {
-      expect(capturedLookupSignal?.aborted).toBe(true);
+      expect(screen.queryByTestId('camera-setup-inline-region-stage')).toBeNull();
     });
     expect(screen.queryByRole('dialog')).toBeNull();
     resolveLookup?.(cam2Unloaded);
+    expect(capturedLookupSignal).toBeUndefined();
   });
 
   it('closes active dialog on site change and ignores late update completion from a previous site scope', async () => {
@@ -600,7 +585,7 @@ describe('CameraSetupView parent workspace integration', () => {
     renderWorkspace(session, `/camera-setup?siteId=${SITE_A_ID}`);
 
     await waitFor(() => {
-      expect(screen.getByText('North Gate v2')).toBeTruthy();
+      expect(screen.getAllByText('North Gate v2').length).toBeGreaterThan(0);
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit camera settings (CAM-01)' }));
@@ -626,7 +611,7 @@ describe('CameraSetupView parent workspace integration', () => {
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
-      expect(screen.getByText('Beta Yard Camera')).toBeTruthy();
+      expect(screen.getAllByText('Beta Yard Camera').length).toBeGreaterThan(0);
     });
 
     resolveUpdate?.({
@@ -636,7 +621,7 @@ describe('CameraSetupView parent workspace integration', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText('Beta Yard Camera')).toBeTruthy();
+      expect(screen.getAllByText('Beta Yard Camera').length).toBeGreaterThan(0);
     });
     expect(screen.queryByText('Late North Gate v3')).toBeNull();
   });

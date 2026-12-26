@@ -829,14 +829,14 @@ function ZonePpeCameraRegionDrawerContent(
 
   return (
     <div className="min-w-0 space-y-2.5">
-      <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
-        <div className="min-w-0 flex-1 space-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 min-w-0">
+        <div className="min-w-0 flex-1 basis-[14rem] space-y-0.5">
           <p
             data-testid="polygon-authoring-context"
             ref={contextRef}
             tabIndex={-1}
             title={authoringContextSummary}
-            className="scroll-mt-24 min-w-0 break-words [overflow-wrap:anywhere] text-sm font-semibold text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2"
+            className="scroll-mt-24 min-w-0 break-words [overflow-wrap:anywhere] text-xs sm:text-sm font-semibold leading-snug text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2"
           >
             {authoringContextSummary}
           </p>
@@ -844,7 +844,7 @@ function ZonePpeCameraRegionDrawerContent(
             data-testid="polygon-authoring-tech-details"
             className="text-[11px] text-slate-500"
           >
-            <summary className="min-h-11 py-3 sm:min-h-0 sm:py-0 cursor-pointer select-none font-medium text-slate-500 hover:text-slate-800">
+            <summary className="min-h-7 py-0.5 sm:min-h-0 sm:py-0 cursor-pointer select-none font-medium text-slate-500 hover:text-slate-800">
               {t('regionSetup.drawer.technicalDetailsSummary')}
             </summary>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-slate-600 break-all">

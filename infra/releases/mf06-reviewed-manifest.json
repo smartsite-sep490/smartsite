@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "5b6f41b60bc6894cfa3a73b1fa3f786fa28e83d9",
+  "releaseCommit": "5757d3ab581134c6e21209b54cb83b939c25ed9c",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -619,7 +619,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-preview.service.ts",
-      "sha256": "4017d7f76198cfdd63cc502547638daaecac3c5701028cbf50d2c73a6b2a103a"
+      "sha256": "14d192b5f0a20328b752ff247b9315df2369d5a9d8ab0e243c61237168c6d190"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-region-revisions.ts",
@@ -655,7 +655,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
-      "sha256": "376e8e58bbe63e10c43282a9079c61baf4f1c604e3dac1b62ea497ee86a5aecb"
+      "sha256": "09b001649e9a49f28b82c9f0fb9f61f7bd6b1f18bbf7b5ec5ff042761139d991"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-worker-generations.ts",
@@ -691,7 +691,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-inbox.service.ts",
-      "sha256": "063f376483a79392f6928cc83c9d2612823cfaf0581273a136da5633ce9f39d3"
+      "sha256": "007b40e940e2e12cf098f1e39db45c6d7d2fb8a86c892a134edd50ecee65d2b9"
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-projection.service.ts",
@@ -1775,11 +1775,11 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-matcher.ts",
-      "sha256": "a273d35eb73f2ca238ff813061cb086aa46066f724fe3ffb6951c07b247a97ee"
+      "sha256": "51867e236efdd21b137f25bb19024278c8a6ed6605b9e9028530e97dfe441b77"
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-overlay.ts",
-      "sha256": "4bb6979594c0bbd0a976b3269a7cc1ad345ddf3a0298a0da1211d4c932d8aa4c"
+      "sha256": "07f283ebe7fbcf0d87cdf4b368704420750d332a32d53ee10c0e329e3d52751e"
     }
   ],
   "runtimeFiles": [
@@ -2393,7 +2393,7 @@
     },
     {
       "path": "modules/cameras/camera-preview.service.js",
-      "sha256": "cd2799e272141fdb09982b2eb25be5946b9ed5c69ce9a6480517642cce84a54a"
+      "sha256": "68538883e4316d5670c83c5d3929b7188a74bdde601d6c891ba126b2cfdb6062"
     },
     {
       "path": "modules/cameras/camera-region-revisions.js",
@@ -2429,7 +2429,7 @@
     },
     {
       "path": "modules/cameras/camera-v2-pair-buffer.js",
-      "sha256": "d3eb87f5840b898af3c8832fb6e67e074b082de251ab25c5c94f422103004c7a"
+      "sha256": "4656e20cb82d4666b46f61ee92d1928cad7f60a3cc0d45a1ec8d3291f9a71621"
     },
     {
       "path": "modules/cameras/camera-worker-generations.js",
@@ -2465,7 +2465,7 @@
     },
     {
       "path": "modules/safety/alerts/safety-episode-inbox.service.js",
-      "sha256": "d783930809089d75ec54432557c1429bc55a772c4edfbd3e7ce97321a348ff93"
+      "sha256": "96ae79b926897ed348191d7320ca37fdecd0f84a5b8ca67adb3a5404302f0d58"
     },
     {
       "path": "modules/safety/alerts/safety-episode-projection.service.js",
@@ -3009,11 +3009,11 @@
     },
     {
       "path": "modules/cameras/live-face-matcher.js",
-      "sha256": "baf2de0f338e27abc9e25e7dc9d47e2b02569b3819b5da99d169282b9f6153e5"
+      "sha256": "48b9aaa923200fbbb85116bafc29ba6257f7bff9383e92c0dcee0de2fc04ad66"
     },
     {
       "path": "modules/cameras/live-face-overlay.js",
-      "sha256": "97a1cab45b78b38f2432f09ff5ac0a200432c99f00bc5fcdd365d6f4778d9625"
+      "sha256": "cca2eb151f51df65eb047f7f11516defb2b94238fd3436a5bf4d1c855a4cdb4e"
     }
   ],
   "writerReview": {
@@ -3768,11 +3768,11 @@
       {
         "file": "modules/safety/alerts/safety-episode-inbox.service.ts",
         "method": "SafetyEpisodeInboxService.read",
-        "fileSha256": "063f376483a79392f6928cc83c9d2612823cfaf0581273a136da5633ce9f39d3",
+        "fileSha256": "007b40e940e2e12cf098f1e39db45c6d7d2fb8a86c892a134edd50ecee65d2b9",
         "methodBodySha256": "55d96546d9425607631e2608987dcea1a3facc65eecad501fcf291353ba1e961",
         "classification": "OUTSIDE_MASK",
-        "rationale": "Writer body unchanged. File delta adds read-only original-observation identity display metadata; no permission, alert write, or identity authority changes.",
-        "callerAndOwner": "Exact confirmed-name read projection 834fd1365921f52dff6ec598e2f1401a499a6151; independent authorization/source/CLEAR review and PostgreSQL regressions.",
+        "rationale": "Only listFrames read projection changed. The read acknowledgement writer is byte-identical.",
+        "callerAndOwner": "Safety inbox pagination 5757d3ab581134c6e21209b54cb83b939c25ed9c; original recipient scope, read transaction and seen revision preserved.",
         "sourceReviewProvenance": "INHERITED_UNCHANGED_REVIEWED_BODY"
       },
       {

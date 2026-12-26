@@ -455,11 +455,14 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
       </QueryClientProvider>,
     );
 
-    // 1) Flat Linear-style tab list (no bg-slate-100 pill box, no step badges) + attention on Regions tab
+    // 1) Horizontal Linear-style numbered tabs (1. Connect -> 2. Zone -> 3. PPE, no bg-slate-100 pill box) + attention on Regions step
     const tabs = screen.getByTestId('camera-setup-task-tabs');
-    expect(tabs.className).toContain('divide-y');
+    expect(tabs.getAttribute('role')).toBe('list');
+    expect(tabs.className).toContain('border-b');
+    expect(tabs.className).toContain('grid-cols-3');
     expect(tabs.className).not.toContain('bg-slate-100');
-    expect(tabs.querySelectorAll('[data-testid^="camera-workspace-step-"]')).toHaveLength(0);
+    const stepBadges = Array.from(tabs.querySelectorAll('[data-testid^="camera-workspace-step-"]'));
+    expect(stepBadges.map((el) => el.textContent)).toEqual(['1', '2', '3']);
 
     await waitFor(() => {
       expect(
@@ -1136,18 +1139,17 @@ describe('CameraSetupContextPanel saved configuration vs worker-applied status',
 
     const quickSelect = screen.getByTestId('camera-setup-quick-select') as HTMLSelectElement;
     const selectTrigger = document.querySelector('[data-select-for="camera-setup-quick-select"]');
-    const pickerRow = screen.getByText('Choose a camera').parentElement;
-    expect(pickerRow).not.toBeNull();
-    expect(pickerRow?.className).toContain('flex-col');
-    expect(pickerRow?.className).toContain('sm:flex-row');
-    expect(selectTrigger?.className).toContain('min-h-11');
+    const pickerLabel = screen.getByText('Choose a camera');
+    expect(pickerLabel.className).toContain('sr-only');
+    expect(pickerLabel.className).toContain('sm:not-sr-only');
+    expect(selectTrigger?.className).toContain('min-h-10');
     expect(selectTrigger?.className).toContain('sm:min-h-9');
 
     fireEvent.change(quickSelect, { target: { value: INACTIVE_CAMERA.id } });
     expect(onSelectCamera).toHaveBeenCalledWith(INACTIVE_CAMERA.id, quickSelect);
 
     await i18n.changeLanguage('vi');
-    expect(screen.getByText('Chọn camera').parentElement?.className).toContain('flex-col');
+    expect(screen.getByText('Chọn camera').className).toContain('sr-only');
     await i18n.changeLanguage('en');
   });
 

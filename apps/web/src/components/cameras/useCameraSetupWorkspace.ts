@@ -112,11 +112,24 @@ export function useCameraSetupWorkspace(
     ({ role, siteId }) => siteId === site?.id && ['SITE_MANAGER', 'SAFETY_OFFICER'].includes(role),
   );
 
+  // Overlap the two catalog reads only for assigned deep links. Selection and
+  // all device actions still require a site returned by the current API session.
+  const catalogSiteId =
+    site?.id ??
+    (sites.isPending &&
+    requestedSite &&
+    sanitizeSafetyQueryId(params.get('cameraId')) &&
+    session.user.roleAssignments.some(
+      ({ role, siteId }) =>
+        siteId === requestedSite && ['SITE_MANAGER', 'SAFETY_OFFICER'].includes(role),
+    )
+      ? requestedSite
+      : undefined);
   const cameras = useSetupCatalog<CameraResponse>(
-    [...key, site?.id, 'cameras'],
-    Boolean(site && canReadCameras && !revoked),
+    [...key, catalogSiteId, 'cameras'],
+    Boolean(catalogSiteId && !revoked),
     (offset, signal) =>
-      client.listCameras(session.accessToken, site!.id, { offset, limit: 20 }, { signal }),
+      client.listCameras(session.accessToken, catalogSiteId!, { offset, limit: 20 }, { signal }),
   );
   const retainedSiteCameraRows = site
     ? cameras.retainedRows.filter((row) => row.siteId === site.id)

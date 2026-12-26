@@ -93,6 +93,36 @@ test('v2 preserves a short raw burst for tracked results arriving after the burs
   assert.equal(buffer.retainedBytes, 0);
 });
 
+test('v2 keeps the leading JPEG of a five-frame authorization burst but jumps live under continued pressure', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(raw(772), now + 780);
+  assert.deepEqual(buffer.take(now + 780), [raw(772)]);
+  for (let seq = 773; seq <= 777; seq++) buffer.offer(raw(seq), now + 1090);
+  assert.deepEqual(buffer.take(now + 1090), [raw(773)]);
+  buffer.offer(raw(778), now + 1100);
+  assert.deepEqual(buffer.take(now + 1100), [raw(778)]);
+  buffer.offer(tracked(773), now + 1140);
+  assert.deepEqual(buffer.take(now + 1140), [tracked(773)]);
+  assert.equal(buffer.take(now + 1140), undefined);
+  for (let seq = 779; seq <= 783; seq++) buffer.offer(raw(seq), now + 1220);
+  assert.deepEqual(buffer.take(now + 1220), [raw(783)]);
+});
+
+test('v2 preserves a fresh penultimate JPEG after one leading rescue without draining the burst', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(raw(1), now + 5);
+  assert.deepEqual(buffer.take(now + 5), [raw(1)]);
+  for (let seq = 2; seq <= 6; seq++)
+    buffer.offer({ ...raw(1 + (seq - 1) * 67), sequenceNumber: String(seq) }, now + 370);
+  assert.equal(buffer.take(now + 370)?.[0].sequenceNumber, '2');
+  buffer.offer({ ...raw(403), sequenceNumber: '7' }, now + 418);
+  assert.equal(buffer.take(now + 418)?.[0].sequenceNumber, '6');
+  assert.equal(buffer.take(now + 419)?.[0].sequenceNumber, '7');
+  const late = { ...tracked(336), sequenceNumber: '6' };
+  buffer.offer(late, now + 700);
+  assert.deepEqual(buffer.take(now + 700), [late]);
+  assert.equal(buffer.take(now + 701), undefined);
+});
 test('v2 skips backlog for a slow viewer and never replays skipped pixels', () => {
   const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
   for (let seq = 1; seq <= 8; seq++) buffer.offer(raw(seq), now + 20);
@@ -163,4 +193,698 @@ test('v2 sends a newer raw before an evicted tracked summary at startup and afte
     assert.deepEqual(buffer.take(now + 100), [summary]);
     assert.equal(buffer.take(now + 100), undefined);
   }
+});
+
+test('v2 keeps the exact head of a delayed three-frame burst for late person analysis', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(raw(1), now + 2);
+  buffer.take(now + 2);
+  for (const seq of [68, 135, 202])
+    buffer.offer({ ...raw(seq), sequenceNumber: String(1 + (seq - 1) / 67) }, now + 365);
+  assert.equal(buffer.take(now + 365)?.[0].sequenceNumber, '2');
+  const late = { ...tracked(68), sequenceNumber: '2' };
+  buffer.offer(late, now + 400);
+  assert.deepEqual(buffer.take(now + 400), [late]);
+  assert.equal(buffer.take(now + 402)?.[0].sequenceNumber, '4');
+});
+
+test('v2 preserves a fresh runner-up across a six-frame jump but catches up on repeated stalls', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  const send = (seq: number) =>
+    buffer.offer({ ...raw(seq * 67), sequenceNumber: String(seq) }, now + seq * 67);
+  send(1);
+  buffer.take(now + 67);
+  for (let i = 2; i <= 7; i++) send(i);
+  assert.equal(buffer.take(now + 500)?.[0].sequenceNumber, '6');
+  const late = { ...tracked(402), sequenceNumber: '6' };
+  buffer.offer(late, now + 530);
+  assert.deepEqual(buffer.take(now + 530), [late]);
+  for (let i = 8; i <= 12; i++) send(i);
+  assert.equal(buffer.take(now + 850)?.[0].sequenceNumber, '12');
+});
+
+test('v2 does not let a newer preview evict the middle JPEG of a bounded live batch', () => {
+  for (const withPreview of [true, false])
+    for (const [gap, offset] of [
+      [5, 2],
+      [3, 2],
+      [2, 1],
+      [4, 3],
+      [3, 1],
+    ] as const) {
+      const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+      buffer.offer(raw(1), now + 1);
+      buffer.take(now + 1);
+      const end = gap * 67 + 1;
+      for (let i = 1; i <= gap; i++)
+        buffer.offer({ ...raw(i * 67 + 1), sequenceNumber: String(i + 1) }, now + end);
+      if (withPreview)
+        buffer.offer({ ...preview(end), sequenceNumber: String(gap + 1) }, now + end);
+      const delivered = [];
+      for (let i = 0; i < gap; i++) {
+        const packet = buffer.take(now + end + 10 * i)?.[0];
+        if (packet?.type === 'media-frame') delivered.push(Number(packet.sequenceNumber));
+      }
+      const analysis = { ...tracked(offset * 67 + 1), sequenceNumber: String(offset + 1) };
+      buffer.offer(analysis, now + end + 100);
+      assert.deepEqual(buffer.take(now + end + 100), [analysis]);
+      assert.ok(delivered.includes(offset + 1));
+      assert.deepEqual(
+        delivered,
+        Array.from({ length: gap }, (_, i) => i + 2),
+      );
+    }
+});
+
+test('v2 retains one recent runner-up on an eight-frame gap without draining repeated stalls', () => {
+  for (const count of [7, 8, 9]) {
+    const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+    const send = (seq: number) =>
+      buffer.offer({ ...raw(seq * 67), sequenceNumber: String(seq) }, now + seq * 67);
+    send(1);
+    buffer.take(now + 67);
+    for (let i = 2; i <= count + 1; i++) send(i);
+    assert.equal(
+      buffer.take(now + (count + 1) * 67)?.[0].sequenceNumber,
+      String(count > 8 ? count + 1 : count),
+    );
+    for (let i = count + 2; i <= count + 8; i++) send(i);
+    assert.equal(buffer.take(now + (count + 8) * 67)?.[0].sequenceNumber, String(count + 8));
+  }
+});
+
+test('established stream drains short transport stalls while delivery is catching up', () => {
+  for (const count of [3, 5, 6, 7, 11]) {
+    const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+    const frame = (n: number) => ({ ...raw(n * 67), sequenceNumber: String(n) });
+    for (let n = 1; n <= 3; n++) {
+      buffer.offer(frame(n), now + n * 67);
+      buffer.take(now + n * 67);
+    }
+    const at = now + (count + 3) * 67 + 270;
+    for (let n = 4; n <= count + 3; n++) buffer.offer(frame(n), at);
+    buffer.offer({ ...preview((count + 3) * 67), sequenceNumber: String(count + 3) }, at);
+    for (let i = 0; i < count; i++) {
+      assert.equal(buffer.take(at + i * 15)?.[0].sequenceNumber, String(i + 4));
+      if (i === 1) buffer.offer(frame(count + 4), at + 20);
+    }
+    assert.ok(buffer.retainedFrameCount <= 1);
+  }
+});
+
+test('a slow viewer cannot keep draining old frames after a second stall', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let n = 1; n <= 14; n++) {
+    buffer.offer({ ...raw(n * 67), sequenceNumber: String(n) }, now + n * 67);
+    if (n <= 3) buffer.take(now + n * 67);
+  }
+  assert.equal(buffer.take(now + 950)?.[0].sequenceNumber, '4');
+  assert.equal(buffer.take(now + 1250)?.[0].sequenceNumber, '14');
+});
+
+test('v2 keeps draining ordered JPEGs after an exact tracked pair skips one frame in a burst', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  const frame = (n: number) => ({ ...raw(n * 67), sequenceNumber: String(n) });
+  for (let n = 1; n <= 3; n++) {
+    buffer.offer(frame(n), now + n * 67);
+    buffer.take(now + n * 67);
+  }
+  const at = now + 800;
+  for (let n = 4; n <= 11; n++) buffer.offer(frame(n), at);
+  const tracked5 = { ...tracked(5 * 67), sequenceNumber: '5' };
+  const preview11 = { ...preview(11 * 67), sequenceNumber: '11' };
+  buffer.offer(tracked5, at);
+  buffer.offer(preview11, at);
+
+  assert.deepEqual(buffer.take(at), [frame(5), tracked5]);
+
+  const delivered: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    const emission = buffer.take(at + (i + 1) * 15);
+    if (emission?.[0]?.type === 'media-frame') {
+      delivered.push(Number(emission[0].sequenceNumber));
+    }
+  }
+  assert.deepEqual(delivered, [6, 7, 8, 9, 10, 11]);
+
+  const late7 = { ...tracked(7 * 67), sequenceNumber: '7' };
+  buffer.offer(late7, at + 110);
+  assert.deepEqual(buffer.take(at + 110), [late7]);
+  assert.equal(buffer.retainedFrameCount, 0);
+});
+
+test('v2 does not abandon ordered drain when a late tracked summary arrives mid-drain', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  const frame = (n: number) => ({ ...raw(n * 67), sequenceNumber: String(n) });
+  for (let n = 1; n <= 3; n++) {
+    buffer.offer(frame(n), now + n * 67);
+    buffer.take(now + n * 67);
+  }
+  for (let n = 4; n <= 9; n++) buffer.offer(frame(n), now + 650);
+  assert.deepEqual(buffer.take(now + 650), [frame(4)]);
+
+  const late4 = { ...tracked(4 * 67), sequenceNumber: '4' };
+  buffer.offer(late4, now + 680);
+  assert.deepEqual(buffer.take(now + 690), [late4]);
+
+  const delivered: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    const emission = buffer.take(now + 730 + i * 40);
+    if (emission?.[0]?.type === 'media-frame') {
+      delivered.push(Number(emission[0].sequenceNumber));
+    }
+  }
+  assert.deepEqual(delivered, [5, 6, 7, 8, 9]);
+
+  const late6 = { ...tracked(6 * 67), sequenceNumber: '6' };
+  buffer.offer(late6, now + 920);
+  assert.deepEqual(buffer.take(now + 920), [late6]);
+  assert.equal(buffer.retainedFrameCount, 0);
+});
+
+test('v2 discards expired exact metadata without disconnecting the next live frame', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(raw(1), now + 1);
+  buffer.take(now + 1);
+  buffer.offer(raw(2001), now + 2001);
+  assert.throws(() => buffer.offer({ ...tracked(1), width: 777 }, now + 2001));
+  assert.throws(() => buffer.offer({ ...tracked(1), cameraExternalId: 'other' }, now + 2001));
+  buffer.offer(tracked(1), now + 2001);
+  assert.throws(() => buffer.offer(tracked(1), now + 2001));
+  buffer.offer(tracked(2001), now + 2002);
+  assert.deepEqual(buffer.take(now + 2003), [raw(2001), tracked(2001)]);
+  assert.equal(buffer.take(now + 2004), undefined);
+});
+
+test('v2 avoids skipping a contiguous JPEG between recent tracked frames across non-established and single-slip bursts', () => {
+  const frameAt = (seq: number, capOffsetMs: number) => ({
+    ...raw(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number) => ({
+    ...tracked(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const previewAt = (seq: number, capOffsetMs: number) => ({
+    ...preview(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+
+  // Sub-case A: post-skip non-established burst (2522 between 2519 age 606ms and 2523 age 502ms;
+  // tracked 2522 arrives at age 815ms, 237ms after 2523).
+  const postSkip = new bufferApi.CameraV2PairBuffer('cam-1');
+  postSkip.offer(frameAt(2516, 772), now + 1000);
+  postSkip.take(now + 1000);
+  postSkip.offer(frameAt(2517, 848), now + 1076);
+  postSkip.take(now + 1076);
+  postSkip.offer(frameAt(2518, 924), now + 1606);
+  postSkip.offer(frameAt(2519, 1000), now + 1606);
+  postSkip.offer(trackedAt(2519, 1000), now + 1606);
+  assert.deepEqual(postSkip.take(now + 1606), [frameAt(2519, 1000), trackedAt(2519, 1000)]);
+
+  for (const [seq, cap] of [
+    [2520, 1076],
+    [2521, 1152],
+    [2522, 1228],
+    [2523, 1304],
+  ] as const) {
+    postSkip.offer(frameAt(seq, cap), now + 1806);
+  }
+  postSkip.offer(previewAt(2523, 1304), now + 1806);
+
+  const postSkipEmissions = [
+    postSkip.take(now + 1806),
+    postSkip.take(now + 1816),
+    postSkip.take(now + 1826),
+    postSkip.take(now + 1836),
+  ];
+  assert.deepEqual(postSkipEmissions, [
+    [frameAt(2520, 1076)],
+    [frameAt(2521, 1152)],
+    [frameAt(2522, 1228)],
+    [frameAt(2523, 1304), previewAt(2523, 1304)],
+  ]);
+  postSkip.offer(trackedAt(2522, 1228), now + 2043);
+  assert.deepEqual(postSkip.take(now + 2043), [trackedAt(2522, 1228)]);
+  assert.equal(postSkip.take(now + 2043), undefined);
+
+  // Sub-case B: mid-drain single brief slip with the same measured ages.
+  const midDrain = new bufferApi.CameraV2PairBuffer('cam-1');
+  midDrain.offer(frameAt(2516, 772), now + 1000);
+  midDrain.take(now + 1000);
+  midDrain.offer(frameAt(2517, 848), now + 1076);
+  midDrain.take(now + 1076);
+  midDrain.offer(frameAt(2518, 924), now + 1152);
+  midDrain.take(now + 1152);
+  midDrain.offer(trackedAt(2518, 924), now + 1200);
+  assert.deepEqual(midDrain.take(now + 1200), [trackedAt(2518, 924)]);
+
+  for (const [seq, cap] of [
+    [2519, 1000],
+    [2520, 1076],
+    [2521, 1152],
+  ] as const) {
+    midDrain.offer(frameAt(seq, cap), now + 1606);
+  }
+  assert.deepEqual(midDrain.take(now + 1606), [frameAt(2519, 1000)]);
+
+  midDrain.offer(frameAt(2522, 1228), now + 1806);
+  midDrain.offer(frameAt(2523, 1304), now + 1806);
+  const midDrainDelivered = [
+    midDrain.take(now + 1806),
+    midDrain.take(now + 1816),
+    midDrain.take(now + 1826),
+    midDrain.take(now + 1836),
+  ];
+  assert.deepEqual(midDrainDelivered, [
+    [frameAt(2520, 1076)],
+    [frameAt(2521, 1152)],
+    [frameAt(2522, 1228)],
+    [frameAt(2523, 1304)],
+  ]);
+  midDrain.offer(trackedAt(2522, 1228), now + 2043);
+  assert.deepEqual(midDrain.take(now + 2043), [trackedAt(2522, 1228)]);
+  assert.equal(midDrain.take(now + 2043), undefined);
+});
+
+test('v2 preserves a contiguous JPEG across a five-frame burst near a recent tracked pair (2594 timing)', () => {
+  const frameAt = (seq: number, capOffsetMs: number) => ({
+    ...raw(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number) => ({
+    ...tracked(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+
+  // 2594 between 2593 (age 645ms) and 2598 (age 468ms); tracked 2594 arrives at age 1189ms, 452ms after 2598.
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(frameAt(2590, 799), now + 1000);
+  buffer.take(now + 1000);
+  buffer.offer(frameAt(2591, 866), now + 1067);
+  buffer.take(now + 1067);
+  buffer.offer(frameAt(2592, 933), now + 1645);
+  buffer.offer(frameAt(2593, 1000), now + 1645);
+  buffer.offer(trackedAt(2593, 1000), now + 1645);
+  assert.deepEqual(buffer.take(now + 1645), [frameAt(2593, 1000), trackedAt(2593, 1000)]);
+
+  for (const [seq, cap] of [
+    [2594, 1067],
+    [2595, 1134],
+    [2596, 1201],
+    [2597, 1268],
+    [2598, 1336],
+  ] as const) {
+    buffer.offer(frameAt(seq, cap), now + 1804);
+  }
+  const delivered = [
+    buffer.take(now + 1804),
+    buffer.take(now + 1814),
+    buffer.take(now + 1824),
+    buffer.take(now + 1834),
+    buffer.take(now + 1844),
+  ];
+  assert.deepEqual(delivered, [
+    [frameAt(2594, 1067)],
+    [frameAt(2595, 1134)],
+    [frameAt(2596, 1201)],
+    [frameAt(2597, 1268)],
+    [frameAt(2598, 1336)],
+  ]);
+
+  buffer.offer(trackedAt(2594, 1067), now + 2256);
+  assert.deepEqual(buffer.take(now + 2256), [trackedAt(2594, 1067)]);
+  assert.equal(buffer.take(now + 2256), undefined);
+});
+
+test('v2 bounds tracked recovery to tracked evidence, one slip, drain continuity, and the 2s TTL', () => {
+  const frameAt = (seq: number, capOffsetMs: number) => ({
+    ...raw(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number) => ({
+    ...tracked(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const previewAt = (seq: number, capOffsetMs: number) => ({
+    ...preview(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+
+  // 1. Drain continuity survives a tracked pair skipping a frame even while established is false.
+  const continued = new bufferApi.CameraV2PairBuffer('cam-1');
+  continued.offer(frameAt(1, 1000), now + 1005);
+  continued.take(now + 1005);
+  continued.offer(frameAt(2, 1067), now + 1072);
+  continued.take(now + 1072);
+  continued.offer(frameAt(3, 1134), now + 1139);
+  continued.take(now + 1139);
+  for (let seq = 4; seq <= 12; seq += 1) {
+    continued.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 1900);
+  }
+  assert.deepEqual(continued.take(now + 1900), [frameAt(4, 1201)]);
+  continued.offer(trackedAt(6, 1335), now + 1905);
+  assert.deepEqual(continued.take(now + 1905), [frameAt(6, 1335), trackedAt(6, 1335)]);
+  continued.offer(trackedAt(8, 1469), now + 1910);
+  assert.deepEqual(continued.take(now + 1910), [frameAt(8, 1469), trackedAt(8, 1469)]);
+  assert.deepEqual(
+    [
+      continued.take(now + 1920),
+      continued.take(now + 1930),
+      continued.take(now + 1940),
+      continued.take(now + 1950),
+    ],
+    [
+      [frameAt(9, 1536)],
+      [frameAt(10, 1603)],
+      [frameAt(11, 1670)],
+      [frameAt(12, 1737)],
+    ],
+  );
+
+  // 2. Without recent TRACKED_ANALYSIS evidence, non-established burst still jumps to live.
+  const noEvidence = new bufferApi.CameraV2PairBuffer('cam-1');
+  noEvidence.offer(frameAt(2516, 772), now + 1000);
+  noEvidence.take(now + 1000);
+  noEvidence.offer(frameAt(2517, 848), now + 1076);
+  noEvidence.take(now + 1076);
+  noEvidence.offer(frameAt(2518, 924), now + 1606);
+  noEvidence.offer(frameAt(2519, 1000), now + 1606);
+  noEvidence.offer(previewAt(2519, 1000), now + 1606);
+  assert.deepEqual(noEvidence.take(now + 1606), [frameAt(2519, 1000), previewAt(2519, 1000)]);
+  for (const [seq, cap] of [
+    [2520, 1076],
+    [2521, 1152],
+    [2522, 1228],
+    [2523, 1304],
+  ] as const) {
+    noEvidence.offer(frameAt(seq, cap), now + 1806);
+  }
+  noEvidence.offer(previewAt(2523, 1304), now + 1806);
+  assert.deepEqual(noEvidence.take(now + 1806), [frameAt(2523, 1304), previewAt(2523, 1304)]);
+
+  // 3. A second stall during the same drain cancels recovery and jumps to live (bounded to one slip).
+  const doubleStall = new bufferApi.CameraV2PairBuffer('cam-1');
+  doubleStall.offer(frameAt(2516, 772), now + 1000);
+  doubleStall.take(now + 1000);
+  doubleStall.offer(frameAt(2517, 848), now + 1076);
+  doubleStall.take(now + 1076);
+  doubleStall.offer(frameAt(2518, 924), now + 1152);
+  doubleStall.take(now + 1152);
+  doubleStall.offer(trackedAt(2518, 924), now + 1200);
+  assert.deepEqual(doubleStall.take(now + 1200), [trackedAt(2518, 924)]);
+  for (const [seq, cap] of [
+    [2519, 1000],
+    [2520, 1076],
+    [2521, 1152],
+  ] as const) {
+    doubleStall.offer(frameAt(seq, cap), now + 1606);
+  }
+  assert.deepEqual(doubleStall.take(now + 1606), [frameAt(2519, 1000)]);
+  doubleStall.offer(frameAt(2522, 1228), now + 1806);
+  doubleStall.offer(frameAt(2523, 1304), now + 1806);
+  assert.deepEqual(doubleStall.take(now + 1806), [frameAt(2520, 1076)]);
+  doubleStall.offer(frameAt(2524, 1380), now + 1900);
+  assert.deepEqual(doubleStall.take(now + 1900), [frameAt(2524, 1380)]);
+
+  // 4. The 2s TTL is never extended even with recent tracked evidence.
+  const expiring = new bufferApi.CameraV2PairBuffer('cam-1');
+  expiring.offer(frameAt(1, 1000), now + 1000);
+  expiring.offer(trackedAt(1, 1000), now + 1000);
+  assert.deepEqual(expiring.take(now + 1000), [frameAt(1, 1000), trackedAt(1, 1000)]);
+  expiring.offer(frameAt(2, 1067), now + 2999);
+  expiring.offer(trackedAt(2, 1067), now + 3067);
+  assert.equal(expiring.take(now + 3067), undefined);
+});
+
+test('v2 clears aborted drain after a mid-buffer preview jump so following contiguous JPEGs are not skipped', () => {
+  const frameAt = (seq: number, capOffsetMs: number) => ({
+    ...raw(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number) => ({
+    ...tracked(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const previewAt = (seq: number, capOffsetMs: number) => ({
+    ...preview(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(frameAt(1, 1000), now + 1005);
+  buffer.take(now + 1005);
+  buffer.offer(frameAt(2, 1067), now + 1072);
+  buffer.take(now + 1072);
+  buffer.offer(frameAt(3, 1134), now + 1139);
+  buffer.take(now + 1139);
+  buffer.offer(trackedAt(3, 1134), now + 1200);
+  assert.deepEqual(buffer.take(now + 1200), [trackedAt(3, 1134)]);
+
+  for (let seq = 4; seq <= 11; seq += 1) {
+    buffer.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 2050);
+  }
+  assert.deepEqual(buffer.take(now + 2050), [frameAt(4, 1201)]);
+
+  // Backlog grows to 9 (> MAX_TAIL_RESCUE_FRAMES) with head age 952 >= 849, aborting drain;
+  // mid-buffer preview(8) jumps past stale 5..7 leaving 5 fresh contiguous frames (9..13).
+  buffer.offer(frameAt(12, 1737), now + 2220);
+  buffer.offer(frameAt(13, 1804), now + 2220);
+  buffer.offer(previewAt(8, 1469), now + 2220);
+  assert.deepEqual(buffer.take(now + 2220), [frameAt(8, 1469), previewAt(8, 1469)]);
+
+  // A later preview(11) must not trigger a chained skip over 9 and 10.
+  buffer.offer(previewAt(11, 1670), now + 2230);
+  const delivered = [
+    buffer.take(now + 2230),
+    buffer.take(now + 2240),
+    buffer.take(now + 2250),
+    buffer.take(now + 2260),
+    buffer.take(now + 2270),
+  ];
+  assert.deepEqual(delivered, [
+    [frameAt(9, 1536)],
+    [frameAt(10, 1603)],
+    [frameAt(11, 1670), previewAt(11, 1670)],
+    [frameAt(12, 1737)],
+    [frameAt(13, 1804)],
+  ]);
+
+  buffer.offer(trackedAt(10, 1603), now + 2370);
+  assert.deepEqual(buffer.take(now + 2370), [trackedAt(10, 1603)]);
+  assert.equal(buffer.take(now + 2370), undefined);
+});
+
+test('v2 absorbs a bounded out-of-band tracked send cycle without burning the single drain slip', () => {
+  const frameAt = (seq: number, capOffsetMs: number) => ({
+    ...raw(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number) => ({
+    ...tracked(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(frameAt(1, 1000), now + 1005);
+  buffer.take(now + 1005);
+  buffer.offer(frameAt(2, 1067), now + 1072);
+  buffer.take(now + 1072);
+  buffer.offer(frameAt(3, 1134), now + 1139);
+  buffer.take(now + 1139);
+
+  for (let seq = 4; seq <= 7; seq += 1) {
+    buffer.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 1797);
+  }
+  assert.deepEqual(buffer.take(now + 1797), [frameAt(4, 1201)]);
+
+  // Out-of-band tracked summary costs ~188ms until the next JPEG send (age 596 -> 717).
+  buffer.offer(trackedAt(4, 1201), now + 1887);
+  assert.deepEqual(buffer.take(now + 1887), [trackedAt(4, 1201)]);
+  assert.deepEqual(buffer.take(now + 1985), [frameAt(5, 1268)]);
+
+  // One subsequent short stall (head age 761 > 717, tail age 493 < 717) still fits in one slip.
+  buffer.offer(frameAt(8, 1469), now + 2096);
+  buffer.offer(frameAt(9, 1536), now + 2096);
+  buffer.offer(frameAt(10, 1603), now + 2096);
+  const delivered = [
+    buffer.take(now + 2096),
+    buffer.take(now + 2106),
+    buffer.take(now + 2116),
+    buffer.take(now + 2126),
+    buffer.take(now + 2136),
+  ];
+  assert.deepEqual(delivered, [
+    [frameAt(6, 1335)],
+    [frameAt(7, 1402)],
+    [frameAt(8, 1469)],
+    [frameAt(9, 1536)],
+    [frameAt(10, 1603)],
+  ]);
+
+  buffer.offer(trackedAt(8, 1469), now + 2160);
+  assert.deepEqual(buffer.take(now + 2160), [trackedAt(8, 1469)]);
+  assert.equal(buffer.take(now + 2160), undefined);
+});
+
+test('v2 allows one bounded slip up to tail-rescue size on established tracked streams while enforcing hard limits', () => {
+  const frameAt = (seq: number, capOffsetMs: number) => ({
+    ...raw(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number) => ({
+    ...tracked(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const previewAt = (seq: number, capOffsetMs: number) => ({
+    ...preview(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+
+  // 1. Established stream with recent tracked evidence absorbs one 6-frame slip (<= MAX_TAIL_RESCUE_FRAMES).
+  const ok = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let seq = 1; seq <= 3; seq += 1) {
+    ok.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 1005 + (seq - 1) * 67);
+    ok.take(now + 1005 + (seq - 1) * 67);
+  }
+  ok.offer(trackedAt(3, 1134), now + 1200);
+  assert.deepEqual(ok.take(now + 1200), [trackedAt(3, 1134)]);
+  for (let seq = 4; seq <= 6; seq += 1) {
+    ok.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 1801);
+  }
+  assert.deepEqual(ok.take(now + 1801), [frameAt(4, 1201)]);
+  for (let seq = 7; seq <= 10; seq += 1) {
+    ok.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 2028);
+  }
+  ok.offer(previewAt(8, 1469), now + 2028);
+  const delivered = [
+    ok.take(now + 2028),
+    ok.take(now + 2038),
+    ok.take(now + 2048),
+    ok.take(now + 2058),
+    ok.take(now + 2068),
+    ok.take(now + 2078),
+  ];
+  assert.deepEqual(delivered, [
+    [frameAt(5, 1268)],
+    [frameAt(6, 1335)],
+    [frameAt(7, 1402)],
+    [frameAt(8, 1469), previewAt(8, 1469)],
+    [frameAt(9, 1536)],
+    [frameAt(10, 1603)],
+  ]);
+  ok.offer(trackedAt(7, 1402), now + 2324);
+  assert.deepEqual(ok.take(now + 2324), [trackedAt(7, 1402)]);
+
+  // 2a. Backlog > MAX_TAIL_RESCUE_FRAMES (10 frames) still jumps live.
+  const oversize = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let seq = 1; seq <= 3; seq += 1) {
+    oversize.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 1005 + (seq - 1) * 67);
+    oversize.take(now + 1005 + (seq - 1) * 67);
+  }
+  oversize.offer(trackedAt(3, 1134), now + 1200);
+  oversize.take(now + 1200);
+  for (let seq = 4; seq <= 6; seq += 1) {
+    oversize.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 1801);
+  }
+  assert.deepEqual(oversize.take(now + 1801), [frameAt(4, 1201)]);
+  for (let seq = 7; seq <= 14; seq += 1) {
+    oversize.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 2028);
+  }
+  assert.deepEqual(oversize.take(now + 2028), [frameAt(14, 1871)]);
+
+  // 2b. Head age >= MAX_DRAIN_AGE_MS (1000ms) still jumps live.
+  const tooOld = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let seq = 1; seq <= 3; seq += 1) {
+    tooOld.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 1005 + (seq - 1) * 67);
+    tooOld.take(now + 1005 + (seq - 1) * 67);
+  }
+  tooOld.offer(trackedAt(3, 1134), now + 1200);
+  tooOld.take(now + 1200);
+  for (let seq = 4; seq <= 6; seq += 1) {
+    tooOld.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 1801);
+  }
+  assert.deepEqual(tooOld.take(now + 1801), [frameAt(4, 1201)]);
+  for (let seq = 7; seq <= 10; seq += 1) {
+    tooOld.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 2268);
+  }
+  assert.deepEqual(tooOld.take(now + 2268), [frameAt(10, 1603)]);
+
+  // 2c. Without tracked evidence, same 6-frame slip still jumps live.
+  const noTracked = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let seq = 1; seq <= 3; seq += 1) {
+    noTracked.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 1005 + (seq - 1) * 67);
+    noTracked.take(now + 1005 + (seq - 1) * 67);
+  }
+  for (let seq = 4; seq <= 6; seq += 1) {
+    noTracked.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 1801);
+  }
+  assert.deepEqual(noTracked.take(now + 1801), [frameAt(4, 1201)]);
+  for (let seq = 7; seq <= 10; seq += 1) {
+    noTracked.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 2028);
+  }
+  noTracked.offer(previewAt(8, 1469), now + 2028);
+  assert.deepEqual(noTracked.take(now + 2028), [frameAt(8, 1469), previewAt(8, 1469)]);
+
+  // 2d. A second stall after the single slip still aborts and jumps live.
+  const secondStall = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let seq = 1; seq <= 3; seq += 1) {
+    secondStall.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 1005 + (seq - 1) * 67);
+    secondStall.take(now + 1005 + (seq - 1) * 67);
+  }
+  secondStall.offer(trackedAt(3, 1134), now + 1200);
+  secondStall.take(now + 1200);
+  for (let seq = 4; seq <= 6; seq += 1) {
+    secondStall.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 1801);
+  }
+  assert.deepEqual(secondStall.take(now + 1801), [frameAt(4, 1201)]);
+  for (let seq = 7; seq <= 10; seq += 1) {
+    secondStall.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 2028);
+  }
+  assert.deepEqual(secondStall.take(now + 2028), [frameAt(5, 1268)]);
+  secondStall.offer(frameAt(11, 1670), now + 2120);
+  assert.deepEqual(secondStall.take(now + 2120), [frameAt(11, 1670)]);
+
+  // 2e. 2s TTL stays enforced even with recent tracked evidence.
+  const expired = new bufferApi.CameraV2PairBuffer('cam-1');
+  expired.offer(frameAt(1, 1000), now + 1000);
+  expired.offer(trackedAt(1, 1000), now + 1000);
+  assert.deepEqual(expired.take(now + 1000), [frameAt(1, 1000), trackedAt(1, 1000)]);
+  expired.offer(frameAt(2, 1067), now + 3000);
+  expired.offer(trackedAt(2, 1067), now + 3067);
+  assert.equal(expired.take(now + 3067), undefined);
+});
+
+test('v2 hasReadyEmission is non-destructive and ignores un-emittable overlays', () => {
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  assert.equal(buffer.hasReadyEmission(now + 10), false);
+
+  // Skip 2..9 so seq 2 was never delivered; preview(2) is un-emittable and must not report ready.
+  buffer.offer(raw(1), now + 10);
+  assert.deepEqual(buffer.take(now + 10), [raw(1)]);
+  for (let seq = 2; seq <= 10; seq += 1) buffer.offer(raw(seq), now + 10);
+  assert.deepEqual(buffer.take(now + 10), [raw(10)]);
+  buffer.offer(preview(2), now + 10);
+  assert.equal(buffer.hasReadyEmission(now + 10), false);
+
+  // Deliverable late tracked summary for already-delivered seq reports ready without consuming it.
+  buffer.offer(tracked(1), now + 10);
+  assert.equal(buffer.hasReadyEmission(now + 10), true);
+  assert.deepEqual(buffer.take(now + 10), [tracked(1)]);
+  assert.equal(buffer.hasReadyEmission(now + 10), false);
+
+  // Offering raw frames reports ready without consuming JPEGs or blocking late exact pairing.
+  for (let seq = 11; seq <= 22; seq += 1) buffer.offer(raw(seq), now + 10);
+  assert.equal(buffer.hasReadyEmission(now + 10), true);
+  assert.equal(buffer.retainedFrameCount, 12);
+  buffer.offer(tracked(19), now + 10);
+  assert.deepEqual(buffer.take(now + 10), [raw(19), tracked(19)]);
+
+  // Stale preliminary behind the tracked frontier must not report ready.
+  const supersededPreview = new bufferApi.CameraV2PairBuffer('cam-1');
+  supersededPreview.offer(raw(1), now + 10);
+  supersededPreview.offer(tracked(1), now + 10);
+  assert.deepEqual(supersededPreview.take(now + 10), [raw(1), tracked(1)]);
+  supersededPreview.offer(preview(1), now + 10);
+  assert.equal(supersededPreview.hasReadyEmission(now + 10), false);
 });

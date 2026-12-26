@@ -30,7 +30,10 @@ import {
   SafetyEpisodeReviewPanel,
   type SubjectFindingItem,
 } from './components/safety-episodes/SafetyEpisodeReviewPanel';
-import { hasLinkedPpeSuggestion } from './components/safety-episodes/tracked-face-suggestion-catalog';
+import {
+  hasLinkedPpeSuggestion,
+  selectCachedCaseFaceSuggestion,
+} from './components/safety-episodes/tracked-face-suggestion-catalog';
 import { TrackedFaceSuggestionBadge } from './components/safety-episodes/TrackedFaceSuggestionBadge';
 
 function humanizeSnakeCode(code: string): string {
@@ -99,6 +102,11 @@ export function FrameInboxSubjectRow({
   const confirmed = isTrackedFrame
     ? parseSafetyFrameConfirmedIdentity(entry.confirmedIdentity, siteId, entry.source)
     : null;
+  const linkedPpeSuggestion =
+    !confirmed && isTrackedFrame && hasLinkedPpeSuggestion(entry)
+      ? selectCachedCaseFaceSuggestion(entry.faceSuggestions, siteId)
+      : null;
+  const hasAllowedZone = Boolean(entry.zoneEntries?.some((zone) => zone.status === 'ALLOWED'));
   const canLoadFindings =
     (entry.findingCount > 0 ||
       Boolean(inbox && (entry.hasZoneFinding || entry.zoneEntries?.length))) &&
@@ -258,25 +266,30 @@ export function FrameInboxSubjectRow({
                 )}
               </span>
             )}
-            <span data-testid={`frame-subject-identity-${personNumber}`} className="text-slate-600">
+            {linkedPpeSuggestion && (
+              <TrackedFaceSuggestionBadge
+                suggestions={entry.faceSuggestions}
+                siteId={siteId}
+                variant="subject"
+              />
+            )}
+            <span
+              data-testid={`frame-subject-identity-${personNumber}`}
+              className={linkedPpeSuggestion ? 'font-medium text-amber-900' : 'text-slate-600'}
+            >
               {confirmed ? (
                 <span className="font-semibold text-emerald-800">
                   {tSafety('trackedFaceSuggestion.confirmed')}: {confirmed.worker.displayName} (
                   {confirmed.worker.externalId})
                 </span>
+              ) : linkedPpeSuggestion ? (
+                tSafety('frameInbox.identityAwaitingSafetyConfirmation')
+              ) : hasAllowedZone ? (
+                tSafety('frameInbox.identitySeparateFromZoneAllowed')
               ) : (
                 tSafety('frameInbox.identityUnconfirmedBadge')
               )}
             </span>
-            {hasLinkedPpeSuggestion(entry) &&
-              entry.faceSuggestions &&
-              entry.faceSuggestions.length > 0 && (
-                <TrackedFaceSuggestionBadge
-                  suggestions={entry.faceSuggestions}
-                  siteId={siteId}
-                  variant="inline"
-                />
-              )}
             <span
               className={`inline-flex items-center gap-1.5 ${
                 unread ? 'font-semibold text-teal-800' : 'text-slate-500'

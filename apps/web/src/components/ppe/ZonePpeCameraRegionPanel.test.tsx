@@ -93,8 +93,8 @@ it('offers a single explicit draw action for an unlinked Zone and prevents dupli
   const notice = await screen.findByTestId('region-link-next');
   expect(notice.textContent).toContain('No region linked');
   expect(reference).not.toHaveBeenCalled();
-  const action = screen.getByRole('button', { name: 'Get image and draw region' });
-  expect(screen.getAllByRole('button', { name: 'Get image and draw region' })).toHaveLength(1);
+  const action = screen.getByRole('button', { name: 'Draw new region' });
+  expect(screen.getAllByRole('button', { name: 'Draw new region' })).toHaveLength(1);
   fireEvent.click(action);
   fireEvent.click(action);
   expect(reference).toHaveBeenCalledTimes(1);
@@ -111,7 +111,7 @@ it('keeps the chosen Zone when a deep link resolves after starting to draw', asy
     }),
   );
   reference.mockReturnValue(new Promise(() => {}));
-  fireEvent.click(await screen.findByRole('button', { name: 'Get image and draw region' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Draw new region' }));
   expect(reference).toHaveBeenCalledTimes(1);
   await act(async () =>
     finish({ items: [{ ...region, zoneId: '22222222-2222-4222-8222-222222222202' }], total: 1 }),
@@ -136,14 +136,35 @@ it.each([
     ],
     total: 1,
     message: 'Review the saved boundaries',
+    expectedEmbeddedNotice: true,
   },
-  { items: [region], total: 1, message: 'Saved regions enabled' },
-  { items: [{ ...region, isActive: false }], total: 1, message: 'All linked regions are disabled' },
-  { items: [{ ...region, isActive: false }], total: 3, message: 'More regions to check' },
+  {
+    items: [region],
+    total: 1,
+    message: 'Saved regions enabled',
+    expectedEmbeddedNotice: false,
+  },
+  {
+    items: [{ ...region, isActive: false }],
+    total: 1,
+    message: 'All linked regions are disabled',
+    expectedEmbeddedNotice: true,
+  },
+  {
+    items: [{ ...region, isActive: false }],
+    total: 3,
+    message: 'More regions to check',
+    expectedEmbeddedNotice: true,
+  },
 ])(
   'distinguishes $message without claiming worker readiness',
-  async ({ items, total, message }) => {
+  async ({ items, total, message, expectedEmbeddedNotice }) => {
     mount(items, total);
+    if (!expectedEmbeddedNotice) {
+      await screen.findByText(/Existing Regions for this Camera & Zone/i);
+      expect(screen.queryByTestId('region-link-next')).toBeNull();
+      return;
+    }
     const notice = await screen.findByTestId('region-link-next');
     expect(notice.textContent).toContain(message);
     fireEvent.click(within(notice).getByRole('button'));
@@ -279,11 +300,10 @@ it('preserves the drawn polygon and selected camera when background camera refre
       </QueryClientProvider>,
     );
 
-    const cameraPicker = (await screen.findByLabelText('Select Camera')) as HTMLSelectElement;
-    await waitFor(() => expect(cameraPicker.value).toBe(cam2Id));
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Get image and draw region' }));
-    await screen.findByTestId('polygon-authoring-context');
+    // In embedded mode the camera is already anchored by the parent workspace; verify cam2Id is scoped when drawing
+    fireEvent.click(await screen.findByRole('button', { name: 'Draw new region' }));
+    const authoringCtx = await screen.findByTestId('polygon-authoring-context');
+    expect(authoringCtx.textContent).toContain('CAM-02');
 
     // Draw 4 vertices on CAM-02
     const xInput = screen.getByLabelText('Point X (0–1)');
@@ -310,7 +330,7 @@ it('preserves the drawn polygon and selected camera when background camera refre
     await waitFor(() => expect(listCameras).toHaveBeenCalledTimes(2));
 
     // Must KEEP selected CAM-02, KEEP the 4-point polygon draft, and KEEP the 409 recovery alert + reload action
-    expect(cameraPicker.value).toBe(cam2Id);
+    expect(screen.getByTestId('polygon-authoring-context').textContent).toContain('CAM-02');
     expect(screen.getByTestId('polygon-server-error')).toBeTruthy();
     expect(screen.getByText('Points: 4 / 32')).toBeTruthy();
     const reloadRefBtn = screen.getByTestId(

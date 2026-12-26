@@ -13,7 +13,7 @@ const CAMERA_REGION_REFERENCE_EN = {
   'regionSetup.reference.purposeNote':
     'Obtains a frozen camera frame for region authoring only. Does not run AI inference or live compliance monitoring.',
   'regionSetup.reference.detailsDisclosure': 'Reference details & timestamps',
-  'regionSetup.reference.getBtn': 'Get configuration image',
+  'regionSetup.reference.getBtn': 'View image',
   'regionSetup.reference.loadingBtn': 'Loading configuration image…',
   'regionSetup.reference.reviewNewBtn': 'Review new reference',
   'regionSetup.reference.loadingCandidateBtn': 'Loading new reference…',
@@ -72,7 +72,7 @@ const CAMERA_REGION_REFERENCE_VI: Record<keyof typeof CAMERA_REGION_REFERENCE_EN
   'regionSetup.reference.purposeNote':
     'Lấy khung hình camera tĩnh chỉ phục vụ vẽ vùng quan sát. Không chạy suy luận AI hay giám sát tuân thủ trực tiếp.',
   'regionSetup.reference.detailsDisclosure': 'Chi tiết & thời gian ảnh tham chiếu',
-  'regionSetup.reference.getBtn': 'Lấy ảnh cấu hình',
+  'regionSetup.reference.getBtn': 'Xem ảnh',
   'regionSetup.reference.loadingBtn': 'Đang tải ảnh cấu hình…',
   'regionSetup.reference.reviewNewBtn': 'Xem xét ảnh tham chiếu mới',
   'regionSetup.reference.loadingCandidateBtn': 'Đang tải ảnh tham chiếu mới…',

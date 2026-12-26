@@ -552,21 +552,21 @@ export function FocusedCameraMedia({
                       : trMonitor('monitor.liveHint.unavailable');
 
   return (
-    <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#0B0F17] text-white shadow-2xs">
+    <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-800/90 bg-[#090E1A] text-white shadow-sm">
       <header
         data-testid="focused-camera-metadata"
-        className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-slate-950/95 px-3.5 sm:px-4 py-2"
+        className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#090E1A] px-3.5 py-2"
       >
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <h2
             title={cameraActionName}
-            className="min-w-0 max-w-full text-base sm:text-lg font-semibold tracking-tight text-white break-words [overflow-wrap:anywhere]"
+            className="min-w-0 max-w-full text-sm sm:text-[15px] font-semibold tracking-tight text-white break-words [overflow-wrap:anywhere]"
           >
             {camera.name || camera.code}
           </h2>
           <span
             data-testid="focused-source-state"
-            className={`inline-flex max-w-full items-center gap-1.5 text-sm font-semibold whitespace-normal break-words [overflow-wrap:anywhere] ${
+            className={`inline-flex max-w-full items-center gap-1.5 text-xs font-semibold whitespace-normal break-words [overflow-wrap:anywhere] ${
               isLiveBadge
                 ? 'text-emerald-300'
                 : aiPaused || hasActiveRawWithoutAi || isReplayBadge || trackingPending
@@ -577,7 +577,7 @@ export function FocusedCameraMedia({
             }`}
           >
             <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                 isLiveBadge
                   ? 'bg-emerald-400'
                   : isReplayBadge || aiPaused || hasActiveRawWithoutAi || trackingPending
@@ -606,24 +606,24 @@ export function FocusedCameraMedia({
             </span>
           </span>
           {formattedTime && (
-            <span className="font-mono text-xs sm:text-sm font-medium tabular-nums text-slate-300">
+            <span className="font-mono text-xs font-medium tabular-nums text-slate-400">
               {formattedTime}
             </span>
           )}
         </div>
 
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
           <div
             role="group"
             aria-label={t('focus.views')}
-            className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1 rounded-lg border border-white/15 bg-slate-900 p-0.5"
+            className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-white/15 bg-slate-900/90 p-0.5"
           >
             {(['live', 'ai'] as const).map((view) => (
               <button
                 key={view}
                 type="button"
                 aria-pressed={mode === view}
-                className="inline-flex min-h-9 min-w-0 max-w-full items-center rounded-md border border-transparent px-3 py-1.5 text-sm font-medium text-slate-300 whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white aria-pressed:border-white aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:text-slate-950 cursor-pointer"
+                className="inline-flex min-h-8 min-w-0 max-w-full items-center rounded-md border border-transparent px-2.5 py-1 text-xs font-medium text-slate-300 whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white aria-pressed:border-white aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:text-slate-950 cursor-pointer"
                 onClick={() => {
                   onTransportChoice?.();
                   setMode(view);
@@ -641,11 +641,11 @@ export function FocusedCameraMedia({
               title={t('ppeBoxes.title')}
               aria-label={`${t('ppeBoxes.label')} — ${t('ppeBoxes.title')}`}
               onClick={handleToggleModelObjects}
-              className="inline-flex min-h-9 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-white/20 bg-white/5 px-2.5 py-1.5 text-xs sm:text-sm font-medium text-slate-200 whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white aria-pressed:border-sky-400/70 aria-pressed:bg-sky-500/20 aria-pressed:font-semibold aria-pressed:text-sky-100 cursor-pointer"
+              className="inline-flex min-h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-xs font-medium text-slate-200 whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white aria-pressed:border-sky-400/70 aria-pressed:bg-sky-500/20 aria-pressed:font-semibold aria-pressed:text-sky-100 cursor-pointer"
             >
               <span
                 aria-hidden="true"
-                className={`h-2 w-2 shrink-0 rounded-full ${
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                   effectiveShowModelObjects ? 'bg-sky-400' : 'bg-slate-500'
                 }`}
               />
@@ -659,9 +659,9 @@ export function FocusedCameraMedia({
               aria-label={`${tWall('ppe.common.evidence')}: ${cameraActionName}`}
               aria-haspopup="dialog"
               onClick={onOpenEvidence}
-              className="inline-flex min-h-9 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-sm font-semibold text-white whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white cursor-pointer"
+              className="inline-flex min-h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white cursor-pointer"
             >
-              <IconShield className="h-4 w-4 shrink-0" />
+              <IconShield className="h-3.5 w-3.5 shrink-0" />
               <span>{tWall('ppe.common.evidence')}</span>
             </button>
           )}
@@ -670,7 +670,7 @@ export function FocusedCameraMedia({
               type="button"
               data-testid="focused-exit-to-grid"
               onClick={onExitFocus}
-              className="inline-flex min-h-9 min-w-0 max-w-full items-center rounded-lg border border-white/20 bg-transparent px-3 py-1.5 text-sm font-medium text-slate-200 whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white cursor-pointer"
+              className="inline-flex min-h-8 min-w-0 max-w-full items-center rounded-lg border border-white/15 bg-transparent px-2.5 py-1 text-xs font-medium text-slate-300 whitespace-normal sm:whitespace-nowrap text-left break-words [overflow-wrap:anywhere] hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white cursor-pointer"
             >
               {trMonitor('focus.backToGrid')}
             </button>
@@ -778,9 +778,9 @@ export function FocusedCameraMedia({
       )}
       <div
         data-testid="focused-telemetry-strip"
-        className="flex min-w-0 flex-wrap items-start sm:items-center justify-between gap-x-4 gap-y-2 border-t border-white/10 bg-slate-950/95 px-3.5 sm:px-4 py-2 text-sm text-slate-200"
+        className="flex min-w-0 flex-wrap items-start sm:items-center justify-between gap-x-3 gap-y-1.5 border-t border-white/10 bg-[#090E1A] px-3.5 py-2 text-xs text-slate-300"
       >
-        <div className="flex min-w-0 max-w-full flex-1 basis-full sm:basis-auto flex-col gap-1.5">
+        <div className="flex min-w-0 max-w-full flex-1 basis-full sm:basis-auto flex-col gap-1">
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1">
             <span
               data-testid="focused-people-state"

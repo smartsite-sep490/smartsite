@@ -97,7 +97,7 @@ export const MONITOR_READABILITY_EN = {
   'monitor.drawer.currentStatus': 'Current source state',
   'monitor.drawer.capturedAt': 'Captured at',
   'monitor.drawer.detectionsHeading': 'Person observations in analyzed frame',
-  'monitor.drawer.personObservation': 'Person #{index} · Identity: Unknown',
+  'monitor.drawer.personObservation': 'Person #{index} · Identity not included in this snapshot',
   'monitor.drawer.trackDisclaimer': 'Technical track #{trackId} (not a Worker ID or team)',
   'monitor.drawer.ppeHardHat': 'Hard hat',
   'monitor.drawer.ppeSafetyVest': 'Safety vest',
@@ -210,7 +210,7 @@ export const MONITOR_READABILITY_VI: Record<MonitorReadabilityKey, string> = {
   'monitor.drawer.currentStatus': 'Trạng thái nguồn hiện tại',
   'monitor.drawer.capturedAt': 'Thời điểm chụp',
   'monitor.drawer.detectionsHeading': 'Quan sát người trong khung đã phân tích',
-  'monitor.drawer.personObservation': 'Người #{index} · Danh tính: Chưa xác định',
+  'monitor.drawer.personObservation': 'Người #{index} · Ảnh phân tích này không kèm danh tính',
   'monitor.drawer.trackDisclaimer':
     'Quan sát kỹ thuật #{trackId} (không phải mã công nhân hay tổ đội)',
   'monitor.drawer.ppeHardHat': 'Mũ bảo hộ',

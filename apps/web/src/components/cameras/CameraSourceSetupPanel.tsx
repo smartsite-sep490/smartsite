@@ -1,3 +1,4 @@
+import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { isValidRtspEndpoint } from './rtspEndpoint';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -14,7 +15,6 @@ import {
   type BrowserCameraUplinkClient,
   type CameraSourceClient,
   type CameraSourceDraft,
-  type CameraSourceKind,
   type SmartSiteManagementClient,
   type SourceTestResult,
 } from '@smartsite/api-client';
@@ -94,6 +94,32 @@ function resolveScopedWatchLiveHref({
   return watchLiveHref;
 }
 
+type SelectableSourceKind = 'WEBCAM' | 'RTSP' | 'BROWSER';
+
+type PendingApplyCommand = {
+  apiUrl: string;
+  siteId: string;
+  cameraId: string;
+  hostId: string;
+  commandId: string;
+  receiptId: string;
+  expectedRevision: number;
+};
+
+type ApplyMutationVariables = {
+  command: PendingApplyCommand;
+  abort: AbortController;
+  gen: number;
+  isRetry: boolean;
+};
+
+function isRetryableSourceApplyError(error: unknown): boolean {
+  if (error instanceof SourceSetupError) {
+    return error.status >= 500 || error.status === 408 || error.status === 429;
+  }
+  return true;
+}
+
 function readNowMs(): number {
   return Date.now();
 }
@@ -129,10 +155,9 @@ function SourceWorkspace({
   const { t } = useTranslation(SAFETY_NAMESPACE),
     id = useId();
   const inRouterContext = useInRouterContext();
-  const [kind, setKind] = useState<CameraSourceKind | 'BROWSER'>('WEBCAM');
+  const [kind, setKind] = useState<SelectableSourceKind>('WEBCAM');
   const [userSelectedKind, setUserSelectedKind] = useState(false);
   const [device, setDevice] = useState(''),
-    [asset, setAsset] = useState(''),
     [endpoint, setEndpoint] = useState('');
   const [username, setUsername] = useState(''),
     [password, setPassword] = useState('');
@@ -141,13 +166,21 @@ function SourceWorkspace({
   const [testedTarget, setTestedTarget] = useState<{
     hostId: string;
     sourceRevision: number;
+    observedHostRevision: number | undefined;
     applySupported: boolean;
   } | null>(null);
   const [confirmApply, setConfirmApply] = useState(false);
+  const [pendingApply, setPendingApply] = useState<PendingApplyCommand | null>(null);
+  const [applyFailureKind, setApplyFailureKind] = useState<'transient' | 'conflict' | null>(null);
   const [showChangeSource, setShowChangeSource] = useState(false);
   const [error, setError] = useState(''),
     [now, setNow] = useState(() => Date.now());
   const operation = useRef<{ version: number; abort?: AbortController }>({ version: 0 });
+  const mountedRef = useRef(true);
+  const applyGenRef = useRef(0);
+  const applyAbortRef = useRef<AbortController | null>(null);
+  const applySubmitLockRef = useRef(false);
+  const resumeSubmitLockRef = useRef(false);
   const uplinkAuthFailureNotifiedRef = useRef(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const hostSelectRef = useRef<HTMLSelectElement>(null);
@@ -280,7 +313,7 @@ function SourceWorkspace({
     browserUplink.phase === 'uploading' ||
     browserUplink.phase === 'stopping' ||
     scopedBrowserUplinkStatus?.state === 'ACTIVE';
-  const defaultKind: CameraSourceKind | 'BROWSER' =
+  const defaultKind: SelectableSourceKind =
     browserUplinkSupported &&
     (isBrowserCaptureActiveOrStopping || controllerSelectedSourceKind === 'BROWSER')
       ? 'BROWSER'
@@ -293,19 +326,16 @@ function SourceWorkspace({
               ? 'RTSP'
               : browserUplinkSupported
                 ? 'BROWSER'
-                : availableHosts.some((entry) => entry.capabilities?.sourceKinds.includes('VIDEO'))
-                  ? 'VIDEO'
-                  : 'WEBCAM'
+                : 'WEBCAM'
           : kind;
-  const effectiveKind: CameraSourceKind | 'BROWSER' = userSelectedKind ? kind : defaultKind;
+  const effectiveKind: SelectableSourceKind = userSelectedKind ? kind : defaultKind;
 
-  const localSource = effectiveKind === 'WEBCAM' || effectiveKind === 'VIDEO';
+  const localSource = effectiveKind === 'WEBCAM';
   const inventoryHosts = hostId ? (host?.available ? [host] : []) : availableHosts;
   const sourceOptions = localSource
     ? inventoryHosts.flatMap((entry) => {
-        if (!entry.capabilities?.sourceKinds.includes(effectiveKind)) return [];
-        const sources =
-          effectiveKind === 'WEBCAM' ? entry.capabilities.webcams : entry.capabilities.videos;
+        if (!entry.capabilities?.sourceKinds.includes('WEBCAM')) return [];
+        const sources = entry.capabilities.webcams;
         return sources.map((source) => ({
           ...source,
           host: entry,
@@ -314,9 +344,7 @@ function SourceWorkspace({
         }));
       })
     : [];
-  const selectedSource = sourceOptions.find(
-    (item) => item.key === (effectiveKind === 'WEBCAM' ? device : asset),
-  );
+  const selectedSource = sourceOptions.find((item) => item.key === device);
   const sourceLabelCounts = new Map<string, number>();
   for (const { label } of sourceOptions) {
     sourceLabelCounts.set(label, (sourceLabelCounts.get(label) ?? 0) + 1);
@@ -344,41 +372,92 @@ function SourceWorkspace({
       ? rtspCandidateHosts[0]
       : undefined;
   const routeHost = localSource ? selectedSource?.host : (host ?? inferredRtspHost);
-  const testedHostAvailable = availableHosts.some((entry) => entry.id === testedTarget?.hostId);
+  const currentTestedHost = testedTarget
+    ? availableHosts.find((entry) => entry.id === testedTarget.hostId)
+    : undefined;
+  const testedHostAvailable = Boolean(currentTestedHost);
   const testedSourceAvailable =
     testedHostAvailable && (!localSource || selectedSource?.host.id === testedTarget?.hostId);
+  const currentHostRevision = currentTestedHost?.capabilities?.sourceRevision;
+  const testedTargetUnchanged = Boolean(
+    testedTarget &&
+    currentTestedHost?.capabilities?.applySupported === true &&
+    (currentHostRevision === testedTarget.observedHostRevision ||
+      currentHostRevision === testedTarget.sourceRevision),
+  );
   const canApplyTestedSource = testedSourceAvailable && testedTarget?.applySupported === true;
 
+  const abortInFlightApply = useCallback(() => {
+    applyGenRef.current += 1;
+    applyAbortRef.current?.abort();
+    applyAbortRef.current = null;
+    applySubmitLockRef.current = false;
+  }, []);
+
   const applying = useMutation({
-    mutationFn: async () => {
+    mutationFn: async ({ command, abort, gen, isRetry }: ApplyMutationVariables) => {
       if (
+        !mountedRef.current ||
+        abort.signal.aborted ||
+        gen !== applyGenRef.current ||
         isCameraInactive ||
+        revoked ||
+        hostAccessDenied ||
+        browserUplinkAccessDenied ||
+        !canWrite ||
         hosts.isError ||
         !result ||
         result.sourceKind !== 'LIVE' ||
+        result.receiptId !== command.receiptId ||
         !canApplyTestedSource ||
         !testedTarget ||
+        !testedTargetUnchanged ||
+        testedTarget.hostId !== command.hostId ||
+        testedTarget.sourceRevision !== command.expectedRevision ||
+        command.apiUrl !== apiUrl ||
+        command.siteId !== siteId ||
+        command.cameraId !== camera.id ||
         !client.apply ||
         resuming.isPending ||
-        now >= Date.parse(result.expiresAt)
+        (isRetry && resuming.isSuccess) ||
+        Date.now() >= Date.parse(result.expiresAt)
       )
         throw new SourceSetupError(409);
       return client.apply(
-        apiUrl,
+        command.apiUrl,
         token,
-        siteId,
-        camera.id,
-        testedTarget.hostId,
+        command.siteId,
+        command.cameraId,
+        command.hostId,
         {
-          commandId: crypto.randomUUID(),
-          receiptId: result.receiptId,
-          expectedRevision: testedTarget.sourceRevision,
+          commandId: command.commandId,
+          receiptId: command.receiptId,
+          expectedRevision: command.expectedRevision,
         },
-        new AbortController().signal,
+        abort.signal,
       );
     },
     retry: false,
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
+      if (applyAbortRef.current === variables.abort) {
+        applyAbortRef.current = null;
+      }
+      if (variables.gen === applyGenRef.current) {
+        applySubmitLockRef.current = false;
+      }
+      if (
+        !mountedRef.current ||
+        variables.abort.signal.aborted ||
+        variables.gen !== applyGenRef.current ||
+        revoked ||
+        hostAccessDenied ||
+        browserUplinkAccessDenied
+      ) {
+        return;
+      }
+      setSourceBusy(false);
+      setPendingApply(null);
+      setApplyFailureKind(null);
       setConfirmApply(false);
       setShowChangeSource(false);
       setPassword('');
@@ -390,12 +469,41 @@ function SourceWorkspace({
           !q.queryKey.includes('camera-browser-uplink-status-progress'),
       });
     },
-    onError: (e) => {
+    onError: (e, variables) => {
+      if (applyAbortRef.current === variables.abort) {
+        applyAbortRef.current = null;
+      }
+      if (variables.gen === applyGenRef.current) {
+        applySubmitLockRef.current = false;
+      }
+      if (
+        !mountedRef.current ||
+        variables.abort.signal.aborted ||
+        variables.gen !== applyGenRef.current ||
+        revoked ||
+        hostAccessDenied ||
+        browserUplinkAccessDenied
+      ) {
+        return;
+      }
+      setSourceBusy(false);
       setConfirmApply(false);
       if (e instanceof SourceSetupError && [401, 403].includes(e.status)) {
+        setPendingApply(null);
+        setApplyFailureKind(null);
         markRevoked();
         setPassword('');
         onUnauthorized();
+        return;
+      }
+      if (isRetryableSourceApplyError(e)) {
+        setApplyFailureKind('transient');
+        return;
+      }
+      setPendingApply(null);
+      setApplyFailureKind('conflict');
+      if (e instanceof SourceSetupError && e.status === 409) {
+        void refreshHosts();
       }
     },
   });
@@ -406,6 +514,12 @@ function SourceWorkspace({
       setSourceBusy(false);
     };
   }, [pending, applying.isPending, setSourceBusy]);
+
+  useEffect(() => {
+    if (!resuming.isPending) {
+      resumeSubmitLockRef.current = false;
+    }
+  }, [resuming.isPending, resuming.status]);
 
   const browserUplinkServerActive = scopedBrowserUplinkStatus?.state === 'ACTIVE';
 
@@ -426,13 +540,17 @@ function SourceWorkspace({
 
   const displayedPassword = resuming.isSuccess || revoked ? '' : password;
 
-  useEffect(
-    () => () => {
-      operation.current.version++;
-      operation.current.abort?.abort();
-    },
-    [],
-  );
+  useEffect(() => {
+    const probe = operation.current;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      probe.version++;
+      probe.abort?.abort();
+      abortInFlightApply();
+      resumeSubmitLockRef.current = false;
+    };
+  }, [abortInFlightApply]);
   useEffect(() => {
     if (!result) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -442,8 +560,9 @@ function SourceWorkspace({
     if (hostAccessDenied) {
       operation.current.version++;
       operation.current.abort?.abort();
+      abortInFlightApply();
     }
-  }, [hostAccessDenied]);
+  }, [abortInFlightApply, hostAccessDenied]);
   useEffect(() => {
     if (
       browserUplinkAccessDenied &&
@@ -455,11 +574,13 @@ function SourceWorkspace({
       uplinkAuthFailureNotifiedRef.current = true;
       operation.current.version++;
       operation.current.abort?.abort();
+      abortInFlightApply();
       markRevoked();
       setPassword('');
       onUnauthorized();
     }
   }, [
+    abortInFlightApply,
     browserUplinkAccessDenied,
     controller.browserUplinkAccessDenied,
     hostAccessDenied,
@@ -479,10 +600,14 @@ function SourceWorkspace({
   const reset = () => {
     operation.current.version++;
     operation.current.abort?.abort();
+    applyGenRef.current += 1;
+    applySubmitLockRef.current = false;
     setPending(false);
     setResult(null);
     setTestedTarget(null);
     setConfirmApply(false);
+    setPendingApply(null);
+    setApplyFailureKind(null);
     setError('');
   };
   const change = (update: () => void) => {
@@ -497,15 +622,13 @@ function SourceWorkspace({
   const draft: CameraSourceDraft | null =
     effectiveKind === 'WEBCAM' && selectedSource
       ? { kind: effectiveKind, deviceId: selectedSource.id }
-      : effectiveKind === 'VIDEO' && selectedSource
-        ? { kind: effectiveKind, assetId: selectedSource.id }
-        : effectiveKind === 'RTSP' && trimmedEndpoint && !rtspInvalid
-          ? {
-              kind: effectiveKind,
-              endpoint: trimmedEndpoint,
-              ...(username || password ? { username, password } : {}),
-            }
-          : null;
+      : effectiveKind === 'RTSP' && trimmedEndpoint && !rtspInvalid
+        ? {
+            kind: effectiveKind,
+            endpoint: trimmedEndpoint,
+            ...(username || password ? { username, password } : {}),
+          }
+        : null;
   const canTest = Boolean(
     canWrite &&
     !revoked &&
@@ -534,11 +657,14 @@ function SourceWorkspace({
         ? {
             hostId: automatic.hostId,
             sourceRevision: automatic.sourceRevision,
+            observedHostRevision: availableHosts.find((entry) => entry.id === automatic.hostId)
+              ?.capabilities?.sourceRevision,
             applySupported: true,
           }
         : routeHost && {
             hostId: routeHost.id,
             sourceRevision: routeHost.capabilities?.sourceRevision ?? 0,
+            observedHostRevision: routeHost.capabilities?.sourceRevision,
             applySupported: routeHost.capabilities?.applySupported === true,
           };
       if (!target) return;
@@ -579,6 +705,94 @@ function SourceWorkspace({
   }
   const activeResult = result && testedSourceAvailable && !hosts.isError ? result : null;
   const isExpired = Boolean(activeResult && now >= Date.parse(activeResult.expiresAt));
+  const matchesPendingApply = Boolean(
+    pendingApply &&
+    activeResult &&
+    testedTarget &&
+    testedTargetUnchanged &&
+    pendingApply.apiUrl === apiUrl &&
+    pendingApply.siteId === siteId &&
+    pendingApply.cameraId === camera.id &&
+    pendingApply.hostId === testedTarget.hostId &&
+    pendingApply.receiptId === activeResult.receiptId &&
+    pendingApply.expectedRevision === testedTarget.sourceRevision,
+  );
+  const showRetryApplyAction = Boolean(
+    applying.isError &&
+    applyFailureKind === 'transient' &&
+    matchesPendingApply &&
+    !resuming.isPending &&
+    !resuming.isSuccess,
+  );
+  const triggerApply = (retryExisting: boolean) => {
+    if (
+      applySubmitLockRef.current ||
+      resumeSubmitLockRef.current ||
+      blocked ||
+      pending ||
+      isCameraInactive ||
+      hosts.isError ||
+      applying.isSuccess ||
+      resuming.isPending ||
+      (retryExisting && resuming.isSuccess) ||
+      !activeResult ||
+      activeResult.sourceKind !== 'LIVE' ||
+      Date.now() >= Date.parse(activeResult.expiresAt) ||
+      !canApplyTestedSource ||
+      !testedTarget ||
+      !testedTargetUnchanged ||
+      !client.apply
+    ) {
+      return;
+    }
+    let command: PendingApplyCommand;
+    if (retryExisting) {
+      if (!pendingApply || applyFailureKind !== 'transient' || !matchesPendingApply) {
+        return;
+      }
+      command = pendingApply;
+    } else {
+      if (applying.isError) return;
+      command = {
+        apiUrl,
+        siteId,
+        cameraId: camera.id,
+        hostId: testedTarget.hostId,
+        commandId: crypto.randomUUID(),
+        receiptId: activeResult.receiptId,
+        expectedRevision: testedTarget.sourceRevision,
+      };
+      setPendingApply(command);
+      setApplyFailureKind(null);
+    }
+    applyGenRef.current += 1;
+    const gen = applyGenRef.current;
+    applyAbortRef.current?.abort();
+    const abort = new AbortController();
+    applyAbortRef.current = abort;
+    applySubmitLockRef.current = true;
+    setSourceBusy(true);
+    applying.mutate({ command, abort, gen, isRetry: retryExisting });
+  };
+  const handleResumeClick = () => {
+    if (
+      resumeSubmitLockRef.current ||
+      applySubmitLockRef.current ||
+      blocked ||
+      pending ||
+      refreshingCaps ||
+      hosts.isError ||
+      resuming.isPending ||
+      resuming.isSuccess
+    ) {
+      return;
+    }
+    if (!triggerResume()) return;
+    resumeSubmitLockRef.current = true;
+    setPendingApply(null);
+    setApplyFailureKind((prev) => (prev === 'transient' ? null : prev));
+    setConfirmApply(false);
+  };
   const remainingSeconds =
     activeResult && !isExpired
       ? Math.max(1, Math.ceil((Date.parse(activeResult.expiresAt) - now) / 1000))
@@ -967,7 +1181,7 @@ function SourceWorkspace({
                 : ('cameraSource.BROWSERHelp' as const);
 
   const renderSourceOption = (
-    option: CameraSourceKind | 'BROWSER',
+    option: SelectableSourceKind,
     secondary = false,
     badgeKey?:
       | 'cameraSource.statusChecking'
@@ -976,8 +1190,7 @@ function SourceWorkspace({
       | 'cameraSource.badgeBoundToOtherSource'
       | 'cameraSource.badgeStaticPreview'
       | 'cameraSource.badgeStatusError'
-      | 'cameraSource.badgeBrowserReady'
-      | 'cameraSource.badgeReplay',
+      | 'cameraSource.badgeBrowserReady',
   ) => (
     <label
       key={option}
@@ -1123,10 +1336,10 @@ function SourceWorkspace({
       role="status"
       data-testid="camera-source-host-prerequisite"
       data-host-state="empty"
-      className="min-w-0 space-y-3 rounded-xl border border-amber-200/90 border-l-[3px] border-l-amber-600 bg-amber-50/60 p-4 text-amber-950"
+      className="min-w-0 space-y-3 rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/60 p-4 text-slate-800"
     >
       <div className="space-y-1">
-        <p className="text-xs font-medium tracking-wide text-amber-900/80">
+        <p className="text-xs font-medium tracking-wide text-amber-800">
           {t('cameraSource.prerequisiteLabel')}
         </p>
         <h3 className="text-sm font-semibold tracking-tight text-slate-950">
@@ -1157,10 +1370,10 @@ function SourceWorkspace({
       role="status"
       data-testid="camera-source-host-prerequisite"
       data-host-state={unavailableGate.state}
-      className="min-w-0 space-y-3 rounded-xl border border-amber-200/90 border-l-[3px] border-l-amber-600 bg-amber-50/60 p-4 text-amber-950"
+      className="min-w-0 space-y-3 rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/60 p-4 text-slate-800"
     >
       <div className="space-y-1">
-        <p className="text-xs font-medium tracking-wide text-amber-900/80">
+        <p className="text-xs font-medium tracking-wide text-amber-800">
           {t('cameraSource.prerequisiteLabel')}
         </p>
         <h3 className="text-sm font-semibold tracking-tight text-slate-950">
@@ -1190,7 +1403,7 @@ function SourceWorkspace({
       </div>
       <details
         data-testid="camera-source-unavailable-details"
-        className="group min-w-0 rounded-lg border border-amber-200/80 bg-white/80 px-3 py-2 text-xs text-slate-700"
+        className="group min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700"
       >
         <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-md py-0.5 font-medium text-slate-700 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]">
           <span>{t('cameraSource.technicalDetailsToggle')}</span>
@@ -1321,13 +1534,17 @@ function SourceWorkspace({
   return (
     <section
       data-testid="camera-source-setup-panel"
-      className="min-w-0 scroll-mt-20 overflow-hidden rounded-xl border border-slate-200 bg-white"
+      className={
+        embedded
+          ? 'min-w-0 scroll-mt-20 overflow-hidden border-t border-slate-100 bg-white'
+          : 'min-w-0 scroll-mt-20 overflow-hidden rounded-xl border border-slate-200 bg-white'
+      }
       aria-labelledby={`${id}-heading`}
     >
       <header
         className={
           embedded
-            ? 'border-b border-slate-200/80 px-4 py-2.5'
+            ? 'relative border-b border-slate-100 bg-slate-50/40 px-3.5 py-2'
             : 'border-b border-slate-200 px-4 py-3.5 sm:px-5'
         }
       >
@@ -1341,7 +1558,7 @@ function SourceWorkspace({
               tabIndex={-1}
               className={
                 embedded
-                  ? 'scroll-mt-20 text-sm sm:text-base font-bold tracking-tight text-slate-950 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900'
+                  ? 'sr-only scroll-mt-20 focus:outline-none'
                   : 'mt-0.5 scroll-mt-20 text-lg font-bold tracking-tight text-slate-950 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900'
               }
             >
@@ -1430,11 +1647,6 @@ function SourceWorkspace({
                   {renderSourceOption('WEBCAM')}
                 </div>
               </div>
-              <div data-testid="camera-source-group-secondary" className="space-y-1">
-                <div className="grid min-w-0 grid-cols-1 gap-1.5">
-                  {renderSourceOption('VIDEO', true, 'cameraSource.badgeReplay')}
-                </div>
-              </div>
             </fieldset>
             {effectiveKind === 'BROWSER' ? (
               browserUplinkSupported ? (
@@ -1473,7 +1685,7 @@ function SourceWorkspace({
                       : browserUplinkUnavailableReason === 'PHYSICAL_SOURCE_BOUND' ||
                           browserUplinkUnavailableReason === 'STATIC_PREVIEW_SOURCE'
                         ? 'space-y-2 rounded-xl border border-slate-300 border-l-[3px] border-l-slate-700 bg-slate-50/90 px-3.5 py-2.5 text-sm text-slate-900'
-                        : 'space-y-1 rounded-xl border border-amber-200 border-l-[3px] border-l-amber-600 bg-amber-50/70 px-3.5 py-2.5 text-sm text-amber-950'
+                        : 'space-y-1 rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-800'
                   }
                 >
                   <p className="font-semibold text-slate-950">
@@ -1570,7 +1782,7 @@ function SourceWorkspace({
                   <div
                     role="status"
                     data-testid="camera-source-host-choice-required"
-                    className="flex min-w-0 flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200/90 border-l-[3px] border-l-amber-600 bg-amber-50/60 px-3.5 py-2.5 text-sm text-slate-800"
+                    className="flex min-w-0 flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-800"
                   >
                     <p className="min-w-0 flex-1 leading-relaxed break-words">
                       {t('cameraSource.multipleHostsPrompt')}
@@ -1620,7 +1832,7 @@ function SourceWorkspace({
                             <label htmlFor={`${id}-device`} className={CAMERA_FIELD_STYLES.label}>
                               {t('cameraSource.device')}
                             </label>
-                            <select
+                            <SmartNativeSelect
                               id={`${id}-device`}
                               className={CAMERA_FIELD_STYLES.input}
                               value={selectedSource?.value ?? ''}
@@ -1636,53 +1848,14 @@ function SourceWorkspace({
                             >
                               <option value="">{t('cameraSource.chooseDevice')}</option>
                               {sourceChoices}
-                            </select>
+                            </SmartNativeSelect>
                             {sourceOptions.length === 0 && (
                               <p
                                 role="status"
                                 data-testid="camera-source-empty-devices"
-                                className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs leading-relaxed text-amber-950"
+                                className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs leading-relaxed text-slate-700"
                               >
                                 {t('cameraSource.emptyWebcams')}
-                              </p>
-                            )}
-                          </div>
-                        )}
-                        {effectiveKind === 'VIDEO' && (
-                          <div className="space-y-1.5">
-                            <p
-                              data-testid="camera-source-video-scope"
-                              className="text-xs leading-relaxed text-slate-600"
-                            >
-                              {t('cameraSource.videoScope')}
-                            </p>
-                            <label htmlFor={`${id}-asset`} className={CAMERA_FIELD_STYLES.label}>
-                              {t('cameraSource.video')}
-                            </label>
-                            <select
-                              id={`${id}-asset`}
-                              className={CAMERA_FIELD_STYLES.input}
-                              value={selectedSource?.value ?? ''}
-                              disabled={blocked || sourceOptions.length === 0}
-                              onChange={(e) =>
-                                change(() =>
-                                  setAsset(
-                                    sourceOptions.find((item) => item.value === e.target.value)
-                                      ?.key ?? '',
-                                  ),
-                                )
-                              }
-                            >
-                              <option value="">{t('cameraSource.chooseVideo')}</option>
-                              {sourceChoices}
-                            </select>
-                            {sourceOptions.length === 0 && (
-                              <p
-                                role="status"
-                                data-testid="camera-source-empty-videos"
-                                className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs leading-relaxed text-amber-950"
-                              >
-                                {t('cameraSource.emptyVideos')}
                               </p>
                             )}
                           </div>
@@ -1750,7 +1923,7 @@ function SourceWorkspace({
                           <label className={CAMERA_FIELD_STYLES.label} htmlFor={`${id}-host`}>
                             {t('cameraSource.host')}
                           </label>
-                          <select
+                          <SmartNativeSelect
                             ref={hostSelectRef}
                             id={`${id}-host`}
                             className={CAMERA_FIELD_STYLES.input}
@@ -1760,7 +1933,6 @@ function SourceWorkspace({
                               change(() => {
                                 selectHostId(e.target.value);
                                 setDevice('');
-                                setAsset('');
                                 setPassword('');
                               })
                             }
@@ -1780,7 +1952,7 @@ function SourceWorkspace({
                                     )}`}
                               </option>
                             ))}
-                          </select>
+                          </SmartNativeSelect>
                         </div>
                         <button
                           type="button"
@@ -1903,7 +2075,7 @@ function SourceWorkspace({
                 disabled={
                   blocked || pending || refreshingCaps || hosts.isError || resuming.isSuccess
                 }
-                onClick={triggerResume}
+                onClick={handleResumeClick}
               >
                 {t(
                   getCameraResumeButtonCopyKey({
@@ -1940,7 +2112,11 @@ function SourceWorkspace({
             role="alert"
             className="rounded-xl border border-rose-200 bg-rose-50/80 p-3 text-sm text-rose-900"
           >
-            {t('cameraSource.applyError')}
+            {t(
+              applyFailureKind === 'conflict'
+                ? 'cameraSource.applyConflictError'
+                : 'cameraSource.applyError',
+            )}
           </p>
         )}
         {activeResult && !applying.isSuccess && (
@@ -1993,7 +2169,7 @@ function SourceWorkspace({
               {t(isExpired ? 'cameraSource.expired' : 'cameraSource.notApplied')}
             </p>
             {activeResult.sourceKind === 'REPLAY' && (
-              <p className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-sm text-amber-950">
+              <p className="rounded-lg border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/70 px-3 py-2 text-xs text-slate-700">
                 {t('cameraSource.replayNoLiveApply')}
               </p>
             )}
@@ -2001,7 +2177,7 @@ function SourceWorkspace({
               <p
                 role="status"
                 data-testid="camera-source-inactive-enable-required"
-                className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-sm text-amber-950"
+                className="rounded-lg border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/70 px-3 py-2 text-xs text-slate-700"
               >
                 {t('cameraSource.inactiveEnableToActivate')}
               </p>
@@ -2019,12 +2195,28 @@ function SourceWorkspace({
                   >
                     {t('cameraSource.sharedPersistenceNote')}
                   </p>
-                  {confirmApply ? (
+                  {showRetryApplyAction ? (
+                    <button
+                      type="button"
+                      data-testid="camera-source-apply-retry-btn"
+                      className={CAMERA_BUTTON_STYLES.primary}
+                      disabled={
+                        blocked ||
+                        hosts.isError ||
+                        isExpired ||
+                        !canApplyTestedSource ||
+                        !testedTargetUnchanged
+                      }
+                      onClick={() => triggerApply(true)}
+                    >
+                      {t(applying.isPending ? 'cameraSource.applying' : 'cameraSource.retryApply')}
+                    </button>
+                  ) : confirmApply ? (
                     <div
                       role="region"
                       aria-label={t('cameraSource.apply')}
                       data-testid="camera-source-apply-confirm"
-                      className="space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/75 p-3 text-sm text-amber-950"
+                      className="space-y-2.5 rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/80 p-3 text-sm text-slate-800"
                     >
                       <p className="leading-relaxed">
                         {t('cameraSource.confirmApplyPrompt', { camera: camera.name })}
@@ -2033,8 +2225,14 @@ function SourceWorkspace({
                         <button
                           type="button"
                           className={CAMERA_BUTTON_STYLES.primary}
-                          disabled={blocked || hosts.isError || applying.isError || isExpired}
-                          onClick={() => applying.mutate()}
+                          disabled={
+                            blocked ||
+                            hosts.isError ||
+                            applying.isError ||
+                            isExpired ||
+                            !testedTargetUnchanged
+                          }
+                          onClick={() => triggerApply(false)}
                         >
                           {t(
                             applying.isPending
@@ -2056,7 +2254,13 @@ function SourceWorkspace({
                     <button
                       type="button"
                       className={CAMERA_BUTTON_STYLES.primary}
-                      disabled={blocked || hosts.isError || applying.isError || isExpired}
+                      disabled={
+                        blocked ||
+                        hosts.isError ||
+                        applying.isError ||
+                        isExpired ||
+                        !testedTargetUnchanged
+                      }
                       onClick={() => setConfirmApply(true)}
                     >
                       {t(applying.isPending ? 'cameraSource.applying' : 'cameraSource.apply')}

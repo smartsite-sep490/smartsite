@@ -20,6 +20,8 @@ import type { CameraPresentationOverlay } from './matchedCameraPresentation';
  */
 export const DEFAULT_MAX_MOVING_OVERLAY_LAG_MS = 250;
 export const MAX_EXACT_LIVE_BUFFER_MS = 750;
+// Only exact, tracked JPEGs can bridge a slow detector cycle. Approximate boxes stay at 250 ms.
+export const MAX_TRACKED_PERSON_BUFFER_MS = 1200;
 
 /**
  * Maximum minor capture-timestamp lead before rejecting an analyzed preview as
@@ -68,7 +70,7 @@ export function forLivePlayback(media: UseScopedCameraMediaResult): UseScopedCam
     lag >= 0 &&
     lag <=
       Math.min(
-        MAX_EXACT_LIVE_BUFFER_MS,
+        MAX_TRACKED_PERSON_BUFFER_MS,
         media.matchedPresentation?.livePairBudgetMs ?? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
       )
   )

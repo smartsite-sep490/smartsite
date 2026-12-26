@@ -108,6 +108,16 @@ function buildPolygonTourSteps(
       isAllowed: () => !isSaving,
     },
     {
+      id: 'polygon-zone-scope',
+      anchorSelector: '[data-select-for="select-zone-link"]',
+      titleKey: 'regionPolygon.tour.cameraScope.title',
+      bodyKey: 'regionPolygon.tour.cameraScope.body',
+      isAllowed: () =>
+        !isSaving &&
+        typeof document !== 'undefined' &&
+        !document.querySelector('[data-select-for="select-camera-link"]'),
+    },
+    {
       id: 'polygon-frozen-reference',
       anchorSelector: '[data-tour-anchor="polygon-frozen-reference"]',
       titleKey: `${referencePrefix}.title`,
@@ -222,6 +232,7 @@ export function RegionPolygonTaskTour(props: RegionPolygonTaskTourProps) {
         scopeKey={scopeKey}
         isAuthorized={isAuthorized}
         steps={steps}
+        unobtrusiveEntry
       />
     </div>
   );

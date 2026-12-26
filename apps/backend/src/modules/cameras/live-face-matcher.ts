@@ -55,7 +55,7 @@ export class LiveFaceMatcher {
               SAFETY_FACE_LIVE_CONSENT_VERSION,
             ),
         },
-        new HttpFaceEnrollmentAdapter(url, token, 2000),
+        new HttpFaceEnrollmentAdapter(url, token, 2700),
       ),
     };
   }

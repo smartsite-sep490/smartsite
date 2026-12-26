@@ -34,3 +34,11 @@ createRoot(document.getElementById('root')!).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+// Start restoring the camera session even when the font provider is unreachable.
+// A dynamically inserted stylesheet does not block the entry module.
+const font = document.createElement('link');
+font.rel = 'stylesheet';
+font.href =
+  'https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800;900&display=swap';
+document.head.append(font);

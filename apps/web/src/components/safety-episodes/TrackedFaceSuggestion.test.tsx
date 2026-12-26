@@ -390,19 +390,23 @@ describe('FrameInboxCards & FrameInboxSubjectRow — cached faceSuggestions in c
       expect(toggles[0]!.innerHTML).not.toMatch(/text-\[(?:9|10|11)px\]/);
       expect(getTrackedFaceSuggestion).not.toHaveBeenCalled();
 
-      // Expand frame 1 -> expanded subjects render cached worker inline alongside Tuan's unconfirmed badge
+      // Expand frame 1 -> expanded subjects show validated PPE suggestion with explicit awaiting Safety confirmation (no simultaneous Identity: Unconfirmed)
       fireEvent.click(toggles[0]!);
       const row1 = await screen.findByTestId('frame-subject-row-1');
       const row1Badge = within(row1).getByTestId('tracked-face-suggestion');
       expect(within(row1).getByTestId('frame-subject-identity-1').textContent).toBe(
-        'Identity: Unconfirmed',
+        'Awaiting Safety confirmation',
       );
+      expect(row1.textContent).not.toContain('Identity: Unconfirmed');
       expect(row1Badge.textContent).toContain('Nguyen Van Minh');
       expect(row1Badge.textContent).toContain('W-042');
       expect(row1Badge.getAttribute('data-suggestion-purposes')).toBe('SAFETY_MF05,SAFETY_MF06');
 
       const row2 = screen.getByTestId('frame-subject-row-2');
       expect(row2.textContent?.includes('Tran Thi Lan')).toBe(mode === 'exact');
+      expect(within(row2).getByTestId('frame-subject-identity-2').textContent).toBe(
+        mode === 'exact' ? 'Awaiting Safety confirmation' : 'Identity: Unconfirmed',
+      );
       expect(screen.getByTestId('frame-expanded-workspace').innerHTML).not.toMatch(
         /text-\[(?:9|10|11)px\]/,
       );
@@ -419,9 +423,13 @@ describe('FrameInboxCards & FrameInboxSubjectRow — cached faceSuggestions in c
       expect(
         within(toggles[0]!).getByTestId('frame-summary-face-suggestions').textContent,
       ).toContain(mode === 'exact' ? '+1 khác' : 'W-099');
-      expect(within(row1).getByTestId('tracked-face-suggestion').textContent).toContain(
+      expect(within(row1).getByTestId('tracked-face-suggestion').textContent).not.toContain(
         'Chưa xác minh',
       );
+      expect(within(row1).getByTestId('frame-subject-identity-1').textContent).toBe(
+        'Chờ Cán bộ an toàn xác nhận',
+      );
+      expect(row1.textContent).not.toContain('Danh tính: Chưa xác nhận');
 
       cache.clear();
     },

@@ -198,6 +198,32 @@ describe('CameraSetupView URL selection persistence', () => {
     vi.clearAllMocks();
   });
 
+  it.each([SITE_A_ID, '33333333-3333-4333-8333-333333333333'])(
+    'overlaps only assigned metadata on setup links and waits for site validation %s',
+    async (siteId) => {
+      const api = mockUseManagementClient(API_URL);
+      let finish!: (p: Page<SiteResponse>) => void;
+      api.listSites.mockReturnValue(
+        new Promise<Page<SiteResponse>>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[`/camera-setup?siteId=${siteId}&cameraId=${CAM_1_ID}`]}>
+            <CameraSetupView apiUrl={API_URL} sharedSession={makeSession()} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(api.listSites).toHaveBeenCalled());
+      expect(api.listCameras).toHaveBeenCalledTimes(siteId === SITE_A_ID ? 1 : 0);
+      expect(api.getCameraApplicationStatus).not.toHaveBeenCalled();
+      finish({ items: [], total: 0 });
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(api.getCameraApplicationStatus).not.toHaveBeenCalled();
+      expect(screen.queryByRole('button', { name: /Select CAM-02/i })).toBeNull();
+    },
+  );
   it('writes selected and newly registered cameras to URL params and clears cameraId when switching sites', async () => {
     render(
       <QueryClientProvider client={queryClient}>

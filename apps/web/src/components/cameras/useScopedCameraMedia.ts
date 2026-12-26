@@ -10,6 +10,7 @@ import { useAuth } from '../../features/auth/auth-session';
 import {
   DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
   MAX_EXACT_LIVE_BUFFER_MS,
+  MAX_TRACKED_PERSON_BUFFER_MS,
   parseNonNegativeSequence,
 } from './liveOverlayAlignment';
 import {
@@ -26,12 +27,19 @@ import {
 export type { MatchedCameraPresentation } from './matchedCameraPresentation';
 
 const MAX_RETAINED_OVERLAY_CANDIDATES = 4;
+// A 15 fps stream needs 18 intervals plus the source image at the 1.2s limit.
+// The independent pixel and capture-age caps still apply.
+const LIVE_PERSON_FRAME_LIMIT = 19;
 const EMPTY_OVERLAY_CANDIDATES: readonly CameraOverlayMetadataFrame[] = [];
+const MAX_PLAYOUT_DELAY_MS = 750;
+const EMPTY_SCENE_DELAY_MS = 450;
+const REJOIN_COOLDOWN_MS = 3000;
 const MISSING_RETRY_AFTER_429_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000] as const;
 const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
 // Allow the 5s WebSocket handshake to report authorization/rate-limit failures.
 const LIVE_RECONNECT_DEADLINE_MS = 6000;
 const TRANSPORT_RECOVERY_WINDOW_MS = 10_000;
+const FAST_VIEWER_SILENCE_MS = 550;
 const STALLED_FRAME_GRACE_MS = 4000;
 const STARTUP_WARMUP_503_DELAY_MS = 1500;
 const STARTUP_WARMUP_MAX_503_ATTEMPTS = 4;
@@ -213,7 +221,11 @@ function prepareViewer(
     discardSeed();
     ready();
   };
-  void done.then(finish, finish);
+  let failure: unknown;
+  void done.then(finish, (error) => {
+    failure = error;
+    finish();
+  });
   const close = () => {
     controller.abort();
     discardSeed();
@@ -222,6 +234,14 @@ function prepareViewer(
   return {
     token,
     prepared,
+    shouldReplace(at: number, accepted: ViewerFrontier | null, retired: ReadonlySet<string>) {
+      // Propagate terminal rejections through the normal viewer error policy.
+      if (ended) return failure instanceof ApiError && failure.status !== undefined;
+      if (!image || !seed || retired.has(seed.sessionId) || repeatsViewerFrame(seed, accepted))
+        return false;
+      const age = at - Date.parse(seed.capturedAt);
+      return age >= -1000 && age < 2000;
+    },
     close,
     adopt(
       signal: AbortSignal,
@@ -742,6 +762,15 @@ export function useScopedCameraMedia({
       clearTimeout(releaseTimer);
       releaseTimer = undefined;
     };
+    let preferTrackedUntil = 0;
+    let personBufferUntil = 0;
+    let lastDecodeAt = 0;
+    let bufferRawUntil = 0;
+    let transitBufferUntil = 0;
+    let emptyTransitionUntil = 0;
+    let lastPersonAt: number | undefined;
+    let lastAnalysisAt: number | undefined;
+    let playoutDelayMs = 0;
     let rejoinUntil = 0;
     let nextRejoinAt = 0;
 
@@ -778,6 +807,15 @@ export function useScopedCameraMedia({
       frameRing.current = retainedRawFrames;
       lastMatched = null;
       recoverySequenceFloor = null;
+      preferTrackedUntil = 0;
+      personBufferUntil = 0;
+      lastDecodeAt = 0;
+      bufferRawUntil = 0;
+      transitBufferUntil = 0;
+      emptyTransitionUntil = 0;
+      lastPersonAt = undefined;
+      lastAnalysisAt = undefined;
+      playoutDelayMs = 0;
       rejoinUntil = 0;
       nextRejoinAt = 0;
       if (matchedTtlTimerRef.current) {
@@ -796,6 +834,7 @@ export function useScopedCameraMedia({
         MAX_MATCHED_PRESENTATION_AGE_MS - (referenceTimeMs - capturedMs),
       );
       if (remainingMatchedTtlMs <= 0) {
+        lastMatched = null;
         recoverySequenceFloor = retainedRawFrames.at(-1)?.sequence ?? null;
         setCommittedState((prev) => {
           if (prev.scopeKey !== currentScopeKey || prev.matchedPresentation === null) return prev;
@@ -808,6 +847,7 @@ export function useScopedCameraMedia({
           return;
         }
         matchedTtlTimerRef.current = null;
+        lastMatched = null;
         recoverySequenceFloor = retainedRawFrames.at(-1)?.sequence ?? null;
         setCommittedState((prev) => {
           if (prev.scopeKey !== currentScopeKey || prev.matchedPresentation === null) return prev;
@@ -823,7 +863,9 @@ export function useScopedCameraMedia({
     ): MatchedCameraPresentation | undefined => {
       const exactMatch = findNewestExactMatchedPresentation(
         retainedRawFrames,
-        retainedOverlayCandidates,
+        livePlayback && currentTime < Math.max(bufferRawUntil, preferTrackedUntil)
+          ? retainedOverlayCandidates.filter((o) => o.overlayStage === 'TRACKED_ANALYSIS')
+          : retainedOverlayCandidates,
         {
           expectedCameraExternalId: cameraExternalId,
           nowMs: currentTime,
@@ -880,6 +922,14 @@ export function useScopedCameraMedia({
       const trackedLive =
         livePlayback && exactMatch.presentation.overlayMetadata.overlayStage === 'TRACKED_ANALYSIS';
       // Raw pixels resume after expiry; delayed analysis must not rewind that recovery.
+      if (
+        livePlayback &&
+        !trackedLive &&
+        rawLeadMs > DEFAULT_MAX_MOVING_OVERLAY_LAG_MS &&
+        recoverySequenceFloor !== null &&
+        exactMatch.sequence >= recoverySequenceFloor
+      )
+        return undefined;
       if (recoverySequenceFloor !== null && exactMatch.sequence < recoverySequenceFloor) {
         // A continuously one-frame-late stream cannot catch a moving raw
         // watermark. Wait for the visible frame, never the rejected pair.
@@ -905,7 +955,7 @@ export function useScopedCameraMedia({
             MAX_EXACT_LIVE_BUFFER_MS
         ) {
           rejoinUntil = currentTime + MAX_EXACT_LIVE_BUFFER_MS;
-          nextRejoinAt = currentTime + 3000;
+          nextRejoinAt = currentTime + REJOIN_COOLDOWN_MS;
         }
 
         return undefined;
@@ -914,17 +964,31 @@ export function useScopedCameraMedia({
       cancelRelease();
       rejoinUntil = nextRejoinAt = 0;
       matchedSessionId = exactMatch.presentation.frame.sessionId;
-      const livePairBudgetMs = trackedLive
-        ? Math.min(MAX_EXACT_LIVE_BUFFER_MS, rawLeadMs + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS)
-        : DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
+      const { detections, zoneDetections } = exactMatch.presentation.overlayMetadata;
+      const hasPerson = detections.length > 0 || zoneDetections.length > 0;
+      const livePairBudgetMs =
+        trackedLive && hasPerson
+          ? Math.min(MAX_TRACKED_PERSON_BUFFER_MS, rawLeadMs + MAX_EXACT_LIVE_BUFFER_MS)
+          : trackedLive
+            ? Math.min(MAX_EXACT_LIVE_BUFFER_MS, rawLeadMs + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS)
+            : DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
+      // Metadata may beat JPEG decoding on the opening pair. In that case
+      // the receive callback had no committed session to prime playback.
+      if (
+        trackedLive &&
+        hasPerson &&
+        currentTime >= personBufferUntil &&
+        currentTime - exactMatch.capturedMs > MAX_EXACT_LIVE_BUFFER_MS
+      ) {
+        personBufferUntil = currentTime + MAX_MATCHED_PRESENTATION_AGE_MS;
+        bufferRawUntil = currentTime + MAX_TRACKED_PERSON_BUFFER_MS;
+        transitBufferUntil = personBufferUntil;
+        playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
+      }
       lastMatched = {
         livePairBudgetMs,
         capturedMs: exactMatch.capturedMs,
-        matchedAt:
-          exactMatch.presentation.overlayMetadata.detections.length ||
-          exactMatch.presentation.overlayMetadata.zoneDetections.length
-            ? currentTime
-            : undefined,
+        matchedAt: hasPerson ? currentTime : undefined,
         sessionId: exactMatch.presentation.frame.sessionId,
         sequence: exactMatch.sequence,
         overlayStage: exactMatch.presentation.overlayMetadata.overlayStage,
@@ -945,7 +1009,51 @@ export function useScopedCameraMedia({
       frame.sequenceNumber === overlay.sequenceNumber &&
       frame.capturedAt === overlay.capturedAt;
 
+    // A WebSocket burst can replace the JPEG before its matching analysis
+    // arrives in the same decode turn. Prioritize a known match over speculative decoding.
+    const burst: CameraMediaFrame[] = [];
+    // Analysis can arrive after more than four JPEGs in the same decode turn.
+    // Keep a small compressed lookback for an exact hit, with bounded decode work.
+    const rememberBurst = (frame: CameraMediaFrame) => {
+      burst.push(frame);
+      const maxFrames =
+        (now ? now() : Date.now()) < personBufferUntil ? 8 : MAX_RETAINED_OVERLAY_CANDIDATES;
+      if (burst.length > maxFrames) burst.splice(0, burst.length - maxFrames);
+      if (burst.length > MAX_RETAINED_OVERLAY_CANDIDATES) {
+        let chars = burst.reduce((sum, item) => sum + item.imageDataUrl.length, 0);
+        while (burst.length > MAX_RETAINED_OVERLAY_CANDIDATES && chars > 1024 * 1024)
+          chars -= burst.shift()!.imageDataUrl.length;
+      }
+    };
+    let decodeStartedAt = 0;
+    let extraDecodes = 0;
     const takeNextPendingFrame = (): CameraMediaFrame | null => {
+      // A tracked result often arrives a detector cycle after its JPEG. Retain
+      // short bursts in capture order only while the decoder has spare time.
+      const tick = now ? now() : Date.now();
+      // A tracked packet may follow the decode turn. Preserve one extra early
+      // candidate on fast decoders, still subject to the 40 ms catch-up limit.
+      const budget = MAX_RETAINED_OVERLAY_CANDIDATES + Number(tick - decodeStartedAt < 16);
+      if (burst.length > budget) burst.splice(0, burst.length - budget);
+      // A stale head need not invalidate newer JPEGs from the same network burst.
+      while (
+        burst.length &&
+        tick - Date.parse(burst[0]!.capturedAt) >= MAX_TRACKED_PERSON_BUFFER_MS
+      )
+        burst.shift();
+      if (
+        burst.length &&
+        !pendingTrackedFrame &&
+        pendingFrame &&
+        tick < personBufferUntil &&
+        tick - decodeStartedAt < 40 &&
+        extraDecodes < budget &&
+        tick - Date.parse(burst[0]!.capturedAt) < MAX_TRACKED_PERSON_BUFFER_MS
+      ) {
+        extraDecodes++;
+        return burst.shift()!;
+      }
+      burst.length = 0;
       if (pendingTrackedFrame !== null) {
         const trackedCandidate = pendingTrackedFrame;
         pendingTrackedFrame = null;
@@ -975,6 +1083,8 @@ export function useScopedCameraMedia({
       initialFrame: CameraMediaFrame,
       initialImage?: CameraMediaImage,
     ) => {
+      decodeStartedAt = now ? now() : Date.now();
+      extraDecodes = 0;
       isDecoding = true;
       let nextToDecode: CameraMediaFrame | null = initialFrame;
 
@@ -1101,6 +1211,7 @@ export function useScopedCameraMedia({
             );
           }
           committedSize = { width: frameToProcess.width, height: frameToProcess.height };
+          const openingFrame = committedSessionId === null || sessionChanged || viewChanged;
           const firstViewSequence = viewStartSeq;
           const viewCandidates =
             sessionChanged || viewChanged
@@ -1125,34 +1236,146 @@ export function useScopedCameraMedia({
           retainedRawFrames = retainDecodedRawFrame(
             retainedRawFrames,
             { image: decodedImg, frame: frameToProcess },
-            { expectedCameraExternalId: cameraExternalId, nowMs: currentTime },
+            {
+              expectedCameraExternalId: cameraExternalId,
+              nowMs: currentTime,
+              maxFrames:
+                livePlayback && currentTime < personBufferUntil
+                  ? LIVE_PERSON_FRAME_LIMIT
+                  : undefined,
+            },
           );
           frameRing.current = retainedRawFrames;
-          const remainingTtlMs = Math.max(0, 2000 - ageMs);
+
           if (
             recoverySequenceFloor !== null &&
             currentTime < rejoinUntil &&
-            currentTime < rawExpiresAt
+            // Leave one delivery interval to publish fresh pixels before the old frame expires.
+            currentTime + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS < rawExpiresAt
           ) {
             nextToDecode = takeNextPendingFrame();
             continue;
           }
-          rawExpiresAt = capturedTime + 2000;
+
           // Once raw playback resumes, a late pair must not rewind visible pixels.
           const lag = lastMatched
             ? Date.parse(frameToProcess.capturedAt) - lastMatched.capturedMs
             : Infinity;
+          // A fresh opening pair can be followed by slower raw frames. Bridge
+          // that transition only within the existing person deadline.
+          const slowPersonBurst =
+            currentTime < personBufferUntil &&
+            currentTime < bufferRawUntil + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS &&
+            ageMs > MAX_EXACT_LIVE_BUFFER_MS;
+          const inTransitWindow = currentTime < transitBufferUntil || slowPersonBurst;
+          // Hand back to buffered video before the expiring pair would jump straight to the newest decoded image.
+          // Reserve one decode interval and a 60 Hz paint tick before expiry.
+          // Bursty delivery must still leave at least one 25 fps frame to paint.
+          const decodeInterval = currentTime - lastDecodeAt;
+          lastDecodeAt = currentTime;
+          // With room for a full jitter interval, reserve one source frame
+          // rather than extrapolating a single network stall as decode time.
+          const reserveMs =
+            slowPersonBurst &&
+            ageMs + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS * 2 < MAX_MATCHED_PRESENTATION_AGE_MS
+              ? Math.min(decodeInterval, 1000 / 15)
+              : decodeInterval;
+          const oldestBufferedCapture =
+            currentTime -
+            MAX_MATCHED_PRESENTATION_AGE_MS +
+            (currentTime < personBufferUntil
+              ? Math.min(
+                  DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
+                  Math.max(1000 / 25, reserveMs) + 1000 / 60,
+                )
+              : DEFAULT_MAX_MOVING_OVERLAY_LAG_MS);
           const resumeRaw =
-            livePlayback && !(lastMatched && lag >= 0 && lag <= lastMatched.livePairBudgetMs);
+            livePlayback &&
+            !(
+              lastMatched &&
+              lag >= 0 &&
+              lag <= lastMatched.livePairBudgetMs &&
+              (!inTransitWindow || lastMatched.capturedMs > oldestBufferedCapture)
+            );
+          // During a brief detector gap keep moving through retained pixels, leaving
+          // headroom for the next exact analysis. The watermark can never go back.
+          const floor = recoverySequenceFloor ?? lastMatched?.sequence;
+          // A congested stream can deliver tracked metadata before the first
+          // preview. Reserve a short window for that first person, without
+          // extending pixel lifetime or delaying a healthy low-latency feed.
+          // Allow one extra jitter interval only when a recent person has
+          // fresh video. Leave room for rendering before the 2 s capture TTL.
+          const freshVideo = ageMs <= MAX_EXACT_LIVE_BUFFER_MS;
+          const recentPerson = currentTime < personBufferUntil;
+          // Leave one jitter interval after the normal playout budget. At
+          // one second without analysis hand control back to moving raw video.
+          const holdForLatePair =
+            recentPerson &&
+            freshVideo &&
+            (playoutDelayMs > 0 ||
+              (lastAnalysisAt !== undefined &&
+                currentTime - lastAnalysisAt > EMPTY_SCENE_DELAY_MS &&
+                currentTime - lastAnalysisAt <
+                  MAX_PLAYOUT_DELAY_MS + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS));
+          const slowAnalysis =
+            lastAnalysisAt !== undefined && currentTime - lastAnalysisAt > MAX_PLAYOUT_DELAY_MS;
+          const personDelay = freshVideo
+            ? slowAnalysis
+              ? MAX_TRACKED_PERSON_BUFFER_MS
+              : MAX_PLAYOUT_DELAY_MS + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+            : MAX_PLAYOUT_DELAY_MS;
+          // Reserve a full detector cycle on fresh video as an empty scene
+          // changes. Keep raw playback moving when delivery itself is slow.
+          const emptyDelay =
+            freshVideo &&
+            lastAnalysisAt !== undefined &&
+            currentTime - lastAnalysisAt > EMPTY_SCENE_DELAY_MS
+              ? MAX_TRACKED_PERSON_BUFFER_MS / 2
+              : EMPTY_SCENE_DELAY_MS;
+          const delayMs = holdForLatePair
+            ? personDelay
+            : Math.min(
+                recentPerson ? personDelay : emptyDelay,
+                Math.max(
+                  inTransitWindow ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS : 0,
+                  bufferRawUntil -
+                    currentTime +
+                    playoutDelayMs +
+                    (bufferRawUntil - currentTime > DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+                      ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+                      : 0),
+                ),
+              );
+          const delayed =
+            resumeRaw &&
+            (currentTime < bufferRawUntil || inTransitWindow) &&
+            floor !== undefined &&
+            !retainedOverlayCandidates.some(
+              (o) =>
+                o.overlayStage === 'TRACKED_ANALYSIS' && isExactPendingRawMatch(frameToProcess, o),
+            )
+              ? retainedRawFrames.find(
+                  (entry) =>
+                    entry.sequence >= floor &&
+                    entry.capturedMs >= capturedTime - delayMs &&
+                    entry.capturedMs > oldestBufferedCapture,
+                )
+              : undefined;
+          const visibleFrame = delayed?.frame ?? frameToProcess;
+          rawExpiresAt = (delayed?.capturedMs ?? capturedTime) + 2000;
+          const visibleTtl = Math.max(0, rawExpiresAt - currentTime);
           if (resumeRaw && lastMatched) {
+            // An expired pair must never advance the visible watermark after fallback.
+            if (matchedTtlTimerRef.current) clearTimeout(matchedTtlTimerRef.current);
+            matchedTtlTimerRef.current = null;
             cancelRelease();
             lastMatched = null;
           }
           if (resumeRaw || recoverySequenceFloor !== null) {
-            recoverySequenceFloor = BigInt(frameToProcess.sequenceNumber);
+            recoverySequenceFloor = BigInt(visibleFrame.sequenceNumber);
           }
           const matchedFromFrame =
-            remainingTtlMs > 0
+            visibleTtl > 0 && !delayed
               ? resolveExactMatchForSession(frameToProcess.sessionId, currentTime)
               : undefined;
 
@@ -1170,8 +1393,8 @@ export function useScopedCameraMedia({
               prev.matchedPresentation.frame.sessionId === frameToProcess.sessionId;
             return {
               scopeKey: currentScopeKey,
-              image: decodedImg,
-              frame: frameToProcess,
+              image: delayed?.image ?? decodedImg,
+              frame: visibleFrame,
               overlayMetadata: viewCandidates
                 ? (viewCandidates.at(-1) ?? null)
                 : keepOverlay
@@ -1222,7 +1445,7 @@ export function useScopedCameraMedia({
             stallTimerRef.current = null;
           }
 
-          if (remainingTtlMs <= 0) {
+          if (visibleTtl <= 0) {
             armFrameDeadline(STALLED_FRAME_GRACE_MS);
             // Frame already reached 2s age threshold
             inFlightDecodeGeneration++;
@@ -1244,8 +1467,15 @@ export function useScopedCameraMedia({
               errorStatus: null,
             });
           } else {
-            stallTimerRef.current = setTimeout(() => {
+            const expireVisible = () => {
               if (generationRef.current !== streamGeneration || controller.signal.aborted) {
+                return;
+              }
+              // An exact analysis may advance the displayed JPEG between decodes.
+              // Expire at its capture deadline, never at metadata arrival + TTL.
+              const remaining = rawExpiresAt - (now ? now() : Date.now());
+              if (remaining > 0 && receivedSessionId === frameToProcess.sessionId) {
+                stallTimerRef.current = setTimeout(expireVisible, remaining);
                 return;
               }
               armFrameDeadline(STALLED_FRAME_GRACE_MS);
@@ -1264,7 +1494,30 @@ export function useScopedCameraMedia({
                 return;
               }
               if (!handoff || retainedOverlaySessionId !== receivedSessionId) clearOverlayState();
+              // A cached opening pair can expire before the live burst arrives.
+              // An expired visible JPEG can trail several already decoded frames.
+              const holdForNextAnalysis =
+                livePlayback &&
+                !handoff &&
+                openingFrame &&
+                visibleTtl < EMPTY_SCENE_DELAY_MS &&
+                matchedSessionId === frameToProcess.sessionId;
+              const stillFresh =
+                livePlayback && !handoff && overlayMetadataVersion === 2
+                  ? pruneDecodedRawFrames(retainedRawFrames, {
+                      expectedSessionId: frameToProcess.sessionId,
+                      nowMs: now ? now() : Date.now(),
+                    }).filter((entry) => entry.capturedMs + 2000 > rawExpiresAt)
+                  : [];
               clearMatchedState();
+              retainedRawFrames = stillFresh;
+              frameRing.current = stillFresh;
+              if (holdForNextAnalysis) {
+                bufferRawUntil = (now ? now() : Date.now()) + MAX_TRACKED_PERSON_BUFFER_MS;
+                playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
+                transitBufferUntil = bufferRawUntil;
+                personBufferUntil = bufferRawUntil;
+              }
               setCommittedState({
                 scopeKey: currentScopeKey,
                 image: null,
@@ -1278,7 +1531,8 @@ export function useScopedCameraMedia({
                 error: null,
                 errorStatus: null,
               });
-            }, remainingTtlMs);
+            };
+            stallTimerRef.current = setTimeout(expireVisible, visibleTtl);
           }
 
           // Check if a retained tracked frame or newer frame arrived while decoding
@@ -1288,6 +1542,7 @@ export function useScopedCameraMedia({
         isDecoding = false;
         pendingFrame = null;
         pendingTrackedFrame = null;
+        burst.length = 0;
       }
     };
 
@@ -1371,12 +1626,23 @@ export function useScopedCameraMedia({
       }
       receivedSessionId = incomingFrame.sessionId;
       if (isDecoding || catchUpTimer !== undefined) {
-        // Retain ONLY newest pending frame, dropping older queued ones
+        if (
+          livePlayback &&
+          isDecoding &&
+          requestedMetadataVersion === 2 &&
+          pendingFrame &&
+          pendingFrame.sessionId === incomingFrame.sessionId &&
+          pendingFrame.width === incomingFrame.width &&
+          pendingFrame.height === incomingFrame.height
+        ) {
+          rememberBurst(pendingFrame);
+        } else burst.length = 0;
         releaseMediaImage(decoded);
         pendingFrame = incomingFrame;
       } else {
         runDecodeLoop(incomingFrame, decoded);
       }
+      return true;
     };
 
     const onOverlayMetadata = (incomingOverlay: CameraPresentationOverlay) => {
@@ -1421,19 +1687,126 @@ export function useScopedCameraMedia({
               candidate.capturedAt !== incomingOverlay.capturedAt,
           ),
           incomingOverlay,
-        ]
-          .sort((a, b) => {
-            const aSequence = BigInt(a.sequenceNumber);
-            const bSequence = BigInt(b.sequenceNumber);
-            return aSequence < bSequence ? -1 : aSequence > bSequence ? 1 : 0;
-          })
-          .slice(-MAX_RETAINED_OVERLAY_CANDIDATES);
+        ].sort((a, b) => {
+          const aSequence = BigInt(a.sequenceNumber);
+          const bSequence = BigInt(b.sequenceNumber);
+          return aSequence < bSequence ? -1 : aSequence > bSequence ? 1 : 0;
+        });
+        if (retainedOverlayCandidates.length > MAX_RETAINED_OVERLAY_CANDIDATES) {
+          // Keep the only tracked result when newer previews would evict it.
+          const keepFirst =
+            livePlayback &&
+            retainedOverlayCandidates[0]?.overlayStage === 'TRACKED_ANALYSIS' &&
+            !retainedOverlayCandidates.slice(1).some((o) => o.overlayStage === 'TRACKED_ANALYSIS');
+          retainedOverlayCandidates.splice(keepFirst ? 1 : 0, 1);
+        }
+      }
+      if (
+        livePlayback &&
+        incomingOverlay.sessionId === committedSessionId &&
+        incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
+        currentTime - (retainedRawFrames.at(-1)?.capturedMs ?? currentTime) >
+          MAX_EXACT_LIVE_BUFFER_MS
+      ) {
+        transitBufferUntil = currentTime + MAX_TRACKED_PERSON_BUFFER_MS;
+      }
+      if (
+        livePlayback &&
+        incomingOverlay.sessionId === committedSessionId &&
+        incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
+        (incomingOverlay.detections.length || incomingOverlay.zoneDetections.length)
+      ) {
+        preferTrackedUntil = currentTime + MAX_EXACT_LIVE_BUFFER_MS;
+        personBufferUntil = currentTime + MAX_MATCHED_PRESENTATION_AGE_MS;
+        // Rejoin from the visible preview without rewinding to an older person.
+        if (
+          lastMatched?.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW' &&
+          incomingSequence < lastMatched.sequence &&
+          currentTime >= nextRejoinAt &&
+          lastMatched.capturedMs - Date.parse(incomingOverlay.capturedAt) <=
+            MAX_EXACT_LIVE_BUFFER_MS
+        ) {
+          recoverySequenceFloor = lastMatched.sequence;
+          rejoinUntil = preferTrackedUntil;
+          nextRejoinAt = currentTime + REJOIN_COOLDOWN_MS;
+        }
+      }
+      // A late first analysis can arrive before its preliminary preview.
+      // Keep room for the next exact pair without extending any image lifetime.
+      const personPacket =
+        incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
+        (incomingOverlay.detections.length > 0 || incomingOverlay.zoneDetections.length > 0);
+      if (
+        livePlayback &&
+        incomingOverlay.sessionId === committedSessionId &&
+        incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
+        !personPacket
+      ) {
+        emptyTransitionUntil = currentTime + MAX_TRACKED_PERSON_BUFFER_MS;
+      }
+      // A low-cadence detector may have no preliminary packets between
+      // people. Renew the buffer on its next sample, not on every fast frame.
+      const spacedPerson =
+        personPacket &&
+        lastPersonAt !== undefined &&
+        currentTime - lastPersonAt > EMPTY_SCENE_DELAY_MS;
+      const sparsePerson =
+        personPacket &&
+        ageMs > MAX_EXACT_LIVE_BUFFER_MS &&
+        (lastPersonAt === undefined || currentTime - lastPersonAt > EMPTY_SCENE_DELAY_MS);
+      if (personPacket) lastPersonAt = currentTime;
+      const latePerson =
+        currentTime < personBufferUntil &&
+        currentTime - Date.parse(incomingOverlay.capturedAt) > MAX_MATCHED_PRESENTATION_AGE_MS / 2;
+      if (
+        livePlayback &&
+        incomingOverlay.sessionId === committedSessionId &&
+        incomingOverlay.overlayStage === 'TRACKED_ANALYSIS' &&
+        (spacedPerson ||
+          currentTime < emptyTransitionUntil ||
+          latePerson ||
+          sparsePerson ||
+          retainedOverlayCandidates.some((o) => o.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW'))
+      ) {
+        // Allow more jitter for slower detector cycles. Reduce the delay near expiry.
+        const period =
+          lastAnalysisAt === undefined ? MAX_EXACT_LIVE_BUFFER_MS : currentTime - lastAnalysisAt;
+        lastAnalysisAt = currentTime;
+        // One quick result does not mean the detector has caught up.
+        if (latePerson || sparsePerson || period > MAX_TRACKED_PERSON_BUFFER_MS / 2)
+          playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
+        else if (currentTime < personBufferUntil && playoutDelayMs === MAX_PLAYOUT_DELAY_MS)
+          playoutDelayMs = MAX_PLAYOUT_DELAY_MS - DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
+        else playoutDelayMs = 0;
+        bufferRawUntil =
+          currentTime +
+          MAX_TRACKED_PERSON_BUFFER_MS +
+          (currentTime < personBufferUntil && ageMs > MAX_EXACT_LIVE_BUFFER_MS
+            ? DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+            : 0);
+      }
+      // A preview can arrive after the analysis rather than before it.
+      const personDeadline =
+        lastMatched?.matchedAt !== undefined
+          ? lastMatched.matchedAt + MAX_EXACT_LIVE_BUFFER_MS
+          : preferTrackedUntil;
+      if (
+        livePlayback &&
+        incomingOverlay.sessionId === committedSessionId &&
+        incomingOverlay.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW' &&
+        currentTime < personDeadline &&
+        personDeadline + MAX_TRACKED_PERSON_BUFFER_MS - MAX_EXACT_LIVE_BUFFER_MS > bufferRawUntil
+      ) {
+        playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
+        bufferRawUntil = personDeadline + MAX_TRACKED_PERSON_BUFFER_MS - MAX_EXACT_LIVE_BUFFER_MS;
       }
       const snapshotCandidates = [...retainedOverlayCandidates];
       const newestOverlay = snapshotCandidates[snapshotCandidates.length - 1]!;
       const activeSessionForMatch = committedSessionId ?? incomingOverlay.sessionId;
       retainedRawFrames = pruneDecodedRawFrames(retainedRawFrames, {
         expectedSessionId: activeSessionForMatch,
+        maxFrames:
+          livePlayback && currentTime < personBufferUntil ? LIVE_PERSON_FRAME_LIMIT : undefined,
         nowMs: currentTime,
       });
       frameRing.current = retainedRawFrames;
@@ -1443,6 +1816,14 @@ export function useScopedCameraMedia({
         incomingSequence,
       );
 
+      if (
+        livePlayback &&
+        exactMatch &&
+        exactMatch.frame.sessionId === committedSessionId &&
+        stallTimerRef.current
+      ) {
+        rawExpiresAt = Math.max(rawExpiresAt, Date.parse(exactMatch.frame.capturedAt) + 2000);
+      }
       setCommittedState((prev) => {
         // Keep replacement metadata buffered until its JPEG is decoded.
         if (
@@ -1452,6 +1833,12 @@ export function useScopedCameraMedia({
           return prev;
         return {
           ...prev,
+          ...(livePlayback &&
+          exactMatch &&
+          prev.frame &&
+          BigInt(exactMatch.frame.sequenceNumber) > BigInt(prev.frame.sequenceNumber)
+            ? { frame: exactMatch.frame, image: exactMatch.image }
+            : {}),
           overlayMetadata: newestOverlay,
           overlayCandidates: snapshotCandidates,
           ...(exactMatch ? { matchedPresentation: exactMatch, hasMatchedPresentation: true } : {}),
@@ -1518,6 +1905,9 @@ export function useScopedCameraMedia({
         trackedFrontier = BigInt(packet.sequenceNumber);
         if (isDecoding && isExactPendingRawMatch(pendingFrame, packet)) {
           pendingTrackedFrame = pendingFrame;
+        } else if (isDecoding && (packet.detections.length || packet.zoneDetections.length)) {
+          const exact = burst.find((frame) => isExactPendingRawMatch(frame, packet));
+          if (exact) pendingTrackedFrame = exact;
         }
         setCommittedState((prev) => {
           const previous = prev.trackedOverlayMetadata;
@@ -1562,17 +1952,86 @@ export function useScopedCameraMedia({
     viewerSocket.current = socket;
     const transportSignal = AbortSignal.any([controller.signal, socket.signal]);
     const watchViewer = async () => {
+      let next = warm.current;
+      warm.current = null;
+      let replacement: ReturnType<typeof prepareViewer> | undefined;
+      let replacementDeadline: ReturnType<typeof setTimeout> | undefined;
+      const cancelReplacement = () => {
+        clearTimeout(replacementDeadline);
+        replacement?.close();
+        replacement = undefined;
+      };
       for (;;) {
         const openedAt = now ? now() : Date.now();
+        // A half-open socket emits neither EOF nor network errors. Only race
+        // the pixel TTL on established, high-cadence live feeds. Slow sources
+        // and cold handshakes keep the normal no-frame deadline.
+        const attempt = new AbortController();
+        const signal = AbortSignal.any([transportSignal, attempt.signal]);
+        let silence: ReturnType<typeof setTimeout> | undefined;
+        let previous = 0;
+        let fastFrames = 0;
+        let accepted = viewerFrontier.current;
+        const receive = (frame: CameraMediaFrame, image?: CameraMediaImage) => {
+          if (signal.aborted) {
+            releaseMediaImage(image);
+            return;
+          }
+          if (!onFrame(frame, image) || !livePlayback || requestedMetadataVersion !== 2) return;
+          const at = now ? now() : Date.now();
+          // A burst near the image expiry boundary is not a recovered live feed.
+          // Keep the existing race alive while the first socket drains its backlog.
+          accepted = { sessionId: frame.sessionId, sequence: BigInt(frame.sequenceNumber) };
+          if (at - Date.parse(frame.capturedAt) <= MAX_PLAYOUT_DELAY_MS) cancelReplacement();
+          fastFrames =
+            at - previous <= 300 ? Math.min(10, fastFrames + 1) : Math.max(0, fastFrames - 2);
+          previous = at;
+          clearTimeout(silence);
+          if (
+            fastFrames < 8 ||
+            at - openedAt < TRANSPORT_RECOVERY_WINDOW_MS ||
+            at < policy.nextTransportRecoveryAt
+          )
+            return;
+          silence = setTimeout(() => {
+            if (
+              !signal.aborted &&
+              !document.hidden &&
+              generationRef.current === streamGeneration &&
+              !replacement &&
+              rawExpiresAt > 0
+            ) {
+              policy.nextTransportRecoveryAt =
+                (now ? now() : Date.now()) + TRANSPORT_RECOVERY_WINDOW_MS;
+              const candidate = prepareViewer(
+                managementClient,
+                token,
+                siteId,
+                cameraId,
+                cameraExternalId,
+                viewerFrontier.current,
+              );
+              replacement = candidate;
+              replacementDeadline = setTimeout(cancelReplacement, LIVE_RECONNECT_DEADLINE_MS);
+              void candidate.prepared.then(() => {
+                if (replacement !== candidate || signal.aborted) return;
+                if (candidate.shouldReplace(now ? now() : Date.now(), accepted, retiredSessions))
+                  attempt.abort();
+                else cancelReplacement();
+              });
+            }
+          }, FAST_VIEWER_SILENCE_MS);
+        };
+        transportSignal.addEventListener('abort', cancelReplacement, { once: true });
         try {
-          const pending = warm.current;
-          warm.current = null;
+          const pending = next;
+          next = null;
           if (pending && pending.token === token && requestedMetadataVersion === 2) {
-            await pending.adopt(transportSignal, onFrame, onOverlayV2Metadata);
+            await pending.adopt(signal, receive, onOverlayV2Metadata);
           } else {
             pending?.close();
-            await managementClient.streamCameraVideo(token, siteId, cameraId, onFrame, {
-              signal: transportSignal,
+            await managementClient.streamCameraVideo(token, siteId, cameraId, receive, {
+              signal,
               expectedCameraExternalId: cameraExternalId,
               now,
               ...(requestedMetadataVersion !== undefined
@@ -1592,6 +2051,16 @@ export function useScopedCameraMedia({
           // previously productive stream, never an HTTP or protocol rejection.
           const failedAt = now ? now() : Date.now();
           if (
+            attempt.signal.aborted &&
+            !transportSignal.aborted &&
+            err instanceof ApiError &&
+            err.code === 'cancelled'
+          ) {
+            next = replacement ?? null;
+            replacement = undefined;
+            continue;
+          }
+          if (
             !(err instanceof ApiError) ||
             err.code !== 'network' ||
             err.status !== undefined ||
@@ -1607,6 +2076,10 @@ export function useScopedCameraMedia({
           clearFrameDeadline();
           armFrameDeadline();
           continue;
+        } finally {
+          clearTimeout(silence);
+          transportSignal.removeEventListener('abort', cancelReplacement);
+          cancelReplacement();
         }
         const endedAt = now ? now() : Date.now();
         if (

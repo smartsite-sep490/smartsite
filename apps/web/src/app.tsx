@@ -8,18 +8,19 @@ import {
 } from '@smartsite/api-client';
 import { RefreshCooldown } from './features/auth/web-session';
 import { AppLayout, type ActiveTab } from './components/layout/AppLayout';
-const RestrictedZoneView = lazy(() =>
+const loadRestrictedZoneView = () =>
   import('./components/zones/RestrictedZoneView').then((module) => ({
     default: module.RestrictedZoneView,
-  })),
-);
-const PpeMonitorWorkspace = lazy(() =>
+  }));
+const RestrictedZoneView = lazy(loadRestrictedZoneView);
+const loadPpeMonitorWorkspace = () =>
   import('./components/ppe/PpeMonitorWorkspace').then((module) => ({
     default: module.PpeMonitorWorkspace,
-  })),
-);
+  }));
+const PpeMonitorWorkspace = lazy(loadPpeMonitorWorkspace);
 import { SafetyRouteBoundary } from './components/layout/SafetyRouteBoundary';
 import { CameraSetupBoundary } from './components/cameras/CameraSetupBoundary';
+import { useMonitorCameraHandoffObserver } from './components/cameras/monitor-camera-handoff';
 import { BrowserCameraCaptureProvider } from './components/cameras/BrowserCameraCaptureProvider';
 import { buildCameraTabTarget } from './components/cameras/camera-navigation';
 import { DashboardView } from './components/dashboard/DashboardView';
@@ -100,11 +101,11 @@ function AccountWelcomeScreen() {
   );
 }
 
-const CameraSetupRoute = lazy(() =>
+const loadCameraSetupRoute = () =>
   import('./components/cameras/CameraSetupRoute').then(({ CameraSetupRoute }) => ({
     default: CameraSetupRoute,
-  })),
-);
+  }));
+const CameraSetupRoute = lazy(loadCameraSetupRoute);
 
 interface ProtectedRoutesProps {
   defaultAuthTab: string;
@@ -120,16 +121,43 @@ function ProtectedRoutes({
   onNavigate,
 }: ProtectedRoutesProps) {
   const { t } = useTranslation();
-  const { accessToken, epoch, triggerSessionExpired } = useAuth();
+  const { manager, accessToken, epoch, triggerSessionExpired } = useAuth();
   const currentUser = useCurrentUser(apiUrl);
+  useMonitorCameraHandoffObserver({
+    apiUrl,
+    manager,
+    epoch,
+    accessToken,
+    user: currentUser.data,
+  });
   const profile = currentUser;
   const logout = useLogout(apiUrl);
   const location = useLocation();
   const navigate = useNavigate();
+  const warmableTabs = accessToken ? workspaceTabs(currentUser.data?.roleAssignments ?? []) : [];
+  const canWarmPpe = warmableTabs.includes('ppe');
+  const canWarmZones = warmableTabs.includes('zones');
+  useEffect(() => {
+    if (location.pathname === '/camera-setup') {
+      if (canWarmPpe) void loadPpeMonitorWorkspace().catch(() => undefined);
+      if (canWarmZones) void loadRestrictedZoneView().catch(() => undefined);
+    } else if (location.pathname === '/ppe' && canWarmZones) {
+      void loadRestrictedZoneView().catch(() => undefined);
+    } else if (location.pathname === '/zones' && canWarmPpe) {
+      void loadPpeMonitorWorkspace().catch(() => undefined);
+    }
+  }, [location.pathname, canWarmPpe, canWarmZones]);
   const incidentLink = new URLSearchParams(location.search);
 
   if (!accessToken) {
-    return <Navigate to="/login" replace />;
+    const monitor =
+      location.pathname === '/ppe' || location.pathname === '/zones'
+        ? location.pathname
+        : undefined;
+    const state = monitor
+      ? { monitor, siteId: incidentLink.get('siteId'), cameraId: incidentLink.get('cameraId') }
+      : undefined;
+    return <Navigate to="/login" replace state={state} />;
   }
 
   if (currentUser.isPending) {
@@ -516,7 +544,37 @@ export function App() {
   const currentUserQuery = useCurrentUser(apiUrl);
   const currentUser = currentUserQuery.data;
 
+  // Fetch code only during session restoration. The protected route remains
+  // responsible for Site validation, catalog reads and opening the socket.
+  useEffect(() => {
+    if (!isRestoringSession) return;
+    const load =
+      location.pathname === '/ppe'
+        ? loadPpeMonitorWorkspace
+        : location.pathname === '/zones'
+          ? loadRestrictedZoneView
+          : location.pathname === '/camera-setup'
+            ? loadCameraSetupRoute
+            : undefined;
+    // A speculative chunk failure must not prevent login or route recovery.
+    if (load) void load().catch(() => undefined);
+  }, [isRestoringSession, location.pathname]);
+
   const defaultAuthTab = defaultWorkspace(currentUser?.roleAssignments ?? []);
+  // Only resume read-only monitoring for this account's assigned site.
+  // History state is untrusted. Never follow a user-provided redirect URL.
+  const { monitor, siteId, cameraId } = location.state ?? {};
+  const loginTarget =
+    (monitor === '/ppe' || monitor === '/zones') &&
+    typeof siteId === 'string' &&
+    siteId &&
+    typeof cameraId === 'string' &&
+    cameraId &&
+    currentUser?.roleAssignments.some(
+      (a) => a.siteId === siteId && workspaceTabs([a]).includes(monitor.slice(1)),
+    )
+      ? monitor.slice(1) + '?' + new URLSearchParams({ siteId, cameraId })
+      : defaultAuthTab;
   const [alertsContext, setAlertsContext] = useState<AlertsNavigationContext | undefined>();
   const previousPathnameRef = useRef(location.pathname);
 
@@ -641,7 +699,7 @@ export function App() {
         <Route
           path="/login"
           element={
-            <PublicOnlyRoute defaultAuthTab={defaultAuthTab}>
+            <PublicOnlyRoute defaultAuthTab={loginTarget}>
               <LoginScreen
                 onBack={() => navigate('/')}
                 onNavigateToRegister={() => navigate('/register')}

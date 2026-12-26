@@ -809,7 +809,7 @@ describe('Camera Setup Queue 1 approved missing UI regressions', () => {
         </QueryClientProvider>,
       );
 
-      const draw = await screen.findByRole('button', { name: 'Get image and draw region' });
+      const draw = await screen.findByRole('button', { name: 'Draw new region' });
       await waitFor(() => expect((draw as HTMLButtonElement).disabled).toBe(false));
       // A concurrent change advanced the camera after the catalog was loaded.
       currentCamVersion = 3;
@@ -979,7 +979,7 @@ describe('Camera Setup Queue 1 approved missing UI regressions', () => {
         </QueryClientProvider>,
       );
 
-      const getRefBtn = await screen.findByRole('button', { name: 'Get configuration image' });
+      const getRefBtn = await screen.findByRole('button', { name: 'View image' });
       await waitFor(() => expect((getRefBtn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(getRefBtn);
 

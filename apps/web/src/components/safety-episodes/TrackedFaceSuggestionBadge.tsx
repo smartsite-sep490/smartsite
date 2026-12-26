@@ -14,7 +14,7 @@ import {
 export interface TrackedFaceSuggestionBadgeProps {
   suggestions?: readonly CachedSafetyFaceSuggestion[];
   siteId: string;
-  variant: 'inline' | 'card';
+  variant: 'inline' | 'subject' | 'card';
 }
 
 /**
@@ -35,7 +35,7 @@ export function TrackedFaceSuggestionBadge({
 
   const purposesAttr = resolved.purposes.join(',');
 
-  if (variant === 'inline') {
+  if (variant === 'inline' || variant === 'subject') {
     return (
       <span
         data-testid="tracked-face-suggestion"
@@ -55,7 +55,11 @@ export function TrackedFaceSuggestionBadge({
         >
           ({resolved.worker.externalId})
         </span>
-        <span className="text-amber-800">· {tSafety('trackedFaceSuggestion.unverifiedShort')}</span>
+        {variant === 'inline' && (
+          <span className="text-amber-800">
+            · {tSafety('trackedFaceSuggestion.unverifiedShort')}
+          </span>
+        )}
       </span>
     );
   }

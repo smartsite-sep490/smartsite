@@ -240,7 +240,27 @@ describe('Monitor optional Evidence Drawer, Focus Escape/double-click, and raw-v
     expect(screen.getAllByTestId('mock-ai-canvas')).toHaveLength(1);
     expect(drawer.textContent).toContain('CAM-01');
     expect(drawer.textContent).toContain('North Gate Camera');
-    expect(drawer.textContent).toMatch(/Identity: Unknown/i);
+    const person1 = within(drawer).getByTestId('monitor-drawer-person-1');
+    expect(person1.textContent).toBe('Person #1 · Identity not included in this snapshot');
+    expect(drawer.textContent).not.toMatch(/Identity:\s*Unknown/i);
+    expect(drawer.textContent).toContain('Technical track #7 (not a Worker ID or team)');
+
+    await i18n.changeLanguage('vi');
+    await waitFor(() => {
+      expect(within(drawer).getByTestId('monitor-drawer-person-1').textContent).toBe(
+        'Người #1 · Ảnh phân tích này không kèm danh tính',
+      );
+    });
+    expect(drawer.textContent).not.toMatch(/Danh tính:\s*Chưa xác định/i);
+    expect(drawer.textContent).toContain(
+      'Quan sát kỹ thuật #7 (không phải mã công nhân hay tổ đội)',
+    );
+    await i18n.changeLanguage('en');
+    await waitFor(() => {
+      expect(within(drawer).getByTestId('monitor-drawer-person-1').textContent).toBe(
+        'Person #1 · Identity not included in this snapshot',
+      );
+    });
 
     // Scoped Frame Inbox & Safety Records links carry both siteId and cameraId
     const inboxLink = within(drawer).getByTestId('monitor-drawer-frame-inbox-link');

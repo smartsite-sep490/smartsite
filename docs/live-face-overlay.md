@@ -24,7 +24,11 @@ with four concurrent jobs per process and no backlog. A matching JPEG and
 normalized rectangle must be available. A minimum 60 x 90 person crop does not
 guarantee usable facial detail. No matching candidates, more than 32 eligible
 profiles, ambiguous matches, stale tracks or service errors withhold names.
-Two HIGH results must agree within three seconds and consent must still match.
+The second sample must begin before the first capture expires. Both HIGH results
+must agree within three seconds of the first result and consent must still match.
+Face can use up to 2.7 seconds for HTTP within the remaining capture budget.
+An expired label stays hidden while the second comparison is pending. Only a
+fresh second capture on the same continuous track can supply a new label.
 This is a suggestion on a continuous track, not a guarantee against a tracker
 swap. Never use this overlay for authorization. Revocation may take until the
 next check or the remaining label lifetime (at most three seconds from capture).
@@ -51,3 +55,9 @@ match or extend a name's lifetime. Conflicting duplicates invalidate tracking.
 For a fresh unresolved PPE alert the open camera tab in the Safety bell checks
 again every three seconds during the first twelve seconds after capture. The
 normal interval is fifteen seconds. This reads the existing scoped inbox only.
+
+For a one-Hz camera, adjacent tracked frames up to 1,100 ms apart may retain
+continuity only for a single isolated person in both frames with the same track ID,
+consecutive sequence numbers and intersection covering at least 85% of the larger
+box. Other tracks reset after 900 ms. This does not extend the three-second label
+expiry or change confirmation or consent requirements.

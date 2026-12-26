@@ -991,4 +991,66 @@ describe('CameraApplySavedBar duplicate-apply prevention and recovery guidance',
 
     expect(await screen.findByTestId('camera-apply-view-recovery-guidance')).toBeTruthy();
   });
+
+  it('renders a compact single-line high-contrast bottom dock when docked=true, opens multi-host picker upward, and still surfaces real errors', async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const resume = vi.fn().mockRejectedValueOnce(new SourceSetupError(503));
+    const camera = { id: CAM_ID, siteId: SITE_ID, name: 'North Gate', configurationVersion: 5 };
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CameraApplySavedBar
+          apiUrl={API_URL}
+          token="test-token"
+          siteId={SITE_ID}
+          camera={camera}
+          setupKey={['docked-apply-bar']}
+          canWrite
+          docked
+          onUnauthorized={vi.fn()}
+          client={{
+            hosts: async () => [makeHost('edge-1', 5), makeHost('edge-2', 6)],
+            probe: vi.fn(),
+            resume,
+          }}
+          statusContext={{
+            setupKey: ['docked-apply-bar'],
+            token: 'test-token',
+            siteId: SITE_ID,
+            enabled: true,
+            onUnauthorized: vi.fn(),
+            client: {
+              getCameraApplicationStatus: async () =>
+                makeStatus({
+                  desiredRevision: 5,
+                  reportedRevision: 4,
+                  applicationState: 'PENDING',
+                  reasonCode: 'DESIRED_CONFIGURATION_PENDING',
+                }),
+            },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    const bar = await screen.findByTestId('camera-sticky-apply-bar');
+    expect(bar.getAttribute('data-apply-docked')).toBe('true');
+    // Docked pending state omits verbose 2-line explanation paragraph and uses high-contrast primary Apply CTA
+    expect(bar.textContent).not.toMatch(/After saving the source, apply this configuration/i);
+    const applyBtn = within(bar).getByTestId('camera-sticky-apply-btn');
+    expect(applyBtn.className).toContain('bg-[#0F172A]');
+
+    // Multi-host selector popover opens upward above the bottom dock
+    const hostDetails = within(bar).getByTestId('camera-apply-host-details') as HTMLDetailsElement;
+    const hostPopover = hostDetails.querySelector('div');
+    expect(hostPopover?.className).toContain('lg:bottom-full');
+
+    hostDetails.open = true;
+    await user.selectOptions(within(hostDetails).getByRole('combobox'), 'edge-1');
+    await user.click(applyBtn);
+
+    // Real 503 failure still renders actionable alert inside the bottom dock
+    expect(await within(bar).findByRole('alert')).toBeTruthy();
+  });
 });

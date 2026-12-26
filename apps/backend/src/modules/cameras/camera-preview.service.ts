@@ -747,66 +747,85 @@ export class CameraPreviewService implements OnModuleDestroy {
       let consecutiveMedia = 0;
       while (!controller.signal.aborted) {
         if (failed) unavailable();
-        if (
-          latestMedia &&
-          latestMetadata &&
-          Date.now() - Date.parse(latestMetadata.capturedAt) >= 2000
-        )
-          latestMetadata = undefined;
-        // A retained overlay is expendable when newer pixels exist; an expired or
-        // retired snapshot must not terminate a fresh replacement stream.
-        if (
-          matchingMetadata &&
-          (matchingMetadata.sessionId.toLowerCase() !== mediaSession ||
-            (latestMedia && Date.now() - Date.parse(matchingMetadata.capturedAt) >= 2000))
-        )
-          matchingMetadata = undefined;
-        const readyMetadata =
-          latestMetadata?.sessionId.toLowerCase() === deliveredSession &&
-          BigInt(latestMetadata.sequenceNumber) <= deliveredSequence
-            ? latestMetadata
-            : matchingMetadata;
-        const v2Emission = v2?.take(Date.now());
-        const packet =
-          v2Emission?.[0] ??
-          (readyMetadata && (consecutiveMedia >= 2 || !latestMedia) ? readyMetadata : latestMedia);
-        if (!packet) {
-          if (finished) return;
-          try {
-            await abortablePreviewWait(
-              () =>
-                new Promise<void>((resolve) => {
-                  wake = resolve;
-                }),
-              controller.signal,
-            );
-          } catch {
-            if (viewerExpired) return;
-            return unavailable();
+        let packet: CameraMediaStreamPacket | undefined;
+        let pairedMetadata: CameraMediaStreamPacket | undefined;
+        if (v2) {
+          // Wait until v2 has deliverable data without consuming buffered JPEGs before auth settles.
+          if (!v2.hasReadyEmission(Date.now())) {
+            if (finished) return;
+            try {
+              await abortablePreviewWait(
+                () =>
+                  new Promise<void>((resolve) => {
+                    wake = resolve;
+                  }),
+                controller.signal,
+              );
+            } catch {
+              if (viewerExpired) return;
+              return unavailable();
+            }
+            continue;
           }
-          continue;
+        } else {
+          if (
+            latestMedia &&
+            latestMetadata &&
+            Date.now() - Date.parse(latestMetadata.capturedAt) >= 2000
+          )
+            latestMetadata = undefined;
+          // A retained overlay is expendable when newer pixels exist; an expired or
+          // retired snapshot must not terminate a fresh replacement stream.
+          if (
+            matchingMetadata &&
+            (matchingMetadata.sessionId.toLowerCase() !== mediaSession ||
+              (latestMedia && Date.now() - Date.parse(matchingMetadata.capturedAt) >= 2000))
+          )
+            matchingMetadata = undefined;
+          const readyMetadata =
+            latestMetadata?.sessionId.toLowerCase() === deliveredSession &&
+            BigInt(latestMetadata.sequenceNumber) <= deliveredSequence
+              ? latestMetadata
+              : matchingMetadata;
+          packet =
+            readyMetadata && (consecutiveMedia >= 2 || !latestMedia) ? readyMetadata : latestMedia;
+          if (!packet) {
+            if (finished) return;
+            try {
+              await abortablePreviewWait(
+                () =>
+                  new Promise<void>((resolve) => {
+                    wake = resolve;
+                  }),
+                controller.signal,
+              );
+            } catch {
+              if (viewerExpired) return;
+              return unavailable();
+            }
+            continue;
+          }
+          if (packet.type === 'media-frame') latestMedia = undefined;
+          else {
+            if (packet === latestMetadata) latestMetadata = undefined;
+            matchingMetadata = undefined;
+          }
+          // Retain one matching overlay for the selected raw frame: newer input may
+          // arrive during authorization, but must not starve analysis on a slow link.
+          pairedMetadata =
+            packet.type === 'media-frame' &&
+            latestMetadata?.sessionId.toLowerCase() === packet.sessionId.toLowerCase() &&
+            BigInt(latestMetadata.sequenceNumber) <= BigInt(packet.sequenceNumber)
+              ? latestMetadata
+              : undefined;
+          // Metadata is eligible only after matching raw pixels were actually delivered.
+          if (
+            packet.type !== 'media-frame' &&
+            (packet.sessionId.toLowerCase() !== deliveredSession ||
+              BigInt(packet.sequenceNumber) > deliveredSequence)
+          )
+            continue;
         }
-        if (packet.type === 'media-frame') latestMedia = undefined;
-        else {
-          if (packet === latestMetadata) latestMetadata = undefined;
-          matchingMetadata = undefined;
-        }
-        // Retain one matching overlay for the selected raw frame: newer input may
-        // arrive during authorization, but must not starve analysis on a slow link.
-        const pairedMetadata =
-          packet.type === 'media-frame' &&
-          latestMetadata?.sessionId.toLowerCase() === packet.sessionId.toLowerCase() &&
-          BigInt(latestMetadata.sequenceNumber) <= BigInt(packet.sequenceNumber)
-            ? latestMetadata
-            : undefined;
-        // Metadata is eligible only after matching raw pixels were actually delivered.
-        if (
-          !v2 &&
-          packet.type !== 'media-frame' &&
-          (packet.sessionId.toLowerCase() !== deliveredSession ||
-            BigInt(packet.sequenceNumber) > deliveredSequence)
-        )
-          continue;
         const [initialAuth, currentCamera, sourceCurrent] = await Promise.allSettled([
           this.authorize(token, siteId),
           this.camera(siteId, cameraId),
@@ -828,13 +847,7 @@ export class CameraPreviewService implements OnModuleDestroy {
           throw currentCamera.reason instanceof Error ? currentCamera.reason : unavailable();
         }
         if (viewerExpired) return;
-        const age = Date.now() - Date.parse(packet.capturedAt);
-        if (
-          currentCamera.value.externalId !== camera.externalId ||
-          !Number.isFinite(age) ||
-          age < -1000 ||
-          controller.signal.aborted
-        )
+        if (currentCamera.value.externalId !== camera.externalId || controller.signal.aborted)
           unavailable();
         if (failed) unavailable();
         // A buffered packet may outlive its generation. Never forward it.
@@ -843,17 +856,28 @@ export class CameraPreviewService implements OnModuleDestroy {
           if (assigned) return 'superseded';
           unavailable();
         }
-        if (packet.sessionId.toLowerCase() !== mediaSession) continue;
-        if (age >= 2000) {
-          // I/O can outlive the selected frame. Drop the whole expired emission
-          // and reauthorize its replacement, never combining unrelated pixels.
-          if (v2Emission && v2?.hasFreshFrame(Date.now())) continue;
-          unavailable();
-        }
-        if (v2Emission) {
+        if (v2) {
+          // Select v2 emission only after auth and source checks settle so late tracked metadata
+          // that arrived during authorization still pairs with its retained exact JPEG.
+          const emitNow = Date.now();
+          const v2Emission = v2.take(emitNow);
+          if (!v2Emission) return unavailable();
+          const v2Packet = v2Emission[0];
+          const v2Age = emitNow - Date.parse(v2Packet.capturedAt);
+          if (!Number.isFinite(v2Age) || v2Age < -1000) unavailable();
+          if (v2Packet.sessionId.toLowerCase() !== mediaSession) continue;
+          if (v2Age >= 2000) {
+            if (v2.hasFreshFrame(Date.now())) continue;
+            unavailable();
+          }
           yield v2Emission;
           continue;
         }
+        if (!packet) continue;
+        const age = Date.now() - Date.parse(packet.capturedAt);
+        if (!Number.isFinite(age) || age < -1000) unavailable();
+        if (packet.sessionId.toLowerCase() !== mediaSession) continue;
+        if (age >= 2000) unavailable();
         if (packet.type === 'media-frame') {
           deliveredSession = packet.sessionId.toLowerCase();
           deliveredSequence = BigInt(packet.sequenceNumber);

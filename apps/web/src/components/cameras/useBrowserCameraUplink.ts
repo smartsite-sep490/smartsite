@@ -176,7 +176,7 @@ export function useBrowserCameraUplink({
   const mountedRef = useRef(true);
   const scopeResetNeededRef = useRef(false);
   const tokenRef = useRef(token);
-  const lastNonEmptyTokenRef = useRef(token);
+  const lastAuthorizedTokenRef = useRef(token);
   const onRevokedRef = useRef(onRevoked);
   const refreshAccessTokenRef = useRef(refreshAccessToken);
   const pendingTokenRefreshRef = useRef<{
@@ -189,7 +189,7 @@ export function useBrowserCameraUplink({
     >;
   } | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -202,18 +202,21 @@ export function useBrowserCameraUplink({
       pendingTokenRefreshRef.current = null;
     }
     tokenRef.current = token;
-    if (token.trim()) {
-      lastNonEmptyTokenRef.current = token;
+    if (canWrite && token.trim()) {
+      lastAuthorizedTokenRef.current = token;
     }
     onRevokedRef.current = onRevoked;
     refreshAccessTokenRef.current = refreshAccessToken;
-  }, [onRevoked, refreshAccessToken, token]);
+  }, [canWrite, onRevoked, refreshAccessToken, token]);
 
   const scopeKey = `${apiUrl}\u0000${siteId}\u0000${cameraId}`;
   const scopeKeyRef = useRef(scopeKey);
   useLayoutEffect(() => {
     scopeKeyRef.current = scopeKey;
   }, [scopeKey]);
+  useLayoutEffect(() => {
+    eligibleRef.current = supported && canWrite && !cameraInactive && hasToken;
+  }, [supported, canWrite, cameraInactive, hasToken]);
 
   const [phase, setPhase] = useState<BrowserCameraUplinkPhase>('idle');
   const [transportMode, setTransportMode] = useState<'idle' | 'wss' | 'http-fallback'>('idle');
@@ -420,7 +423,7 @@ export function useBrowserCameraUplink({
             return { outcome: 'revoke' };
           }
           tokenRef.current = nextToken;
-          lastNonEmptyTokenRef.current = nextToken;
+          lastAuthorizedTokenRef.current = nextToken;
           return { outcome: 'refreshed', token: nextToken };
         } catch (refreshErr) {
           if (
@@ -458,8 +461,13 @@ export function useBrowserCameraUplink({
   );
 
   const stopLeaseBestEffort = useCallback(
-    async (leaseId: string, reason: BrowserCameraUplinkStopReason, keepalive: boolean) => {
-      const stopToken = tokenRef.current.trim() ? tokenRef.current : lastNonEmptyTokenRef.current;
+    async (
+      leaseId: string,
+      reason: BrowserCameraUplinkStopReason,
+      keepalive: boolean,
+      ownerToken?: string,
+    ) => {
+      const stopToken = ownerToken ?? lastAuthorizedTokenRef.current;
       const stopPromise = (async () => {
         try {
           await client.stop(
@@ -838,6 +846,7 @@ export function useBrowserCameraUplink({
         return;
       }
 
+      // Once attached, teardown owns release. Late callbacks must not stop a detached stream twice.
       streamRef.current = stream;
       setStream(stream);
       const video = videoRef.current;
@@ -849,8 +858,6 @@ export function useBrowserCameraUplink({
       if (generation !== generationRef.current || !eligibleRef.current) {
         if (streamRef.current === stream) {
           releaseLocalMedia();
-        } else {
-          releaseBrowserCameraStream(stream);
         }
         if (generation === generationRef.current) {
           startingRef.current = false;
@@ -863,8 +870,6 @@ export function useBrowserCameraUplink({
       if (generation !== generationRef.current || !eligibleRef.current) {
         if (streamRef.current === stream) {
           releaseLocalMedia();
-        } else {
-          releaseBrowserCameraStream(stream);
         }
         if (generation === generationRef.current) {
           startingRef.current = false;
@@ -895,7 +900,7 @@ export function useBrowserCameraUplink({
         ...(matchedLabel ? { deviceLabel: matchedLabel } : {}),
         targetIntervalMs: BROWSER_CAMERA_UPLINK_DEFAULT_INTERVAL_MS,
       };
-      const startAttemptToken = tokenRef.current;
+      let startAttemptToken = tokenRef.current;
       let startSentAt = nowMonotonicMs();
       let started: BrowserCameraUplinkStartResponse;
       try {
@@ -931,10 +936,11 @@ export function useBrowserCameraUplink({
             return;
           }
           if (refreshed.outcome === 'refreshed') {
+            startAttemptToken = refreshed.token;
             startSentAt = nowMonotonicMs();
             started = await client.start(
               apiUrl,
-              refreshed.token,
+              startAttemptToken,
               siteId,
               cameraId,
               startCommand,
@@ -962,14 +968,13 @@ export function useBrowserCameraUplink({
       ) {
         if (streamRef.current === stream) {
           releaseLocalMedia();
-        } else {
-          releaseBrowserCameraStream(stream);
         }
         if (generation === generationRef.current) {
           startingRef.current = false;
           setPhase('idle');
         }
-        void stopLeaseBestEffort(started.leaseId, 'SOURCE_SWITCHED', true);
+        // A delayed start may resolve after another account takes over this tab.
+        void stopLeaseBestEffort(started.leaseId, 'SOURCE_SWITCHED', true, startAttemptToken);
         return;
       }
 
@@ -2044,10 +2049,14 @@ export function useBrowserCameraUplink({
   }, [teardownAndNotifyStop]);
 
   // Guaranteed stream + lease teardown on unmount or scope change.
-  useEffect(() => {
+  // Run in layout phase so old-scope cleanup (and its old-token stop) completes
+  // before DOM observers or user clicks can start a new scope.
+  useLayoutEffect(() => {
     if (scopeResetNeededRef.current) {
       scopeResetNeededRef.current = false;
+      const resetGeneration = generationRef.current;
       void Promise.resolve().then(() => {
+        if (!mountedRef.current || generationRef.current !== resetGeneration) return;
         setStream(null);
         setTransportMode('idle');
         setPhase((current) =>
@@ -2137,9 +2146,7 @@ export function useBrowserCameraUplink({
         scopeResetNeededRef.current = true;
       }
       if (activeLease) {
-        const cleanupToken = tokenRef.current.trim()
-          ? tokenRef.current
-          : lastNonEmptyTokenRef.current;
+        const cleanupToken = lastAuthorizedTokenRef.current;
         void client
           .stop(
             apiUrl,

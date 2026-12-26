@@ -12,15 +12,22 @@ type Stage = CameraOverlayV2Frame['overlayStage'];
 // Up to three 15 fps frames may arrive during one viewer authorization round trip.
 const MAX_BURST_FRAMES = 3;
 const MAX_BURST_AGE_MS = 250;
+const MAX_RECOVERABLE_BURST = 5;
+const MAX_TAIL_RESCUE_FRAMES = 8;
+const MAX_LEADING_AGE_MS = 375;
 type Identity = Pick<CameraMediaFrame, 'capturedAt' | 'width' | 'height'>;
 // Inputs have passed the canonical RFC3339 validator; retain its microsecond precision.
 const captureMicros = (timestamp: string): bigint => {
   const fraction = /\.(\d{1,6})(?:Z|[+-]\d{2}:\d{2})$/.exec(timestamp)?.[1] ?? '';
   return BigInt(Date.parse(timestamp)) * 1000n + BigInt(fraction.slice(3).padEnd(3, '0'));
 };
+const FRAME_TTL_MS = 2000;
+const MAX_DRAIN_AGE_MS = 1000;
+const MAX_DRAIN_FRAMES = 12;
+const MAX_OUT_OF_BAND_TRACKED_SLIP_MS = 150;
 const fresh = (frame: Identity, now: number) => {
   const age = now - Date.parse(frame.capturedAt);
-  return Number.isFinite(age) && age >= -1000 && age < 2000;
+  return Number.isFinite(age) && age >= -1000 && age < FRAME_TTL_MS;
 };
 const invalid = (): never => {
   throw new Error('Invalid camera v2 stream identity');
@@ -41,6 +48,12 @@ export class CameraV2PairBuffer {
   private rawCaptured: bigint | undefined;
   private deliveredSequence = -1n;
   private readonly retired = new Set<string>();
+  private drainAgeMs: number | undefined;
+  private deliveredAgeMs: number | undefined;
+  private drainSlipped = false;
+  private batchEnd = -1n;
+  private sentLeadingFrame = false;
+  private rescuedTail = false;
   private readonly raw = new Map<bigint, CameraMediaFrame>();
   private readonly seen = new Map<bigint, Identity>();
   private readonly delivered = new Set<bigint>();
@@ -56,12 +69,31 @@ export class CameraV2PairBuffer {
     this.prune(now);
     return this.raw.size > 0;
   }
+  hasReadyEmission(now: number): boolean {
+    this.prune(now);
+    if (this.raw.size > 0) return true;
+    for (const [stage, metadata] of this.latest) {
+      if (!fresh(metadata, now)) continue;
+      const seq = BigInt(metadata.sequenceNumber);
+      if (
+        stage === 'PRELIMINARY_OBJECT_PREVIEW' &&
+        seq <= (this.frontiers.get('TRACKED_ANALYSIS')?.sequence ?? -1n)
+      )
+        continue;
+      if (seq <= this.deliveredSequence && (stage === 'TRACKED_ANALYSIS' || this.delivered.has(seq)))
+        return true;
+    }
+    return false;
+  }
   get retainedBytes() {
     return this.bytes;
   }
 
   offer(packet: CameraMediaFrame | CameraOverlayV2Frame, now: number): void {
-    if (packet.cameraExternalId !== this.cameraExternalId || !fresh(packet, now)) invalid();
+    if (packet.cameraExternalId !== this.cameraExternalId) invalid();
+    const expiredOverlay =
+      packet.type === 'overlay-metadata' && now - Date.parse(packet.capturedAt) >= FRAME_TTL_MS;
+    if (!expiredOverlay && !fresh(packet, now)) invalid();
     const sequence = BigInt(packet.sequenceNumber);
     const captured = captureMicros(packet.capturedAt);
     const session = packet.sessionId.toLowerCase();
@@ -113,11 +145,106 @@ export class CameraV2PairBuffer {
     const previous = this.frontiers.get(packet.overlayStage);
     if (previous && (sequence <= previous.sequence || captured < previous.captured)) invalid();
     this.frontiers.set(packet.overlayStage, { sequence, captured });
+    // Late inference is not a broken video stream. Validate identity and advance
+    // the replay frontier above, but never publish expired detections.
+    if (expiredOverlay) return;
     this.latest.set(packet.overlayStage, structuredClone(packet));
   }
 
   take(now: number): CameraV2Emission | undefined {
     this.prune(now);
+    // A preview is not a complete detector result. Do not let it advance
+    // past JPEGs a later person packet may still reference. Drain only a
+    // bounded, contiguous batch that is not growing while we send it.
+    const head = this.raw.get(this.deliveredSequence + 1n);
+    const tail = this.raw.get(this.rawSequence);
+    // Once a viewer has established a cadence, an upstream stall can release
+    // several frames at once. Keep order while capture age is decreasing,
+    // even when a new frame arrives during the drain. On sustained pressure
+    // go back to live selection until the viewer has caught up.
+    const established =
+      this.delivered.has(this.deliveredSequence - 1n) &&
+      this.delivered.has(this.deliveredSequence - 2n);
+    const trackedFrontier = this.frontiers.get('TRACKED_ANALYSIS');
+    const recentTracked =
+      trackedFrontier !== undefined &&
+      now - Number(trackedFrontier.captured / 1000n) < FRAME_TTL_MS;
+    const contiguous = this.rawSequence - this.deliveredSequence === BigInt(this.raw.size);
+    const tailImproving =
+      tail !== undefined &&
+      this.deliveredAgeMs !== undefined &&
+      now - Date.parse(tail.capturedAt) < this.deliveredAgeMs;
+    const trackedRecovery =
+      recentTracked &&
+      !this.sentLeadingFrame &&
+      this.delivered.size >= 3 &&
+      this.raw.size <= MAX_RECOVERABLE_BURST &&
+      tailImproving;
+    const establishedTrackedSlip =
+      established &&
+      recentTracked &&
+      !this.sentLeadingFrame &&
+      this.raw.size <= MAX_TAIL_RESCUE_FRAMES &&
+      tailImproving;
+    if (this.raw.size <= 1) {
+      this.drainAgeMs = undefined;
+      this.drainSlipped = false;
+    }
+    if (
+      head &&
+      this.raw.size >= 2 &&
+      (this.drainAgeMs !== undefined || established || trackedRecovery) &&
+      contiguous &&
+      !this.latest.has('TRACKED_ANALYSIS')
+    ) {
+      const ageMs = now - Date.parse(head.capturedAt);
+      if (this.raw.size <= MAX_DRAIN_FRAMES && ageMs < (this.drainAgeMs ?? MAX_DRAIN_AGE_MS)) {
+        this.drainAgeMs = ageMs;
+        if (this.latest.get('PRELIMINARY_OBJECT_PREVIEW')?.sequenceNumber !== head.sequenceNumber) {
+          this.markDelivered(this.deliveredSequence + 1n, head.capturedAt, now);
+          return [head];
+        }
+      } else if (
+        (trackedRecovery || establishedTrackedSlip) &&
+        !this.drainSlipped &&
+        this.drainAgeMs !== undefined &&
+        this.drainAgeMs !== -Infinity &&
+        ageMs < MAX_DRAIN_AGE_MS
+      ) {
+        this.drainSlipped = true;
+        this.drainAgeMs = ageMs;
+        if (this.latest.get('PRELIMINARY_OBJECT_PREVIEW')?.sequenceNumber !== head.sequenceNumber) {
+          this.markDelivered(this.deliveredSequence + 1n, head.capturedAt, now);
+          return [head];
+        }
+      } else {
+        this.drainAgeMs = -Infinity;
+      }
+    }
+    if (this.batchEnd <= this.deliveredSequence || this.latest.has('TRACKED_ANALYSIS'))
+      this.batchEnd = -1n;
+    if (
+      head &&
+      this.deliveredSequence >= 0n &&
+      this.raw.size >= 2 &&
+      this.raw.size <= MAX_RECOVERABLE_BURST &&
+      !this.latest.has('TRACKED_ANALYSIS') &&
+      this.rawSequence - this.deliveredSequence === BigInt(this.raw.size) &&
+      (this.batchEnd === this.rawSequence ||
+        (this.batchEnd === -1n &&
+          !this.sentLeadingFrame &&
+          tail &&
+          (this.latest.has('PRELIMINARY_OBJECT_PREVIEW') ||
+            now - Date.parse(tail.capturedAt) <= MAX_BURST_AGE_MS))) &&
+      now - Date.parse(head.capturedAt) <= MAX_LEADING_AGE_MS &&
+      this.latest.get('PRELIMINARY_OBJECT_PREVIEW')?.sequenceNumber !== head.sequenceNumber
+    ) {
+      this.sentLeadingFrame =
+        now - Date.parse(head.capturedAt) > MAX_BURST_AGE_MS || this.raw.size > MAX_BURST_FRAMES;
+      this.batchEnd = this.rawSequence;
+      this.markDelivered(BigInt(head.sequenceNumber), head.capturedAt, now);
+      return [head];
+    }
     for (const stage of ['TRACKED_ANALYSIS', 'PRELIMINARY_OBJECT_PREVIEW'] as const) {
       const metadata = this.latest.get(stage);
       if (!metadata) continue;
@@ -131,32 +258,103 @@ export class CameraV2PairBuffer {
         continue;
       const frame = this.raw.get(seq);
       if (frame && seq > this.deliveredSequence) {
-        this.markDelivered(seq);
+        // A tracked pair can skip a JPEG. Keep the established viewer's
+        // cadence across that jump only while the backlog is getting younger.
+        if (
+          stage === 'TRACKED_ANALYSIS' &&
+          (this.drainAgeMs !== undefined || established) &&
+          this.drainAgeMs !== -Infinity &&
+          this.raw.size <= MAX_DRAIN_FRAMES
+        )
+          this.drainAgeMs = Math.min(
+            this.drainAgeMs ?? MAX_DRAIN_AGE_MS,
+            now - Date.parse(frame.capturedAt),
+          );
+        const wasAborted = this.drainAgeMs === -Infinity;
+        this.markDelivered(seq, frame.capturedAt, now);
+        // Once a mid-buffer jump clears an aborted backlog down to a short
+        // contiguous tail, allow the remaining fresh frames to drain in order.
+        if (wasAborted && this.raw.size <= MAX_RECOVERABLE_BURST) {
+          this.drainAgeMs = undefined;
+          this.drainSlipped = false;
+        }
         return [frame, metadata];
       }
       if (
         seq <= this.deliveredSequence &&
         (stage === 'TRACKED_ANALYSIS' || this.delivered.has(seq))
-      )
+      ) {
+        // An out-of-band tracked result costs a send cycle without advancing
+        // the JPEG cursor. Allow one bounded scheduling slip, never past 1s.
+        if (
+          stage === 'TRACKED_ANALYSIS' &&
+          this.drainAgeMs !== undefined &&
+          this.drainAgeMs !== -Infinity
+        )
+          this.drainAgeMs = Math.min(
+            MAX_DRAIN_AGE_MS,
+            this.drainAgeMs + MAX_OUT_OF_BAND_TRACKED_SLIP_MS,
+          );
         return [metadata];
+      }
       // Establish a delivered raw frontier before forwarding a summary whose JPEG was evicted.
       if (stage === 'TRACKED_ANALYSIS') this.latest.set(stage, metadata);
     }
     // Keep short bursts in order so a late analysis can still match a delivered JPEG.
     // Under sustained backpressure jump to live instead of draining a growing queue.
     const oldest = this.raw.values().next().value;
+    if (!oldest) return undefined;
+    const age = now - Date.parse(oldest.capturedAt);
+    const shortBurst = this.raw.size <= MAX_BURST_FRAMES && age <= MAX_BURST_AGE_MS;
+    // Rescue one contiguous leading frame after a brief stall. A late tracker result
+    // can then use its exact JPEG. Never drain an extended backlog at viewer speed.
+    const rescueLeading =
+      !this.sentLeadingFrame &&
+      this.batchEnd === -1n &&
+      this.deliveredSequence >= 0n &&
+      // A short contiguous batch can also miss the age budget during authorization.
+      !shortBurst &&
+      this.raw.size >= 3 &&
+      this.raw.size <= MAX_RECOVERABLE_BURST &&
+      age <= MAX_LEADING_AGE_MS &&
+      BigInt(oldest.sequenceNumber) === this.deliveredSequence + 1n;
+    // After rescuing the head, keep just one recent runner-up for late tracking.
+    // Skip the middle of the burst and resume newest-first under sustained load.
+    // At 15 fps a half-second stall can queue eight frames. Rescue only one fresh JPEG.
+    // Spend at most one extra send until normal delivery resumes.
+    if (shortBurst) this.rescuedTail = false;
+    const recoverTail =
+      !this.rescuedTail &&
+      !this.sentLeadingFrame &&
+      this.batchEnd === -1n &&
+      this.deliveredSequence >= 0n &&
+      this.raw.size > MAX_RECOVERABLE_BURST &&
+      this.raw.size <= MAX_TAIL_RESCUE_FRAMES &&
+      this.rawSequence - this.deliveredSequence === BigInt(this.raw.size);
+    const penultimate =
+      recoverTail || (this.sentLeadingFrame && this.raw.size <= MAX_RECOVERABLE_BURST)
+        ? this.raw.get(this.rawSequence - 1n)
+        : undefined;
+    this.sentLeadingFrame = rescueLeading;
     const frame =
-      oldest &&
-      this.raw.size <= MAX_BURST_FRAMES &&
-      now - Date.parse(oldest.capturedAt) <= MAX_BURST_AGE_MS
+      shortBurst || rescueLeading
         ? oldest
-        : this.raw.get(this.rawSequence);
+        : penultimate && now - Date.parse(penultimate.capturedAt) <= MAX_BURST_AGE_MS
+          ? penultimate
+          : this.raw.get(this.rawSequence);
     if (!frame) return undefined;
-    this.markDelivered(BigInt(frame.sequenceNumber));
+    if (this.raw.size > MAX_RECOVERABLE_BURST) this.rescuedTail = true;
+    this.markDelivered(BigInt(frame.sequenceNumber), frame.capturedAt, now);
     return [frame];
   }
 
   clear(): void {
+    this.drainAgeMs = undefined;
+    this.deliveredAgeMs = undefined;
+    this.drainSlipped = false;
+    this.sentLeadingFrame = false;
+    this.rescuedTail = false;
+    this.batchEnd = -1n;
     this.raw.clear();
     this.seen.clear();
     this.delivered.clear();
@@ -167,12 +365,17 @@ export class CameraV2PairBuffer {
     this.bytes = 0;
   }
 
-  private markDelivered(sequence: bigint): void {
+  private markDelivered(sequence: bigint, capturedAt: string, now: number): void {
     this.deliveredSequence = sequence;
+    this.deliveredAgeMs = now - Date.parse(capturedAt);
     this.delivered.add(sequence);
     while (this.delivered.size > 64) this.delivered.delete(this.delivered.values().next().value!);
     for (const [seq, frame] of this.raw) {
       if (seq <= sequence) this.remove(seq, frame);
+    }
+    if (this.raw.size <= 1) {
+      this.drainAgeMs = undefined;
+      this.drainSlipped = false;
     }
   }
   private remove(sequence: bigint, frame: CameraMediaFrame): void {

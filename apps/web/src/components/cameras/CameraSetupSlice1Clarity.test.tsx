@@ -217,9 +217,8 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
     const testBtn = screen.getByRole('button', { name: /Test connection/i }) as HTMLButtonElement;
     expect(testBtn.disabled).toBe(true);
 
-    await user.click(screen.getByRole('radio', { name: /Recorded video/i }));
-    const emptyVideos = await screen.findByTestId('camera-source-empty-videos');
-    expect(emptyVideos.textContent).toMatch(/No approved videos found/i);
+    expect(screen.queryByRole('radio', { name: /Recorded video|Video đã ghi/i })).toBeNull();
+    expect(screen.queryByTestId('camera-source-group-secondary')).toBeNull();
   });
 
   it('supports post-setup per-region PPE policy editing alongside camera defaults using strictly canonical contract PPE_ITEMS (EN/VI)', async () => {
@@ -375,7 +374,13 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
     });
   });
 
-  it('gives Site Managers mobile monitoring navigation preserving selected site/camera, status labels in quick camera selector, and independent workspace tabs', async () => {
+  it('gives Site Managers mobile monitoring navigation preserving selected site/camera, status labels in quick camera selector, and independent workspace tabs', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_SMARTSITE_ENABLE_SOURCE_SETUP', 'false');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
     const nowIso = new Date().toISOString();
     mockUseManagementClient.mockReturnValue({
       listSites: vi.fn<SmartSiteManagementClient['listSites']>().mockResolvedValue({
@@ -458,7 +463,8 @@ describe('Camera setup Slice 1: AI-host prerequisites, historical PPE truthfulne
     // Workspace tasks are independent destinations
     const tabsGroup = screen.getByTestId('camera-setup-task-tabs');
     const stepBadges = tabsGroup.querySelectorAll('[data-testid^="camera-workspace-step-"]');
-    expect(stepBadges).toHaveLength(0);
+    expect(Array.from(stepBadges, (el) => el.textContent)).toEqual(['1', '2']);
+    expect(within(tabsGroup).queryByTestId('camera-workspace-tab-source')).toBeNull();
     expect(within(tabsGroup).getAllByRole('button').length).toBeGreaterThanOrEqual(2);
   });
 
