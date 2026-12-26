@@ -189,7 +189,7 @@ export function useBrowserCameraUplink({
     >;
   } | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -214,6 +214,9 @@ export function useBrowserCameraUplink({
   useLayoutEffect(() => {
     scopeKeyRef.current = scopeKey;
   }, [scopeKey]);
+  useLayoutEffect(() => {
+    eligibleRef.current = supported && canWrite && !cameraInactive && hasToken;
+  }, [supported, canWrite, cameraInactive, hasToken]);
 
   const [phase, setPhase] = useState<BrowserCameraUplinkPhase>('idle');
   const [transportMode, setTransportMode] = useState<'idle' | 'wss' | 'http-fallback'>('idle');
@@ -2044,10 +2047,14 @@ export function useBrowserCameraUplink({
   }, [teardownAndNotifyStop]);
 
   // Guaranteed stream + lease teardown on unmount or scope change.
-  useEffect(() => {
+  // Run in layout phase so old-scope cleanup (and its old-token stop) completes
+  // before DOM observers or user clicks can start a new scope.
+  useLayoutEffect(() => {
     if (scopeResetNeededRef.current) {
       scopeResetNeededRef.current = false;
+      const resetGeneration = generationRef.current;
       void Promise.resolve().then(() => {
+        if (!mountedRef.current || generationRef.current !== resetGeneration) return;
         setStream(null);
         setTransportMode('idle');
         setPhase((current) =>

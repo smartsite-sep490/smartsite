@@ -286,6 +286,150 @@ it('requires explicit stop before a different Site/camera can claim the webcam',
   expect(client.start.mock.calls[1]?.slice(2, 4)).toEqual(['other-site', 'other-camera']);
 });
 
+it('claims a different Site/camera deterministically even when Start is clicked in the commit microtask before passive effects flush', async () => {
+  const { client, track, getUserMedia } = await startCapture();
+  fireEvent.click(screen.getByRole('link', { name: 'Other camera' }));
+  fireEvent.click(await screen.findByRole('radio', { name: /this browser camera/i }));
+  const startBtn = screen.getByTestId('browser-uplink-start-btn') as HTMLButtonElement;
+  expect(startBtn.disabled).toBe(true);
+  expect(track.stop).not.toHaveBeenCalled();
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
+  expect(client.start).toHaveBeenCalledTimes(1);
+
+  let clickedInMutationMicrotask = false;
+  const observer = new MutationObserver(() => {
+    if (!clickedInMutationMicrotask && !startBtn.disabled) {
+      clickedInMutationMicrotask = true;
+      observer.disconnect();
+      fireEvent.click(startBtn);
+    }
+  });
+  observer.observe(startBtn, { attributes: true, attributeFilter: ['disabled'] });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Stop browser camera' }));
+    await waitFor(() => expect(clickedInMutationMicrotask).toBe(true));
+    await waitFor(() => expect(client.start).toHaveBeenCalledTimes(2));
+    expect(client.start.mock.calls[1]?.slice(2, 4)).toEqual(['other-site', 'other-camera']);
+    await waitFor(() =>
+      expect(
+        client.uploadFrame.mock.calls.some(
+          (call) => call[2] === 'other-site' && call[3] === 'other-camera',
+        ),
+      ).toBe(true),
+    );
+  } finally {
+    observer.disconnect();
+  }
+});
+
+it('claims the initial browser camera target deterministically even when Start is clicked in the commit microtask before passive effects flush', async () => {
+  await i18n.changeLanguage('en');
+  const track = {
+    stop: vi.fn(),
+    getSettings: () => ({ deviceId: 'usb' }),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  };
+  const stream = { getTracks: () => [track], getVideoTracks: () => [track] };
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: {
+      getUserMedia: vi.fn().mockResolvedValue(stream),
+      enumerateDevices: vi
+        .fn()
+        .mockResolvedValue([{ kind: 'videoinput', deviceId: 'usb', label: 'USB camera' }]),
+    },
+  });
+  let resolveStatus!: (value: unknown) => void;
+  const client = {
+    status: vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveStatus = resolve;
+        }),
+    ),
+    start: vi.fn().mockResolvedValue({
+      leaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
+      leaseId: 'lease-initial',
+      recommendedIntervalMs: 667,
+      maxWidth: 640,
+      maxHeight: 480,
+      maxFrameBytes: 100000,
+    }),
+    uploadFrame: vi.fn().mockImplementation(async (_api, _token, _site, _camera, frame) => ({
+      sequence: frame.sequence,
+      acceptedAt: new Date().toISOString(),
+    })),
+    stop: vi.fn().mockResolvedValue({}),
+  };
+  const encoder = vi.fn().mockResolvedValue({
+    width: 640,
+    height: 480,
+    jpegBytes: new Uint8Array([255, 216, 255]),
+  });
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={query}>
+      <BrowserCameraCaptureProvider
+        apiUrl="https://api.test"
+        token="token"
+        authorizedSiteIds={['site']}
+        onRevoked={vi.fn()}
+      >
+        <CameraSourceSetupPanel
+          apiUrl="https://api.test"
+          token="token"
+          siteId="site"
+          camera={{ id: 'camera', name: 'Gate', status: 'ACTIVE' }}
+          setupKey={['initial-target-race']}
+          canWrite
+          onUnauthorized={vi.fn()}
+          client={{ hosts: vi.fn().mockResolvedValue([]), probe: vi.fn() }}
+          browserUplinkClient={client}
+          browserUplinkFrameEncoder={encoder}
+        />
+      </BrowserCameraCaptureProvider>
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(await screen.findByRole('radio', { name: /this browser camera/i }));
+  expect(screen.getByTestId('camera-source-browser-checking')).toBeTruthy();
+
+  let clickedInMutationMicrotask = false;
+  const observer = new MutationObserver(() => {
+    const startBtn = screen.queryByTestId('browser-uplink-start-btn') as HTMLButtonElement | null;
+    if (!clickedInMutationMicrotask && startBtn && !startBtn.disabled) {
+      clickedInMutationMicrotask = true;
+      observer.disconnect();
+      fireEvent.click(startBtn);
+    }
+  });
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['disabled'],
+  });
+  try {
+    await act(async () => {
+      resolveStatus({
+        schemaVersion: '1.0.0',
+        supported: true,
+        siteId: 'site',
+        cameraId: 'camera',
+        state: 'IDLE',
+      });
+    });
+    await waitFor(() => expect(clickedInMutationMicrotask).toBe(true));
+    await waitFor(() => expect(client.start).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(client.uploadFrame).toHaveBeenCalledTimes(1));
+  } finally {
+    observer.disconnect();
+  }
+});
+
 it('polls browser-uplink/status every 2s only when uploading with >=1 frame, stays non-overlapping & independent of uploadFrame when status is slow, and aborts on stop/logout/unmount', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: false });
   try {
