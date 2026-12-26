@@ -311,7 +311,7 @@ function ScopedFramePpeInbox({
               <button
                 type="button"
                 disabled={query.isFetching || revoked}
-                onClick={() => void query.refetch()}
+                onClick={() => void query.refetch({ cancelRefetch: false })}
                 className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium whitespace-nowrap text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 disabled:cursor-not-allowed disabled:opacity-50 sm:px-3.5 sm:text-sm"
               >
                 {query.isFetching ? t('frameInbox.refreshing') : t('common.refresh')}
@@ -385,7 +385,9 @@ function ScopedFramePpeInbox({
                   className="inline-flex h-9 items-center rounded-lg border border-amber-400/80 bg-white px-3 text-sm font-semibold text-amber-950 transition-colors hover:bg-amber-100/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800"
                   disabled={query.isFetching}
                   onClick={() =>
-                    void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())
+                    void (query.isFetchNextPageError
+                      ? query.fetchNextPage({ cancelRefetch: false })
+                      : query.refetch({ cancelRefetch: false }))
                   }
                 >
                   {t('common.retry')}
@@ -429,7 +431,7 @@ function ScopedFramePpeInbox({
             <button
               type="button"
               disabled={query.isFetchingNextPage}
-              onClick={() => void query.fetchNextPage()}
+              onClick={() => void query.fetchNextPage({ cancelRefetch: false })}
               className="inline-flex h-10 w-full sm:w-auto items-center justify-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-900 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 disabled:opacity-50"
             >
               {t('common.load_more')}

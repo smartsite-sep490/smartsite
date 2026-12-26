@@ -286,6 +286,24 @@ it.each([
   expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
 });
 
+it('coalesces rapid retries after a failed background poll', async () => {
+  vi.useFakeTimers();
+  await openBellFrame();
+  list.mockRejectedValueOnce(new ApiError('http', 'Timeout', 500));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_010);
+  });
+  const retry = screen.getByRole('button', { name: 'Thử lại' });
+  const before = list.mock.calls.length;
+  await act(async () => {
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(list).toHaveBeenCalledTimes(before + 1);
+  expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+});
+
 it('opens an exact Bell target directly and sends its Site and frame filters', async () => {
   vi.useFakeTimers();
   const frameKey = await openBellFrame();
