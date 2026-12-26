@@ -20,7 +20,7 @@ import { SiteEntity } from '../../../database/entities/site.entity.js';
 import { WorkerEntity } from '../../../database/entities/worker.entity.js';
 import { UserEntity, UserRole } from '../../../database/entities/user.entity.js';
 import type { WorkforceActor } from '../directory/contractor-operations.service.js';
-import { evaluateWorkerAccess } from './worker-access-evaluation.js';
+import { auditGateDecision, evaluateWorkerAccess } from './worker-access-evaluation.js';
 import { decideFaceGate } from './face-gate-policy.js';
 import {
   FACE_ENROLLMENT_ADAPTER,
@@ -110,7 +110,7 @@ export class FaceGateService {
       workerExternalId: result.worker?.externalId ?? null,
       contractorName: result.worker?.contractorName ?? null,
       username: result.worker?.username ?? null,
-      decision: result.decision,
+      decision: auditGateDecision(result.decision),
     });
     return { ...result, attempt, log: this.logResponse(log) };
   }
@@ -303,7 +303,10 @@ export class FaceGateService {
       const authorization = evaluation.decision;
       const decision =
         authorization.authorization === 'MANUAL_REVIEW'
-          ? decideFaceGate({ technicalOutcome: 'MATCHED' })
+          ? {
+              ...decideFaceGate({ technicalOutcome: 'MATCHED' }),
+              reasonCode: authorization.reasonCode,
+            }
           : decideFaceGate({
               technicalOutcome: 'MATCHED',
               authorization: authorization.authorization,

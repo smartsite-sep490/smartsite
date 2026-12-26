@@ -4571,6 +4571,7 @@
   "gatePurpose.label": "Purpose of entry outside shift",
   "gatePurpose.choose": "Choose purpose",
   "gatePurpose.work": "Work / wait for shift",
+  "gatePurpose.noSchedule": "No shift assigned today. Only Other purpose is available. Security must confirm the reason.",
   "gatePurpose.shiftsEnded": "All shifts today have ended. Only Other entry is available, with a security-confirmed reason.",
   "gatePurpose.other": "Other purpose",
   "gatePurpose.reason": "Reason (required for other purpose or separate passage, at least 5 characters)",
