@@ -51,6 +51,7 @@ export class CameraV2PairBuffer {
   private drainAgeMs: number | undefined;
   private deliveredAgeMs: number | undefined;
   private drainSlipped = false;
+  private previewSlipped = false;
   private batchEnd = -1n;
   private sentLeadingFrame = false;
   private rescuedTail = false;
@@ -196,6 +197,7 @@ export class CameraV2PairBuffer {
     if (this.raw.size <= 1) {
       this.drainAgeMs = undefined;
       this.drainSlipped = false;
+      this.previewSlipped = false;
     }
     if (
       head &&
@@ -205,18 +207,20 @@ export class CameraV2PairBuffer {
       !this.latest.has('TRACKED_ANALYSIS')
     ) {
       const ageMs = now - Date.parse(head.capturedAt);
-      // A preview for the last delivered JPEG can otherwise consume a send
-      // *after* the single slip has been spent. Budget that send first, only
-      // for an exact, already delivered preview on a healthy tracked stream.
+      // Budget at most one out-of-band preview send per drain for an already-delivered,
+      // non-superseded preview on a healthy tracked stream.
       const preview = this.latest.get('PRELIMINARY_OBJECT_PREVIEW');
+      const previewSeq = preview ? BigInt(preview.sequenceNumber) : -1n;
       if (
         preview &&
         established &&
         recentTracked &&
-        trackedFrontier.sequence < this.deliveredSequence &&
-        BigInt(preview.sequenceNumber) === this.deliveredSequence &&
+        trackedFrontier.sequence < previewSeq &&
+        previewSeq <= this.deliveredSequence &&
+        this.delivered.has(previewSeq) &&
         fresh(preview, now) &&
         !this.drainSlipped &&
+        !this.previewSlipped &&
         this.drainAgeMs !== undefined &&
         this.drainAgeMs !== -Infinity &&
         ageMs >= this.drainAgeMs &&
@@ -225,6 +229,7 @@ export class CameraV2PairBuffer {
         tailImproving
       ) {
         this.latest.delete('PRELIMINARY_OBJECT_PREVIEW');
+        this.previewSlipped = true;
         this.drainAgeMs = Math.min(MAX_DRAIN_AGE_MS, this.drainAgeMs + MAX_OUT_OF_BAND_SEND_MS);
         return [preview];
       }
@@ -307,6 +312,7 @@ export class CameraV2PairBuffer {
         if (wasAborted && this.raw.size <= MAX_RECOVERABLE_BURST) {
           this.drainAgeMs = undefined;
           this.drainSlipped = false;
+          this.previewSlipped = false;
         }
         return [frame, metadata];
       }
@@ -379,6 +385,7 @@ export class CameraV2PairBuffer {
     this.drainAgeMs = undefined;
     this.deliveredAgeMs = undefined;
     this.drainSlipped = false;
+    this.previewSlipped = false;
     this.sentLeadingFrame = false;
     this.rescuedTail = false;
     this.batchEnd = -1n;
@@ -403,6 +410,7 @@ export class CameraV2PairBuffer {
     if (this.raw.size <= 1) {
       this.drainAgeMs = undefined;
       this.drainSlipped = false;
+      this.previewSlipped = false;
     }
   }
   private remove(sequence: bigint, frame: CameraMediaFrame): void {

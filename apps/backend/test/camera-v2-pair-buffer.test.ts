@@ -792,6 +792,176 @@ test('v2 absorbs a bounded out-of-band preview send cycle during established tra
   assert.equal(buffer.retainedFrameCount, 0);
 });
 
+test('v2 budgets a delayed already-delivered preview during tracked drain while rejecting superseded or skipped previews', () => {
+  const frameAt = (seq: number, capOffsetMs: number) => ({
+    ...raw(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number) => ({
+    ...tracked(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const previewAt = (seq: number, capOffsetMs: number) => ({
+    ...preview(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+
+  // 1. Delayed preview(4) arriving after raw(5) (deliveredSequence = 5, trackedFrontier = 3)
+  //    must use the preview reservation without burning the single drain slip or dropping 7..9.
+  const delayed = new bufferApi.CameraV2PairBuffer('cam-1');
+  const capOf = (s: number) => 1000 + (s - 1) * 67;
+  for (let s = 1; s <= 3; s += 1) {
+    delayed.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    delayed.take(now + capOf(s) + 5);
+  }
+  delayed.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+  assert.deepEqual(delayed.take(now + capOf(3) + 16), [trackedAt(3, capOf(3))]);
+
+  for (let s = 4; s <= 8; s += 1) delayed.offer(frameAt(s, capOf(s)), now + 1800);
+  assert.deepEqual(delayed.take(now + 1800), [frameAt(4, capOf(4))]);
+  assert.deepEqual(delayed.take(now + 1810), [frameAt(5, capOf(5))]);
+
+  delayed.offer(previewAt(4, capOf(4)), now + 1880);
+  assert.deepEqual(delayed.take(now + 1890), [previewAt(4, capOf(4))]);
+
+  delayed.offer(frameAt(9, capOf(9)), now + 1970);
+  delayed.offer(frameAt(10, capOf(10)), now + 1970);
+  const drained = [
+    delayed.take(now + 1970),
+    delayed.take(now + 1980),
+    delayed.take(now + 1990),
+    delayed.take(now + 2000),
+    delayed.take(now + 2010),
+  ];
+  assert.deepEqual(drained, [
+    [frameAt(6, capOf(6))],
+    [frameAt(7, capOf(7))],
+    [frameAt(8, capOf(8))],
+    [frameAt(9, capOf(9))],
+    [frameAt(10, capOf(10))],
+  ]);
+  delayed.offer(trackedAt(8, capOf(8)), now + 2020);
+  assert.deepEqual(delayed.take(now + 2020), [trackedAt(8, capOf(8))]);
+
+  // 2. Superseded preview (seq <= trackedFrontier) must not trigger preview slip.
+  const superseded = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let s = 1; s <= 3; s += 1) {
+    superseded.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    superseded.take(now + capOf(s) + 5);
+  }
+  superseded.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+  superseded.take(now + capOf(3) + 16);
+  for (let s = 4; s <= 8; s += 1) superseded.offer(frameAt(s, capOf(s)), now + 1800);
+  superseded.take(now + 1800);
+  superseded.take(now + 1810);
+  superseded.offer(previewAt(3, capOf(3)), now + 1880);
+  assert.deepEqual(superseded.take(now + 1890), [frameAt(6, capOf(6))]);
+
+  // 3. Preview for a skipped (undelivered) frame must not trigger preview slip or be emitted.
+  const skipped = new bufferApi.CameraV2PairBuffer('cam-1');
+  skipped.offer(frameAt(1, capOf(1)), now + capOf(1) + 5);
+  skipped.take(now + capOf(1) + 5);
+  skipped.offer(trackedAt(1, capOf(1)), now + capOf(1) + 16);
+  skipped.take(now + capOf(1) + 16);
+  for (let s = 2; s <= 11; s += 1) skipped.offer(frameAt(s, capOf(s)), now + capOf(11) + 5);
+  assert.deepEqual(skipped.take(now + capOf(11) + 5), [frameAt(11, capOf(11))]);
+  for (const s of [12, 13]) {
+    skipped.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    skipped.take(now + capOf(s) + 5);
+  }
+  for (let s = 14; s <= 18; s += 1) skipped.offer(frameAt(s, capOf(s)), now + 2470);
+  assert.deepEqual(skipped.take(now + 2470), [frameAt(14, capOf(14))]);
+  skipped.offer(previewAt(10, capOf(10)), now + 2550);
+  assert.deepEqual(skipped.take(now + 2560), [frameAt(15, capOf(15))]);
+});
+
+test('v2 caps out-of-band preview slip to once per drain and resets after draining or session switch', () => {
+  const frameAt = (seq: number, capOffsetMs: number, sessionId = session) => ({
+    ...raw(capOffsetMs),
+    sessionId,
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number, sessionId = session) => ({
+    ...tracked(capOffsetMs),
+    sessionId,
+    sequenceNumber: String(seq),
+  });
+  const previewAt = (seq: number, capOffsetMs: number, sessionId = session) => ({
+    ...preview(capOffsetMs),
+    sessionId,
+    sequenceNumber: String(seq),
+  });
+  const capOf = (s: number) => 1000 + (s - 1) * 67;
+
+  // 1. Repeated previews under sustained slow delivery (+90ms > 67ms cadence) must not climb
+  //    into the 1000ms cliff via repeated preview slips.
+  const repeated = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let s = 1; s <= 3; s += 1) {
+    repeated.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    repeated.take(now + capOf(s) + 5);
+  }
+  repeated.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+  repeated.take(now + capOf(3) + 16);
+  for (let s = 4; s <= 7; s += 1) repeated.offer(frameAt(s, capOf(s)), now + 1800);
+
+  let t = 1800;
+  assert.deepEqual(repeated.take(now + t), [frameAt(4, capOf(4))]); // age 599
+  const emitted: ReturnType<typeof repeated.take>[] = [];
+  for (let k = 4; k <= 7; k += 1) {
+    t += 90;
+    repeated.offer(previewAt(k, capOf(k)), now + t);
+    emitted.push(repeated.take(now + t));
+    t += 90;
+    repeated.offer(frameAt(k + 4, capOf(k + 4)), now + t);
+    emitted.push(repeated.take(now + t));
+  }
+  assert.deepEqual(emitted, [
+    [previewAt(4, capOf(4))],
+    [frameAt(5, capOf(5))],
+    [frameAt(6, capOf(6))],
+    [previewAt(5, capOf(5))],
+    [previewAt(6, capOf(6))],
+    [frameAt(10, capOf(10))],
+    undefined,
+    [frameAt(11, capOf(11))],
+  ]);
+
+  // 2. After draining down to <= 1 retained frame, a later burst gets a fresh preview reservation.
+  const resetAfterDrain = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let s = 1; s <= 3; s += 1) {
+    resetAfterDrain.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    resetAfterDrain.take(now + capOf(s) + 5);
+  }
+  resetAfterDrain.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+  resetAfterDrain.take(now + capOf(3) + 16);
+  for (let s = 4; s <= 7; s += 1) resetAfterDrain.offer(frameAt(s, capOf(s)), now + 1800);
+  resetAfterDrain.take(now + 1800); // raw(4)
+  resetAfterDrain.offer(previewAt(4, capOf(4)), now + 1880);
+  assert.deepEqual(resetAfterDrain.take(now + 1890), [previewAt(4, capOf(4))]); // uses first slip
+  for (let step = 0; step < 3; step += 1) resetAfterDrain.take(now + 1900 + step * 5); // drains to 0
+  assert.equal(resetAfterDrain.retainedFrameCount, 0);
+
+  for (let s = 8; s <= 11; s += 1) resetAfterDrain.offer(frameAt(s, capOf(s)), now + 2200);
+  assert.deepEqual(resetAfterDrain.take(now + 2200), [frameAt(8, capOf(8))]);
+  resetAfterDrain.offer(previewAt(8, capOf(8)), now + 2280);
+  assert.deepEqual(resetAfterDrain.take(now + 2290), [previewAt(8, capOf(8))]);
+
+  // 3. Session switch clears previewSlipped cleanly.
+  const session2 = '22222222-2222-4222-8222-222222222222';
+  for (let s = 1; s <= 3; s += 1) {
+    resetAfterDrain.offer(frameAt(s, 2300 + (s - 1) * 67, session2), now + 2305 + (s - 1) * 67);
+    resetAfterDrain.take(now + 2305 + (s - 1) * 67);
+  }
+  resetAfterDrain.offer(trackedAt(3, 2434, session2), now + 2450);
+  resetAfterDrain.take(now + 2450);
+  for (let s = 4; s <= 7; s += 1) {
+    resetAfterDrain.offer(frameAt(s, 2300 + (s - 1) * 67, session2), now + 3100);
+  }
+  assert.deepEqual(resetAfterDrain.take(now + 3100), [frameAt(4, 2501, session2)]);
+  resetAfterDrain.offer(previewAt(4, 2501, session2), now + 3180);
+  assert.deepEqual(resetAfterDrain.take(now + 3190), [previewAt(4, 2501, session2)]);
+});
+
 test('v2 allows one bounded slip up to tail-rescue size on established tracked streams while enforcing hard limits', () => {
   const frameAt = (seq: number, capOffsetMs: number) => ({
     ...raw(capOffsetMs),
