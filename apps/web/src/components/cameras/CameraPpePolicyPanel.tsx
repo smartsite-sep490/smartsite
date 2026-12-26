@@ -1539,6 +1539,7 @@ function PolicyEditor({
               className={
                 embeddedInTab &&
                 Boolean(onOpenApply) &&
+                !initial &&
                 (savedVsApplied.kind === 'applied' ||
                   savedVsApplied.kind === 'not-yet-applied' ||
                   savedVsApplied.kind === 'checking')
@@ -1586,37 +1587,36 @@ function PolicyEditor({
               </div>
             </details>
           </div>
-          {!embeddedInTab &&
-            ((initial &&
-              applicationStatus.verifiedPayload?.status.viewValidity === 'UNAVAILABLE') ||
-              applicationStatus.verifiedPayload?.status.viewValidity === 'NEEDS_REVALIDATION') && (
-              <div
-                role="status"
-                data-testid="camera-ppe-reference-guidance"
-                className="rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/75 p-3 text-sm text-slate-800 space-y-2"
-              >
-                <p>
-                  {t(
-                    initial &&
-                      applicationStatus.verifiedPayload?.status.viewValidity === 'UNAVAILABLE'
-                      ? 'cameraPpe.referenceRequired'
-                      : 'cameraPpe.referenceRevalidationRequired',
-                  )}
-                </p>
-                {canWrite && onOpenReference && (
-                  <button
-                    type="button"
-                    className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
-                    onClick={(event) => onOpenReference(event.currentTarget)}
-                  >
-                    {t('cameraPpe.openReference')}
-                  </button>
+          {((initial && applicationStatus.verifiedPayload?.status.viewValidity === 'UNAVAILABLE') ||
+            (!embeddedInTab &&
+              applicationStatus.verifiedPayload?.status.viewValidity === 'NEEDS_REVALIDATION')) && (
+            <div
+              role="status"
+              data-testid="camera-ppe-reference-guidance"
+              className="rounded-xl border border-slate-200 border-l-[3px] border-l-amber-500 bg-slate-50/75 p-3 text-sm text-slate-800 space-y-2"
+            >
+              <p>
+                {t(
+                  initial &&
+                    applicationStatus.verifiedPayload?.status.viewValidity === 'UNAVAILABLE'
+                    ? 'cameraPpe.referenceRequired'
+                    : 'cameraPpe.referenceRevalidationRequired',
                 )}
-              </div>
-            )}
+              </p>
+              {canWrite && onOpenReference && (
+                <button
+                  type="button"
+                  className={`${CAMERA_BUTTON_STYLES.compactSecondary} min-h-11 sm:min-h-9`}
+                  onClick={(event) => onOpenReference(event.currentTarget)}
+                >
+                  {t('cameraPpe.openReference')}
+                </button>
+              )}
+            </div>
+          )}
 
           {(() => {
-            const compactOverview = embeddedInTab && canWrite;
+            const compactOverview = embeddedInTab && canWrite && !initial;
             const Overview = compactOverview ? 'details' : 'div';
             const showSavedOverview = !(
               embeddedInTab &&
@@ -1699,7 +1699,7 @@ function PolicyEditor({
                 >
                   <div
                     className={
-                      compactOverview && !initial && !dirtyScope
+                      compactOverview && !dirtyScope
                         ? 'sr-only focus-within:not-sr-only'
                         : 'flex flex-wrap items-center justify-between gap-2'
                     }
