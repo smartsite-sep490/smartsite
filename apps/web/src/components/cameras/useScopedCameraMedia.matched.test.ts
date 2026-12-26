@@ -3298,4 +3298,442 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h3.hook.result.current.status).toBe('UNAVAILABLE');
     expect(h3.hook.result.current.matchedPresentation).toBeNull();
   });
+
+  it.each([
+    {
+      label: 'deferred opening decode with preliminary previews',
+      deferOpeningDecode: true,
+      includeLatePreviews: true,
+    },
+    {
+      label: 'fast opening decode with preliminary previews',
+      deferOpeningDecode: false,
+      includeLatePreviews: true,
+    },
+    {
+      label: 'deferred opening decode without late previews (delayMs decay)',
+      deferOpeningDecode: true,
+      includeLatePreviews: false,
+    },
+  ])(
+    'pairs the fresh second tracked person after a high-transit opening pair and stale gap without rewinding ($label, ppe seq 87346)',
+    async ({ deferOpeningDecode, includeLatePreviews }) => {
+      const h = createHarness('cam-1', 'tok-1', 2, true);
+      const cap0 = h.getNowMs() - 1456;
+      const openUrl = 'data:image/jpeg;base64,defer-decode-87328';
+      const person = (seq: string, capOffset: number): CameraOverlayV2Frame => ({
+        ...makeOverlay(seq, cap0 + capOffset, {
+          detections: [
+            {
+              trackId: 1,
+              confidence: 0.95,
+              active: true,
+              label: 'demo',
+              boundingBox: { x1: 0.1, y1: 0.1, x2: 0.4, y2: 0.7 },
+            },
+          ],
+        }),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+      });
+
+      let elapsed = 0;
+      if (deferOpeningDecode) {
+        act(() => {
+          h.callbacks.onFrame?.(makeMediaFrame('87328', cap0, { imageDataUrl: openUrl }));
+          h.advanceClock(6);
+          elapsed = 6;
+          h.callbacks.onOverlayV2?.(person('87328', 0));
+        });
+        await act(async () => {
+          h.advanceClock(15);
+          elapsed = 21;
+          deferredDecodes.get(openUrl)?.();
+          await Promise.resolve();
+        });
+      } else {
+        await act(async () => {
+          h.callbacks.onFrame?.(makeMediaFrame('87328', cap0));
+          await Promise.resolve();
+        });
+        // Initial image must display immediately without waiting for metadata.
+        expect(resolveVisibleLivePair(h.hook.result.current).displayLiveFrame?.sequenceNumber).toBe(
+          '87328',
+        );
+        act(() => {
+          h.advanceClock(6);
+          elapsed = 6;
+          h.callbacks.onOverlayV2?.(person('87328', 0));
+        });
+      }
+
+      const openingVisible = resolveVisibleLivePair(h.hook.result.current);
+      expect(openingVisible.alignment.status).toBe('ALIGNED_EXACT');
+      expect(openingVisible.displayLiveFrame?.sequenceNumber).toBe('87328');
+
+      const events: Array<[number, 'raw' | 'pre' | 'track', string, number]> = [
+        [356, 'raw', '87336', 494],
+        [552, 'raw', '87337', 598],
+        [695, 'raw', '87338', 656],
+        [831, 'raw', '87339', 718],
+        [836, 'pre', '87336', 494],
+        [920, 'raw', '87340', 778],
+        [998, 'raw', '87341', 842],
+        [1060, 'raw', '87342', 900],
+        [1063, 'pre', '87339', 718],
+        [1118, 'raw', '87343', 963],
+        [1179, 'raw', '87344', 1036],
+        [1183, 'track', '87337', 598], // age = 2041ms >= 2000ms -> stale, must drop fail-closed
+        [1256, 'raw', '87345', 1136],
+        [1337, 'raw', '87346', 1199],
+        [1386, 'raw', '87347', 1259],
+        [1420, 'raw', '87348', 1322],
+        ...(includeLatePreviews
+          ? ([[1424, 'pre', '87345', 1136]] as Array<
+              [number, 'raw' | 'pre' | 'track', string, number]
+            >)
+          : []),
+        [1451, 'raw', '87349', 1383],
+        [1479, 'raw', '87350', 1480],
+        [1505, 'raw', '87351', 1501],
+        ...(includeLatePreviews
+          ? ([[1507, 'pre', '87348', 1322]] as Array<
+              [number, 'raw' | 'pre' | 'track', string, number]
+            >)
+          : []),
+        [1532, 'raw', '87352', 1558],
+        [1561, 'raw', '87353', 1617],
+        [1580, 'raw', '87354', 1677],
+        [1583, 'track', '87346', 1199], // fresh (age = 1840ms < 2000ms), raw 87346 decoded
+        [1605, 'raw', '87355', 1809],
+        [1653, 'raw', '87356', 1863],
+        [1719, 'raw', '87357', 1969],
+        [1742, 'raw', '87358', 1982],
+        [1763, 'raw', '87359', 2045],
+        [1786, 'raw', '87360', 2103],
+        [1789, 'track', '87355', 1809],
+      ];
+
+      let lastVisibleSeq = 87328n;
+      const paintedTracked = new Set<string>();
+      for (const [atMs, kind, seq, capOffset] of events) {
+        await act(async () => {
+          h.advanceClock(atMs - elapsed);
+          elapsed = atMs;
+          if (kind === 'raw') h.callbacks.onFrame?.(makeMediaFrame(seq, cap0 + capOffset));
+          else if (kind === 'pre') h.callbacks.onOverlayV2?.(preliminary(seq, cap0 + capOffset));
+          else h.callbacks.onOverlayV2?.(person(seq, capOffset));
+          await Promise.resolve();
+        });
+        const visible = resolveVisibleLivePair(h.hook.result.current);
+        expect(visible.displayLiveFrame).not.toBeNull();
+        const shownSeq = BigInt(visible.displayLiveFrame!.sequenceNumber);
+        expect(shownSeq).toBeGreaterThanOrEqual(lastVisibleSeq);
+        lastVisibleSeq = shownSeq;
+        if (kind === 'track' && seq === '87337') {
+          expect(h.hook.result.current.matchedPresentation).toBeNull();
+          expect(h.hook.result.current.trackedOverlayMetadata?.sequenceNumber).not.toBe('87337');
+        }
+        if (
+          visible.alignment.status === 'ALIGNED_EXACT' &&
+          visible.raw.matchedPresentation?.overlayMetadata.overlayStage === 'TRACKED_ANALYSIS' &&
+          visible.raw.matchedPresentation.overlayMetadata.detections.length > 0
+        ) {
+          paintedTracked.add(visible.displayLiveFrame!.sequenceNumber);
+        }
+      }
+
+      expect([...paintedTracked]).toEqual(['87328', '87346', '87355']);
+      h.hook.unmount();
+    },
+  );
+
+  it('pairs the first and second fresh tracked people after a high-transit preliminary startup pair without delaying the opening frame or rewinding (zones seq 107821 & 107830)', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const cap0 = h.getNowMs() - 1260;
+    const zonePerson = (seq: string, capOffset: number): CameraOverlayV2Frame => ({
+      ...makeOverlay(seq, cap0 + capOffset, {
+        zoneDetections: [
+          {
+            trackId: 1,
+            confidence: 0.95,
+            active: true,
+            label: 'ZONE ENTRY',
+            regionId: 'region-crane-01',
+            boundingBox: { x1: 0.1, y1: 0.1, x2: 0.4, y2: 0.7 },
+          },
+        ],
+      }),
+      overlayVersion: 2,
+      overlayStage: 'TRACKED_ANALYSIS',
+    });
+
+    // Opening raw frame must render immediately (zero startup delay).
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('107806', cap0));
+      await Promise.resolve();
+    });
+    expect(resolveVisibleLivePair(h.hook.result.current).displayLiveFrame?.sequenceNumber).toBe(
+      '107806',
+    );
+
+    // Opening preliminary preview pairs immediately on the visible opening frame.
+    await act(async () => {
+      h.advanceClock(19);
+      h.callbacks.onOverlayV2?.(preliminary('107806', cap0));
+    });
+    const openingPre = resolveVisibleLivePair(h.hook.result.current);
+    expect(openingPre.alignment.status).toBe('ALIGNED_EXACT');
+    expect(openingPre.displayLiveFrame?.sequenceNumber).toBe('107806');
+    expect(openingPre.raw.matchedPresentation?.overlayMetadata.overlayStage).toBe(
+      'PRELIMINARY_OBJECT_PREVIEW',
+    );
+
+    const events: Array<[number, 'raw' | 'pre' | 'track', string, number]> = [
+      [362, 'raw', '107811', 288],
+      [572, 'raw', '107812', 408],
+      [711, 'raw', '107813', 474],
+      [858, 'raw', '107814', 546],
+      [949, 'raw', '107815', 594],
+      [952, 'pre', '107813', 474],
+      [1024, 'raw', '107816', 653],
+      [1090, 'raw', '107817', 709],
+      [1151, 'raw', '107818', 769],
+      [1207, 'raw', '107819', 829],
+      [1212, 'track', '107812', 408], // age = 2064ms >= 2000ms -> stale, must drop fail-closed
+      [1281, 'raw', '107820', 891],
+      [1358, 'raw', '107821', 1008],
+      [1419, 'raw', '107822', 1067],
+      [1451, 'raw', '107823', 1130],
+      [1485, 'raw', '107825', 1254],
+      [1510, 'raw', '107826', 1304],
+      [1539, 'raw', '107827', 1371],
+      [1542, 'track', '107821', 1008], // FIRST fresh tracked person (age = 1794ms < 2000ms)
+      [1563, 'raw', '107828', 1443],
+      [1590, 'raw', '107829', 1501],
+      [1592, 'pre', '107828', 1443],
+      [1616, 'raw', '107830', 1608],
+      [1646, 'raw', '107831', 1680],
+      [1682, 'raw', '107832', 1725],
+      [1749, 'raw', '107833', 1792],
+      [1751, 'pre', '107830', 1608],
+      [1775, 'raw', '107834', 1873],
+      [1778, 'pre', '107833', 1792],
+      [1800, 'raw', '107837', 2029],
+      [1804, 'track', '107830', 1608], // SECOND fresh tracked person (age = 1456ms)
+      [1821, 'raw', '107839', 2216],
+      [1840, 'raw', '107841', 2329],
+      [1859, 'raw', '107842', 2393],
+      [1880, 'raw', '107843', 2449],
+      [1894, 'raw', '107844', 2516],
+      [1913, 'raw', '107845', 2565],
+      [1917, 'track', '107839', 2216], // THIRD fresh tracked person
+    ];
+
+    let elapsed = 19;
+    let lastVisibleSeq = 107806n;
+    const paintedTracked = new Set<string>();
+    for (const [atMs, kind, seq, capOffset] of events) {
+      await act(async () => {
+        h.advanceClock(atMs - elapsed);
+        elapsed = atMs;
+        if (kind === 'raw') h.callbacks.onFrame?.(makeMediaFrame(seq, cap0 + capOffset));
+        else if (kind === 'pre') h.callbacks.onOverlayV2?.(preliminary(seq, cap0 + capOffset));
+        else h.callbacks.onOverlayV2?.(zonePerson(seq, capOffset));
+        await Promise.resolve();
+      });
+      const visible = resolveVisibleLivePair(h.hook.result.current);
+      expect(visible.displayLiveFrame).not.toBeNull();
+      const shownSeq = BigInt(visible.displayLiveFrame!.sequenceNumber);
+      expect(shownSeq).toBeGreaterThanOrEqual(lastVisibleSeq);
+      lastVisibleSeq = shownSeq;
+      if (kind === 'track' && seq === '107812') {
+        expect(h.hook.result.current.matchedPresentation).toBeNull();
+        expect(h.hook.result.current.trackedOverlayMetadata?.sequenceNumber).not.toBe('107812');
+      }
+      if (
+        visible.alignment.status === 'ALIGNED_EXACT' &&
+        visible.raw.matchedPresentation?.overlayMetadata.overlayStage === 'TRACKED_ANALYSIS' &&
+        visible.raw.matchedPresentation.overlayMetadata.zoneDetections.length > 0
+      ) {
+        paintedTracked.add(visible.displayLiveFrame!.sequenceNumber);
+      }
+    }
+
+    expect([...paintedTracked]).toEqual(['107821', '107830', '107839']);
+
+    // When analysis stops afterwards, live video resumes to the newest frame without stalling.
+    await act(async () => {
+      h.advanceClock(4000 - elapsed);
+      h.callbacks.onFrame?.(makeMediaFrame('107850', h.getNowMs() - 400));
+      await Promise.resolve();
+    });
+    expect(resolveVisibleLivePair(h.hook.result.current).displayLiveFrame?.sequenceNumber).toBe(
+      '107850',
+    );
+    h.hook.unmount();
+  });
+
+  it('releases a high-transit preliminary startup buffer when no tracked analysis arrives', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const cap0 = h.getNowMs() - 1260;
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', cap0));
+      await Promise.resolve();
+      h.advanceClock(20);
+      h.callbacks.onOverlayV2?.(preliminary('1', cap0));
+    });
+    expect(resolveVisibleLivePair(h.hook.result.current).displayLiveFrame?.sequenceNumber).toBe(
+      '1',
+    );
+
+    // After the bounded startup window expires without TRACKED_ANALYSIS, raw and previews resume normally.
+    await act(async () => {
+      h.advanceClock(2100);
+      const freshCap = h.getNowMs() - 200;
+      h.callbacks.onFrame?.(makeMediaFrame('20', freshCap));
+      await Promise.resolve();
+      h.callbacks.onOverlayV2?.(preliminary('20', freshCap));
+    });
+    const resumed = resolveVisibleLivePair(h.hook.result.current);
+    expect(resumed.displayLiveFrame?.sequenceNumber).toBe('20');
+    expect(resumed.alignment.status).toBe('ALIGNED_EXACT');
+    expect(resumed.raw.matchedPresentation?.overlayMetadata.overlayStage).toBe(
+      'PRELIMINARY_OBJECT_PREVIEW',
+    );
+    h.hook.unmount();
+  });
+
+  it('keeps pairing subsequent exact v1 overlays during high-transit livePlayback startup (R1)', async () => {
+    const h = createHarness('cam-1', 'tok-1', 1, true);
+    const cap0 = h.getNowMs() - 1000;
+    const v1Person = (seq: string, capturedMs: number): CameraOverlayMetadataFrame =>
+      makeOverlay(seq, capturedMs, {
+        detections: [
+          {
+            trackId: 1,
+            confidence: 0.95,
+            active: true,
+            label: 'MISSING HARD HAT',
+            confirmedMissingItems: ['HARD_HAT'],
+            boundingBox: { x1: 0.1, y1: 0.1, x2: 0.4, y2: 0.7 },
+          },
+        ],
+      });
+
+    const painted: string[] = [];
+    let elapsed = 0;
+    let lastVisibleSeq = 0n;
+    for (const [atMs, seq] of [
+      [0, '1'],
+      [400, '2'],
+      [800, '3'],
+      [1200, '4'],
+    ] as const) {
+      const capturedMs = cap0 + atMs;
+      await act(async () => {
+        if (atMs > elapsed) {
+          h.advanceClock(atMs - elapsed);
+          elapsed = atMs;
+        }
+        h.callbacks.onFrame?.(makeMediaFrame(seq, capturedMs));
+        await Promise.resolve();
+        h.callbacks.onOverlay?.(v1Person(seq, capturedMs));
+      });
+      const visible = resolveVisibleLivePair(h.hook.result.current);
+      expect(visible.displayLiveFrame).not.toBeNull();
+      const shownSeq = BigInt(visible.displayLiveFrame!.sequenceNumber);
+      expect(shownSeq).toBeGreaterThanOrEqual(lastVisibleSeq);
+      lastVisibleSeq = shownSeq;
+      if (
+        visible.alignment.status === 'ALIGNED_EXACT' &&
+        visible.raw.matchedPresentation?.frame.sequenceNumber === seq
+      ) {
+        painted.push(seq);
+      }
+    }
+
+    expect(painted).toEqual(['1', '2', '3', '4']);
+    h.hook.unmount();
+  });
+
+  it('does not stall live video or wipe startup buffering across a normal 15 fps gap after a short burst during preliminary startup transit (R2)', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const cap0 = h.getNowMs() - 1260;
+
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', cap0));
+      await Promise.resolve();
+      h.advanceClock(20);
+      h.callbacks.onOverlayV2?.(preliminary('1', cap0));
+    });
+    expect(resolveVisibleLivePair(h.hook.result.current).displayLiveFrame?.sequenceNumber).toBe(
+      '1',
+    );
+
+    let elapsed = 20;
+    let lastVisibleSeq = 1n;
+    const rawSchedule: Array<[number, string, number]> = [
+      [350, '2', 300],
+      [700, '3', 367],
+      [820, '4', 434],
+      [920, '5', 501],
+      [980, '6', 568],
+      [1015, '7', 635],
+      [1047, '8', 702], // 32 ms burst interval; seq 3 is now 1940 ms old (60 ms TTL left)
+    ];
+
+    for (const [atMs, seq, capOffset] of rawSchedule) {
+      await act(async () => {
+        h.advanceClock(atMs - elapsed);
+        elapsed = atMs;
+        h.callbacks.onFrame?.(makeMediaFrame(seq, cap0 + capOffset));
+        await Promise.resolve();
+      });
+      const visible = resolveVisibleLivePair(h.hook.result.current);
+      expect(h.hook.result.current.status).toBe('LIVE');
+      expect(visible.displayLiveFrame).not.toBeNull();
+      const shownSeq = BigInt(visible.displayLiveFrame!.sequenceNumber);
+      expect(shownSeq).toBeGreaterThanOrEqual(lastVisibleSeq);
+      lastVisibleSeq = shownSeq;
+    }
+
+    // One normal 15 fps source interval (67 ms) passes before raw 9 arrives.
+    // Buffered playback must stay LIVE rather than exposing a 60 ms-TTL frame that expires into STALLED.
+    act(() => {
+      h.advanceClock(67); // t = 1114
+      elapsed += 67;
+    });
+    const beforeFrame9 = resolveVisibleLivePair(h.hook.result.current);
+    expect(h.hook.result.current.status).toBe('LIVE');
+    expect(beforeFrame9.displayLiveFrame).not.toBeNull();
+
+    // raw 9 arrives at 15 fps, followed 4 ms later by the first fresh tracked person (seq 6, age 1806 ms).
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('9', cap0 + 769));
+      await Promise.resolve();
+      h.advanceClock(4); // t = 1118
+      h.callbacks.onOverlayV2?.({
+        ...makeOverlay('6', cap0 + 568, {
+          detections: [
+            {
+              trackId: 1,
+              confidence: 0.95,
+              active: true,
+              label: 'Person',
+              boundingBox: { x1: 0.1, y1: 0.1, x2: 0.4, y2: 0.7 },
+            },
+          ],
+        }),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+      });
+    });
+
+    const paired = resolveVisibleLivePair(h.hook.result.current);
+    expect(paired.alignment.status).toBe('ALIGNED_EXACT');
+    expect(paired.displayLiveFrame?.sequenceNumber).toBe('6');
+    expect(BigInt(paired.displayLiveFrame!.sequenceNumber)).toBeGreaterThanOrEqual(lastVisibleSeq);
+    h.hook.unmount();
+  });
 });
