@@ -554,12 +554,7 @@ test('v2 bounds tracked recovery to tracked evidence, one slip, drain continuity
       continued.take(now + 1940),
       continued.take(now + 1950),
     ],
-    [
-      [frameAt(9, 1536)],
-      [frameAt(10, 1603)],
-      [frameAt(11, 1670)],
-      [frameAt(12, 1737)],
-    ],
+    [[frameAt(9, 1536)], [frameAt(10, 1603)], [frameAt(11, 1670)], [frameAt(12, 1737)]],
   );
 
   // 2. Without recent TRACKED_ANALYSIS evidence, non-established burst still jumps to live.
@@ -725,6 +720,246 @@ test('v2 absorbs a bounded out-of-band tracked send cycle without burning the si
   buffer.offer(trackedAt(8, 1469), now + 2160);
   assert.deepEqual(buffer.take(now + 2160), [trackedAt(8, 1469)]);
   assert.equal(buffer.take(now + 2160), undefined);
+});
+
+test('v2 absorbs a bounded out-of-band preview send cycle during established tracked drain without skipping later tracked JPEGs', () => {
+  const frameAt = (seq: number, capOffsetMs: number) => ({
+    ...raw(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number) => ({
+    ...tracked(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const previewAt = (seq: number, capOffsetMs: number) => ({
+    ...preview(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+
+  const buffer = new bufferApi.CameraV2PairBuffer('cam-1');
+  buffer.offer(frameAt(1, 1000), now + 1005);
+  buffer.take(now + 1005);
+  buffer.offer(frameAt(2, 1067), now + 1072);
+  buffer.take(now + 1072);
+  buffer.offer(frameAt(3, 1134), now + 1139);
+  buffer.take(now + 1139);
+  buffer.offer(trackedAt(3, 1134), now + 1150);
+  assert.deepEqual(buffer.take(now + 1150), [trackedAt(3, 1134)]);
+
+  for (let seq = 4; seq <= 7; seq += 1) {
+    buffer.offer(frameAt(seq, 1000 + (seq - 1) * 67), now + 1797);
+  }
+  assert.deepEqual(buffer.take(now + 1797), [frameAt(4, 1201)]);
+
+  // Out-of-band preview for delivered frame 4 costs a send cycle before the next JPEG send
+  // (mirroring the tracked slip timing: age 596 -> 717) without burning the single drain slip.
+  buffer.offer(previewAt(4, 1201), now + 1887);
+  const step1 = buffer.take(now + 1887);
+  assert.deepEqual(step1, [previewAt(4, 1201)]);
+  const step2 = buffer.take(now + 1985);
+
+  // One subsequent short stall (head age 761 > 717, tail age 493 < 717) must still drain in order
+  // so frame 8's exact JPEG is delivered before tracked(8) arrives.
+  buffer.offer(frameAt(8, 1469), now + 2096);
+  buffer.offer(frameAt(9, 1536), now + 2096);
+  buffer.offer(frameAt(10, 1603), now + 2096);
+  const burstEmissions = [
+    buffer.take(now + 2096),
+    buffer.take(now + 2106),
+    buffer.take(now + 2116),
+    buffer.take(now + 2126),
+    buffer.take(now + 2136),
+  ];
+
+  const deliveredRaw: CameraMediaFrame[] = [];
+  for (const emission of [step1, step2, ...burstEmissions]) {
+    for (const packet of emission ?? []) {
+      if (packet.type === 'media-frame') deliveredRaw.push(packet);
+    }
+  }
+  assert.deepEqual(deliveredRaw, [
+    frameAt(5, 1268),
+    frameAt(6, 1335),
+    frameAt(7, 1402),
+    frameAt(8, 1469),
+    frameAt(9, 1536),
+    frameAt(10, 1603),
+  ]);
+
+  buffer.offer(trackedAt(8, 1469), now + 2160);
+  assert.deepEqual(buffer.take(now + 2160), [trackedAt(8, 1469)]);
+  assert.equal(buffer.take(now + 2160), undefined);
+  assert.equal(buffer.retainedFrameCount, 0);
+});
+
+test('v2 budgets a delayed already-delivered preview during tracked drain while rejecting superseded or skipped previews', () => {
+  const frameAt = (seq: number, capOffsetMs: number) => ({
+    ...raw(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number) => ({
+    ...tracked(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const previewAt = (seq: number, capOffsetMs: number) => ({
+    ...preview(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+
+  // 1. Delayed preview(4) arriving after raw(5) (deliveredSequence = 5, trackedFrontier = 3)
+  //    must use the preview reservation without burning the single drain slip or dropping 7..9.
+  const delayed = new bufferApi.CameraV2PairBuffer('cam-1');
+  const capOf = (s: number) => 1000 + (s - 1) * 67;
+  for (let s = 1; s <= 3; s += 1) {
+    delayed.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    delayed.take(now + capOf(s) + 5);
+  }
+  delayed.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+  assert.deepEqual(delayed.take(now + capOf(3) + 16), [trackedAt(3, capOf(3))]);
+
+  for (let s = 4; s <= 8; s += 1) delayed.offer(frameAt(s, capOf(s)), now + 1800);
+  assert.deepEqual(delayed.take(now + 1800), [frameAt(4, capOf(4))]);
+  assert.deepEqual(delayed.take(now + 1810), [frameAt(5, capOf(5))]);
+
+  delayed.offer(previewAt(4, capOf(4)), now + 1880);
+  assert.deepEqual(delayed.take(now + 1890), [previewAt(4, capOf(4))]);
+
+  delayed.offer(frameAt(9, capOf(9)), now + 1970);
+  delayed.offer(frameAt(10, capOf(10)), now + 1970);
+  const drained = [
+    delayed.take(now + 1970),
+    delayed.take(now + 1980),
+    delayed.take(now + 1990),
+    delayed.take(now + 2000),
+    delayed.take(now + 2010),
+  ];
+  assert.deepEqual(drained, [
+    [frameAt(6, capOf(6))],
+    [frameAt(7, capOf(7))],
+    [frameAt(8, capOf(8))],
+    [frameAt(9, capOf(9))],
+    [frameAt(10, capOf(10))],
+  ]);
+  delayed.offer(trackedAt(8, capOf(8)), now + 2020);
+  assert.deepEqual(delayed.take(now + 2020), [trackedAt(8, capOf(8))]);
+
+  // 2. Superseded preview (seq <= trackedFrontier) must not trigger preview slip.
+  const superseded = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let s = 1; s <= 3; s += 1) {
+    superseded.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    superseded.take(now + capOf(s) + 5);
+  }
+  superseded.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+  superseded.take(now + capOf(3) + 16);
+  for (let s = 4; s <= 8; s += 1) superseded.offer(frameAt(s, capOf(s)), now + 1800);
+  superseded.take(now + 1800);
+  superseded.take(now + 1810);
+  superseded.offer(previewAt(3, capOf(3)), now + 1880);
+  assert.deepEqual(superseded.take(now + 1890), [frameAt(6, capOf(6))]);
+
+  // 3. Preview for a skipped (undelivered) frame must not trigger preview slip or be emitted.
+  const skipped = new bufferApi.CameraV2PairBuffer('cam-1');
+  skipped.offer(frameAt(1, capOf(1)), now + capOf(1) + 5);
+  skipped.take(now + capOf(1) + 5);
+  skipped.offer(trackedAt(1, capOf(1)), now + capOf(1) + 16);
+  skipped.take(now + capOf(1) + 16);
+  for (let s = 2; s <= 11; s += 1) skipped.offer(frameAt(s, capOf(s)), now + capOf(11) + 5);
+  assert.deepEqual(skipped.take(now + capOf(11) + 5), [frameAt(11, capOf(11))]);
+  for (const s of [12, 13]) {
+    skipped.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    skipped.take(now + capOf(s) + 5);
+  }
+  for (let s = 14; s <= 18; s += 1) skipped.offer(frameAt(s, capOf(s)), now + 2470);
+  assert.deepEqual(skipped.take(now + 2470), [frameAt(14, capOf(14))]);
+  skipped.offer(previewAt(10, capOf(10)), now + 2550);
+  assert.deepEqual(skipped.take(now + 2560), [frameAt(15, capOf(15))]);
+});
+
+test('v2 caps out-of-band preview slip to once per drain and resets after draining or session switch', () => {
+  const frameAt = (seq: number, capOffsetMs: number, sessionId = session) => ({
+    ...raw(capOffsetMs),
+    sessionId,
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number, sessionId = session) => ({
+    ...tracked(capOffsetMs),
+    sessionId,
+    sequenceNumber: String(seq),
+  });
+  const previewAt = (seq: number, capOffsetMs: number, sessionId = session) => ({
+    ...preview(capOffsetMs),
+    sessionId,
+    sequenceNumber: String(seq),
+  });
+  const capOf = (s: number) => 1000 + (s - 1) * 67;
+
+  // 1. Repeated previews under sustained slow delivery (+90ms > 67ms cadence) must not climb
+  //    into the 1000ms cliff via repeated preview slips.
+  const repeated = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let s = 1; s <= 3; s += 1) {
+    repeated.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    repeated.take(now + capOf(s) + 5);
+  }
+  repeated.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+  repeated.take(now + capOf(3) + 16);
+  for (let s = 4; s <= 7; s += 1) repeated.offer(frameAt(s, capOf(s)), now + 1800);
+
+  let t = 1800;
+  assert.deepEqual(repeated.take(now + t), [frameAt(4, capOf(4))]); // age 599
+  const emitted: ReturnType<typeof repeated.take>[] = [];
+  for (let k = 4; k <= 7; k += 1) {
+    t += 90;
+    repeated.offer(previewAt(k, capOf(k)), now + t);
+    emitted.push(repeated.take(now + t));
+    t += 90;
+    repeated.offer(frameAt(k + 4, capOf(k + 4)), now + t);
+    emitted.push(repeated.take(now + t));
+  }
+  assert.deepEqual(emitted, [
+    [previewAt(4, capOf(4))],
+    [frameAt(5, capOf(5))],
+    [frameAt(6, capOf(6))],
+    [previewAt(5, capOf(5))],
+    [previewAt(6, capOf(6))],
+    [frameAt(10, capOf(10))],
+    undefined,
+    [frameAt(11, capOf(11))],
+  ]);
+
+  // 2. After draining down to <= 1 retained frame, a later burst gets a fresh preview reservation.
+  const resetAfterDrain = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let s = 1; s <= 3; s += 1) {
+    resetAfterDrain.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    resetAfterDrain.take(now + capOf(s) + 5);
+  }
+  resetAfterDrain.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+  resetAfterDrain.take(now + capOf(3) + 16);
+  for (let s = 4; s <= 7; s += 1) resetAfterDrain.offer(frameAt(s, capOf(s)), now + 1800);
+  resetAfterDrain.take(now + 1800); // raw(4)
+  resetAfterDrain.offer(previewAt(4, capOf(4)), now + 1880);
+  assert.deepEqual(resetAfterDrain.take(now + 1890), [previewAt(4, capOf(4))]); // uses first slip
+  for (let step = 0; step < 3; step += 1) resetAfterDrain.take(now + 1900 + step * 5); // drains to 0
+  assert.equal(resetAfterDrain.retainedFrameCount, 0);
+
+  for (let s = 8; s <= 11; s += 1) resetAfterDrain.offer(frameAt(s, capOf(s)), now + 2200);
+  assert.deepEqual(resetAfterDrain.take(now + 2200), [frameAt(8, capOf(8))]);
+  resetAfterDrain.offer(previewAt(8, capOf(8)), now + 2280);
+  assert.deepEqual(resetAfterDrain.take(now + 2290), [previewAt(8, capOf(8))]);
+
+  // 3. Session switch clears previewSlipped cleanly.
+  const session2 = '22222222-2222-4222-8222-222222222222';
+  for (let s = 1; s <= 3; s += 1) {
+    resetAfterDrain.offer(frameAt(s, 2300 + (s - 1) * 67, session2), now + 2305 + (s - 1) * 67);
+    resetAfterDrain.take(now + 2305 + (s - 1) * 67);
+  }
+  resetAfterDrain.offer(trackedAt(3, 2434, session2), now + 2450);
+  resetAfterDrain.take(now + 2450);
+  for (let s = 4; s <= 7; s += 1) {
+    resetAfterDrain.offer(frameAt(s, 2300 + (s - 1) * 67, session2), now + 3100);
+  }
+  assert.deepEqual(resetAfterDrain.take(now + 3100), [frameAt(4, 2501, session2)]);
+  resetAfterDrain.offer(previewAt(4, 2501, session2), now + 3180);
+  assert.deepEqual(resetAfterDrain.take(now + 3190), [previewAt(4, 2501, session2)]);
 });
 
 test('v2 allows one bounded slip up to tail-rescue size on established tracked streams while enforcing hard limits', () => {
@@ -924,4 +1159,174 @@ test('v2 does not drain the startup backlog when even the newest JPEG is falling
   for (let n = 3; n <= 7; n++) q.offer(raw(n), now + 480);
   assert.deepEqual(q.take(now + 480), [raw(7)]);
   assert.equal(q.take(now + 481), undefined);
+});
+
+test('v2 does not let delayed preview preempt recoverable JPEGs under overload bounds', () => {
+  const frameAt = (seq: number, capOffsetMs: number) => ({
+    ...raw(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number) => ({
+    ...tracked(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const previewAt = (seq: number, capOffsetMs: number) => ({
+    ...preview(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const capOf = (seq: number) => 1000 + (seq - 1) * 67;
+
+  // CASE 1: High-age cliff near MAX_DRAIN_AGE_MS (1000ms).
+  // preview(4) (age 1017ms) must not push head raw(5) (age 950ms) over 1000ms and drop 5..7.
+  const cliff = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let s = 1; s <= 3; s += 1) {
+    cliff.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    cliff.take(now + capOf(s) + 5);
+  }
+  cliff.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+  cliff.take(now + capOf(3) + 16);
+  for (let s = 4; s <= 7; s += 1) cliff.offer(frameAt(s, capOf(s)), now + 2061);
+  assert.deepEqual(cliff.take(now + 2061), [frameAt(4, capOf(4))]); // age 860
+  cliff.offer(previewAt(4, capOf(4)), now + 2210);
+  cliff.offer(frameAt(8, capOf(8)), now + 2218);
+  assert.deepEqual(
+    [
+      cliff.take(now + 2218), // head raw(5) age 950, tail raw(8) age 749 < 860
+      cliff.take(now + 2275), // +57ms
+      cliff.take(now + 2332),
+      cliff.take(now + 2389),
+    ],
+    [
+      [frameAt(5, capOf(5))],
+      [frameAt(6, capOf(6))],
+      [frameAt(7, capOf(7))],
+      [frameAt(8, capOf(8))],
+    ],
+  );
+
+  // CASE 2: Ancient/distant preview(4) (age 1899ms, 22 frames behind deliveredSequence 26)
+  // must not preempt fresh raw(27) (age 358ms).
+  const ancient = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let s = 1; s <= 25; s += 1) {
+    ancient.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    ancient.take(now + capOf(s) + 5);
+    if (s === 3) {
+      ancient.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+      ancient.take(now + capOf(3) + 16);
+    }
+  }
+  for (let s = 26; s <= 29; s += 1) ancient.offer(frameAt(s, capOf(s)), now + 3020);
+  assert.deepEqual(ancient.take(now + 3020), [frameAt(26, capOf(26))]); // age 345
+  ancient.offer(previewAt(4, capOf(4)), now + 3095);
+  assert.deepEqual(ancient.take(now + 3100), [frameAt(27, capOf(27))]);
+
+  // CASE 4: sentLeadingFrame=true must block preview slip budget and abort to live.
+  const leading = new bufferApi.CameraV2PairBuffer('cam-1');
+  leading.offer(frameAt(1, capOf(1)), now + capOf(1) + 5);
+  leading.take(now + capOf(1) + 5);
+  for (let s = 2; s <= 5; s += 1) leading.offer(frameAt(s, capOf(s)), now + capOf(2) + 300);
+  assert.deepEqual(leading.take(now + capOf(2) + 300), [frameAt(2, capOf(2))]);
+  assert.deepEqual(leading.take(now + capOf(3) + 260), [frameAt(3, capOf(3))]);
+  assert.deepEqual(leading.take(now + capOf(4) + 260), [frameAt(4, capOf(4))]);
+  leading.offer(trackedAt(4, capOf(4)), now + capOf(4) + 265);
+  leading.take(now + capOf(4) + 265);
+  for (let s = 6; s <= 8; s += 1) leading.offer(frameAt(s, capOf(s)), now + capOf(5) + 400);
+  assert.deepEqual(leading.take(now + capOf(5) + 400), [frameAt(5, capOf(5))]);
+  leading.offer(previewAt(5, capOf(5)), now + capOf(5) + 480);
+  assert.deepEqual(leading.take(now + capOf(5) + 490), [previewAt(5, capOf(5))]);
+  assert.deepEqual(leading.take(now + capOf(5) + 540), [frameAt(8, capOf(8))]);
+
+  // CASE 5: Single stall > MAX_OUT_OF_BAND_SEND_MS (150ms) must not flip tailImproving
+  // via a preview send and drop recoverable raw(5..7).
+  const overStall = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let s = 1; s <= 3; s += 1) {
+    overStall.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    overStall.take(now + capOf(s) + 5);
+  }
+  overStall.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+  overStall.take(now + capOf(3) + 16);
+  for (let s = 4; s <= 7; s += 1) overStall.offer(frameAt(s, capOf(s)), now + capOf(4) + 500);
+  assert.deepEqual(overStall.take(now + capOf(4) + 500), [frameAt(4, capOf(4))]); // age 500
+  overStall.offer(previewAt(4, capOf(4)), now + capOf(4) + 740);
+  overStall.offer(frameAt(8, capOf(8)), now + capOf(4) + 750);
+  assert.deepEqual(
+    [
+      overStall.take(now + capOf(4) + 750), // head raw(5) age 683 >= 500 + 150
+      overStall.take(now + capOf(4) + 800), // +50ms
+      overStall.take(now + capOf(4) + 850),
+      overStall.take(now + capOf(4) + 900),
+    ],
+    [
+      [frameAt(5, capOf(5))],
+      [frameAt(6, capOf(6))],
+      [frameAt(7, capOf(7))],
+      [frameAt(8, capOf(8))],
+    ],
+  );
+});
+
+test('v2 keeps a short JPEG lead for later tracking instead of jumping to the latest preview', () => {
+  const b = new bufferApi.CameraV2PairBuffer('cam-1');
+  const at = (s: number) => 1000 + s * 67;
+  const frame = (s: number) => ({ ...raw(at(s)), sequenceNumber: String(s) });
+  b.offer(frame(1), now + 1100);
+  b.take(now + 1100);
+  b.offer({ ...tracked(at(1)), sequenceNumber: '1' }, now + 1110);
+  b.take(now + 1110);
+  for (let s = 2; s <= 5; s++) b.offer(frame(s), now + 1550);
+  b.offer({ ...preview(at(5)), sequenceNumber: '5' }, now + 1550);
+  assert.deepEqual(b.take(now + 1550), [frame(2)]);
+  const result = { ...tracked(at(3)), sequenceNumber: '3' };
+  b.offer(result, now + 1610);
+  assert.deepEqual(b.take(now + 1610), [frame(3), result]);
+});
+
+test('v2 does not let a newer preview bypass startup falling-behind or aborted-drain live catch-up', () => {
+  const frameAt = (seq: number, capOffsetMs: number) => ({
+    ...raw(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const trackedAt = (seq: number, capOffsetMs: number) => ({
+    ...tracked(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const previewAt = (seq: number, capOffsetMs: number) => ({
+    ...preview(capOffsetMs),
+    sequenceNumber: String(seq),
+  });
+  const capOf = (seq: number) => 1000 + (seq - 1) * 67;
+
+  // Probe A: Startup backlog whose newest JPEG is falling behind must still jump live
+  // even when preview(7) arrives with the burst.
+  const startup = new bufferApi.CameraV2PairBuffer('cam-1');
+  startup.offer(raw(1), now + 10);
+  startup.offer(tracked(1), now + 10);
+  assert.deepEqual(startup.take(now + 10), [raw(1), tracked(1)]);
+  startup.offer(raw(2), now + 15);
+  assert.deepEqual(startup.take(now + 15), [raw(2)]);
+  for (let n = 3; n <= 7; n += 1) startup.offer(raw(n), now + 480);
+  startup.offer(preview(7), now + 480);
+  assert.deepEqual(startup.take(now + 480), [raw(7), preview(7)]);
+  assert.equal(startup.take(now + 481), undefined);
+
+  // Probe B: After two stalls abort drain (drainAgeMs === -Infinity), preview(9) must not
+  // keep draining raw(6..8) while head raw(6) is still under 500ms.
+  const aborted = new bufferApi.CameraV2PairBuffer('cam-1');
+  for (let s = 1; s <= 3; s += 1) {
+    aborted.offer(frameAt(s, capOf(s)), now + capOf(s) + 5);
+    aborted.take(now + capOf(s) + 5);
+  }
+  aborted.offer(trackedAt(3, capOf(3)), now + capOf(3) + 16);
+  aborted.take(now + capOf(3) + 16);
+  for (let s = 4; s <= 7; s += 1) aborted.offer(frameAt(s, capOf(s)), now + capOf(4) + 300);
+  assert.deepEqual(aborted.take(now + capOf(4) + 300), [frameAt(4, capOf(4))]); // drainAgeMs=300
+  aborted.offer(frameAt(8, capOf(8)), now + capOf(4) + 420);
+  assert.deepEqual(aborted.take(now + capOf(4) + 420), [frameAt(5, capOf(5))]); // consumes drainSlipped
+  aborted.offer(frameAt(9, capOf(9)), now + capOf(4) + 540);
+  aborted.offer(previewAt(9, capOf(9)), now + capOf(4) + 540);
+  assert.deepEqual(aborted.take(now + capOf(4) + 540), [
+    frameAt(9, capOf(9)),
+    previewAt(9, capOf(9)),
+  ]);
+  assert.equal(aborted.take(now + capOf(4) + 541), undefined);
 });
