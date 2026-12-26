@@ -3603,4 +3603,137 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     );
     h.hook.unmount();
   });
+
+  it('keeps pairing subsequent exact v1 overlays during high-transit livePlayback startup (R1)', async () => {
+    const h = createHarness('cam-1', 'tok-1', 1, true);
+    const cap0 = h.getNowMs() - 1000;
+    const v1Person = (seq: string, capturedMs: number): CameraOverlayMetadataFrame =>
+      makeOverlay(seq, capturedMs, {
+        detections: [
+          {
+            trackId: 1,
+            confidence: 0.95,
+            active: true,
+            label: 'MISSING HARD HAT',
+            confirmedMissingItems: ['HARD_HAT'],
+            boundingBox: { x1: 0.1, y1: 0.1, x2: 0.4, y2: 0.7 },
+          },
+        ],
+      });
+
+    const painted: string[] = [];
+    let elapsed = 0;
+    let lastVisibleSeq = 0n;
+    for (const [atMs, seq] of [
+      [0, '1'],
+      [400, '2'],
+      [800, '3'],
+      [1200, '4'],
+    ] as const) {
+      const capturedMs = cap0 + atMs;
+      await act(async () => {
+        if (atMs > elapsed) {
+          h.advanceClock(atMs - elapsed);
+          elapsed = atMs;
+        }
+        h.callbacks.onFrame?.(makeMediaFrame(seq, capturedMs));
+        await Promise.resolve();
+        h.callbacks.onOverlay?.(v1Person(seq, capturedMs));
+      });
+      const visible = resolveVisibleLivePair(h.hook.result.current);
+      expect(visible.displayLiveFrame).not.toBeNull();
+      const shownSeq = BigInt(visible.displayLiveFrame!.sequenceNumber);
+      expect(shownSeq).toBeGreaterThanOrEqual(lastVisibleSeq);
+      lastVisibleSeq = shownSeq;
+      if (
+        visible.alignment.status === 'ALIGNED_EXACT' &&
+        visible.raw.matchedPresentation?.frame.sequenceNumber === seq
+      ) {
+        painted.push(seq);
+      }
+    }
+
+    expect(painted).toEqual(['1', '2', '3', '4']);
+    h.hook.unmount();
+  });
+
+  it('does not stall live video or wipe startup buffering across a normal 15 fps gap after a short burst during preliminary startup transit (R2)', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const cap0 = h.getNowMs() - 1260;
+
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', cap0));
+      await Promise.resolve();
+      h.advanceClock(20);
+      h.callbacks.onOverlayV2?.(preliminary('1', cap0));
+    });
+    expect(resolveVisibleLivePair(h.hook.result.current).displayLiveFrame?.sequenceNumber).toBe(
+      '1',
+    );
+
+    let elapsed = 20;
+    let lastVisibleSeq = 1n;
+    const rawSchedule: Array<[number, string, number]> = [
+      [350, '2', 300],
+      [700, '3', 367],
+      [820, '4', 434],
+      [920, '5', 501],
+      [980, '6', 568],
+      [1015, '7', 635],
+      [1047, '8', 702], // 32 ms burst interval; seq 3 is now 1940 ms old (60 ms TTL left)
+    ];
+
+    for (const [atMs, seq, capOffset] of rawSchedule) {
+      await act(async () => {
+        h.advanceClock(atMs - elapsed);
+        elapsed = atMs;
+        h.callbacks.onFrame?.(makeMediaFrame(seq, cap0 + capOffset));
+        await Promise.resolve();
+      });
+      const visible = resolveVisibleLivePair(h.hook.result.current);
+      expect(h.hook.result.current.status).toBe('LIVE');
+      expect(visible.displayLiveFrame).not.toBeNull();
+      const shownSeq = BigInt(visible.displayLiveFrame!.sequenceNumber);
+      expect(shownSeq).toBeGreaterThanOrEqual(lastVisibleSeq);
+      lastVisibleSeq = shownSeq;
+    }
+
+    // One normal 15 fps source interval (67 ms) passes before raw 9 arrives.
+    // Buffered playback must stay LIVE rather than exposing a 60 ms-TTL frame that expires into STALLED.
+    act(() => {
+      h.advanceClock(67); // t = 1114
+      elapsed += 67;
+    });
+    const beforeFrame9 = resolveVisibleLivePair(h.hook.result.current);
+    expect(h.hook.result.current.status).toBe('LIVE');
+    expect(beforeFrame9.displayLiveFrame).not.toBeNull();
+
+    // raw 9 arrives at 15 fps, followed 4 ms later by the first fresh tracked person (seq 6, age 1806 ms).
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('9', cap0 + 769));
+      await Promise.resolve();
+      h.advanceClock(4); // t = 1118
+      h.callbacks.onOverlayV2?.({
+        ...makeOverlay('6', cap0 + 568, {
+          detections: [
+            {
+              trackId: 1,
+              confidence: 0.95,
+              active: true,
+              label: 'Person',
+              boundingBox: { x1: 0.1, y1: 0.1, x2: 0.4, y2: 0.7 },
+            },
+          ],
+        }),
+        overlayVersion: 2,
+        overlayStage: 'TRACKED_ANALYSIS',
+      });
+    });
+
+    const paired = resolveVisibleLivePair(h.hook.result.current);
+    expect(paired.alignment.status).toBe('ALIGNED_EXACT');
+    expect(paired.displayLiveFrame?.sequenceNumber).toBe('6');
+    expect(BigInt(paired.displayLiveFrame!.sequenceNumber)).toBeGreaterThanOrEqual(lastVisibleSeq);
+    h.hook.unmount();
+  });
 });

@@ -873,7 +873,7 @@ export function useScopedCameraMedia({
       const exactMatch = findNewestExactMatchedPresentation(
         retainedRawFrames,
         suppressPreliminary
-          ? retainedOverlayCandidates.filter((o) => o.overlayStage === 'TRACKED_ANALYSIS')
+          ? retainedOverlayCandidates.filter((o) => o.overlayStage !== 'PRELIMINARY_OBJECT_PREVIEW')
           : retainedOverlayCandidates,
         {
           expectedCameraExternalId: cameraExternalId,
@@ -996,7 +996,7 @@ export function useScopedCameraMedia({
         playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
       } else if (
         livePlayback &&
-        !trackedLive &&
+        exactMatch.presentation.overlayMetadata.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW' &&
         wasFirstMatch &&
         currentTime >= transitBufferUntil &&
         currentTime - exactMatch.capturedMs > MAX_EXACT_LIVE_BUFFER_MS
@@ -1304,24 +1304,17 @@ export function useScopedCameraMedia({
               ? Math.min(decodeInterval, 1000 / 15)
               : decodeInterval;
           const transitReserve = currentTime < Math.max(personBufferUntil, transitBufferUntil);
-          const oldestBufferedCapture =
-            currentTime -
-            MAX_MATCHED_PRESENTATION_AGE_MS +
-            (transitReserve
-              ? Math.min(
-                  DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
-                  Math.max(1000 / 25, reserveMs) + 1000 / 60,
-                )
-              : DEFAULT_MAX_MOVING_OVERLAY_LAG_MS);
-          // Hand back an active matched pair one 15 fps source interval before
-          // its TTL timer would expose the newest decoded frame across a gap.
+          // A burst can end at any point before the next 15 fps capture.
+          // During tracked recovery preserve the shorter exact-pair window
+          // until a pair is visible, so a late person can still match.
+          const reserveFps = !lastMatched && currentTime < personBufferUntil ? 25 : 15;
           const handbackBufferedCapture =
             currentTime -
             MAX_MATCHED_PRESENTATION_AGE_MS +
             (transitReserve
               ? Math.min(
                   DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
-                  Math.max(1000 / 15, reserveMs) + 1000 / 60,
+                  Math.max(1000 / reserveFps, reserveMs) + 1000 / 60,
                 )
               : DEFAULT_MAX_MOVING_OVERLAY_LAG_MS);
           const resumeRaw =
@@ -1393,8 +1386,7 @@ export function useScopedCameraMedia({
                   (entry) =>
                     entry.sequence >= floor &&
                     entry.capturedMs >= capturedTime - delayMs &&
-                    entry.capturedMs >
-                      (lastMatched ? handbackBufferedCapture : oldestBufferedCapture),
+                    entry.capturedMs > handbackBufferedCapture,
                 )
               : undefined;
           const visibleFrame = delayed?.frame ?? frameToProcess;
