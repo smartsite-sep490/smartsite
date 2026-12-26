@@ -787,11 +787,11 @@ function SourceWorkspace({
     ) {
       return;
     }
+    if (!triggerResume()) return;
     resumeSubmitLockRef.current = true;
     setPendingApply(null);
     setApplyFailureKind((prev) => (prev === 'transient' ? null : prev));
     setConfirmApply(false);
-    triggerResume();
   };
   const remainingSeconds =
     activeResult && !isExpired

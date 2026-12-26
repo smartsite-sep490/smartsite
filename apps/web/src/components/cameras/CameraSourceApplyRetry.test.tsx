@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
+import * as resumeModule from './useCameraSourceResumeController';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -73,10 +74,7 @@ function makeHost(overrides?: {
   };
 }
 
-function makeLiveReceipt(
-  receiptId = 'rcpt-live-4',
-  expiresInMs = 60_000,
-): SourceTestResult {
+function makeLiveReceipt(receiptId = 'rcpt-live-4', expiresInMs = 60_000): SourceTestResult {
   return {
     state: 'TESTED',
     receiptId,
@@ -101,8 +99,7 @@ function renderPanel(options: {
   cache?: QueryClient;
   setupKey?: readonly unknown[];
 }) {
-  const cache =
-    options.cache ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const cache = options.cache ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const build = (override?: Partial<typeof options>) => {
     const merged = { ...options, ...override };
     return (
@@ -135,7 +132,10 @@ function renderPanel(options: {
   };
 }
 
-async function testAndConfirmUsbSource(user: ReturnType<typeof userEvent.setup>, deviceId = 'usb0') {
+async function testAndConfirmUsbSource(
+  user: ReturnType<typeof userEvent.setup>,
+  deviceId = 'usb0',
+) {
   const select = await screen.findByLabelText(/Device|Thiết bị/);
   await user.selectOptions(select, deviceId);
   await user.click(screen.getByRole('button', { name: /Test connection|Kiểm tra kết nối/ }));
@@ -303,10 +303,14 @@ describe('CameraSourceSetupPanel activation failure safe retry', () => {
       if (saveBtn) expect(saveBtn.disabled).toBe(true);
 
       // Re-testing clears the rejected command and allows a fresh activation with a NEW commandId
-      await waitFor(() => expect(hosts.mock.calls.length).toBeGreaterThanOrEqual(status === 409 ? 2 : 1));
+      await waitFor(() =>
+        expect(hosts.mock.calls.length).toBeGreaterThanOrEqual(status === 409 ? 2 : 1),
+      );
       await user.click(screen.getByRole('button', { name: /Test connection|Kiểm tra kết nối/ }));
       await user.click(
-        await screen.findByRole('button', { name: /Save and activate source|Lưu và kích hoạt nguồn/ }),
+        await screen.findByRole('button', {
+          name: /Save and activate source|Lưu và kích hoạt nguồn/,
+        }),
       );
       await user.click(
         screen.getByRole('button', { name: /Confirm source replacement|Xác nhận đổi nguồn/ }),
@@ -321,7 +325,9 @@ describe('CameraSourceSetupPanel activation failure safe retry', () => {
   it('blocks stale-scope retries on host revision drift, camera switch, draft change, inactive status, and receipt expiry', async () => {
     const user = userEvent.setup();
     let currentHost = makeHost({ sourceRevision: 4 });
-    const hosts = vi.fn<CameraSourceClient['hosts']>().mockImplementation(async () => [currentHost]);
+    const hosts = vi
+      .fn<CameraSourceClient['hosts']>()
+      .mockImplementation(async () => [currentHost]);
     const probe = vi
       .fn<CameraSourceClient['probe']>()
       .mockResolvedValueOnce(makeLiveReceipt('rcpt-expiring', 60_000))
@@ -801,14 +807,12 @@ describe('CameraSourceSetupPanel activation failure safe retry', () => {
       const apply = vi
         .fn<NonNullable<CameraSourceClient['apply']>>()
         .mockRejectedValueOnce(new SourceSetupError(503));
-      const resume = vi
-        .fn<NonNullable<CameraSourceClient['resume']>>()
-        .mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              resolveResume = resolve;
-            }),
-        );
+      const resume = vi.fn<NonNullable<CameraSourceClient['resume']>>().mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveResume = resolve;
+          }),
+      );
 
       renderPanel({ client: { hosts, probe, apply, resume } });
       await testAndConfirmUsbSource(user);
@@ -879,6 +883,36 @@ describe('CameraSourceSetupPanel activation failure safe retry', () => {
       expect(apply).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps the same retry actionable when the shared controller declines resume', async () => {
+      const user = userEvent.setup();
+      const hosts = vi
+        .fn<CameraSourceClient['hosts']>()
+        .mockResolvedValue([makeHost({ sourceRevision: 4, configurationResumeSupported: true })]);
+      const probe = vi.fn<CameraSourceClient['probe']>().mockResolvedValue(makeLiveReceipt());
+      const apply = vi
+        .fn<NonNullable<CameraSourceClient['apply']>>()
+        .mockRejectedValue(new SourceSetupError(503));
+      const resume = vi.fn<NonNullable<CameraSourceClient['resume']>>();
+      const real = resumeModule.useCameraSourceResumeController;
+      const spy = vi
+        .spyOn(resumeModule, 'useCameraSourceResumeController')
+        .mockImplementation((args) => ({ ...real(args), triggerResume: () => false }));
+      try {
+        renderPanel({ client: { hosts, probe, apply, resume } });
+        await testAndConfirmUsbSource(user);
+        await screen.findByTestId('camera-source-apply-retry-btn');
+        await user.click(
+          screen.getByRole('button', { name: /Apply saved configuration|Áp dụng cấu hình đã lưu/ }),
+        );
+        expect(resume).not.toHaveBeenCalled();
+        await user.click(screen.getByTestId('camera-source-apply-retry-btn'));
+        await waitFor(() => expect(apply).toHaveBeenCalledTimes(2));
+        expect(apply.mock.calls[1]?.[5]).toEqual(apply.mock.calls[0]?.[5]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('clears pendingApply when an external controller resumes after 503 while host revision remains unchanged', async () => {
       const user = userEvent.setup();
       let resolveExternalResume!: (value: {
@@ -897,14 +931,12 @@ describe('CameraSourceSetupPanel activation failure safe retry', () => {
       const apply = vi
         .fn<NonNullable<CameraSourceClient['apply']>>()
         .mockRejectedValueOnce(new SourceSetupError(503));
-      const resume = vi
-        .fn<NonNullable<CameraSourceClient['resume']>>()
-        .mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              resolveExternalResume = resolve;
-            }),
-        );
+      const resume = vi.fn<NonNullable<CameraSourceClient['resume']>>().mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveExternalResume = resolve;
+          }),
+      );
       const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
       render(
