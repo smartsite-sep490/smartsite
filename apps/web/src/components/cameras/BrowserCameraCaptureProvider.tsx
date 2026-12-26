@@ -81,7 +81,7 @@ export function BrowserCameraCaptureProvider({
   const queryClient = useQueryClient();
   const auth = useAuth();
   const [target, setTarget] = useState<BrowserCaptureTarget | null>(null);
-  const busyRef = useRef(false);
+  const pendingStartRef = useRef<{ siteId: string; cameraId: string } | null>(null);
   const mountedRef = useRef(true);
   const latestTokenRef = useRef(token);
 
@@ -389,12 +389,15 @@ export function BrowserCameraCaptureProvider({
     ...controller,
     transportOwned: true,
     start: async () => {
-      if (busy || busyRef.current) return;
-      busyRef.current = true;
+      if (busy || !target) return;
+      const pending = pendingStartRef.current;
+      if (pending?.siteId === target.siteId && pending.cameraId === target.cameraId) return;
+      const attempt = { siteId: target.siteId, cameraId: target.cameraId };
+      pendingStartRef.current = attempt;
       try {
         await controller.start();
       } finally {
-        busyRef.current = false;
+        if (pendingStartRef.current === attempt) pendingStartRef.current = null;
       }
     },
   };
