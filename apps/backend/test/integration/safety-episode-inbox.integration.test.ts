@@ -91,6 +91,14 @@ test('one alerts queue paginates frame groups and ungrouped alerts without dupli
     [2, 2],
   );
   const items = pages.flatMap((page) => page.items);
+  const combined = await fetch(path.replace('limit=1', 'limit=2'), { headers });
+  assert.equal(combined.status, 200);
+  const all = await combined.json();
+  assert.deepEqual(all.items, items);
+  const beyond = await fetch(`${path}&offset=2`, { headers });
+  assert.equal(beyond.status, 200);
+  assert.deepEqual(await beyond.json(), { ...all, items: [] });
+  assert.equal(items.find((item) => item.frameKey).cases[0].episodeId, f.episodes[0]);
   assert.equal(items.filter((item) => item.frameKey).length, 1);
   assert.equal(items.find((item) => item.frameKey).matchedAlertCount, 2);
   assert.deepEqual(

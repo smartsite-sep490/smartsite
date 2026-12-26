@@ -268,64 +268,7 @@ export class SafetyEpisodeInboxService {
              WHERE a.episode_id=e.id AND a.site_id=e.site_id AND a.alert_type='PPE_VIOLATION') AS finding_count,
             EXISTS(SELECT 1 FROM ${schema}.safety_alert a
              WHERE a.episode_id=e.id AND a.site_id=e.site_id
-               AND a.alert_type='RESTRICTED_ZONE_INTRUSION') AS has_zone_finding,
-            (SELECT jsonb_build_object('alertId', a.id, 'eventId', e.event_id,
-              'personObservationIndex', e.person_observation_index,
-              'evidenceIndex', media.ordinality - 1, 'sha256', media.value->>'sha256')
-             FROM ${schema}.safety_alert a
-             JOIN ${schema}.alert_detection_mapping m ON m.alert_id=a.id
-             CROSS JOIN LATERAL jsonb_array_elements(o.raw_payload->'evidence') WITH ORDINALITY media
-             WHERE a.episode_id=e.id AND a.site_id=e.site_id AND m.event_id=e.event_id
-               AND m.person_observation_index=e.person_observation_index
-               AND to_jsonb(e)->>'subject_kind'='TRACKED'
-               AND $8::boolean
-               AND media.value->>'kind'='FRAME'
-             ORDER BY a.id, media.ordinality LIMIT 1) AS source,
-            (SELECT jsonb_build_object('alertId', a.id, 'eventId', e.event_id,
-                'evidenceIndex', media.ordinality - 1)
-             FROM ${schema}.safety_alert a
-             JOIN ${schema}.alert_detection_mapping m ON m.alert_id=a.id
-             CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(o.raw_payload->'evidence')='array'
-               THEN o.raw_payload->'evidence' ELSE '[]'::jsonb END) WITH ORDINALITY media
-             WHERE $11::boolean AND coalesce(to_jsonb(e)->>'subject_kind','EVENT_LOCAL')='EVENT_LOCAL'
-               AND a.episode_id=e.id AND a.site_id=e.site_id AND m.event_id=e.event_id
-               AND m.person_observation_index=e.person_observation_index
-               AND media.value->>'kind'='FRAME' AND media.ordinality<=256
-             ORDER BY media.ordinality, a.id LIMIT 1) AS frame_evidence,
-            coalesce((SELECT jsonb_agg(jsonb_build_object(
-              'requestId', q.request_id, 'zoneId', q.zone_id, 'zoneName', qz.name,
-              'status', CASE WHEN a.provenance='SYNTHETIC_TEST' THEN 'UNAVAILABLE'
-                ELSE coalesce(a.outcome, 'PENDING') END,
-              'reasonCode', CASE WHEN a.provenance='SYNTHETIC_TEST' THEN 'AUTHORITY_UNAVAILABLE'
-                ELSE a.reason_code END,
-              'provenance', CASE WHEN a.provenance='SYNTHETIC_TEST' THEN 'UNAVAILABLE'
-                ELSE a.provenance END,
-              'laterFrame', q.event_id<>e.event_id AND NOT coalesce(
-                to_jsonb(qo)->>'tracking_frame_id'=to_jsonb(o)->>'tracking_frame_id'
-                AND to_jsonb(qo)->>'tracking_scope_sha256'=to_jsonb(o)->>'tracking_scope_sha256', false)
-            ) ORDER BY q.captured_at, q.zone_observation_index, q.request_id)
-            FROM ${schema}.zone_entry_assessment_request q
-            LEFT JOIN ${schema}.zone qz ON qz.id=q.zone_id AND qz.site_id=q.site_id
-            JOIN ${schema}.ai_observation_event qo ON qo.event_id=q.event_id
-              AND qo.resolved_camera_id=q.camera_id AND qo.payload_hash=q.payload_hash
-            LEFT JOIN ${schema}.zone_entry_assessment a
-              ON a.request_id=q.request_id AND a.site_id=q.site_id
-                AND a.event_id=q.event_id AND a.binding_hash=q.binding_hash
-            WHERE q.site_id=e.site_id AND q.camera_id=e.camera_id
-              AND ((q.event_id=e.event_id AND q.person_observation_index=e.person_observation_index)
-                OR ((a.outcome='DENIED' OR (a.outcome='UNAVAILABLE' AND a.reason_code='IDENTITY_UNAVAILABLE'))
-                  AND a.provenance='TRUSTED_SERVICE' AND EXISTS(
-                  SELECT 1 FROM ${schema}.safety_alert z
-                  JOIN ${schema}.alert_detection_mapping m ON m.alert_id=z.id
-                  WHERE z.episode_id=e.id AND z.site_id=e.site_id AND z.zone_id=q.zone_id
-                    AND z.alert_type='RESTRICTED_ZONE_INTRUSION'
-                    AND z.candidate_subtype=CASE a.reason_code
-                      WHEN 'POLICY_PROHIBITED' THEN 'ZONE_ENTRY_PROHIBITED'
-                      WHEN 'UNAUTHORIZED' THEN 'ZONE_ENTRY_UNAUTHORIZED'
-                      WHEN 'IDENTITY_UNAVAILABLE' THEN 'ZONE_ENTRY_AUTHORIZATION_UNAVAILABLE' END
-                    AND m.event_id=q.event_id AND m.person_observation_index=q.person_observation_index)))
-              AND q.requested_purpose='INITIAL_OBSERVATION_ASSESSMENT'),
-            '[]'::jsonb) AS zone_entries
+               AND a.alert_type='RESTRICTED_ZONE_INTRUSION') AS has_zone_finding
           FROM ${schema}.safety_episode_recipient r
           JOIN ${schema}.safety_episode e ON e.id=r.episode_id AND e.site_id=r.site_id
           LEFT JOIN ${schema}.ai_observation_event o
@@ -337,12 +280,7 @@ export class SafetyEpisodeInboxService {
           SELECT site_id, camera_id, frame_key, min(captured_at) AS captured_at,
             max(latest_delivery_at) AS delivered_at, bool_or(unread) AS unread,
             sum(finding_count)::int AS finding_count,
-            sum(matched_alert_count)::int AS matched_alert_count,
-            jsonb_agg(jsonb_build_object('recipientId', recipient_id, 'episodeId', episode_id,
-              'findingCount', finding_count, 'unread', unread, 'contentRevision', content_revision, 'zoneEntries', zone_entries, 'source', source)
-              || CASE WHEN $11::boolean AND has_zone_finding THEN '{"hasZoneFinding":true}'::jsonb ELSE '{}'::jsonb END
-              || CASE WHEN frame_evidence IS NOT NULL THEN jsonb_build_object('frameEvidence', frame_evidence) ELSE '{}'::jsonb END
-              ORDER BY person_index, recipient_id) AS cases
+            sum(matched_alert_count)::int AS matched_alert_count
           FROM recipient_cases WHERE finding_count > 0 OR has_zone_finding
           GROUP BY site_id, camera_id, frame_key
           HAVING ($7::text IS NULL OR frame_key=$7) AND sum(matched_alert_count)>0
@@ -351,8 +289,7 @@ export class SafetyEpisodeInboxService {
             jsonb_build_object('siteId', site_id, 'cameraId', camera_id, 'frameKey', frame_key,
               'siteName', (SELECT name FROM ${schema}.site WHERE id=frames.site_id),
               'cameraName', (SELECT name FROM ${schema}.camera WHERE id=frames.camera_id),
-              'capturedAt', captured_at, 'unread', unread, 'findingCount', finding_count,
-              'cases', cases) || CASE WHEN $11::boolean
+              'capturedAt', captured_at, 'unread', unread, 'findingCount', finding_count) || CASE WHEN $11::boolean
                 THEN jsonb_build_object('matchedAlertCount', matched_alert_count)
                 ELSE '{}'::jsonb END AS item
           FROM frames
@@ -368,15 +305,89 @@ export class SafetyEpisodeInboxService {
             AND ($12::text IS NULL OR a.alert_type::text=$12)
             AND NOT EXISTS (SELECT 1 FROM recipient_cases r
               WHERE r.site_id=a.site_id AND r.episode_id=a.episode_id)
-        ), visible AS (
+        ), visible AS MATERIALIZED (
           SELECT * FROM queue WHERE NOT $4::boolean OR unread
           ORDER BY delivered_at DESC, site_id, camera_id, row_key OFFSET $5 LIMIT $6
         )
         SELECT
           (SELECT count(*)::int FROM queue WHERE NOT $4::boolean OR unread) AS total,
           (SELECT count(*)::int FROM frames WHERE unread) AS "unreadCount",
-          coalesce((SELECT jsonb_agg(item ORDER BY delivered_at DESC, site_id, camera_id, row_key)
-          FROM visible), '[]'::jsonb) AS items`,
+          coalesce((SELECT jsonb_agg(
+            CASE WHEN v.camera_id IS NULL THEN v.item
+              ELSE v.item || jsonb_build_object('cases', (
+                SELECT jsonb_agg(jsonb_build_object('recipientId', recipient_id, 'episodeId', episode_id,
+                  'findingCount', finding_count, 'unread', unread, 'contentRevision', content_revision, 'zoneEntries', zone_entries, 'source', source)
+                  || CASE WHEN $11::boolean AND has_zone_finding THEN '{"hasZoneFinding":true}'::jsonb ELSE '{}'::jsonb END
+                  || CASE WHEN frame_evidence IS NOT NULL THEN jsonb_build_object('frameEvidence', frame_evidence) ELSE '{}'::jsonb END
+                  ORDER BY person_index, recipient_id)
+                FROM (
+                  SELECT c.*,
+                    (SELECT jsonb_build_object('alertId', a.id, 'eventId', e.event_id,
+                      'personObservationIndex', e.person_observation_index,
+                      'evidenceIndex', media.ordinality - 1, 'sha256', media.value->>'sha256')
+                     FROM ${schema}.safety_alert a
+                     JOIN ${schema}.alert_detection_mapping m ON m.alert_id=a.id
+                     CROSS JOIN LATERAL jsonb_array_elements(o.raw_payload->'evidence') WITH ORDINALITY media
+                     WHERE a.episode_id=e.id AND a.site_id=e.site_id AND m.event_id=e.event_id
+                       AND m.person_observation_index=e.person_observation_index
+                       AND to_jsonb(e)->>'subject_kind'='TRACKED'
+                       AND $8::boolean
+                       AND media.value->>'kind'='FRAME'
+                     ORDER BY a.id, media.ordinality LIMIT 1) AS source,
+                    (SELECT jsonb_build_object('alertId', a.id, 'eventId', e.event_id,
+                        'evidenceIndex', media.ordinality - 1)
+                     FROM ${schema}.safety_alert a
+                     JOIN ${schema}.alert_detection_mapping m ON m.alert_id=a.id
+                     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(o.raw_payload->'evidence')='array'
+                       THEN o.raw_payload->'evidence' ELSE '[]'::jsonb END) WITH ORDINALITY media
+                     WHERE $11::boolean AND coalesce(to_jsonb(e)->>'subject_kind','EVENT_LOCAL')='EVENT_LOCAL'
+                       AND a.episode_id=e.id AND a.site_id=e.site_id AND m.event_id=e.event_id
+                       AND m.person_observation_index=e.person_observation_index
+                       AND media.value->>'kind'='FRAME' AND media.ordinality<=256
+                     ORDER BY media.ordinality, a.id LIMIT 1) AS frame_evidence,
+                    coalesce((SELECT jsonb_agg(jsonb_build_object(
+                      'requestId', q.request_id, 'zoneId', q.zone_id, 'zoneName', qz.name,
+                      'status', CASE WHEN a.provenance='SYNTHETIC_TEST' THEN 'UNAVAILABLE'
+                        ELSE coalesce(a.outcome, 'PENDING') END,
+                      'reasonCode', CASE WHEN a.provenance='SYNTHETIC_TEST' THEN 'AUTHORITY_UNAVAILABLE'
+                        ELSE a.reason_code END,
+                      'provenance', CASE WHEN a.provenance='SYNTHETIC_TEST' THEN 'UNAVAILABLE'
+                        ELSE a.provenance END,
+                      'laterFrame', q.event_id<>e.event_id AND NOT coalesce(
+                        to_jsonb(qo)->>'tracking_frame_id'=to_jsonb(o)->>'tracking_frame_id'
+                        AND to_jsonb(qo)->>'tracking_scope_sha256'=to_jsonb(o)->>'tracking_scope_sha256', false)
+                    ) ORDER BY q.captured_at, q.zone_observation_index, q.request_id)
+                    FROM ${schema}.zone_entry_assessment_request q
+                    LEFT JOIN ${schema}.zone qz ON qz.id=q.zone_id AND qz.site_id=q.site_id
+                    JOIN ${schema}.ai_observation_event qo ON qo.event_id=q.event_id
+                      AND qo.resolved_camera_id=q.camera_id AND qo.payload_hash=q.payload_hash
+                    LEFT JOIN ${schema}.zone_entry_assessment a
+                      ON a.request_id=q.request_id AND a.site_id=q.site_id
+                        AND a.event_id=q.event_id AND a.binding_hash=q.binding_hash
+                    WHERE q.site_id=e.site_id AND q.camera_id=e.camera_id
+                      AND ((q.event_id=e.event_id AND q.person_observation_index=e.person_observation_index)
+                        OR ((a.outcome='DENIED' OR (a.outcome='UNAVAILABLE' AND a.reason_code='IDENTITY_UNAVAILABLE'))
+                          AND a.provenance='TRUSTED_SERVICE' AND EXISTS(
+                          SELECT 1 FROM ${schema}.safety_alert z
+                          JOIN ${schema}.alert_detection_mapping m ON m.alert_id=z.id
+                          WHERE z.episode_id=e.id AND z.site_id=e.site_id AND z.zone_id=q.zone_id
+                            AND z.alert_type='RESTRICTED_ZONE_INTRUSION'
+                            AND z.candidate_subtype=CASE a.reason_code
+                              WHEN 'POLICY_PROHIBITED' THEN 'ZONE_ENTRY_PROHIBITED'
+                              WHEN 'UNAUTHORIZED' THEN 'ZONE_ENTRY_UNAUTHORIZED'
+                              WHEN 'IDENTITY_UNAVAILABLE' THEN 'ZONE_ENTRY_AUTHORIZATION_UNAVAILABLE' END
+                            AND m.event_id=q.event_id AND m.person_observation_index=q.person_observation_index)))
+                      AND q.requested_purpose='INITIAL_OBSERVATION_ASSESSMENT'),
+                    '[]'::jsonb) AS zone_entries
+                  FROM recipient_cases c
+                  JOIN ${schema}.safety_episode e ON e.id=c.episode_id AND e.site_id=c.site_id
+                  LEFT JOIN ${schema}.ai_observation_event o
+                    ON o.event_id=e.event_id AND o.resolved_camera_id=e.camera_id
+                  WHERE c.site_id=v.site_id AND c.camera_id=v.camera_id AND c.frame_key=v.row_key
+                    AND (c.finding_count > 0 OR c.has_zone_finding)
+                ) details
+              )) END ORDER BY v.delivered_at DESC, v.site_id, v.camera_id, v.row_key)
+          FROM visible v), '[]'::jsonb) AS items`,
         [
           actor.userId,
           actor.siteIds,

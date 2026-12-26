@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "9e3bf3a580ac75f111bbfe89ff8c795a7e604b3c",
+  "releaseCommit": "5757d3ab581134c6e21209b54cb83b939c25ed9c",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -691,7 +691,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-inbox.service.ts",
-      "sha256": "063f376483a79392f6928cc83c9d2612823cfaf0581273a136da5633ce9f39d3"
+      "sha256": "007b40e940e2e12cf098f1e39db45c6d7d2fb8a86c892a134edd50ecee65d2b9"
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-projection.service.ts",
@@ -2465,7 +2465,7 @@
     },
     {
       "path": "modules/safety/alerts/safety-episode-inbox.service.js",
-      "sha256": "d783930809089d75ec54432557c1429bc55a772c4edfbd3e7ce97321a348ff93"
+      "sha256": "96ae79b926897ed348191d7320ca37fdecd0f84a5b8ca67adb3a5404302f0d58"
     },
     {
       "path": "modules/safety/alerts/safety-episode-projection.service.js",
@@ -3768,11 +3768,11 @@
       {
         "file": "modules/safety/alerts/safety-episode-inbox.service.ts",
         "method": "SafetyEpisodeInboxService.read",
-        "fileSha256": "063f376483a79392f6928cc83c9d2612823cfaf0581273a136da5633ce9f39d3",
+        "fileSha256": "007b40e940e2e12cf098f1e39db45c6d7d2fb8a86c892a134edd50ecee65d2b9",
         "methodBodySha256": "55d96546d9425607631e2608987dcea1a3facc65eecad501fcf291353ba1e961",
         "classification": "OUTSIDE_MASK",
-        "rationale": "Writer body unchanged. File delta adds read-only original-observation identity display metadata; no permission, alert write, or identity authority changes.",
-        "callerAndOwner": "Exact confirmed-name read projection 834fd1365921f52dff6ec598e2f1401a499a6151; independent authorization/source/CLEAR review and PostgreSQL regressions.",
+        "rationale": "Only listFrames read projection changed. The read acknowledgement writer is byte-identical.",
+        "callerAndOwner": "Safety inbox pagination 5757d3ab581134c6e21209b54cb83b939c25ed9c; original recipient scope, read transaction and seen revision preserved.",
         "sourceReviewProvenance": "INHERITED_UNCHANGED_REVIEWED_BODY"
       },
       {
