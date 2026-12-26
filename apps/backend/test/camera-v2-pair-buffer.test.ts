@@ -889,28 +889,30 @@ test('v2 hasReadyEmission is non-destructive and ignores un-emittable overlays',
   assert.equal(supersededPreview.hasReadyEmission(now + 10), false);
 });
 
-test('v2 preserves a late tracker JPEG in the first improving burst after a preview jump', () => {
-  const q = new bufferApi.CameraV2PairBuffer('cam-1');
-  const frame = (n: number) => ({ ...raw(n * 60), sequenceNumber: String(n) });
-  const analysis = (n: number) => ({ ...tracked(n * 60), sequenceNumber: String(n) });
-  const first = now + 600;
-  q.offer(frame(1), first);
-  q.offer(analysis(1), first);
-  assert.deepEqual(q.take(first), [frame(1), analysis(1)]);
-  const jump = first + 360;
-  for (let n = 2; n <= 8; n++) q.offer(frame(n), jump);
-  const preliminary = { ...preview(480), sequenceNumber: '8' };
-  q.offer(preliminary, jump);
-  assert.deepEqual(q.take(jump), [frame(8), preliminary]);
+for (const gap of [200, 300]) {
+  test('v2 preserves a late tracker JPEG after a preview jump and ' + gap + 'ms burst', () => {
+    const q = new bufferApi.CameraV2PairBuffer('cam-1');
+    const frame = (n: number) => ({ ...raw(n * 60), sequenceNumber: String(n) });
+    const analysis = (n: number) => ({ ...tracked(n * 60), sequenceNumber: String(n) });
+    const first = now + 600;
+    q.offer(frame(1), first);
+    q.offer(analysis(1), first);
+    assert.deepEqual(q.take(first), [frame(1), analysis(1)]);
+    const jump = first + 360;
+    for (let n = 2; n <= 8; n++) q.offer(frame(n), jump);
+    const preliminary = { ...preview(480), sequenceNumber: '8' };
+    q.offer(preliminary, jump);
+    assert.deepEqual(q.take(jump), [frame(8), preliminary]);
 
-  const burst = jump + 200;
-  for (let n = 9; n <= 13; n++) q.offer(frame(n), burst);
-  assert.deepEqual(q.take(burst), [frame(9)]);
-  q.offer(analysis(10), burst + 2);
-  assert.deepEqual(q.take(burst + 3), [frame(10), analysis(10)]);
-  for (let n = 11; n <= 13; n++) assert.deepEqual(q.take(burst + n), [frame(n)]);
-  assert.equal(q.take(burst + 14), undefined);
-});
+    const burst = jump + gap;
+    for (let n = 9; n <= 13; n++) q.offer(frame(n), burst);
+    assert.deepEqual(q.take(burst), [frame(9)]);
+    q.offer(analysis(10), burst + 2);
+    assert.deepEqual(q.take(burst + 3), [frame(10), analysis(10)]);
+    for (let n = 11; n <= 13; n++) assert.deepEqual(q.take(burst + n), [frame(n)]);
+    assert.equal(q.take(burst + 14), undefined);
+  });
+}
 
 test('v2 does not drain the startup backlog when even the newest JPEG is falling behind', () => {
   const q = new bufferApi.CameraV2PairBuffer('cam-1');
