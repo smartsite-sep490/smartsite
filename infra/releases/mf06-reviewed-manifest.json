@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "93e6720f0007be3b91025d11ba5c882f579f97c7",
+  "releaseCommit": "bc989b128510428f6f8ef71ca26f50cf518df432",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -5093,8 +5093,8 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "93e6720f0007be3b91025d11ba5c882f579f97c7",
-      "reviewer": "Proposed no-schedule OTHER entry inventory. Source delta inspection and Linux byte reproduction completed; independent human artifact review and operational approval pending.",
+      "sourceCommit": "bc989b128510428f6f8ef71ca26f50cf518df432",
+      "reviewer": "Combined main camera-buffer and no-schedule OTHER inventory. Exact immutable merge source; independent human artifact review and operational acceptance pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": true,
@@ -6421,6 +6421,55 @@
         "packagingAndReconciliationTestsPassed": 28
       },
       "scope": "Eligible Workers without a schedule may enter only for OTHER after Security confirmation and a reason. Face and QR verification remain required; personal passages stay outside attendance. Existing permission checks, WORK calculations, overnight handling and overtime approval remain. No schema, historical data, CI workflow or deployment changes.",
+      "humanReviewPending": true,
+      "operationalAcceptance": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "combinedNoScheduleMainPriorReleaseReview": {
+      "sourceCommit": "93e6720f0007be3b91025d11ba5c882f579f97c7",
+      "reviewer": "Proposed no-schedule OTHER entry inventory. Source delta inspection and Linux byte reproduction completed; independent human artifact review and operational approval pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": true,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "combinedNoScheduleMainReview": {
+      "sourceCommit": "bc989b128510428f6f8ef71ca26f50cf518df432",
+      "mainCommit": "711ba170c029bec6c6d1a422ca59ca0311d07819",
+      "inheritedNonWorkSourceCommit": "93e6720f0007be3b91025d11ba5c882f579f97c7",
+      "previousBranchManifestSha256": "15fa90f8cd7cd61a0c8954badb839db3af898e5af6649ca8315105e792b36711",
+      "sourcePins": [
+        {
+          "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
+          "before": "09b001649e9a49f28b82c9f0fb9f61f7bd6b1f18bbf7b5ec5ff042761139d991",
+          "after": "fd25c08d5a7e31ab9249d161d10efcf1bc6d1a3e254ed1973d40269fa8eaae6e"
+        }
+      ],
+      "runtimePins": [
+        {
+          "path": "modules/cameras/camera-v2-pair-buffer.js",
+          "before": "4656e20cb82d4666b46f61ee92d1928cad7f60a3cc0d45a1ec8d3291f9a71621",
+          "after": "b7451f3ca500577b5e375847a63b9a697edbe842cb904ad99f380430b8e6fc24"
+        }
+      ],
+      "accessAndContractPinsRetained": true,
+      "writerRowsUnchanged": true,
+      "sourceRegistryUnchanged": true,
+      "sourceIndexUnchanged": true,
+      "classificationsUnchanged": true,
+      "validation": {
+        "linuxNode": "v24.19.0",
+        "allSourceAndRuntimeBytesReproduced": true,
+        "sourcePinCount": 444,
+        "runtimePinCount": 308,
+        "linuxPackagingPassed": true,
+        "packagingAndReconciliationTestsPassed": 28,
+        "typecheckPassed": true,
+        "gateAndCameraUiTestsPassed": 149
+      },
       "humanReviewPending": true,
       "operationalAcceptance": false,
       "epochActivationApproved": false,
