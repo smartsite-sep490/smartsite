@@ -264,7 +264,7 @@ test('account linking, encrypted DB enrollment, scoped matching and revocation',
     assert.notEqual(matched.decision.authorization, 'ALLOWED'); // account is not permission
     assert.equal(matched.log?.workerId, workerId);
     await approvedWorkerDocuments(dataSource, [workerId], actorId);
-    const deniedNoShift = await gate.verify(
+    const pendingNoShift = await gate.verify(
       actor,
       siteId,
       'a1000000-0000-4000-8000-000000000001',
@@ -272,10 +272,10 @@ test('account linking, encrypted DB enrollment, scoped matching and revocation',
       'IN',
       sourceForGate('a1000000-0000-4000-8000-000000000001'),
     );
-    assert.equal(deniedNoShift.decision.authorization, 'DENIED');
-    assert.equal(deniedNoShift.decision.reasonCode, 'NO_SCHEDULE');
-    assert.equal(deniedNoShift.decision.qrFallbackAllowed, false);
-    assert.equal(deniedNoShift.attempt?.status, 'DENIED');
+    assert.equal(pendingNoShift.decision.authorization, 'MANUAL_REVIEW');
+    assert.equal(pendingNoShift.decision.reasonCode, 'NO_SCHEDULE');
+    assert.equal(pendingNoShift.decision.qrFallbackAllowed, false);
+    assert.equal(pendingNoShift.attempt?.status, 'PENDING');
     await assignTestShift(dataSource, siteId, workerId);
     const entry = await gate.verify(
       actor,

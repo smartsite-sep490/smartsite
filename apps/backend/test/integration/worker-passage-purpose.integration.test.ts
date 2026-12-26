@@ -29,6 +29,7 @@ import {
   AttendanceSessionEntity,
   AttendanceEventEntity,
   AttendanceDayEntity,
+  WorkerDocumentEntity,
 } from '../../src/database/entities/index.js';
 
 test('non-work Face and QR confirmations retain scoped Gate history without creating attendance or reusing purpose', async (t) => {
@@ -263,10 +264,73 @@ test('non-work Face and QR confirmations retain scoped Gate history without crea
     await assert.rejects(
       service.confirmPassage(security, siteId, noSchedule.id, {
         idempotencyKey: randomUUID(),
+        passagePurpose: 'WORK',
+      }),
+      /no assigned shift/i,
+    );
+    const visit = await service.manualWorker(security, siteId, testGateId, {
+      requestId: randomUUID(),
+      workerId,
+      direction: 'IN',
+      identityConfirmed: true,
+      reviewNote: 'Verified identity at the gate',
+    });
+    assert.equal(visit.status, 'PENDING');
+    assert.equal(visit.scheduleStatus, 'NO_SCHEDULE');
+    // OTHER never bypasses document or Contractor-site eligibility.
+    const confirmOther = () =>
+      service.confirmPassage(security, siteId, visit.id, {
+        idempotencyKey: randomUUID(),
+        passagePurpose: 'OTHER',
+        reviewNote: 'Collect belongings',
+      });
+    await dataSource
+      .getRepository(WorkerDocumentEntity)
+      .update({ workerId }, { status: 'REJECTED' });
+    await assert.rejects(confirmOther(), /permission changed/i);
+    await dataSource
+      .getRepository(WorkerDocumentEntity)
+      .update({ workerId }, { status: 'APPROVED' });
+    await dataSource
+      .getRepository(ContractorSiteParticipationEntity)
+      .update({ contractorId, siteId }, { isActive: false });
+    await assert.rejects(confirmOther(), /permission changed/i);
+    await dataSource
+      .getRepository(ContractorSiteParticipationEntity)
+      .update({ contractorId, siteId }, { isActive: true });
+    await dataSource.getRepository(WorkerEntity).update(workerId, { isActive: false });
+    await assert.rejects(
+      service.confirmPassage(security, siteId, visit.id, {
+        idempotencyKey: randomUUID(),
         passagePurpose: 'OTHER',
         reviewNote: 'Collect belongings',
       }),
+      /permission changed/i,
     );
+    await dataSource.getRepository(WorkerEntity).update(workerId, { isActive: true });
+    await assert.rejects(
+      service.confirmPassage(security, siteId, visit.id, {
+        idempotencyKey: randomUUID(),
+        passagePurpose: 'OTHER',
+        reviewNote: '  abc  ',
+      }),
+      /reason/,
+    );
+    const personal = await service.confirmPassage(security, siteId, visit.id, {
+      idempotencyKey: randomUUID(),
+      passagePurpose: 'OTHER',
+      reviewNote: 'Collect belongings',
+    });
+    assert.equal(personal.passagePurpose, 'OTHER');
+    const checkout = await attempt('OUT', 'QR');
+    const closed = await service.confirmPassage(security, siteId, checkout.id, {
+      idempotencyKey: randomUUID(),
+    });
+    assert.equal(closed.entryEventId, personal.id);
+    assert.equal(closed.passagePurpose, 'OTHER');
+    assert.equal(await dataSource.getRepository(AttendanceEventEntity).countBy({ workerId }), 0);
+    assert.equal(await dataSource.getRepository(AttendanceSessionEntity).countBy({ workerId }), 0);
+    assert.equal(await dataSource.getRepository(AttendanceDayEntity).countBy({ workerId }), 0);
     await dataSource.getRepository(WorkerScheduleEntity).update({ workerId }, { isActive: true });
     await dataSource.getRepository(ShiftEntity).update(shiftId, { startsAt, endsAt });
     const work = await attempt('IN');
@@ -277,7 +341,7 @@ test('non-work Face and QR confirmations retain scoped Gate history without crea
     assert.equal(workEntry.passagePurpose, 'WORK');
     assert.equal(await dataSource.getRepository(AttendanceSessionEntity).countBy({ workerId }), 1);
     assert.equal(await dataSource.getRepository(AttendanceEventEntity).countBy({ workerId }), 1);
-    assert.equal((await reports.nonWorkPassages(rep, siteId, query)).total, 1);
+    assert.equal((await reports.nonWorkPassages(rep, siteId, query)).total, 2);
     const workOut = await attempt('OUT');
     await service.confirmPassage(security, siteId, workOut.id, { idempotencyKey: randomUUID() });
     await dataSource

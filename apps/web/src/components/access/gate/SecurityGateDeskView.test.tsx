@@ -425,6 +425,43 @@ it('shows the saved denial reason in gate history', async () => {
   expect(await screen.findByText('Worker does not have an approved site assignment.')).toBeTruthy();
 });
 
+it('shows a no-schedule scan as awaiting Security confirmation, not denied', async () => {
+  vi.spyOn(SmartSiteManagementClient.prototype, 'listGateAccessLogs').mockResolvedValue({
+    items: [
+      {
+        id: 'no-schedule-log',
+        createdAt: '2026-10-27T09:57:53Z',
+        gateId: 'a1000000-0000-4000-8000-000000000001',
+        direction: 'IN',
+        method: 'FACE',
+        workerId: 'worker-1',
+        userId: null,
+        workerName: 'Synthetic worker',
+        workerExternalId: 'W1',
+        contractorName: null,
+        username: null,
+        decision: { authorization: 'MANUAL_REVIEW', reasonCode: 'NO_SCHEDULE' },
+      },
+    ],
+  });
+  queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queries}>
+      <SecurityGateDeskView
+        apiUrl="https://synthetic.test"
+        token="synthetic-token"
+        sessionScope="test"
+        selectedSiteId="site-1"
+        sites={[{ id: 'site-1', name: 'Synthetic site' }]}
+        onSelectSite={() => {}}
+        isSecurityOfficer
+      />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('Awaiting confirmation')).toBeTruthy();
+  expect(screen.queryByText('DENIED')).toBeNull();
+});
+
 it('accepts the Worker short manual code without asking Worker to enter an officer session', async () => {
   cameraMock.failed = true;
   const workers = vi
@@ -500,7 +537,7 @@ const automaticFaceOutcomes = [
 it.each(automaticFaceOutcomes)(
   'handles automatic Face outcome %s without adding another passage',
   async (outcome) => {
-    const denied = outcome === 'no-schedule' || outcome === 'documents-invalid';
+    const denied = outcome === 'documents-invalid';
     cameraMock.active = true;
     vi.spyOn(SmartSiteManagementClient.prototype, 'listGateAccessLogs').mockResolvedValue({
       items: [],
@@ -514,7 +551,7 @@ it.each(automaticFaceOutcomes)(
     vi.spyOn(SmartSiteManagementClient.prototype, 'verifyFaceGate').mockResolvedValue({
       attempt: {
         id: 'attempt-face',
-        status: denied ? 'DENIED' : 'READY',
+        status: denied ? 'DENIED' : outcome === 'no-schedule' ? 'PENDING' : 'READY',
         scheduleStatus:
           outcome === 'outside-ended'
             ? 'SHIFTS_ENDED'
@@ -537,7 +574,7 @@ it.each(automaticFaceOutcomes)(
       },
       decision: {
         technicalOutcome: 'MATCHED',
-        authorization: denied ? 'DENIED' : 'ALLOWED',
+        authorization: denied ? 'DENIED' : outcome === 'no-schedule' ? 'MANUAL_REVIEW' : 'ALLOWED',
         reasonCode:
           outcome === 'documents-invalid'
             ? 'WORKER_DOCUMENTS_INVALID'
@@ -600,7 +637,7 @@ it.each(automaticFaceOutcomes)(
           sessionScope="test"
           selectedSiteId="site-1"
           sites={[{ id: 'site-1', name: 'Synthetic site' }]}
-          isSecurityOfficer={outcome.startsWith('outside')}
+          isSecurityOfficer={outcome.startsWith('outside') || outcome === 'no-schedule'}
           onSelectSite={() => {}}
         />
       </QueryClientProvider>,
@@ -621,21 +658,7 @@ it.each(automaticFaceOutcomes)(
       expect(confirm).not.toHaveBeenCalled();
       return;
     }
-    if (outcome === 'no-schedule') {
-      expect(
-        await screen.findByText(
-          'You have not been assigned a work shift for today.',
-          {},
-          { timeout: 3000 },
-        ),
-      ).toBeTruthy();
-      expect(screen.getByText('Access Denied')).toBeTruthy();
-      expect(screen.queryByText(/Decision code:/)).toBeNull();
-      expect(screen.queryByText(/Access denied by backend policy/)).toBeNull();
-      expect(confirm).not.toHaveBeenCalled();
-      return;
-    }
-    if (outcome.startsWith('outside')) {
+    if (outcome.startsWith('outside') || outcome === 'no-schedule') {
       const purpose = await screen.findByLabelText(
         'Purpose of entry outside shift',
         {},
@@ -651,7 +674,11 @@ it.each(automaticFaceOutcomes)(
         expect(screen.queryByRole('option', { name: 'Work / wait for shift' })).toBeNull();
         expect(screen.getByText(/All shifts today have ended/)).toBeTruthy();
       }
-      if (outcome === 'outside-other' || outcome === 'outside-ended') {
+      if (outcome === 'no-schedule') {
+        expect(screen.queryByRole('option', { name: 'Work / wait for shift' })).toBeNull();
+        expect(screen.getByText(/Only Other purpose is available/)).toBeTruthy();
+      }
+      if (outcome === 'outside-other' || outcome === 'outside-ended' || outcome === 'no-schedule') {
         expect((button as HTMLButtonElement).disabled).toBe(true);
         fireEvent.change(screen.getByLabelText(/Reason \(required/), {
           target: { value: 'Collect personal belongings' },
