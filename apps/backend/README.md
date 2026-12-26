@@ -1,39 +1,153 @@
 # Backend
 
-NestJS 12, ESM và TypeScript trong pnpm workspace hiện tại. Backend sở hữu dữ liệu và quyết định nghiệp vụ; AI chỉ cung cấp bằng chứng kỹ thuật. Backend có health, tài khoản Admin/Worker, API quản lý cấu hình và ingestion MF05/MF06. Quyền theo từng Site/Zone và workflow nghiệp vụ hoàn chỉnh vẫn là bước sau.
+The Backend uses NestJS 12, ESM and TypeScript in the pnpm workspace. It manages accounts, Site, Contractor and Zone permissions, Workforce operations, attendance, gate access and AI integration. Face recognition and camera AI run in the separate `smartsite-ai` repository.
 
-## Chạy local
+## Local configuration and startup
 
-Chạy từ repository root với Node.js 24.x, pnpm 12.4.2 và Docker Compose như [README gốc](../../README.md). Các lệnh sau dùng được trên PowerShell và Linux; lệnh copy giữ nguyên file cấu hình đã có:
+Run the following commands from the `smartsite` repository root in PowerShell or Linux/macOS. Install Node.js 24.x, pnpm 12.4.2 and Docker Compose if using local PostgreSQL. Check your tools with `node --version`, `pnpm --version` and `docker compose version`.
+
+### Step 1 — Install dependencies and create the configuration file
 
 ```sh
 pnpm install --frozen-lockfile
 node -e "const fs=require('node:fs'); if (!fs.existsSync('apps/backend/.env')) fs.copyFileSync('apps/backend/.env.example','apps/backend/.env')"
+```
+
+The copy command preserves an existing `.env` file. Open `apps/backend/.env` in your editor to configure the service. Values in `.env.example` are intended for local development. Replace placeholders written as `<...>` with your own values before running commands.
+
+### Step 2 — Choose a database
+
+**Local PostgreSQL**
+
+Keep the sample `DATABASE_URL` from `.env.example` and start the database.
+
+```sh
 docker compose -f infra/compose.yaml up -d postgres --wait --wait-timeout 60
+```
+
+A Backend running directly on your computer connects through `localhost:5432`. When switching from Neon to local PostgreSQL, also check `DIRECT_URL` and `DATABASE_URL_UNPOOLED`, because the migration CLI gives these variables priority over `DATABASE_URL`.
+
+**PostgreSQL on Neon**
+
+Obtain a direct PostgreSQL connection string with TLS from a project you are authorized to use, then enter it privately in `apps/backend/.env`. The same direct URL can serve runtime and migration connections.
+
+```dotenv
+DATABASE_URL=postgresql://<db-user>:<url-encoded-password>@<direct-db-host>/<database>?sslmode=require
+```
+
+If runtime uses a pooled URL, also provide a direct URL in `DIRECT_URL` or `DATABASE_URL_UNPOOLED`. Migration URL priority is `DIRECT_URL`, `DATABASE_URL_UNPOOLED`, then `DATABASE_URL`. Check that these URLs point to the intended database. For Neon, the CLI rejects migrations through a pooled endpoint without a direct URL.
+
+### Step 3 — Check the Backend configuration
+
+| Variable                     | Configuration                                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                       | `3000` for this local setup.                                                                                              |
+| `DATABASE_URL`               | The PostgreSQL connection selected in step 2.                                                                             |
+| `CORS_ORIGINS`               | `http://localhost:5173`. Add the corresponding origin if opening Web through `127.0.0.1`, separating entries with commas. |
+| `AUTH_JWT_SECRET`            | The JWT signing secret. Use a separate secret of at least 32 characters without whitespace for deployed environments.     |
+| `SMARTSITE_AI_SERVICE_TOKEN` | A private token shared between the Backend and AI service.                                                                |
+| `SMARTSITE_AI_IDENTITY_URL`  | `http://127.0.0.1:8000` when Backend and AI both run directly on the same computer.                                       |
+| `LOG_FORMAT`                 | `pretty` for development, or `json` for production and Docker images.                                                     |
+| `STORAGE_PROVIDER`           | `LOCAL` for local file storage, or `R2` after configuring private object storage.                                         |
+| `STORAGE_LOCAL_ROOT`         | An absolute writable directory. Keep the same directory across runs to retain access to uploaded files.                   |
+
+Development loads `apps/backend/.env`. Variables already set in the terminal take priority over this file. Restart the Backend after changing `.env`. Production receives configuration through runtime environment variables or a secret manager and skips the local `.env` file.
+
+`RESEND_API_KEY` and `RESEND_FROM_EMAIL` configure email delivery. `OPENAI_API_KEY` supports on-demand document analysis. With `STORAGE_PROVIDER=R2`, configure all four variables `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. Supply real values privately in the relevant environment when using these features.
+
+### Step 4 — Run migrations and create the first Admin
+
+```sh
 pnpm --filter @smartsite/backend db:migrate:run
+```
+
+Migrations update the database selected by the CLI configuration in step 2. For a new database, create the first Admin with the following command and enter the requested details in the terminal. Password input is hidden.
+
+```sh
+pnpm --filter @smartsite/backend auth:bootstrap-admin
+```
+
+Bootstrap is available when no active global Admin exists. For an existing database, use an account provided by the team. Accounts, Sites, Workers and schedules must be provisioned separately after creating or migrating a database.
+
+### Step 5 — Start the Backend and check connectivity
+
+```sh
 pnpm dev:api
 ```
 
-API: `http://localhost:3000/api/v1`; Swagger chỉ trong development tại `http://localhost:3000/api/docs`. `pnpm dev` chạy cả Web và Backend. Dùng `pnpm --filter @smartsite/backend build` rồi `pnpm --filter @smartsite/backend start` để chạy bản đã build.
+Keep this terminal running and open the following addresses in your browser.
+
+| Address                                     | Expected result                                                                                                       |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `http://localhost:3000/api/v1/health/live`  | The API process responds with `status` set to `ok`.                                                                   |
+| `http://localhost:3000/api/v1/health/ready` | The database connection is ready. When production MF06 is enabled, the endpoint also checks its release requirements. |
+| `http://localhost:3000/api/docs`            | Swagger API documentation in development.                                                                             |
+
+Open another terminal to start Web using the [Web README](../web/README.md). Once configuration is complete, `pnpm dev` can run Backend and Web together.
+
+### Step 6 — Connect the face recognition service when needed
+
+Place the `smartsite-ai` repository next to `smartsite`. From the AI repository directory, install and run the identity profile following the [SmartSite AI instructions](https://github.com/smartsite-sep490/smartsite-ai#requirements).
+
+```sh
+uv python install 3.12.13
+uv sync --frozen --extra identity
+uv run --frozen --extra identity smartsite-ai
+```
+
+Before startup, configure the AI service using its own `.env.example`, including an approved model, model directory, service token and template encryption key. Building InsightFace for the `identity` profile on Windows requires Microsoft C++ Build Tools. The commands above start the identity service. Camera PPE/Zone processing has separate worker and configuration instructions in the AI repository.
+
+| Backend setting               | Corresponding AI configuration                                                                                                                    |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SMARTSITE_AI_IDENTITY_URL`   | The AI API HTTP(S) address reachable from the Backend process.                                                                                    |
+| `SMARTSITE_AI_SERVICE_TOKEN`  | The same value as `SMARTSITE_AI_IDENTITY_SERVICE_TOKEN` for face verification and `SMARTSITE_AI_BACKEND_SERVICE_TOKEN` when AI calls the Backend. |
+| `AI_CONFIGURATION_CAMERA_IDS` | Camera UUIDs permitted to read configuration during camera integration. An empty list denies these reads.                                         |
+
+Keep `SMARTSITE_AI_IDENTITY_TEMPLATE_ENCRYPTION_KEY` in private AI configuration and retain it to read existing encrypted templates. Backend API readiness and face verification availability are checked separately. Face operations can report the AI service as unavailable when the model is missing, the token is incorrect or the service is stopped.
+
+### Running with Docker Compose
+
+After preparing configuration, start Web, Backend and PostgreSQL from the repository root.
+
+```sh
+docker compose -f infra/compose.yaml up -d --build
+docker compose -f infra/compose.yaml ps
+```
+
+Compose runs the `migrate` service before starting Backend. Web is available at `http://localhost:5173` and Backend at `http://localhost:3000`. The Backend build checks the reviewed release manifest. Follow the [release instructions](../../infra/releases/README.md) if an inventory or hash check fails.
+
+Compose resolves `${...}` values from the shell environment or a file supplied through `--env-file`, and passes variables declared in each service. Review the [Compose configuration](../../infra/compose.yaml) when adding variables, as `apps/backend/.env` is not automatically passed in full to containers. Inside the Compose network, Backend uses `postgres:5432` for local PostgreSQL and `ai:8000` for AI. To include AI, prepare its model and keys following the AI repository instructions, then run `docker compose -f infra/compose.yaml --profile ai up -d --build`.
+
+### Protecting configuration and troubleshooting
+
+Keep database URLs, JWT secrets, service tokens, OpenAI keys, R2 credentials and email keys in Git-ignored `.env` files or a secret manager. `VITE_*` variables are bundled into the browser application, so they should contain public configuration such as the API address. Share only variable names and sanitized error codes when reporting configuration problems.
+
+| Symptom                                                      | What to check                                                                                                    |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| Configuration error during Backend startup                   | Compare variable names and formats with `.env.example`, check variables already set in the terminal and restart. |
+| Database unavailable or migration connection failure         | Check the host, port, TLS and database user permissions. For a local setup, check the PostgreSQL container.      |
+| Migrations still use the old database after changing the URL | Check `DIRECT_URL`, `DATABASE_URL_UNPOOLED` and terminal variables that take priority over `.env`.               |
+| Missing table or column                                      | Run migrations against the database and schema used by the application.                                          |
+| Web reports a CORS or login origin error                     | Add the exact Web origin to `CORS_ORIGINS` and restart Backend.                                                  |
+| Face verification reports AI unavailable                     | Check the AI process, model, matching tokens and the URL reachable from Backend.                                 |
+
+Build with `pnpm --filter @smartsite/backend build`, then run the compiled application with `pnpm --filter @smartsite/backend start`.
 
 ## Worker document validation
 
-The Backend validates protected images and PDFs before storage. Put Poppler's `pdfinfo` and
-`pdftoppm` on PATH for local PDF uploads. The Backend container includes them. Representatives
-can explicitly request AI analysis for draft certificates. See
-[Worker documents](../../contracts/worker-documents.md) for permissions and testing.
+The Backend validates protected images and PDFs before storage. Put Poppler's `pdfinfo` and `pdftoppm` on PATH for local PDF uploads. The Backend container includes them. Representatives can explicitly request AI analysis for draft certificates. See [Worker documents](../../contracts/worker-documents.md) for permissions and testing.
 
-## Ranh giới module
+## Module boundaries
 
-Workforce được chia thành các module nghiệp vụ `directory`, `teams`, `scheduling`, `attendance`, `identity`, `access` và `notifications`; `workforce.module.ts` chỉ ghép các module và giữ các export đang được Safety sử dụng. Controller/service/DTO được đặt cạnh nhau theo luồng. Xem [bản đồ Workforce](src/modules/workforce/README.md) để tìm điểm bắt đầu của MF03/MF07, Face/QR và quan hệ giữa các module.
+Workforce is organized into `directory`, `teams`, `scheduling`, `attendance`, `identity`, `access` and `notifications`. The `workforce.module.ts` file composes these modules and retains exports used by Safety. Controllers, services and DTOs are grouped by workflow. See the [Workforce source](src/modules/workforce) for MF03/MF07, Face/QR and module relationships.
 
 ```text
 AppModule
-  ├── ConfigModule       → cấu hình Zod đã kiểm tra
-  ├── LoggerModule       → log Pino đã làm sạch
+  ├── ConfigModule       → validated Zod configuration
+  ├── LoggerModule       → sanitized Pino logging
   ├── HealthModule       → DatabaseModule
-  ├── AuthModule         → phiên người dùng và token dịch vụ AI
-  ├── UsersModule        → tài khoản Admin/Worker
+  ├── AuthModule         → user sessions and AI service tokens
+  ├── UsersModule        → Admin/Worker accounts
   ├── SitesModule        → DatabaseModule, AuthModule
   ├── CamerasModule      → DatabaseModule, SitesModule, ZonesModule, AuthModule
   └── AiIntegrationModule
@@ -43,50 +157,38 @@ AppModule
         └── SafetyModule → ZonesModule
 ```
 
-| Vị trí                              | Trách nhiệm                                                                               |
-| ----------------------------------- | ----------------------------------------------------------------------------------------- |
-| `app.module.ts`, `configure-app.ts` | Ghép module; bootstrap HTTP dùng chung cho runtime và test.                               |
-| `config/`                           | Schema môi trường và kiểu suy ra; cấu hình CLI độc lập với HTTP.                          |
-| `database/`                         | TypeORM Data Mapper, entities, migration, kết nối và readiness.                           |
-| `common/http/`, `observability/`    | Request ID, lỗi công khai, giới hạn request và log an toàn.                               |
-| `modules/health`                    | Liveness và readiness qua DatabaseModule.                                                 |
-| `modules/auth`                      | Đăng nhập người dùng, phiên, guard Admin và token dịch vụ AI.                             |
-| `modules/users`                     | Cấp, xem, khóa/mở tài khoản và đặt lại mật khẩu.                                          |
-| `modules/sites`                     | Tạo/đọc/đổi tên Site qua API Admin.                                                       |
-| `modules/cameras`                   | Quản lý Camera/Region, phiên bản cấu hình và tạo snapshot theo contract AI.               |
-| `modules/zones`                     | Quản lý Zone, khóa chính sách sau khi gắn Region, resolve context và kiểm tra quyền Zone. |
-| `modules/safety/alerts`             | Đánh giá ứng viên và nhóm cảnh báo; dùng dịch vụ được ZonesModule export.                 |
-| `integrations/ai`                   | Ingest observation và cấp snapshot theo danh sách camera cho AI.                          |
+| Location                            | Responsibility                                                                       |
+| ----------------------------------- | ------------------------------------------------------------------------------------ |
+| `app.module.ts`, `configure-app.ts` | Module composition and shared HTTP bootstrap for runtime and tests.                  |
+| `config/`                           | Environment schemas and inferred types, with CLI configuration independent of HTTP.  |
+| `database/`                         | TypeORM Data Mapper, entities, migrations, connections and readiness.                |
+| `common/http/`, `observability/`    | Request IDs, public errors, request limits and safe logging.                         |
+| `modules/health`                    | Liveness and readiness through DatabaseModule.                                       |
+| `modules/auth`                      | Login, sessions, Admin guards and AI service tokens.                                 |
+| `modules/users`                     | Account creation, listing, details, enable/disable and password reset.               |
+| `modules/sites`                     | Site creation, reads and renaming through Admin APIs.                                |
+| `modules/cameras`                   | Camera/Region management, configuration revisions and AI configuration snapshots.    |
+| `modules/zones`                     | Zones, policy locking after Region linking, context resolution and Zone permissions. |
+| `modules/safety/alerts`             | Candidate evaluation and alert grouping using exported Zone providers.               |
+| `integrations/ai`                   | Observation ingestion and camera-allowlisted configuration snapshots.                |
 
-Controller chỉ xử lý HTTP. Module gọi provider được export của module khác, không đọc persistence nội bộ. Chỉ thêm module khi có hành vi thật; không thêm repository tổng quát, base service hay folder chờ tính năng. Quy tắc chi tiết ở [AGENTS.md](AGENTS.md).
+Controllers handle HTTP concerns. Modules communicate through exported providers and respect each other's persistence boundaries. Add modules for implemented business behavior. See [AGENTS.md](AGENTS.md) for engineering rules.
 
-## Review danh tính trong một quan sát
+## Identity review within an observation
 
-`SafetyModule` đăng ký API review thủ công tại
-`GET /api/v1/sites/:siteId/safety-alerts/:alertId/detections/:eventId/identity-subjects`,
-picker `/workers`, và history/command `/:personObservationIndex/decisions`.
-Mọi route yêu cầu tài khoản active đã đổi mật khẩu tạm và vai trò Safety Officer đúng Site;
-Admin đơn thuần không có quyền review danh tính.
+`SafetyModule` registers manual review at `GET /api/v1/sites/:siteId/safety-alerts/:alertId/detections/:eventId/identity-subjects`, the `/workers` picker and the `/:personObservationIndex/decisions` history/command routes. These routes require an active account that has changed its temporary password and has the Safety Officer role for the exact Site. A global Admin role alone does not grant identity review.
 
-Reader dùng `WorkforceConfigurationService` được export hiện có, đọc Worker theo UUID + Site.
-RESOLVE khóa Worker trong chính transaction lưu quyết định; picker phân trang chỉ trả
-`id`, `siteId`, `externalId`, `displayName`, `isActive`. Không tạo danh bạ thứ hai hoặc gọi face model.
-Review chỉ thuộc một PERSON trong một event; correction/CLEAR giữ audit và không cấp quyền
-Zone, sửa quyết định vào vùng gốc, hay truyền danh tính sang Track/event/camera khác.
+The reader uses the exported `WorkforceConfigurationService` and loads Workers by UUID and Site. RESOLVE locks the Worker in the transaction storing the decision. The paginated picker returns `id`, `siteId`, `externalId`, `displayName` and `isActive`. Review applies to one PERSON in one event. Corrections and CLEAR retain the audit trail. Zone permissions and the original entry decision stay governed by their respective workflows, and reviewed identity stays scoped to that observation.
 
-Trước khi triển khai source này, chạy migration theo quy trình triển khai đã duyệt và xác nhận
-hai bảng observation identity tồn tại; ứng dụng không tự migrate lúc startup.
-Không revert migration chứa audit nếu chưa có backup và kế hoạch khôi phục được duyệt.
-Triển khai với dữ liệu thật còn cần chốt retention/access policy; kiểm chứng local sử dụng
-dữ liệu synthetic và database riêng, không tự apply migration lên Neon.
+Before deployment, run the reviewed migrations and confirm that both observation identity tables exist. Startup leaves migration execution to the deployment process. Audit-bearing rollbacks require backups and a reviewed recovery plan. Real-data deployment also requires retention and access policies. Local verification uses synthetic data and a separate database.
 
-## Cấu hình môi trường
+## Environment configuration
 
-Zod kiểm tra cấu hình trước khi khởi động; `BackendEnvironment` được suy ra từ schema. Service dùng `ConfigService<BackendEnvironment, true>`, không tự đọc `process.env` hay đặt fallback chưa kiểm tra. Khi thêm biến, cập nhật schema, `.env.example`, tài liệu và regression test cùng nhau.
+Zod validates configuration before startup. `BackendEnvironment` is inferred from the schema, and services use `ConfigService<BackendEnvironment, true>`. Add environment fields to the schema, examples, documentation and regression tests together.
 
-Runtime development đọc `apps/backend/.env`; biến đã có trong process có ưu tiên cao hơn. Runtime production và test bỏ qua file này. Phải đặt `NODE_ENV` **trước khi import ứng dụng**; không dùng giá trị trong `.env` để chuyển sang production/test. Test runner tự đặt `NODE_ENV=test` trước import và loại cấu hình runtime thừa hưởng.
+Development loads `apps/backend/.env`, with process variables taking priority. Production and test skip this file. Set `NODE_ENV` **before importing the application** when selecting production or test. The test runner sets `NODE_ENV=test` before imports and removes inherited runtime configuration.
 
-Ví dụ chạy production sau build (các biến bắt buộc phải được cấp qua môi trường hoặc secret manager):
+For production after building, supply required settings through environment variables or a secret manager.
 
 ```powershell
 # PowerShell
@@ -99,36 +201,36 @@ pnpm --filter @smartsite/backend start
 NODE_ENV=production pnpm --filter @smartsite/backend start
 ```
 
-| Biến                                              | Mặc định local / ý nghĩa                                                                                                                                          |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`                                        | `development`; nhận `development`, `test`, `production`.                                                                                                          |
-| `PORT`                                            | `3000`.                                                                                                                                                           |
-| `DATABASE_URL`                                    | PostgreSQL local của Compose; production bắt buộc cấp rõ ràng.                                                                                                    |
-| `DATABASE_TIMEOUT_MS`                             | `2000`; timeout kết nối/readiness.                                                                                                                                |
-| `CORS_ORIGINS`                                    | `http://localhost:5173`; danh sách origin HTTP(S) chính xác, phân cách dấu phẩy. Production bắt buộc cấp; chuỗi rỗng tắt quyền đọc từ browser khác origin.        |
-| `AUTH_JWT_SECRET`                                 | Secret ký JWT HS256; production bắt buộc giá trị riêng dài ít nhất 32 ký tự, không whitespace và không dùng secret local.                                         |
-| `SMARTSITE_AI_SERVICE_TOKEN`                      | Token giả local trong `.env.example`; production bắt buộc secret riêng dài ít nhất 32 ký tự, không whitespace và không dùng token mặc định.                       |
-| `AI_CONFIGURATION_CAMERA_IDS`                     | Danh sách UUID camera mà AI được tải cấu hình; mặc định rỗng và từ chối mọi camera.                                                                               |
-| `EVIDENCE_LOCAL_ROOT`                             | Thư mục tuyệt đối tùy chọn cho JPEG evidence local khi development/demo; phải là thư mục thật, không phải symlink/junction. Production dùng object storage riêng. |
-| `LOG_LEVEL`                                       | `info`; nhận `fatal`, `error`, `warn`, `info`, `debug`, `trace`, `silent`.                                                                                        |
-| `LOG_FORMAT`                                      | `pretty` chỉ hợp lệ ở development; test/production dùng `json`. Image runtime không chứa `pino-pretty`.                                                           |
-| `HTTP_RATE_LIMIT_TTL_MS`, `HTTP_RATE_LIMIT_LIMIT` | `60000`, `120`: cửa sổ và quota HTTP thông thường.                                                                                                                |
-| `AI_RATE_LIMIT_TTL_MS`, `AI_RATE_LIMIT_LIMIT`     | `60000`, `600`: quota riêng cho AI ingestion.                                                                                                                     |
-| `ALERT_COOLDOWN_SECONDS`                          | `60`; cooldown nhóm cảnh báo hiện có.                                                                                                                             |
-| `MAX_PAST_EVENT_AGE_SECONDS`                      | `300`; giới hạn tuổi event.                                                                                                                                       |
-| `MAX_FUTURE_CLOCK_SKEW_SECONDS`                   | `30`; sai lệch thời gian tương lai cho phép.                                                                                                                      |
+| Variable                                          | Local default or meaning                                                                                                                                                          |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`                                        | Defaults to `development`. Accepts `development`, `test` and `production`.                                                                                                        |
+| `PORT`                                            | `3000`.                                                                                                                                                                           |
+| `DATABASE_URL`                                    | Local Compose PostgreSQL connection. Must be supplied explicitly in production.                                                                                                   |
+| `DATABASE_TIMEOUT_MS`                             | `2000` for connection/readiness timeout.                                                                                                                                          |
+| `CORS_ORIGINS`                                    | Defaults to `http://localhost:5173`. Comma-separated exact HTTP(S) origins. Required in production. An empty value disables cross-origin browser reads.                           |
+| `AUTH_JWT_SECRET`                                 | HS256 signing secret. Production requires a separate value with at least 32 characters and no whitespace.                                                                         |
+| `SMARTSITE_AI_SERVICE_TOKEN`                      | Development sample in `.env.example`. Production requires a separate secret with at least 32 characters and no whitespace.                                                        |
+| `AI_CONFIGURATION_CAMERA_IDS`                     | UUIDs of cameras whose configuration AI may read. Defaults to an empty deny-all list.                                                                                             |
+| `EVIDENCE_LOCAL_ROOT`                             | Optional absolute local JPEG evidence directory for development/demo. Must be a real directory without symlinks or junctions. Production object storage is configured separately. |
+| `LOG_LEVEL`                                       | Defaults to `info`. Accepts `fatal`, `error`, `warn`, `info`, `debug`, `trace` and `silent`.                                                                                      |
+| `LOG_FORMAT`                                      | `pretty` is available in development. Test and production use `json`. Runtime images omit `pino-pretty`.                                                                          |
+| `HTTP_RATE_LIMIT_TTL_MS`, `HTTP_RATE_LIMIT_LIMIT` | `60000` and `120` for the general HTTP window and quota.                                                                                                                          |
+| `AI_RATE_LIMIT_TTL_MS`, `AI_RATE_LIMIT_LIMIT`     | `60000` and `600` for the separate AI ingestion quota.                                                                                                                            |
+| `ALERT_COOLDOWN_SECONDS`                          | `60` for alert grouping cooldown.                                                                                                                                                 |
+| `MAX_PAST_EVENT_AGE_SECONDS`                      | `300` for event age limits.                                                                                                                                                       |
+| `MAX_FUTURE_CLOCK_SKEW_SECONDS`                   | `30` for permitted future clock skew.                                                                                                                                             |
 
-TTL/quota rate limit phải là chuỗi số nguyên dương an toàn; TTL tối đa `2147483647` ms để không tràn bộ đếm thời gian của Node. `DIRECT_URL` và `DATABASE_URL_UNPOOLED` chỉ chọn kết nối migration; `TEST_DATABASE_URL` chỉ dành cho integration test. Không dùng URL test làm fallback runtime. Không commit `.env`, `.env.test`, connection string thật hay service token.
+Rate limit TTL and quota values must be safe positive integer strings. The maximum TTL is `2147483647` ms to avoid Node timer overflow. `DIRECT_URL` and `DATABASE_URL_UNPOOLED` select migration connections. `TEST_DATABASE_URL` is reserved for integration tests. Keep real connection strings, tokens, `.env` and `.env.test` outside Git.
 
-Tạo service token production từ ít nhất 32 byte ngẫu nhiên, ví dụ `openssl rand -base64 32`, rồi cấp qua secret manager; không ghi kết quả vào Git.
+Generate production service tokens from at least 32 random bytes, for example using `openssl rand -base64 32`, and supply the result through a secret manager.
 
-## HTTP, lỗi và log
+## HTTP, errors and logging
 
-- Giữ prefix `/api/v1`; Swagger UI/schema chỉ mở trong development. JSON và urlencoded có giới hạn 1 MB.
-- Global `ValidationPipe` whitelist DTO và từ chối field lạ; không bật chuyển kiểu ngầm. Field cần chuyển kiểu phải khai báo rõ. Body AI vẫn là `unknown`, giữ nguyên đến Ajv/canonical contract validation và hashing; không dùng DTO transformation để thay raw payload.
-- Helmet bật security headers. CORS chỉ cho origin được cấu hình, cho phép credentials và gửi/đọc `X-Request-Id`; không dùng wildcard origin. Không bật `trust proxy`; cần cấu hình proxy được tin cậy trước khi triển khai sau ingress.
-- Response header, error body và log dùng cùng `X-Request-Id`. Chấp nhận đúng một header khớp `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (1–64 ký tự); header thiếu, không hợp lệ hoặc lặp lại được thay bằng UUID do server tạo.
-- Lỗi công khai có envelope dưới đây. `message` luôn là chuỗi; lỗi validation đặt chi tiết ổn định trong `issues` với JSON Pointer `path`. Chỉ `PublicHttpException` có kiểu mới được đưa message/code/chi tiết ra client; các `HttpException` khác dùng thông báo an toàn theo status. `timestamp` là UTC RFC 3339, `path` không chứa query string. Chỉ AI `issues` và readiness `status`, `service`, `database` được giữ lại; không trả lỗi SQL/driver, stack hay credentials.
+- API routes use `/api/v1`. Swagger UI and schema are available in development. JSON and URL-encoded requests have a 1 MB limit.
+- The global `ValidationPipe` whitelists DTO fields and rejects unknown fields. Type conversion must be explicit. Raw AI payloads stay intact until Ajv/canonical contract validation and hashing.
+- Helmet provides security headers. CORS accepts configured origins, enables credentials and allows `X-Request-Id` access. Trusted proxy settings require explicit configuration before deployment behind an ingress.
+- Response headers, error bodies and logs share one `X-Request-Id`. One header matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` is accepted. Missing, invalid or repeated headers receive a server-generated UUID.
+- Public errors use the envelope below. `message` is a string. Validation details use stable `issues` entries with JSON Pointer paths. Typed `PublicHttpException` controls exposed messages, codes and details. Other HTTP exceptions receive safe status-based messages. Timestamps use UTC RFC 3339 and paths omit query strings. Only allowed AI issues and readiness metadata are retained.
 
 ```json
 {
@@ -142,59 +244,64 @@ Tạo service token production từ ít nhất 32 byte ngẫu nhiên, ví dụ `
 }
 ```
 
-Pino ghi log có request ID và ngữ cảnh vận hành đã làm sạch đệ quy; không ghi request body, raw evidence, query string, Authorization/cookie, token hoặc database URL dù nằm trong object/array lồng nhau. Thông báo lỗi và cause cũng được làm sạch. `pino-pretty` chỉ phục vụ development ngoài container.
+Pino records request IDs and recursively sanitized operational context. Sanitization covers nested objects, arrays, error messages and causes, excluding request bodies, raw evidence, query strings, authorization headers, cookies, tokens and database URLs. `pino-pretty` supports development outside the container.
 
-Rate limit dùng bộ nhớ **của từng instance**, không chia sẻ giữa replica. Health live/ready được miễn; AI dùng quota riêng, không bị áp đồng thời quota HTTP mặc định. Khi vượt quota trả `429` và `Retry-After`. Các mức 120/600 mỗi phút là cấu hình khởi điểm, không phải throughput đã benchmark; cần điều chỉnh theo số camera, retry/backpressure, ingress và số replica thực tế.
+Rate limit state is held **per instance**. Health endpoints are exempt and AI uses its separate quota. Exceeding a quota returns `429` with `Retry-After`. The 120/600 per-minute settings are initial configuration values. Tune them using camera counts, retries, backpressure, ingress behavior and replica counts.
 
-`GET /api/v1/health/live` chỉ kiểm tra tiến trình. `GET /api/v1/health/ready` chạy `SELECT 1` có timeout, trả `503` khi database không sẵn sàng. `POST /api/v1/integrations/ai/events` yêu cầu Bearer token dịch vụ, bảo toàn raw event, kiểm tra idempotency và tạo/nhóm cảnh báo kỹ thuật khi đủ ngữ cảnh. Pool đóng khi shutdown. Health không chứng minh model, quyền người dùng hay camera đã sẵn sàng; xem [health contract](../../contracts/health-v1.md).
+`GET /api/v1/health/live` checks process availability. `GET /api/v1/health/ready` runs a timed `SELECT 1` and returns `503` for an unavailable database. `POST /api/v1/integrations/ai/events` requires a service Bearer token, preserves raw events, checks idempotency and creates or groups technical alerts when enough context exists. Connections close on shutdown. Model, user permission and camera readiness need their own checks. See the [health contract](../../contracts/health-v1.md).
 
-Safety Alert detail chỉ trả metadata evidence đã tuyển chọn. Admin global hoặc Safety Officer đúng Site có thể tải JPEG qua `GET /api/v1/sites/:siteId/safety-alerts/:alertId/detections/:eventId/evidence/:evidenceIndex`. Route kiểm tra Site, alert-event mapping, URI, root/file containment, loại và kích thước file; response dùng `private, no-store` và không trả raw URI hay filesystem path. Adapter local bị tắt khi không cấu hình `EVIDENCE_LOCAL_ROOT`; xem [runbook MF05/MF06](../../docs/operations/mf05-mf06-local-demo.md).
+Safety Alert details return selected evidence metadata. The global Admin or the Site's Safety Officer can retrieve JPEG evidence through `GET /api/v1/sites/:siteId/safety-alerts/:alertId/detections/:eventId/evidence/:evidenceIndex`. The route checks Site scope, alert-event mapping, URI, directory/file containment, file type and size. Responses use `private, no-store` and keep raw URIs and filesystem paths private. Local evidence access requires `EVIDENCE_LOCAL_ROOT`. See the [MF05/MF06 runbook](../../docs/operations/mf05-mf06-local-demo.md).
 
-## Database và migration
+## Database and migrations
 
-TypeORM Data Mapper (`@nestjs/typeorm`, `typeorm`, `pg`) quản lý Site, Camera, Zone, observation region, raw AI event, Safety Alert và detection mapping. `synchronize: false` và `migrationsRun: false` ở mọi môi trường; không chạy migration trong lúc server boot. Thay đổi schema cần migration được review và integration test với PostgreSQL thật.
+TypeORM Data Mapper (`@nestjs/typeorm`, `typeorm`, `pg`) manages Sites, Cameras, Zones, observation Regions, raw AI events, Safety Alerts and detection mappings. `synchronize: false` and `migrationsRun: false` apply in every environment. Schema changes require reviewed migrations and real PostgreSQL integration tests.
 
-Contractor là thực thể toàn cục, có thể tham gia nhiều Site qua `contractor_site_participation` theo khoảng thời gian hiệu lực. API MF07 dưới `/sites/:siteId/contractors` tạo Contractor mới hoặc liên kết Contractor cùng `code` và `name` vào Site trong một transaction; mã đã tồn tại với tên khác hoặc Contractor inactive bị từ chối. Representative cần role đúng Site và `contractor_representative_assignment` của Site đó để thao tác lịch; thao tác gán này đồng thời tạo `contractor_representative_grant` cho các luồng workforce/face-gate trên main. Participation hết hiệu lực không cấp quyền MF07 mới. Worker Schedule chỉ do Representative được gán phân công; Site Manager tạo/giao ca cho Contractor, Admin không phân ca Worker.
+A Contractor is global and may participate in several Sites through time-bounded `contractor_site_participation` records. MF07 APIs under `/sites/:siteId/contractors` create a Contractor or link an existing Contractor with the same code and name to a Site in one transaction. Conflicting names and inactive Contractors are rejected. Scheduling requires the Representative's Site role and `contractor_representative_assignment`. This assignment also creates the `contractor_representative_grant` used by Workforce and Face gate workflows. Expired participation prevents new MF07 authorization. An assigned Representative assigns Worker Schedules. The Site Manager creates and allocates shifts to Contractors.
 
-Khi nâng cấp database đã chạy migration MF07 cũ trước `IdentityAccessScope`, migration chuyển `contractor.site_id` sang participation và backfill grant mà không đổi ID Contractor/Worker. Các `code` Contractor trùng giữa nhiều Site sẽ chặn migration vì `code` giờ duy nhất toàn cục; cần đối chiếu và xử lý dữ liệu sau khi sao lưu, không tự đổi mã. Chạy migration trên bản sao trước khi áp dụng cho database thật; không rollback migration này khi MF07 cũ vẫn sở hữu dữ liệu.
+For databases with older MF07 migrations preceding `IdentityAccessScope`, the migration moves `contractor.site_id` to participation records and backfills grants while retaining Contractor and Worker IDs. Duplicate Contractor codes across Sites block migration because codes become globally unique. Back up and reconcile existing records before migration, and rehearse on a database copy. Preserve legacy ownership when planning a rollback.
 
-Admin quản lý Site/Camera/Region; Site Manager được gán cho Site quản lý Contractor, tài khoản đại diện và cấu hình Zone. Tài khoản mới dùng được mật khẩu ngay. Mỗi Site chỉ có tối đa một assignment SITE_MANAGER, kể cả tài khoản disabled; migration SingleSiteManager1791936000000 chặn dữ liệu cũ trùng quản lý để nhóm xác định người phụ trách. POST /sites/:siteId/contractors/:contractorId/representative-accounts tạo tài khoản và liên kết nhà thầu atomically, chỉ chấp nhận username/displayName/temporaryPassword. GET /sites/:siteId/representative-accounts chỉ trả đại diện của Site. Admin vẫn có thể đọc Zone, nhưng không tạo hoặc sửa Zone. Camera có `configurationVersion`; mỗi thao tác sửa Region hoặc trạng thái Camera phải gửi revision hiện tại và được thực hiện trong transaction. Sau khi Zone đã gắn Region, `type`, `restrictionPolicy` và `requiredPpe` bị khóa vĩnh viễn; tên vẫn sửa được. Snapshot chỉ gồm các Region active và được kiểm tra bằng contract Backend–AI trước khi trả. `siteId` trong service chỉ giới hạn dữ liệu, không tự chứng minh quyền người dùng.
+Admin manages Sites, Cameras and Regions. The assigned Site Manager manages Contractors, Representative accounts and Zone configuration. New account passwords are immediately usable. A Site permits at most one SITE_MANAGER assignment, including disabled accounts. `SingleSiteManager1791936000000` blocks legacy duplicates for the team to resolve. `POST /sites/:siteId/contractors/:contractorId/representative-accounts` creates and links the account atomically, accepting username, display name and temporary password. `GET /sites/:siteId/representative-accounts` returns that Site's Representatives.
 
-### Tài khoản và API cấu hình
+Admin can read Zones. Zone creation and updates belong to the assigned Site Manager. Camera Region or status updates require the current `configurationVersion` and execute in a transaction. Once a Zone has a linked Region, its `type`, `restrictionPolicy` and `requiredPpe` are permanently locked. Names remain editable. Snapshots contain active Regions and are validated against the Backend–AI contract. Services must check authorization in addition to filtering by Site ID.
 
-Chạy migration trước, sau đó tạo Admin đầu tiên bằng terminal tương tác:
+### Accounts and configuration APIs
+
+Run migrations, then create the initial Admin interactively.
 
 ```sh
 pnpm --filter @smartsite/backend db:migrate:run
 pnpm --filter @smartsite/backend auth:bootstrap-admin
 ```
 
-Mặc định lệnh bootstrap hỏi username, tên và mật khẩu tạm qua terminal; mật khẩu không hiển thị và không truyền trong command line. Nếu muốn chạy nhanh bằng `.env` local, đặt đủ ba biến sau trong `apps/backend/.env` rồi chạy lại lệnh bootstrap:
+By default, bootstrap prompts for username, display name and a temporary password. Password entry is hidden. Alternatively, configure the following privately in `apps/backend/.env` and rerun bootstrap.
 
 ```dotenv
 BOOTSTRAP_ADMIN_USERNAME=admin
 BOOTSTRAP_ADMIN_DISPLAY_NAME=Initial Admin
-BOOTSTRAP_ADMIN_PASSWORD=Admin123!
+BOOTSTRAP_ADMIN_PASSWORD=<your-private-initial-admin-password>
 ```
 
-Khi đủ cả ba biến, lệnh không hỏi tương tác; thiếu biến nào thì chỉ hỏi biến đó. Xóa `BOOTSTRAP_ADMIN_PASSWORD` khỏi `.env` ngay sau khi tạo Admin thành công và không commit `.env`. Chỉ chạy được khi chưa có Admin global đang hoạt động, kể cả sau migration giữ lại legacy Worker inactive. Admin đăng nhập qua `POST /api/v1/auth/login`, đổi mật khẩu tạm qua `POST /api/v1/auth/change-password`, rồi đăng nhập lại để gọi API quản trị. Access token là JWT HS256 15 phút, chỉ mang `sub`, `sid`, `typ`, `iat`, `exp`, `iss`, `aud`; quyền luôn được đọc lại từ PostgreSQL. Refresh session hết hạn tuyệt đối sau 30 ngày và rotate tại `POST /api/v1/auth/refresh`. Logout, đổi/reset mật khẩu, khóa tài khoản hoặc đổi role thu hồi session ngay. Không có endpoint tự đăng ký.
-Mật khẩu mới phải dài 8–128 ký tự, có ít nhất một chữ hoa, một số và một ký tự đặc biệt; chữ thường không bắt buộc. Riêng tài khoản Worker mới do MF01 tạo, mật khẩu ban đầu mặc định là `12345678` khi không truyền `temporaryPassword`; Worker đăng nhập được ngay; đổi mật khẩu là tùy chọn và mật khẩu mới phải đạt chính sách trên. Không reset mật khẩu tài khoản hiện có. Password cũ của account hiện tại vẫn đăng nhập được cho tới khi được đổi hoặc reset.
+Bootstrap prompts for any missing values. Remove `BOOTSTRAP_ADMIN_PASSWORD` from the private file after successful account creation. Bootstrap requires that no active global Admin exists, including after migrations retaining inactive legacy Workers.
 
-Web gửi `clientType=WEB`: access token trả trong JSON, refresh token chỉ ở cookie host-only `HttpOnly`, `SameSite=Strict`, `Path=/api/v1/auth` và `Secure` ở production; login/refresh/logout yêu cầu Origin trong allowlist. Mobile gửi `clientType=MOBILE` và nhận cả hai token trong JSON để ứng dụng lưu refresh token bằng secure storage. Không được trộn cookie và refresh token JSON.
+Admin signs in through `POST /api/v1/auth/login` and can change the temporary password through `POST /api/v1/auth/change-password` before signing in again. Access tokens are 15-minute HS256 JWTs carrying `sub`, `sid`, `typ`, `iat`, `exp`, `iss` and `aud`. Permissions are reread from PostgreSQL. Refresh sessions have a 30-day absolute expiry and rotate through `POST /api/v1/auth/refresh`. Logout, password changes/resets, account disabling and role changes revoke sessions immediately. Accounts are provisioned through authorized account-management workflows.
 
-`GET /api/v1/auth/me` trả account cùng `roleAssignments`. Admin cấp tài khoản qua `POST /api/v1/users`, thay nguyên tử toàn bộ role bằng `PUT /api/v1/users/:id/role-assignments`, xem danh sách/chi tiết, khóa/mở và đặt lại mật khẩu tạm. `ADMIN` có `siteId=null`; các role còn lại, gồm `CONTRACTOR_REPRESENTATIVE` và `WORKER`, bắt buộc có Site tồn tại. Một user có thể có role khác nhau ở nhiều Site; backend không có “active role”.
+New passwords require 8–128 characters, at least one uppercase letter, one number and one special character. Lowercase letters are optional. New MF01 Worker accounts use the default `12345678` when no `temporaryPassword` is supplied. Workers can sign in immediately and may change their password using the policy above. Existing account passwords remain valid until changed or reset.
 
-MF01 lưu bản nháp trong phạm vi Site và nhà thầu. Khi đại diện gửi lệnh tạo hàng loạt, mỗi dòng hợp lệ tạo đồng thời tài khoản `WORKER`, hồ sơ, chứng từ nháp và yêu cầu gửi email. Trùng username hoặc email trả lỗi theo dòng và rollback giao dịch của dòng đó. `GET /api/v1/sites/:siteId/contractor-worker-account-options` liệt kê nhà thầu đang hoạt động mà đại diện được gán tại Site. `PUT /api/v1/sites/:siteId/contractors/:contractorId/workers/:workerId` dùng snapshot để sửa, tạm dừng hoặc khôi phục công nhân. Xem [MF01 Worker onboarding](../../contracts/mf01-worker-onboarding.md).
+Web sends `clientType=WEB` and receives the access token in JSON. Its refresh token uses a host-only `HttpOnly`, `SameSite=Strict` cookie with `Path=/api/v1/auth` and `Secure` in production. Login, refresh and logout require an allowed Origin. Mobile sends `clientType=MOBILE` and receives both tokens in JSON for secure storage. Cookie and JSON refresh credentials must remain separate.
 
-Backend cấp mã công nhân dạng `W000001` bằng PostgreSQL sequence. UI hiển thị mã ở chế độ chỉ đọc. Mã hiện có được giữ lại và sequence có thể có khoảng trống khi transaction rollback.
+`GET /api/v1/auth/me` returns the account and `roleAssignments`. Admin provisions accounts through `POST /api/v1/users`, replaces role assignments atomically through `PUT /api/v1/users/:id/role-assignments`, reads account lists/details, enables/disables accounts and resets passwords. `ADMIN` uses `siteId=null`. Other roles, including `CONTRACTOR_REPRESENTATIVE` and `WORKER`, require an existing Site. One account can have different roles at several Sites. The Backend evaluates the applicable role and scope for each request.
 
-AI đọc `GET /api/v1/integrations/ai/cameras/:cameraId/configuration` bằng service token hiện có. Biến `AI_CONFIGURATION_CAMERA_IDS` chứa danh sách UUID camera phân cách dấu phẩy; để rỗng thì từ chối mọi camera. Camera không được cấp hoặc không tồn tại trả 404, inactive trả 409, active không có Region trả `regions: []`. Endpoint này không đưa Zone policy, Worker hoặc RTSP credentials cho AI. Allowlist chỉ áp dụng cho việc tải cấu hình; ingestion event hiện giữ semantics cũ.
+MF01 saves drafts within Site and Contractor scope. Each valid bulk-creation row creates a `WORKER` account, profile, draft documents and an email request. Duplicate usernames or emails return row-level errors and roll back that row's transaction. `GET /api/v1/sites/:siteId/contractor-worker-account-options` lists active Contractors assigned to the Representative. `PUT /api/v1/sites/:siteId/contractors/:contractorId/workers/:workerId` uses a snapshot to edit, suspend or restore Workers. See [MF01 Worker onboarding](../../contracts/mf01-worker-onboarding.md).
 
-Login giới hạn 5 lần/phút/IP, refresh 10 lần/phút/IP và đổi mật khẩu 5 lần/phút/user; quota hiện lưu trong bộ nhớ mỗi instance. Các module nghiệp vụ kiểm tra đúng cặp `requiredRole + targetSiteId` khi mở quyền; tuyệt đối không ghép role của Site này với scope Site khác. Tạo tài khoản Worker không tự cấp quyền Site/Zone/cổng; các luồng nhận diện và phân quyền kiểm tra điều kiện hiện hành riêng.
+PostgreSQL sequences assign Worker codes such as `W000001`. The UI displays them read-only. Existing codes are retained and transaction rollback can leave sequence gaps.
 
-CLI dùng `src/database/typeorm.data-source.ts` với cấu hình **chỉ cho database**, không yêu cầu CORS, service token hay logging. Development đọc `apps/backend/.env`; test/production không đọc file này. Chọn nhóm URL trong process trước nhóm trong file; trong nhóm đã chọn, thứ tự là `DIRECT_URL > DATABASE_URL_UNPOOLED > DATABASE_URL`. Một `DATABASE_URL` được truyền vào process vì vậy thắng `DIRECT_URL` cũ trong file. URL Neon pooled bị từ chối cho migration; runtime dùng nguyên `DATABASE_URL`.
+AI reads `GET /api/v1/integrations/ai/cameras/:cameraId/configuration` using the service token. `AI_CONFIGURATION_CAMERA_IDS` contains comma-separated Camera UUIDs. An empty value denies all camera configuration reads. Unlisted or missing Cameras return 404, inactive Cameras return 409, and active Cameras without Regions return `regions: []`. The response keeps Worker, Zone policy and RTSP credentials outside this configuration boundary. The allowlist applies to configuration reads.
 
-Các script sau build rồi mới chạy CLI:
+Login is limited to five attempts per minute per IP, refresh to ten per minute per IP, and password changes to five per minute per user. Quotas use per-instance memory. Business modules verify the paired `requiredRole + targetSiteId`. Creating a Worker account is followed by the separate current eligibility checks for Site, Zone and gate access.
+
+The CLI uses `src/database/typeorm.data-source.ts` with database-only configuration. It loads `apps/backend/.env` in development and skips it in test/production. A URL supplied in process environment takes priority over URLs in the file. Within the selected group, priority is `DIRECT_URL > DATABASE_URL_UNPOOLED > DATABASE_URL`. Thus, a process `DATABASE_URL` overrides an old `DIRECT_URL` in the file. Neon migration connections require a direct URL. Runtime uses `DATABASE_URL`.
+
+These scripts build before running the CLI.
 
 ```sh
 pnpm --filter @smartsite/backend db:migrate:show
@@ -203,99 +310,52 @@ pnpm --filter @smartsite/backend db:migrate:revert
 pnpm --filter @smartsite/backend db:migrate:generate src/database/migrations/DescribeChange
 ```
 
-`generate` cần database đã ở migration hiện tại; đọc và review SQL sinh ra trước khi commit. Nếu đã build, gọi CLI trực tiếp để tránh build lại:
+`generate` requires a database at the current migration state. Review generated SQL before committing. After building, run the CLI directly to avoid rebuilding.
 
 ```sh
 pnpm --filter @smartsite/backend typeorm migration:show -d dist/database/typeorm.data-source.js
 pnpm --filter @smartsite/backend typeorm migration:run -d dist/database/typeorm.data-source.js
 ```
 
-Docker Compose chạy service `migrate` trước Backend. Staging/production phải chạy migration có kiểm soát trước khi deploy phiên bản cần schema mới. Kiểm tra đường rollback và tương thích dữ liệu; `revert` chỉ hoàn tác migration gần nhất, không thay backup.
+Docker Compose runs `migrate` before Backend. Staging/production deployments run controlled migrations before deploying code that needs new schema. Review rollback and data compatibility. `revert` rolls back the latest migration, and backups remain necessary.
 
-### Đổi PostgreSQL/Neon database
+### Switching PostgreSQL or Neon databases
 
-Dùng lệnh sau từ thư mục gốc repo, trên cả Git Bash và PowerShell:
+Run the following from the repository root in Git Bash or PowerShell.
 
 ```sh
 pnpm --filter @smartsite/backend db:migrate:run
 ```
 
-Các lệnh CLI migration mặc định chọn đầy đủ profile
-`tracked-v17-identification-ppe-authority` và schema `public`; không cần biến bật
-chế độ riêng. `DATABASE_SCHEMA` trong process có thể chọn schema khác. Nếu chủ
-động đặt `SMARTSITE_DB_MIGRATION_PROFILE`, vẫn phải chỉ rõ `DATABASE_SCHEMA` như
-trước. Chạy lại không áp dụng lại migration đã hoàn tất. Lệnh không tự bật worker,
-seed dữ liệu hoặc kích hoạt authority epoch.
+The migration CLI defaults to the full `tracked-v17-identification-ppe-authority` profile and the `public` schema. `DATABASE_SCHEMA` in the process can select another schema. Explicitly setting `SMARTSITE_DB_MIGRATION_PROFILE` still requires an explicit `DATABASE_SCHEMA`. Already applied migrations are retained. Worker activation, data seeding and authority epoch activation are separate steps.
 
-The explicit `tracked-v18-identification-ppe-mask-authority` profile adds guarded
-Mask storage to that full authority chain. It requires an explicit schema and
-preserves the journal, exact-time and retrospective migrations. The existing
-`tracked-v18-identification-ppe-mask` profile stays storage/management-only; it is
-not an authority substitute. Neither profile selection nor successful migration
-qualifies a new operational release/epoch. See
-[Mask authority profile](../../docs/architecture/mask-authority-profile.md).
+The explicit `tracked-v18-identification-ppe-mask-authority` profile adds guarded Mask storage to the full authority chain. It requires an explicit schema and retains journal, exact-time and retrospective migrations. The `tracked-v18-identification-ppe-mask` profile covers storage and management. Operational release and epoch qualification follow their own process. See the [Mask authority profile](../../docs/architecture/mask-authority-profile.md).
 
-Để dùng một URL, lấy URL PostgreSQL **direct, không pooled**, có TLS khi kết
-nối Neon. Đặt URL mới trong `apps/backend/.env` ở `DATABASE_URL` và trong runtime
-`DATABASE_URL` của Cloud Run. Xóa `DIRECT_URL`/`DATABASE_URL_UNPOOLED` cũ nếu không
-còn dùng; chúng có độ ưu tiên cao hơn trong nhóm URL đã chọn. Không commit URL thật.
-Project/organization Neon không bị cố định trong code; URL phải trỏ đúng database,
-có tài khoản hợp lệ và đủ quyền chạy migration.
+To use one connection URL, obtain a **direct PostgreSQL URL** with TLS for Neon. Update `DATABASE_URL` privately in `apps/backend/.env` and the Cloud Run runtime configuration. Remove obsolete `DIRECT_URL` or `DATABASE_URL_UNPOOLED` settings when no longer needed because they have higher priority within their selected group. The URL selects the Neon project and database and must include a valid account with migration permissions.
 
-Backend chấp nhận tài khoản chủ DB (ví dụ `neondb_owner`) cả local lẫn production;
-không yêu cầu user DB riêng hoặc cờ demo. Owner có quyền sửa/xóa đối tượng DB,
-nên lịch sử audit không được cách ly khỏi người giữ credential này. Kiểm tra
-schema/session, reviewed release, xác thực và quyền Site/Zone vẫn giữ nguyên.
-Các chức năng MF06 dùng lịch sử authority vẫn cần epoch được kích hoạt theo quy
-trình release; phần seed/khởi tạo DB trắng là bước riêng.
+Backend accepts database owner accounts such as `neondb_owner` locally and in production. Owners can modify or remove database objects, so audit history is not isolated from holders of those credentials. Schema/session, reviewed release, authentication and Site/Zone checks still apply. MF06 workflows using authority history require an activated epoch under the release procedure. Initial data seeding is separate.
 
-Sau khi bản sửa đã được review và phát hành, lần đổi DB thông thường là: thay URL
-ở local và Cloud Run, chạy `db:migrate:run`, rồi deploy revision dùng URL mới và
-kiểm tra `/health/ready`. DB mới không tự có tài khoản/dữ liệu của DB cũ; chuyển dữ
-liệu hoặc seed theo quy trình riêng khi cần. Migration chạy từ máy local cập nhật
-chính DB Neon trong URL; Cloud Run trỏ cùng DB không cần chạy lại migration.
+After review and release, a database switch updates the local and Cloud Run URLs, runs `db:migrate:run`, deploys a revision using the new URL and checks `/api/v1/health/ready`. Transfer or seed accounts and data as needed. Local migrations update the Neon database selected by the URL. Cloud Run using the same database shares that migration state.
 
-Migration `ZoneEntryTrackIdRange1790812800001` mở rộng `zone_entry_decision.track_id` từ
-PostgreSQL `integer` sang `bigint`, với CHECK `0..9007199254740991` đúng contract observation
-v1. Chạy migration này trước khi deploy Backend dùng transformer mới. API vẫn trả `trackId`
-kiểu số JSON; thay đổi lưu trữ không xác nhận Worker hay thay chính sách quyền Zone.
-Downgrade về `integer` sẽ bị PostgreSQL từ chối nếu còn Track ID lớn hơn `2147483647`;
-lệnh thất bại nguyên tử, không xóa hoặc cắt giá trị để ép rollback. Khi đã có các ID đó,
-ưu tiên forward fix hoặc quy trình restore đã được duyệt, không coi `revert` luôn khả dụng.
+`ZoneEntryTrackIdRange1790812800001` widens `zone_entry_decision.track_id` from PostgreSQL `integer` to `bigint` with a `0..9007199254740991` constraint matching observation contract v1. Run it before deploying the new transformer. API `trackId` values remain JSON numbers. Downgrading to `integer` fails atomically if IDs exceed `2147483647`. Use a forward fix or reviewed restore procedure when such IDs exist.
 
-Migration `ObservationIdentityReview1790899200000` chỉ cho revert khi cả head và audit
-đều rỗng. Nếu đã có quyết định review, `down` từ chối trước mọi thay đổi schema trong
-cùng một statement; dùng forward fix hoặc backup/restore được duyệt. Không truncate
-audit để ép rollback. Trigger chặn `UPDATE`/`DELETE` quyết định; tài khoản database
-runtime phải không có quyền `TRUNCATE` hoặc DDL. Trigger không bảo vệ trước database
-owner/superuser. Chỉ fixture giả trong database test riêng được dọn bằng `TRUNCATE`.
+`ObservationIdentityReview1790899200000` permits rollback only when both head and audit tables are empty. Existing review decisions cause rollback to fail before schema changes. Use a forward fix or reviewed backup/restore procedure. Triggers block decision updates/deletes, and runtime database accounts must lack TRUNCATE and DDL privileges. Database owners and superusers can bypass this isolation. Synthetic fixtures may be cleared only in the separate test database.
 
-API review danh tính theo từng PERSON observation hiện chưa được đăng ký trong
-`SafetyModule`: phải thống nhất reader/export từ registry Worker trước khi bật.
-Các test HTTP dùng module và reader riêng cho fixture; đây không phải bằng chứng
-endpoint đã hoạt động trên môi trường ứng dụng. Review thủ công chỉ có phạm vi
-`EXACT_OBSERVATION`, không xác minh track trực tiếp, cấp quyền Zone, tính lại quyết
-định vào vùng đã lưu hoặc mở lại alert. Nếu ảnh hết hạn hay Camera đã bị xóa,
-lịch sử/replay/CLEAR vẫn dùng snapshot hợp lệ đã lưu; RESOLVE mới bị chặn khi
-không còn bằng chứng phù hợp. Management response validators dùng browser-safe
-entry `@smartsite/contracts/management` trong Web/API client.
+Observation-level identity review is registered in `SafetyModule` with exact Site Safety Officer authorization. Its scope is `EXACT_OBSERVATION`. Existing permission decisions and alerts retain their original semantics. If an image expires or a Camera is deleted, history, replay and CLEAR can use valid stored snapshots. New RESOLVE decisions require suitable evidence. Web and API client response validators use the browser-safe `@smartsite/contracts/management` entry.
 
-### Neon local
+### Local Neon configuration
 
-Không tự tạo Neon project. Đăng nhập Neon CLI, liên kết đúng project rồi kéo riêng biến PostgreSQL vào file mà Backend development thực sự nạp:
+Obtain connection details from an authorized Neon project and enter them privately in `apps/backend/.env` as described in step 2. Configure a direct URL for migrations and verify the target database before running commands.
 
-```sh
-npx neon@latest link --project-id little-cloud-62052905 --branch production --no-env-pull --no-config -y
-npx neon@latest env pull --project-id little-cloud-62052905 --branch production --service postgres --file apps/backend/.env
-```
+Git ignores `apps/backend/.env`. Backend development loads this file. CI, staging and production use secret-managed configuration. Integration tests use the separate local PostgreSQL test database described below.
 
-`apps/backend/.env` được Git ignore. Không dùng `.env.local` ở repository root vì Backend không tự đọc file đó. Sau khi pull, `DATABASE_URL` là pooled runtime và `DATABASE_URL_UNPOOLED` là direct migration. CI/staging/production cấp biến bằng secret manager. Không dùng database Neon cho integration test.
+## Testing and quality gates
 
-## Kiểm thử và quality gates
+Unit/HTTP tests run through `scripts/run-tests.mjs --prepare`. The runner holds an exclusive lock from compilation preparation until all tests complete. `test` and `test:integration` share this lock. Overlapping runs report the owner PID and stop before modifying build files, preventing mid-run `MODULE_NOT_FOUND` errors. The lock is stored at `apps/backend/node_modules/.smartsite-backend-test.lock` and is removed on normal exit. Remove a stale lock only after confirming its owner has stopped. Keep direct cleanup and compilation outside active runner sessions.
 
-Unit/HTTP tests chạy qua `scripts/run-tests.mjs --prepare`: giữ khóa độc quyền từ trước lúc xóa/compile `.test-build` đến khi test cuối cùng kết thúc. `test` và `test:integration` dùng cùng khóa; lượt chạy chồng sẽ báo PID đang giữ thư mục và dừng trước khi xóa file, tránh lỗi `MODULE_NOT_FOUND` giữa chừng. Khóa nằm trong `apps/backend/node_modules/.smartsite-backend-test.lock`, được tự gỡ khi runner thoát bình thường. Nếu tiến trình bị buộc dừng, chỉ gỡ khóa còn sót sau khi kiểm tra PID đã dừng. Không chạy lệnh xóa hoặc biên dịch trực tiếp vào `.test-build` khi runner đang hoạt động. Runner đặt `NODE_ENV=test` trước import, loại các biến cấu hình runtime được thừa hưởng và không đọc `.env` local. HTTP tests dùng database stub; không kết nối database phát triển.
+The runner sets `NODE_ENV=test` before imports, removes inherited runtime configuration and skips local runtime env files. HTTP tests use database stubs.
 
-Integration chỉ nhận `TEST_DATABASE_URL` từ process hoặc file `apps/backend/.env.test` được tạo rõ ràng. Không fallback sang `DATABASE_URL`, direct URL hay `.env`. Validator chỉ chấp nhận host `localhost`, `127.0.0.1` hoặc `[::1]`, user và database đều là `smartsite_test`, không query/fragment. DataSource kiểm thử độc lập với runtime/CLI. Runner migrate database test **một lần**, rồi chạy tuần tự các test file (`--test-concurrency=1`); các thao tác đồng thời bên trong test race vẫn giữ nguyên.
+Integration tests accept `TEST_DATABASE_URL` from the process or an explicitly created `apps/backend/.env.test`. Validation permits only `localhost`, `127.0.0.1` or `[::1]`, with both user and database named `smartsite_test` and no query or fragment. The test DataSource is independent of runtime/CLI configuration. The runner migrates the test database once, then executes test files sequentially with `--test-concurrency=1`. Individual race tests still exercise concurrent operations.
 
 ```sh
 node -e "const fs=require('node:fs'); if (!fs.existsSync('apps/backend/.env.test')) fs.copyFileSync('apps/backend/.env.test.example','apps/backend/.env.test')"
@@ -304,11 +364,11 @@ pnpm --filter @smartsite/backend test
 pnpm --filter @smartsite/backend test:integration
 ```
 
-Profile `test` dùng PostgreSQL 18, `127.0.0.1:5433`, user/database `smartsite_test`, password giả `smartsite_test_only`. Dữ liệu nằm trên tmpfs riêng và mất khi container dừng; không mount volume `postgres-data` của development. Integration tests có quyền thay đổi/xóa fixture trong database test này.
+The `test` profile uses PostgreSQL 18 at `127.0.0.1:5433`, user/database `smartsite_test` and the fake local-only password `smartsite_test_only`. Its separate tmpfs data is lost when the container stops. Integration tests can modify and delete fixtures in this test database.
 
-CI truyền `TEST_DATABASE_URL=postgresql://smartsite_test:smartsite_test_only@127.0.0.1:5433/smartsite_test`, không truyền runtime URL vào integration. Một bước riêng kiểm tra CLI migration trên PostgreSQL development; Compose build/readiness smoke vẫn kiểm tra đường chạy ứng dụng đầy đủ.
+CI supplies `TEST_DATABASE_URL=postgresql://smartsite_test:smartsite_test_only@127.0.0.1:5433/smartsite_test`. A separate step checks CLI migrations on development PostgreSQL. Compose build/readiness smoke checks cover the complete application startup path.
 
-Chạy các quality gates trước PR và ghi kết quả thực tế:
+Run the quality gates before a PR and record actual results.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -321,49 +381,30 @@ node -e "Promise.all(['http://localhost:3000/api/v1/health/ready','http://localh
 docker compose -f infra/compose.yaml --profile test down
 ```
 
-Nếu không có Docker/database thì báo rõ phần integration/smoke chưa chạy; build thành công không thay cho các bước này. CI cấu hình ở [application-checks.yml](../../.github/workflows/application-checks.yml). Các lệnh trong tài liệu là hướng dẫn kiểm tra, không phải báo cáo đã pass.
+Report integration or smoke checks blocked by unavailable Docker or databases. CI configuration is in [application-checks.yml](../../.github/workflows/application-checks.yml). The commands above are verification instructions. Record successful execution separately.
 
 ## Checklist inspection timing
 
-New Web requests send `inspectionDate` (`YYYY-MM-DD`), `timezone` and
-`reportDueAt` (RFC 3339). Optional `startsAt`/`endsAt` reference an existing work
-window and must be supplied together; they never create worker schedules.
-A date-only assignment requires an overlapping active team/contractor Zone grant
-on that day; a referenced window requires full grant coverage. Late reports remain
-submittable. Recording a report does not authorize work.
+New Web requests send `inspectionDate` (`YYYY-MM-DD`), `timezone` and `reportDueAt` (RFC 3339). Optional `startsAt`/`endsAt` reference an existing work window and must be supplied together. A date-only assignment requires an overlapping active team/Contractor Zone grant on that day. A referenced window requires full grant coverage. Late reports remain submittable. Recording a report does not authorize work.
 
-Legacy requests containing only a work window remain accepted. Migration
-`ChecklistInspectionTiming1795900000000` derives the legacy inspection date in
-Vietnam time, preserves the original window and leaves the reporting deadline
-unset. Rollback refuses to discard new timing data. Checklist states, evidence
-and audit history remain unchanged.
+Legacy requests containing only a work window remain accepted. Migration `ChecklistInspectionTiming1795900000000` derives the legacy inspection date in Vietnam time, preserves the original window and leaves the reporting deadline unset. Rollback refuses to discard new timing data. Checklist states, evidence and audit history retain their existing behavior.
 
-## Dependency và giới hạn hiện tại
+## Dependencies and operational considerations
 
-| Dependency                             | Lý do                                                                         |
-| -------------------------------------- | ----------------------------------------------------------------------------- |
-| `zod`                                  | Kiểm tra biến môi trường và suy ra kiểu, tránh schema/type viết lặp.          |
-| `class-validator`, `class-transformer` | Kiểm tra DTO tại HTTP boundary; conversion phải khai báo rõ.                  |
-| `helmet`                               | Security headers dùng middleware chuẩn.                                       |
-| `@nestjs/throttler`                    | Rate limit HTTP/AI có quota riêng.                                            |
-| `nestjs-pino`, `pino`, `pino-http`     | Log có cấu trúc và request correlation; sanitizer giới hạn dữ liệu công khai. |
-| `pino-pretty` (dev)                    | Đọc log local; không cần trong image runtime.                                 |
-| Ajv hiện có trong contracts            | Giữ validation canonical AI contract; không thay bằng DTO/Zod.                |
+| Dependency                             | Purpose                                                   |
+| -------------------------------------- | --------------------------------------------------------- |
+| `zod`                                  | Environment validation and inferred types.                |
+| `class-validator`, `class-transformer` | HTTP DTO validation with explicit type conversion.        |
+| `helmet`                               | Standard security headers.                                |
+| `@nestjs/throttler`                    | Separate HTTP and AI rate limit quotas.                   |
+| `nestjs-pino`, `pino`, `pino-http`     | Structured logging, request correlation and sanitization. |
+| `pino-pretty` (development)            | Readable development logs outside runtime images.         |
+| Ajv in contracts                       | Canonical AI contract validation.                         |
 
-Đây là nền để nhóm tiếp tục phát triển, chưa phải chứng nhận production. Phân quyền theo Site/Contractor/Zone, nhận diện Worker từ camera, cấu hình proxy, quota chia sẻ nhiều replica, retention/backup và vận hành triển khai còn cần yêu cầu và kiểm chứng riêng. AI không được quyết định danh tính, quyền Zone, vi phạm hay đóng incident. Mọi thay đổi cần một thành viên khác review trước khi merge.
+Production qualification requires environment-specific verification of Site/Contractor/Zone permissions, Worker recognition, proxy configuration, shared quotas across replicas, retention, backup and deployment operations. Backend and authorized users own identity confirmation, Zone access, violations and incident closure decisions. Another team member must review changes before merge.
 
 ## Explicit Mask-capable tracked runtime
 
-The tracked runtime policy accepts wire versions `1.6.0`, `1.7.0`, and `1.8.0`.
-`1.8.0` is an explicit operator choice for reviewed Mask observations and requires
-the exact compatible Mask storage schema, generation wire fence and issued v2.1
-policy bundle. Startup checks fail closed if these prerequisites are absent or
-modified. Older wire versions retain their existing validation and behavior.
+The tracked runtime policy accepts wire versions `1.6.0`, `1.7.0` and `1.8.0`. Operators explicitly select `1.8.0` for reviewed Mask observations. It requires compatible Mask storage schema, a generation wire fence and an issued v2.1 policy bundle. Startup fails closed when prerequisites are missing or modified. Older wire versions retain their existing validation and behavior.
 
-This configuration support does not turn the runtime on, change camera allowlists,
-issue a policy, qualify a model, or enable a deployed camera. Preserve the existing
-runtime enable flag, scoped service credentials, release review and epoch rollout.
-Missing Mask plus other configured missing items share the existing tracked
-subject episode and Officer inbox revision; repeated frames do not create another
-episode. Harness and hook remain positive object evidence only, without missing,
-wearing or anchorage conclusions.
+Runtime enablement, scoped service credentials, release review and epoch rollout are configured separately. Missing Mask and other configured missing items share the existing tracked subject episode and Officer inbox revision. Repeated frames reuse that episode. Harness and hook remain positive object evidence only, without missing-item, wearing or anchorage conclusions.
