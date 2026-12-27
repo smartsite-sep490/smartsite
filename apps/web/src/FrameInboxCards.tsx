@@ -433,9 +433,18 @@ export function FrameInboxCards({
                 ? [tSafety('frameInbox.zoneUnavailableCount', { count: unavailableZoneCount })]
                 : []),
               ...(frame.cases.some((c) => c.ppeCandidateSubtypes?.length)
-                ? visiblePpeLabels(frame.cases, frame.siteId, personLabel).map((label) =>
-                    [label.title, label.subtitle].filter(Boolean).join(' · '),
-                  )
+                ? [
+                    ...visiblePpeLabels(frame.cases, frame.siteId, personLabel).map((label) =>
+                      [label.title, label.subtitle].filter(Boolean).join(' · '),
+                    ),
+                    ...(frame.cases.length > MAX_COLLAPSED_WORKERS
+                      ? [
+                          tSafety('trackedFaceSuggestion.moreWorkers', {
+                            count: frame.cases.length - MAX_COLLAPSED_WORKERS,
+                          }),
+                        ]
+                      : []),
+                  ]
                 : [
                     ...(confirmed.size
                       ? [
@@ -589,16 +598,17 @@ export function FrameInboxCards({
                         >
                           {t('frameInbox.people', { count: frame.cases.length })}
                         </span>
+                      </div>
+
+                      {/* Col 4: Observations Needing Attention */}
+                      <div className="min-w-0 space-y-1 tabular-nums">
                         <FrameCachedFaceSuggestionsSummary
                           cases={frame.cases}
                           siteId={frame.siteId}
                           hideUnverifiedNames
                           testId="frame-summary-face-suggestions"
                         />
-                      </div>
 
-                      {/* Col 4: Observations Needing Attention */}
-                      <div className="min-w-0 space-y-1 tabular-nums">
                         <div className="flex flex-col gap-1">
                           {deniedCount > 0 && (
                             <span

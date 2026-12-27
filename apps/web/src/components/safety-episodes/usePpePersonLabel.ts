@@ -23,9 +23,12 @@ export function usePpePersonLabel() {
       : null;
     const worker = confirmed?.worker ?? suggested?.worker;
     const name = worker?.displayName ?? t('frameInbox.person', { number });
-    const items = entry.ppeCandidateSubtypes
-      ?.map((code) => t('ppeNotifications.' + code))
-      .join(', ');
+    const codes = entry.ppeCandidateSubtypes ?? [];
+    const items = codes.length
+      ? t('frameInbox.possibleMissing', {
+          items: codes.map((code) => t('frameInbox.' + code)).join(', '),
+        })
+      : '';
     const status = confirmed
       ? tSafety('trackedFaceSuggestion.confirmed')
       : suggested
@@ -33,8 +36,8 @@ export function usePpePersonLabel() {
         : '';
     return {
       number,
-      title: items ? name + ' — ' + items : name,
-      subtitle: worker ? worker.externalId + ' · ' + status : '',
+      title: [suggested ? name + ' (' + status + ')' : name, items].filter(Boolean).join(' — '),
+      subtitle: worker ? (confirmed ? worker.externalId + ' · ' + status : worker.externalId) : '',
       confirmed: Boolean(confirmed),
       hasItems: Boolean(items),
       named: Boolean(worker),
@@ -50,6 +53,7 @@ export function visiblePpeLabels(
 ) {
   return cases
     .map((entry, index) => personLabel(entry, siteId, index + 1))
+    .filter((label) => label.hasItems || label.named)
     .sort(
       (a, b) =>
         Number(b.hasItems) - Number(a.hasItems) ||

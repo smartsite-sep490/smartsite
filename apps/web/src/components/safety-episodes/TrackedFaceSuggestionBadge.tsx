@@ -127,7 +127,7 @@ export function FrameCachedFaceSuggestionsSummary({
               <strong className="block text-slate-950">{label.title}</strong>
               {label.subtitle && (
                 <span
-                  data-testid={label.confirmed ? testId + '-confirmed' : testId}
+                  data-testid={testId + '-status-' + label.number}
                   className={label.confirmed ? 'text-emerald-800' : 'text-amber-900'}
                 >
                   {label.subtitle}
@@ -137,7 +137,11 @@ export function FrameCachedFaceSuggestionsSummary({
           );
         })}
         {cases.length > MAX_COLLAPSED_WORKERS && (
-          <span>+{cases.length - MAX_COLLAPSED_WORKERS}</span>
+          <span>
+            {tSafety('trackedFaceSuggestion.moreWorkers', {
+              count: cases.length - MAX_COLLAPSED_WORKERS,
+            })}
+          </span>
         )}
       </span>
     );
