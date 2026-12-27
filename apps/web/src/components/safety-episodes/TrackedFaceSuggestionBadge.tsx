@@ -1,5 +1,4 @@
 import { usePpePersonLabel, visiblePpeLabels, type SummaryCase } from './usePpePersonLabel';
-import type { SafetyFrameInboxPage } from '@smartsite/contracts/safety-episodes';
 import { useTranslation } from 'react-i18next';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import {
