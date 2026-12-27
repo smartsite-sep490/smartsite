@@ -1327,9 +1327,12 @@ export function useScopedCameraMedia({
               : decodeInterval;
           const transitReserve = currentTime < Math.max(personBufferUntil, transitBufferUntil);
           // A burst can end at any point before the next 15 fps capture.
-          // During tracked recovery preserve the shorter exact-pair window
-          // until a pair is visible, so a late person can still match.
-          const reserveFps = !lastMatched && currentTime < personBufferUntil ? 25 : 15;
+          // Before the first analysis preserve the shorter exact-pair window
+          // for late people. After handback allow a full 15 fps decode interval.
+          const reserveFps =
+            !lastMatched && currentTime < personBufferUntil && lastAnalysisAt === undefined
+              ? 25
+              : 15;
           const handbackBufferedCapture =
             currentTime -
             MAX_MATCHED_PRESENTATION_AGE_MS +
@@ -1783,6 +1786,22 @@ export function useScopedCameraMedia({
           rejoinUntil = preferTrackedUntil;
           nextRejoinAt = currentTime + REJOIN_COOLDOWN_MS;
         }
+      }
+      // A delayed preview confirms that analysis is active even if playback
+      // suppressed its paint. Keep the matching reserve through the first burst.
+      if (
+        livePlayback &&
+        incomingOverlay.sessionId === committedSessionId &&
+        incomingOverlay.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW' &&
+        currentTime < bufferRawUntil &&
+        ageMs > MAX_EXACT_LIVE_BUFFER_MS &&
+        transitBufferUntil === 0 &&
+        lastAnalysisAt === undefined &&
+        matchedSessionId === null
+      ) {
+        transitBufferUntil = currentTime + MAX_TRACKED_PERSON_BUFFER_MS;
+        bufferRawUntil = transitBufferUntil;
+        playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
       }
       // A late first analysis can arrive before its preliminary preview.
       // Keep room for the next exact pair without extending any image lifetime.
