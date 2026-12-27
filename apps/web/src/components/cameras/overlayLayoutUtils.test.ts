@@ -2443,17 +2443,19 @@ it.each([22, 26])(
         ppeStatus: { HARD_HAT: i ? 'UNKNOWN' : 'MISSING', SAFETY_VEST: i ? 'UNKNOWN' : 'PRESENT' },
       }),
     );
+    let warningWidth = 88;
     const options = {
       canvasWidth: 640,
       canvasHeight: 360,
       measureTextWidth: (text: string) =>
-        text.includes('QA Demo') ? 186 : text.length > 4 ? 88 : idWidth,
+        text.includes('QA Demo') ? 186 : text.length > 4 ? warningWidth : idWidth,
     };
     let previousOffsets = labelOffsets(
       'ppe',
       computeOverlayLabels(people.filter((_, i) => i === 0 || i === 3), 'ppe', options),
     );
     for (const visible of [true, true, false]) {
+      if (!visible) warningWidth += 2;
       const placed = computeOverlayLabels(people, 'ppe', {
         ...options,
         previousOffsets,
@@ -2465,6 +2467,7 @@ it.each([22, 26])(
       expect(badge.text.includes('QA Demo')).toBe(visible);
       expect(badge.leader).toBeDefined();
       for (const other of placed.slice(1)) {
+        expect(other.badge).toBeDefined();
         expect(doRectanglesIntersect(badge.rect, other.boxPx)).toBe(false);
         if (other.badge) expect(doRectanglesIntersect(badge.rect, other.badge.rect)).toBe(false);
       }

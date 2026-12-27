@@ -1348,8 +1348,8 @@ function placeLabels<T extends OverlayDetection>(
       dense &&
       shortOnly &&
       det.alertState === 'CONFIRMED' &&
-      (suggestion || previous?.width === badgeWFull)
-        ? (linkedBadge(undefined, undefined, true) ?? fallbackLeader)
+      (suggestion || (previous && previous.width > badgeWShort))
+        ? (linkedBadge(previous, undefined, true) ?? fallbackLeader)
         : fallbackLeader;
     let named = linked ? null : fitSuggestion();
     // Widen the chosen warning in its current row without moving the stem
