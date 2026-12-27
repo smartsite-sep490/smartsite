@@ -771,6 +771,8 @@ export function useScopedCameraMedia({
     let previousDecodeWasOpening = false;
     let bufferRawUntil = 0;
     let transitBufferUntil = 0;
+    let initialTransit = Infinity;
+    let openingUntil = 0;
     let emptyTransitionUntil = 0;
     let lastPersonAt: number | undefined;
     let lastAnalysisAt: number | undefined;
@@ -818,6 +820,7 @@ export function useScopedCameraMedia({
       previousDecodeWasOpening = false;
       bufferRawUntil = 0;
       transitBufferUntil = 0;
+      openingUntil = 0;
       emptyTransitionUntil = 0;
       lastPersonAt = undefined;
       lastAnalysisAt = undefined;
@@ -1307,6 +1310,10 @@ export function useScopedCameraMedia({
             : Infinity;
           // A fresh opening pair can be followed by slower raw frames. Bridge
           // that transition only within the existing person deadline.
+          if (openingFrame) {
+            initialTransit = ageMs;
+            openingUntil = currentTime + MAX_MATCHED_PRESENTATION_AGE_MS;
+          }
           const slowPersonBurst =
             currentTime < personBufferUntil &&
             currentTime < bufferRawUntil + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS &&
@@ -1333,10 +1340,23 @@ export function useScopedCameraMedia({
             !lastMatched && currentTime < personBufferUntil && lastAnalysisAt === undefined
               ? 25
               : 15;
+          // If the first JPEG was faster than the following burst, the usual
+          // reserve can skip a still-displayable exact pair. Keep one 25 fps
+          // interval plus a paint tick, only until the opening buffer drains.
+          const congested =
+            livePlayback &&
+            currentTime < openingUntil &&
+            decodeInterval >= 1000 / 25 &&
+            currentTime < Math.max(transitBufferUntil, bufferRawUntil + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS) &&
+            !retainedOverlayCandidates.some((o) => o.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW') &&
+            ageMs > MAX_MATCHED_PRESENTATION_AGE_MS - 2 * DEFAULT_MAX_MOVING_OVERLAY_LAG_MS &&
+            ageMs - initialTransit > DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
           const handbackBufferedCapture =
             currentTime -
             MAX_MATCHED_PRESENTATION_AGE_MS +
-            (transitReserve
+            (congested
+              ? 1000 / 25 + 1000 / 60
+              : transitReserve
               ? Math.min(
                   DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
                   Math.max(1000 / reserveFps, reserveMs) + 1000 / 60,
@@ -1401,7 +1421,7 @@ export function useScopedCameraMedia({
               );
           const delayed =
             resumeRaw &&
-            (currentTime < bufferRawUntil || inTransitWindow) &&
+            (currentTime < bufferRawUntil || inTransitWindow || congested) &&
             floor !== undefined &&
             !retainedOverlayCandidates.some(
               (o) =>
@@ -1410,7 +1430,7 @@ export function useScopedCameraMedia({
               ? retainedRawFrames.find(
                   (entry) =>
                     entry.sequence >= floor &&
-                    entry.capturedMs >= capturedTime - delayMs &&
+                    entry.capturedMs >= capturedTime - (congested ? Math.max(delayMs, EMPTY_SCENE_DELAY_MS) : delayMs) &&
                     entry.capturedMs > handbackBufferedCapture,
                 )
               : undefined;
