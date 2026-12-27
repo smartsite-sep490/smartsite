@@ -1,4 +1,4 @@
-import type { SafetyFrameInboxPage } from '@smartsite/contracts/safety-episodes';
+import { parseSafetyFrameConfirmedIdentity, type SafetyFrameInboxPage } from '@smartsite/contracts/safety-episodes';
 import {
   parseTrackedFaceSuggestion,
   type TrackedFaceSuggestion,
@@ -129,4 +129,28 @@ export function hasLinkedPpeSuggestion(
     link.sha256 === entry.source.sha256 &&
     !!entry.faceSuggestions?.some((s) => s.purpose === 'SAFETY_MF05' && s.scoreBand === 'HIGH')
   );
+}
+
+export const MAX_COLLAPSED_WORKERS = 2;
+
+export function collectConfirmedFrameWorkers(
+  cases: ReadonlyArray<
+    Pick<SafetyFrameInboxPage['items'][number]['cases'][number], 'faceSuggestions' | 'confirmedIdentity' | 'source'>
+  >,
+  siteId: string,
+) {
+  const confirmed = new Map<
+    string,
+    NonNullable<SafetyFrameInboxPage['items'][number]['cases'][number]['confirmedIdentity']>
+  >();
+  for (const entry of cases) {
+    if (entry.faceSuggestions?.length) continue;
+    const identity = parseSafetyFrameConfirmedIdentity(
+      entry.confirmedIdentity,
+      siteId,
+      entry.source,
+    );
+    if (identity) confirmed.set(identity.worker.id, identity);
+  }
+  return confirmed;
 }

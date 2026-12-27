@@ -22,6 +22,8 @@ import { FrameInboxSubjectRow } from './FrameInboxSubjectRow';
 import { SafetyInboxContext } from './components/safety-episodes/safety-inbox-context';
 import { FrameCachedFaceSuggestionsSummary } from './components/safety-episodes/TrackedFaceSuggestionBadge';
 import {
+  collectConfirmedFrameWorkers,
+  MAX_COLLAPSED_WORKERS,
   collectCachedFrameFaceSuggestions,
   hasLinkedPpeSuggestion,
 } from './components/safety-episodes/tracked-face-suggestion-catalog';
@@ -401,6 +403,7 @@ export function FrameInboxCards({
               frame.cases.filter(hasLinkedPpeSuggestion),
               frame.siteId,
             );
+            const confirmed = collectConfirmedFrameWorkers(frame.cases, frame.siteId);
             const summaryAriaLabel = [
               frame.cameraName,
               frame.siteName,
@@ -423,6 +426,19 @@ export function FrameInboxCards({
                 : []),
               ...(unavailableZoneCount > 0
                 ? [tSafety('frameInbox.zoneUnavailableCount', { count: unavailableZoneCount })]
+                : []),
+              ...(confirmed.size
+                ? [
+                    tSafety('trackedFaceSuggestion.confirmed'),
+                    ...[...confirmed.values()]
+                      .slice(0, MAX_COLLAPSED_WORKERS)
+                      .map(({ worker }) => worker.displayName + ' (' + worker.externalId + ')'),
+                  ]
+                : []),
+              ...(confirmed.size > MAX_COLLAPSED_WORKERS
+                ? [tSafety('trackedFaceSuggestion.moreWorkers', {
+                    count: confirmed.size - MAX_COLLAPSED_WORKERS,
+                  })]
                 : []),
               ...(cachedFrameSuggestions.length > 0
                 ? [
