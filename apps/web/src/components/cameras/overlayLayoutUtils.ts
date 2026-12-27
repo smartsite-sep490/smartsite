@@ -452,7 +452,10 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
     const trackId = badgeKey(mode, detection);
     const old = trackId == null ? undefined : prior.get(trackId);
     return old && badge
-      ? Math.hypot(badge.rect.left - boxPx.left - old.x, badge.rect.top - boxPx.top - old.y)
+      ? Math.hypot(
+          (badge.warningAnchor ?? badge.rect).left - boxPx.left - old.x,
+          badge.rect.top - boxPx.top - old.y,
+        )
       : 0;
   };
   const limit = options.badgeHeight ?? 18;

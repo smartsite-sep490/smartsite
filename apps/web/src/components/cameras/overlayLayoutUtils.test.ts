@@ -2118,7 +2118,7 @@ it.each([
     [188, 98, 310, 242],
     [40, 266, 310, 310],
   ] as const;
-  const [item] = computeOverlayLabels(
+  const first = computeOverlayLabels(
     boxes.map(([l, t, r, b], i) =>
       createMockDetection({
         trackId: i + 1,
@@ -2137,10 +2137,25 @@ it.each([
       previousOffsets: new Map([[1, { x: -33, y: 127, width: 96, slot: 'bottom-left-outside' }]]),
     },
   );
+  const [item] = first;
   expect(item?.badge?.text).toContain('Thiếu Mũ');
   expect(item?.badge?.text.includes('Gợi ý: An')).toBe(fits);
   // The next frame uses the warning anchor even after the name expires.
-  expect(labelOffsets('ppe', [item!]).get(1)?.width).toBe(96);
+  const previousOffsets = labelOffsets('ppe', first);
+  expect(previousOffsets.get(1)?.width).toBe(96);
+  for (const visible of [true, false]) {
+    const next = computeOverlayLabels(first.map((entry) => entry.detection), 'ppe', {
+      canvasWidth: 360,
+      canvasHeight: 320,
+      previousOffsets,
+      liveSuggestions: visible && nameWidth ? new Map([[1, 'Gợi ý: An']]) : undefined,
+      measureTextWidth: (text) =>
+        nameWidth && text.includes('Gợi ý') ? nameWidth : text.length > 3 ? 84 : 16,
+    });
+    expect(next[0]?.badge?.text).toContain('Thiếu Mũ');
+    expect(next[0]?.badge?.text.includes('Gợi ý: An')).toBe(visible && fits);
+    expect(labelOffsets('ppe', next).get(1)).toEqual(previousOffsets.get(1));
+  }
   expect(item?.badge?.isShort).toBe(false);
   expect(item?.badge?.rect.top).toBeGreaterThanOrEqual(244);
   expect(item?.badge?.rect.top).toBeLessThanOrEqual(246);
