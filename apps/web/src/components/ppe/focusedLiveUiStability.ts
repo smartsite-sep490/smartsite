@@ -464,6 +464,7 @@ export interface ResolveOpeningRevealInput {
   rawStatus: ScopedMediaStatus;
   rawError: string | null | undefined;
   hasLivePixelFrame: boolean;
+  hasExactAlignment?: boolean;
   frameSessionId: string | null | undefined;
   frameSequenceNumber: string | null | undefined;
   committedFrameRemainingTtlMs: number | null | undefined;
@@ -511,8 +512,13 @@ export function resolveOpeningRevealState(
   }
 
   const prev = input.previous?.scopeKey === input.scopeKey ? input.previous : null;
+  // Defer only until the first visible pairing in this session. A later stall
+  // must not re-enter opening warmup or hide a real loss of alignment.
+  const consumeDeferral = input.hasLivePixelFrame &&
+    (input.hasExactAlignment || prev?.sessionId !== input.frameSessionId);
   if (prev?.revealed) {
-    return { state: prev, holdOpeningReveal: false };
+    const state = prev.sessionId && consumeDeferral ? { ...prev, sessionId: null } : prev;
+    return { state, holdOpeningReveal: false };
   }
 
   const revealedState: OpeningRevealState = {
@@ -520,7 +526,7 @@ export function resolveOpeningRevealState(
     revealed: true,
     waiting: false,
     timedOut: false,
-    sessionId: prev?.waiting ? prev.sessionId : null,
+    sessionId: prev?.waiting && !consumeDeferral ? prev.sessionId : null,
     lastSequenceNumber: null,
     unbrokenLiveCount: 0,
   };

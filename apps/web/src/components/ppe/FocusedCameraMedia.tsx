@@ -415,7 +415,9 @@ export function FocusedCameraMedia({
     mode,
     aiPaused,
     denied,
-    showLocalFallback,
+    // Never replace a publishing browser's preview with a connecting screen.
+    showLocalFallback: showLocalFallback || Boolean(localBrowserStream),
+    hasExactAlignment: hasAlignedLiveOverlay,
     effectiveErrorStatus,
     zonesErrorStatus,
     rawStatus: raw.status,

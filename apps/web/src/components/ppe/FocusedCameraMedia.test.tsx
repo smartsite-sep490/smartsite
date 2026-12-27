@@ -708,8 +708,9 @@ it('uses native local srcObject ONLY as a labeled fallback while waiting/no AI, 
   expect(screen.queryByTestId('local-browser-camera-video')).toBeNull();
   expect(hooks.raw.mock.lastCall?.[0].enabled).toBe(true);
 
-  // Phase 2: Server raw frame + aligned AI overlay-metadata arrive -> automatically switches to RawCameraMediaCanvas AI!
+  // A short-lived aligned frame must not blank the active publisher preview.
   hooks.raw.mockReturnValue({
+    committedFrameRemainingTtlMs: 240,
     image: rawImage,
     frame: rawFrame,
     overlayMetadata: exactOverlay,

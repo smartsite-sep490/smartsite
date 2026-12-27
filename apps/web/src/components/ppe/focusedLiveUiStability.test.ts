@@ -479,6 +479,22 @@ describe('focusedLiveUiStability', () => {
     expect(opener1.state?.waiting).toBe(true);
     expect(opener1.state?.unbrokenLiveCount).toBe(1);
 
+    const delayed = resolveOpeningRevealState({ ...baseInput, previous: opener1.state });
+    expect(delayed.state?.sessionId).toBe('sess-1');
+    for (const previous of [opener1.state, delayed.state]) {
+      const paired = resolveOpeningRevealState({ ...baseInput, previous, hasExactAlignment: true });
+      expect(paired.state?.sessionId).toBeNull();
+      const interruption = resolveOpeningRevealState({
+        ...baseInput,
+        previous: paired.state,
+        rawStatus: 'STALLED',
+        hasLivePixelFrame: false,
+      });
+      const recovered = resolveOpeningRevealState({ ...baseInput, previous: interruption.state });
+      expect(recovered.state?.sessionId).toBeNull();
+      expect(recovered.holdOpeningReveal).toBe(false);
+    }
+
     const stalled1 = resolveOpeningRevealState({
       ...baseInput,
       previous: opener1.state,
