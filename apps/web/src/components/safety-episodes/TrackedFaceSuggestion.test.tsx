@@ -352,7 +352,19 @@ describe('FrameInboxCards & FrameInboxSubjectRow — cached faceSuggestions in c
           },
         ]),
         makeTrackedFrameItem('tracked:frame-without-cached', [
-          makeCaseEntry(EPISODE_2, ALERT_2, EVENT_2),
+          {
+            ...makeCaseEntry(EPISODE_2, ALERT_2, EVENT_2),
+            confirmedIdentity: {
+              source: {
+                alertId: ALERT_2,
+                eventId: mode === 'event' ? EVENT_1 : EVENT_2,
+                personObservationIndex: 0,
+                evidenceIndex: 0,
+              },
+              worker: SUGGESTED_MF05.worker,
+              verificationMethod: 'MANUAL',
+            },
+          },
         ]),
       ];
 
@@ -386,6 +398,13 @@ describe('FrameInboxCards & FrameInboxSubjectRow — cached faceSuggestions in c
       );
       // Collapsed row 2 without cached suggestions renders no face-suggestion block
       expect(within(toggles[1]!).queryByTestId('frame-summary-face-suggestions')).toBeNull();
+      const verifiedRow = toggles[1]!;
+      const valid = mode !== 'event';
+      expect(verifiedRow.textContent?.includes('Nguyen Van Minh')).toBe(valid);
+      const accessible = verifiedRow.getAttribute('aria-label')!;
+      expect(accessible.includes('Manually verified')).toBe(valid);
+      expect(accessible.includes('Nguyen Van Minh (W-042)')).toBe(valid);
+      expect(accessible).not.toContain('Unverified');
       // Zero sub-12px classes in collapsed row
       expect(toggles[0]!.innerHTML).not.toMatch(/text-\[(?:9|10|11)px\]/);
       expect(getTrackedFaceSuggestion).not.toHaveBeenCalled();
@@ -602,6 +621,25 @@ describe('confirmed identity in collapsed notifications', () => {
     expect(screen.getByTestId('summary-confirmed').textContent).toContain('Nguyen Van Minh');
     expect(screen.getByTestId('summary-confirmed').textContent).toContain('Manually verified');
     expect(screen.getByTestId('summary-confirmed').textContent).not.toContain('Unverified');
+  });
+
+  it('separates verified workers in the inline notification summary', () => {
+    const cases = [SUGGESTED_MF05, SUGGESTED_WORKER_2].map(({ worker }, i) => {
+      const alertId = i ? ALERT_2 : ALERT_1;
+      const eventId = i ? EVENT_2 : EVENT_1;
+      return {
+        ...makeCaseEntry(i ? EPISODE_2 : EPISODE_1, alertId, eventId),
+        confirmedIdentity: {
+          source: { alertId, eventId, personObservationIndex: 0, evidenceIndex: 0 },
+          worker,
+          verificationMethod: 'MANUAL' as const,
+        },
+      };
+    });
+    render(<FrameCachedFaceSuggestionsSummary cases={cases} siteId={SITE_ID} testId="summary" />);
+    const badge = screen.getByTestId('summary-confirmed');
+    expect(badge.textContent).toContain('Nguyen Van Minh (W-042), Tran Thi Lan (W-088)');
+    expect(badge.tagName).toBe('SPAN');
   });
 
   it('never labels a different source, inactive worker or conflicting suggestion as confirmed', () => {
