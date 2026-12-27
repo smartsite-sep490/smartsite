@@ -2642,3 +2642,40 @@ it('retains validated Zone static boundaries and Observation boundaries legend a
     vi.useRealTimers();
   }
 });
+
+it('keeps the tracked PPE row steady at 5 Hz without retaining an unconfirmed warning', () => {
+  vi.useFakeTimers();
+  try {
+    const base = sampleOverlayMetadata();
+    const packet = (seq: number, status: 'MISSING' | 'UNKNOWN') => ({
+      ...base,
+      capturedAt: new Date().toISOString(),
+      sequenceNumber: String(seq),
+      overlayStage: 'TRACKED_ANALYSIS' as const,
+      detections: [
+        {
+          ...base.detections[0]!,
+          trackId: 0,
+          confirmedMissingItems: [],
+          ppeStatus: { HARD_HAT: status, SAFETY_VEST: 'UNKNOWN' as const },
+        },
+      ],
+    });
+    const view = render(<RecentPpe packet={packet(1, 'MISSING')} />);
+    const row = () => view.container.firstElementChild as HTMLElement;
+    expect(row().textContent).toContain('#0');
+    act(() => vi.advanceTimersByTime(200));
+    view.rerender(<RecentPpe packet={packet(2, 'UNKNOWN')} />);
+    expect(row().textContent).toBe('');
+    expect(row().classList.contains('empty:hidden')).toBe(false);
+    expect(row().classList.contains('min-h-9')).toBe(true);
+    act(() => vi.advanceTimersByTime(200));
+    view.rerender(<RecentPpe packet={packet(3, 'MISSING')} />);
+    expect(row().textContent).toContain('#0');
+    view.rerender(<RecentPpe packet={{ ...packet(4, 'UNKNOWN'), detections: [] }} />);
+    expect(row().classList.contains('empty:hidden')).toBe(true);
+    expect(row().textContent).toBe('');
+  } finally {
+    vi.useRealTimers();
+  }
+});
