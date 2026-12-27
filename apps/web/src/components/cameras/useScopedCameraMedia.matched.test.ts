@@ -3653,6 +3653,39 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     },
   );
 
+  it.each([
+    [1299, [[0,1,0],[19,-1,0],[350,5,217],[547,6,283],[670,7,343],[820,8,397],[902,9,456],[905,-6,283]]],
+    [960, [[0,1,0],[370,2,39],[563,3,148],[716,4,214],[823,5,275],[915,6,358],[993,7,395],[1065,8,456],[1121,9,512],[1126,-3,148]]],
+  ] as const)('pairs near-expiry opening bursts with %i ms initial transit', async (age, events) => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const start = h.getNowMs() - age;
+    let previous = 0;
+    let shown = 0;
+    // Negative sequence entries denote tracked metadata for the corresponding JPEG.
+    for (const [at, id, offset] of events) {
+      const seq = String(Math.abs(id));
+      await act(async () => {
+        h.advanceClock(at - previous);
+        previous = at;
+        if (id > 0) h.callbacks.onFrame?.(makeMediaFrame(seq, start + offset));
+        else h.callbacks.onOverlayV2?.({
+          ...makeOverlay(seq, start + offset),
+          overlayVersion: 2,
+          overlayStage: 'TRACKED_ANALYSIS',
+          detections: [{ trackId: 7, confidence: 0.95, active: true, label: 'Person',
+            boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 } }],
+        });
+        await Promise.resolve();
+      });
+      const pair = resolveVisibleLivePair(h.hook.result.current);
+      expect(Number(pair.displayLiveFrame?.sequenceNumber)).toBeGreaterThanOrEqual(shown);
+      shown = Number(pair.displayLiveFrame?.sequenceNumber);
+      if (id < 0) {
+        expect(shown).toBe(-id);
+        expect(pair.alignment.status).toBe('ALIGNED_EXACT');
+      }
+    }
+  });
   it('pairs the first and second fresh tracked people after a high-transit preliminary startup pair without delaying the opening frame or rewinding (zones seq 107821 & 107830)', async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     const cap0 = h.getNowMs() - 1260;
