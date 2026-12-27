@@ -1073,7 +1073,7 @@ export function FocusedCameraMedia({
         <div
           aria-hidden="true"
           data-testid="focused-recent-ppe-spacer"
-          className="min-h-8 bg-slate-950"
+          className="min-h-9 bg-slate-950"
         />
       ) : null}
       <div
