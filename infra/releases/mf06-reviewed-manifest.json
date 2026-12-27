@@ -3772,7 +3772,7 @@
         "methodBodySha256": "55d96546d9425607631e2608987dcea1a3facc65eecad501fcf291353ba1e961",
         "classification": "OUTSIDE_MASK",
         "rationale": "Only listFrames read projection changed. The read acknowledgement writer is byte-identical.",
-        "callerAndOwner": "Safety inbox pagination 5757d3ab581134c6e21209b54cb83b939c25ed9c; original recipient scope, read transaction and seen revision preserved.",
+        "callerAndOwner": "Safety inbox projection 43a33da6c080e74c2062a6ba0ce4f6ff1bcc26e4. Original recipient scope, read transaction and seen revision preserved.",
         "sourceReviewProvenance": "INHERITED_UNCHANGED_REVIEWED_BODY"
       },
       {
@@ -4913,7 +4913,7 @@
       },
       {
         "path": "contracts/dist/safety-episode-api.js",
-        "sha256": "a8ff95fed1d350773776c111da7f54fff2d7fbe169088884cf63a7c1e9da0b92"
+        "sha256": "9e30ed104788e37485d0a1fe686672229b3d6a4b210f7424c818e4522f8240be"
       },
       {
         "path": "contracts/dist/safety-episode-subject.js",
