@@ -37,14 +37,14 @@ const alert = (id: string, lastDetectedAt: string, zoneId: string): SafetyAlertD
 it('drafts only distinct selected findings in the current language', async () => {
   const helmet = alert('a', '2026-01-02T01:00:00Z', 'zone-a');
   const vest = { ...helmet, id: 'b', candidateSubtype: 'PPE_SAFETY_VEST_MISSING' };
-  expect(incidentDraft([])).toEqual({ title: '', description: '' });
+  expect(incidentDraft([])).toEqual({ title: '', findings: [] });
   expect(incidentDraft([{ ...helmet, candidateSubtype: 'UNRECOGNIZED' }]).title).toBe(
-    'Ppe violation',
+    'PPE violation',
   );
   await i18n.changeLanguage('vi');
   expect(incidentDraft([helmet, vest, { ...helmet, id: 'c' }])).toEqual({
-    title: 'Thiếu mũ bảo hộ, Thiếu áo phản quang',
-    description: 'Camera ghi nhận thiếu mũ bảo hộ, thiếu áo phản quang.',
+    title: 'Vi phạm trang bị bảo hộ lao động',
+    findings: ['Thiếu mũ bảo hộ', 'Thiếu áo phản quang'],
   });
 });
 function mount(

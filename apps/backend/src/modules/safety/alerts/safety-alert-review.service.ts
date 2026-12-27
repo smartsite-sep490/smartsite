@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -38,14 +39,15 @@ const ALLOWED_TRANSITIONS: ReadonlyMap<AlertStatus, ReadonlySet<ReviewTargetStat
   [AlertStatus.PENDING_REVIEW, new Set([AlertStatus.CONFIRMED, AlertStatus.DISMISSED])],
 ]);
 
-class SafetyReviewDecision {
+class ReviewVersion {
   @IsUUID()
   commandId!: string;
 
   @IsInt()
   @Min(0)
   expectedRevision!: number;
-
+}
+class SafetyReviewDecision extends ReviewVersion {
   @IsIn(REVIEW_TARGET_STATUSES)
   targetStatus!: ReviewTargetStatus;
 }
@@ -57,7 +59,10 @@ export class ReviewSafetyAlertCommand extends SafetyReviewDecision {
   reason!: string;
 }
 
-class SafetyEpisodeReviewDecision extends SafetyReviewDecision {
+class SafetyEpisodeReviewDecision extends ReviewVersion {
+  @IsIn([...REVIEW_TARGET_STATUSES, AlertStatus.CLOSED])
+  targetStatus!: ReviewTargetStatus | AlertStatus.CLOSED;
+
   @IsUUID()
   alertId!: string;
 }
@@ -189,12 +194,45 @@ export class SafetyAlertReviewService {
     });
   }
 
+  async confirmForHandover(
+    manager: EntityManager,
+    siteId: string,
+    actorId: string,
+    pending: { alertId: string; expectedRevision: number }[],
+    reason: string,
+  ) {
+    // Lock episodes before findings, in a consistent order with episode reviews.
+    const bindings: { episode_id: string | null }[] = await manager.query(
+      "SELECT DISTINCT to_jsonb(a)->>'episode_id' AS episode_id FROM safety_alert a WHERE a.site_id=$1 AND a.id=ANY($2::uuid[])",
+      [siteId, pending.map((p) => p.alertId)],
+    );
+    const episodes = bindings.flatMap((b) => (b.episode_id ? [b.episode_id] : []));
+    if (episodes.length)
+      await manager.query(
+        'SELECT id FROM safety_episode WHERE site_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE',
+        [siteId, episodes],
+      );
+    for (const { alertId, expectedRevision } of [...pending].sort((a, b) =>
+      a.alertId.localeCompare(b.alertId),
+    )) {
+      await this.applyReview(manager, siteId, alertId, actorId, {
+        commandId: randomUUID(),
+        expectedRevision,
+        targetStatus: AlertStatus.CONFIRMED,
+        reason,
+      });
+    }
+  }
+
   private async applyReview(
     manager: EntityManager,
     scopedSiteId: string,
     scopedAlertId: string,
     scopedActorId: string,
-    value: ReviewSafetyAlertCommand,
+    value: ReviewVersion & {
+      reason: string;
+      targetStatus: ReviewTargetStatus | AlertStatus.CLOSED;
+    },
     expectedEpisodeId?: string,
   ): Promise<SafetyAlertReviewResult> {
     const reviewRepository = manager.getRepository(SafetyAlertReviewEntity);
@@ -254,7 +292,14 @@ export class SafetyAlertReviewService {
     if (alert.revision !== value.expectedRevision) {
       conflict('Safety alert revision is stale');
     }
-    if (!canReviewTransition(alert.status, value.targetStatus)) {
+    if (value.targetStatus === AlertStatus.CLOSED) {
+      if (
+        !expectedEpisodeId ||
+        alert.incidentId ||
+        (alert.status !== AlertStatus.PENDING_REVIEW && alert.status !== AlertStatus.CONFIRMED)
+      )
+        invalidTransition(alert.status, value.targetStatus);
+    } else if (!canReviewTransition(alert.status, value.targetStatus)) {
       invalidTransition(alert.status, value.targetStatus);
     }
 

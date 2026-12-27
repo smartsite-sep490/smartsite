@@ -1,3 +1,4 @@
+import { canonicalSubtype } from '../safety/incident-draft';
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useIsMutating, useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
@@ -13,8 +14,7 @@ import { refreshSafetyInbox } from './refresh-safety-inbox';
 import {
   buildLinkedIncidentHref,
   buildMultiAlertIncidentHref,
-  classifyEpisodeFindingForIncident,
-  resolveSelectedEligibleAlertIds,
+  MAX_MULTI_ALERT_IDS,
 } from './tracked-episode-finding-link';
 
 export interface SubjectFindingItem {
@@ -32,9 +32,9 @@ export interface SubjectFindings {
 }
 
 type Decision = SafetyEpisodeReviewCommand['decisions'][number];
-type DraftDecision = Omit<Decision, 'commandId' | 'targetStatus'> & {
-  targetStatus: Decision['targetStatus'] | '';
-};
+type DraftDecision = Omit<Decision, 'commandId'>;
+const canSelect = (f: SubjectFindingItem) =>
+  f.incidentId === null && (f.status === 'PENDING_REVIEW' || f.status === 'CONFIRMED');
 
 const primaryButton =
   'rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700 disabled:opacity-50';
@@ -73,7 +73,8 @@ export function SafetyEpisodeReviewPanel({
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const queryClient = useQueryClient();
   const reasonId = useId();
-  const [draft, setDraft] = useState<{ mixed: boolean; decisions: DraftDecision[] }>();
+  const [draft, setDraft] = useState<DraftDecision[]>();
+  const [outcome, setOutcome] = useState('');
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState<'complete' | 'conflict' | 'error'>();
   const [excludedIds, setExcludedIds] = useState<Set<string>>(() => new Set());
@@ -96,6 +97,7 @@ export function SafetyEpisodeReviewPanel({
   function closeEditor() {
     setDraft(undefined);
     setReason('');
+    setOutcome('');
     requestRef.current = null;
   }
 
@@ -136,42 +138,46 @@ export function SafetyEpisodeReviewPanel({
   });
 
   const labelFor = (finding: SubjectFindingItem) =>
-    t('ppeNotifications.' + finding.candidateSubtype, {
+    t('ppeNotifications.' + canonicalSubtype(finding.candidateSubtype), {
       defaultValue: localizedLabel(finding.candidateSubtype),
     });
-  const pending = findings.filter((finding) => finding.status === 'PENDING_REVIEW');
-  const batchTooLarge = pending.length > MAX_SAFETY_EPISODE_REVIEW_DECISIONS;
+  const available = findings.filter(canSelect);
+  const selected = available.filter((f) => !excludedIds.has(f.alertId.toLowerCase()));
+  const selectedIds = selected.map((f) => f.alertId);
+  const batchTooLarge = selected.length > MAX_SAFETY_EPISODE_REVIEW_DECISIONS;
   const canReview =
-    pending.length > 0 &&
+    selected.length > 0 &&
     !batchTooLarge &&
-    pending.every(
-      ({ alertRevision }) =>
-        typeof alertRevision === 'number' && Number.isInteger(alertRevision) && alertRevision >= 0,
-    );
-  const selectedIds = resolveSelectedEligibleAlertIds(findings, excludedIds);
-  const incidentHref = buildMultiAlertIncidentHref(siteId, selectedIds);
-  const reasonLength = reason.trim().length;
-  const readyToSave =
-    draft && draft.decisions.every((decision) => decision.targetStatus) && reasonLength >= 5;
+    selected.every((f) => Number.isInteger(f.alertRevision) && f.alertRevision! >= 0);
   const busy = isSaving || refreshing;
+  const incidentHref =
+    !busy && selected.length <= MAX_MULTI_ALERT_IDS
+      ? buildMultiAlertIncidentHref(siteId, selectedIds)
+      : null;
+  const hasPending = selected.some((f) => f.status === 'PENDING_REVIEW');
+  const hasConfirmed = selected.some((f) => f.status === 'CONFIRMED');
+  const onsite = draft?.[0]?.targetStatus === 'CLOSED';
+  const custom = !onsite || outcome === 'other';
+  const trimmedReason = custom
+    ? reason.trim()
+    : [outcome && tSafety('caseReview.' + outcome), reason.trim()].filter(Boolean).join(' — ');
+  const readyToSave =
+    draft && (!onsite || outcome) && trimmedReason.length >= 5 && trimmedReason.length <= 1000;
 
-  function startReview(targetStatus: DraftDecision['targetStatus']) {
-    const decisions = pending.flatMap<DraftDecision>(({ alertId, alertRevision }) =>
-      alertRevision === undefined
-        ? []
-        : [{ alertId, expectedRevision: alertRevision, targetStatus }],
-    );
+  function startReview(targetStatus: 'CLOSED' | 'DISMISSED') {
+    const decisions = selected.map((f) => ({
+      alertId: f.alertId,
+      expectedRevision: f.alertRevision!,
+      targetStatus,
+    }));
     setMessage(undefined);
-    setDraft({ mixed: !targetStatus, decisions });
+    setDraft(decisions);
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!readyToSave || busy || sendingRef.current) return;
-    const decisions = draft.decisions.filter((decision): decision is Omit<Decision, 'commandId'> =>
-      Boolean(decision.targetStatus),
-    );
-    const trimmedReason = reason.trim();
+    if (!draft || !readyToSave || busy || sendingRef.current) return;
+    const decisions = draft;
     const fingerprint = JSON.stringify([trimmedReason, decisions]);
     if (requestRef.current?.fingerprint !== fingerprint) {
       requestRef.current = {
@@ -218,7 +224,7 @@ export function SafetyEpisodeReviewPanel({
                   >
                     {items.map((finding) => {
                       const label = labelFor(finding);
-                      const eligibility = classifyEpisodeFindingForIncident(finding);
+                      const resolved = finding.status === 'CLOSED' && finding.incidentId === null;
                       const linkedIncident = finding.incidentId
                         ? buildLinkedIncidentHref(siteId, finding.incidentId)
                         : null;
@@ -227,17 +233,18 @@ export function SafetyEpisodeReviewPanel({
                           key={finding.alertId}
                           className="flex flex-wrap items-center gap-2 py-2 text-sm"
                         >
-                          {eligibility.eligible && (
+                          {canSelect(finding) && (
                             <input
                               type="checkbox"
-                              aria-label={tSafety('unifiedInbox.selectFindingForIncident', {
+                              aria-label={tSafety('caseReview.select', {
                                 label,
                               })}
-                              checked={selectedIds.includes(eligibility.alertId)}
+                              disabled={!!draft || busy}
+                              checked={selectedIds.includes(finding.alertId)}
                               className="h-4 w-4 accent-teal-800"
                               onChange={(event) => {
                                 const checked = event.currentTarget.checked;
-                                const id = eligibility.alertId.toLowerCase();
+                                const id = finding.alertId.toLowerCase();
                                 setExcludedIds((previous) => {
                                   const next = new Set(previous);
                                   if (checked) next.delete(id);
@@ -249,7 +256,9 @@ export function SafetyEpisodeReviewPanel({
                           )}
                           <span className="mr-auto font-medium text-slate-900">{label}</span>
                           <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
-                            {localizedLabel(finding.status)}
+                            {resolved
+                              ? tSafety('caseReview.onsite')
+                              : localizedLabel(finding.status)}
                           </span>
                           {linkedIncident && (
                             <Link to={linkedIncident} className="text-xs font-semibold underline">
@@ -278,84 +287,92 @@ export function SafetyEpisodeReviewPanel({
           {tSafety('caseReview.' + message)}
         </p>
       )}
-      {!canReview && pending.length > 0 && (
-        <p className="text-sm text-amber-900">
-          {tSafety(batchTooLarge ? 'caseReview.tooMany' : 'caseReview.missingRevision')}
-        </p>
-      )}
-      {canReview && !draft && (
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={busy}
-            className={primaryButton}
-            onClick={() => startReview('CONFIRMED')}
-          >
-            {tSafety('caseReview.confirmAll', { count: pending.length })}
-          </button>
-          {pending.length > 1 ? (
+      {!draft && available.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {!selected.length && (
+            <p className="text-sm">{tSafety('unifiedInbox.selectAtLeastOneFinding')}</p>
+          )}
+          {!!selected.length && !canReview && (
+            <p className="text-sm text-amber-900">
+              {tSafety(batchTooLarge ? 'caseReview.tooMany' : 'caseReview.missingRevision')}
+            </p>
+          )}
+          {selected.length > MAX_MULTI_ALERT_IDS && (
+            <p className="text-sm">{tSafety('caseReview.limit', { count: MAX_MULTI_ALERT_IDS })}</p>
+          )}
+          {hasPending && hasConfirmed && (
+            <p className="w-full text-sm text-slate-600">{tSafety('caseReview.pendingOnly')}</p>
+          )}
+          {hasPending && (
             <button
               type="button"
-              disabled={busy}
-              className={secondaryButton}
-              onClick={() => startReview('')}
-            >
-              {tSafety('caseReview.mixed')}
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={busy}
+              disabled={busy || !canReview || hasConfirmed}
               className={secondaryButton}
               onClick={() => startReview('DISMISSED')}
             >
               {tSafety('caseReview.dismiss')}
             </button>
           )}
+          <button
+            type="button"
+            disabled={busy || !canReview}
+            className={secondaryButton}
+            onClick={() => startReview('CLOSED')}
+          >
+            {tSafety('caseReview.onsite')}
+          </button>
+          {incidentHref && (canReview || !hasPending) && (
+            <Link
+              to={incidentHref}
+              state={
+                suggestedWorkerId && selected.some((f) => f.alertType === 'PPE_VIOLATION')
+                  ? { incidentHref, suggestedWorkerId }
+                  : undefined
+              }
+              className={primaryButton}
+            >
+              {tSafety('caseReview.createIncident', { count: selectedIds.length })}
+            </Link>
+          )}
         </div>
       )}
-
       {draft && (
         <form onSubmit={submit} className="rounded-lg border border-slate-200 bg-white p-3">
           <fieldset disabled={busy} className="min-w-0 space-y-3">
-            {draft.mixed &&
-              draft.decisions.map((decision) => {
-                const finding = findings.find((item) => item.alertId === decision.alertId);
-                return (
-                  <label
-                    key={decision.alertId}
-                    className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium"
-                  >
-                    <span>{finding ? labelFor(finding) : decision.alertId}</span>
-                    <select
-                      value={decision.targetStatus}
-                      className="rounded-md border border-slate-300 bg-white px-2 py-1.5"
-                      onChange={(event) => {
-                        const targetStatus = event.currentTarget
-                          .value as DraftDecision['targetStatus'];
-                        setDraft({
-                          ...draft,
-                          decisions: draft.decisions.map((item) =>
-                            item.alertId === decision.alertId ? { ...item, targetStatus } : item,
-                          ),
-                        });
-                      }}
-                    >
-                      <option value="">{tSafety('caseReview.choose')}</option>
-                      <option value="CONFIRMED">{tSafety('caseReview.confirm')}</option>
-                      <option value="DISMISSED">{tSafety('caseReview.dismiss')}</option>
-                    </select>
-                  </label>
-                );
-              })}
+            <legend className="font-semibold">
+              {tSafety(onsite ? 'caseReview.onsite' : 'caseReview.dismiss')} ({draft.length})
+            </legend>
+            {onsite && (
+              <label className="block text-sm">
+                {tSafety('caseReview.outcome')}
+                <select
+                  required
+                  className="mt-1 w-full rounded-lg border border-slate-300 p-2"
+                  value={outcome}
+                  onChange={(e) => setOutcome(e.target.value)}
+                >
+                  <option value="">{tSafety('caseReview.choose')}</option>
+                  <option value="reminded">{tSafety('caseReview.reminded')}</option>
+                  {selected.every(
+                    (f) =>
+                      f.alertType === 'PPE_VIOLATION' ||
+                      (!f.alertType && canonicalSubtype(f.candidateSubtype).startsWith('PPE_')),
+                  ) && <option value="ppe">{tSafety('caseReview.ppe')}</option>}
+                  {selected.every((f) => f.alertType === 'RESTRICTED_ZONE_INTRUSION') && (
+                    <option value="zone">{tSafety('caseReview.zone')}</option>
+                  )}
+                  <option value="other">{tSafety('caseReview.other')}</option>
+                </select>
+              </label>
+            )}
             <label htmlFor={reasonId} className="block text-sm font-semibold text-slate-900">
-              {tSafety('caseReview.reason')}
+              {tSafety(custom ? 'caseReview.reason' : 'caseReview.note')}
             </label>
             <textarea
               id={reasonId}
-              required
-              minLength={5}
-              maxLength={1000}
+              required={custom}
+              minLength={custom ? 5 : undefined}
+              maxLength={custom ? 1000 : 900}
               rows={2}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               value={reason}
@@ -378,23 +395,6 @@ export function SafetyEpisodeReviewPanel({
             </div>
           </fieldset>
         </form>
-      )}
-
-      {incidentHref && !draft && (
-        <Link
-          to={incidentHref}
-          state={
-            suggestedWorkerId &&
-            selectedIds.some((id) =>
-              findings.some((f) => f.alertId === id && f.alertType === 'PPE_VIOLATION'),
-            )
-              ? { incidentHref, suggestedWorkerId }
-              : undefined
-          }
-          className="inline-flex rounded-lg bg-teal-800 px-3 py-2 text-sm font-semibold text-white hover:bg-teal-900"
-        >
-          {tSafety('caseReview.createIncident', { count: selectedIds.length })}
-        </Link>
       )}
     </div>
   );

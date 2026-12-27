@@ -1,3 +1,4 @@
+import { SafetyAlertReviewService } from './alerts/safety-alert-review.service.js';
 import { SchedulingNotificationService } from '../workforce/notifications/scheduling-notification.service.js';
 import type { StoredObject } from '../../integrations/storage/storage.service.js';
 import { WorkforceConfigurationService } from '../workforce/directory/workforce-configuration.service.js';
@@ -103,6 +104,7 @@ export class SafetyWorkflowService {
     private readonly notifications: SchedulingNotificationService = new SchedulingNotificationService(
       db,
     ),
+    private readonly reviews: SafetyAlertReviewService = new SafetyAlertReviewService(db),
   ) {}
   private async actor(manager: EntityManager, actorId: string, siteId: string) {
     uuid(siteId);
@@ -754,6 +756,22 @@ export class SafetyWorkflowService {
       UserRole.SAFETY_OFFICER,
       file,
       async (manager, actor, stage) => {
+        if (value.pendingReviews) {
+          const ids = value.pendingReviews.map((r) => r.alertId);
+          if (
+            new Set(ids).size !== ids.length ||
+            ids.some((id) => !value.alertIds.includes(id)) ||
+            value.sourceChecklistResultId
+          )
+            invalid('Only distinct source alerts can be confirmed during handover');
+          await this.reviews.confirmForHandover(
+            manager,
+            siteId,
+            actor.id,
+            value.pendingReviews,
+            'Confirmed when assigning corrective work: ' + value.title,
+          );
+        }
         const alerts = value.alertIds.length
           ? await manager.getRepository(SafetyAlertEntity).find({
               where: { id: In(value.alertIds), siteId },

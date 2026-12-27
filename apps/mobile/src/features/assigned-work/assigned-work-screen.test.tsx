@@ -466,6 +466,36 @@ it('refreshes assigned incidents explicitly and reloads a fresh cache on foregro
   focusManager.setFocused(undefined);
 });
 
+it('shows the reported findings and assigned workers before opening alert details', async () => {
+  const incident = incidentFixture();
+  const timestamp = incident.occurredAt;
+  incident.alerts = [
+    {
+      id: 'hat',
+      siteId: incident.siteId,
+      zoneId: null,
+      incidentId: incident.id,
+      candidateWorkerId: null,
+      alertType: 'PPE_VIOLATION' as const,
+      candidateSubtype: 'PPE_HARD_HAT_MISSING',
+      status: 'CONFIRMED' as const,
+      firstDetectedAt: timestamp,
+      lastDetectedAt: timestamp,
+      detectionCount: 1,
+      revision: 1,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    },
+  ];
+  incident.description = '• Thiếu mũ bảo hộ';
+  incident.workerIds = ['worker-a'];
+  incident.workers = [{ id: 'worker-a', displayName: 'Worker A', externalId: 'W001' }];
+  vi.spyOn(workspace.client, 'getIncident').mockResolvedValue(incident);
+  await mount('incident', incident.id);
+  expect(renderedText()).toContain(incident.description);
+  expect(renderedText()).toContain('Worker A · W001');
+  expect(renderedText()).not.toContain(t('assignedWork.linkedAlert'));
+});
 it('submits the selected JPEG evidence through the shared native upload client', async () => {
   const incident = incidentFixture();
   incident.status = 'IN_PROGRESS';

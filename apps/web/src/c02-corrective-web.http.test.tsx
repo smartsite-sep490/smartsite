@@ -152,9 +152,10 @@ it.runIf(process.env.SMARTSITE_C02_CORRECTIVE_WEB === '1')(
         expect(confirmed.status).toBe('CONFIRMED');
         await user.click(create);
         const dialog = within(await screen.findByRole('dialog'));
+        await user.clear(await dialog.findByLabelText('Title'));
         await user.type(dialog.getByLabelText('Title'), 'Synthetic grouped PPE corrective work');
         await user.type(
-          dialog.getByLabelText('Description'),
+          dialog.getByLabelText('Additional notes (optional)'),
           'Review and correct the confirmed finding',
         );
         await dialog.findByRole('option', { name: 'Synthetic permission contractor' });
@@ -171,7 +172,7 @@ it.runIf(process.env.SMARTSITE_C02_CORRECTIVE_WEB === '1')(
           process.env.SMARTSITE_C02_ASSIGN_REP_ID!,
         );
         await user.type(
-          dialog.getByLabelText('Verification reason'),
+          dialog.getByLabelText('Basis for confirming contractor responsibility'),
           'Verified C02 response for this subject',
         );
         await user.type(

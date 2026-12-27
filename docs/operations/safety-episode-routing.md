@@ -5,6 +5,20 @@ Do not enable it in an operational environment until migration, writer coordinat
 and rollout are separately qualified. EVENT_LOCAL projection creates no recipient
 or notification; it does not qualify tracking continuity or the full Safety flow.
 
+## Decisions on a person's findings (MF05, MF06, MF08)
+
+The frame inbox selects pending and confirmed unlinked findings by default.
+Only pending findings can be dismissed. The episode review endpoint also accepts
+`CLOSED` for on-site resolution of either state, with a recorded outcome and no
+incident. A linked alert still follows the incident's close and reopen lifecycle.
+These decisions do not change tracking, grouping, or read acknowledgements.
+
+Opening the incident form does not review alerts. On submit, the optional
+`pendingReviews` array identifies pending source IDs and their expected revisions.
+The server confirms them in the same transaction as the incident and its first
+corrective action. Omitting the array preserves the confirmed-only link rule.
+Deploy the API before clients. Roll clients back first. No schema change is needed.
+
 ## Persistence and compatibility
 
 `SafetyEventRoutes1794873600000` adds nullable Backend-owned `safety_route_mode` and

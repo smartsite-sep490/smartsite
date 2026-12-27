@@ -603,7 +603,7 @@ describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy de
     expect(mockClient.listSafetyAlerts).not.toHaveBeenCalled();
   });
 
-  it('reviews two findings from one frame, updates the pending count, and creates one linked incident', async () => {
+  it('hands over two pending findings without a separate review', async () => {
     const alerts = new Map([
       [ALERT_HAT, makeAlert(ALERT_HAT, 'NO_HARDHAT', 'PENDING_REVIEW')],
       [ALERT_VEST, makeAlert(ALERT_VEST, 'NO_VEST', 'PENDING_REVIEW')],
@@ -639,7 +639,7 @@ describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy de
       ],
     };
     mockClient.listIncidentWorkers.mockResolvedValue({ items: [worker], total: 1 });
-    let episodeRevision = frame.cases[0]!.contentRevision;
+    const episodeRevision = frame.cases[0]!.contentRevision;
     mockClient.listSafetyFrameInbox.mockImplementation(async (_token, options) => {
       const matchedAlertCount = [...alerts.values()].filter(
         ({ status }) => !options.alertStatus || status === options.alertStatus,
@@ -672,57 +672,8 @@ describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy de
       reviews: [],
       reviewsTotal: 0,
     }));
-    mockClient.reviewSafetyEpisode.mockImplementation(async (_token, _site, _episode, command) => ({
-      findings: command.decisions.map(
-        (decision: {
-          alertId: string;
-          expectedRevision: number;
-          targetStatus: 'CONFIRMED' | 'DISMISSED';
-        }) => {
-          const alert = alerts.get(decision.alertId)!;
-          expect(decision.expectedRevision).toBe(alert.revision);
-          const updated = { ...alert, status: decision.targetStatus, revision: alert.revision + 1 };
-          alerts.set(alert.id, updated);
-          episodeRevision += 1;
-          return {
-            alertId: alert.id,
-            status: updated.status,
-            alertRevision: updated.revision,
-            incidentId: null,
-          };
-        },
-      ),
-    }));
-    mockClient.readSafetyEpisodeInbox.mockImplementation(async (_token, id, command) => ({
-      id,
-      contentRevision: episodeRevision,
-      seenRevision: command.seenRevision,
-      unread: command.seenRevision < episodeRevision,
-    }));
-
     renderUnifiedShell(`/incidents?siteId=${SITE_RIVERSIDE}`);
     fireEvent.click(await screen.findByTestId('frame-triage-columns'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận 2 phát hiện' }));
-    fireEvent.change(await screen.findByLabelText(/Lý do quyết định/), {
-      target: { value: 'Đã kiểm tra bằng chứng' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu xác minh' }));
-    expect(screen.queryByRole('link', { name: /Duyệt phát hiện:/ })).toBeNull();
-    await waitFor(() => expect(screen.queryByTestId('frame-triage-columns')).toBeNull());
-    await waitFor(() =>
-      expect(screen.getByTestId('frame-subject-revision-1').textContent).toContain(
-        `#${episodeRevision}`,
-      ),
-    );
-    const markRead = screen.getByTestId<HTMLButtonElement>('frame-subject-mark-read-1');
-    await waitFor(() => expect(markRead.disabled).toBe(false));
-    fireEvent.click(markRead);
-    await waitFor(() => expect(screen.queryByTestId('frame-subject-mark-read-1')).toBeNull());
-    expect(mockClient.readSafetyEpisodeInbox).toHaveBeenCalledWith(
-      expect.anything(),
-      RECIPIENT_P1,
-      { seenRevision: episodeRevision },
-    );
     fireEvent.click(await screen.findByRole('link', { name: 'Tạo sự cố từ 2 cảnh báo' }));
     const form = await screen.findByRole('dialog', { name: 'Sự cố mới' });
     await waitFor(() =>
@@ -738,9 +689,8 @@ describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy de
     fireEvent.change(form.querySelector('input[name="title"]')!, {
       target: { value: 'Thiếu mũ và áo phản quang' },
     });
-    fireEvent.change(form.querySelector('textarea[name="description"]')!, {
-      target: { value: 'Hai vi phạm được xác nhận từ cùng khung hình' },
-    });
+    expect(mockClient.reviewSafetyEpisode).not.toHaveBeenCalled();
+    expect(within(form).getByText(/Khi tạo sự cố/)).toBeTruthy();
     const contractor = form.querySelector<HTMLSelectElement>('select[name="contractorId"]')!;
     await within(contractor).findByRole('option', { name: 'Nhà thầu An Bình' });
     fireEvent.change(contractor, { target: { value: CONTRACTOR_1 } });
@@ -758,14 +708,63 @@ describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy de
       expect(mockClient.createIncident).toHaveBeenCalledTimes(1);
       expect(mockClient.createIncident.mock.calls[0]?.[2]).toMatchObject({
         alertIds: [ALERT_HAT, ALERT_VEST],
+        description: '• Thiếu mũ bảo hộ\n• Thiếu áo phản quang',
         workerIds: [worker.id],
+        pendingReviews: [ALERT_HAT, ALERT_VEST].map((alertId) => ({
+          alertId,
+          expectedRevision: 2,
+        })),
       });
       expect(screen.getByTestId('location-probe').textContent).toContain(
         `incidentId=${incident.id}`,
       );
     });
-    expect(mockClient.reviewSafetyEpisode).toHaveBeenCalledTimes(1);
+    expect(mockClient.reviewSafetyEpisode).not.toHaveBeenCalled();
     expect(mockClient.reviewSafetyAlert).not.toHaveBeenCalled();
+  });
+
+  it('resolves a confirmed finding on site and leaves the unchecked pending one alone', async () => {
+    const frame = makeTwoPersonFrame();
+    frame.cases = frame.cases.slice(0, 1);
+    mockClient.listSafetyFrameInbox.mockResolvedValue({ items: [frame], total: 1, unreadCount: 1 });
+    const findings = [
+      {
+        alertId: ALERT_HAT,
+        candidateSubtype: 'NO_HARDHAT',
+        status: 'CONFIRMED',
+        alertRevision: 2,
+        incidentId: null,
+      },
+      {
+        alertId: ALERT_VEST,
+        candidateSubtype: 'NO_VEST',
+        status: 'PENDING_REVIEW',
+        alertRevision: 1,
+        incidentId: null,
+      },
+    ];
+    mockClient.getTrackedEpisode.mockResolvedValue({ findings });
+    mockClient.reviewSafetyEpisode.mockResolvedValue({ findings: [] });
+    renderUnifiedShell(`/incidents?siteId=${SITE_RIVERSIDE}`);
+    fireEvent.click(await screen.findByTestId('frame-triage-columns'));
+    const vest = await screen.findByRole('checkbox', { name: /^Chọn .*áo phản quang/i });
+    expect(vest).toHaveProperty('checked', true);
+    expect(screen.getByRole('button', { name: 'Bác bỏ' })).toHaveProperty('disabled', true);
+    fireEvent.click(vest);
+    fireEvent.click(screen.getByRole('button', { name: 'Đã xử lý tại chỗ' }));
+    const outcome = screen.getByRole('combobox', { name: /Kết quả xử lý/ });
+    const save = screen.getByRole('button', { name: 'Lưu xác minh' });
+    fireEvent.change(outcome, { target: { value: 'other' } });
+    expect(save).toHaveProperty('disabled', true);
+    fireEvent.change(outcome, { target: { value: 'ppe' } });
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(mockClient.reviewSafetyEpisode.mock.calls[0]?.[3]).toMatchObject({
+        reason: 'Đã kiểm tra đủ trang bị bảo hộ',
+        decisions: [{ alertId: ALERT_HAT, expectedRevision: 2, targetStatus: 'CLOSED' }],
+      }),
+    );
+    expect(mockClient.createIncident).not.toHaveBeenCalled();
   });
 
   it('reuses commands after a lost response and refreshes a conflicting case before another review', async () => {
@@ -802,7 +801,7 @@ describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy de
 
     renderUnifiedShell(`/incidents?siteId=${SITE_RIVERSIDE}`);
     fireEvent.click(await screen.findByTestId('frame-triage-columns'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận 2 phát hiện' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Bác bỏ' }));
     fireEvent.change(screen.getByLabelText('Lý do quyết định'), {
       target: { value: 'Đã kiểm tra hiện trường' },
     });
@@ -824,7 +823,8 @@ describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy de
     await act(async () => rejectReview(new ApiError('http', 'Revision conflict', 409)));
     await screen.findByText(/Phát hiện đã thay đổi/);
     expect(screen.queryByLabelText('Lý do quyết định')).toBeNull();
-    const confirmRemaining = await screen.findByRole('button', { name: 'Xác nhận 1 phát hiện' });
+    const confirmRemaining = await screen.findByRole('button', { name: 'Bác bỏ' });
+    fireEvent.click(screen.getAllByRole('checkbox', { name: /^Chọn .*mũ/i })[0]!);
     await waitFor(() => expect(confirmRemaining.hasAttribute('disabled')).toBe(false));
     fireEvent.click(confirmRemaining);
     fireEvent.change(screen.getByLabelText('Lý do quyết định'), {
@@ -834,7 +834,7 @@ describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy de
     await waitFor(() =>
       expect(mockClient.reviewSafetyEpisode.mock.calls[2]?.[3]).toMatchObject({
         reason: 'Đã kiểm tra trạng thái mới',
-        decisions: [{ alertId: ALERT_VEST, expectedRevision: 2, targetStatus: 'CONFIRMED' }],
+        decisions: [{ alertId: ALERT_VEST, expectedRevision: 2, targetStatus: 'DISMISSED' }],
       }),
     );
   });

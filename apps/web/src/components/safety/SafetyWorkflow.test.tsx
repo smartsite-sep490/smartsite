@@ -89,7 +89,7 @@ describe('MF08 role screens', () => {
 });
 
 const timestamp = '2026-10-02T10:00:00Z';
-it('Contractor representative can resubmit a rejected action while retaining the earlier submission', async () => {
+it.each([true, false])('Resubmits with history (alert source %s)', async (linked) => {
   const action = {
     id: 'action',
     incidentId: 'incident',
@@ -138,7 +138,26 @@ it('Contractor representative can resubmit a rejected action while retaining the
     version: 5,
     createdAt: timestamp,
     updatedAt: timestamp,
-    alerts: [],
+    alerts: linked
+      ? [
+          {
+            id: 'hat',
+            siteId: 'site',
+            zoneId: null,
+            incidentId: 'incident',
+            candidateWorkerId: null,
+            alertType: 'PPE_VIOLATION' as const,
+            candidateSubtype: 'PPE_HARD_HAT_MISSING',
+            status: 'CONFIRMED' as const,
+            firstDetectedAt: timestamp,
+            lastDetectedAt: timestamp,
+            detectionCount: 1,
+            revision: 1,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          },
+        ]
+      : [],
     actions: [action],
     audit: [],
   };
@@ -173,8 +192,15 @@ it('Contractor representative can resubmit a rejected action while retaining the
   mount(<IncidentView {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: /Synthetic incident/ }));
   expect(await screen.findByText('Reported by Safety A')).not.toBeNull();
-  expect(screen.getByText('Contractor A')).not.toBeNull();
-  fireEvent.click(screen.getByRole('tab', { name: 'Handling' }));
+  if (linked) {
+    expect(screen.getByRole('tab', { name: 'Handling' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    expect(screen.queryByRole('tab', { name: 'Summary' })).toBeNull();
+  } else {
+    expect(screen.getByText('Contractor A')).not.toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Handling' }));
+  }
   expect(await screen.findByText(/Review: Incomplete/)).not.toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Report handling outcome' }));
   fireEvent.change(screen.getByLabelText('Result description'), {
@@ -1052,18 +1078,15 @@ it.each([
     expect(within(dialog).getByLabelText('Assignee')).toHaveProperty('disabled', true);
     expect(within(dialog).queryByRole('checkbox')).toBeNull();
     await waitFor(() =>
-      expect(within(dialog).getByLabelText('Title')).toHaveProperty('value', 'Missing hard hat'),
+      expect(within(dialog).getByLabelText('Title')).toHaveProperty('value', 'PPE violation'),
     );
-    expect(within(dialog).getByLabelText('Description')).toHaveProperty(
-      'value',
-      'Camera detected: missing hard hat.',
-    );
+    expect(within(dialog).getByText('Missing hard hat')).toBeTruthy();
     expect(within(dialog).getByLabelText('Deadline')).toBeTruthy();
     fireEvent.change(within(dialog).getByLabelText('Title'), {
       target: { value: 'PPE violation' },
     });
-    fireEvent.change(within(dialog).getByLabelText('Description'), {
-      target: { value: 'Missing hard hat' },
+    fireEvent.change(within(dialog).getByLabelText('Additional notes (optional)'), {
+      target: { value: 'Inspect' },
     });
     await within(dialog).findByRole('option', { name: 'Contractor A' });
     fireEvent.change(within(dialog).getByLabelText('Responsible contractor'), {
@@ -1107,7 +1130,7 @@ it.each([
     expect(create.mock.calls[0]?.[2]).toEqual(
       expect.objectContaining({
         title: 'PPE violation',
-        description: 'Missing hard hat',
+        description: '• Missing hard hat\n\nInspect',
         alertIds: ['alert-a'],
         contractorId: 'contractor-b',
         workerIds: [],

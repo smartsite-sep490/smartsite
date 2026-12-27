@@ -207,6 +207,33 @@ async function fixture() {
   };
   return { site, other, ids, service, alert, create, contractor, otherContractor };
 }
+test('handover confirms pending sources only on commit and replays without duplicate reviews', async () => {
+  const f = await fixture();
+  const alerts = dataSource.getRepository(SafetyAlertEntity);
+  const reviews = dataSource.getRepository(SafetyAlertReviewEntity);
+  const alertId = f.alert.id;
+  await alerts.update(alertId, { status: AlertStatus.PENDING_REVIEW });
+  const input = {
+    ...f.create,
+    alertIds: [alertId],
+    pendingReviews: [{ alertId, expectedRevision: f.alert.revision }],
+    initialAction: { assignedTo: f.ids.security!, description: 'Secure area' },
+  };
+  const create = (command: typeof input) =>
+    f.service.createIncident(f.site, f.ids.safety!, command);
+  await assert.rejects(
+    create({ ...input, pendingReviews: [{ alertId, expectedRevision: f.alert.revision + 1 }] }),
+  );
+  await assert.rejects(
+    create({ ...input, initialAction: { ...input.initialAction, assignedTo: f.ids.outsider! } }),
+  );
+  assert.equal((await alerts.findOneByOrFail({ id: alertId })).status, AlertStatus.PENDING_REVIEW);
+  assert.equal(await reviews.countBy({ alertId }), 0);
+  const { resource } = await create(input);
+  assert.equal((await alerts.findOneByOrFail({ id: alertId })).incidentId, resource.id);
+  assert.equal((await create(input)).replayed, true);
+  assert.equal(await reviews.countBy({ alertId }), 1);
+});
 test('creation snapshots earliest last detection, ignores supplied occurrence/zone and rejects future sources', async () => {
   const f = await fixture();
   const early = new Date(Date.now() - 3600000);

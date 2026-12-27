@@ -1,3 +1,5 @@
+import { SafetyInboxContext } from '../safety-episodes/safety-inbox-context';
+import { refreshSafetyInbox } from '../safety-episodes/refresh-safety-inbox';
 import { incidentDraft } from './incident-draft';
 import { useIncidentWorkers } from './use-incident-workers';
 import { FormField } from '../ui/FormField';
@@ -24,7 +26,7 @@ import {
   useWorkflowCommand,
   useWorkflowTarget,
 } from './safety-workflow';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@smartsite/api-client';
@@ -156,6 +158,7 @@ export function IncidentView(p: IncidentViewProps) {
   useTranslation();
   const cache = useQueryClient();
 
+  const inbox = useContext(SafetyInboxContext);
   const safety = hasRole(p, 'SAFETY_OFFICER'),
     representative = hasRole(p, 'CONTRACTOR_REPRESENTATIVE');
   const [resultFile, setResultFile] = useState<File>();
@@ -186,6 +189,10 @@ export function IncidentView(p: IncidentViewProps) {
   const occurrence = useIncidentOccurrence(p, createAlertIds, editor?.op === 'create');
   const linkedCreate = editor?.op === 'create' && createAlertIds.length > 0;
   const draft = incidentDraft(occurrence.alerts);
+  const findingList = draft.findings.map((label) => '• ' + label).join('\n');
+  const pendingReviews = occurrence.alerts
+    .filter((a) => a.status === 'PENDING_REVIEW')
+    .map(({ id, revision }) => ({ alertId: id, expectedRevision: revision }));
   if (previousIncidentLink !== p.initialIncidentId) {
     setPreviousIncidentLink(p.initialIncidentId);
     if (p.initialIncidentId) {
@@ -303,7 +310,7 @@ export function IncidentView(p: IncidentViewProps) {
   };
   const linkedActionId = selected === p.initialIncidentId ? p.initialActionId : undefined;
   const [previousActionLink, setPreviousActionLink] = useState(linkedActionId);
-  const [detailTab, setDetailTab] = useState(p.initialActionId ? 'handling' : 'summary');
+  const [requestedTab, setDetailTab] = useState(p.initialActionId ? 'handling' : 'summary');
   const panelId = useId();
   const detailScroll = useRef<HTMLDivElement>(null);
   const [actionFooter, setActionFooter] = useState<HTMLDivElement | null>(null);
@@ -338,6 +345,8 @@ export function IncidentView(p: IncidentViewProps) {
   };
   const current = detail.data,
     action = current?.actions.find((a) => a.id === editor?.actionId);
+  const contractorAlert = representative && !safety && !!current?.alerts.length;
+  const detailTab = contractorAlert && requestedTab === 'summary' ? 'handling' : requestedTab;
   const editorBlocked =
     !!editor &&
     (editor.op === 'submit'
@@ -551,7 +560,9 @@ export function IncidentView(p: IncidentViewProps) {
                   onChange={changeDetailTab}
                   panelId={panelId}
                   options={[
-                    { value: 'summary', label: tr('safetyUi.summary') },
+                    ...(contractorAlert
+                      ? []
+                      : [{ value: 'summary', label: tr('safetyUi.summary') }]),
                     { value: 'handling', label: tr('safetyUi.handling') },
                     { value: 'evidence', label: tr('safetyUi.evidence') },
                     { value: 'history', label: tr('safetyUi.history') },
@@ -565,7 +576,10 @@ export function IncidentView(p: IncidentViewProps) {
                 aria-labelledby={panelId + '-' + detailTab}
                 className="workflow-detail-content custom-scrollbar space-y-4"
               >
-                <article hidden={detailTab !== 'summary'} className={cardClass}>
+                <article
+                  hidden={contractorAlert ? detailTab !== 'handling' : detailTab !== 'summary'}
+                  className={cardClass}
+                >
                   <p className="whitespace-pre-wrap break-words text-sm leading-6">
                     {current.description}
                   </p>
@@ -576,11 +590,33 @@ export function IncidentView(p: IncidentViewProps) {
                         current.closedAt && ' · ' + label('CLOSED') + ' ' + date(current.closedAt),
                     })}
                   </p>
-                  <p className="text-sm">
-                    {tr('common.reported_by_value', {
-                      value1: current.reportedByName ?? tr('common.account_unavailable'),
-                    })}
-                  </p>
+                  {contractorAlert && (
+                    <details className="text-sm">
+                      <summary className="cursor-pointer">
+                        {tr('common.responsibility')} ·{' '}
+                        {current.contractorName ?? tr('common.contractor_unavailable')}
+                      </summary>
+                      <p>{current.responsibilityReason}</p>
+                      <p>
+                        {tr('common.reported_by_value', {
+                          value1: current.reportedByName ?? tr('common.account_unavailable'),
+                        })}
+                      </p>
+                    </details>
+                  )}
+                  {!contractorAlert && (
+                    <p className="text-sm">
+                      {tr('common.reported_by_value', {
+                        value1: current.reportedByName ?? tr('common.account_unavailable'),
+                      })}
+                    </p>
+                  )}
+                  {contractorAlert && !!current.workers?.length && (
+                    <p className="text-sm">
+                      {tr('incidentCreate.workers')} ·{' '}
+                      {current.workers.map((w) => w.displayName + ' · ' + w.externalId).join(', ')}
+                    </p>
+                  )}
                   {current.zoneId && (
                     <p className="text-sm">
                       {tr('common.zone_value_22c565', {
@@ -602,57 +638,61 @@ export function IncidentView(p: IncidentViewProps) {
                       />
                     </section>
                   )}
-                  <section className="space-y-2 rounded-lg bg-[var(--surface-bone)] p-4">
-                    <h3 className="font-bold">{tr('common.responsibility')}</h3>
-                    <p className="text-sm">
-                      {current.contractorId ? (
-                        <strong>
-                          {current.contractorName ?? tr('common.contractor_unavailable')}
-                        </strong>
-                      ) : (
-                        tr('incident_view.unresolved_safety_must_confirm_the_contractor')
+                  {!contractorAlert && (
+                    <section className="space-y-2 rounded-lg bg-[var(--surface-bone)] p-4">
+                      <h3 className="font-bold">{tr('common.responsibility')}</h3>
+                      <p className="text-sm">
+                        {current.contractorId ? (
+                          <strong>
+                            {current.contractorName ?? tr('common.contractor_unavailable')}
+                          </strong>
+                        ) : (
+                          tr('incident_view.unresolved_safety_must_confirm_the_contractor')
+                        )}
+                      </p>
+                      <p className="text-sm">
+                        {current.workerIds?.length
+                          ? current.workers?.length
+                            ? current.workers
+                                .map((w) => w.displayName + ' · ' + w.externalId)
+                                .join(', ')
+                            : tr('common.worker_references_unavailable')
+                          : tr(
+                              'incident_view.worker_identity_unknown_the_contractor_can_handle_the_case_after_safety_confirms_r',
+                            )}
+                      </p>
+                      {current.responsibilityReason && (
+                        <p className="whitespace-pre-wrap text-sm">
+                          {current.responsibilityReason}
+                        </p>
                       )}
-                    </p>
-                    <p className="text-sm">
-                      {current.workerIds?.length
-                        ? current.workers?.length
-                          ? current.workers
-                              .map((w) => w.displayName + ' · ' + w.externalId)
-                              .join(', ')
-                          : tr('common.worker_references_unavailable')
-                        : tr(
-                            'incident_view.worker_identity_unknown_the_contractor_can_handle_the_case_after_safety_confirms_r',
-                          )}
-                    </p>
-                    {current.responsibilityReason && (
-                      <p className="whitespace-pre-wrap text-sm">{current.responsibilityReason}</p>
-                    )}
-                    {safety &&
-                      (current.status !== 'CLOSED' || !current.contractorId) &&
-                      (current.contractorId || current.status === 'CLOSED') && (
+                      {safety &&
+                        (current.status !== 'CLOSED' || !current.contractorId) &&
+                        (current.contractorId || current.status === 'CLOSED') && (
+                          <button
+                            className={current.contractorId ? buttonClass : primaryClass}
+                            disabled={mutation.isPending}
+                            onClick={() => open({ op: 'responsibility' })}
+                          >
+                            {tr('common.confirm_responsibility')}
+                          </button>
+                        )}
+                      {safety && current.contractorId && current.actions.length > 0 && (
                         <button
-                          className={current.contractorId ? buttonClass : primaryClass}
+                          className={buttonClass}
                           disabled={mutation.isPending}
-                          onClick={() => open({ op: 'responsibility' })}
+                          onClick={() => open({ op: 'correct-responsibility' })}
                         >
-                          {tr('common.confirm_responsibility')}
+                          {tr('common.correct_responsibility')}
                         </button>
                       )}
-                    {safety && current.contractorId && current.actions.length > 0 && (
-                      <button
-                        className={buttonClass}
-                        disabled={mutation.isPending}
-                        onClick={() => open({ op: 'correct-responsibility' })}
-                      >
-                        {tr('common.correct_responsibility')}
-                      </button>
-                    )}
-                    {current.responsibilityConfirmedAt && (
-                      <p className="text-xs text-[var(--text-secondary)]">
-                        {tr('common.confirmed')} {date(current.responsibilityConfirmedAt)}
-                      </p>
-                    )}
-                  </section>
+                      {current.responsibilityConfirmedAt && (
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {tr('common.confirmed')} {date(current.responsibilityConfirmedAt)}
+                        </p>
+                      )}
+                    </section>
+                  )}
                   {current.status !== 'CLOSED' &&
                     currentActions.some((a) => a.status === 'CLOSED') && (
                       <p className="text-sm">{tr('incident_view.other_actions_remain_open')}</p>
@@ -888,7 +928,10 @@ export function IncidentView(p: IncidentViewProps) {
                 if (editor.op === 'create') {
                   const input: Omit<CreateIncidentCommand, 'commandId'> = {
                     title: text(form, 'title'),
-                    description: text(form, 'description'),
+                    description: [findingList, text(form, 'description')]
+                      .filter(Boolean)
+                      .join('\n\n'),
+                    ...(pendingReviews.length ? { pendingReviews } : {}),
                     severity: text(form, 'severity') as IncidentSeverity,
                     ...(createAlertIds.length
                       ? {}
@@ -917,6 +960,7 @@ export function IncidentView(p: IncidentViewProps) {
                       setEditor(undefined);
                       setResultFile(undefined);
                       setInitialFile(undefined);
+                      if (linkedCreate) void refreshSafetyInbox(cache, inbox?.scope ?? p.scope);
                       p.onSourceConsumed?.(resource.id);
                     },
                     onConflict: () => {
@@ -1038,11 +1082,25 @@ export function IncidentView(p: IncidentViewProps) {
                         maxLength={200}
                         defaultValue={draft.title}
                       />
+                      {linkedCreate && (
+                        <div className="space-y-2">
+                          <ul className="divide-y rounded-lg border">
+                            {draft.findings.map((line) => (
+                              <li className="px-3 py-2 text-sm font-medium" key={line}>
+                                {line}
+                              </li>
+                            ))}
+                          </ul>
+                          {!!pendingReviews.length && (
+                            <p className="text-sm">{tr('incidentCreate.pending')}</p>
+                          )}
+                        </div>
+                      )}
                       <Field
                         name="description"
-                        defaultValue={draft.description}
-                        label={tr('common.description')}
-                        required
+                        label={linkedCreate ? tr('incidentCreate.notes') : tr('common.description')}
+                        required={!linkedCreate}
+                        maxLength={linkedCreate ? 9998 - findingList.length : 10000}
                         type="textarea"
                       />
                     </>

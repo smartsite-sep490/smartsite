@@ -520,6 +520,12 @@ function IncidentDetail({ id, actionId }: { id: string; actionId?: string }) {
                 icon={<IconShield size={19} color={colors.primary} />}
               >
                 <Text style={workStyles.recordBody}>{data.description}</Text>
+                {!!data.alerts.length && !!data.workers?.length && (
+                  <WorkMeta
+                    label={tr('assignedWork.workers')}
+                    value={data.workers.map((w) => w.displayName + ' · ' + w.externalId).join(', ')}
+                  />
+                )}
                 {data.initialEvidence && (
                   <EvidenceButton
                     mediaType={data.initialEvidence.mediaType}
@@ -539,22 +545,6 @@ function IncidentDetail({ id, actionId }: { id: string; actionId?: string }) {
                 </View>
                 {data.zoneName && <WorkMeta label={tr('common.zone')} value={data.zoneName} />}
               </WorkSummary>
-              {(data.sourceChecklist || data.alerts.length > 0) && (
-                <Disclosure title={tr('assignedWork.sourceDetails')}>
-                  {data.sourceChecklist && (
-                    <Hint>
-                      {tr('assignedWork.sourceChecklist')} {data.sourceChecklist.description} ·{' '}
-                      {data.sourceChecklist.itemText} · {data.sourceChecklist.note}
-                    </Hint>
-                  )}
-                  {data.alerts.map((a) => (
-                    <Hint key={a.id}>
-                      {tr('assignedWork.linkedAlert')} {localizedLabel(a.alertType)} ·{' '}
-                      {localizedLabel(a.status)}
-                    </Hint>
-                  ))}
-                </Disclosure>
-              )}
               {actionId &&
                 !data.actions.some((a) => a.id === actionId && a.assignedTo === user.id) && (
                   <Hint>{tr('assignedWork.handoverUnavailable')}</Hint>
@@ -593,6 +583,22 @@ function IncidentDetail({ id, actionId }: { id: string; actionId?: string }) {
                     />
                   </View>
                 ))}
+              {(data.sourceChecklist || data.alerts.length > 0) && (
+                <Disclosure title={tr('assignedWork.sourceDetails')}>
+                  {data.sourceChecklist && (
+                    <Hint>
+                      {tr('assignedWork.sourceChecklist')} {data.sourceChecklist.description} ·{' '}
+                      {data.sourceChecklist.itemText} · {data.sourceChecklist.note}
+                    </Hint>
+                  )}
+                  {data.alerts.map((a) => (
+                    <Hint key={a.id}>
+                      {tr('assignedWork.linkedAlert')} {localizedLabel(a.alertType)} ·{' '}
+                      {localizedLabel(a.status)} · {displayTime(a.lastDetectedAt)}
+                    </Hint>
+                  ))}
+                </Disclosure>
+              )}
               <Disclosure title={tr('assignedWork.reviewHistory')}>
                 {data.audit.map((a) => (
                   <Hint key={a.id}>
