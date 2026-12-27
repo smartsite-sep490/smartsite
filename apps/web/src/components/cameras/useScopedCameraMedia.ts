@@ -768,6 +768,7 @@ export function useScopedCameraMedia({
     let preferTrackedUntil = 0;
     let personBufferUntil = 0;
     let lastDecodeAt = 0;
+    let previousDecodeWasOpening = false;
     let bufferRawUntil = 0;
     let transitBufferUntil = 0;
     let emptyTransitionUntil = 0;
@@ -814,6 +815,7 @@ export function useScopedCameraMedia({
       preferTrackedUntil = 0;
       personBufferUntil = 0;
       lastDecodeAt = 0;
+      previousDecodeWasOpening = false;
       bufferRawUntil = 0;
       transitBufferUntil = 0;
       emptyTransitionUntil = 0;
@@ -1263,7 +1265,7 @@ export function useScopedCameraMedia({
             overlayMetadataVersion === 2 &&
             !openingFrame &&
             matchedSessionId === null &&
-            lastDecodeAt > 0 &&
+            previousDecodeWasOpening &&
             retainedRawFrames.length === 1 &&
             bufferRawUntil === 0 &&
             ageMs > MAX_EXACT_LIVE_BUFFER_MS &&
@@ -1315,6 +1317,7 @@ export function useScopedCameraMedia({
           // Bursty delivery must still leave at least one 25 fps frame to paint.
           const decodeInterval = currentTime - lastDecodeAt;
           lastDecodeAt = currentTime;
+          previousDecodeWasOpening = openingFrame;
           // With room for a full jitter interval, reserve one source frame
           // rather than extrapolating a single network stall as decode time.
           const reserveMs =

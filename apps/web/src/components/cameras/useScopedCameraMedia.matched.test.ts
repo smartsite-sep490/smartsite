@@ -1812,6 +1812,21 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       5,
     );
   });
+  it('never repeats the opening delay after the entire raw buffer expires', async () => {
+    await assertStartupPairs(
+      958,
+      [
+        [0, 1, 0],
+        [358, 2, 53],
+        [571, 3, 114],
+        [1800, 4, 1800],
+        [2158, 5, 1853],
+        [2371, 6, 1914],
+      ],
+      [],
+      6,
+    );
+  });
   it('returns to raw playback after analysis stops, even when transit stays high', async () => {
     await assertStartupPairs(
       200,
