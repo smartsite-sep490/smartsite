@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "cbe41b0336d24d81dd1c70125f6ceafd3f03eec0",
+  "releaseCommit": "41d0e8d140b41823a9a32c555111d393ce35baf5",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -655,7 +655,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
-      "sha256": "f08342b8394adbcda324b16904b4a6c998f411744895647f4cce274254b31cf3"
+      "sha256": "56989b416ca1275e19ab7a0618908e0c8fdca4f2babc1018e5196d31c959fe80"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-worker-generations.ts",
@@ -2429,7 +2429,7 @@
     },
     {
       "path": "modules/cameras/camera-v2-pair-buffer.js",
-      "sha256": "7e211197c2f9258efc6b753318c8be104cc68bbbfcc68636bd37172ac74a3524"
+      "sha256": "e6284c82c1a9fd702e17e2ec96f02c404e239486e67852d8a772384cfa80ae7a"
     },
     {
       "path": "modules/cameras/camera-worker-generations.js",
@@ -5093,8 +5093,8 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "cbe41b0336d24d81dd1c70125f6ceafd3f03eec0",
-      "reviewer": "M6 proposal only. Reuse current same-sample proof; no change to identity scope or authorization. Independent Linux build, human approval and epoch transition pending.",
+      "sourceCommit": "41d0e8d140b41823a9a32c555111d393ce35baf5",
+      "reviewer": "M3 proposal only. Limit JPEG recovery to adjacent capture times; no change to identity scope or authorization. Independent Linux build, human approval and epoch transition pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
@@ -6488,6 +6488,16 @@
     "priorFaceLatencyBaseline": {
       "sourceCommit": "43a33da6c080e74c2062a6ba0ce4f6ff1bcc26e4",
       "reviewer": "M6 proposal only. Visible case PPE projection, unchanged SafetyEpisodeInboxService.read command. Independent Linux build, human approval and epoch transition pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorCameraRecoveryBaseline": {
+      "sourceCommit": "cbe41b0336d24d81dd1c70125f6ceafd3f03eec0",
+      "reviewer": "M6 proposal only. Reuse current same-sample proof; no change to identity scope or authorization. Independent Linux build, human approval and epoch transition pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
