@@ -170,6 +170,16 @@ export class CameraV2PairBuffer {
     const established =
       this.delivered.has(this.deliveredSequence - 1n) &&
       this.delivered.has(this.deliveredSequence - 2n);
+    // Three consecutive frames and a lone timely successor prove recovery
+    // even on links whose normal latency exceeds the short burst budget.
+    if (
+      established &&
+      this.raw.size === 1 &&
+      head &&
+      now - Date.parse(head.capturedAt) < MAX_LEADING_AGE_MS
+    ) {
+      this.rescuedTail = false;
+    }
     const trackedFrontier = this.frontiers.get('TRACKED_ANALYSIS');
     const recentTracked =
       trackedFrontier !== undefined &&
@@ -320,7 +330,10 @@ export class CameraV2PairBuffer {
       const lead = this.raw.get(this.rawSequence - 2n);
       if (lead && now - Date.parse(lead.capturedAt) < MAX_DRAIN_AGE_MS - MAX_OUT_OF_BAND_SEND_MS) {
         this.rescuedTail = true;
+        // Compare future progress against the tail, not the older rescued JPEG.
+        this.drainAgeMs = -Infinity;
         this.markDelivered(this.rawSequence - 2n, lead.capturedAt, now);
+        this.deliveredAgeMs = now - Date.parse(tail.capturedAt);
         return [lead];
       }
     }

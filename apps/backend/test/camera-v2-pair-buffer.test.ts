@@ -1411,3 +1411,38 @@ for (const [depth, previousAge, tailAge, spacing, withPreview] of [
     assert.deepEqual(b.take(at + 30), [t(end - 2)]);
   });
 }
+
+for (const repeat of [false, true]) {
+  test('v2 congested lead ' + (repeat ? 'rearms after steady delivery' : 'abandons a growing backlog'), () => {
+    const b = new bufferApi.CameraV2PairBuffer('cam-1');
+    const send = (seq: number, time: number, at: number, analysis = false) => {
+      b.offer({ ...raw(time), sequenceNumber: String(seq) }, now + at);
+      if (analysis) b.offer({ ...tracked(time), sequenceNumber: String(seq) }, now + at);
+    };
+    const take = (at: number) => b.take(now + at)?.[0].sequenceNumber;
+    const episode = (base: number, start: number) => {
+      send(base + 1, start, start + 350, true);
+      assert.equal(take(start + 350), String(base + 1));
+      send(base + 2, start + 70, start + 420);
+      assert.equal(take(start + 420), String(base + 2));
+      send(base + 5, start + 390, start + 990);
+      assert.equal(take(start + 990), String(base + 5));
+      [460, 530, 600, 670, 810, 950].forEach((cap, i) => send(base + 6 + i, start + cap, start + 1500));
+      assert.equal(take(start + 1500), String(base + 9));
+    };
+    episode(0, 0);
+    if (!repeat) {
+      send(12, 1010, 1720);
+      assert.equal(take(1720), '12');
+      return;
+    }
+    take(1510);
+    take(1520);
+    for (let i = 12; i <= 24; i++) {
+      const cap = 1200 + (i - 12) * 67;
+      send(i, cap, cap + 350);
+      assert.equal(take(cap + 350), String(i));
+    }
+    episode(24, 2100);
+  });
+}
