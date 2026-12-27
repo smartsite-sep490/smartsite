@@ -1096,6 +1096,12 @@ function placeLabels<T extends OverlayDetection>(
 
     // For a tall, partly hidden track, reserve a short clear path from
     // the centre or either shoulder of the box. Never route a line over a different person.
+    const leaderPath = (x: number, top: number, height: number) => ({
+      left: x - 2,
+      top,
+      width: 4,
+      height,
+    });
     const linkedBadge = (
       near?: BadgeOffset,
       label?: PlacedBadge,
@@ -1113,7 +1119,6 @@ function placeLabels<T extends OverlayDetection>(
       let best:
         | {
             badge: PlacedBadge;
-            path: { left: number; top: number; width: number; height: number };
             distance: number;
           }
         | undefined;
@@ -1195,7 +1200,7 @@ function placeLabels<T extends OverlayDetection>(
             const top = direction < 0 ? end - badgeHeight : end;
             if (top < 0 || top + badgeHeight > canvasHeight) continue;
             if (exact && Math.abs(top - boxPx.top - near.y) > 0.001) continue;
-            const path = { left: x - 2, top: Math.min(edge, end), width: 4, height: length };
+            const path = leaderPath(x, Math.min(edge, end), length);
             const blocked = (area: typeof path) =>
               people.some(
                 (other) => other.index !== index && doRectanglesIntersect(area, other.boxPx),
@@ -1251,7 +1256,6 @@ function placeLabels<T extends OverlayDetection>(
               if (best && best.distance <= distance) continue;
               best = {
                 distance,
-                path,
                 badge: {
                   rect,
                   text: retainFull ? fullText : (label?.text ?? shortText),
@@ -1260,15 +1264,11 @@ function placeLabels<T extends OverlayDetection>(
                   leader: { x, top: path.top, bottom: path.top + length },
                 },
               };
-              if (distance === 0) {
-                occupiedRects.push(path);
-                return best.badge;
-              }
+              if (distance === 0) return best.badge;
             }
           }
         }
       }
-      if (best) occupiedRects.push(best.path);
       return best?.badge ?? null;
     };
 
@@ -1340,10 +1340,34 @@ function placeLabels<T extends OverlayDetection>(
       (people.length > 1 && (!direct || crossing || keepStem)
         ? linkedBadge(direct ? previous : undefined, direct ?? undefined)
         : null);
-    const named = fitSuggestion();
+    let named = fitSuggestion();
+    // Widen the chosen warning in its current row without moving the stem
+    // or covering a neighbour. Keep the warning alone if space runs out.
+    if (!named && linked?.leader && suggestion && suggestion.length <= 132) {
+      const text = fullText + ' · ' + suggestion;
+      const width = Math.ceil(measureTextWidth(text) + paddingX * 2);
+      const { top, height } = linked.rect;
+      const left = clamp(
+        linked.rect.left - (width - linked.rect.width) / 2,
+        margin,
+        canvasWidth - margin - width,
+      );
+      const area = { left: left - 2, top: top - 2, width: width + 4, height: height + 4 };
+      if (
+        width + 2 * margin <= canvasWidth &&
+        linked.leader.x >= left &&
+        linked.leader.x <= left + width &&
+        !people.some((other) => other.index !== index && doRectanglesIntersect(area, other.boxPx)) &&
+        !occupiedRects.some((other) => doRectanglesIntersect(area, other))
+      ) {
+        named = { ...linked, text, isShort: false, rect: { left, top, width, height } };
+      }
+    }
     const chosenBadge = named ?? linked ?? direct;
     if (named && det.trackId != null) namedTracks.add(det.trackId);
     if (chosenBadge) {
+      const stem = chosenBadge.leader;
+      if (stem) occupiedRects.push(leaderPath(stem.x, stem.top, stem.bottom - stem.top));
       occupiedRects.push(chosenBadge.rect);
     }
 

@@ -2104,7 +2104,11 @@ it.each([90, 172])(
     }
   },
 );
-it('keeps a confirmed warning between rows with a short clear leader', () => {
+it.each([
+  [undefined, false],
+  [145, true],
+  [380, false],
+] as const)('keeps the PPE warning on its clear leader with name width %s', (nameWidth, fits) => {
   const boxes = [
     [155, 112, 185, 235],
     [40, 98, 152, 242],
@@ -2124,11 +2128,14 @@ it('keeps a confirmed warning between rows with a short clear leader', () => {
     'ppe',
     {
       canvasWidth: 360,
+      liveSuggestions: nameWidth ? new Map([[1, 'Gợi ý: An']]) : undefined,
       canvasHeight: 320,
-      measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+      measureTextWidth: (text) => (nameWidth && text.includes('Gợi ý') ? nameWidth : text.length > 3 ? 84 : 16),
       previousOffsets: new Map([[1, { x: -33, y: 127, width: 96, slot: 'bottom-left-outside' }]]),
     },
   );
+  expect(item?.badge?.text).toContain('Thiếu Mũ');
+  expect(item?.badge?.text.includes('Gợi ý: An')).toBe(fits);
   expect(item?.badge?.isShort).toBe(false);
   expect(item?.badge?.rect.top).toBeGreaterThanOrEqual(244);
   expect(item?.badge?.rect.top).toBeLessThanOrEqual(246);
