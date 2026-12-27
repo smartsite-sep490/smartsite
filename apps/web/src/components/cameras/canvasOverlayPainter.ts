@@ -76,10 +76,11 @@ export function labelOffsets<T extends OverlayDetection>(
   for (const { detection, badge, boxPx } of overlays) {
     const trackId = badgeKey(mode, detection);
     if (trackId == null || !badge) continue;
+    const anchor = badge.warningAnchor ?? badge.rect;
     offsets.set(trackId, {
-      x: badge.rect.left - boxPx.left,
+      x: anchor.left - boxPx.left,
       y: badge.rect.top - boxPx.top,
-      width: badge.rect.width,
+      width: anchor.width,
       slot: badge.slot,
     });
   }
