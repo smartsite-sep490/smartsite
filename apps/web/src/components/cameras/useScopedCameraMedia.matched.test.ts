@@ -1783,6 +1783,20 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       3,
     );
   });
+  it('does not restart the startup hold after expiry leaves one fresh JPEG', async () => {
+    await assertStartupPairs(
+      958,
+      [
+        [0, 1, 0],
+        [358, 2, 53],
+        [571, 3, 114],
+        [1120, 4, 1000],
+        [1170, 5, 1050],
+      ],
+      [],
+      5,
+    );
+  });
   it('returns to raw playback after analysis stops, even when transit stays high', async () => {
     await assertStartupPairs(
       200,

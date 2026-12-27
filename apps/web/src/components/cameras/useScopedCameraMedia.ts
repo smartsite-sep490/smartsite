@@ -1261,6 +1261,7 @@ export function useScopedCameraMedia({
             overlayMetadataVersion === 2 &&
             !openingFrame &&
             matchedSessionId === null &&
+            lastDecodeAt > 0 &&
             retainedRawFrames.length === 1 &&
             bufferRawUntil === 0 &&
             ageMs > MAX_EXACT_LIVE_BUFFER_MS &&
