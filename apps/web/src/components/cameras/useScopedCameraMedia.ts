@@ -1569,12 +1569,13 @@ export function useScopedCameraMedia({
                 return;
               }
               if (!handoff || retainedOverlaySessionId !== receivedSessionId) clearOverlayState();
-              // A cached opening pair can expire before the live burst arrives.
+              // A cached opener or a buffered startup JPEG can expire between decodes.
+              // Retain the timing budget for the next pair, never the expired pixels.
               // An expired visible JPEG can trail several already decoded frames.
               const holdForNextAnalysis =
                 livePlayback &&
                 !handoff &&
-                openingFrame &&
+                (openingFrame || (delayed !== undefined && currentTime < openingUntil)) &&
                 visibleTtl < EMPTY_SCENE_DELAY_MS &&
                 matchedSessionId === frameToProcess.sessionId;
               const stillFresh =

@@ -1827,6 +1827,16 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       6,
     );
   });
+  it.each([0, 4, 8, 12])('retains the next exact pair when a buffered raw JPEG expires between decodes (+%i ms)', async (delay) => {
+    await assertStartupPairs(971 + delay, [
+      [0, 1, 0], [360, 2, 61], [559, 3, 121], [561, 1, 'person'],
+      [713, 4, 183], [716, 4, 'preview'], [831, 5, 303], [921, 6, 369],
+      [998, 7, 428], [999, 5, 'person'], [1074, 8, 504], [1134, 9, 600],
+      [1179, 10, 611], [1259, 11, 663], [1339, 12, 723], [1408, 13, 783],
+      [1431, 14, 905], [1458, 15, 965], [1487, 16, 1023],
+      [1489, 14, 'person'], [5500, 34, 5500],
+    ], [1, 5, 14]);
+  });
   it('preserves the first two Safety zones tracked frames through congested startup', async () => {
     await assertStartupPairs(
       921,
