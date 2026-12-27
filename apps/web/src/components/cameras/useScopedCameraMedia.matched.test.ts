@@ -1797,6 +1797,21 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       5,
     );
   });
+  it('retains the opening PPE image through a sub-250ms transit increase', async () => {
+    await assertStartupPairs(
+      913,
+      [
+        [0, 1, 0],
+        [326, 2, 79],
+        [555, 3, 123],
+        [672, 4, 199],
+        [673, 1, 'person'],
+        [3100, 5, 3100],
+      ],
+      [1],
+      5,
+    );
+  });
   it('returns to raw playback after analysis stops, even when transit stays high', async () => {
     await assertStartupPairs(
       200,

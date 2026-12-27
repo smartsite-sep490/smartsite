@@ -33,6 +33,8 @@ const LIVE_PERSON_FRAME_LIMIT = 19;
 const EMPTY_OVERLAY_CANDIDATES: readonly CameraOverlayMetadataFrame[] = [];
 const MAX_PLAYOUT_DELAY_MS = 750;
 const EMPTY_SCENE_DELAY_MS = 450;
+// Three missed capture intervals at 15 fps indicate opening congestion.
+const STARTUP_TRANSIT_GROWTH_MS = 200;
 const REJOIN_COOLDOWN_MS = 3000;
 const MISSING_RETRY_AFTER_429_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000] as const;
 const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
@@ -1265,8 +1267,7 @@ export function useScopedCameraMedia({
             retainedRawFrames.length === 1 &&
             bufferRawUntil === 0 &&
             ageMs > MAX_EXACT_LIVE_BUFFER_MS &&
-            ageMs - (lastDecodeAt - retainedRawFrames[0]!.capturedMs) >
-              DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+            ageMs - (lastDecodeAt - retainedRawFrames[0]!.capturedMs) > STARTUP_TRANSIT_GROWTH_MS
           ) {
             bufferRawUntil = currentTime + MAX_EXACT_LIVE_BUFFER_MS;
             playoutDelayMs = EMPTY_SCENE_DELAY_MS;
