@@ -1726,6 +1726,63 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     },
   );
 
+  it('keeps the first late track when the opening JPEG has no preview', async () => {
+    // Relative Zone delivery trace. No analysis is available until the fourth JPEG.
+    await assertStartupPairs(
+      958,
+      [
+        [0, 1, 0],
+        [358, 2, 53],
+        [571, 3, 114],
+        [706, 4, 212],
+        [716, 2, 'person'],
+        [3100, 5, 3100],
+      ],
+      [2],
+      5,
+    );
+  });
+  it('keeps the opening PPE track through the next decode when JPEG delivery slows', async () => {
+    await assertStartupPairs(
+      974,
+      [
+        [0, 1, 0],
+        [348, 2, 91],
+        [549, 3, 115],
+        [690, 4, 174],
+        [808, 5, 233],
+        [810, 2, 'person'],
+        [3100, 6, 3100],
+      ],
+      [2],
+      6,
+    );
+  });
+  it('shows the opening image immediately and never renews the startup hold on raw traffic', async () => {
+    await assertStartupPairs(958, [[0, 1, 0]], [], 1);
+    await assertStartupPairs(
+      958,
+      [
+        [0, 1, 0],
+        [358, 2, 53],
+        [571, 3, 114],
+        [1108, 4, 450],
+      ],
+      [],
+      4,
+    );
+    // Same delivery burst on a low-transit feed should not hold the newest image.
+    await assertStartupPairs(
+      100,
+      [
+        [0, 1, 0],
+        [358, 2, 53],
+        [571, 3, 114],
+      ],
+      [],
+      3,
+    );
+  });
   it('returns to raw playback after analysis stops, even when transit stays high', async () => {
     await assertStartupPairs(
       200,
