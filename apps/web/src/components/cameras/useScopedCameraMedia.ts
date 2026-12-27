@@ -773,6 +773,7 @@ export function useScopedCameraMedia({
     let transitBufferUntil = 0;
     let initialTransit = Infinity;
     let openingUntil = 0;
+    let drainingUntil = 0;
     let emptyTransitionUntil = 0;
     let lastPersonAt: number | undefined;
     let lastAnalysisAt: number | undefined;
@@ -821,6 +822,7 @@ export function useScopedCameraMedia({
       bufferRawUntil = 0;
       transitBufferUntil = 0;
       openingUntil = 0;
+      drainingUntil = 0;
       emptyTransitionUntil = 0;
       lastPersonAt = undefined;
       lastAnalysisAt = undefined;
@@ -1396,10 +1398,13 @@ export function useScopedCameraMedia({
             !retainedOverlayCandidates.some((o) => o.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW') &&
             ageMs > MAX_MATCHED_PRESENTATION_AGE_MS - 2 * DEFAULT_MAX_MOVING_OVERLAY_LAG_MS &&
             ageMs - initialTransit > DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
+          // While a queued burst drains faster than 25 fps, reserve the longer of a decode or paint tick.
           const handbackBufferedCapture =
             currentTime -
             MAX_MATCHED_PRESENTATION_AGE_MS +
-            (congested
+            (currentTime < drainingUntil && decodeInterval < 1000 / 25
+              ? Math.max(decodeInterval, 1000 / 60)
+              : congested
               ? 1000 / 25 + 1000 / 60
               : transitReserve
               ? Math.min(
@@ -1630,17 +1635,31 @@ export function useScopedCameraMedia({
                       nowMs: now ? now() : Date.now(),
                     }).filter((entry) => entry.capturedMs + 2000 > rawExpiresAt)
                   : [];
+              // Clearing expired pixels must not discard the ordering floor for
+              // newer JPEGs decoded during this same opening burst.
+              const openingDeadline = openingUntil;
+              const previousDecodeAt = lastDecodeAt;
+              const draining = stillFresh.length >= 2 && currentTime < openingDeadline &&
+                delayed !== undefined && (transitBufferUntil > currentTime || bufferRawUntil > currentTime);
               clearMatchedState();
+              if (draining) {
+                openingUntil = openingDeadline;
+                drainingUntil = openingDeadline;
+                lastDecodeAt = previousDecodeAt;
+                recoverySequenceFloor = stillFresh[0]!.sequence;
+              }
               if (stillFresh.length) resumeExpiry = expireVisible;
               retainedRawFrames = stillFresh;
               frameRing.current = stillFresh;
-              if (holdForNextAnalysis) {
+              if (holdForNextAnalysis || draining) {
                 // A cached opener can expire before the next burst even starts. Allow
                 // one extra delivery interval without extending any individual JPEG TTL.
                 bufferRawUntil =
                   (now ? now() : Date.now()) +
                   MAX_TRACKED_PERSON_BUFFER_MS +
                   DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
+                // If the opener expired before a second JPEG arrived, absorb one source interval.
+                if (openingFrame && !stillFresh.length) bufferRawUntil += 1000 / 15;
                 playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
                 transitBufferUntil = bufferRawUntil;
                 personBufferUntil = bufferRawUntil;
