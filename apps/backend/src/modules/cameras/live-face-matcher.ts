@@ -27,6 +27,7 @@ export class LiveFaceMatcher {
   private readonly profiles = new SafetyFaceProfileMetadataReader();
   private readonly face?: { matcher: SafetyFaceMatcher; modelVersion: string };
   // Keep the proof server-side for the lifetime of this exact, immutable suggestion.
+  private readonly samples = new WeakMap<LiveFaceMatch, AbortSignal>();
   private readonly proofs = new WeakMap<
     LiveFaceMatch,
     { siteId: string; reference: SafetyFaceProfileReference; consentId: string }
@@ -65,10 +66,12 @@ export class LiveFaceMatcher {
     siteId,
     jpeg,
     signal,
+    onMiss,
   }: {
     siteId: string;
     jpeg: Uint8Array;
     signal: AbortSignal;
+    onMiss?: (reason: 'noReference' | 'belowLiveBand' | 'scopeUnavailable' | 'deadline') => void;
   }): Promise<LiveFaceMatch | null> {
     if (!this.face || signal.aborted || jpeg.length > 1_048_576) return null;
     const { matcher, modelVersion } = this.face;
@@ -79,16 +82,22 @@ export class LiveFaceMatcher {
       jpeg: Buffer.from(jpeg),
       signal,
     });
-    if (signal.aborted || result.state !== 'CANDIDATE_REFERENCE' || result.scoreBand !== 'HIGH')
+    if (signal.aborted || result.state !== 'CANDIDATE_REFERENCE' || result.scoreBand !== 'HIGH') {
+      onMiss?.(signal.aborted ? 'deadline' : result.state === 'CANDIDATE_REFERENCE' ? 'belowLiveBand' : 'noReference');
       return null;
+    }
     const reference = {
       profileReferenceHash: result.profileReferenceHash,
       profileRevision: result.profileRevision,
       modelVersion,
     };
     const current = await this.current(siteId, reference, signal);
-    if (signal.aborted || !current) return null;
+    if (signal.aborted || !current) {
+      onMiss?.(signal.aborted ? 'deadline' : 'scopeUnavailable');
+      return null;
+    }
     this.proofs.set(current.match, { siteId, reference, consentId: current.consentId });
+    this.samples.set(current.match, signal);
     return current.match;
   }
 
@@ -96,9 +105,28 @@ export class LiveFaceMatcher {
     siteId: string,
     match: LiveFaceMatch,
     signal: AbortSignal = AbortSignal.timeout(1500),
+    fresh?: LiveFaceMatch,
   ): Promise<boolean> {
     const proof = this.proofs.get(match);
-    if (!proof || proof.siteId !== siteId) return false;
+    if (!proof || proof.siteId !== siteId || signal.aborted) return false;
+    if (fresh) {
+      // match() just read the live consent and active worker after Face returned.
+      // Consume that exact sample once instead of opening a second transaction.
+      const next = this.proofs.get(fresh);
+      if (fresh === match || this.samples.get(fresh) !== signal || !next) return false;
+      this.samples.delete(fresh);
+      return (
+        next.siteId === siteId &&
+        next.consentId === proof.consentId &&
+        next.reference.profileReferenceHash === proof.reference.profileReferenceHash &&
+        next.reference.modelVersion === proof.reference.modelVersion &&
+        next.reference.profileRevision === proof.reference.profileRevision &&
+        fresh.workerId === match.workerId &&
+        fresh.profileId === match.profileId &&
+        fresh.displayName === match.displayName &&
+        fresh.revision === match.revision
+      );
+    }
     const current = await this.current(siteId, proof.reference, signal);
     return (
       !!current &&
