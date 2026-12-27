@@ -345,7 +345,8 @@ export function IncidentView(p: IncidentViewProps) {
   };
   const current = detail.data,
     action = current?.actions.find((a) => a.id === editor?.actionId);
-  const contractorAlert = representative && !safety && !!current?.alerts.length;
+  const contractorView = representative && !safety;
+  const contractorAlert = contractorView && !!current?.alerts.length;
   const detailTab = contractorAlert && requestedTab === 'summary' ? 'handling' : requestedTab;
   const editorBlocked =
     !!editor &&
@@ -384,6 +385,7 @@ export function IncidentView(p: IncidentViewProps) {
     !current.actions.some((a) => a.id === linkedActionId && (safety || a.assignedTo === p.user.id));
   const handlingActionId =
     chosenAction || currentActions.find((a) => safety || a.assignedTo === p.user.id)?.id;
+  const handlingIndex = current?.actions.findIndex((a) => a.id === handlingActionId) ?? -1;
 
   return (
     <div className="workflow-incident-screen">
@@ -823,16 +825,12 @@ export function IncidentView(p: IncidentViewProps) {
               )}
               {detailTab === 'handling' && (
                 <footer className="workflow-detail-footer">
-                  <p className="w-full text-xs text-[var(--text-secondary)]">
-                    {handlingActionId && current.actions.some((a) => a.id === handlingActionId) && (
-                      <>
-                        {tr('safetyUi.handoverNumber', {
-                          number: current.actions.findIndex((a) => a.id === handlingActionId) + 1,
-                        })}{' '}
-                        · {current.actions.find((a) => a.id === handlingActionId)?.description}
-                      </>
-                    )}
-                  </p>
+                  {handlingIndex >= 0 && (!contractorView || current.actions.length > 1) && (
+                    <p className="w-full text-xs text-[var(--text-secondary)]">
+                      {tr('safetyUi.handoverNumber', { number: handlingIndex + 1 })}
+                      {!contractorView && <> · {current.actions[handlingIndex]?.description}</>}
+                    </p>
+                  )}
                   <div ref={setActionFooter} className="flex flex-wrap items-center gap-2" />
                   {!current.actions.length && (
                     <div>

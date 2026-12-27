@@ -202,6 +202,7 @@ it.each([true, false])('Resubmits with history (alert source %s)', async (linked
     fireEvent.click(screen.getByRole('tab', { name: 'Handling' }));
   }
   expect(await screen.findByText(/Review: Incomplete/)).not.toBeNull();
+  expect(screen.getAllByText(/Fix barrier/)).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'Report handling outcome' }));
   fireEvent.change(screen.getByLabelText('Result description'), {
     target: { value: 'New result' },

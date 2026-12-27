@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "cbe41b0336d24d81dd1c70125f6ceafd3f03eec0",
+  "releaseCommit": "e1113bc5705b3b787b07cb9f68d0f1d46c87382e",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -1611,7 +1611,7 @@
     },
     {
       "path": "contracts/src/safety-episode-api.ts",
-      "sha256": "43715f56bc514d8718329ca8af65c3f94920957afe5880702f60890ca039b4b5"
+      "sha256": "c236ec3fd8b969b31ecafc868cf33c4775c0c01a81a2506869489fba150aa82f"
     },
     {
       "path": "contracts/src/safety-episode-subject.ts",
@@ -1627,7 +1627,7 @@
     },
     {
       "path": "contracts/src/safety-workflow-api.ts",
-      "sha256": "6a758868308703619be2393a6336028c79f3c6a35f7c93e1831861a59461753c"
+      "sha256": "8444e1f674b43f2c34c079662a27938ac05c9a87a6822889fa9c1226eca39a3f"
     },
     {
       "path": "contracts/src/schedule-assignment-api.ts",
@@ -5093,8 +5093,8 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "cbe41b0336d24d81dd1c70125f6ceafd3f03eec0",
-      "reviewer": "M6 proposal only. Reuse current same-sample proof; no change to identity scope or authorization. Independent Linux build, human approval and epoch transition pending.",
+      "sourceCommit": "e1113bc5705b3b787b07cb9f68d0f1d46c87382e",
+      "reviewer": "M6 proposal only. Add on-site resolution and pending handover review types to Safety contracts. Compiled contract files unchanged. Independent Linux build, human approval and epoch transition pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
@@ -6488,6 +6488,16 @@
     "priorFaceLatencyBaseline": {
       "sourceCommit": "43a33da6c080e74c2062a6ba0ce4f6ff1bcc26e4",
       "reviewer": "M6 proposal only. Visible case PPE projection, unchanged SafetyEpisodeInboxService.read command. Independent Linux build, human approval and epoch transition pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorSafetyAlertResolutionBaseline": {
+      "sourceCommit": "cbe41b0336d24d81dd1c70125f6ceafd3f03eec0",
+      "reviewer": "M6 proposal only. Reuse current same-sample proof; no change to identity scope or authorization. Independent Linux build, human approval and epoch transition pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
