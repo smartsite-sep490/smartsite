@@ -2424,9 +2424,9 @@ it('keeps full warnings anchored when two badges cross rows and another ID canno
   ).toBeLessThan(18);
 });
 
-it.each([22, 26])(
-  'keeps the warning and fitting Face suggestion with a %i px crowd ID',
-  (idWidth) => {
+it.each([[22,false],[26,false],[22,true],[26,true]] as const)(
+  'keeps the warning and fitting Face suggestion with a %i px crowd ID, compact %s',
+  (idWidth, compactTrack) => {
     const boxes = [
       [0.46, 0.3, 0.51, 0.65],
       [0.28, 0.26, 0.453, 0.67],
@@ -2445,6 +2445,7 @@ it.each([22, 26])(
     );
     let warningWidth = 88;
     const options = {
+      compactTrack,
       canvasWidth: 640,
       canvasHeight: 360,
       measureTextWidth: (text: string) =>
@@ -2463,9 +2464,9 @@ it.each([22, 26])(
       });
       const badge = placed[0]?.badge;
       if (!badge) throw new Error('Expected the target PPE badge');
-      expect(badge.text).toContain('Mũ');
+      expect(badge.text).toContain(compactTrack ? '#921' : 'Mũ');
       expect(badge.text.includes('QA Demo')).toBe(visible);
-      expect(badge.leader).toBeDefined();
+      if (!compactTrack || visible) expect(badge.leader).toBeDefined();
       for (const other of placed.slice(1)) {
         expect(other.badge).toBeDefined();
         expect(doRectanglesIntersect(badge.rect, other.boxPx)).toBe(false);
