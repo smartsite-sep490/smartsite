@@ -341,6 +341,7 @@ export function FrameInboxSubjectRow({
             episodeId={entry.episodeId}
             findings={findings}
             findingsKey={findingsKey}
+            suggestedWorkerId={linkedPpeSuggestion?.worker.id}
             refreshing={findingsQuery.isFetching}
             personNumber={personNumber}
             onStartReview={onStartReview}

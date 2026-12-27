@@ -50,6 +50,7 @@ export function SafetyEpisodeReviewPanel({
   episodeId,
   findings,
   findingsKey,
+  suggestedWorkerId,
   refreshing,
   personNumber,
   onStartReview,
@@ -62,6 +63,7 @@ export function SafetyEpisodeReviewPanel({
   episodeId: string;
   findings: readonly SubjectFindingItem[];
   findingsKey: QueryKey;
+  suggestedWorkerId?: string;
   refreshing: boolean;
   personNumber: number;
   onStartReview?: () => void;
@@ -381,6 +383,14 @@ export function SafetyEpisodeReviewPanel({
       {incidentHref && !draft && (
         <Link
           to={incidentHref}
+          state={
+            suggestedWorkerId &&
+            selectedIds.some((id) =>
+              findings.some((f) => f.alertId === id && f.alertType === 'PPE_VIOLATION'),
+            )
+              ? { incidentHref, suggestedWorkerId }
+              : undefined
+          }
           className="inline-flex rounded-lg bg-teal-800 px-3 py-2 text-sm font-semibold text-white hover:bg-teal-900"
         >
           {tSafety('caseReview.createIncident', { count: selectedIds.length })}

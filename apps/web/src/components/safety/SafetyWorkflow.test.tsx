@@ -863,13 +863,13 @@ it.each(['APPROVED', 'REJECTED'] as const)(
   },
 );
 
-it('creates an alert Incident and its first scoped handover in one request', async () => {
+function setupAlertIncident(candidateWorkerId: string | null = 'W000001') {
   vi.spyOn(props.client, 'getSafetyAlert').mockResolvedValue({
     id: 'alert-a',
     siteId: 'site',
     zoneId: null,
     incidentId: null,
-    candidateWorkerId: null,
+    candidateWorkerId,
     alertType: 'PPE_VIOLATION',
     candidateSubtype: 'PPE_HARD_HAT_MISSING',
     status: 'CONFIRMED',
@@ -898,63 +898,229 @@ it('creates an alert Incident and its first scoped handover in one request', asy
     ],
     total: 2,
   });
-  vi.spyOn(props.client, 'listIncidentWorkers').mockResolvedValue({ items: [], total: 0 });
-  const assignees = vi
-    .spyOn(props.client, 'listSafetyAssignees')
-    .mockResolvedValue({ items: [{ id: 'rep', displayName: 'Representative A' }], total: 1 });
+  return user;
+}
+it('explains a failed worker lookup and lets the officer retry without losing edits', async () => {
+  const user = setupAlertIncident(null);
   const create = vi
     .spyOn(props.client, 'createIncident')
-    .mockRejectedValue(new ApiError('network', 'Response lost'));
+    .mockRejectedValue(new ApiError('network', 'Offline'));
+  vi.spyOn(props.client, 'getAlertWorkContext').mockResolvedValue({
+    capturedAt: timestamp,
+    identity: 'UNKNOWN',
+    workers: [],
+    relatedTeams: [],
+    zoneName: null,
+    cameraName: null,
+    warning: '',
+  });
+  vi.spyOn(props.client, 'listSafetyAssignees').mockResolvedValue({
+    items: [{ id: 'rep', displayName: 'Representative A' }],
+    total: 1,
+  });
+  vi.spyOn(props.client, 'listIncidentWorkers')
+    .mockRejectedValueOnce(new ApiError('network', 'Offline'))
+    .mockResolvedValue({
+      items: [{ id: 'worker', displayName: 'Worker A', externalId: 'W1' }],
+      total: 1,
+    });
   mount(<IncidentView {...props} user={user} initialAlertId="alert-a" />);
   const dialog = screen.getByRole('dialog');
-  await within(dialog).findByRole('option', { name: 'Contractor A' });
-  expect(props.client.listSafetyAlerts).not.toHaveBeenCalled();
-  // The list toolbar loads its assignee filter; the create form must not add a query.
-  expect(assignees).toHaveBeenCalledTimes(1);
-  expect(assignees.mock.calls[0]?.[3]).not.toHaveProperty('contractorId');
-  expect(within(dialog).getByLabelText('Assignee')).toHaveProperty('disabled', true);
-  expect(within(dialog).queryByRole('checkbox')).toBeNull();
-  fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'PPE violation' } });
-  fireEvent.change(within(dialog).getByLabelText('Description'), {
-    target: { value: 'Missing hard hat' },
-  });
-  await within(dialog).findByRole('option', { name: 'Contractor A' });
-  fireEvent.change(within(dialog).getByLabelText('Responsible contractor'), {
+  const form = within(dialog);
+  await form.findByRole('option', { name: 'Contractor A' });
+  fireEvent.change(await form.findByLabelText('Title'), { target: { value: 'Edited title' } });
+  fireEvent.change(form.getByLabelText('Responsible contractor'), {
     target: { value: 'contractor' },
   });
-  await within(dialog).findByRole('option', { name: 'Representative A' });
-  fireEvent.change(within(dialog).getByLabelText('Assignee'), { target: { value: 'rep' } });
-  fireEvent.change(within(dialog).getByLabelText('Responsible contractor'), {
-    target: { value: 'contractor-b' },
+  const retry = await form.findByRole('button', { name: 'Retry' });
+  await form.findByRole('option', { name: 'Representative A' });
+  fireEvent.change(form.getByLabelText('Assignee'), { target: { value: 'rep' } });
+  fireEvent.change(form.getByLabelText('Basis for confirming contractor responsibility'), {
+    target: { value: 'Contractor confirmed on site' },
   });
-  expect((within(dialog).getByLabelText('Assignee') as HTMLSelectElement).value).toBe('');
-  await within(dialog).findByRole('option', { name: 'Representative A' });
-  fireEvent.change(within(dialog).getByLabelText('Assignee'), { target: { value: 'rep' } });
-  fireEvent.change(
-    within(dialog).getByLabelText('Basis for confirming contractor responsibility'),
-    {
-      target: { value: 'Contractor confirmed on site' },
-    },
-  );
-  fireEvent.change(within(dialog).getByLabelText('Handling request'), {
+  fireEvent.change(form.getByLabelText('Handling request'), {
     target: { value: 'Provide proper PPE' },
   });
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Create incident' }));
+  const submit = form.getByRole('button', { name: 'Create incident' });
+  fireEvent.click(submit);
+  expect(create).not.toHaveBeenCalled();
+  expect(form.queryByText(/Loading Workers/i)).toBeNull();
+  fireEvent.click(retry);
+  expect(await form.findByRole('checkbox', { name: /Worker A/ })).toHaveProperty('checked', false);
+  expect(form.getByLabelText('Title')).toHaveProperty('value', 'Edited title');
+  expect(form.queryByRole('button', { name: 'Retry' })).toBeNull();
+  fireEvent.click(submit);
   await waitFor(() => expect(create).toHaveBeenCalledOnce());
-  expect(create.mock.calls[0]?.[2]).toEqual(
-    expect.objectContaining({
-      alertIds: ['alert-a'],
-      contractorId: 'contractor-b',
-      workerIds: [],
-      responsibilityReason: 'Contractor confirmed on site',
-      initialAction: { assignedTo: 'rep', description: 'Provide proper PPE', dueAt: null },
-    }),
-  );
-  expect(assignees).toHaveBeenCalledWith(
-    'test-token',
-    'site',
-    'CONTRACTOR_REPRESENTATIVE',
-    expect.objectContaining({ contractorId: 'contractor-b' }),
-    expect.anything(),
-  );
+  expect(create.mock.calls[0]?.[2]).toMatchObject({ title: 'Edited title', workerIds: [] });
 });
+it('shows the verified worker once and ignores a conflicting camera candidate', async () => {
+  const user = setupAlertIncident();
+  vi.spyOn(props.client, 'getAlertWorkContext').mockResolvedValue({
+    capturedAt: timestamp,
+    identity: 'VERIFIED',
+    workers: [
+      {
+        id: 'verified',
+        displayName: 'Verified Worker',
+        contractorId: 'contractor',
+        contractorName: 'Contractor A',
+        teamId: null,
+        teamName: null,
+      },
+    ],
+    zoneName: null,
+    cameraName: null,
+    warning: '',
+    relatedTeams: [],
+  });
+  vi.spyOn(props.client, 'listIncidentWorkers').mockResolvedValue({
+    items: [
+      { id: 'verified', displayName: 'Verified Worker', externalId: 'W000002' },
+      { id: 'other', displayName: 'Other Worker', externalId: 'W000001' },
+    ],
+    total: 2,
+  });
+  vi.spyOn(props.client, 'listSafetyAssignees').mockResolvedValue({ items: [], total: 0 });
+  mount(<IncidentView {...props} user={user} initialAlertId="alert-a" />);
+  const form = within(screen.getByRole('dialog'));
+  await form.findByRole('option', { name: 'Contractor A' });
+  fireEvent.change(form.getByLabelText('Responsible contractor'), {
+    target: { value: 'contractor' },
+  });
+  expect(await form.findByRole('checkbox', { name: /Other Worker/ })).toHaveProperty(
+    'checked',
+    false,
+  );
+  const verified = form.getByRole('checkbox', { name: /Verified Worker/ });
+  expect(verified).toHaveProperty('disabled', true);
+  expect(verified).toHaveProperty('checked', true);
+  expect(form.queryByText('AI suggestion')).toBeNull();
+  fireEvent.change(form.getByLabelText('Responsible contractor'), {
+    target: { value: 'contractor-b' },
+  });
+  expect(await form.findByText(/does not belong to this contractor/)).toBeTruthy();
+});
+it.each([
+  ['alert code', 'W000001', undefined],
+  ['frame suggestion', null, 'worker-a'],
+] as const)(
+  'creates an alert Incident and its first scoped handover in one request (%s)',
+  async (_source, candidate, frameWorker) => {
+    const user = setupAlertIncident(candidate);
+    vi.spyOn(props.client, 'getAlertWorkContext').mockResolvedValue({
+      capturedAt: timestamp,
+      identity: 'UNKNOWN',
+      workers: [],
+      relatedTeams: [],
+      zoneName: null,
+      cameraName: null,
+      warning: '',
+    });
+    vi.spyOn(props.client, 'listIncidentWorkers').mockImplementation(
+      async (_token, _site, contractor, page) => {
+        if (contractor !== 'contractor') return { items: [], total: 0 };
+        const items = page?.offset
+          ? [{ id: 'worker-a', displayName: 'Worker A', externalId: 'W000001' }]
+          : Array.from({ length: 100 }, (_, i) => ({
+              id: 'worker-' + i,
+              displayName: 'Other ' + i,
+              externalId: 'Other-' + i,
+            }));
+        return { items, total: 101 };
+      },
+    );
+    const assignees = vi
+      .spyOn(props.client, 'listSafetyAssignees')
+      .mockResolvedValue({ items: [{ id: 'rep', displayName: 'Representative A' }], total: 1 });
+    const create = vi
+      .spyOn(props.client, 'createIncident')
+      .mockRejectedValue(new ApiError('network', 'Response lost'));
+    const { cache } = mount(
+      <IncidentView
+        {...props}
+        user={user}
+        initialAlertId="alert-a"
+        suggestedWorkerId={frameWorker}
+      />,
+    );
+    const dialog = screen.getByRole('dialog');
+    await within(dialog).findByRole('option', { name: 'Contractor A' });
+    expect(props.client.listSafetyAlerts).not.toHaveBeenCalled();
+    // The list toolbar loads its assignee filter; the create form must not add a query.
+    expect(assignees).toHaveBeenCalledTimes(1);
+    expect(assignees.mock.calls[0]?.[3]).not.toHaveProperty('contractorId');
+    expect(within(dialog).getByLabelText('Assignee')).toHaveProperty('disabled', true);
+    expect(within(dialog).queryByRole('checkbox')).toBeNull();
+    await waitFor(() =>
+      expect(within(dialog).getByLabelText('Title')).toHaveProperty('value', 'Missing hard hat'),
+    );
+    expect(within(dialog).getByLabelText('Description')).toHaveProperty(
+      'value',
+      'Camera detected: missing hard hat.',
+    );
+    expect(within(dialog).getByLabelText('Deadline')).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText('Title'), {
+      target: { value: 'PPE violation' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('Description'), {
+      target: { value: 'Missing hard hat' },
+    });
+    await within(dialog).findByRole('option', { name: 'Contractor A' });
+    fireEvent.change(within(dialog).getByLabelText('Responsible contractor'), {
+      target: { value: 'contractor' },
+    });
+    const suggested = await within(dialog).findByRole('checkbox', {
+      name: /Worker A.*AI suggestion/,
+    });
+    expect(suggested).toHaveProperty('checked', true);
+    const selectedIds = () =>
+      dialog.querySelector<HTMLInputElement>('input[name="workerIds"]')?.value;
+    expect(selectedIds()).toBe('worker-a');
+    fireEvent.click(suggested);
+    await cache.invalidateQueries({
+      queryKey: ['safety-workflow', props.apiUrl, props.scope, props.siteId, 'contractor-workers'],
+    });
+    expect(selectedIds()).toBe('');
+    expect(suggested).toHaveProperty('checked', false);
+    fireEvent.click(suggested);
+    expect(selectedIds()).toBe('worker-a');
+    await within(dialog).findByRole('option', { name: 'Representative A' });
+    fireEvent.change(within(dialog).getByLabelText('Assignee'), { target: { value: 'rep' } });
+    fireEvent.change(within(dialog).getByLabelText('Responsible contractor'), {
+      target: { value: 'contractor-b' },
+    });
+    expect(within(dialog).queryByRole('checkbox', { name: /Worker A/ })).toBeNull();
+    expect((within(dialog).getByLabelText('Assignee') as HTMLSelectElement).value).toBe('');
+    await within(dialog).findByRole('option', { name: 'Representative A' });
+    fireEvent.change(within(dialog).getByLabelText('Assignee'), { target: { value: 'rep' } });
+    fireEvent.change(
+      within(dialog).getByLabelText('Basis for confirming contractor responsibility'),
+      {
+        target: { value: 'Contractor confirmed on site' },
+      },
+    );
+    fireEvent.change(within(dialog).getByLabelText('Handling request'), {
+      target: { value: 'Provide proper PPE' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create incident' }));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    expect(create.mock.calls[0]?.[2]).toEqual(
+      expect.objectContaining({
+        title: 'PPE violation',
+        description: 'Missing hard hat',
+        alertIds: ['alert-a'],
+        contractorId: 'contractor-b',
+        workerIds: [],
+        responsibilityReason: 'Contractor confirmed on site',
+        initialAction: { assignedTo: 'rep', description: 'Provide proper PPE', dueAt: null },
+      }),
+    );
+    expect(assignees).toHaveBeenCalledWith(
+      'test-token',
+      'site',
+      'CONTRACTOR_REPRESENTATIVE',
+      expect.objectContaining({ contractorId: 'contractor-b' }),
+      expect.anything(),
+    );
+  },
+);

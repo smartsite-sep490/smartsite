@@ -337,6 +337,12 @@ function ProtectedRoutes({
         }
         initialAlertId={incidentLink.get('alertId') ?? alertsContext?.alertId}
         initialRelatedAlertFilter={relatedAlertFilter}
+        suggestedWorkerId={
+          location.state?.incidentHref === location.pathname + location.search &&
+          typeof location.state.suggestedWorkerId === 'string'
+            ? location.state.suggestedWorkerId
+            : undefined
+        }
         initialAlertIds={(() => {
           const parsed = parseInitialAlertIdsParam(incidentLink.get('alertIds'));
           return parsed.length > 0 ? parsed : undefined;
