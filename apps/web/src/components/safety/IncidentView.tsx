@@ -1812,20 +1812,14 @@ function ResponsibilityFields({
             )}
           </fieldset>
         )}
-        <input type="hidden" name="workerIds" value={workers.chosen.join(',')} />
-        {alerts.length > 0 &&
-          contractorId &&
-          (workers.wrongContractor || workers.loading || workers.error) && (
-            <input
-              type="hidden"
-              name="workerError"
-              value={tr(
-                workers.wrongContractor
-                  ? 'incidentCreate.wrongContractor'
-                  : 'common.loading_workers',
-              )}
-            />
-          )}
+        <input
+          type="hidden"
+          name="workerIds"
+          value={workers.chosen.join(',')}
+          disabled={
+            alerts.length > 0 && (workers.wrongContractor || workers.loading || !!workers.error)
+          }
+        />
         <Field
           name="reason"
           label={

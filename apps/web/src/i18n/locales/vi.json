@@ -2247,7 +2247,6 @@
   "incident_view.the_action_returns_to_assigned_earlier_submissions_and_reviews_are_preserved": "Hành động trở về trạng thái Đã giao. Các lần nộp và kết quả xem xét trước đó được giữ lại.",
   "common.reopening_reason": "Lý do mở lại",
   "common.handling_request": "Yêu cầu xử lý",
-  "incident_view.deadline_optional_local_time": "Hạn xử lý",
   "common.closure_reason": "Lý do đóng",
   "incident_view.record_the_contractor_s_handling_outcome_the_contractor_determines_how_to_handle_t": "Ghi nhận kết quả xử lý của nhà thầu. Nhà thầu quyết định cách xử lý vi phạm.",
   "common.recording_note": "Ghi chú ghi nhận",

@@ -900,6 +900,59 @@ function setupAlertIncident(candidateWorkerId: string | null = 'W000001') {
   });
   return user;
 }
+it('explains a failed worker lookup and lets the officer retry without losing edits', async () => {
+  const user = setupAlertIncident(null);
+  const create = vi
+    .spyOn(props.client, 'createIncident')
+    .mockRejectedValue(new ApiError('network', 'Offline'));
+  vi.spyOn(props.client, 'getAlertWorkContext').mockResolvedValue({
+    capturedAt: timestamp,
+    identity: 'UNKNOWN',
+    workers: [],
+    relatedTeams: [],
+    zoneName: null,
+    cameraName: null,
+    warning: '',
+  });
+  vi.spyOn(props.client, 'listSafetyAssignees').mockResolvedValue({
+    items: [{ id: 'rep', displayName: 'Representative A' }],
+    total: 1,
+  });
+  vi.spyOn(props.client, 'listIncidentWorkers')
+    .mockRejectedValueOnce(new ApiError('network', 'Offline'))
+    .mockResolvedValue({
+      items: [{ id: 'worker', displayName: 'Worker A', externalId: 'W1' }],
+      total: 1,
+    });
+  mount(<IncidentView {...props} user={user} initialAlertId="alert-a" />);
+  const dialog = screen.getByRole('dialog');
+  const form = within(dialog);
+  await form.findByRole('option', { name: 'Contractor A' });
+  fireEvent.change(await form.findByLabelText('Title'), { target: { value: 'Edited title' } });
+  fireEvent.change(form.getByLabelText('Responsible contractor'), {
+    target: { value: 'contractor' },
+  });
+  const retry = await form.findByRole('button', { name: 'Retry' });
+  await form.findByRole('option', { name: 'Representative A' });
+  fireEvent.change(form.getByLabelText('Assignee'), { target: { value: 'rep' } });
+  fireEvent.change(form.getByLabelText('Basis for confirming contractor responsibility'), {
+    target: { value: 'Contractor confirmed on site' },
+  });
+  fireEvent.change(form.getByLabelText('Handling request'), {
+    target: { value: 'Provide proper PPE' },
+  });
+  const submit = form.getByRole('button', { name: 'Create incident' });
+  fireEvent.click(submit);
+  expect(create).not.toHaveBeenCalled();
+  expect(form.queryByText(/Loading Workers/i)).toBeNull();
+  fireEvent.click(retry);
+  expect(await form.findByRole('checkbox', { name: /Worker A/ })).toHaveProperty('checked', false);
+  expect(form.getByLabelText('Title')).toHaveProperty('value', 'Edited title');
+  expect(form.queryByRole('button', { name: 'Retry' })).toBeNull();
+  fireEvent.click(submit);
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create.mock.calls[0]?.[2]).toMatchObject({ title: 'Edited title', workerIds: [] });
+});
 it('shows the verified worker once and ignores a conflicting camera candidate', async () => {
   const user = setupAlertIncident();
   vi.spyOn(props.client, 'getAlertWorkContext').mockResolvedValue({

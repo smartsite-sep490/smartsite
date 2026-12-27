@@ -1,11 +1,12 @@
 import type { SafetyAlertDetailResponse } from '@smartsite/api-client';
 import { translate as tr } from '../../i18n';
 
+const aliases = new Map([
+  ['NO_HARDHAT', 'PPE_HARD_HAT_MISSING'],
+  ['NO_VEST', 'PPE_SAFETY_VEST_MISSING'],
+]);
+
 export function incidentDraft(alerts: SafetyAlertDetailResponse[]) {
-  const aliases = new Map([
-    ['NO_HARDHAT', 'PPE_HARD_HAT_MISSING'],
-    ['NO_VEST', 'PPE_SAFETY_VEST_MISSING'],
-  ]);
   const findings = new Set<string>();
   for (const { candidateSubtype, alertType } of alerts) {
     const subtype = aliases.get(candidateSubtype) ?? candidateSubtype;

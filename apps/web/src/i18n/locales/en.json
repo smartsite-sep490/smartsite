@@ -2247,7 +2247,6 @@
   "incident_view.the_action_returns_to_assigned_earlier_submissions_and_reviews_are_preserved": "The action returns to Assigned. Earlier submissions and reviews are preserved.",
   "common.reopening_reason": "Reopening reason",
   "common.handling_request": "Handling request",
-  "incident_view.deadline_optional_local_time": "Deadline",
   "common.closure_reason": "Closure reason",
   "incident_view.record_the_contractor_s_handling_outcome_the_contractor_determines_how_to_handle_t": "Record the contractor's handling outcome. The contractor determines how to handle the violation.",
   "common.recording_note": "Recording note",

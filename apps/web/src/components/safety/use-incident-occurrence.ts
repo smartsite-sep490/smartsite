@@ -50,8 +50,9 @@ export function useIncidentOccurrence(p: WorkflowProps, alertIds: string[], enab
   const validate = (form: FormData): FieldErrors => {
     if (!enabled) return {};
     if (sourcesUnavailable) return { alertIds: tr('incidentCreate.sourcesChanged') };
-    const workerError = form.get('workerError');
-    if (workerError) return { contractorId: String(workerError) };
+    // An empty selection is valid. A disabled worker field means the lookup is not ready.
+    if (alertIds.length && form.get('contractorId') && !form.has('workerIds'))
+      return { workerIds: tr('incidentCreate.checkWorkers') };
     const values = alertIds.length
       ? alerts.map((a) => Date.parse(a.lastDetectedAt))
       : [Date.parse(String(form.get('occurredAt') ?? ''))];
