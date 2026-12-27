@@ -299,6 +299,31 @@ export class CameraV2PairBuffer {
       this.markDelivered(BigInt(head.sequenceNumber), head.capturedAt, now);
       return [head];
     }
+    // When a stalled viewer starts catching up, a newer preview can skip
+    // the JPEG for an analysis still in flight. Preserve a two-frame lead
+    // once per overload episode, without draining the whole backlog.
+    if (
+      (!this.latest.has('PRELIMINARY_OBJECT_PREVIEW') ||
+        this.latest.get('PRELIMINARY_OBJECT_PREVIEW')?.sequenceNumber === tail?.sequenceNumber) &&
+      recentTracked &&
+      now - Number(trackedFrontier.captured / 1000n) >= MAX_DRAIN_AGE_MS &&
+      !this.latest.has('TRACKED_ANALYSIS') &&
+      this.delivered.size >= 3 &&
+      tail &&
+      contiguous &&
+      tailImproving &&
+      this.raw.size >= MAX_BURST_FRAMES &&
+      this.raw.size <= MAX_TAIL_RESCUE_FRAMES &&
+      !this.rescuedTail &&
+      now - Date.parse(tail.capturedAt) >= MAX_LEADING_AGE_MS
+    ) {
+      const lead = this.raw.get(this.rawSequence - 2n);
+      if (lead && now - Date.parse(lead.capturedAt) < MAX_DRAIN_AGE_MS - MAX_OUT_OF_BAND_SEND_MS) {
+        this.rescuedTail = true;
+        this.markDelivered(this.rawSequence - 2n, lead.capturedAt, now);
+        return [lead];
+      }
+    }
     for (const stage of ['TRACKED_ANALYSIS', 'PRELIMINARY_OBJECT_PREVIEW'] as const) {
       const metadata = this.latest.get(stage);
       if (!metadata) continue;

@@ -1379,3 +1379,35 @@ test('v2 compressed pair recovery rejects equal timestamps, slow viewers and sta
     assert.equal(buffer.take(start + sendDelay + 1), undefined);
   }
 });
+
+for (const [depth, previousAge, tailAge, spacing, withPreview] of [
+  [4, 599, 512, 61, true],
+  [3, 633, 455, 67, false],
+  [7, 889, 616, 65, true],
+] as const) {
+  test('v2 keeps a pending tracked JPEG across a recovering ' + depth + '-frame jump', () => {
+    const b = new bufferApi.CameraV2PairBuffer('cam-1');
+    const cap = (n: number) => (n === 1 ? 0 : 700 + (n - 5) * spacing);
+    const f = (n: number) => ({ ...raw(cap(n)), sequenceNumber: String(n) });
+    const t = (n: number) => ({ ...tracked(cap(n)), sequenceNumber: String(n) });
+    b.offer(f(1), now + 200);
+    b.offer(t(1), now + 200);
+    b.take(now + 200);
+    for (let n = 2; n <= 3; n++) {
+      b.offer(f(n), now + cap(n) + previousAge - 80);
+      b.take(now + cap(n) + previousAge - 80);
+    }
+    const begin = now + cap(4) + previousAge - 30;
+    for (let n = 4; n <= 6; n++) b.offer(f(n), begin);
+    assert.deepEqual(b.take(begin), [f(4)]);
+    b.offer(f(7), now + cap(5) + previousAge);
+    assert.deepEqual(b.take(now + cap(5) + previousAge), [f(5)]);
+    const end = 5 + depth;
+    const at = now + cap(end) + tailAge;
+    for (let n = 8; n <= end; n++) b.offer(f(n), at);
+    if (withPreview) b.offer({ ...preview(cap(end)), sequenceNumber: String(end) }, at);
+    assert.deepEqual(b.take(at), [f(end - 2)]);
+    b.offer(t(end - 2), at + 30);
+    assert.deepEqual(b.take(at + 30), [t(end - 2)]);
+  });
+}
