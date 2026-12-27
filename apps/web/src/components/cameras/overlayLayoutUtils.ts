@@ -1336,12 +1336,21 @@ function placeLabels<T extends OverlayDetection>(
       dense && !previous && det.alertState === 'CONFIRMED' && !direct && boxPx.width >= badgeWFull
         ? linkedBadge(undefined, undefined, true)
         : null;
-    const linked =
+    const fallbackLeader =
       firstWarning ??
       retained ??
       (people.length > 1 && (!direct || crossing || keepStem)
         ? linkedBadge(direct ? previous : undefined, direct ?? undefined)
         : null);
+    const shortOnly = (fallbackLeader ?? direct)?.isShort;
+    // Recheck the full path before attempting to append the current name.
+    const linked =
+      dense &&
+      shortOnly &&
+      det.alertState === 'CONFIRMED' &&
+      (suggestion || (previous && previous.width > badgeWShort))
+        ? (linkedBadge(previous, undefined, true) ?? fallbackLeader)
+        : fallbackLeader;
     let named = linked ? null : fitSuggestion();
     // Widen the chosen warning in its current row without moving the stem
     // or covering a neighbour. Keep the warning alone if space runs out.
@@ -1356,7 +1365,9 @@ function placeLabels<T extends OverlayDetection>(
       const width = Math.ceil(measureTextWidth(text) + paddingX * 2);
       const { top, height } = linked.rect;
       const left = clamp(
-        linked.rect.left - (width - linked.rect.width) / 2,
+        shortOnly
+          ? linked.leader.x - width / 2
+          : linked.rect.left - (width - linked.rect.width) / 2,
         margin,
         canvasWidth - margin - width,
       );
@@ -1366,7 +1377,9 @@ function placeLabels<T extends OverlayDetection>(
         !coversShoulder(left, top, width, top > boxPx.top ? 1 : -1) &&
         linked.leader.x >= left &&
         linked.leader.x <= left + width &&
-        !people.some((other) => other.index !== index && doRectanglesIntersect(area, other.boxPx)) &&
+        !people.some(
+          (other) => other.index !== index && doRectanglesIntersect(area, other.boxPx),
+        ) &&
         !occupiedRects.some((other) => doRectanglesIntersect(area, other))
       ) {
         named = {

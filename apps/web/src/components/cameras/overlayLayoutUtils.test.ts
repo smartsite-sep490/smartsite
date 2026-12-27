@@ -2423,3 +2423,55 @@ it('keeps full warnings anchored when two badges cross rows and another ID canno
     Math.hypot(badge!.rect.left - boxPx.left - old.x, badge!.rect.top - boxPx.top - old.y),
   ).toBeLessThan(18);
 });
+
+it.each([22, 26])(
+  'keeps the warning and fitting Face suggestion with a %i px crowd ID',
+  (idWidth) => {
+    const boxes = [
+      [0.46, 0.3, 0.51, 0.65],
+      [0.28, 0.26, 0.453, 0.67],
+      [0.516, 0.26, 0.69, 0.67],
+      [0.28, 0.74, 0.69, 0.9],
+    ] as const;
+    const people = boxes.map(([x1, y1, x2, y2], i) =>
+      createMockDetection({
+        trackId: 921 + i,
+        active: true,
+        boundingBox: { x1, y1, x2, y2 },
+        alertState: i ? 'UNKNOWN' : 'CONFIRMED',
+        confirmedMissingItems: i ? [] : ['HARD_HAT'],
+        ppeStatus: { HARD_HAT: i ? 'UNKNOWN' : 'MISSING', SAFETY_VEST: i ? 'UNKNOWN' : 'PRESENT' },
+      }),
+    );
+    let warningWidth = 88;
+    const options = {
+      canvasWidth: 640,
+      canvasHeight: 360,
+      measureTextWidth: (text: string) =>
+        text.includes('QA Demo') ? 186 : text.length > 4 ? warningWidth : idWidth,
+    };
+    let previousOffsets = labelOffsets(
+      'ppe',
+      computeOverlayLabels(people.filter((_, i) => i === 0 || i === 3), 'ppe', options),
+    );
+    for (const visible of [true, true, false]) {
+      if (!visible) warningWidth += 2;
+      const placed = computeOverlayLabels(people, 'ppe', {
+        ...options,
+        previousOffsets,
+        liveSuggestions: visible ? new Map([[921, 'Gợi ý: QA Demo']]) : undefined,
+      });
+      const badge = placed[0]?.badge;
+      if (!badge) throw new Error('Expected the target PPE badge');
+      expect(badge.text).toContain('Mũ');
+      expect(badge.text.includes('QA Demo')).toBe(visible);
+      expect(badge.leader).toBeDefined();
+      for (const other of placed.slice(1)) {
+        expect(other.badge).toBeDefined();
+        expect(doRectanglesIntersect(badge.rect, other.boxPx)).toBe(false);
+        if (other.badge) expect(doRectanglesIntersect(badge.rect, other.badge.rect)).toBe(false);
+      }
+      previousOffsets = labelOffsets('ppe', placed);
+    }
+  },
+);
