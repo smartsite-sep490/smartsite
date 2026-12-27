@@ -31,6 +31,21 @@ export const LIVE_TRACKING_PENDING_GRACE_MS = 1500;
  * flash and Retry overlay wait briefly before appearing.
  */
 export const LIVE_STALLED_REBUFFER_GRACE_MS = 450;
+/**
+ * Opening reveal thresholds for near-expiry cached openers during initial CONNECTING.
+ * Healthy live frames (>= 550 ms remaining TTL) reveal at 0 ms; dying openers wait
+ * behind truthful CONNECTING until steady unbroken delivery (>= 300 ms TTL) or the
+ * bounded 900 ms ceiling. Never delays real errors or holds expired pixels.
+ */
+export const LIVE_OPENING_REVEAL_MIN_TTL_MS = 550;
+export const LIVE_OPENING_REVEAL_UNBROKEN_MIN_TTL_MS = 300;
+export const LIVE_OPENING_REVEAL_MAX_WAIT_MS = 900;
+/**
+ * Short bounded wait before surfacing "AI overlays paused" during opening before
+ * the first valid aligned match on a live session. Keeps truthful "awaiting AI"
+ * copy without claiming "AI monitoring" and never delays real errors.
+ */
+export const LIVE_OPENING_AWAITING_AI_LAG_GRACE_MS = 1000;
 
 /** Independent capture-clock upper bounds so clock jumps or background throttling expire immediately. */
 export const LIVE_EMPTY_SCENE_CAPTURE_GAP_MS = 3000;
@@ -425,4 +440,261 @@ export function quantizeLiveLagMs(rawMs: number | undefined): number {
     return Math.round(rawMs / 100) * 100;
   }
   return Math.round(rawMs / 250) * 250;
+}
+
+export interface OpeningRevealState {
+  scopeKey: string;
+  revealed: boolean;
+  waiting: boolean;
+  timedOut: boolean;
+  sessionId: string | null;
+  lastSequenceNumber: string | null;
+  unbrokenLiveCount: number;
+}
+
+export interface ResolveOpeningRevealInput {
+  previous: OpeningRevealState | null;
+  scopeKey: string;
+  mode: 'live' | 'ai';
+  aiPaused: boolean;
+  denied: boolean;
+  showLocalFallback: boolean;
+  effectiveErrorStatus: number | null;
+  zonesErrorStatus: number | null;
+  rawStatus: ScopedMediaStatus;
+  rawError: string | null | undefined;
+  hasLivePixelFrame: boolean;
+  frameSessionId: string | null | undefined;
+  frameSequenceNumber: string | null | undefined;
+  committedFrameRemainingTtlMs: number | null | undefined;
+}
+
+export function isSameOpeningRevealState(
+  prev: OpeningRevealState | null,
+  next: OpeningRevealState | null,
+): boolean {
+  if (prev === next) return true;
+  if (!prev || !next) return false;
+  return (
+    prev.scopeKey === next.scopeKey &&
+    prev.revealed === next.revealed &&
+    prev.waiting === next.waiting &&
+    prev.timedOut === next.timedOut &&
+    prev.sessionId === next.sessionId &&
+    prev.lastSequenceNumber === next.lastSequenceNumber &&
+    prev.unbrokenLiveCount === next.unbrokenLiveCount
+  );
+}
+
+/**
+ * Pure UX opening warmup gate for near-expiry cached openers while still on initial CONNECTING.
+ * Reveals healthy frames (>= LIVE_OPENING_REVEAL_MIN_TTL_MS or omitted TTL metadata) at 0 ms,
+ * resets unbroken delivery count on STALLED, latches open permanently once revealed, and
+ * bypasses at 0 ms on any error, 409, UNAVAILABLE, HALTED, pause, or local fallback.
+ */
+export function resolveOpeningRevealState(
+  input: ResolveOpeningRevealInput,
+): { state: OpeningRevealState | null; holdOpeningReveal: boolean } {
+  if (
+    input.mode !== 'live' ||
+    input.aiPaused ||
+    input.denied ||
+    input.showLocalFallback ||
+    input.effectiveErrorStatus !== null ||
+    input.zonesErrorStatus === 409 ||
+    Boolean(input.rawError) ||
+    input.rawStatus === 'UNAVAILABLE' ||
+    input.rawStatus === 'HALTED' ||
+    input.rawStatus === 'IDLE'
+  ) {
+    return { state: null, holdOpeningReveal: false };
+  }
+
+  const prev = input.previous?.scopeKey === input.scopeKey ? input.previous : null;
+  if (prev?.revealed) {
+    return { state: prev, holdOpeningReveal: false };
+  }
+
+  const revealedState: OpeningRevealState = {
+    scopeKey: input.scopeKey,
+    revealed: true,
+    waiting: false,
+    timedOut: false,
+    sessionId: prev?.waiting ? prev.sessionId : null,
+    lastSequenceNumber: null,
+    unbrokenLiveCount: 0,
+  };
+
+  if (input.rawStatus === 'LIVE' && input.hasLivePixelFrame) {
+    const remainingTtl = input.committedFrameRemainingTtlMs;
+    if (
+      remainingTtl === undefined ||
+      remainingTtl === null ||
+      remainingTtl >= LIVE_OPENING_REVEAL_MIN_TTL_MS ||
+      prev?.timedOut
+    ) {
+      return {
+        state: isSameOpeningRevealState(prev, revealedState) ? prev : revealedState,
+        holdOpeningReveal: false,
+      };
+    }
+
+    const sessionId = input.frameSessionId ?? null;
+    const sequenceNumber = input.frameSequenceNumber ?? null;
+    const unbrokenLiveCount =
+      prev?.waiting && prev.sessionId === sessionId
+        ? sequenceNumber !== null && sequenceNumber === prev.lastSequenceNumber
+          ? prev.unbrokenLiveCount
+          : sequenceNumber !== null
+            ? prev.unbrokenLiveCount + 1
+            : Math.max(1, prev.unbrokenLiveCount)
+        : 1;
+
+    if (
+      unbrokenLiveCount >= 2 &&
+      remainingTtl >= LIVE_OPENING_REVEAL_UNBROKEN_MIN_TTL_MS
+    ) {
+      return {
+        state: isSameOpeningRevealState(prev, revealedState) ? prev : revealedState,
+        holdOpeningReveal: false,
+      };
+    }
+
+    const waitingState: OpeningRevealState = {
+      scopeKey: input.scopeKey,
+      revealed: false,
+      waiting: true,
+      timedOut: false,
+      sessionId,
+      lastSequenceNumber: sequenceNumber,
+      unbrokenLiveCount,
+    };
+    return {
+      state: isSameOpeningRevealState(prev, waitingState) ? prev : waitingState,
+      holdOpeningReveal: true,
+    };
+  }
+
+  if (prev?.waiting && !prev.timedOut) {
+    const stalledWaitingState: OpeningRevealState = {
+      scopeKey: input.scopeKey,
+      revealed: false,
+      waiting: true,
+      timedOut: false,
+      sessionId: prev.sessionId,
+      lastSequenceNumber: null,
+      unbrokenLiveCount: 0,
+    };
+    return {
+      state: isSameOpeningRevealState(prev, stalledWaitingState) ? prev : stalledWaitingState,
+      holdOpeningReveal: true,
+    };
+  }
+
+  return { state: prev, holdOpeningReveal: false };
+}
+
+export interface OpeningAwaitingAiState {
+  scopeKey: string;
+  matched: boolean;
+  lagStartedCapturedMs: number | null;
+  lagGraceExpired: boolean;
+}
+
+export interface ResolveOpeningAwaitingAiInput {
+  previous: OpeningAwaitingAiState | null;
+  scopeKey: string;
+  mode: 'live' | 'ai';
+  aiPaused: boolean;
+  showLocalFallback: boolean;
+  effectiveErrorStatus: number | null;
+  zonesErrorStatus: number | null;
+  rawStatus: ScopedMediaStatus;
+  present: boolean;
+  rawReady: boolean;
+  hasVisibleAlignedLiveOverlay: boolean;
+  isPresentationLatched: boolean;
+  deferredOpener?: boolean;
+  liveOverlayWithheldForLag: boolean;
+  frameCapturedAt: string | null | undefined;
+}
+
+export function isSameOpeningAwaitingAiState(
+  prev: OpeningAwaitingAiState | null,
+  next: OpeningAwaitingAiState | null,
+): boolean {
+  if (prev === next) return true;
+  if (!prev || !next) return false;
+  return (
+    prev.scopeKey === next.scopeKey &&
+    prev.matched === next.matched &&
+    prev.lagStartedCapturedMs === next.lagStartedCapturedMs &&
+    prev.lagGraceExpired === next.lagGraceExpired
+  );
+}
+
+/**
+ * Holds truthful "Live video · awaiting AI" across brief opening lag before the
+ * first valid aligned match, bounded by `LIVE_OPENING_AWAITING_AI_LAG_GRACE_MS`
+ * (capture + wall clock, non-extending across null <-> lag oscillation). Latches
+ * off permanently once matched and resets at 0 ms on errors, 409, STALLED, or pause.
+ */
+export function resolveOpeningAwaitingAiState(
+  input: ResolveOpeningAwaitingAiInput,
+): { state: OpeningAwaitingAiState | null; holdAwaitingAi: boolean } {
+  if (
+    input.mode !== 'live' ||
+    input.aiPaused ||
+    input.showLocalFallback ||
+    input.effectiveErrorStatus !== null ||
+    input.zonesErrorStatus === 409 ||
+    input.rawStatus !== 'LIVE' ||
+    !input.present ||
+    !input.rawReady
+  ) {
+    return { state: null, holdAwaitingAi: false };
+  }
+
+  const prev = input.previous?.scopeKey === input.scopeKey ? input.previous : null;
+  // A transport match may have expired while its near-stale opener was
+  // withheld. Only the first visible alignment ends the initial wait.
+  if (
+    input.hasVisibleAlignedLiveOverlay ||
+    (input.isPresentationLatched && !input.deferredOpener) ||
+    prev?.matched
+  ) {
+    const next: OpeningAwaitingAiState = {
+      scopeKey: input.scopeKey,
+      matched: true,
+      lagStartedCapturedMs: null,
+      lagGraceExpired: false,
+    };
+    return {
+      state: isSameOpeningAwaitingAiState(prev, next) ? prev : next,
+      holdAwaitingAi: false,
+    };
+  }
+
+  if (!input.liveOverlayWithheldForLag || prev?.lagGraceExpired) {
+    return { state: prev, holdAwaitingAi: false };
+  }
+
+  const currentCapturedMs = input.frameCapturedAt ? Date.parse(input.frameCapturedAt) : NaN;
+  if (!Number.isFinite(currentCapturedMs)) {
+    return { state: prev, holdAwaitingAi: false };
+  }
+
+  const startedCapturedMs = prev?.lagStartedCapturedMs ?? currentCapturedMs;
+  const elapsedMs = currentCapturedMs - startedCapturedMs;
+  const expired = elapsedMs < 0 || elapsedMs >= LIVE_OPENING_AWAITING_AI_LAG_GRACE_MS;
+  const next: OpeningAwaitingAiState = {
+    scopeKey: input.scopeKey,
+    matched: false,
+    lagStartedCapturedMs: startedCapturedMs,
+    lagGraceExpired: expired,
+  };
+  return {
+    state: isSameOpeningAwaitingAiState(prev, next) ? prev : next,
+    holdAwaitingAi: !expired,
+  };
 }

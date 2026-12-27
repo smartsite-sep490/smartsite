@@ -689,6 +689,50 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.overlayCandidates.map((row) => row.sequenceNumber)).toEqual(['3']);
     h.hook.unmount();
   });
+  it.each([80, 900])(
+    'does not open a speculative viewer for a short burst or delayed feed (%i ms age)',
+    async (age) => {
+      const h = createHarness('cam-1', 'tok-1', 2, true);
+      try {
+        const count = age === 80 ? 12 : 30;
+        for (let n = 1; n <= count; n++) {
+          act(() => h.advanceClock(80));
+          await act(async () => h.callbacks.onFrame?.(makeMediaFrame(String(n), h.getNowMs() - age)));
+        }
+        await act(async () => h.advanceClock(560));
+        expect(h.streamCameraVideo).toHaveBeenCalledTimes(1);
+      } finally {
+        h.hook.unmount();
+      }
+    },
+  );
+
+  it('can recover a proven fast feed that goes silent during the first ten seconds', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    try {
+      const primary = h.callbacks.onFrame;
+      const signal = h.streamCameraVideo.mock.calls[0]![4]?.signal;
+      const reject = h.callbacks.rejectStream;
+      signal?.addEventListener('abort', () => reject?.(new ApiError('cancelled', 'cancelled')));
+      for (let n = 1; n <= 30; n++) {
+        act(() => h.advanceClock(80));
+        await act(async () => primary?.(makeMediaFrame(String(n), h.getNowMs() - 400)));
+      }
+      await act(async () => h.advanceClock(549));
+      expect(h.streamCameraVideo).toHaveBeenCalledTimes(1);
+      await act(async () => h.advanceClock(1));
+      expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+      expect(signal?.aborted).toBe(false);
+      expect(h.hook.result.current.image).not.toBeNull();
+      await act(async () => h.callbacks.onFrame?.(makeMediaFrame('38', h.getNowMs() - 100)));
+      expect(signal?.aborted).toBe(true);
+      expect(h.hook.result.current.frame?.sequenceNumber).toBe('38');
+      expect(h.hook.result.current.image).not.toBeNull();
+    } finally {
+      h.hook.unmount();
+    }
+  });
+
   it('retires a silent fast live socket before expiry, without extending pixels or bypassing denial', async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     for (let i = 1; i <= 110; i++) {
@@ -4080,6 +4124,36 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(paired.alignment.status).toBe('ALIGNED_EXACT');
     expect(paired.displayLiveFrame?.sequenceNumber).toBe('6');
     expect(BigInt(paired.displayLiveFrame!.sequenceNumber)).toBeGreaterThanOrEqual(lastVisibleSeq);
+    h.hook.unmount();
+  });
+
+  it('reports remaining capture TTL metadata on committed live frames without changing 2s expiry into STALLED', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const cap0 = h.getNowMs() - 1700;
+
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', cap0));
+      await Promise.resolve();
+    });
+    expect(h.hook.result.current.status).toBe('LIVE');
+    expect(h.hook.result.current.committedFrameRemainingTtlMs).toBe(300);
+
+    // Exact 2000ms capture TTL still expires to STALLED with null remaining TTL metadata
+    act(() => {
+      h.advanceClock(300);
+    });
+    expect(h.hook.result.current.status).toBe('STALLED');
+    expect(h.hook.result.current.image).toBeNull();
+    expect(h.hook.result.current.committedFrameRemainingTtlMs).toBeNull();
+
+    // Fresh follow-up frame reports full remaining TTL cleanly
+    const freshCap = h.getNowMs() - 250;
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('2', freshCap));
+      await Promise.resolve();
+    });
+    expect(h.hook.result.current.status).toBe('LIVE');
+    expect(h.hook.result.current.committedFrameRemainingTtlMs).toBe(1750);
     h.hook.unmount();
   });
 });

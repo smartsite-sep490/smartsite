@@ -41,6 +41,9 @@ const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
 // Allow the 5s WebSocket handshake to report authorization/rate-limit failures.
 const LIVE_RECONNECT_DEADLINE_MS = 6000;
 const TRANSPORT_RECOVERY_WINDOW_MS = 10_000;
+// Prove cadence before racing a stalled opener. The 10 s recovery budget
+// limits subsequent attempts and must not delay the first one.
+const FAST_VIEWER_MIN_RUNTIME_MS = MAX_MATCHED_PRESENTATION_AGE_MS;
 const FAST_VIEWER_SILENCE_MS = 550;
 const STALLED_FRAME_GRACE_MS = 4000;
 const STARTUP_WARMUP_503_DELAY_MS = 1500;
@@ -87,6 +90,8 @@ export interface UseScopedCameraMediaResult {
   matchedPresentation?: MatchedCameraPresentation | null;
   /** Once analysis starts, keep its presentation separate from newer raw pixels. */
   hasMatchedPresentation?: boolean;
+  /** Remaining capture lifetime (ms) when the committed live frame was posted. */
+  committedFrameRemainingTtlMs?: number | null;
   status: ScopedMediaStatus;
   error: string | null;
   errorStatus: number | null;
@@ -422,6 +427,7 @@ export function useScopedCameraMedia({
     overlayCandidates: readonly CameraOverlayMetadataFrame[];
     matchedPresentation: MatchedCameraPresentation | null;
     hasMatchedPresentation?: boolean;
+    committedFrameRemainingTtlMs?: number | null;
     status: ScopedMediaStatus;
     error: string | null;
     errorStatus: number | null;
@@ -1547,6 +1553,7 @@ export function useScopedCameraMedia({
               matchedPresentation:
                 matchedFromFrame ?? (keepMatched ? prev.matchedPresentation : null),
               hasMatchedPresentation: matchedSessionId === frameToProcess.sessionId,
+              committedFrameRemainingTtlMs: visibleTtl,
               status: 'LIVE',
               error: null,
               errorStatus: null,
@@ -1614,6 +1621,7 @@ export function useScopedCameraMedia({
                   ...prev,
                   frame: null,
                   image: null,
+                  committedFrameRemainingTtlMs: null,
                   status: 'STALLED',
                 }));
                 return;
@@ -2015,6 +2023,12 @@ export function useScopedCameraMedia({
             ? {
                 frame: exactMatch.frame,
                 image: exactMatch.image,
+                committedFrameRemainingTtlMs: Math.max(
+                  0,
+                  Date.parse(exactMatch.frame.capturedAt) +
+                    MAX_MATCHED_PRESENTATION_AGE_MS -
+                    currentTime,
+                ),
                 status: recovered ? ('LIVE' as const) : prev.status,
               }
             : {}),
@@ -2150,6 +2164,7 @@ export function useScopedCameraMedia({
         let silence: ReturnType<typeof setTimeout> | undefined;
         let previous = 0;
         let fastFrames = 0;
+        let freshSince: number | undefined;
         let accepted = viewerFrontier.current;
         const receive = (frame: CameraMediaFrame, image?: CameraMediaImage) => {
           if (signal.aborted) {
@@ -2161,14 +2176,20 @@ export function useScopedCameraMedia({
           // A burst near the image expiry boundary is not a recovered live feed.
           // Keep the existing race alive while the first socket drains its backlog.
           accepted = { sessionId: frame.sessionId, sequence: BigInt(frame.sequenceNumber) };
-          if (at - Date.parse(frame.capturedAt) <= MAX_PLAYOUT_DELAY_MS) cancelReplacement();
+          if (at - Date.parse(frame.capturedAt) <= MAX_PLAYOUT_DELAY_MS) {
+            cancelReplacement();
+            if (freshSince === undefined || at - previous > 300) freshSince = at;
+          } else {
+            freshSince = undefined;
+          }
           fastFrames =
             at - previous <= 300 ? Math.min(10, fastFrames + 1) : Math.max(0, fastFrames - 2);
           previous = at;
           clearTimeout(silence);
           if (
             fastFrames < 8 ||
-            at - openedAt < TRANSPORT_RECOVERY_WINDOW_MS ||
+            (at - openedAt < TRANSPORT_RECOVERY_WINDOW_MS &&
+              (freshSince === undefined || at - freshSince < FAST_VIEWER_MIN_RUNTIME_MS)) ||
             at < policy.nextTransportRecoveryAt
           )
             return;
@@ -2590,6 +2611,9 @@ export function useScopedCameraMedia({
     overlayCandidates: activeOverlayCandidates,
     matchedPresentation: activeMatchedPresentation,
     hasMatchedPresentation: isScopeMatch && committedState.hasMatchedPresentation === true,
+    committedFrameRemainingTtlMs: isScopeMatch
+      ? (committedState.committedFrameRemainingTtlMs ?? null)
+      : null,
     status: activeStatus,
     error: activeError,
     errorStatus: activeErrorStatus,
