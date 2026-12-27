@@ -2466,6 +2466,7 @@ it.each([[22,false],[26,false],[22,true],[26,true]] as const)(
       if (!badge) throw new Error('Expected the target PPE badge');
       expect(badge.text).toContain(compactTrack ? '#921' : 'Mũ');
       expect(badge.text.includes('QA Demo')).toBe(visible);
+      if (visible) expect(badge.isShort).toBe(false);
       if (!compactTrack || visible) expect(badge.leader).toBeDefined();
       for (const other of placed.slice(1)) {
         expect(other.badge).toBeDefined();

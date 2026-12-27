@@ -1222,6 +1222,11 @@ function placeLabels<T extends OverlayDetection>(
             // A clear ID slot may still be too close to neighbouring shoulders for the name.
             if (compactNameWidth) {
               const left = clamp(x - compactNameWidth / 2, margin, canvasWidth - margin - compactNameWidth);
+              if (
+                compactNameWidth + 2 * margin > canvasWidth ||
+                x < left || x > left + compactNameWidth ||
+                coversShoulder(left, top, compactNameWidth, top > boxPx.top ? 1 : -1)
+              ) continue;
               if (blocked({ left: left - 2, top: top - 2, width: compactNameWidth + 4, height: badgeHeight + 4 })) continue;
             }
             // Slide the badge along its edge, keeping the stem attached to the same person.
@@ -1390,6 +1395,7 @@ function placeLabels<T extends OverlayDetection>(
       ) {
         named = {
           ...anchor,
+          isShort: false,
           text,
           warningAnchor: { left: anchor.rect.left, width: anchor.rect.width },
           rect: { left, top, width, height },
