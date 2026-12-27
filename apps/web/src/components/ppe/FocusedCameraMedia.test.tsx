@@ -13,11 +13,13 @@ import i18n from '../../i18n';
 import type { RawCameraMediaCanvasProps } from '../cameras/RawCameraMediaCanvas';
 import type { BrowserCameraUplinkController } from '../cameras/useBrowserCameraUplink';
 import { BrowserCaptureContext } from '../cameras/useSessionBrowserCameraUplink';
+import { DEFAULT_MAX_STATIC_GEOMETRY_AGE_MS } from '../cameras/liveOverlayAlignment';
 import { FocusedCameraMedia } from './FocusedCameraMedia';
 import {
   LIVE_ACTIVE_PEOPLE_GRACE_MS,
   LIVE_EMPTY_SCENE_CAPTURE_GAP_MS,
   LIVE_EMPTY_SCENE_GRACE_MS,
+  LIVE_STALLED_REBUFFER_GRACE_MS,
 } from './focusedLiveUiStability';
 
 const hooks = vi.hoisted(() => ({ snapshot: vi.fn(), raw: vi.fn() }));
@@ -2080,7 +2082,12 @@ it('stabilizes PPE and Zone focused badges, people state, hints, and empty Zone 
     expect(context.fillText).not.toHaveBeenCalled();
     expect(screen.queryByText(/Demo Worker/)).toBeNull();
     expect(screen.queryByText(/Missing item recorded/i)).toBeNull();
+    expect(screen.getByTestId('focused-recent-ppe-spacer').textContent).toBe('');
     expect(onAiSnapshotUpdate.mock.lastCall?.[0].preview).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(LIVE_ACTIVE_PEOPLE_GRACE_MS);
+    });
+    expect(screen.queryByTestId('focused-recent-ppe-spacer')).toBeNull();
   } finally {
     await i18n.changeLanguage('en');
     vi.useRealTimers();
@@ -2257,80 +2264,381 @@ it('immediately surfaces access (401/403/404), rate-limit (429), geometry (409),
   query.clear();
 });
 
-it('enlarges focused video stage modestly responsive and avoids stage height collapse during brief post-live STALLED blips while keeping initial offline and 403/paused states compact', () => {
-  const rawImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
-  const rawFrame = {
-    cameraExternalId: 'camera-source',
-    sessionId: SESSION_A,
-    sequenceNumber: '12',
-    capturedAt: '2026-11-22T16:10:00.000Z',
-    width: 640,
-    height: 480,
-  };
-  const syncedOverlay = sampleOverlayMetadata({ detections: [] });
+it('enlarges focused video stage modestly responsive, avoids 1-frame unavailable flash on brief post-live STALLED while clearing pixels at 0ms, and surfaces sustained STALLED and 0ms 403 cleanly', () => {
+  vi.useFakeTimers();
+  try {
+    const onAiSnapshotUpdate = vi.fn();
+    const rawImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+    const rawFrame = {
+      cameraExternalId: 'camera-source',
+      sessionId: SESSION_A,
+      sequenceNumber: '12',
+      capturedAt: '2026-11-22T16:10:00.000Z',
+      width: 640,
+      height: 480,
+    };
+    const syncedOverlay = sampleOverlayMetadata({ detections: [] });
 
-  // 1) Initial 503 offline -> compact stage (no lg:h-[clamp()
-  hooks.raw.mockReturnValue({
-    image: null,
-    frame: null,
-    overlayMetadata: null,
-    overlayCandidates: [],
-    status: 'UNAVAILABLE',
-    errorStatus: 503,
-    retry: vi.fn(),
-  });
-  const view = render(<FocusedCameraMedia {...props} />);
-  expect(screen.getByTestId('focused-camera-stage').className).not.toContain('lg:h-[clamp(');
+    // 1) Initial 503 offline -> compact stage (no lg:h-[clamp()
+    hooks.raw.mockReturnValue({
+      image: null,
+      frame: null,
+      overlayMetadata: null,
+      overlayCandidates: [],
+      status: 'UNAVAILABLE',
+      errorStatus: 503,
+      retry: vi.fn(),
+    });
+    const view = render(<FocusedCameraMedia {...props} onAiSnapshotUpdate={onAiSnapshotUpdate} />);
+    expect(screen.getByTestId('focused-camera-stage').className).not.toContain('lg:h-[clamp(');
 
-  // 2) Active live video -> enlarged modest responsive desktop + fullscreen clamp
-  hooks.raw.mockReturnValue({
-    image: rawImage,
-    frame: rawFrame,
-    overlayMetadata: syncedOverlay,
-    overlayCandidates: [syncedOverlay],
-    matchedPresentation: { image: rawImage, frame: rawFrame, overlayMetadata: syncedOverlay },
-    hasMatchedPresentation: true,
-    status: 'LIVE',
-    errorStatus: null,
-    retry: vi.fn(),
-  });
-  view.rerender(<FocusedCameraMedia {...props} siteCode="LIVE-STAGE" />);
-  const liveStageClass = screen.getByTestId('focused-camera-stage').className;
-  expect(liveStageClass).toContain('sm:min-h-[18rem]');
-  expect(liveStageClass).toContain('lg:h-[clamp(21rem,calc(100dvh-20rem),42rem)]');
-  expect(liveStageClass).toContain('lg:h-[clamp(26rem,calc(100dvh-9rem),58rem)]');
+    // 2) Active live video -> enlarged modest responsive desktop + fullscreen clamp and steady chrome heights
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: rawFrame,
+      overlayMetadata: syncedOverlay,
+      overlayCandidates: [syncedOverlay],
+      matchedPresentation: { image: rawImage, frame: rawFrame, overlayMetadata: syncedOverlay },
+      hasMatchedPresentation: true,
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(
+      <FocusedCameraMedia {...props} siteCode="LIVE-STAGE" onAiSnapshotUpdate={onAiSnapshotUpdate} />,
+    );
+    const liveStageClass = screen.getByTestId('focused-camera-stage').className;
+    expect(liveStageClass).toContain('sm:min-h-[18rem]');
+    expect(liveStageClass).toContain('lg:h-[clamp(21rem,calc(100dvh-20rem),42rem)]');
+    expect(liveStageClass).toContain('lg:h-[clamp(26rem,calc(100dvh-9rem),58rem)]');
+    expect(screen.getByTestId('focused-camera-metadata').className).toContain('min-h-[3.25rem]');
+    expect(screen.getByTestId('focused-telemetry-strip').className).toContain('min-h-[4rem]');
 
-  // 3) Brief post-live STALLED blip -> immediately reports unavailable status while holding steady stage height
-  hooks.raw.mockReturnValue({
-    image: null,
-    frame: null,
-    overlayMetadata: null,
-    overlayCandidates: [],
-    matchedPresentation: null,
-    hasMatchedPresentation: true,
-    status: 'STALLED',
-    errorStatus: null,
-    retry: vi.fn(),
-  });
-  view.rerender(<FocusedCameraMedia {...props} siteCode="BRIEF-STALL" />);
-  expect(screen.getByTestId('focused-source-state').textContent).toBe('Camera source unavailable');
-  expect(screen.getByTestId('focused-camera-stage').className).toContain(
-    'lg:h-[clamp(21rem,calc(100dvh-20rem),42rem)]',
-  );
+    // 3) Brief error-free post-live STALLED tick (< LIVE_STALLED_REBUFFER_GRACE_MS):
+    // Immediately clears canvas pixels, overlays, and Evidence preview at 0ms while avoiding rose flash & Retry blink.
+    hooks.raw.mockReturnValue({
+      image: null,
+      frame: null,
+      overlayMetadata: null,
+      overlayCandidates: [],
+      matchedPresentation: null,
+      hasMatchedPresentation: true,
+      status: 'STALLED',
+      error: null,
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(
+      <FocusedCameraMedia {...props} siteCode="BRIEF-STALL" onAiSnapshotUpdate={onAiSnapshotUpdate} />,
+    );
+    expect(rawCanvasMock.props.mock.lastCall?.[0].image).toBeNull();
+    expect(rawCanvasMock.props.mock.lastCall?.[0].alignedOverlay).toBeNull();
+    expect(rawCanvasMock.props.mock.lastCall?.[0].staticGeometry).toBeNull();
+    expect(onAiSnapshotUpdate.mock.lastCall?.[0].preview).toBeNull();
+    expect(screen.getByTestId('focused-source-state').textContent).toBe('Live · AI monitoring');
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByTestId('focused-camera-stage').className).toContain(
+      'lg:h-[clamp(21rem,calc(100dvh-20rem),42rem)]',
+    );
 
-  // 4) Hard 403 after live video -> immediately collapses tall stage and clears access-restricted UI
-  hooks.raw.mockReturnValue({
-    image: null,
-    frame: null,
-    overlayMetadata: null,
-    overlayCandidates: [],
-    matchedPresentation: null,
-    hasMatchedPresentation: false,
-    status: 'HALTED',
-    errorStatus: 403,
-    retry: vi.fn(),
-  });
-  view.rerender(<FocusedCameraMedia {...props} siteCode="DENIED-COLLAPSE" />);
-  expect(screen.getByTestId('focused-source-state').textContent).toBe('Camera access restricted');
-  expect(screen.getByTestId('focused-camera-stage').className).not.toContain('lg:h-[clamp(');
+    // 3b) Same-session LIVE recovery within rebuffer grace continues smoothly without awaiting-AI flash
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: {
+        ...rawFrame,
+        sequenceNumber: '13',
+        capturedAt: '2026-11-22T16:10:00.200Z',
+      },
+      overlayMetadata: null,
+      overlayCandidates: [],
+      matchedPresentation: null,
+      hasMatchedPresentation: true,
+      status: 'LIVE',
+      error: null,
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(
+      <FocusedCameraMedia {...props} siteCode="STALL-RECOVER-SAME" onAiSnapshotUpdate={onAiSnapshotUpdate} />,
+    );
+    expect(screen.getByTestId('focused-source-state').textContent).toBe('Live · AI monitoring');
+    expect(rawCanvasMock.props.mock.lastCall?.[0].alignedOverlay).toBeNull();
+
+    // 3c) Sustained STALLED past LIVE_STALLED_REBUFFER_GRACE_MS surfaces Camera source unavailable & Retry cleanly
+    hooks.raw.mockReturnValue({
+      image: null,
+      frame: null,
+      overlayMetadata: null,
+      overlayCandidates: [],
+      matchedPresentation: null,
+      hasMatchedPresentation: true,
+      status: 'STALLED',
+      error: null,
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(
+      <FocusedCameraMedia {...props} siteCode="SUSTAINED-STALL" onAiSnapshotUpdate={onAiSnapshotUpdate} />,
+    );
+    act(() => {
+      vi.advanceTimersByTime(LIVE_STALLED_REBUFFER_GRACE_MS);
+    });
+    expect(screen.getByTestId('focused-source-state').textContent).toBe('Camera source unavailable');
+    expect(screen.getByRole('status').textContent).toMatch(/Waiting for a fresh camera image/i);
+    expect(screen.getByTestId('focused-camera-stage').className).toContain(
+      'lg:h-[clamp(21rem,calc(100dvh-20rem),42rem)]',
+    );
+
+    // 4) Hard 403 after live video -> immediately collapses tall stage and clears access-restricted UI at 0ms
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: rawFrame,
+      overlayMetadata: syncedOverlay,
+      overlayCandidates: [syncedOverlay],
+      matchedPresentation: { image: rawImage, frame: rawFrame, overlayMetadata: syncedOverlay },
+      hasMatchedPresentation: true,
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(<FocusedCameraMedia {...props} siteCode="RESYNC-BEFORE-403" />);
+    hooks.raw.mockReturnValue({
+      image: null,
+      frame: null,
+      overlayMetadata: null,
+      overlayCandidates: [],
+      matchedPresentation: null,
+      hasMatchedPresentation: false,
+      status: 'HALTED',
+      errorStatus: 403,
+      retry: vi.fn(),
+    });
+    view.rerender(<FocusedCameraMedia {...props} siteCode="DENIED-COLLAPSE" />);
+    expect(screen.getByTestId('focused-source-state').textContent).toBe('Camera access restricted');
+    expect(screen.getByTestId('focused-camera-stage').className).not.toContain('lg:h-[clamp(');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps PPE live chrome steady across a brief preliminary tracked-presentation TTL dip without stale Evidence, and still flips to Tracking pending on expiry or geometry mismatch', () => {
+  vi.useFakeTimers();
+  try {
+    const onAiSnapshotUpdate = vi.fn();
+    const rawImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+    const f1 = {
+      cameraExternalId: 'camera-source',
+      sessionId: SESSION_A,
+      sequenceNumber: '10',
+      capturedAt: '2026-11-22T16:10:00.000Z',
+      width: 640,
+      height: 480,
+    };
+    const tracked = {
+      ...sampleOverlayMetadata({
+        sequenceNumber: '10',
+        capturedAt: f1.capturedAt,
+        detections: [],
+      }),
+      overlayStage: 'TRACKED_ANALYSIS' as const,
+    };
+
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: f1,
+      overlayMetadata: tracked,
+      trackedOverlayMetadata: tracked,
+      overlayCandidates: [tracked],
+      matchedPresentation: { image: rawImage, frame: f1, overlayMetadata: tracked },
+      hasMatchedPresentation: true,
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    const view = render(<FocusedCameraMedia {...props} onAiSnapshotUpdate={onAiSnapshotUpdate} />);
+    expect(screen.getByTestId('focused-source-state').textContent).toBe('Live · AI monitoring');
+    expect(screen.getByTestId('focused-people-state').textContent).toContain(
+      'Latest analysis · No Person detections',
+    );
+
+    // Preliminary frame arrives while trackedPresentation briefly expired on the SAME zonePolygons:
+    // stays calmly on "Live · AI monitoring" without regressing to "Live · Tracking pending",
+    // while immediately passing preview: null to Evidence drawer.
+    const f2 = {
+      ...f1,
+      sequenceNumber: '11',
+      capturedAt: '2026-11-22T16:10:00.400Z',
+    };
+    const prelim = {
+      ...sampleOverlayMetadata({
+        sequenceNumber: '11',
+        capturedAt: f2.capturedAt,
+        detections: [],
+      }),
+      overlayStage: 'PRELIMINARY_OBJECT_PREVIEW' as const,
+    };
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: f2,
+      overlayMetadata: prelim,
+      trackedOverlayMetadata: null,
+      trackedPresentation: null,
+      overlayCandidates: [prelim],
+      matchedPresentation: { image: rawImage, frame: f2, overlayMetadata: prelim },
+      hasMatchedPresentation: true,
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(
+      <FocusedCameraMedia {...props} siteCode="PRELIM-DIP" onAiSnapshotUpdate={onAiSnapshotUpdate} />,
+    );
+    expect(screen.getByTestId('focused-source-state').textContent).toBe('Live · AI monitoring');
+    expect(screen.getByTestId('focused-people-state').textContent).toContain(
+      'Latest analysis · No Person detections',
+    );
+    expect(onAiSnapshotUpdate.mock.lastCall?.[0].preview).toBeNull();
+
+    // If tracking never returns past LIVE_EMPTY_SCENE_GRACE_MS, cleanly transitions to Tracking pending
+    // with calm neutral people-state styling (no bright amber flash).
+    act(() => {
+      vi.advanceTimersByTime(LIVE_EMPTY_SCENE_GRACE_MS);
+    });
+    expect(screen.getByTestId('focused-source-state').textContent).toBe('Live · Tracking pending');
+    expect(screen.getByTestId('focused-people-state').textContent).toBe('Counting people…');
+    expect(screen.getByTestId('focused-people-state').className).toContain('text-slate-200');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('retains validated Zone static boundaries and Observation boundaries legend across brief overlayMetadata null dips without stale moving boxes, clearing at 0ms on mismatch, STALLED, or >5s age', () => {
+  vi.useFakeTimers();
+  try {
+    rawCanvasMock.useReal = true;
+    const context = mockCanvasContext();
+    const rawImage = { naturalWidth: 640, naturalHeight: 480 } as HTMLImageElement;
+    const makeFrame = (seq: number, offsetMs: number) => ({
+      cameraExternalId: 'camera-source',
+      sessionId: SESSION_A,
+      sequenceNumber: String(seq),
+      capturedAt: new Date(Date.parse('2026-11-22T16:10:00.000Z') + offsetMs).toISOString(),
+      width: 640,
+      height: 480,
+    });
+    const baseOverlay = {
+      ...sampleOverlayMetadata({
+        sequenceNumber: '10',
+        capturedAt: '2026-11-22T16:10:00.000Z',
+        detections: [],
+        zoneDetections: [],
+      }),
+      overlayStage: 'TRACKED_ANALYSIS' as const,
+    };
+
+    // 1) Initial aligned Zone frame establishes validated static zone boundaries
+    const f1 = makeFrame(10, 0);
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: f1,
+      overlayMetadata: baseOverlay,
+      trackedOverlayMetadata: baseOverlay,
+      overlayCandidates: [baseOverlay],
+      matchedPresentation: { image: rawImage, frame: f1, overlayMetadata: baseOverlay },
+      hasMatchedPresentation: true,
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    const view = render(<FocusedCameraMedia {...props} observationMode="zone" />);
+    expect(screen.getByText('Observation boundaries · access policy is not shown')).toBeTruthy();
+    expect(context.stroke).toHaveBeenCalledTimes(1);
+
+    // 2) Brief overlayMetadata === null TTL dip within 5s from overlayCapturedAt keeps static polygon
+    // and legend steady while withholding all moving boxes/labels
+    context.stroke.mockClear();
+    context.strokeRect.mockClear();
+    context.fillText.mockClear();
+    const fNil = makeFrame(15, 2200);
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: fNil,
+      overlayMetadata: null,
+      trackedOverlayMetadata: null,
+      overlayCandidates: [],
+      matchedPresentation: null,
+      hasMatchedPresentation: true,
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(<FocusedCameraMedia {...props} observationMode="zone" siteCode="ZONE-NIL-DIP" />);
+    expect(screen.getByText('Observation boundaries · access policy is not shown')).toBeTruthy();
+    expect(context.stroke).toHaveBeenCalledTimes(1);
+    expect(context.strokeRect).not.toHaveBeenCalled();
+    expect(context.fillText).not.toHaveBeenCalled();
+
+    // 3) Past DEFAULT_MAX_STATIC_GEOMETRY_AGE_MS (5s) from original overlayCapturedAt -> clears static geometry
+    context.stroke.mockClear();
+    const fExpired = makeFrame(30, DEFAULT_MAX_STATIC_GEOMETRY_AGE_MS + 200);
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: fExpired,
+      overlayMetadata: null,
+      trackedOverlayMetadata: null,
+      overlayCandidates: [],
+      matchedPresentation: null,
+      hasMatchedPresentation: true,
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(<FocusedCameraMedia {...props} observationMode="zone" siteCode="ZONE-NIL-EXP" />);
+    expect(screen.queryByText('Observation boundaries · access policy is not shown')).toBeNull();
+    expect(context.stroke).not.toHaveBeenCalled();
+
+    // 4) Re-establish static geometry, then verify 0ms fail-closed clear on cross-session mismatch
+    const f2 = makeFrame(40, 10000);
+    const o2 = {
+      ...sampleOverlayMetadata({
+        sequenceNumber: '40',
+        capturedAt: f2.capturedAt,
+        detections: [],
+        zoneDetections: [],
+      }),
+      overlayStage: 'TRACKED_ANALYSIS' as const,
+    };
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: f2,
+      overlayMetadata: o2,
+      trackedOverlayMetadata: o2,
+      overlayCandidates: [o2],
+      matchedPresentation: { image: rawImage, frame: f2, overlayMetadata: o2 },
+      hasMatchedPresentation: true,
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(<FocusedCameraMedia {...props} observationMode="zone" siteCode="ZONE-RESYNC" />);
+    expect(screen.getByText('Observation boundaries · access policy is not shown')).toBeTruthy();
+
+    context.stroke.mockClear();
+    hooks.raw.mockReturnValue({
+      image: rawImage,
+      frame: f2,
+      overlayMetadata: sampleOverlayMetadata({ sessionId: SESSION_B }),
+      overlayCandidates: [],
+      matchedPresentation: null,
+      hasMatchedPresentation: true,
+      status: 'LIVE',
+      errorStatus: null,
+      retry: vi.fn(),
+    });
+    view.rerender(<FocusedCameraMedia {...props} observationMode="zone" siteCode="ZONE-MISMATCH" />);
+    expect(screen.queryByText('Observation boundaries · access policy is not shown')).toBeNull();
+    expect(context.stroke).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
