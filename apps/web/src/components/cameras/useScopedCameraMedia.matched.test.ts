@@ -3755,7 +3755,8 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     for (const [at, id, offset, kind] of events) {
       const seq = String(id);
       await act(async () => {
-        h.advanceClock(at - previous);
+        // Advance the injected clock at actual expiry boundaries, even between packets.
+        for (let tick = previous; tick < at; tick++) h.advanceClock(1);
         previous = at;
         if (kind === 'raw') h.callbacks.onFrame?.(makeMediaFrame(seq, start + offset));
         else if (kind === 'pre') h.callbacks.onOverlayV2?.(preliminary(seq, start + offset));
@@ -3774,8 +3775,24 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       if (kind === 'track' && age + at - offset < 2000) {
         expect(shown).toBe(id);
         expect(pair.raw.matchedPresentation?.overlayMetadata.overlayStage).toBe('TRACKED_ANALYSIS');
+      } else if (kind === 'track') {
+        expect(pair.raw.matchedPresentation?.frame.sequenceNumber).not.toBe(seq);
       }
     }
+    // Once analysis stops, return to moving raw video without retaining an old identity.
+    for (let i = 1; i <= 34; i++) {
+      await act(async () => {
+        h.advanceClock(67);
+        h.callbacks.onFrame?.(makeMediaFrame(String(100 + i), h.getNowMs()));
+        await Promise.resolve();
+      });
+      const pair = resolveVisibleLivePair(h.hook.result.current);
+      expect(Number(pair.displayLiveFrame?.sequenceNumber)).toBeGreaterThanOrEqual(shown);
+      shown = Number(pair.displayLiveFrame?.sequenceNumber);
+    }
+    expect(shown).toBe(134);
+    expect(h.hook.result.current.matchedPresentation).toBeFalsy();
+    h.hook.unmount();
   });
   it('pairs the first and second fresh tracked people after a high-transit preliminary startup pair without delaying the opening frame or rewinding (zones seq 107821 & 107830)', async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
