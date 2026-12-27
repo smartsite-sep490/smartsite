@@ -456,6 +456,34 @@ describe('FrameInboxCards & FrameInboxSubjectRow — cached faceSuggestions in c
 });
 
 describe('PpeInboxBellPreview — verified names in collapsed notification bell rows', () => {
+  it('pairs each name with only its own PPE, keeping anonymous subjects separate', () => {
+    const a = makeCaseEntry(EPISODE_1, ALERT_1, EVENT_1, [SUGGESTED_MF05]);
+    const c = makeCaseEntry(EPISODE_2, ALERT_2, EVENT_2);
+    render(
+      <FrameCachedFaceSuggestionsSummary
+        cases={[
+          {
+            ...a,
+            ppeFaceSource: { eventId: EVENT_1, personObservationIndex: 0, sha256: SHA_A },
+            ppeCandidateSubtypes: ['PPE_HARD_HAT_MISSING'],
+          },
+          { ...c, ppeCandidateSubtypes: ['PPE_SAFETY_VEST_MISSING'] },
+        ]}
+        siteId={SITE_ID}
+        hideUnverifiedNames
+        testId="summary"
+      />,
+    );
+    const first = screen.getByTestId('summary-person-1');
+    expect(first.textContent).toContain('Nguyen Van Minh');
+    expect(first.textContent).toMatch(/hard hat/i);
+    expect(first.textContent).not.toMatch(/vest/i);
+    expect(first.textContent).toContain('Unverified');
+    const second = screen.getByTestId('summary-person-2');
+    expect(second.textContent).toMatch(/vest/i);
+    expect(second.textContent).not.toMatch(/Nguyen Van Minh|hard hat/i);
+  });
+
   it('limits bell names to verified cases and keeps unverified previews anonymous in EN/VI', async () => {
     const frameWithSuggestion = makeTrackedFrameItem('tracked:bell-frame-1', [
       makeCaseEntry(EPISODE_1, ALERT_1, EVENT_1, [SUGGESTED_MF05]),

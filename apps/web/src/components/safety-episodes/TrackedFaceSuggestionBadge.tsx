@@ -1,4 +1,4 @@
-import type { SafetyFrameInboxPage } from '@smartsite/contracts/safety-episodes';
+import { usePpePersonLabel, visiblePpeLabels, type SummaryCase } from './usePpePersonLabel';
 import { useTranslation } from 'react-i18next';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import {
@@ -100,12 +100,7 @@ export function TrackedFaceSuggestionBadge({
 }
 
 export interface FrameCachedFaceSuggestionsSummaryProps {
-  cases: ReadonlyArray<
-    Pick<
-      SafetyFrameInboxPage['items'][number]['cases'][number],
-      'faceSuggestions' | 'confirmedIdentity' | 'source' | 'ppeFaceSource'
-    >
-  >;
+  cases: readonly SummaryCase[];
   siteId: string;
   testId: string;
   hideUnverifiedNames?: boolean;
@@ -122,6 +117,35 @@ export function FrameCachedFaceSuggestionsSummary({
   hideUnverifiedNames = false,
 }: FrameCachedFaceSuggestionsSummaryProps) {
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
+  const personLabel = usePpePersonLabel();
+  if (hideUnverifiedNames && cases.some((entry) => entry.ppeCandidateSubtypes?.length)) {
+    return (
+      <span className="mt-1 grid min-w-0 gap-1 text-xs [overflow-wrap:anywhere]">
+        {visiblePpeLabels(cases, siteId, personLabel).map((label) => {
+          return (
+            <span key={label.number} data-testid={testId + '-person-' + label.number}>
+              <strong className="block text-slate-950">{label.title}</strong>
+              {label.subtitle && (
+                <span
+                  data-testid={testId + '-status-' + label.number}
+                  className={label.confirmed ? 'text-emerald-800' : 'text-amber-900'}
+                >
+                  {label.subtitle}
+                </span>
+              )}
+            </span>
+          );
+        })}
+        {cases.length > MAX_COLLAPSED_WORKERS && (
+          <span>
+            {tSafety('trackedFaceSuggestion.moreWorkers', {
+              count: cases.length - MAX_COLLAPSED_WORKERS,
+            })}
+          </span>
+        )}
+      </span>
+    );
+  }
   const confirmed = collectConfirmedFrameWorkers(cases, siteId);
   const resolvedList = collectCachedFrameFaceSuggestions(
     cases.filter((entry) => entry.confirmedIdentity === undefined),

@@ -536,6 +536,12 @@ test('frame inbox groups three flagged people among ten and six PPE findings, wi
   assert.equal(frame.siteId, f.sites[0]);
   assert.equal(frame.frameKey, `event:${anchor.event_id}`);
   assert.equal(frame.findingCount, 6);
+  for (const entry of frame.cases) {
+    assert.deepEqual(entry.ppeCandidateSubtypes, [
+      'PPE_HARD_HAT_MISSING',
+      'PPE_SAFETY_VEST_MISSING',
+    ]);
+  }
   assert.equal(frame.cases.length, 3);
   assert.deepEqual(
     frame.cases.map((entry: { episodeId: string }) => entry.episodeId).sort(),

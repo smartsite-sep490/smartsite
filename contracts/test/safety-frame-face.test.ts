@@ -172,3 +172,21 @@ test('PPE preview requires HIGH MF05 evidence from the exact inbox subject', () 
   assert.equal(check(link, { ...suggestion, purpose: 'SAFETY_MF06' }), null);
   assert.equal(check(link, suggestion, 0), null);
 });
+
+test('PPE summary accepts only distinct item codes within this subject count', () => {
+  const parse = (ppeCandidateSubtypes: unknown) => {
+    const value = page();
+    Object.assign(value.items[0]!.cases[0]!, { ppeCandidateSubtypes });
+    return parseSafetyFrameInboxPage(value);
+  };
+  assert.ok(parse(['PPE_HARD_HAT_MISSING', 'PPE_MASK_MISSING']));
+  assert.ok(parse([]));
+  for (const invalid of [
+    null,
+    'PPE_MASK_MISSING',
+    ['RESTRICTED_ZONE_INTRUSION'],
+    ['PPE_MASK_MISSING', 'PPE_MASK_MISSING'],
+    ['PPE_HARD_HAT_MISSING', 'PPE_MASK_MISSING', 'PPE_GLOVES_MISSING'],
+  ])
+    assert.equal(parse(invalid), null);
+});

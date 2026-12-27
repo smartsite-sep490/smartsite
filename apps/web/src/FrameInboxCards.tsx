@@ -1,3 +1,7 @@
+import {
+  usePpePersonLabel,
+  visiblePpeLabels,
+} from './components/safety-episodes/usePpePersonLabel';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -74,6 +78,7 @@ export function FrameInboxCards({
   onRefetch,
 }: FrameInboxCardsProps) {
   const { t } = useTranslation();
+  const personLabel = usePpePersonLabel();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const queryClient = useQueryClient();
   const isMountedRef = useRef(true);
@@ -427,26 +432,45 @@ export function FrameInboxCards({
               ...(unavailableZoneCount > 0
                 ? [tSafety('frameInbox.zoneUnavailableCount', { count: unavailableZoneCount })]
                 : []),
-              ...(confirmed.size
+              ...(frame.cases.some((c) => c.ppeCandidateSubtypes?.length)
                 ? [
-                    tSafety('trackedFaceSuggestion.confirmed'),
-                    ...[...confirmed.values()]
-                      .slice(0, MAX_COLLAPSED_WORKERS)
-                      .map(({ worker }) => worker.displayName + ' (' + worker.externalId + ')'),
+                    ...visiblePpeLabels(frame.cases, frame.siteId, personLabel).map((label) =>
+                      [label.title, label.subtitle].filter(Boolean).join(' · '),
+                    ),
+                    ...(frame.cases.length > MAX_COLLAPSED_WORKERS
+                      ? [
+                          tSafety('trackedFaceSuggestion.moreWorkers', {
+                            count: frame.cases.length - MAX_COLLAPSED_WORKERS,
+                          }),
+                        ]
+                      : []),
                   ]
-                : []),
-              ...(confirmed.size > MAX_COLLAPSED_WORKERS
-                ? [tSafety('trackedFaceSuggestion.moreWorkers', {
-                    count: confirmed.size - MAX_COLLAPSED_WORKERS,
-                  })]
-                : []),
-              ...(cachedFrameSuggestions.length > 0
-                ? [
-                    `${tSafety('trackedFaceSuggestion.label')}: ${cachedFrameSuggestions
-                      .map((item) => `${item.worker.displayName} (${item.worker.externalId})`)
-                      .join(', ')} (${tSafety('trackedFaceSuggestion.unverifiedShort')})`,
-                  ]
-                : []),
+                : [
+                    ...(confirmed.size
+                      ? [
+                          tSafety('trackedFaceSuggestion.confirmed'),
+                          ...[...confirmed.values()]
+                            .slice(0, MAX_COLLAPSED_WORKERS)
+                            .map(
+                              ({ worker }) => worker.displayName + ' (' + worker.externalId + ')',
+                            ),
+                        ]
+                      : []),
+                    ...(confirmed.size > MAX_COLLAPSED_WORKERS
+                      ? [
+                          tSafety('trackedFaceSuggestion.moreWorkers', {
+                            count: confirmed.size - MAX_COLLAPSED_WORKERS,
+                          }),
+                        ]
+                      : []),
+                    ...(cachedFrameSuggestions.length > 0
+                      ? [
+                          `${tSafety('trackedFaceSuggestion.label')}: ${cachedFrameSuggestions
+                            .map((item) => `${item.worker.displayName} (${item.worker.externalId})`)
+                            .join(', ')} (${tSafety('trackedFaceSuggestion.unverifiedShort')})`,
+                        ]
+                      : []),
+                  ]),
               t(expanded ? 'frameInbox.hideBreakdown' : 'frameInbox.showBreakdown'),
             ].join(' · ');
 
@@ -574,16 +598,17 @@ export function FrameInboxCards({
                         >
                           {t('frameInbox.people', { count: frame.cases.length })}
                         </span>
+                      </div>
+
+                      {/* Col 4: Observations Needing Attention */}
+                      <div className="min-w-0 space-y-1 tabular-nums">
                         <FrameCachedFaceSuggestionsSummary
                           cases={frame.cases}
                           siteId={frame.siteId}
                           hideUnverifiedNames
                           testId="frame-summary-face-suggestions"
                         />
-                      </div>
 
-                      {/* Col 4: Observations Needing Attention */}
-                      <div className="min-w-0 space-y-1 tabular-nums">
                         <div className="flex flex-col gap-1">
                           {deniedCount > 0 && (
                             <span
