@@ -1,3 +1,4 @@
+import { labelOffsets } from './canvasOverlayPainter';
 import { describe, expect, it } from 'vitest';
 import {
   computeOverlayLabels,
@@ -2107,6 +2108,8 @@ it.each([90, 172])(
 it.each([
   [undefined, false],
   [145, true],
+  [240, true],
+  [320, false],
   [380, false],
 ] as const)('keeps the PPE warning on its clear leader with name width %s', (nameWidth, fits) => {
   const boxes = [
@@ -2136,6 +2139,8 @@ it.each([
   );
   expect(item?.badge?.text).toContain('Thiếu Mũ');
   expect(item?.badge?.text.includes('Gợi ý: An')).toBe(fits);
+  // The next frame uses the warning anchor even after the name expires.
+  expect(labelOffsets('ppe', [item!]).get(1)?.width).toBe(96);
   expect(item?.badge?.isShort).toBe(false);
   expect(item?.badge?.rect.top).toBeGreaterThanOrEqual(244);
   expect(item?.badge?.rect.top).toBeLessThanOrEqual(246);
