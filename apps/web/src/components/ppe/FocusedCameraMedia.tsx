@@ -15,6 +15,7 @@ import {
   resolveLiveOverlayAlignment,
   forLivePlayback,
   selectLivePixels,
+  zonePolygonsRevisionSignature,
 } from '../cameras/liveOverlayAlignment';
 import {
   SUPPLEMENTAL_POSITIVE_MODEL_OBJECT_CLASSES,
@@ -37,6 +38,14 @@ import {
   resolveMonitorTelemetryState,
   useMonitorReadabilityTranslate,
 } from './monitor-readability';
+import {
+  buildLiveUiContinuitySnapshot,
+  isSameLiveUiContinuitySource,
+  quantizeLiveLagMs,
+  resolveLiveUiGapBridge,
+  type LiveUiContinuitySnapshot,
+  type StabilizedPeopleState,
+} from './focusedLiveUiStability';
 import { useCameraObservationZones } from './useCameraObservationZones';
 
 registerFeatureCatalog({
@@ -165,6 +174,8 @@ export function FocusedCameraMedia({
   );
   const [zonesErrorStatus, setZonesErrorStatus] = useState<number | null>(null);
   const [mode, setMode] = useState<'live' | 'ai'>('live');
+  const [liveContinuity, setLiveContinuity] = useState<LiveUiContinuitySnapshot | null>(null);
+  const [committedStageScopeKey, setCommittedStageScopeKey] = useState<string | null>(null);
   const [internalShowModelObjects, setInternalShowModelObjects] = useState(false);
   const effectiveShowModelObjects = showModelObjects ?? internalShowModelObjects;
   const handleToggleModelObjects =
@@ -420,7 +431,6 @@ export function FocusedCameraMedia({
       : (liveAlignedPreview?.frame.detections.length ?? 0);
   const isNonSnapshotMode = !aiPaused && mode !== 'ai';
   const isRawWithoutAi = !aiPaused && mode === 'live' && !hasVisibleAlignedLiveOverlay;
-  const hasActiveRawWithoutAi = isRawWithoutAi && present;
   const telemetry = resolveMonitorTelemetryState({
     isAiPaused: aiPaused,
     hasActiveAiPreview: (mode === 'ai' && Boolean(snapshot.preview)) || hasTrackedLiveAnalysis,
@@ -507,11 +517,137 @@ export function FocusedCameraMedia({
     : camera.code;
 
   const trackingPending = isPreliminaryPresentation && !hasTrackedLiveAnalysis;
+  const stageScopeKey = JSON.stringify([
+    scope.apiUrl,
+    scope.sessionScope,
+    scope.siteId,
+    camera.id,
+    observationMode,
+    mode,
+  ]);
+  const liveContinuityScopeKey = JSON.stringify([
+    scope.apiUrl,
+    scope.sessionScope,
+    scope.siteId,
+    camera.id,
+    camera.externalId,
+    observationMode,
+    mode,
+    displayLiveFrame?.sessionId ?? '',
+    displayLiveFrame?.width ?? 0,
+    displayLiveFrame?.height ?? 0,
+  ]);
+  const alignedGeometrySignature =
+    hasVisibleAlignedLiveOverlay && overlayAlignment.status === 'ALIGNED_EXACT'
+      ? zonePolygonsRevisionSignature(overlayAlignment.overlay.zonePolygons)
+      : '';
+  const alignedPeopleState: StabilizedPeopleState | null =
+    telemetry.peopleState.kind === 'ACTIVE_COUNT' ||
+    telemetry.peopleState.kind === 'ZERO_CLEAR_FRAME'
+      ? telemetry.peopleState
+      : null;
+  const canRecordLiveContinuity = Boolean(
+    hasVisibleAlignedLiveOverlay &&
+      mode === 'live' &&
+      !aiPaused &&
+      !showLocalFallback &&
+      effectiveErrorStatus === null &&
+      zonesErrorStatus !== 409 &&
+      raw.status === 'LIVE' &&
+      present &&
+      rawReady &&
+      displayLiveFrame?.sessionId &&
+      displayLiveFrame.cameraExternalId === camera.externalId &&
+      (trackingPending || alignedPeopleState !== null),
+  );
+  const nextLiveContinuity: LiveUiContinuitySnapshot | null =
+    canRecordLiveContinuity && displayLiveFrame
+      ? buildLiveUiContinuitySnapshot({
+          scopeKey: liveContinuityScopeKey,
+          sequenceNumber: displayLiveFrame.sequenceNumber,
+          capturedAt: displayLiveFrame.capturedAt,
+          geometrySignature: alignedGeometrySignature,
+          trackingPending,
+          isPreliminaryWithTracked: isPreliminaryPresentation && hasTrackedLiveAnalysis,
+          peopleState: alignedPeopleState,
+        })
+      : resolveLiveUiGapBridge({
+          snapshot: liveContinuity,
+          scopeKey: liveContinuityScopeKey,
+          mode,
+          aiPaused,
+          showLocalFallback,
+          effectiveErrorStatus,
+          zonesErrorStatus,
+          rawStatus: raw.status,
+          present,
+          rawReady,
+          isPresentationLatched,
+          expectedCameraExternalId: camera.externalId,
+          frameCameraExternalId: displayLiveFrame?.cameraExternalId,
+          frameCapturedAt: displayLiveFrame?.capturedAt,
+          overlayAlignment,
+        });
+
+  if (!isSameLiveUiContinuitySource(liveContinuity, nextLiveContinuity)) {
+    setLiveContinuity(nextLiveContinuity);
+  }
+
+  const gapBridge = !hasVisibleAlignedLiveOverlay ? nextLiveContinuity : null;
+
+  useEffect(() => {
+    if (!gapBridge) return;
+    const timer = window.setTimeout(() => {
+      setLiveContinuity((prev) => (prev === gapBridge ? null : prev));
+    }, gapBridge.graceMs);
+    return () => window.clearTimeout(timer);
+  }, [gapBridge]);
+
+  const nextCommittedStageScopeKey =
+    present && !aiPaused && !denied
+      ? stageScopeKey
+      : aiPaused || denied || (committedStageScopeKey !== null && committedStageScopeKey !== stageScopeKey)
+        ? null
+        : committedStageScopeKey;
+
+  if (nextCommittedStageScopeKey !== committedStageScopeKey) {
+    setCommittedStageScopeKey(nextCommittedStageScopeKey);
+  }
+
+  const hasCommittedStage = nextCommittedStageScopeKey === stageScopeKey;
+  const keepSteadyStageHeight =
+    present ||
+    (hasCommittedStage &&
+      mode === 'live' &&
+      !aiPaused &&
+      !denied &&
+      effectiveErrorStatus === null &&
+      (pending || waitingForFreshLiveFrame));
+
+  const effectiveAlignedUi = hasVisibleAlignedLiveOverlay || gapBridge !== null;
+  const effectiveTrackingPending = hasVisibleAlignedLiveOverlay
+    ? trackingPending
+    : gapBridge?.kind === 'TRACKING_PENDING';
+  const effectivePeopleState =
+    hasVisibleAlignedLiveOverlay
+      ? telemetry.peopleState
+      : gapBridge?.kind === 'SYNCED'
+        ? gapBridge.peopleState
+        : telemetry.peopleState;
+  const showLiveLatestAnalysisPrefix =
+    mode === 'live' &&
+    effectiveAlignedUi &&
+    !effectiveTrackingPending &&
+    (effectivePeopleState.kind === 'ACTIVE_COUNT' ||
+      effectivePeopleState.kind === 'ZERO_CLEAR_FRAME');
+  const effectiveActiveRawWithoutAi =
+    !aiPaused && mode === 'live' && !effectiveAlignedUi && present;
+
   const isLiveBadge =
-    !trackingPending &&
+    !effectiveTrackingPending &&
     !aiPaused &&
     present &&
-    ((mode === 'ai' && snapshot.sourceKind !== 'REPLAY') || hasVisibleAlignedLiveOverlay);
+    ((mode === 'ai' && snapshot.sourceKind !== 'REPLAY') || effectiveAlignedUi);
   const isReplayBadge =
     !aiPaused && !isNonSnapshotMode && present && snapshot.sourceKind === 'REPLAY';
 
@@ -519,8 +655,10 @@ export function FocusedCameraMedia({
     ? rawUnavailable
       ? trMonitor('monitor.state.liveLocalNoAi')
       : trMonitor('monitor.state.liveLocalCamera')
-    : hasVisibleAlignedLiveOverlay
-      ? trMonitor(trackingPending ? 'monitor.state.trackingPending' : 'monitor.state.liveSynced')
+    : effectiveAlignedUi
+      ? trMonitor(
+          effectiveTrackingPending ? 'monitor.state.trackingPending' : 'monitor.state.liveMonitoring',
+        )
       : rawReady && overlayAlignment.status === 'STALE_GEOMETRY_REVISION'
         ? trMonitor('monitor.state.refreshZones')
         : liveOverlayWithheldForLag
@@ -531,10 +669,10 @@ export function FocusedCameraMedia({
     ? null
     : showLocalFallback
       ? trMonitor('monitor.liveHint.local')
-      : hasVisibleAlignedLiveOverlay
-        ? isPreliminaryPresentation
+      : effectiveAlignedUi
+        ? effectiveTrackingPending
           ? trMonitor('monitor.liveHint.preliminary')
-          : trMonitor('monitor.liveHint.synced')
+          : trMonitor('monitor.liveHint.monitoring')
         : rawReady && overlayAlignment.status === 'STALE_GEOMETRY_REVISION'
           ? trMonitor('monitor.liveHint.refreshZones')
           : liveOverlayWithheldForLag
@@ -569,7 +707,10 @@ export function FocusedCameraMedia({
             className={`inline-flex max-w-full items-center gap-1.5 text-xs font-semibold whitespace-normal break-words [overflow-wrap:anywhere] ${
               isLiveBadge
                 ? 'text-emerald-300'
-                : aiPaused || hasActiveRawWithoutAi || isReplayBadge || trackingPending
+                : aiPaused ||
+                    effectiveActiveRawWithoutAi ||
+                    isReplayBadge ||
+                    effectiveTrackingPending
                   ? 'text-amber-200'
                   : pending
                     ? 'text-slate-200'
@@ -580,7 +721,10 @@ export function FocusedCameraMedia({
               className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                 isLiveBadge
                   ? 'bg-emerald-400'
-                  : isReplayBadge || aiPaused || hasActiveRawWithoutAi || trackingPending
+                  : isReplayBadge ||
+                      aiPaused ||
+                      effectiveActiveRawWithoutAi ||
+                      effectiveTrackingPending
                     ? 'bg-amber-400'
                     : pending
                       ? 'bg-slate-400'
@@ -682,8 +826,10 @@ export function FocusedCameraMedia({
         data-testid="focused-camera-stage"
         className={
           present
-            ? 'relative aspect-video w-full lg:aspect-auto lg:h-[clamp(15rem,calc(100dvh-28rem),34rem)] [[data-monitor-fullscreen=true]_&]:lg:h-[clamp(22rem,calc(100dvh-10rem),52rem)] bg-[#070A10] text-white overflow-hidden'
-            : 'relative flex min-h-[13rem] sm:min-h-[15rem] w-full items-center justify-center [[data-monitor-fullscreen=true]_&]:min-h-[18rem] bg-[#070A10] text-white overflow-hidden'
+            ? 'relative aspect-video w-full sm:min-h-[18rem] lg:aspect-auto lg:h-[clamp(21rem,calc(100dvh-20rem),42rem)] [[data-monitor-fullscreen=true]_&]:lg:h-[clamp(26rem,calc(100dvh-9rem),58rem)] bg-[#070A10] text-white overflow-hidden'
+            : keepSteadyStageHeight
+              ? 'relative flex aspect-video w-full sm:min-h-[18rem] lg:aspect-auto lg:h-[clamp(21rem,calc(100dvh-20rem),42rem)] [[data-monitor-fullscreen=true]_&]:lg:h-[clamp(26rem,calc(100dvh-9rem),58rem)] items-center justify-center bg-[#070A10] text-white overflow-hidden'
+              : 'relative flex min-h-[13rem] sm:min-h-[15rem] w-full items-center justify-center [[data-monitor-fullscreen=true]_&]:min-h-[18rem] bg-[#070A10] text-white overflow-hidden'
         }
       >
         {!aiPaused && mode === 'ai' && snapshot.preview && (
@@ -785,25 +931,27 @@ export function FocusedCameraMedia({
             <span
               data-testid="focused-people-state"
               className={`min-w-0 max-w-full font-medium leading-relaxed tabular-nums whitespace-normal break-words [overflow-wrap:anywhere] ${
-                telemetry.peopleState.kind === 'ACTIVE_COUNT'
-                  ? 'font-semibold text-emerald-300'
-                  : telemetry.peopleState.kind === 'ZERO_CLEAR_FRAME'
-                    ? 'text-slate-300'
-                    : 'text-amber-300'
+                effectiveTrackingPending
+                  ? 'text-amber-300'
+                  : effectivePeopleState.kind === 'ACTIVE_COUNT'
+                    ? 'font-semibold text-emerald-300'
+                    : effectivePeopleState.kind === 'ZERO_CLEAR_FRAME'
+                      ? 'text-slate-300'
+                      : 'text-amber-300'
               }`}
             >
-              {isPreliminaryPresentation && hasTrackedLiveAnalysis && (
+              {showLiveLatestAnalysisPrefix && (
                 <span className="text-slate-300">{trMonitor('monitor.people.latest')} · </span>
               )}
-              {isPreliminaryPresentation && !hasTrackedLiveAnalysis
+              {effectiveTrackingPending
                 ? trMonitor('monitor.people.analyzing')
-                : telemetry.peopleState.kind === 'ACTIVE_COUNT'
-                  ? tWall('ppe.wall.personDetectionsCount', { count: telemetry.peopleState.count })
-                  : telemetry.peopleState.kind === 'ZERO_CLEAR_FRAME'
+                : effectivePeopleState.kind === 'ACTIVE_COUNT'
+                  ? tWall('ppe.wall.personDetectionsCount', { count: effectivePeopleState.count })
+                  : effectivePeopleState.kind === 'ZERO_CLEAR_FRAME'
                     ? tWall('ppe.wall.noPersonDetectionsDisclaimer')
-                    : telemetry.peopleState.kind === 'PAUSED'
+                    : effectivePeopleState.kind === 'PAUSED'
                       ? trMonitor('monitor.people.paused')
-                      : telemetry.peopleState.kind === 'RAW_SOURCE_NO_AI'
+                      : effectivePeopleState.kind === 'RAW_SOURCE_NO_AI'
                         ? showLocalFallback
                           ? rawUnavailable
                             ? trMonitor('monitor.people.liveLocalNoAi')
@@ -816,13 +964,10 @@ export function FocusedCameraMedia({
                               ? trMonitor('monitor.people.staleZones')
                               : liveOverlayWithheldForLag
                                 ? trMonitor('monitor.people.liveOverlayLag', {
-                                    lagMs: Math.max(
-                                      1,
-                                      Math.round(overlayAlignment.timeDeltaMs ?? 0),
-                                    ),
+                                    lagMs: quantizeLiveLagMs(overlayAlignment.timeDeltaMs),
                                   })
                                 : trMonitor('monitor.people.liveAwaitingAi')
-                        : telemetry.peopleState.kind === 'CONNECTING'
+                        : effectivePeopleState.kind === 'CONNECTING'
                           ? trMonitor('monitor.people.connecting')
                           : trMonitor('monitor.people.unavailable')}
             </span>

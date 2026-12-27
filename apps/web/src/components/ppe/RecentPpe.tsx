@@ -73,7 +73,7 @@ function ScopedRecentPpe({ packet }: { packet: CameraPresentationOverlay }) {
     return () => clearTimeout(timer);
   }, [seen]);
   return (
-    <div className="grid min-h-8 min-w-0 gap-1 bg-slate-950 px-4 py-1 text-sm text-sky-200">
+    <div className="grid min-h-8 min-w-0 gap-1 bg-slate-950 px-4 py-1 text-sm text-sky-200 empty:hidden">
       {packet.detections.map((person) => {
         if (person.trackId == null) return null;
         const names = (missing: boolean) =>
