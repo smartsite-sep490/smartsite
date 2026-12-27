@@ -1,11 +1,10 @@
-import {
-  parseSafetyFrameConfirmedIdentity,
-  type SafetyFrameInboxPage,
-} from '@smartsite/contracts/safety-episodes';
+import { usePpePersonLabel, visiblePpeLabels, type SummaryCase } from './usePpePersonLabel';
 import { useTranslation } from 'react-i18next';
 import { SAFETY_NAMESPACE } from '../../i18n/runtime';
 import {
   hasLinkedPpeSuggestion,
+  collectConfirmedFrameWorkers,
+  MAX_COLLAPSED_WORKERS,
   collectCachedFrameFaceSuggestions,
   selectCachedCaseFaceSuggestion,
   type CachedSafetyFaceSuggestion,
@@ -101,18 +100,11 @@ export function TrackedFaceSuggestionBadge({
 }
 
 export interface FrameCachedFaceSuggestionsSummaryProps {
-  cases: ReadonlyArray<
-    Pick<
-      SafetyFrameInboxPage['items'][number]['cases'][number],
-      'faceSuggestions' | 'confirmedIdentity' | 'source' | 'ppeFaceSource'
-    >
-  >;
+  cases: readonly SummaryCase[];
   siteId: string;
   testId: string;
   hideUnverifiedNames?: boolean;
 }
-
-const MAX_COLLAPSED_WORKERS = 2;
 
 /**
  * Compact summary for collapsed notification and frame inbox rows showing precomputed
@@ -125,19 +117,36 @@ export function FrameCachedFaceSuggestionsSummary({
   hideUnverifiedNames = false,
 }: FrameCachedFaceSuggestionsSummaryProps) {
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
-  const confirmed = new Map<
-    string,
-    NonNullable<SafetyFrameInboxPage['items'][number]['cases'][number]['confirmedIdentity']>
-  >();
-  for (const entry of cases) {
-    if (entry.faceSuggestions?.length) continue;
-    const identity = parseSafetyFrameConfirmedIdentity(
-      entry.confirmedIdentity,
-      siteId,
-      entry.source,
+  const personLabel = usePpePersonLabel();
+  if (hideUnverifiedNames && cases.some((entry) => entry.ppeCandidateSubtypes?.length)) {
+    return (
+      <span className="mt-1 grid min-w-0 gap-1 text-xs [overflow-wrap:anywhere]">
+        {visiblePpeLabels(cases, siteId, personLabel).map((label) => {
+          return (
+            <span key={label.number} data-testid={testId + '-person-' + label.number}>
+              <strong className="block text-slate-950">{label.title}</strong>
+              {label.subtitle && (
+                <span
+                  data-testid={testId + '-status-' + label.number}
+                  className={label.confirmed ? 'text-emerald-800' : 'text-amber-900'}
+                >
+                  {label.subtitle}
+                </span>
+              )}
+            </span>
+          );
+        })}
+        {cases.length > MAX_COLLAPSED_WORKERS && (
+          <span>
+            {tSafety('trackedFaceSuggestion.moreWorkers', {
+              count: cases.length - MAX_COLLAPSED_WORKERS,
+            })}
+          </span>
+        )}
+      </span>
     );
-    if (identity) confirmed.set(identity.worker.id, identity);
   }
+  const confirmed = collectConfirmedFrameWorkers(cases, siteId);
   const resolvedList = collectCachedFrameFaceSuggestions(
     cases.filter((entry) => entry.confirmedIdentity === undefined),
     siteId,
@@ -157,13 +166,14 @@ export function FrameCachedFaceSuggestionsSummary({
   return (
     <>
       {confirmed.size > 0 && (
-        <div
+        <span
           data-testid={testId + '-confirmed'}
           className="mt-1 flex min-w-0 max-w-full flex-wrap gap-x-1 [overflow-wrap:anywhere] rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs text-emerald-950"
         >
           <span className="font-semibold">{tSafety('trackedFaceSuggestion.confirmed')}:</span>
-          {[...confirmed.values()].slice(0, MAX_COLLAPSED_WORKERS).map(({ worker }) => (
+          {[...confirmed.values()].slice(0, MAX_COLLAPSED_WORKERS).map(({ worker }, index) => (
             <span key={worker.id}>
+              {index > 0 ? ', ' : ' '}
               {worker.displayName} ({worker.externalId})
             </span>
           ))}
@@ -174,7 +184,7 @@ export function FrameCachedFaceSuggestionsSummary({
               })}
             </span>
           )}
-        </div>
+        </span>
       )}
       {visible.length === 0 && resolvedList.length > 0 && hideUnverifiedNames && (
         <span data-testid={testId} className="mt-1 inline-block text-xs font-medium text-amber-900">
@@ -182,7 +192,7 @@ export function FrameCachedFaceSuggestionsSummary({
         </span>
       )}
       {visible.length > 0 && (
-        <div
+        <span
           data-testid={testId}
           title={tSafety('trackedFaceSuggestion.unverifiedDisclaimer')}
           className="mt-1 inline-flex max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 rounded-md border border-dashed border-amber-300 bg-amber-50/75 px-2 py-0.5 text-xs leading-snug text-amber-950"
@@ -211,7 +221,7 @@ export function FrameCachedFaceSuggestionsSummary({
           <span className="text-amber-800">
             · {tSafety('trackedFaceSuggestion.unverifiedShort')}
           </span>
-        </div>
+        </span>
       )}
     </>
   );

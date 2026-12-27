@@ -38,6 +38,7 @@ export const MONITOR_READABILITY_EN = {
   'monitor.state.aiPaused': 'AI paused',
   'monitor.state.rawNoAi': 'Raw source only (AI overlay off)',
   'monitor.state.liveSynced': 'Live · AI synced',
+  'monitor.state.liveMonitoring': 'Live · AI monitoring',
   'monitor.state.trackingPending': 'Live · Tracking pending',
   'monitor.state.liveApprox': 'Live · AI ~{lagMs}ms',
   'monitor.people.staleZones': 'People count unavailable until zones reload.',
@@ -70,6 +71,7 @@ export const MONITOR_READABILITY_EN = {
     'No fresh live frame is available; no AI overlays until aligned live frames arrive. Retry or check Camera Setup.',
   'monitor.liveHint.preliminary': 'Object boxes are live. People counts update after tracking.',
   'monitor.liveHint.synced': 'Image and AI results use the same captured frame.',
+  'monitor.liveHint.monitoring': 'AI overlays appear only on matching frames.',
   'monitor.liveHint.lag':
     'Live video stays smooth; moving boxes resume when AI catches up. Open AI snapshot for the latest analyzed frame.',
   'monitor.liveHint.lagGrid':
@@ -148,6 +150,7 @@ export const MONITOR_READABILITY_VI: Record<MonitorReadabilityKey, string> = {
   'monitor.state.aiPaused': 'Tạm dừng AI',
   'monitor.state.rawNoAi': 'Nguồn gốc trực tiếp (tắt lớp phủ AI)',
   'monitor.state.liveSynced': 'Trực tiếp · Đồng bộ AI',
+  'monitor.state.liveMonitoring': 'Trực tiếp · Đang giám sát AI',
   'monitor.state.trackingPending': 'Trực tiếp · Đang chờ AI theo dõi người',
   'monitor.state.liveApprox': 'Trực tiếp · AI trễ ~{lagMs}ms',
   'monitor.people.staleZones': 'Cần tải lại khu vực để xem số người.',
@@ -182,6 +185,7 @@ export const MONITOR_READABILITY_VI: Record<MonitorReadabilityKey, string> = {
   'monitor.liveHint.preliminary':
     'Khung vật thể đang cập nhật. Số người sẽ cập nhật khi AI theo dõi xong.',
   'monitor.liveHint.synced': 'Hình ảnh và kết quả AI được đồng bộ theo cùng khung hình.',
+  'monitor.liveHint.monitoring': 'Lớp phủ AI chỉ hiển thị trên khung hình khớp.',
   'monitor.liveHint.lag':
     'Video vẫn phát mượt; khung di chuyển sẽ hiện lại khi AI bắt kịp. Mở Ảnh phân tích AI để xem khung mới nhất.',
   'monitor.liveHint.lagGrid':

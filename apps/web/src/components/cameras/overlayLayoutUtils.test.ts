@@ -1,3 +1,4 @@
+import { labelOffsets } from './canvasOverlayPainter';
 import { describe, expect, it } from 'vitest';
 import {
   computeOverlayLabels,
@@ -2104,14 +2105,20 @@ it.each([90, 172])(
     }
   },
 );
-it('keeps a confirmed warning between rows with a short clear leader', () => {
+it.each([
+  [undefined, false],
+  [145, true],
+  [240, true],
+  [320, false],
+  [380, false],
+] as const)('keeps the PPE warning on its clear leader with name width %s', (nameWidth, fits) => {
   const boxes = [
     [155, 112, 185, 235],
     [40, 98, 152, 242],
     [188, 98, 310, 242],
     [40, 266, 310, 310],
   ] as const;
-  const [item] = computeOverlayLabels(
+  const first = computeOverlayLabels(
     boxes.map(([l, t, r, b], i) =>
       createMockDetection({
         trackId: i + 1,
@@ -2124,11 +2131,31 @@ it('keeps a confirmed warning between rows with a short clear leader', () => {
     'ppe',
     {
       canvasWidth: 360,
+      liveSuggestions: nameWidth ? new Map([[1, 'Gợi ý: An']]) : undefined,
       canvasHeight: 320,
-      measureTextWidth: (text) => (text.length > 3 ? 84 : 16),
+      measureTextWidth: (text) => (nameWidth && text.includes('Gợi ý') ? nameWidth : text.length > 3 ? 84 : 16),
       previousOffsets: new Map([[1, { x: -33, y: 127, width: 96, slot: 'bottom-left-outside' }]]),
     },
   );
+  const [item] = first;
+  expect(item?.badge?.text).toContain('Thiếu Mũ');
+  expect(item?.badge?.text.includes('Gợi ý: An')).toBe(fits);
+  // The next frame uses the warning anchor even after the name expires.
+  const previousOffsets = labelOffsets('ppe', first);
+  expect(previousOffsets.get(1)?.width).toBe(96);
+  for (const visible of [true, false]) {
+    const next = computeOverlayLabels(first.map((entry) => entry.detection), 'ppe', {
+      canvasWidth: 360,
+      canvasHeight: 320,
+      previousOffsets,
+      liveSuggestions: visible && nameWidth ? new Map([[1, 'Gợi ý: An']]) : undefined,
+      measureTextWidth: (text) =>
+        nameWidth && text.includes('Gợi ý') ? nameWidth : text.length > 3 ? 84 : 16,
+    });
+    expect(next[0]?.badge?.text).toContain('Thiếu Mũ');
+    expect(next[0]?.badge?.text.includes('Gợi ý: An')).toBe(visible && fits);
+    expect(labelOffsets('ppe', next).get(1)).toEqual(previousOffsets.get(1));
+  }
   expect(item?.badge?.isShort).toBe(false);
   expect(item?.badge?.rect.top).toBeGreaterThanOrEqual(244);
   expect(item?.badge?.rect.top).toBeLessThanOrEqual(246);
@@ -2396,3 +2423,57 @@ it('keeps full warnings anchored when two badges cross rows and another ID canno
     Math.hypot(badge!.rect.left - boxPx.left - old.x, badge!.rect.top - boxPx.top - old.y),
   ).toBeLessThan(18);
 });
+
+it.each([[22,false],[26,false],[22,true],[26,true]] as const)(
+  'keeps the warning and fitting Face suggestion with a %i px crowd ID, compact %s',
+  (idWidth, compactTrack) => {
+    const boxes = [
+      [0.46, 0.3, 0.51, 0.65],
+      [0.28, 0.26, 0.453, 0.67],
+      [0.516, 0.26, 0.69, 0.67],
+      [0.28, 0.74, 0.69, 0.9],
+    ] as const;
+    const people = boxes.map(([x1, y1, x2, y2], i) =>
+      createMockDetection({
+        trackId: 921 + i,
+        active: true,
+        boundingBox: { x1, y1, x2, y2 },
+        alertState: i ? 'UNKNOWN' : 'CONFIRMED',
+        confirmedMissingItems: i ? [] : ['HARD_HAT'],
+        ppeStatus: { HARD_HAT: i ? 'UNKNOWN' : 'MISSING', SAFETY_VEST: i ? 'UNKNOWN' : 'PRESENT' },
+      }),
+    );
+    let warningWidth = 88;
+    const options = {
+      compactTrack,
+      canvasWidth: 640,
+      canvasHeight: 360,
+      measureTextWidth: (text: string) =>
+        text.includes('QA Demo') ? 186 : text.length > 4 ? warningWidth : idWidth,
+    };
+    let previousOffsets = labelOffsets(
+      'ppe',
+      computeOverlayLabels(people.filter((_, i) => i === 0 || i === 3), 'ppe', options),
+    );
+    for (const visible of [true, true, false]) {
+      if (!visible) warningWidth += 2;
+      const placed = computeOverlayLabels(people, 'ppe', {
+        ...options,
+        previousOffsets,
+        liveSuggestions: visible ? new Map([[921, 'Gợi ý: QA Demo']]) : undefined,
+      });
+      const badge = placed[0]?.badge;
+      if (!badge) throw new Error('Expected the target PPE badge');
+      expect(badge.text).toContain(compactTrack ? '#921' : 'Mũ');
+      expect(badge.text.includes('QA Demo')).toBe(visible);
+      if (visible) expect(badge.isShort).toBe(false);
+      if (!compactTrack || visible) expect(badge.leader).toBeDefined();
+      for (const other of placed.slice(1)) {
+        expect(other.badge).toBeDefined();
+        expect(doRectanglesIntersect(badge.rect, other.boxPx)).toBe(false);
+        if (other.badge) expect(doRectanglesIntersect(badge.rect, other.badge.rect)).toBe(false);
+      }
+      previousOffsets = labelOffsets('ppe', placed);
+    }
+  },
+);

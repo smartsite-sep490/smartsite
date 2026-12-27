@@ -156,7 +156,7 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
         };
         const named = () =>
           ctx.fillText.mock.calls.some(
-            ([text]) => text.includes('Suggested: Demo Worker') && text.includes('#7'),
+            ([text]) => text.includes('Face: Demo Worker') && text.includes('#7'),
           );
         const { rerender } = render(draw({ ...data, syncPrecision: 'APPROXIMATE' }));
         expect(named()).toBe(false);
@@ -167,7 +167,7 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
           const b = { ...person, regionId: 'b' };
           rerender(draw({ ...data, zoneDetections: [a, b] }));
           expect(
-            ctx.fillText.mock.calls.filter(([text]) => text.includes('Suggested: Demo Worker')),
+            ctx.fillText.mock.calls.filter(([text]) => text.includes('Face: Demo Worker')),
           ).toHaveLength(1);
           ctx.fillText.mockClear();
           rerender(
@@ -187,19 +187,26 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
         }
         rerender(draw(data));
         expect(ctx.fillText.mock.calls.map(([text]) => text)).toContainEqual(
-          expect.stringMatching(/#7.*Suggested: Demo Worker/),
+          expect.stringMatching(/#7.*Face: Demo Worker/),
         );
-        expect(screen.getByText(/Suggested: Demo Worker/)).toBeTruthy();
+        expect(screen.getByText(/Face match for Demo Worker, not manually verified/)).toBeTruthy();
+        expect(screen.getByText('Face match · Not manually verified')).toBeTruthy();
+        expect(screen.queryByText('#7 · Face: Demo Worker')).toBeNull();
+        ctx.measureText.mockImplementation((text) => ({ width: text.includes('Face:') ? 900 : text.length * 6 }));
+        rerender(draw({ ...data, detections: [person], zoneDetections: [person] }));
+        expect(screen.getByText('#7 · Face: Demo Worker')).toBeTruthy();
         ctx.fillText.mockClear();
         rerender(draw(overlay));
         expect(named()).toBe(false);
         expect(screen.queryByText(/Demo Worker/)).toBeNull();
+        expect(screen.queryByText('Face match · Not manually verified')).toBeNull();
         rerender(draw(data));
         ctx.fillText.mockClear();
         act(() => {
           vi.advanceTimersByTime(501);
         });
         expect(screen.queryByText(/Demo Worker/)).toBeNull();
+        expect(screen.queryByText('Face match · Not manually verified')).toBeNull();
         expect(ctx.fillText).toHaveBeenCalled();
         expect(named()).toBe(false);
       } finally {
@@ -1319,5 +1326,84 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     expect(ctx.strokeRect).not.toHaveBeenCalled();
     expect(ctx.fillText).not.toHaveBeenCalled();
     expect(screen.queryByRole('list', { name: 'Current frame observations' })).toBeNull();
+  });
+
+  it('omits Zone anchor-marker help on empty Zone frames so aligned/unaligned cycles do not churn the legend, and shows it once a person anchor is painted', () => {
+    const rawImage = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
+    const exactRawFrame = {
+      cameraExternalId: 'cam-north-01',
+      sessionId: SESSION_A,
+      sequenceNumber: '42',
+      capturedAt: '2026-11-26T10:00:00.000Z',
+      width: 640,
+      height: 360,
+    };
+    const emptyZoneOverlay = {
+      ...makeAlignedOverlay('zone', 'EXACT'),
+      detections: [],
+      zoneDetections: [],
+    };
+
+    const { rerender } = render(
+      <RawCameraMediaCanvas
+        image={rawImage}
+        frame={exactRawFrame}
+        observationMode="zone"
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={emptyZoneOverlay}
+        overlayStatus="ALIGNED_EXACT"
+      />,
+    );
+
+    expect(screen.getByText('Observation boundaries · access policy is not shown')).toBeTruthy();
+    expect(screen.queryByText(/Bottom-center marker/)).toBeNull();
+
+    // Unaligned raw gap keeps the exact same legend without mounting/unmounting anchor help
+    rerender(
+      <RawCameraMediaCanvas
+        image={rawImage}
+        frame={{
+          ...exactRawFrame,
+          sequenceNumber: '46',
+          capturedAt: '2026-11-26T10:00:00.150Z',
+        }}
+        observationMode="zone"
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={null}
+        overlayStatus="STALE_TIME_ALIGNMENT"
+      />,
+    );
+    expect(screen.getByText('Observation boundaries · access policy is not shown')).toBeTruthy();
+    expect(screen.queryByText(/Bottom-center marker/)).toBeNull();
+
+    // Fail-closed guard: mismatched EXACT sequence/timestamp refuses to paint anchor or show anchor help
+    rerender(
+      <RawCameraMediaCanvas
+        image={rawImage}
+        frame={{
+          ...exactRawFrame,
+          sequenceNumber: '46',
+          capturedAt: '2026-11-26T10:00:00.150Z',
+        }}
+        observationMode="zone"
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={makeAlignedOverlay('zone', 'EXACT')}
+        overlayStatus="ALIGNED_EXACT"
+      />,
+    );
+    expect(screen.queryByText(/Bottom-center marker/)).toBeNull();
+
+    // Once a matching tracked person detection is present, anchor-marker help renders alongside the painted dot
+    rerender(
+      <RawCameraMediaCanvas
+        image={rawImage}
+        frame={exactRawFrame}
+        observationMode="zone"
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={makeAlignedOverlay('zone', 'EXACT')}
+        overlayStatus="ALIGNED_EXACT"
+      />,
+    );
+    expect(screen.getByText(/Bottom-center marker/)).toBeTruthy();
   });
 });

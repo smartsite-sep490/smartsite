@@ -317,11 +317,18 @@ export class SafetyEpisodeInboxService {
               ELSE v.item || jsonb_build_object('cases', (
                 SELECT jsonb_agg(jsonb_build_object('recipientId', recipient_id, 'episodeId', episode_id,
                   'findingCount', finding_count, 'unread', unread, 'contentRevision', content_revision, 'zoneEntries', zone_entries, 'source', source)
+                  || CASE WHEN finding_count > 0 THEN jsonb_build_object('ppeCandidateSubtypes', ppe_codes) ELSE '{}'::jsonb END
                   || CASE WHEN $11::boolean AND has_zone_finding THEN '{"hasZoneFinding":true}'::jsonb ELSE '{}'::jsonb END
                   || CASE WHEN frame_evidence IS NOT NULL THEN jsonb_build_object('frameEvidence', frame_evidence) ELSE '{}'::jsonb END
                   ORDER BY person_index, recipient_id)
                 FROM (
                   SELECT c.*,
+                    ARRAY(SELECT DISTINCT pa.candidate_subtype FROM ${schema}.safety_alert pa
+                      WHERE pa.site_id=c.site_id AND pa.episode_id=c.episode_id
+                        AND pa.alert_type='PPE_VIOLATION' AND pa.status NOT IN ('DISMISSED','CLOSED')
+                        AND pa.candidate_subtype IN ('PPE_HARD_HAT_MISSING','PPE_SAFETY_VEST_MISSING',
+                          'PPE_GLOVES_MISSING','PPE_BOOTS_MISSING','PPE_GOGGLES_MISSING','PPE_MASK_MISSING')
+                      ORDER BY pa.candidate_subtype) AS ppe_codes,
                     (SELECT jsonb_build_object('alertId', a.id, 'eventId', e.event_id,
                       'personObservationIndex', e.person_observation_index,
                       'evidenceIndex', media.ordinality - 1, 'sha256', media.value->>'sha256')

@@ -689,6 +689,50 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(h.hook.result.current.overlayCandidates.map((row) => row.sequenceNumber)).toEqual(['3']);
     h.hook.unmount();
   });
+  it.each([80, 900])(
+    'does not open a speculative viewer for a short burst or delayed feed (%i ms age)',
+    async (age) => {
+      const h = createHarness('cam-1', 'tok-1', 2, true);
+      try {
+        const count = age === 80 ? 12 : 30;
+        for (let n = 1; n <= count; n++) {
+          act(() => h.advanceClock(80));
+          await act(async () => h.callbacks.onFrame?.(makeMediaFrame(String(n), h.getNowMs() - age)));
+        }
+        await act(async () => h.advanceClock(560));
+        expect(h.streamCameraVideo).toHaveBeenCalledTimes(1);
+      } finally {
+        h.hook.unmount();
+      }
+    },
+  );
+
+  it('can recover a proven fast feed that goes silent during the first ten seconds', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    try {
+      const primary = h.callbacks.onFrame;
+      const signal = h.streamCameraVideo.mock.calls[0]![4]?.signal;
+      const reject = h.callbacks.rejectStream;
+      signal?.addEventListener('abort', () => reject?.(new ApiError('cancelled', 'cancelled')));
+      for (let n = 1; n <= 30; n++) {
+        act(() => h.advanceClock(80));
+        await act(async () => primary?.(makeMediaFrame(String(n), h.getNowMs() - 400)));
+      }
+      await act(async () => h.advanceClock(549));
+      expect(h.streamCameraVideo).toHaveBeenCalledTimes(1);
+      await act(async () => h.advanceClock(1));
+      expect(h.streamCameraVideo).toHaveBeenCalledTimes(2);
+      expect(signal?.aborted).toBe(false);
+      expect(h.hook.result.current.image).not.toBeNull();
+      await act(async () => h.callbacks.onFrame?.(makeMediaFrame('38', h.getNowMs() - 100)));
+      expect(signal?.aborted).toBe(true);
+      expect(h.hook.result.current.frame?.sequenceNumber).toBe('38');
+      expect(h.hook.result.current.image).not.toBeNull();
+    } finally {
+      h.hook.unmount();
+    }
+  });
+
   it('retires a silent fast live socket before expiry, without extending pixels or bypassing denial', async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     for (let i = 1; i <= 110; i++) {
@@ -1827,6 +1871,35 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       6,
     );
   });
+  it.each([0, 4, 8, 12])('retains the next exact pair when a buffered raw JPEG expires between decodes (+%i ms)', async (delay) => {
+    await assertStartupPairs(971 + delay, [
+      [0, 1, 0], [360, 2, 61], [559, 3, 121], [561, 1, 'person'],
+      [713, 4, 183], [716, 4, 'preview'], [831, 5, 303], [921, 6, 369],
+      [998, 7, 428], [999, 5, 'person'], [1074, 8, 504], [1134, 9, 600],
+      [1179, 10, 611], [1259, 11, 663], [1339, 12, 723], [1408, 13, 783],
+      [1431, 14, 905], [1458, 15, 965], [1487, 16, 1023],
+      [1489, 14, 'person'], [5500, 34, 5500],
+    ], [1, 5, 14]);
+  });
+  it('resumes newer raw video if the preview never upgrades after a pause', async () => {
+    await assertStartupPairs(399, [
+      [0, 1, 0], [1, 1, 'person'], [340, 2, 345], [475, 3, 444],
+      [481, 2, 'preview'], [825, 4, 749], [1728, 5, 813],
+      [1950, 6, 1600], [2250, 7, 2100], [3000, 8, 3000],
+    ], [1], 8);
+  });
+  it('does not overtake pending tracked pixels after a midstream delivery pause', async () => {
+    await assertStartupPairs(399, [
+      [700, 2, 700], [701, 2, 'person'], [822, 3, 780], [825, 4, 787], [831, 5, 841], [906, 6, 903],
+      [1042, 7, 1046], [1116, 8, 1104], [1179, 9, 1144],
+      [1181, 7, 'preview'], [1248, 10, 1227], [1318, 11, 1263], [1319, 9, 'preview'],
+      [1387, 12, 1324], [1455, 11, 'preview'], [1457, 13, 1448], [1525, 14, 1449],
+      [2428, 15, 1513], [2434, 7, 'person'], [2438, 16, 1655], [2440, 17, 1726],
+      [2441, 18, 1752], [2442, 16, 'preview'], [2445, 19, 1805], [2449, 20, 1867],
+      [2452, 18, 'preview'], [2453, 21, 1937], [2458, 22, 1995], [2460, 16, 'person'],
+      [6200, 34, 6200],
+    ], [2, 7, 16]);
+  });
   it('preserves the first two Safety zones tracked frames through congested startup', async () => {
     await assertStartupPairs(
       921,
@@ -1893,6 +1966,40 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
         [5500, 100, 5500],
       ],
       [8, 17],
+      100,
+    );
+  });
+
+  it('preserves the next fresh PPE pair after a stale track and a short JPEG gap', async () => {
+    await assertStartupPairs(
+      1767,
+      [
+        [0, 1, 0],
+        [8, 1, 'person'],
+        [314, 10, 594],
+        [328, 10, 'preview'],
+        [539, 12, 723],
+        [665, 13, 798],
+        [777, 14, 876],
+        [778, 12, 'preview'],
+        [898, 15, 922],
+        [973, 16, 996],
+        [974, 10, 'person'],
+        [1034, 17, 1080],
+        [1096, 18, 1123],
+        [1146, 19, 1216],
+        [1194, 20, 1287],
+        [1237, 21, 1321],
+        [1296, 22, 1406],
+        [1359, 23, 1475],
+        [1424, 24, 1518],
+        [1466, 25, 1609],
+        [1495, 26, 1680],
+        [1518, 27, 1714],
+        [1520, 23, 'person'],
+        [5500, 100, 5500],
+      ],
+      [1, 23],
       100,
     );
   });
@@ -3619,6 +3726,118 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     },
   );
 
+  it.each([
+    [1299, [[0,1,0],[19,-1,0],[350,5,217],[547,6,283],[670,7,343],[820,8,397],[902,9,456],[905,-6,283]]],
+    [960, [[0,1,0],[370,2,39],[563,3,148],[716,4,214],[823,5,275],[915,6,358],[993,7,395],[1065,8,456],[1121,9,512],[1126,-3,148]]],
+  ] as const)('pairs near-expiry opening bursts with %i ms initial transit', async (age, events) => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const start = h.getNowMs() - age;
+    let previous = 0;
+    let shown = 0;
+    // Negative sequence entries denote tracked metadata for the corresponding JPEG.
+    for (const [at, id, offset] of events) {
+      const seq = String(Math.abs(id));
+      await act(async () => {
+        h.advanceClock(at - previous);
+        previous = at;
+        if (id > 0) h.callbacks.onFrame?.(makeMediaFrame(seq, start + offset));
+        else h.callbacks.onOverlayV2?.({
+          ...makeOverlay(seq, start + offset),
+          overlayVersion: 2,
+          overlayStage: 'TRACKED_ANALYSIS',
+          detections: [{ trackId: 7, confidence: 0.95, active: true, label: 'Person',
+            boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 } }],
+        });
+        await Promise.resolve();
+      });
+      const pair = resolveVisibleLivePair(h.hook.result.current);
+      expect(Number(pair.displayLiveFrame?.sequenceNumber)).toBeGreaterThanOrEqual(shown);
+      shown = Number(pair.displayLiveFrame?.sequenceNumber);
+      if (id < 0) {
+        expect(shown).toBe(-id);
+        expect(pair.alignment.status).toBe('ALIGNED_EXACT');
+      }
+    }
+  });
+  it.each([
+    [1694, [
+      [0, 1, 0, 'raw'], [11, 1, 0, 'track'], [349, 10, 625, 'raw'], [548, 11, 698, 'raw'],
+      [705, 12, 733, 'raw'], [817, 13, 775, 'raw'], [911, 14, 837, 'raw'], [987, 15, 894, 'raw'],
+      [1056, 16, 958, 'raw'], [1114, 17, 1015, 'raw'], [1166, 18, 1079, 'raw'], [1171, 10, 625, 'track'],
+      [1250, 19, 1203, 'raw'], [1316, 20, 1256, 'raw'], [1393, 21, 1320, 'raw'], [1414, 22, 1375, 'raw'],
+      [1444, 23, 1438, 'raw'], [1448, 19, 1203, 'pre'], [1474, 24, 1499, 'raw'], [1500, 25, 1559, 'raw'],
+      [1536, 26, 1616, 'raw'], [1539, 22, 1375, 'pre'], [1550, 27, 1682, 'raw'], [1574, 28, 1800, 'raw'],
+      [1601, 29, 1864, 'raw'], [1605, 19, 1203, 'track'], [1636, 30, 1954, 'raw'], [1732, 31, 2008, 'raw'],
+      [1760, 32, 2037, 'raw'], [1773, 33, 2095, 'raw'], [1776, 28, 1800, 'track'],
+    ]],
+    [1494, [
+      [0, 1, 0, 'raw'], [85, 1, 0, 'track'], [366, 3, 124, 'raw'], [372, 3, 124, 'pre'],
+      [550, 7, 395, 'raw'], [689, 8, 495, 'raw'], [824, 9, 504, 'raw'], [915, 10, 604, 'raw'],
+      [984, 11, 659, 'raw'], [987, 8, 495, 'pre'], [1049, 12, 718, 'raw'], [1108, 13, 781, 'raw'],
+      [1159, 14, 842, 'raw'], [1163, 11, 659, 'pre'], [1233, 15, 899, 'raw'], [1238, 10, 604, 'track'],
+      [1312, 16, 999, 'raw'], [1374, 17, 1025, 'raw'], [1417, 18, 1086, 'raw'], [1435, 19, 1200, 'raw'],
+      [1439, 16, 999, 'pre'], [1462, 20, 1271, 'raw'], [1488, 21, 1322, 'raw'], [1514, 22, 1389, 'raw'],
+      [1517, 19, 1200, 'pre'], [1538, 23, 1438, 'raw'], [1561, 24, 1499, 'raw'], [1585, 25, 1558, 'raw'],
+      [1588, 21, 1322, 'pre'], [1630, 26, 1632, 'raw'], [1710, 27, 1690, 'raw'], [1718, 19, 1200, 'track'],
+      [1733, 28, 1836, 'raw'], [1751, 29, 1861, 'raw'], [1774, 30, 1929, 'raw'], [1791, 31, 1984, 'raw'],
+      [1810, 32, 2051, 'raw'], [1833, 33, 2112, 'raw'], [1844, 34, 2161, 'raw'], [1848, 28, 1836, 'track'],
+    ]],
+    [1018, [
+      [0, 1, 0, 'raw'], [353, 2, 60, 'raw'], [566, 3, 110, 'raw'], [713, 4, 202, 'raw'],
+      [834, 5, 242, 'raw'], [924, 6, 292, 'raw'], [932, 3, 110, 'pre'], [1013, 7, 353, 'raw'],
+      [1070, 8, 417, 'raw'], [1075, 1, 0, 'track'], [1134, 9, 535, 'raw'], [1189, 10, 599, 'raw'],
+      [1255, 11, 652, 'raw'], [1339, 12, 711, 'raw'], [1344, 9, 535, 'pre'], [1400, 13, 789, 'raw'],
+      [1443, 14, 833, 'raw'], [1469, 15, 895, 'raw'], [1501, 16, 954, 'raw'], [1504, 12, 711, 'pre'],
+      [1524, 17, 1015, 'raw'], [1547, 18, 1084, 'raw'], [1551, 10, 599, 'track'],
+    ]],
+  ] as const)('pairs the next valid person while draining an opening burst (%i ms)', async (age, events) => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const start = h.getNowMs() - age;
+    let previous = 0;
+    let shown = 0;
+    // Replay relative arrival times without recording images or identities.
+    for (const [at, id, offset, kind] of events) {
+      const seq = String(id);
+      await act(async () => {
+        // Advance the injected clock at actual expiry boundaries, even between packets.
+        for (let tick = previous; tick < at; tick++) h.advanceClock(1);
+        previous = at;
+        if (kind === 'raw') h.callbacks.onFrame?.(makeMediaFrame(seq, start + offset));
+        else if (kind === 'pre') h.callbacks.onOverlayV2?.(preliminary(seq, start + offset));
+        else h.callbacks.onOverlayV2?.({
+          ...makeOverlay(seq, start + offset),
+          overlayVersion: 2,
+          overlayStage: 'TRACKED_ANALYSIS',
+          detections: [{ trackId: 7, confidence: 0.95, active: true, label: 'Person',
+            boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 } }],
+        });
+        await Promise.resolve();
+      });
+      const pair = resolveVisibleLivePair(h.hook.result.current);
+      expect(Number(pair.displayLiveFrame?.sequenceNumber ?? shown)).toBeGreaterThanOrEqual(shown);
+      shown = Number(pair.displayLiveFrame?.sequenceNumber ?? shown);
+      if (kind === 'track' && age + at - offset < 2000) {
+        expect(shown).toBe(id);
+        expect(pair.raw.matchedPresentation?.overlayMetadata.overlayStage).toBe('TRACKED_ANALYSIS');
+      } else if (kind === 'track') {
+        expect(pair.raw.matchedPresentation?.frame.sequenceNumber).not.toBe(seq);
+      }
+    }
+    // Once analysis stops, return to moving raw video without retaining an old identity.
+    for (let i = 1; i <= 34; i++) {
+      await act(async () => {
+        h.advanceClock(67);
+        h.callbacks.onFrame?.(makeMediaFrame(String(100 + i), h.getNowMs()));
+        await Promise.resolve();
+      });
+      const pair = resolveVisibleLivePair(h.hook.result.current);
+      expect(Number(pair.displayLiveFrame?.sequenceNumber)).toBeGreaterThanOrEqual(shown);
+      shown = Number(pair.displayLiveFrame?.sequenceNumber);
+    }
+    expect(shown).toBe(134);
+    expect(h.hook.result.current.matchedPresentation).toBeFalsy();
+    h.hook.unmount();
+  });
   it('pairs the first and second fresh tracked people after a high-transit preliminary startup pair without delaying the opening frame or rewinding (zones seq 107821 & 107830)', async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     const cap0 = h.getNowMs() - 1260;
@@ -3905,6 +4124,36 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     expect(paired.alignment.status).toBe('ALIGNED_EXACT');
     expect(paired.displayLiveFrame?.sequenceNumber).toBe('6');
     expect(BigInt(paired.displayLiveFrame!.sequenceNumber)).toBeGreaterThanOrEqual(lastVisibleSeq);
+    h.hook.unmount();
+  });
+
+  it('reports remaining capture TTL metadata on committed live frames without changing 2s expiry into STALLED', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const cap0 = h.getNowMs() - 1700;
+
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('1', cap0));
+      await Promise.resolve();
+    });
+    expect(h.hook.result.current.status).toBe('LIVE');
+    expect(h.hook.result.current.committedFrameRemainingTtlMs).toBe(300);
+
+    // Exact 2000ms capture TTL still expires to STALLED with null remaining TTL metadata
+    act(() => {
+      h.advanceClock(300);
+    });
+    expect(h.hook.result.current.status).toBe('STALLED');
+    expect(h.hook.result.current.image).toBeNull();
+    expect(h.hook.result.current.committedFrameRemainingTtlMs).toBeNull();
+
+    // Fresh follow-up frame reports full remaining TTL cleanly
+    const freshCap = h.getNowMs() - 250;
+    await act(async () => {
+      h.callbacks.onFrame?.(makeMediaFrame('2', freshCap));
+      await Promise.resolve();
+    });
+    expect(h.hook.result.current.status).toBe('LIVE');
+    expect(h.hook.result.current.committedFrameRemainingTtlMs).toBe(1750);
     h.hook.unmount();
   });
 });

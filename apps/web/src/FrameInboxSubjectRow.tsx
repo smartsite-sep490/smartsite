@@ -1,3 +1,4 @@
+import { usePpePersonLabel } from './components/safety-episodes/usePpePersonLabel';
 import { parseSafetyFrameConfirmedIdentity } from '@smartsite/contracts/safety-episodes';
 import { useContext, useEffect, useId, useState } from 'react';
 import type { SafetyEpisodeReadResponse } from '@smartsite/contracts/safety-episodes';
@@ -99,6 +100,12 @@ export function FrameInboxSubjectRow({
   const [seenRevision, setSeenRevision] = useState(0);
   const inbox = useContext(SafetyInboxContext);
   const isTrackedFrame = frameKey.startsWith('tracked:');
+  const personLabel = usePpePersonLabel();
+  const summary = personLabel(
+    isTrackedFrame ? entry : { ...entry, confirmedIdentity: undefined, faceSuggestions: undefined },
+    siteId,
+    personNumber,
+  );
   const confirmed = isTrackedFrame
     ? parseSafetyFrameConfirmedIdentity(entry.confirmedIdentity, siteId, entry.source)
     : null;
@@ -239,7 +246,7 @@ export function FrameInboxSubjectRow({
               {personNumber}
             </span>
             <h3 className="text-sm font-semibold text-slate-950">
-              {t('frameInbox.person', { number: personNumber })}
+              {summary.hasItems ? summary.title : t('frameInbox.person', { number: personNumber })}
             </h3>
             {entry.findingCount > 0 && (
               <span
@@ -266,7 +273,7 @@ export function FrameInboxSubjectRow({
                 )}
               </span>
             )}
-            {linkedPpeSuggestion && (
+            {linkedPpeSuggestion && !summary.hasItems && (
               <TrackedFaceSuggestionBadge
                 suggestions={entry.faceSuggestions}
                 siteId={siteId}
@@ -277,7 +284,9 @@ export function FrameInboxSubjectRow({
               data-testid={`frame-subject-identity-${personNumber}`}
               className={linkedPpeSuggestion ? 'font-medium text-amber-900' : 'text-slate-600'}
             >
-              {confirmed ? (
+              {summary.hasItems && summary.named ? (
+                summary.subtitle
+              ) : confirmed ? (
                 <span className="font-semibold text-emerald-800">
                   {tSafety('trackedFaceSuggestion.confirmed')}: {confirmed.worker.displayName} (
                   {confirmed.worker.externalId})
@@ -341,6 +350,7 @@ export function FrameInboxSubjectRow({
             episodeId={entry.episodeId}
             findings={findings}
             findingsKey={findingsKey}
+            suggestedWorkerId={linkedPpeSuggestion?.worker.id}
             refreshing={findingsQuery.isFetching}
             personNumber={personNumber}
             onStartReview={onStartReview}

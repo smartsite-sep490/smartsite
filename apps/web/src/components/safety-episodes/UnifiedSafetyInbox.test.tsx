@@ -76,6 +76,7 @@ const mockClient = vi.hoisted(() => ({
   readSafetyEpisodeInbox: vi.fn(),
   listSafetyAlerts: vi.fn(),
   getSafetyAlert: vi.fn(),
+  getAlertWorkContext: vi.fn(),
   reviewSafetyAlert: vi.fn(),
   reviewSafetyEpisode: vi.fn(),
   listIncidents: vi.fn(),
@@ -279,6 +280,15 @@ beforeEach(async () => {
     total: 1,
   });
   mockClient.listIncidentWorkers.mockResolvedValue({ items: [], total: 0 });
+  mockClient.getAlertWorkContext.mockResolvedValue({
+    identity: 'UNKNOWN',
+    workers: [],
+    relatedTeams: [],
+    zoneName: null,
+    cameraName: null,
+    capturedAt: '2026-01-01T00:00:00Z',
+    warning: '',
+  });
   mockClient.listZones.mockResolvedValue({ items: [], total: 0 });
   mockClient.safetyServerTime.mockResolvedValue({ now: '2026-12-04T09:00:00.000Z' });
   mockClient.listSafetyIdentificationRequests.mockResolvedValue({ items: [], total: 0 });
@@ -522,6 +532,11 @@ function renderUnifiedShell(
           initialSiteId={params.get('siteId') ?? alertsContext?.siteId ?? undefined}
           initialAlertId={params.get('alertId') ?? alertsContext?.alertId ?? undefined}
           initialAlertIds={alertIds.length > 0 ? alertIds : undefined}
+          suggestedWorkerId={
+            loc.state?.incidentHref === loc.pathname + loc.search
+              ? loc.state.suggestedWorkerId
+              : undefined
+          }
           initialIncidentId={params.get('incidentId') ?? undefined}
           initialChecklistId={params.get('checklistId') ?? undefined}
           initialType={params.get('alertId')?.trim() ? undefined : alertsContext?.alertType}
@@ -596,6 +611,34 @@ describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy de
     const frame = makeTwoPersonFrame();
     frame.cases = frame.cases.slice(0, 1);
     frame.findingCount = 2;
+    const worker = {
+      id: '77777777-7777-4777-8777-777777777771',
+      siteId: SITE_RIVERSIDE,
+      externalId: 'W000001',
+      displayName: 'Worker A',
+      isActive: true,
+    };
+    const source = {
+      eventId: '66666666-6666-4666-8666-666666666661',
+      personObservationIndex: 0,
+      sha256: 'a'.repeat(64),
+    };
+    frame.cases[0] = {
+      ...frame.cases[0]!,
+      source: { ...source, alertId: ALERT_HAT, evidenceIndex: 0 },
+      ppeFaceSource: source,
+      faceSuggestions: [
+        {
+          state: 'SUGGESTED',
+          purpose: 'SAFETY_MF05',
+          worker,
+          scoreBand: 'HIGH',
+          identityEstablished: false,
+          authorityEstablished: false,
+        },
+      ],
+    };
+    mockClient.listIncidentWorkers.mockResolvedValue({ items: [worker], total: 1 });
     let episodeRevision = frame.cases[0]!.contentRevision;
     mockClient.listSafetyFrameInbox.mockImplementation(async (_token, options) => {
       const matchedAlertCount = [...alerts.values()].filter(
@@ -715,6 +758,7 @@ describe('Unified Safety Inbox shell, legacy Riverside visibility, and legacy de
       expect(mockClient.createIncident).toHaveBeenCalledTimes(1);
       expect(mockClient.createIncident.mock.calls[0]?.[2]).toMatchObject({
         alertIds: [ALERT_HAT, ALERT_VEST],
+        workerIds: [worker.id],
       });
       expect(screen.getByTestId('location-probe').textContent).toContain(
         `incidentId=${incident.id}`,

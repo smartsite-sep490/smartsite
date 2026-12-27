@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "65c6f65d895f8c902cdabb5f1dc33f841cf4aca0",
+  "releaseCommit": "cbe41b0336d24d81dd1c70125f6ceafd3f03eec0",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -655,7 +655,7 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-v2-pair-buffer.ts",
-      "sha256": "5f2b5eef967c4b03de2b16845a1276aa172833446ab61f267bcb7bd7ceab0c30"
+      "sha256": "f08342b8394adbcda324b16904b4a6c998f411744895647f4cce274254b31cf3"
     },
     {
       "path": "apps/backend/src/modules/cameras/camera-worker-generations.ts",
@@ -691,7 +691,7 @@
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-inbox.service.ts",
-      "sha256": "007b40e940e2e12cf098f1e39db45c6d7d2fb8a86c892a134edd50ecee65d2b9"
+      "sha256": "7e75dbab7ddb00fe81230fd0ff6c85dd407ca6be2e1d6b651b454b3c16a845d0"
     },
     {
       "path": "apps/backend/src/modules/safety/alerts/safety-episode-projection.service.ts",
@@ -1299,7 +1299,7 @@
     },
     {
       "path": "contracts/dist/safety-episode-api.js",
-      "sha256": "a8ff95fed1d350773776c111da7f54fff2d7fbe169088884cf63a7c1e9da0b92"
+      "sha256": "9e30ed104788e37485d0a1fe686672229b3d6a4b210f7424c818e4522f8240be"
     },
     {
       "path": "contracts/dist/safety-episode-subject.js",
@@ -1611,7 +1611,7 @@
     },
     {
       "path": "contracts/src/safety-episode-api.ts",
-      "sha256": "c6f35ece382023b986f7c2b2b5b6196b38dfbd87526bd980e8b81d2851f8b9b9"
+      "sha256": "43715f56bc514d8718329ca8af65c3f94920957afe5880702f60890ca039b4b5"
     },
     {
       "path": "contracts/src/safety-episode-subject.ts",
@@ -1775,11 +1775,11 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-matcher.ts",
-      "sha256": "51867e236efdd21b137f25bb19024278c8a6ed6605b9e9028530e97dfe441b77"
+      "sha256": "3b88fd9d5244ee321d482cf914e08dc030a665e0030e3d35f447ab9ec2b324dc"
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-overlay.ts",
-      "sha256": "07f283ebe7fbcf0d87cdf4b368704420750d332a32d53ee10c0e329e3d52751e"
+      "sha256": "5db43ae91ad8adfe04f4351a70cc8ffdc0f5cf20e877d706fb7706a4c3229ba8"
     }
   ],
   "runtimeFiles": [
@@ -2429,7 +2429,7 @@
     },
     {
       "path": "modules/cameras/camera-v2-pair-buffer.js",
-      "sha256": "e1168a93a8f6e0cfa43a4d3dfb04d2e47d3f3923c2de78200373f9ade9a996f4"
+      "sha256": "7e211197c2f9258efc6b753318c8be104cc68bbbfcc68636bd37172ac74a3524"
     },
     {
       "path": "modules/cameras/camera-worker-generations.js",
@@ -2465,7 +2465,7 @@
     },
     {
       "path": "modules/safety/alerts/safety-episode-inbox.service.js",
-      "sha256": "96ae79b926897ed348191d7320ca37fdecd0f84a5b8ca67adb3a5404302f0d58"
+      "sha256": "2183a77a447f69e119d9c22fa489d42c172904589285f6c82bb8b256863257cc"
     },
     {
       "path": "modules/safety/alerts/safety-episode-projection.service.js",
@@ -3009,11 +3009,11 @@
     },
     {
       "path": "modules/cameras/live-face-matcher.js",
-      "sha256": "48b9aaa923200fbbb85116bafc29ba6257f7bff9383e92c0dcee0de2fc04ad66"
+      "sha256": "80dceb29d52c423237a952ba606bceaf405388f9a879469ef35d9739859d6645"
     },
     {
       "path": "modules/cameras/live-face-overlay.js",
-      "sha256": "cca2eb151f51df65eb047f7f11516defb2b94238fd3436a5bf4d1c855a4cdb4e"
+      "sha256": "de5f8e42809398c86f132fd2b0a733cb9d66452c3520750049fe93203cefebac"
     }
   ],
   "writerReview": {
@@ -3768,11 +3768,11 @@
       {
         "file": "modules/safety/alerts/safety-episode-inbox.service.ts",
         "method": "SafetyEpisodeInboxService.read",
-        "fileSha256": "007b40e940e2e12cf098f1e39db45c6d7d2fb8a86c892a134edd50ecee65d2b9",
+        "fileSha256": "7e75dbab7ddb00fe81230fd0ff6c85dd407ca6be2e1d6b651b454b3c16a845d0",
         "methodBodySha256": "55d96546d9425607631e2608987dcea1a3facc65eecad501fcf291353ba1e961",
         "classification": "OUTSIDE_MASK",
         "rationale": "Only listFrames read projection changed. The read acknowledgement writer is byte-identical.",
-        "callerAndOwner": "Safety inbox pagination 5757d3ab581134c6e21209b54cb83b939c25ed9c; original recipient scope, read transaction and seen revision preserved.",
+        "callerAndOwner": "Safety inbox projection 43a33da6c080e74c2062a6ba0ce4f6ff1bcc26e4. Original recipient scope, read transaction and seen revision preserved.",
         "sourceReviewProvenance": "INHERITED_UNCHANGED_REVIEWED_BODY"
       },
       {
@@ -4913,7 +4913,7 @@
       },
       {
         "path": "contracts/dist/safety-episode-api.js",
-        "sha256": "a8ff95fed1d350773776c111da7f54fff2d7fbe169088884cf63a7c1e9da0b92"
+        "sha256": "9e30ed104788e37485d0a1fe686672229b3d6a4b210f7424c818e4522f8240be"
       },
       {
         "path": "contracts/dist/safety-episode-subject.js",
@@ -5093,11 +5093,11 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "bc989b128510428f6f8ef71ca26f50cf518df432",
-      "reviewer": "Combined main camera-buffer and no-schedule OTHER inventory. Exact immutable merge source; independent human artifact review and operational acceptance pending.",
+      "sourceCommit": "cbe41b0336d24d81dd1c70125f6ceafd3f03eec0",
+      "reviewer": "M6 proposal only. Reuse current same-sample proof; no change to identity scope or authorization. Independent Linux build, human approval and epoch transition pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
-      "linuxRuntimeReproduced": true,
+      "linuxRuntimeReproduced": false,
       "humanArtifactApprovalRecorded": false,
       "epochActivationApproved": false,
       "cameraActivationApproved": false
@@ -6472,6 +6472,26 @@
       },
       "humanReviewPending": true,
       "operationalAcceptance": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorPersonPpeBaseline": {
+      "sourceCommit": "bc989b128510428f6f8ef71ca26f50cf518df432",
+      "reviewer": "Combined main camera-buffer and no-schedule OTHER inventory. Exact immutable merge source; independent human artifact review and operational acceptance pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": true,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorFaceLatencyBaseline": {
+      "sourceCommit": "43a33da6c080e74c2062a6ba0ce4f6ff1bcc26e4",
+      "reviewer": "M6 proposal only. Visible case PPE projection, unchanged SafetyEpisodeInboxService.read command. Independent Linux build, human approval and epoch transition pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
+      "humanArtifactApprovalRecorded": false,
       "epochActivationApproved": false,
       "cameraActivationApproved": false
     }

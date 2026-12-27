@@ -37,6 +37,8 @@ export type LabelSlot =
   | 'bottom-left-inside';
 
 export interface PlacedBadge {
+  /** Geometry of the warning before an optional name widened it. */
+  warningAnchor?: { left: number; width: number };
   text: string;
   isShort: boolean;
   rect: {
@@ -450,7 +452,10 @@ export function computeOverlayLabels<T extends OverlayDetection = VideoTestDetec
     const trackId = badgeKey(mode, detection);
     const old = trackId == null ? undefined : prior.get(trackId);
     return old && badge
-      ? Math.hypot(badge.rect.left - boxPx.left - old.x, badge.rect.top - boxPx.top - old.y)
+      ? Math.hypot(
+          (badge.warningAnchor ?? badge.rect).left - boxPx.left - old.x,
+          badge.rect.top - boxPx.top - old.y,
+        )
       : 0;
   };
   const limit = options.badgeHeight ?? 18;
@@ -1096,10 +1101,24 @@ function placeLabels<T extends OverlayDetection>(
 
     // For a tall, partly hidden track, reserve a short clear path from
     // the centre or either shoulder of the box. Never route a line over a different person.
+    const coversShoulder = (left: number, top: number, width: number, direction: number) =>
+      people.some((other) => {
+        if (other.index === index || results[other.index]) return false;
+        const box = other.boxPx;
+        const gap = direction > 0 ? top - box.bottom : box.top - top - badgeHeight;
+        return gap >= 0 && gap <= badgeHeight && left <= box.left && left + width >= box.right;
+      });
+    const leaderPath = (x: number, top: number, height: number) => ({
+      left: x - 2,
+      top,
+      width: 4,
+      height,
+    });
     const linkedBadge = (
       near?: BadgeOffset,
       label?: PlacedBadge,
       retainFull = false,
+      compactNameWidth = 0,
     ): PlacedBadge | null => {
       // For small shifts only accept the exact previous anchor. A large
       // displacement may still benefit from a nearby clear path.
@@ -1113,7 +1132,6 @@ function placeLabels<T extends OverlayDetection>(
       let best:
         | {
             badge: PlacedBadge;
-            path: { left: number; top: number; width: number; height: number };
             distance: number;
           }
         | undefined;
@@ -1195,12 +1213,22 @@ function placeLabels<T extends OverlayDetection>(
             const top = direction < 0 ? end - badgeHeight : end;
             if (top < 0 || top + badgeHeight > canvasHeight) continue;
             if (exact && Math.abs(top - boxPx.top - near.y) > 0.001) continue;
-            const path = { left: x - 2, top: Math.min(edge, end), width: 4, height: length };
+            const path = leaderPath(x, Math.min(edge, end), length);
             const blocked = (area: typeof path) =>
               people.some(
                 (other) => other.index !== index && doRectanglesIntersect(area, other.boxPx),
               ) || occupiedRects.some((other) => doRectanglesIntersect(area, other));
             if (blocked(path)) continue;
+            // A clear ID slot may still be too close to neighbouring shoulders for the name.
+            if (compactNameWidth) {
+              const left = clamp(x - compactNameWidth / 2, margin, canvasWidth - margin - compactNameWidth);
+              if (
+                compactNameWidth + 2 * margin > canvasWidth ||
+                x < left || x > left + compactNameWidth ||
+                coversShoulder(left, top, compactNameWidth, top > boxPx.top ? 1 : -1)
+              ) continue;
+              if (blocked({ left: left - 2, top: top - 2, width: compactNameWidth + 4, height: badgeHeight + 4 })) continue;
+            }
             // Slide the badge along its edge, keeping the stem attached to the same person.
             const priorAnchor =
               previous && (previous.width === labelWidth || exact)
@@ -1219,17 +1247,7 @@ function placeLabels<T extends OverlayDetection>(
               // A short stem can otherwise block its only direct badge slot.
               if (
                 rows < 0.5 &&
-                people.some((other) => {
-                  if (other.index === index || results[other.index]) return false;
-                  const box = other.boxPx;
-                  const gap = direction > 0 ? top - box.bottom : box.top - top - badgeHeight;
-                  return (
-                    gap >= 0 &&
-                    gap <= badgeHeight &&
-                    left <= box.left &&
-                    left + labelWidth >= box.right
-                  );
-                })
+                coversShoulder(left, top, labelWidth, direction)
               )
                 continue;
               const rect = { left, top, width: labelWidth, height: badgeHeight };
@@ -1251,7 +1269,6 @@ function placeLabels<T extends OverlayDetection>(
               if (best && best.distance <= distance) continue;
               best = {
                 distance,
-                path,
                 badge: {
                   rect,
                   text: retainFull ? fullText : (label?.text ?? shortText),
@@ -1260,15 +1277,11 @@ function placeLabels<T extends OverlayDetection>(
                   leader: { x, top: path.top, bottom: path.top + length },
                 },
               };
-              if (distance === 0) {
-                occupiedRects.push(path);
-                return best.badge;
-              }
+              if (distance === 0) return best.badge;
             }
           }
         }
       }
-      if (best) occupiedRects.push(best.path);
       return best?.badge ?? null;
     };
 
@@ -1334,16 +1347,66 @@ function placeLabels<T extends OverlayDetection>(
       dense && !previous && det.alertState === 'CONFIRMED' && !direct && boxPx.width >= badgeWFull
         ? linkedBadge(undefined, undefined, true)
         : null;
-    const linked =
+    const fallbackLeader =
       firstWarning ??
       retained ??
       (people.length > 1 && (!direct || crossing || keepStem)
         ? linkedBadge(direct ? previous : undefined, direct ?? undefined)
         : null);
-    const named = fitSuggestion();
+    const shortOnly = (fallbackLeader ?? direct)?.isShort;
+    // Recheck the full path before attempting to append the current name.
+    const linked =
+      dense &&
+      shortOnly &&
+      det.alertState === 'CONFIRMED' &&
+      (suggestion || (previous && previous.width > badgeWShort))
+        ? (linkedBadge(previous, undefined, true) ?? fallbackLeader)
+        : fallbackLeader;
+    let named = linked ? null : fitSuggestion();
+    // Live PPE keeps the status in the track list. Try the same clear stem
+    // for the name, retaining the original ID position if widening fails.
+    const compactStem =
+      mode === 'ppe' && options.compactTrack && people.length > 1 &&
+      !named && suggestion && suggestion.length <= 132
+        ? (linked ?? linkedBadge(previous, undefined, false, Math.ceil(measureTextWidth(fullText + ' · ' + suggestion) + paddingX * 2)))
+        : null;
+    const anchor = compactStem ?? (mode === 'ppe' && !linked?.isShort ? linked : null);
+    if (anchor?.leader && suggestion && suggestion.length <= 132) {
+      const text = fullText + ' · ' + suggestion;
+      const width = Math.ceil(measureTextWidth(text) + paddingX * 2);
+      const { top, height } = anchor.rect;
+      const left = clamp(
+        shortOnly || compactStem
+          ? anchor.leader.x - width / 2
+          : anchor.rect.left - (width - anchor.rect.width) / 2,
+        margin,
+        canvasWidth - margin - width,
+      );
+      const area = { left: left - 2, top: top - 2, width: width + 4, height: height + 4 };
+      if (
+        width + 2 * margin <= canvasWidth &&
+        !coversShoulder(left, top, width, top > boxPx.top ? 1 : -1) &&
+        anchor.leader.x >= left &&
+        anchor.leader.x <= left + width &&
+        !people.some(
+          (other) => other.index !== index && doRectanglesIntersect(area, other.boxPx),
+        ) &&
+        !occupiedRects.some((other) => doRectanglesIntersect(area, other))
+      ) {
+        named = {
+          ...anchor,
+          isShort: false,
+          text,
+          warningAnchor: { left: anchor.rect.left, width: anchor.rect.width },
+          rect: { left, top, width, height },
+        };
+      }
+    }
     const chosenBadge = named ?? linked ?? direct;
     if (named && det.trackId != null) namedTracks.add(det.trackId);
     if (chosenBadge) {
+      const stem = chosenBadge.leader;
+      if (stem) occupiedRects.push(leaderPath(stem.x, stem.top, stem.bottom - stem.top));
       occupiedRects.push(chosenBadge.rect);
     }
 
