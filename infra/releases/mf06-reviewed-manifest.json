@@ -1,6 +1,6 @@
 {
   "version": "MF06_REVIEWED_CUTOVER_RELEASE_V1",
-  "releaseCommit": "43a33da6c080e74c2062a6ba0ce4f6ff1bcc26e4",
+  "releaseCommit": "cbe41b0336d24d81dd1c70125f6ceafd3f03eec0",
   "captureProfile": "NAMED_V2_CONTROLLED_CUTOVER_V1",
   "provenance": "OPERATIONAL_REVIEWED",
   "sourceRegistryHash": "8fc61c6ffca5c3749859025a48ff25671d5693062afc97f16662c7775e114508",
@@ -1775,11 +1775,11 @@
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-matcher.ts",
-      "sha256": "51867e236efdd21b137f25bb19024278c8a6ed6605b9e9028530e97dfe441b77"
+      "sha256": "3b88fd9d5244ee321d482cf914e08dc030a665e0030e3d35f447ab9ec2b324dc"
     },
     {
       "path": "apps/backend/src/modules/cameras/live-face-overlay.ts",
-      "sha256": "07f283ebe7fbcf0d87cdf4b368704420750d332a32d53ee10c0e329e3d52751e"
+      "sha256": "5db43ae91ad8adfe04f4351a70cc8ffdc0f5cf20e877d706fb7706a4c3229ba8"
     }
   ],
   "runtimeFiles": [
@@ -3009,11 +3009,11 @@
     },
     {
       "path": "modules/cameras/live-face-matcher.js",
-      "sha256": "48b9aaa923200fbbb85116bafc29ba6257f7bff9383e92c0dcee0de2fc04ad66"
+      "sha256": "80dceb29d52c423237a952ba606bceaf405388f9a879469ef35d9739859d6645"
     },
     {
       "path": "modules/cameras/live-face-overlay.js",
-      "sha256": "cca2eb151f51df65eb047f7f11516defb2b94238fd3436a5bf4d1c855a4cdb4e"
+      "sha256": "de5f8e42809398c86f132fd2b0a733cb9d66452c3520750049fe93203cefebac"
     }
   ],
   "writerReview": {
@@ -5093,8 +5093,8 @@
       }
     ],
     "releaseReview": {
-      "sourceCommit": "43a33da6c080e74c2062a6ba0ce4f6ff1bcc26e4",
-      "reviewer": "M6 proposal only. Visible case PPE projection, unchanged SafetyEpisodeInboxService.read command. Independent Linux build, human approval and epoch transition pending.",
+      "sourceCommit": "cbe41b0336d24d81dd1c70125f6ceafd3f03eec0",
+      "reviewer": "M6 proposal only. Reuse current same-sample proof; no change to identity scope or authorization. Independent Linux build, human approval and epoch transition pending.",
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": false,
@@ -6481,6 +6481,16 @@
       "sourcePackageReviewed": false,
       "sourcePackageQualified": false,
       "linuxRuntimeReproduced": true,
+      "humanArtifactApprovalRecorded": false,
+      "epochActivationApproved": false,
+      "cameraActivationApproved": false
+    },
+    "priorFaceLatencyBaseline": {
+      "sourceCommit": "43a33da6c080e74c2062a6ba0ce4f6ff1bcc26e4",
+      "reviewer": "M6 proposal only. Visible case PPE projection, unchanged SafetyEpisodeInboxService.read command. Independent Linux build, human approval and epoch transition pending.",
+      "sourcePackageReviewed": false,
+      "sourcePackageQualified": false,
+      "linuxRuntimeReproduced": false,
       "humanArtifactApprovalRecorded": false,
       "epochActivationApproved": false,
       "cameraActivationApproved": false
