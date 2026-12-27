@@ -1569,7 +1569,12 @@ export function useScopedCameraMedia({
               retainedRawFrames = stillFresh;
               frameRing.current = stillFresh;
               if (holdForNextAnalysis) {
-                bufferRawUntil = (now ? now() : Date.now()) + MAX_TRACKED_PERSON_BUFFER_MS;
+                // A cached opener can expire before the next burst even starts. Allow
+                // one extra delivery interval without extending any individual JPEG TTL.
+                bufferRawUntil =
+                  (now ? now() : Date.now()) +
+                  MAX_TRACKED_PERSON_BUFFER_MS +
+                  DEFAULT_MAX_MOVING_OVERLAY_LAG_MS;
                 playoutDelayMs = MAX_PLAYOUT_DELAY_MS;
                 transitBufferUntil = bufferRawUntil;
                 personBufferUntil = bufferRawUntil;

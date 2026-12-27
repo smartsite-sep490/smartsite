@@ -1897,6 +1897,40 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     );
   });
 
+  it('preserves the next fresh PPE pair after a stale track and a short JPEG gap', async () => {
+    await assertStartupPairs(
+      1767,
+      [
+        [0, 1, 0],
+        [8, 1, 'person'],
+        [314, 10, 594],
+        [328, 10, 'preview'],
+        [539, 12, 723],
+        [665, 13, 798],
+        [777, 14, 876],
+        [778, 12, 'preview'],
+        [898, 15, 922],
+        [973, 16, 996],
+        [974, 10, 'person'],
+        [1034, 17, 1080],
+        [1096, 18, 1123],
+        [1146, 19, 1216],
+        [1194, 20, 1287],
+        [1237, 21, 1321],
+        [1296, 22, 1406],
+        [1359, 23, 1475],
+        [1424, 24, 1518],
+        [1466, 25, 1609],
+        [1495, 26, 1680],
+        [1518, 27, 1714],
+        [1520, 23, 'person'],
+        [5500, 100, 5500],
+      ],
+      [1, 23],
+      100,
+    );
+  });
+
   it('returns to raw playback after analysis stops, even when transit stays high', async () => {
     await assertStartupPairs(
       200,
