@@ -138,25 +138,52 @@ test('live names use only the explicit live MF05 scope, including post-verificat
 
 test('live names fail closed for missing opt-in, ambiguous evidence, revoked profiles, inactive or foreign workers and cancellation', async (t) => {
   const { matcher, input, state, verify, metadata, controller } = setup(t);
+  const outcomes: string[] = [];
+  const observed = { ...input, onMiss: (reason: string) => outcomes.push(reason) };
   state.hasCandidates = false;
-  assert.equal(await matcher.match(input), null);
+  assert.equal(await matcher.match(observed), null);
   assert.equal(verify.mock.callCount(), 0);
   state.hasCandidates = true;
   for (const score of ['LOW', 'MEDIUM']) {
     state.scoreBand = score;
-    assert.equal(await matcher.match(input), null);
+    assert.equal(await matcher.match(observed), null);
   }
   assert.equal(metadata.mock.callCount(), 0);
   state.scoreBand = 'HIGH';
   state.available = false;
-  assert.equal(await matcher.match(input), null);
+  assert.equal(await matcher.match(observed), null);
   state.available = true;
   state.active = false;
-  assert.equal(await matcher.match(input), null);
+  assert.equal(await matcher.match(observed), null);
   state.active = true;
   state.workerSite = otherSite;
-  assert.equal(await matcher.match(input), null);
+  assert.equal(await matcher.match(observed), null);
   state.workerSite = siteId;
+  assert.deepEqual(outcomes, [
+    'noReference', 'belowLiveBand', 'belowLiveBand',
+    'scopeUnavailable', 'scopeUnavailable', 'scopeUnavailable',
+  ]);
   controller.abort();
   assert.equal(await matcher.match(input), null);
+});
+
+test('second live match revalidates the first consent once within its own sample only', async (t) => {
+  const { matcher, input, metadata, state } = setup(t);
+  const first = await matcher.match(input);
+  assert.ok(first);
+  const signal = AbortSignal.timeout(10000);
+  const second = await matcher.match({ ...input, signal });
+  assert.ok(second);
+  assert.equal(await matcher.recheck(siteId, first, signal, second), true);
+  assert.equal(metadata.mock.callCount(), 2);
+  assert.equal(await matcher.recheck(siteId, first, signal, second), false);
+  assert.equal(await matcher.recheck(siteId, first, signal, { ...second }), false);
+  const third = await matcher.match({ ...input, signal });
+  assert.ok(third);
+  assert.equal(await matcher.recheck(siteId, first, input.signal, third), false);
+  assert.equal(await matcher.recheck(otherSite, first, signal, third), false);
+  state.consentId = 'replacement';
+  const fourth = await matcher.match({ ...input, signal });
+  assert.ok(fourth);
+  assert.equal(await matcher.recheck(siteId, first, signal, fourth), false);
 });
