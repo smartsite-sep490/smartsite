@@ -1327,4 +1327,83 @@ describe('RawCameraMediaCanvas aligned PPE and Zone overlays + static validated 
     expect(ctx.fillText).not.toHaveBeenCalled();
     expect(screen.queryByRole('list', { name: 'Current frame observations' })).toBeNull();
   });
+
+  it('omits Zone anchor-marker help on empty Zone frames so aligned/unaligned cycles do not churn the legend, and shows it once a person anchor is painted', () => {
+    const rawImage = { naturalWidth: 640, naturalHeight: 360 } as HTMLImageElement;
+    const exactRawFrame = {
+      cameraExternalId: 'cam-north-01',
+      sessionId: SESSION_A,
+      sequenceNumber: '42',
+      capturedAt: '2026-11-26T10:00:00.000Z',
+      width: 640,
+      height: 360,
+    };
+    const emptyZoneOverlay = {
+      ...makeAlignedOverlay('zone', 'EXACT'),
+      detections: [],
+      zoneDetections: [],
+    };
+
+    const { rerender } = render(
+      <RawCameraMediaCanvas
+        image={rawImage}
+        frame={exactRawFrame}
+        observationMode="zone"
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={emptyZoneOverlay}
+        overlayStatus="ALIGNED_EXACT"
+      />,
+    );
+
+    expect(screen.getByText('Observation boundaries · access policy is not shown')).toBeTruthy();
+    expect(screen.queryByText(/Bottom-center marker/)).toBeNull();
+
+    // Unaligned raw gap keeps the exact same legend without mounting/unmounting anchor help
+    rerender(
+      <RawCameraMediaCanvas
+        image={rawImage}
+        frame={{
+          ...exactRawFrame,
+          sequenceNumber: '46',
+          capturedAt: '2026-11-26T10:00:00.150Z',
+        }}
+        observationMode="zone"
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={null}
+        overlayStatus="STALE_TIME_ALIGNMENT"
+      />,
+    );
+    expect(screen.getByText('Observation boundaries · access policy is not shown')).toBeTruthy();
+    expect(screen.queryByText(/Bottom-center marker/)).toBeNull();
+
+    // Fail-closed guard: mismatched EXACT sequence/timestamp refuses to paint anchor or show anchor help
+    rerender(
+      <RawCameraMediaCanvas
+        image={rawImage}
+        frame={{
+          ...exactRawFrame,
+          sequenceNumber: '46',
+          capturedAt: '2026-11-26T10:00:00.150Z',
+        }}
+        observationMode="zone"
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={makeAlignedOverlay('zone', 'EXACT')}
+        overlayStatus="ALIGNED_EXACT"
+      />,
+    );
+    expect(screen.queryByText(/Bottom-center marker/)).toBeNull();
+
+    // Once a matching tracked person detection is present, anchor-marker help renders alongside the painted dot
+    rerender(
+      <RawCameraMediaCanvas
+        image={rawImage}
+        frame={exactRawFrame}
+        observationMode="zone"
+        staticGeometry={makeStaticGeometry()}
+        alignedOverlay={makeAlignedOverlay('zone', 'EXACT')}
+        overlayStatus="ALIGNED_EXACT"
+      />,
+    );
+    expect(screen.getByText(/Bottom-center marker/)).toBeTruthy();
+  });
 });

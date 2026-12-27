@@ -763,7 +763,10 @@ export function RawCameraMediaCanvas({
   const effectiveMode = alignedOverlay?.mode ?? observationMode;
   const showZoneLegend = effectiveMode === 'zone' && validatedPolygons.length > 0;
   const showZoneAnchorHelp =
-    isOverlayRenderable && !isPreliminaryOverlay && alignedOverlay?.mode === 'zone';
+    isOverlayRenderable &&
+    !isPreliminaryOverlay &&
+    alignedOverlay?.mode === 'zone' &&
+    alignedOverlay.detections.length > 0;
 
   const baseAriaLabel = isOverlayRenderable
     ? t('ppe.rawCanvas.alignedAriaLabel')
