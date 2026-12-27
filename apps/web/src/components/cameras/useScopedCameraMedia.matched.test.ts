@@ -1783,6 +1783,50 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       3,
     );
   });
+  it('does not restart the startup hold after expiry leaves one fresh JPEG', async () => {
+    await assertStartupPairs(
+      958,
+      [
+        [0, 1, 0],
+        [358, 2, 53],
+        [571, 3, 114],
+        [1120, 4, 1000],
+        [1170, 5, 1050],
+      ],
+      [],
+      5,
+    );
+  });
+  it('retains the opening PPE image through a sub-250ms transit increase', async () => {
+    await assertStartupPairs(
+      913,
+      [
+        [0, 1, 0],
+        [326, 2, 79],
+        [555, 3, 123],
+        [672, 4, 199],
+        [673, 1, 'person'],
+        [3100, 5, 3100],
+      ],
+      [1],
+      5,
+    );
+  });
+  it('never repeats the opening delay after the entire raw buffer expires', async () => {
+    await assertStartupPairs(
+      958,
+      [
+        [0, 1, 0],
+        [358, 2, 53],
+        [571, 3, 114],
+        [1800, 4, 1800],
+        [2158, 5, 1853],
+        [2371, 6, 1914],
+      ],
+      [],
+      6,
+    );
+  });
   it('returns to raw playback after analysis stops, even when transit stays high', async () => {
     await assertStartupPairs(
       200,

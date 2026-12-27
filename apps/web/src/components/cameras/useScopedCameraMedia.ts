@@ -33,6 +33,8 @@ const LIVE_PERSON_FRAME_LIMIT = 19;
 const EMPTY_OVERLAY_CANDIDATES: readonly CameraOverlayMetadataFrame[] = [];
 const MAX_PLAYOUT_DELAY_MS = 750;
 const EMPTY_SCENE_DELAY_MS = 450;
+// Three missed capture intervals at 15 fps indicate opening congestion.
+const STARTUP_TRANSIT_GROWTH_MS = 200;
 const REJOIN_COOLDOWN_MS = 3000;
 const MISSING_RETRY_AFTER_429_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000] as const;
 const REPEATED_503_BACKOFF_MS = [2000, 4000, 8000, 15000] as const;
@@ -766,6 +768,7 @@ export function useScopedCameraMedia({
     let preferTrackedUntil = 0;
     let personBufferUntil = 0;
     let lastDecodeAt = 0;
+    let previousDecodeWasOpening = false;
     let bufferRawUntil = 0;
     let transitBufferUntil = 0;
     let emptyTransitionUntil = 0;
@@ -812,6 +815,7 @@ export function useScopedCameraMedia({
       preferTrackedUntil = 0;
       personBufferUntil = 0;
       lastDecodeAt = 0;
+      previousDecodeWasOpening = false;
       bufferRawUntil = 0;
       transitBufferUntil = 0;
       emptyTransitionUntil = 0;
@@ -1261,11 +1265,11 @@ export function useScopedCameraMedia({
             overlayMetadataVersion === 2 &&
             !openingFrame &&
             matchedSessionId === null &&
+            previousDecodeWasOpening &&
             retainedRawFrames.length === 1 &&
             bufferRawUntil === 0 &&
             ageMs > MAX_EXACT_LIVE_BUFFER_MS &&
-            ageMs - (lastDecodeAt - retainedRawFrames[0]!.capturedMs) >
-              DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+            ageMs - (lastDecodeAt - retainedRawFrames[0]!.capturedMs) > STARTUP_TRANSIT_GROWTH_MS
           ) {
             bufferRawUntil = currentTime + MAX_EXACT_LIVE_BUFFER_MS;
             playoutDelayMs = EMPTY_SCENE_DELAY_MS;
@@ -1313,6 +1317,7 @@ export function useScopedCameraMedia({
           // Bursty delivery must still leave at least one 25 fps frame to paint.
           const decodeInterval = currentTime - lastDecodeAt;
           lastDecodeAt = currentTime;
+          previousDecodeWasOpening = openingFrame;
           // With room for a full jitter interval, reserve one source frame
           // rather than extrapolating a single network stall as decode time.
           const reserveMs =
