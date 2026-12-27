@@ -1,3 +1,5 @@
+import { incidentDraft } from './incident-draft';
+import { useIncidentWorkers } from './use-incident-workers';
 import { FormField } from '../ui/FormField';
 import { SmartNativeSelect } from '../ui/SmartNativeSelect';
 import { translate as tr } from '../../i18n';
@@ -66,6 +68,7 @@ export interface IncidentViewProps extends WorkflowProps {
   backLabel?: string;
   initialAlertId?: string;
   initialAlertIds?: readonly string[];
+  suggestedWorkerId?: string;
   initialIncidentId?: string;
   onOpenChecklist?: (id: string) => void;
   initialActionId?: string;
@@ -181,6 +184,8 @@ export function IncidentView(p: IncidentViewProps) {
   }
   const [previousIncidentLink, setPreviousIncidentLink] = useState(p.initialIncidentId);
   const occurrence = useIncidentOccurrence(p, createAlertIds, editor?.op === 'create');
+  const linkedCreate = editor?.op === 'create' && createAlertIds.length > 0;
+  const draft = incidentDraft(occurrence.alerts);
   if (previousIncidentLink !== p.initialIncidentId) {
     setPreviousIncidentLink(p.initialIncidentId);
     if (p.initialIncidentId) {
@@ -867,6 +872,7 @@ export function IncidentView(p: IncidentViewProps) {
             />
           ) : (
             <CommandForm
+              key={linkedCreate ? createAlertIds.join(',') : editor.op}
               validate={editor.op === 'create' ? occurrence.validate : undefined}
               pending={mutation.isPending}
               disabled={editorDisabled}
@@ -1018,13 +1024,29 @@ export function IncidentView(p: IncidentViewProps) {
             >
               {editor.op === 'create' && (
                 <>
-                  <Field name="title" label={tr('common.title')} required maxLength={200} />
-                  <Field
-                    name="description"
-                    label={tr('common.description')}
-                    required
-                    type="textarea"
-                  />
+                  {linkedCreate && (
+                    <h3 className="font-semibold">{tr('incidentCreate.details')}</h3>
+                  )}
+                  {(!linkedCreate ||
+                    (occurrence.alerts.length === createAlertIds.length &&
+                      !occurrence.sourcesUnavailable)) && (
+                    <>
+                      <Field
+                        name="title"
+                        label={tr('common.title')}
+                        required
+                        maxLength={200}
+                        defaultValue={draft.title}
+                      />
+                      <Field
+                        name="description"
+                        defaultValue={draft.description}
+                        label={tr('common.description')}
+                        required
+                        type="textarea"
+                      />
+                    </>
+                  )}
                   <FormField name="severity" label={tr('common.severity')} required>
                     <SmartNativeSelect className={fieldClass} name="severity">
                       {['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].map((s) => (
@@ -1042,7 +1064,15 @@ export function IncidentView(p: IncidentViewProps) {
                       onFileChange={setInitialFile}
                     />
                   )}
-                  {createAlertIds.length > 0 && <ResponsibilityFields p={p} handover creating />}
+                  {createAlertIds.length > 0 && (
+                    <ResponsibilityFields
+                      p={p}
+                      handover
+                      creating
+                      alerts={occurrence.alerts}
+                      suggestedWorkerId={p.suggestedWorkerId}
+                    />
+                  )}
                 </>
               )}
               {(editor.op === 'responsibility' || editor.op === 'correct-responsibility') &&
@@ -1645,6 +1675,8 @@ function IncidentHandoverForm({
 
 function ResponsibilityFields({
   p,
+  alerts = [],
+  suggestedWorkerId,
   incident,
   handover = false,
   creating = false,
@@ -1655,15 +1687,22 @@ function ResponsibilityFields({
   incident?: IncidentDetailResponse;
   handover?: boolean;
   creating?: boolean;
+  alerts?: SafetyAlertDetailResponse[];
+  suggestedWorkerId?: string;
   responsibilityLocked?: boolean;
   handoverLocked?: boolean;
 }) {
   useTranslation();
 
   const [contractorId, setContractorId] = useState(incident?.contractorId ?? '');
-  const [contractorOffset, setContractorOffset] = useState(0),
-    [workerOffset, setWorkerOffset] = useState(0);
-  const [chosen, setChosen] = useState<string[]>(incident?.workerIds ?? []);
+  const [contractorOffset, setContractorOffset] = useState(0);
+  const workers = useIncidentWorkers(
+    p,
+    contractorId,
+    alerts,
+    incident?.workerIds ?? [],
+    suggestedWorkerId,
+  );
   const contractors = useQuery({
     queryKey: ['safety-workflow', p.apiUrl, p.scope, p.siteId, 'contractors', contractorOffset],
     queryFn: ({ signal }) =>
@@ -1675,29 +1714,13 @@ function ResponsibilityFields({
       ),
     retry: false,
   });
-  const workers = useQuery({
-    queryKey: [
-      'safety-workflow',
-      p.apiUrl,
-      p.scope,
-      p.siteId,
-      'contractor-workers',
-      contractorId,
-      workerOffset,
-    ],
-    queryFn: ({ signal }) =>
-      p.client.listIncidentWorkers(
-        p.token,
-        p.siteId,
-        contractorId,
-        { offset: workerOffset, limit: 20 },
-        { signal },
-      ),
-    enabled: !!contractorId,
-    retry: false,
-  });
   return (
     <>
+      {alerts.length > 0 && (
+        <h3 className="border-t border-[var(--border)] pt-4 font-semibold">
+          {tr('incidentCreate.responsibility')}
+        </h3>
+      )}
       <fieldset className="contents" disabled={responsibilityLocked}>
         <FormField name="contractorId" label={tr('common.responsible_contractor')} required>
           <SmartNativeSelect
@@ -1707,8 +1730,7 @@ function ResponsibilityFields({
             value={contractorId}
             onChange={(e) => {
               setContractorId(e.target.value);
-              setChosen([]);
-              setWorkerOffset(0);
+              workers.reset();
             }}
           >
             <option value="">
@@ -1735,42 +1757,75 @@ function ResponsibilityFields({
         )}
         {contractorId && (
           <fieldset className="space-y-2">
-            <legend className="text-sm font-semibold">{tr('safetyForm.workers')}</legend>
-            <p className="text-sm">
-              {tr(
-                'incident_view.select_only_workers_you_have_verified_leave_empty_when_identity_is_unknown_camera',
-              )}
-            </p>
-            {workers.isPending && <p>{tr('common.loading_workers')}</p>}
-            <RequestError error={workers.error} retry={() => void workers.refetch()} />
-            {workers.data?.items.map((w) => (
+            <legend className="w-full text-sm font-semibold">
+              {tr(alerts.length ? 'incidentCreate.workers' : 'safetyForm.workers')}
+              <span className="float-right text-xs font-normal">
+                {tr('common.value_selected', {
+                  value1: workers.chosen.length + workers.verified.size,
+                })}
+              </span>
+            </legend>
+            {!alerts.length && (
+              <p className="text-sm">
+                {tr(
+                  'incident_view.select_only_workers_you_have_verified_leave_empty_when_identity_is_unknown_camera',
+                )}
+              </p>
+            )}
+            {workers.suggested.size > 0 && (
+              <p className="text-sm">{tr('incidentCreate.checkWorkers')}</p>
+            )}
+            {workers.loading && !workers.error && <p>{tr('common.loading_workers')}</p>}
+            <RequestError error={workers.error} retry={workers.retry} />
+            {Array.from(workers.verified.values(), (w) => (
+              <label key={w.id} className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked disabled />
+                {w.displayName} · {w.contractorName}
+                <span className="text-xs font-semibold">{tr('incidentCreate.verified')}</span>
+              </label>
+            ))}
+            {workers.wrongContractor && <p role="alert">{tr('incidentCreate.wrongContractor')}</p>}
+            {workers.items.map((w) => (
               <label key={w.id} className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"
-                  checked={chosen.includes(w.id)}
-                  onChange={(e) =>
-                    setChosen((old) =>
-                      e.target.checked ? [...old, w.id] : old.filter((id) => id !== w.id),
-                    )
-                  }
+                  checked={workers.chosen.includes(w.id)}
+                  onChange={(e) => workers.toggle(w.id, e.target.checked)}
                 />
                 {w.displayName} · {w.externalId}
+                {workers.suggested.has(w.id) && (
+                  <span className="rounded bg-[var(--semantic-amber-bg)] px-2 py-1 text-xs font-semibold">
+                    {tr('incidentCreate.suggested')}
+                  </span>
+                )}
               </label>
             ))}
-            {workers.data && !workers.data.total && (
+            {!workers.loading && !workers.error && !workers.total && !workers.verified.size && (
               <p>
                 {tr(
                   'incident_view.no_active_workers_registered_for_this_contractor_identity_may_remain_unknown',
                 )}
               </p>
             )}
-            <p className="text-xs">{tr('common.value_selected', { value1: chosen.length })}</p>
-            {workers.data && workers.data.total > 20 && (
-              <Pager offset={workerOffset} total={workers.data.total} onChange={setWorkerOffset} />
+            {workers.total > 20 && (
+              <Pager offset={workers.offset} total={workers.total} onChange={workers.setOffset} />
             )}
           </fieldset>
         )}
-        <input type="hidden" name="workerIds" value={chosen.join(',')} />
+        <input type="hidden" name="workerIds" value={workers.chosen.join(',')} />
+        {alerts.length > 0 &&
+          contractorId &&
+          (workers.wrongContractor || workers.loading || workers.error) && (
+            <input
+              type="hidden"
+              name="workerError"
+              value={tr(
+                workers.wrongContractor
+                  ? 'incidentCreate.wrongContractor'
+                  : 'common.loading_workers',
+              )}
+            />
+          )}
         <Field
           name="reason"
           label={
@@ -1778,7 +1833,7 @@ function ResponsibilityFields({
               ? tr('common.correction_reason')
               : tr('incidentCreate.responsibilityReason')
           }
-          hint={tr('incidentCreate.responsibilityHint')}
+          hint={alerts.length ? undefined : tr('incidentCreate.responsibilityHint')}
           type="textarea"
           required
           maxLength={2000}
@@ -1786,6 +1841,11 @@ function ResponsibilityFields({
       </fieldset>
       {handover && (
         <fieldset className="contents" disabled={handoverLocked}>
+          {alerts.length > 0 && (
+            <h3 className="border-t border-[var(--border)] pt-4 font-semibold">
+              {tr('incidentCreate.action')}
+            </h3>
+          )}
           <Assignee
             key={contractorId}
             p={p}

@@ -50,6 +50,8 @@ export function useIncidentOccurrence(p: WorkflowProps, alertIds: string[], enab
   const validate = (form: FormData): FieldErrors => {
     if (!enabled) return {};
     if (sourcesUnavailable) return { alertIds: tr('incidentCreate.sourcesChanged') };
+    const workerError = form.get('workerError');
+    if (workerError) return { contractorId: String(workerError) };
     const values = alertIds.length
       ? alerts.map((a) => Date.parse(a.lastDetectedAt))
       : [Date.parse(String(form.get('occurredAt') ?? ''))];

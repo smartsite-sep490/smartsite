@@ -55,6 +55,7 @@ export interface SafetyAlertsViewProps {
   initialAlertId?: string;
   initialRelatedAlertFilter?: RelatedAlertFilter;
   initialAlertIds?: readonly string[];
+  suggestedWorkerId?: string;
   initialIncidentId?: string;
   initialChecklistId?: string;
   initialActionId?: string;
@@ -203,6 +204,7 @@ export function SafetyAlertsView({
   initialAlertId,
   initialRelatedAlertFilter,
   initialAlertIds,
+  suggestedWorkerId,
   initialIncidentId,
   initialChecklistId,
   initialActionId,
@@ -1145,6 +1147,9 @@ export function SafetyAlertsView({
           user={session.user}
           initialAlertId={incidentSourceAlert}
           initialAlertIds={incidentSourceAlertIds}
+          suggestedWorkerId={
+            incidentSourceAlertIds.join(',') === initialAlertIdsKey ? suggestedWorkerId : undefined
+          }
           onSourceConsumed={(createdId) => {
             if (createdId) setCreatedIncidentId(createdId);
             setIncidentSourceAlert('');

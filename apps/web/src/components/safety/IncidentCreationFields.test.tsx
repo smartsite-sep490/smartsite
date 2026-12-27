@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { incidentDraft } from './incident-draft';
+import i18n from '../../i18n';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -31,6 +33,19 @@ const alert = (id: string, lastDetectedAt: string, zoneId: string): SafetyAlertD
   detectionsTotal: 0,
   reviews: [],
   reviewsTotal: 0,
+});
+it('drafts only distinct selected findings in the current language', async () => {
+  const helmet = alert('a', '2026-01-02T01:00:00Z', 'zone-a');
+  const vest = { ...helmet, id: 'b', candidateSubtype: 'PPE_SAFETY_VEST_MISSING' };
+  expect(incidentDraft([])).toEqual({ title: '', description: '' });
+  expect(incidentDraft([{ ...helmet, candidateSubtype: 'UNRECOGNIZED' }]).title).toBe(
+    'Ppe violation',
+  );
+  await i18n.changeLanguage('vi');
+  expect(incidentDraft([helmet, vest, { ...helmet, id: 'c' }])).toEqual({
+    title: 'Thiếu mũ bảo hộ, Thiếu áo phản quang',
+    description: 'Camera ghi nhận thiếu mũ bảo hộ, thiếu áo phản quang.',
+  });
 });
 function mount(
   ids: string[] = [],

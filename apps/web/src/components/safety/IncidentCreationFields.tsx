@@ -44,51 +44,53 @@ export function IncidentOccurrenceFields({
           source.sources.forEach((q) => void q.refetch());
         }}
       />
-      {source.loading ? (
-        <p>{tr('common.loading')}</p>
-      ) : linked ? (
-        <FormField name="occurredAt" label={tr('incident_view.occurred_at_local_time')}>
-          <div>
-            {validSourceTimes && source.alerts.length === source.sources.length && (
-              <p>{date(new Date(Math.min(...sourceTimes)).toISOString())}</p>
-            )}
-            <p className="text-xs">{tr('incidentCreate.sourceTime')}</p>
-          </div>
-        </FormField>
-      ) : (
-        <Field
-          name="occurredAt"
-          label={tr('incident_view.occurred_at_local_time')}
-          type="datetime-local"
-          step="any"
-          required
-          defaultValue={source.clock.data ? localInput(source.clock.data.now) : undefined}
-        />
-      )}
-      <RequestError error={zones.error} retry={() => void zones.refetch()} />
-      <FormField name="zoneId" label={tr('common.zone')}>
-        {linked ? (
-          <p>
-            {zoneIds.size > 1
-              ? tr('incidentCreate.multipleZones')
-              : (zones.data?.items.find((z) => z.id === sourceZone)?.name ??
-                tr('common.zone_unavailable'))}
-          </p>
+      <div className={linked ? 'grid grid-cols-1 gap-2 sm:grid-cols-2' : 'contents'}>
+        {source.loading ? (
+          <p>{tr('common.loading')}</p>
+        ) : linked ? (
+          <FormField name="occurredAt" label={tr('incident_view.occurred_at_local_time')}>
+            <div>
+              {validSourceTimes && source.alerts.length === source.sources.length && (
+                <p>{date(new Date(Math.min(...sourceTimes)).toISOString())}</p>
+              )}
+              <p className="sr-only">{tr('incidentCreate.sourceTime')}</p>
+            </div>
+          </FormField>
         ) : (
-          <SmartNativeSelect
-            name="zoneId"
-            className={fieldClass}
-            disabled={zones.isPending || zones.isError}
-          >
-            <option value="">{tr('incidentCreate.noZone')}</option>
-            {zones.data?.items.map((z) => (
-              <option value={z.id} key={z.id}>
-                {z.name}
-              </option>
-            ))}
-          </SmartNativeSelect>
+          <Field
+            name="occurredAt"
+            label={tr('incident_view.occurred_at_local_time')}
+            type="datetime-local"
+            step="any"
+            required
+            defaultValue={source.clock.data ? localInput(source.clock.data.now) : undefined}
+          />
         )}
-      </FormField>
+        <RequestError error={zones.error} retry={() => void zones.refetch()} />
+        <FormField name="zoneId" label={tr('common.zone')}>
+          {linked ? (
+            <p>
+              {zoneIds.size > 1
+                ? tr('incidentCreate.multipleZones')
+                : (zones.data?.items.find((z) => z.id === sourceZone)?.name ??
+                  tr('common.unknown'))}
+            </p>
+          ) : (
+            <SmartNativeSelect
+              name="zoneId"
+              className={fieldClass}
+              disabled={zones.isPending || zones.isError}
+            >
+              <option value="">{tr('incidentCreate.noZone')}</option>
+              {zones.data?.items.map((z) => (
+                <option value={z.id} key={z.id}>
+                  {z.name}
+                </option>
+              ))}
+            </SmartNativeSelect>
+          )}
+        </FormField>
+      </div>
     </>
   );
 }
