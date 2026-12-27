@@ -1827,6 +1827,76 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       6,
     );
   });
+  it('preserves the first two Safety zones tracked frames through congested startup', async () => {
+    await assertStartupPairs(
+      921,
+      [
+        [0, 1, 0],
+        [316, 2, 86],
+        [543, 3, 123],
+        [676, 4, 228],
+        [789, 5, 295],
+        [900, 6, 329],
+        [980, 7, 404],
+        [1048, 8, 481],
+        [1052, 4, 'person'],
+        [1109, 9, 519],
+        [1162, 10, 610],
+        [1208, 11, 681],
+        [1253, 12, 727],
+        [1256, 10, 'preview'],
+        [1303, 13, 803],
+        [1374, 14, 890],
+        [1448, 15, 928],
+        [1491, 16, 1005],
+        [1510, 17, 1083],
+        [1512, 13, 'person'],
+        [5500, 100, 5500],
+      ],
+      [4, 13],
+      100,
+    );
+  });
+
+  it('preserves the first two Safety ppe tracked frames through congested startup', async () => {
+    await assertStartupPairs(
+      923,
+      [
+        [0, 1, 0],
+        [323, 2, 82],
+        [541, 3, 148],
+        [664, 4, 199],
+        [676, 1, 'preview'],
+        [799, 5, 270],
+        [898, 6, 365],
+        [974, 7, 393],
+        [1040, 8, 471],
+        [1105, 9, 544],
+        [1152, 10, 596],
+        [1155, 8, 'preview'],
+        [1214, 11, 668],
+        [1245, 12, 750],
+        [1249, 10, 'preview'],
+        [1294, 13, 792],
+        [1373, 14, 872],
+        [1377, 8, 'person'],
+        [1421, 15, 951],
+        [1469, 16, 996],
+        [1495, 17, 1071],
+        [1497, 15, 'preview'],
+        [1526, 18, 1146],
+        [1553, 19, 1192],
+        [1569, 20, 1266],
+        [1588, 21, 1365],
+        [1610, 22, 1389],
+        [1612, 17, 'person'],
+        [5500, 100, 5500],
+      ],
+      [8, 17],
+      100,
+    );
+  });
+
   it('returns to raw playback after analysis stops, even when transit stays high', async () => {
     await assertStartupPairs(
       200,
