@@ -255,6 +255,7 @@ export function RawCameraMediaCanvas({
     ? 'vi'
     : 'en';
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const nameOverflow = useRef<HTMLSpanElement>(null);
   const paintHistory = useRef<PaintHistory | null>(null);
 
   const resolvedTargetWidth = image ? mediaWidth(image) || width : width;
@@ -435,19 +436,21 @@ export function RawCameraMediaCanvas({
         !liveFace.displayName.trim()
       )
         continue;
-      names.set(
-        trackId,
-        (language === 'vi' ? 'Gợi ý: ' : 'Suggested: ') + liveFace.displayName.trim(),
-      );
+      names.set(trackId, `Face: ${liveFace.displayName.trim()}`);
     }
     return names;
-  }, [activeDetections, alignedOverlay, language, validFrom]);
+  }, [activeDetections, alignedOverlay, validFrom]);
 
   const accessibleItems = useMemo(() => {
     if (!isOverlayRenderable || !alignedOverlay) return [];
+    const announced = new Set<number>();
     return activeDetections.map((det) => {
       const suggestion = det.trackId == null ? undefined : liveSuggestions.get(det.trackId);
-      const suffix = suggestion ? ' ' + suggestion + '.' : '';
+      let suffix = '';
+      if (suggestion && det.trackId != null && !announced.has(det.trackId)) {
+        announced.add(det.trackId);
+        suffix = ' ' + t('ppe.rawCanvas.faceDescription', { name: det.liveFace?.displayName.trim() });
+      }
       if (alignedOverlay.mode === 'zone') {
         const regionSuffix = det.regionId
           ? ` · ${t('ppe.previewCanvas.regionPrefix')}: ${det.regionId}`
@@ -601,6 +604,8 @@ export function RawCameraMediaCanvas({
   ]);
 
   useLayoutEffect(() => {
+    const overflow = nameOverflow.current;
+    if (overflow) overflow.textContent = '';
     const canvas = canvasRef.current;
     if (!canvas) return;
     const context = canvas.getContext('2d');
@@ -691,6 +696,16 @@ export function RawCameraMediaCanvas({
                   locale: language,
                 },
               );
+              // Use the actual paint result, never the previous frame or another track.
+              // The name stays readable when the warning occupies the only clear slot.
+              if (overflow) {
+                overflow.textContent = [...liveSuggestions]
+                  .filter(([id, name]) => !overlays.some(
+                    ({ trackId, badge }) => trackId === id && badge?.text.endsWith(name),
+                  ))
+                  .map(([id, name]) => `#${id} · ${name}`)
+                  .join('  /  ');
+              }
               if (steady) steady.history.offsets = labelOffsets(alignedOverlay.mode, overlays);
               if (!zone) {
                 const occupiedLabels = occupiedTrackLabels(overlays);
@@ -756,6 +771,12 @@ export function RawCameraMediaCanvas({
 
   return (
     <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
+      {isOverlayRenderable && liveSuggestions.size > 0 && (
+        <span className="pointer-events-none absolute right-2 top-2 z-10 max-w-[75%] rounded bg-black/80 px-2 py-1 text-xs text-white">
+          <span ref={nameOverflow} aria-hidden="true" className="block break-words font-semibold empty:hidden" />
+          {t('ppe.rawCanvas.faceStatus')}
+        </span>
+      )}
       {showZoneLegend && (
         <span className="pointer-events-none absolute bottom-2 left-2 z-10 max-w-[calc(100%-1rem)] rounded bg-slate-950/80 px-2 py-1 text-xs text-slate-200">
           <span className="block">{t('ppe.previewCanvas.observationBoundaries')}</span>
