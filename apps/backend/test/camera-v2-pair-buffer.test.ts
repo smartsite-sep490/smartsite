@@ -1446,3 +1446,18 @@ for (const repeat of [false, true]) {
     episode(24, 2100);
   });
 }
+
+test('v2 skips the old lead when the camera has a capture gap inside a recovery burst', () => {
+  const b = new bufferApi.CameraV2PairBuffer('cam-1');
+  const send = (seq: number, time: number, at: number) =>
+    b.offer({ ...raw(time), sequenceNumber: String(seq) }, now + at);
+  send(1, 0, 350);
+  b.offer({ ...tracked(0), sequenceNumber: '1' }, now + 350);
+  assert.equal(b.take(now + 350)?.[0].sequenceNumber, '1');
+  send(2, 70, 420);
+  assert.equal(b.take(now + 420)?.[0].sequenceNumber, '2');
+  send(5, 390, 990);
+  assert.equal(b.take(now + 990)?.[0].sequenceNumber, '5');
+  [460, 530, 600, 670, 1030, 1100].forEach((cap, i) => send(6 + i, cap, 1500));
+  assert.equal(b.take(now + 1500)?.[0].sequenceNumber, '11');
+});

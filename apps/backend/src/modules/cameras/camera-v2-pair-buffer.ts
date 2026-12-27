@@ -328,7 +328,15 @@ export class CameraV2PairBuffer {
       now - Date.parse(tail.capturedAt) >= MAX_LEADING_AGE_MS
     ) {
       const lead = this.raw.get(this.rawSequence - 2n);
-      if (lead && now - Date.parse(lead.capturedAt) < MAX_DRAIN_AGE_MS - MAX_OUT_OF_BAND_SEND_MS) {
+      // Adjacent sequence numbers need not be adjacent in capture time.
+      // Prefer the latest JPEG after an actual source interruption.
+      const span = lead ? captureMicros(tail.capturedAt) - captureMicros(lead.capturedAt) : 0n;
+      if (
+        lead &&
+        span > 0n &&
+        span <= BigInt(MAX_LEADING_AGE_MS * 1000) &&
+        now - Date.parse(lead.capturedAt) < MAX_DRAIN_AGE_MS - MAX_OUT_OF_BAND_SEND_MS
+      ) {
         this.rescuedTail = true;
         // Compare future progress against the tail, not the older rescued JPEG.
         this.drainAgeMs = -Infinity;
