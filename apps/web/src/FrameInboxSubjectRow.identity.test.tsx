@@ -351,6 +351,33 @@ describe('FrameInboxSubjectRow — identity state clarity, Zone separation, and 
     },
   );
 
+  it('heads the detail with the exact verified name and PPE in both locales', async () => {
+    const { queryClient } = renderRow(
+      makeCase({
+        ppeCandidateSubtypes: ['PPE_HARD_HAT_MISSING'],
+        confirmedIdentity: {
+          source: {
+            alertId: ALERT_ID,
+            eventId: EVENT_ID,
+            personObservationIndex: 0,
+            evidenceIndex: 0,
+          },
+          worker: SUGGESTED_MF05.worker,
+          verificationMethod: 'MANUAL',
+        },
+      }),
+    );
+    const row = screen.getByTestId('frame-subject-row-1');
+    const title = within(row).getByRole('heading', { level: 3 });
+    expect(title.textContent).toMatch(/^Nguyen Van Minh.*hard hat/i);
+    await act(async () => {
+      await i18n.changeLanguage('vi');
+    });
+    expect(title.textContent).toMatch(/^Nguyen Van Minh.*thiếu mũ bảo hộ/i);
+    expect(row.textContent).toContain('Đã xác minh thủ công');
+    queryClient.clear();
+  });
+
   it('keeps exact-source confirmed identity authoritative even when Zone is ALLOWED or stale faceSuggestions are present (EN & VI)', async () => {
     const { queryClient } = renderRow(
       makeCase({

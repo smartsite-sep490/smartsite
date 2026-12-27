@@ -165,6 +165,16 @@ export function parseSafetyFrameConfirmedIdentity(
 }
 
 /** Frame presentation groups cases; acknowledgement remains per recipient revision. */
+// Optional during rolling upgrades. Only reviewable PPE from this exact episode.
+export const FRAME_PPE_SUBTYPES = [
+  'PPE_HARD_HAT_MISSING',
+  'PPE_SAFETY_VEST_MISSING',
+  'PPE_GLOVES_MISSING',
+  'PPE_BOOTS_MISSING',
+  'PPE_GOGGLES_MISSING',
+  'PPE_MASK_MISSING',
+] as const;
+
 export interface SafetyFrameInboxPage {
   total: number;
   unreadCount: number;
@@ -185,6 +195,7 @@ export interface SafetyFrameInboxPage {
       episodeId: string;
       /** PPE findings only, unlike the all-finding count in an episode detail. */
       findingCount: number;
+      ppeCandidateSubtypes?: (typeof FRAME_PPE_SUBTYPES)[number][];
       hasZoneFinding?: boolean;
       unread: boolean;
       contentRevision: number;
@@ -320,6 +331,16 @@ export function parseSafetyFrameInboxPage(value: unknown): SafetyFrameInboxPage 
           !integer(entry.contentRevision, 1) ||
           typeof entry.unread !== 'boolean' ||
           !Array.isArray(entry.zoneEntries)
+        )
+          return null;
+        const codes = entry.ppeCandidateSubtypes;
+        if (
+          codes !== undefined &&
+          (!Array.isArray(codes) ||
+            codes.length > FRAME_PPE_SUBTYPES.length ||
+            codes.length > entry.findingCount ||
+            new Set(codes).size !== codes.length ||
+            !codes.every((code) => FRAME_PPE_SUBTYPES.includes(code)))
         )
           return null;
         recipients.add(entry.recipientId);

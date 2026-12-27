@@ -1,3 +1,7 @@
+import {
+  usePpePersonLabel,
+  visiblePpeLabels,
+} from './components/safety-episodes/usePpePersonLabel';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -74,6 +78,7 @@ export function FrameInboxCards({
   onRefetch,
 }: FrameInboxCardsProps) {
   const { t } = useTranslation();
+  const personLabel = usePpePersonLabel();
   const { t: tSafety } = useTranslation(SAFETY_NAMESPACE);
   const queryClient = useQueryClient();
   const isMountedRef = useRef(true);
@@ -427,26 +432,36 @@ export function FrameInboxCards({
               ...(unavailableZoneCount > 0
                 ? [tSafety('frameInbox.zoneUnavailableCount', { count: unavailableZoneCount })]
                 : []),
-              ...(confirmed.size
-                ? [
-                    tSafety('trackedFaceSuggestion.confirmed'),
-                    ...[...confirmed.values()]
-                      .slice(0, MAX_COLLAPSED_WORKERS)
-                      .map(({ worker }) => worker.displayName + ' (' + worker.externalId + ')'),
-                  ]
-                : []),
-              ...(confirmed.size > MAX_COLLAPSED_WORKERS
-                ? [tSafety('trackedFaceSuggestion.moreWorkers', {
-                    count: confirmed.size - MAX_COLLAPSED_WORKERS,
-                  })]
-                : []),
-              ...(cachedFrameSuggestions.length > 0
-                ? [
-                    `${tSafety('trackedFaceSuggestion.label')}: ${cachedFrameSuggestions
-                      .map((item) => `${item.worker.displayName} (${item.worker.externalId})`)
-                      .join(', ')} (${tSafety('trackedFaceSuggestion.unverifiedShort')})`,
-                  ]
-                : []),
+              ...(frame.cases.some((c) => c.ppeCandidateSubtypes?.length)
+                ? visiblePpeLabels(frame.cases, frame.siteId, personLabel).map((label) =>
+                    [label.title, label.subtitle].filter(Boolean).join(' · '),
+                  )
+                : [
+                    ...(confirmed.size
+                      ? [
+                          tSafety('trackedFaceSuggestion.confirmed'),
+                          ...[...confirmed.values()]
+                            .slice(0, MAX_COLLAPSED_WORKERS)
+                            .map(
+                              ({ worker }) => worker.displayName + ' (' + worker.externalId + ')',
+                            ),
+                        ]
+                      : []),
+                    ...(confirmed.size > MAX_COLLAPSED_WORKERS
+                      ? [
+                          tSafety('trackedFaceSuggestion.moreWorkers', {
+                            count: confirmed.size - MAX_COLLAPSED_WORKERS,
+                          }),
+                        ]
+                      : []),
+                    ...(cachedFrameSuggestions.length > 0
+                      ? [
+                          `${tSafety('trackedFaceSuggestion.label')}: ${cachedFrameSuggestions
+                            .map((item) => `${item.worker.displayName} (${item.worker.externalId})`)
+                            .join(', ')} (${tSafety('trackedFaceSuggestion.unverifiedShort')})`,
+                        ]
+                      : []),
+                  ]),
               t(expanded ? 'frameInbox.hideBreakdown' : 'frameInbox.showBreakdown'),
             ].join(' · ');
 
