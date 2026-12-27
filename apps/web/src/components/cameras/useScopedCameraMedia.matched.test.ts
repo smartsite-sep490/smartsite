@@ -3715,6 +3715,68 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       }
     }
   });
+  it.each([
+    [1694, [
+      [0, 1, 0, 'raw'], [11, 1, 0, 'track'], [349, 10, 625, 'raw'], [548, 11, 698, 'raw'],
+      [705, 12, 733, 'raw'], [817, 13, 775, 'raw'], [911, 14, 837, 'raw'], [987, 15, 894, 'raw'],
+      [1056, 16, 958, 'raw'], [1114, 17, 1015, 'raw'], [1166, 18, 1079, 'raw'], [1171, 10, 625, 'track'],
+      [1250, 19, 1203, 'raw'], [1316, 20, 1256, 'raw'], [1393, 21, 1320, 'raw'], [1414, 22, 1375, 'raw'],
+      [1444, 23, 1438, 'raw'], [1448, 19, 1203, 'pre'], [1474, 24, 1499, 'raw'], [1500, 25, 1559, 'raw'],
+      [1536, 26, 1616, 'raw'], [1539, 22, 1375, 'pre'], [1550, 27, 1682, 'raw'], [1574, 28, 1800, 'raw'],
+      [1601, 29, 1864, 'raw'], [1605, 19, 1203, 'track'], [1636, 30, 1954, 'raw'], [1732, 31, 2008, 'raw'],
+      [1760, 32, 2037, 'raw'], [1773, 33, 2095, 'raw'], [1776, 28, 1800, 'track'],
+    ]],
+    [1494, [
+      [0, 1, 0, 'raw'], [85, 1, 0, 'track'], [366, 3, 124, 'raw'], [372, 3, 124, 'pre'],
+      [550, 7, 395, 'raw'], [689, 8, 495, 'raw'], [824, 9, 504, 'raw'], [915, 10, 604, 'raw'],
+      [984, 11, 659, 'raw'], [987, 8, 495, 'pre'], [1049, 12, 718, 'raw'], [1108, 13, 781, 'raw'],
+      [1159, 14, 842, 'raw'], [1163, 11, 659, 'pre'], [1233, 15, 899, 'raw'], [1238, 10, 604, 'track'],
+      [1312, 16, 999, 'raw'], [1374, 17, 1025, 'raw'], [1417, 18, 1086, 'raw'], [1435, 19, 1200, 'raw'],
+      [1439, 16, 999, 'pre'], [1462, 20, 1271, 'raw'], [1488, 21, 1322, 'raw'], [1514, 22, 1389, 'raw'],
+      [1517, 19, 1200, 'pre'], [1538, 23, 1438, 'raw'], [1561, 24, 1499, 'raw'], [1585, 25, 1558, 'raw'],
+      [1588, 21, 1322, 'pre'], [1630, 26, 1632, 'raw'], [1710, 27, 1690, 'raw'], [1718, 19, 1200, 'track'],
+      [1733, 28, 1836, 'raw'], [1751, 29, 1861, 'raw'], [1774, 30, 1929, 'raw'], [1791, 31, 1984, 'raw'],
+      [1810, 32, 2051, 'raw'], [1833, 33, 2112, 'raw'], [1844, 34, 2161, 'raw'], [1848, 28, 1836, 'track'],
+    ]],
+    [1018, [
+      [0, 1, 0, 'raw'], [353, 2, 60, 'raw'], [566, 3, 110, 'raw'], [713, 4, 202, 'raw'],
+      [834, 5, 242, 'raw'], [924, 6, 292, 'raw'], [932, 3, 110, 'pre'], [1013, 7, 353, 'raw'],
+      [1070, 8, 417, 'raw'], [1075, 1, 0, 'track'], [1134, 9, 535, 'raw'], [1189, 10, 599, 'raw'],
+      [1255, 11, 652, 'raw'], [1339, 12, 711, 'raw'], [1344, 9, 535, 'pre'], [1400, 13, 789, 'raw'],
+      [1443, 14, 833, 'raw'], [1469, 15, 895, 'raw'], [1501, 16, 954, 'raw'], [1504, 12, 711, 'pre'],
+      [1524, 17, 1015, 'raw'], [1547, 18, 1084, 'raw'], [1551, 10, 599, 'track'],
+    ]],
+  ] as const)('pairs the next valid person while draining an opening burst (%i ms)', async (age, events) => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const start = h.getNowMs() - age;
+    let previous = 0;
+    let shown = 0;
+    // Replay relative arrival times without recording images or identities.
+    for (const [at, id, offset, kind] of events) {
+      const seq = String(id);
+      await act(async () => {
+        h.advanceClock(at - previous);
+        previous = at;
+        if (kind === 'raw') h.callbacks.onFrame?.(makeMediaFrame(seq, start + offset));
+        else if (kind === 'pre') h.callbacks.onOverlayV2?.(preliminary(seq, start + offset));
+        else h.callbacks.onOverlayV2?.({
+          ...makeOverlay(seq, start + offset),
+          overlayVersion: 2,
+          overlayStage: 'TRACKED_ANALYSIS',
+          detections: [{ trackId: 7, confidence: 0.95, active: true, label: 'Person',
+            boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 } }],
+        });
+        await Promise.resolve();
+      });
+      const pair = resolveVisibleLivePair(h.hook.result.current);
+      expect(Number(pair.displayLiveFrame?.sequenceNumber ?? shown)).toBeGreaterThanOrEqual(shown);
+      shown = Number(pair.displayLiveFrame?.sequenceNumber ?? shown);
+      if (kind === 'track' && age + at - offset < 2000) {
+        expect(shown).toBe(id);
+        expect(pair.raw.matchedPresentation?.overlayMetadata.overlayStage).toBe('TRACKED_ANALYSIS');
+      }
+    }
+  });
   it('pairs the first and second fresh tracked people after a high-transit preliminary startup pair without delaying the opening frame or rewinding (zones seq 107821 & 107830)', async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     const cap0 = h.getNowMs() - 1260;
