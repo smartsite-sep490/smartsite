@@ -72,8 +72,17 @@ function ScopedRecentPpe({ packet }: { packet: CameraPresentationOverlay }) {
     );
     return () => clearTimeout(timer);
   }, [seen]);
+  const hasTrackedPerson =
+    packet.overlayStage === 'TRACKED_ANALYSIS' &&
+    packet.detections.some((person) => person.trackId != null);
   return (
-    <div className="grid min-h-8 min-w-0 gap-1 bg-slate-950 px-4 py-1 text-sm text-sky-200">
+    <div
+      className={
+        hasTrackedPerson
+          ? 'grid min-h-9 min-w-0 gap-1 bg-slate-950 px-4 py-1 text-sm text-sky-200'
+          : 'grid min-h-9 min-w-0 gap-1 bg-slate-950 px-4 py-1 text-sm text-sky-200 empty:hidden'
+      }
+    >
       {packet.detections.map((person) => {
         if (person.trackId == null) return null;
         const names = (missing: boolean) =>

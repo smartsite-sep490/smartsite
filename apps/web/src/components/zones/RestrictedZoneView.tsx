@@ -330,13 +330,14 @@ function RestrictedZoneViewInner({
   );
   const socketError = socketRuntimeError;
 
-  // Update clock every second
+  // Update clock every second only in standalone fixture mode (live monitoring does not render clockTime).
   useEffect(() => {
+    if (linkedMonitoring) return;
     const timer = setInterval(() => {
       setClockTime(formatClockTime());
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [linkedMonitoring]);
 
   // Track container dimensions for accurate object-cover polygon mapping
   useEffect(() => {

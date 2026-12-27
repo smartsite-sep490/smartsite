@@ -276,6 +276,10 @@ test(
       capacitySkips: 0,
       matchRequests: 3,
       noCandidate: 1,
+      noReference: 0,
+      belowLiveBand: 0,
+      scopeUnavailable: 0,
+      deadline: 0,
       errors: 0,
       namedFrames: 1,
     });

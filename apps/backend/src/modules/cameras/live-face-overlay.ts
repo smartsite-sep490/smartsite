@@ -75,6 +75,10 @@ export class LiveFaceOverlay {
     capacitySkips: 0,
     matchRequests: 0,
     noCandidate: 0,
+    noReference: 0,
+    belowLiveBand: 0,
+    scopeUnavailable: 0,
+    deadline: 0,
     errors: 0,
     namedFrames: 0,
   };
@@ -277,7 +281,12 @@ export class LiveFaceOverlay {
         return;
       }
       this.stats.matchRequests++;
-      const match = await this.matcher.match({ siteId: this.siteId, jpeg, signal });
+      const match = await this.matcher.match({
+        siteId: this.siteId,
+        jpeg,
+        signal,
+        onMiss: (reason) => { this.stats[reason]++; },
+      });
       if (!match) this.stats.noCandidate++;
       const matchedAt = this.now();
       if (
@@ -299,7 +308,7 @@ export class LiveFaceOverlay {
         previous.match.workerId === match.workerId &&
         previous.match.revision === match.revision &&
         previous.match.displayName === match.displayName;
-      if (agree && !(await this.matcher.recheck(this.siteId, previous.match, signal))) {
+      if (agree && !(await this.matcher.recheck(this.siteId, previous.match, signal, match))) {
         delete track.evidence;
         return;
       }
