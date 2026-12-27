@@ -856,6 +856,46 @@ export function useScopedCameraMedia({
           return;
         }
         matchedTtlTimerRef.current = null;
+        // A silent socket can leave several decoded previews ahead of the
+        // expired tracked pair. Bridge to the first still-fresh exact preview
+        // rather than jumping past its pending tracked upgrade.
+        const held = lastMatched;
+        const at = now ? now() : Date.now();
+        if (
+          livePlayback &&
+          held?.overlayStage === 'TRACKED_ANALYSIS' &&
+          held.matchedAt !== undefined &&
+          held.sessionId === committedSessionId &&
+          held.sessionId === receivedSessionId &&
+          at - lastDecodeAt > DEFAULT_MAX_MOVING_OVERLAY_LAG_MS
+        ) {
+          const latestCapture = retainedRawFrames.at(-1)?.capturedMs ?? at;
+          const bridge = retainedRawFrames.find((entry) =>
+            entry.sequence > held.sequence &&
+            entry.capturedMs > held.capturedMs &&
+            latestCapture - entry.capturedMs <= MAX_EXACT_LIVE_BUFFER_MS &&
+            entry.capturedMs + MAX_MATCHED_PRESENTATION_AGE_MS > at + 1000 / 60 &&
+            retainedOverlayCandidates.some((o) =>
+              o.overlayStage === 'PRELIMINARY_OBJECT_PREVIEW' && isExactPendingRawMatch(entry.frame, o),
+            ),
+          );
+          if (bridge) {
+            const next = resolveExactMatchForSession(held.sessionId, at, undefined, bridge.sequence);
+            if (next) {
+              recoverySequenceFloor = bridge.sequence;
+              rejoinUntil = Math.min(
+                at + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS,
+                bridge.capturedMs + MAX_MATCHED_PRESENTATION_AGE_MS,
+              );
+              setCommittedState((prev) =>
+                prev.scopeKey === currentScopeKey && prev.frame?.sessionId === held.sessionId
+                  ? { ...prev, matchedPresentation: next }
+                  : prev,
+              );
+              return;
+            }
+          }
+        }
         lastMatched = null;
         recoverySequenceFloor = retainedRawFrames.at(-1)?.sequence ?? null;
         setCommittedState((prev) => {
@@ -869,6 +909,7 @@ export function useScopedCameraMedia({
       expectedSessionId: string,
       currentTime: number,
       arrival?: bigint,
+      bridgeSequence?: bigint,
     ): MatchedCameraPresentation | undefined => {
       const latestRawAgeMs = currentTime - (retainedRawFrames.at(-1)?.capturedMs ?? currentTime);
       const suppressPreliminary =
@@ -879,7 +920,9 @@ export function useScopedCameraMedia({
             latestRawAgeMs > MAX_EXACT_LIVE_BUFFER_MS));
       const exactMatch = findNewestExactMatchedPresentation(
         retainedRawFrames,
-        suppressPreliminary
+        bridgeSequence !== undefined
+          ? retainedOverlayCandidates.filter((o) => BigInt(o.sequenceNumber) === bridgeSequence)
+          : suppressPreliminary
           ? retainedOverlayCandidates.filter((o) => o.overlayStage !== 'PRELIMINARY_OBJECT_PREVIEW')
           : retainedOverlayCandidates,
         {
@@ -984,7 +1027,9 @@ export function useScopedCameraMedia({
       const { detections, zoneDetections } = exactMatch.presentation.overlayMetadata;
       const hasPerson = detections.length > 0 || zoneDetections.length > 0;
       const livePairBudgetMs =
-        trackedLive && hasPerson
+        bridgeSequence !== undefined
+          ? MAX_EXACT_LIVE_BUFFER_MS
+          : trackedLive && hasPerson
           ? Math.min(MAX_TRACKED_PERSON_BUFFER_MS, rawLeadMs + MAX_EXACT_LIVE_BUFFER_MS)
           : trackedLive
             ? Math.min(MAX_EXACT_LIVE_BUFFER_MS, rawLeadMs + DEFAULT_MAX_MOVING_OVERLAY_LAG_MS)
@@ -1024,7 +1069,7 @@ export function useScopedCameraMedia({
         overlayStage: exactMatch.presentation.overlayMetadata.overlayStage,
       };
       scheduleMatchedTtl(exactMatch.capturedMs, currentTime);
-      return trackedLive
+      return trackedLive || bridgeSequence !== undefined
         ? { ...exactMatch.presentation, livePairBudgetMs }
         : exactMatch.presentation;
     };
