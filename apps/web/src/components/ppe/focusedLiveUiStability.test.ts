@@ -10,10 +10,16 @@ import {
   LIVE_ACTIVE_PEOPLE_GRACE_MS,
   LIVE_EMPTY_SCENE_CAPTURE_GAP_MS,
   LIVE_EMPTY_SCENE_GRACE_MS,
+  LIVE_OPENING_AWAITING_AI_LAG_GRACE_MS,
+  LIVE_OPENING_REVEAL_MAX_WAIT_MS,
+  LIVE_OPENING_REVEAL_MIN_TTL_MS,
+  LIVE_OPENING_REVEAL_UNBROKEN_MIN_TTL_MS,
   LIVE_STALLED_REBUFFER_GRACE_MS,
   LIVE_TRACKING_PENDING_GRACE_MS,
   quantizeLiveLagMs,
   resolveLiveUiGapBridge,
+  resolveOpeningAwaitingAiState,
+  resolveOpeningRevealState,
   resolveRetainedStaticGeometry,
 } from './focusedLiveUiStability';
 
@@ -436,5 +442,258 @@ describe('focusedLiveUiStability', () => {
     expect(quantizeLiveLagMs(612)).toBe(600);
     expect(quantizeLiveLagMs(1180)).toBe(1250);
     expect(quantizeLiveLagMs(2610)).toBe(2500);
+  });
+
+  it('holds near-expiry cached openers behind truthful connecting until healthy TTL, 2 unbroken frames, or bounded timeout, resetting on STALLED and bypassing real errors at 0ms', () => {
+    const baseInput = {
+      previous: null,
+      scopeKey: 'stage-1',
+      mode: 'live' as const,
+      aiPaused: false,
+      denied: false,
+      showLocalFallback: false,
+      effectiveErrorStatus: null,
+      zonesErrorStatus: null,
+      rawStatus: 'LIVE' as const,
+      rawError: null,
+      hasLivePixelFrame: true,
+      frameSessionId: 'sess-1',
+      frameSequenceNumber: '10',
+      committedFrameRemainingTtlMs: LIVE_OPENING_REVEAL_MIN_TTL_MS as number | null | undefined,
+    };
+
+    // Healthy TTL (>= 550ms) and undefined mock metadata reveal immediately at 0ms
+    expect(resolveOpeningRevealState(baseInput).holdOpeningReveal).toBe(false);
+    expect(resolveOpeningRevealState(baseInput).state?.revealed).toBe(true);
+    expect(
+      resolveOpeningRevealState({ ...baseInput, committedFrameRemainingTtlMs: undefined })
+        .holdOpeningReveal,
+    ).toBe(false);
+
+    // Near-expiry opener (280ms) stays behind connecting; STALLED resets unbroken count to 0
+    const opener1 = resolveOpeningRevealState({
+      ...baseInput,
+      committedFrameRemainingTtlMs: 280,
+    });
+    expect(opener1.holdOpeningReveal).toBe(true);
+    expect(opener1.state?.waiting).toBe(true);
+    expect(opener1.state?.unbrokenLiveCount).toBe(1);
+
+    const delayed = resolveOpeningRevealState({ ...baseInput, previous: opener1.state });
+    expect(delayed.state?.sessionId).toBe('sess-1');
+    for (const previous of [opener1.state, delayed.state]) {
+      const paired = resolveOpeningRevealState({ ...baseInput, previous, hasExactAlignment: true });
+      expect(paired.state?.sessionId).toBeNull();
+      const interruption = resolveOpeningRevealState({
+        ...baseInput,
+        previous: paired.state,
+        rawStatus: 'STALLED',
+        hasLivePixelFrame: false,
+      });
+      const recovered = resolveOpeningRevealState({ ...baseInput, previous: interruption.state });
+      expect(recovered.state?.sessionId).toBeNull();
+      expect(recovered.holdOpeningReveal).toBe(false);
+    }
+
+    const stalled1 = resolveOpeningRevealState({
+      ...baseInput,
+      previous: opener1.state,
+      rawStatus: 'STALLED',
+      hasLivePixelFrame: false,
+      frameSessionId: undefined,
+      frameSequenceNumber: undefined,
+      committedFrameRemainingTtlMs: null,
+    });
+    expect(stalled1.holdOpeningReveal).toBe(true);
+    expect(stalled1.state?.waiting).toBe(true);
+    expect(stalled1.state?.unbrokenLiveCount).toBe(0);
+
+    // Frame #2 after STALLED with only 120ms TTL stays hidden; 2nd unbroken with >= 300ms reveals
+    const frame2 = resolveOpeningRevealState({
+      ...baseInput,
+      previous: stalled1.state,
+      frameSequenceNumber: '11',
+      committedFrameRemainingTtlMs: 120,
+    });
+    expect(frame2.holdOpeningReveal).toBe(true);
+    expect(frame2.state?.unbrokenLiveCount).toBe(1);
+
+    // Re-rendering identical sequence does not falsely increment unbrokenLiveCount
+    const sameSeq = resolveOpeningRevealState({
+      ...baseInput,
+      previous: frame2.state,
+      frameSequenceNumber: '11',
+      committedFrameRemainingTtlMs: 120,
+    });
+    expect(sameSeq.holdOpeningReveal).toBe(true);
+    expect(sameSeq.state?.unbrokenLiveCount).toBe(1);
+
+    // 2nd unbroken frame with < 300ms TTL still waits; >= 300ms reveals and latches permanently
+    const tooShortSecond = resolveOpeningRevealState({
+      ...baseInput,
+      previous: frame2.state,
+      frameSequenceNumber: '12',
+      committedFrameRemainingTtlMs: LIVE_OPENING_REVEAL_UNBROKEN_MIN_TTL_MS - 1,
+    });
+    expect(tooShortSecond.holdOpeningReveal).toBe(true);
+    expect(tooShortSecond.state?.unbrokenLiveCount).toBe(2);
+
+    const steadyReveal = resolveOpeningRevealState({
+      ...baseInput,
+      previous: tooShortSecond.state,
+      frameSequenceNumber: '13',
+      committedFrameRemainingTtlMs: LIVE_OPENING_REVEAL_UNBROKEN_MIN_TTL_MS,
+    });
+    expect(steadyReveal.holdOpeningReveal).toBe(false);
+    expect(steadyReveal.state?.revealed).toBe(true);
+
+    // Once revealed, never re-engages on later low-TTL frames or STALLED
+    expect(
+      resolveOpeningRevealState({
+        ...baseInput,
+        previous: steadyReveal.state,
+        frameSequenceNumber: '14',
+        committedFrameRemainingTtlMs: 80,
+      }).holdOpeningReveal,
+    ).toBe(false);
+
+    // Bounded timeout reveals LIVE frame immediately and stops holding STALLED
+    const timedOutState = { ...opener1.state!, timedOut: true };
+    expect(LIVE_OPENING_REVEAL_MAX_WAIT_MS).toBeGreaterThan(0);
+    expect(
+      resolveOpeningRevealState({
+        ...baseInput,
+        previous: timedOutState,
+        committedFrameRemainingTtlMs: 120,
+      }).holdOpeningReveal,
+    ).toBe(false);
+    expect(
+      resolveOpeningRevealState({
+        ...baseInput,
+        previous: timedOutState,
+        rawStatus: 'STALLED',
+        hasLivePixelFrame: false,
+        committedFrameRemainingTtlMs: null,
+      }).holdOpeningReveal,
+    ).toBe(false);
+
+    // 0ms fail-closed bypass on real errors, 409, UNAVAILABLE, HALTED, aiPaused, or local fallback
+    for (const override of [
+      { denied: true, effectiveErrorStatus: 403 },
+      { effectiveErrorStatus: 503, rawStatus: 'UNAVAILABLE' as const },
+      { zonesErrorStatus: 409 },
+      { rawError: 'Camera connection did not supply a fresh video frame.' },
+      { aiPaused: true },
+      { showLocalFallback: true },
+    ]) {
+      expect(
+        resolveOpeningRevealState({
+          ...baseInput,
+          previous: opener1.state,
+          committedFrameRemainingTtlMs: 150,
+          ...override,
+        }),
+      ).toEqual({ state: null, holdOpeningReveal: false });
+    }
+  });
+
+  it('holds truthful awaiting AI across brief pre-first-match lag within bounded wait, never extends on null oscillation, latches off after first match, and clears at 0ms on real errors', () => {
+    const baseInput = {
+      previous: null,
+      scopeKey: 'scope-open',
+      mode: 'live' as const,
+      aiPaused: false,
+      showLocalFallback: false,
+      effectiveErrorStatus: null,
+      zonesErrorStatus: null,
+      rawStatus: 'LIVE' as const,
+      present: true,
+      rawReady: true,
+      hasVisibleAlignedLiveOverlay: false,
+      isPresentationLatched: false,
+      liveOverlayWithheldForLag: false,
+      frameCapturedAt: '2026-11-22T16:10:00.000Z',
+    };
+
+    expect(resolveOpeningAwaitingAiState(baseInput)).toEqual({ state: null, holdAwaitingAi: false });
+
+    const lagStart = resolveOpeningAwaitingAiState({
+      ...baseInput,
+      liveOverlayWithheldForLag: true,
+      frameCapturedAt: '2026-11-22T16:10:01.000Z',
+    });
+    expect(lagStart.holdAwaitingAi).toBe(true);
+    expect(lagStart.state?.lagStartedCapturedMs).toBe(Date.parse('2026-11-22T16:10:01.000Z'));
+
+    const nullDip = resolveOpeningAwaitingAiState({
+      ...baseInput,
+      previous: lagStart.state,
+      liveOverlayWithheldForLag: false,
+      frameCapturedAt: '2026-11-22T16:10:01.300Z',
+    });
+    expect(nullDip.state).toBe(lagStart.state);
+    expect(nullDip.holdAwaitingAi).toBe(false);
+
+    const expired = resolveOpeningAwaitingAiState({
+      ...baseInput,
+      previous: nullDip.state,
+      liveOverlayWithheldForLag: true,
+      frameCapturedAt: new Date(
+        Date.parse('2026-11-22T16:10:01.000Z') + LIVE_OPENING_AWAITING_AI_LAG_GRACE_MS,
+      ).toISOString(),
+    });
+    expect(expired.holdAwaitingAi).toBe(false);
+    expect(expired.state?.lagGraceExpired).toBe(true);
+
+    const matched = resolveOpeningAwaitingAiState({
+      ...baseInput,
+      previous: lagStart.state,
+      hasVisibleAlignedLiveOverlay: true,
+      frameCapturedAt: '2026-11-22T16:10:01.350Z',
+    });
+    expect(matched.state?.matched).toBe(true);
+    expect(matched.holdAwaitingAi).toBe(false);
+    expect(
+      resolveOpeningAwaitingAiState({
+        ...baseInput,
+        previous: matched.state,
+        liveOverlayWithheldForLag: true,
+        frameCapturedAt: '2026-11-22T16:10:01.500Z',
+      }).holdAwaitingAi,
+    ).toBe(false);
+    // The transport can pair a JPEG while the opener is still hidden.
+    // Neither this internal latch nor a later raw frame proves the user saw AI.
+    const hiddenPair = resolveOpeningAwaitingAiState({
+      ...baseInput,
+      isPresentationLatched: true,
+      deferredOpener: true,
+    });
+    expect(hiddenPair.state?.matched).not.toBe(true);
+    expect(
+      resolveOpeningAwaitingAiState({
+        ...baseInput,
+        previous: hiddenPair.state,
+        isPresentationLatched: true,
+        deferredOpener: true,
+        liveOverlayWithheldForLag: true,
+        frameCapturedAt: '2026-11-22T16:10:01.500Z',
+      }).holdAwaitingAi,
+    ).toBe(true);
+
+    for (const override of [
+      { effectiveErrorStatus: 403 },
+      { zonesErrorStatus: 409 },
+      { rawStatus: 'STALLED' as const, present: false, rawReady: false },
+      { aiPaused: true },
+    ]) {
+      expect(
+        resolveOpeningAwaitingAiState({
+          ...baseInput,
+          previous: lagStart.state,
+          liveOverlayWithheldForLag: true,
+          ...override,
+        }),
+      ).toEqual({ state: null, holdAwaitingAi: false });
+    }
   });
 });
