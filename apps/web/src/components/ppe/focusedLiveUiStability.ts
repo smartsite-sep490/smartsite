@@ -45,7 +45,7 @@ export const LIVE_OPENING_REVEAL_MAX_WAIT_MS = 900;
  * the first valid aligned match on a live session. Keeps truthful "awaiting AI"
  * copy without claiming "AI monitoring" and never delays real errors.
  */
-export const LIVE_OPENING_AWAITING_AI_LAG_GRACE_MS = 1000;
+export const LIVE_OPENING_AWAITING_AI_LAG_GRACE_MS = 2000;
 
 /** Independent capture-clock upper bounds so clock jumps or background throttling expire immediately. */
 export const LIVE_EMPTY_SCENE_CAPTURE_GAP_MS = 3000;
