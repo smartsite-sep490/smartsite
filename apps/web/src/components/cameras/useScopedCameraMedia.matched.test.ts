@@ -1837,6 +1837,25 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       [1489, 14, 'person'], [5500, 34, 5500],
     ], [1, 5, 14]);
   });
+  it('resumes newer raw video if the preview never upgrades after a pause', async () => {
+    await assertStartupPairs(399, [
+      [0, 1, 0], [1, 1, 'person'], [340, 2, 345], [475, 3, 444],
+      [481, 2, 'preview'], [825, 4, 749], [1728, 5, 813],
+      [1950, 6, 1600], [2250, 7, 2100], [3000, 8, 3000],
+    ], [1], 8);
+  });
+  it('does not overtake pending tracked pixels after a midstream delivery pause', async () => {
+    await assertStartupPairs(399, [
+      [700, 2, 700], [701, 2, 'person'], [822, 3, 780], [825, 4, 787], [831, 5, 841], [906, 6, 903],
+      [1042, 7, 1046], [1116, 8, 1104], [1179, 9, 1144],
+      [1181, 7, 'preview'], [1248, 10, 1227], [1318, 11, 1263], [1319, 9, 'preview'],
+      [1387, 12, 1324], [1455, 11, 'preview'], [1457, 13, 1448], [1525, 14, 1449],
+      [2428, 15, 1513], [2434, 7, 'person'], [2438, 16, 1655], [2440, 17, 1726],
+      [2441, 18, 1752], [2442, 16, 'preview'], [2445, 19, 1805], [2449, 20, 1867],
+      [2452, 18, 'preview'], [2453, 21, 1937], [2458, 22, 1995], [2460, 16, 'person'],
+      [6200, 34, 6200],
+    ], [2, 7, 16]);
+  });
   it('preserves the first two Safety zones tracked frames through congested startup', async () => {
     await assertStartupPairs(
       921,
