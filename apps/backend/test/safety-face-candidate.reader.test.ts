@@ -285,7 +285,7 @@ test('2. fails closed without running SQL on invalid siteId, modelVersion, signa
     'pg_temp_1',
     'pg_catalog',
     'x'.repeat(64),
-    'Ã©'.repeat(32),
+    'é'.repeat(32),
     'information_schema',
   ]) {
     const badSchemaDb = makeFakeDb({ schema: badSchema, rows: [] });
