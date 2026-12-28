@@ -1315,6 +1315,52 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
       expect(h.hook.result.current.matchedPresentation).toBeNull();
     },
   );
+  it.each(['recover', 'timeout', 'second empty', 'zone'] as const)(
+    'keeps an exact video pair across an isolated empty sample then handles %s',
+    async (outcome) => {
+      const h = createHarness('cam-1', 'tok-1', 2, true);
+      const zone = outcome === 'zone';
+      const show = async (seq: string, present: boolean) => {
+        const at = h.getNowMs() - 100;
+        await act(async () => h.callbacks.onFrame?.(makeMediaFrame(seq, at)));
+        await act(async () =>
+          h.callbacks.onOverlayV2?.({
+            ...makeOverlay(seq, at),
+            overlayVersion: 2,
+            overlayStage: 'TRACKED_ANALYSIS',
+            [zone ? 'zoneDetections' : 'detections']: present
+              ? [
+                  {
+                    regionId: zone ? 'region-crane-01' : undefined,
+                    trackId: 7,
+                    confidence: 0.95,
+                    active: true,
+                    label: 'Person',
+                    boundingBox: { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.6 },
+                  },
+                ]
+              : [],
+          }),
+        );
+      };
+      const pair = () => forLivePlayback(h.hook.result.current).matchedPresentation;
+      await show('1', true);
+      expect(pair()?.frame.sequenceNumber).toBe('1');
+      act(() => h.advanceClock(60));
+      await show('2', false);
+      expect(pair()?.frame.sequenceNumber).toBe('1');
+      expect(pair()?.overlayMetadata.sequenceNumber).toBe('1');
+      act(() => h.advanceClock(50));
+      if (outcome !== 'timeout') await show('3', outcome === 'recover' || zone);
+      if (outcome === 'second empty') expect(pair()?.frame.sequenceNumber).toBe('3');
+      act(() => h.advanceClock(100));
+      expect(pair()?.frame.sequenceNumber).toBe(outcome === 'timeout' ? '2' : '3');
+      expect(pair()?.overlayMetadata[zone ? 'zoneDetections' : 'detections']).toHaveLength(
+        outcome === 'recover' || zone ? 1 : 0,
+      );
+    },
+  );
+
   it('keeps the tracked person through faster preliminary packets and releases when analysis stops', async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     const start = h.getNowMs() - 350;
