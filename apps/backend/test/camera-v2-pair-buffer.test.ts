@@ -1379,3 +1379,85 @@ test('v2 compressed pair recovery rejects equal timestamps, slow viewers and sta
     assert.equal(buffer.take(start + sendDelay + 1), undefined);
   }
 });
+
+for (const [depth, previousAge, tailAge, spacing, withPreview] of [
+  [4, 599, 512, 61, true],
+  [3, 633, 455, 67, false],
+  [7, 889, 616, 65, true],
+] as const) {
+  test('v2 keeps a pending tracked JPEG across a recovering ' + depth + '-frame jump', () => {
+    const b = new bufferApi.CameraV2PairBuffer('cam-1');
+    const cap = (n: number) => (n === 1 ? 0 : 700 + (n - 5) * spacing);
+    const f = (n: number) => ({ ...raw(cap(n)), sequenceNumber: String(n) });
+    const t = (n: number) => ({ ...tracked(cap(n)), sequenceNumber: String(n) });
+    b.offer(f(1), now + 200);
+    b.offer(t(1), now + 200);
+    b.take(now + 200);
+    for (let n = 2; n <= 3; n++) {
+      b.offer(f(n), now + cap(n) + previousAge - 80);
+      b.take(now + cap(n) + previousAge - 80);
+    }
+    const begin = now + cap(4) + previousAge - 30;
+    for (let n = 4; n <= 6; n++) b.offer(f(n), begin);
+    assert.deepEqual(b.take(begin), [f(4)]);
+    b.offer(f(7), now + cap(5) + previousAge);
+    assert.deepEqual(b.take(now + cap(5) + previousAge), [f(5)]);
+    const end = 5 + depth;
+    const at = now + cap(end) + tailAge;
+    for (let n = 8; n <= end; n++) b.offer(f(n), at);
+    if (withPreview) b.offer({ ...preview(cap(end)), sequenceNumber: String(end) }, at);
+    assert.deepEqual(b.take(at), [f(end - 2)]);
+    b.offer(t(end - 2), at + 30);
+    assert.deepEqual(b.take(at + 30), [t(end - 2)]);
+  });
+}
+
+for (const repeat of [false, true]) {
+  test('v2 congested lead ' + (repeat ? 'rearms after steady delivery' : 'abandons a growing backlog'), () => {
+    const b = new bufferApi.CameraV2PairBuffer('cam-1');
+    const send = (seq: number, time: number, at: number, analysis = false) => {
+      b.offer({ ...raw(time), sequenceNumber: String(seq) }, now + at);
+      if (analysis) b.offer({ ...tracked(time), sequenceNumber: String(seq) }, now + at);
+    };
+    const take = (at: number) => b.take(now + at)?.[0].sequenceNumber;
+    const episode = (base: number, start: number) => {
+      send(base + 1, start, start + 350, true);
+      assert.equal(take(start + 350), String(base + 1));
+      send(base + 2, start + 70, start + 420);
+      assert.equal(take(start + 420), String(base + 2));
+      send(base + 5, start + 390, start + 990);
+      assert.equal(take(start + 990), String(base + 5));
+      [460, 530, 600, 670, 810, 950].forEach((cap, i) => send(base + 6 + i, start + cap, start + 1500));
+      assert.equal(take(start + 1500), String(base + 9));
+    };
+    episode(0, 0);
+    if (!repeat) {
+      send(12, 1010, 1720);
+      assert.equal(take(1720), '12');
+      return;
+    }
+    take(1510);
+    take(1520);
+    for (let i = 12; i <= 24; i++) {
+      const cap = 1200 + (i - 12) * 67;
+      send(i, cap, cap + 350);
+      assert.equal(take(cap + 350), String(i));
+    }
+    episode(24, 2100);
+  });
+}
+
+test('v2 skips the old lead when the camera has a capture gap inside a recovery burst', () => {
+  const b = new bufferApi.CameraV2PairBuffer('cam-1');
+  const send = (seq: number, time: number, at: number) =>
+    b.offer({ ...raw(time), sequenceNumber: String(seq) }, now + at);
+  send(1, 0, 350);
+  b.offer({ ...tracked(0), sequenceNumber: '1' }, now + 350);
+  assert.equal(b.take(now + 350)?.[0].sequenceNumber, '1');
+  send(2, 70, 420);
+  assert.equal(b.take(now + 420)?.[0].sequenceNumber, '2');
+  send(5, 390, 990);
+  assert.equal(b.take(now + 990)?.[0].sequenceNumber, '5');
+  [460, 530, 600, 670, 1030, 1100].forEach((cap, i) => send(6 + i, cap, 1500));
+  assert.equal(b.take(now + 1500)?.[0].sequenceNumber, '11');
+});
