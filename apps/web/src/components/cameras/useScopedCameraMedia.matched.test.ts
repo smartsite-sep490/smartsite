@@ -4127,6 +4127,44 @@ describe('useScopedCameraMedia exact matchedPresentation', () => {
     h.hook.unmount();
   });
 
+  it('uses a fresh decoded JPEG during an opening burst when the visible one expires', async () => {
+    const h = createHarness('cam-1', 'tok-1', 2, true);
+    const start = h.getNowMs() - 927;
+    let previous = 0;
+    for (const [at, id, offset, kind] of [
+      [0, 1, 0], [310, 2, 69], [531, 3, 98], [654, 4, 178],
+      [773, 5, 220], [879, 6, 297], [884, 1, 0, 'track'], [957, 7, 376],
+      [1317, 8, 430], [1320, 9, 501], [1322, 10, 585], [1324, 11, 617],
+      [1326, 12, 699], [1328, 7, 376, 'pre'], [1329, 13, 786],
+    ] as const) {
+      await act(async () => {
+        for (; previous < at; previous++) h.advanceClock(1);
+        const seq = String(id);
+        if (kind === 'pre') h.callbacks.onOverlayV2?.(preliminary(seq, start + offset));
+        else if (kind === 'track') h.callbacks.onOverlayV2?.({
+          ...makeOverlay(seq, start + offset),
+          overlayVersion: 2,
+          overlayStage: 'TRACKED_ANALYSIS',
+          detections: [],
+        });
+        else h.callbacks.onFrame?.(makeMediaFrame(seq, start + offset));
+        await Promise.resolve();
+      });
+    }
+    act(() => { for (; previous < 1600; previous++) h.advanceClock(1); });
+    const visible = resolveVisibleLivePair(h.hook.result.current);
+    expect(visible.displayLiveImage).not.toBeNull();
+    expect(Number(visible.displayLiveFrame?.sequenceNumber)).toBeGreaterThan(9);
+    expect(visible.raw.matchedPresentation).toBeNull();
+    act(() => { for (; previous < 1858; previous++) h.advanceClock(1); });
+    expect(resolveVisibleLivePair(h.hook.result.current).displayLiveFrame?.sequenceNumber).toBe('13');
+    act(() => { h.advanceClock(1); });
+    expect(resolveVisibleLivePair(h.hook.result.current).displayLiveImage).toBeNull();
+    expect(h.hook.result.current.status).toBe('STALLED');
+    expect(h.hook.result.current.committedFrameRemainingTtlMs).toBeNull();
+    h.hook.unmount();
+  });
+
   it('reports remaining capture TTL metadata on committed live frames without changing 2s expiry into STALLED', async () => {
     const h = createHarness('cam-1', 'tok-1', 2, true);
     const cap0 = h.getNowMs() - 1700;

@@ -170,6 +170,16 @@ export class CameraV2PairBuffer {
     const established =
       this.delivered.has(this.deliveredSequence - 1n) &&
       this.delivered.has(this.deliveredSequence - 2n);
+    // Three consecutive frames and a lone timely successor prove recovery
+    // even on links whose normal latency exceeds the short burst budget.
+    if (
+      established &&
+      this.raw.size === 1 &&
+      head &&
+      now - Date.parse(head.capturedAt) < MAX_LEADING_AGE_MS
+    ) {
+      this.rescuedTail = false;
+    }
     const trackedFrontier = this.frontiers.get('TRACKED_ANALYSIS');
     const recentTracked =
       trackedFrontier !== undefined &&
@@ -298,6 +308,42 @@ export class CameraV2PairBuffer {
       this.batchEnd = this.rawSequence;
       this.markDelivered(BigInt(head.sequenceNumber), head.capturedAt, now);
       return [head];
+    }
+    // When a stalled viewer starts catching up, a newer preview can skip
+    // the JPEG for an analysis still in flight. Preserve a two-frame lead
+    // once per overload episode, without draining the whole backlog.
+    if (
+      (!this.latest.has('PRELIMINARY_OBJECT_PREVIEW') ||
+        this.latest.get('PRELIMINARY_OBJECT_PREVIEW')?.sequenceNumber === tail?.sequenceNumber) &&
+      recentTracked &&
+      now - Number(trackedFrontier.captured / 1000n) >= MAX_DRAIN_AGE_MS &&
+      !this.latest.has('TRACKED_ANALYSIS') &&
+      this.delivered.size >= 3 &&
+      tail &&
+      contiguous &&
+      tailImproving &&
+      this.raw.size >= MAX_BURST_FRAMES &&
+      this.raw.size <= MAX_TAIL_RESCUE_FRAMES &&
+      !this.rescuedTail &&
+      now - Date.parse(tail.capturedAt) >= MAX_LEADING_AGE_MS
+    ) {
+      const lead = this.raw.get(this.rawSequence - 2n);
+      // Adjacent sequence numbers need not be adjacent in capture time.
+      // Prefer the latest JPEG after an actual source interruption.
+      const span = lead ? captureMicros(tail.capturedAt) - captureMicros(lead.capturedAt) : 0n;
+      if (
+        lead &&
+        span > 0n &&
+        span <= BigInt(MAX_LEADING_AGE_MS * 1000) &&
+        now - Date.parse(lead.capturedAt) < MAX_DRAIN_AGE_MS - MAX_OUT_OF_BAND_SEND_MS
+      ) {
+        this.rescuedTail = true;
+        // Compare future progress against the tail, not the older rescued JPEG.
+        this.drainAgeMs = -Infinity;
+        this.markDelivered(this.rawSequence - 2n, lead.capturedAt, now);
+        this.deliveredAgeMs = now - Date.parse(tail.capturedAt);
+        return [lead];
+      }
     }
     for (const stage of ['TRACKED_ANALYSIS', 'PRELIMINARY_OBJECT_PREVIEW'] as const) {
       const metadata = this.latest.get(stage);

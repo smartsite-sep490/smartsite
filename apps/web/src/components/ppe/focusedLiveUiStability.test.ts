@@ -632,6 +632,18 @@ describe('focusedLiveUiStability', () => {
       frameCapturedAt: '2026-11-22T16:10:01.300Z',
     });
     expect(nullDip.state).toBe(lagStart.state);
+    // Deployed openers took 1048 to 1341 ms to produce their first pair.
+    // Nothing has been drawn yet, so announcing a pause here would flash.
+    for (const elapsed of [1048, 1341]) {
+      const opening = resolveOpeningAwaitingAiState({
+        ...baseInput,
+        previous: nullDip.state,
+        liveOverlayWithheldForLag: true,
+        frameCapturedAt: new Date(Date.parse('2026-11-22T16:10:01.000Z') + elapsed).toISOString(),
+      });
+      expect(opening.holdAwaitingAi).toBe(true);
+      expect(opening.state?.matched).toBe(false);
+    }
     expect(nullDip.holdAwaitingAi).toBe(false);
 
     const expired = resolveOpeningAwaitingAiState({
