@@ -1604,7 +1604,8 @@ export function useScopedCameraMedia({
               }
               // An exact analysis may advance the displayed JPEG between decodes.
               // Expire at its capture deadline, never at metadata arrival + TTL.
-              const remaining = rawExpiresAt - (now ? now() : Date.now());
+              const expiryTime = now ? now() : Date.now();
+              const remaining = rawExpiresAt - expiryTime;
               if (remaining > 0 && receivedSessionId === frameToProcess.sessionId) {
                 stallTimerRef.current = setTimeout(expireVisible, remaining);
                 return;
@@ -1640,15 +1641,23 @@ export function useScopedCameraMedia({
                 livePlayback && !handoff && overlayMetadataVersion === 2
                   ? pruneDecodedRawFrames(retainedRawFrames, {
                       expectedSessionId: frameToProcess.sessionId,
-                      nowMs: now ? now() : Date.now(),
-                    }).filter((entry) => entry.capturedMs + 2000 > rawExpiresAt)
+                      nowMs: expiryTime,
+                    }).filter((entry) =>
+                      entry.sequence > BigInt(visibleFrame.sequenceNumber) &&
+                      (recoverySequenceFloor === null || entry.sequence > recoverySequenceFloor) &&
+                      (!lastMatched || entry.sequence > lastMatched.sequence) &&
+                      entry.capturedMs + MAX_MATCHED_PRESENTATION_AGE_MS > Math.max(rawExpiresAt, expiryTime),
+                    )
                   : [];
               // Clearing expired pixels must not discard the ordering floor for
               // newer JPEGs decoded during this same opening burst.
               const openingDeadline = openingUntil;
               const previousDecodeAt = lastDecodeAt;
-              const draining = stillFresh.length >= 2 && currentTime < openingDeadline &&
-                delayed !== undefined && (transitBufferUntil > currentTime || bufferRawUntil > currentTime);
+              const draining =
+                (stillFresh.length >= 2 || (stillFresh.length === 1 && drainingUntil > expiryTime)) &&
+                expiryTime < openingDeadline &&
+                delayed !== undefined &&
+                (transitBufferUntil > expiryTime || bufferRawUntil > expiryTime);
               clearMatchedState();
               if (draining) {
                 openingUntil = openingDeadline;
@@ -1672,16 +1681,25 @@ export function useScopedCameraMedia({
                 transitBufferUntil = bufferRawUntil;
                 personBufferUntil = bufferRawUntil;
               }
+              // A delayed opener can expire while several newer JPEGs are
+              // already decoded. Bridge without inheriting any expired overlay.
+              const bridge = draining ? stillFresh[0] : undefined;
+              if (bridge) {
+                rawExpiresAt = bridge.capturedMs + MAX_MATCHED_PRESENTATION_AGE_MS;
+                resumeExpiry = undefined;
+                stallTimerRef.current = setTimeout(expireVisible, rawExpiresAt - expiryTime);
+              }
               setCommittedState({
                 scopeKey: currentScopeKey,
-                image: null,
-                frame: null,
+                image: bridge?.image ?? null,
+                frame: bridge?.frame ?? null,
+                committedFrameRemainingTtlMs: bridge ? rawExpiresAt - expiryTime : null,
                 overlayMetadata: retainedOverlayCandidates.at(-1) ?? null,
                 overlayCandidates: [...retainedOverlayCandidates],
                 matchedPresentation: null,
                 // Only the transport preference survives until recovery or a session change.
                 hasMatchedPresentation: matchedSessionId === frameToProcess.sessionId,
-                status: 'STALLED',
+                status: bridge ? 'LIVE' : 'STALLED',
                 error: null,
                 errorStatus: null,
               });
