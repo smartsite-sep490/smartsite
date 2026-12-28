@@ -18,6 +18,10 @@ import type {
 } from '@smartsite/api-client';
 import { ObservationIdentityReviewPanel } from './ObservationIdentityReviewPanel';
 import { computeViewedEvidenceSha256 } from './observationIdentityReviewUtils';
+import {
+  SafetyInboxContext,
+  SafetyInboxScopeContext,
+} from '../safety-episodes/safety-inbox-context';
 
 // Polyfill URL.createObjectURL and ResizeObserver for jsdom if needed
 if (typeof URL.createObjectURL !== 'function') {
@@ -2589,5 +2593,166 @@ describe('ObservationIdentityReviewPanel Real DOM Interactions', () => {
     for (const { url } of allAllocatedRecords) {
       expect(allRevokedUrls.has(url)).toBe(true);
     }
+  });
+
+  it.each(['inbox', 'scopeOnly'] as const)(
+    'refreshes workspace-scoped Safety inbox (%s) and same-site AlertWorkContext after manual identity decision without leaking across scopes or sites (F1)',
+    async (providerMode) => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const siteId = '00000000-0000-4000-8000-000000000001';
+    const otherSiteId = '00000000-0000-4000-8000-000000000099';
+    const alertId = '00000000-0000-4000-8000-000000000002';
+    const siblingAlertId = '00000000-0000-4000-8000-000000000003';
+    const apiUrl = 'https://api.example';
+    const sessionScope = 'alerts-session-1';
+    const workspaceScope = 'workspace-nonce-1';
+
+    const mockContext = createMockContext({
+      subjects: [
+        {
+          ...createMockContext().subjects[0]!,
+          latestManualDecision: {
+            id: 'dec-existing',
+            action: 'RESOLVE',
+            workerId: '00000000-0000-4000-8000-000000000777',
+            reason: 'Đã xác nhận trước đó',
+            actorUserId: 'actor-1',
+            revision: 1,
+            scope: 'EXACT_OBSERVATION',
+            verificationMethod: 'MANUAL',
+            recordedAt: '2026-09-30T10:05:00Z',
+          },
+          revision: 1,
+          canResolve: false,
+          canClear: true,
+          clearBlockReason: null,
+        },
+      ],
+    });
+
+    const mockDecide = vi.fn().mockResolvedValue({
+      replayed: false,
+      latestRevision: 2,
+      recordedDecision: {
+        id: 'dec-clear-f1',
+        action: 'CLEAR',
+        workerId: null,
+        reason: 'Thu hồi để kiểm tra đồng bộ cache',
+        actorUserId: 'actor-1',
+        revision: 2,
+        scope: 'EXACT_OBSERVATION',
+        verificationMethod: 'MANUAL',
+        recordedAt: '2026-09-30T10:06:00Z',
+      },
+    });
+
+    const mockClient = {
+      getObservationIdentityContext: vi.fn().mockResolvedValue(mockContext),
+      listObservationIdentityWorkers: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      listObservationIdentityDecisions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      decideObservationIdentity: mockDecide,
+    } as unknown as SmartSiteManagementClient;
+
+    const bellKey = ['notification-bell-ppe-inbox', 'current', 0];
+    const workspaceFrameKey = ['frame-ppe-inbox', workspaceScope];
+    const workspaceFindingsKey = ['frame-subject-findings', workspaceScope, siteId];
+    const otherWorkspaceKey = ['frame-ppe-inbox', 'workspace-nonce-other'];
+    const alertContextKey = ['safety-workflow', apiUrl, sessionScope, siteId, 'alert-context', alertId, 2];
+    const siblingAlertContextKey = [
+      'safety-workflow',
+      apiUrl,
+      sessionScope,
+      siteId,
+      'alert-context',
+      siblingAlertId,
+      1,
+    ];
+    const otherSiteContextKey = [
+      'safety-workflow',
+      apiUrl,
+      sessionScope,
+      otherSiteId,
+      'alert-context',
+      alertId,
+      2,
+    ];
+    const otherSessionContextKey = [
+      'safety-workflow',
+      apiUrl,
+      'alerts-session-2',
+      siteId,
+      'alert-context',
+      alertId,
+      2,
+    ];
+    for (const key of [
+      bellKey,
+      workspaceFrameKey,
+      workspaceFindingsKey,
+      otherWorkspaceKey,
+      alertContextKey,
+      siblingAlertContextKey,
+      otherSiteContextKey,
+      otherSessionContextKey,
+    ]) {
+      queryClient.setQueryData(key, {});
+    }
+
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SafetyInboxContext.Provider
+          value={
+            providerMode === 'inbox'
+              ? {
+                  scope: workspaceScope,
+                  mode: 'frames',
+                  status: 'PENDING_REVIEW',
+                  detailOnly: true,
+                  activeSiteId: siteId,
+                  activeAlertId: alertId,
+                  findingHref: () => '/incidents',
+                  closeDetail: () => undefined,
+                  selectedAlertIds: [],
+                  toggleAlert: () => undefined,
+                }
+              : null
+          }
+        >
+          <SafetyInboxScopeContext.Provider value={workspaceScope}>
+            <ObservationIdentityReviewPanel
+              client={mockClient}
+              apiUrl={apiUrl}
+              sessionScope={sessionScope}
+              token="test-token"
+              siteId={siteId}
+              alertId={alertId}
+              detection={createMockDetection()}
+              evidenceIndex={null}
+              evidenceBlob={null}
+            />
+          </SafetyInboxScopeContext.Provider>
+        </SafetyInboxContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    const tab0 = await screen.findByRole('tab', { name: /ĐỐI TƯỢNG #0/i });
+    await user.click(tab0);
+    await user.click(screen.getByLabelText(/Thu hồi xác minh \(CLEAR\)/i));
+    await user.type(
+      screen.getByLabelText(/Lý do đánh giá/i),
+      'Thu hồi để kiểm tra đồng bộ cache',
+    );
+    await user.click(screen.getByRole('button', { name: /Thu hồi xác minh/i }));
+
+    await waitFor(() => expect(mockDecide).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(queryClient.getQueryState(bellKey)?.isInvalidated).toBe(true));
+    expect(queryClient.getQueryState(workspaceFrameKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(workspaceFindingsKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(otherWorkspaceKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(alertContextKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(siblingAlertContextKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(otherSiteContextKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(otherSessionContextKey)?.isInvalidated).toBe(false);
   });
 });
