@@ -62,7 +62,29 @@ export class InitialActionDto {
   @ApiPropertyOptional({})
   dueAt?: string | null;
 }
+class PendingIncidentReview {
+  @ApiProperty({ format: 'uuid' })
+  @Transform(lower)
+  @IsUUID()
+  alertId!: string;
+  @ApiProperty({ minimum: 0 })
+  @IsInt()
+  @Min(0)
+  @Max(2147483646)
+  expectedRevision!: number;
+}
+
 export class CreateIncidentDto extends WorkflowCommand {
+  @ApiPropertyOptional({ type: [PendingIncidentReview], maxItems: 100 })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => PendingIncidentReview)
+  pendingReviews?: PendingIncidentReview[];
+
   @ApiPropertyOptional({ type: InitialActionDto })
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsObject()

@@ -15,6 +15,8 @@ export interface ActionInput {
   dueAt?: string | null;
 }
 export interface CreateIncidentCommand {
+  /** Explicit human confirmation, committed only with the initial handover. */
+  pendingReviews?: { alertId: string; expectedRevision: number }[];
   initialAction?: ActionInput;
   sourceChecklistResultId?: string | null;
   contractorId?: string | null;

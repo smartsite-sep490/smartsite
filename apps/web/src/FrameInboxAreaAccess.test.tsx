@@ -15,6 +15,7 @@ const ppe = {
   candidateSubtype: 'PPE_HARD_HAT_MISSING',
   status: 'PENDING_REVIEW',
   alertRevision: 0,
+  incidentId: null,
 };
 const zoneFinding = {
   ...ppe,
@@ -97,7 +98,7 @@ it('keeps a missing helmet separate from named unrestricted area access', async 
   expect(within(areaSection).getByText(zone.zoneName)).toBeTruthy();
   expect(within(areaSection).getByText('Được phép')).toBeTruthy();
   expect(within(areaSection).getByText('Khu vực không áp dụng hạn chế ra/vào.')).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Xác nhận 1 phát hiện' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Đã xử lý tại chỗ' })).toBeTruthy();
 });
 
 it('distinguishes granted access from unrestricted access', async () => {
@@ -115,14 +116,14 @@ it('keeps Zone-only alerts reviewable with a named area and prohibited reason', 
   expect(within(areaSection).getByText('Khu vực cấm tất cả mọi người.')).toBeTruthy();
   expect(await within(areaSection).findByText('Cảnh báo hiện diện trong vùng cấm')).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Bảo hộ PPE' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Xác nhận 1 phát hiện' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Đã xử lý tại chỗ' })).toBeTruthy();
 });
 
 it('retains one review action for mixed PPE and Zone findings', async () => {
   mount([{ ...zone, status: 'DENIED', reasonCode: 'POLICY_PROHIBITED' }], [ppe, zoneFinding]);
   expect(await screen.findByRole('region', { name: 'Bảo hộ PPE' })).toBeTruthy();
   expect(screen.getByRole('region', { name: 'Quyền vào khu vực' })).toBeTruthy();
-  expect(screen.getAllByRole('button', { name: 'Xác nhận 2 phát hiện' })).toHaveLength(1);
+  expect(screen.getAllByRole('button', { name: 'Đã xử lý tại chỗ' })).toHaveLength(1);
 });
 
 it('shows pending and unavailable reasons without implying entry permission', async () => {

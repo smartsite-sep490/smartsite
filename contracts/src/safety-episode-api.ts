@@ -56,7 +56,7 @@ export interface SafetyEpisodeReviewCommand {
     alertId: string;
     commandId: string;
     expectedRevision: number;
-    targetStatus: 'CONFIRMED' | 'DISMISSED';
+    targetStatus: 'CONFIRMED' | 'DISMISSED' | 'CLOSED';
   }[];
 }
 

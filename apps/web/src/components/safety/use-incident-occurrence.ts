@@ -43,7 +43,12 @@ export function useIncidentOccurrence(p: WorkflowProps, alertIds: string[], enab
       alert &&
       (alert.id.toLowerCase() !== alertIds[index]?.toLowerCase() ||
         alert.siteId.toLowerCase() !== p.siteId.toLowerCase() ||
-        alert.status !== 'CONFIRMED' ||
+        (alert.status !== 'CONFIRMED' &&
+          !(
+            alert.status === 'PENDING_REVIEW' &&
+            Number.isSafeInteger(alert.revision) &&
+            alert.revision >= 0
+          )) ||
         alert.incidentId),
     );
   });

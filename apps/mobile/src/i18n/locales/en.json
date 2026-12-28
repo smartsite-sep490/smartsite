@@ -689,6 +689,7 @@
     "criterionNote": "Criterion note",
     "actionScopeHint": "This action belongs to another contractor. Select the correct scope.",
     "sourceChecklist": "Source checklist:",
+    "workers": "Workers involved",
     "linkedAlert": "Linked alert:",
     "reviewHistory": "Review history",
     "deadlineSuffix": "· Due:",

@@ -187,6 +187,17 @@ test('one case review saves mixed decisions atomically and safely replays the re
   assert.equal(replay.status, 201);
   assert.deepEqual(await replay.json(), body);
   assert.equal((await reviews()).length, 2);
+  const onsite = [
+    { alertId: first!.id, commandId: randomUUID(), expectedRevision: 1, targetStatus: 'CLOSED' },
+  ];
+  assert.equal((await send(onsite)).status, 201);
+  assert.equal((await send(onsite)).status, 201);
+  assert.equal((await reviews()).length, 3);
+  assert.equal(
+    (await send([{ ...onsite[0], alertId: secondId, commandId: randomUUID() }])).status,
+    409,
+  );
+
   const inboxResponse = await fetch(
     `${url}/frames?siteId=${f.sites[0]}&alertStatus=PENDING_REVIEW`,
     {
