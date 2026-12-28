@@ -90,9 +90,11 @@ export class LiveFaceOverlay {
   private pending?: { id: number; track: Track; controller: AbortController };
 
   private nextSample = 0;
+  private followUp?: Track;
 
   private clearTracks() {
     this.tracks.clear();
+    this.followUp = undefined;
     this.pending?.controller.abort();
   }
 
@@ -228,6 +230,7 @@ export class LiveFaceOverlay {
       current.set(id, track);
     }
     this.tracks = current;
+    if (this.followUp && ![...current.values()].includes(this.followUp)) this.followUp = undefined;
     // A recycled numeric ID cannot inherit the old crop. Cancel obsolete work,
     // keeping the concurrency slot until the matcher actually settles.
     if (this.pending && current.get(this.pending.id) !== this.pending.track) {
@@ -235,19 +238,26 @@ export class LiveFaceOverlay {
     }
     if (current.size) this.stats.eligibleFrames++;
     if (!this.pending && now >= this.nextSample) {
-      const entry = [...current]
+      const eligible = [...current]
         .filter(
           ([, t]) =>
             area(t.box) > 0 &&
             (t.box.x2 - t.box.x1) * frame.width >= 60 &&
             (t.box.y2 - t.box.y1) * frame.height >= 90,
         )
-        .sort((a, b) => a[1].sampled - b[1].sampled)[0];
+        .sort((a, b) => a[1].sampled - b[1].sampled);
+      // A first HIGH needs a second independent capture before it expires.
+      // Permit just one consecutive retry, then return to oldest-first order.
+      const followUp = eligible.find(([, t]) =>
+        t === this.followUp && t.evidence && !t.evidence.ready,
+      );
+      const entry = followUp ?? eligible[0];
       if (entry && inFlight >= 4) this.stats.capacitySkips++;
       if (entry && inFlight < 4) {
         const controller = new AbortController();
         this.pending = { id: entry[0], track: entry[1], controller };
         inFlight++;
+        this.followUp = followUp ? undefined : entry[1];
         this.nextSample = now + 600;
         entry[1].sampled = now;
         void this.sample(frame, entry[0], entry[1], controller.signal).finally(() => {

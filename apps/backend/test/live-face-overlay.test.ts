@@ -342,6 +342,29 @@ test(
   },
 );
 
+test('two separate people: confirm the first HIGH promptly, then sample the waiting track', { timeout: 5000 }, async () => {
+  const f = await fixture();
+  const people = [
+    { ...person, boundingBox: { ...person.boundingBox, x1: 0, x2: 0.4 } },
+    { ...person, trackId: 8, boundingBox: { ...person.boundingBox, x1: 0.6, x2: 1 } },
+  ];
+  try {
+    assert.equal(f.frame(people), undefined);
+    await f.wait();
+    assert.equal(f.frame(people), undefined);
+    await f.wait();
+    f.config.result = Promise.resolve(null);
+    const shown = f.frame(people);
+    await f.wait();
+    assert.equal(shown?.displayName, match.displayName);
+    // The third sample was for the other person. Its miss must not erase the first.
+    assert.equal(f.frame(people, 's', 100)?.displayName, match.displayName);
+    assert.equal(f.config.calls, 3);
+  } finally {
+    f.controller.abort();
+  }
+});
+
 test(
   'one isolated continuous 1 Hz webcam track can show two fresh HIGH matches',
   { timeout: 6000 },
